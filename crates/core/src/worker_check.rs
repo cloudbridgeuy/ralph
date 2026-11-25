@@ -1,5 +1,7 @@
 use crate::chat_memory::{Entry, Role};
-use crate::worker::{startup_state, ActivityState, HarnessId, Report, ReportStatus, Startup};
+use crate::worker::{
+    startup_state, ActivityState, ChildState, HarnessId, Report, ReportStatus, Startup,
+};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
@@ -21,6 +23,7 @@ pub struct WorkerObservation {
     pub activity: Option<ActivityState>,
     pub activity_age_secs: u64,
     pub auto_continue: bool,
+    pub child: ChildState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,7 +226,7 @@ pub fn plan(
         let state = classify(obs);
         let prev_entry = prev.workers.get(&obs.id);
         let mut nudged = prev_entry.is_some_and(|p| p.nudged) && !obs.reported_since_nudge;
-        if state == WorkerState::Waiting && !nudged {
+        if state == WorkerState::Waiting && !nudged && obs.child != ChildState::Exited {
             actions.push(CheckAction::Nudge(obs.id.clone()));
             nudged = true;
         }
@@ -275,6 +278,7 @@ mod tests {
             activity: None,
             activity_age_secs: 0,
             auto_continue: false,
+            child: ChildState::Alive,
         }
     }
 
@@ -534,6 +538,17 @@ mod tests {
         assert_eq!(actions[0], CheckAction::Nudge("w1".to_string()));
         assert!(matches!(&actions[1], CheckAction::Inbox(id, _) if id == "w1"));
         assert!(memory.workers["w1"].nudged);
+    }
+
+    #[test]
+    fn an_exited_waiting_worker_is_not_nudged() {
+        let exited = WorkerObservation {
+            child: ChildState::Exited,
+            ..waiting()
+        };
+        let (actions, memory) = plan(&CheckMemory::default(), &[exited]);
+        assert_eq!(nudges(&actions), 0);
+        assert!(!memory.workers["w1"].nudged);
     }
 
     #[test]

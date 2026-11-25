@@ -33,6 +33,7 @@ const DEFAULT_STATE: &str = "running";
 const BUSY_STATE: &str = "busy";
 const IDLE_STATE: &str = "idle";
 const PERMISSION_STATE: &str = "permission";
+const GONE_STATE: &str = "gone";
 pub const INBOX_USAGE: &str = "Usage: /inbox [next | N | list | peek N | drop N]";
 const SEPARATOR: &str = " · ";
 
@@ -83,12 +84,16 @@ impl RunningWorker {
             child: ChildState::default(),
         }
     }
+
+    pub fn is_live(&self) -> bool {
+        self.child != ChildState::Exited
+    }
 }
 
 pub fn live_ids(workers: &[RunningWorker]) -> Vec<String> {
     workers
         .iter()
-        .filter(|worker| worker.child != ChildState::Exited)
+        .filter(|worker| worker.is_live())
         .map(|worker| worker.id.clone())
         .collect()
 }
@@ -507,6 +512,16 @@ pub fn latest_states(reports: &[Report]) -> HashMap<String, String> {
         .collect()
 }
 
+pub fn shown_state(worker: &RunningWorker, states: &[WorkerState]) -> Option<String> {
+    if !worker.is_live() {
+        return Some(GONE_STATE.to_string());
+    }
+    states
+        .iter()
+        .find(|state| state.id == worker.id)
+        .map(|state| state.state.clone())
+}
+
 pub fn worker_states(
     workers: &[RunningWorker],
     seen: &HashMap<String, String>,
@@ -545,6 +560,7 @@ fn worker_state(
         .filter(|_| worker.kind == HarnessId::Opencode)
         .map(|active| active.contains(&opencode_session_id(&worker.id)));
     match (session_active, reported) {
+        _ if !worker.is_live() => GONE_STATE,
         _ if permission_pending => PERMISSION_STATE,
         (Some(true), _) => BUSY_STATE,
         (_, Some(state)) => state,

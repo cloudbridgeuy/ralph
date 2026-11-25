@@ -4,6 +4,7 @@ use crate::cli::{ThreadArgs, ThreadCommand, MERGE_TIMEOUT_SECS};
 use crate::{run_curator, Curator};
 use ralph_core::chat::VIEW_LINES;
 use ralph_core::chat_memory::{view, CallSite, Entry, Tree};
+use ralph_core::chat_status::live_ids;
 pub use ralph_core::chat_thread::config_root;
 pub(super) use ralph_core::chat_thread::fork_of;
 use ralph_core::chat_thread::{
@@ -89,10 +90,7 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 pub(crate) fn running_ids(main: &Path, name: &ThreadName) -> Vec<String> {
-    running_workers(&canonical_store(thread_dir(main, name)))
-        .into_iter()
-        .map(|worker| worker.id)
-        .collect()
+    live_ids(&running_workers(&canonical_store(thread_dir(main, name))))
 }
 
 pub fn store_config_path(written: &Path) -> PathBuf {

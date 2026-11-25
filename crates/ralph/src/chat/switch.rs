@@ -1,5 +1,6 @@
 use crate::chat::thread::{claim_closed, config_root, read_meta, thread_dir};
 use ralph_core::chat_close::{exit_kind, ExitKind, LoopExit};
+use ralph_core::chat_status::live_ids;
 use ralph_core::chat_switch::{switch_blockers, switch_decision, SwitchArgv, SwitchTarget};
 use ralph_core::chat_thread::{ThreadName, THREAD_FILE};
 use ralph_server::chat::memory::Store;
@@ -41,10 +42,7 @@ pub(super) fn check(leave: &Leave, target: &SwitchTarget) -> Result<(), String> 
         SwitchTarget::Main => None,
     };
     switch_decision(leave.current, target, known.as_ref().map(|(_, meta)| meta))?;
-    let workers: Vec<String> = running_workers(&leave.monitor.store_dir)
-        .into_iter()
-        .map(|worker| worker.id)
-        .collect();
+    let workers = live_ids(&running_workers(&leave.monitor.store_dir));
     let watches: Vec<String> = leave
         .monitor
         .status()

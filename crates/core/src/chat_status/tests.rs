@@ -712,6 +712,19 @@ fn a_pending_permission_overrides_a_report_and_counts_as_running() {
 }
 
 #[test]
+fn an_exited_worker_shows_gone() {
+    let workers = [RunningWorker {
+        child: ChildState::Exited,
+        ..RunningWorker::headless("w", HarnessId::Cursor)
+    }];
+    let seen = HashMap::from([("w".to_string(), "done".to_string())]);
+    let blocked = HashSet::from(["w".to_string()]);
+    let states = worker_states(&workers, &seen, &HashSet::new(), None, &blocked);
+    assert_eq!(states[0].state, "gone");
+    assert!(!states[0].is_running() && !states[0].is_blocked());
+}
+
+#[test]
 fn schedule_states_list_armed_and_running_tasks_by_time_in_local_hours() {
     use crate::schedule::{Task, TaskKind, TaskStatus};
     let task = |id: &str, at: &str, status| Task {

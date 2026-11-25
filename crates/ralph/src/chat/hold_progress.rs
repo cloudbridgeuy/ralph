@@ -3,7 +3,7 @@ use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_hold_progress::{
     held_ids, last_hint, lines, rebase_progress, redraw, HoldProgress,
 };
-use ralph_core::chat_status::RunningWorker;
+use ralph_core::chat_status::{live_ids, RunningWorker};
 use ralph_core::worker::{
     activity_path, branch_name, worktree_for_branch, ActivityMark, HarnessId,
 };
@@ -142,8 +142,7 @@ fn gather(
     config: &Result<AppConfig, String>,
 ) -> Vec<HoldProgress> {
     let running = running_workers(store_dir);
-    let ids: Vec<String> = running.iter().map(|worker| worker.id.clone()).collect();
-    let held = held_ids(filter, &ids);
+    let held = held_ids(filter, &live_ids(&running));
     let porcelain = git_out(None, &["worktree", "list", "--porcelain"]);
     let base = base_with(config, git_out(None, &ORIGIN_HEAD_ARGS).as_deref());
     running

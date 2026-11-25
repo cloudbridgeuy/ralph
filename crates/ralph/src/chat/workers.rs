@@ -4,7 +4,7 @@ use crate::chat::prompt::screen_columns;
 use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::pill_style::PillStyle;
 use crate::render::{render_markdown, COLOR_OFF};
-use ralph_core::chat_status::{RunningWorker, WorkerState};
+use ralph_core::chat_status::{shown_state, RunningWorker, WorkerState};
 use ralph_core::wire::price::PriceOverride;
 use ralph_core::wire::provider::{provider, ProviderId};
 use ralph_core::wire::view::Pricing;
@@ -120,12 +120,7 @@ fn row(
     remote: &RemoteStatus,
     ticket: Option<&Ticket>,
 ) -> (WorkerRow, Option<String>) {
-    let state = monitor
-        .status()
-        .workers
-        .into_iter()
-        .find(|state| state.id == worker.id)
-        .map(|state| state.state);
+    let state = shown_state(worker, &monitor.status().workers);
     let report = report_of(&facts.reports, &worker.id);
     let tree = facts
         .porcelain
@@ -183,15 +178,12 @@ pub(super) fn tool_report(
     let rows: Vec<WorkerRow> = running
         .iter()
         .map(|worker| {
-            let state = if gone_path(dir, &worker.id).exists() {
-                Some("gone".to_string())
-            } else {
-                states
-                    .iter()
-                    .find(|state| state.id == worker.id)
-                    .map(|state| state.state.clone())
-            };
-            cheap_row(dir, worker, state, report_of(&reports, &worker.id))
+            cheap_row(
+                dir,
+                worker,
+                shown_state(worker, states),
+                report_of(&reports, &worker.id),
+            )
         })
         .collect();
     workers_text(&rows, now)
@@ -420,6 +412,7 @@ mod tests {
     use crate::markdown::MarkdownTheme;
     use crate::render::text::render_prose;
     use chrono::{DateTime, Utc};
+    use ralph_core::worker::ChildState;
     use ralph_core::workers_view::{Head, Pr, PrState, Remote, Review, TicketRemote, TONE_MARKERS};
     use unicode_width::UnicodeWidthStr;
 
@@ -610,12 +603,12 @@ mod tests {
         );
         let log = "{\"role\":\"worker\",\"at\":\"2026-01-01T00:48:00Z\",\"text\":\"[worker A · done]\\nshipped\"}\n";
         std::fs::write(dir.path().join("log.jsonl"), log).unwrap();
-        let gone = gone_path(dir.path(), "B");
-        std::fs::create_dir_all(gone.parent().unwrap()).unwrap();
-        std::fs::write(gone, "").unwrap();
         let running = [
             RunningWorker::headless("A", HarnessId::Cursor),
-            RunningWorker::headless("B", HarnessId::Codex),
+            RunningWorker {
+                child: ChildState::Exited,
+                ..RunningWorker::headless("B", HarnessId::Codex)
+            },
         ];
         let states = [WorkerState {
             id: "A".into(),

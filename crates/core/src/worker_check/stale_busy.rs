@@ -17,6 +17,7 @@ fn busy_marked(state: ActivityState, age: u64, pane: Option<&str>) -> WorkerObse
         activity: Some(state),
         activity_age_secs: age,
         auto_continue: true,
+        child: Default::default(),
     }
 }
 

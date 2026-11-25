@@ -166,6 +166,7 @@ impl Monitor {
             activity: activity.map(|mark| mark.state),
             activity_age_secs: activity.map_or(0, |mark| now_secs().saturating_sub(mark.at)),
             auto_continue: self.auto_continue,
+            child: worker.child,
         }
     }
 
@@ -268,7 +269,9 @@ impl Monitor {
             }
         }
         if self.auto_continue {
-            self.stall_tick(&running);
+            let live: Vec<RunningWorker> =
+                running.into_iter().filter(RunningWorker::is_live).collect();
+            self.stall_tick(&live);
         }
     }
 

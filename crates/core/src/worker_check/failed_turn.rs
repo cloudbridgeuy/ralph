@@ -14,6 +14,7 @@ fn failed_idle(auto_continue: bool) -> WorkerObservation {
         activity: Some(ActivityState::Failed),
         activity_age_secs: 0,
         auto_continue,
+        child: Default::default(),
     }
 }
 
