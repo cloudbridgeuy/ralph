@@ -503,9 +503,24 @@ fn store_workers_take_the_bare_id_from_the_id_tag() {
         vec![RunningWorker {
             id: "GUZ-1".into(),
             session: "ralph-my-proj-GUZ-1".into(),
-            kind: HarnessId::ClaudeTmux
+            kind: HarnessId::ClaudeTmux,
+            child: ChildState::Alive,
         }]
     );
+}
+
+#[test]
+fn live_ids_drops_an_exited_child() {
+    let worker = |id: &str, child| RunningWorker {
+        child,
+        ..RunningWorker::headless(id, HarnessId::Claude)
+    };
+    let workers = [
+        worker("alive", ChildState::Alive),
+        worker("exited", ChildState::Exited),
+        worker("unseen", ChildState::NotSeen),
+    ];
+    assert_eq!(live_ids(&workers), ["alive", "unseen"]);
 }
 
 #[test]
@@ -538,6 +553,7 @@ fn orphan_hint_lists_ready_ids_without_a_session() {
         id: "A".into(),
         session: "ralph-p-A".into(),
         kind: HarnessId::ClaudeTmux,
+        child: Default::default(),
     }];
     let ready = ["C".to_string(), "A".to_string(), "B".to_string()];
     let hint = orphan_hint(&ready, &running, &[], &[]).unwrap();
@@ -554,6 +570,7 @@ fn orphan_hint_skips_an_acp_alive_cursor_worker() {
             id: "claude-up".into(),
             session: "ralph-p-claude-up".into(),
             kind: HarnessId::ClaudeTmux,
+            child: Default::default(),
         },
         RunningWorker::headless("cursor-owned", HarnessId::Cursor),
     ];
@@ -616,6 +633,7 @@ fn opencode_workers_are_busy_while_their_session_is_active() {
         id: id.into(),
         session: format!("ralph-p-{id}"),
         kind,
+        child: Default::default(),
     };
     let workers = [
         worker("busy", HarnessId::Opencode),
@@ -651,6 +669,7 @@ fn a_sent_message_drops_a_report_status_but_keeps_other_statuses() {
         id: id.into(),
         session: format!("ralph-p-{id}"),
         kind,
+        child: Default::default(),
     };
     let workers = [
         worker("redone", HarnessId::ClaudeTmux),
@@ -683,6 +702,7 @@ fn a_pending_permission_overrides_a_report_and_counts_as_running() {
         id: "w".into(),
         session: "ralph-p-w".into(),
         kind: HarnessId::Cursor,
+        child: Default::default(),
     }];
     let seen = HashMap::from([("w".to_string(), "question".to_string())]);
     let blocked = HashSet::from(["w".to_string()]);

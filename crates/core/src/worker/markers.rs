@@ -55,6 +55,10 @@ pub fn parse_gone(text: &str) -> (Scope, String) {
     }
 }
 
+pub fn exit_marked(gone: Option<&str>) -> bool {
+    gone.is_some_and(|text| parse_gone(text).0 == Scope::Worker)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityState {
     Running,
@@ -209,6 +213,14 @@ mod tests {
             (Scope::Worker, "boom".into())
         );
         assert_eq!(parse_gone("server x\nboom\n").0, Scope::Worker);
+    }
+
+    #[test]
+    fn a_worker_scope_mark_is_an_exit() {
+        assert!(exit_marked(Some(&render_gone(&Scope::Worker, "boom"))));
+        let server = render_gone(&Scope::Server("pid 7".into()), "exited");
+        assert!(!exit_marked(Some(&server)));
+        assert!(!exit_marked(None));
     }
 
     #[test]

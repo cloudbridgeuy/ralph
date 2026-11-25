@@ -2,17 +2,18 @@ use crate::chat::monitor::{Monitor, POLL};
 use crate::cursor_owner::saved_workers;
 use crate::warn::warn_if_err;
 use crate::watches::locked;
-use crate::workers::{running_workers, SpawnArgs, Workers};
+use crate::workers::{has_exit_mark, running_workers, SpawnArgs, Workers};
+use ralph_core::chat_status::live_ids;
 use ralph_core::schedule::{Task, TaskStatus};
 use ralph_core::schedule_resume::{
-    finish_step, resume_failed_text, ChildState, FinishStep, Message, FINISH_TURN_MESSAGE,
+    finish_step, resume_failed_text, FinishStep, Message, FINISH_TURN_MESSAGE,
 };
 use ralph_core::schedule_worker::{
     alive_with_starting, chat_report, is_still_running, is_worker_task, plan_worker_tick,
     start_failure_text, timed_out_text, vanished_text, worker_brief, worker_deadline, worker_id,
     WorkerEnd, WorkerFire, SCHEDULED_HARNESS,
 };
-use ralph_core::worker::{gone_path, TargetRequest, Worker, WorkerId};
+use ralph_core::worker::{ChildState, TargetRequest, Worker, WorkerId};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -33,13 +34,6 @@ impl Drop for Starting {
     fn drop(&mut self) {
         locked(&self.0).retain(|id| id != &self.1);
     }
-}
-
-fn alive_worker_ids(store_dir: &Path) -> Vec<String> {
-    running_workers(store_dir)
-        .into_iter()
-        .map(|worker| worker.id)
-        .collect()
 }
 
 pub fn stored_workers(store_dir: &Path) -> Vec<Worker> {
@@ -63,7 +57,11 @@ pub fn tick_workers(monitor: &Monitor, starts: &mut Vec<std::thread::JoinHandle<
         .iter()
         .any(|task| is_worker_task(task) && task.status == TaskStatus::Running);
     let running = if any_running {
-        alive_worker_ids(&monitor.store_dir)
+        let live = live_ids(&running_workers(&monitor.store_dir));
+        if let Ok(pending) = monitor.inbox.peek() {
+            monitor.note_scheduled(&pending);
+        }
+        live
     } else {
         Vec::new()
     };
@@ -102,7 +100,7 @@ fn finish_lost_turns(monitor: &Monitor, running: &[String], now: chrono::DateTim
         let worker = worker_id(&task.id);
         let child = ChildState::observed(
             running.contains(&worker),
-            gone_path(&monitor.store_dir, &worker).exists(),
+            has_exit_mark(&monitor.store_dir, &worker),
         );
         match finish_step(turn, child, now) {
             FinishStep::Wait => return true,
@@ -250,7 +248,7 @@ mod tests {
     use ralph_core::program_status::Phase;
     use ralph_core::schedule::TaskKind;
     use ralph_core::schedule_resume::LostTurn;
-    use ralph_core::worker::SessionRef;
+    use ralph_core::worker::{gone_path, SessionRef};
     use std::collections::{HashMap, HashSet};
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;

@@ -311,7 +311,7 @@ impl Monitor {
         *known = pending.to_vec();
     }
 
-    fn note_scheduled(&self, reports: &[Report]) {
+    pub(super) fn note_scheduled(&self, reports: &[Report]) {
         let mut known = locked(&self.scheduled_reports);
         let fresh = new_scheduled_reports(&known, reports);
         known.extend(fresh);

@@ -132,6 +132,24 @@ pub const STORE_OPTION: &str = "@ralph_store";
 pub const ID_OPTION: &str = "@ralph_id";
 pub const SESSION_FORMAT: &str = "#{session_name}\t#{@ralph_store}\t#{@ralph_id}";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChildState {
+    NotSeen,
+    #[default]
+    Alive,
+    Exited,
+}
+
+impl ChildState {
+    pub fn observed(held: bool, exit_marked: bool) -> Self {
+        match (exit_marked, held) {
+            (true, _) => Self::Exited,
+            (false, true) => Self::Alive,
+            (false, false) => Self::NotSeen,
+        }
+    }
+}
+
 pub fn is_model_id(model: &str) -> bool {
     matches!(model.split_once('/'), Some((provider, name)) if !provider.is_empty() && !name.is_empty())
 }

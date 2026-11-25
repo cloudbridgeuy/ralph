@@ -1,6 +1,6 @@
 use crate::schedule::{Task, TaskStatus};
 use crate::schedule_worker::{is_worker_task, worker_deadline, worker_id, STARTUP_GRACE_SECS};
-use crate::worker::{branch_name, SessionRef, Worker, WorkerId, WorkerState};
+use crate::worker::{branch_name, ChildState, SessionRef, Worker, WorkerId, WorkerState};
 use chrono::{DateTime, Duration, Utc};
 
 pub const FINISH_TURN_MESSAGE: &str =
@@ -10,23 +10,6 @@ pub const FINISH_TURN_MESSAGE: &str =
 pub enum Message {
     Unsent,
     Sent,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChildState {
-    NotSeen,
-    Alive,
-    Exited,
-}
-
-impl ChildState {
-    pub fn observed(held: bool, exit_marked: bool) -> Self {
-        match (exit_marked, held) {
-            (true, _) => Self::Exited,
-            (false, true) => Self::Alive,
-            (false, false) => Self::NotSeen,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

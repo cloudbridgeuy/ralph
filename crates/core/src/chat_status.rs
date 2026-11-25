@@ -22,7 +22,7 @@ use crate::status_queue::QueueCell;
 use crate::watch_command::{format_left, parse_watch_args, time_left, WatchCommand};
 use crate::watch_store::SavedWatch;
 use crate::worker::{
-    opencode_session_id, same_store, tagged_sessions, HarnessId, Report, ReportStatus,
+    opencode_session_id, same_store, tagged_sessions, ChildState, HarnessId, Report, ReportStatus,
 };
 use crate::worker_costs::args::{parse_costs_args, CostsArgs};
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,8 @@ pub struct RunningWorker {
     pub session: String,
     #[serde(default)]
     pub kind: HarnessId,
+    #[serde(default)]
+    pub child: ChildState,
 }
 
 impl RunningWorker {
@@ -78,8 +80,17 @@ impl RunningWorker {
             id: id.to_string(),
             session: String::new(),
             kind,
+            child: ChildState::default(),
         }
     }
+}
+
+pub fn live_ids(workers: &[RunningWorker]) -> Vec<String> {
+    workers
+        .iter()
+        .filter(|worker| worker.child != ChildState::Exited)
+        .map(|worker| worker.id.clone())
+        .collect()
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -448,6 +459,7 @@ pub fn store_workers(tmux_sessions: &str, store: &str) -> Vec<RunningWorker> {
             id: session.id,
             session: session.name,
             kind: HarnessId::ClaudeTmux,
+            child: ChildState::Alive,
         })
         .collect();
     workers.sort_by(|a, b| a.id.cmp(&b.id));

@@ -1,4 +1,6 @@
 use super::*;
+use crate::chat_status::{live_ids, RunningWorker};
+use crate::worker::ChildState;
 
 #[test]
 fn a_scheduled_worker_runs_on_headless_claude() {
@@ -272,6 +274,35 @@ fn a_missing_harness_vanishes_only_after_the_startup_grace() {
     assert!(young.ended.is_empty());
     let old = plan_worker_tick(&tasks, &[], &[], utc("2026-01-01T09:01:00Z"), TICK);
     assert_eq!(old.ended[0].1, WorkerEnd::Vanished);
+}
+
+fn exited(id: &str) -> [RunningWorker; 1] {
+    [RunningWorker {
+        child: ChildState::Exited,
+        ..RunningWorker::headless(id, HarnessId::Claude)
+    }]
+}
+
+#[test]
+fn a_first_run_with_an_exited_child_vanishes_after_grace() {
+    let tasks = [running("a", "2026-01-01T09:00:00Z")];
+    let alive = live_ids(&exited("sched-a"));
+    let young = plan_worker_tick(&tasks, &[], &alive, utc("2026-01-01T09:00:59Z"), TICK);
+    assert!(young.ended.is_empty());
+    let old = plan_worker_tick(&tasks, &[], &alive, utc("2026-01-01T09:01:00Z"), TICK);
+    assert_eq!(
+        old.ended.first().map(|(_, end)| end),
+        Some(&WorkerEnd::Vanished)
+    );
+}
+
+#[test]
+fn a_done_report_beats_an_exit() {
+    let tasks = [running("a", "2026-01-01T09:00:00Z")];
+    let reports = [report("sched-a", "2026-01-01T09:50:00Z", "done")];
+    let alive = live_ids(&exited("sched-a"));
+    let plan = plan_worker_tick(&tasks, &reports, &alive, utc("2026-01-01T09:55:00Z"), TICK);
+    assert_eq!(plan.ended[0].1, WorkerEnd::Done);
 }
 
 #[test]
