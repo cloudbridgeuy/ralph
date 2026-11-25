@@ -189,7 +189,7 @@ impl Shared {
         for action in actions.into_iter().filter(performed) {
             match action {
                 Action::Start(text) => {
-                    fs::remove_file(&self.markers.gone).ok();
+                    self.heartbeat.clear_gone();
                     fs::remove_file(&self.markers.reported).ok();
                     *locked(&self.proc) = begin_start();
                     let turn = Arc::clone(self);
@@ -286,16 +286,6 @@ impl Shared {
         let reported = take_reported(&self.markers.reported);
         self.log
             .append("turn", print_end_note(exit, &end, reported).as_bytes());
-        self.drive(|turns| {
-            print_turn_signals(reported, end)
-                .into_iter()
-                .flat_map(|signal| turns.signal(signal, closing))
-                .collect()
-        });
-        if let Some(usage) = &usage {
-            let turn_id = locked(&self.snapshot).take();
-            self.record_usage(usage, turn_id);
-        }
         if gone && !closing {
             let reason = format!("{} -p exited without a result", CURSOR_AGENT.command);
             self.heartbeat.gone(&Scope::Worker, &reason);
@@ -306,6 +296,16 @@ impl Shared {
                     reason,
                 },
             );
+        }
+        self.drive(|turns| {
+            print_turn_signals(reported, end)
+                .into_iter()
+                .flat_map(|signal| turns.signal(signal, closing))
+                .collect()
+        });
+        if let Some(usage) = &usage {
+            let turn_id = locked(&self.snapshot).take();
+            self.record_usage(usage, turn_id);
         }
     }
 

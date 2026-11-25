@@ -78,6 +78,10 @@ impl Heartbeat {
         write_file(&self.gone, &render_gone(scope, reason)).ok();
     }
 
+    pub(crate) fn clear_gone(&self) {
+        fs::remove_file(&self.gone).ok();
+    }
+
     fn write(&self, at: u64, state: Option<ActivityState>) {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         let next = ActivityMark {
@@ -338,6 +342,17 @@ mod tests {
             fs::read_to_string(results.join("0001")).ok().as_deref(),
             Some("gone")
         );
+    }
+
+    #[test]
+    fn a_new_turn_clears_the_exit_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("gone").join("A");
+        let heartbeat = Heartbeat::new(dir.path().join("activity").join("A"), gone.clone());
+        heartbeat.gone(&Scope::Worker, "cursor-agent -p exited without a result");
+        assert!(gone.exists());
+        heartbeat.clear_gone();
+        assert!(!gone.exists());
     }
 
     #[test]
