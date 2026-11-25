@@ -118,11 +118,18 @@ pub fn vanished_claude(
         .collect()
 }
 
-pub fn rearm(state: HeadlessState, gone: bool) -> HeadlessState {
-    if !gone && matches!(state.liveness, Liveness::Dead { .. }) {
-        return HeadlessState::default();
+pub fn rearm(state: HeadlessState, mark: Option<&Scope>) -> HeadlessState {
+    match (&state.liveness, mark) {
+        (Liveness::Dead { .. }, None)
+        | (
+            Liveness::Dead {
+                scope: Scope::Server(_),
+                ..
+            },
+            Some(Scope::Worker),
+        ) => HeadlessState::default(),
+        _ => state,
     }
-    state
 }
 
 pub fn marker_state(
@@ -241,12 +248,19 @@ mod tests {
     #[test]
     fn rearm_resets_only_dead_state_without_a_marker() {
         let dead = dead_server_state(true);
-        assert_eq!(rearm(dead.clone(), false), HeadlessState::default());
-        assert_eq!(rearm(dead.clone(), true), dead);
+        assert_eq!(rearm(dead.clone(), None), HeadlessState::default());
+        let server = Scope::Server("pid 7".into());
+        assert_eq!(rearm(dead.clone(), Some(&server)), dead);
         let live = state(Phase::Running, 5);
-        assert_eq!(rearm(live.clone(), false), live);
+        assert_eq!(rearm(live.clone(), None), live);
         let (quiet, _) = liveness(&state(Phase::Running, 100), 400, 300);
-        assert_eq!(rearm(quiet.clone(), false), quiet);
+        assert_eq!(rearm(quiet.clone(), None), quiet);
+    }
+
+    #[test]
+    fn a_worker_mark_rearms_a_dead_server_state() {
+        let dead = dead_server_state(true);
+        assert_eq!(rearm(dead, Some(&Scope::Worker)), HeadlessState::default());
     }
 
     #[test]
@@ -256,7 +270,7 @@ mod tests {
             let (phase, events) = marker_state(Some("7 idle"), gone, false);
             let mut current = HeadlessState {
                 phase,
-                ..rearm(previous, gone.is_some())
+                ..rearm(previous, gone.map(|text| parse_gone(text).0).as_ref())
             };
             for event in &events {
                 current = feed(&current, event.clone());

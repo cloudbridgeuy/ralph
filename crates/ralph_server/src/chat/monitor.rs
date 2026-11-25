@@ -26,7 +26,7 @@ use ralph_core::schedule_resume::LostTurn;
 use ralph_core::schedule_worker::new_scheduled_reports;
 use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
-    marker_state, ready_path, rearm, reduce, render_gone, sent_path, unreported_path,
+    marker_state, parse_gone, ready_path, rearm, reduce, render_gone, sent_path, unreported_path,
     vanished_claude, waiting_path, ActivityMark, HarnessId, Report, Scope, READY_DIR,
 };
 use ralph_core::worker_check::{
@@ -191,9 +191,10 @@ impl Monitor {
             let gone = read(gone_path(&self.store_dir, id));
             let blocked = blocked_path(&self.store_dir, id).exists();
             let (phase, events) = marker_state(activity.as_deref(), gone.as_deref(), blocked);
+            let mark = gone.as_deref().map(|text| parse_gone(text).0);
             let mut current = rearm(
                 state.heartbeats.remove(id).unwrap_or_default(),
-                gone.is_some(),
+                mark.as_ref(),
             );
             current.phase = phase;
             for event in &events {

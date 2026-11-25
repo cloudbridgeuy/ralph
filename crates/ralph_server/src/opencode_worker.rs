@@ -12,7 +12,6 @@ use crate::worker_mcp::Inbox;
 use crate::worker_shell::{in_shell, worker_shell};
 use crate::workers::headless::{HeadlessHost, Heartbeat};
 use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
-use ralph_core::worker::Scope;
 use ralph_core::worker::{
     advance, decode_opencode_usage, descendants, hex_encode, opencode_failure_report,
     opencode_serve_command, opencode_server_log, opencode_server_record_path,
@@ -40,6 +39,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod marks;
 mod requests;
 mod session;
 mod verify;
@@ -481,17 +481,6 @@ impl OpencodeHost {
         }
     }
 
-    fn mark_gone(&self, label: &str, how: &str) {
-        if self.closed() {
-            return;
-        }
-        let scope = Scope::Server(label.to_string());
-        let reason = format!("{how}; see opencode-server.log");
-        for session in self.sessions().values() {
-            session.heartbeat.gone(&scope, &reason);
-        }
-    }
-
     fn snapshot_tree(&self) {
         if let Some(server) = self.server().as_mut() {
             server.snapshot();
@@ -792,6 +781,7 @@ impl OpencodeHost {
                         start_failures += 1;
                         if start_failures >= START_ATTEMPTS {
                             warn("giving up on the opencode server");
+                            self.mark_exited();
                             return;
                         }
                         thread::sleep(RECONNECT_DELAY);
