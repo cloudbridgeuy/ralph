@@ -4,7 +4,7 @@ use crate::permission_queue::post_denial;
 use crate::warn::warn;
 use crate::worker_events::Events;
 use crate::worker_mcp::Inbox;
-use crate::workers::has_exit_mark;
+use crate::workers::exit_scope;
 use crate::workers::headless::{
     deliver_to_worker, drain_queued, mark_prompt_lost, report_interrupt_gone, Heartbeat,
 };
@@ -215,7 +215,7 @@ impl OpencodeHost {
         opencode_queued_facts(verified.map(|verified| OpencodeSessionFacts {
             verified,
             server_up: self.api().is_some(),
-            exit_marked: has_exit_mark(&self.store_dir, id),
+            exit: exit_scope(&self.store_dir, id),
         }))
     }
 
@@ -379,7 +379,7 @@ impl OpencodeHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::worker::Effect;
+    use ralph_core::worker::{Effect, Scope};
 
     #[test]
     fn a_session_gone_at_send_with_no_reported_outcome_is_an_error() {
@@ -424,11 +424,11 @@ mod tests {
         write_file(&files.owner, "").unwrap();
         let host = OpencodeHost::new(store.path().to_path_buf());
         assert!(files.owner.exists());
-        assert!(has_exit_mark(store.path(), "A"));
+        assert_eq!(exit_scope(store.path(), "A"), Some(Scope::Worker));
         write_file(&files.close, "").unwrap();
         host.poll();
         assert!(!files.owner.exists());
-        assert!(!has_exit_mark(store.path(), "A"));
+        assert_eq!(exit_scope(store.path(), "A"), None);
     }
 
     #[test]

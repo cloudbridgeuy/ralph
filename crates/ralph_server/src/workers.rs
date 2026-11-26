@@ -14,9 +14,9 @@ use ralph_core::worker::{
     parse_interrupt_result, prompt_entry_name, ready_path, reply_event, resolve_worktree_dir,
     sent_path, session_name, session_owner, session_survived_kill, stop_step, tagged_sessions,
     uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base, ChildState,
-    CloseStep, ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner, Probe,
-    ReplyFacts, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT,
-    OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
+    CloseStep, ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner,
+    Ownership, Probe, ReplyFacts, Scope, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL,
+    HANDOFF_TIMEOUT, OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
 };
 use ralph_core::worker_check::pane_busy;
 use std::collections::HashSet;
@@ -728,15 +728,17 @@ pub fn running_workers(store_dir: &Path) -> Vec<RunningWorker> {
         .iter_mut()
         .filter(|worker| worker.kind != HarnessId::ClaudeTmux)
     {
-        worker.child = ChildState::observed(true, has_exit_mark(store_dir, &worker.id));
+        let exit = exit_scope(store_dir, &worker.id);
+        worker.child = ChildState::observed(Ownership::Held, exit.as_ref());
     }
     workers.sort_by(|a, b| a.id.cmp(&b.id));
     workers
 }
 
-pub(crate) fn has_exit_mark(store_dir: &Path, id: &str) -> bool {
+pub(crate) fn exit_scope(store_dir: &Path, id: &str) -> Option<Scope> {
     fs::read_to_string(gone_path(store_dir, id))
-        .is_ok_and(|text| ExitMark::parse(&text).ends_worker())
+        .ok()
+        .map(|text| ExitMark::parse(&text).scope)
 }
 
 pub fn capture_pane(session: &str) -> Option<String> {

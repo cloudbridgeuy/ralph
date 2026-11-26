@@ -172,18 +172,20 @@ pub fn orphan_exit_mark() -> ExitMark {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpencodeSessionFacts {
     pub verified: bool,
     pub server_up: bool,
-    pub exit_marked: bool,
+    pub exit: Option<Scope>,
 }
 
 pub fn opencode_queued_facts(session: Option<OpencodeSessionFacts>) -> QueuedFacts {
     let (worker, starting) = match session {
         None => (QueuedWorker::Absent, false),
         Some(facts) if facts.verified || facts.server_up => (QueuedWorker::Alive, false),
-        Some(facts) if facts.exit_marked => (QueuedWorker::Exited, false),
+        Some(facts) if facts.exit.as_ref().is_some_and(Scope::ends_worker) => {
+            (QueuedWorker::Exited, false)
+        }
         Some(_) => (QueuedWorker::Absent, true),
     };
     QueuedFacts {
@@ -218,16 +220,20 @@ mod tests {
 
     #[test]
     fn an_unverified_session_holds_its_queue_until_a_server_or_an_exit() {
-        let queued = |server_up, exit_marked| {
+        let queued = |server_up, exit| {
             queued_disposition(&opencode_queued_facts(Some(OpencodeSessionFacts {
                 verified: false,
                 server_up,
-                exit_marked,
+                exit,
             })))
         };
-        assert_eq!(queued(false, false), Queued::Hold);
-        assert_eq!(queued(false, true), Queued::Lost);
-        assert_eq!(queued(true, false), Queued::Deliver);
+        assert_eq!(queued(false, None), Queued::Hold);
+        assert_eq!(
+            queued(false, Some(Scope::Server("pid 7".into()))),
+            Queued::Hold
+        );
+        assert_eq!(queued(false, Some(Scope::Worker)), Queued::Lost);
+        assert_eq!(queued(true, None), Queued::Deliver);
     }
 
     #[test]

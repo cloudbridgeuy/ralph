@@ -140,12 +140,18 @@ pub enum ChildState {
     Exited,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ownership {
+    Held,
+    Unheld,
+}
+
 impl ChildState {
-    pub fn observed(held: bool, exit_marked: bool) -> Self {
-        match (exit_marked, held) {
+    pub fn observed(ownership: Ownership, exit: Option<&Scope>) -> Self {
+        match (exit.is_some_and(Scope::ends_worker), ownership) {
             (true, _) => Self::Exited,
-            (false, true) => Self::Alive,
-            (false, false) => Self::NotSeen,
+            (false, Ownership::Held) => Self::Alive,
+            (false, Ownership::Unheld) => Self::NotSeen,
         }
     }
 }

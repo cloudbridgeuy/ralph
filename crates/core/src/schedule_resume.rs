@@ -106,7 +106,7 @@ mod tests {
     use super::*;
     use crate::schedule::TaskKind;
     use crate::schedule_repeat::Repeat;
-    use crate::worker::HarnessId;
+    use crate::worker::{HarnessId, Ownership, Scope};
     use std::path::PathBuf;
 
     const RECORD: &str = "/store/claude-session/sched-a";
@@ -237,20 +237,22 @@ mod tests {
 
     #[test]
     fn an_exit_outranks_the_hold_on_a_worker() {
-        for (held, exit_marked, child) in [
-            (true, true, ChildState::Exited),
-            (false, true, ChildState::Exited),
-            (true, false, ChildState::Alive),
-            (false, false, ChildState::NotSeen),
+        let server = Scope::Server("pid 7".to_string());
+        for (ownership, exit, child) in [
+            (Ownership::Held, Some(&Scope::Worker), ChildState::Exited),
+            (Ownership::Unheld, Some(&Scope::Worker), ChildState::Exited),
+            (Ownership::Held, Some(&server), ChildState::Alive),
+            (Ownership::Held, None, ChildState::Alive),
+            (Ownership::Unheld, None, ChildState::NotSeen),
         ] {
-            assert_eq!(ChildState::observed(held, exit_marked), child);
+            assert_eq!(ChildState::observed(ownership, exit), child);
         }
     }
 
     #[test]
     fn a_resumed_child_that_exited_fails_the_turn_at_once() {
         for message in [Message::Unsent, Message::Sent] {
-            let child = ChildState::observed(true, true);
+            let child = ChildState::observed(Ownership::Held, Some(&Scope::Worker));
             assert_eq!(
                 finish_step(&turn(message), child, restarted()),
                 FinishStep::Fail

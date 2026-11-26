@@ -65,10 +65,6 @@ impl ExitMark {
             reason: reason.trim().to_string(),
         }
     }
-
-    pub fn ends_worker(&self) -> bool {
-        self.scope == Scope::Worker
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,9 +228,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_worker_scope_mark_ends_the_worker() {
-        assert!(mark(Scope::Worker, "boom").ends_worker());
-        assert!(!mark(Scope::Server("pid 7".into()), "exited").ends_worker());
+    fn only_a_worker_scope_ends_the_worker() {
+        assert!(Scope::Worker.ends_worker());
+        assert!(!Scope::Server("pid 7".into()).ends_worker());
     }
 
     #[test]

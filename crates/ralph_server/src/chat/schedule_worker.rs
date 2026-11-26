@@ -2,7 +2,7 @@ use crate::chat::monitor::{Monitor, POLL};
 use crate::cursor_owner::saved_workers;
 use crate::warn::warn_if_err;
 use crate::watches::locked;
-use crate::workers::{has_exit_mark, running_workers, SpawnArgs, Workers};
+use crate::workers::{exit_scope, running_workers, SpawnArgs, Workers};
 use ralph_core::chat_status::RunningWorker;
 use ralph_core::schedule::{Task, TaskStatus};
 use ralph_core::schedule_resume::{
@@ -13,7 +13,7 @@ use ralph_core::schedule_worker::{
     timed_out_text, vanished_text, worker_brief, worker_deadline, worker_id, EndInput, WorkerEnd,
     WorkerFire, SCHEDULED_HARNESS,
 };
-use ralph_core::worker::{ChildState, TargetRequest, Worker, WorkerId};
+use ralph_core::worker::{ChildState, Ownership, TargetRequest, Worker, WorkerId};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -116,12 +116,16 @@ fn finish_lost_turns(
             return false;
         };
         let worker = worker_id(&task.id);
-        let child = ChildState::observed(
-            running
-                .iter()
-                .any(|held| held.id == worker && held.is_live()),
-            has_exit_mark(&monitor.store_dir, &worker),
-        );
+        let held = running
+            .iter()
+            .any(|held| held.id == worker && held.is_live());
+        let ownership = if held {
+            Ownership::Held
+        } else {
+            Ownership::Unheld
+        };
+        let exit = exit_scope(&monitor.store_dir, &worker);
+        let child = ChildState::observed(ownership, exit.as_ref());
         match finish_step(turn, child, now) {
             FinishStep::Wait => return true,
             FinishStep::Send => match monitor.workers.nudge(&worker, FINISH_TURN_MESSAGE) {
