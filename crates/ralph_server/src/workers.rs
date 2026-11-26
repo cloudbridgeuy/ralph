@@ -735,7 +735,7 @@ pub fn running_workers(store_dir: &Path) -> Vec<RunningWorker> {
     workers
 }
 
-pub(crate) fn exit_scope(store_dir: &Path, id: &str) -> Option<Scope> {
+pub fn exit_scope(store_dir: &Path, id: &str) -> Option<Scope> {
     fs::read_to_string(gone_path(store_dir, id))
         .ok()
         .map(|text| ExitMark::parse(&text).scope)

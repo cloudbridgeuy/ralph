@@ -10,9 +10,9 @@ use ralph_core::wire::provider::{provider, ProviderId};
 use ralph_core::wire::view::Pricing;
 use ralph_core::worker::{
     activity_path, blocked_path, branch_name, decode_spawn_record, decode_status, decode_statuses,
-    gone_path, pending_requests, sent_path, spawn_record_path, status_path, unreported_path,
-    waiting_path, workers_log_path, worktree_for_branch, ActivityMark, HarnessId, Report,
-    StatusLine, Ticket, TicketKeys,
+    pending_requests, sent_path, spawn_record_path, status_path, unreported_path, waiting_path,
+    workers_log_path, worktree_for_branch, ActivityMark, HarnessId, Report, StatusLine, Ticket,
+    TicketKeys,
 };
 use ralph_core::worker_costs::args::CostsArgs;
 use ralph_core::worker_costs::views::{costs_by_view, Inputs};
@@ -27,7 +27,7 @@ use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::workers_remote::RemoteStatus;
 use ralph_server::config::{AppConfig, WorkersSection};
 use ralph_server::snapshot::{base_with, stdout_of, ORIGIN_HEAD_ARGS};
-use ralph_server::workers::running_workers;
+use ralph_server::workers::{exit_scope, running_workers};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -190,15 +190,16 @@ pub(super) fn tool_report(
 }
 
 fn markers(store: &Path, id: &str) -> Vec<&'static str> {
+    let ended = exit_scope(store, id).is_some_and(|scope| scope.ends_worker());
     [
-        ("blocked", blocked_path(store, id)),
-        ("waiting", waiting_path(store, id)),
-        ("unreported", unreported_path(store, id)),
-        ("sent", sent_path(store, id)),
-        ("gone", gone_path(store, id)),
+        ("blocked", blocked_path(store, id).exists()),
+        ("waiting", waiting_path(store, id).exists()),
+        ("unreported", unreported_path(store, id).exists()),
+        ("sent", sent_path(store, id).exists()),
+        ("gone", ended),
     ]
     .into_iter()
-    .filter(|(_, path)| path.exists())
+    .filter(|(_, set)| *set)
     .map(|(name, _)| name)
     .collect()
 }
@@ -412,7 +413,7 @@ mod tests {
     use crate::markdown::MarkdownTheme;
     use crate::render::text::render_prose;
     use chrono::{DateTime, Utc};
-    use ralph_core::worker::ChildState;
+    use ralph_core::worker::{gone_path, ChildState, ExitMark, Scope};
     use ralph_core::workers_view::{Head, Pr, PrState, Remote, Review, TicketRemote, TONE_MARKERS};
     use unicode_width::UnicodeWidthStr;
 
@@ -591,6 +592,21 @@ mod tests {
         );
         std::fs::write(&path, "garbage").unwrap();
         assert_eq!(spawn_ticket(dir.path(), "GUZ-1"), None);
+    }
+
+    #[test]
+    fn only_a_worker_scope_mark_shows_as_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mark = gone_path(dir.path(), "A");
+        std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+        let write = |scope| {
+            let reason = "exited".to_string();
+            std::fs::write(&mark, ExitMark { scope, reason }.render()).unwrap();
+        };
+        write(Scope::Server("pid 7".to_string()));
+        assert_eq!(markers(dir.path(), "A"), Vec::<&str>::new());
+        write(Scope::Worker);
+        assert_eq!(markers(dir.path(), "A"), ["gone"]);
     }
 
     #[test]
