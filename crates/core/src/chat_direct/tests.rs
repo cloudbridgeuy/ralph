@@ -13,19 +13,18 @@ fn direct(id: &str, text: &str) -> Direct {
     }
 }
 
-fn ids(ids: &[&str]) -> Vec<String> {
-    ids.iter().map(|id| id.to_string()).collect()
+fn workers(ids: &[&str]) -> Vec<WorkerState> {
+    ids.iter()
+        .map(|id| WorkerState {
+            id: id.to_string(),
+            state: "running".to_string(),
+        })
+        .collect()
 }
 
 fn status() -> Status {
     Status {
-        workers: ["GUZ-2", "GUZ-1", "w1"]
-            .iter()
-            .map(|id| WorkerState {
-                id: id.to_string(),
-                state: "running".to_string(),
-            })
-            .collect(),
+        workers: workers(&["GUZ-2", "GUZ-1", "w1"]),
         ..Status::default()
     }
 }
@@ -79,7 +78,7 @@ fn bare_at_routes_to_send() {
 
 #[test]
 fn empty_text_is_refused() {
-    let refusal = resolve_direct(direct("w1", ""), &ids(&["w1"]), |_| false).unwrap_err();
+    let refusal = resolve_direct(direct("w1", ""), &workers(&["w1"]), |_| false).unwrap_err();
     assert!(refusal.starts_with("@w1: "), "{refusal}");
     assert!(refusal.contains("text"), "{refusal}");
 }
@@ -87,14 +86,15 @@ fn empty_text_is_refused() {
 #[test]
 fn thread_report_id_is_refused() {
     let refusal =
-        resolve_direct(direct("thread:x", "hi"), &ids(&["thread:x"]), |_| false).unwrap_err();
+        resolve_direct(direct("thread:x", "hi"), &workers(&["thread:x"]), |_| false).unwrap_err();
     assert!(refusal.starts_with("@thread:x: "), "{refusal}");
     assert!(refusal.contains("digest"), "{refusal}");
 }
 
 #[test]
 fn unknown_id_lists_known_ids() {
-    let refusal = resolve_direct(direct("nope", "hi"), &ids(&["b", "a"]), |_| false).unwrap_err();
+    let refusal =
+        resolve_direct(direct("nope", "hi"), &workers(&["b", "a"]), |_| false).unwrap_err();
     assert!(refusal.starts_with("@nope: "), "{refusal}");
     assert!(refusal.contains("a, b"), "{refusal}");
     assert!(refusal.contains("@@"), "{refusal}");
@@ -104,11 +104,12 @@ fn unknown_id_lists_known_ids() {
 
 #[test]
 fn blocked_worker_is_refused() {
-    let refusal = resolve_direct(direct("w1", "hi"), &ids(&["w1"]), |id| id == "w1").unwrap_err();
+    let refusal =
+        resolve_direct(direct("w1", "hi"), &workers(&["w1"]), |id| id == "w1").unwrap_err();
     assert!(refusal.starts_with("@w1: "), "{refusal}");
     assert!(refusal.contains("permission"), "{refusal}");
     assert_eq!(
-        resolve_direct(direct("w1", "hi"), &ids(&["w1"]), |_| false),
+        resolve_direct(direct("w1", "hi"), &workers(&["w1"]), |_| false),
         Ok(direct("w1", "hi"))
     );
 }
@@ -122,6 +123,20 @@ fn completes_ids_after_at() {
     assert!(values("hi @GUZ").is_empty());
     let completion = direct_completions("@GU", 3, &status()).unwrap();
     assert_eq!(completion.span, 1..3);
+}
+
+#[test]
+fn a_gone_worker_is_not_completed_after_at() {
+    let mut status = status();
+    status.workers[0].state = "gone".to_string();
+    let completion = direct_completions("@", 1, &status).unwrap();
+    assert_eq!(completion.values, ["GUZ-1", "w1"]);
+    let refusal = resolve_direct(direct("nope", "hi"), &status.workers, |_| false).unwrap_err();
+    assert!(refusal.contains("running: GUZ-1, w1;"), "{refusal}");
+    assert_eq!(
+        resolve_direct(direct("GUZ-2", "hi"), &status.workers, |_| false),
+        Ok(direct("GUZ-2", "hi"))
+    );
 }
 
 #[test]

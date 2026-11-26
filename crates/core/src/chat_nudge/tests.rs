@@ -72,12 +72,17 @@ fn no_nudge_runs_mid_turn() {
     assert!(!Route::Nudge(send("GUZ-1", "hi")).runs_mid_turn());
 }
 
-fn ids(ids: &[&str]) -> Vec<String> {
-    ids.iter().map(|id| id.to_string()).collect()
+fn workers(ids: &[&str]) -> Vec<WorkerState> {
+    ids.iter()
+        .map(|id| WorkerState {
+            id: id.to_string(),
+            state: "running".to_string(),
+        })
+        .collect()
 }
 
 fn resolve(command: NudgeCommand, running: &[&str]) -> Result<(String, String), String> {
-    resolve_nudge(command, &ids(running), |_| false)
+    resolve_nudge(command, &workers(running), |_| false)
 }
 
 #[test]
@@ -125,15 +130,15 @@ fn a_blocked_worker_is_refused_when_auto_selected_or_named() {
     let blocked = |id: &str| id == "GUZ-1";
     let refusal = Err(failure_line(&blocked_refusal("GUZ-1")));
     assert_eq!(
-        resolve_nudge(NudgeCommand::Bare, &ids(&["GUZ-1"]), blocked),
+        resolve_nudge(NudgeCommand::Bare, &workers(&["GUZ-1"]), blocked),
         refusal
     );
     assert_eq!(
-        resolve_nudge(send("GUZ-1", "hi"), &ids(&["GUZ-1", "GUZ-2"]), blocked),
+        resolve_nudge(send("GUZ-1", "hi"), &workers(&["GUZ-1", "GUZ-2"]), blocked),
         refusal
     );
     assert_eq!(
-        resolve_nudge(send("GUZ-2", "hi"), &ids(&["GUZ-1", "GUZ-2"]), blocked),
+        resolve_nudge(send("GUZ-2", "hi"), &workers(&["GUZ-1", "GUZ-2"]), blocked),
         Ok(("GUZ-2".to_string(), "hi".to_string()))
     );
 }
@@ -181,5 +186,21 @@ fn a_merged_thread_report_cannot_be_nudged() {
     assert_eq!(
         resolve(send("thread:auth", "hi"), &[]),
         Err("thread:auth is a merged thread's digest, not a worker; there is nothing to reply to, nudge or close.".to_string())
+    );
+}
+
+#[test]
+fn a_gone_worker_is_not_completed_for_a_nudge() {
+    let mut status = status();
+    status.workers[0].state = "gone".to_string();
+    let completion = nudge_completions("/nudge ", 7, &status).unwrap();
+    assert_eq!(completion.values, ["GUZ-1", "w1"]);
+    assert_eq!(
+        resolve_nudge(NudgeCommand::Bare, &status.workers, |_| false),
+        Err("Usage: /nudge <id> [text]; running: GUZ-1, w1".to_string())
+    );
+    assert_eq!(
+        resolve_nudge(send("GUZ-2", "hi"), &status.workers, |_| false),
+        Ok(("GUZ-2".to_string(), "hi".to_string()))
     );
 }

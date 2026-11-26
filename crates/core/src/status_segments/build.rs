@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat_process::{cost_variants, process_variants};
-use crate::chat_status::ScheduleState;
+use crate::chat_status::{present_ids, ScheduleState};
 
 pub(super) const MODE_PRIORITY: u8 = 0;
 const NAME_PRIORITY: u8 = 1;
@@ -36,7 +36,7 @@ pub fn model_variants(resolved: Option<&str>, alias: Option<&str>) -> Vec<String
 }
 
 fn workers_variants(status: &Status) -> Vec<String> {
-    let count = status.workers.len();
+    let count = present_ids(&status.workers).len();
     let names = |with_state: bool| {
         let names: Vec<String> = status
             .workers
@@ -51,12 +51,11 @@ fn workers_variants(status: &Status) -> Vec<String> {
             .collect();
         format!("workers {}", names.join(", "))
     };
-    vec![
-        names(true),
-        names(false),
-        format!("{count} workers"),
-        format!("{count}w"),
-    ]
+    let mut variants = vec![names(true), names(false)];
+    if count > 0 {
+        variants.extend([format!("{count} workers"), format!("{count}w")]);
+    }
+    variants
 }
 
 fn watches_variants(status: &Status) -> Vec<String> {
@@ -330,6 +329,29 @@ mod tests {
         };
         let all = line(&none, 200);
         assert!(!all.contains("worker") && !all.contains("watch"));
+    }
+
+    #[test]
+    fn worker_counts_leave_out_gone_workers() {
+        let mut status = status();
+        status.workers[0].state = "gone".into();
+        assert_eq!(
+            workers_variants(&status),
+            [
+                "workers GUZ-416 gone, GUZ-417 question",
+                "workers GUZ-416, GUZ-417",
+                "1 workers",
+                "1w"
+            ]
+        );
+        status.workers[1].state = "gone".into();
+        assert_eq!(
+            workers_variants(&status),
+            [
+                "workers GUZ-416 gone, GUZ-417 gone",
+                "workers GUZ-416, GUZ-417"
+            ]
+        );
     }
 
     #[test]

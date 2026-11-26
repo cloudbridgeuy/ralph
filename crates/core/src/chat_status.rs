@@ -45,6 +45,10 @@ pub struct WorkerState {
 }
 
 impl WorkerState {
+    pub fn is_gone(&self) -> bool {
+        self.state == GONE_STATE
+    }
+
     pub fn is_blocked(&self) -> bool {
         self.state == PERMISSION_STATE
     }
@@ -52,6 +56,14 @@ impl WorkerState {
     pub fn is_running(&self) -> bool {
         [DEFAULT_STATE, BUSY_STATE, PERMISSION_STATE].contains(&self.state.as_str())
     }
+}
+
+pub fn present_ids(workers: &[WorkerState]) -> Vec<String> {
+    workers
+        .iter()
+        .filter(|worker| !worker.is_gone())
+        .map(|worker| worker.id.clone())
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
