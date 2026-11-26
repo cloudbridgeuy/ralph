@@ -1,5 +1,27 @@
 use crate::chat_status::Listed;
 use crate::chat_thread::{saved_records, ThreadName};
+use crate::worker::OwnerFacts;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreOwner {
+    pub entry: Listed,
+    pub facts: OwnerFacts,
+}
+
+pub fn counted_owners(listed: &[Listed], owners: Vec<StoreOwner>) -> Vec<Listed> {
+    let foreign = owners
+        .into_iter()
+        .filter(|owner| owner.facts.chat_alive || owner.facts.group_alive)
+        .map(|owner| owner.entry)
+        .filter(|entry| {
+            !listed
+                .iter()
+                .any(|known| known.id() == entry.id() && known.harness() == entry.harness())
+        });
+    let mut counted: Vec<Listed> = listed.iter().cloned().chain(foreign).collect();
+    counted.sort_by(|a, b| a.id().cmp(b.id()));
+    counted
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Guarded {
@@ -88,6 +110,35 @@ mod tests {
     fn a_session_with_an_invalid_id_tag_is_listed_as_unparsed() {
         let listed = store_workers("ralph-p-x\t/s\tbad_id\n", "/s");
         assert_eq!(listed, [Listed::headless("bad_id", HarnessId::ClaudeTmux)]);
+    }
+
+    fn owner(id: &str, chat_alive: bool, group_alive: bool) -> StoreOwner {
+        StoreOwner {
+            entry: Listed::headless(id, HarnessId::Claude),
+            facts: OwnerFacts {
+                chat_alive,
+                group_alive,
+                mine: false,
+            },
+        }
+    }
+
+    #[test]
+    fn a_foreign_owner_with_a_live_agent_is_counted() {
+        let listed = [Listed::headless("a", HarnessId::Claude)];
+        let owners = vec![
+            owner("w", false, true),
+            owner("bad_id", true, false),
+            owner("a", true, true),
+        ];
+        let counted = counted_owners(&listed, owners);
+        let ids: Vec<&str> = counted.iter().map(Listed::id).collect();
+        assert_eq!(ids, ["a", "bad_id", "w"]);
+    }
+
+    #[test]
+    fn a_dead_owner_is_not_counted() {
+        assert!(counted_owners(&[], vec![owner("w", false, false)]).is_empty());
     }
 
     #[test]

@@ -13,10 +13,10 @@ use ralph_core::worker::{
     interrupt_reply, legacy_base_unset_warning, lost_marker_name, opencode_close_handoff,
     parse_interrupt_result, prompt_entry_name, ready_path, reply_event, resolve_worktree_dir,
     sent_path, session_name, session_owner, session_survived_kill, stop_step, tagged_sessions,
-    uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base, ChildState,
-    CloseStep, ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner,
-    Ownership, Probe, ReplyFacts, Scope, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL,
-    HANDOFF_TIMEOUT, OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
+    uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base, CloseStep,
+    ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner, Probe,
+    ReplyFacts, Scope, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT,
+    OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
 };
 use ralph_core::worker_check::pane_busy;
 use std::collections::HashSet;
@@ -34,7 +34,9 @@ pub(crate) use guard::common_dir;
 pub mod headless;
 #[cfg(test)]
 mod interrupt_token_test;
+mod listing;
 mod reply;
+pub use listing::store_owners;
 pub use reply::answer_permission;
 mod spawn;
 mod target;
@@ -714,13 +716,8 @@ pub fn running_workers(store_dir: &Path) -> Vec<Listed> {
             .into_iter()
             .flat_map(|(ids, kind)| ids.into_iter().map(move |id| Listed::headless(&id, kind))),
     );
-    for worker in workers
-        .iter_mut()
-        .filter_map(Listed::worker_mut)
-        .filter(|worker| worker.kind != HarnessId::ClaudeTmux)
-    {
-        let exit = exit_scope(store_dir, worker.id.as_str());
-        worker.child = ChildState::observed(Ownership::Held, exit.as_ref());
+    for entry in &mut workers {
+        listing::observe_exit(store_dir, entry);
     }
     workers.sort_by(|a, b| a.id().cmp(b.id()));
     workers

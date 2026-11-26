@@ -219,8 +219,8 @@ Each message is quoted in its stable part. `<name>` is the thread. The checks ar
 | --- | --- | --- |
 | `store <path> is in use` | `ralph chat --thread <name>` found a chat that has the store open (`crates/core/src/chat_memory/claim.rs`). | Quit the other chat. |
 | `thread <name> is in use` | `pull`, `/thread pull`, `drop`, `/thread drop`, `park`, `/thread park`, `revive`, `/thread revive`, `merge`, `/thread merge` or `/thread open` found an open chat of the thread (`crates/ralph/src/chat/thread.rs`). | Quit the thread chat. |
-| `thread <name> has workers` | `drop` or `/thread drop` found a listed worker (`guard_check`); an exited headless worker counts. | Close the workers from the thread's chat. |
-| `thread <name> has running workers` | `park`, `/thread park`, `merge` or `/thread merge` found a running worker (`guard_check`); a headless worker whose process exited does not count. | Close the workers from the thread's chat. |
+| `thread <name> has workers` | `drop` or `/thread drop` found a listed worker or the running owner of another chat (`guard_check`); an exited headless worker counts. | Close the workers from the thread's chat. |
+| `thread <name> has running workers` | `park`, `/thread park`, `merge` or `/thread merge` found a running worker, one of another chat included (`guard_check`); a headless worker whose process exited does not count. | Close the workers from the thread's chat. |
 | `thread <name> has N saved watch` | `merge` found a saved watch or schedule (`guard_check`). | Stop it from the thread's chat. |
 | `thread <name> is merged into main` | You opened, forked, dropped, parked, revived, pulled or merged a merged thread (`merged_check`). | None. Read it with `history`. |
 | `thread <name> is parked` | You opened, forked or parked a parked thread (`open_check`). | Run `ralph thread revive <name>`. |

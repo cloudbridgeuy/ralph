@@ -211,7 +211,7 @@ pub fn saved_workers(store_dir: &Path) -> Vec<Worker> {
         .collect()
 }
 
-fn owner_facts(owner: &Path) -> Option<(Option<OwnerRecord>, OwnerFacts)> {
+pub(crate) fn owner_facts(owner: &Path) -> Option<(Option<OwnerRecord>, OwnerFacts)> {
     let text = fs::read_to_string(owner).ok()?;
     let record = OwnerRecord::parse(&text);
     let chat_alive = record.as_ref().is_some_and(holder_alive);

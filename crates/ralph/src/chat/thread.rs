@@ -8,10 +8,10 @@ use ralph_core::chat_status::{live_ids, Listed};
 pub use ralph_core::chat_thread::config_root;
 pub(super) use ralph_core::chat_thread::fork_of;
 use ralph_core::chat_thread::{
-    digest_with, drop_message, empty_list_message, guard_check, label_item, merge_prompt,
-    merged_check, merged_report, open_check, open_launch, pull_message, revive_check, view_block,
-    view_report, Guarded, Live, Merged, OpenLaunch, OpenSpawn, Parked, ThreadMeta, ThreadName,
-    THREADS_DIR, THREAD_FILE, VIEW_BLOCK_LINES,
+    counted_owners, digest_with, drop_message, empty_list_message, guard_check, label_item,
+    merge_prompt, merged_check, merged_report, open_check, open_launch, pull_message, revive_check,
+    view_block, view_report, Guarded, Live, Merged, OpenLaunch, OpenSpawn, Parked, ThreadMeta,
+    ThreadName, THREADS_DIR, THREAD_FILE, VIEW_BLOCK_LINES,
 };
 use ralph_core::chat_thread_cmd::{
     merge_posted_message, parked_message, revived_message, view_posted_message, OpenOpts,
@@ -26,7 +26,7 @@ use ralph_server::chat::memory::Store;
 use ralph_server::private_file::check_path;
 use ralph_server::schedule_store::ScheduleStore;
 use ralph_server::watch_store::WatchStore;
-use ralph_server::workers::{canonical_store, running_workers};
+use ralph_server::workers::{canonical_store, running_workers, store_owners};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -161,7 +161,7 @@ fn merge_with(
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     merged_check(name, &meta)?;
-    guard_check(name, Guarded::Merge, live(&dir, running))?;
+    guard_check(name, Guarded::Merge, thread_facts(&dir, running).live())?;
     let _claim = claim_closed(&dir, name)?;
     let failed = |e: io::Error| format!("could not merge thread {name}: {e}");
     let (entries, tree) = Store::new(dir.clone()).load().map_err(failed)?;
@@ -187,7 +187,7 @@ pub(super) fn merge_precheck(
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
     merged_check(name, &known_meta(&dir, name)?)?;
-    guard_check(name, Guarded::Merge, live(&dir, running))?;
+    guard_check(name, Guarded::Merge, thread_facts(&dir, running).live())?;
     claim_closed(&dir, name).map(drop)
 }
 
@@ -198,15 +198,29 @@ pub(super) fn drop_precheck(
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
     merged_check(name, &known_meta(&dir, name)?)?;
-    guard_check(name, Guarded::Drop, live(&dir, running))?;
+    guard_check(name, Guarded::Drop, thread_facts(&dir, running).live())?;
     claim_closed(&dir, name).map(drop)
 }
 
-fn live<'a>(dir: &Path, running: &'a [Listed]) -> Live<'a> {
+struct ThreadFacts {
+    workers: Vec<Listed>,
+    records: usize,
+}
+
+impl ThreadFacts {
+    fn live(&self) -> Live<'_> {
+        Live {
+            workers: &self.workers,
+            records: self.records,
+        }
+    }
+}
+
+fn thread_facts(dir: &Path, listed: &[Listed]) -> ThreadFacts {
     let records = WatchStore::new(dir.join(WATCHES_DIR)).load_all().len()
         + ScheduleStore::new(dir.join(SCHEDULE_DIR)).load_all().len();
-    Live {
-        workers: running,
+    ThreadFacts {
+        workers: counted_owners(listed, store_owners(dir)),
         records,
     }
 }
@@ -300,19 +314,19 @@ pub fn drop_thread(main: &Path, name: &ThreadName, running: &[Listed]) -> Result
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     merged_check(name, &meta)?;
-    let live = live(&dir, running);
-    guard_check(name, Guarded::Drop, live)?;
+    let facts = thread_facts(&dir, running);
+    guard_check(name, Guarded::Drop, facts.live())?;
     let _claim = claim_closed(&dir, name)?;
     fs::remove_dir_all(&dir).map_err(|e| format!("could not drop thread {name}: {e}"))?;
     tombstone::record_drop(main, name, &meta);
-    Ok(drop_message(name, live.records))
+    Ok(drop_message(name, facts.records))
 }
 
 pub fn park_thread(main: &Path, name: &ThreadName, running: &[Listed]) -> Result<(), String> {
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     open_check(name, &meta)?;
-    guard_check(name, Guarded::Park, live(&dir, running))?;
+    guard_check(name, Guarded::Park, thread_facts(&dir, running).live())?;
     let _claim = claim_closed(&dir, name)?;
     let parked = Some(Parked {
         at: chrono::Utc::now().to_rfc3339(),
@@ -822,7 +836,7 @@ mod tests {
         save_records(&dir);
         park_thread(&main, &auth, &[]).unwrap();
         revive_thread(&main, &auth).unwrap();
-        assert_eq!(live(&dir, &[]).records, 2);
+        assert_eq!(thread_facts(&dir, &[]).records, 2);
         assert_eq!(
             drop_thread(&main, &auth, &[]).unwrap(),
             "dropped thread auth and its 2 saved watches or schedules"
