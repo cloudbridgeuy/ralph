@@ -103,12 +103,75 @@ impl RunningWorker {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawId(String);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listed {
+    Worker(RunningWorker),
+    Unparsed { raw: RawId, harness: HarnessId },
+}
+
+impl Listed {
+    pub fn headless(raw: &str, harness: HarnessId) -> Self {
+        Self::read(raw, harness, |id| RunningWorker::headless(id, harness))
+    }
+
+    fn read(raw: &str, harness: HarnessId, worker: impl FnOnce(WorkerId) -> RunningWorker) -> Self {
+        match WorkerId::parse(raw) {
+            Ok(id) => Self::Worker(worker(id)),
+            Err(_) => Self::Unparsed {
+                raw: RawId(raw.to_string()),
+                harness,
+            },
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Worker(worker) => worker.id.as_str(),
+            Self::Unparsed { raw, .. } => &raw.0,
+        }
+    }
+
+    pub fn worker(&self) -> Option<&RunningWorker> {
+        match self {
+            Self::Worker(worker) => Some(worker),
+            Self::Unparsed { .. } => None,
+        }
+    }
+
+    pub fn worker_mut(&mut self) -> Option<&mut RunningWorker> {
+        match self {
+            Self::Worker(worker) => Some(worker),
+            Self::Unparsed { .. } => None,
+        }
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.worker().is_none_or(RunningWorker::is_live)
+    }
+}
+
+pub fn parsed_workers(listed: Vec<Listed>) -> Vec<RunningWorker> {
+    listed
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Listed::Worker(worker) => Some(worker),
+            Listed::Unparsed { .. } => None,
+        })
+        .collect()
+}
+
 pub fn live_workers(workers: &[RunningWorker]) -> impl Iterator<Item = &RunningWorker> {
     workers.iter().filter(|worker| worker.is_live())
 }
 
-pub fn live_ids(workers: &[RunningWorker]) -> Vec<WorkerId> {
-    live_workers(workers)
+pub fn live_ids(listed: &[Listed]) -> Vec<WorkerId> {
+    listed
+        .iter()
+        .filter_map(Listed::worker)
+        .filter(|worker| worker.is_live())
         .map(|worker| worker.id.clone())
         .collect()
 }
@@ -471,20 +534,20 @@ fn schedule_time(task: &Task, today: chrono::NaiveDate, offset: chrono::FixedOff
     }
 }
 
-pub fn store_workers(tmux_sessions: &str, store: &str) -> Vec<RunningWorker> {
-    let mut workers: Vec<RunningWorker> = tagged_sessions(tmux_sessions)
+pub fn store_workers(tmux_sessions: &str, store: &str) -> Vec<Listed> {
+    let mut workers: Vec<Listed> = tagged_sessions(tmux_sessions)
         .into_iter()
-        .filter(|session| same_store(&session.store, store))
-        .filter_map(|session| {
-            Some(RunningWorker {
-                id: WorkerId::parse(&session.id).ok()?,
+        .filter(|session| same_store(&session.store, store) && !session.id.is_empty())
+        .map(|session| {
+            Listed::read(&session.id, HarnessId::ClaudeTmux, |id| RunningWorker {
+                id,
                 session: session.name,
                 kind: HarnessId::ClaudeTmux,
                 child: ChildState::Alive,
             })
         })
         .collect();
-    workers.sort_by(|a, b| a.id.cmp(&b.id));
+    workers.sort_by(|a, b| a.id().cmp(b.id()));
     workers
 }
 

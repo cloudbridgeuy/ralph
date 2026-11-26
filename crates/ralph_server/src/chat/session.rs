@@ -33,7 +33,7 @@ use ralph_core::chat_process::UsageTail;
 use ralph_core::chat_send_it::{propose_prompt, usage, Limits, Seen, SendItCommand, Ticked};
 use ralph_core::chat_skills::{build_plugin_args, resolve_skills, ChatSkill, SkillSources};
 use ralph_core::chat_socket::system_prompt_path;
-use ralph_core::chat_status::{latest_states, RunningWorker, Status};
+use ralph_core::chat_status::{latest_states, parsed_workers, RunningWorker, Status};
 use ralph_core::program_status::Phase;
 use ralph_core::schedule_request::SCHEDULE_DIR;
 use ralph_core::worker::{Report, INBOX_DIR};
@@ -305,7 +305,7 @@ impl Session {
             .unwrap_or_default();
         last.extend(locked(&self.core.seen).clone());
         last.extend(latest_states(&self.core.inbox.peek().unwrap_or_default()));
-        (last, running_workers(&self.core.store_dir))
+        (last, parsed_workers(running_workers(&self.core.store_dir)))
     }
 }
 

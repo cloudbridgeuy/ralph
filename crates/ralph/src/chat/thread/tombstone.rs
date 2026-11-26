@@ -49,10 +49,10 @@ fn last_byte(file: &mut File) -> io::Result<Option<u8>> {
 mod tests {
     use super::separator;
     use crate::chat::thread::{drop_thread, ensure, open_names, rows, thread_dir};
-    use ralph_core::chat_status::RunningWorker;
+    use ralph_core::chat_status::Listed;
     use ralph_core::chat_thread::{ThreadName, THREADS_DIR};
     use ralph_core::chat_thread_log::{parse_tombstones, DROPPED_FILE};
-    use ralph_core::worker::{HarnessId, WorkerId};
+    use ralph_core::worker::HarnessId;
     use ralph_server::chat::memory::Store;
     use std::path::Path;
 
@@ -115,10 +115,7 @@ mod tests {
         assert!(drop_thread(
             &main,
             &name("auth"),
-            &[RunningWorker::headless(
-                WorkerId::parse("w1").unwrap(),
-                HarnessId::Claude
-            )]
+            &[Listed::headless("w1", HarnessId::Claude)]
         )
         .is_err());
         let held = Store::new(thread_dir(&main, &name("auth")))

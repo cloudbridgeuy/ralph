@@ -17,7 +17,8 @@ use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_memory::entries_to_shift;
 use ralph_core::chat_process::{process_cell, process_usage, ProcessEnv, ProcessUsage, UsageTail};
 use ralph_core::chat_status::{
-    latest_states, schedule_states, watch_states, worker_states, RunningWorker, Status,
+    latest_states, parsed_workers, schedule_states, watch_states, worker_states, RunningWorker,
+    Status,
 };
 use ralph_core::chat_thread_auto::split_close_reports;
 use ralph_core::inbox::Selection;
@@ -269,7 +270,7 @@ impl Monitor {
     }
 
     pub fn check(&self) {
-        let running = running_workers(&self.store_dir);
+        let running = parsed_workers(running_workers(&self.store_dir));
         let (actions, alerts) = {
             let mut state = locked(&self.check);
             let observations: Vec<WorkerObservation> = running
@@ -378,7 +379,7 @@ impl Monitor {
             seen.extend(latest_states(&pending));
             seen.clone()
         };
-        let running = running_workers(&self.store_dir);
+        let running = parsed_workers(running_workers(&self.store_dir));
         let active = {
             let mut active = locked(&self.active);
             if with_memory {

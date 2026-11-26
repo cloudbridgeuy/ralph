@@ -66,7 +66,7 @@ use ralph_core::chat_close::LoopExit;
 use ralph_core::chat_draft::editor_argv;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_memory::store_in_use_message;
-use ralph_core::chat_status::orphan_hint;
+use ralph_core::chat_status::{orphan_hint, parsed_workers};
 use ralph_core::chat_switch::SwitchArgv;
 use ralph_core::claude_leftovers::claude_dir;
 use ralph_core::inbox_alert::AlertConfig;
@@ -249,7 +249,7 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
     let _term_clear = ClearOnDrop(Arc::clone(&term));
     let turn = &session.turn;
     monitor.refresh(true);
-    let running = running_workers(&monitor.store_dir);
+    let running = parsed_workers(running_workers(&monitor.store_dir));
     if let Some(hint) = orphan_hint(
         &ready_ids(&monitor.store_dir),
         &running,

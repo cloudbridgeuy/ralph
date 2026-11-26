@@ -4,7 +4,7 @@ use crate::cli::{ThreadArgs, ThreadCommand, MERGE_TIMEOUT_SECS};
 use crate::{run_curator, Curator};
 use ralph_core::chat::VIEW_LINES;
 use ralph_core::chat_memory::{view, CallSite, Entry, Tree};
-use ralph_core::chat_status::{live_ids, RunningWorker};
+use ralph_core::chat_status::{live_ids, Listed};
 pub use ralph_core::chat_thread::config_root;
 pub(super) use ralph_core::chat_thread::fork_of;
 use ralph_core::chat_thread::{
@@ -92,7 +92,7 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-pub(crate) fn thread_workers(main: &Path, name: &ThreadName) -> Vec<RunningWorker> {
+pub(crate) fn thread_workers(main: &Path, name: &ThreadName) -> Vec<Listed> {
     running_workers(&canonical_store(thread_dir(main, name)))
 }
 
@@ -131,7 +131,7 @@ fn write_meta(dir: &Path, meta: &ThreadMeta) -> io::Result<()> {
 pub fn merge_thread(
     main: &Path,
     name: &ThreadName,
-    running: &[RunningWorker],
+    running: &[Listed],
     curate: &mut impl FnMut(&str) -> Result<String, String>,
 ) -> Result<String, String> {
     merge_with(main, name, running, |meta, entries, tree, at| {
@@ -145,11 +145,7 @@ pub fn merge_thread(
     })
 }
 
-pub fn view_thread(
-    main: &Path,
-    name: &ThreadName,
-    running: &[RunningWorker],
-) -> Result<String, String> {
+pub fn view_thread(main: &Path, name: &ThreadName, running: &[Listed]) -> Result<String, String> {
     merge_with(main, name, running, |meta, entries, tree, at| {
         let block = view_block(name, meta.base, &view(entries, tree, VIEW_BLOCK_LINES))?;
         Ok(view_report(name, &block, at))
@@ -159,7 +155,7 @@ pub fn view_thread(
 fn merge_with(
     main: &Path,
     name: &ThreadName,
-    running: &[RunningWorker],
+    running: &[Listed],
     report: impl FnOnce(&ThreadMeta, &[Entry], &Tree, &str) -> Result<Report, String>,
 ) -> Result<String, String> {
     let dir = thread_dir(main, name);
@@ -187,7 +183,7 @@ fn merge_with(
 pub(super) fn merge_precheck(
     main: &Path,
     name: &ThreadName,
-    running: &[RunningWorker],
+    running: &[Listed],
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
     merged_check(name, &known_meta(&dir, name)?)?;
@@ -198,7 +194,7 @@ pub(super) fn merge_precheck(
 pub(super) fn drop_precheck(
     main: &Path,
     name: &ThreadName,
-    running: &[RunningWorker],
+    running: &[Listed],
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
     merged_check(name, &known_meta(&dir, name)?)?;
@@ -206,7 +202,7 @@ pub(super) fn drop_precheck(
     claim_closed(&dir, name).map(drop)
 }
 
-fn live<'a>(dir: &Path, running: &'a [RunningWorker]) -> Live<'a> {
+fn live<'a>(dir: &Path, running: &'a [Listed]) -> Live<'a> {
     let records = WatchStore::new(dir.join(WATCHES_DIR)).load_all().len()
         + ScheduleStore::new(dir.join(SCHEDULE_DIR)).load_all().len();
     Live {
@@ -300,11 +296,7 @@ pub fn open_names(main: &Path) -> Vec<String> {
         .collect()
 }
 
-pub fn drop_thread(
-    main: &Path,
-    name: &ThreadName,
-    running: &[RunningWorker],
-) -> Result<String, String> {
+pub fn drop_thread(main: &Path, name: &ThreadName, running: &[Listed]) -> Result<String, String> {
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     merged_check(name, &meta)?;
@@ -316,11 +308,7 @@ pub fn drop_thread(
     Ok(drop_message(name, live.records))
 }
 
-pub fn park_thread(
-    main: &Path,
-    name: &ThreadName,
-    running: &[RunningWorker],
-) -> Result<(), String> {
+pub fn park_thread(main: &Path, name: &ThreadName, running: &[Listed]) -> Result<(), String> {
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     open_check(name, &meta)?;
@@ -373,8 +361,8 @@ mod tests {
     use ralph_core::schedule::{Task, TaskKind, TaskStatus};
     use ralph_core::watch::WatchKind;
     use ralph_core::watch_store::SavedWatch;
+    use ralph_core::worker::HarnessId;
     use ralph_core::worker::INBOX_DIR;
-    use ralph_core::worker::{HarnessId, WorkerId};
     use ralph_server::chat::fork::fork_view;
     use ralph_server::worker_mcp::Inbox;
     use serde_json::json;
@@ -537,10 +525,7 @@ mod tests {
         assert!(drop_thread(
             &main,
             &name("auth"),
-            &[RunningWorker::headless(
-                WorkerId::parse("w1").unwrap(),
-                HarnessId::Claude
-            )]
+            &[Listed::headless("w1", HarnessId::Claude)]
         )
         .unwrap_err()
         .contains("has workers (w1)"));
@@ -604,10 +589,7 @@ mod tests {
         let busy = merge_thread(
             &main,
             &auth,
-            &[RunningWorker::headless(
-                WorkerId::parse("w1").unwrap(),
-                HarnessId::Claude,
-            )],
+            &[Listed::headless("w1", HarnessId::Claude)],
             &mut digest("x #auth:0"),
         );
         assert!(busy.unwrap_err().contains("running workers (w1)"));
@@ -646,14 +628,7 @@ mod tests {
     fn a_refused_park_changes_nothing() {
         let (_root, main, dir) = forked();
         let auth = name("auth");
-        let busy = park_thread(
-            &main,
-            &auth,
-            &[RunningWorker::headless(
-                WorkerId::parse("w1").unwrap(),
-                HarnessId::Claude,
-            )],
-        );
+        let busy = park_thread(&main, &auth, &[Listed::headless("w1", HarnessId::Claude)]);
         assert!(busy.unwrap_err().contains("running workers (w1)"));
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
         assert!(park_thread(&main, &auth, &[])
@@ -790,15 +765,8 @@ mod tests {
     fn view_refuses_like_merge_before_writing() {
         let (_root, main, dir) = forked();
         let auth = name("auth");
-        let busy = view_thread(
-            &main,
-            &auth,
-            &[RunningWorker::headless(
-                WorkerId::parse("w1").unwrap(),
-                HarnessId::Claude,
-            )],
-        )
-        .unwrap_err();
+        let busy =
+            view_thread(&main, &auth, &[Listed::headless("w1", HarnessId::Claude)]).unwrap_err();
         assert!(busy.contains("running workers (w1)"), "{busy}");
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
         let open = view_thread(&main, &auth, &[]).unwrap_err();

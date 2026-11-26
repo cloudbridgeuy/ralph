@@ -1,4 +1,4 @@
-use crate::chat_status::{live_workers, RunningWorker};
+use crate::chat_status::Listed;
 use crate::chat_thread::{open_check, ThreadMeta, ThreadName};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -37,9 +37,11 @@ pub fn switch_decision(
     }
 }
 
-pub fn switch_blockers(workers: &[RunningWorker], watches: &[String]) -> Result<(), String> {
-    let running: Vec<&str> = live_workers(workers)
-        .map(|worker| worker.id.as_str())
+pub fn switch_blockers(workers: &[Listed], watches: &[String]) -> Result<(), String> {
+    let running: Vec<&str> = workers
+        .iter()
+        .filter(|entry| entry.is_live())
+        .map(Listed::id)
         .collect();
     if !running.is_empty() {
         return Err(format!(
@@ -93,6 +95,7 @@ pub fn switch_argv(opts: &SwitchArgv, target: &SwitchTarget) -> Vec<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat_status::RunningWorker;
     use crate::chat_thread::{Merged, Parked, ThreadMeta, ThreadName};
     use crate::worker::{ChildState, HarnessId, WorkerId};
     use std::ffi::OsString;
@@ -220,7 +223,8 @@ mod tests {
             },
             RunningWorker::headless(WorkerId::parse("w1").unwrap(), HarnessId::Claude),
             RunningWorker::headless(WorkerId::parse("w2").unwrap(), HarnessId::Claude),
-        ];
+        ]
+        .map(Listed::Worker);
         let watches = vec!["k1".to_string()];
         assert_eq!(
             switch_blockers(&workers, &watches),

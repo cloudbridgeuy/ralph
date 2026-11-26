@@ -456,7 +456,7 @@ fn store_workers_keep_only_this_stores_sessions() {
     let ids = |store| -> Vec<String> {
         store_workers(listing, store)
             .into_iter()
-            .map(|worker| worker.id.to_string())
+            .map(|worker| worker.id().to_string())
             .collect()
     };
     assert_eq!(ids("/s"), vec!["A"]);
@@ -467,7 +467,7 @@ fn store_workers_keep_only_this_stores_sessions() {
 #[test]
 fn workers_come_from_prefixed_sessions_with_last_known_state() {
     let listing = "main\t/s\nralph-p-GUZ-2\t/s\tGUZ-2\nralph-p-GUZ-1\t/s\tGUZ-1\nralph-\t/s\t\n";
-    let workers = store_workers(listing, "/s");
+    let workers = parsed_workers(store_workers(listing, "/s"));
     let ids: Vec<&str> = workers.iter().map(|worker| worker.id.as_str()).collect();
     assert_eq!(ids, vec!["GUZ-1", "GUZ-2"]);
     let reports = [
@@ -500,12 +500,12 @@ fn store_workers_take_the_bare_id_from_the_id_tag() {
     let workers = store_workers("ralph-my-proj-GUZ-1\t/s\tGUZ-1\n", "/s");
     assert_eq!(
         workers,
-        vec![RunningWorker {
+        vec![Listed::Worker(RunningWorker {
             id: WorkerId::parse("GUZ-1").unwrap(),
             session: "ralph-my-proj-GUZ-1".into(),
             kind: HarnessId::ClaudeTmux,
             child: ChildState::Alive,
-        }]
+        })]
     );
 }
 
@@ -541,8 +541,9 @@ fn a_record_with_an_invalid_id_is_refused() {
 }
 
 #[test]
-fn a_session_with_an_invalid_id_tag_is_not_listed() {
-    assert!(store_workers("ralph-p-x\t/s\tbad_id\n", "/s").is_empty());
+fn a_session_with_an_invalid_id_tag_is_listed_as_unparsed() {
+    let listed = store_workers("ralph-p-x\t/s\tbad_id\n", "/s");
+    assert_eq!(listed, [Listed::headless("bad_id", HarnessId::ClaudeTmux)]);
 }
 
 #[test]

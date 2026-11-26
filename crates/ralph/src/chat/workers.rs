@@ -4,7 +4,9 @@ use crate::chat::prompt::screen_columns;
 use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::pill_style::PillStyle;
 use crate::render::{render_markdown, COLOR_OFF};
-use ralph_core::chat_status::{shown_state, RunningWorker, ShownState, WorkerState};
+use ralph_core::chat_status::{
+    parsed_workers, shown_state, RunningWorker, ShownState, WorkerState,
+};
 use ralph_core::wire::price::PriceOverride;
 use ralph_core::wire::provider::{provider, ProviderId};
 use ralph_core::wire::view::Pricing;
@@ -359,7 +361,7 @@ pub(super) fn costs(
 }
 
 pub(super) fn run(monitor: &Monitor, id: Option<&str>, display: &Display, remote: &RemoteStatus) {
-    let running = running_workers(&monitor.store_dir);
+    let running = parsed_workers(running_workers(&monitor.store_dir));
     let facts = facts(monitor);
     let now = chrono::Utc::now();
     let width = screen_columns();

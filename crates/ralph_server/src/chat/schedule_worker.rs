@@ -3,7 +3,7 @@ use crate::cursor_owner::saved_workers;
 use crate::warn::warn_if_err;
 use crate::watches::locked;
 use crate::workers::{exit_scope, running_workers, SpawnArgs, Workers};
-use ralph_core::chat_status::RunningWorker;
+use ralph_core::chat_status::{parsed_workers, RunningWorker};
 use ralph_core::schedule::{Task, TaskStatus};
 use ralph_core::schedule_resume::{
     finish_step, resume_failed_text, FinishStep, Message, FINISH_TURN_MESSAGE,
@@ -37,7 +37,7 @@ impl Drop for Starting {
 }
 
 pub fn stored_workers(store_dir: &Path) -> Vec<Worker> {
-    running_workers(store_dir)
+    parsed_workers(running_workers(store_dir))
         .into_iter()
         .map(|worker| Worker::running(worker.id, worker.kind))
         .chain(saved_workers(store_dir))
@@ -54,7 +54,7 @@ pub fn tick_workers(monitor: &Monitor, starts: &mut Vec<std::thread::JoinHandle<
         .iter()
         .any(|task| is_worker_task(task) && task.status == TaskStatus::Running);
     let running = if any_running {
-        let running = running_workers(&monitor.store_dir);
+        let running = parsed_workers(running_workers(&monitor.store_dir));
         monitor
             .scheduled_reports
             .ingest(|| monitor.inbox.peek())

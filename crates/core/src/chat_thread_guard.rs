@@ -1,4 +1,4 @@
-use crate::chat_status::{live_workers, RunningWorker};
+use crate::chat_status::Listed;
 use crate::chat_thread::{saved_records, ThreadName};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,17 +10,23 @@ pub enum Guarded {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Live<'a> {
-    pub workers: &'a [RunningWorker],
+    pub workers: &'a [Listed],
     pub records: usize,
 }
 
 pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), String> {
-    let (noun, holding): (&str, Vec<&RunningWorker>) = match verb {
+    let (noun, holding): (&str, Vec<&Listed>) = match verb {
         Guarded::Drop => ("workers", live.workers.iter().collect()),
-        Guarded::Merge | Guarded::Park => ("running workers", live_workers(live.workers).collect()),
+        Guarded::Merge | Guarded::Park => (
+            "running workers",
+            live.workers
+                .iter()
+                .filter(|entry| entry.is_live())
+                .collect(),
+        ),
     };
     if !holding.is_empty() {
-        let ids: Vec<&str> = holding.iter().map(|worker| worker.id.as_str()).collect();
+        let ids: Vec<&str> = holding.iter().map(|entry| entry.id()).collect();
         return Err(format!(
             "thread {name} has {noun} ({}); close them from thread {name}'s chat first.",
             ids.join(", ")
@@ -39,7 +45,8 @@ pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat_status::live_ids;
+    use crate::chat_status::{live_ids, RunningWorker};
+    use crate::chat_switch::switch_blockers;
     use crate::worker::{ChildState, HarnessId, WorkerId};
 
     #[test]
@@ -53,9 +60,28 @@ mod tests {
             worker("exited", ChildState::Exited),
             worker("unseen", ChildState::NotSeen),
         ];
-        let live = live_ids(&workers);
+        let live = live_ids(&workers.map(Listed::Worker));
         let ids: Vec<&str> = live.iter().map(WorkerId::as_str).collect();
         assert_eq!(ids, ["alive", "unseen"]);
+    }
+
+    #[test]
+    fn the_gates_refuse_for_a_live_worker_whose_id_does_not_parse() {
+        let workers = [Listed::headless("bad_id", HarnessId::Claude)];
+        assert!(live_ids(&workers).is_empty());
+        assert_eq!(
+            switch_blockers(&workers, &[]),
+            Err("workers are running (bad_id); close them before you switch.".to_string())
+        );
+        let auth = ThreadName::parse("auth").unwrap();
+        for verb in [Guarded::Drop, Guarded::Merge, Guarded::Park] {
+            let live = Live {
+                workers: &workers,
+                records: 0,
+            };
+            let refusal = guard_check(&auth, verb, live).map_err(|text| text.contains("(bad_id)"));
+            assert_eq!(refusal, Err(true), "{verb:?}");
+        }
     }
 
     #[test]
@@ -67,9 +93,10 @@ mod tests {
         };
         let live_worker =
             |id| RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Claude);
-        let workers = [exited.clone(), live_worker("w1"), live_worker("w2")];
+        let workers = [exited.clone(), live_worker("w1"), live_worker("w2")].map(Listed::Worker);
+        let ended = [Listed::Worker(exited)];
         let idle = Live {
-            workers: std::slice::from_ref(&exited),
+            workers: &ended,
             records: 0,
         };
         let busy = Live {

@@ -3,6 +3,7 @@ use crate::config::{load_for_chat, ChatLoad};
 use crate::signal;
 use ralph_core::chat::{CustomPrompt, ReplyImages};
 use ralph_core::chat_process::{run_id, SessionKey};
+use ralph_core::chat_status::parsed_workers;
 use ralph_core::snapshot::snapshots_enabled;
 use ralph_core::turn_event::TurnSink;
 use ralph_core::worker::ATTACHMENTS_DIR;
@@ -144,7 +145,7 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
         move || {
             crate::chat::workers::tool_report(
                 &store,
-                &running_workers(&monitor.store_dir),
+                &parsed_workers(running_workers(&monitor.store_dir)),
                 &monitor.status().workers,
                 monitor.inbox.peek().ok().as_deref(),
                 chrono::Utc::now(),

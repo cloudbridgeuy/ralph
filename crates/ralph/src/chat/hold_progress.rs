@@ -3,7 +3,7 @@ use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_hold_progress::{
     hold_state, last_hint, lines, rebase_progress, redraw, HoldProgress, HoldState,
 };
-use ralph_core::chat_status::RunningWorker;
+use ralph_core::chat_status::{parsed_workers, RunningWorker};
 use ralph_core::worker::{
     activity_path, branch_name, worktree_for_branch, ActivityMark, HarnessId,
 };
@@ -141,7 +141,7 @@ fn gather(
     filter: &HoldFilter,
     config: &Result<AppConfig, String>,
 ) -> Vec<HoldProgress> {
-    let running = running_workers(store_dir);
+    let running = parsed_workers(running_workers(store_dir));
     let HoldState::Holding(held) = hold_state(filter, &running) else {
         return Vec::new();
     };
