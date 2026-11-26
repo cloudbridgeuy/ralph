@@ -26,8 +26,8 @@ use ralph_core::program_status::{self, report_for, Phase};
 use ralph_core::schedule_resume::LostTurn;
 use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
-    marker_state, parse_gone, ready_path, rearm, reduce, render_gone, sent_path, unreported_path,
-    vanished_claude, waiting_path, ActivityMark, HarnessId, Report, Scope, READY_DIR,
+    marker_state, ready_path, rearm, reduce, sent_path, unreported_path, vanished_claude,
+    waiting_path, ActivityMark, ExitMark, HarnessId, Report, Scope, READY_DIR,
 };
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, CHECK_STATUS,
@@ -193,7 +193,7 @@ impl Monitor {
             let gone = read(gone_path(&self.store_dir, id));
             let blocked = blocked_path(&self.store_dir, id).exists();
             let (phase, events) = marker_state(activity.as_deref(), gone.as_deref(), blocked);
-            let mark = gone.as_deref().map(|text| parse_gone(text).0);
+            let mark = gone.as_deref().map(|text| ExitMark::parse(text).scope);
             let mut current = rearm(
                 state.heartbeats.remove(id).unwrap_or_default(),
                 mark.as_ref(),
@@ -232,10 +232,11 @@ impl Monitor {
                 .map(|worker| worker.id.clone())
                 .collect();
             for id in vanished_claude(&state.claude_alive, &alive, &ready_ids(&self.store_dir)) {
-                let marked = write_file(
-                    &gone_path(&self.store_dir, &id),
-                    &render_gone(&Scope::Worker, "tmux session ended"),
-                );
+                let ended = ExitMark {
+                    scope: Scope::Worker,
+                    reason: "tmux session ended".to_string(),
+                };
+                let marked = write_file(&gone_path(&self.store_dir, &id), &ended.render());
                 warn_if_err(marked, format!("marking worker {id} gone"));
                 state.claude_dead.insert(id);
             }

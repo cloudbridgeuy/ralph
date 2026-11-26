@@ -9,8 +9,8 @@ use crate::opencode_worker::OpencodeHost;
 use crate::warn::warn;
 use crate::watches::Watches;
 use ralph_core::worker::{
-    lost_marker_name, queued_disposition, render_gone, ActivityMark, ActivityState,
-    InterruptOutcome, Queued, QueuedFacts, QueuedOwner, Scope,
+    lost_marker_name, queued_disposition, ActivityMark, ActivityState, ExitMark, InterruptOutcome,
+    Queued, QueuedFacts, QueuedOwner, Scope,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -75,7 +75,11 @@ impl Heartbeat {
     }
 
     pub(crate) fn gone(&self, scope: &Scope, reason: &str) {
-        write_file(&self.gone, &render_gone(scope, reason)).ok();
+        let mark = ExitMark {
+            scope: scope.clone(),
+            reason: reason.to_string(),
+        };
+        write_file(&self.gone, &mark.render()).ok();
     }
 
     pub(crate) fn clear_gone(&self) {

@@ -1,5 +1,5 @@
 use super::{HeadlessState, Liveness, Phase, Scope, WorkerEvent};
-use crate::worker::{parse_gone, ActivityMark};
+use crate::worker::{ActivityMark, ExitMark};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 
@@ -166,7 +166,7 @@ pub fn marker_state(
         .map(|mark| WorkerEvent::Activity { at: mark.at })
         .into_iter()
         .chain(gone.map(|text| {
-            let (scope, reason) = parse_gone(text);
+            let ExitMark { scope, reason } = ExitMark::parse(text);
             WorkerEvent::ProcessGone { scope, reason }
         }))
         .collect();
@@ -296,7 +296,10 @@ mod tests {
             let (phase, events) = marker_state(Some("7 idle"), gone, false);
             let mut current = HeadlessState {
                 phase,
-                ..rearm(previous, gone.map(|text| parse_gone(text).0).as_ref())
+                ..rearm(
+                    previous,
+                    gone.map(|text| ExitMark::parse(text).scope).as_ref(),
+                )
             };
             for event in &events {
                 current = feed(&current, event.clone());

@@ -38,25 +38,37 @@ pub fn gone_path(store: &Path, id: &str) -> PathBuf {
 
 const SERVER_GONE_PREFIX: &str = "scope server ";
 
-pub fn render_gone(scope: &Scope, reason: &str) -> String {
-    match scope {
-        Scope::Worker => reason.to_string(),
-        Scope::Server(name) => format!("{SERVER_GONE_PREFIX}{name}\n{reason}"),
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitMark {
+    pub scope: Scope,
+    pub reason: String,
 }
 
-pub fn parse_gone(text: &str) -> (Scope, String) {
-    let server = text
-        .split_once('\n')
-        .and_then(|(head, reason)| Some((head.strip_prefix(SERVER_GONE_PREFIX)?, reason)));
-    match server {
-        Some((name, reason)) => (Scope::Server(name.to_string()), reason.trim().to_string()),
-        None => (Scope::Worker, text.trim().to_string()),
+impl ExitMark {
+    pub fn render(&self) -> String {
+        match &self.scope {
+            Scope::Worker => self.reason.clone(),
+            Scope::Server(name) => format!("{SERVER_GONE_PREFIX}{name}\n{}", self.reason),
+        }
     }
-}
 
-pub fn exit_marked(gone: Option<&str>) -> bool {
-    gone.is_some_and(|text| parse_gone(text).0 == Scope::Worker)
+    pub fn parse(text: &str) -> Self {
+        let server = text
+            .split_once('\n')
+            .and_then(|(head, reason)| Some((head.strip_prefix(SERVER_GONE_PREFIX)?, reason)));
+        let (scope, reason) = match server {
+            Some((name, reason)) => (Scope::Server(name.to_string()), reason),
+            None => (Scope::Worker, text),
+        };
+        Self {
+            scope,
+            reason: reason.trim().to_string(),
+        }
+    }
+
+    pub fn ends_worker(&self) -> bool {
+        self.scope == Scope::Worker
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,26 +213,28 @@ mod tests {
         );
     }
 
-    #[test]
-    fn gone_marker_round_trips_both_scopes() {
-        let server = Scope::Server("pid 7".into());
-        assert_eq!(
-            parse_gone(&render_gone(&server, "exited")),
-            (server, "exited".into())
-        );
-        assert_eq!(
-            parse_gone(&render_gone(&Scope::Worker, "boom")),
-            (Scope::Worker, "boom".into())
-        );
-        assert_eq!(parse_gone("server x\nboom\n").0, Scope::Worker);
+    fn mark(scope: Scope, reason: &str) -> ExitMark {
+        ExitMark {
+            scope,
+            reason: reason.to_string(),
+        }
     }
 
     #[test]
-    fn a_worker_scope_mark_is_an_exit() {
-        assert!(exit_marked(Some(&render_gone(&Scope::Worker, "boom"))));
-        let server = render_gone(&Scope::Server("pid 7".into()), "exited");
-        assert!(!exit_marked(Some(&server)));
-        assert!(!exit_marked(None));
+    fn gone_marker_round_trips_both_scopes() {
+        let server = mark(Scope::Server("pid 7".into()), "exited");
+        assert_eq!(server.render(), "scope server pid 7\nexited");
+        assert_eq!(ExitMark::parse(&server.render()), server);
+        let worker = mark(Scope::Worker, "boom");
+        assert_eq!(worker.render(), "boom");
+        assert_eq!(ExitMark::parse(&worker.render()), worker);
+        assert_eq!(ExitMark::parse("server x\nboom\n").scope, Scope::Worker);
+    }
+
+    #[test]
+    fn only_a_worker_scope_mark_ends_the_worker() {
+        assert!(mark(Scope::Worker, "boom").ends_worker());
+        assert!(!mark(Scope::Server("pid 7".into()), "exited").ends_worker());
     }
 
     #[test]

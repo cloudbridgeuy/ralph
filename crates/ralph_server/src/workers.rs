@@ -9,14 +9,14 @@ use crate::warn::warn_if_err;
 use ralph_core::chat_status::{store_workers, RunningWorker};
 use ralph_core::worker::{
     activity_path, base_branch, base_config_key, blocked_path, branch_name, capabilities,
-    close_clear_paths, close_handoff, close_remove_paths, delivery_line, describe, exit_marked,
-    gone_path, interrupt_reply, legacy_base_unset_warning, lost_marker_name,
-    opencode_close_handoff, parse_interrupt_result, prompt_entry_name, ready_path, reply_event,
-    resolve_worktree_dir, sent_path, session_name, session_owner, session_survived_kill, stop_step,
-    tagged_sessions, uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark,
-    Base, ChildState, CloseStep, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome,
-    Owner, Probe, ReplyFacts, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL,
-    HANDOFF_TIMEOUT, OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
+    close_clear_paths, close_handoff, close_remove_paths, delivery_line, describe, gone_path,
+    interrupt_reply, legacy_base_unset_warning, lost_marker_name, opencode_close_handoff,
+    parse_interrupt_result, prompt_entry_name, ready_path, reply_event, resolve_worktree_dir,
+    sent_path, session_name, session_owner, session_survived_kill, stop_step, tagged_sessions,
+    uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base, ChildState,
+    CloseStep, ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner, Probe,
+    ReplyFacts, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT,
+    OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
 };
 use ralph_core::worker_check::pane_busy;
 use std::collections::HashSet;
@@ -735,7 +735,8 @@ pub fn running_workers(store_dir: &Path) -> Vec<RunningWorker> {
 }
 
 pub(crate) fn has_exit_mark(store_dir: &Path, id: &str) -> bool {
-    exit_marked(fs::read_to_string(gone_path(store_dir, id)).ok().as_deref())
+    fs::read_to_string(gone_path(store_dir, id))
+        .is_ok_and(|text| ExitMark::parse(&text).ends_worker())
 }
 
 pub fn capture_pane(session: &str) -> Option<String> {
