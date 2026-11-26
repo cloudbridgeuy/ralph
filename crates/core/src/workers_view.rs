@@ -1,7 +1,5 @@
-//! `/workers`: the live workers as a table or a list, built from data the
-//! shell collected.
-
 use crate::chat_memory::{Entry, Role};
+use crate::chat_status::ShownState;
 use crate::inbox::age;
 use crate::worker::{branch_name, ActivityMark, Report, StatusLine, Ticket};
 use crate::worker_check::{is_report_status, message_header};
@@ -132,9 +130,10 @@ fn status_tone(state: &str) -> Tone {
 }
 
 fn state_span(row: &WorkerRow) -> Span {
-    match &row.state {
-        Some(state) => span(status_tone(state), state.as_str()),
-        None => dim("-"),
+    let label = row.state.label();
+    match row.state {
+        ShownState::Unknown => dim(label),
+        ShownState::Gone | ShownState::Known(_) => span(status_tone(label), label),
     }
 }
 
@@ -161,7 +160,7 @@ pub struct Diff {
 pub struct WorkerRow {
     pub id: String,
     pub harness: String,
-    pub state: Option<String>,
+    pub state: ShownState,
     pub pending: Vec<String>,
     pub report: Lookup<ReportLine>,
     pub status: Option<StatusLine>,
@@ -594,7 +593,7 @@ pub fn workers_text(rows: &[WorkerRow], now: DateTime<Utc>) -> String {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
-            let state = row.state.as_deref().unwrap_or("-");
+            let state = row.state.label();
             let state = if row.pending.is_empty() {
                 state.to_string()
             } else {

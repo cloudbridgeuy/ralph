@@ -515,14 +515,33 @@ pub fn latest_states(reports: &[Report]) -> HashMap<String, String> {
         .collect()
 }
 
-pub fn shown_state(worker: &RunningWorker, states: &[WorkerState]) -> Option<String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShownState {
+    Gone,
+    Known(String),
+    Unknown,
+}
+
+impl ShownState {
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Gone => GONE_STATE,
+            Self::Known(state) => state,
+            Self::Unknown => "-",
+        }
+    }
+}
+
+pub fn shown_state(worker: &RunningWorker, states: &[WorkerState]) -> ShownState {
     if !worker.is_live() {
-        return Some(GONE_STATE.to_string());
+        return ShownState::Gone;
     }
     states
         .iter()
         .find(|state| state.id == worker.id)
-        .map(|state| state.state.clone())
+        .map_or(ShownState::Unknown, |state| {
+            ShownState::Known(state.state.clone())
+        })
 }
 
 pub fn worker_states(

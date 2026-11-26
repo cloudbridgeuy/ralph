@@ -4,7 +4,7 @@ use crate::chat::prompt::screen_columns;
 use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::pill_style::PillStyle;
 use crate::render::{render_markdown, COLOR_OFF};
-use ralph_core::chat_status::{shown_state, RunningWorker, WorkerState};
+use ralph_core::chat_status::{shown_state, RunningWorker, ShownState, WorkerState};
 use ralph_core::wire::price::PriceOverride;
 use ralph_core::wire::provider::{provider, ProviderId};
 use ralph_core::wire::view::Pricing;
@@ -92,7 +92,7 @@ fn report_of(reports: &Option<HashMap<String, Vec<ReportLine>>>, id: &str) -> Lo
 fn cheap_row(
     store: &Path,
     worker: &RunningWorker,
-    state: Option<String>,
+    state: ShownState,
     report: Lookup<ReportLine>,
 ) -> WorkerRow {
     WorkerRow {
@@ -436,7 +436,7 @@ mod tests {
         WorkerRow {
             id: id.into(),
             harness: "claude".into(),
-            state: Some("busy".into()),
+            state: ShownState::Known("busy".into()),
             pending: Vec::new(),
             report: Lookup::Found(ReportLine {
                 status: "done".into(),

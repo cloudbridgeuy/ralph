@@ -31,7 +31,7 @@ pub(super) fn row(id: &str) -> WorkerRow {
     WorkerRow {
         id: id.into(),
         harness: "claude".into(),
-        state: Some("busy".into()),
+        state: ShownState::Known("busy".into()),
         pending: Vec::new(),
         report: Lookup::Found(line("done", "2026-01-01T00:48:00Z", "")),
         status: None,
@@ -241,7 +241,7 @@ fn narrow_screens_get_a_list_cut_to_width() {
 #[test]
 fn missing_and_failed_values_show_dash_and_question_mark() {
     let mut gone = row("A");
-    gone.state = None;
+    gone.state = ShownState::Unknown;
     gone.report = Lookup::Missing;
     gone.head = Lookup::Missing;
     gone.diff = Lookup::Failed;
@@ -518,11 +518,11 @@ fn cut_spans_keep_the_cut_text_of_the_plain_line() {
 #[test]
 fn workers_text_is_one_plain_line_per_worker() {
     let mut gone = row("GUZ-2");
-    gone.state = Some("gone".into());
+    gone.state = ShownState::Gone;
     gone.report = Lookup::Missing;
     let mut unknown = row("GUZ-3");
     unknown.harness = "codex".into();
-    unknown.state = None;
+    unknown.state = ShownState::Unknown;
     unknown.report = Lookup::Failed;
     let rows = [row("GUZ-1"), gone, unknown];
     assert_eq!(
@@ -536,7 +536,7 @@ fn workers_text_is_one_plain_line_per_worker() {
 #[test]
 fn workers_text_lists_every_pending_permission_request() {
     let mut blocked = row("B");
-    blocked.state = Some("permission".into());
+    blocked.state = ShownState::Known("permission".into());
     blocked.pending = vec!["a".into(), "b".into()];
     assert_eq!(
         workers_text(&[blocked], now()),
@@ -614,7 +614,7 @@ fn workers_text_without_workers_says_so() {
 
 fn tone_row(id: &str, state: &str, behind: usize) -> WorkerRow {
     WorkerRow {
-        state: Some(state.into()),
+        state: ShownState::Known(state.into()),
         behind: Lookup::Found(behind),
         ..row(id)
     }
