@@ -61,7 +61,7 @@ pub fn run_local(
     refresh: impl Fn(),
 ) -> io::Result<Option<String>> {
     let output = match route {
-        Route::DropInbox(id) => inbox::drop_report(ctx.inbox, id)?,
+        Route::DropInbox(id) => inbox::drop_report(&ctx.monitor.scheduled_reports, ctx.inbox, id)?,
         Route::Watch(command) => watch::run(command, ctx.watches),
         Route::Schedule(command) => {
             schedule::run(command, ctx.schedule, ctx.watches, &ctx.monitor.workers)

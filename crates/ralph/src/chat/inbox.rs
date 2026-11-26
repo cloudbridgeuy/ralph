@@ -5,6 +5,7 @@ use crate::ui_theme::UiColors;
 use ralph_core::chat_status::INBOX_USAGE;
 use ralph_core::inbox::{self, Position, Selection, UnreadTurn};
 use ralph_core::worker::Report;
+use ralph_server::chat::scheduled_reports::ScheduledReports;
 use ralph_server::worker_mcp::Inbox;
 use std::io::{self, Write};
 
@@ -56,8 +57,12 @@ pub fn peek(
     }
 }
 
-pub fn drop_report(inbox: &Inbox, position: Position) -> io::Result<String> {
-    Ok(match inbox.drop_report(position)? {
+pub fn drop_report(
+    scheduled: &ScheduledReports,
+    inbox: &Inbox,
+    position: Position,
+) -> io::Result<String> {
+    Ok(match scheduled.drop_report(inbox, position)? {
         Some(_) => format!("Dropped report {position}."),
         None => format!("No report {position}. /inbox list shows the queue."),
     })
