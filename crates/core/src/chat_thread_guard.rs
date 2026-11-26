@@ -1,6 +1,6 @@
-use crate::chat_status::Listed;
+use crate::chat_status::{Listed, RawId};
 use crate::chat_thread::{saved_records, ThreadName};
-use crate::worker::OwnerFacts;
+use crate::worker::{OwnerFacts, WorkerId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreOwner {
@@ -36,23 +36,84 @@ pub struct Live<'a> {
     pub records: usize,
 }
 
-pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), String> {
-    let (noun, holding): (&str, Vec<&Listed>) = match verb {
-        Guarded::Drop => ("workers", live.workers.iter().collect()),
-        Guarded::Merge | Guarded::Park => (
-            "running workers",
-            live.workers
-                .iter()
-                .filter(|entry| entry.is_live())
-                .collect(),
-        ),
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropRefused {
+    InUse {
+        pid: Option<u32>,
+    },
+    Workers(Vec<WorkerId>),
+    Unparsed {
+        workers: Vec<WorkerId>,
+        raw: Vec<RawId>,
+    },
+    Thread(String),
+    Io(String),
+}
+
+impl DropRefused {
+    pub fn line(&self, name: &ThreadName) -> String {
+        match self {
+            Self::InUse { pid } => {
+                let by = pid.map(|pid| format!(" by pid {pid}")).unwrap_or_default();
+                format!("thread {name} is in use{by}; close its chat first.")
+            }
+            Self::Workers(workers) => {
+                let ids = workers.iter().map(WorkerId::as_str).collect();
+                holding_line(name, Guarded::Drop, ids)
+            }
+            Self::Unparsed { workers, raw } => {
+                let mut ids: Vec<&str> = workers
+                    .iter()
+                    .map(WorkerId::as_str)
+                    .chain(raw.iter().map(RawId::as_str))
+                    .collect();
+                ids.sort_unstable();
+                holding_line(name, Guarded::Drop, ids)
+            }
+            Self::Thread(text) | Self::Io(text) => text.clone(),
+        }
+    }
+}
+
+pub fn drop_guard(listed: &[Listed]) -> Result<(), DropRefused> {
+    let mut workers = Vec::new();
+    let mut raw = Vec::new();
+    for entry in holding(Guarded::Drop, listed) {
+        match entry {
+            Listed::Worker(worker) => workers.push(worker.id.clone()),
+            Listed::Unparsed { raw: text, .. } => raw.push(text.clone()),
+        }
+    }
+    match (workers.is_empty(), raw.is_empty()) {
+        (true, true) => Ok(()),
+        (false, true) => Err(DropRefused::Workers(workers)),
+        (_, false) => Err(DropRefused::Unparsed { workers, raw }),
+    }
+}
+
+fn holding(verb: Guarded, workers: &[Listed]) -> Vec<&Listed> {
+    workers
+        .iter()
+        .filter(|entry| verb == Guarded::Drop || entry.is_live())
+        .collect()
+}
+
+fn holding_line(name: &ThreadName, verb: Guarded, ids: Vec<&str>) -> String {
+    let noun = match verb {
+        Guarded::Drop => "workers",
+        Guarded::Merge | Guarded::Park => "running workers",
     };
-    if !holding.is_empty() {
-        let ids: Vec<&str> = holding.iter().map(|entry| entry.id()).collect();
-        return Err(format!(
-            "thread {name} has {noun} ({}); close them from thread {name}'s chat first.",
-            ids.join(", ")
-        ));
+    format!(
+        "thread {name} has {noun} ({}); close them from thread {name}'s chat first.",
+        ids.join(", ")
+    )
+}
+
+pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), String> {
+    let held = holding(verb, live.workers);
+    if !held.is_empty() {
+        let ids = held.iter().map(|entry| entry.id()).collect();
+        return Err(holding_line(name, verb, ids));
     }
     if verb == Guarded::Merge && live.records > 0 {
         let them = if live.records == 1 { "it" } else { "them" };

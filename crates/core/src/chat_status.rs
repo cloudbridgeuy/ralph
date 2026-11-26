@@ -113,6 +113,12 @@ impl RunningWorker {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawId(String);
 
+impl RawId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listed {
     Worker(RunningWorker),

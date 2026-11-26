@@ -1,5 +1,7 @@
 use crate::chat_memory::{MemoryCall, Tool, ViewSplit};
-pub use crate::chat_thread_guard::{counted_owners, guard_check, Guarded, Live, StoreOwner};
+pub use crate::chat_thread_guard::{
+    counted_owners, drop_guard, guard_check, DropRefused, Guarded, Live, StoreOwner,
+};
 pub use crate::chat_thread_root::{config_root, fork_of};
 use crate::worker::{shell_quote, Report};
 use serde::{Deserialize, Serialize};

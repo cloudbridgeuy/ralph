@@ -8,10 +8,10 @@ use ralph_core::chat_status::{live_ids, Listed};
 pub use ralph_core::chat_thread::config_root;
 pub(super) use ralph_core::chat_thread::fork_of;
 use ralph_core::chat_thread::{
-    counted_owners, digest_with, drop_message, empty_list_message, guard_check, label_item,
-    merge_prompt, merged_check, merged_report, open_check, open_launch, pull_message, revive_check,
-    view_block, view_report, Guarded, Live, Merged, OpenLaunch, OpenSpawn, Parked, ThreadMeta,
-    ThreadName, THREADS_DIR, THREAD_FILE, VIEW_BLOCK_LINES,
+    counted_owners, digest_with, drop_guard, drop_message, empty_list_message, guard_check,
+    label_item, merge_prompt, merged_check, merged_report, open_check, open_launch, pull_message,
+    revive_check, view_block, view_report, DropRefused, Guarded, Live, Merged, OpenLaunch,
+    OpenSpawn, Parked, ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE, VIEW_BLOCK_LINES,
 };
 use ralph_core::chat_thread_cmd::{
     merge_posted_message, parked_message, revived_message, view_posted_message, OpenOpts,
@@ -51,7 +51,8 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", default_listing(&rows, screen_columns(), &empty));
         }
         ThreadCommand::Drop { name } => {
-            let dropped = drop_thread(&main, &name, || thread_workers(&main, &name))?;
+            let dropped = drop_thread(&main, &name, || thread_workers(&main, &name))
+                .map_err(|refused| refused.line(&name))?;
             println!("{dropped}");
         }
         ThreadCommand::Merge { name, view: true } => {
@@ -241,16 +242,15 @@ fn known_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, String> {
     read_meta(dir).map_err(|e| format!("thread {name}: {e}"))
 }
 
-pub(crate) fn claim_closed(dir: &Path, name: &ThreadName) -> Result<ChatClaim, String> {
+fn claim_thread(dir: &Path, name: &ThreadName) -> Result<ChatClaim, DropRefused> {
     Store::new(dir.to_path_buf())
         .claim_chat()
-        .map_err(|e| format!("could not claim thread {name}: {e}"))?
-        .map_err(|holder| {
-            let by = holder
-                .map(|pid| format!(" by pid {pid}"))
-                .unwrap_or_default();
-            format!("thread {name} is in use{by}; close its chat first.")
-        })
+        .map_err(|e| DropRefused::Io(format!("could not claim thread {name}: {e}")))?
+        .map_err(|pid| DropRefused::InUse { pid })
+}
+
+pub(crate) fn claim_closed(dir: &Path, name: &ThreadName) -> Result<ChatClaim, String> {
+    claim_thread(dir, name).map_err(|refused| refused.line(name))
 }
 
 fn open_ready(store: &Path, name: &ThreadName) -> Result<PathBuf, String> {
@@ -331,29 +331,19 @@ impl fmt::Display for Dropped {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct DropRefused(String);
-
-impl From<DropRefused> for String {
-    fn from(refused: DropRefused) -> Self {
-        refused.0
-    }
-}
-
 pub fn drop_thread(
     main: &Path,
     name: &ThreadName,
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<Dropped, DropRefused> {
     let dir = thread_dir(main, name);
-    let meta = known_meta(&dir, name).map_err(DropRefused)?;
-    merged_check(name, &meta).map_err(DropRefused)?;
-    let _claim = claim_closed(&dir, name).map_err(DropRefused)?;
+    let meta = known_meta(&dir, name).map_err(DropRefused::Thread)?;
+    merged_check(name, &meta).map_err(DropRefused::Thread)?;
+    let _claim = claim_thread(&dir, name)?;
     let facts = thread_facts(&dir, &running_of());
-    guard_check(name, Guarded::Drop, facts.live()).map_err(DropRefused)?;
+    drop_guard(&facts.workers)?;
     fs::remove_dir_all(&dir)
-        .map_err(|e| DropRefused(format!("could not drop thread {name}: {e}")))?;
+        .map_err(|e| DropRefused::Io(format!("could not drop thread {name}: {e}")))?;
     tombstone::record_drop(main, name, &meta);
     Ok(Dropped {
         name: name.clone(),
@@ -600,13 +590,13 @@ mod tests {
             HarnessId::Claude
         )])
         .unwrap_err()
-        .to_string()
+        .line(&name("auth"))
         .contains("has workers (w1)"));
         assert!(dir.join(THREAD_FILE).is_file());
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
         assert!(drop_thread(&main, &name("auth"), Vec::new)
             .unwrap_err()
-            .to_string()
+            .line(&name("auth"))
             .contains("in use"));
         std::mem::drop(held);
         drop_thread(&main, &name("auth"), Vec::new).unwrap();
@@ -646,7 +636,7 @@ mod tests {
         assert!(again.unwrap_err().starts_with(frozen));
         assert!(drop_thread(&main, &name("auth"), Vec::new)
             .unwrap_err()
-            .to_string()
+            .line(&name("auth"))
             .starts_with(frozen));
         assert!(dir.join(THREAD_FILE).is_file());
         assert!(Inbox::new(main.join(INBOX_DIR))

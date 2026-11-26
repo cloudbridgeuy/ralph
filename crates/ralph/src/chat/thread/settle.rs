@@ -76,8 +76,11 @@ fn settle_one(
     }
     let done = match close.auto {
         AutoMode::Merge => merge(main, name, curate, running_of),
-        AutoMode::Drop => drop_precheck(main, name, &running_of(name))
-            .and_then(|()| Ok(drop_thread(main, name, || running_of(name))?.to_string())),
+        AutoMode::Drop => drop_precheck(main, name, &running_of(name)).and_then(|()| {
+            drop_thread(main, name, || running_of(name))
+                .map(|dropped| dropped.to_string())
+                .map_err(|refused| refused.line(name))
+        }),
     };
     done.unwrap_or_else(|reason| {
         clear_mark(main, name);

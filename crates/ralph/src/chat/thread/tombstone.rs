@@ -50,9 +50,9 @@ mod tests {
     use super::separator;
     use crate::chat::thread::{drop_thread, ensure, open_names, rows, thread_dir};
     use ralph_core::chat_status::Listed;
-    use ralph_core::chat_thread::{ThreadName, THREADS_DIR};
+    use ralph_core::chat_thread::{DropRefused, ThreadName, THREADS_DIR};
     use ralph_core::chat_thread_log::{parse_tombstones, DROPPED_FILE};
-    use ralph_core::worker::HarnessId;
+    use ralph_core::worker::{HarnessId, WorkerId};
     use ralph_server::chat::memory::Store;
     use std::path::Path;
 
@@ -125,6 +125,52 @@ mod tests {
         drop(held);
         assert!(!main.join(THREADS_DIR).join(DROPPED_FILE).exists());
         assert!(thread_dir(&main, &name("auth")).exists());
+    }
+
+    fn refused_for(main: &Path, ids: &[&str]) -> DropRefused {
+        ensure(main, &name("auth")).unwrap();
+        let listed = ids.iter().map(|id| Listed::headless(id, HarnessId::Claude));
+        drop_thread(main, &name("auth"), || listed.collect()).unwrap_err()
+    }
+
+    #[test]
+    fn a_drop_refused_for_workers_carries_their_ids() {
+        let root = tempfile::tempdir().unwrap();
+        let w1 = WorkerId::parse("w1").unwrap();
+        assert_eq!(
+            refused_for(root.path(), &["w1"]),
+            DropRefused::Workers(vec![w1])
+        );
+    }
+
+    #[test]
+    fn a_drop_refused_for_an_unparsed_entry_keeps_its_raw_text() {
+        let root = tempfile::tempdir().unwrap();
+        let refused = refused_for(root.path(), &["bad_id", "w1"]);
+        assert!(
+            matches!(
+                &refused,
+                DropRefused::Unparsed { workers, raw }
+                    if workers.len() == 1 && raw.len() == 1 && raw[0].as_str() == "bad_id"
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(
+            refused.line(&name("auth")),
+            "thread auth has workers (bad_id, w1); close them from thread auth's chat first."
+        );
+    }
+
+    #[test]
+    fn a_drop_of_a_held_thread_names_the_holding_pid() {
+        let root = tempfile::tempdir().unwrap();
+        ensure(root.path(), &name("auth")).unwrap();
+        let _held = Store::new(thread_dir(root.path(), &name("auth")))
+            .claim_chat()
+            .unwrap()
+            .unwrap();
+        let pid = Some(std::process::id());
+        assert_eq!(refused_for(root.path(), &[]), DropRefused::InUse { pid });
     }
 
     #[test]

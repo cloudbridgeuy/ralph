@@ -66,7 +66,9 @@ pub(crate) fn run(
             if !drop_answer(confirm(&drop_question(name)))? {
                 return Ok("drop cancelled.".to_string());
             }
-            Ok(drop_thread(&main, name, || running_of(name))?.to_string())
+            drop_thread(&main, name, || running_of(name))
+                .map(|dropped| dropped.to_string())
+                .map_err(|refused| refused.line(name))
         }
         ThreadOp::Merge { name, view: true } => view_thread(&main, name, || running_of(name))
             .map(|message| view_posted_message(name, &message)),
