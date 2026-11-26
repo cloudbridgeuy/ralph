@@ -1,4 +1,5 @@
 use crate::chat_answer::AnswerArgs;
+use crate::chat_status::{actionable_ids, WorkerState};
 use crate::worker::{deny_line, permission_response, ClaudePermission, Report, ALLOW_ONCE};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -306,10 +307,15 @@ pub fn pending_requests(marker: &str) -> Vec<String> {
 }
 
 pub fn oldest_worker_answer<'a>(
+    workers: &[WorkerState],
     blocked: impl IntoIterator<Item = (&'a str, u128, &'a str)>,
     choice: Choice,
 ) -> Option<AnswerArgs> {
-    let (worker, _, marker) = blocked.into_iter().min_by_key(|(_, since, _)| *since)?;
+    let actionable = actionable_ids(workers);
+    let (worker, _, marker) = blocked
+        .into_iter()
+        .filter(|(worker, ..)| actionable.iter().any(|id| id == worker))
+        .min_by_key(|(_, since, _)| *since)?;
     let content = serde_json::from_str::<BlockedContent>(marker).ok()?;
     let option = choice.option_id();
     let request = pending_requests(marker).into_iter().next()?;
@@ -419,6 +425,8 @@ pub fn permission_alert_report(id: &str, at: &str, content: &BlockedContent) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat_status::WorkerActivity;
+    use crate::workers_view::RowState;
 
     fn ask(tool: &str, input: serde_json::Value) -> ClaudePermission {
         ClaudePermission {
@@ -896,7 +904,8 @@ mod tests {
         );
         let new = marker("p.9", &[], &["allow_once", "deny"]);
         let blocked = [("b", 20, new.as_str()), ("a", 10, old.as_str())];
-        let answer = oldest_worker_answer(blocked, Choice::AllowAlways).unwrap();
+        let workers = [present("a"), present("b")];
+        let answer = oldest_worker_answer(&workers, blocked, Choice::AllowAlways).unwrap();
         assert_eq!(
             (
                 answer.worker.as_str(),
@@ -906,17 +915,45 @@ mod tests {
             ("a", "p.2", "allow_always")
         );
         assert_eq!(
-            oldest_worker_answer([("a", 1, new.as_str())], Choice::AllowAlways),
+            oldest_worker_answer(&workers, [("a", 1, new.as_str())], Choice::AllowAlways),
             None
         );
         assert_eq!(
-            oldest_worker_answer([("a", 1, "not json")], Choice::Deny),
+            oldest_worker_answer(&workers, [("a", 1, "not json")], Choice::Deny),
             None
         );
-        assert_eq!(oldest_worker_answer([], Choice::Deny), None);
+        assert_eq!(oldest_worker_answer(&workers, [], Choice::Deny), None);
         let cursor = marker("p.1", &[], &["allow_once", "reject_once"]);
         assert_eq!(
-            oldest_worker_answer([("a", 1, cursor.as_str())], Choice::Deny),
+            oldest_worker_answer(&workers, [("a", 1, cursor.as_str())], Choice::Deny),
+            None
+        );
+    }
+
+    fn present(id: &str) -> WorkerState {
+        WorkerState {
+            id: id.into(),
+            state: RowState::Live(WorkerActivity::Permission),
+        }
+    }
+
+    #[test]
+    fn a_bare_key_skips_gone_and_unparsed_workers() {
+        let asked = marker("p.1", &[], &["allow_once"]);
+        let gone = WorkerState {
+            state: RowState::Gone,
+            ..present("gone")
+        };
+        let workers = [gone, present("bad_id"), present("live")];
+        let blocked = [
+            ("gone", 1, asked.as_str()),
+            ("bad_id", 2, asked.as_str()),
+            ("live", 3, asked.as_str()),
+        ];
+        let answer = oldest_worker_answer(&workers, blocked, Choice::AllowOnce);
+        assert_eq!(answer.map(|answer| answer.worker), Some("live".into()));
+        assert_eq!(
+            oldest_worker_answer(&workers[..2], blocked, Choice::AllowOnce),
             None
         );
     }
