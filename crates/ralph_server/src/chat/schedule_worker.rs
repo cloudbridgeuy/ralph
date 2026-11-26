@@ -3,15 +3,15 @@ use crate::cursor_owner::saved_workers;
 use crate::warn::warn_if_err;
 use crate::watches::locked;
 use crate::workers::{has_exit_mark, running_workers, SpawnArgs, Workers};
-use ralph_core::chat_status::live_ids;
+use ralph_core::chat_status::RunningWorker;
 use ralph_core::schedule::{Task, TaskStatus};
 use ralph_core::schedule_resume::{
     finish_step, resume_failed_text, FinishStep, Message, FINISH_TURN_MESSAGE,
 };
 use ralph_core::schedule_worker::{
-    alive_with_starting, chat_report, is_still_running, is_worker_task, plan_worker_tick,
-    start_failure_text, timed_out_text, vanished_text, worker_brief, worker_deadline, worker_id,
-    WorkerEnd, WorkerFire, SCHEDULED_HARNESS,
+    chat_report, is_still_running, is_worker_task, plan_worker_tick, start_failure_text,
+    timed_out_text, vanished_text, worker_brief, worker_deadline, worker_id, EndInput, WorkerEnd,
+    WorkerFire, SCHEDULED_HARNESS,
 };
 use ralph_core::worker::{ChildState, TargetRequest, Worker, WorkerId};
 use std::path::Path;
@@ -57,19 +57,25 @@ pub fn tick_workers(monitor: &Monitor, starts: &mut Vec<std::thread::JoinHandle<
         .iter()
         .any(|task| is_worker_task(task) && task.status == TaskStatus::Running);
     let running = if any_running {
-        let live = live_ids(&running_workers(&monitor.store_dir));
-        if let Ok(pending) = monitor.inbox.peek() {
-            monitor.note_scheduled(&pending);
-        }
-        live
+        let running = running_workers(&monitor.store_dir);
+        monitor
+            .scheduled_reports
+            .ingest(|| monitor.inbox.peek())
+            .ok();
+        running
     } else {
         Vec::new()
     };
-    let held = [starting_ids(monitor), resuming_ids(monitor)].concat();
-    let alive = alive_with_starting(&running, &held);
-    let reports = locked(&monitor.scheduled_reports).clone();
+    let starting = starting_workers(monitor);
+    let reports = monitor.scheduled_reports.snapshot();
     let now = chrono::Utc::now();
-    let plan = plan_worker_tick(&tasks, &reports, &alive, now, POLL);
+    let input = EndInput {
+        reports: &reports,
+        running: &running,
+        starting: &starting,
+        now,
+    };
+    let plan = plan_worker_tick(&tasks, &input, POLL);
     for (task, end) in &plan.ended {
         end_task(monitor, task, end, now);
     }
@@ -88,7 +94,19 @@ fn resuming_ids(monitor: &Monitor) -> Vec<String> {
         .collect()
 }
 
-fn finish_lost_turns(monitor: &Monitor, running: &[String], now: chrono::DateTime<chrono::Utc>) {
+fn starting_workers(monitor: &Monitor) -> Vec<WorkerId> {
+    starting_ids(monitor)
+        .into_iter()
+        .chain(resuming_ids(monitor))
+        .filter_map(|task| WorkerId::parse(&worker_id(&task)).ok())
+        .collect()
+}
+
+fn finish_lost_turns(
+    monitor: &Monitor,
+    running: &[RunningWorker],
+    now: chrono::DateTime<chrono::Utc>,
+) {
     let tasks = monitor.schedule.load_all();
     locked(&monitor.resuming).retain_mut(|turn| {
         let Some(task) = tasks
@@ -99,7 +117,9 @@ fn finish_lost_turns(monitor: &Monitor, running: &[String], now: chrono::DateTim
         };
         let worker = worker_id(&task.id);
         let child = ChildState::observed(
-            running.contains(&worker),
+            running
+                .iter()
+                .any(|held| held.id == worker && held.is_live()),
             has_exit_mark(&monitor.store_dir, &worker),
         );
         match finish_step(turn, child, now) {
@@ -281,7 +301,7 @@ mod tests {
             fresh: Mutex::new((Vec::new(), 0)),
             starting: Arc::default(),
             resuming: Mutex::new(Vec::new()),
-            scheduled_reports: Mutex::new(Vec::new()),
+            scheduled_reports: Default::default(),
             warned: Mutex::new(HashSet::new()),
             unrecorded: Mutex::new(HashSet::new()),
             live: Arc::new(AtomicBool::new(false)),

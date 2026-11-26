@@ -1,5 +1,4 @@
 use super::*;
-use crate::chat_status::{live_ids, RunningWorker};
 use crate::worker::ChildState;
 
 #[test]
@@ -45,8 +44,25 @@ fn report(worker: &str, at: &str, status: &str) -> Report {
     }
 }
 
-fn alive(ids: &[&str]) -> Vec<String> {
-    ids.iter().map(|id| id.to_string()).collect()
+fn alive(ids: &[&str]) -> Vec<RunningWorker> {
+    ids.iter()
+        .map(|id| RunningWorker::headless(id, HarnessId::Claude))
+        .collect()
+}
+
+fn plan_at<'a>(
+    tasks: &'a [Task],
+    reports: &[Report],
+    running: &[RunningWorker],
+    now: DateTime<Utc>,
+) -> WorkerTickPlan<'a> {
+    let input = EndInput {
+        reports,
+        running,
+        starting: &[],
+        now,
+    };
+    plan_worker_tick(tasks, &input, TICK)
 }
 
 const TICK: Duration = Duration::from_millis(500);
@@ -105,7 +121,7 @@ fn a_due_worker_fires_and_a_future_one_waits() {
         worker("later", "2026-01-01T10:00:01Z", TaskStatus::Pending),
         worker("proposed", "2026-01-01T09:00:00Z", TaskStatus::Proposed),
     ];
-    let plan = plan_worker_tick(&tasks, &[], &[], utc("2026-01-01T10:00:00Z"), TICK);
+    let plan = plan_at(&tasks, &[], &[], utc("2026-01-01T10:00:00Z"));
     assert_eq!(plan.fire.len(), 1);
     assert_eq!(plan.fire[0].task.id, "due");
     assert!(plan.ended.is_empty());
@@ -118,12 +134,11 @@ fn the_cap_counts_running_workers_and_keeps_the_rest_pending() {
         worker("p1", "2026-01-01T09:50:00Z", TaskStatus::Pending),
         worker("p2", "2026-01-01T09:40:00Z", TaskStatus::Pending),
     ];
-    let plan = plan_worker_tick(
+    let plan = plan_at(
         &tasks,
         &[],
         &alive(&["sched-r1"]),
         utc("2026-01-01T10:00:00Z"),
-        TICK,
     );
     let fired: Vec<&str> = plan.fire.iter().map(|f| f.task.id.as_str()).collect();
     assert_eq!(fired, ["p2"]);
@@ -136,12 +151,11 @@ fn a_full_cap_fires_nothing() {
         running("r2", "2026-01-01T09:31:00Z"),
         worker("p", "2026-01-01T09:40:00Z", TaskStatus::Pending),
     ];
-    let plan = plan_worker_tick(
+    let plan = plan_at(
         &tasks,
         &[],
         &alive(&["sched-r1", "sched-r2"]),
         utc("2026-01-01T10:00:00Z"),
-        TICK,
     );
     assert!(plan.fire.is_empty());
 }
@@ -154,12 +168,11 @@ fn an_ending_worker_frees_its_slot_in_the_same_tick() {
         worker("p", "2026-01-01T09:40:00Z", TaskStatus::Pending),
     ];
     let reports = [report("sched-r1", "2026-01-01T09:45:00Z", "done")];
-    let plan = plan_worker_tick(
+    let plan = plan_at(
         &tasks,
         &reports,
         &alive(&["sched-r1", "sched-r2"]),
         utc("2026-01-01T10:00:00Z"),
-        TICK,
     );
     assert_eq!(plan.ended.len(), 1);
     assert_eq!(plan.ended[0].0.id, "r1");
@@ -172,7 +185,7 @@ fn a_start_within_one_tick_is_on_time_and_later_is_late() {
         worker("a", "2026-01-01T09:59:59.700Z", TaskStatus::Pending),
         worker("b", "2026-01-01T09:59:58Z", TaskStatus::Pending),
     ];
-    let plan = plan_worker_tick(&tasks, &[], &[], utc("2026-01-01T10:00:00Z"), TICK);
+    let plan = plan_at(&tasks, &[], &[], utc("2026-01-01T10:00:00Z"));
     let lateness: Vec<(&str, bool)> = plan
         .fire
         .iter()
@@ -186,7 +199,7 @@ fn an_already_late_task_stays_late() {
     let mut task = worker("a", "2026-01-01T10:00:00Z", TaskStatus::Pending);
     task.late = true;
     let tasks = [task];
-    let plan = plan_worker_tick(&tasks, &[], &[], utc("2026-01-01T10:00:00Z"), TICK);
+    let plan = plan_at(&tasks, &[], &[], utc("2026-01-01T10:00:00Z"));
     assert!(plan.fire[0].late);
 }
 
@@ -200,7 +213,7 @@ fn reports_end_a_run_by_their_status() {
         ("question", WorkerEnd::Attention),
     ] {
         let reports = [report("sched-a", "2026-01-01T09:20:00Z", status)];
-        let plan = plan_worker_tick(&tasks, &reports, &alive(&["sched-a"]), now, TICK);
+        let plan = plan_at(&tasks, &reports, &alive(&["sched-a"]), now);
         assert_eq!(plan.ended.len(), 1, "{status}");
         assert_eq!(plan.ended[0].1, end, "{status}");
     }
@@ -213,12 +226,11 @@ fn the_latest_report_wins() {
         report("sched-a", "2026-01-01T09:10:00Z", "question"),
         report("sched-a", "2026-01-01T09:20:00Z", "done"),
     ];
-    let plan = plan_worker_tick(
+    let plan = plan_at(
         &tasks,
         &reports,
         &alive(&["sched-a"]),
         utc("2026-01-01T09:30:00Z"),
-        TICK,
     );
     assert_eq!(plan.ended[0].1, WorkerEnd::Done);
 }
@@ -233,12 +245,11 @@ fn old_foreign_and_non_report_posts_do_not_end_a_run() {
         report("sched-a", "2026-01-01T09:20:00Z", "check"),
         report("sched-a", "not a time", "done"),
     ];
-    let plan = plan_worker_tick(
+    let plan = plan_at(
         &tasks,
         &reports,
         &alive(&["sched-a"]),
         utc("2026-01-01T09:30:00Z"),
-        TICK,
     );
     assert!(plan.ended.is_empty());
 }
@@ -247,9 +258,9 @@ fn old_foreign_and_non_report_posts_do_not_end_a_run() {
 fn a_run_past_its_deadline_times_out() {
     let tasks = [running("a", "2026-01-01T09:00:00Z")];
     let alive = alive(&["sched-a"]);
-    let before = plan_worker_tick(&tasks, &[], &alive, utc("2026-01-01T09:59:59Z"), TICK);
+    let before = plan_at(&tasks, &[], &alive, utc("2026-01-01T09:59:59Z"));
     assert!(before.ended.is_empty());
-    let at = plan_worker_tick(&tasks, &[], &alive, utc("2026-01-01T10:00:00Z"), TICK);
+    let at = plan_at(&tasks, &[], &alive, utc("2026-01-01T10:00:00Z"));
     assert_eq!(at.ended[0].1, WorkerEnd::TimedOut);
 }
 
@@ -257,12 +268,11 @@ fn a_run_past_its_deadline_times_out() {
 fn a_report_beats_the_deadline() {
     let tasks = [running("a", "2026-01-01T09:00:00Z")];
     let reports = [report("sched-a", "2026-01-01T09:50:00Z", "done")];
-    let plan = plan_worker_tick(
+    let plan = plan_at(
         &tasks,
         &reports,
         &alive(&["sched-a"]),
         utc("2026-01-01T10:30:00Z"),
-        TICK,
     );
     assert_eq!(plan.ended[0].1, WorkerEnd::Done);
 }
@@ -270,9 +280,9 @@ fn a_report_beats_the_deadline() {
 #[test]
 fn a_missing_harness_vanishes_only_after_the_startup_grace() {
     let tasks = [running("a", "2026-01-01T09:00:00Z")];
-    let young = plan_worker_tick(&tasks, &[], &[], utc("2026-01-01T09:00:59Z"), TICK);
+    let young = plan_at(&tasks, &[], &[], utc("2026-01-01T09:00:59Z"));
     assert!(young.ended.is_empty());
-    let old = plan_worker_tick(&tasks, &[], &[], utc("2026-01-01T09:01:00Z"), TICK);
+    let old = plan_at(&tasks, &[], &[], utc("2026-01-01T09:01:00Z"));
     assert_eq!(old.ended[0].1, WorkerEnd::Vanished);
 }
 
@@ -286,10 +296,10 @@ fn exited(id: &str) -> [RunningWorker; 1] {
 #[test]
 fn a_first_run_with_an_exited_child_vanishes_after_grace() {
     let tasks = [running("a", "2026-01-01T09:00:00Z")];
-    let alive = live_ids(&exited("sched-a"));
-    let young = plan_worker_tick(&tasks, &[], &alive, utc("2026-01-01T09:00:59Z"), TICK);
+    let alive = exited("sched-a");
+    let young = plan_at(&tasks, &[], &alive, utc("2026-01-01T09:00:59Z"));
     assert!(young.ended.is_empty());
-    let old = plan_worker_tick(&tasks, &[], &alive, utc("2026-01-01T09:01:00Z"), TICK);
+    let old = plan_at(&tasks, &[], &alive, utc("2026-01-01T09:01:00Z"));
     assert_eq!(
         old.ended.first().map(|(_, end)| end),
         Some(&WorkerEnd::Vanished)
@@ -300,20 +310,19 @@ fn a_first_run_with_an_exited_child_vanishes_after_grace() {
 fn a_done_report_beats_an_exit() {
     let tasks = [running("a", "2026-01-01T09:00:00Z")];
     let reports = [report("sched-a", "2026-01-01T09:50:00Z", "done")];
-    let alive = live_ids(&exited("sched-a"));
-    let plan = plan_worker_tick(&tasks, &reports, &alive, utc("2026-01-01T09:55:00Z"), TICK);
+    let alive = exited("sched-a");
+    let plan = plan_at(&tasks, &reports, &alive, utc("2026-01-01T09:55:00Z"));
     assert_eq!(plan.ended[0].1, WorkerEnd::Done);
 }
 
 #[test]
 fn a_live_harness_never_vanishes() {
     let tasks = [running("a", "2026-01-01T09:00:00Z")];
-    let plan = plan_worker_tick(
+    let plan = plan_at(
         &tasks,
         &[],
         &alive(&["sched-a"]),
         utc("2026-01-01T09:30:00Z"),
-        TICK,
     );
     assert!(plan.ended.is_empty());
 }
@@ -327,7 +336,7 @@ fn command_tasks_are_left_to_the_watch_path() {
     let mut live = task.clone();
     live.status = TaskStatus::Running;
     let tasks = [task, live];
-    let plan = plan_worker_tick(&tasks, &[], &[], utc("2026-01-01T10:00:00Z"), TICK);
+    let plan = plan_at(&tasks, &[], &[], utc("2026-01-01T10:00:00Z"));
     assert!(plan.fire.is_empty() && plan.ended.is_empty());
 }
 
@@ -378,20 +387,17 @@ fn only_new_scheduled_worker_reports_are_kept() {
 }
 
 #[test]
-fn a_starting_task_counts_as_alive_under_its_worker_id() {
-    assert_eq!(
-        alive_with_starting(&alive(&["sched-a"]), &alive(&["b"])),
-        alive(&["sched-a", "sched-b"])
-    );
-    assert!(alive_with_starting(&[], &[]).is_empty());
-}
-
-#[test]
 fn a_slow_start_does_not_vanish_while_it_is_starting() {
     let tasks = [running("a", "2026-01-01T09:00:00Z")];
-    let alive = alive_with_starting(&[], &alive(&["a"]));
-    let plan = plan_worker_tick(&tasks, &[], &alive, utc("2026-01-01T09:05:00Z"), TICK);
-    assert!(plan.ended.is_empty());
+    let starting = [WorkerId::parse("sched-a").unwrap()];
+    let exited = exited("sched-a");
+    let input = EndInput {
+        reports: &[],
+        running: &exited,
+        starting: &starting,
+        now: utc("2026-01-01T09:05:00Z"),
+    };
+    assert!(plan_worker_tick(&tasks, &input, TICK).ended.is_empty());
 }
 
 #[test]

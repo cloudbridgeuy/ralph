@@ -185,7 +185,7 @@ pub fn open_core(parts: CoreParts) -> Monitor {
         fresh: Mutex::new((Vec::new(), 0)),
         starting: Arc::default(),
         resuming: Mutex::new(Vec::new()),
-        scheduled_reports: Mutex::new(Vec::new()),
+        scheduled_reports: Default::default(),
         warned: Mutex::new(HashSet::new()),
         unrecorded: Mutex::new(HashSet::new()),
         live: parts.live,

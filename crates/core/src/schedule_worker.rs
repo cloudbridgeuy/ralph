@@ -1,3 +1,4 @@
+use crate::chat_status::RunningWorker;
 use crate::schedule::{
     format_span, watch_id, Task, TaskKind, TaskStatus, SCHEDULE_ID_PREFIX,
     WORKER_DEFAULT_TIMEOUT_SECS,
@@ -42,12 +43,35 @@ impl Task {
     }
 }
 
-pub fn alive_with_starting(alive: &[String], starting: &[String]) -> Vec<String> {
-    alive
-        .iter()
-        .cloned()
-        .chain(starting.iter().map(|id| worker_id(id)))
-        .collect()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Live,
+    Starting,
+    Gone,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct EndInput<'a> {
+    pub reports: &'a [Report],
+    pub running: &'a [RunningWorker],
+    pub starting: &'a [WorkerId],
+    pub now: DateTime<Utc>,
+}
+
+impl EndInput<'_> {
+    fn presence(&self, worker: &str) -> Presence {
+        if self
+            .running
+            .iter()
+            .any(|held| held.id == worker && held.is_live())
+        {
+            Presence::Live
+        } else if self.starting.iter().any(|id| id.as_str() == worker) {
+            Presence::Starting
+        } else {
+            Presence::Gone
+        }
+    }
 }
 
 pub fn is_still_running(tasks: &[Task], id: &str) -> bool {
@@ -132,20 +156,15 @@ fn report_end(task: &Task, reports: &[Report]) -> Option<WorkerEnd> {
         })
 }
 
-fn running_end(
-    task: &Task,
-    reports: &[Report],
-    alive: &[String],
-    now: DateTime<Utc>,
-) -> Option<WorkerEnd> {
+fn running_end(task: &Task, input: &EndInput) -> Option<WorkerEnd> {
     let deadline = task
         .deadline
         .or_else(|| started_at(task).checked_add_signed(timeout_of(task)))?;
-    report_end(task, reports).or_else(|| {
-        if now >= deadline {
+    report_end(task, input.reports).or_else(|| {
+        if input.now >= deadline {
             Some(WorkerEnd::TimedOut)
-        } else if !alive.contains(&worker_id(&task.id))
-            && now >= started_at(task) + ChronoDuration::seconds(STARTUP_GRACE_SECS)
+        } else if input.presence(&worker_id(&task.id)) == Presence::Gone
+            && input.now >= started_at(task) + ChronoDuration::seconds(STARTUP_GRACE_SECS)
         {
             Some(WorkerEnd::Vanished)
         } else {
@@ -160,9 +179,7 @@ fn by_time(tasks: &mut [&Task]) {
 
 pub fn plan_worker_tick<'a>(
     tasks: &'a [Task],
-    reports: &[Report],
-    alive: &[String],
-    now: DateTime<Utc>,
+    input: &EndInput,
     tick: Duration,
 ) -> WorkerTickPlan<'a> {
     let mut running: Vec<&Task> = tasks
@@ -172,7 +189,7 @@ pub fn plan_worker_tick<'a>(
     by_time(&mut running);
     let (ended, still): (Vec<_>, Vec<_>) = running
         .into_iter()
-        .map(|task| (task, running_end(task, reports, alive, now)))
+        .map(|task| (task, running_end(task, input)))
         .partition(|(_, end)| end.is_some());
     let ended = ended
         .into_iter()
@@ -181,7 +198,7 @@ pub fn plan_worker_tick<'a>(
     let mut due: Vec<&Task> = tasks
         .iter()
         .filter(|task| is_worker_task(task) && task.status == TaskStatus::Pending)
-        .filter(|task| task.at <= now)
+        .filter(|task| task.at <= input.now)
         .collect();
     by_time(&mut due);
     let slots = WORKER_CAP.saturating_sub(still.len());
@@ -193,7 +210,7 @@ pub fn plan_worker_tick<'a>(
             .take(slots)
             .map(|task| WorkerFire {
                 task,
-                late: task.late || now - task.at > grace,
+                late: task.late || input.now - task.at > grace,
             })
             .collect(),
     }

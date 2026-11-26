@@ -2,6 +2,7 @@ use crate::chat::check::CheckState;
 use crate::chat::host::{tick_events, HostEvent};
 use crate::chat::keepalive::Stamp;
 use crate::chat::memory::{self, Store};
+use crate::chat::scheduled_reports::ScheduledReports;
 use crate::chat::settle;
 use crate::chat::stage;
 use crate::cursor_owner::{now_secs, write_file};
@@ -23,7 +24,6 @@ use ralph_core::inbox::Selection;
 use ralph_core::inbox_alert::fresh_reports;
 use ralph_core::program_status::{self, report_for, Phase};
 use ralph_core::schedule_resume::LostTurn;
-use ralph_core::schedule_worker::new_scheduled_reports;
 use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
     marker_state, parse_gone, ready_path, rearm, reduce, render_gone, sent_path, unreported_path,
@@ -86,7 +86,7 @@ pub struct Monitor {
     pub fresh: Mutex<(Vec<Report>, usize)>,
     pub starting: Arc<Mutex<Vec<String>>>,
     pub resuming: Mutex<Vec<LostTurn>>,
-    pub scheduled_reports: Mutex<Vec<Report>>,
+    pub scheduled_reports: ScheduledReports,
     pub warned: Mutex<HashSet<String>>,
     pub unrecorded: Mutex<HashSet<String>>,
     pub live: Arc<AtomicBool>,
@@ -131,8 +131,10 @@ impl Monitor {
     }
 
     pub fn drain(&self, selection: Selection) -> io::Result<Vec<Report>> {
-        let (_, reports) = split_close_reports(self.inbox.drain(selection)?);
-        self.note_scheduled(&reports);
+        let reports = self.scheduled_reports.ingest(|| {
+            let (_, reports) = split_close_reports(self.inbox.drain(selection)?);
+            Ok::<_, io::Error>(reports)
+        })?;
         locked(&self.seen).extend(latest_states(&reports));
         locked(&self.check).reports.extend(last_reports(&reports));
         Ok(reports)
@@ -315,17 +317,10 @@ impl Monitor {
         *known = pending.to_vec();
     }
 
-    pub(super) fn note_scheduled(&self, reports: &[Report]) {
-        let mut known = locked(&self.scheduled_reports);
-        let fresh = new_scheduled_reports(&known, reports);
-        known.extend(fresh);
-    }
-
     pub fn refresh(&self, with_memory: bool) -> bool {
-        let peeked = self.inbox.peek();
+        let peeked = self.scheduled_reports.ingest(|| self.inbox.peek());
         if let Ok(pending) = &peeked {
             self.alert_fresh(pending);
-            self.note_scheduled(pending);
         }
         let (_, pending) = split_close_reports(peeked.unwrap_or_default());
         locked(&self.check).reports.extend(last_reports(&pending));
