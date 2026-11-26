@@ -4,17 +4,18 @@ use crate::permission_queue::post_denial;
 use crate::warn::warn;
 use crate::worker_events::Events;
 use crate::worker_mcp::Inbox;
+use crate::workers::has_exit_mark;
 use crate::workers::headless::{
     deliver_to_worker, drain_queued, mark_prompt_lost, report_interrupt_gone, Heartbeat,
 };
 use ralph_core::snapshot::WorkerSite;
 use ralph_core::worker::{
-    create_session_body, keeps_interrupt_request, opencode_session_id, request_stale, task_prompt,
-    unattended, ActivityState, BlockedContent, HandoffFiles, HeadlessState, HeadlessWorker,
-    OpencodeRecord, OpencodeSpawn, OpencodeTurnUsage, PermissionAnswer, PermissionDecision,
-    QueuedFacts, QueuedOwner, QueuedWorker, TurnState, WorkerCommand, WorkerEvent, WorkerMarkers,
-    OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR, OPENCODE_INTERRUPT_DIR, OPENCODE_PREFLIGHT_DIR,
-    OPENCODE_PROMPT_DIR, OPENCODE_SPAWN_DIR,
+    create_session_body, keeps_interrupt_request, opencode_queued_facts, opencode_session_id,
+    request_stale, task_prompt, unattended, ActivityState, BlockedContent, HandoffFiles,
+    HeadlessState, HeadlessWorker, OpencodeRecord, OpencodeSessionFacts, OpencodeSpawn,
+    OpencodeTurnUsage, PermissionAnswer, PermissionDecision, QueuedFacts, TurnState, WorkerCommand,
+    WorkerEvent, WorkerMarkers, OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR, OPENCODE_INTERRUPT_DIR,
+    OPENCODE_PREFLIGHT_DIR, OPENCODE_PROMPT_DIR, OPENCODE_SPAWN_DIR,
 };
 use std::fs;
 use std::path::Path;
@@ -206,15 +207,16 @@ impl OpencodeHost {
     }
 
     fn queued_facts(&self, id: &str) -> QueuedFacts {
-        let worker = match self.find(id) {
-            Some(_) => QueuedWorker::Alive,
-            None => QueuedWorker::Absent,
-        };
-        QueuedFacts {
-            worker,
-            starting: false,
-            owner: QueuedOwner::Missing,
-        }
+        let verified = self
+            .sessions()
+            .values()
+            .find(|session| session.target.worker == id)
+            .map(|session| session.verified);
+        opencode_queued_facts(verified.map(|verified| OpencodeSessionFacts {
+            verified,
+            server_up: self.api().is_some(),
+            exit_marked: has_exit_mark(&self.store_dir, id),
+        }))
     }
 
     fn deliver(&self, id: &str, interrupt: bool) {
@@ -367,7 +369,9 @@ impl OpencodeHost {
         fs::remove_dir_all(&files.prompt).ok();
         fs::remove_dir_all(&files.interrupt).ok();
         fs::remove_dir_all(&files.interrupt_result).ok();
-        fs::remove_file(&WorkerMarkers::new(&self.store_dir, id).ready).ok();
+        let markers = WorkerMarkers::new(&self.store_dir, id);
+        fs::remove_file(&markers.ready).ok();
+        fs::remove_file(&markers.gone).ok();
         fs::remove_file(&files.owner).ok();
     }
 }
@@ -411,6 +415,20 @@ mod tests {
         }
         write_file(&files.prompt.join("0001"), "hello").unwrap();
         (host, files)
+    }
+
+    #[test]
+    fn a_dead_chats_owner_without_a_session_stays_exited_until_close() {
+        let store = tempfile::tempdir().unwrap();
+        let files = HandoffFiles::opencode(store.path(), "A");
+        write_file(&files.owner, "").unwrap();
+        let host = OpencodeHost::new(store.path().to_path_buf());
+        assert!(files.owner.exists());
+        assert!(has_exit_mark(store.path(), "A"));
+        write_file(&files.close, "").unwrap();
+        host.poll();
+        assert!(!files.owner.exists());
+        assert!(!has_exit_mark(store.path(), "A"));
     }
 
     #[test]

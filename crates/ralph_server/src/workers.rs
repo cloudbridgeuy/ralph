@@ -587,7 +587,7 @@ fn headless_files(store_dir: &Path, id: &str) -> Option<(HarnessId, HandoffFiles
         .then_some((HarnessId::Opencode, opencode))
 }
 
-fn clear_marker(marker: &Path) -> io::Result<()> {
+pub(crate) fn clear_marker(marker: &Path) -> io::Result<()> {
     if let Some(dir) = marker.parent() {
         fs::create_dir_all(dir)?;
     }

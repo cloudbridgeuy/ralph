@@ -1,5 +1,8 @@
 use super::{opencode_blocked_content, permission_decision, PermissionAsked, PermissionDecision};
-use crate::worker::{close_handoff, match_option, no_option_message, pending_position, Handoff};
+use crate::worker::{
+    close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff,
+    QueuedFacts, QueuedOwner, QueuedWorker, Scope,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -154,6 +157,42 @@ pub fn opencode_close_handoff(
     close_handoff(owner_exists || session_exists, elapsed)
 }
 
+pub fn orphan_owners<'a>(owners: &'a [String], loaded: &[&str]) -> Vec<&'a str> {
+    owners
+        .iter()
+        .map(String::as_str)
+        .filter(|owner| !loaded.contains(owner))
+        .collect()
+}
+
+pub fn orphan_exit_mark() -> ExitMark {
+    ExitMark {
+        scope: Scope::Worker,
+        reason: "the chat that ran this opencode worker ended".to_string(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpencodeSessionFacts {
+    pub verified: bool,
+    pub server_up: bool,
+    pub exit_marked: bool,
+}
+
+pub fn opencode_queued_facts(session: Option<OpencodeSessionFacts>) -> QueuedFacts {
+    let (worker, starting) = match session {
+        None => (QueuedWorker::Absent, false),
+        Some(facts) if facts.verified || facts.server_up => (QueuedWorker::Alive, false),
+        Some(facts) if facts.exit_marked => (QueuedWorker::Exited, false),
+        Some(_) => (QueuedWorker::Absent, true),
+    };
+    QueuedFacts {
+        worker,
+        starting,
+        owner: QueuedOwner::Missing,
+    }
+}
+
 pub fn session_missing(message: &str) -> bool {
     message.contains("HTTP 404")
 }
@@ -169,6 +208,27 @@ pub fn transient_request_error(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worker::{queued_disposition, Queued};
+
+    #[test]
+    fn only_owners_without_a_loaded_session_are_orphans() {
+        let owners = ["A".to_string(), "B".to_string()];
+        assert_eq!(orphan_owners(&owners, &["B"]), ["A"]);
+    }
+
+    #[test]
+    fn an_unverified_session_holds_its_queue_until_a_server_or_an_exit() {
+        let queued = |server_up, exit_marked| {
+            queued_disposition(&opencode_queued_facts(Some(OpencodeSessionFacts {
+                verified: false,
+                server_up,
+                exit_marked,
+            })))
+        };
+        assert_eq!(queued(false, false), Queued::Hold);
+        assert_eq!(queued(false, true), Queued::Lost);
+        assert_eq!(queued(true, false), Queued::Deliver);
+    }
 
     #[test]
     fn spawn_request_round_trips_and_rejects_garbage() {

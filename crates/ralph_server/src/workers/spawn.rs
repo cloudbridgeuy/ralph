@@ -7,6 +7,7 @@ use crate::chat::skills::read_claude_config;
 use crate::config::AppConfig;
 use crate::cursor_owner::{now_secs, write_file};
 use crate::git_probe::branch_exists;
+use crate::opencode_worker::drop_orphan_owner;
 use crate::outcome_log;
 use crate::paths::absolute_from;
 use crate::private_file::{check_path, write_private, write_worker_config};
@@ -367,6 +368,7 @@ impl Workers {
         for marker in close_clear_paths(&self.store_dir, id) {
             clear_marker(&marker)?;
         }
+        drop_orphan_owner(&self.store_dir, id)?;
         self.write_spawn_record(launch)?;
         let command = match harness {
             HarnessId::Agy => {

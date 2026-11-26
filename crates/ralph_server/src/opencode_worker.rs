@@ -22,8 +22,7 @@ use ralph_core::worker::{
     OpencodeModelUsage, OpencodeRecord, OpencodeTurnUsage, PermissionAsked, RecordFate,
     ServerEvent, ServerRecord, ServerRecordFacts, SessionMessage, SessionSnapshot, SessionUpdate,
     TurnFacts, TurnState, WorkerEvent, WorkerMarkers, OPENCODE_INTERRUPT_RESULT_DIR,
-    OPENCODE_OWNER_DIR, OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY,
-    SILENCE_TIMEOUT,
+    OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY, SILENCE_TIMEOUT,
 };
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -44,6 +43,8 @@ mod requests;
 mod session;
 mod verify;
 
+pub(crate) use marks::drop_orphan_owner;
+use marks::mark_orphans;
 pub(crate) use requests::entry_ids;
 use session::OpencodeSession;
 pub(crate) use verify::verify;
@@ -411,14 +412,15 @@ pub struct OpencodeHost {
 
 impl OpencodeHost {
     pub(crate) fn new(store_dir: PathBuf) -> Arc<Self> {
-        fs::remove_dir_all(store_dir.join(OPENCODE_OWNER_DIR)).ok();
         fs::remove_dir_all(store_dir.join(OPENCODE_INTERRUPT_RESULT_DIR)).ok();
         clear_claims(&store_dir);
+        let sessions = load_sessions(
+            &store_dir,
+            snapshots_enabled(AppConfig::load().ok().map(|config| config.changes.enabled)),
+        );
+        mark_orphans(&store_dir, &sessions);
         Arc::new(Self {
-            sessions: Mutex::new(load_sessions(
-                &store_dir,
-                snapshots_enabled(AppConfig::load().ok().map(|config| config.changes.enabled)),
-            )),
+            sessions: Mutex::new(sessions),
             store_dir,
             server: Mutex::new(None),
             closed: AtomicBool::new(false),
@@ -701,6 +703,7 @@ impl OpencodeHost {
                     self.sessions().remove(&session_id);
                     let files = self.files(&target.worker);
                     fs::remove_file(&files.session).ok();
+                    fs::remove_file(&files.owner).ok();
                     write_file(
                         &files.error,
                         &format!("opencode session {session_id} is gone; the worker cannot resume"),
