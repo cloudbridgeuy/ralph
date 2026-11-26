@@ -2,7 +2,7 @@ use super::*;
 use crate::chat_status::RunningWorker;
 use crate::inbox_alert::UnknownFocus;
 use crate::program_status::{Kind, Report as ProgramReport, State};
-use crate::worker::Report;
+use crate::worker::{Report, WorkerId};
 use signing::*;
 
 mod block;
@@ -277,7 +277,7 @@ fn start(file: &RunFile, known: &[(&str, &str)], running: &[&str]) -> Option<Tic
         .collect();
     let running: Vec<RunningWorker> = running
         .iter()
-        .map(|id| RunningWorker::headless(id, HarnessId::Claude))
+        .map(|id| RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Claude))
         .collect();
     start_run(
         file,

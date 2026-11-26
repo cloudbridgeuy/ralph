@@ -40,14 +40,13 @@ pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), S
 mod tests {
     use super::*;
     use crate::chat_status::live_ids;
-    use crate::chat_switch::switch_blockers;
     use crate::worker::{ChildState, HarnessId, WorkerId};
 
     #[test]
     fn live_ids_drops_an_exited_child() {
         let worker = |id: &str, child| RunningWorker {
             child,
-            ..RunningWorker::headless(id, HarnessId::Claude)
+            ..RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Claude)
         };
         let workers = [
             worker("alive", ChildState::Alive),
@@ -60,30 +59,14 @@ mod tests {
     }
 
     #[test]
-    fn the_gates_refuse_for_a_live_worker_whose_id_does_not_parse() {
-        let workers = [RunningWorker::headless("bad_id", HarnessId::Claude)];
-        assert!(live_ids(&workers).is_empty());
-        let switch = switch_blockers(&workers, &[]).unwrap_err();
-        assert!(switch.contains("(bad_id)"), "{switch}");
-        let auth = ThreadName::parse("auth").unwrap();
-        for verb in [Guarded::Drop, Guarded::Merge, Guarded::Park] {
-            let live = Live {
-                workers: &workers,
-                records: 0,
-            };
-            let refusal = guard_check(&auth, verb, live).unwrap_err();
-            assert!(refusal.contains("(bad_id)"), "{refusal}");
-        }
-    }
-
-    #[test]
     fn workers_guard_every_verb_and_saved_records_guard_only_merge() {
         let auth = ThreadName::parse("auth").unwrap();
         let exited = RunningWorker {
             child: ChildState::Exited,
-            ..RunningWorker::headless("gone", HarnessId::Claude)
+            ..RunningWorker::headless(WorkerId::parse("gone").unwrap(), HarnessId::Claude)
         };
-        let live_worker = |id| RunningWorker::headless(id, HarnessId::Claude);
+        let live_worker =
+            |id| RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Claude);
         let workers = [exited.clone(), live_worker("w1"), live_worker("w2")];
         let idle = Live {
             workers: std::slice::from_ref(&exited),

@@ -80,7 +80,7 @@ pub struct ScheduleState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningWorker {
-    pub id: String,
+    pub id: WorkerId,
     pub session: String,
     #[serde(default)]
     pub kind: HarnessId,
@@ -89,9 +89,9 @@ pub struct RunningWorker {
 }
 
 impl RunningWorker {
-    pub fn headless(id: &str, kind: HarnessId) -> Self {
+    pub fn headless(id: WorkerId, kind: HarnessId) -> Self {
         Self {
-            id: id.to_string(),
+            id,
             session: String::new(),
             kind,
             child: ChildState::default(),
@@ -109,7 +109,7 @@ pub fn live_workers(workers: &[RunningWorker]) -> impl Iterator<Item = &RunningW
 
 pub fn live_ids(workers: &[RunningWorker]) -> Vec<WorkerId> {
     live_workers(workers)
-        .filter_map(|worker| WorkerId::parse(&worker.id).ok())
+        .map(|worker| worker.id.clone())
         .collect()
 }
 
@@ -474,12 +474,14 @@ fn schedule_time(task: &Task, today: chrono::NaiveDate, offset: chrono::FixedOff
 pub fn store_workers(tmux_sessions: &str, store: &str) -> Vec<RunningWorker> {
     let mut workers: Vec<RunningWorker> = tagged_sessions(tmux_sessions)
         .into_iter()
-        .filter(|session| same_store(&session.store, store) && !session.id.is_empty())
-        .map(|session| RunningWorker {
-            id: session.id,
-            session: session.name,
-            kind: HarnessId::ClaudeTmux,
-            child: ChildState::Alive,
+        .filter(|session| same_store(&session.store, store))
+        .filter_map(|session| {
+            Some(RunningWorker {
+                id: WorkerId::parse(&session.id).ok()?,
+                session: session.name,
+                kind: HarnessId::ClaudeTmux,
+                child: ChildState::Alive,
+            })
         })
         .collect();
     workers.sort_by(|a, b| a.id.cmp(&b.id));
@@ -515,7 +517,7 @@ fn ready_is_covered(
     acp_alive: &[String],
     resumable: &[String],
 ) -> bool {
-    running.iter().any(|worker| worker.id == id)
+    running.iter().any(|worker| worker.id.as_str() == id)
         || acp_alive.iter().any(|alive| alive == id)
         || resumable.iter().any(|session| session == id)
 }
@@ -550,7 +552,7 @@ pub fn shown_state(worker: &RunningWorker, states: &[WorkerState]) -> ShownState
     }
     states
         .iter()
-        .find(|state| state.id == worker.id)
+        .find(|state| state.id == worker.id.as_str())
         .map_or(ShownState::Unknown, |state| {
             ShownState::Known(state.state.clone())
         })
@@ -566,12 +568,12 @@ pub fn worker_states(
     workers
         .iter()
         .map(|worker| WorkerState {
-            id: worker.id.clone(),
+            id: worker.id.to_string(),
             state: worker_state(
                 worker,
-                blocked.contains(&worker.id),
-                seen.get(&worker.id)
-                    .filter(|status| !superseded(status, sent.contains(&worker.id))),
+                blocked.contains(worker.id.as_str()),
+                seen.get(worker.id.as_str())
+                    .filter(|status| !superseded(status, sent.contains(worker.id.as_str()))),
                 active,
             ),
         })
@@ -592,7 +594,7 @@ fn worker_state(
 ) -> String {
     let session_active = active
         .filter(|_| worker.kind == HarnessId::Opencode)
-        .map(|active| active.contains(&opencode_session_id(&worker.id)));
+        .map(|active| active.contains(&opencode_session_id(worker.id.as_str())));
     match (session_active, reported) {
         _ if !worker.is_live() => GONE_STATE,
         _ if permission_pending => PERMISSION_STATE,

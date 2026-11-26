@@ -141,7 +141,7 @@ impl Monitor {
     }
 
     fn observe(&self, state: &mut CheckState, worker: &RunningWorker) -> WorkerObservation {
-        let id = &worker.id;
+        let id = worker.id.as_str();
         let ready = ready_path(&self.store_dir, id).exists();
         let blocked = blocked_path(&self.store_dir, id).exists();
         let waiting = waiting_path(&self.store_dir, id).exists();
@@ -156,7 +156,7 @@ impl Monitor {
             .ok()
             .and_then(|text| ActivityMark::parse(&text));
         WorkerObservation {
-            id: id.clone(),
+            id: id.to_string(),
             session: worker.session.clone(),
             kind: worker.kind,
             ready,
@@ -177,14 +177,14 @@ impl Monitor {
             .claude_dead
             .retain(|id| gone_path(&self.store_dir, id).exists());
         state.heartbeats.retain(|id, _| {
-            state.claude_dead.contains(id) || running.iter().any(|worker| &worker.id == id)
+            state.claude_dead.contains(id) || running.iter().any(|worker| worker.id.as_str() == id)
         });
         let now = now_secs();
         let mut alerts = Vec::new();
         let ids: Vec<String> = running
             .iter()
             .filter(|w| w.kind != HarnessId::ClaudeTmux)
-            .map(|w| w.id.clone())
+            .map(|w| w.id.to_string())
             .chain(state.claude_dead.iter().cloned())
             .collect();
         for id in &ids {
@@ -225,11 +225,11 @@ impl Monitor {
                 .collect();
             state
                 .nudges
-                .retain(|id, _| running.iter().any(|worker| &worker.id == id));
+                .retain(|id, _| running.iter().any(|worker| worker.id.as_str() == id));
             let alive: HashSet<String> = running
                 .iter()
                 .filter(|worker| matches!(worker.kind, HarnessId::ClaudeTmux))
-                .map(|worker| worker.id.clone())
+                .map(|worker| worker.id.to_string())
                 .collect();
             for id in vanished_claude(&state.claude_alive, &alive, &ready_ids(&self.store_dir)) {
                 let ended = ExitMark {
@@ -344,13 +344,13 @@ impl Monitor {
         };
         let sent: HashSet<String> = running
             .iter()
-            .filter(|worker| sent_path(&self.store_dir, &worker.id).exists())
-            .map(|worker| worker.id.clone())
+            .filter(|worker| sent_path(&self.store_dir, worker.id.as_str()).exists())
+            .map(|worker| worker.id.to_string())
             .collect();
         let blocked: HashSet<String> = running
             .iter()
-            .filter(|worker| blocked_path(&self.store_dir, &worker.id).exists())
-            .map(|worker| worker.id.clone())
+            .filter(|worker| blocked_path(&self.store_dir, worker.id.as_str()).exists())
+            .map(|worker| worker.id.to_string())
             .collect();
         let workers = worker_states(&running, &seen, &sent, active.as_ref(), &blocked);
         if with_memory {

@@ -63,7 +63,7 @@ impl EndInput<'_> {
         if self
             .running
             .iter()
-            .any(|held| held.id == worker && held.is_live())
+            .any(|held| held.id.as_str() == worker && held.is_live())
         {
             Presence::Live
         } else if self.starting.iter().any(|id| id.as_str() == worker) {

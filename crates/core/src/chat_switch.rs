@@ -94,7 +94,7 @@ pub fn switch_argv(opts: &SwitchArgv, target: &SwitchTarget) -> Vec<OsString> {
 mod tests {
     use super::*;
     use crate::chat_thread::{Merged, Parked, ThreadMeta, ThreadName};
-    use crate::worker::{ChildState, HarnessId};
+    use crate::worker::{ChildState, HarnessId, WorkerId};
     use std::ffi::OsString;
     use std::path::PathBuf;
 
@@ -216,15 +216,15 @@ mod tests {
         let workers = [
             RunningWorker {
                 child: ChildState::Exited,
-                ..RunningWorker::headless("gone", HarnessId::Claude)
+                ..RunningWorker::headless(WorkerId::parse("gone").unwrap(), HarnessId::Claude)
             },
-            RunningWorker::headless("w1", HarnessId::Claude),
-            RunningWorker::headless("w 2", HarnessId::Claude),
+            RunningWorker::headless(WorkerId::parse("w1").unwrap(), HarnessId::Claude),
+            RunningWorker::headless(WorkerId::parse("w2").unwrap(), HarnessId::Claude),
         ];
         let watches = vec!["k1".to_string()];
         assert_eq!(
             switch_blockers(&workers, &watches),
-            Err("workers are running (w1, w 2); close them before you switch.".to_string())
+            Err("workers are running (w1, w2); close them before you switch.".to_string())
         );
         assert_eq!(
             switch_blockers(&[], &watches),

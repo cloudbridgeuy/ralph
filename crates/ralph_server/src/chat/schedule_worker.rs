@@ -39,10 +39,7 @@ impl Drop for Starting {
 pub fn stored_workers(store_dir: &Path) -> Vec<Worker> {
     running_workers(store_dir)
         .into_iter()
-        .filter_map(|worker| {
-            let id = WorkerId::parse(&worker.id).ok()?;
-            Some(Worker::running(id, worker.kind))
-        })
+        .map(|worker| Worker::running(worker.id, worker.kind))
         .chain(saved_workers(store_dir))
         .collect()
 }
@@ -118,7 +115,7 @@ fn finish_lost_turns(
         let worker = worker_id(&task.id);
         let held = running
             .iter()
-            .any(|held| held.id == worker && held.is_live());
+            .any(|held| held.id.as_str() == worker && held.is_live());
         let ownership = if held {
             Ownership::Held
         } else {

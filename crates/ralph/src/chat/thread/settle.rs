@@ -118,7 +118,7 @@ mod tests {
     use ralph_core::chat_thread::{AutoMode, ThreadMeta};
     use ralph_core::chat_thread_auto::{thread_closed_report, PendingClose};
     use ralph_core::inbox::Selection;
-    use ralph_core::worker::HarnessId;
+    use ralph_core::worker::{HarnessId, WorkerId};
     use ralph_server::chat::memory::Store;
     use std::path::PathBuf;
 
@@ -144,7 +144,7 @@ mod tests {
         let mut curated = 0;
         let running: Vec<RunningWorker> = running
             .iter()
-            .map(|id| RunningWorker::headless(id, HarnessId::Claude))
+            .map(|id| RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Claude))
             .collect();
         let messages = settle(
             main,

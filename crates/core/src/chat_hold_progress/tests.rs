@@ -1,7 +1,7 @@
 use super::*;
 use crate::ansi::{DIM, RESET};
 use crate::chat_hold::redraw as hold_redraw;
-use crate::worker::{ChildState, HarnessId};
+use crate::worker::{ChildState, HarnessId, WorkerId};
 
 fn full() -> HoldProgress {
     HoldProgress {
@@ -207,13 +207,16 @@ fn lines_of(items: &[&str]) -> Vec<String> {
 fn hold_state_holds_the_live_workers_the_filter_names() {
     let exited = RunningWorker {
         child: ChildState::Exited,
-        ..RunningWorker::headless("gone", HarnessId::Claude)
+        ..RunningWorker::headless(WorkerId::parse("gone").unwrap(), HarnessId::Claude)
     };
     let mut running = vec![exited];
-    running.extend(["A", "B", "sched-t1"].map(|id| RunningWorker::headless(id, HarnessId::Claude)));
+    running.extend(
+        ["A", "B", "sched-t1"]
+            .map(|id| RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Claude)),
+    );
     let ids = |filter: HoldFilter| match hold_state(&filter, &running) {
         HoldState::Clear => Vec::new(),
-        HoldState::Holding(held) => held.iter().map(|worker| worker.id.clone()).collect(),
+        HoldState::Holding(held) => held.iter().map(|worker| worker.id.to_string()).collect(),
     };
     assert_eq!(ids(HoldFilter::Any), ["A", "B", "sched-t1"]);
     assert_eq!(ids(HoldFilter::Source("B".to_string())), ["B"]);

@@ -155,7 +155,7 @@ mod tests {
     use crate::ui_theme::UiColors;
     use ralph_core::chat_thread_log::DROPPED_FILE;
     use ralph_core::chat_thread_table::{threads_view, ThreadTableOpts};
-    use ralph_core::worker::HarnessId;
+    use ralph_core::worker::{HarnessId, WorkerId};
     use ralph_core::workers_view::View;
 
     #[test]
@@ -261,7 +261,10 @@ mod tests {
         let busy = merge_precheck(
             &main,
             &auth,
-            &[RunningWorker::headless("w1", HarnessId::Claude)],
+            &[RunningWorker::headless(
+                WorkerId::parse("w1").unwrap(),
+                HarnessId::Claude,
+            )],
         )
         .unwrap_err();
         assert!(busy.contains("running workers (w1)"), "{busy}");
@@ -502,7 +505,10 @@ mod tests {
         ensure(&main, &ThreadName::parse("auth").unwrap()).unwrap();
         let busy = with_env(&main, false, |env| {
             run(&drop_auth(), env, &mut confirm, &|_: &ThreadName| {
-                vec![RunningWorker::headless("w1", HarnessId::Claude)]
+                vec![RunningWorker::headless(
+                    WorkerId::parse("w1").unwrap(),
+                    HarnessId::Claude,
+                )]
             })
         })
         .unwrap_err();
@@ -604,7 +610,10 @@ mod tests {
             if lookups.get() == 1 {
                 Vec::new()
             } else {
-                vec![RunningWorker::headless("w1", HarnessId::Claude)]
+                vec![RunningWorker::headless(
+                    WorkerId::parse("w1").unwrap(),
+                    HarnessId::Claude,
+                )]
             }
         };
         let refusal = with_env(&main, false, |env| {

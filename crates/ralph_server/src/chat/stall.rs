@@ -85,7 +85,7 @@ impl Monitor {
     }
 
     fn stall_step(&self, worker: &RunningWorker) {
-        let id = &worker.id;
+        let id = worker.id.as_str();
         let found = self.facts_of(id);
         if found.reported && found.record.is_some() {
             std::fs::remove_file(auto_continued_path(&self.store_dir, id)).ok();
@@ -102,7 +102,7 @@ impl Monitor {
     }
 
     fn auto_continue_worker(&self, worker: &RunningWorker) {
-        let id = &worker.id;
+        let id = worker.id.as_str();
         if stall_action(&self.facts_of(id)) != StallAction::Continue {
             return;
         }
@@ -141,7 +141,7 @@ impl Monitor {
     }
 
     fn run_steps(&self, worker: &RunningWorker, at: u64, steps: &[ContinueStep]) {
-        let id = &worker.id;
+        let id = worker.id.as_str();
         let record_path = auto_continued_path(&self.store_dir, id);
         for step in steps {
             match step {
@@ -167,10 +167,10 @@ impl Monitor {
     }
 
     fn alert_stalled(&self, worker: &RunningWorker, record: Option<AutoContinue>) {
-        let id = &worker.id;
+        let id = worker.id.as_str();
         let tmux = (worker.kind == HarnessId::ClaudeTmux).then_some(worker.session.as_str());
         let report = Report {
-            worker: id.clone(),
+            worker: id.to_string(),
             at: chrono::Utc::now().to_rfc3339(),
             status: CHECK_STATUS.to_string(),
             text: alert_text(id, tmux),

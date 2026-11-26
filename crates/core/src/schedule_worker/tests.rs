@@ -1,5 +1,5 @@
 use super::*;
-use crate::worker::ChildState;
+use crate::worker::{ChildState, WorkerId};
 
 #[test]
 fn a_scheduled_worker_runs_on_headless_claude() {
@@ -46,7 +46,7 @@ fn report(worker: &str, at: &str, status: &str) -> Report {
 
 fn alive(ids: &[&str]) -> Vec<RunningWorker> {
     ids.iter()
-        .map(|id| RunningWorker::headless(id, HarnessId::Claude))
+        .map(|id| RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Claude))
         .collect()
 }
 
@@ -289,7 +289,7 @@ fn a_missing_harness_vanishes_only_after_the_startup_grace() {
 fn exited(id: &str) -> [RunningWorker; 1] {
     [RunningWorker {
         child: ChildState::Exited,
-        ..RunningWorker::headless(id, HarnessId::Claude)
+        ..RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Claude)
     }]
 }
 

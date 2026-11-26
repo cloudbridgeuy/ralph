@@ -151,7 +151,7 @@ fn gather(
         .map(|worker| {
             let tree = porcelain
                 .as_deref()
-                .and_then(|listing| worktree_for_branch(listing, &branch_name(&worker.id)));
+                .and_then(|listing| worktree_for_branch(listing, &branch_name(worker.id.as_str())));
             progress_of(store_dir, worker, tree.as_deref(), &base)
         })
         .collect()
@@ -164,9 +164,9 @@ fn progress_of(
     base: &str,
 ) -> HoldProgress {
     HoldProgress {
-        id: worker.id.clone(),
+        id: worker.id.to_string(),
         elapsed_secs: 0,
-        activity: std::fs::read_to_string(activity_path(store_dir, &worker.id))
+        activity: std::fs::read_to_string(activity_path(store_dir, worker.id.as_str()))
             .ok()
             .and_then(|text| ActivityMark::parse(&text))
             .map(|mark| mark.state),

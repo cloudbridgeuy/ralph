@@ -15,8 +15,9 @@ use ralph_core::worker::{
     sent_path, session_name, session_owner, session_survived_kill, stop_step, tagged_sessions,
     uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base, ChildState,
     CloseStep, ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner,
-    Ownership, Probe, ReplyFacts, Scope, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL,
-    HANDOFF_TIMEOUT, OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
+    Ownership, Probe, ReplyFacts, Scope, Support, Sweep, TaggedSession, WorkerId, WorktreeDir,
+    HANDOFF_POLL, HANDOFF_TIMEOUT, OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT,
+    WORKTREE_DIR_ENV,
 };
 use ralph_core::worker_check::pane_busy;
 use std::collections::HashSet;
@@ -699,36 +700,26 @@ fn exclude(repo: &Path, lines: &[String]) -> io::Result<()> {
 
 pub fn running_workers(store_dir: &Path) -> Vec<RunningWorker> {
     let mut workers = store_workers(&tmux_listing(), &store_dir.to_string_lossy());
-    workers.extend(
-        owned_agy_ids(store_dir)
-            .iter()
-            .map(|id| RunningWorker::headless(id, HarnessId::Agy)),
-    );
-    workers.extend(
-        owned_cursor_ids(store_dir)
-            .iter()
-            .map(|id| RunningWorker::headless(id, HarnessId::Cursor)),
-    );
-    workers.extend(
-        owned_codex_ids(store_dir)
-            .iter()
-            .map(|id| RunningWorker::headless(id, HarnessId::Codex)),
-    );
-    workers.extend(
-        owned_claude_ids(store_dir)
-            .iter()
-            .map(|id| RunningWorker::headless(id, HarnessId::Claude)),
-    );
-    workers.extend(
-        entry_ids(store_dir, OPENCODE_OWNER_DIR)
-            .iter()
-            .map(|id| RunningWorker::headless(id, HarnessId::Opencode)),
-    );
+    let owned = [
+        (owned_agy_ids(store_dir), HarnessId::Agy),
+        (owned_cursor_ids(store_dir), HarnessId::Cursor),
+        (owned_codex_ids(store_dir), HarnessId::Codex),
+        (owned_claude_ids(store_dir), HarnessId::Claude),
+        (
+            entry_ids(store_dir, OPENCODE_OWNER_DIR),
+            HarnessId::Opencode,
+        ),
+    ];
+    workers.extend(owned.into_iter().flat_map(|(ids, kind)| {
+        ids.into_iter()
+            .filter_map(|id| WorkerId::parse(&id).ok())
+            .map(move |id| RunningWorker::headless(id, kind))
+    }));
     for worker in workers
         .iter_mut()
         .filter(|worker| worker.kind != HarnessId::ClaudeTmux)
     {
-        let exit = exit_scope(store_dir, &worker.id);
+        let exit = exit_scope(store_dir, worker.id.as_str());
         worker.child = ChildState::observed(Ownership::Held, exit.as_ref());
     }
     workers.sort_by(|a, b| a.id.cmp(&b.id));
@@ -919,8 +910,13 @@ mod tests {
     fn running_workers_list_opencode_http_workers_as_headless() {
         let dir = tempfile::tempdir().unwrap();
         write_file(&HandoffFiles::opencode(dir.path(), "A").owner, "").unwrap();
+        write_file(&HandoffFiles::opencode(dir.path(), "bad_id").owner, "").unwrap();
         let running = running_workers(dir.path());
-        let worker = running.iter().find(|worker| worker.id == "A").unwrap();
+        assert_eq!(running.len(), 1, "{running:?}");
+        let worker = running
+            .iter()
+            .find(|worker| worker.id.as_str() == "A")
+            .unwrap();
         assert!(worker.kind == HarnessId::Opencode && worker.session.is_empty());
     }
 

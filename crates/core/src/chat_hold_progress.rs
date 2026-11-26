@@ -143,7 +143,7 @@ pub fn hold_state<'a>(filter: &HoldFilter, running: &'a [RunningWorker]) -> Hold
             sources.is_none_or(|sources| {
                 sources
                     .iter()
-                    .any(|source| source_matches_worker(source, &worker.id))
+                    .any(|source| source_matches_worker(source, worker.id.as_str()))
             })
         })
         .collect();

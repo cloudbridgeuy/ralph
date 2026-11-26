@@ -373,8 +373,8 @@ mod tests {
     use ralph_core::schedule::{Task, TaskKind, TaskStatus};
     use ralph_core::watch::WatchKind;
     use ralph_core::watch_store::SavedWatch;
-    use ralph_core::worker::HarnessId;
     use ralph_core::worker::INBOX_DIR;
+    use ralph_core::worker::{HarnessId, WorkerId};
     use ralph_server::chat::fork::fork_view;
     use ralph_server::worker_mcp::Inbox;
     use serde_json::json;
@@ -537,7 +537,10 @@ mod tests {
         assert!(drop_thread(
             &main,
             &name("auth"),
-            &[RunningWorker::headless("w1", HarnessId::Claude)]
+            &[RunningWorker::headless(
+                WorkerId::parse("w1").unwrap(),
+                HarnessId::Claude
+            )]
         )
         .unwrap_err()
         .contains("has workers (w1)"));
@@ -601,7 +604,10 @@ mod tests {
         let busy = merge_thread(
             &main,
             &auth,
-            &[RunningWorker::headless("w1", HarnessId::Claude)],
+            &[RunningWorker::headless(
+                WorkerId::parse("w1").unwrap(),
+                HarnessId::Claude,
+            )],
             &mut digest("x #auth:0"),
         );
         assert!(busy.unwrap_err().contains("running workers (w1)"));
@@ -643,7 +649,10 @@ mod tests {
         let busy = park_thread(
             &main,
             &auth,
-            &[RunningWorker::headless("w1", HarnessId::Claude)],
+            &[RunningWorker::headless(
+                WorkerId::parse("w1").unwrap(),
+                HarnessId::Claude,
+            )],
         );
         assert!(busy.unwrap_err().contains("running workers (w1)"));
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
@@ -784,7 +793,10 @@ mod tests {
         let busy = view_thread(
             &main,
             &auth,
-            &[RunningWorker::headless("w1", HarnessId::Claude)],
+            &[RunningWorker::headless(
+                WorkerId::parse("w1").unwrap(),
+                HarnessId::Claude,
+            )],
         )
         .unwrap_err();
         assert!(busy.contains("running workers (w1)"), "{busy}");

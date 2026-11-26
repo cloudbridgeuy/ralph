@@ -52,7 +52,7 @@ mod tests {
     use ralph_core::chat_status::RunningWorker;
     use ralph_core::chat_thread::{ThreadName, THREADS_DIR};
     use ralph_core::chat_thread_log::{parse_tombstones, DROPPED_FILE};
-    use ralph_core::worker::HarnessId;
+    use ralph_core::worker::{HarnessId, WorkerId};
     use ralph_server::chat::memory::Store;
     use std::path::Path;
 
@@ -115,7 +115,10 @@ mod tests {
         assert!(drop_thread(
             &main,
             &name("auth"),
-            &[RunningWorker::headless("w1", HarnessId::Claude)]
+            &[RunningWorker::headless(
+                WorkerId::parse("w1").unwrap(),
+                HarnessId::Claude
+            )]
         )
         .is_err());
         let held = Store::new(thread_dir(&main, &name("auth")))

@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat_status::RunningWorker;
-use crate::worker::ChildState;
+use crate::worker::{ChildState, WorkerId};
 
 fn replying(allowed: bool) -> RunFile {
     let mut plan = plan();
@@ -185,9 +185,9 @@ fn a_resumed_worker_step_whose_worker_exited_does_not_hold_on_it() {
     let running = [
         RunningWorker {
             child: ChildState::Exited,
-            ..RunningWorker::headless("E1", HarnessId::Claude)
+            ..RunningWorker::headless(WorkerId::parse("E1").unwrap(), HarnessId::Claude)
         },
-        RunningWorker::headless("X9", HarnessId::Claude),
+        RunningWorker::headless(WorkerId::parse("X9").unwrap(), HarnessId::Claude),
     ];
     let seen = Seen {
         last: &HashMap::new(),

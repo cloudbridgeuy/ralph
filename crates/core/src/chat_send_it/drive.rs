@@ -323,7 +323,8 @@ fn probe(plan: &RunPlan, progress: Progress, seen: &Seen) -> (Progress, Next) {
         Criterion::WorkerDone { worker, .. } => match seen.last.get(worker) {
             Some(status) if status == "done" => done_reported(plan, progress, &step.criterion),
             known
-                if known.is_some() || live_workers(seen.running).any(|held| held.id == *worker) =>
+                if known.is_some()
+                    || live_workers(seen.running).any(|held| held.id.as_str() == worker) =>
             {
                 (progress, Next::Hold(worker.clone()))
             }
