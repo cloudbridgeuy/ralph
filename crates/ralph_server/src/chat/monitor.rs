@@ -29,11 +29,10 @@ use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, joined_workers,
     liveness, marker_state, posted_step, ready_path, rearm, reduce, restore_notice, sent_path,
     unreported_path, vanished_claude, waiting_path, ActivityMark, AlertPost, ExitMark, HarnessId,
-    MarkWrite, Notice, ObservedAlert, Report, Scope, WorkerId, READY_DIR,
+    MarkWrite, Notice, ObservedAlert, Report, ReportKind, Scope, WorkerId, READY_DIR,
 };
 use ralph_core::worker_check::{
-    last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, CHECK_STATUS,
-    NUDGE_TEXT,
+    last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, NUDGE_TEXT,
 };
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -75,7 +74,7 @@ pub struct Monitor {
     pub store: Store,
     pub store_dir: PathBuf,
     pub status: Mutex<Status>,
-    pub seen: Mutex<HashMap<String, String>>,
+    pub seen: Mutex<HashMap<String, ReportKind>>,
     pub active: Mutex<Option<HashSet<String>>>,
     pub recent_history_tokens: usize,
     pub worker_check_secs: Option<u64>,
@@ -228,12 +227,7 @@ impl Monitor {
     }
 
     fn post_check(&self, worker: String, text: String) -> bool {
-        let report = Report {
-            worker,
-            at: chrono::Utc::now().to_rfc3339(),
-            status: CHECK_STATUS.to_string(),
-            text,
-        };
+        let report = Report::check(&worker, &chrono::Utc::now().to_rfc3339(), text);
         let posted = self.inbox.post(&report, 0);
         let delivered = posted.is_ok();
         warn_if_err(

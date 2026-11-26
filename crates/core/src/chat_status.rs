@@ -22,39 +22,71 @@ use crate::status_queue::QueueCell;
 use crate::watch_command::{format_left, parse_watch_args, time_left, WatchCommand};
 use crate::watch_store::SavedWatch;
 use crate::worker::{
-    opencode_session_id, same_store, tagged_sessions, ChildState, HarnessId, Report, ReportStatus,
-    WorkerId,
+    opencode_session_id, same_store, tagged_sessions, Attention, ChildState, HarnessId, Report,
+    ReportKind, WorkerId,
 };
 use crate::worker_costs::args::{parse_costs_args, CostsArgs};
+use crate::workers_view::RowState;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-const DEFAULT_STATE: &str = "running";
-const BUSY_STATE: &str = "busy";
-const IDLE_STATE: &str = "idle";
-const PERMISSION_STATE: &str = "permission";
-const GONE_STATE: &str = "gone";
 pub const INBOX_USAGE: &str = "Usage: /inbox [next | N | list | peek N | drop N]";
 const SEPARATOR: &str = " · ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerState {
     pub id: String,
-    pub state: String,
+    pub state: RowState,
 }
 
 impl WorkerState {
     pub fn is_gone(&self) -> bool {
-        self.state == GONE_STATE
+        self.state == RowState::Gone
     }
 
     pub fn is_blocked(&self) -> bool {
-        self.state == PERMISSION_STATE
+        self.state == RowState::Live(WorkerActivity::Permission)
     }
 
     pub fn is_running(&self) -> bool {
-        [DEFAULT_STATE, BUSY_STATE, PERMISSION_STATE].contains(&self.state.as_str())
+        match self.state {
+            RowState::Live(
+                WorkerActivity::Running | WorkerActivity::Busy | WorkerActivity::Permission,
+            ) => true,
+            RowState::Live(WorkerActivity::Reported(_) | WorkerActivity::Idle) | RowState::Gone => {
+                false
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerActivity {
+    Reported(ReportKind),
+    Permission,
+    Busy,
+    Idle,
+    Running,
+}
+
+impl WorkerActivity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reported(kind) => kind.as_str(),
+            Self::Permission => "permission",
+            Self::Busy => "busy",
+            Self::Idle => "idle",
+            Self::Running => "running",
+        }
+    }
+
+    pub fn attention(self) -> Attention {
+        match self {
+            Self::Reported(kind) => kind.attention(),
+            Self::Permission => Attention::NeedsUser,
+            Self::Busy | Self::Idle | Self::Running => Attention::Informs,
+        }
     }
 }
 
@@ -329,7 +361,7 @@ impl Route {
             | Route::ListInbox
             | Route::Help
             | Route::Config
-            | Route::Stage(StageCommand::Show | StageCommand::Usage)
+            | Route::Stage(StageCommand::Show | StageCommand::Raw | StageCommand::Usage)
             | Route::Answer(_)
             | Route::History(_)
             | Route::HistoryRefused { .. }
@@ -605,49 +637,30 @@ fn ready_is_covered(
         || resumable.iter().any(|session| session == id)
 }
 
-pub fn latest_states(reports: &[Report]) -> HashMap<String, String> {
+pub fn latest_states(reports: &[Report]) -> HashMap<String, ReportKind> {
     reports
         .iter()
-        .map(|r| (r.worker.clone(), r.status.clone()))
+        .map(|r| (r.worker.clone(), r.status))
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ShownState {
-    Gone,
-    Known(String),
-    Unknown,
-}
-
-impl ShownState {
-    pub fn label(&self) -> &str {
-        match self {
-            Self::Gone => GONE_STATE,
-            Self::Known(state) => state,
-            Self::Unknown => "-",
-        }
-    }
-}
-
-pub fn shown_state(worker: &RunningWorker, states: &[WorkerState]) -> ShownState {
+pub fn shown_state(worker: &RunningWorker, states: &[WorkerState]) -> Option<RowState> {
     if !worker.is_live() {
-        return ShownState::Gone;
+        return Some(RowState::Gone);
     }
     reported_state(worker.id.as_str(), states)
 }
 
-pub fn reported_state(id: &str, states: &[WorkerState]) -> ShownState {
+pub fn reported_state(id: &str, states: &[WorkerState]) -> Option<RowState> {
     states
         .iter()
         .find(|state| state.id == id)
-        .map_or(ShownState::Unknown, |state| {
-            ShownState::Known(state.state.clone())
-        })
+        .map(|state| state.state)
 }
 
 pub fn worker_states(
     listed: &[Listed],
-    seen: &HashMap<String, String>,
+    seen: &HashMap<String, ReportKind>,
     sent: &HashSet<String>,
     active: Option<&HashSet<String>>,
     blocked: &HashSet<String>,
@@ -658,10 +671,13 @@ pub fn worker_states(
             let id = entry.id();
             let reported = seen
                 .get(id)
-                .filter(|status| !superseded(status, sent.contains(id)));
+                .copied()
+                .filter(|status| !superseded(*status, sent.contains(id)));
             let state = match entry.worker() {
                 Some(worker) => worker_state(worker, blocked.contains(id), reported, active),
-                None => reported.map_or(DEFAULT_STATE, String::as_str).to_string(),
+                None => RowState::Live(
+                    reported.map_or(WorkerActivity::Running, WorkerActivity::Reported),
+                ),
             };
             WorkerState {
                 id: id.to_string(),
@@ -671,30 +687,30 @@ pub fn worker_states(
         .collect()
 }
 
-fn superseded(status: &str, sent: bool) -> bool {
-    sent && ReportStatus::ALL
-        .iter()
-        .any(|reported| reported.as_str() == status)
+fn superseded(status: ReportKind, sent: bool) -> bool {
+    sent && status.worker_status().is_some()
 }
 
 fn worker_state(
     worker: &RunningWorker,
     permission_pending: bool,
-    reported: Option<&String>,
+    reported: Option<ReportKind>,
     active: Option<&HashSet<String>>,
-) -> String {
+) -> RowState {
+    if !worker.is_live() {
+        return RowState::Gone;
+    }
     let session_active = active
         .filter(|_| worker.kind == HarnessId::Opencode)
         .map(|active| active.contains(&opencode_session_id(worker.id.as_str())));
-    match (session_active, reported) {
-        _ if !worker.is_live() => GONE_STATE,
-        _ if permission_pending => PERMISSION_STATE,
-        (Some(true), _) => BUSY_STATE,
-        (_, Some(state)) => state,
-        (Some(false), None) => IDLE_STATE,
-        (None, None) => DEFAULT_STATE,
-    }
-    .to_string()
+    let activity = match (session_active, reported) {
+        _ if permission_pending => WorkerActivity::Permission,
+        (Some(true), _) => WorkerActivity::Busy,
+        (_, Some(kind)) => WorkerActivity::Reported(kind),
+        (Some(false), None) => WorkerActivity::Idle,
+        (None, None) => WorkerActivity::Running,
+    };
+    RowState::Live(activity)
 }
 
 fn fit(candidates: Vec<String>, width: usize) -> String {

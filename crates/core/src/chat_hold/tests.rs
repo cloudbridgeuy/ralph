@@ -1,23 +1,21 @@
 use super::*;
-use crate::chat_status::{ScheduleState, Status, WatchState, WorkerState};
-use crate::worker::Report;
+use crate::chat_status::{ScheduleState, Status, WatchState, WorkerActivity, WorkerState};
+use crate::worker::{Report, ReportKind, ReportStatus};
+use crate::workers_view::RowState;
 
 fn entry(worker: &str) -> Entry {
     Entry {
         source: format!("20261025122100-000003-{worker}.json"),
-        report: Report {
-            worker: worker.to_string(),
-            at: "t".to_string(),
-            status: "done".to_string(),
-            text: String::new(),
-        },
+        report: Report::from_worker(worker, "t", ReportStatus::Done, String::new()),
     }
 }
 
 fn close_entry(thread: &str) -> Entry {
-    let mut closed = entry(&format!("thread:{thread}"));
-    closed.report.status = "thread-closed".to_string();
-    closed
+    let worker = format!("thread:{thread}");
+    Entry {
+        source: format!("20261025122100-000003-{worker}.json"),
+        report: Report::thread_closed(&worker, "t", String::new()),
+    }
 }
 
 fn source(name: &str) -> HoldFilter {
@@ -188,7 +186,7 @@ fn status(workers: &[&str], watches: &[&str], schedule: &[&str]) -> Status {
             .iter()
             .map(|id| WorkerState {
                 id: id.to_string(),
-                state: "running".to_string(),
+                state: RowState::Live(WorkerActivity::Running),
             })
             .collect(),
         watches: watches
@@ -343,15 +341,17 @@ fn completion_ignores_a_cursor_inside_a_character() {
 #[test]
 fn completion_leaves_out_gone_workers() {
     let mut status = status(&["w1", "w2"], &[], &[]);
-    status.workers[0].state = "gone".to_string();
+    status.workers[0].state = RowState::Gone;
     assert_eq!(values("/hold ", &status), ["w2"]);
 }
 
 #[test]
 fn targets_are_every_listed_worker_watches_and_schedules() {
     let mut status = status(&["GUZ-1", "GUZ-2", "GUZ-3"], &["watch:ci"], &["nightly"]);
-    status.workers[1].state = "done".to_string();
-    status.workers[2].state = "gone".to_string();
+    status.workers[1].state = RowState::Live(WorkerActivity::Reported(ReportKind::Worker(
+        ReportStatus::Done,
+    )));
+    status.workers[2].state = RowState::Gone;
     let targets: Vec<String> = hold_targets(&status).into_iter().collect();
     assert_eq!(
         targets,
@@ -362,8 +362,10 @@ fn targets_are_every_listed_worker_watches_and_schedules() {
 #[test]
 fn completion_offers_idle_and_done_workers() {
     let mut status = status(&["w1", "w2"], &[], &[]);
-    status.workers[0].state = "idle".to_string();
-    status.workers[1].state = "done".to_string();
+    status.workers[0].state = RowState::Live(WorkerActivity::Idle);
+    status.workers[1].state = RowState::Live(WorkerActivity::Reported(ReportKind::Worker(
+        ReportStatus::Done,
+    )));
     assert_eq!(values("/hold ", &status), ["w1", "w2"]);
 }
 
@@ -384,7 +386,7 @@ fn first_match_none_when_only_close_entry() {
 fn exited(ids: &[&str]) -> (Status, BTreeSet<WorkerId>) {
     let mut status = status(ids, &[], &[]);
     for worker in &mut status.workers {
-        worker.state = "gone".to_string();
+        worker.state = RowState::Gone;
     }
     let posted = ids.iter().map(|id| WorkerId::parse(id).unwrap()).collect();
     (status, posted)

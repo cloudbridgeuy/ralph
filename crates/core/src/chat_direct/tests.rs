@@ -2,9 +2,11 @@ use super::*;
 use crate::chat_hold::hold_targets;
 use crate::chat_nudge::{resolve_nudge, NudgeCommand};
 use crate::chat_status::{
-    present_ids, route_input, worker_states, EmptySubmit, Listed, Route, WorkerState,
+    present_ids, route_input, worker_states, EmptySubmit, Listed, Route, WorkerActivity,
+    WorkerState,
 };
 use crate::worker::HarnessId;
+use crate::workers_view::RowState;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 fn route(line: &str) -> Route {
@@ -22,7 +24,7 @@ fn workers(ids: &[&str]) -> Vec<WorkerState> {
     ids.iter()
         .map(|id| WorkerState {
             id: id.to_string(),
-            state: "running".to_string(),
+            state: RowState::Live(WorkerActivity::Running),
         })
         .collect()
 }
@@ -133,7 +135,7 @@ fn completes_ids_after_at() {
 #[test]
 fn a_gone_worker_is_not_completed_after_at() {
     let mut status = status();
-    status.workers[0].state = "gone".to_string();
+    status.workers[0].state = RowState::Gone;
     let completion = direct_completions("@", 1, &status).unwrap();
     assert_eq!(completion.values, ["GUZ-1", "w1"]);
     let refusal = resolve_direct(direct("nope", "hi"), &status.workers, |_| false).unwrap_err();

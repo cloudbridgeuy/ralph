@@ -1,3 +1,19 @@
+mod gantt;
+mod git;
+mod journey;
+mod lines;
+mod mindmap;
+mod packet;
+mod pie;
+mod quadrant;
+mod requirement;
+mod sankey;
+#[cfg(test)]
+mod testing;
+mod timeline;
+mod xychart;
+
+use lines::{body_lines, statements, Statement};
 use ralph_server::config::MermaidSection;
 use std::collections::HashSet;
 use unicode_width::UnicodeWidthStr;
@@ -15,6 +31,17 @@ pub enum DiagramKind {
     Er,
     Class,
     State,
+    GitGraph,
+    Pie,
+    Journey,
+    Sankey,
+    Packet,
+    Timeline,
+    Mindmap,
+    Quadrant,
+    XyChart,
+    Gantt,
+    Requirement,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,13 +53,19 @@ pub enum Refusal {
     TooManyRelations,
     TooManyParticipants,
     TooManyStatements,
-}
-
-fn body_lines(source: &str) -> impl Iterator<Item = &str> {
-    source
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with("%%"))
+    TooManyCommits,
+    TooManyBranches,
+    LineTooLong,
+    TooManySlices,
+    TooManyTasks,
+    TooManyFlows,
+    TooManyBits,
+    TooManyEntries,
+    TooManyNodes,
+    TooDeep,
+    TooManyPoints,
+    TooLongTask,
+    TooManyBlocks,
 }
 
 fn kind_of(header: &str) -> Option<DiagramKind> {
@@ -46,6 +79,17 @@ fn kind_of(header: &str) -> Option<DiagramKind> {
         "erDiagram" => Some(DiagramKind::Er),
         "classDiagram" => Some(DiagramKind::Class),
         "stateDiagram" | "stateDiagram-v2" => Some(DiagramKind::State),
+        "gitGraph" => Some(DiagramKind::GitGraph),
+        "pie" => Some(DiagramKind::Pie),
+        "journey" => Some(DiagramKind::Journey),
+        "sankey" | "sankey-beta" => Some(DiagramKind::Sankey),
+        "packet" | "packet-beta" => Some(DiagramKind::Packet),
+        "timeline" => Some(DiagramKind::Timeline),
+        "mindmap" => Some(DiagramKind::Mindmap),
+        "quadrantChart" => Some(DiagramKind::Quadrant),
+        "xychart" | "xychart-beta" => Some(DiagramKind::XyChart),
+        "gantt" => Some(DiagramKind::Gantt),
+        "requirementDiagram" => Some(DiagramKind::Requirement),
         _ => None,
     }
 }
@@ -93,6 +137,16 @@ fn statement_count(source: &str) -> usize {
     body_lines(source).count().saturating_sub(1)
 }
 
+fn check_typed(
+    source: &str,
+    check: fn(&[Statement<'_>]) -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
+    if source.len() > SMALL_SOURCE_BYTES {
+        return Err(Refusal::TooLarge);
+    }
+    check(&statements(source)?)
+}
+
 pub fn mermaid_precheck(source: &str, limits: &MermaidSection) -> Result<DiagramKind, Refusal> {
     if source.len() > limits.max_input_bytes {
         return Err(Refusal::TooLarge);
@@ -125,6 +179,25 @@ pub fn mermaid_precheck(source: &str, limits: &MermaidSection) -> Result<Diagram
             if kind == DiagramKind::Sequence && sequence_participants(source) > MAX_PARTICIPANTS {
                 return Err(Refusal::TooManyParticipants);
             }
+        }
+        DiagramKind::Pie => check_typed(source, pie::check)?,
+        DiagramKind::Journey => check_typed(source, journey::check)?,
+        DiagramKind::Sankey => check_typed(source, sankey::check)?,
+        DiagramKind::Packet => check_typed(source, packet::check)?,
+        DiagramKind::Timeline => check_typed(source, timeline::check)?,
+        DiagramKind::Mindmap => check_typed(source, mindmap::check)?,
+        DiagramKind::Quadrant => check_typed(source, quadrant::check)?,
+        DiagramKind::XyChart => {
+            xychart::check_header(header)?;
+            check_typed(source, xychart::check)?;
+        }
+        DiagramKind::Gantt => check_typed(source, gantt::check)?,
+        DiagramKind::Requirement => check_typed(source, requirement::check)?,
+        DiagramKind::GitGraph => {
+            if source.len() > SMALL_SOURCE_BYTES {
+                return Err(Refusal::TooLarge);
+            }
+            git::check(source)?;
         }
     }
     Ok(kind)
@@ -183,6 +256,14 @@ mod tests {
                 "stateDiagram-v2\n  [*] --> Idle\n  Idle --> [*]",
                 DiagramKind::State,
             ),
+            (
+                "gitGraph\n    commit id: \"main\"\n    branch worker/x\n    commit id: \"C1\"",
+                DiagramKind::GitGraph,
+            ),
+            (
+                "gitGraph LR:\n  commit\n  branch dev\n  commit\n  checkout main\n  merge dev",
+                DiagramKind::GitGraph,
+            ),
         ];
         for (src, kind) in cases {
             assert_eq!(mermaid_precheck(src, &l), Ok(kind), "{src}");
@@ -193,7 +274,11 @@ mod tests {
     fn unsupported_and_empty_refused() {
         let l = limits();
         assert_eq!(
-            mermaid_precheck("gantt\n  title T", &l),
+            mermaid_precheck("block\n  a", &l),
+            Err(Refusal::Unsupported)
+        );
+        assert_eq!(
+            mermaid_precheck("architecture-beta\n  service a(server)[A]", &l),
             Err(Refusal::Unsupported)
         );
         assert_eq!(mermaid_precheck("%% only\n\n", &l), Err(Refusal::Empty));
@@ -301,6 +386,89 @@ mod tests {
         assert_eq!(
             mermaid_precheck(&format!("sequenceDiagram\n{implicit}"), &l),
             Err(Refusal::TooManyParticipants)
+        );
+    }
+
+    #[test]
+    fn git_graph_commit_limit_counts_every_commit_verb() {
+        let l = limits();
+        let graph = |n: usize| {
+            let verbs = ["commit", "merge dev", "cherry-pick id: \"a\""];
+            let rows: String = verbs
+                .iter()
+                .cycle()
+                .take(n)
+                .map(|verb| format!("  {verb}\n"))
+                .collect();
+            format!("gitGraph\n  branch dev\n  checkout main\n{rows}")
+        };
+        assert_eq!(mermaid_precheck(&graph(200), &l), Ok(DiagramKind::GitGraph));
+        assert_eq!(
+            mermaid_precheck(&graph(201), &l),
+            Err(Refusal::TooManyCommits)
+        );
+    }
+
+    #[test]
+    fn git_graph_branch_limit_counts_distinct_names_and_main() {
+        let l = limits();
+        let graph = |n: usize| {
+            let branches: String = (0..n).map(|i| format!("  branch b{i}\n")).collect();
+            format!("gitGraph\n{branches}  branch b0\n  branch b0 %% again\n  branch main\n")
+        };
+        assert_eq!(mermaid_precheck(&graph(19), &l), Ok(DiagramKind::GitGraph));
+        assert_eq!(
+            mermaid_precheck(&graph(20), &l),
+            Err(Refusal::TooManyBranches)
+        );
+    }
+
+    #[test]
+    fn git_graph_branch_limit_keeps_percent_signs_inside_quotes() {
+        let graph = |n: usize| {
+            let branches: String = (1..=n)
+                .map(|i| format!("  branch \"%%{i:02}\"\n"))
+                .collect();
+            format!("gitGraph\n{branches}  branch \"%%01\" %% again\n")
+        };
+        assert_eq!(
+            mermaid_precheck(&graph(19), &limits()),
+            Ok(DiagramKind::GitGraph)
+        );
+        assert_eq!(
+            mermaid_precheck(&graph(20), &limits()),
+            Err(Refusal::TooManyBranches)
+        );
+    }
+
+    #[test]
+    fn git_graph_source_limit() {
+        let graph = |n: usize| format!("gitGraph\n%%{}\ncommit", "x".repeat(n));
+        let at = SMALL_SOURCE_BYTES - graph(0).len();
+        assert!(mermaid_precheck(&graph(at), &limits()).is_ok());
+        assert_eq!(
+            mermaid_precheck(&graph(at + 1), &limits()),
+            Err(Refusal::TooLarge)
+        );
+    }
+
+    #[test]
+    fn git_graph_with_switch_is_refused() {
+        let l = limits();
+        for line in ["switch main", "switch\tmain %% back"] {
+            let src = format!("gitGraph\n  commit\n  branch dev\n  {line}\n  commit");
+            assert_eq!(
+                mermaid_precheck(&src, &l),
+                Err(Refusal::Unsupported),
+                "{src}"
+            );
+        }
+        assert_eq!(
+            mermaid_precheck(
+                "gitGraph\n  commit id: \"switch\"\n  branch switch\n  %% switch main",
+                &l
+            ),
+            Ok(DiagramKind::GitGraph)
         );
     }
 

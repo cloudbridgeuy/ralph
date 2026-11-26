@@ -1,8 +1,10 @@
 use crate::chat_memory::{Entry, Role};
-use crate::chat_status::ShownState;
+use crate::chat_status::WorkerActivity;
 use crate::inbox::age;
-use crate::worker::{branch_name, ActivityMark, Report, StatusLine, Ticket};
-use crate::worker_check::{is_report_status, message_header};
+use crate::worker::{
+    branch_name, ActivityMark, Attention, Report, ReportKind, ReportStatus, StatusLine, Ticket,
+};
+use crate::worker_check::{message_header, worker_report};
 use crate::worker_costs::window::instant;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -12,6 +14,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 mod detail;
 mod remote;
+mod web;
 
 pub use detail::detail_view;
 pub use remote::{
@@ -19,6 +22,7 @@ pub use remote::{
     Remote, RemoteCache, Review, TicketRemote,
 };
 use remote::{pr_cell, ticket_cell};
+pub use web::{worker_state_rows, WebTone, WorkerFacts, WorkerWebRow};
 
 pub const REPORT_LIMIT: usize = 5;
 pub const NO_WORKERS: &str = "No live workers.";
@@ -38,7 +42,7 @@ const SUBJECT_SEPARATOR: &str = "¦";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportLine {
-    pub status: String,
+    pub status: ReportKind,
     pub at: String,
     pub text: String,
 }
@@ -118,22 +122,69 @@ pub fn lines_text(lines: &[Vec<Span>]) -> String {
         .join("\n")
 }
 
-fn status_tone(state: &str) -> Tone {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowState {
+    Live(WorkerActivity),
+    Gone,
+}
+
+impl RowState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Live(activity) => activity.as_str(),
+            Self::Gone => "gone",
+        }
+    }
+
+    pub fn attention(self) -> Attention {
+        match self {
+            Self::Live(activity) => activity.attention(),
+            Self::Gone => Attention::Informs,
+        }
+    }
+}
+
+impl std::fmt::Display for RowState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+fn report_tone(kind: ReportKind) -> Tone {
+    match kind {
+        ReportKind::Worker(ReportStatus::Done) => Tone::Done,
+        ReportKind::Worker(ReportStatus::Blocked) => Tone::Blocked,
+        ReportKind::Worker(ReportStatus::Question) => Tone::Attention,
+        ReportKind::Check
+        | ReportKind::Warning
+        | ReportKind::Watch
+        | ReportKind::Merged
+        | ReportKind::View
+        | ReportKind::ThreadClosed
+        | ReportKind::External => Tone::Plain,
+    }
+}
+
+fn activity_tone(activity: WorkerActivity) -> Tone {
+    match activity {
+        WorkerActivity::Reported(kind) => report_tone(kind),
+        WorkerActivity::Permission => Tone::Attention,
+        WorkerActivity::Running | WorkerActivity::Busy => Tone::Active,
+        WorkerActivity::Idle => Tone::Dim,
+    }
+}
+
+pub(crate) fn row_tone(state: RowState) -> Tone {
     match state {
-        "done" => Tone::Done,
-        "blocked" => Tone::Blocked,
-        "question" | "permission" => Tone::Attention,
-        "running" | "busy" => Tone::Active,
-        "idle" => Tone::Dim,
-        _ => Tone::Plain,
+        RowState::Live(activity) => activity_tone(activity),
+        RowState::Gone => Tone::Plain,
     }
 }
 
 fn state_span(row: &WorkerRow) -> Span {
-    let label = row.state.label();
     match row.state {
-        ShownState::Unknown => dim(label),
-        ShownState::Gone | ShownState::Known(_) => span(status_tone(label), label),
+        Some(state) => span(row_tone(state), state.as_str()),
+        None => dim("-"),
     }
 }
 
@@ -160,7 +211,7 @@ pub struct Diff {
 pub struct WorkerRow {
     pub id: String,
     pub harness: String,
-    pub state: ShownState,
+    pub state: Option<RowState>,
     pub pending: Vec<String>,
     pub report: Lookup<ReportLine>,
     pub status: Option<StatusLine>,
@@ -205,12 +256,13 @@ fn entry_reports(text: &str, at: &str) -> Vec<(String, ReportLine)> {
     for line in text.lines() {
         match message_header(line) {
             Some((id, status)) => {
-                open = is_report_status(status);
-                if open {
+                let kind = worker_report(status);
+                open = kind.is_some();
+                if let Some(kind) = kind {
                     found.push((
                         id.to_string(),
                         ReportLine {
-                            status: status.to_string(),
+                            status: kind,
                             at: at.to_string(),
                             text: String::new(),
                         },
@@ -239,12 +291,12 @@ pub fn group_reports(entries: &[Entry], unread: &[Report]) -> HashMap<String, Ve
         .flat_map(|entry| entry_reports(&entry.text, &entry.at));
     let waiting = unread
         .iter()
-        .filter(|report| is_report_status(&report.status))
+        .filter(|report| report.status.worker_status().is_some())
         .map(|report| {
             (
                 report.worker.clone(),
                 ReportLine {
-                    status: report.status.clone(),
+                    status: report.status,
                     at: report.at.clone(),
                     text: report.text.clone(),
                 },
@@ -341,7 +393,7 @@ fn cut_spans(spans: Vec<Span>, width: usize) -> Vec<Span> {
 
 fn report_cell(report: &ReportLine, now: DateTime<Utc>) -> Vec<Span> {
     vec![
-        span(status_tone(&report.status), report.status.as_str()),
+        span(report_tone(report.status), report.status.as_str()),
         plain(" "),
         dim(format!("{} ago", age(&report.at, now))),
     ]
@@ -593,7 +645,7 @@ pub fn workers_text(rows: &[WorkerRow], now: DateTime<Utc>) -> String {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
-            let state = row.state.label();
+            let state = row.state.map_or("-", RowState::as_str);
             let state = if row.pending.is_empty() {
                 state.to_string()
             } else {

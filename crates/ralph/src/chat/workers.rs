@@ -4,9 +4,7 @@ use crate::chat::prompt::screen_columns;
 use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::pill_style::PillStyle;
 use crate::render::{render_markdown, COLOR_OFF};
-use ralph_core::chat_status::{
-    reported_state, shown_state, Listed, RunningWorker, ShownState, WorkerState,
-};
+use ralph_core::chat_status::{reported_state, shown_state, Listed, RunningWorker, WorkerState};
 use ralph_core::wire::price::PriceOverride;
 use ralph_core::wire::provider::{provider, ProviderId};
 use ralph_core::wire::view::Pricing;
@@ -21,8 +19,8 @@ use ralph_core::worker_costs::views::{costs_by_view, Inputs};
 use ralph_core::worker_costs::window::window_start;
 use ralph_core::workers_view::{
     count_untracked, detail_view, group_reports, lines_text, not_live, parse_head, parse_numstat,
-    workers_text, workers_view, Diff, Lookup, Remote, ReportLine, Span, Tone, View, WorkerDetail,
-    WorkerRow, TONE_ACTIVE, TONE_BLOCKED, TONE_DONE, TONE_END, TONE_WAITING,
+    workers_text, workers_view, Diff, Lookup, Remote, ReportLine, RowState, Span, Tone, View,
+    WorkerDetail, WorkerRow, TONE_ACTIVE, TONE_BLOCKED, TONE_DONE, TONE_END, TONE_WAITING,
 };
 use ralph_server::chat::memory::{load_usage, read_optional, usage_path, Store};
 use ralph_server::chat::monitor::Monitor;
@@ -94,7 +92,7 @@ fn report_of(reports: &Option<HashMap<String, Vec<ReportLine>>>, id: &str) -> Lo
 fn bare_row(
     id: &str,
     harness: HarnessId,
-    state: ShownState,
+    state: Option<RowState>,
     report: Lookup<ReportLine>,
 ) -> WorkerRow {
     WorkerRow {
@@ -116,7 +114,7 @@ fn bare_row(
 fn cheap_row(
     store: &Path,
     worker: &RunningWorker,
-    state: ShownState,
+    state: Option<RowState>,
     report: Lookup<ReportLine>,
 ) -> WorkerRow {
     let id = worker.id.as_str();
@@ -293,7 +291,7 @@ fn paint_span(span: &Span, palette: &Palette) -> String {
     wrapped(&open, &span.text)
 }
 
-fn paint_lines(lines: &[Vec<Span>], palette: &Palette, color: bool) -> String {
+pub(super) fn paint_lines(lines: &[Vec<Span>], palette: &Palette, color: bool) -> String {
     if !color {
         return lines_text(lines);
     }
@@ -461,7 +459,10 @@ mod tests {
     use crate::markdown::MarkdownTheme;
     use crate::render::text::render_prose;
     use chrono::{DateTime, Utc};
-    use ralph_core::worker::{gone_path, ChildState, ExitMark, Notice, Scope, WorkerId};
+    use ralph_core::chat_status::WorkerActivity;
+    use ralph_core::worker::{
+        gone_path, ChildState, ExitMark, Notice, ReportKind, ReportStatus, Scope, WorkerId,
+    };
     use ralph_core::workers_view::{Head, Pr, PrState, Remote, Review, TicketRemote, TONE_MARKERS};
     use unicode_width::UnicodeWidthStr;
 
@@ -485,10 +486,10 @@ mod tests {
         WorkerRow {
             id: id.into(),
             harness: "claude".into(),
-            state: ShownState::Known("busy".into()),
+            state: Some(RowState::Live(WorkerActivity::Busy)),
             pending: Vec::new(),
             report: Lookup::Found(ReportLine {
-                status: "done".into(),
+                status: ReportKind::Worker(ReportStatus::Done),
                 at: "2026-01-01T00:48:00Z".into(),
                 text: String::new(),
             }),
@@ -681,7 +682,9 @@ mod tests {
         ];
         let states = [WorkerState {
             id: "A".into(),
-            state: "done".into(),
+            state: RowState::Live(WorkerActivity::Reported(ReportKind::Worker(
+                ReportStatus::Done,
+            ))),
         }];
         assert_eq!(
             tool_report(&store, &running, &states, Some(&[]), now()),
@@ -696,14 +699,16 @@ mod tests {
         let running = [Listed::headless("A", HarnessId::Claude)];
         let states = [WorkerState {
             id: "A".into(),
-            state: "done".into(),
+            state: RowState::Live(WorkerActivity::Reported(ReportKind::Worker(
+                ReportStatus::Done,
+            ))),
         }];
-        let unread = [Report {
-            worker: "A".into(),
-            at: "2026-01-01T00:48:00Z".into(),
-            status: "done".into(),
-            text: "shipped".into(),
-        }];
+        let unread = [Report::from_worker(
+            "A",
+            "2026-01-01T00:48:00Z",
+            ralph_core::worker::ReportStatus::Done,
+            "shipped".into(),
+        )];
         let text = tool_report(&store, &running, &states, Some(&unread), now());
         assert_eq!(text, "A claude done worker/A done 12m ago");
     }

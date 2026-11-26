@@ -3,6 +3,7 @@ mod admit;
 mod assets;
 mod catalogue;
 mod config_api;
+mod lists_api;
 mod memory;
 mod memory_api;
 pub(crate) mod render;
@@ -11,6 +12,8 @@ mod roles;
 mod route;
 mod server;
 mod tailnet;
+mod threads;
+mod threads_api;
 mod token;
 mod tokens;
 

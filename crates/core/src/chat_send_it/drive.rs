@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat_status::{live_workers, RunningWorker};
-use crate::worker::{branch_name, worktree_for_branch};
+use crate::worker::{branch_name, worktree_for_branch, ReportKind, ReportStatus};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +26,7 @@ impl Default for Progress {
 }
 
 pub struct Seen<'a> {
-    pub last: &'a HashMap<String, String>,
+    pub last: &'a HashMap<String, ReportKind>,
     pub running: &'a [RunningWorker],
 }
 
@@ -153,7 +153,7 @@ pub fn advance(plan: &RunPlan, progress: Progress, event: Event) -> (Progress, N
         (Event::Report(report), Criterion::WorkerDone { worker, .. })
             if report.worker == *worker =>
         {
-            if report.status == "done" {
+            if report.status == ReportKind::Worker(ReportStatus::Done) {
                 done_reported(plan, progress, &step.criterion)
             } else {
                 unmet
@@ -321,7 +321,9 @@ fn probe(plan: &RunPlan, progress: Progress, seen: &Seen) -> (Progress, Next) {
     };
     match &step.criterion {
         Criterion::WorkerDone { worker, .. } => match seen.last.get(worker) {
-            Some(status) if status == "done" => done_reported(plan, progress, &step.criterion),
+            Some(ReportKind::Worker(ReportStatus::Done)) => {
+                done_reported(plan, progress, &step.criterion)
+            }
             known
                 if known.is_some()
                     || live_workers(seen.running).any(|held| held.id.as_str() == worker) =>

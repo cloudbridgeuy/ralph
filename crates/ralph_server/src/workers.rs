@@ -700,7 +700,11 @@ fn exclude(repo: &Path, lines: &[String]) -> io::Result<()> {
 }
 
 pub fn running_workers(store_dir: &Path) -> Vec<Listed> {
-    let mut workers = store_workers(&tmux_listing(), &store_dir.to_string_lossy());
+    running_workers_in(&tmux_listing(), store_dir)
+}
+
+pub fn running_workers_in(listing: &str, store_dir: &Path) -> Vec<Listed> {
+    let mut workers = store_workers(listing, &store_dir.to_string_lossy());
     let owned = [
         (owned_agy_ids(store_dir), HarnessId::Agy),
         (owned_cursor_ids(store_dir), HarnessId::Cursor),

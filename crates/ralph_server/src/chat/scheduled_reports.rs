@@ -52,12 +52,12 @@ mod tests {
     use super::*;
 
     fn done_report() -> Report {
-        Report {
-            worker: "sched-a".to_string(),
-            at: "2026-01-01T09:50:00Z".to_string(),
-            status: "done".to_string(),
-            text: "t".to_string(),
-        }
+        Report::from_worker(
+            "sched-a",
+            "2026-01-01T09:50:00Z",
+            ralph_core::worker::ReportStatus::Done,
+            "t".to_string(),
+        )
     }
 
     #[test]

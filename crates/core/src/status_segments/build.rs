@@ -219,6 +219,7 @@ mod tests {
     use crate::chat_hold::HoldFilter;
     use crate::chat_process::ProcessCell;
     use crate::status_queue::QueueCell;
+    use crate::workers_view::RowState;
 
     #[test]
     fn full_width_shows_every_segment_in_long_form() {
@@ -330,7 +331,7 @@ mod tests {
     #[test]
     fn short_worker_forms_leave_out_gone_workers() {
         let mut status = status();
-        status.workers[0].state = "gone".into();
+        status.workers[0].state = RowState::Gone;
         assert_eq!(
             workers_variants(&status),
             [
@@ -340,7 +341,7 @@ mod tests {
                 "1w"
             ]
         );
-        status.workers[1].state = "gone".into();
+        status.workers[1].state = RowState::Gone;
         assert_eq!(
             workers_variants(&status),
             ["workers GUZ-416 gone, GUZ-417 gone"]

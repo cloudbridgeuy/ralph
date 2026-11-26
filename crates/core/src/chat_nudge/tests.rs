@@ -1,5 +1,8 @@
 use super::*;
-use crate::chat_status::{route_input, EmptySubmit, Route, ScheduleState, WatchState, WorkerState};
+use crate::chat_status::{
+    route_input, EmptySubmit, Route, ScheduleState, WatchState, WorkerActivity, WorkerState,
+};
+use crate::workers_view::RowState;
 use std::collections::BTreeSet;
 
 fn send(id: &str, text: &str) -> NudgeCommand {
@@ -19,7 +22,7 @@ fn status() -> Status {
             .iter()
             .map(|id| WorkerState {
                 id: id.to_string(),
-                state: "running".to_string(),
+                state: RowState::Live(WorkerActivity::Running),
             })
             .collect(),
         watches: vec![WatchState {
@@ -76,7 +79,7 @@ fn workers(ids: &[&str]) -> Vec<WorkerState> {
     ids.iter()
         .map(|id| WorkerState {
             id: id.to_string(),
-            state: "running".to_string(),
+            state: RowState::Live(WorkerActivity::Running),
         })
         .collect()
 }
@@ -192,7 +195,7 @@ fn a_merged_thread_report_cannot_be_nudged() {
 #[test]
 fn a_gone_worker_is_not_completed_for_a_nudge() {
     let mut status = status();
-    status.workers[0].state = "gone".to_string();
+    status.workers[0].state = RowState::Gone;
     let completion = nudge_completions("/nudge ", 7, &status).unwrap();
     assert_eq!(completion.values, ["GUZ-1", "w1"]);
     assert_eq!(

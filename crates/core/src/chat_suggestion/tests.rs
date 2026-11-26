@@ -1,8 +1,9 @@
 use super::*;
 use crate::chat_send_it::{run_end_prefill, Next as SendItNext, StopReason};
-use crate::chat_status::{ScheduleState, WatchState, WorkerState};
+use crate::chat_status::{ScheduleState, WatchState, WorkerActivity, WorkerState};
 use crate::inbox::Entry;
-use crate::worker::Report;
+use crate::worker::{Report, ReportKind, ReportStatus};
+use crate::workers_view::RowState;
 use serde_json::json;
 
 fn parse(text: &str) -> Result<String, String> {
@@ -201,7 +202,7 @@ fn record_trims_sent_and_serializes_exact_keys() {
 fn running(id: &str) -> WorkerState {
     WorkerState {
         id: id.to_string(),
-        state: "running".to_string(),
+        state: RowState::Live(WorkerActivity::Running),
     }
 }
 
@@ -211,11 +212,13 @@ fn status() -> Status {
             running("GUZ-1"),
             WorkerState {
                 id: "GUZ-9".to_string(),
-                state: "done".to_string(),
+                state: RowState::Live(WorkerActivity::Reported(ReportKind::Worker(
+                    ReportStatus::Done,
+                ))),
             },
             WorkerState {
                 id: "GUZ-5".to_string(),
-                state: "idle".to_string(),
+                state: RowState::Live(WorkerActivity::Idle),
             },
         ],
         watches: vec![WatchState {
@@ -281,12 +284,7 @@ fn a_schedule_target_holds_and_matches_the_task_reports() {
     for worker in ["schedule:nightly", "sched-nightly"] {
         let entry = Entry {
             source: "s".to_string(),
-            report: Report {
-                worker: worker.to_string(),
-                at: "t".to_string(),
-                status: "done".to_string(),
-                text: String::new(),
-            },
+            report: Report::from_worker(worker, "t", ReportStatus::Done, String::new()),
         };
         assert!(filter.matches(&entry));
     }
@@ -324,7 +322,7 @@ fn a_bare_hold_prefills_without_targets() {
 #[test]
 fn a_gone_worker_target_prefills() {
     let mut status = status();
-    status.workers[0].state = "gone".to_string();
+    status.workers[0].state = RowState::Gone;
     let next = turn_end(TurnEnd {
         auto_hold: true,
         replied: true,
