@@ -1,8 +1,8 @@
 use crate::watches::locked;
-use crate::worker_mcp::Inbox;
+use crate::worker_mcp::{Dropped, Inbox};
 use ralph_core::inbox::{Entry, Position};
 use ralph_core::schedule_worker::new_scheduled_reports;
-use ralph_core::worker::Report;
+use ralph_core::worker::{Report, WorkerId};
 use std::io;
 use std::sync::Mutex;
 
@@ -29,6 +29,14 @@ impl ScheduledReports {
         Ok(dropped)
     }
 
+    pub fn drop_worker(&self, inbox: &Inbox, worker: &WorkerId) -> io::Result<usize> {
+        let mut known = locked(&self.0);
+        let Dropped { entries, logged } = inbox.drop_worker(worker)?;
+        let reports: Vec<Report> = entries.into_iter().map(|entry| entry.report).collect();
+        record(&mut known, &reports);
+        logged.map(|()| reports.len())
+    }
+
     pub fn snapshot(&self) -> Vec<Report> {
         locked(&self.0).clone()
     }
@@ -43,16 +51,45 @@ fn record(known: &mut Vec<Report>, reports: &[Report]) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_dropped_report_still_reaches_the_scheduler() {
-        let dir = tempfile::tempdir().unwrap();
-        let inbox = Inbox::new(dir.path().join("inbox"));
-        let done = Report {
+    fn done_report() -> Report {
+        Report {
             worker: "sched-a".to_string(),
             at: "2026-01-01T09:50:00Z".to_string(),
             status: "done".to_string(),
             text: "t".to_string(),
-        };
+        }
+    }
+
+    #[test]
+    fn abandoned_reports_still_reach_the_scheduler() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = Inbox::new(dir.path().join("inbox"));
+        let done = done_report();
+        inbox.post(&done, 0).unwrap();
+        let scheduled = ScheduledReports::default();
+        let worker = WorkerId::parse("sched-a").unwrap();
+        assert_eq!(scheduled.drop_worker(&inbox, &worker).unwrap(), 1);
+        assert_eq!(scheduled.snapshot(), [done]);
+    }
+
+    #[test]
+    fn a_failed_drop_log_still_records_the_removed_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("inbox-drops.jsonl")).unwrap();
+        let inbox = Inbox::new(dir.path().join("inbox"));
+        let done = done_report();
+        inbox.post(&done, 0).unwrap();
+        let scheduled = ScheduledReports::default();
+        let worker = WorkerId::parse("sched-a").unwrap();
+        assert!(scheduled.drop_worker(&inbox, &worker).is_err());
+        assert_eq!(scheduled.snapshot(), [done]);
+    }
+
+    #[test]
+    fn a_dropped_report_still_reaches_the_scheduler() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = Inbox::new(dir.path().join("inbox"));
+        let done = done_report();
         inbox.post(&done, 0).unwrap();
         let scheduled = ScheduledReports::default();
         scheduled.drop_report(&inbox, "1".parse().unwrap()).unwrap();
@@ -62,12 +99,7 @@ mod tests {
     #[test]
     fn the_record_lock_is_held_while_reports_are_taken() {
         let scheduled = ScheduledReports::default();
-        let done = Report {
-            worker: "sched-a".to_string(),
-            at: "2026-01-01T09:50:00Z".to_string(),
-            status: "done".to_string(),
-            text: "t".to_string(),
-        };
+        let done = done_report();
         let mut held = false;
         scheduled
             .ingest(|| {

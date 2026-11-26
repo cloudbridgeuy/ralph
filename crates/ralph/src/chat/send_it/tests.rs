@@ -393,6 +393,17 @@ fn the_next_tick_takes_the_recorded_step_result_once() {
     assert!(line.contains("judge: not met: "), "{line}");
 }
 
+fn shared(dir: &Path, send_it: SendIt) -> Shared {
+    Shared {
+        store: Store::new(dir.to_path_buf()),
+        workers: Workers::new("/s".into(), "/bin/ralph".into(), "auto".into(), None),
+        send_it,
+        watches: watches(dir),
+        inbox: Arc::new(Inbox::new(dir.join("inbox"))),
+        scheduled_reports: Default::default(),
+    }
+}
+
 fn watches(dir: &std::path::Path) -> Watches {
     Watches::new(
         std::sync::Arc::new(Inbox::new(dir.join("inbox"))),
@@ -405,13 +416,7 @@ fn watches(dir: &std::path::Path) -> Watches {
 fn the_socket_records_a_step_result_only_in_a_send_it_turn() {
     let dir = tempfile::tempdir().unwrap();
     let (send_it, active) = judging(dir.path());
-    let shared = Shared {
-        store: Store::new(dir.path().to_path_buf()),
-        workers: Workers::new("/s".into(), "/bin/ralph".into(), "auto".into(), None),
-        send_it: send_it.clone(),
-        watches: watches(dir.path()),
-        inbox: Arc::new(Inbox::new(dir.path().join("inbox"))),
-    };
+    let shared = shared(dir.path(), send_it.clone());
     let call = |args: Value| {
         respond(
             &shared,
@@ -499,13 +504,7 @@ fn a_refusal_from_the_socket_stops_the_next_tick_once_and_keeps_the_approval() {
 #[test]
 fn a_worker_turn_reply_the_run_does_not_allow_is_refused_and_stops_the_run() {
     let dir = tempfile::tempdir().unwrap();
-    let shared = Shared {
-        store: Store::new(dir.path().to_path_buf()),
-        workers: Workers::new("/s".into(), "/bin/ralph".into(), "auto".into(), None),
-        send_it: quiet(dir.path()),
-        watches: watches(dir.path()),
-        inbox: Arc::new(Inbox::new(dir.path().join("inbox"))),
-    };
+    let shared = shared(dir.path(), quiet(dir.path()));
     let mut args = plan_args();
     args["allowed"] = json!([{"kind": "watch"}]);
     shared.send_it.propose(&args).unwrap();
@@ -541,13 +540,7 @@ fn a_worker_turn_reply_the_run_does_not_allow_is_refused_and_stops_the_run() {
 #[test]
 fn the_socket_runs_a_listed_tool_and_a_refused_one_stops_the_run() {
     let dir = tempfile::tempdir().unwrap();
-    let shared = Shared {
-        store: Store::new(dir.path().to_path_buf()),
-        workers: Workers::new("/s".into(), "/bin/ralph".into(), "auto".into(), None),
-        send_it: quiet(dir.path()),
-        watches: watches(dir.path()),
-        inbox: Arc::new(Inbox::new(dir.path().join("inbox"))),
-    };
+    let shared = shared(dir.path(), quiet(dir.path()));
     let mut args = plan_args();
     args["allowed"] = json!([{"kind": "watch"}]);
     shared.send_it.propose(&args).unwrap();

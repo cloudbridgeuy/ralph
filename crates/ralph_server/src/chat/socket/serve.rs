@@ -1,4 +1,5 @@
 use crate::chat::memory::Store;
+use crate::chat::scheduled_reports::ScheduledReports;
 use crate::chat::send_it::SendIt;
 use crate::chat::socket::sweep::sweep_stale;
 use crate::chat::socket::{SocketFiles, SocketPlace};
@@ -24,7 +25,7 @@ use ralph_core::schedule_request::{
 };
 use ralph_core::schedule_worker::reply_refusal;
 use ralph_core::watch_request::queued_message;
-use ralph_core::worker::{command_allowed, parse_command, refused_tool, Command};
+use ralph_core::worker::{command_allowed, parse_command, refused_tool, Command, WorkerId};
 use serde_json::Value;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -51,6 +52,7 @@ pub struct Shared {
     pub send_it: SendIt,
     pub watches: Watches,
     pub inbox: Arc<Inbox>,
+    pub scheduled_reports: Arc<ScheduledReports>,
 }
 
 pub struct SocketGuard(pub SocketFiles);
@@ -262,6 +264,7 @@ fn run_command(shared: &Shared, request: &SocketRequest) -> Result<String, Strin
         send_it,
         watches,
         inbox,
+        scheduled_reports,
     } = shared;
     if request.tool == WATCH_LIST {
         return Ok(watch_requests::list_text(watches, store.dir(), Utc::now()));
@@ -319,7 +322,10 @@ fn run_command(shared: &Shared, request: &SocketRequest) -> Result<String, Strin
         Command::Close { id, abandon, force } => {
             workers.close(id, *abandon, *force).inspect(|_| {
                 if *abandon {
-                    warn_if_err(inbox.drop_worker(id), format!("dropping reports of {id}"));
+                    let dropped = WorkerId::parse(id)
+                        .map_err(io::Error::other)
+                        .and_then(|worker| scheduled_reports.drop_worker(inbox, &worker));
+                    warn_if_err(dropped, format!("dropping reports of {id}"));
                 }
             })
         }
@@ -439,6 +445,7 @@ mod tests {
             .unwrap(),
             watches: Watches::new(Arc::clone(&inbox), dir, Duration::from_secs(60)),
             inbox,
+            scheduled_reports: Default::default(),
         }
     }
 

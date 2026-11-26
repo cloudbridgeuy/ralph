@@ -87,7 +87,7 @@ pub struct Monitor {
     pub fresh: Mutex<(Vec<Report>, usize)>,
     pub starting: Arc<Mutex<Vec<String>>>,
     pub resuming: Mutex<Vec<LostTurn>>,
-    pub scheduled_reports: ScheduledReports,
+    pub scheduled_reports: Arc<ScheduledReports>,
     pub warned: Mutex<HashSet<String>>,
     pub unrecorded: Mutex<HashSet<String>>,
     pub live: Arc<AtomicBool>,

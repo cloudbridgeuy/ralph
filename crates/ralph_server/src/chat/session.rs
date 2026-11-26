@@ -213,6 +213,7 @@ pub fn serve(
             send_it: send_it.clone(),
             watches: core.watches.clone(),
             inbox: Arc::clone(&core.inbox),
+            scheduled_reports: Arc::clone(&core.scheduled_reports),
         },
         roster,
     );

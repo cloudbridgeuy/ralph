@@ -6,7 +6,7 @@ use ralph_core::worker::{
     accept_report, append_status, decode_statuses, encode_statuses, handle_request,
     inbox_file_name, refuses_repeat_report, report_event, reported_path, sent_path, status_path,
     stop_activity_state, stop_block_output, stop_decision, unreported_path, ActivityMark,
-    ActivityState, Outcome, Report, ReportFacts, ReportStatus, StatusLine, StopDecision,
+    ActivityState, Outcome, Report, ReportFacts, ReportStatus, StatusLine, StopDecision, WorkerId,
     REPEAT_REPORT_REFUSAL,
 };
 use serde_json::Value;
@@ -40,6 +40,11 @@ enum LedgerState {
 struct LoadedLedger {
     ledger: Ledger,
     state: LedgerState,
+}
+
+pub struct Dropped {
+    pub entries: Vec<Entry>,
+    pub logged: io::Result<()>,
 }
 
 pub struct Inbox {
@@ -340,16 +345,17 @@ impl Inbox {
         })?
     }
 
-    pub fn drop_worker(&self, worker: &str) -> io::Result<usize> {
+    pub fn drop_worker(&self, worker: &WorkerId) -> io::Result<Dropped> {
         let log = self.dir.with_file_name(DROP_LOG);
         self.sync(|ledger| {
-            let dropped = ledger.drop_worker(worker);
+            let entries = ledger.drop_worker(worker.as_str());
             let now = chrono::Utc::now();
-            let logged = dropped
+            let logged = entries
                 .iter()
                 .try_for_each(|entry| append_line(&log, &drop_log_line(entry, now)));
-            (logged.map(|()| dropped.len()), !dropped.is_empty())
-        })?
+            let changed = !entries.is_empty();
+            (Dropped { entries, logged }, changed)
+        })
     }
 
     pub fn ledger(&self) -> io::Result<Ledger> {
@@ -632,7 +638,8 @@ mod tests {
             };
             inbox.post(&report, seq).unwrap();
         }
-        assert_eq!(inbox.drop_worker("A").unwrap(), 2);
+        let a = WorkerId::parse("A").unwrap();
+        assert_eq!(inbox.drop_worker(&a).unwrap().entries.len(), 2);
         let left: Vec<String> = inbox
             .peek()
             .unwrap()
@@ -642,7 +649,7 @@ mod tests {
         assert_eq!(left, ["B"]);
         let log = fs::read_to_string(dir.path().join(DROP_LOG)).unwrap();
         assert_eq!(log.lines().count(), 2);
-        assert_eq!(inbox.drop_worker("A").unwrap(), 0);
+        assert!(inbox.drop_worker(&a).unwrap().entries.is_empty());
     }
 
     #[test]
