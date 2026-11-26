@@ -13,6 +13,7 @@ use crate::permission_queue::{host_process_token, PermissionQueue};
 use crate::private_file::write_worker_config;
 use crate::process_tree::{snapshot_tree, sweep_tree};
 use crate::schedule_store::scheduled_tasks;
+use crate::subprocess::exited_unreaped;
 use crate::transport::stdio::{stop_child, stop_groups};
 use crate::warn::{warn, warn_if_err};
 use crate::watches::locked;
@@ -36,12 +37,12 @@ use ralph_core::worker::{
     prompt_failure_report, ready_path, reduce, request_stale, resumed_session, shutdown_steps,
     start_steps, stuck_permission_report, turn_end_activity, turn_lost_at_resume,
     unattended_claude_answer, usage_seen_path, uuid_v4, worker_config_path, Action, ActivityState,
-    Classes, ClaudeArgs, ClaudeLine, ClaudePermission, ClaudeSession, HandoffFiles, HarnessId,
-    HeadlessState, Leftover, McptoolsDecision, PermissionAnswer, PermissionMode, QueuedFacts,
-    QueuedWorker, SessionRecord, ShutdownStep, SpawnRequest, StartFault, StartStep, ThreadSignal,
-    Turns, WorkerEvent, WorkerId, WorkerMarkers, ALLOW_ALWAYS, ATTACHMENTS_DIR, CLAUDE_ANSWER_DIR,
-    CLAUDE_CLOSE_DIR, CLAUDE_COMMAND, CLAUDE_GATE, CLAUDE_INTERRUPT_DIR, CLAUDE_OWNER_DIR,
-    CLAUDE_PROMPT_DIR, CLAUDE_SESSION_DIR, CLAUDE_SPAWN_DIR,
+    Classes, ClaudeArgs, ClaudeLine, ClaudePermission, ClaudeSession, ExitEvidence, HandoffFiles,
+    HarnessId, HeadlessState, Leftover, McptoolsDecision, PermissionAnswer, PermissionMode,
+    QueuedFacts, QueuedWorker, SessionRecord, ShutdownStep, SpawnRequest, StartFault, StartStep,
+    ThreadSignal, Turns, WorkerEvent, WorkerId, WorkerMarkers, ALLOW_ALWAYS, ATTACHMENTS_DIR,
+    CLAUDE_ANSWER_DIR, CLAUDE_CLOSE_DIR, CLAUDE_COMMAND, CLAUDE_GATE, CLAUDE_INTERRUPT_DIR,
+    CLAUDE_OWNER_DIR, CLAUDE_PROMPT_DIR, CLAUDE_SESSION_DIR, CLAUDE_SPAWN_DIR,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -53,7 +54,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod verify;
 
@@ -88,6 +89,7 @@ struct Shared {
     turn_seq: AtomicU64,
     closing: AtomicBool,
     exited: AtomicBool,
+    finished: AtomicBool,
     usage: Option<HeadlessUsage>,
 }
 
@@ -302,6 +304,13 @@ impl Shared {
                 .send(Err("claude exited before it was ready".to_string()))
                 .ok();
         }
+        self.finish(ExitEvidence::StreamClosed);
+    }
+
+    fn finish(&self, evidence: ExitEvidence) {
+        if !evidence.is_final() || self.finished.swap(true, Ordering::SeqCst) {
+            return;
+        }
         self.drive(Turns::process_gone);
         self.record_usage();
         report_exit(
@@ -434,6 +443,7 @@ struct ClaudeWorker {
     owner: PathBuf,
     state: HeadlessState,
     session: String,
+    exit_seen: Option<Instant>,
 }
 
 impl ClaudeWorker {
@@ -552,6 +562,7 @@ impl ClaudeWorker {
             turn_seq: AtomicU64::new(0),
             closing: AtomicBool::new(false),
             exited: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
             usage: headless_usage(id, store, request, &config, &expected_session),
         });
         let fresh;
@@ -576,6 +587,7 @@ impl ClaudeWorker {
             owner: files.owner.clone(),
             state: HeadlessState::default(),
             session: String::new(),
+            exit_seen: None,
         };
         let (ready_tx, ready) = mpsc::channel();
         let reader = Arc::clone(&shared);
@@ -599,6 +611,16 @@ impl ClaudeWorker {
         })?;
         worker.session = session;
         Ok(worker)
+    }
+
+    fn observe_exit(&mut self) {
+        if !exited_unreaped(&self.child) {
+            return;
+        }
+        let seen = *self.exit_seen.get_or_insert_with(Instant::now);
+        self.shared.finish(ExitEvidence::ChildExited {
+            held_for: seen.elapsed(),
+        });
     }
 
     fn apply_events(&mut self) {
@@ -824,6 +846,7 @@ impl HeadlessHost for ClaudeHost {
             return false;
         }
         for worker in locked(&self.workers).values_mut() {
+            worker.observe_exit();
             worker.apply_events();
         }
         for id in request_ids(&self.store_dir, CLAUDE_CLOSE_DIR) {

@@ -87,6 +87,7 @@ fn run_with(
         inbox: inbox(),
         closing: AtomicBool::new(false),
         exited: AtomicBool::new(false),
+        finished: AtomicBool::new(false),
         results: store.join("interrupt-result"),
         expected_session: None,
         turn_seq: AtomicU64::new(0),
@@ -531,6 +532,7 @@ fn a_headless_claude_row_carries_the_ticket_of_its_spawn_record() {
 fn claude_exit_records_the_rows_not_yet_seen() {
     let mut run = run(PermissionMode::Ask, &[]);
     let usage = with_usage(&mut run);
+    run.shared.finished = AtomicBool::default();
     let (lines, rx) = mpsc::channel::<String>();
     drop(lines);
     run.shared.read(rx, None);

@@ -1,6 +1,24 @@
 use super::{HeadlessState, Liveness, Phase, Scope, WorkerEvent};
 use crate::worker::{parse_gone, ActivityMark};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::time::Duration;
+
+pub const EXIT_DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitEvidence {
+    StreamClosed,
+    ChildExited { held_for: Duration },
+}
+
+impl ExitEvidence {
+    pub fn is_final(self) -> bool {
+        match self {
+            Self::StreamClosed => true,
+            Self::ChildExited { held_for } => held_for >= EXIT_DRAIN_GRACE,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AlertKind {
@@ -170,6 +188,14 @@ mod tests {
 
     fn feed(state: &HeadlessState, event: WorkerEvent) -> HeadlessState {
         reduce(state, &event).0
+    }
+
+    #[test]
+    fn a_child_exit_is_final_only_after_the_drain_grace() {
+        let held = |held_for| ExitEvidence::ChildExited { held_for };
+        assert!(ExitEvidence::StreamClosed.is_final());
+        assert!(!held(EXIT_DRAIN_GRACE - Duration::from_millis(1)).is_final());
+        assert!(held(EXIT_DRAIN_GRACE).is_final());
     }
 
     #[test]
