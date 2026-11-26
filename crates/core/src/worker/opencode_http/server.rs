@@ -1,6 +1,7 @@
-use crate::worker::{Report, ReportStatus};
+use crate::worker::{Report, ReportStatus, WorkerId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -112,6 +113,45 @@ impl OpencodeRecord {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordRead<'a> {
+    Missing,
+    Failed,
+    Text(&'a str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerStep {
+    Drop,
+    Keep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadableRecord(pub WorkerId);
+
+impl fmt::Display for UnreadableRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let id = &self.0;
+        write!(
+            f,
+            "worker {id} has an unreadable opencode record; close {id} first"
+        )
+    }
+}
+
+impl std::error::Error for UnreadableRecord {}
+
+pub fn owner_step(
+    worker: &WorkerId,
+    record: RecordRead<'_>,
+) -> Result<OwnerStep, UnreadableRecord> {
+    match record {
+        RecordRead::Missing => Ok(OwnerStep::Drop),
+        RecordRead::Text(text) if OpencodeRecord::parse(text).is_some() => Ok(OwnerStep::Keep),
+        RecordRead::Failed | RecordRead::Text(_) => Err(UnreadableRecord(worker.clone())),
+    }
+}
+
 pub fn opencode_failure_report(id: &str, at: &str, problem: &str) -> Report {
     Report {
         worker: id.to_string(),
@@ -125,6 +165,33 @@ pub fn opencode_failure_report(id: &str, at: &str, problem: &str) -> Report {
 mod tests {
     use super::*;
     use crate::worker::SERVER_STOPPED;
+
+    #[test]
+    fn an_unreadable_record_refuses_the_id() {
+        let worker = WorkerId::parse("A").unwrap();
+        let valid = OpencodeRecord {
+            session_id: "ses_a".into(),
+            cwd: PathBuf::from("/w"),
+            model: "m".into(),
+            inbox: PathBuf::from("/i"),
+            scheduled: false,
+        }
+        .render();
+        for record in [RecordRead::Text(""), RecordRead::Failed] {
+            assert_eq!(
+                owner_step(&worker, record),
+                Err(UnreadableRecord(worker.clone()))
+            );
+        }
+        assert_eq!(
+            owner_step(&worker, RecordRead::Missing),
+            Ok(OwnerStep::Drop)
+        );
+        assert_eq!(
+            owner_step(&worker, RecordRead::Text(&valid)),
+            Ok(OwnerStep::Keep)
+        );
+    }
 
     #[test]
     fn reconnect_delay_allows_five_attempts_two_seconds_apart() {

@@ -43,8 +43,8 @@ mod requests;
 mod session;
 mod verify;
 
-pub(crate) use marks::drop_orphan_owner;
 use marks::mark_orphans;
+pub(crate) use marks::{drop_orphan_owner, owner_record_step};
 pub(crate) use requests::entry_ids;
 use session::OpencodeSession;
 pub(crate) use verify::verify;

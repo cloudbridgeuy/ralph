@@ -4,8 +4,8 @@ use crate::cursor_owner::write_file;
 use crate::warn::warn_if_err;
 use crate::workers::clear_marker;
 use ralph_core::worker::{
-    gone_path, orphan_mark, orphan_owners, ExitMark, HandoffFiles, MarkWrite, Scope,
-    OPENCODE_OWNER_DIR,
+    gone_path, orphan_mark, orphan_owners, owner_step, ExitMark, HandoffFiles, MarkWrite,
+    OwnerStep, RecordRead, Scope, WorkerId, OPENCODE_OWNER_DIR,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -32,12 +32,21 @@ pub(super) fn mark_orphans(store: &Path, sessions: &HashMap<String, Session>) {
     }
 }
 
-pub(crate) fn drop_orphan_owner(store: &Path, id: &str) -> io::Result<()> {
-    let files = HandoffFiles::opencode(store, id);
-    if files.session.exists() {
-        return Ok(());
+pub(crate) fn owner_record_step(store: &Path, worker: &WorkerId) -> io::Result<OwnerStep> {
+    let read = fs::read_to_string(HandoffFiles::opencode(store, worker.as_str()).session);
+    let record = match &read {
+        Ok(text) => RecordRead::Text(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => RecordRead::Missing,
+        Err(_) => RecordRead::Failed,
+    };
+    owner_step(worker, record).map_err(io::Error::other)
+}
+
+pub(crate) fn drop_orphan_owner(store: &Path, worker: &WorkerId) -> io::Result<()> {
+    match owner_record_step(store, worker)? {
+        OwnerStep::Keep => Ok(()),
+        OwnerStep::Drop => clear_marker(&HandoffFiles::opencode(store, worker.as_str()).owner),
     }
-    clear_marker(&files.owner)
 }
 
 impl OpencodeHost {
@@ -72,11 +81,14 @@ mod tests {
         let store = tempfile::tempdir().unwrap();
         let orphan = HandoffFiles::opencode(store.path(), "A");
         let resumable = HandoffFiles::opencode(store.path(), "B");
-        for path in [&orphan.owner, &resumable.owner, &resumable.session] {
+        for path in [&orphan.owner, &resumable.owner] {
             write_file(path, "").unwrap();
         }
-        drop_orphan_owner(store.path(), "A").unwrap();
-        drop_orphan_owner(store.path(), "B").unwrap();
+        let record = r#"{"session_id":"s","cwd":"/w","model":"m","inbox":"/i"}"#;
+        write_file(&resumable.session, record).unwrap();
+        for id in ["A", "B"] {
+            drop_orphan_owner(store.path(), &WorkerId::parse(id).unwrap()).unwrap();
+        }
         assert!(!orphan.owner.exists());
         assert!(resumable.owner.exists());
     }

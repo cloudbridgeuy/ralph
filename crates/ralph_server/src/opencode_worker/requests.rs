@@ -1,5 +1,7 @@
 use super::{post_problem, post_prompt, record_usage, OpencodeHost, Session, Target};
-use crate::cursor_owner::{now_secs, take_answer, write_file, write_interrupt_result};
+use crate::cursor_owner::{
+    now_secs, take_answer, write_file, write_file_atomic, write_interrupt_result,
+};
 use crate::permission_queue::post_denial;
 use crate::warn::warn;
 use crate::worker_events::Events;
@@ -164,7 +166,7 @@ impl OpencodeHost {
             inbox: request.inbox.clone(),
             scheduled: request.scheduled,
         };
-        write_file(&files.session, &record.render())
+        write_file_atomic(&files.session, &record.render())
             .map_err(|e| format!("could not write the opencode session record: {e}"))?;
         let markers = WorkerMarkers::new(&self.store_dir, id);
         let heartbeat = Heartbeat::new(markers.activity.clone(), markers.gone.clone());
