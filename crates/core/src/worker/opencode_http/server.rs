@@ -161,6 +161,34 @@ pub fn opencode_failure_report(id: &str, at: &str, problem: &str) -> Report {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerLink {
+    Up,
+    Starting,
+    GaveUp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionRemoval {
+    Delete,
+    ForgetLocal,
+}
+
+pub fn server_link(alive: bool, supervisor: ServerLink) -> ServerLink {
+    match (alive, supervisor) {
+        (true, _) => ServerLink::Up,
+        (false, ServerLink::GaveUp) => ServerLink::GaveUp,
+        (false, _) => ServerLink::Starting,
+    }
+}
+
+pub fn session_removal(link: ServerLink) -> SessionRemoval {
+    match link {
+        ServerLink::GaveUp => SessionRemoval::ForgetLocal,
+        ServerLink::Up | ServerLink::Starting => SessionRemoval::Delete,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,5 +341,19 @@ mod tests {
             report.text,
             "The opencode turn failed: the opencode server stopped during the turn."
         );
+    }
+
+    #[test]
+    fn a_gave_up_server_forgets_the_session_locally() {
+        let dead = server_link(false, ServerLink::GaveUp);
+        assert_eq!(session_removal(dead), SessionRemoval::ForgetLocal);
+        let started_later = server_link(true, ServerLink::GaveUp);
+        assert_eq!(session_removal(started_later), SessionRemoval::Delete);
+    }
+
+    #[test]
+    fn a_starting_server_still_deletes() {
+        let link = server_link(false, ServerLink::Starting);
+        assert_eq!(session_removal(link), SessionRemoval::Delete);
     }
 }

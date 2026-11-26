@@ -20,8 +20,8 @@ use ralph_core::worker::{
     session_update, spawn_failure, stale_server_group, start_failure, turn_end_activity,
     turn_result, ActivityState, ApiData, Effect, HandoffFiles, HeadlessState, HeadlessWorker,
     OpencodeModelUsage, OpencodeRecord, OpencodeTurnUsage, PermissionAsked, RecordFate,
-    ServerEvent, ServerRecord, ServerRecordFacts, SessionMessage, SessionSnapshot, SessionUpdate,
-    TurnFacts, TurnState, WorkerEvent, WorkerMarkers, OPENCODE_INTERRUPT_RESULT_DIR,
+    ServerEvent, ServerLink, ServerRecord, ServerRecordFacts, SessionMessage, SessionSnapshot,
+    SessionUpdate, TurnFacts, TurnState, WorkerEvent, WorkerMarkers, OPENCODE_INTERRUPT_RESULT_DIR,
     OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY, SILENCE_TIMEOUT,
 };
 use serde_json::json;
@@ -406,6 +406,7 @@ fn load_sessions(store: &Path, snapshots: bool) -> HashMap<String, Session> {
 pub struct OpencodeHost {
     store_dir: PathBuf,
     server: Mutex<Option<Server>>,
+    link: Mutex<ServerLink>,
     sessions: Mutex<HashMap<String, Session>>,
     closed: AtomicBool,
 }
@@ -423,6 +424,7 @@ impl OpencodeHost {
             sessions: Mutex::new(sessions),
             store_dir,
             server: Mutex::new(None),
+            link: Mutex::new(ServerLink::Starting),
             closed: AtomicBool::new(false),
         })
     }
@@ -784,7 +786,7 @@ impl OpencodeHost {
                         start_failures += 1;
                         if start_failures >= START_ATTEMPTS {
                             warn("giving up on the opencode server");
-                            self.mark_exited();
+                            self.give_up();
                             return;
                         }
                         thread::sleep(RECONNECT_DELAY);

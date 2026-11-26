@@ -1,16 +1,19 @@
 use super::requests::entry_ids;
-use super::{OpencodeHost, Session};
+use super::{record_usage, OpencodeHost, Session};
 use crate::cursor_owner::write_file;
-use crate::warn::warn_if_err;
+use crate::warn::{warn, warn_if_err};
+use crate::worker_events::push_event;
 use crate::workers::clear_marker;
+use agent_client_protocol::schema::v1::SessionId;
 use ralph_core::worker::{
-    gone_path, orphan_mark, orphan_owners, owner_step, ExitMark, HandoffFiles, MarkWrite,
-    OwnerStep, RecordRead, Scope, WorkerId, OPENCODE_OWNER_DIR,
+    gone_path, orphan_mark, orphan_owners, owner_step, server_link, ExitMark, HandoffFiles,
+    MarkWrite, OwnerStep, RecordRead, Scope, ServerLink, WorkerEvent, WorkerId, OPENCODE_OWNER_DIR,
 };
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::PoisonError;
 
 pub(super) fn mark_orphans(store: &Path, sessions: &HashMap<String, Session>) {
     let owners = entry_ids(store, OPENCODE_OWNER_DIR);
@@ -61,7 +64,34 @@ impl OpencodeHost {
         }
     }
 
-    pub(super) fn mark_exited(&self) {
+    pub(super) fn link(&self) -> ServerLink {
+        let supervisor = *self.link.lock().unwrap_or_else(PoisonError::into_inner);
+        server_link(self.server_alive(), supervisor)
+    }
+
+    pub(super) fn give_up(&self) {
+        *self.link.lock().unwrap_or_else(PoisonError::into_inner) = ServerLink::GaveUp;
+        self.mark_exited();
+    }
+
+    pub(super) fn drop_session(&self, session_id: &str) {
+        let removed = self.sessions().remove(session_id);
+        if let Some(mut session) = removed {
+            record_usage(session_id, &session.target, None, &session.usage.take());
+        }
+    }
+
+    pub(super) fn forget_locally(&self, id: &WorkerId, session_id: &SessionId) {
+        let events = self.worker(id.as_str(), &session_id.0).events;
+        push_event(&events, WorkerEvent::Closed);
+        self.apply_events(id.as_str(), &session_id.0);
+        self.drop_session(&session_id.0);
+        warn(format!(
+            "worker {id}: server session not deleted ({session_id}); the opencode server did not restart"
+        ));
+    }
+
+    fn mark_exited(&self) {
         if self.closed() {
             return;
         }
