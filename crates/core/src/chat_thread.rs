@@ -1,4 +1,5 @@
 use crate::chat_memory::{MemoryCall, Tool, ViewSplit};
+pub use crate::chat_thread_guard::{guard_check, Guarded, Live};
 pub use crate::chat_thread_root::{config_root, fork_of};
 use crate::worker::{shell_quote, Report};
 use serde::{Deserialize, Serialize};
@@ -288,36 +289,6 @@ pub fn in_scope(call: MemoryCall, scope: &str) -> Result<MemoryCall, String> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Guarded {
-    Drop,
-    Merge,
-    Park,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct Live<'a> {
-    pub workers: &'a [String],
-    pub records: usize,
-}
-
-pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), String> {
-    if !live.workers.is_empty() {
-        return Err(format!(
-            "thread {name} has running workers ({}); close them from thread {name}'s chat first.",
-            live.workers.join(", ")
-        ));
-    }
-    if verb == Guarded::Merge && live.records > 0 {
-        let them = if live.records == 1 { "it" } else { "them" };
-        return Err(format!(
-            "thread {name} has {}; stop {them} from thread {name}'s chat before merging.",
-            saved_records(live.records)
-        ));
-    }
-    Ok(())
-}
-
 pub fn drop_message(name: &ThreadName, records: usize) -> String {
     match records {
         0 => format!("dropped thread {name}"),
@@ -378,7 +349,7 @@ pub fn open_launch(spawn: OpenSpawn) -> OpenLaunch {
     }
 }
 
-fn saved_records(count: usize) -> String {
+pub(crate) fn saved_records(count: usize) -> String {
     counted(
         count,
         "saved watch or schedule",
@@ -770,41 +741,6 @@ mod tests {
             "--in only applies to recall and search; zoom and read take the thread in the id, as #name:3."
         );
         assert!(in_scope(call("recall", json!({"pattern": "x"})), "Bad").is_err());
-    }
-
-    #[test]
-    fn workers_guard_every_verb_and_saved_records_guard_only_merge() {
-        let auth = name("auth");
-        let workers = ["w1".to_string(), "w2".to_string()];
-        for verb in [Guarded::Drop, Guarded::Merge, Guarded::Park] {
-            let idle = Live {
-                workers: &[],
-                records: 0,
-            };
-            assert!(guard_check(&auth, verb, idle).is_ok());
-            let busy = Live {
-                workers: &workers,
-                records: 0,
-            };
-            assert_eq!(
-                guard_check(&auth, verb, busy).unwrap_err(),
-                "thread auth has running workers (w1, w2); close them from thread auth's chat first."
-            );
-        }
-        let saved = |records| Live {
-            workers: &[],
-            records,
-        };
-        assert!(guard_check(&auth, Guarded::Drop, saved(3)).is_ok());
-        assert!(guard_check(&auth, Guarded::Park, saved(3)).is_ok());
-        assert_eq!(
-            guard_check(&auth, Guarded::Merge, saved(1)).unwrap_err(),
-            "thread auth has 1 saved watch or schedule; stop it from thread auth's chat before merging."
-        );
-        assert_eq!(
-            guard_check(&auth, Guarded::Merge, saved(2)).unwrap_err(),
-            "thread auth has 2 saved watches or schedules; stop them from thread auth's chat before merging."
-        );
     }
 
     fn spawn<'a>(auth: &'a ThreadName, block: Option<&'a str>) -> OpenSpawn<'a> {

@@ -356,7 +356,7 @@ impl TerminalLoop<'_> {
                 curate: &|prompt, curator| crate::run_curator(prompt, curator),
             };
             thread_cmd::run(&op, &env, &mut thread_cmd::confirm, &|name| {
-                thread::running_ids(&main, name)
+                thread::thread_workers(&main, name)
             })
         });
         match ran {

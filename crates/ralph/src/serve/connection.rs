@@ -1,7 +1,7 @@
 use super::clients::{write_frame, Writer};
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::open::prepare_open;
-use crate::chat::thread::running_ids;
+use crate::chat::thread::thread_workers;
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
@@ -208,7 +208,7 @@ fn run_thread_op(host: &Host, op: &ThreadOp) -> Result<String, String> {
         curate: &|prompt, curator| crate::run_curator(prompt, curator),
     };
     let message = run_thread(op, &env, &mut |_| Some(true), &|name| {
-        running_ids(&main, name)
+        thread_workers(&main, name)
     })?;
     if let ThreadOp::Merge { name, view } = op {
         record_cli_merge(&main, name, &merge_line(name, *view), &message);

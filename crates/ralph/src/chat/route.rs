@@ -105,7 +105,7 @@ fn run_thread(op: Result<ThreadOp, String>, ctx: &LocalRoute) -> String {
     };
     op.and_then(|op| {
         thread_cmd::run(&op, &env, &mut |_| None, &|name| {
-            thread::running_ids(&main, name)
+            thread::thread_workers(&main, name)
         })
     })
     .unwrap_or_else(|text| text)

@@ -1,12 +1,13 @@
 use super::{
-    drop_precheck, drop_thread, merge_precheck, merge_thread, read_meta, running_ids, thread_dir,
-    write_meta,
+    drop_precheck, drop_thread, merge_precheck, merge_thread, read_meta, thread_dir,
+    thread_workers, write_meta,
 };
 use crate::chat::schedule::Keyboard;
 use crate::chat::thread_cmd::{merge_line, record_cli_merge};
 use crate::cli::MERGE_TIMEOUT_SECS;
 use crate::{run_curator, Curator};
 use ralph_core::chat_memory::CallSite;
+use ralph_core::chat_status::RunningWorker;
 use ralph_core::chat_thread::{AutoMode, ThreadName};
 use ralph_core::chat_thread_auto::{
     clear_closed, close_answer, close_question, close_refusal, PendingClose,
@@ -42,7 +43,7 @@ pub(in crate::chat) fn scan(main: &Path, inbox: &Inbox) -> bool {
             };
             run_curator(prompt, &curator)
         },
-        &|name: &ThreadName| running_ids(main, name),
+        &|name: &ThreadName| thread_workers(main, name),
     );
     messages.iter().for_each(|message| println!("{message}"));
     !messages.is_empty()
@@ -52,7 +53,7 @@ pub(super) fn settle(
     main: &Path,
     ask: &mut impl FnMut(&str) -> Option<String>,
     curate: &mut impl FnMut(&ThreadName, &str) -> Result<String, String>,
-    running_of: &impl Fn(&ThreadName) -> Vec<String>,
+    running_of: &impl Fn(&ThreadName) -> Vec<RunningWorker>,
 ) -> Vec<String> {
     pending(main)
         .into_iter()
@@ -65,7 +66,7 @@ fn settle_one(
     close: &PendingClose,
     ask: &mut impl FnMut(&str) -> Option<String>,
     curate: &mut impl FnMut(&ThreadName, &str) -> Result<String, String>,
-    running_of: &impl Fn(&ThreadName) -> Vec<String>,
+    running_of: &impl Fn(&ThreadName) -> Vec<RunningWorker>,
 ) -> String {
     let name = &close.name;
     let answer = ask(&close_question(name, close.auto));
@@ -88,7 +89,7 @@ fn merge(
     main: &Path,
     name: &ThreadName,
     curate: &mut impl FnMut(&ThreadName, &str) -> Result<String, String>,
-    running_of: &impl Fn(&ThreadName) -> Vec<String>,
+    running_of: &impl Fn(&ThreadName) -> Vec<RunningWorker>,
 ) -> Result<String, String> {
     merge_precheck(main, name, &running_of(name))?;
     println!("{}", merging_notice(name));
@@ -117,6 +118,7 @@ mod tests {
     use ralph_core::chat_thread::{AutoMode, ThreadMeta};
     use ralph_core::chat_thread_auto::{thread_closed_report, PendingClose};
     use ralph_core::inbox::Selection;
+    use ralph_core::worker::HarnessId;
     use ralph_server::chat::memory::Store;
     use std::path::PathBuf;
 
@@ -140,7 +142,10 @@ mod tests {
     fn run(main: &Path, answer: Option<&str>, running: &[&str]) -> Run {
         let mut asked = Vec::new();
         let mut curated = 0;
-        let running: Vec<String> = running.iter().map(|id| id.to_string()).collect();
+        let running: Vec<RunningWorker> = running
+            .iter()
+            .map(|id| RunningWorker::headless(id, HarnessId::Claude))
+            .collect();
         let messages = settle(
             main,
             &mut |question: &str| {
