@@ -1,4 +1,4 @@
-use crate::chat_status::{live_ids, RunningWorker};
+use crate::chat_status::{live_workers, RunningWorker};
 use crate::chat_thread::{open_check, ThreadMeta, ThreadName};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -38,7 +38,9 @@ pub fn switch_decision(
 }
 
 pub fn switch_blockers(workers: &[RunningWorker], watches: &[String]) -> Result<(), String> {
-    let running = live_ids(workers);
+    let running: Vec<&str> = live_workers(workers)
+        .map(|worker| worker.id.as_str())
+        .collect();
     if !running.is_empty() {
         return Err(format!(
             "workers are running ({}); close them before you switch.",

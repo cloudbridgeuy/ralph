@@ -23,6 +23,7 @@ use crate::watch_command::{format_left, parse_watch_args, time_left, WatchComman
 use crate::watch_store::SavedWatch;
 use crate::worker::{
     opencode_session_id, same_store, tagged_sessions, ChildState, HarnessId, Report, ReportStatus,
+    WorkerId,
 };
 use crate::worker_costs::args::{parse_costs_args, CostsArgs};
 use serde::{Deserialize, Serialize};
@@ -90,11 +91,13 @@ impl RunningWorker {
     }
 }
 
-pub fn live_ids(workers: &[RunningWorker]) -> Vec<String> {
-    workers
-        .iter()
-        .filter(|worker| worker.is_live())
-        .map(|worker| worker.id.clone())
+pub fn live_workers(workers: &[RunningWorker]) -> impl Iterator<Item = &RunningWorker> {
+    workers.iter().filter(|worker| worker.is_live())
+}
+
+pub fn live_ids(workers: &[RunningWorker]) -> Vec<WorkerId> {
+    live_workers(workers)
+        .filter_map(|worker| WorkerId::parse(&worker.id).ok())
         .collect()
 }
 

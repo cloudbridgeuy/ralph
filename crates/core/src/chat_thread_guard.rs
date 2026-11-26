@@ -1,4 +1,4 @@
-use crate::chat_status::{live_ids, RunningWorker};
+use crate::chat_status::{live_workers, RunningWorker};
 use crate::chat_thread::{saved_records, ThreadName};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,7 +15,9 @@ pub struct Live<'a> {
 }
 
 pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), String> {
-    let running = live_ids(live.workers);
+    let running: Vec<&str> = live_workers(live.workers)
+        .map(|worker| worker.id.as_str())
+        .collect();
     if !running.is_empty() {
         return Err(format!(
             "thread {name} has running workers ({}); close them from thread {name}'s chat first.",
@@ -35,7 +37,42 @@ pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::{ChildState, HarnessId};
+    use crate::chat_status::live_ids;
+    use crate::chat_switch::switch_blockers;
+    use crate::worker::{ChildState, HarnessId, WorkerId};
+
+    #[test]
+    fn live_ids_drops_an_exited_child() {
+        let worker = |id: &str, child| RunningWorker {
+            child,
+            ..RunningWorker::headless(id, HarnessId::Claude)
+        };
+        let workers = [
+            worker("alive", ChildState::Alive),
+            worker("exited", ChildState::Exited),
+            worker("unseen", ChildState::NotSeen),
+        ];
+        let live = live_ids(&workers);
+        let ids: Vec<&str> = live.iter().map(WorkerId::as_str).collect();
+        assert_eq!(ids, ["alive", "unseen"]);
+    }
+
+    #[test]
+    fn the_gates_refuse_for_a_live_worker_whose_id_does_not_parse() {
+        let workers = [RunningWorker::headless("bad_id", HarnessId::Claude)];
+        assert!(live_ids(&workers).is_empty());
+        let switch = switch_blockers(&workers, &[]).unwrap_err();
+        assert!(switch.contains("(bad_id)"), "{switch}");
+        let auth = ThreadName::parse("auth").unwrap();
+        for verb in [Guarded::Drop, Guarded::Merge, Guarded::Park] {
+            let live = Live {
+                workers: &workers,
+                records: 0,
+            };
+            let refusal = guard_check(&auth, verb, live).unwrap_err();
+            assert!(refusal.contains("(bad_id)"), "{refusal}");
+        }
+    }
 
     #[test]
     fn workers_guard_every_verb_and_saved_records_guard_only_merge() {

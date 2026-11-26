@@ -1,5 +1,5 @@
 use super::*;
-use crate::chat_status::{live_ids, RunningWorker};
+use crate::chat_status::{live_workers, RunningWorker};
 use crate::worker::{branch_name, worktree_for_branch};
 use std::path::PathBuf;
 
@@ -322,7 +322,9 @@ fn probe(plan: &RunPlan, progress: Progress, seen: &Seen) -> (Progress, Next) {
     match &step.criterion {
         Criterion::WorkerDone { worker, .. } => match seen.last.get(worker) {
             Some(status) if status == "done" => done_reported(plan, progress, &step.criterion),
-            known if known.is_some() || live_ids(seen.running).contains(worker) => {
+            known
+                if known.is_some() || live_workers(seen.running).any(|held| held.id == *worker) =>
+            {
                 (progress, Next::Hold(worker.clone()))
             }
             _ => advance(plan, progress, Event::Start),

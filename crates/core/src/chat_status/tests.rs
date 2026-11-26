@@ -510,20 +510,6 @@ fn store_workers_take_the_bare_id_from_the_id_tag() {
 }
 
 #[test]
-fn live_ids_drops_an_exited_child() {
-    let worker = |id: &str, child| RunningWorker {
-        child,
-        ..RunningWorker::headless(id, HarnessId::Claude)
-    };
-    let workers = [
-        worker("alive", ChildState::Alive),
-        worker("exited", ChildState::Exited),
-        worker("unseen", ChildState::NotSeen),
-    ];
-    assert_eq!(live_ids(&workers), ["alive", "unseen"]);
-}
-
-#[test]
 fn running_worker_loads_explicit_kinds() {
     for (name, kind) in [
         ("claude-tmux", HarnessId::ClaudeTmux),
