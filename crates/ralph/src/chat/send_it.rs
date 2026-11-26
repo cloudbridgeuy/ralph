@@ -249,6 +249,11 @@ pub(super) fn took_over(send_it: &SendIt, active: &Active) -> Driven {
     stopped(send_it, StopReason::TookOver, &active.driving)
 }
 
+pub(super) fn worker_exited(send_it: &SendIt, active: &Active) -> Driven {
+    let step = active.driving.progress.step + 1;
+    stopped(send_it, StopReason::WorkerExited { step }, &active.driving)
+}
+
 pub(super) struct InboxTurn<'a> {
     pub(super) port: &'a dyn SessionPort,
     pub(super) keys: &'a Keys<'a>,

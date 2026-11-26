@@ -1,4 +1,4 @@
-use crate::chat_status::{actionable_ids, Status};
+use crate::chat_status::{actionable_ids, Status, WorkerState};
 use crate::chat_thread_auto::is_close_report;
 use crate::inbox::{Entry, Position};
 use crate::schedule::watch_id;
@@ -76,6 +76,44 @@ pub fn first_match(entries: &[Entry], filter: &HoldFilter) -> Option<Position> {
         .iter()
         .position(|entry| !is_close_report(&entry.report) && filter.matches(entry))
         .and_then(Position::at_index)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldCheck {
+    Wait,
+    Item(Position),
+    Ended,
+}
+
+pub fn hold_check(
+    filter: &HoldFilter,
+    pending: &[Entry],
+    status: &Status,
+    posted: &BTreeSet<WorkerId>,
+) -> HoldCheck {
+    match first_match(pending, filter) {
+        Some(position) => HoldCheck::Item(position),
+        None if sources_exited(filter, status, posted) => HoldCheck::Ended,
+        None => HoldCheck::Wait,
+    }
+}
+
+fn sources_exited(filter: &HoldFilter, status: &Status, posted: &BTreeSet<WorkerId>) -> bool {
+    let sources = match filter {
+        HoldFilter::Any => return false,
+        HoldFilter::Source(source) => std::slice::from_ref(source),
+        HoldFilter::Set(sources) => sources,
+    };
+    sources.iter().all(|source| {
+        let mut listed = status
+            .workers
+            .iter()
+            .filter(|worker| worker.id == *source)
+            .peekable();
+        listed.peek().is_some()
+            && listed.all(WorkerState::is_gone)
+            && posted.iter().any(|id| id.as_str() == source)
+    })
 }
 
 pub fn redraw(bar: &str, painted: usize, columns: usize) -> String {

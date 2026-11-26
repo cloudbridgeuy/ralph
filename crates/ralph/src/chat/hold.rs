@@ -4,25 +4,46 @@ use crate::chat::statusbar::StatusBar;
 use crate::chat::terminal::{poll_input, read_input, Input, PartialMode, POLL_MS};
 use crate::signal;
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat_hold::{first_match, hold_key, HoldFilter};
+use ralph_core::chat_hold::{hold_check, hold_key, HoldCheck, HoldFilter};
 use ralph_core::chat_status::Status;
 use ralph_core::inbox::Position;
+use ralph_core::worker::{gone_path, ExitMark, Notice, WorkerId};
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::warn::warn;
+use std::collections::BTreeSet;
+use std::fs;
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Held {
     Item(Position),
+    Ended,
     Left,
     Quit,
 }
 
-fn matching_item(monitor: &Monitor, filter: &HoldFilter) -> io::Result<Option<Position>> {
+fn posted_exits(store: &Path, status: &Status) -> BTreeSet<WorkerId> {
+    status
+        .workers
+        .iter()
+        .filter(|worker| worker.is_gone())
+        .filter_map(|worker| WorkerId::parse(&worker.id).ok())
+        .filter(|id| {
+            fs::read_to_string(gone_path(store, id.as_str())).is_ok_and(|text| {
+                let mark = ExitMark::parse(&text);
+                mark.scope.ends_worker() && mark.notice == Notice::Posted
+            })
+        })
+        .collect()
+}
+
+fn check_inbox(monitor: &Monitor, filter: &HoldFilter, status: &Status) -> io::Result<HoldCheck> {
+    let posted = posted_exits(&monitor.store_dir, status);
     let ledger = monitor.inbox.ledger()?;
-    Ok(first_match(ledger.entries(), filter))
+    Ok(hold_check(filter, ledger.entries(), status, &posted))
 }
 
 struct LineEnd;
@@ -81,7 +102,7 @@ fn wait(
                 terminal_columns(),
                 &mut io::stdout(),
             );
-            shown = Some(status);
+            shown = Some(status.clone());
         }
         if signal::is_terminated() {
             return Ok(Held::Quit);
@@ -89,8 +110,10 @@ fn wait(
         if cancel.is_cancelled() {
             return Ok(Held::Left);
         }
-        if let Some(position) = matching_item(monitor, filter)? {
-            return Ok(Held::Item(position));
+        match check_inbox(monitor, filter, &status)? {
+            HoldCheck::Item(position) => return Ok(Held::Item(position)),
+            HoldCheck::Ended => return Ok(Held::Ended),
+            HoldCheck::Wait => {}
         }
         match poll_input(POLL_MS) {
             Input::Closed => return Ok(Held::Quit),

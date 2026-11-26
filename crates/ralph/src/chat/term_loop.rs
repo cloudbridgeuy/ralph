@@ -11,7 +11,9 @@ use crate::chat::rerender::redraw_text;
 use crate::chat::resize::Resize;
 use crate::chat::route::{run_local, LocalRoute};
 use crate::chat::schedule::{approve_proposed, Keyboard};
-use crate::chat::send_it::{dispatch, held_item, tick, took_over, Active, InboxTurn};
+use crate::chat::send_it::{
+    dispatch, held_item, tick, took_over, worker_exited, Active, InboxTurn,
+};
 use crate::chat::session::{print_exit_notice, route_queued, save_unsent};
 use crate::chat::switch::{chat_exit, check as check_switch, ChatExit, Leave};
 use crate::chat::{thread, thread_cmd};
@@ -414,6 +416,15 @@ impl TerminalLoop<'_> {
                 let driven =
                     held_item(&session.send_it, &mut self.sending, position, &session.core)?;
                 self.pending = driven.enter(&mut self.editor);
+            }
+            Held::Ended => {
+                session.set_phase(Phase::Prompt);
+                match self.sending.take() {
+                    Some(active) => {
+                        worker_exited(&session.send_it, &active).enter(&mut self.editor);
+                    }
+                    None => println!("{} exited; no report is pending", filter.label()),
+                }
             }
             Held::Left => {
                 session.set_phase(Phase::Prompt);

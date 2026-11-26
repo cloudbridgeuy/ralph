@@ -380,3 +380,40 @@ fn first_match_none_when_only_close_entry() {
     assert_eq!(first_match(&entries, &HoldFilter::Any), None);
     assert_eq!(first_match(&entries, &source("thread:side")), None);
 }
+
+fn exited(ids: &[&str]) -> (Status, BTreeSet<WorkerId>) {
+    let mut status = status(ids, &[], &[]);
+    for worker in &mut status.workers {
+        worker.state = "gone".to_string();
+    }
+    let posted = ids.iter().map(|id| WorkerId::parse(id).unwrap()).collect();
+    (status, posted)
+}
+
+#[test]
+fn a_hold_on_an_exited_worker_with_no_pending_report_ends() {
+    let (status, posted) = exited(&["a", "b"]);
+    for filter in [source("a"), set(&["a", "b"])] {
+        let check = hold_check(&filter, &[entry("c")], &status, &posted);
+        assert_eq!(check, HoldCheck::Ended);
+    }
+}
+
+#[test]
+fn an_unlisted_source_keeps_the_hold_open() {
+    let (status, posted) = exited(&["a"]);
+    for filter in [source("ci"), set(&["a", "ci"]), HoldFilter::Any] {
+        assert_eq!(hold_check(&filter, &[], &status, &posted), HoldCheck::Wait);
+    }
+    let unposted = hold_check(&source("a"), &[], &status, &BTreeSet::new());
+    assert_eq!(unposted, HoldCheck::Wait);
+}
+
+#[test]
+fn a_pending_report_wins_over_the_exit() {
+    let (status, posted) = exited(&["a"]);
+    let pending = [entry("a")];
+    let check = hold_check(&source("a"), &pending, &status, &posted);
+    let first = Position::at_index(0).unwrap();
+    assert_eq!(check, HoldCheck::Item(first));
+}
