@@ -84,9 +84,9 @@ mod tests {
             .append(Role::User, "side")
             .unwrap();
         let mut curate = |_: &str| Ok::<String, String>("Picked it. #a:0".to_string());
-        merge_thread(&main, &name("a"), &[], &mut curate).unwrap();
-        park_thread(&main, &name("b"), &[]).unwrap();
-        drop_thread(&main, &name("c"), &[]).unwrap();
+        merge_thread(&main, &name("a"), Vec::new, &mut curate).unwrap();
+        park_thread(&main, &name("b"), Vec::new).unwrap();
+        drop_thread(&main, &name("c"), Vec::new).unwrap();
         let text = log_text(&main, &graph_opts(false, 80)).unwrap();
         assert!(text.contains("b  parked"), "{text}");
         assert!(text.contains("c  dropped"), "{text}");

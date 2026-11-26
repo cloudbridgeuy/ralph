@@ -58,7 +58,7 @@ pub(crate) fn run(
             false => message,
         }),
         ThreadOp::Park(name) => {
-            park_thread(&main, name, &running_of(name)).map(|()| parked_message(name))
+            park_thread(&main, name, || running_of(name)).map(|()| parked_message(name))
         }
         ThreadOp::Revive(name) => revive_thread(&main, name).map(|()| revived_message(name)),
         ThreadOp::Drop(name) => {
@@ -66,17 +66,15 @@ pub(crate) fn run(
             if !drop_answer(confirm(&drop_question(name)))? {
                 return Ok("drop cancelled.".to_string());
             }
-            drop_thread(&main, name, &running_of(name))
+            Ok(drop_thread(&main, name, || running_of(name))?.to_string())
         }
-        ThreadOp::Merge { name, view: true } => view_thread(&main, name, &running_of(name))
+        ThreadOp::Merge { name, view: true } => view_thread(&main, name, || running_of(name))
             .map(|message| view_posted_message(name, &message)),
         ThreadOp::Merge { name, view: false } => {
-            let running = running_of(name);
-            merge_precheck(&main, name, &running)?;
+            merge_precheck(&main, name, &running_of(name))?;
             if !merge_answer(confirm(&merge_question(name)))? {
                 return Ok("merge cancelled.".to_string());
             }
-            let running = running_of(name);
             (env.notice)(&merging_notice(name));
             let dir = thread_dir(&main, name);
             let curator = Curator {
@@ -85,7 +83,7 @@ pub(crate) fn run(
                 run: None,
                 timeout: MERGE_TIMEOUT_SECS,
             };
-            merge_thread(&main, name, &running, &mut |prompt: &str| {
+            merge_thread(&main, name, || running_of(name), &mut |prompt: &str| {
                 (env.curate)(prompt, &curator)
             })
             .map(|message| merge_posted_message(name, &message))
@@ -200,7 +198,7 @@ mod tests {
         Store::new(thread_dir(&main, &auth))
             .append(Role::User, "side")
             .unwrap();
-        let message = view_thread(&main, &auth, &[]).unwrap();
+        let message = view_thread(&main, &auth, Vec::new).unwrap();
         record_cli_merge(
             &main,
             &auth,

@@ -192,7 +192,7 @@ mod tests {
         let main = root.path();
         let n = name("t");
         prepare_open(main, &model_opts("t", Some("haiku"))).unwrap();
-        park_thread(main, &n, &[]).unwrap();
+        park_thread(main, &n, Vec::new).unwrap();
         assert_eq!(stored(main, "t").model.as_deref(), Some("haiku"));
         revive_thread(main, &n).unwrap();
         assert_eq!(stored(main, "t").model.as_deref(), Some("haiku"));
@@ -223,7 +223,7 @@ mod tests {
         reopen(main, &name("t"), None).unwrap();
         assert_eq!(load(&dir).unwrap(), Stage::default());
         save(&dir, &stage).unwrap();
-        crate::chat::thread::drop_thread(main, &name("t"), &[]).unwrap();
+        crate::chat::thread::drop_thread(main, &name("t"), Vec::new).unwrap();
         reopen(main, &name("t"), None).unwrap();
         assert_eq!(load(&dir).unwrap(), Stage::default());
         assert_eq!(load(main).unwrap(), stage);

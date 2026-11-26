@@ -69,7 +69,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
         let meta = ensure(&main, &name("auth")).unwrap();
-        drop_thread(&main, &name("auth"), &[]).unwrap();
+        drop_thread(&main, &name("auth"), Vec::new).unwrap();
         assert!(!thread_dir(&main, &name("auth")).exists());
         let text = dropped(&main);
         assert_eq!(text.lines().count(), 1);
@@ -85,7 +85,7 @@ mod tests {
         let main = root.path().join("chat");
         for thread in ["one", "two"] {
             ensure(&main, &name(thread)).unwrap();
-            drop_thread(&main, &name(thread), &[]).unwrap();
+            drop_thread(&main, &name(thread), Vec::new).unwrap();
         }
         let names: Vec<_> = parse_tombstones(&dropped(&main))
             .into_iter()
@@ -100,7 +100,7 @@ mod tests {
         let main = root.path().join("chat");
         ensure(&main, &name("keep")).unwrap();
         ensure(&main, &name("gone")).unwrap();
-        drop_thread(&main, &name("gone"), &[]).unwrap();
+        drop_thread(&main, &name("gone"), Vec::new).unwrap();
         let listed = rows(&main, &|_| 0).unwrap();
         let names: Vec<&str> = listed.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, vec!["keep"]);
@@ -112,17 +112,16 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
         ensure(&main, &name("auth")).unwrap();
-        assert!(drop_thread(
-            &main,
-            &name("auth"),
-            &[Listed::headless("w1", HarnessId::Claude)]
-        )
+        assert!(drop_thread(&main, &name("auth"), || vec![Listed::headless(
+            "w1",
+            HarnessId::Claude
+        )])
         .is_err());
         let held = Store::new(thread_dir(&main, &name("auth")))
             .claim_chat()
             .unwrap()
             .unwrap();
-        assert!(drop_thread(&main, &name("auth"), &[]).is_err());
+        assert!(drop_thread(&main, &name("auth"), Vec::new).is_err());
         drop(held);
         assert!(!main.join(THREADS_DIR).join(DROPPED_FILE).exists());
         assert!(thread_dir(&main, &name("auth")).exists());
@@ -136,7 +135,7 @@ mod tests {
         std::fs::create_dir_all(&threads).unwrap();
         std::fs::write(threads.join(DROPPED_FILE), "{\"name\":\"old").unwrap();
         ensure(&main, &name("new")).unwrap();
-        drop_thread(&main, &name("new"), &[]).unwrap();
+        drop_thread(&main, &name("new"), Vec::new).unwrap();
         let text = dropped(&main);
         assert_eq!(text.lines().count(), 2, "{text}");
         assert_eq!(text.lines().next(), Some("{\"name\":\"old"));
@@ -158,7 +157,7 @@ mod tests {
     fn dropping_an_unknown_thread_writes_nothing() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        assert!(drop_thread(&main, &name("ghost"), &[]).is_err());
+        assert!(drop_thread(&main, &name("ghost"), Vec::new).is_err());
         assert_eq!(dropped(&main), "");
     }
 }

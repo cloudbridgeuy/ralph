@@ -77,7 +77,7 @@ fn settle_one(
     let done = match close.auto {
         AutoMode::Merge => merge(main, name, curate, running_of),
         AutoMode::Drop => drop_precheck(main, name, &running_of(name))
-            .and_then(|()| drop_thread(main, name, &running_of(name))),
+            .and_then(|()| Ok(drop_thread(main, name, || running_of(name))?.to_string())),
     };
     done.unwrap_or_else(|reason| {
         clear_mark(main, name);
@@ -93,7 +93,7 @@ fn merge(
 ) -> Result<String, String> {
     merge_precheck(main, name, &running_of(name))?;
     println!("{}", merging_notice(name));
-    let message = merge_thread(main, name, &running_of(name), &mut |prompt: &str| {
+    let message = merge_thread(main, name, || running_of(name), &mut |prompt: &str| {
         curate(name, prompt)
     })?;
     let output = merge_posted_message(name, &message);

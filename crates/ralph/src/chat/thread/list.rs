@@ -102,7 +102,7 @@ mod tests {
         Inbox::new(dir.join(INBOX_DIR))
             .post(&merged_report(&auth, "a", "t1"), 0)
             .unwrap();
-        park_thread(&main, &name("b-side"), &[]).unwrap();
+        park_thread(&main, &name("b-side"), Vec::new).unwrap();
         let rows = rows(&main, &|n| usize::from(n.as_str() == "auth") * 3).unwrap();
         assert_eq!(rows.len(), 2);
         let (auth_row, side) = (&rows[0], &rows[1]);
