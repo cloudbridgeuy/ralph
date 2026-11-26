@@ -1,5 +1,6 @@
 use crate::ansi::{DIM, RESET};
 use crate::chat_hold::{redraw as hold_redraw, HoldFilter};
+use crate::chat_status::RunningWorker;
 use crate::schedule_worker::source_matches_worker;
 use crate::worker::ActivityState;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -123,21 +124,34 @@ pub fn last_hint(pane: &str) -> Option<String> {
         .find(|line| !line.is_empty())
 }
 
-pub fn held_ids(filter: &HoldFilter, running: &[String]) -> Vec<String> {
-    let sources: &[String] = match filter {
-        HoldFilter::Any => return running.to_vec(),
-        HoldFilter::Source(source) => std::slice::from_ref(source),
-        HoldFilter::Set(sources) => sources,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HoldState<'a> {
+    Clear,
+    Holding(Vec<&'a RunningWorker>),
+}
+
+pub fn hold_state<'a>(filter: &HoldFilter, running: &'a [RunningWorker]) -> HoldState<'a> {
+    let sources = match filter {
+        HoldFilter::Any => None,
+        HoldFilter::Source(source) => Some(std::slice::from_ref(source)),
+        HoldFilter::Set(sources) => Some(sources.as_slice()),
     };
-    running
+    let held: Vec<&RunningWorker> = running
         .iter()
-        .filter(|id| {
-            sources
-                .iter()
-                .any(|source| source_matches_worker(source, id))
+        .filter(|worker| worker.is_live())
+        .filter(|worker| {
+            sources.is_none_or(|sources| {
+                sources
+                    .iter()
+                    .any(|source| source_matches_worker(source, &worker.id))
+            })
         })
-        .cloned()
-        .collect()
+        .collect();
+    if held.is_empty() {
+        HoldState::Clear
+    } else {
+        HoldState::Holding(held)
+    }
 }
 
 pub fn lines(progress: &[HoldProgress], width: usize, color: bool) -> Vec<String> {

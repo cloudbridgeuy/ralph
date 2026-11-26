@@ -1,4 +1,6 @@
 use super::*;
+use crate::chat_status::RunningWorker;
+use crate::worker::ChildState;
 
 fn replying(allowed: bool) -> RunFile {
     let mut plan = plan();
@@ -176,6 +178,23 @@ fn a_resumed_worker_step_with_a_known_or_running_worker_holds_and_does_not_resen
         );
         assert_eq!(started.met, None);
     }
+}
+
+#[test]
+fn a_resumed_worker_step_whose_worker_exited_does_not_hold_on_it() {
+    let running = [
+        RunningWorker {
+            child: ChildState::Exited,
+            ..RunningWorker::headless("E1", HarnessId::Claude)
+        },
+        RunningWorker::headless("X9", HarnessId::Claude),
+    ];
+    let seen = Seen {
+        last: &HashMap::new(),
+        running: &running,
+    };
+    let started = start_run(&stopped_on(1), &seen, TRUST).unwrap();
+    assert!(matches!(started.next, Next::Send(_)), "{:?}", started.next);
 }
 
 #[test]

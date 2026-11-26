@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat_status::RunningWorker;
 use crate::inbox_alert::UnknownFocus;
 use crate::program_status::{Kind, Report as ProgramReport, State};
 use crate::worker::Report;
@@ -274,7 +275,10 @@ fn start(file: &RunFile, known: &[(&str, &str)], running: &[&str]) -> Option<Tic
         .iter()
         .map(|(id, status)| (id.to_string(), status.to_string()))
         .collect();
-    let running: Vec<String> = running.iter().map(ToString::to_string).collect();
+    let running: Vec<RunningWorker> = running
+        .iter()
+        .map(|id| RunningWorker::headless(id, HarnessId::Claude))
+        .collect();
     start_run(
         file,
         &Seen {
