@@ -10,7 +10,7 @@ use crate::warn::warn;
 use crate::watches::Watches;
 use ralph_core::worker::{
     lost_marker_name, queued_disposition, ActivityMark, ActivityState, ExitMark, InterruptOutcome,
-    Queued, QueuedFacts, QueuedOwner, Scope,
+    Notice, Queued, QueuedFacts, QueuedOwner, Scope,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -78,6 +78,7 @@ impl Heartbeat {
         let mark = ExitMark {
             scope: scope.clone(),
             reason: reason.to_string(),
+            notice: Notice::Pending,
         };
         write_file(&self.gone, &mark.render()).ok();
     }

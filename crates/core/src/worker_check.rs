@@ -191,6 +191,9 @@ fn inbox_text(state: WorkerState, obs: &WorkerObservation) -> Option<String> {
     let id = &obs.id;
     let session = &obs.session;
     if obs.kind != HarnessId::ClaudeTmux {
+        if obs.child == ChildState::Exited {
+            return None;
+        }
         return match state {
             WorkerState::Waiting => Some(format!("Worker {id} stopped without calling report.")),
             WorkerState::BlockedPermission if obs.kind == HarnessId::Opencode => Some(format!(
@@ -253,6 +256,9 @@ pub fn plan(
     }
     (actions, next)
 }
+
+#[cfg(test)]
+mod exited;
 
 #[cfg(test)]
 mod failed_turn;

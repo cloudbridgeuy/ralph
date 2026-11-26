@@ -1,7 +1,7 @@
 use super::{opencode_blocked_content, permission_decision, PermissionAsked, PermissionDecision};
 use crate::worker::{
-    close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff,
-    QueuedFacts, QueuedOwner, QueuedWorker, Scope,
+    close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff, MarkWrite,
+    Notice, QueuedFacts, QueuedOwner, QueuedWorker, Scope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -165,10 +165,14 @@ pub fn orphan_owners<'a>(owners: &'a [String], loaded: &[&str]) -> Vec<&'a str> 
         .collect()
 }
 
-pub fn orphan_exit_mark() -> ExitMark {
-    ExitMark {
-        scope: Scope::Worker,
-        reason: "the chat that ran this opencode worker ended".to_string(),
+pub fn orphan_mark(existing: Option<&ExitMark>) -> MarkWrite {
+    match existing {
+        Some(mark) if mark.notice == Notice::Posted => MarkWrite::Keep,
+        _ => MarkWrite::Write(ExitMark {
+            scope: Scope::Worker,
+            reason: "the chat that ran this opencode worker ended".to_string(),
+            notice: Notice::Pending,
+        }),
     }
 }
 
@@ -211,6 +215,20 @@ pub fn transient_request_error(message: &str) -> bool {
 mod tests {
     use super::*;
     use crate::worker::{queued_disposition, Queued};
+
+    #[test]
+    fn an_orphan_mark_keeps_a_posted_mark() {
+        let MarkWrite::Write(first) = orphan_mark(None) else {
+            panic!("an orphan with no mark gets one");
+        };
+        assert_eq!(first.notice, Notice::Pending);
+        let posted = ExitMark {
+            notice: Notice::Posted,
+            ..first.clone()
+        };
+        assert_eq!(orphan_mark(Some(&posted)), MarkWrite::Keep);
+        assert_eq!(orphan_mark(Some(&first)), MarkWrite::Write(first.clone()));
+    }
 
     #[test]
     fn only_owners_without_a_loaded_session_are_orphans() {

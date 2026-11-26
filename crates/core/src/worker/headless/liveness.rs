@@ -1,5 +1,5 @@
 use super::{HeadlessState, Liveness, Phase, Scope, WorkerEvent};
-use crate::worker::{ActivityMark, ExitMark};
+use crate::worker::{ActivityMark, ExitMark, Notice};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 
@@ -111,6 +111,16 @@ pub fn liveness(
     (next, alert)
 }
 
+pub fn restore_notice(state: HeadlessState, notice: Notice) -> HeadlessState {
+    match (&state.liveness, notice) {
+        (Liveness::Dead { .. }, Notice::Posted) => HeadlessState {
+            alerted: true,
+            ..state
+        },
+        _ => state,
+    }
+}
+
 pub fn gone_acknowledged(state: &HeadlessState) -> bool {
     state.alerted
         && matches!(
@@ -166,7 +176,7 @@ pub fn marker_state(
         .map(|mark| WorkerEvent::Activity { at: mark.at })
         .into_iter()
         .chain(gone.map(|text| {
-            let ExitMark { scope, reason } = ExitMark::parse(text);
+            let ExitMark { scope, reason, .. } = ExitMark::parse(text);
             WorkerEvent::ProcessGone { scope, reason }
         }))
         .collect();
@@ -225,6 +235,21 @@ mod tests {
         let fresh = feed(&quiet, WorkerEvent::Activity { at: 450 });
         assert_eq!(fresh.liveness, Liveness::Live);
         assert!(liveness(&fresh, 800, 300).1.is_some());
+    }
+
+    #[test]
+    fn a_posted_mark_restores_alerted() {
+        let gone = WorkerEvent::ProcessGone {
+            scope: Scope::Worker,
+            reason: "ended".into(),
+        };
+        let dead = feed(&state(Phase::Running, 5), gone);
+        let restored = restore_notice(dead.clone(), Notice::Posted);
+        assert_eq!(liveness(&restored, 6, 300).1, None);
+        let pending = restore_notice(dead, Notice::Pending);
+        assert!(liveness(&pending, 6, 300).1.is_some());
+        let quiet = restore_notice(state(Phase::Running, 100), Notice::Posted);
+        assert!(liveness(&quiet, 400, 300).1.is_some());
     }
 
     #[test]

@@ -37,22 +37,44 @@ pub fn gone_path(store: &Path, id: &str) -> PathBuf {
 }
 
 const SERVER_GONE_PREFIX: &str = "scope server ";
+const POSTED_PREFIX: &str = "notice posted\n";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    Pending,
+    Posted,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExitMark {
     pub scope: Scope,
     pub reason: String,
+    pub notice: Notice,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MarkWrite {
+    Keep,
+    Write(ExitMark),
 }
 
 impl ExitMark {
     pub fn render(&self) -> String {
-        match &self.scope {
+        let body = match &self.scope {
             Scope::Worker => self.reason.clone(),
             Scope::Server(name) => format!("{SERVER_GONE_PREFIX}{name}\n{}", self.reason),
+        };
+        match self.notice {
+            Notice::Pending => body,
+            Notice::Posted => format!("{POSTED_PREFIX}{body}"),
         }
     }
 
     pub fn parse(text: &str) -> Self {
+        let (notice, text) = match text.strip_prefix(POSTED_PREFIX) {
+            Some(body) => (Notice::Posted, body),
+            None => (Notice::Pending, text),
+        };
         let server = text
             .split_once('\n')
             .and_then(|(head, reason)| Some((head.strip_prefix(SERVER_GONE_PREFIX)?, reason)));
@@ -63,6 +85,7 @@ impl ExitMark {
         Self {
             scope,
             reason: reason.trim().to_string(),
+            notice,
         }
     }
 }
@@ -213,6 +236,7 @@ mod tests {
         ExitMark {
             scope,
             reason: reason.to_string(),
+            notice: Notice::Pending,
         }
     }
 
@@ -225,6 +249,13 @@ mod tests {
         assert_eq!(worker.render(), "boom");
         assert_eq!(ExitMark::parse(&worker.render()), worker);
         assert_eq!(ExitMark::parse("server x\nboom\n").scope, Scope::Worker);
+        for sent in [server, worker] {
+            let sent = ExitMark {
+                notice: Notice::Posted,
+                ..sent
+            };
+            assert_eq!(ExitMark::parse(&sent.render()), sent);
+        }
     }
 
     #[test]

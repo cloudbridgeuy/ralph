@@ -4,9 +4,11 @@ use crate::cursor_owner::write_file;
 use crate::warn::warn_if_err;
 use crate::workers::clear_marker;
 use ralph_core::worker::{
-    gone_path, orphan_exit_mark, orphan_owners, HandoffFiles, Scope, OPENCODE_OWNER_DIR,
+    gone_path, orphan_mark, orphan_owners, ExitMark, HandoffFiles, MarkWrite, Scope,
+    OPENCODE_OWNER_DIR,
 };
 use std::collections::HashMap;
+use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -17,10 +19,16 @@ pub(super) fn mark_orphans(store: &Path, sessions: &HashMap<String, Session>) {
         .map(|session| session.target.worker.as_str())
         .collect();
     for id in orphan_owners(&owners, &loaded) {
-        warn_if_err(
-            write_file(&gone_path(store, id), &orphan_exit_mark().render()),
-            format!("marking worker {id} gone"),
-        );
+        let path = gone_path(store, id);
+        let existing = fs::read_to_string(&path)
+            .ok()
+            .map(|text| ExitMark::parse(&text));
+        if let MarkWrite::Write(mark) = orphan_mark(existing.as_ref()) {
+            warn_if_err(
+                write_file(&path, &mark.render()),
+                format!("marking worker {id} gone"),
+            );
+        }
     }
 }
 

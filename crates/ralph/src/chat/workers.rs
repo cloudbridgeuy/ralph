@@ -413,7 +413,7 @@ mod tests {
     use crate::markdown::MarkdownTheme;
     use crate::render::text::render_prose;
     use chrono::{DateTime, Utc};
-    use ralph_core::worker::{gone_path, ChildState, ExitMark, Scope, WorkerId};
+    use ralph_core::worker::{gone_path, ChildState, ExitMark, Notice, Scope, WorkerId};
     use ralph_core::workers_view::{Head, Pr, PrState, Remote, Review, TicketRemote, TONE_MARKERS};
     use unicode_width::UnicodeWidthStr;
 
@@ -601,7 +601,12 @@ mod tests {
         std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
         let write = |scope| {
             let reason = "exited".to_string();
-            std::fs::write(&mark, ExitMark { scope, reason }.render()).unwrap();
+            let ended = ExitMark {
+                scope,
+                reason,
+                notice: Notice::Pending,
+            };
+            std::fs::write(&mark, ended.render()).unwrap();
         };
         write(Scope::Server("pid 7".to_string()));
         assert_eq!(markers(dir.path(), "A"), Vec::<&str>::new());

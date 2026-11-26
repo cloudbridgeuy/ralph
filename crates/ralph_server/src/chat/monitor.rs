@@ -26,8 +26,9 @@ use ralph_core::program_status::{self, report_for, Phase};
 use ralph_core::schedule_resume::LostTurn;
 use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
-    marker_state, ready_path, rearm, reduce, sent_path, unreported_path, vanished_claude,
-    waiting_path, ActivityMark, ExitMark, HarnessId, Report, Scope, READY_DIR,
+    marker_state, ready_path, rearm, reduce, restore_notice, sent_path, unreported_path,
+    vanished_claude, waiting_path, ActivityMark, ExitMark, HarnessId, Notice, Report, Scope,
+    READY_DIR,
 };
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, CHECK_STATUS,
@@ -193,14 +194,17 @@ impl Monitor {
             let gone = read(gone_path(&self.store_dir, id));
             let blocked = blocked_path(&self.store_dir, id).exists();
             let (phase, events) = marker_state(activity.as_deref(), gone.as_deref(), blocked);
-            let mark = gone.as_deref().map(|text| ExitMark::parse(text).scope);
+            let mark = gone.as_deref().map(ExitMark::parse);
             let mut current = rearm(
                 state.heartbeats.remove(id).unwrap_or_default(),
-                mark.as_ref(),
+                mark.as_ref().map(|mark| &mark.scope),
             );
             current.phase = phase;
             for event in &events {
                 current = reduce(&current, event).0;
+            }
+            if let Some(mark) = &mark {
+                current = restore_notice(current, mark.notice);
             }
             let (next, alert) = liveness(&current, now, self.worker_quiet_secs);
             if gone_acknowledged(&next) {
@@ -235,6 +239,7 @@ impl Monitor {
                 let ended = ExitMark {
                     scope: Scope::Worker,
                     reason: "tmux session ended".to_string(),
+                    notice: Notice::Pending,
                 };
                 let marked = write_file(&gone_path(&self.store_dir, &id), &ended.render());
                 warn_if_err(marked, format!("marking worker {id} gone"));
