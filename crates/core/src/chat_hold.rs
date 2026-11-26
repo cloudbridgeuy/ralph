@@ -2,7 +2,7 @@ use crate::chat_status::{actionable_ids, Status, WorkerState};
 use crate::chat_thread_auto::is_close_report;
 use crate::inbox::{Entry, Position};
 use crate::schedule::watch_id;
-use crate::schedule_worker::source_matches_worker;
+use crate::schedule_worker::{source_matches_worker, worker_id};
 use crate::worker::WorkerId;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -113,7 +113,16 @@ fn sources_exited(filter: &HoldFilter, status: &Status, posted: &BTreeSet<Worker
         listed.peek().is_some()
             && listed.all(WorkerState::is_gone)
             && posted.iter().any(|id| id.as_str() == source)
+            && !may_still_report(source, status)
     })
+}
+
+fn may_still_report(source: &str, status: &Status) -> bool {
+    status.watches.iter().any(|watch| watch.id == source)
+        || status
+            .schedule
+            .iter()
+            .any(|task| source_matches_worker(source, &worker_id(&task.id)))
 }
 
 pub fn redraw(bar: &str, painted: usize, columns: usize) -> String {

@@ -410,6 +410,24 @@ fn an_unlisted_source_keeps_the_hold_open() {
 }
 
 #[test]
+fn a_watch_with_the_exited_worker_id_keeps_the_hold_open() {
+    let (mut status, posted) = exited(&["a"]);
+    status.watches = self::status(&[], &["a"], &[]).watches;
+    assert_eq!(
+        hold_check(&source("a"), &[], &status, &posted),
+        HoldCheck::Wait
+    );
+}
+
+#[test]
+fn a_listed_schedule_of_the_exited_worker_keeps_the_hold_open() {
+    let (mut status, posted) = exited(&["sched-nightly"]);
+    status.schedule = self::status(&[], &[], &["nightly"]).schedule;
+    let check = hold_check(&source("sched-nightly"), &[], &status, &posted);
+    assert_eq!(check, HoldCheck::Wait);
+}
+
+#[test]
 fn a_pending_report_wins_over_the_exit() {
     let (status, posted) = exited(&["a"]);
     let pending = [entry("a")];
