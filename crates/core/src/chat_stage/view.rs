@@ -115,6 +115,7 @@ pub fn stage_view(input: &StageInput) -> Option<StageView> {
     let (needing, other): (Vec<WorkerState>, Vec<WorkerState>) = status
         .workers
         .iter()
+        .filter(|worker| !worker.is_gone())
         .cloned()
         .partition(|worker| worker.state.attention() == Attention::NeedsUser);
     let needs: Vec<Need> = input

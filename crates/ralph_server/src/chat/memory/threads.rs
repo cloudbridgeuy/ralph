@@ -3,6 +3,7 @@ use crate::chat::fork::read_meta;
 use crate::chat::thread::thread_dir;
 use crate::worker_mcp::Inbox;
 use crate::workers::{canonical_store, running_workers_in, tmux_listing};
+use ralph_core::chat_status::live_ids;
 use ralph_core::chat_thread::{ThreadMeta, ThreadName, THREADS_DIR};
 use ralph_core::chat_thread_log::{parse_tombstones, Tombstone, DROPPED_FILE};
 use ralph_core::chat_thread_table::{sort_rows, ThreadRow, ThreadState};
@@ -61,7 +62,7 @@ fn row_of(
         created: meta.created.clone(),
         active: log_mtime(&dir),
         messages: Store::new(dir.clone()).log_len()?,
-        workers: running_workers_in(listing, &canonical_store(dir.clone())).len(),
+        workers: live_ids(&running_workers_in(listing, &canonical_store(dir.clone()))).len(),
         unread: Inbox::new(dir.join(INBOX_DIR)).unread_count()?,
     })
 }

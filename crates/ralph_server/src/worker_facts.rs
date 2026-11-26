@@ -2,8 +2,8 @@ use crate::chat::memory::peek;
 use crate::opencode_worker::entry_ids;
 use ralph_core::worker::{
     activity_path, blocked_path, decode_spawn_record, gone_path, spawn_record_path,
-    unreported_path, waiting_path, ActivityMark, ActivityState, AGY_OWNER_DIR, CLAUDE_OWNER_DIR,
-    CODEX_OWNER_DIR, CURSOR_OWNER_DIR, OPENCODE_OWNER_DIR,
+    unreported_path, waiting_path, ActivityMark, ActivityState, ExitMark, WorkerId, AGY_OWNER_DIR,
+    CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR, OPENCODE_OWNER_DIR,
 };
 use ralph_core::workers_view::{group_reports, ReportLine, WorkerFacts};
 use std::collections::HashMap;
@@ -56,6 +56,12 @@ fn activity_of(store: &Path, id: &str) -> Option<ActivityState> {
     ActivityMark::parse(&read_file(store, &activity_path(store, id))?).map(|mark| mark.state)
 }
 
+fn is_exited(store: &Path, id: &str) -> bool {
+    WorkerId::parse(id).is_ok()
+        && read_file(store, &gone_path(store, id))
+            .is_some_and(|text| ExitMark::parse(&text).scope.ends_worker())
+}
+
 fn last_reports(store: &Path) -> HashMap<String, ReportLine> {
     let Ok(data) = peek(store) else {
         return HashMap::new();
@@ -81,7 +87,7 @@ pub fn worker_facts(store: &Path) -> Vec<WorkerFacts> {
             blocked: read_file(store, &blocked_path(store, &id)),
             waiting: is_file(store, &waiting_path(store, &id)),
             unreported: is_file(store, &unreported_path(store, &id)),
-            gone: is_file(store, &gone_path(store, &id)),
+            gone: is_exited(store, &id),
             activity: activity_of(store, &id),
             ticket: ticket_of(store, &id),
             last_report: reports.remove(&id),
@@ -96,8 +102,8 @@ mod tests {
     use ralph_core::chat_memory::{encode_entry, NewEntry, Role};
     use ralph_core::worker::{
         activity_path, blocked_path, encode_spawn_record, gone_path, spawn_record_path,
-        unreported_path, waiting_path, ActivityState, SpawnRecord, AGY_OWNER_DIR, CLAUDE_OWNER_DIR,
-        CODEX_OWNER_DIR, CURSOR_OWNER_DIR, OPENCODE_OWNER_DIR,
+        unreported_path, waiting_path, ActivityState, ExitMark, Notice, Scope, SpawnRecord,
+        AGY_OWNER_DIR, CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR, OPENCODE_OWNER_DIR,
     };
     use std::fs;
     use std::path::Path;
@@ -171,6 +177,20 @@ mod tests {
         let plain = find(&facts, "plain");
         assert!(plain.blocked.is_none() && !plain.waiting && !plain.unreported && !plain.gone);
         assert!(plain.activity.is_none());
+    }
+
+    #[test]
+    fn a_server_exit_mark_does_not_end_the_worker() {
+        let store = tempfile::tempdir().unwrap();
+        let root = store.path();
+        owner(root, OPENCODE_OWNER_DIR, "o");
+        let mark = ExitMark {
+            scope: Scope::Server("pid 7".to_string()),
+            reason: "server exited".to_string(),
+            notice: Notice::Pending,
+        };
+        touch(&gone_path(root, "o"), &mark.render());
+        assert!(!find(&worker_facts(root), "o").gone);
     }
 
     #[test]

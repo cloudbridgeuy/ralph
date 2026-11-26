@@ -212,6 +212,18 @@ fn running_facts_keep_the_model_order_and_leave_out_empty_lines() {
 }
 
 #[test]
+fn an_exited_worker_is_not_a_running_fact() {
+    let status = Status {
+        workers: vec![WorkerState {
+            id: "GUZ-1".to_string(),
+            state: RowState::Gone,
+        }],
+        ..Status::default()
+    };
+    assert_eq!(view_of(&[], &status), None);
+}
+
+#[test]
 fn an_empty_stage_has_no_view() {
     assert_eq!(view_of(&[], &Status::default()), None);
 }
