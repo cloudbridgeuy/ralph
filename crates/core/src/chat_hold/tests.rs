@@ -341,10 +341,17 @@ fn completion_ignores_a_cursor_inside_a_character() {
 }
 
 #[test]
+fn completion_leaves_out_gone_workers() {
+    let mut status = status(&["w1", "w2"], &[], &[]);
+    status.workers[0].state = "gone".to_string();
+    assert_eq!(values("/hold ", &status), ["w2"]);
+}
+
+#[test]
 fn targets_are_every_listed_worker_watches_and_schedules() {
     let mut status = status(&["GUZ-1", "GUZ-2", "GUZ-3"], &["watch:ci"], &["nightly"]);
     status.workers[1].state = "done".to_string();
-    status.workers[2].state = "idle".to_string();
+    status.workers[2].state = "gone".to_string();
     let targets: Vec<String> = hold_targets(&status).into_iter().collect();
     assert_eq!(
         targets,

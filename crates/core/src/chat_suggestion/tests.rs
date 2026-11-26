@@ -322,6 +322,20 @@ fn a_bare_hold_prefills_without_targets() {
 }
 
 #[test]
+fn a_gone_worker_target_prefills() {
+    let mut status = status();
+    status.workers[0].state = "gone".to_string();
+    let next = turn_end(TurnEnd {
+        auto_hold: true,
+        replied: true,
+        draft: None,
+        suggestion: Some(Suggestion::Open("/hold GUZ-1".to_string())),
+        status: &status,
+    });
+    assert_eq!(next, fill("/hold GUZ-1"));
+}
+
+#[test]
 fn listed_targets_hold_as_a_set_in_the_order_given() {
     assert_eq!(end("/hold GUZ-1 watch:ci"), set(&["GUZ-1", "watch:ci"]));
     assert_eq!(

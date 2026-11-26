@@ -172,6 +172,7 @@ pub fn render(items: &[Item], status: &Status, thread: Option<&ThreadName>) -> S
     let (needing, other): (Vec<_>, Vec<_>) = status
         .workers
         .iter()
+        .filter(|worker| !worker.is_gone())
         .partition(|worker| NEEDS_USER_STATES.contains(&worker.state.as_str()));
     let facts = [
         line(

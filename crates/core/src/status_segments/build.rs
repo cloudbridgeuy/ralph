@@ -36,24 +36,20 @@ pub fn model_variants(resolved: Option<&str>, alias: Option<&str>) -> Vec<String
 }
 
 fn workers_variants(status: &Status) -> Vec<String> {
-    let count = present_ids(&status.workers).len();
-    let names = |with_state: bool| {
-        let names: Vec<String> = status
-            .workers
-            .iter()
-            .map(|w| {
-                if with_state {
-                    format!("{} {}", w.id, w.state)
-                } else {
-                    w.id.clone()
-                }
-            })
-            .collect();
-        format!("workers {}", names.join(", "))
-    };
-    let mut variants = vec![names(true), names(false)];
+    let labelled: Vec<String> = status
+        .workers
+        .iter()
+        .map(|w| format!("{} {}", w.id, w.state))
+        .collect();
+    let present = present_ids(&status.workers);
+    let count = present.len();
+    let mut variants = vec![format!("workers {}", labelled.join(", "))];
     if count > 0 {
-        variants.extend([format!("{count} workers"), format!("{count}w")]);
+        variants.extend([
+            format!("workers {}", present.join(", ")),
+            format!("{count} workers"),
+            format!("{count}w"),
+        ]);
     }
     variants
 }
@@ -332,14 +328,14 @@ mod tests {
     }
 
     #[test]
-    fn worker_counts_leave_out_gone_workers() {
+    fn short_worker_forms_leave_out_gone_workers() {
         let mut status = status();
         status.workers[0].state = "gone".into();
         assert_eq!(
             workers_variants(&status),
             [
                 "workers GUZ-416 gone, GUZ-417 question",
-                "workers GUZ-416, GUZ-417",
+                "workers GUZ-417",
                 "1 workers",
                 "1w"
             ]
@@ -347,10 +343,7 @@ mod tests {
         status.workers[1].state = "gone".into();
         assert_eq!(
             workers_variants(&status),
-            [
-                "workers GUZ-416 gone, GUZ-417 gone",
-                "workers GUZ-416, GUZ-417"
-            ]
+            ["workers GUZ-416 gone, GUZ-417 gone"]
         );
     }
 

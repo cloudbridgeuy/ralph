@@ -58,6 +58,7 @@ fn workers_needing_the_user_get_their_own_line() {
             worker("w3", "blocked"),
             worker("w4", "permission"),
             worker("w5", "done"),
+            worker("w6", "gone"),
         ],
         ..Status::default()
     };
@@ -65,6 +66,15 @@ fn workers_needing_the_user_get_their_own_line() {
         render(&[], &status, None),
         "Stage:\nneeds you: w1 question, w4 permission\nworkers: w2, w3, w5"
     );
+}
+
+#[test]
+fn only_gone_workers_render_nothing() {
+    let status = Status {
+        workers: vec![worker("w1", "gone")],
+        ..Status::default()
+    };
+    assert_eq!(render(&[], &status, None), "");
 }
 
 #[test]

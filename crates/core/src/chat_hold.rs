@@ -1,4 +1,4 @@
-use crate::chat_status::Status;
+use crate::chat_status::{present_ids, Status};
 use crate::chat_thread_auto::is_close_report;
 use crate::inbox::{Entry, Position};
 use crate::schedule::watch_id;
@@ -86,10 +86,19 @@ pub fn redraw(bar: &str, painted: usize, columns: usize) -> String {
 }
 
 pub fn hold_targets(status: &Status) -> BTreeSet<String> {
-    status
-        .workers
-        .iter()
-        .map(|worker| worker.id.clone())
+    targets(
+        status.workers.iter().map(|worker| worker.id.clone()),
+        status,
+    )
+}
+
+pub(crate) fn offered_hold_targets(status: &Status) -> BTreeSet<String> {
+    targets(present_ids(&status.workers), status)
+}
+
+fn targets(workers: impl IntoIterator<Item = String>, status: &Status) -> BTreeSet<String> {
+    workers
+        .into_iter()
         .chain(status.watches.iter().map(|watch| watch.id.clone()))
         .chain(status.schedule.iter().map(|task| watch_id(&task.id)))
         .collect()
@@ -103,7 +112,7 @@ pub struct HoldCompletion {
 
 pub fn hold_completions(line: &str, cursor: usize, status: &Status) -> Option<HoldCompletion> {
     let args = command_args(line, cursor, HOLD)?;
-    Some(word_completion(args, cursor, hold_targets(status)))
+    Some(word_completion(args, cursor, offered_hold_targets(status)))
 }
 
 pub(crate) fn command_args<'a>(line: &'a str, cursor: usize, command: &str) -> Option<&'a str> {

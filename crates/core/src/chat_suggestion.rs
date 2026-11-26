@@ -1,4 +1,4 @@
-use crate::chat_hold::{hold_targets, HoldFilter};
+use crate::chat_hold::{offered_hold_targets, HoldFilter};
 use crate::chat_recap::next_step;
 use crate::chat_send_it::is_run_end_line;
 use crate::chat_status::Status;
@@ -94,7 +94,7 @@ pub enum Next {
 
 fn auto_hold_target(suggestion: &str, status: &Status) -> Option<HoldFilter> {
     let filter = HoldFilter::parse(suggestion.strip_prefix("/hold")?)?;
-    let targets = hold_targets(status);
+    let targets = offered_hold_targets(status);
     let listed = match &filter {
         HoldFilter::Any => !targets.is_empty(),
         HoldFilter::Source(source) => targets.contains(source),
