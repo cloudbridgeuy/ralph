@@ -623,16 +623,15 @@ pub fn orphan_hint(
     })
 }
 
-/// A ready id is covered by a discovered running worker, a Cursor worker whose
-/// `agent acp` process group is still the recorded one, or a Cursor worker that
-/// still has a session record to resume.
 fn ready_is_covered(
     id: &str,
     running: &[Listed],
     acp_alive: &[String],
     resumable: &[String],
 ) -> bool {
-    running.iter().any(|entry| entry.id() == id)
+    running
+        .iter()
+        .any(|entry| entry.is_live() && entry.id() == id)
         || acp_alive.iter().any(|alive| alive == id)
         || resumable.iter().any(|session| session == id)
 }
@@ -763,6 +762,8 @@ pub fn footer(unread: usize, width: usize) -> String {
     format!("{}\n", fit(candidates, width))
 }
 
+#[cfg(test)]
+mod orphan_tests;
 #[cfg(test)]
 mod rerender_tests;
 #[cfg(test)]
