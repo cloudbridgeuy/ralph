@@ -10,8 +10,9 @@ pub(super) use ralph_core::chat_thread::fork_of;
 use ralph_core::chat_thread::{
     counted_owners, digest_with, drop_guard, drop_message, empty_list_message, guard_check,
     label_item, merge_prompt, merged_check, merged_report, open_check, open_launch, pull_message,
-    revive_check, view_block, view_report, DropRefused, Guarded, Live, Merged, OpenLaunch,
-    OpenSpawn, Parked, ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE, VIEW_BLOCK_LINES,
+    revive_check, unreadable_thread_line, view_block, view_report, DropRefused, Guarded, Live,
+    Merged, OpenLaunch, OpenSpawn, Parked, ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE,
+    VIEW_BLOCK_LINES,
 };
 use ralph_core::chat_thread_cmd::{
     merge_posted_message, parked_message, revived_message, view_posted_message, OpenOpts,
@@ -235,11 +236,15 @@ fn thread_facts(dir: &Path, listed: &[Listed]) -> ThreadFacts {
     }
 }
 
-fn known_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, String> {
+fn find_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, DropRefused> {
     if !dir.join(THREAD_FILE).is_file() {
-        return Err(format!("no thread {name}; `ralph thread ls` lists them."));
+        return Err(DropRefused::UnknownThread(name.clone()));
     }
-    read_meta(dir).map_err(|e| format!("thread {name}: {e}"))
+    read_meta(dir).map_err(|e| DropRefused::Io(unreadable_thread_line(name, &e)))
+}
+
+fn known_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, String> {
+    find_meta(dir, name).map_err(|refused| refused.line(name))
 }
 
 fn claim_thread(dir: &Path, name: &ThreadName) -> Result<ChatClaim, DropRefused> {
@@ -259,7 +264,7 @@ fn open_ready(store: &Path, name: &ThreadName) -> Result<PathBuf, String> {
     if !dir.join(THREAD_FILE).is_file() {
         return Ok(main);
     }
-    let meta = read_meta(&dir).map_err(|e| format!("thread {name}: {e}"))?;
+    let meta = read_meta(&dir).map_err(|e| unreadable_thread_line(name, &e))?;
     open_check(name, &meta).map_err(|e| match meta.parked {
         Some(_) => format!("{e} In main's chat, /thread revive {name} does it."),
         None => e,
@@ -337,8 +342,8 @@ pub fn drop_thread(
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<Dropped, DropRefused> {
     let dir = thread_dir(main, name);
-    let meta = known_meta(&dir, name).map_err(DropRefused::Thread)?;
-    merged_check(name, &meta).map_err(DropRefused::Thread)?;
+    let meta = find_meta(&dir, name)?;
+    merged_check(name, &meta).map_err(|_| DropRefused::Merged(name.clone()))?;
     let _claim = claim_thread(&dir, name)?;
     let facts = thread_facts(&dir, &running_of());
     drop_guard(&facts.workers)?;

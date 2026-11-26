@@ -1,7 +1,7 @@
 use crate::chat::thread::{claim_closed, config_root, read_meta, thread_dir};
 use ralph_core::chat_close::{exit_kind, ExitKind, LoopExit};
 use ralph_core::chat_switch::{switch_blockers, switch_decision, SwitchArgv, SwitchTarget};
-use ralph_core::chat_thread::{ThreadName, THREAD_FILE};
+use ralph_core::chat_thread::{unreadable_thread_line, ThreadName, THREAD_FILE};
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::workers::running_workers;
@@ -32,7 +32,7 @@ pub(super) fn check(leave: &Leave, target: &SwitchTarget) -> Result<(), String> 
         SwitchTarget::Thread(name) => {
             let dir = thread_dir(&main, name);
             if dir.join(THREAD_FILE).is_file() {
-                let meta = read_meta(&dir).map_err(|e| format!("thread {name}: {e}"))?;
+                let meta = read_meta(&dir).map_err(|e| unreadable_thread_line(name, &e))?;
                 Some((dir, meta))
             } else {
                 None

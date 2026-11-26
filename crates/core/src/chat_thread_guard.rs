@@ -1,5 +1,5 @@
 use crate::chat_status::{Listed, RawId};
-use crate::chat_thread::{saved_records, ThreadName};
+use crate::chat_thread::{merged_line, saved_records, unknown_thread_line, ThreadName};
 use crate::worker::{OwnerFacts, WorkerId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +46,8 @@ pub enum DropRefused {
         workers: Vec<WorkerId>,
         raw: Vec<RawId>,
     },
-    Thread(String),
+    UnknownThread(ThreadName),
+    Merged(ThreadName),
     Io(String),
 }
 
@@ -70,7 +71,9 @@ impl DropRefused {
                 ids.sort_unstable();
                 holding_line(name, Guarded::Drop, ids)
             }
-            Self::Thread(text) | Self::Io(text) => text.clone(),
+            Self::UnknownThread(thread) => unknown_thread_line(thread),
+            Self::Merged(thread) => merged_line(thread),
+            Self::Io(text) => text.clone(),
         }
     }
 }

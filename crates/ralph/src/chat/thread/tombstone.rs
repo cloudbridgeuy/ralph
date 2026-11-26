@@ -48,9 +48,13 @@ fn last_byte(file: &mut File) -> io::Result<Option<u8>> {
 #[cfg(test)]
 mod tests {
     use super::separator;
-    use crate::chat::thread::{drop_thread, ensure, open_names, rows, thread_dir};
+    use crate::chat::thread::{
+        drop_thread, ensure, open_names, read_meta, rows, thread_dir, write_meta,
+    };
     use ralph_core::chat_status::Listed;
-    use ralph_core::chat_thread::{DropRefused, ThreadName, THREADS_DIR};
+    use ralph_core::chat_thread::{
+        DropRefused, Merged, ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE,
+    };
     use ralph_core::chat_thread_log::{parse_tombstones, DROPPED_FILE};
     use ralph_core::worker::{HarnessId, WorkerId};
     use ralph_server::chat::memory::Store;
@@ -171,6 +175,50 @@ mod tests {
             .unwrap();
         let pid = Some(std::process::id());
         assert_eq!(refused_for(root.path(), &[]), DropRefused::InUse { pid });
+    }
+
+    #[test]
+    fn a_drop_of_a_missing_thread_names_it() {
+        let root = tempfile::tempdir().unwrap();
+        let ghost = name("ghost");
+        let refused = drop_thread(root.path(), &ghost, Vec::new).unwrap_err();
+        assert_eq!(refused, DropRefused::UnknownThread(ghost.clone()));
+        assert_eq!(
+            refused.line(&ghost),
+            "no thread ghost; `ralph thread ls` lists them."
+        );
+    }
+
+    #[test]
+    fn a_drop_of_a_merged_thread_names_it() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = name("auth");
+        let meta = ensure(root.path(), &auth).unwrap();
+        let merged = Some(Merged {
+            at: meta.created.clone(),
+            digest: String::new(),
+            landed: None,
+        });
+        let dir = thread_dir(root.path(), &auth);
+        write_meta(&dir, &ThreadMeta { merged, ..meta }).unwrap();
+        let refused = drop_thread(root.path(), &auth, Vec::new).unwrap_err();
+        assert_eq!(refused, DropRefused::Merged(auth.clone()));
+        assert_eq!(
+            refused.line(&auth),
+            "thread auth is merged into main and stays read-only; `ralph chat --thread auth history` still reads it."
+        );
+    }
+
+    #[test]
+    fn a_drop_of_an_unreadable_thread_record_is_a_read_error() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = name("auth");
+        ensure(root.path(), &auth).unwrap();
+        let dir = thread_dir(root.path(), &auth);
+        std::fs::write(dir.join(THREAD_FILE), "{").unwrap();
+        let text = format!("thread auth: {}", read_meta(&dir).unwrap_err());
+        let refused = drop_thread(root.path(), &auth, Vec::new).unwrap_err();
+        assert_eq!(refused, DropRefused::Io(text));
     }
 
     #[test]

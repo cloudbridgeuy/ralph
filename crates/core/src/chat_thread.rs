@@ -93,10 +93,22 @@ pub struct Parked {
 pub fn merged_check(name: &ThreadName, meta: &ThreadMeta) -> Result<(), String> {
     match meta.merged {
         None => Ok(()),
-        Some(_) => Err(format!(
-            "thread {name} is merged into main and stays read-only; `ralph chat --thread {name} history` still reads it."
-        )),
+        Some(_) => Err(merged_line(name)),
     }
+}
+
+pub fn unknown_thread_line(name: &ThreadName) -> String {
+    format!("no thread {name}; `ralph thread ls` lists them.")
+}
+
+pub fn unreadable_thread_line(name: &ThreadName, error: &std::io::Error) -> String {
+    format!("thread {name}: {error}")
+}
+
+pub(crate) fn merged_line(name: &ThreadName) -> String {
+    format!(
+        "thread {name} is merged into main and stays read-only; `ralph chat --thread {name} history` still reads it."
+    )
 }
 
 pub fn open_check(name: &ThreadName, meta: &ThreadMeta) -> Result<(), String> {
