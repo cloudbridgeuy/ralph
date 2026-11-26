@@ -1,7 +1,9 @@
 use super::*;
 use crate::chat_help::Command;
+use crate::chat_status::{WorkerActivity, WorkerState};
 use crate::chat_thread::ThreadName;
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine};
+use crate::workers_view::RowState;
 
 fn texts(found: Option<SpecCompletion>) -> Vec<String> {
     found.map_or_else(Vec::new, |found| {
@@ -43,10 +45,17 @@ fn paths_and_prose_are_left_to_other_completers() {
     }
 }
 
+fn worker(id: &str, state: RowState) -> WorkerState {
+    WorkerState {
+        id: id.to_string(),
+        state,
+    }
+}
+
 fn complete(line: &str, current: Option<&str>) -> Option<Vec<String>> {
     let current = current.map(|name| ThreadName::parse(name).unwrap());
     let threads = ["auth", "side", "sub"].map(String::from);
-    let workers = ["w1", "w2"].map(String::from);
+    let workers = ["w1", "w2"].map(|id| worker(id, RowState::Live(WorkerActivity::Idle)));
     let facts = CompletionFacts {
         current: current.as_ref(),
         threads: &threads,
@@ -251,6 +260,25 @@ fn workers_offers_ids_and_the_costs_words() {
 fn answer_completes_only_the_worker() {
     assert_eq!(complete("/answer w", None), words(&["w1", "w2"]));
     assert_eq!(complete("/answer w1 ", None), None);
+}
+
+#[test]
+fn only_answer_leaves_out_gone_and_unparsed_workers() {
+    let live = RowState::Live(WorkerActivity::Running);
+    let workers = [
+        worker("bad_id", live),
+        worker("gone", RowState::Gone),
+        worker("w1", live),
+    ];
+    let facts = CompletionFacts {
+        workers: &workers,
+        ..CompletionFacts::default()
+    };
+    let offered = |line: &str| texts(spec_completions(line, line.len(), &facts));
+    assert_eq!(offered("/answer "), ["w1"]);
+    assert_eq!(offered("/hold "), [""; 0]);
+    assert_eq!(offered("/diff worker "), ["bad_id", "gone", "w1"]);
+    assert_eq!(offered("/workers "), ["bad_id", "costs", "gone", "w1"]);
 }
 
 #[test]

@@ -473,7 +473,7 @@ Tab on a line that starts with `/` completes command words. The word lists are t
 | `/diff worker` | worker ids, then `last` and `ago` |
 | `/workers` | `costs` and worker ids |
 | `/workers costs` | views and windows |
-| `/answer` | worker ids |
+| `/answer` | worker ids, without gone workers and ids that do not parse |
 | `/read <id>` | `raw`, `summary`, `--cursor` |
 | `/search <words>`, `/rules` | `--cursor` |
 

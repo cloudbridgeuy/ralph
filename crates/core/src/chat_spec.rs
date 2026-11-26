@@ -3,7 +3,7 @@ use crate::chat_hold::{word_completion, HoldCompletion};
 use crate::chat_memory::Mode;
 use crate::chat_send_it::SendItSub;
 use crate::chat_stage::{Kind, StageVerb};
-use crate::chat_status::{HistoryFlag, InboxSub, WorkersSub};
+use crate::chat_status::{actionable_ids, HistoryFlag, InboxSub, WorkerState, WorkersSub};
 use crate::chat_thread::ThreadName;
 use crate::chat_thread_cmd::{MergeFlag, OpenFlag, ThreadSub};
 use crate::chat_thread_model::THREAD_MODEL_ALIASES;
@@ -60,7 +60,7 @@ impl From<HoldCompletion> for SpecCompletion {
 pub struct CompletionFacts<'a> {
     pub current: Option<&'a ThreadName>,
     pub threads: &'a [String],
-    pub workers: &'a [String],
+    pub workers: &'a [WorkerState],
 }
 
 #[derive(Default)]
@@ -141,7 +141,7 @@ fn command_offers(
         Command::Stage => stage_offers(args),
         Command::Diff => diff_offers(args, facts),
         Command::Workers => workers_offers(args, facts),
-        Command::Answer if args.is_empty() => Offers::names(facts.workers.iter().cloned()),
+        Command::Answer if args.is_empty() => Offers::names(actionable_ids(facts.workers)),
         Command::Read => read_offers(args),
         Command::Search if !args.is_empty() => cursor_offers(args),
         Command::Rules if args.is_empty() => every::<HistoryFlag>(),
@@ -157,6 +157,10 @@ fn command_offers(
         | Command::Search
         | Command::Rules => Offers::default(),
     }
+}
+
+fn worker_ids<'a>(facts: &'a CompletionFacts) -> impl Iterator<Item = String> + 'a {
+    facts.workers.iter().map(|worker| worker.id.clone())
 }
 
 fn every<K: Keyword>() -> Offers {
@@ -195,7 +199,7 @@ fn diff_offers(args: &[&str], facts: &CompletionFacts) -> Offers {
         return every::<DiffWord>();
     };
     match (DiffWord::parse(first), rest) {
-        (Some(DiffWord::Worker), []) => Offers::names(facts.workers.iter().cloned()),
+        (Some(DiffWord::Worker), []) => Offers::names(worker_ids(facts)),
         (Some(DiffWord::Worker), [id]) if is_worker_id(id) => {
             let windows = DiffWord::ALL
                 .iter()
@@ -212,7 +216,7 @@ fn diff_offers(args: &[&str], facts: &CompletionFacts) -> Offers {
 fn workers_offers(args: &[&str], facts: &CompletionFacts) -> Offers {
     let Some((first, rest)) = args.split_first() else {
         let mut offers = every::<WorkersSub>();
-        offers.names.extend(facts.workers.iter().cloned());
+        offers.names.extend(worker_ids(facts));
         return offers;
     };
     match WorkersSub::parse(first) {
