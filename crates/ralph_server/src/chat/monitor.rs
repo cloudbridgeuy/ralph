@@ -17,8 +17,8 @@ use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_memory::entries_to_shift;
 use ralph_core::chat_process::{process_cell, process_usage, ProcessEnv, ProcessUsage, UsageTail};
 use ralph_core::chat_status::{
-    latest_states, parsed_workers, schedule_states, watch_states, worker_states, RunningWorker,
-    Status,
+    latest_states, parsed_workers, schedule_states, watch_states, worker_states, Listed,
+    RunningWorker, Status,
 };
 use ralph_core::chat_thread_auto::split_close_reports;
 use ralph_core::inbox::Selection;
@@ -379,29 +379,31 @@ impl Monitor {
             seen.extend(latest_states(&pending));
             seen.clone()
         };
-        let running = parsed_workers(running_workers(&self.store_dir));
+        let listed = running_workers(&self.store_dir);
         let active = {
             let mut active = locked(&self.active);
             if with_memory {
-                *active = running
+                *active = listed
                     .iter()
-                    .any(|worker| worker.kind == HarnessId::Opencode)
+                    .any(|entry| entry.harness() == HarnessId::Opencode)
                     .then(opencode_active)
                     .flatten();
             }
             active.clone()
         };
-        let sent: HashSet<String> = running
+        let sent: HashSet<String> = listed
             .iter()
+            .filter_map(Listed::worker)
             .filter(|worker| sent_path(&self.store_dir, worker.id.as_str()).exists())
             .map(|worker| worker.id.to_string())
             .collect();
-        let blocked: HashSet<String> = running
+        let blocked: HashSet<String> = listed
             .iter()
+            .filter_map(Listed::worker)
             .filter(|worker| blocked_path(&self.store_dir, worker.id.as_str()).exists())
             .map(|worker| worker.id.to_string())
             .collect();
-        let workers = worker_states(&running, &seen, &sent, active.as_ref(), &blocked);
+        let workers = worker_states(&listed, &seen, &sent, active.as_ref(), &blocked);
         if with_memory {
             self.reload_process();
         }

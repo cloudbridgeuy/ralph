@@ -1,7 +1,8 @@
 use crate::chat_hold::{word_completion, HoldCompletion};
 use crate::chat_nudge::blocked_refusal;
-use crate::chat_status::{present_ids, Status, WorkerState};
+use crate::chat_status::{actionable_ids, Status, WorkerState};
 use crate::chat_thread::refuse_thread_report;
+use crate::worker::WorkerId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Direct {
@@ -40,8 +41,8 @@ pub fn resolve_direct(
         return Err(failure_line(id, "nothing to send; give text after the id."));
     }
     refuse_thread_report(id).map_err(|error| failure_line(id, &error))?;
-    if !workers.iter().any(|worker| worker.id == *id) {
-        return Err(failure_line(id, &unknown_worker(present_ids(workers))));
+    if WorkerId::parse(id).is_err() || !workers.iter().any(|worker| worker.id == *id) {
+        return Err(failure_line(id, &unknown_worker(actionable_ids(workers))));
     }
     if blocked(id) {
         return Err(failure_line(id, &blocked_refusal(id)));
@@ -63,7 +64,7 @@ pub fn direct_completions(line: &str, cursor: usize, status: &Status) -> Option<
     if typed.starts_with('@') || typed.contains(char::is_whitespace) {
         return None;
     }
-    let ids = present_ids(&status.workers).into_iter().collect();
+    let ids = actionable_ids(&status.workers).into_iter().collect();
     Some(word_completion(typed, cursor, ids))
 }
 

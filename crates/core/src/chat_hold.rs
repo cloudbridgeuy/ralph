@@ -1,8 +1,9 @@
-use crate::chat_status::{present_ids, Status};
+use crate::chat_status::{actionable_ids, Status};
 use crate::chat_thread_auto::is_close_report;
 use crate::inbox::{Entry, Position};
 use crate::schedule::watch_id;
 use crate::schedule_worker::source_matches_worker;
+use crate::worker::WorkerId;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -86,14 +87,16 @@ pub fn redraw(bar: &str, painted: usize, columns: usize) -> String {
 }
 
 pub fn hold_targets(status: &Status) -> BTreeSet<String> {
-    targets(
-        status.workers.iter().map(|worker| worker.id.clone()),
-        status,
-    )
+    let workers = status
+        .workers
+        .iter()
+        .map(|worker| worker.id.clone())
+        .filter(|id| WorkerId::parse(id).is_ok());
+    targets(workers, status)
 }
 
 pub(crate) fn offered_hold_targets(status: &Status) -> BTreeSet<String> {
-    targets(present_ids(&status.workers), status)
+    targets(actionable_ids(&status.workers), status)
 }
 
 fn targets(workers: impl IntoIterator<Item = String>, status: &Status) -> BTreeSet<String> {

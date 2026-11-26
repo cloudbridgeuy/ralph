@@ -45,7 +45,7 @@ pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat_status::{live_ids, RunningWorker};
+    use crate::chat_status::{live_ids, store_workers, RunningWorker};
     use crate::chat_switch::switch_blockers;
     use crate::worker::{ChildState, HarnessId, WorkerId};
 
@@ -82,6 +82,12 @@ mod tests {
             let refusal = guard_check(&auth, verb, live).map_err(|text| text.contains("(bad_id)"));
             assert_eq!(refusal, Err(true), "{verb:?}");
         }
+    }
+
+    #[test]
+    fn a_session_with_an_invalid_id_tag_is_listed_as_unparsed() {
+        let listed = store_workers("ralph-p-x\t/s\tbad_id\n", "/s");
+        assert_eq!(listed, [Listed::headless("bad_id", HarnessId::ClaudeTmux)]);
     }
 
     #[test]

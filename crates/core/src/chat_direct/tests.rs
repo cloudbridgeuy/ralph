@@ -1,6 +1,11 @@
 use super::*;
-use crate::chat_status::{route_input, EmptySubmit, Route, WorkerState};
-use std::collections::BTreeSet;
+use crate::chat_hold::hold_targets;
+use crate::chat_nudge::{resolve_nudge, NudgeCommand};
+use crate::chat_status::{
+    present_ids, route_input, worker_states, EmptySubmit, Listed, Route, WorkerState,
+};
+use crate::worker::HarnessId;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 fn route(line: &str) -> Route {
     route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new())
@@ -150,4 +155,19 @@ fn memory_line_shows_text_and_result() {
         memory_line(&direct("w1", "a\nb"), "Sent to worker w1; busy."),
         "@w1 a\nb\nResult: Sent to worker w1; busy."
     );
+}
+
+#[test]
+fn an_unparsed_entry_is_listed_but_takes_no_action() {
+    let listed = [Listed::headless("bad_id", HarnessId::Claude)];
+    let none = HashSet::new();
+    let status = Status {
+        workers: worker_states(&listed, &HashMap::new(), &none, None, &none),
+        ..Status::default()
+    };
+    assert_eq!(present_ids(&status.workers), ["bad_id"]);
+    assert!(hold_targets(&status).is_empty());
+    assert!(resolve_direct(direct("bad_id", "hi"), &status.workers, |_| false).is_err());
+    assert!(resolve_nudge(NudgeCommand::Bare, &status.workers, |_| false).is_err());
+    assert!(direct_completions("@", 1, &status).is_none_or(|found| found.values.is_empty()));
 }

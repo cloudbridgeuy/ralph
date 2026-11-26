@@ -66,6 +66,13 @@ pub fn present_ids(workers: &[WorkerState]) -> Vec<String> {
         .collect()
 }
 
+pub fn actionable_ids(workers: &[WorkerState]) -> Vec<String> {
+    present_ids(workers)
+        .into_iter()
+        .filter(|id| WorkerId::parse(id).is_ok())
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchState {
     pub id: String,
@@ -131,6 +138,13 @@ impl Listed {
         match self {
             Self::Worker(worker) => worker.id.as_str(),
             Self::Unparsed { raw, .. } => &raw.0,
+        }
+    }
+
+    pub fn harness(&self) -> HarnessId {
+        match self {
+            Self::Worker(worker) => worker.kind,
+            Self::Unparsed { harness, .. } => *harness,
         }
     }
 
@@ -553,7 +567,7 @@ pub fn store_workers(tmux_sessions: &str, store: &str) -> Vec<Listed> {
 
 pub fn orphan_hint(
     ready_ids: &[String],
-    running: &[RunningWorker],
+    running: &[Listed],
     acp_alive: &[String],
     resumable: &[String],
 ) -> Option<String> {
@@ -576,11 +590,11 @@ pub fn orphan_hint(
 /// still has a session record to resume.
 fn ready_is_covered(
     id: &str,
-    running: &[RunningWorker],
+    running: &[Listed],
     acp_alive: &[String],
     resumable: &[String],
 ) -> bool {
-    running.iter().any(|worker| worker.id.as_str() == id)
+    running.iter().any(|entry| entry.id() == id)
         || acp_alive.iter().any(|alive| alive == id)
         || resumable.iter().any(|session| session == id)
 }
@@ -613,32 +627,40 @@ pub fn shown_state(worker: &RunningWorker, states: &[WorkerState]) -> ShownState
     if !worker.is_live() {
         return ShownState::Gone;
     }
+    reported_state(worker.id.as_str(), states)
+}
+
+pub fn reported_state(id: &str, states: &[WorkerState]) -> ShownState {
     states
         .iter()
-        .find(|state| state.id == worker.id.as_str())
+        .find(|state| state.id == id)
         .map_or(ShownState::Unknown, |state| {
             ShownState::Known(state.state.clone())
         })
 }
 
 pub fn worker_states(
-    workers: &[RunningWorker],
+    listed: &[Listed],
     seen: &HashMap<String, String>,
     sent: &HashSet<String>,
     active: Option<&HashSet<String>>,
     blocked: &HashSet<String>,
 ) -> Vec<WorkerState> {
-    workers
+    listed
         .iter()
-        .map(|worker| WorkerState {
-            id: worker.id.to_string(),
-            state: worker_state(
-                worker,
-                blocked.contains(worker.id.as_str()),
-                seen.get(worker.id.as_str())
-                    .filter(|status| !superseded(status, sent.contains(worker.id.as_str()))),
-                active,
-            ),
+        .map(|entry| {
+            let id = entry.id();
+            let reported = seen
+                .get(id)
+                .filter(|status| !superseded(status, sent.contains(id)));
+            let state = match entry.worker() {
+                Some(worker) => worker_state(worker, blocked.contains(id), reported, active),
+                None => reported.map_or(DEFAULT_STATE, String::as_str).to_string(),
+            };
+            WorkerState {
+                id: id.to_string(),
+                state,
+            }
         })
         .collect()
 }

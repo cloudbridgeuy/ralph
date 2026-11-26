@@ -1,5 +1,5 @@
 use crate::chat_hold::{command_args, word_completion, HoldCompletion};
-use crate::chat_status::{present_ids, Status, WorkerState};
+use crate::chat_status::{actionable_ids, Status, WorkerState};
 use crate::chat_thread::refuse_thread_report;
 
 const NUDGE: &str = "/nudge";
@@ -35,7 +35,7 @@ pub fn resolve_nudge(
 ) -> Result<(String, String), String> {
     let (id, text) = match command {
         NudgeCommand::Send { id, text } => (id, text),
-        NudgeCommand::Bare => match present_ids(workers).as_mut_slice() {
+        NudgeCommand::Bare => match actionable_ids(workers).as_mut_slice() {
             [] => return Err(format!("{NUDGE}: no workers running")),
             [id] => (id.clone(), PROGRESS_REQUEST.to_string()),
             ids => {
@@ -56,7 +56,7 @@ pub fn nudge_completions(line: &str, cursor: usize, status: &Status) -> Option<H
     if args.trim_start().contains(char::is_whitespace) {
         return None;
     }
-    let ids = present_ids(&status.workers).into_iter().collect();
+    let ids = actionable_ids(&status.workers).into_iter().collect();
     Some(word_completion(args, cursor, ids))
 }
 

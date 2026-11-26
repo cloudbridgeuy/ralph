@@ -5,7 +5,7 @@ use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::pill_style::PillStyle;
 use crate::render::{render_markdown, COLOR_OFF};
 use ralph_core::chat_status::{
-    parsed_workers, shown_state, RunningWorker, ShownState, WorkerState,
+    reported_state, shown_state, Listed, RunningWorker, ShownState, WorkerState,
 };
 use ralph_core::wire::price::PriceOverride;
 use ralph_core::wire::provider::{provider, ProviderId};
@@ -91,27 +91,69 @@ fn report_of(reports: &Option<HashMap<String, Vec<ReportLine>>>, id: &str) -> Lo
     }
 }
 
-fn cheap_row(
-    store: &Path,
-    worker: &RunningWorker,
+fn bare_row(
+    id: &str,
+    harness: HarnessId,
     state: ShownState,
     report: Lookup<ReportLine>,
 ) -> WorkerRow {
     WorkerRow {
-        id: worker.id.to_string(),
-        harness: worker.kind.as_str().to_string(),
+        id: id.to_string(),
+        harness: harness.as_str().to_string(),
         state,
-        pending: std::fs::read_to_string(blocked_path(store, worker.id.as_str()))
-            .map(|marker| pending_requests(&marker))
-            .unwrap_or_default(),
+        pending: Vec::new(),
         report,
-        status: status_line(store, worker.id.as_str()),
+        status: None,
         head: Lookup::Missing,
         diff: Lookup::Missing,
         behind: Lookup::Missing,
         base: None,
         ticket: None,
         pr: Remote::None,
+    }
+}
+
+fn cheap_row(
+    store: &Path,
+    worker: &RunningWorker,
+    state: ShownState,
+    report: Lookup<ReportLine>,
+) -> WorkerRow {
+    let id = worker.id.as_str();
+    WorkerRow {
+        pending: std::fs::read_to_string(blocked_path(store, id))
+            .map(|marker| pending_requests(&marker))
+            .unwrap_or_default(),
+        status: status_line(store, id),
+        ..bare_row(id, worker.kind, state, report)
+    }
+}
+
+fn unparsed_row(
+    entry: &Listed,
+    states: &[WorkerState],
+    reports: &Option<HashMap<String, Vec<ReportLine>>>,
+) -> WorkerRow {
+    bare_row(
+        entry.id(),
+        entry.harness(),
+        reported_state(entry.id(), states),
+        report_of(reports, entry.id()),
+    )
+}
+
+fn listed_row(
+    monitor: &Monitor,
+    entry: &Listed,
+    facts: &Facts,
+    remote: &RemoteStatus,
+) -> WorkerRow {
+    match entry.worker() {
+        Some(worker) => {
+            let ticket = spawn_ticket(&monitor.store_dir, entry.id());
+            row(monitor, worker, facts, remote, ticket.as_ref()).0
+        }
+        None => unparsed_row(entry, &monitor.status().workers, &facts.reports),
     }
 }
 
@@ -167,7 +209,7 @@ fn row(
 
 pub(super) fn tool_report(
     store: &Store,
-    running: &[RunningWorker],
+    running: &[Listed],
     states: &[WorkerState],
     unread: Option<&[Report]>,
     now: chrono::DateTime<chrono::Utc>,
@@ -179,13 +221,14 @@ pub(super) fn tool_report(
         .and_then(|(entries, _)| Some(group_reports(&entries, unread?)));
     let rows: Vec<WorkerRow> = running
         .iter()
-        .map(|worker| {
-            cheap_row(
+        .map(|entry| match entry.worker() {
+            Some(worker) => cheap_row(
                 dir,
                 worker,
                 shown_state(worker, states),
-                report_of(&reports, worker.id.as_str()),
-            )
+                report_of(&reports, entry.id()),
+            ),
+            None => unparsed_row(entry, states, &reports),
         })
         .collect();
     workers_text(&rows, now)
@@ -361,17 +404,14 @@ pub(super) fn costs(
 }
 
 pub(super) fn run(monitor: &Monitor, id: Option<&str>, display: &Display, remote: &RemoteStatus) {
-    let running = parsed_workers(running_workers(&monitor.store_dir));
+    let running = running_workers(&monitor.store_dir);
     let facts = facts(monitor);
     let now = chrono::Utc::now();
     let width = screen_columns();
     let Some(id) = id else {
         let rows: Vec<WorkerRow> = running
             .iter()
-            .map(|worker| {
-                let ticket = spawn_ticket(&monitor.store_dir, worker.id.as_str());
-                row(monitor, worker, &facts, remote, ticket.as_ref()).0
-            })
+            .map(|entry| listed_row(monitor, entry, &facts, remote))
             .collect();
         print!(
             "{}",
@@ -382,8 +422,14 @@ pub(super) fn run(monitor: &Monitor, id: Option<&str>, display: &Display, remote
         );
         return;
     };
-    let Some(worker) = running.iter().find(|worker| worker.id.as_str() == id) else {
+    let Some(entry) = running.iter().find(|entry| entry.id() == id) else {
         println!("{}", not_live(id));
+        return;
+    };
+    let Some(worker) = entry.worker() else {
+        let rows = [listed_row(monitor, entry, &facts, remote)];
+        let view = workers_view(&rows, now, width, facts.workers.view, display.color);
+        print!("{}", shown(&view, display));
         return;
     };
     let history = status_history(&monitor.store_dir, id);
@@ -627,11 +673,11 @@ mod tests {
         let log = "{\"role\":\"worker\",\"at\":\"2026-01-01T00:48:00Z\",\"text\":\"[worker A · done]\\nshipped\"}\n";
         std::fs::write(dir.path().join("log.jsonl"), log).unwrap();
         let running = [
-            RunningWorker::headless(WorkerId::parse("A").unwrap(), HarnessId::Cursor),
-            RunningWorker {
+            Listed::headless("A", HarnessId::Cursor),
+            Listed::Worker(RunningWorker {
                 child: ChildState::Exited,
                 ..RunningWorker::headless(WorkerId::parse("B").unwrap(), HarnessId::Codex)
-            },
+            }),
         ];
         let states = [WorkerState {
             id: "A".into(),
@@ -647,10 +693,7 @@ mod tests {
     fn the_tool_shows_an_unread_report() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().to_path_buf());
-        let running = [RunningWorker::headless(
-            WorkerId::parse("A").unwrap(),
-            HarnessId::Claude,
-        )];
+        let running = [Listed::headless("A", HarnessId::Claude)];
         let states = [WorkerState {
             id: "A".into(),
             state: "done".into(),
@@ -669,10 +712,7 @@ mod tests {
     fn the_tool_shows_a_question_mark_when_the_inbox_cannot_be_read() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().to_path_buf());
-        let running = [RunningWorker::headless(
-            WorkerId::parse("A").unwrap(),
-            HarnessId::Claude,
-        )];
+        let running = [Listed::headless("A", HarnessId::Claude)];
         let text = tool_report(&store, &running, &[], None, now());
         assert_eq!(text, "A claude - worker/A ?");
     }
@@ -686,10 +726,7 @@ mod tests {
         let status = status_path(dir.path(), "A");
         std::fs::create_dir_all(status.parent().unwrap()).unwrap();
         std::fs::write(status, "2026-01-01T00:55:00Z\nReading the tests.\n").unwrap();
-        let running = [RunningWorker::headless(
-            WorkerId::parse("A").unwrap(),
-            HarnessId::Claude,
-        )];
+        let running = [Listed::headless("A", HarnessId::Claude)];
         let text = tool_report(&store, &running, &[], Some(&[]), now());
         assert_eq!(text, "A claude - worker/A Reading the tests. · 5m ago");
     }

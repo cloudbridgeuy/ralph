@@ -467,8 +467,8 @@ fn store_workers_keep_only_this_stores_sessions() {
 #[test]
 fn workers_come_from_prefixed_sessions_with_last_known_state() {
     let listing = "main\t/s\nralph-p-GUZ-2\t/s\tGUZ-2\nralph-p-GUZ-1\t/s\tGUZ-1\nralph-\t/s\t\n";
-    let workers = parsed_workers(store_workers(listing, "/s"));
-    let ids: Vec<&str> = workers.iter().map(|worker| worker.id.as_str()).collect();
+    let workers = store_workers(listing, "/s");
+    let ids: Vec<&str> = workers.iter().map(Listed::id).collect();
     assert_eq!(ids, vec!["GUZ-1", "GUZ-2"]);
     let reports = [
         Report {
@@ -541,19 +541,13 @@ fn a_record_with_an_invalid_id_is_refused() {
 }
 
 #[test]
-fn a_session_with_an_invalid_id_tag_is_listed_as_unparsed() {
-    let listed = store_workers("ralph-p-x\t/s\tbad_id\n", "/s");
-    assert_eq!(listed, [Listed::headless("bad_id", HarnessId::ClaudeTmux)]);
-}
-
-#[test]
 fn orphan_hint_lists_ready_ids_without_a_session() {
-    let running = [RunningWorker {
+    let running = [Listed::Worker(RunningWorker {
         id: WorkerId::parse("A").unwrap(),
         session: "ralph-p-A".into(),
         kind: HarnessId::ClaudeTmux,
         child: Default::default(),
-    }];
+    })];
     let ready = ["C".to_string(), "A".to_string(), "B".to_string()];
     let hint = orphan_hint(&ready, &running, &[], &[]).unwrap();
     assert!(hint.contains(": B, C."), "{hint}");
@@ -572,7 +566,8 @@ fn orphan_hint_skips_an_acp_alive_cursor_worker() {
             child: Default::default(),
         },
         RunningWorker::headless(WorkerId::parse("cursor-owned").unwrap(), HarnessId::Cursor),
-    ];
+    ]
+    .map(Listed::Worker);
     let ready = [
         "cursor-live".to_string(),
         "cursor-dead".to_string(),
@@ -640,7 +635,8 @@ fn opencode_workers_are_busy_while_their_session_is_active() {
         worker("done", HarnessId::Opencode),
         worker("redo", HarnessId::Opencode),
         worker("claude", HarnessId::ClaudeTmux),
-    ];
+    ]
+    .map(Listed::Worker);
     let seen = HashMap::from([
         ("done".to_string(), "done".to_string()),
         ("redo".to_string(), "done".to_string()),
@@ -676,7 +672,8 @@ fn a_sent_message_drops_a_report_status_but_keeps_other_statuses() {
         worker("checked", HarnessId::ClaudeTmux),
         worker("ask", HarnessId::ClaudeTmux),
         worker("busy", HarnessId::Opencode),
-    ];
+    ]
+    .map(Listed::Worker);
     let seen = HashMap::from([
         ("redone".to_string(), "done".to_string()),
         ("quiet".to_string(), "done".to_string()),
@@ -697,12 +694,12 @@ fn a_sent_message_drops_a_report_status_but_keeps_other_statuses() {
 
 #[test]
 fn a_pending_permission_overrides_a_report_and_counts_as_running() {
-    let workers = [RunningWorker {
+    let workers = [Listed::Worker(RunningWorker {
         id: WorkerId::parse("w").unwrap(),
         session: "ralph-p-w".into(),
         kind: HarnessId::Cursor,
         child: Default::default(),
-    }];
+    })];
     let seen = HashMap::from([("w".to_string(), "question".to_string())]);
     let blocked = HashSet::from(["w".to_string()]);
     let states = worker_states(&workers, &seen, &HashSet::new(), None, &blocked);
@@ -712,10 +709,10 @@ fn a_pending_permission_overrides_a_report_and_counts_as_running() {
 
 #[test]
 fn an_exited_worker_shows_gone() {
-    let workers = [RunningWorker {
+    let workers = [Listed::Worker(RunningWorker {
         child: ChildState::Exited,
         ..RunningWorker::headless(WorkerId::parse("w").unwrap(), HarnessId::Cursor)
-    }];
+    })];
     let seen = HashMap::from([("w".to_string(), "done".to_string())]);
     let blocked = HashSet::from(["w".to_string()]);
     let states = worker_states(&workers, &seen, &HashSet::new(), None, &blocked);
