@@ -271,7 +271,7 @@ impl Command {
                 ),
                 (
                     "/thread drop <name>",
-                    "delete thread <name>'s folder, like ralph thread drop; asks y/n first because it cannot be undone, and Ctrl-C or a closed input aborts; main's chat only, with no model call; refused when the thread's own chat is open, when it has running workers, when it is merged or unknown, and inside a thread's chat (run /thread main first); saved watches and schedules of the thread go with it; while a turn runs it is refused; run it at the prompt",
+                    "delete thread <name>'s folder, like ralph thread drop; asks y/n first because it cannot be undone, and Ctrl-C or a closed input aborts; main's chat only, with no model call; refused when the thread's own chat is open, while it has any worker listed (exited ones included), when it is merged or unknown, and inside a thread's chat (run /thread main first); saved watches and schedules of the thread go with it; while a turn runs it is refused; run it at the prompt",
                 ),
                 (
                     "/thread merge <name>",

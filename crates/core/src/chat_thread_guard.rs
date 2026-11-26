@@ -15,13 +15,15 @@ pub struct Live<'a> {
 }
 
 pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), String> {
-    let running: Vec<&str> = live_workers(live.workers)
-        .map(|worker| worker.id.as_str())
-        .collect();
-    if !running.is_empty() {
+    let (noun, holding): (&str, Vec<&RunningWorker>) = match verb {
+        Guarded::Drop => ("workers", live.workers.iter().collect()),
+        Guarded::Merge | Guarded::Park => ("running workers", live_workers(live.workers).collect()),
+    };
+    if !holding.is_empty() {
+        let ids: Vec<&str> = holding.iter().map(|worker| worker.id.as_str()).collect();
         return Err(format!(
-            "thread {name} has running workers ({}); close them from thread {name}'s chat first.",
-            running.join(", ")
+            "thread {name} has {noun} ({}); close them from thread {name}'s chat first.",
+            ids.join(", ")
         ));
     }
     if verb == Guarded::Merge && live.records > 0 {
@@ -83,19 +85,27 @@ mod tests {
         };
         let live_worker = |id| RunningWorker::headless(id, HarnessId::Claude);
         let workers = [exited.clone(), live_worker("w1"), live_worker("w2")];
-        for verb in [Guarded::Drop, Guarded::Merge, Guarded::Park] {
-            let idle = Live {
-                workers: std::slice::from_ref(&exited),
-                records: 0,
-            };
+        let idle = Live {
+            workers: std::slice::from_ref(&exited),
+            records: 0,
+        };
+        let busy = Live {
+            workers: &workers,
+            records: 0,
+        };
+        for verb in [Guarded::Merge, Guarded::Park] {
             assert!(guard_check(&auth, verb, idle).is_ok());
-            let busy = Live {
-                workers: &workers,
-                records: 0,
-            };
             assert_eq!(
                 guard_check(&auth, verb, busy).unwrap_err(),
                 "thread auth has running workers (w1, w2); close them from thread auth's chat first."
+            );
+        }
+        for (live, ids) in [(idle, "gone"), (busy, "gone, w1, w2")] {
+            assert_eq!(
+                guard_check(&auth, Guarded::Drop, live),
+                Err(format!(
+                    "thread auth has workers ({ids}); close them from thread auth's chat first."
+                ))
             );
         }
         let saved = |records| Live {

@@ -506,7 +506,7 @@ mod tests {
             })
         })
         .unwrap_err();
-        assert!(busy.contains("running workers (w1)"), "{busy}");
+        assert!(busy.contains("has workers (w1)"), "{busy}");
         let in_thread = with_env(&main, true, |env| {
             run(&drop_auth(), env, &mut confirm, &idle)
         })

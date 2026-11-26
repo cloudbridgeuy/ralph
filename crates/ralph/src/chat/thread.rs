@@ -540,7 +540,7 @@ mod tests {
             &[RunningWorker::headless("w1", HarnessId::Claude)]
         )
         .unwrap_err()
-        .contains("running workers (w1)"));
+        .contains("has workers (w1)"));
         assert!(dir.join(THREAD_FILE).is_file());
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
         assert!(drop_thread(&main, &name("auth"), &[])

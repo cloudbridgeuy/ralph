@@ -227,7 +227,7 @@ mod tests {
         let (_root, main, dir) = closed_auth(AutoMode::Drop);
         let ran = run(&main, Some("y"), &["w1"]);
         let said = ran.messages.join("\n");
-        assert!(said.contains("running workers (w1)"), "{said}");
+        assert!(said.contains("has workers (w1)"), "{said}");
         assert!(said.contains("ralph thread drop auth"), "{said}");
         assert!(dir.exists());
         assert!(!read_meta(&dir).unwrap().closed);

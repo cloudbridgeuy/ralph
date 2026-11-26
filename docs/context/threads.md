@@ -103,7 +103,7 @@ The flag asks main to finish the thread for you once you close it. The two flags
 - `/hold` never wakes on or consumes a thread-closed report (`first_match` skips it). When main leaves `/hold` by Ctrl-Q, Ctrl-C, Ctrl-D or a wake, a pending close prints once as a dim line, the same text as the footer; a name that settles and closes again prints again.
 - Then ralph itself asks `merge <name>? [y/n]` or `drop <name>? [y/n]`, with no model turn. Only `y` or `yes` counts. `n`, an empty line, other text and a closed input all mean no.
 - Yes on merge runs the same path as `/thread merge <name>`, with no second confirm. It is the only paid call: one digest call, up to 3 attempts. Yes on drop drops the thread with no second confirm.
-- No, a closed input, an invalid answer or a refusal (saved records, running workers, a lock held, a rejected digest) keeps the thread and its content and clears the mark. `auto` stays. A refusal prints the reason and the manual command: `ralph thread merge <name>` or `ralph thread drop <name>`.
+- No, a closed input, an invalid answer or a refusal (saved records, workers, a lock held, a rejected digest) keeps the thread and its content and clears the mark. `auto` stays. A refusal prints the reason and the manual command: `ralph thread merge <name>` or `ralph thread drop <name>`.
 
 ## Finish a thread: merge
 
@@ -165,9 +165,9 @@ ralph thread drop <name>
 
 Drop deletes the thread folder. It cannot be undone. It also deletes the saved watches and schedules of the thread, and it prints their count. It leaves one line (name, fork point, creation and drop time) in `<store>/threads/dropped.jsonl`, so [`ralph thread log`](#thread-log) can still draw the thread. No thread content is kept.
 
-Drop refuses an open chat and running workers. It refuses a merged thread, because a merged thread is read-only. It does not refuse saved watches or schedules.
+Drop refuses an open chat. It refuses while the thread lists any worker, exited ones included; close each one from the thread's chat. It refuses a merged thread, because a merged thread is read-only. It does not refuse saved watches or schedules.
 
-In main's chat, type `/thread drop <name>`. During a turn it is refused, because no y/n can be asked then; run it at the prompt. It checks the refusals first (unknown or merged thread, running workers, an open chat: `drop_precheck`) and prints them with no question. Then it asks `Drop thread <name>? This deletes its folder and cannot be undone. [y/n]`; `n` or `no` cancels with `drop cancelled.` and the queued lines go on. Ctrl-C or a closed input aborts: it prints `drop aborted; the command stays in the prompt.` and puts the command and the rest of the queue back in the prompt. After `y` it reads the running workers again, then deletes with the same `drop_thread` as the shell command and prints its text. It makes no model call and does not leave the chat. In a thread's chat it refuses with `Run /thread main, then /thread drop <name>.`
+In main's chat, type `/thread drop <name>`. During a turn it is refused, because no y/n can be asked then; run it at the prompt. It checks the refusals first (unknown or merged thread, any listed worker, an open chat: `drop_precheck`) and prints them with no question. Then it asks `Drop thread <name>? This deletes its folder and cannot be undone. [y/n]`; `n` or `no` cancels with `drop cancelled.` and the queued lines go on. Ctrl-C or a closed input aborts: it prints `drop aborted; the command stays in the prompt.` and puts the command and the rest of the queue back in the prompt. After `y` it reads the listed workers again, then deletes with the same `drop_thread` as the shell command and prints its text. It makes no model call and does not leave the chat. In a thread's chat it refuses with `Run /thread main, then /thread drop <name>.`
 
 ## Thread log
 
@@ -219,7 +219,8 @@ Each message is quoted in its stable part. `<name>` is the thread. The checks ar
 | --- | --- | --- |
 | `store <path> is in use` | `ralph chat --thread <name>` found a chat that has the store open (`crates/core/src/chat_memory/claim.rs`). | Quit the other chat. |
 | `thread <name> is in use` | `pull`, `/thread pull`, `drop`, `/thread drop`, `park`, `/thread park`, `revive`, `/thread revive`, `merge`, `/thread merge` or `/thread open` found an open chat of the thread (`crates/ralph/src/chat/thread.rs`). | Quit the thread chat. |
-| `thread <name> has running workers` | `drop`, `/thread drop`, `park`, `/thread park`, `merge` or `/thread merge` found a running worker (`guard_check`); a headless worker whose process exited does not count. | Close the workers from the thread's chat. |
+| `thread <name> has workers` | `drop` or `/thread drop` found a listed worker (`guard_check`); an exited headless worker counts. | Close the workers from the thread's chat. |
+| `thread <name> has running workers` | `park`, `/thread park`, `merge` or `/thread merge` found a running worker (`guard_check`); a headless worker whose process exited does not count. | Close the workers from the thread's chat. |
 | `thread <name> has N saved watch` | `merge` found a saved watch or schedule (`guard_check`). | Stop it from the thread's chat. |
 | `thread <name> is merged into main` | You opened, forked, dropped, parked, revived, pulled or merged a merged thread (`merged_check`). | None. Read it with `history`. |
 | `thread <name> is parked` | You opened, forked or parked a parked thread (`open_check`). | Run `ralph thread revive <name>`. |
