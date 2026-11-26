@@ -58,6 +58,16 @@ pub enum MarkWrite {
     Write(ExitMark),
 }
 
+pub fn posted_step(current: Option<&ExitMark>, alerted: &ExitMark) -> MarkWrite {
+    match current {
+        Some(current) if current == alerted => MarkWrite::Write(ExitMark {
+            notice: Notice::Posted,
+            ..alerted.clone()
+        }),
+        _ => MarkWrite::Keep,
+    }
+}
+
 impl ExitMark {
     pub fn render(&self) -> String {
         let body = match &self.scope {
@@ -256,6 +266,24 @@ mod tests {
             };
             assert_eq!(ExitMark::parse(&sent.render()), sent);
         }
+    }
+
+    #[test]
+    fn a_newer_exit_mark_is_not_marked_posted() {
+        let alerted = mark(Scope::Worker, "old exit");
+        let posted = ExitMark {
+            notice: Notice::Posted,
+            ..alerted.clone()
+        };
+        assert_eq!(
+            posted_step(Some(&mark(Scope::Worker, "new exit")), &alerted),
+            MarkWrite::Keep
+        );
+        assert_eq!(posted_step(None, &alerted), MarkWrite::Keep);
+        assert_eq!(
+            posted_step(Some(&alerted), &alerted),
+            MarkWrite::Write(posted)
+        );
     }
 
     #[test]

@@ -25,10 +25,10 @@ use ralph_core::inbox_alert::fresh_reports;
 use ralph_core::program_status::{self, report_for, Phase};
 use ralph_core::schedule_resume::LostTurn;
 use ralph_core::worker::{
-    activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
-    marker_state, ready_path, rearm, reduce, restore_notice, sent_path, unreported_path,
-    vanished_claude, waiting_path, ActivityMark, ExitMark, HarnessId, Notice, Report, Scope,
-    READY_DIR,
+    activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, joined_workers,
+    liveness, marker_state, posted_step, ready_path, rearm, reduce, restore_notice, sent_path,
+    unreported_path, vanished_claude, waiting_path, ActivityMark, AlertPost, ExitMark, HarnessId,
+    MarkWrite, Notice, ObservedAlert, Report, Scope, WorkerId, READY_DIR,
 };
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, CHECK_STATUS,
@@ -173,7 +173,7 @@ impl Monitor {
         }
     }
 
-    fn heartbeats(&self, state: &mut CheckState, running: &[RunningWorker]) -> Vec<CheckAction> {
+    fn heartbeats(&self, state: &mut CheckState, running: &[RunningWorker]) -> Vec<AlertPost> {
         state
             .claude_dead
             .retain(|id| gone_path(&self.store_dir, id).exists());
@@ -182,13 +182,19 @@ impl Monitor {
         });
         let now = now_secs();
         let mut alerts = Vec::new();
-        let ids: Vec<String> = running
+        let ids: Vec<WorkerId> = running
             .iter()
             .filter(|w| w.kind != HarnessId::ClaudeTmux)
-            .map(|w| w.id.to_string())
-            .chain(state.claude_dead.iter().cloned())
+            .map(|w| w.id.clone())
+            .chain(
+                state
+                    .claude_dead
+                    .iter()
+                    .filter_map(|id| WorkerId::parse(id).ok()),
+            )
             .collect();
-        for id in &ids {
+        for worker in ids {
+            let id = worker.as_str();
             let read = |path: PathBuf| std::fs::read_to_string(path).ok();
             let activity = read(activity_path(&self.store_dir, id));
             let gone = read(gone_path(&self.store_dir, id));
@@ -210,18 +216,61 @@ impl Monitor {
             if gone_acknowledged(&next) {
                 std::fs::remove_file(gone_path(&self.store_dir, id)).ok();
             }
-            state.heartbeats.insert(id.clone(), next);
-            alerts.extend(alert.map(|alert| (id.clone(), alert)));
+            state.heartbeats.insert(id.to_string(), next);
+            alerts.extend(alert.map(|alert| ObservedAlert {
+                worker,
+                alert,
+                mark,
+            }));
         }
         group_alerts(alerts)
-            .into_iter()
-            .map(|(workers, text)| CheckAction::Inbox(workers, text))
-            .collect()
+    }
+
+    fn post_check(&self, worker: String, text: String) -> bool {
+        let report = Report {
+            worker,
+            at: chrono::Utc::now().to_rfc3339(),
+            status: CHECK_STATUS.to_string(),
+            text,
+        };
+        let posted = self.inbox.post(&report, 0);
+        let delivered = posted.is_ok();
+        warn_if_err(
+            posted,
+            format!("posting check for worker {}", report.worker),
+        );
+        delivered
+    }
+
+    fn post_alert(&self, post: AlertPost) {
+        match post {
+            AlertPost::Exit { worker, mark, text } => {
+                if self.post_check(worker.to_string(), text) {
+                    self.acknowledge_exit(&worker, &mark);
+                }
+            }
+            AlertPost::Other { workers, text } => {
+                self.post_check(joined_workers(&workers), text);
+            }
+        }
+    }
+
+    fn acknowledge_exit(&self, worker: &WorkerId, alerted: &ExitMark) {
+        let path = gone_path(&self.store_dir, worker.as_str());
+        let current = std::fs::read_to_string(&path)
+            .ok()
+            .map(|text| ExitMark::parse(&text));
+        if let MarkWrite::Write(mark) = posted_step(current.as_ref(), alerted) {
+            warn_if_err(
+                write_file(&path, &mark.render()),
+                format!("recording the exit notice of worker {worker}"),
+            );
+        }
     }
 
     pub fn check(&self) {
         let running = running_workers(&self.store_dir);
-        let actions = {
+        let (actions, alerts) = {
             let mut state = locked(&self.check);
             let observations: Vec<WorkerObservation> = running
                 .iter()
@@ -246,16 +295,16 @@ impl Monitor {
                 state.claude_dead.insert(id);
             }
             state.claude_alive = alive;
-            let (mut actions, memory) = plan(&state.memory, &observations);
+            let (actions, memory) = plan(&state.memory, &observations);
             state.memory = memory;
-            actions.extend(self.heartbeats(&mut state, &running));
+            let alerts = self.heartbeats(&mut state, &running);
             for action in &actions {
                 if let CheckAction::Nudge(id) = action {
                     let last = state.reports.get(id).cloned();
                     state.nudges.insert(id.clone(), last);
                 }
             }
-            actions
+            (actions, alerts)
         };
         for action in actions {
             match action {
@@ -264,18 +313,12 @@ impl Monitor {
                     format!("nudging worker {id}"),
                 ),
                 CheckAction::Inbox(id, text) => {
-                    let report = Report {
-                        worker: id.clone(),
-                        at: chrono::Utc::now().to_rfc3339(),
-                        status: CHECK_STATUS.to_string(),
-                        text,
-                    };
-                    warn_if_err(
-                        self.inbox.post(&report, 0),
-                        format!("posting check for worker {id}"),
-                    );
+                    self.post_check(id, text);
                 }
             }
+        }
+        for alert in alerts {
+            self.post_alert(alert);
         }
         if self.auto_continue {
             let live: Vec<RunningWorker> =

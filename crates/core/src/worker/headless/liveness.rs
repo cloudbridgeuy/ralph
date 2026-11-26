@@ -1,5 +1,5 @@
 use super::{HeadlessState, Liveness, Phase, Scope, WorkerEvent};
-use crate::worker::{ActivityMark, ExitMark, Notice};
+use crate::worker::{ActivityMark, ExitMark, Notice, WorkerId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 
@@ -32,30 +32,80 @@ pub struct Alert {
     pub text: String,
 }
 
-pub fn group_alerts(alerts: Vec<(String, Alert)>) -> Vec<(String, String)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedAlert {
+    pub worker: WorkerId,
+    pub alert: Alert,
+    pub mark: Option<ExitMark>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlertPost {
+    Exit {
+        worker: WorkerId,
+        mark: ExitMark,
+        text: String,
+    },
+    Other {
+        workers: Vec<WorkerId>,
+        text: String,
+    },
+}
+
+pub fn joined_workers(workers: &[WorkerId]) -> String {
+    workers
+        .iter()
+        .map(WorkerId::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn group_alerts(alerts: Vec<ObservedAlert>) -> Vec<AlertPost> {
     let mut out = Vec::new();
-    let mut servers: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
-    for (worker, alert) in alerts {
-        match alert.kind {
-            AlertKind::Dead {
-                scope: Scope::Server(name),
-                reason,
-            } => servers
+    let mut servers: BTreeMap<String, (String, Vec<WorkerId>)> = BTreeMap::new();
+    for ObservedAlert {
+        worker,
+        alert,
+        mark,
+    } in alerts
+    {
+        match (alert.kind, mark) {
+            (
+                AlertKind::Dead {
+                    scope: Scope::Server(name),
+                    reason,
+                },
+                _,
+            ) => servers
                 .entry(name)
                 .or_insert_with(|| (reason, Vec::new()))
                 .1
                 .push(worker),
-            _ => out.push((worker, alert.text)),
+            (
+                AlertKind::Dead {
+                    scope: Scope::Worker,
+                    ..
+                },
+                Some(mark),
+            ) => out.push(AlertPost::Exit {
+                worker,
+                mark,
+                text: alert.text,
+            }),
+            _ => out.push(AlertPost::Other {
+                workers: vec![worker],
+                text: alert.text,
+            }),
         }
     }
     for (name, (reason, mut workers)) in servers {
         workers.sort();
-        let joined = workers.join(", ");
         let text = format!(
-            "{}; affected workers: {joined}",
-            dead_text(&Scope::Server(name), &reason)
+            "{}; affected workers: {}",
+            dead_text(&Scope::Server(name), &reason),
+            joined_workers(&workers)
         );
-        out.push((joined, text));
+        out.push(AlertPost::Other { workers, text });
     }
     out
 }
@@ -363,29 +413,49 @@ mod tests {
         }
     }
 
+    fn worker(id: &str) -> WorkerId {
+        WorkerId::parse(id).unwrap()
+    }
+
+    fn observed(id: &str, alert: Alert) -> ObservedAlert {
+        ObservedAlert {
+            worker: worker(id),
+            alert,
+            mark: None,
+        }
+    }
+
     #[test]
     fn one_server_death_yields_one_alert_naming_every_worker() {
         let alerts = ["C", "A", "B"]
-            .map(|id| (id.to_string(), server_dead("pid 7")))
+            .map(|id| observed(id, server_dead("pid 7")))
             .to_vec();
         let grouped = group_alerts(alerts);
-        assert_eq!(grouped.len(), 1);
-        assert_eq!(grouped[0].0, "A, B, C");
-        assert!(grouped[0].1.contains("pid 7"));
-        assert!(grouped[0].1.contains("exited"));
-        assert!(grouped[0].1.ends_with("A, B, C"));
+        let [AlertPost::Other { workers, text }] = grouped.as_slice() else {
+            panic!("one grouped post: {grouped:?}");
+        };
+        assert_eq!(joined_workers(workers), "A, B, C");
+        assert!(text.contains("pid 7"));
+        assert!(text.contains("exited"));
+        assert!(text.ends_with("A, B, C"));
     }
 
     #[test]
     fn quiet_and_other_servers_stay_separate() {
         let grouped = group_alerts(vec![
-            ("A".into(), quiet()),
-            ("B".into(), quiet()),
-            ("C".into(), server_dead("pid 1")),
-            ("D".into(), server_dead("pid 2")),
+            observed("A", quiet()),
+            observed("B", quiet()),
+            observed("C", server_dead("pid 1")),
+            observed("D", server_dead("pid 2")),
         ]);
         assert_eq!(grouped.len(), 4);
-        assert_eq!(grouped[0], ("A".to_string(), "quiet".to_string()));
+        assert_eq!(
+            grouped[0],
+            AlertPost::Other {
+                workers: vec![worker("A")],
+                text: "quiet".to_string()
+            }
+        );
     }
 
     #[test]
