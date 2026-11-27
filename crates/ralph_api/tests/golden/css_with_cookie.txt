@@ -33,7 +33,8 @@ body {
 .bar,
 .nav {
   display: flex;
-  gap: 2ch;
+  flex-wrap: wrap;
+  gap: 0 2ch;
   align-items: center;
   min-height: 30px;
   padding: 0 2ch;
