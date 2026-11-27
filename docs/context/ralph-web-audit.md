@@ -7,10 +7,10 @@ Audit of the `ralph web` shell against the Vercel web interface guidelines. It l
 - Source: github.com/vercel-labs/web-interface-guidelines, file `command.md` (191 lines). Repo HEAD was `434b7f91364665f2f733b310ec54809bf8f37937`. The last commit of the file was `4ecfb9fb8d1d3b7009674869b3aaee2f904042e1` (2026-10-05).
 - The file has 91 rules and 14 anti-patterns. Rule numbers below follow the order in that file.
 - Audited code: ralph web at `1b41299c`, the `origin/main` commit when the audit started.
-- The file was fetched into `/tmp`. It is not in the repo.
+- The file was fetched into `/tmp`. It was not kept and is not in the repo.
 - Code read: each rule was checked in the code, with file and line.
 - Measures: Marionette scripts in `/tmp`, not in the repo. They used a seeded neutral store and an isolated environment.
-- Shot recheck: `cargo xtask shots` against the `review-2026-11-27` shots. Nothing was approved.
+- Shot recheck: `cargo xtask shots` against throwaway review shots, which were not kept. Nothing was approved.
 
 ## Counts
 
@@ -64,15 +64,21 @@ The catalogue was 3365 px wide at 1440 and 2660 px at 390. The cause was `r-kv[t
 | 70, 71, 44     | Catalogue width: key column capped              | `6574c34c` |
 | 9              | Skip link and a visually hidden page heading    | `323283d9` |
 | 62, 63, 83     | `touch-action`, tap highlight, `:active` states | `d12de4cb` |
-| 37             | All spinner labels end with an ellipsis, script and server | `f3b0513d` |
+| 37             | Script spinner labels end with an ellipsis      | `f3b0513d` |
+| 37             | Server spinner labels end with an ellipsis      | `5a8da264` |
 | 78             | `translate="no"` on ids and commands            | `2c1efaaf` |
 | 43             | No mid-word breaks inside table cells           | `cea3f8b6` |
+| 70, 43         | Table state rows wrap inside the visible width  | `8bdfcce1` |
+| 62, 63         | Dead `role=button` selector removed             | `dc86d301` |
+| 62, 63, 83     | Tree buttons have a pressed state               | `53ba33ed` |
+| 8              | Script-built column headers have `scope=col`    | `11285d3c` |
+| 9              | Skip-link handler moved to `app.js`             | `4cc0b5e0` |
 
 ## Product bugs found
 
 ### Closed and auto-merge threads showed "open"
 
-Fixed in `ac2dcd4e`. The red run is `/tmp/guz1752-red-35.txt` with 4 failing tests.
+Fixed in `ac2dcd4e`. The red run had 4 failing tests. The run file was not kept.
 
 - Cause: `state_of` in `crates/ralph_server/src/chat/memory/threads.rs` dropped the `closed` and `auto` fields of the store.
 - The API now sends state `closed` for a closed thread. It also sends an `auto` field with `merge` or `drop`.
@@ -108,6 +114,10 @@ A real 390 px mobile layout. The memory split and tree need a layout, and the ta
 - Config screen hex values (`ansi_dark`, `ansi_light`) break inside a token at 485 px. This is the long-token break in kv values (`data.css` overflow-wrap rules).
 - Thread chips "open" and "auto merge" touch each other at 500 px.
 - At 1440, the catalogue tree rows are clipped at the column edge without an ellipsis.
+
+### Open findings
+
+- Prose can emit an `h1` next to the page `h1`. `render_markdown` passes markdown headings through unchanged (`crates/ralph_api/src/render/md_event.rs:205` and `:217`). Deferred, not fixed.
 
 ### Open check
 
@@ -156,14 +166,14 @@ Rules 51 to 53 and 55 are React items. The `font-display` value of the bundled G
 | 65-69                     | No drag and no full-bleed layout.                                                    |
 | 16, 17                    | No compound controls and nothing sticky.                                             |
 | 30, 33                    | One spinner rotation only.                                                           |
-| 42                        | `text-wrap` is for headings. The only heading is the visually hidden `h1`.           |
+| 42                        | The shell has the visually hidden page `h1`. The catalogue has `h2` to `h4`. Rendered prose can emit any `h1` to `h6`. See "Open findings". |
 | 61                        | Read-only UI. The badge is at `index.html`.                                          |
 | 74                        | No `select` is rendered.                                                             |
 | 1                         | No icon-only buttons.                                                                |
 
 ## Shot recheck
 
-The new folder is `~/.local/share/ralph-shots/audit-2026-11-27`. Its baseline is a throwaway copy of `review-2026-11-27/current`. Nothing was approved. The `current` folder of `ralph-shots` and the review shots were never written.
+The recheck used a throwaway baseline outside the repo. The folders were not kept. Nothing was approved.
 
 - 26 shots: 18 changed, 8 unchanged.
 - Unchanged and byte-identical: memory, schedules, watches and workers at 1440, dark and light.
