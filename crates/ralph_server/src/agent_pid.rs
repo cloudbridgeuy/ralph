@@ -1,4 +1,5 @@
 use crate::cursor_owner::write_file_atomic;
+use crate::subprocess::native_start;
 use crate::warn::{warn, warn_if_err};
 use crate::workers::clear_marker;
 use ralph_core::worker::{agent_pid_path, AgentPid, AgentPidRecord};
@@ -21,7 +22,10 @@ impl AgentPidFile {
 
     pub(crate) fn write(&self, pid: u32) {
         if let Some(pid) = AgentPid::new(pid) {
-            let record = AgentPidRecord::Recorded { pid };
+            let record = AgentPidRecord::Recorded {
+                pid,
+                started: native_start(pid.get()),
+            };
             warn_if_err(
                 write_file_atomic(&self.0, &record.render()),
                 format!("recording the agent pid in {}", self.0.display()),

@@ -79,7 +79,7 @@ mod tests {
         adopt_child(&proc, GROUP, &AtomicBool::new(false), &record);
         assert!(matches!(
             record.read(),
-            AgentPidRecord::Recorded { pid } if pid.get() == GROUP.pgid
+            AgentPidRecord::Recorded { pid, .. } if pid.get() == GROUP.pgid
         ));
     }
 

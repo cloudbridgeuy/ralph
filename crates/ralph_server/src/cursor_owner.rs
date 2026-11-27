@@ -1,4 +1,5 @@
 use crate::process_tree::group_table;
+use crate::subprocess::native_start;
 use crate::transport::stdio::stop_group;
 use crate::warn::warn;
 use ralph_core::chat_memory::instance_id;
@@ -334,6 +335,7 @@ pub fn write_owner_record(owner: &Path, group: u32, agent: &str) -> Result<(), S
         group,
         group_start: process_start(group)
             .ok_or_else(|| format!("could not read the {agent} agent start time"))?,
+        agent_start: native_start(group),
     };
     write_file(owner, &record.render())
         .map_err(|e| format!("could not write the {agent} owner file: {e}"))
@@ -349,6 +351,7 @@ pub fn claim_owner(owner: &Path) -> io::Result<()> {
         group: chat,
         instance: Some(owner_instance(owner).unwrap_or_else(|| instance_id(chat, &start))),
         group_start: start,
+        agent_start: None,
     };
     let name = owner.file_name().unwrap_or_default().to_string_lossy();
     let pending = owner

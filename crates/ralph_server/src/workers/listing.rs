@@ -6,8 +6,8 @@ use crate::subprocess::probe_agent;
 use ralph_core::chat_status::{Listed, RunningWorker};
 use ralph_core::chat_thread::StoreOwner;
 use ralph_core::worker::{
-    AgentPidRecord, AgentProcess, ChildState, HarnessId, OwnerRecord, Ownership, AGY_OWNER_DIR,
-    CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR,
+    AgentPid, AgentPidRecord, AgentProcess, ChildState, HarnessId, OwnerRecord, Ownership,
+    ProcessStart, AGY_OWNER_DIR, CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR,
 };
 use std::fs;
 use std::path::Path;
@@ -38,7 +38,7 @@ pub fn store_owners(store_dir: &Path) -> Vec<StoreOwner> {
 pub(crate) fn observe_exit(
     store_dir: &Path,
     entry: &mut Listed,
-    probe: impl Fn(u32) -> AgentProcess,
+    probe: impl Fn(AgentPid, Option<ProcessStart>) -> AgentProcess,
 ) {
     if let Some(worker) = entry
         .worker_mut()
@@ -53,20 +53,26 @@ pub(crate) fn observe_exit(
 fn agent_process(
     store_dir: &Path,
     worker: &RunningWorker,
-    probe: impl Fn(u32) -> AgentProcess,
+    probe: impl Fn(AgentPid, Option<ProcessStart>) -> AgentProcess,
 ) -> AgentProcess {
+    match agent_record(store_dir, worker) {
+        AgentPidRecord::Recorded { pid, started } => probe(pid, started),
+        AgentPidRecord::Cleared => AgentProcess::Unknown,
+    }
+}
+
+fn agent_record(store_dir: &Path, worker: &RunningWorker) -> AgentPidRecord {
     let id = worker.id.as_str();
-    OWNER_DIRS
+    let owned = OWNER_DIRS
         .iter()
         .find(|(harness, _)| *harness == worker.kind)
         .and_then(|(_, dir)| fs::read_to_string(store_dir.join(dir).join(id)).ok())
         .and_then(|text| OwnerRecord::parse(&text))
-        .and_then(|record| record.agent_pid())
-        .or_else(|| match AgentPidFile::new(store_dir, id).read() {
-            AgentPidRecord::Recorded { pid } => Some(pid.get()),
-            AgentPidRecord::Cleared => None,
-        })
-        .map_or(AgentProcess::Unknown, probe)
+        .map(|record| record.agent_pid_record());
+    match owned {
+        Some(recorded @ AgentPidRecord::Recorded { .. }) => recorded,
+        Some(AgentPidRecord::Cleared) | None => AgentPidFile::new(store_dir, id).read(),
+    }
 }
 
 #[cfg(test)]
@@ -82,7 +88,7 @@ mod tests {
             format!(r#"{{"chat_pid":1,"chat_start":"x","group":{group},"group_start":"y"}}"#);
         fs::write(owners.join("guz-1"), record).unwrap();
         let mut entry = Listed::headless("guz-1", harness);
-        observe_exit(store.path(), &mut entry, |_| process);
+        observe_exit(store.path(), &mut entry, |_, _| process);
         entry.is_live()
     }
 
@@ -137,6 +143,34 @@ mod tests {
         fs::create_dir_all(gone.parent().unwrap()).unwrap();
         fs::write(gone, mark.render()).unwrap();
         assert!(live("oc", HarnessId::Opencode));
+    }
+
+    #[test]
+    fn a_recorded_start_that_differs_reads_exited_from_either_record() {
+        let pid = std::process::id();
+        let live = |harness: HarnessId, path: String, text: String| {
+            let store = tempfile::tempdir().unwrap();
+            let path = store.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+            let mut entry = Listed::headless("guz-1", harness);
+            observe_exit(store.path(), &mut entry, probe_agent);
+            entry.is_live()
+        };
+        for (harness, dir) in OWNER_DIRS {
+            let owner = format!(
+                r#"{{"chat_pid":1,"chat_start":"x","group":{pid},"group_start":"y","agent_start":1}}"#
+            );
+            assert!(!live(harness, format!("{dir}/guz-1"), owner), "{harness:?}");
+        }
+        let harnesses = OWNER_DIRS.map(|(harness, _)| harness);
+        for harness in harnesses.into_iter().chain([HarnessId::Opencode]) {
+            let record = format!("{pid} 1");
+            assert!(
+                !live(harness, "agent-pid/guz-1".to_string(), record),
+                "{harness:?}"
+            );
+        }
     }
 
     #[test]

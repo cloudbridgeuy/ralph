@@ -152,7 +152,7 @@ mod tests {
         record_pids(store.path(), &host.sessions(), 41);
         assert!(matches!(
             pid.read(),
-            AgentPidRecord::Recorded { pid } if pid.get() == 41
+            AgentPidRecord::Recorded { pid, .. } if pid.get() == 41
         ));
     }
 

@@ -1,4 +1,4 @@
-use ralph_core::worker::{AgentProcess, ChildSession};
+use ralph_core::worker::{AgentPid, AgentProcess, ChildSession, ProcessStart};
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -50,7 +50,40 @@ fn unreaped_exit(pid: u32) -> Option<bool> {
     (found == 0).then_some(info.si_signo != 0)
 }
 
-pub(crate) fn probe_agent(pid: u32) -> AgentProcess {
+#[cfg(target_os = "macos")]
+pub(crate) fn native_start(pid: u32) -> Option<ProcessStart> {
+    let raw = libc::c_int::try_from(pid).ok()?;
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let written = unsafe {
+        libc::proc_pidinfo(
+            raw,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            std::ptr::addr_of_mut!(info).cast(),
+            size,
+        )
+    };
+    (written == size)
+        .then(|| ProcessStart::from_timeval(info.pbi_start_tvsec, info.pbi_start_tvusec))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn native_start(pid: u32) -> Option<ProcessStart> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    ProcessStart::from_proc_stat(&String::from_utf8_lossy(&stat))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn native_start(_pid: u32) -> Option<ProcessStart> {
+    None
+}
+
+pub(crate) fn probe_agent(pid: AgentPid, started: Option<ProcessStart>) -> AgentProcess {
+    probe_pid(pid.get()).unless_reused(started, native_start(pid.get()))
+}
+
+fn probe_pid(pid: u32) -> AgentProcess {
     let Some(raw) = libc::pid_t::try_from(pid).ok().filter(|raw| *raw > 0) else {
         return AgentProcess::Unknown;
     };
@@ -111,8 +144,24 @@ pub fn detach_from_terminal(command: &mut Command) {
 mod tests {
     use super::*;
 
+    fn own_pid() -> AgentPid {
+        AgentPid::new(std::process::id()).unwrap()
+    }
+
     #[test]
-    fn the_own_process_probes_as_running() {
-        assert_eq!(probe_agent(std::process::id()), AgentProcess::Running);
+    fn the_own_start_time_reads_and_stays() {
+        let start = native_start(own_pid().get());
+        assert!(start.is_some());
+        assert_eq!(native_start(own_pid().get()), start);
+    }
+
+    #[test]
+    fn a_pid_with_another_start_time_probes_as_dead() {
+        let real = native_start(own_pid().get());
+        for started in [None, real] {
+            assert_eq!(probe_agent(own_pid(), started), AgentProcess::Running);
+        }
+        let other = Some(ProcessStart::from_timeval(0, 1));
+        assert_eq!(probe_agent(own_pid(), other), AgentProcess::Dead);
     }
 }

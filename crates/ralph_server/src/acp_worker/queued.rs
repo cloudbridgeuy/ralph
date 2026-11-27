@@ -75,6 +75,7 @@ mod tests {
                 group: 1,
                 group_start: "other".into(),
                 instance: None,
+                agent_start: None,
             }
             .render(),
         )?;
