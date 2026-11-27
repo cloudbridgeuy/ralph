@@ -150,12 +150,19 @@ pub enum Ownership {
     Unheld,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentProcess {
+    Running,
+    Dead,
+    Unknown,
+}
+
 impl ChildState {
-    pub fn observed(ownership: Ownership, exit: Option<&Scope>) -> Self {
-        match (exit.is_some_and(Scope::ends_worker), ownership) {
-            (true, _) => Self::Exited,
-            (false, Ownership::Held) => Self::Alive,
-            (false, Ownership::Unheld) => Self::NotSeen,
+    pub fn observed(ownership: Ownership, exit: Option<&Scope>, process: AgentProcess) -> Self {
+        match (exit.is_some_and(Scope::ends_worker), ownership, process) {
+            (true, _, _) | (false, Ownership::Held, AgentProcess::Dead) => Self::Exited,
+            (false, Ownership::Held, AgentProcess::Running | AgentProcess::Unknown) => Self::Alive,
+            (false, Ownership::Unheld, _) => Self::NotSeen,
         }
     }
 }

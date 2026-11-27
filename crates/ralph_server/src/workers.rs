@@ -5,6 +5,7 @@ use crate::cursor_owner::{
 };
 use crate::opencode_worker::{entry_ids, running_opencode_sessions};
 use crate::outcome_log;
+use crate::subprocess::probe_agent;
 use crate::warn::warn_if_err;
 use ralph_core::chat_status::{store_workers, Listed};
 use ralph_core::worker::{
@@ -721,7 +722,7 @@ pub fn running_workers_in(listing: &str, store_dir: &Path) -> Vec<Listed> {
             .flat_map(|(ids, kind)| ids.into_iter().map(move |id| Listed::headless(&id, kind))),
     );
     for entry in &mut workers {
-        listing::observe_exit(store_dir, entry);
+        listing::observe_exit(store_dir, entry, probe_agent);
     }
     workers.sort_by(|a, b| a.id().cmp(b.id()));
     workers

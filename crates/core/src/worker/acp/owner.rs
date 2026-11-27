@@ -23,6 +23,12 @@ impl OwnerRecord {
     pub fn render(&self) -> String {
         json!(self).to_string()
     }
+
+    pub fn agent_pid(&self) -> Option<u32> {
+        Some(self.group).filter(|&group| {
+            group != self.chat_pid && i32::try_from(group).is_ok_and(|pid| pid > 0)
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

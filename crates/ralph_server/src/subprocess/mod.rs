@@ -1,4 +1,4 @@
-use ralph_core::worker::ChildSession;
+use ralph_core::worker::{AgentProcess, ChildSession};
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -34,16 +34,36 @@ pub fn signal_group(child: &Child) {
 }
 
 pub fn exited_unreaped(child: &Child) -> bool {
+    unreaped_exit(child.id()).unwrap_or(true)
+}
+
+fn unreaped_exit(pid: u32) -> Option<bool> {
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     let found = unsafe {
         libc::waitid(
             libc::P_PID,
-            child.id() as libc::id_t,
+            pid as libc::id_t,
             &mut info,
             libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
         )
     };
-    found != 0 || info.si_signo != 0
+    (found == 0).then_some(info.si_signo != 0)
+}
+
+pub(crate) fn probe_agent(pid: u32) -> AgentProcess {
+    let Some(raw) = libc::pid_t::try_from(pid).ok().filter(|raw| *raw > 0) else {
+        return AgentProcess::Unknown;
+    };
+    if unreaped_exit(pid) == Some(true) {
+        return AgentProcess::Dead;
+    }
+    if unsafe { libc::kill(raw, 0) } == 0 {
+        return AgentProcess::Running;
+    }
+    match io::Error::last_os_error().raw_os_error() {
+        Some(libc::ESRCH) => AgentProcess::Dead,
+        _ => AgentProcess::Unknown,
+    }
 }
 
 pub fn spawn_detached(command: &mut Command) -> io::Result<()> {
@@ -84,5 +104,15 @@ pub fn detach_from_terminal(command: &mut Command) {
             }
             Ok(())
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_own_process_probes_as_running() {
+        assert_eq!(probe_agent(std::process::id()), AgentProcess::Running);
     }
 }

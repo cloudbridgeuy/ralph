@@ -106,7 +106,7 @@ mod tests {
     use super::*;
     use crate::schedule::TaskKind;
     use crate::schedule_repeat::Repeat;
-    use crate::worker::{HarnessId, Ownership, Scope};
+    use crate::worker::{AgentProcess, HarnessId, Ownership, Scope};
     use std::path::PathBuf;
 
     const RECORD: &str = "/store/claude-session/sched-a";
@@ -237,22 +237,37 @@ mod tests {
 
     #[test]
     fn an_exit_outranks_the_hold_on_a_worker() {
+        use AgentProcess::{Dead, Running, Unknown};
         let server = Scope::Server("pid 7".to_string());
-        for (ownership, exit, child) in [
-            (Ownership::Held, Some(&Scope::Worker), ChildState::Exited),
-            (Ownership::Unheld, Some(&Scope::Worker), ChildState::Exited),
-            (Ownership::Held, Some(&server), ChildState::Alive),
-            (Ownership::Held, None, ChildState::Alive),
-            (Ownership::Unheld, None, ChildState::NotSeen),
+        for (ownership, exit, process, child) in [
+            (
+                Ownership::Held,
+                Some(&Scope::Worker),
+                Running,
+                ChildState::Exited,
+            ),
+            (
+                Ownership::Unheld,
+                Some(&Scope::Worker),
+                Unknown,
+                ChildState::Exited,
+            ),
+            (Ownership::Held, Some(&server), Unknown, ChildState::Alive),
+            (Ownership::Held, Some(&server), Dead, ChildState::Exited),
+            (Ownership::Held, None, Running, ChildState::Alive),
+            (Ownership::Held, None, Unknown, ChildState::Alive),
+            (Ownership::Held, None, Dead, ChildState::Exited),
+            (Ownership::Unheld, None, Dead, ChildState::NotSeen),
         ] {
-            assert_eq!(ChildState::observed(ownership, exit), child);
+            assert_eq!(ChildState::observed(ownership, exit, process), child);
         }
     }
 
     #[test]
     fn a_resumed_child_that_exited_fails_the_turn_at_once() {
         for message in [Message::Unsent, Message::Sent] {
-            let child = ChildState::observed(Ownership::Held, Some(&Scope::Worker));
+            let child =
+                ChildState::observed(Ownership::Held, Some(&Scope::Worker), AgentProcess::Unknown);
             assert_eq!(
                 finish_step(&turn(message), child, restarted()),
                 FinishStep::Fail

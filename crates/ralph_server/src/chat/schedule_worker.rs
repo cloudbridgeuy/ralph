@@ -13,7 +13,7 @@ use ralph_core::schedule_worker::{
     timed_out_text, vanished_text, worker_brief, worker_deadline, worker_id, EndInput, WorkerEnd,
     WorkerFire, SCHEDULED_HARNESS,
 };
-use ralph_core::worker::{ChildState, Ownership, TargetRequest, Worker, WorkerId};
+use ralph_core::worker::{AgentProcess, ChildState, Ownership, TargetRequest, Worker, WorkerId};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -122,7 +122,7 @@ fn finish_lost_turns(
             Ownership::Unheld
         };
         let exit = exit_scope(&monitor.store_dir, &worker);
-        let child = ChildState::observed(ownership, exit.as_ref());
+        let child = ChildState::observed(ownership, exit.as_ref(), AgentProcess::Unknown);
         match finish_step(turn, child, now) {
             FinishStep::Wait => return true,
             FinishStep::Send => match monitor.workers.nudge(&worker, FINISH_TURN_MESSAGE) {
