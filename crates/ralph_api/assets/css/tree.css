@@ -56,6 +56,10 @@ r-tree li > button {
   cursor: pointer;
 }
 
+r-tree li > button:active {
+  background: var(--r-line);
+}
+
 r-tree .id {
   color: var(--r-ink-strong);
 }
