@@ -312,7 +312,7 @@ function drawThreads(main, data, wanted) {
     append(body, tr);
   });
   if (choices.length === 0) append(body, stateRow(THREAD_COLUMNS, threadsEmpty(data.store)));
-  const heads = THREAD_HEADS.map((column) => el("th", column.label, column.class ? { class: column.class } : {}));
+  const heads = THREAD_HEADS.map((column) => el("th", column.label, { scope: "col", ...(column.class ? { class: column.class } : {}) }));
   const table = append(el("table", null, { "aria-label": "threads" }), append(el("thead"), append(el("tr"), ...heads)), body);
   const box = el("r-box", null, { flush: "" });
   append(

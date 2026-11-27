@@ -613,7 +613,7 @@ function entryRow(entry, current) {
 }
 
 function entriesTable(page) {
-  const head = append(el("tr"), ...ENTRY_COLUMNS.map((name) => el("th", name, name === "#" ? { class: "num" } : {})));
+  const head = append(el("tr"), ...ENTRY_COLUMNS.map((name) => el("th", name, { scope: "col", ...(name === "#" ? { class: "num" } : {}) })));
   const body = el("tbody");
   if (page.items.length === 0) {
     append(body, stateRow(ENTRY_COLUMNS.length, emptyState("no entries in this page", true)));
@@ -841,7 +841,7 @@ function listFailure(name, error, retry) {
 }
 
 function listTable(spec, rows) {
-  const head = append(el("tr"), ...spec.columns.map((name) => el("th", name)));
+  const head = append(el("tr"), ...spec.columns.map((name) => el("th", name, { scope: "col" })));
   const body = el("tbody");
   rows.forEach((row) => {
     const cells = spec.cells(row).map((cell) => append(el("td"), typeof cell === "string" ? document.createTextNode(cell) : cell));

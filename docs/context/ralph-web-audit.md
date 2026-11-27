@@ -136,7 +136,7 @@ Rules 51 to 53 and 55 are React items. The `font-display` value of the bundled G
 | Rules  | Finding                                                                                                                 |
 | ------ | ----------------------------------------------------------------------------------------------------------------------- |
 | 7      | `r-error` uses `role=alert`. The spinner uses `role=status`. `status.rs` uses `aria-live` polite. There is no toast.     |
-| 8      | `th` has no `scope`.                                                                                                    |
+| 8      | Rust-rendered tables carry `scope="col"`. Script-built tables now do too (fixed in this commit). No `th` is a row header. |
 | 45     | Empty states have no next step.                                                                                         |
 | 70     | Only the intended `overflow-x:auto` areas scroll.                                                                       |
 | 84-90  | See "Deferred findings".                                                                                                |

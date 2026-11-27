@@ -507,3 +507,15 @@ fn the_chips_reuse_the_command_chip_look() {
     assert!(THREADS_CSS.contains("content: \"$ \";"));
     assert!(THREADS_CSS.contains("\n.muted {"));
 }
+
+#[test]
+fn every_script_built_column_header_carries_scope_col() {
+    let mut heads = 0;
+    for (name, source) in [("app.js", APP_JS), ("threads.js", THREADS_JS)] {
+        for line in source.lines().filter(|line| line.contains("el(\"th\"")) {
+            heads += 1;
+            assert!(line.contains("scope: \"col\""), "{name}: {line}");
+        }
+    }
+    assert_eq!(heads, 3);
+}
