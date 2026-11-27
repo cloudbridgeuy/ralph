@@ -69,6 +69,14 @@ pub fn posted_step(current: Option<&ExitMark>, alerted: &ExitMark) -> MarkWrite 
 }
 
 impl ExitMark {
+    pub fn unmarked() -> Self {
+        Self {
+            scope: Scope::Worker,
+            reason: "process exited without an exit mark".to_string(),
+            notice: Notice::Pending,
+        }
+    }
+
     pub fn render(&self) -> String {
         let body = match &self.scope {
             Scope::Worker => self.reason.clone(),

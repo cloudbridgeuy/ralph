@@ -1,9 +1,10 @@
 use super::{HeadlessState, Liveness, Phase, Scope, WorkerEvent};
-use crate::worker::{ActivityMark, ExitMark, Notice, WorkerId};
+use crate::worker::{ActivityMark, ChildState, ExitMark, Notice, WorkerId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 
 pub const EXIT_DRAIN_GRACE: Duration = Duration::from_secs(2);
+pub const UNMARKED_EXIT_GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitEvidence {
@@ -16,6 +17,25 @@ impl ExitEvidence {
         match self {
             Self::StreamClosed => true,
             Self::ChildExited { held_for } => held_for >= EXIT_DRAIN_GRACE,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExitView {
+    NotExited,
+    Draining,
+    Marked(ExitMark),
+    Unmarked,
+}
+
+impl ExitView {
+    pub fn observe(gone: Option<&str>, child: ChildState, unmarked_for: Duration) -> Self {
+        match (gone, child) {
+            (Some(text), _) => Self::Marked(ExitMark::parse(text)),
+            (None, ChildState::Exited) if unmarked_for >= UNMARKED_EXIT_GRACE => Self::Unmarked,
+            (None, ChildState::Exited) => Self::Draining,
+            (None, ChildState::Alive | ChildState::NotSeen) => Self::NotExited,
         }
     }
 }
@@ -212,7 +232,7 @@ pub fn rearm(state: HeadlessState, mark: Option<&Scope>) -> HeadlessState {
 
 pub fn marker_state(
     activity: Option<&str>,
-    gone: Option<&str>,
+    exit: Option<&ExitMark>,
     blocked: bool,
 ) -> (Phase, Vec<WorkerEvent>) {
     let mark = activity.and_then(ActivityMark::parse);
@@ -225,9 +245,9 @@ pub fn marker_state(
     let events = mark
         .map(|mark| WorkerEvent::Activity { at: mark.at })
         .into_iter()
-        .chain(gone.map(|text| {
-            let ExitMark { scope, reason, .. } = ExitMark::parse(text);
-            WorkerEvent::ProcessGone { scope, reason }
+        .chain(exit.map(|mark| WorkerEvent::ProcessGone {
+            scope: mark.scope.clone(),
+            reason: mark.reason.clone(),
         }))
         .collect();
     (phase, events)
@@ -368,13 +388,11 @@ mod tests {
     fn repeated_server_death_alerts_each_time_after_acknowledgement() {
         let text = "scope server pid 7\ngone";
         let tick = |previous: HeadlessState, gone: Option<&str>| {
-            let (phase, events) = marker_state(Some("7 idle"), gone, false);
+            let mark = gone.map(ExitMark::parse);
+            let (phase, events) = marker_state(Some("7 idle"), mark.as_ref(), false);
             let mut current = HeadlessState {
                 phase,
-                ..rearm(
-                    previous,
-                    gone.map(|text| ExitMark::parse(text).scope).as_ref(),
-                )
+                ..rearm(previous, mark.as_ref().map(|mark| &mark.scope))
             };
             for event in &events {
                 current = feed(&current, event.clone());
@@ -465,8 +483,10 @@ mod tests {
             marker_state(Some("7 running"), None, true).0,
             Phase::Blocked
         );
-        let (phase, events) = marker_state(Some("7 idle"), Some("boom\n"), false);
-        let server = marker_state(None, Some("scope server pid 7\ngone"), false).1;
+        let boom = ExitMark::parse("boom\n");
+        let (phase, events) = marker_state(Some("7 idle"), Some(&boom), false);
+        let ended = ExitMark::parse("scope server pid 7\ngone");
+        let server = marker_state(None, Some(&ended), false).1;
         assert_eq!(
             server,
             vec![WorkerEvent::ProcessGone {

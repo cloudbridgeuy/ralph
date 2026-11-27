@@ -28,8 +28,9 @@ use ralph_core::schedule_resume::LostTurn;
 use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, joined_workers,
     liveness, marker_state, posted_step, ready_path, rearm, reduce, restore_notice, sent_path,
-    unreported_path, vanished_claude, waiting_path, ActivityMark, AlertPost, ExitMark, HarnessId,
-    MarkWrite, Notice, ObservedAlert, Report, ReportKind, Scope, WorkerId, READY_DIR,
+    unreported_path, vanished_claude, waiting_path, ActivityMark, AlertPost, ChildState, ExitMark,
+    ExitView, HarnessId, MarkWrite, Notice, ObservedAlert, Report, ReportKind, Scope, WorkerId,
+    READY_DIR,
 };
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, NUDGE_TEXT,
@@ -39,7 +40,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const POLL: Duration = Duration::from_millis(500);
 
@@ -173,34 +174,56 @@ impl Monitor {
         }
     }
 
-    fn heartbeats(&self, state: &mut CheckState, running: &[RunningWorker]) -> Vec<AlertPost> {
+    fn heartbeats(
+        &self,
+        state: &mut CheckState,
+        running: &[RunningWorker],
+        now: Instant,
+    ) -> Vec<AlertPost> {
         state
             .claude_dead
             .retain(|id| gone_path(&self.store_dir, id).exists());
         state.heartbeats.retain(|id, _| {
             state.claude_dead.contains(id) || running.iter().any(|worker| worker.id.as_str() == id)
         });
-        let now = now_secs();
+        state.unmarked.retain(|id, _| {
+            running
+                .iter()
+                .any(|worker| worker.id == *id && !worker.is_live())
+        });
+        let epoch_secs = now_secs();
         let mut alerts = Vec::new();
-        let ids: Vec<WorkerId> = running
+        let observed: Vec<(WorkerId, ChildState)> = running
             .iter()
             .filter(|w| w.kind != HarnessId::ClaudeTmux)
-            .map(|w| w.id.clone())
+            .map(|w| (w.id.clone(), w.child))
             .chain(
                 state
                     .claude_dead
                     .iter()
-                    .filter_map(|id| WorkerId::parse(id).ok()),
+                    .filter_map(|id| WorkerId::parse(id).ok())
+                    .map(|id| (id, ChildState::NotSeen)),
             )
             .collect();
-        for worker in ids {
+        for (worker, child) in observed {
             let id = worker.as_str();
             let read = |path: PathBuf| std::fs::read_to_string(path).ok();
             let activity = read(activity_path(&self.store_dir, id));
             let gone = read(gone_path(&self.store_dir, id));
             let blocked = blocked_path(&self.store_dir, id).exists();
-            let (phase, events) = marker_state(activity.as_deref(), gone.as_deref(), blocked);
-            let mark = gone.as_deref().map(ExitMark::parse);
+            let unmarked_for = if gone.is_none() && child == ChildState::Exited {
+                let since = *state.unmarked.entry(worker.clone()).or_insert(now);
+                now.saturating_duration_since(since)
+            } else {
+                Duration::ZERO
+            };
+            let mark = match ExitView::observe(gone.as_deref(), child, unmarked_for) {
+                ExitView::Draining => continue,
+                ExitView::NotExited => None,
+                ExitView::Marked(mark) => Some(mark),
+                ExitView::Unmarked => Some(ExitMark::unmarked()),
+            };
+            let (phase, events) = marker_state(activity.as_deref(), mark.as_ref(), blocked);
             let mut current = rearm(
                 state.heartbeats.remove(id).unwrap_or_default(),
                 mark.as_ref().map(|mark| &mark.scope),
@@ -212,7 +235,7 @@ impl Monitor {
             if let Some(mark) = &mark {
                 current = restore_notice(current, mark.notice);
             }
-            let (next, alert) = liveness(&current, now, self.worker_quiet_secs);
+            let (next, alert) = liveness(&current, epoch_secs, self.worker_quiet_secs);
             if gone_acknowledged(&next) {
                 std::fs::remove_file(gone_path(&self.store_dir, id)).ok();
             }
@@ -265,6 +288,10 @@ impl Monitor {
 
     pub fn check(&self) {
         let running = parsed_workers(running_workers(&self.store_dir));
+        self.check_workers(running, Instant::now());
+    }
+
+    fn check_workers(&self, running: Vec<RunningWorker>, now: Instant) {
         let (actions, alerts) = {
             let mut state = locked(&self.check);
             let observations: Vec<WorkerObservation> = running
@@ -292,7 +319,7 @@ impl Monitor {
             state.claude_alive = alive;
             let (actions, memory) = plan(&state.memory, &observations);
             state.memory = memory;
-            let alerts = self.heartbeats(&mut state, &running);
+            let alerts = self.heartbeats(&mut state, &running, now);
             for action in &actions {
                 if let CheckAction::Nudge(id) = action {
                     let last = state.reports.get(id).cloned();
@@ -437,3 +464,6 @@ impl Monitor {
         changed
     }
 }
+
+#[cfg(test)]
+mod tests;

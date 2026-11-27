@@ -34,7 +34,7 @@ pub fn store_owners(store_dir: &Path) -> Vec<StoreOwner> {
         .collect()
 }
 
-pub(super) fn observe_exit(
+pub(crate) fn observe_exit(
     store_dir: &Path,
     entry: &mut Listed,
     probe: impl Fn(u32) -> AgentProcess,

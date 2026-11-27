@@ -254,7 +254,7 @@ fn start_task(
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::chat) mod tests {
     use super::*;
     use crate::chat::check::CheckState;
     use crate::chat::keepalive::Stamp;
@@ -274,7 +274,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
 
-    fn monitor(dir: &Path) -> Monitor {
+    pub(in crate::chat) fn monitor(dir: &Path) -> Monitor {
         let inbox = Arc::new(Inbox::new(dir.join("inbox")));
         let store = Store::new(dir.to_path_buf());
         Monitor {
