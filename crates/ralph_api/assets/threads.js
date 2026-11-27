@@ -17,10 +17,12 @@ const THREAD_HEADS = [
 ];
 const THREAD_PILLS = {
   open: { tone: "neutral", icon: "M8 5.5A2.5 2.5 0 1 1 8 10.5A2.5 2.5 0 1 1 8 5.5Z" },
+  closed: { tone: "neutral", icon: "M5 5.5H11V10.5H5Z", variant: "outline" },
   parked: { tone: "warn", icon: "M6 4V12M10 4V12" },
   merged: { tone: "ok", icon: "M3 8L6.5 11.5L13 4.5" },
   dropped: { tone: "bad", icon: "M4 4L12 12M12 4L4 12", variant: "outline" },
 };
+const THREAD_PILL_FALLBACK = { tone: "neutral", icon: "M5 8H11", variant: "outline" };
 
 function threadPickable(row) {
   return row.kind === "thread";
@@ -62,7 +64,7 @@ function threadCommands(name, state) {
     parked: ["ralph thread revive " + name, "ralph thread drop " + name],
     merged: [],
   };
-  return choices[state] || [];
+  return choices[state === "closed" ? "open" : state] || [];
 }
 
 function threadWhy(error) {
@@ -78,6 +80,7 @@ function threadStats(rows) {
   return (
     rows.filter(threadPickable).length + " threads, " +
     count("open") + " open, " +
+    count("closed") + " closed, " +
     count("parked") + " parked, " +
     count("merged") + " merged, " +
     count("dropped") + " dropped, " +
@@ -99,7 +102,7 @@ function threadCount(value) {
 }
 
 function threadPill(state) {
-  const look = THREAD_PILLS[state];
+  const look = Object.hasOwn(THREAD_PILLS, state) ? THREAD_PILLS[state] : THREAD_PILL_FALLBACK;
   const attrs = { tone: look.tone, shape: "square", ...(look.variant ? { variant: look.variant } : {}) };
   const icon = svgEl("svg", {
     class: "icon",
@@ -115,9 +118,17 @@ function threadPill(state) {
   return append(el("r-pill", null, attrs), append(icon, svgEl("path", { d: look.icon })), el("span", state));
 }
 
+function threadAutoTag(auto) {
+  return append(el("r-pill", null, { tone: "neutral", shape: "square", variant: "outline" }), el("span", "auto " + auto));
+}
+
+function threadPills(row) {
+  return row.auto ? [threadPill(row.state), threadAutoTag(row.auto)] : [threadPill(row.state)];
+}
+
 function stateCell(row) {
   if (row.kind === "head") return [threadText("head")];
-  const nodes = [threadPill(row.state)];
+  const nodes = threadPills(row);
   if (row.age) nodes.push(el("span", row.age, { class: "age" }));
   return nodes;
 }
@@ -188,7 +199,7 @@ function threadDetail(row, head) {
     box,
     el("span", row.messages + " messages", { class: "aside" }),
     detailList([
-      ["state", [threadPill(row.state)]],
+      ["state", threadPills(row)],
       ["fork", fork],
       ["created", createdValue(row.created)],
       ["active", [threadText(row.active || "\u2013")]],

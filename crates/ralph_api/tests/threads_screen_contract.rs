@@ -179,6 +179,7 @@ fn zero_counts_show_a_muted_dash_and_unread_above_zero_is_hot() {
 fn the_state_pills_follow_the_design() {
     for fragment in [
         "open: { tone: \"neutral\", icon: \"M8 5.5A2.5 2.5 0 1 1 8 10.5A2.5 2.5 0 1 1 8 5.5Z\" }",
+        "closed: { tone: \"neutral\", icon: \"M5 5.5H11V10.5H5Z\", variant: \"outline\" }",
         "parked: { tone: \"warn\", icon: \"M6 4V12M10 4V12\" }",
         "merged: { tone: \"ok\", icon: \"M3 8L6.5 11.5L13 4.5\" }",
         "dropped: { tone: \"bad\", icon: \"M4 4L12 12M12 4L4 12\", variant: \"outline\" }",
@@ -413,6 +414,7 @@ fn the_stat_line_counts_threads_by_state_and_the_messages_on_main() {
     for fragment in [
         "\" threads, \"",
         "\" open, \"",
+        "\" closed, \"",
         "\" parked, \"",
         "\" merged, \"",
         "\" dropped, \"",
