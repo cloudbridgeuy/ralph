@@ -107,14 +107,14 @@ fn item(node: &TreeNode, level: usize) -> String {
                 format!("<ul role=\"group\">{}</ul>", items(children, level + 1))
             };
             format!(
-                "<li role=\"treeitem\" aria-expanded=\"{expanded}\" aria-level=\"{level}\"><button type=\"button\">{}{CHEVRON}<span class=\"id\">{}</span></button>{}{group}</li>",
+                "<li role=\"treeitem\" aria-expanded=\"{expanded}\" aria-level=\"{level}\"><button type=\"button\">{}{CHEVRON}<span class=\"id\" translate=\"no\">{}</span></button>{}{group}</li>",
                 guides(level),
                 escape(label),
                 cells_html(cells)
             )
         }
         TreeNode::Leaf { label, cells } => format!(
-            "<li role=\"treeitem\" aria-level=\"{level}\"><span class=\"label\">{}<span class=\"chev\"></span><span class=\"id\">{}</span></span>{}</li>",
+            "<li role=\"treeitem\" aria-level=\"{level}\"><span class=\"label\">{}<span class=\"chev\"></span><span class=\"id\" translate=\"no\">{}</span></span>{}</li>",
             guides(level),
             escape(label),
             cells_html(cells)
@@ -199,7 +199,10 @@ mod tests {
         }];
         let html = tree(&nodes);
         let at = |needle: &str| html.find(needle).unwrap_or_else(|| panic!("{needle}"));
-        assert!(at("<span class=\"id\">0-31</span>") < at("<span class=\"n\">32</span>"));
+        assert!(
+            at("<span class=\"id\" translate=\"no\">0-31</span>")
+                < at("<span class=\"n\">32</span>")
+        );
         assert!(at("<span class=\"n\">32</span>") < at("<span class=\"sum\">Early work</span>"));
     }
 
@@ -215,9 +218,9 @@ mod tests {
         let nodes = [branch("a", true, vec![branch("b", true, vec![leaf("c")])])];
         let html = tree(&nodes);
         assert_eq!(html.matches("<span class=\"g\"></span>").count(), 3);
-        let c = &html[html.find("<span class=\"id\">c").unwrap()..];
-        assert!(c.starts_with("<span class=\"id\">c</span>"));
-        let row_c = &html[..html.find("<span class=\"id\">c").unwrap()];
+        let c = &html[html.find("<span class=\"id\" translate=\"no\">c").unwrap()..];
+        assert!(c.starts_with("<span class=\"id\" translate=\"no\">c</span>"));
+        let row_c = &html[..html.find("<span class=\"id\" translate=\"no\">c").unwrap()];
         assert!(row_c.ends_with(
             "<span class=\"g\"></span><span class=\"g\"></span><span class=\"chev\"></span>"
         ));
@@ -260,7 +263,9 @@ mod tests {
     fn the_button_holds_guides_chevron_and_label_and_the_group_follows_the_cells() {
         let html = tree(&[branch("a", true, vec![leaf("b")])]);
         assert!(html.contains("<button type=\"button\"><svg class=\"chev\""));
-        assert!(html.contains("<span class=\"id\">a</span></button><span class=\"n\"></span>"));
+        assert!(html.contains(
+            "<span class=\"id\" translate=\"no\">a</span></button><span class=\"n\"></span>"
+        ));
         assert!(html.contains("</span><ul role=\"group\">"));
     }
 

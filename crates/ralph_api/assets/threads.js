@@ -217,7 +217,7 @@ function threadDetail(row, head) {
   const commands = threadCommands(row.name, row.state);
   if (commands.length === 0) return box;
   const chips = el("div", null, { class: "cmds" });
-  commands.forEach((text) => append(chips, el("span", text, { class: "cmd" })));
+  commands.forEach((text) => append(chips, el("span", text, { class: "cmd", translate: "no" })));
   return append(box, ruleBar("in the terminal"), chips);
 }
 
@@ -260,12 +260,12 @@ function threadsMissing(name, choices) {
 
 function threadsEmpty(store) {
   const box = emptyState("no threads in ");
-  append(box.querySelector(".what"), el("code", store, { class: "cmd-inline" }));
+  append(box.querySelector(".what"), el("code", store, { class: "cmd-inline", translate: "no" }));
   const next = append(
     el("span", null, { class: "next" }),
     el("span", "Open a thread from main:"),
     threadText(" "),
-    el("span", "ralph chat --thread <name>", { class: "cmd" }),
+    el("span", "ralph chat --thread <name>", { class: "cmd", translate: "no" }),
   );
   return append(box, next);
 }
@@ -317,7 +317,7 @@ function drawThreads(main, data, wanted) {
   const box = el("r-box", null, { flush: "" });
   append(
     box,
-    append(el("span", "threads", { class: "title" }), el("span", data.store, { class: "sub" })),
+    append(el("span", "threads", { class: "title" }), el("span", data.store, { class: "sub", translate: "no" })),
     choices.length === 0 ? el("span", "0 threads", { class: "aside" }) : keyHints(),
     append(el("r-table", null, { class: "threads" }), table),
   );

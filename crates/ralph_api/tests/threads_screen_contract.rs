@@ -250,7 +250,7 @@ fn each_state_offers_its_terminal_commands() {
     ] {
         assert!(commands.contains(fragment), "{fragment}");
     }
-    assert!(THREADS_JS.contains("el(\"span\", text, { class: \"cmd\" })"));
+    assert!(THREADS_JS.contains("el(\"span\", text, { class: \"cmd\", translate: \"no\" })"));
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn the_empty_state_names_the_store_and_the_chat_command() {
     let empty = function_body(THREADS_JS, "function threadsEmpty(");
     for fragment in [
         "emptyState(\"no threads in \")",
-        "el(\"code\", store, { class: \"cmd-inline\" })",
+        "el(\"code\", store, { class: \"cmd-inline\", translate: \"no\" })",
         "\"Open a thread from main:\"",
         "\"ralph chat --thread <name>\"",
         "class: \"cmd\"",
@@ -319,7 +319,7 @@ fn the_empty_state_names_the_store_and_the_chat_command() {
 fn the_box_title_carries_the_store_and_the_aside_carries_the_key_hints() {
     let draw = function_body(THREADS_JS, "function drawThreads(");
     assert!(draw.contains("el(\"r-box\", null, { flush: \"\" })"));
-    assert!(draw.contains("el(\"span\", data.store, { class: \"sub\" })"));
+    assert!(draw.contains("el(\"span\", data.store, { class: \"sub\", translate: \"no\" })"));
     let keys = function_body(THREADS_JS, "function keyHints(");
     for fragment in [
         "\"\\u2191\\u2193\"",
