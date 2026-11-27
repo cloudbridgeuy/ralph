@@ -514,3 +514,4 @@ Never approve with `--all` before you read the report.
 - Baselines are valid on the machine that made them. Fonts and anti-aliasing differ between machines and cause noise above the threshold. Rebuild the baseline on a new machine.
 - At 390 px the shell overflows. The full-page shots are wider than 390 px.
 - The tool needs a built ralph and an installed Firefox Developer Edition. It does not check the version of either.
+- The audit recheck of the shots against the Vercel guidelines is in [ralph web audit](ralph-web-audit.md#shot-recheck).
