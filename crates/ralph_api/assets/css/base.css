@@ -90,7 +90,6 @@ a:hover {
 a,
 .btn,
 button,
-[role="button"],
 tr[tabindex] {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
