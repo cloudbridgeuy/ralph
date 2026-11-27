@@ -357,6 +357,32 @@ fn config_upper_case_secret_flags_are_absent_from_the_http_body() {
 }
 
 #[test]
+fn config_marker_flags_are_redacted_in_the_http_body() {
+    for (flag, leak) in [
+        ("--secret=hunter2", "hunter2"),
+        ("--Token=abc123", "abc123"),
+        ("--PASSWORD=hunter2", "hunter2"),
+        ("--api-key=zzz9", "zzz9"),
+        ("KEY=qq1", "qq1"),
+    ] {
+        let config = format!("[changes]\ndiff_args = [\"{flag}\"]\n");
+        let server = TestServer::start_with_store(|dir| write_config(dir, &config));
+        let reply = get(&server);
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        assert!(!reply.body.contains(leak), "{flag}: {}", reply.body);
+        let row = json_of(&reply)["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["section"] == "changes" && row["key"] == "diff_args")
+            .unwrap()
+            .clone();
+        assert_eq!(row["redacted"], true, "{flag}: {}", reply.body);
+        assert_eq!(row["value"], "[redacted]", "{flag}: {}", reply.body);
+    }
+}
+
+#[test]
 fn config_opaque_map_keys_are_absent_from_the_http_body() {
     for (config, leak, section) in [
         (

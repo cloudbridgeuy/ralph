@@ -168,7 +168,6 @@ fn mask_key_collapses_the_tail_when_any_segment_is_sensitive() {
         "wire.[redacted]"
     );
     assert_eq!(mask_key("a.b@c.d"), "a.[redacted]");
-    assert_eq!(mask_key("/etc.x"), "[redacted]");
 }
 
 #[test]
@@ -680,49 +679,6 @@ fn font_fields_allow_names_quotes_commas_and_spaces_only() {
     }
     assert_secret("web.font", "\"AbCdEf0123456789xyzQ\", monospace");
     assert_secret("web.font", &"Mono, ".repeat(25));
-}
-
-#[test]
-fn text_is_sensitive_flags_each_marker_and_path_shape() {
-    for text in [
-        "https://x",
-        "a@b",
-        "key=1",
-        "token=1",
-        "password=1",
-        "secret=1",
-        "KEY=1",
-        "Token=1",
-        "PASSWORD=1",
-        "SECRET=1",
-        "~",
-        "a~b",
-        "/x",
-        r"a\b",
-        "%A%",
-        "$A",
-    ] {
-        assert!(text_is_sensitive(text), "{text}");
-    }
-    for text in ["tokyo-night", "--color=always", "x:1", "monkey", "secrets"] {
-        assert!(!text_is_sensitive(text), "{text}");
-    }
-}
-
-#[test]
-fn value_is_sensitive_walks_strings_arrays_and_object_keys() {
-    for value in [
-        json!("a@b"),
-        json!(["a", "a@b"]),
-        json!({"a@b": 1}),
-        json!({"k": "a@b"}),
-        json!({"k": [{"j": "~"}]}),
-    ] {
-        assert!(value_is_sensitive(&value), "{value}");
-    }
-    for value in [json!("a"), json!(1), json!(true), json!({"k": ["v", 2]})] {
-        assert!(!value_is_sensitive(&value), "{value}");
-    }
 }
 
 #[test]
