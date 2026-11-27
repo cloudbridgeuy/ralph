@@ -137,10 +137,8 @@ pub fn mask_key(key: &str) -> String {
     if !key_needs_mask(key) {
         return key.to_string();
     }
-    match key.split_once('.') {
-        Some((section, _)) => format!("{section}.{REDACTED}"),
-        None => REDACTED.to_string(),
-    }
+    let section = key.split('.').next().unwrap_or_default();
+    format!("{section}.{REDACTED}")
 }
 
 pub fn redacts(key: &str, value: &Value, from_env: bool) -> bool {
