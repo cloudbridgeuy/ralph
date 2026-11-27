@@ -93,6 +93,20 @@ a:hover {
   text-decoration: underline;
 }
 
+a,
+.btn,
+button,
+[role="button"],
+tr[tabindex] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+a:active {
+  color: var(--r-ink-strong);
+  text-decoration: underline;
+}
+
 a:focus-visible {
   outline: 2px solid var(--r-accent);
   outline-offset: 2px;
@@ -528,6 +542,10 @@ r-error[compact] .next {
 
 .btn:hover {
   background: var(--r-surface);
+}
+
+.btn:active {
+  background: var(--r-line);
 }
 
 .btn:focus-visible {
@@ -1265,6 +1283,10 @@ kbd {
 
 r-table tbody tr[tabindex] {
   cursor: pointer;
+}
+
+r-table tbody tr[tabindex]:active > td {
+  background: var(--r-line);
 }
 
 r-table tbody tr[tabindex]:focus-visible {

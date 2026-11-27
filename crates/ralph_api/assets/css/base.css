@@ -87,6 +87,20 @@ a:hover {
   text-decoration: underline;
 }
 
+a,
+.btn,
+button,
+[role="button"],
+tr[tabindex] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+a:active {
+  color: var(--r-ink-strong);
+  text-decoration: underline;
+}
+
 a:focus-visible {
   outline: 2px solid var(--r-accent);
   outline-offset: 2px;
