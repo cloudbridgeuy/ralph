@@ -6,6 +6,7 @@ use ralph_core::chat_status::{parsed_workers, Listed, RunningWorker};
 use ralph_core::worker::{
     activity_path, gone_path, ChildState, HarnessId, WorkerId, CODEX_OWNER_DIR, UNMARKED_EXIT_GRACE,
 };
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -22,6 +23,10 @@ fn worker(child: ChildState) -> RunningWorker {
         child,
         ..RunningWorker::headless(WorkerId::parse("A").unwrap(), HarnessId::Codex)
     }
+}
+
+fn a_only() -> BTreeSet<WorkerId> {
+    BTreeSet::from([WorkerId::parse("A").unwrap()])
 }
 
 fn tick(monitor: &Monitor, child: ChildState, now: Instant) {
@@ -94,6 +99,7 @@ fn a_late_mark_posts_no_second_notice() {
         start + UNMARKED_EXIT_GRACE * 2,
     );
     assert_eq!(posted(&monitor), [NOTICE]);
+    assert_eq!(monitor.posted_unmarked_exits(), a_only());
 }
 
 #[test]
@@ -104,7 +110,9 @@ fn a_revived_worker_forgets_its_unmarked_exit() {
     let start = Instant::now();
     tick(&monitor, ChildState::Exited, start);
     tick(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    assert_eq!(monitor.posted_unmarked_exits(), a_only());
     tick(&monitor, ChildState::Alive, start + UNMARKED_EXIT_GRACE * 2);
+    assert!(monitor.posted_unmarked_exits().is_empty());
     let again = start + UNMARKED_EXIT_GRACE * 3;
     tick(&monitor, ChildState::Exited, again);
     assert_eq!(posted(&monitor), [NOTICE]);

@@ -1,4 +1,4 @@
-use crate::chat::check::CheckState;
+use crate::chat::check::{CheckState, UnmarkedExit};
 use crate::chat::host::{tick_events, HostEvent};
 use crate::chat::keepalive::Stamp;
 use crate::chat::memory::{self, Store};
@@ -35,7 +35,7 @@ use ralph_core::worker::{
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, NUDGE_TEXT,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -105,6 +105,15 @@ pub struct Monitor {
 impl Monitor {
     pub fn status(&self) -> Status {
         locked(&self.status).clone()
+    }
+
+    pub fn posted_unmarked_exits(&self) -> BTreeSet<WorkerId> {
+        locked(&self.check)
+            .unmarked
+            .iter()
+            .filter(|(_, exit)| exit.notice == Notice::Posted)
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     pub fn set_phase(&self, phase: Phase) {
@@ -212,8 +221,14 @@ impl Monitor {
             let gone = read(gone_path(&self.store_dir, id));
             let blocked = blocked_path(&self.store_dir, id).exists();
             let unmarked_for = if gone.is_none() && child == ChildState::Exited {
-                let since = *state.unmarked.entry(worker.clone()).or_insert(now);
-                now.saturating_duration_since(since)
+                let exit = state
+                    .unmarked
+                    .entry(worker.clone())
+                    .or_insert(UnmarkedExit {
+                        since: now,
+                        notice: Notice::Pending,
+                    });
+                now.saturating_duration_since(exit.since)
             } else {
                 Duration::ZERO
             };
@@ -264,12 +279,22 @@ impl Monitor {
         match post {
             AlertPost::Exit { worker, mark, text } => {
                 if self.post_check(worker.to_string(), text) {
-                    self.acknowledge_exit(&worker, &mark);
+                    if mark == ExitMark::unmarked() {
+                        self.record_unmarked_notice(&worker);
+                    } else {
+                        self.acknowledge_exit(&worker, &mark);
+                    }
                 }
             }
             AlertPost::Other { workers, text } => {
                 self.post_check(joined_workers(&workers), text);
             }
+        }
+    }
+
+    fn record_unmarked_notice(&self, worker: &WorkerId) {
+        if let Some(exit) = locked(&self.check).unmarked.get_mut(worker) {
+            exit.notice = Notice::Posted;
         }
     }
 

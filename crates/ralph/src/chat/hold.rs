@@ -25,23 +25,26 @@ pub(super) enum Held {
     Quit,
 }
 
-fn posted_exits(store: &Path, status: &Status) -> BTreeSet<WorkerId> {
+fn posted_exits(monitor: &Monitor, status: &Status) -> BTreeSet<WorkerId> {
+    let unmarked = monitor.posted_unmarked_exits();
     status
         .workers
         .iter()
         .filter(|worker| worker.is_gone())
         .filter_map(|worker| WorkerId::parse(&worker.id).ok())
-        .filter(|id| {
-            fs::read_to_string(gone_path(store, id.as_str())).is_ok_and(|text| {
-                let mark = ExitMark::parse(&text);
-                mark.scope.ends_worker() && mark.notice == Notice::Posted
-            })
-        })
+        .filter(|id| unmarked.contains(id) || posted_mark(&monitor.store_dir, id))
         .collect()
 }
 
+fn posted_mark(store: &Path, id: &WorkerId) -> bool {
+    fs::read_to_string(gone_path(store, id.as_str())).is_ok_and(|text| {
+        let mark = ExitMark::parse(&text);
+        mark.scope.ends_worker() && mark.notice == Notice::Posted
+    })
+}
+
 fn check_inbox(monitor: &Monitor, filter: &HoldFilter, status: &Status) -> io::Result<HoldCheck> {
-    let posted = posted_exits(&monitor.store_dir, status);
+    let posted = posted_exits(monitor, status);
     let ledger = monitor.inbox.ledger()?;
     Ok(hold_check(filter, ledger.entries(), status, &posted))
 }
@@ -129,3 +132,6 @@ fn wait(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
