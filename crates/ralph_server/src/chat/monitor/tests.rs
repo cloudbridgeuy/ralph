@@ -5,7 +5,7 @@ use crate::workers::observe_exit;
 use ralph_core::chat_status::{parsed_workers, Listed, RunningWorker};
 use ralph_core::worker::{
     activity_path, agent_pid_path, gone_path, ChildState, HarnessId, WorkerId, CODEX_OWNER_DIR,
-    UNMARKED_EXIT_GRACE,
+    INBOX_DIR, UNMARKED_EXIT_GRACE,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -136,4 +136,111 @@ fn a_revived_worker_forgets_its_unmarked_exit() {
     assert_eq!(posted(&monitor), [NOTICE]);
     tick(&monitor, ChildState::Exited, again + UNMARKED_EXIT_GRACE);
     assert_eq!(posted(&monitor), [NOTICE, NOTICE]);
+}
+
+fn checking_monitor(dir: &Path) -> Monitor {
+    write(&activity_path(dir, "A"), "1 running");
+    Monitor {
+        worker_check_secs: Some(60),
+        ..monitor(dir)
+    }
+}
+
+fn refreshed(monitor: &Monitor, child: ChildState, now: Instant) {
+    monitor.post_unmarked_exits(&[worker(child)], now);
+}
+
+#[test]
+fn an_unmarked_exit_posts_after_the_grace_without_a_check_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = checking_monitor(dir.path());
+    let start = Instant::now();
+    refreshed(&monitor, ChildState::Exited, start);
+    let almost = start + UNMARKED_EXIT_GRACE - Duration::from_millis(1);
+    refreshed(&monitor, ChildState::Exited, almost);
+    assert_eq!(posted(&monitor), Vec::<String>::new());
+    refreshed(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    assert_eq!(posted(&monitor), [NOTICE]);
+    assert_eq!(monitor.posted_unmarked_exits(), a_only());
+}
+
+#[test]
+fn checks_off_posts_no_unmarked_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = Monitor {
+        worker_check_secs: None,
+        ..checking_monitor(dir.path())
+    };
+    let start = Instant::now();
+    refreshed(&monitor, ChildState::Exited, start);
+    refreshed(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    assert_eq!(posted(&monitor), Vec::<String>::new());
+}
+
+#[test]
+fn refresh_and_check_post_one_notice_between_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = checking_monitor(dir.path());
+    let start = Instant::now();
+    tick(&monitor, ChildState::Exited, start);
+    refreshed(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    assert_eq!(posted(&monitor), [NOTICE]);
+    tick(
+        &monitor,
+        ChildState::Exited,
+        start + UNMARKED_EXIT_GRACE * 2,
+    );
+    refreshed(
+        &monitor,
+        ChildState::Exited,
+        start + UNMARKED_EXIT_GRACE * 3,
+    );
+    assert_eq!(posted(&monitor), [NOTICE]);
+}
+
+#[test]
+fn a_refresh_forgets_the_exit_of_a_worker_alive_again_or_unlisted() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = checking_monitor(dir.path());
+    let start = Instant::now();
+    let at = |halves: u32| start + UNMARKED_EXIT_GRACE / 2 * halves;
+    refreshed(&monitor, ChildState::Exited, at(0));
+    refreshed(&monitor, ChildState::Alive, at(1));
+    refreshed(&monitor, ChildState::Exited, at(2));
+    assert_eq!(posted(&monitor), Vec::<String>::new());
+    refreshed(&monitor, ChildState::Exited, at(4));
+    refreshed(&monitor, ChildState::Alive, at(5));
+    assert!(monitor.posted_unmarked_exits().is_empty());
+    refreshed(&monitor, ChildState::Exited, at(6));
+    refreshed(&monitor, ChildState::Exited, at(8));
+    assert_eq!(posted(&monitor), [NOTICE, NOTICE]);
+    monitor.post_unmarked_exits(&[], at(9));
+    assert!(monitor.posted_unmarked_exits().is_empty());
+    refreshed(&monitor, ChildState::Exited, at(10));
+    refreshed(&monitor, ChildState::Exited, at(12));
+    assert_eq!(posted(&monitor), [NOTICE, NOTICE, NOTICE]);
+}
+
+#[test]
+fn a_notice_the_inbox_refused_is_not_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = checking_monitor(dir.path());
+    let inbox = dir.path().join(INBOX_DIR);
+    write(&inbox, "");
+    let start = Instant::now();
+    refreshed(&monitor, ChildState::Exited, start);
+    refreshed(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    fs::remove_file(inbox).unwrap();
+    refreshed(
+        &monitor,
+        ChildState::Exited,
+        start + UNMARKED_EXIT_GRACE * 2,
+    );
+    tick(
+        &monitor,
+        ChildState::Exited,
+        start + UNMARKED_EXIT_GRACE * 3,
+    );
+    assert_eq!(posted(&monitor), Vec::<String>::new());
+    assert!(monitor.posted_unmarked_exits().is_empty());
 }

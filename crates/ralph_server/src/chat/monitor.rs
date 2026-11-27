@@ -62,6 +62,12 @@ pub fn fresh_warnings(seen: &mut HashSet<String>, warnings: Vec<String>) -> Vec<
         .collect()
 }
 
+struct Sighting {
+    worker: WorkerId,
+    child: ChildState,
+    gone: Option<String>,
+}
+
 #[derive(Default)]
 pub struct ProcessMemo {
     usage: Option<ProcessUsage>,
@@ -195,13 +201,7 @@ impl Monitor {
         state.heartbeats.retain(|id, _| {
             state.claude_dead.contains(id) || running.iter().any(|worker| worker.id.as_str() == id)
         });
-        state.unmarked.retain(|id, _| {
-            running
-                .iter()
-                .any(|worker| worker.id == *id && !worker.is_live())
-        });
-        let epoch_secs = now_secs();
-        let mut alerts = Vec::new();
+        self.forget_unmarked(state, running);
         let observed: Vec<(WorkerId, ChildState)> = running
             .iter()
             .filter(|w| w.kind != HarnessId::ClaudeTmux)
@@ -214,54 +214,100 @@ impl Monitor {
                     .map(|id| (id, ChildState::NotSeen)),
             )
             .collect();
-        for (worker, child) in observed {
-            let id = worker.as_str();
-            let read = |path: PathBuf| std::fs::read_to_string(path).ok();
-            let activity = read(activity_path(&self.store_dir, id));
-            let gone = read(gone_path(&self.store_dir, id));
-            let blocked = blocked_path(&self.store_dir, id).exists();
-            let unmarked_for = if gone.is_none() && child == ChildState::Exited {
-                let exit = state
-                    .unmarked
-                    .entry(worker.clone())
-                    .or_insert(UnmarkedExit {
-                        since: now,
-                        notice: Notice::Pending,
-                    });
-                now.saturating_duration_since(exit.since)
-            } else {
-                Duration::ZERO
-            };
-            let mark = match ExitView::observe(gone.as_deref(), child, unmarked_for) {
-                ExitView::Draining => continue,
-                ExitView::NotExited => None,
-                ExitView::Marked(mark) => Some(mark),
-                ExitView::Unmarked => Some(ExitMark::unmarked()),
-            };
-            let (phase, events) = marker_state(activity.as_deref(), mark.as_ref(), blocked);
-            let mut current = rearm(
-                state.heartbeats.remove(id).unwrap_or_default(),
-                mark.as_ref().map(|mark| &mark.scope),
-            );
-            current.phase = phase;
-            for event in &events {
-                current = reduce(&current, event).0;
-            }
-            if let Some(mark) = &mark {
-                current = restore_notice(current, mark.notice);
-            }
-            let (next, alert) = liveness(&current, epoch_secs, self.worker_quiet_secs);
-            if gone_acknowledged(&next) {
-                std::fs::remove_file(gone_path(&self.store_dir, id)).ok();
-            }
-            state.heartbeats.insert(id.to_string(), next);
-            alerts.extend(alert.map(|alert| ObservedAlert {
-                worker,
-                alert,
-                mark,
-            }));
-        }
+        let alerts = observed
+            .into_iter()
+            .filter_map(|(worker, child)| self.heartbeat(state, self.sight(worker, child), now))
+            .collect();
         group_alerts(alerts)
+    }
+
+    fn forget_unmarked(&self, state: &mut CheckState, running: &[RunningWorker]) {
+        let forgotten: Vec<WorkerId> = state
+            .unmarked
+            .keys()
+            .filter(|id| {
+                !running
+                    .iter()
+                    .any(|worker| worker.id == **id && !worker.is_live())
+            })
+            .cloned()
+            .collect();
+        for id in forgotten {
+            state.unmarked.remove(&id);
+            if gone_path(&self.store_dir, id.as_str()).exists() {
+                continue;
+            }
+            if let Some(heartbeat) = state.heartbeats.remove(id.as_str()) {
+                state
+                    .heartbeats
+                    .insert(id.to_string(), rearm(heartbeat, None));
+            }
+        }
+    }
+
+    fn sight(&self, worker: WorkerId, child: ChildState) -> Sighting {
+        let gone = std::fs::read_to_string(gone_path(&self.store_dir, worker.as_str())).ok();
+        Sighting {
+            worker,
+            child,
+            gone,
+        }
+    }
+
+    fn heartbeat(
+        &self,
+        state: &mut CheckState,
+        sighting: Sighting,
+        now: Instant,
+    ) -> Option<ObservedAlert> {
+        let Sighting {
+            worker,
+            child,
+            gone,
+        } = sighting;
+        let id = worker.as_str();
+        let activity = std::fs::read_to_string(activity_path(&self.store_dir, id)).ok();
+        let blocked = blocked_path(&self.store_dir, id).exists();
+        let unmarked_for = if gone.is_none() && child == ChildState::Exited {
+            let exit = state
+                .unmarked
+                .entry(worker.clone())
+                .or_insert(UnmarkedExit {
+                    since: now,
+                    notice: Notice::Pending,
+                });
+            now.saturating_duration_since(exit.since)
+        } else {
+            Duration::ZERO
+        };
+        let mark = match ExitView::observe(gone.as_deref(), child, unmarked_for) {
+            ExitView::Draining => return None,
+            ExitView::NotExited => None,
+            ExitView::Marked(mark) => Some(mark),
+            ExitView::Unmarked => Some(ExitMark::unmarked()),
+        };
+        let (phase, events) = marker_state(activity.as_deref(), mark.as_ref(), blocked);
+        let mut current = rearm(
+            state.heartbeats.remove(id).unwrap_or_default(),
+            mark.as_ref().map(|mark| &mark.scope),
+        );
+        current.phase = phase;
+        for event in &events {
+            current = reduce(&current, event).0;
+        }
+        if let Some(mark) = &mark {
+            current = restore_notice(current, mark.notice);
+        }
+        let (next, alert) = liveness(&current, now_secs(), self.worker_quiet_secs);
+        if gone_acknowledged(&next) {
+            std::fs::remove_file(gone_path(&self.store_dir, id)).ok();
+        }
+        state.heartbeats.insert(id.to_string(), next);
+        alert.map(|alert| ObservedAlert {
+            worker,
+            alert,
+            mark,
+        })
     }
 
     fn post_check(&self, worker: String, text: String) -> bool {
@@ -308,6 +354,26 @@ impl Monitor {
                 write_file(&path, &mark.render()),
                 format!("recording the exit notice of worker {worker}"),
             );
+        }
+    }
+
+    fn post_unmarked_exits(&self, running: &[RunningWorker], now: Instant) {
+        if self.worker_check_secs.is_none() {
+            return;
+        }
+        let alerts = {
+            let mut state = locked(&self.check);
+            self.forget_unmarked(&mut state, running);
+            running
+                .iter()
+                .filter(|worker| worker.kind != HarnessId::ClaudeTmux && !worker.is_live())
+                .map(|worker| self.sight(worker.id.clone(), worker.child))
+                .filter(|sighting| sighting.gone.is_none())
+                .filter_map(|sighting| self.heartbeat(&mut state, sighting, now))
+                .collect()
+        };
+        for alert in group_alerts(alerts) {
+            self.post_alert(alert);
         }
     }
 
@@ -426,6 +492,7 @@ impl Monitor {
             seen.clone()
         };
         let listed = running_workers(&self.store_dir);
+        self.post_unmarked_exits(&parsed_workers(listed.clone()), Instant::now());
         let active = {
             let mut active = locked(&self.active);
             if with_memory {
