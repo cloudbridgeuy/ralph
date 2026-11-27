@@ -1,7 +1,7 @@
 use super::print_hooks::PrintHooks;
 use super::{agent_version_warning, SHUTDOWN_GRACE};
 use crate::acp_log::{drain_stderr, CappedLog};
-use crate::agent_pid::AgentPidRecord;
+use crate::agent_pid::AgentPidFile;
 use crate::cursor_owner::{claim_owner, report_start_warning, write_file, write_interrupt_result};
 use crate::cursor_sweep::sweep_worker_server;
 use crate::cursor_usage::{record_cursor_usage, CursorTurn};
@@ -164,7 +164,7 @@ struct Shared {
     events: Events,
     heartbeat: Arc<Heartbeat>,
     markers: WorkerMarkers,
-    agent_pid: AgentPidRecord,
+    agent_pid: AgentPidFile,
     inbox: Inbox,
     results: PathBuf,
     chat: Mutex<Option<String>>,
@@ -457,7 +457,7 @@ impl PrintWorker {
             PermissionMode::Ask => Some(PrintHooks::start(id, request, &store, &events)?),
             PermissionMode::Yolo => None,
         };
-        let agent_pid = AgentPidRecord::new(&store, id);
+        let agent_pid = AgentPidFile::new(&store, id);
         agent_pid.remove();
         claim_owner(&files.owner)
             .map_err(|e| format!("could not write the {} owner file: {e}", CURSOR_AGENT.name))?;

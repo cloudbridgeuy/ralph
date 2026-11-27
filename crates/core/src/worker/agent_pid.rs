@@ -25,6 +25,25 @@ impl AgentPid {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentPidRecord {
+    Recorded { pid: AgentPid },
+    Cleared,
+}
+
+impl AgentPidRecord {
+    pub fn parse(text: &str) -> Self {
+        AgentPid::parse(text).map_or(Self::Cleared, |pid| Self::Recorded { pid })
+    }
+
+    pub fn render(self) -> String {
+        match self {
+            Self::Recorded { pid } => pid.get().to_string(),
+            Self::Cleared => String::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -33,10 +52,14 @@ mod tests {
     fn only_a_positive_pid_t_is_an_agent_pid() {
         for text in ["", "0", "-1", "x", "12 ", "2147483648"] {
             assert_eq!(AgentPid::parse(text), None, "{text:?}");
+            assert_eq!(AgentPidRecord::parse(text), AgentPidRecord::Cleared);
         }
         assert_eq!(
             AgentPid::parse("2147483647").map(AgentPid::get),
             Some(2147483647)
         );
+        for text in ["", "41"] {
+            assert_eq!(AgentPidRecord::parse(text).render(), text);
+        }
     }
 }

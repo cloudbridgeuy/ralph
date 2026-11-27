@@ -1,5 +1,5 @@
 use super::{post_problem, post_prompt, OpencodeHost, Session, Target};
-use crate::agent_pid::AgentPidRecord;
+use crate::agent_pid::AgentPidFile;
 use crate::cursor_owner::{
     now_secs, take_answer, write_file, write_file_atomic, write_interrupt_result,
 };
@@ -202,7 +202,7 @@ impl OpencodeHost {
         );
         if let Err(message) = post_prompt(&api, &session_id, &text) {
             self.sessions().remove(&session_id);
-            AgentPidRecord::new(&self.store_dir, id).remove();
+            AgentPidFile::new(&self.store_dir, id).remove();
             fs::remove_file(&files.session).ok();
             api.delete(&format!("/api/session/{session_id}")).ok();
             return Err(format!("could not send the first prompt: {message}"));
@@ -387,7 +387,7 @@ impl OpencodeHost {
         fs::remove_dir_all(&files.interrupt_result).ok();
         let markers = WorkerMarkers::new(&self.store_dir, id);
         fs::remove_file(&markers.ready).ok();
-        AgentPidRecord::new(&self.store_dir, id).remove();
+        AgentPidFile::new(&self.store_dir, id).remove();
         fs::remove_file(&markers.gone).ok();
         fs::remove_file(&files.owner).ok();
     }
@@ -396,16 +396,16 @@ impl OpencodeHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::worker::{Effect, Scope};
+    use ralph_core::worker::{AgentPidRecord, Effect, Scope};
 
     #[test]
     fn a_forgotten_worker_keeps_no_pid() {
         let store = tempfile::tempdir().unwrap();
         let host = OpencodeHost::new(store.path().to_path_buf());
-        let pid = AgentPidRecord::new(store.path(), "A");
+        let pid = AgentPidFile::new(store.path(), "A");
         pid.write(41);
         host.forget("A");
-        assert_eq!(pid.read(), None);
+        assert_eq!(pid.read(), AgentPidRecord::Cleared);
     }
 
     #[test]

@@ -1,12 +1,12 @@
 use super::exit_scope;
-use crate::agent_pid::AgentPidRecord;
+use crate::agent_pid::AgentPidFile;
 use crate::cursor_owner::owner_facts;
 use crate::opencode_worker::entry_ids;
 use crate::subprocess::probe_agent;
 use ralph_core::chat_status::{Listed, RunningWorker};
 use ralph_core::chat_thread::StoreOwner;
 use ralph_core::worker::{
-    AgentPid, AgentProcess, ChildState, HarnessId, OwnerRecord, Ownership, AGY_OWNER_DIR,
+    AgentPidRecord, AgentProcess, ChildState, HarnessId, OwnerRecord, Ownership, AGY_OWNER_DIR,
     CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR,
 };
 use std::fs;
@@ -62,7 +62,10 @@ fn agent_process(
         .and_then(|(_, dir)| fs::read_to_string(store_dir.join(dir).join(id)).ok())
         .and_then(|text| OwnerRecord::parse(&text))
         .and_then(|record| record.agent_pid())
-        .or_else(|| AgentPidRecord::new(store_dir, id).read().map(AgentPid::get))
+        .or_else(|| match AgentPidFile::new(store_dir, id).read() {
+            AgentPidRecord::Recorded { pid } => Some(pid.get()),
+            AgentPidRecord::Cleared => None,
+        })
         .map_or(AgentProcess::Unknown, probe)
 }
 

@@ -1,12 +1,12 @@
 use super::{begin_result_grace, begin_start, live_group, on_spawned, Group, TurnProc};
-use crate::agent_pid::AgentPidRecord;
+use crate::agent_pid::AgentPidFile;
 use crate::watches::locked;
 use crate::workers::headless::Heartbeat;
 use ralph_core::worker::Turns;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-pub(super) fn begin_turn(proc: &Mutex<TurnProc>, heartbeat: &Heartbeat, record: &AgentPidRecord) {
+pub(super) fn begin_turn(proc: &Mutex<TurnProc>, heartbeat: &Heartbeat, record: &AgentPidFile) {
     record.remove();
     heartbeat.clear_gone();
     *locked(proc) = begin_start();
@@ -16,7 +16,7 @@ pub(super) fn adopt_child(
     proc: &Mutex<TurnProc>,
     group: Group,
     closing: &AtomicBool,
-    record: &AgentPidRecord,
+    record: &AgentPidFile,
 ) -> Option<Group> {
     let mut state = locked(proc);
     let (next, held) = on_spawned(*state, group);
@@ -27,12 +27,12 @@ pub(super) fn adopt_child(
     held
 }
 
-pub(super) fn end_on_result(turns: &Mutex<Turns>, proc: &Mutex<TurnProc>, record: &AgentPidRecord) {
+pub(super) fn end_on_result(turns: &Mutex<Turns>, proc: &Mutex<TurnProc>, record: &AgentPidFile) {
     record.remove();
     begin_result_grace(turns, proc);
 }
 
-pub(super) fn retire_child(proc: &Mutex<TurnProc>, record: &AgentPidRecord) -> Option<u32> {
+pub(super) fn retire_child(proc: &Mutex<TurnProc>, record: &AgentPidFile) -> Option<u32> {
     let state = locked(proc);
     record.remove();
     live_group(*state)
@@ -41,16 +41,17 @@ pub(super) fn retire_child(proc: &Mutex<TurnProc>, record: &AgentPidRecord) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ralph_core::worker::AgentPidRecord;
     use std::fs;
     use std::path::Path;
 
     const GROUP: Group = Group { pgid: 42, turn: 7 };
 
-    fn record(store: &Path) -> AgentPidRecord {
-        AgentPidRecord::new(store, "A")
+    fn record(store: &Path) -> AgentPidFile {
+        AgentPidFile::new(store, "A")
     }
 
-    fn seeded(store: &Path) -> AgentPidRecord {
+    fn seeded(store: &Path) -> AgentPidFile {
         let record = record(store);
         record.write(GROUP.pgid);
         record
@@ -64,7 +65,7 @@ mod tests {
         let heartbeat = Heartbeat::new(dir.path().join("activity"), gone.clone());
         let record = seeded(dir.path());
         begin_turn(&Mutex::new(TurnProc::Idle), &heartbeat, &record);
-        assert_eq!(record.read(), None);
+        assert_eq!(record.read(), AgentPidRecord::Cleared);
         assert!(!gone.exists());
     }
 
@@ -74,9 +75,12 @@ mod tests {
         let proc = Mutex::new(begin_start());
         let record = record(dir.path());
         adopt_child(&proc, GROUP, &AtomicBool::new(true), &record);
-        assert_eq!(record.read(), None);
+        assert_eq!(record.read(), AgentPidRecord::Cleared);
         adopt_child(&proc, GROUP, &AtomicBool::new(false), &record);
-        assert_eq!(record.read().map(|pid| pid.get()), Some(GROUP.pgid));
+        assert!(matches!(
+            record.read(),
+            AgentPidRecord::Recorded { pid } if pid.get() == GROUP.pgid
+        ));
     }
 
     #[test]
@@ -85,7 +89,7 @@ mod tests {
         let record = seeded(dir.path());
         let turns = Mutex::new(Turns::default());
         end_on_result(&turns, &Mutex::new(TurnProc::Idle), &record);
-        assert_eq!(record.read(), None);
+        assert_eq!(record.read(), AgentPidRecord::Cleared);
     }
 
     #[test]
@@ -94,6 +98,6 @@ mod tests {
         let record = seeded(dir.path());
         let proc = Mutex::new(on_spawned(begin_start(), GROUP).0);
         assert_eq!(retire_child(&proc, &record), Some(GROUP.pgid));
-        assert_eq!(record.read(), None);
+        assert_eq!(record.read(), AgentPidRecord::Cleared);
     }
 }

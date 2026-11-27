@@ -1,5 +1,5 @@
 use crate::acp_log::{drain_stderr, CappedLog};
-use crate::agent_pid::AgentPidRecord;
+use crate::agent_pid::AgentPidFile;
 use crate::config::{configured_permission_mode, AppConfig};
 use crate::cursor_owner::request_ids;
 use crate::cursor_owner::{
@@ -631,7 +631,7 @@ impl CursorHost {
         for id in request_ids(&store_dir, CURSOR_OWNER_DIR) {
             let swept = sweep_owner(&HandoffFiles::cursor(&store_dir, &id));
             if matches!(swept, Some(Sweep::Reclaim { .. })) {
-                AgentPidRecord::new(&store_dir, &id).remove();
+                AgentPidFile::new(&store_dir, &id).remove();
             }
         }
         fs::remove_dir_all(store_dir.join(CURSOR_INTERRUPT_RESULT_DIR)).ok();

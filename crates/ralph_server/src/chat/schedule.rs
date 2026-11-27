@@ -1,4 +1,4 @@
-use crate::agent_pid::AgentPidRecord;
+use crate::agent_pid::AgentPidFile;
 use crate::chat::ask::{yes_no, Ask};
 use crate::chat::session::{Emit, Event};
 use crate::schedule_store::ScheduleStore;
@@ -40,7 +40,7 @@ pub fn restore_schedule(
     }
     for turn in &lost {
         let id = worker_id(&turn.task);
-        AgentPidRecord::new(store_dir, &id).remove();
+        AgentPidFile::new(store_dir, &id).remove();
         fs::remove_file(gone_path(store_dir, &id)).ok();
     }
     lost
