@@ -402,7 +402,7 @@ function setExpanded(item, expanded) {
 }
 
 async function fillRendered(row, markdown, retried) {
-  const stop = delayedSpinner(row, "Loading text");
+  const stop = delayedSpinner(row, "Loading text\u2026");
   try {
     setRendered(row, (await renderMarkdown(markdown)).html);
     if (retried) {
@@ -451,7 +451,7 @@ async function openNode(item, ctx, retried) {
   const level = Number(item.getAttribute("aria-level")) + 1;
   const total = Number(item.closest("r-tree").dataset.total);
   const mine = generation;
-  const stop = delayedSpinner(group, "Loading entries");
+  const stop = delayedSpinner(group, "Loading entries\u2026");
   try {
     const zoom = await getJson("/api/memory", { thread: ctx.thread, node: item.dataset.node });
     stop();
@@ -692,7 +692,7 @@ async function selectNode(list, item, screen, retried) {
   const state = { thread: screen.ctx.thread, node: item.dataset.node, after: null };
   history.replaceState(null, "", buildHash(state));
   const mine = ++detailGeneration;
-  const stop = delayedSpinner(screen.pane, "Loading detail");
+  const stop = delayedSpinner(screen.pane, "Loading detail\u2026");
   try {
     const detail = await loadDetail(state, screen.roots);
     if (mine !== detailGeneration) return;
@@ -881,7 +881,7 @@ async function show(refocus) {
   if (state.route === THREADS_ROUTE) return showThreads(main, mine, refocus);
   const config = state.route === "/config";
   const list = LISTS[state.route];
-  const stop = delayedSpinner(main, list ? "Loading " + list.name.toLowerCase() : config ? "Loading config" : "Loading memory");
+  const stop = delayedSpinner(main, list ? "Loading " + list.name.toLowerCase() + "\u2026" : config ? "Loading config\u2026" : "Loading memory\u2026");
   try {
     const data = await (list ? loadList(list) : config ? loadConfig() : loadMemory(state));
     if (mine !== generation) return;
