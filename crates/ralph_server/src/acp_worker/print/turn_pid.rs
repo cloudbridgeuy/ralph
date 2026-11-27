@@ -32,10 +32,20 @@ pub(super) fn end_on_result(turns: &Mutex<Turns>, proc: &Mutex<TurnProc>, record
     begin_result_grace(turns, proc);
 }
 
-pub(super) fn retire_child(proc: &Mutex<TurnProc>, record: &AgentPidFile) -> Option<u32> {
-    let state = locked(proc);
+pub(super) fn clear_then(record: &AgentPidFile, stop: impl FnOnce()) {
     record.remove();
-    live_group(*state)
+    stop();
+}
+
+pub(super) fn retire_child(proc: &Mutex<TurnProc>, record: &AgentPidFile, stop: impl FnOnce(u32)) {
+    let state = locked(proc);
+    clear_then(record, || {
+        let group = live_group(*state);
+        drop(state);
+        if let Some(group) = group {
+            stop(group);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -93,11 +103,23 @@ mod tests {
     }
 
     #[test]
+    fn the_pid_record_is_cleared_when_the_stop_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = seeded(dir.path());
+        let mut seen = None;
+        clear_then(&record, || seen = Some(record.read()));
+        assert_eq!(seen, Some(AgentPidRecord::Cleared));
+    }
+
+    #[test]
     fn a_retired_child_loses_its_pid_record_before_the_kill() {
         let dir = tempfile::tempdir().unwrap();
         let record = seeded(dir.path());
         let proc = Mutex::new(on_spawned(begin_start(), GROUP).0);
-        assert_eq!(retire_child(&proc, &record), Some(GROUP.pgid));
-        assert_eq!(record.read(), AgentPidRecord::Cleared);
+        let mut stopped = None;
+        retire_child(&proc, &record, |group| {
+            stopped = Some((group, record.read(), proc.try_lock().is_ok()));
+        });
+        assert_eq!(stopped, Some((GROUP.pgid, AgentPidRecord::Cleared, true)));
     }
 }

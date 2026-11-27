@@ -60,7 +60,20 @@ fn record_pids(store: &Path, sessions: &HashMap<String, Session>, pid: u32) {
     }
 }
 
+pub(super) enum ServerEnd<'a> {
+    Lost { label: &'a str, how: &'a str },
+    ChatExit,
+}
+
 impl OpencodeHost {
+    pub(super) fn end_server(&self, end: ServerEnd<'_>, stop: impl FnOnce()) {
+        match end {
+            ServerEnd::Lost { label, how } => self.mark_gone(label, how),
+            ServerEnd::ChatExit => self.remove_server_pids(),
+        }
+        stop();
+    }
+
     pub(super) fn mark_gone(&self, label: &str, how: &str) {
         if self.closed() {
             return;
@@ -157,17 +170,33 @@ mod tests {
     }
 
     #[test]
-    fn a_server_that_ends_leaves_no_session_pid() {
+    fn a_server_is_stopped_only_after_its_records_are_settled() {
         let store = tempfile::tempdir().unwrap();
         let host = host_with_session(store.path());
         let pid = AgentPidFile::new(store.path(), "A");
-        pid.write(DEAD_PID);
-        host.mark_gone("pid 7", "process exited");
-        assert_eq!(pid.read(), AgentPidRecord::Cleared);
-        assert!(matches!(
-            exit_scope(store.path(), "A"),
-            Some(Scope::Server(_))
-        ));
+        let at_stop = |end| {
+            pid.write(DEAD_PID);
+            let mut seen = None;
+            host.end_server(end, || {
+                seen = Some((pid.read(), exit_scope(store.path(), "A")));
+            });
+            seen
+        };
+        assert_eq!(
+            at_stop(ServerEnd::ChatExit),
+            Some((AgentPidRecord::Cleared, None))
+        );
+        let lost = ServerEnd::Lost {
+            label: "pid 7",
+            how: "process exited",
+        };
+        assert_eq!(
+            at_stop(lost),
+            Some((
+                AgentPidRecord::Cleared,
+                Some(Scope::Server("pid 7".to_string()))
+            ))
+        );
         pid.write(DEAD_PID);
         host.shutdown();
         assert_eq!(pid.read(), AgentPidRecord::Cleared);

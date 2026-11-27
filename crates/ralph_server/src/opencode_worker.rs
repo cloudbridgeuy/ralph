@@ -44,8 +44,8 @@ mod requests;
 mod session;
 mod verify;
 
-use marks::mark_orphans;
 pub(crate) use marks::{drop_orphan_owner, owner_record_step};
+use marks::{mark_orphans, ServerEnd};
 pub(crate) use requests::entry_ids;
 use session::OpencodeSession;
 pub(crate) use verify::verify;
@@ -481,8 +481,11 @@ impl OpencodeHost {
     fn lose_server(&self) {
         let taken = self.server().take();
         if let Some(server) = taken {
-            self.mark_gone(&server.label(), "unreachable");
-            server.stop();
+            let end = ServerEnd::Lost {
+                label: &server.label(),
+                how: "unreachable",
+            };
+            self.end_server(end, || server.stop());
             self.lose_sessions();
         }
     }
@@ -838,10 +841,9 @@ impl OpencodeHost {
     fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
         let taken = self.server().take();
-        self.remove_server_pids();
-        if let Some(server) = taken {
-            server.stop();
-        }
+        self.end_server(ServerEnd::ChatExit, || {
+            taken.into_iter().for_each(Server::stop)
+        });
     }
 }
 

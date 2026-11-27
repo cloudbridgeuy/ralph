@@ -33,7 +33,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use turn_pid::{adopt_child, begin_turn, end_on_result, retire_child};
+use turn_pid::{adopt_child, begin_turn, clear_then, end_on_result, retire_child};
 
 mod turn_pid;
 
@@ -255,8 +255,9 @@ impl Shared {
 
     fn send_interrupt(self: &Arc<Self>, group: Group) {
         self.sigint_turn.store(group.turn, Ordering::SeqCst);
-        self.agent_pid.remove();
-        crate::cursor_owner::signal_group(group.pgid, "INT");
+        clear_then(&self.agent_pid, || {
+            crate::cursor_owner::signal_group(group.pgid, "INT")
+        });
         let shared = Arc::clone(self);
         thread::spawn(move || {
             thread::sleep(INTERRUPT_GRACE);
@@ -356,8 +357,7 @@ impl Shared {
         };
         let held = adopt_child(&self.proc, group, &self.closing, &self.agent_pid);
         if self.closing.load(Ordering::SeqCst) {
-            self.agent_pid.remove();
-            self.release_child(&mut child);
+            clear_then(&self.agent_pid, || self.release_child(&mut child));
             return Ok(closed_turn());
         }
         if let Some(group) = held {
@@ -365,8 +365,7 @@ impl Shared {
         }
         drain_stderr(stderr, Arc::clone(&self.log));
         if let Err(e) = stdin.write_all(text.as_bytes()) {
-            self.agent_pid.remove();
-            self.release_child(&mut child);
+            clear_then(&self.agent_pid, || self.release_child(&mut child));
             return Err(format!(
                 "could not write the prompt to the cursor agent: {e}"
             ));
@@ -572,10 +571,9 @@ impl PrintWorker {
             return;
         }
         self.stopped = true;
-        let group = retire_child(&self.shared.proc, &self.shared.agent_pid);
-        if let Some(group) = group {
+        retire_child(&self.shared.proc, &self.shared.agent_pid, |group| {
             stop_groups(&[group], SHUTDOWN_GRACE, || true);
-        }
+        });
         self.hooks = None;
         fs::remove_file(&self.owner).ok();
         if let Some(home) = dirs::home_dir() {
