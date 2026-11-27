@@ -381,11 +381,3 @@ function onThreadsKey(event) {
 }
 
 document.addEventListener("keydown", onThreadsKey);
-
-function onSkip(event) {
-  if (!event.target.closest(".skip")) return;
-  event.preventDefault();
-  focusTarget(document.getElementById("main"));
-}
-
-document.addEventListener("click", onSkip);

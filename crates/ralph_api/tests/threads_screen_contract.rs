@@ -519,3 +519,16 @@ fn every_script_built_column_header_carries_scope_col() {
     }
     assert_eq!(heads, 3);
 }
+
+#[test]
+fn the_skip_link_handler_is_registered_once_by_the_shell_script() {
+    assert_eq!(APP_JS.matches("function onSkip(").count(), 1);
+    assert_eq!(
+        APP_JS
+            .matches("addEventListener(\"click\", onSkip)")
+            .count(),
+        1
+    );
+    assert!(!THREADS_JS.contains("onSkip"));
+    assert_eq!(script().matches("function onSkip(").count(), 1);
+}
