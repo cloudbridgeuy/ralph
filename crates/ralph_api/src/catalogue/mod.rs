@@ -178,7 +178,10 @@ fn tables(fixture: &Fixture) -> String {
         "r-table",
         &[
             ("empty", table_state(&headers, &empty("No rows yet"))),
-            ("loading", table_state(&headers, &spinner("Loading rows"))),
+            (
+                "loading",
+                table_state(&headers, &spinner("Loading rows\u{2026}")),
+            ),
             ("sparse", table_html(&headers, &one)),
             ("dense", table_html(&headers, &rows)),
             (
@@ -332,7 +335,10 @@ fn errors(fixture: &Fixture) -> String {
 }
 
 fn spinners() -> String {
-    group("r-spinner", &[("sparse", spinner("Loading memory"))])
+    group(
+        "r-spinner",
+        &[("sparse", spinner("Loading memory\u{2026}"))],
+    )
 }
 
 fn sparks(fixture: &Fixture) -> String {

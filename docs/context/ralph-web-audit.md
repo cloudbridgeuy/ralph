@@ -64,7 +64,7 @@ The catalogue was 3365 px wide at 1440 and 2660 px at 390. The cause was `r-kv[t
 | 70, 71, 44     | Catalogue width: key column capped              | `6574c34c` |
 | 9              | Skip link and a visually hidden page heading    | `323283d9` |
 | 62, 63, 83     | `touch-action`, tap highlight, `:active` states | `d12de4cb` |
-| 37             | Loading text ends with an ellipsis              | `f3b0513d` |
+| 37             | All spinner labels end with an ellipsis, script and server | `f3b0513d` |
 | 78             | `translate="no"` on ids and commands            | `2c1efaaf` |
 | 43             | No mid-word breaks inside table cells           | `cea3f8b6` |
 
