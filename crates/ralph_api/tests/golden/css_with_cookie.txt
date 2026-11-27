@@ -295,6 +295,12 @@ r-table tbody tr.state:hover > td {
   background: none;
 }
 
+r-table td.state > * {
+  width: 0;
+  min-width: 100%;
+  white-space: normal;
+}
+
 r-table .clip {
   max-width: 0;
   width: 100%;

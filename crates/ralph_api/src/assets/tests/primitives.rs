@@ -322,3 +322,12 @@ fn graph_hollow_nodes_take_the_row_fill() {
     assert!(css.contains("tr:hover r-graph .nd:not(.full)"));
     assert!(css.contains("tr[aria-selected=\"true\"] r-graph .nd:not(.full)"));
 }
+
+#[test]
+fn table_state_rows_add_no_width_fill_the_cell_and_wrap() {
+    let css = css();
+    let selector = "r-table td.state > *";
+    assert_declares(&css, selector, "width: 0;");
+    assert_declares(&css, selector, "min-width: 100%;");
+    assert_declares(&css, selector, "white-space: normal;");
+}
