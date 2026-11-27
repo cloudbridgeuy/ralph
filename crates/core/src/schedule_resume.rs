@@ -253,7 +253,7 @@ mod tests {
                 ChildState::Exited,
             ),
             (Ownership::Held, Some(&server), Unknown, ChildState::Alive),
-            (Ownership::Held, Some(&server), Dead, ChildState::Exited),
+            (Ownership::Held, Some(&server), Dead, ChildState::Alive),
             (Ownership::Held, None, Running, ChildState::Alive),
             (Ownership::Held, None, Unknown, ChildState::Alive),
             (Ownership::Held, None, Dead, ChildState::Exited),

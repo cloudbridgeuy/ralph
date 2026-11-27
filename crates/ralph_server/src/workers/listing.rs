@@ -69,7 +69,7 @@ fn agent_process(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::worker::OPENCODE_OWNER_DIR;
+    use ralph_core::worker::{gone_path, ExitMark, Notice, Scope, OPENCODE_OWNER_DIR};
 
     fn live(harness: HarnessId, dir: &str, group: u32, process: AgentProcess) -> bool {
         let store = tempfile::tempdir().unwrap();
@@ -125,6 +125,15 @@ mod tests {
             fs::write(record, "2147483646").unwrap();
             assert!(!live(id, harness), "{harness:?}");
         }
+        let mark = ExitMark {
+            scope: Scope::Server("pid 7".to_string()),
+            reason: "process exited".to_string(),
+            notice: Notice::Pending,
+        };
+        let gone = gone_path(store.path(), "oc");
+        fs::create_dir_all(gone.parent().unwrap()).unwrap();
+        fs::write(gone, mark.render()).unwrap();
+        assert!(live("oc", HarnessId::Opencode));
     }
 
     #[test]

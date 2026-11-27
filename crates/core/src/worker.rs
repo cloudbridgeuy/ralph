@@ -161,10 +161,11 @@ pub enum AgentProcess {
 
 impl ChildState {
     pub fn observed(ownership: Ownership, exit: Option<&Scope>, process: AgentProcess) -> Self {
-        match (exit.is_some_and(Scope::ends_worker), ownership, process) {
-            (true, _, _) | (false, Ownership::Held, AgentProcess::Dead) => Self::Exited,
-            (false, Ownership::Held, AgentProcess::Running | AgentProcess::Unknown) => Self::Alive,
-            (false, Ownership::Unheld, _) => Self::NotSeen,
+        match (exit.map(Scope::ends_worker), ownership, process) {
+            (Some(true), _, _) | (None, Ownership::Held, AgentProcess::Dead) => Self::Exited,
+            (Some(false), Ownership::Held, _)
+            | (None, Ownership::Held, AgentProcess::Running | AgentProcess::Unknown) => Self::Alive,
+            (Some(false) | None, Ownership::Unheld, _) => Self::NotSeen,
         }
     }
 }

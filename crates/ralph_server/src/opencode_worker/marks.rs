@@ -1,5 +1,6 @@
 use super::requests::entry_ids;
 use super::{record_usage, OpencodeHost, Session};
+use crate::agent_pid::AgentPidRecord;
 use crate::cursor_owner::write_file;
 use crate::warn::{warn, warn_if_err};
 use crate::worker_events::push_event;
@@ -22,6 +23,7 @@ pub(super) fn mark_orphans(store: &Path, sessions: &HashMap<String, Session>) {
         .map(|session| session.target.worker.as_str())
         .collect();
     for id in orphan_owners(&owners, &loaded) {
+        AgentPidRecord::new(store, id).remove();
         let path = gone_path(store, id);
         let existing = fs::read_to_string(&path)
             .ok()
@@ -52,6 +54,12 @@ pub(crate) fn drop_orphan_owner(store: &Path, worker: &WorkerId) -> io::Result<(
     }
 }
 
+fn record_pids(store: &Path, sessions: &HashMap<String, Session>, pid: u32) {
+    for session in sessions.values().filter(|session| session.verified) {
+        AgentPidRecord::new(store, &session.target.worker).write(pid);
+    }
+}
+
 impl OpencodeHost {
     pub(super) fn mark_gone(&self, label: &str, how: &str) {
         if self.closed() {
@@ -61,6 +69,20 @@ impl OpencodeHost {
         let reason = format!("{how}; see opencode-server.log");
         for session in self.sessions().values() {
             session.heartbeat.gone(&scope, &reason);
+        }
+        self.remove_server_pids();
+    }
+
+    pub(super) fn record_server_pid(&self) {
+        let sessions = self.sessions();
+        if let Some(server) = self.server().as_ref() {
+            record_pids(&self.store_dir, &sessions, server.child.id());
+        }
+    }
+
+    pub(super) fn remove_server_pids(&self) {
+        for session in self.sessions().values() {
+            AgentPidRecord::new(&self.store_dir, &session.target.worker).remove();
         }
     }
 
@@ -105,6 +127,62 @@ impl OpencodeHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workers::exit_scope;
+    use ralph_core::worker::AgentPid;
+    use std::sync::Arc;
+
+    const DEAD_PID: u32 = 2_147_483_646;
+
+    fn host_with_session(store: &Path) -> Arc<OpencodeHost> {
+        let record = r#"{"session_id":"s","cwd":"/w","model":"m","inbox":"/i"}"#;
+        write_file(&HandoffFiles::opencode(store, "A").session, record).unwrap();
+        OpencodeHost::new(store.to_path_buf())
+    }
+
+    #[test]
+    fn only_a_verified_session_records_the_server_pid() {
+        let store = tempfile::tempdir().unwrap();
+        let host = host_with_session(store.path());
+        let pid = AgentPidRecord::new(store.path(), "A");
+        record_pids(store.path(), &host.sessions(), 41);
+        assert_eq!(pid.read(), None);
+        for session in host.sessions().values_mut() {
+            session.verified = true;
+        }
+        record_pids(store.path(), &host.sessions(), 41);
+        assert_eq!(pid.read(), AgentPid::new(41));
+    }
+
+    #[test]
+    fn a_server_that_ends_leaves_no_session_pid() {
+        let store = tempfile::tempdir().unwrap();
+        let host = host_with_session(store.path());
+        let pid = AgentPidRecord::new(store.path(), "A");
+        pid.write(DEAD_PID);
+        host.mark_gone("pid 7", "process exited");
+        assert_eq!(pid.read(), None);
+        assert!(matches!(
+            exit_scope(store.path(), "A"),
+            Some(Scope::Server(_))
+        ));
+        pid.write(DEAD_PID);
+        host.shutdown();
+        assert_eq!(pid.read(), None);
+    }
+
+    #[test]
+    fn a_new_host_drops_the_pids_of_the_old_chat() {
+        let store = tempfile::tempdir().unwrap();
+        write_file(&HandoffFiles::opencode(store.path(), "C").owner, "").unwrap();
+        let pids = ["A", "C"].map(|id| AgentPidRecord::new(store.path(), id));
+        for pid in &pids {
+            pid.write(DEAD_PID);
+        }
+        host_with_session(store.path());
+        for pid in &pids {
+            assert_eq!(pid.read(), None);
+        }
+    }
 
     #[test]
     fn only_an_owner_without_a_session_record_is_dropped() {

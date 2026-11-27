@@ -1,3 +1,4 @@
+use crate::agent_pid::AgentPidRecord;
 use crate::config::AppConfig;
 use crate::cursor_owner::{now_secs, process_start, request_ids, write_file};
 use crate::opencode_usage::{record_opencode_usage, OpencodeTurn};
@@ -365,6 +366,7 @@ fn load_sessions(store: &Path, snapshots: bool) -> HashMap<String, Session> {
         .unwrap_or_default();
     ids.into_iter()
         .filter_map(|id| {
+            AgentPidRecord::new(store, &id).remove();
             let record = fs::read_to_string(opencode_session_path(store, &id))
                 .ok()
                 .and_then(|text| OpencodeRecord::parse(&text));
@@ -798,6 +800,7 @@ impl OpencodeHost {
                 match self.reconnect(delay) {
                     Some(new) => {
                         self.reconcile_all();
+                        self.record_server_pid();
                         link = Some(new);
                         delay = RECONNECT_DELAY;
                     }
@@ -835,6 +838,7 @@ impl OpencodeHost {
     fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
         let taken = self.server().take();
+        self.remove_server_pids();
         if let Some(server) = taken {
             server.stop();
         }

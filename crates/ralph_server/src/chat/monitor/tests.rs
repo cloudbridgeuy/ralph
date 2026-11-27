@@ -56,17 +56,19 @@ fn check_posts_no_quiet_report_for_a_dead_agent_without_a_gone_mark() {
 
 #[test]
 fn a_dead_recorded_pid_posts_the_notice_after_the_grace() {
-    let dir = tempfile::tempdir().unwrap();
-    write(&activity_path(dir.path(), "A"), "1 running");
-    write(&agent_pid_path(dir.path(), "A"), "2147483646");
-    let mut entry = Listed::headless("A", HarnessId::Cursor);
-    observe_exit(dir.path(), &mut entry, probe_agent);
-    let running = parsed_workers(vec![entry]);
-    let monitor = monitor(dir.path());
-    let start = Instant::now();
-    monitor.check_workers(running.clone(), start);
-    monitor.check_workers(running, start + UNMARKED_EXIT_GRACE);
-    assert_eq!(posted(&monitor), [NOTICE]);
+    for harness in [HarnessId::Cursor, HarnessId::Opencode] {
+        let dir = tempfile::tempdir().unwrap();
+        write(&activity_path(dir.path(), "A"), "1 running");
+        write(&agent_pid_path(dir.path(), "A"), "2147483646");
+        let mut entry = Listed::headless("A", harness);
+        observe_exit(dir.path(), &mut entry, probe_agent);
+        let running = parsed_workers(vec![entry]);
+        let monitor = monitor(dir.path());
+        let start = Instant::now();
+        monitor.check_workers(running.clone(), start);
+        monitor.check_workers(running, start + UNMARKED_EXIT_GRACE);
+        assert_eq!(posted(&monitor), [NOTICE], "{harness:?}");
+    }
 }
 
 #[test]
