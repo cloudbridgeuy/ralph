@@ -1,4 +1,5 @@
 mod charset;
+mod formats;
 
 use charset::{FLAG, FONT, PLAIN};
 use serde_json::Value;
@@ -30,6 +31,9 @@ pub enum Class {
     Font,
     Flag,
     Number,
+    ModelSlash,
+    ModelAlias,
+    GitRef,
 }
 
 pub fn key_class(key: &str) -> Class {
@@ -41,6 +45,9 @@ pub fn key_class(key: &str) -> Class {
         "web.font" | "mermaid.style.font_family" | "mermaid.style.font_family_mono" => Class::Font,
         "changes.diff_args" => Class::Flag,
         "web.ansi_dark" | "web.ansi_light" => Class::Colour,
+        "opencode.model" => Class::ModelSlash,
+        "claude.model" | "chat.claude.model" => Class::ModelAlias,
+        "chat.worker_base" => Class::GitRef,
         "chat.reset_turns" | "chat.reset_tokens" | "chat.worker_quiet_secs" => Class::Number,
         _ if key == "mermaid.style.config" || key.starts_with("mermaid.style.config.") => {
             Class::Free
@@ -120,11 +127,16 @@ fn string_shape_ok(class: Class, text: &str) -> bool {
         Class::Word => is_word(text),
         Class::Ident => is_ident(text),
         Class::Enum(allowed) => allowed.contains(&text),
-        Class::Free => is_colour(text) || is_word(text) || is_plain_number(text),
+        Class::Free => {
+            is_colour(text) || is_word(text) || is_plain_number(text) || formats::is_datetime(text)
+        }
         Class::Loose => charset::text_ok(PLAIN, text),
         Class::Font => charset::text_ok(FONT, text),
         Class::Flag => flag_ok(text),
         Class::Number => false,
+        Class::ModelSlash => formats::is_model_slash(text),
+        Class::ModelAlias => formats::is_model_alias(text),
+        Class::GitRef => formats::is_git_ref(text),
     }
 }
 
@@ -178,7 +190,13 @@ mod tests {
         assert_eq!(key_class("tickets.linear"), Class::Ident);
         assert_eq!(key_class("workers.view"), Class::Enum(VIEW_VALUES));
         assert_eq!(key_class("web.font"), Class::Font);
-        assert_eq!(key_class("claude.model"), Class::Loose);
+        assert_eq!(key_class("claude.model"), Class::ModelAlias);
+        assert_eq!(key_class("chat.claude.model"), Class::ModelAlias);
+        assert_eq!(key_class("opencode.model"), Class::ModelSlash);
+        assert_eq!(key_class("chat.worker_base"), Class::GitRef);
+        assert_eq!(key_class("agy.model"), Class::Loose);
+        assert_eq!(key_class("codex.model"), Class::Loose);
+        assert_eq!(key_class("nap.model"), Class::Loose);
         assert_eq!(key_class("chat.reset_turns"), Class::Number);
         assert_eq!(key_class("chat.reset_tokens"), Class::Number);
         assert_eq!(key_class("chat.worker_quiet_secs"), Class::Number);

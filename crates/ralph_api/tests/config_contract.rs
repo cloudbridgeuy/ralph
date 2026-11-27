@@ -447,3 +447,60 @@ fn config_opaque_keys_and_values_in_an_array_of_tables_are_absent_from_the_http_
         assert_eq!(array["value"], "[redacted]", "{}", reply.body);
     }
 }
+
+#[test]
+fn config_documented_model_ref_and_datetime_values_are_visible_in_the_http_body() {
+    let server = TestServer::start_with_store(|dir| {
+        write_config(
+            dir,
+            "[opencode]\nmodel = \"openai/gpt-6.1-sol\"\n[chat]\nworker_base = \"origin/main\"\n[claude]\nmodel = \"opus[1m]\"\n[mermaid.style.config]\nstamp = 1979-05-27T07:32:00Z\n",
+        )
+    });
+    let value = json_of(&get(&server));
+    for (section, key, shown) in [
+        ("opencode", "model", "openai/gpt-6.1-sol"),
+        ("chat", "worker_base", "origin/main"),
+        ("claude", "model", "opus[1m]"),
+        ("mermaid", "style.config.stamp", "1979-05-27T07:32:00Z"),
+    ] {
+        let row = value["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["section"] == section && row["key"] == key)
+            .unwrap();
+        assert_eq!(row["value"], shown, "{section}.{key}");
+        assert_eq!(row["redacted"], false, "{section}.{key}");
+    }
+}
+
+#[test]
+fn config_secret_and_path_lookalikes_in_format_fields_are_absent_from_the_http_body() {
+    for (config, leak) in [
+        (
+            concat!(
+                "[opencode]\nmodel = \"openai/gh",
+                "p_AbCdEf0123456789AbCdEf0123456789abcd\"\n"
+            ),
+            "AbCdEf",
+        ),
+        ("[chat]\nworker_base = \"/Users/alice/acme\"\n", "alice"),
+        ("[chat]\nworker_base = \"a:b@host\"\n", "a:b@host"),
+        ("[claude]\nmodel = \"opus[1m]x\"\n", "opus[1m]x"),
+        (
+            "[mermaid.style.config]\nstamp = \"2024-01-01T07:32:00Zsecret\"\n",
+            "2024-01-01",
+        ),
+    ] {
+        let server = TestServer::start_with_store(|dir| write_config(dir, config));
+        let reply = get(&server);
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        assert!(!reply.body.contains(leak), "{config}: {}", reply.body);
+        let hidden = json_of(&reply)["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["redacted"] == true && row["value"] == "[redacted]");
+        assert!(hidden, "{config}: {}", reply.body);
+    }
+}

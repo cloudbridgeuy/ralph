@@ -151,4 +151,6 @@ pub fn redacts(key: &str, value: &Value, from_env: bool) -> bool {
 }
 
 #[cfg(test)]
+mod format_tests;
+#[cfg(test)]
 mod tests;

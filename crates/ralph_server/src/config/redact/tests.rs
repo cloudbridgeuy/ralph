@@ -411,9 +411,9 @@ fn ticket_keys_follow_the_ident_grammar() {
     assert!(redacts("tickets.jira", &json!(["a".repeat(65)]), false));
 }
 
-const OPAQUE_BODY: &str = "AbCdEf0123456789AbCdEf0123456789abcd";
+pub(super) const OPAQUE_BODY: &str = "AbCdEf0123456789AbCdEf0123456789abcd";
 
-fn assert_secret(key: &str, text: &str) {
+pub(super) fn assert_secret(key: &str, text: &str) {
     assert!(redacts(key, &json!(text), false), "{key} {text}");
 }
 
