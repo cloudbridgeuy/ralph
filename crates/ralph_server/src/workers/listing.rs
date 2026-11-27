@@ -1,12 +1,13 @@
 use super::exit_scope;
+use crate::agent_pid::AgentPidRecord;
 use crate::cursor_owner::owner_facts;
 use crate::opencode_worker::entry_ids;
 use crate::subprocess::probe_agent;
 use ralph_core::chat_status::{Listed, RunningWorker};
 use ralph_core::chat_thread::StoreOwner;
 use ralph_core::worker::{
-    AgentProcess, ChildState, HarnessId, OwnerRecord, Ownership, AGY_OWNER_DIR, CLAUDE_OWNER_DIR,
-    CODEX_OWNER_DIR, CURSOR_OWNER_DIR,
+    AgentPid, AgentProcess, ChildState, HarnessId, OwnerRecord, Ownership, AGY_OWNER_DIR,
+    CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR,
 };
 use std::fs;
 use std::path::Path;
@@ -54,12 +55,14 @@ fn agent_process(
     worker: &RunningWorker,
     probe: impl Fn(u32) -> AgentProcess,
 ) -> AgentProcess {
+    let id = worker.id.as_str();
     OWNER_DIRS
         .iter()
         .find(|(harness, _)| *harness == worker.kind)
-        .and_then(|(_, dir)| fs::read_to_string(store_dir.join(dir).join(worker.id.as_str())).ok())
+        .and_then(|(_, dir)| fs::read_to_string(store_dir.join(dir).join(id)).ok())
         .and_then(|text| OwnerRecord::parse(&text))
         .and_then(|record| record.agent_pid())
+        .or_else(|| AgentPidRecord::new(store_dir, id).read().map(AgentPid::get))
         .map_or(AgentProcess::Unknown, probe)
 }
 
@@ -93,6 +96,34 @@ mod tests {
             for process in [AgentProcess::Running, AgentProcess::Unknown] {
                 assert!(live(harness, dir, 2, process), "{harness:?} {process:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_recorded_pid_decides_when_the_owner_holds_none() {
+        let store = tempfile::tempdir().unwrap();
+        for (path, text) in [
+            (format!("{OPENCODE_OWNER_DIR}/oc"), String::new()),
+            (
+                format!("{CURSOR_OWNER_DIR}/cu"),
+                r#"{"chat_pid":1,"chat_start":"x","group":1,"group_start":"x"}"#.to_string(),
+            ),
+        ] {
+            let path = store.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let live = |id: &str, harness| {
+            let mut entry = Listed::headless(id, harness);
+            observe_exit(store.path(), &mut entry, probe_agent);
+            entry.is_live()
+        };
+        for (id, harness) in [("cu", HarnessId::Cursor), ("oc", HarnessId::Opencode)] {
+            assert!(live(id, harness), "{harness:?}");
+            let record = store.path().join("agent-pid").join(id);
+            fs::create_dir_all(record.parent().unwrap()).unwrap();
+            fs::write(record, "2147483646").unwrap();
+            assert!(!live(id, harness), "{harness:?}");
         }
     }
 

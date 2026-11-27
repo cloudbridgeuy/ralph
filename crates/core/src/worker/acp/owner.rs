@@ -1,5 +1,5 @@
 use super::AcpAgent;
-use crate::worker::PermissionMode;
+use crate::worker::{AgentPid, PermissionMode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -25,9 +25,9 @@ impl OwnerRecord {
     }
 
     pub fn agent_pid(&self) -> Option<u32> {
-        Some(self.group).filter(|&group| {
-            group != self.chat_pid && i32::try_from(group).is_ok_and(|pid| pid > 0)
-        })
+        AgentPid::new(self.group)
+            .map(AgentPid::get)
+            .filter(|&group| group != self.chat_pid)
     }
 }
 

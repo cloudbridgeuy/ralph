@@ -1,5 +1,6 @@
 use super::{
-    branch_name, marker_paths, spawn_record_path, status_path, usage_seen_path, HarnessId,
+    agent_pid_path, branch_name, marker_paths, spawn_record_path, status_path, usage_seen_path,
+    HarnessId,
 };
 use crate::worker_stall::auto_continued_path;
 use std::path::{Component, Path, PathBuf};
@@ -180,7 +181,8 @@ pub fn lane_observations(
 }
 
 pub fn close_clear_paths(store: &Path, id: &str) -> Vec<PathBuf> {
-    let mut paths = marker_paths(store, id).to_vec();
+    let mut paths = vec![agent_pid_path(store, id)];
+    paths.extend(marker_paths(store, id));
     paths.push(status_path(store, id));
     paths.push(usage_seen_path(store, id));
     paths.push(auto_continued_path(store, id));
@@ -606,7 +608,8 @@ mod tests {
     #[test]
     fn close_clears_every_marker_the_status_file_and_the_spawn_record() {
         let paths = close_clear_paths(Path::new("/s"), "A");
-        assert_eq!(paths.len(), marker_paths(Path::new("/s"), "A").len() + 4);
+        assert_eq!(paths.len(), marker_paths(Path::new("/s"), "A").len() + 5);
+        assert_eq!(paths.first(), Some(&PathBuf::from("/s/agent-pid/A")));
         assert!(paths.contains(&PathBuf::from("/s/auto-continued/A")));
         assert!(marker_paths(Path::new("/s"), "A")
             .iter()

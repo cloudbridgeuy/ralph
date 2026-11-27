@@ -1,4 +1,5 @@
 use crate::acp_log::{drain_stderr, CappedLog};
+use crate::agent_pid::AgentPidRecord;
 use crate::config::{configured_permission_mode, AppConfig};
 use crate::cursor_owner::request_ids;
 use crate::cursor_owner::{
@@ -34,7 +35,7 @@ use ralph_core::worker::{
     scheduled_permission_mode, session_error, stop_problem, sweeps_permissions, turn_outcome,
     AcpAgent, AcpCall, BlockedContent, Capabilities, HandoffFiles, HarnessId, HeadlessState,
     HeadlessWorker, Inbound, PermissionAnswer, PermissionMode, PromptQueue, Resume, Scope,
-    SessionRecord, SpawnRequest, Step, TurnEnd, TurnOutcome, WorkerCommand, WorkerEvent,
+    SessionRecord, SpawnRequest, Step, Sweep, TurnEnd, TurnOutcome, WorkerCommand, WorkerEvent,
     WorkerMarkers, AGY_AGENT, AGY_GATE, CURSOR_AGENT, CURSOR_ANSWER_DIR, CURSOR_CLOSE_DIR,
     CURSOR_GATE, CURSOR_INTERRUPT_DIR, CURSOR_INTERRUPT_RESULT_DIR, CURSOR_OWNER_DIR,
     CURSOR_PROMPT_DIR, CURSOR_SESSION_DIR, CURSOR_SPAWN_DIR, REPORT_REMINDER,
@@ -628,7 +629,10 @@ impl CursorHost {
             warn(format!("cursor model default was not restored: {error}"));
         }
         for id in request_ids(&store_dir, CURSOR_OWNER_DIR) {
-            sweep_owner(&HandoffFiles::cursor(&store_dir, &id));
+            let swept = sweep_owner(&HandoffFiles::cursor(&store_dir, &id));
+            if matches!(swept, Some(Sweep::Reclaim { .. })) {
+                AgentPidRecord::new(&store_dir, &id).remove();
+            }
         }
         fs::remove_dir_all(store_dir.join(CURSOR_INTERRUPT_RESULT_DIR)).ok();
         Arc::new(Self {

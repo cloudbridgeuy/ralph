@@ -4,7 +4,8 @@ use crate::subprocess::probe_agent;
 use crate::workers::observe_exit;
 use ralph_core::chat_status::{parsed_workers, Listed, RunningWorker};
 use ralph_core::worker::{
-    activity_path, gone_path, ChildState, HarnessId, WorkerId, CODEX_OWNER_DIR, UNMARKED_EXIT_GRACE,
+    activity_path, agent_pid_path, gone_path, ChildState, HarnessId, WorkerId, CODEX_OWNER_DIR,
+    UNMARKED_EXIT_GRACE,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -51,6 +52,21 @@ fn check_posts_no_quiet_report_for_a_dead_agent_without_a_gone_mark() {
     let monitor = monitor(dir.path());
     monitor.check_workers(parsed_workers(vec![entry]), Instant::now());
     assert_eq!(posted(&monitor), Vec::<String>::new());
+}
+
+#[test]
+fn a_dead_recorded_pid_posts_the_notice_after_the_grace() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&activity_path(dir.path(), "A"), "1 running");
+    write(&agent_pid_path(dir.path(), "A"), "2147483646");
+    let mut entry = Listed::headless("A", HarnessId::Cursor);
+    observe_exit(dir.path(), &mut entry, probe_agent);
+    let running = parsed_workers(vec![entry]);
+    let monitor = monitor(dir.path());
+    let start = Instant::now();
+    monitor.check_workers(running.clone(), start);
+    monitor.check_workers(running, start + UNMARKED_EXIT_GRACE);
+    assert_eq!(posted(&monitor), [NOTICE]);
 }
 
 #[test]

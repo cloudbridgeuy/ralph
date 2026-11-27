@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 mod acp;
+mod agent_pid;
 mod claude;
 mod claude_start;
 mod claude_tmux;
@@ -55,6 +56,7 @@ mod verify;
 mod version_gate;
 mod worktree;
 pub use acp::*;
+pub use agent_pid::*;
 pub use claude::*;
 pub use claude_start::*;
 pub use claude_tmux::*;

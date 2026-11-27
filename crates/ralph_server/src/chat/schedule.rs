@@ -1,3 +1,4 @@
+use crate::agent_pid::AgentPidRecord;
 use crate::chat::ask::{yes_no, Ask};
 use crate::chat::session::{Emit, Event};
 use crate::schedule_store::ScheduleStore;
@@ -38,7 +39,9 @@ pub fn restore_schedule(
         );
     }
     for turn in &lost {
-        fs::remove_file(gone_path(store_dir, &worker_id(&turn.task))).ok();
+        let id = worker_id(&turn.task);
+        AgentPidRecord::new(store_dir, &id).remove();
+        fs::remove_file(gone_path(store_dir, &id)).ok();
     }
     lost
 }
@@ -158,6 +161,7 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use ralph_core::schedule::TaskKind;
+    use ralph_core::worker::agent_pid_path;
     use ralph_core::worker::{HarnessId, SessionRef, WorkerId};
     use std::io;
     use std::sync::{Arc, Mutex};
@@ -288,13 +292,15 @@ mod tests {
         )
         .unwrap();
         let marks = ["sched-a", "sched-b"].map(|id| gone_path(dir.path(), id));
-        for mark in &marks {
+        let pids = ["sched-a", "sched-b"].map(|id| agent_pid_path(dir.path(), id));
+        for mark in marks.iter().chain(&pids) {
             std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
-            std::fs::write(mark, "claude exited").unwrap();
+            std::fs::write(mark, "2147483646").unwrap();
         }
         let lost = restore_schedule(&store, dir.path(), &[saved]);
         assert_eq!(lost.len(), 1);
         assert_eq!(marks.map(|mark| mark.exists()), [false, true]);
+        assert_eq!(pids.map(|pid| pid.exists()), [false, true]);
     }
 
     #[test]
