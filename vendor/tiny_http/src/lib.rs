@@ -132,7 +132,7 @@ fn should_log_accept_error(streak: u32) -> bool {
 }
 
 fn record_failure(streak: &mut u32) -> bool {
-    *streak = streak.saturating_add(1);
+    *streak = streak.checked_add(1).unwrap_or(1);
     should_log_accept_error(*streak)
 }
 
