@@ -732,17 +732,15 @@ async function loadConfig() {
 
 function configFailure(error, retry) {
   const box = el("r-error", null, { role: "alert" });
+  const what = el("span", null, { class: "what" });
+  if (error && error.status) append(what, failedPill(String(error.status)));
+  append(what, el("span", "Config did not load."));
   const why = el("span", null, { class: "why" });
   why.textContent = error.why || error.message || String(error);
   const button = el("button", "Retry", { type: "button", class: "btn" });
   button.addEventListener("click", retry);
-  append(
-    box,
-    el("span", "Config did not load", { class: "what" }),
-    why,
-    append(el("span", null, { class: "next" }), el("span", "Fix config.toml, then retry "), button),
-  );
-  return box;
+  const chip = el("span", "ralph config check", { class: "cmd", translate: "no" });
+  return append(box, what, why, append(el("span", null, { class: "next" }), button, document.createTextNode(" "), chip));
 }
 
 function commaChunks(text) {
@@ -773,7 +771,9 @@ function configHead() {
 
 function drawConfig(main, data) {
   if (data.rows.length === 0) {
-    main.replaceChildren(configHead(), emptyState("No settings"));
+    const chip = el("span", "ralph config show", { class: "cmd", translate: "no" });
+    const next = append(el("span", null, { class: "next" }), chip);
+    main.replaceChildren(configHead(), append(emptyState("No settings."), next));
     return;
   }
   const sections = new Map();

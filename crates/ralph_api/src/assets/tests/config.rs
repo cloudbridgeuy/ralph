@@ -1,7 +1,11 @@
 use super::*;
 
 fn config_block(js: &str) -> &str {
-    let start = js.find("function drawConfig").unwrap();
+    function_block(js, "drawConfig")
+}
+
+fn function_block<'a>(js: &'a str, name: &str) -> &'a str {
+    let start = js.find(&format!("function {name}(")).unwrap();
     let rest = &js[start..];
     let end = rest[1..]
         .find("\nfunction ")
@@ -120,4 +124,30 @@ fn a_long_value_wraps_after_commas_and_never_inside_a_token() {
     for selector in [".config-grid r-kv dd", ".config-grid r-kv dt"] {
         assert_declares(&css, selector, "overflow-wrap: break-word;");
     }
+}
+
+#[test]
+fn the_empty_state_says_no_settings_and_offers_the_show_chip() {
+    let js = script();
+    let block = config_block(&js);
+    assert!(block.contains("emptyState(\"No settings.\")"));
+    assert!(block.contains("\"ralph config show\""));
+    assert!(block.contains("class: \"cmd\""));
+}
+
+#[test]
+fn the_failure_has_a_status_pill_the_title_why_retry_and_the_check_chip() {
+    let js = script();
+    let block = function_block(&js, "configFailure");
+    for needle in [
+        "failedPill(String(error.status))",
+        "\"Config did not load.\"",
+        "error.why",
+        "\"Retry\"",
+        "\"ralph config check\"",
+        "class: \"cmd\"",
+    ] {
+        assert!(block.contains(needle), "{needle}");
+    }
+    assert!(!js.contains("Fix config.toml"));
 }
