@@ -131,9 +131,14 @@ fn should_log_accept_error(streak: u32) -> bool {
     streak == 1 || streak % 100 == 0
 }
 
+fn record_failure(streak: &mut u32) -> bool {
+    *streak = streak.saturating_add(1);
+    should_log_accept_error(*streak)
+}
+
 #[cfg(test)]
 mod accept_log_test {
-    use super::should_log_accept_error;
+    use super::{record_failure, should_log_accept_error};
 
     #[test]
     fn streak_1_logs_the_first_error() {
@@ -163,6 +168,15 @@ mod accept_log_test {
     #[test]
     fn streak_200_logs_every_hundredth() {
         assert!(should_log_accept_error(200));
+    }
+
+    #[test]
+    fn record_failure_logs_calls_1_100_and_200_of_250() {
+        let mut streak = 0u32;
+        let logged: Vec<u32> = (1..=250)
+            .filter(|_| record_failure(&mut streak))
+            .collect();
+        assert_eq!(logged.len(), 3);
     }
 
     #[test]
@@ -328,6 +342,7 @@ impl Server {
 
             log::debug!("Running accept thread");
             let mut consecutive_failures = 0u32;
+            let mut clone_failures = 0u32;
             while !inside_close_trigger.load(Relaxed) {
                 let client = match server.accept(timeouts) {
                     Ok(None) => {
@@ -358,16 +373,20 @@ impl Server {
                             ClientConnection::new(write_closable, read_closable, timeouts.header)
                         });
                         match connection {
-                            Ok(client) => client,
+                            Ok(client) => {
+                                clone_failures = 0;
+                                client
+                            }
                             Err(e) => {
-                                log::warn!("Dropping connection, socket clone failed: {}", e);
+                                if record_failure(&mut clone_failures) {
+                                    log::warn!("Dropping connection, socket clone failed: {}", e);
+                                }
                                 continue;
                             }
                         }
                     }
                     Err(e) => {
-                        consecutive_failures = consecutive_failures.saturating_add(1);
-                        if should_log_accept_error(consecutive_failures) {
+                        if record_failure(&mut consecutive_failures) {
                             log::warn!("Accept error, retrying: {}", e);
                         }
                         thread::sleep(ACCEPT_BACKOFF);
