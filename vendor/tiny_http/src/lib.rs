@@ -411,6 +411,8 @@ impl Server {
                             for rq in client {
                                 messages.push(rq.with_notify_sender(sender.clone()));
                                 if receiver.recv().is_err() {
+                                    // Defensive: cannot run while this loop's own `sender` is alive.
+                                    // Breaking drops the client iterator, which shuts down the read half.
                                     break;
                                 }
                             }
