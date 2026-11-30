@@ -7,7 +7,7 @@ use crate::workers_view::{lines_text, Span, Tone};
 use unicode_width::UnicodeWidthStr;
 
 const MODEL_TEXT: &str = "Stage:
-thread stage-output: unresolved, end with /thread merge or drop
+thread stage-output: unresolved, end with /thread close --merge|--drop
 s1 decision GUZ-1915: pick the /stage mockup to build
 s2 owed send the resize redraw note to the reviewer and link the before and after screenshots in the ticket
 s3 followup check the decay report after the next nap
@@ -236,7 +236,8 @@ fn a_thread_view_opens_with_the_thread_even_when_otherwise_empty() {
     );
 }
 
-const NARROW: &str = "Stage · thread stage-output · unresolved, end with /thread merge or drop
+const NARROW: &str =
+    "Stage · thread stage-output · unresolved, end with /thread close --merge|--drop
 
 Needs you
   ◆ s1  decision  GUZ-1915: pick the /stage mockup to build
@@ -292,14 +293,14 @@ fn view_lines_fit_the_width_and_wrap_with_a_hanging_indent() {
 
 #[test]
 fn the_thread_tail_moves_to_its_own_line_when_the_title_is_too_wide() {
-    let text = text_at(&sample_view(), 71);
+    let text = text_at(&sample_view(), 78);
     assert!(
         text.starts_with(
-            "Stage · thread stage-output\n  unresolved, end with /thread merge or drop\n\nNeeds you\n"
+            "Stage · thread stage-output\n  unresolved, end with /thread close --merge|--drop\n\nNeeds you\n"
         ),
         "{text}"
     );
-    assert!(text_at(&sample_view(), 72).starts_with(NARROW.lines().next().unwrap()));
+    assert!(text_at(&sample_view(), 79).starts_with(NARROW.lines().next().unwrap()));
 }
 
 #[test]
@@ -336,7 +337,7 @@ fn the_tones_follow_the_workers_view() {
     assert_eq!(tone_of(&lines, "Stage"), Tone::Name);
     assert_eq!(tone_of(&lines, "stage-output"), Tone::Name);
     assert_eq!(
-        tone_of(&lines, "unresolved, end with /thread merge or drop"),
+        tone_of(&lines, "unresolved, end with /thread close --merge|--drop"),
         Tone::Attention
     );
     assert_eq!(tone_of(&lines, "◆"), Tone::Attention);
