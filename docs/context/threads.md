@@ -119,6 +119,8 @@ Type it in a thread's chat. It works in every thread, also one opened with no fl
 - `--merge` or `--drop` replaces the stored choice. With no flag the stored choice stays; with nothing stored it is merge.
 - Give one flag at most. Both flags, a repeated flag, a name or another word prints the usage.
 - In main's chat it is refused with a usage hint. Over `--connect` it is not served.
+- While the thread has a live worker it is refused with the `/thread drop` line: `thread <name> has workers (<ids>); close them from thread <name>'s chat first.` An idle worker is live, and so is a live worker of another chat in this thread. An exited worker does not block. The chat stays, nothing is saved or written, and the line returns to the prompt. The check is needed because a chat exit stops its headless workers, so main's later merge or drop check would not see them.
+- Ctrl-D and Ctrl-C quit have no such check. Watches and schedules do not block a close.
 - It makes no model call, asks no question and writes no log row.
 - During a turn it waits in the queue and runs when the turn ends.
 - Unsent text (queued lines and the draft) is saved to the prompt history first. If that save fails, the close is cancelled and the chat stays; with a signal pending, ralph exits instead. If `thread.json` cannot be read or written, the chat stays and the line returns to the prompt.
