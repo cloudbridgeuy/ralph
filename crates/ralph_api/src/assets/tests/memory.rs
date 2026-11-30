@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-const APP_CSS_CLASSES: [&str; 21] = [
+const APP_CSS_CLASSES: [&str; 22] = [
     "g",
     "chev",
     "id",
@@ -23,6 +23,7 @@ const APP_CSS_CLASSES: [&str; 21] = [
     "icon",
     "config-head",
     "precedence",
+    "config-grid",
 ];
 
 fn memory_css() -> String {

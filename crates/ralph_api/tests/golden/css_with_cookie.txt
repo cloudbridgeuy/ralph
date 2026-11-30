@@ -359,6 +359,20 @@ r-kv dd.src.set {
   font-weight: 500;
 }
 
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 3ch;
+}
+
+.config-grid r-kv dt {
+  overflow-wrap: break-word;
+}
+
+.config-grid r-kv dd {
+  overflow-wrap: break-word;
+}
+
 .config-head {
   display: flex;
   justify-content: space-between;
@@ -1108,6 +1122,10 @@ r-tree r-error {
 }
 
 @media (max-width: 760px) {
+  .config-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   r-table.stackable thead {
     display: none;
   }

@@ -81,3 +81,43 @@ fn the_precedence_sits_at_the_right_in_12px_muted() {
     assert_declares(&css, ".config-head .precedence", "color: var(--r-muted);");
     assert_declares(&css, ".config-head .precedence", "font-size: 12px;");
 }
+
+#[test]
+fn the_sections_sit_in_a_two_column_grid_that_drops_to_one_at_760px() {
+    let css = css();
+    assert_declares(&css, ".config-grid", "display: grid;");
+    assert_declares(
+        &css,
+        ".config-grid",
+        "grid-template-columns: repeat(2, minmax(0, 1fr));",
+    );
+    let media = css
+        .find("@media (max-width: 760px) {")
+        .map(|at| &css[at..])
+        .unwrap();
+    assert!(media.contains("  .config-grid {\n    grid-template-columns: minmax(0, 1fr);\n  }"));
+}
+
+#[test]
+fn the_script_wraps_the_boxes_in_the_grid() {
+    let js = script();
+    let block = config_block(&js);
+    assert!(block.contains("class: \"config-grid\""));
+    assert!(block.contains("...boxes"));
+}
+
+#[test]
+fn a_long_value_wraps_after_commas_and_never_inside_a_token() {
+    let js = script();
+    let start = js.find("function commaChunks(text)").unwrap();
+    let body = &js[start..];
+    let body = &body[..body.find("\n}\n").unwrap()];
+    assert!(body.contains("text.split(\",\")"));
+    assert!(!body.contains("document"));
+    assert!(js.contains("el(\"wbr\")"));
+    assert!(config_block(&js).contains("configValue(row.value)"));
+    let css = css();
+    for selector in [".config-grid r-kv dd", ".config-grid r-kv dt"] {
+        assert_declares(&css, selector, "overflow-wrap: break-word;");
+    }
+}

@@ -745,6 +745,20 @@ function configFailure(error, retry) {
   return box;
 }
 
+function commaChunks(text) {
+  const parts = text.split(",");
+  return parts.map((part, at) => (at < parts.length - 1 ? part + "," : part));
+}
+
+function configValue(text) {
+  const span = el("span");
+  commaChunks(text).forEach((chunk, at) => {
+    if (at > 0) append(span, el("wbr"));
+    append(span, document.createTextNode(chunk));
+  });
+  return span;
+}
+
 const CONFIG_SOURCES = ["default", "global", "store", "env"];
 
 function configStatLine(rows) {
@@ -769,7 +783,7 @@ function drawConfig(main, data) {
     rows.forEach((row) => {
       const mark = row.redacted
         ? append(el("r-pill", null, { tone: "neutral", shape: "square", variant: "outline" }), el("span", "hidden"))
-        : el("span", row.value);
+        : configValue(row.value);
       const source = el("dd", row.source, { class: row.source === "default" ? "src" : "src own" });
       append(list, append(el("div"), el("dt", row.key), append(el("dd"), mark), source));
     });
@@ -782,7 +796,7 @@ function drawConfig(main, data) {
     );
   });
   const stats = el("p", configStatLine(data.rows), { class: "statline" });
-  main.replaceChildren(configHead(), stats, ...boxes);
+  main.replaceChildren(configHead(), stats, append(el("div", null, { class: "config-grid" }), ...boxes));
 }
 
 function listPill(text, tone) {
