@@ -4,9 +4,9 @@ Audit of the `ralph web` shell against the Vercel web interface guidelines. It l
 
 ## Source and method
 
-- Source: github.com/vercel-labs/web-interface-guidelines, file `command.md` (191 lines). Repo HEAD was `434b7f91364665f2f733b310ec54809bf8f37937`. The last commit of the file was `4ecfb9fb8d1d3b7009674869b3aaee2f904042e1` (2026-10-05).
+- Source: github.com/vercel-labs/web-interface-guidelines, file `command.md` (191 lines). The last commit of the file was dated 2026-10-05.
 - The file has 91 rules and 14 anti-patterns. Rule numbers below follow the order in that file.
-- Audited code: ralph web at `1b41299c`, the `origin/main` commit when the audit started.
+- Audited code: ralph web as on `origin/main` when the audit started (2026-11).
 - The file was fetched into `/tmp`. It was not kept and is not in the repo.
 - Code read: each rule was checked in the code, with file and line.
 - Measures: Marionette scripts in `/tmp`, not in the repo. They used a seeded neutral store and an isolated environment.
@@ -58,27 +58,27 @@ The catalogue was 3365 px wide at 1440 and 2660 px at 390. The cause was `r-kv[t
 
 ## Fixed in this ticket
 
-| Rules          | Finding                                         | Commit     |
-| -------------- | ----------------------------------------------- | ---------- |
-| 70, 71, 44     | Page overflow at narrow width: the nav wraps    | `b8cb1674` |
-| 70, 71, 44     | Catalogue width: key column capped              | `6574c34c` |
-| 9              | Skip link and a visually hidden page heading    | `323283d9` |
-| 62, 63, 83     | `touch-action`, tap highlight, `:active` states | `d12de4cb` |
-| 37             | Script spinner labels end with an ellipsis      | `f3b0513d` |
-| 37             | Server spinner labels end with an ellipsis      | `5a8da264` |
-| 78             | `translate="no"` on ids and commands            | `2c1efaaf` |
-| 43             | No mid-word breaks inside table cells           | `cea3f8b6` |
-| 70, 43         | Table state rows wrap inside the visible width  | `8bdfcce1` |
-| 62, 63         | Dead `role=button` selector removed             | `dc86d301` |
-| 62, 63, 83     | Tree buttons have a pressed state               | `53ba33ed` |
-| 8              | Script-built column headers have `scope=col`    | `11285d3c` |
-| 9              | Skip-link handler moved to `app.js`             | `4cc0b5e0` |
+| Rules          | Finding |
+| -------------- | ------- |
+| 70, 71, 44     | Page overflow at narrow width: the nav wraps |
+| 70, 71, 44     | Catalogue width: key column capped |
+| 9              | Skip link and a visually hidden page heading |
+| 62, 63, 83     | `touch-action`, tap highlight, `:active` states |
+| 37             | Script spinner labels end with an ellipsis |
+| 37             | Server spinner labels end with an ellipsis |
+| 78             | `translate="no"` on ids and commands |
+| 43             | No mid-word breaks inside table cells |
+| 70, 43         | Table state rows wrap inside the visible width |
+| 62, 63         | Dead `role=button` selector removed |
+| 62, 63, 83     | Tree buttons have a pressed state |
+| 8              | Script-built column headers have `scope=col` |
+| 9              | Skip-link handler moved to `app.js` |
 
 ## Product bugs found
 
 ### Closed and auto-merge threads showed "open"
 
-Fixed in `ac2dcd4e`. The red run had 4 failing tests. The run file was not kept.
+Fixed in the audit round. The red run had 4 failing tests. The run file was not kept.
 
 - Cause: `state_of` in `crates/ralph_server/src/chat/memory/threads.rs` dropped the `closed` and `auto` fields of the store.
 - The API now sends state `closed` for a closed thread. It also sends an `auto` field with `merge` or `drop`.
