@@ -81,7 +81,7 @@ pub struct Monitor {
     pub store: Store,
     pub store_dir: PathBuf,
     pub status: Mutex<Status>,
-    pub seen: Mutex<HashMap<String, ReportKind>>,
+    pub seen: Mutex<HashMap<WorkerId, ReportKind>>,
     pub active: Mutex<Option<HashSet<String>>>,
     pub recent_history_tokens: usize,
     pub worker_check_secs: Option<u64>,
@@ -310,21 +310,30 @@ impl Monitor {
         })
     }
 
-    fn post_check(&self, worker: String, text: String) -> bool {
-        let report = Report::check(&worker, &chrono::Utc::now().to_rfc3339(), text);
+    fn post_check(&self, worker: &WorkerId, text: String) -> bool {
+        let report = Report::check(worker, chrono::Utc::now(), text);
         let posted = self.inbox.post(&report, 0);
         let delivered = posted.is_ok();
-        warn_if_err(
-            posted,
-            format!("posting check for worker {}", report.worker),
-        );
+        warn_if_err(posted, format!("posting check for worker {worker}"));
         delivered
+    }
+
+    fn post_named_check(&self, name: &str, text: String) {
+        match WorkerId::parse(name) {
+            Ok(worker) => {
+                self.post_check(&worker, text);
+            }
+            Err(error) => warn_if_err(
+                Err::<(), _>(error),
+                format!("posting check for worker {name}"),
+            ),
+        }
     }
 
     fn post_alert(&self, post: AlertPost) {
         match post {
             AlertPost::Exit { worker, mark, text } => {
-                if self.post_check(worker.to_string(), text) {
+                if self.post_check(&worker, text) {
                     if mark == ExitMark::unmarked() {
                         self.record_unmarked_notice(&worker);
                     } else {
@@ -333,7 +342,7 @@ impl Monitor {
                 }
             }
             AlertPost::Other { workers, text } => {
-                self.post_check(joined_workers(&workers), text);
+                self.post_named_check(&joined_workers(&workers), text);
             }
         }
     }
@@ -426,7 +435,7 @@ impl Monitor {
                     format!("nudging worker {id}"),
                 ),
                 CheckAction::Inbox(id, text) => {
-                    self.post_check(id, text);
+                    self.post_named_check(&id, text);
                 }
             }
         }

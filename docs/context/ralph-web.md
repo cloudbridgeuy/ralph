@@ -179,13 +179,13 @@ The three memory routes read the chat store in `--store` (`thread=main`, the def
 
 | Answer | When |
 |--------|------|
-| 200 `{"store":"<name>","rows":[{"section","key","value","source","redacted"}]}` | the config loads; `store` is the last path component; `source` is `default`, `global`, `store` or `env` |
+| 200 `{"store":"<name>","rows":[{"section","key","value","source","redacted"}]}` | the config loads; `store` is the last path component only, not a path, with no parent directory; it is intended (the shell header shows it, GUZ-1816) and the token gates it, as for the other routes; `source` is `default`, `global`, `store` or `env` |
 | 404 `{"error":"store not found"}` | the store directory is missing |
 | 422 `{"error":"config invalid","why":"<text>"}` | the config has an error; `why` is always the fixed text ``config.toml has an error; run `ralph config check` ``, never the error text |
 | 500 `{"error":"config unavailable"}` | the file cannot be read or serialised |
 | other method | 405 with `Allow: GET` |
 
-Redaction: a row has `redacted: true` and no value when its key is on the redact list (shells, editor, file and directory paths, MCP servers, prompts, permission and sandbox keys), or when its key is not on the safe list and the value looks sensitive (a path, a URL, `@`, `key=` or `token=`). The rule is `crates/ralph_server/src/config/redact.rs`. The handler is `crates/ralph_api/src/config_api.rs`.
+Redaction: a row has `redacted: true` and its value is the text `[redacted]` when its key is on the redact list (shells, editor, file and directory paths, MCP servers, prompts, permission and sandbox keys), when its key is not on the safe list, or when a value or key segment fails its field rule. Every value is also checked for path shapes (`/`, `~`, any backslash, `%VAR%`, `$VAR`) and the markers `@`, `key=`, `token=`, `password=` and `secret=` (the `=` markers in any case). Loose fields (model, effort, harness, `chat.name`, `chat.edit_mode`, `chat.worker_base`, `changes.pager` and the like) use a charset allow-list. Each string, and each string in an array, is served only when every character is a letter, a digit or one of `.` `_` `:` `-`; the value has 64 characters or fewer; each piece between non-alphanumeric characters has 24 characters or fewer; no piece of 8 or more characters mixes letters and digits; and no run of hex-only pieces reaches 32 characters. Anything else is hidden, including spaces, quotes, `/`, `=`, `@`, `!`, `#` and non-ASCII characters. `web.font` and `mermaid.style.font_family*` also allow space, `,` and `"` (120 characters or fewer). `changes.diff_args` also allows `=`. The numeric settings `chat.reset_turns`, `chat.reset_tokens` and `chat.worker_quiet_secs` are number-only: text, arrays and tables are hidden. Tight fields must match a closed grammar: `theme.name` takes a name (letters, digits, spaces, `.`, parentheses and `-`, 40 characters or fewer), other `theme.*`, `mermaid.style.*` and `web.ansi_*` take a colour or a short word, `mermaid.style.palette` and `curve` take a short word, `workers.view` and `workers.pr_provider` take their enum words, `tickets.*` and `wire.prices.<name>` take the loose-field charset, and strings in `mermaid.style.config` must be a colour, a number or a short word. Names and words also pass the piece rules. Map keys use the same check as loose values: the charset, the 24-character piece cap, no mixed piece of 8 or more, and the hex-run cap of 32. This holds for keys under `theme.*`, `mermaid.style.colors.*`, `mermaid.style.config.*`, `wire.prices.*` and `tickets.*`, and for object keys inside values at any depth, also inside arrays. The part of a row key after that prefix counts as one string with its dots, and it has 64 characters or fewer; an empty segment fails. Each object key is not empty and has 64 characters or fewer. A key that fails redacts the row. A row that is not on the safe list also masks any key segment after the section and field name. Known limits: the allow-list hides shape, not meaning. A short secret that meets every cap can pass: a lowercase word, a name or word of 24 characters or fewer, a piece of fewer than 8 characters that mixes letters and digits, or such pieces joined by `.` `_` `:` `-` up to 64 characters. A piece of digits only passes up to 24 characters (a 24-digit piece is served), but two such pieces that reach 32 hex characters together are hidden. A UUID, or a hex string of 32 or more characters, is hidden even when it is not a secret. `theme.name` and the code-theme fields `theme.assistant.code`, `theme.agent.code` and the legacy `theme.agent` take the name grammar: 40 characters or fewer with spaces, so a short phrase such as `my pass hunter2` can pass. Font fields take letters, digits, `.` `_` `:` `-`, space, `,` and `"` up to 120 characters, with the piece caps. A JSON number in `mermaid.style.config` is served at any size, and a string of digits and `.` is served up to 12 characters. Inside `rgb()`, `rgba()`, `hsl()` and `hsla()` the digits, `.`, `%`, `,` and spaces have no length cap. Booleans and null are always safe, and numbers are safe except in a hidden field. A key with a sensitive segment redacts the row even under a safe prefix such as `wire.prices.`; the key of such a row is served as `[redacted-N]` in the same section, or under section `root` when the section itself is sensitive. N counts the masked rows of that section in output position. It shows no key text and no key length. The rows come in sorted key order, so the place of a masked row among the other rows still shows roughly where the hidden key sorts. The row count shows how many fields the hidden entries set. The rule is `crates/ralph_server/src/config/redact.rs`, with the field rules in `redact_shapes.rs` and `redact_shapes/charset.rs`. The handler is `crates/ralph_api/src/config_api.rs`.
 
 The shell shows the route as the sixth tab, `#/config`. It draws one `r-box` for each section, with the row count in the border. Each row is an `r-kv` line with the key, the value and the source as a pill (muted for `default`). A redacted row shows a muted `hidden` mark. No rows give an `r-empty` "No settings". A failed load gives an `r-error` "Config did not load" with the `why` text and a retry button. The contract is `crates/ralph_api/tests/config_screen_contract.rs`.
 
@@ -253,7 +253,7 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 
 - The server handles each request on its own thread. It runs at most 8 at the same time. The next one gets 503 at once.
 - An authorised `POST /api/render` can announce a body under the cap (by `Content-Length` or chunked) and never send it. That request keeps its slot until the read timeout below closes it. Any other request gets its answer without a body read.
-- tiny_http 0.12.0 runs one thread for each open connection: the accept loop in `Server::from_listener` hands each connection to `TaskPool::spawn`, which starts a new thread when none is free (`lib.rs:323`, `util/task_pool.rs:69-76`). An admitted stalled request costs two threads: the tiny_http connection thread and the handler thread that holds the slot. Past 8 requests in progress, a stalled request costs the connection thread and a thread that sends the 503. All of these threads end when the client closes the socket or a timeout fires.
+- tiny_http 0.12.0 runs one thread for each open connection: the accept loop in `Server::from_listener` hands each connection to `TaskPool::spawn`, which starts a new thread when none is free (`lib.rs:380`, `util/task_pool.rs:69-76`). An admitted stalled request costs two threads: the tiny_http connection thread and the handler thread that holds the slot. Past 8 requests in progress, a stalled request costs the connection thread and a thread that sends the 503. All of these threads end when the client closes the socket or a timeout fires.
 - The server reads a request body up to 256 KiB, and only for an authorised `POST /api/render`. It checks Host and token on the headers first. A request that fails a check, or that targets another path, gets its answer without a body read, so `Expect: 100-continue` gets no `100 Continue`. A `Content-Length` over the cap gets 413 `{"error":"too large"}` at once, without a body read, on every route and method, before the Host and token checks. The bytes read are checked again against the cap. The 413 comes after the 503 check and before the 403 and 401 checks, so it leaks nothing about auth. 
 - Each connection has a 10 s read timeout and a 10 s write timeout (`Limits` in `server.rs`). They come from the vendored tiny_http `Timeouts` (`vendor/tiny_http`). They apply to loopback too. A stalled request body is closed by the read timeout.
 - After a rejected request (401, 403 or 413), the handler thread drains the unread body. It releases the handler slot first, after the response is written and flushed (`Request::respond_then` in the vendored tiny_http). The drain stops after 64 KiB or 2 s since it started. It checks both between reads. The drain can run for about 12 s (2 s plus one 10 s read), but it holds no slot.
@@ -261,7 +261,7 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 - The server stops reading headers 10 s after the first request-line byte (`Limits.header`). The client gets 408 and a close. This applies to loopback too. Keep-alive idle time before the first byte does not count. The deadline is checked only after a byte arrives, so the real bound is the 10 s header deadline plus one 10 s read timeout, about 20 s.
 - Known limit: a drain that stops early leaves the connection open (keep-alive). tiny_http drops a `Connection` header set on a response and does not close on it. The leftover body bytes can be parsed as the next request on that connection. Garbage gets a 400 and a close. A crafted body is routed and authenticated like any request, so it gives no auth bypass.
 - Per-peer cap: a peer IP can have at most 2 draining rejected requests at a time. These are 401, 403, 413, and the 503 from the 8-request cap. The 8-request 503 is counted before routing. A peer whose request gets this 503 is counted, even if the request would have passed authentication. A count lasts until the response is written and the body drain ends. A further rejected request from that peer gets 503 `{"error":"busy"}`. This applies to the 8-request 503 too. The server closes that connection with no body drain, and the request is not counted. It holds no thread and no count after the write. A routed request that is not rejected (any status other than 401, 403 and 413) is never counted and never refused. A tailnet device has a 100.x IPv4 address and an `fd7a:` IPv6 address. The cap counts per IP address, so one device can have 4 draining rejected requests. The cap is in `admit.rs` and `server.rs`.
-- A false 503 can happen. A request under the cap can see one extra count for a moment. This happens while a request over the cap from the same peer is closed, because the closing request is entered in the count before it is dropped.
+- Every accept error (for example `EMFILE`, `ENFILE`, `ENOMEM`, `ENOBUFS` or `ConnectionAborted`) waits 50 ms and retries. A good accept resets the count. The accept thread ends only on close. The log is throttled: it shows the first error of a streak and every 100th. Connections wait in the kernel backlog meanwhile. A connection whose `set_timeouts` or socket clone fails after accept is dropped alone.
 - Loopback peers (127.0.0.0/8, `::1`, and IPv4-mapped loopback) and requests with no peer address are exempt from the per-peer cap. Their drain threads have no cap. The 8 slots no longer bound them, because the slot is released before the drain. Every drain runs in the `run_off_loop` thread of its request, not in the accept loop, for up to about 12 s. This includes the 8-request 503. Residual risk: no total thread cap exists. A tailnet peer can hold at most 4 draining rejected requests per device. A loopback peer has no limit.
 - The close after a closing 503 is `Request::respond_and_close` in the vendored tiny_http. It shuts down the socket after the write. If the client is still sending, the close can send a TCP reset. The client may then see the reset and not the 503.
 - A stalled request never blocks the stop check.
@@ -426,3 +426,91 @@ Worker state comes from the marker files, in this order: `gone`, `blocked`, `wai
 An unreadable or corrupt record is skipped and the good rows are returned. The readers decide this. `GET /api/schedules` and `GET /api/watches` use `ScheduleStore::read_all` and `WatchStore::read_all`, which never write: a corrupt file stays on disk. The chat uses the `load_all` readers, which still delete a corrupt record. The readers warn on stderr only, never in the body. There is no 500 for these routes, because the readers return no error.
 
 The shell shows the routes as tabs 3 to 5: `#/workers`, `#/schedules` and `#/watches`; config is tab 6 and Catalogue is tab 7. Each screen is an `r-table`. State, status, kind and late cells are `r-pill` marks. Workers use the `tone` from the API. Schedules: `pending` is `info`, `running` is `ok`, `proposed` is `neutral`, and a late task has a `bad` pill. Watches: `normal` is `neutral` and `persistent` is `accent`. An empty list gives an `r-empty` ("No live workers", "No scheduled tasks" or "No active watches"). A failed load gives an `r-error` with a retry button. There is no live refresh. The contracts are `crates/ralph_api/tests/lists_contract.rs` and `lists_screen_contract.rs`.
+
+## Screenshot check (shots)
+
+`cargo xtask shots` takes screenshots of the shell and compares them with approved baselines. It runs on one machine, by hand. It is not in CI. No `cargo test` starts a browser or a server. The code is in `xtask/src/shots/`.
+
+Subcommands:
+
+- `list [--screen S] [--theme T]` prints the shot names. It runs nothing.
+- `diff <BASELINE> <CURRENT> [--out diff.png] [--tolerance 8]` compares two PNG files and writes a diff image. It fails on a size mismatch.
+- `compare --baseline D --current D --out D [--tolerance 8]` compares two folders of PNG files. It writes `<out>/report.md` and `<out>/diff/<name>.png` for each changed shot. It prints the report. It exits with an error when the folders are not clean.
+- `approve --baseline D --current D (<NAMES>... | --all)` copies the named shots from current to baseline. It fails with no names and no `--all`, and for a name that is not in current. `--all` approves only the listed shots (the 26 names of the matrix). It prints a `skipped` note for each other file in current and does not copy it. It copies nothing and fails when a listed shot is missing from current. The error names the missing shots.
+- `seed --out <DIR>` writes the fixture store (see below).
+- `run` and `check` write the name of each shot that times out waiting for ready to `<current>/.timed-out` as it times out, one name per line, so a later error cannot leave a timed-out PNG unmarked. The file is not a PNG, so the stale and `png_names` logic ignores it. A capture with no timeouts removes the file. A partial `--screen` or `--theme` run replaces the entries inside its selection and keeps the others. `approve --all` copies nothing and fails, naming the shots, when it would approve a shot listed in that file. `approve <NAME>` of a listed shot is allowed and prints a warning.
+- `run [--root D] [--ralph PATH] [--firefox PATH] [--screen S] [--theme T]` captures the shots into `<root>/current`. Defaults: root `~/.local/share/ralph-shots`, ralph `target/debug/ralph` under the workspace root (not the current directory) or, when `CARGO_TARGET_DIR` is set and not empty, `<CARGO_TARGET_DIR>/debug/ralph` (a relative value resolves against the current directory, as Cargo does; `build.target-dir` in a cargo config is not read, so pass `--ralph <PATH>` in that case), Firefox `/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox`.
+- `check` takes the same flags as `run` and `--tolerance 8`. It runs, then compares `<root>/baseline` with `<root>/current` into `<root>/report`.
+
+### Fixture store
+
+`shots seed` writes a store of neutral, made-up data. Every time derives from one pinned instant, `2026-03-02T12:00:00Z`, so two seeds give equal stores. It refuses an `--out` folder that has any entry. Pass a missing or empty folder. `run` seeds a temporary store and starts `ralph web --store <it> --port 0` on it. Each screen gets:
+
+- Memory: 40 log entries on 20 topics and 6 summary nodes.
+- Threads: 5 threads, one in each state (open, parked, merged, closed, auto-merge).
+- Workers: 8 workers, one in each state (running, background, idle, failed, blocked, waiting, unreported, gone).
+- Schedules: 8 tasks, one of each kind.
+- Watches: 4 watches (plain, timeout, wake, persistent).
+- Config: a `config.toml` with the `tokyo-night` theme, `wrap_width = 100` and `cell_output_limit = 40`.
+- Catalogue: no store data.
+
+The threads screen prints relative times (`4s ago`, `269d ago`) that depend on the wall clock. Before each capture, the browser step rewrites every text node in `#main` that matches `<digits><unit> ago` to `--`, waits one settle, and rewrites again. The threads screen has no refresh timer. The code is `xtask/src/shots/mask.rs`. Other screens have no relative times.
+
+### Server environment
+
+The `ralph web` child starts with `env_clear`, so nothing from the caller reaches it except two values. The child gets only these variables:
+
+- `PATH` and `TMPDIR`, copied from the caller when set.
+- `HOME`, set to `home` in the temporary directory.
+- `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME`, set to `config`, `data` and `cache` under that `home`.
+- `RALPH_CONFIG_DIR`, set to `config/ralph` under that `home`.
+
+No `RALPH_*` variable (except `RALPH_CONFIG_DIR`) and no `NO_COLOR` from the caller reach the server. The config screen shows no value from the real global config. The working directory is `cwd` in the temporary directory.
+
+### Partial runs
+
+`--screen` and `--theme` limit `run` and `check` to the matching shots. A partial `run` deletes and replaces only the PNG files of the selected shots in `<root>/current`. It leaves other files there. `check --screen S` compares only the selected names in baseline and current. Shots outside the selection are not listed as New or Missing. `check --screen S` also removes the diff images of shots outside the selection.
+
+### Baselines
+
+The root is `~/.local/share/ralph-shots/` and lies outside the repo. It holds three folders: `baseline` (approved), `current` (the last run) and `report`. The matrix has 26 PNG files: six screens (memory, threads, workers, schedules, watches, config) in two themes (dark, light) and two widths (1440 and 390), plus `catalogue-1440.png` and `catalogue-390.png`. Names are `<screen>-<theme>-<width>.png` and `catalogue-<width>.png`. The catalogue has no theme in its name and is taken in the dark theme. The window is 1200 px high.
+
+### Browser
+
+The browser is Firefox Developer Edition. `run` starts it headless with `--marionette` and drives it over the built-in Marionette socket. The tool needs no geckodriver.
+
+- There is one Firefox session for each theme. Each session gets its own profile whose `user.js` sets `layout.css.prefers-color-scheme.content-override` (0 dark, 1 light) and `marionette.port` set to `0`. Firefox picks the port and writes it to `MarionetteActivePort` in the profile. The tool reads the port from that file. The run stops with an error if the browser does not report the expected scheme.
+- For each shot the window is resized, the page goes to `about:blank`, then to the screen URL. The first navigation of a session carries the per-run token.
+- Ready wait: a screen is ready when `document.readyState` is `complete`, there is no `.r-spinner`, and `#main` has child nodes. The catalogue is ready at `readyState` `complete`. The wait polls every 100 ms for up to 10 s, then settles 250 ms and takes the shot.
+- The profile is quiet. Telemetry, update checks, first-run and welcome pages, safe browsing and prefetch are off. `ui.useOverlayScrollbars` is `0`, so shots show classic scrollbars and not overlay scrollbars.
+- Timeouts: the listen line from `ralph web` must arrive within 30 s. The connect and the hello each have a 10 s limit. Each later Marionette read and write has a 60 s limit.
+- Launch retries: `run` tries to launch Firefox up to 3 times for each theme. It retries when Firefox exits early, when the connect times out, when the hello is bad, when the connection is lost, and when the Marionette `NewSession` or the first navigation fails. It stops with an error after the third failure and lists the reason of each attempt.
+- `--theme` does not change the catalogue. The catalogue has no theme in its name, so it is still captured in the dark session.
+- Before `run` stops Firefox, it sends `DeleteSession` to end the Marionette session. Then it kills the process.
+- Printed errors hide the per-run token. Each `token=<value>` shows as `token=<redacted>`.
+- A shot that never became ready is still saved. `run` prints `timed out waiting for ready:` and the names. Treat a name in that list as suspect: the PNG may show a spinner.
+
+### Diff rule
+
+A pixel is changed when any channel differs by more than 8 (of 255). A shot is changed when more than 0.1% of its pixels changed. A size mismatch counts as changed. The diff image dims unchanged pixels and paints changed pixels red. The report lists Changed, New (in current only), Missing (in baseline only) and Unchanged. Only an empty Changed, New and Missing list is clean.
+
+### Human approval
+
+1. Run `cargo xtask shots check`.
+2. Open `~/.local/share/ralph-shots/report/report.md` and the PNG files in `report/diff/`. Look at the current shot as well.
+3. If a change is wanted, run `cargo xtask shots approve --baseline ~/.local/share/ralph-shots/baseline --current ~/.local/share/ralph-shots/current <NAMES>` or add `--all`.
+
+Never approve with `--all` before you read the report.
+
+### Rebuild a baseline from scratch
+
+1. Run `cargo build -p ralph`.
+2. Run `cargo xtask shots run`.
+3. Review each PNG in `~/.local/share/ralph-shots/current`.
+4. Approve with the `approve --all` form above.
+
+### Limits
+
+- Baselines are valid on the machine that made them. Fonts and anti-aliasing differ between machines and cause noise above the threshold. Rebuild the baseline on a new machine.
+- At 390 px the shell overflows. The full-page shots are wider than 390 px.
+- The tool needs a built ralph and an installed Firefox Developer Edition. It does not check the version of either.

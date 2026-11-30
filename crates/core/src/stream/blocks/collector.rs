@@ -21,6 +21,7 @@ use super::Files;
 pub struct StreamCollector {
     events: Vec<StreamEvent>,
     chunk_buffer: StreamingChunkBuffer,
+    streamed_len: usize,
     current_message_id: Option<String>,
     collected_chunks: Vec<ParsedChunk>,
     parse_errors: Vec<(String, String)>,
@@ -59,6 +60,7 @@ impl StreamCollector {
         Self {
             events: Vec::new(),
             chunk_buffer: StreamingChunkBuffer::with_prose_threshold(usize::MAX),
+            streamed_len: 0,
             current_message_id: None,
             collected_chunks: Vec::new(),
             parse_errors: Vec::new(),
@@ -77,7 +79,7 @@ impl StreamCollector {
             return Vec::new();
         }
         match parse_stream_line(trimmed) {
-            ParsedLine::Event(event) => self.handle_event(event, files),
+            ParsedLine::Event(event) => self.process_event(event, files),
             ParsedLine::Empty => Vec::new(),
             ParsedLine::Error { line: _, error } => {
                 self.parse_errors.push((trimmed.to_string(), error));
@@ -125,7 +127,7 @@ impl StreamCollector {
         self.pending_snapshots.len()
     }
 
-    fn handle_event(&mut self, event: StreamEvent, files: &dyn Files) -> Vec<OutputBlock> {
+    pub fn process_event(&mut self, event: StreamEvent, files: &dyn Files) -> Vec<OutputBlock> {
         let mut out = Vec::new();
 
         match &event {
@@ -237,9 +239,53 @@ impl StreamCollector {
         blocks
     }
 
-    fn flush_pending_chunks(&mut self, files: &dyn Files) -> Vec<OutputBlock> {
+    pub fn flush_streamed(&mut self, files: &dyn Files) -> Vec<OutputBlock> {
+        let chunks = self.chunk_buffer.finish();
+        let shown = self.emit_chunks(chunks, files);
+        for block in self.output_blocks.split_off(self.streamed_len) {
+            self.append_streamed(block);
+        }
+        self.streamed_len = self.output_blocks.len();
+        shown.into_iter().filter_map(trim_streamed).collect()
+    }
+
+    fn append_streamed(&mut self, mut block: OutputBlock) {
+        if let Some(prev) = self.output_blocks.last_mut().and_then(prose_mut) {
+            match prose_mut(&mut block) {
+                Some(next) => return prev.push_str(next),
+                None => prev.truncate(prev.trim_end_matches('\n').len()),
+            }
+        } else if let Some(next) = prose_mut(&mut block) {
+            *next = next.trim_start_matches('\n').to_string();
+            if next.is_empty() {
+                return;
+            }
+        }
+        self.output_blocks.push(block);
+    }
+
+    pub fn flush_pending_chunks(&mut self, files: &dyn Files) -> Vec<OutputBlock> {
         let chunks = self.chunk_buffer.finish();
         self.emit_chunks(chunks, files)
+    }
+}
+
+fn prose_mut(block: &mut OutputBlock) -> Option<&mut String> {
+    match block {
+        OutputBlock::Text(text) if text.chunk.chunk_type == ChunkType::Prose => {
+            Some(&mut text.chunk.content)
+        }
+        _ => None,
+    }
+}
+
+fn trim_streamed(block: OutputBlock) -> Option<OutputBlock> {
+    match block {
+        OutputBlock::Text(mut text) if text.chunk.chunk_type == ChunkType::Prose => {
+            text.chunk.content = text.chunk.content.trim_matches('\n').to_string();
+            (!text.chunk.content.is_empty()).then_some(OutputBlock::Text(text))
+        }
+        other => Some(other),
     }
 }
 
@@ -276,6 +322,68 @@ mod tests {
 
     fn feed(collector: &mut StreamCollector, files: &FakeFiles, line: &str) -> Vec<OutputBlock> {
         collector.process_line(line, files)
+    }
+
+    #[test]
+    fn agy_events_render_like_claude_lines() {
+        use crate::worker::{agy_stream_events, AgyEvent, AgyUsage, StopReason};
+        use serde_json::json;
+
+        let updates = [
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Reading it.\n"}}),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "Read", "rawInput": {"file_path": "a.rs"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "rawOutput": {"output": "fn main() {}"}}),
+        ];
+        let usage = AgyUsage {
+            total: 150,
+            input: 120,
+            output: 30,
+            read: Some(30),
+            write: None,
+            thought: None,
+        };
+        let files = FakeFiles(HashMap::new());
+
+        let mut agy = StreamCollector::new(true, VerboseToolsConfig::default());
+        let mut agy_blocks = Vec::new();
+        let done = AgyEvent::Done {
+            stop_reason: StopReason::EndTurn,
+            usage: Some(&usage),
+        };
+        let events = updates
+            .iter()
+            .flat_map(|update| agy_stream_events(&AgyEvent::Update(update)))
+            .chain(agy_stream_events(&done));
+        for event in events {
+            agy_blocks.extend(agy.process_event(event, &files));
+        }
+        let (flushed, agy_result) = agy.finish(&files);
+        agy_blocks.extend(flushed);
+
+        let lines = [
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Reading it.\n"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.rs"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"fn main() {}","is_error":false}]}}"#,
+            r#"{"type":"result","subtype":"success","terminal_reason":"end_turn","usage":{"input_tokens":90,"output_tokens":30,"cache_read_input_tokens":30,"cache_creation_input_tokens":0}}"#,
+        ];
+        let mut claude = StreamCollector::new(true, VerboseToolsConfig::default());
+        let mut claude_blocks = Vec::new();
+        for line in lines {
+            claude_blocks.extend(feed(&mut claude, &files, line));
+        }
+        let (flushed, claude_result) = claude.finish(&files);
+        claude_blocks.extend(flushed);
+
+        assert!(!agy_blocks.is_empty());
+        assert_eq!(format!("{agy_blocks:?}"), format!("{claude_blocks:?}"));
+        assert_eq!(agy_result.costs.cost_usd, None);
+        let usage = agy_result.costs.usage.unwrap();
+        assert_eq!(usage.cache_read_input_tokens, Some(30));
+        assert_eq!(usage.input_tokens, 90);
+        assert_eq!(
+            agy_result.costs.terminal_reason,
+            claude_result.costs.terminal_reason
+        );
     }
 
     #[test]
@@ -346,5 +454,89 @@ mod tests {
         );
 
         assert!(blocks.contains(&OutputBlock::Separator), "{blocks:?}");
+    }
+
+    fn agy_reply(chunks: &[&str]) -> String {
+        use crate::worker::{AgyEvent, AgyStream, StopReason};
+        use serde_json::json;
+
+        let files = FakeFiles(HashMap::new());
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        let mut stream = AgyStream::default();
+        let done = AgyEvent::Done {
+            stop_reason: StopReason::EndTurn,
+            usage: None,
+        };
+        let updates: Vec<_> = chunks
+            .iter()
+            .map(|text| json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}))
+            .collect();
+        let events = updates
+            .iter()
+            .map(AgyEvent::Update)
+            .chain(std::iter::once(done));
+        for event in events {
+            for stream_event in stream.events(&event) {
+                collector.process_event(stream_event, &files);
+            }
+            collector.flush_streamed(&files);
+        }
+        let (_, result) = collector.finish(&files);
+
+        super::super::output_block::extract_response_text(&result.output_blocks).unwrap()
+    }
+
+    #[test]
+    fn agy_lines_are_shown_before_the_turn_ends() {
+        use crate::worker::{AgyEvent, AgyStream};
+        use serde_json::json;
+
+        let files = FakeFiles(HashMap::new());
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        let mut stream = AgyStream::default();
+        let shown: Vec<_> = ["1. first story.\n", "2. second", " story.\n3. third"]
+            .iter()
+            .map(|text| json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}))
+            .flat_map(|update| {
+                let mut blocks: Vec<_> = stream
+                    .events(&AgyEvent::Update(&update))
+                    .into_iter()
+                    .flat_map(|event| collector.process_event(event, &files))
+                    .collect();
+                blocks.extend(collector.flush_streamed(&files));
+                blocks
+            })
+            .collect();
+        let text = super::super::output_block::extract_response_text(&shown).unwrap();
+        assert!(text.contains("2. second story."), "{text}");
+        assert!(!text.contains("3. third"), "{text}");
+    }
+
+    #[test]
+    fn agy_multi_line_reply_is_stored_as_the_raw_text() {
+        let raw = "Intro line.\n\nSecond paragraph\nstill second.\n\n- one\n- two\n\n```rust\nfn a() {}\n\nfn b() {}\n```\n\nDone.";
+        let chunks: Vec<String> = raw
+            .chars()
+            .collect::<Vec<_>>()
+            .chunks(7)
+            .map(|piece| piece.iter().collect())
+            .collect();
+        let refs: Vec<&str> = chunks.iter().map(String::as_str).collect();
+        assert_eq!(agy_reply(&refs), raw);
+    }
+
+    #[test]
+    fn agy_chunks_split_at_a_token_boundary_join_without_a_newline() {
+        assert_eq!(agy_reply(&["PING-", "1"]), "PING-1");
+    }
+
+    #[test]
+    fn agy_chunks_split_mid_word_join_without_a_newline() {
+        assert_eq!(agy_reply(&["inter", "rupt now"]), "interrupt now");
+    }
+
+    #[test]
+    fn agy_chunks_read_the_same_as_one_chunk() {
+        assert_eq!(agy_reply(&["a\nb", "\n\nc"]), agy_reply(&["a\nb\n\nc"]));
     }
 }

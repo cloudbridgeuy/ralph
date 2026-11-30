@@ -121,7 +121,7 @@ impl Inbox {
 
     fn log_report(&self, report: &Report, status: ReportStatus, seq: u64) {
         let store = self.dir.parent().unwrap_or(Path::new("."));
-        outcome_log::record(store, &report.worker, |key| {
+        outcome_log::record(store, &report.from.to_string(), |key| {
             report_event(&ReportFacts {
                 key,
                 status,
@@ -407,6 +407,7 @@ pub fn run_stdio_server(
     input: impl BufRead,
     mut output: impl Write,
 ) -> io::Result<()> {
+    let worker_id = WorkerId::parse(worker).map_err(io::Error::other)?;
     let mut seq = 0;
     for line in input.lines() {
         let line = line?;
@@ -448,8 +449,8 @@ pub fn run_stdio_server(
                 }
                 seq += 1;
                 let report = Report::from_worker(
-                    worker,
-                    &chrono::Utc::now().to_rfc3339(),
+                    &worker_id,
+                    chrono::Utc::now(),
                     status,
                     changes.map_or(text.clone(), |changes| changes.attach_to(&text)),
                 );

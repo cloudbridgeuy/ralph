@@ -636,10 +636,10 @@ fn ready_is_covered(
         || resumable.iter().any(|session| session == id)
 }
 
-pub fn latest_states(reports: &[Report]) -> HashMap<String, ReportKind> {
+pub fn latest_states(reports: &[Report]) -> HashMap<WorkerId, ReportKind> {
     reports
         .iter()
-        .map(|r| (r.worker.clone(), r.status))
+        .filter_map(|r| r.from.worker().map(|id| (id.clone(), r.status)))
         .collect()
 }
 
@@ -659,7 +659,7 @@ pub fn reported_state(id: &str, states: &[WorkerState]) -> Option<RowState> {
 
 pub fn worker_states(
     listed: &[Listed],
-    seen: &HashMap<String, ReportKind>,
+    seen: &HashMap<WorkerId, ReportKind>,
     sent: &HashSet<String>,
     active: Option<&HashSet<String>>,
     blocked: &HashSet<String>,
@@ -668,15 +668,15 @@ pub fn worker_states(
         .iter()
         .map(|entry| {
             let id = entry.id();
-            let reported = seen
-                .get(id)
-                .copied()
-                .filter(|status| !superseded(*status, sent.contains(id)));
             let state = match entry.worker() {
-                Some(worker) => worker_state(worker, blocked.contains(id), reported, active),
-                None => RowState::Live(
-                    reported.map_or(WorkerActivity::Running, WorkerActivity::Reported),
-                ),
+                Some(worker) => {
+                    let reported = seen
+                        .get(id)
+                        .copied()
+                        .filter(|status| !superseded(*status, sent.contains(id)));
+                    worker_state(worker, blocked.contains(id), reported, active)
+                }
+                None => RowState::Live(WorkerActivity::Running),
             };
             WorkerState {
                 id: id.to_string(),
@@ -770,3 +770,5 @@ mod rerender_tests;
 mod tests;
 #[cfg(test)]
 mod thread_route_tests;
+#[cfg(test)]
+mod worker_state_tests;

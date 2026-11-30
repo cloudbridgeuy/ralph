@@ -1,11 +1,11 @@
 use super::*;
-use ralph_core::chat_local::notice_record;
 use ralph_core::chat_memory::{Role, Trigger};
 use ralph_core::chat_send_it::{
     plan_hash, write_run, Action, Awaiting, Limits, Refusal, Seen, StepResult, Trust, VerifyMode,
 };
 use ralph_core::chat_socket::SocketRequest;
 use ralph_core::watch::WatchOutcome;
+use ralph_core::{chat_local::notice_record, worker::ClaudeMode};
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::send_it::{Screen, NOT_PROPOSED, NO_RUN};
 use ralph_server::chat::session::{Emit, Event};
@@ -339,7 +339,7 @@ fn ended() -> Ended<'static> {
         step_result: None,
         drained: &[],
         unread: &[],
-        answered: &[],
+        answered: Box::leak(Box::default()),
         watched: None,
         refused: None,
     }
@@ -395,7 +395,7 @@ fn the_next_tick_takes_the_recorded_step_result_once() {
 fn shared(dir: &Path, send_it: SendIt) -> Shared {
     Shared {
         store: Store::new(dir.to_path_buf()),
-        workers: Workers::new("/s".into(), "/bin/ralph".into(), "auto".into(), None),
+        workers: Workers::new("/s".into(), "/bin/ralph".into(), ClaudeMode::Auto, None),
         send_it,
         watches: watches(dir),
         inbox: Arc::new(Inbox::new(dir.join("inbox"))),
@@ -462,8 +462,8 @@ fn the_next_tick_takes_the_answered_workers_once() {
         watched: None,
     };
     let flagged = [ralph_core::worker::Report::from_worker(
-        "E1",
-        "2026-01-01T00:00:00Z",
+        &ralph_core::worker::WorkerId::parse("E1").unwrap(),
+        "2026-01-01T00:00:00Z".parse().unwrap(),
         ralph_core::worker::ReportStatus::Question,
         "q".to_string(),
     )];
@@ -471,7 +471,7 @@ fn the_next_tick_takes_the_answered_workers_once() {
         drained: &flagged,
         ..ended()
     };
-    send_it.answer("E1".to_string());
+    send_it.answer(ralph_core::worker::Sender::parse("E1").unwrap());
     assert_eq!(
         tick(&send_it, &active, with_question()).next,
         Next::Check("cargo xtask lint".to_string())
@@ -670,7 +670,7 @@ fn go_on_a_stopped_worker_step_skips_it_once_the_worker_reported_done() {
     go(&send_it, Some(&hash), true);
     send_it.release(&hash, Some(1)).unwrap();
     let done = ralph_core::worker::ReportKind::parse("done").unwrap();
-    let last = [("GUZ-1".to_string(), done)].into();
+    let last = [(ralph_core::worker::WorkerId::parse("GUZ-1").unwrap(), done)].into();
     let seen = Seen {
         last: &last,
         running: &[],
@@ -847,7 +847,7 @@ fn a_settled_check_logs_its_notice_once_and_before_its_met_line() {
     send_it.propose(&args).unwrap();
     let hash = send_it.status(80).shown.unwrap();
     let mut driving = go(&send_it, Some(&hash), true).1.unwrap().driving;
-    driving.awaiting = Awaiting::Report("watch:send-it-1".to_string());
+    driving.awaiting = Awaiting::check(0);
     driving.progress.verify = VerifyMode::Observe;
     driving.progress.verifying = true;
     let mut sending = Some(Active {
@@ -883,7 +883,7 @@ fn a_settled_last_check_logs_only_the_done_notice() {
     send_it.propose(&plan_args()).unwrap();
     let hash = send_it.status(80).shown.unwrap();
     let mut driving = go(&send_it, Some(&hash), true).1.unwrap().driving;
-    driving.awaiting = Awaiting::Report("watch:send-it-1".to_string());
+    driving.awaiting = Awaiting::check(0);
     driving.progress.verify = VerifyMode::Observe;
     driving.progress.verifying = true;
     let mut sending = Some(Active {

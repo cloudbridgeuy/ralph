@@ -53,8 +53,8 @@ mod tests {
 
     fn done_report() -> Report {
         Report::from_worker(
-            "sched-a",
-            "2026-01-01T09:50:00Z",
+            &WorkerId::parse("sched-a").unwrap(),
+            chrono::DateTime::UNIX_EPOCH,
             ralph_core::worker::ReportStatus::Done,
             "t".to_string(),
         )
