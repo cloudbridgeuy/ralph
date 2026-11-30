@@ -744,7 +744,7 @@ function configFailure(error, retry) {
 }
 
 function commaChunks(text) {
-  const parts = text.split(",");
+  const parts = (text === null || text === undefined ? "" : String(text)).split(",");
   return parts.map((part, at) => (at < parts.length - 1 ? part + "," : part));
 }
 

@@ -116,7 +116,7 @@ fn a_long_value_wraps_after_commas_and_never_inside_a_token() {
     let start = js.find("function commaChunks(text)").unwrap();
     let body = &js[start..];
     let body = &body[..body.find("\n}\n").unwrap()];
-    assert!(body.contains("text.split(\",\")"));
+    assert!(body.contains(".split(\",\")"));
     assert!(!body.contains("document"));
     assert!(js.contains("el(\"wbr\")"));
     assert!(config_block(&js).contains("configValue(row.value)"));
@@ -150,4 +150,13 @@ fn the_failure_has_a_status_pill_the_title_why_retry_and_the_check_chip() {
         assert!(block.contains(needle), "{needle}");
     }
     assert!(!js.contains("Fix config.toml"));
+}
+
+#[test]
+fn a_non_string_value_still_draws() {
+    let js = script();
+    let body = function_block(&js, "commaChunks");
+    assert!(body.contains("text === null || text === undefined ? \"\" : String(text)"));
+    assert!(body.contains(".split(\",\")"));
+    assert!(!body.contains("text.split"));
 }
