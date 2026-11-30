@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-const APP_CSS_CLASSES: [&str; 19] = [
+const APP_CSS_CLASSES: [&str; 22] = [
     "g",
     "chev",
     "id",
@@ -21,6 +21,9 @@ const APP_CSS_CLASSES: [&str; 19] = [
     "next",
     "btn",
     "icon",
+    "config-head",
+    "precedence",
+    "config-grid",
 ];
 
 fn memory_css() -> String {
@@ -324,9 +327,27 @@ fn the_no_summary_text_is_muted_plain_text() {
 #[test]
 fn the_entries_table_keeps_every_cell_but_the_text_on_one_line() {
     let css = memory_css();
-    let cells = "r-table.stackable td:not(.clip)";
+    let cells = "r-table.stackable tr:not(.full) > td:not(.clip)";
     assert_declares(&css, cells, "white-space: nowrap;");
     assert_declares(&css, cells, "overflow-wrap: normal;");
+}
+
+#[test]
+fn the_opened_entry_text_wraps_while_closed_rows_stay_on_one_line() {
+    let app = css();
+    assert_declares(
+        &app,
+        "r-table.stackable tr:not(.full) > td:not(.clip)",
+        "white-space: nowrap;",
+    );
+    let opened = "r-table tr.full > td";
+    assert_declares(&app, opened, "white-space: normal;");
+    assert_declares(&app, opened, "overflow-wrap: anywhere;");
+    assert_declares(&app, "r-table .clip", "white-space: nowrap;");
+    assert_declares(&app, "r-table .clip", "text-overflow: ellipsis;");
+    assert!(!app.contains("r-table.stackable td:not(.clip)"));
+    assert_declares(&app, "r-code pre", "white-space: pre;");
+    assert_declares(&app, "r-code pre", "overflow-wrap: normal;");
 }
 
 #[test]

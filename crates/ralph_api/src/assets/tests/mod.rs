@@ -1,6 +1,7 @@
 use super::*;
 
 mod r#box;
+mod config;
 mod memory;
 mod pill;
 mod primitives;

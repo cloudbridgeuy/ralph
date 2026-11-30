@@ -32,6 +32,40 @@ fn the_neutral_tone_is_muted() {
     assert!(body.contains("color: var(--r-muted);"), "{body}");
 }
 
+fn pill_fill_percent(tone: &str, role: &str, body: &str) -> String {
+    let prefix = format!("background: color-mix(in srgb, var(--r-{role}) ");
+    let from = body
+        .find(&prefix)
+        .unwrap_or_else(|| panic!("{tone}: {body}"))
+        + prefix.len();
+    let digits: String = body[from..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    assert!(!digits.is_empty(), "{tone}: empty percentage: {body}");
+    assert!(
+        body[from + digits.len()..].starts_with("%, var(--r-bg));"),
+        "{tone}: {body}"
+    );
+    digits
+}
+
+#[test]
+#[should_panic(expected = "empty percentage")]
+fn a_pill_fill_with_no_percentage_digits_is_rejected() {
+    pill_fill_percent(
+        "ok",
+        "ok",
+        "background: color-mix(in srgb, var(--r-ok) %, var(--r-bg));",
+    );
+}
+
+#[test]
+fn a_pill_fill_returns_its_percentage_digits() {
+    let body = "background: color-mix(in srgb, var(--r-ok) 18%, var(--r-bg));";
+    assert_eq!(pill_fill_percent("ok", "ok", body), "18");
+}
+
 #[test]
 fn every_pill_tone_fills_with_its_own_role_over_the_page() {
     let css = css();
@@ -45,19 +79,7 @@ fn every_pill_tone_fills_with_its_own_role_over_the_page() {
         ("neutral", "muted"),
     ] {
         let body = rule_body(&css, &format!("r-pill[tone=\"{tone}\"]")).unwrap();
-        let prefix = format!("background: color-mix(in srgb, var(--r-{role}) ");
-        let from = body
-            .find(&prefix)
-            .unwrap_or_else(|| panic!("{tone}: {body}"))
-            + prefix.len();
-        let digits: String = body[from..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .collect();
-        assert!(
-            body[from + digits.len()..].starts_with("%, var(--r-bg));"),
-            "{tone}: {body}"
-        );
+        let digits = pill_fill_percent(tone, role, body);
         percents.push(digits);
         let status = rule_body(&css, &format!("r-status[tone=\"{tone}\"]")).unwrap();
         assert!(!status.contains("background"), "{tone}: {status}");

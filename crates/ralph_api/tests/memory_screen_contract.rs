@@ -221,13 +221,14 @@ fn the_script_draws_the_same_chevron_and_extent_bar_as_the_rust_tree() {
         assert!(TREE_EXTENT.contains(shared), "golden lacks {shared}");
         assert!(body.contains(shared), "script lacks {shared}");
     }
+    let extent = function_body(&body, "function extentSpan(");
     for fragment in [
         "function extentSpan(lo, hi, total) {",
         "if (![lo, hi, total].every(Number.isFinite) || total <= 0 || lo >= hi || lo >= total) return null;",
         "Math.max(((Math.min(hi, total) - lo) * 100) / total, EXTENT_MIN)",
         "Math.min((lo * 100) / total, 100 - width)",
     ] {
-        assert!(body.contains(fragment), "script lacks {fragment}");
+        assert!(extent.contains(fragment), "extentSpan lacks {fragment}");
     }
     assert!(body.contains("const EXTENT_MIN = 1;"));
     assert!(body.contains("function oneLine(text)"));
@@ -333,6 +334,15 @@ fn the_entry_number_column_is_a_num_column_in_head_and_body() {
 fn first_line_reads_null_and_undefined_as_empty_text() {
     let body = script();
     assert!(body.contains(r#"String(text ?? "")"#));
+}
+
+#[test]
+fn extent_span_pins_ignore_a_copy_outside_the_function() {
+    let cap = "Math.min((lo * 100) / total, 100 - width)";
+    let script =
+        format!("function extentSpan(lo, hi, total) {{\n  return null;\n}}\nconst copy = {cap};\n");
+    assert!(script.contains(cap));
+    assert!(!function_body(&script, "function extentSpan(").contains(cap));
 }
 
 fn function_body<'a>(body: &'a str, head: &str) -> &'a str {

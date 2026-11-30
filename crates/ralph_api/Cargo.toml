@@ -23,6 +23,7 @@ syntect = { workspace = true, features = ["html"] }
 thiserror = { workspace = true }
 tiny_http = { workspace = true }
 two-face = { workspace = true }
+unicode-width = "0.2"
 
 [dev-dependencies]
 chrono = { workspace = true }
