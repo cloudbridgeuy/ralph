@@ -9,7 +9,7 @@ pub fn spinner(label: &str) -> String {
 
 fn spinner_label(label: &str) -> &str {
     match label.trim() {
-        "" => "Loading",
+        "" => "Loading\u{2026}",
         named => named,
     }
 }
@@ -21,7 +21,7 @@ mod tests {
 
     #[test]
     fn plain_spinner() {
-        assert_golden("spinner_plain", &spinner("Loading memory"));
+        assert_golden("spinner_plain", &spinner("Loading memory\u{2026}"));
     }
 
     #[test]
@@ -36,17 +36,17 @@ mod tests {
 
     #[test]
     fn blank_label_falls_back_to_loading() {
-        assert_eq!(spinner_label("  \t"), "Loading");
+        assert_eq!(spinner_label("  \t"), "Loading\u{2026}");
         assert_eq!(spinner_label(" memory "), "memory");
     }
 
     #[test]
     fn spinner_has_no_inline_style() {
-        assert!(!spinner("Loading memory").contains("style="));
+        assert!(!spinner("Loading memory\u{2026}").contains("style="));
     }
 
     #[test]
     fn spinner_label_is_visible_text() {
-        assert!(!spinner("Loading memory").contains("sr-only"));
+        assert!(!spinner("Loading memory\u{2026}").contains("sr-only"));
     }
 }

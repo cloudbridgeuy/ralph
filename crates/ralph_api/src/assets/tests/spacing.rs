@@ -191,7 +191,7 @@ fn the_kv_two_variant_drops_the_source_column() {
     assert_declares(
         &css,
         "r-kv[two] dl",
-        "grid-template-columns: max-content minmax(0, 1fr);",
+        "grid-template-columns: minmax(0, 12ch) minmax(0, 1fr);",
     );
 }
 

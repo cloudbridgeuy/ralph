@@ -178,7 +178,10 @@ fn tables(fixture: &Fixture) -> String {
         "r-table",
         &[
             ("empty", table_state(&headers, &empty("No rows yet"))),
-            ("loading", table_state(&headers, &spinner("Loading rows"))),
+            (
+                "loading",
+                table_state(&headers, &spinner("Loading rows\u{2026}")),
+            ),
             ("sparse", table_html(&headers, &one)),
             ("dense", table_html(&headers, &rows)),
             (
@@ -332,7 +335,10 @@ fn errors(fixture: &Fixture) -> String {
 }
 
 fn spinners() -> String {
-    group("r-spinner", &[("sparse", spinner("Loading memory"))])
+    group(
+        "r-spinner",
+        &[("sparse", spinner("Loading memory\u{2026}"))],
+    )
 }
 
 fn sparks(fixture: &Fixture) -> String {
@@ -416,7 +422,7 @@ pub(crate) fn page(fixture_json: &str) -> String {
         Err(message) => error(&format!("catalogue fixture: {message}")),
     };
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark light\">\n<title>ralph catalogue</title>\n<link rel=\"stylesheet\" href=\"/tokens.css\">\n<link rel=\"stylesheet\" href=\"/assets/app.css\">\n</head>\n<body>\n<header class=\"bar\">\n<span class=\"brand\">ralph web</span>\n<span class=\"note\">catalogue</span>\n</header>\n<nav class=\"nav\" aria-label=\"Screens\">\n<a href=\"/\">shell</a>\n</nav>\n<main id=\"main\">\n<div class=\"columns\">\n{}\n{}\n</div>\n</main>\n</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark light\">\n<title>ralph catalogue</title>\n<link rel=\"stylesheet\" href=\"/tokens.css\">\n<link rel=\"stylesheet\" href=\"/assets/app.css\">\n</head>\n<body>\n<a class=\"skip\" href=\"#main\">Skip to content</a>\n<h1 class=\"page-title\">ralph catalogue</h1>\n<header class=\"bar\">\n<span class=\"brand\">ralph web</span>\n<span class=\"note\">catalogue</span>\n</header>\n<nav class=\"nav\" aria-label=\"Screens\">\n<a href=\"/\">shell</a>\n</nav>\n<main id=\"main\" tabindex=\"-1\">\n<div class=\"columns\">\n{}\n{}\n</div>\n</main>\n</body>\n</html>\n",
         column("dark", &body),
         column("light", &body)
     )
@@ -562,6 +568,16 @@ mod tests {
         assert_ne!(fixture, COMMITTED);
         assert!(page(&fixture).contains("Fix PR #1234"));
         assert_eq!(colour_hits(&page(&fixture)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_page_has_a_skip_link_before_the_header_and_one_heading() {
+        let html = html();
+        let skip = html.find("<a class=\"skip\" href=\"#main\">").unwrap();
+        assert!(skip < html.find("<header").unwrap());
+        assert!(html.contains("<main id=\"main\" tabindex=\"-1\">"));
+        assert_eq!(html.matches("<h1 class=\"page-title\"").count(), 1);
+        assert!(html.contains("<h1 class=\"page-title\">ralph catalogue</h1>"));
     }
 
     #[test]

@@ -183,6 +183,7 @@ Detailed documentation is kept in dedicated files. Consult these when working on
 - [ralph wire Command](docs/context/ralph-wire.md) - Recording proxy, storage layout, live rows, `ls`/`sessions`, chat usage
 - [ralph serve Command](docs/context/ralph-serve.md) - Hidden experimental serve: store gate, CHAT lease, private socket, sessions, turns and thread ops over frames, stop
 - [ralph web Command](docs/context/ralph-web.md) - Local HTTP API: per-run token, loopback-only bind policy, Host check, routes, store, shutdown
+- [ralph web audit](docs/context/ralph-web-audit.md) - Vercel web interface guidelines audit of ralph web: rule map, measured causes, fixed, deferred and not-applicable findings
 - [Release Process](docs/context/release-process.md) - `cargo xtask release`, release workflow, asset contract, `ralph upgrade`, version scheme
 - [Mutation Testing](docs/context/mutation-testing.md) - cargo-mutants setup, pure scope, local runs, survivor ledger, CI status
 

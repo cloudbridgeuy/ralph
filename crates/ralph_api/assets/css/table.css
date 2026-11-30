@@ -5,6 +5,7 @@ r-table {
 
 r-table table {
   width: 100%;
+  min-width: max-content;
   border-collapse: collapse;
 }
 
@@ -13,7 +14,8 @@ r-table td {
   padding: 2px 1ch;
   text-align: left;
   border-bottom: 1px solid var(--r-line);
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 r-table th {
@@ -52,6 +54,12 @@ r-table tbody tr.state > td {
 
 r-table tbody tr.state:hover > td {
   background: none;
+}
+
+r-table td.state > * {
+  width: 0;
+  min-width: 100%;
+  white-space: normal;
 }
 
 r-table .clip {

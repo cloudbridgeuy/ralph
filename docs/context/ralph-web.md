@@ -163,9 +163,9 @@ The three memory routes read the chat store in `--store` (`thread=main`, the def
 
 `GET /api/threads` takes no parameters. Only `token` is allowed in the query.
 
-- Body: `{store, rows: [{kind, name, state, age, base, created, active, messages, workers, unread, svg}]}`. `store` is the last path component, as in the other routes. There is no paging.
+- Body: `{store, rows: [{kind, name, state, auto, age, base, created, active, messages, workers, unread, svg}]}`. `store` is the last path component, as in the other routes. There is no paging.
 - Row order is the order of the table in `ralph thread ls`: the head row (`kind` `head`, name `main`), then open, parked and merged threads, then dropped threads sorted by name. `ralph thread log` has a different layout (a graph by fork point); this route does not follow it.
-- `kind` is `head`, `thread` or `dropped`. `state` is `head`, `open`, `parked`, `merged` or `dropped`. `age` is the time since the park or merge, and `null` for the other states.
+- `kind` is `head`, `thread` or `dropped`. `state` is `head`, `open`, `closed`, `parked`, `merged` or `dropped`. `closed` is an open thread whose auto turn ended and that waits for a merge or drop; it has the open lane and sorts with the open threads. A thread row has `auto`, the mode `merge` or `drop` of an auto thread, else `null`; the head and dropped rows have no `auto`. The table shows `auto` as a small outline pill after the state pill, and a state the page does not know gets a neutral fallback pill. `age` is the time since the park or merge, and `null` for the other states.
 - The head row has `messages` (the length of the main log) and nulls for `age`, `base`, `created`, `active`, `workers` and `unread`. A dropped row has only `name`, `kind` and `state` and `svg`; the other fields are null.
 - A thread row has `base` (the fork point), `created` (in UTC as `YYYY-MM-DDTHH:MM:SSZ`; a stored value that does not parse is sent as it is), `active` (the time since the last write to its log, or `null`), `messages`, `workers` (running workers) and `unread` (unread inbox reports). The values come from the same readers as `ralph thread ls`: `Store::log_len`, the mtime of `log.jsonl`, `running_workers_in` and `Inbox::unread_count`. `thread_rows` takes one tmux listing for each request and passes it to `running_workers_in` for each thread, with the store of that thread, so the request runs `tmux` once. `running_workers` still serves the other callers: it takes its own listing and calls `running_workers_in`. The code is a second copy of that read in `ralph_server::chat::memory::thread_rows`, and both sort with `sort_rows`.
 - `svg` is one three-cell lane for each row, drawn on the server as an [r-graph](#primitives). Column 0 is `├` on every row except the last. The last row has `╰`, which ends the trunk at the curve. The head row keeps `●`. A dropped row is `├─✕` unless it is the last row.
@@ -385,7 +385,7 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
   - Detail head (`r-kv`): range, entries, depth, children and summary (`none` or `summarised`). Only for a selected node.
   - The summary, rendered once. A node with no summary shows the muted text `no summary yet` (class `none`) in place of the text. There is no count, pill or border.
   - The entries of the node range, 20 rows a page, in an `r-table`. With no node the range is the whole thread.
-  - Columns `#`, `role` and `at` stay on one line (`white-space: nowrap` in `css/memory.css`; the base table rules let table cells break anywhere, which cut them to one character). The text column takes the rest and ends with an ellipsis. In the stacked layout (760px or narrower) the three cells are the meta line and the text is the second line.
+  - Columns `#`, `role` and `at` stay on one line (`white-space: nowrap` in `css/memory.css`; data cells do not break words and scroll inside the table wrapper, and state rows wrap inside the visible width). The text column takes the rest and ends with an ellipsis. In the stacked layout (760px or narrower) the three cells are the meta line and the text is the second line.
   - `at` shows `YYYY-MM-DD HH:MM` (UTC, from `compactAt`). The full time is in the `title` of the cell. A value that is not an ISO UTC time is shown as it is.
   - The pager.
 - Tree rows:
@@ -560,5 +560,6 @@ Never approve with `--all` before you read the report.
 ### Limits
 
 - Baselines are valid on the machine that made them. Fonts and anti-aliasing differ between machines and cause noise above the threshold. Rebuild the baseline on a new machine.
-- At 390 px the shell overflows. The full-page shots are wider than 390 px.
+- The nav wraps. At the 500 px minimum window, pages are 485 to 500 px wide. There is no mobile layout. The memory tab strip clips the merge pill. Config hex values break inside a token.
 - The tool needs a built ralph and an installed Firefox Developer Edition. It does not check the version of either.
+- The audit recheck of the shots against the Vercel guidelines is in [ralph web audit](ralph-web-audit.md#shot-recheck).

@@ -310,7 +310,7 @@ mod tests {
     fn a_loading_state_row_holds_the_spinner() {
         assert_golden(
             "table_state_loading",
-            &table_state(&["day", "turns"], &spinner("Loading rows")),
+            &table_state(&["day", "turns"], &spinner("Loading rows\u{2026}")),
         );
     }
 

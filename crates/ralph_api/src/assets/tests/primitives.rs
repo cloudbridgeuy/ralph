@@ -138,8 +138,25 @@ fn the_script_delays_the_spinner_200ms_and_passes_a_label() {
     assert!(!js.contains("delayedSpinner(group)"));
     assert!(!js.contains("delayedSpinner(main)"));
     assert!(js.contains(
-        "delayedSpinner(main, list ? \"Loading \" + list.name.toLowerCase() : config ? \"Loading config\" : \"Loading memory\")"
+        "delayedSpinner(main, list ? \"Loading \" + list.name.toLowerCase() + \"\\u2026\" : config ? \"Loading config\\u2026\" : \"Loading memory\\u2026\")"
     ));
+}
+
+#[test]
+fn every_spinner_label_in_the_script_ends_with_an_ellipsis() {
+    let js = include_str!("../../../assets/app.js");
+    let calls: Vec<&str> = js
+        .lines()
+        .filter(|line| line.contains("delayedSpinner(") && !line.contains("function "))
+        .collect();
+    assert_eq!(calls.len(), 4);
+    for call in calls {
+        let labels = call.split('"').skip(1).step_by(2);
+        for label in labels.filter(|label| label.trim() != "Loading") {
+            assert!(label.ends_with("\\u2026"), "{call}");
+        }
+        assert!(call.contains("\\u2026"), "{call}");
+    }
 }
 
 #[test]
@@ -304,4 +321,13 @@ fn graph_hollow_nodes_take_the_row_fill() {
     let css = css();
     assert!(css.contains("tr:hover r-graph .nd:not(.full)"));
     assert!(css.contains("tr[aria-selected=\"true\"] r-graph .nd:not(.full)"));
+}
+
+#[test]
+fn table_state_rows_add_no_width_fill_the_cell_and_wrap() {
+    let css = css();
+    let selector = "r-table td.state > *";
+    assert_declares(&css, selector, "width: 0;");
+    assert_declares(&css, selector, "min-width: 100%;");
+    assert_declares(&css, selector, "white-space: normal;");
 }

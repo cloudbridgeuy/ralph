@@ -17,6 +17,8 @@ X-Content-Type-Options: nosniff
 <script src="/app.js" defer></script>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
+<h1 class="page-title">ralph web</h1>
 <header class="bar">
 <span class="brand">ralph web</span>
 <span class="store" id="store"></span>
@@ -31,7 +33,7 @@ X-Content-Type-Options: nosniff
 <a href="#/config"><span class="n" aria-hidden="true">6</span>config</a>
 <a href="/catalogue"><span class="n" aria-hidden="true">7</span>catalogue</a>
 </nav>
-<main id="main"></main>
+<main id="main" tabindex="-1"></main>
 </body>
 </html>
 

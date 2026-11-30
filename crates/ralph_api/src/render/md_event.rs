@@ -81,7 +81,7 @@ impl<'s> Emitter<'s> {
         if self.image_depth > 0 {
             self.text(text);
         } else {
-            self.out.push_str("<code>");
+            self.out.push_str("<code translate=\"no\">");
             self.text(text);
             self.out.push_str("</code>");
         }
@@ -270,7 +270,7 @@ mod tests {
     fn paragraph_with_inline_marks() {
         assert_eq!(
             html("a **b** *c* ~~d~~ `e`"),
-            "<p>a <strong>b</strong> <em>c</em> <del>d</del> <code>e</code></p>"
+            "<p>a <strong>b</strong> <em>c</em> <del>d</del> <code translate=\"no\">e</code></p>"
         );
     }
 
@@ -347,14 +347,15 @@ mod tests {
     fn fenced_code_is_escaped() {
         assert_eq!(
             html("```\n<a>\n```"),
-            "<r-code><pre tabindex=\"0\"><code>&lt;a&gt;\n</code></pre></r-code>"
+            "<r-code><pre tabindex=\"0\"><code translate=\"no\">&lt;a&gt;\n</code></pre></r-code>"
         );
     }
 
     #[test]
     fn fenced_code_with_a_language_is_classed() {
         let out = html("```rust extra\nfn x() {}\n```");
-        assert!(out.starts_with("<r-code data-lang=\"rust\"><pre tabindex=\"0\"><code>"));
+        assert!(out
+            .starts_with("<r-code data-lang=\"rust\"><pre tabindex=\"0\"><code translate=\"no\">"));
         assert!(out.contains("class=\"t-"));
     }
 
@@ -362,7 +363,7 @@ mod tests {
     fn indented_code_has_no_language() {
         assert_eq!(
             html("    <a>\n"),
-            "<r-code><pre tabindex=\"0\"><code>&lt;a&gt;\n</code></pre></r-code>"
+            "<r-code><pre tabindex=\"0\"><code translate=\"no\">&lt;a&gt;\n</code></pre></r-code>"
         );
     }
 

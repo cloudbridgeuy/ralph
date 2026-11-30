@@ -2,7 +2,7 @@ use super::*;
 use crate::chat::memory::Store;
 use crate::chat::thread::thread_dir;
 use ralph_core::chat_memory::Role;
-use ralph_core::chat_thread::{Merged, Parked, ThreadName, THREAD_FILE};
+use ralph_core::chat_thread::{AutoMode, Merged, Parked, ThreadName, THREAD_FILE};
 use ralph_core::chat_thread_log::{tombstone_line, DROPPED_FILE};
 use std::fs::{self, File};
 use std::time::{Duration, UNIX_EPOCH};
@@ -146,4 +146,22 @@ fn running_workers_in_keeps_only_the_sessions_tagged_with_that_store() {
     assert_eq!(ids(mine.path()), ["A", "C"]);
     assert_eq!(ids(other.path()), ["B"]);
     assert!(ids(tempfile::tempdir().unwrap().path()).is_empty());
+}
+
+#[test]
+fn mark_of_copies_closed_and_auto_from_the_meta() {
+    let mut closed = meta(1, "2026-01-01T00:00:00Z");
+    closed.closed = true;
+    closed.auto = Some(AutoMode::Drop);
+    assert_eq!(
+        mark_of(&closed),
+        ThreadMark {
+            closed: true,
+            auto: Some(AutoMode::Drop)
+        }
+    );
+    assert_eq!(
+        mark_of(&meta(1, "2026-01-01T00:00:00Z")),
+        ThreadMark::default()
+    );
 }

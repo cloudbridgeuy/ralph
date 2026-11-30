@@ -179,6 +179,7 @@ fn zero_counts_show_a_muted_dash_and_unread_above_zero_is_hot() {
 fn the_state_pills_follow_the_design() {
     for fragment in [
         "open: { tone: \"neutral\", icon: \"M8 5.5A2.5 2.5 0 1 1 8 10.5A2.5 2.5 0 1 1 8 5.5Z\" }",
+        "closed: { tone: \"neutral\", icon: \"M5 5.5H11V10.5H5Z\", variant: \"outline\" }",
         "parked: { tone: \"warn\", icon: \"M6 4V12M10 4V12\" }",
         "merged: { tone: \"ok\", icon: \"M3 8L6.5 11.5L13 4.5\" }",
         "dropped: { tone: \"bad\", icon: \"M4 4L12 12M12 4L4 12\", variant: \"outline\" }",
@@ -249,7 +250,7 @@ fn each_state_offers_its_terminal_commands() {
     ] {
         assert!(commands.contains(fragment), "{fragment}");
     }
-    assert!(THREADS_JS.contains("el(\"span\", text, { class: \"cmd\" })"));
+    assert!(THREADS_JS.contains("el(\"span\", text, { class: \"cmd\", translate: \"no\" })"));
 }
 
 #[test]
@@ -302,7 +303,7 @@ fn the_empty_state_names_the_store_and_the_chat_command() {
     let empty = function_body(THREADS_JS, "function threadsEmpty(");
     for fragment in [
         "emptyState(\"no threads in \")",
-        "el(\"code\", store, { class: \"cmd-inline\" })",
+        "el(\"code\", store, { class: \"cmd-inline\", translate: \"no\" })",
         "\"Open a thread from main:\"",
         "\"ralph chat --thread <name>\"",
         "class: \"cmd\"",
@@ -318,7 +319,7 @@ fn the_empty_state_names_the_store_and_the_chat_command() {
 fn the_box_title_carries_the_store_and_the_aside_carries_the_key_hints() {
     let draw = function_body(THREADS_JS, "function drawThreads(");
     assert!(draw.contains("el(\"r-box\", null, { flush: \"\" })"));
-    assert!(draw.contains("el(\"span\", data.store, { class: \"sub\" })"));
+    assert!(draw.contains("el(\"span\", data.store, { class: \"sub\", translate: \"no\" })"));
     let keys = function_body(THREADS_JS, "function keyHints(");
     for fragment in [
         "\"\\u2191\\u2193\"",
@@ -413,6 +414,7 @@ fn the_stat_line_counts_threads_by_state_and_the_messages_on_main() {
     for fragment in [
         "\" threads, \"",
         "\" open, \"",
+        "\" closed, \"",
         "\" parked, \"",
         "\" merged, \"",
         "\" dropped, \"",
@@ -504,4 +506,29 @@ fn the_chips_reuse_the_command_chip_look() {
     assert!(THREADS_CSS.contains(".cmd::before {"));
     assert!(THREADS_CSS.contains("content: \"$ \";"));
     assert!(THREADS_CSS.contains("\n.muted {"));
+}
+
+#[test]
+fn every_script_built_column_header_carries_scope_col() {
+    let mut heads = 0;
+    for (name, source) in [("app.js", APP_JS), ("threads.js", THREADS_JS)] {
+        for line in source.lines().filter(|line| line.contains("el(\"th\"")) {
+            heads += 1;
+            assert!(line.contains("scope: \"col\""), "{name}: {line}");
+        }
+    }
+    assert_eq!(heads, 3);
+}
+
+#[test]
+fn the_skip_link_handler_is_registered_once_by_the_shell_script() {
+    assert_eq!(APP_JS.matches("function onSkip(").count(), 1);
+    assert_eq!(
+        APP_JS
+            .matches("addEventListener(\"click\", onSkip)")
+            .count(),
+        1
+    );
+    assert!(!THREADS_JS.contains("onSkip"));
+    assert_eq!(script().matches("function onSkip(").count(), 1);
 }
