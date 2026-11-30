@@ -365,10 +365,7 @@ r-kv dd.src.set {
   column-gap: 3ch;
 }
 
-.config-grid r-kv dt {
-  overflow-wrap: break-word;
-}
-
+.config-grid r-kv dt,
 .config-grid r-kv dd {
   overflow-wrap: break-word;
 }

@@ -121,9 +121,12 @@ fn a_long_value_wraps_after_commas_and_never_inside_a_token() {
     assert!(js.contains("el(\"wbr\")"));
     assert!(config_block(&js).contains("configValue(row.value)"));
     let css = css();
-    for selector in [".config-grid r-kv dd", ".config-grid r-kv dt"] {
-        assert_declares(&css, selector, "overflow-wrap: break-word;");
-    }
+    assert_declares(
+        &css,
+        ".config-grid r-kv dt,\n.config-grid r-kv dd",
+        "overflow-wrap: break-word;",
+    );
+    assert!(!css.contains("\n.config-grid r-kv dt {"));
 }
 
 #[test]
