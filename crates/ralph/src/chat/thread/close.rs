@@ -2,6 +2,7 @@ use super::{read_meta, thread_dir, write_meta};
 use crate::chat::session::store_dir;
 use crate::chat::ChatExit;
 use crate::cli::ChatCommand;
+use ralph_core::chat_status::Listed;
 use ralph_core::chat_thread::{AutoMode, ThreadMeta, ThreadName};
 use ralph_core::chat_thread_auto::{
     close_choice, close_plan, thread_closed_report, with_auto, CloseChoice, CloseEvent, ClosePlan,
@@ -19,6 +20,7 @@ pub(in crate::chat) fn close_update(
     store_dir: &Path,
     thread: Option<&ThreadName>,
     flag: Option<AutoMode>,
+    _running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<Option<ThreadMeta>, String> {
     let meta = thread
         .map(|name| read_meta(store_dir).map_err(|e| format!("could not close thread {name}: {e}")))
@@ -81,8 +83,12 @@ pub(super) fn record_close(
 mod tests {
     use super::*;
     use crate::cli::{HistoryArgs, HistoryTool};
-    use ralph_core::worker::Report;
+    use ralph_core::chat_status::RunningWorker;
+    use ralph_core::worker::{ChildState, HarnessId, Report, WorkerId};
     use std::fs;
+
+    const HELD_BY_W1: &str =
+        "thread side has workers (w1); close them from thread side's chat first.";
 
     fn name(s: &str) -> ThreadName {
         ThreadName::parse(s).unwrap()
@@ -101,6 +107,10 @@ mod tests {
             closed: false,
         };
         write_meta(&dir, &meta).unwrap();
+    }
+
+    fn running(id: &str) -> Vec<Listed> {
+        vec![Listed::headless(id, HarnessId::Claude)]
     }
 
     fn closed(main: &Path, n: &str) -> bool {
@@ -210,7 +220,8 @@ mod tests {
         let main = tempfile::tempdir().unwrap();
         thread_with(main.path(), "side", Some(AutoMode::Merge));
         let dir = thread_dir(main.path(), &name("side"));
-        let update = close_update(&dir, Some(&name("side")), Some(AutoMode::Drop))
+        let flag = Some(AutoMode::Drop);
+        let update = close_update(&dir, Some(&name("side")), flag, Vec::new)
             .unwrap()
             .unwrap();
         write_meta(&dir, &update).unwrap();
@@ -235,14 +246,70 @@ mod tests {
         let main = tempfile::tempdir().unwrap();
         thread_with(main.path(), "side", Some(AutoMode::Drop));
         let dir = thread_dir(main.path(), &name("side"));
-        assert_eq!(close_update(&dir, Some(&name("side")), None), Ok(None));
+        assert_eq!(
+            close_update(&dir, Some(&name("side")), None, Vec::new),
+            Ok(None)
+        );
     }
 
     #[test]
-    fn a_close_in_main_is_refused_without_reading_a_thread() {
+    fn a_close_with_a_running_worker_is_refused_with_the_drop_line() {
+        let main = tempfile::tempdir().unwrap();
+        thread_with(main.path(), "side", Some(AutoMode::Merge));
+        let dir = thread_dir(main.path(), &name("side"));
+        let flag = Some(AutoMode::Drop);
+        assert_eq!(
+            close_update(&dir, Some(&name("side")), flag, || running("w1")),
+            Err(HELD_BY_W1.to_string())
+        );
+    }
+
+    #[test]
+    fn a_close_with_merge_or_no_flag_is_refused_while_a_worker_runs() {
+        let main = tempfile::tempdir().unwrap();
+        thread_with(main.path(), "side", Some(AutoMode::Merge));
+        let dir = thread_dir(main.path(), &name("side"));
+        for flag in [Some(AutoMode::Merge), None] {
+            assert_eq!(
+                close_update(&dir, Some(&name("side")), flag, || running("w1")),
+                Err(HELD_BY_W1.to_string()),
+                "{flag:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_live_worker_whose_id_does_not_parse_refuses_the_close() {
+        let main = tempfile::tempdir().unwrap();
+        thread_with(main.path(), "side", None);
+        let dir = thread_dir(main.path(), &name("side"));
+        let refusal =
+            close_update(&dir, Some(&name("side")), None, || running("bad_id")).unwrap_err();
+        assert!(refusal.contains("(bad_id)"), "{refusal}");
+    }
+
+    #[test]
+    fn an_exited_worker_does_not_block_the_close() {
+        let main = tempfile::tempdir().unwrap();
+        thread_with(main.path(), "side", Some(AutoMode::Merge));
+        let dir = thread_dir(main.path(), &name("side"));
+        let exited = RunningWorker {
+            child: ChildState::Exited,
+            ..RunningWorker::headless(WorkerId::parse("gone").unwrap(), HarnessId::Claude)
+        };
+        assert_eq!(
+            close_update(&dir, Some(&name("side")), None, || vec![Listed::Worker(
+                exited
+            )]),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn a_close_in_main_is_refused_before_workers_are_read() {
         let main = tempfile::tempdir().unwrap();
         assert_eq!(
-            close_update(main.path(), None, None),
+            close_update(main.path(), None, None, || unreachable!()),
             Err(CLOSE_IN_MAIN.to_string())
         );
     }
@@ -251,7 +318,7 @@ mod tests {
     fn an_unreadable_thread_json_refuses_the_close() {
         let main = tempfile::tempdir().unwrap();
         let dir = thread_dir(main.path(), &name("ghost"));
-        let refusal = close_update(&dir, Some(&name("ghost")), None).unwrap_err();
+        let refusal = close_update(&dir, Some(&name("ghost")), None, Vec::new).unwrap_err();
         assert!(refusal.contains("ghost"), "{refusal}");
     }
 

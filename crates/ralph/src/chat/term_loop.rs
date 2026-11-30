@@ -43,6 +43,7 @@ use ralph_server::chat::session::{phase_after, trigger_for, At, Session};
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::chat::turn::{draft_after, TurnOutcome};
 use ralph_server::warn::warn_if_err;
+use ralph_server::workers::running_workers;
 use reedline::{EditCommand, Reedline};
 use std::collections::HashSet;
 use std::error::Error;
@@ -403,8 +404,11 @@ impl TerminalLoop<'_> {
         parsed: Result<Option<AutoMode>, String>,
         line: &str,
     ) -> Result<Flow, Box<dyn Error>> {
-        let planned =
-            parsed.and_then(|flag| thread::close::close_update(self.store_dir, self.thread, flag));
+        let planned = parsed.and_then(|flag| {
+            thread::close::close_update(self.store_dir, self.thread, flag, || {
+                running_workers(&self.session.core.store_dir)
+            })
+        });
         let update = match planned {
             Ok(update) => update,
             Err(refusal) => {

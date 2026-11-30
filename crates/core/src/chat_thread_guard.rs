@@ -94,6 +94,10 @@ pub fn drop_guard(listed: &[Listed]) -> Result<(), DropRefused> {
     }
 }
 
+pub fn close_guard(_listed: &[Listed]) -> Result<(), DropRefused> {
+    Ok(())
+}
+
 fn holding(verb: Guarded, workers: &[Listed]) -> Vec<&Listed> {
     workers
         .iter()
@@ -203,6 +207,22 @@ mod tests {
     #[test]
     fn a_dead_owner_is_not_counted() {
         assert!(counted_owners(&[], vec![owner("w", false, false)]).is_empty());
+    }
+
+    #[test]
+    fn close_guard_names_only_the_live_workers() {
+        let exited = RunningWorker {
+            child: ChildState::Exited,
+            ..RunningWorker::headless(WorkerId::parse("gone").unwrap(), HarnessId::Claude)
+        };
+        let listed = [
+            Listed::Worker(exited),
+            Listed::headless("w1", HarnessId::Claude),
+        ];
+        assert_eq!(
+            close_guard(&listed),
+            Err(DropRefused::Workers(vec![WorkerId::parse("w1").unwrap()]))
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use crate::chat_memory::{MemoryCall, Tool, ViewSplit};
 pub use crate::chat_thread_guard::{
-    counted_owners, drop_guard, guard_check, DropRefused, Guarded, Live, StoreOwner,
+    close_guard, counted_owners, drop_guard, guard_check, DropRefused, Guarded, Live, StoreOwner,
 };
 pub use crate::chat_thread_root::{config_root, fork_of};
 use crate::program_status::{rex_split_argv, RexBlock, RexSplit};
