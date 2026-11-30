@@ -94,8 +94,9 @@ pub fn drop_guard(listed: &[Listed]) -> Result<(), DropRefused> {
     }
 }
 
-pub fn close_guard(_listed: &[Listed]) -> Result<(), DropRefused> {
-    Ok(())
+pub fn close_guard(listed: &[Listed]) -> Result<(), DropRefused> {
+    let live: Vec<Listed> = listed.iter().filter(|e| e.is_live()).cloned().collect();
+    drop_guard(&live)
 }
 
 fn holding(verb: Guarded, workers: &[Listed]) -> Vec<&Listed> {

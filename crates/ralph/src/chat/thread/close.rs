@@ -1,9 +1,9 @@
-use super::{read_meta, thread_dir, write_meta};
+use super::{read_meta, thread_dir, thread_facts, write_meta};
 use crate::chat::session::store_dir;
 use crate::chat::ChatExit;
 use crate::cli::ChatCommand;
 use ralph_core::chat_status::Listed;
-use ralph_core::chat_thread::{AutoMode, ThreadMeta, ThreadName};
+use ralph_core::chat_thread::{close_guard, AutoMode, ThreadMeta, ThreadName};
 use ralph_core::chat_thread_auto::{
     close_choice, close_plan, thread_closed_report, with_auto, CloseChoice, CloseEvent, ClosePlan,
 };
@@ -20,7 +20,7 @@ pub(in crate::chat) fn close_update(
     store_dir: &Path,
     thread: Option<&ThreadName>,
     flag: Option<AutoMode>,
-    _running_of: impl FnOnce() -> Vec<Listed>,
+    running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<Option<ThreadMeta>, String> {
     let meta = thread
         .map(|name| read_meta(store_dir).map_err(|e| format!("could not close thread {name}: {e}")))
@@ -28,7 +28,13 @@ pub(in crate::chat) fn close_update(
     let stored = meta.as_ref().and_then(|meta| meta.auto);
     match close_choice(stored, flag, thread.is_none()) {
         CloseChoice::RefusedInMain => Err(CLOSE_IN_MAIN.to_string()),
-        CloseChoice::Close(auto) => Ok(meta.and_then(|meta| with_auto(&meta, Some(auto)))),
+        CloseChoice::Close(auto) => {
+            if let Some(name) = thread {
+                let facts = thread_facts(store_dir, &running_of());
+                close_guard(&facts.workers).map_err(|refused| refused.line(name))?;
+            }
+            Ok(meta.and_then(|meta| with_auto(&meta, Some(auto))))
+        }
     }
 }
 
