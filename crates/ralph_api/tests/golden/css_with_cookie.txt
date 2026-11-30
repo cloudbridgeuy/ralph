@@ -359,6 +359,18 @@ r-kv dd.src.set {
   font-weight: 500;
 }
 
+.config-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2ch;
+}
+
+.config-head .precedence {
+  color: var(--r-muted);
+  font-size: 12px;
+}
+
 r-kv[two] dl {
   grid-template-columns: minmax(0, 12ch) minmax(0, 1fr);
 }

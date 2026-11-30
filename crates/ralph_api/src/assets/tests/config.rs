@@ -34,3 +34,50 @@ fn the_default_source_is_muted_and_the_rest_ink() {
     assert_declares(&css, "r-kv dd.src", "text-align: right;");
     assert_declares(&css, "r-kv dd.src.own", "color: var(--r-ink);");
 }
+
+#[test]
+fn the_precedence_list_is_one_constant_in_override_order() {
+    assert!(
+        script().contains("const CONFIG_SOURCES = [\"default\", \"global\", \"store\", \"env\"];")
+    );
+}
+
+#[test]
+fn the_stat_line_is_built_by_a_pure_counting_function() {
+    let js = script();
+    let start = js.find("function configStatLine(rows)").unwrap();
+    let body = &js[start..];
+    let body = &body[..body.find("\n}\n").unwrap()];
+    assert!(body.contains("rows.length + \" settings\""));
+    assert!(body.contains("CONFIG_SOURCES.map("));
+    assert!(body.contains("row.source === source"));
+    assert!(body.contains("\"hidden \" + rows.filter((row) => row.redacted).length"));
+    assert!(body.contains(".join(\" \\u00b7 \")"));
+    assert!(!body.contains("document"));
+}
+
+#[test]
+fn the_screen_opens_with_a_config_crumb_the_precedence_and_the_stat_line() {
+    let js = script();
+    for needle in [
+        "crumbs([{ label: \"config\", hash: null }])",
+        "CONFIG_SOURCES.join(\" < \")",
+        "class: \"precedence\"",
+        "class: \"config-head\"",
+    ] {
+        assert!(js.contains(needle), "{needle}");
+    }
+    let block = config_block(&js);
+    assert!(block.contains("configHead()"));
+    assert!(block.contains("configStatLine(data.rows)"));
+    assert!(block.contains("class: \"statline\""));
+}
+
+#[test]
+fn the_precedence_sits_at_the_right_in_12px_muted() {
+    let css = css();
+    assert_declares(&css, ".config-head", "display: flex;");
+    assert_declares(&css, ".config-head", "justify-content: space-between;");
+    assert_declares(&css, ".config-head .precedence", "color: var(--r-muted);");
+    assert_declares(&css, ".config-head .precedence", "font-size: 12px;");
+}

@@ -745,9 +745,21 @@ function configFailure(error, retry) {
   return box;
 }
 
+const CONFIG_SOURCES = ["default", "global", "store", "env"];
+
+function configStatLine(rows) {
+  const counts = CONFIG_SOURCES.map((source) => source + " " + rows.filter((row) => row.source === source).length);
+  return [rows.length + " settings", ...counts, "hidden " + rows.filter((row) => row.redacted).length].join(" \u00b7 ");
+}
+
+function configHead() {
+  const precedence = el("span", CONFIG_SOURCES.join(" < "), { class: "precedence" });
+  return append(el("div", null, { class: "config-head" }), crumbs([{ label: "config", hash: null }]), precedence);
+}
+
 function drawConfig(main, data) {
   if (data.rows.length === 0) {
-    main.replaceChildren(emptyState("No settings"));
+    main.replaceChildren(configHead(), emptyState("No settings"));
     return;
   }
   const sections = new Map();
@@ -769,7 +781,8 @@ function drawConfig(main, data) {
       append(el("r-kv"), list),
     );
   });
-  main.replaceChildren(...boxes);
+  const stats = el("p", configStatLine(data.rows), { class: "statline" });
+  main.replaceChildren(configHead(), stats, ...boxes);
 }
 
 function listPill(text, tone) {
