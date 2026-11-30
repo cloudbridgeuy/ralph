@@ -109,9 +109,12 @@ This is not a data bug. No fix was made.
 
 A real 390 px mobile layout. The memory split and tree need a layout, and the tab strip clips the "merge" pill at the right edge. Only the overflow and the wrapping nav were fixed.
 
+### Fixed after the audit
+
+- Config screen hex values (`ansi_dark`, `ansi_light`) broke inside a token at 485 px. The value is a compact list with no spaces, so `overflow-wrap: anywhere` split it anywhere. The script now puts a `wbr` after each comma, and `.config-grid r-kv dd` and `dt` use `overflow-wrap: break-word`.
+
 ### Observed, not fixed
 
-- Config screen hex values (`ansi_dark`, `ansi_light`) break inside a token at 485 px. This is the long-token break in kv values (`data.css` overflow-wrap rules).
 - Thread chips "open" and "auto merge" touch each other at 500 px.
 - At 1440, the catalogue tree rows are clipped at the column edge without an ellipsis.
 
@@ -180,6 +183,7 @@ The recheck used a throwaway baseline outside the repo. The folders were not kep
 - Changed: all 390 shots. The nav wraps in two rows. The page width is 485 to 500 instead of 616.
 - Changed: catalogue. It is 1425x9579 at 1440 and 485x20068 at 390. It was 3365x14699 and 2660x30308.
 - Changed: threads at 1440 (0.78% and 0.79%). It shows the closed and auto-merge pills and "1 closed".
+- Config shots predate the GUZ-1909 restyle (two columns, text sources, new header). Rebuild them with `cargo xtask shots`.
 - Changed: config at 1440 and 390. It has a new `chat.harness` row. The row came from the merge of `origin/main`, not from the audit fixes.
 - Table shots: no mid-word breaks. Tables scroll horizontally inside the wrapper.
 - Flake check: `shots check` run twice gave the same 18 changed names as `compare`. No shot timed out.
