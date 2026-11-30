@@ -5,7 +5,7 @@ use crate::chat_send_it::SendItSub;
 use crate::chat_stage::{Kind, StageVerb};
 use crate::chat_status::{HistoryFlag, InboxSub, WorkersSub};
 use crate::chat_thread::ThreadName;
-use crate::chat_thread_cmd::{MergeFlag, OpenFlag, ThreadSub};
+use crate::chat_thread_cmd::{CloseFlag, MergeFlag, OpenFlag, ThreadSub};
 use crate::chat_thread_model::THREAD_MODEL_ALIASES;
 use crate::diff_command::{is_worker_id, DiffWord};
 use crate::schedule_command::ScheduleSub;
@@ -271,6 +271,9 @@ fn thread_offers(args: &[&str], partial: &str, facts: &CompletionFacts) -> Offer
         }
         Some(ThreadSub::Open) => open_offers(rest, partial),
         Some(ThreadSub::Merge) => merge_offers(rest, partial, facts),
+        Some(ThreadSub::Close) if rest.is_empty() && facts.current.is_some() => {
+            every::<CloseFlag>()
+        }
         Some(ThreadSub::Drop | ThreadSub::Park | ThreadSub::Pull)
             if rest.is_empty() && facts.current.is_none() =>
         {
