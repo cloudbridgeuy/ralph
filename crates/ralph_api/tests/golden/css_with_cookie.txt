@@ -1341,9 +1341,14 @@ r-table tbody tr.full > td:first-child {
   border-left-color: var(--r-accent);
 }
 
-r-table.stackable td:not(.clip) {
+r-table.stackable tr:not(.full) > td:not(.clip) {
   white-space: nowrap;
   overflow-wrap: normal;
+}
+
+r-table tr.full > td {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 [data-role="assistant"] {
