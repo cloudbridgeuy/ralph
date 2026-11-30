@@ -176,7 +176,7 @@ mod accept_log_test {
         let logged: Vec<u32> = (1..=250)
             .filter(|_| record_failure(&mut streak))
             .collect();
-        assert_eq!(logged.len(), 3);
+        assert_eq!(logged, vec![1, 100, 200]);
     }
 
     #[test]
