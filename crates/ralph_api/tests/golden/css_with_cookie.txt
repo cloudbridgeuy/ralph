@@ -350,9 +350,36 @@ r-kv dd.src {
   white-space: nowrap;
 }
 
+r-kv dd.src.own {
+  color: var(--r-ink);
+}
+
 r-kv dd.src.set {
   color: var(--r-muted);
   font-weight: 500;
+}
+
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 3ch;
+}
+
+.config-grid r-kv dt,
+.config-grid r-kv dd {
+  overflow-wrap: break-word;
+}
+
+.config-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2ch;
+}
+
+.config-head .precedence {
+  color: var(--r-muted);
+  font-size: 12px;
 }
 
 r-kv[two] dl {
@@ -1092,6 +1119,10 @@ r-tree r-error {
 }
 
 @media (max-width: 760px) {
+  .config-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   r-table.stackable thead {
     display: none;
   }
@@ -1226,7 +1257,7 @@ r-tree li[role="treeitem"]::before {
   align-self: stretch;
 }
 
-r-tree li[role="treeitem"]:not([aria-selected="true"]):hover:not(:has(> ul[role="group"]:hover))::before {
+r-tree li[role="treeitem"]:not([aria-selected="true"]):hover:not(:has(> ul[role="group"]:hover)):not(:has(> button:active))::before {
   background: var(--r-hover);
   box-shadow: inset 2px 0 0 var(--r-accent);
 }
@@ -1236,9 +1267,9 @@ r-tree li[aria-selected="true"]::before {
   box-shadow: inset 2px 0 0 var(--r-accent);
 }
 
-r-tree li[role="treeitem"]:not([aria-selected="true"]):hover:not(:has(> ul[role="group"]:hover)):has(> button:active)::before,
-r-tree li[aria-selected="true"]:has(> button:active)::before {
+r-tree li[role="treeitem"]:has(> button:active)::before {
   background: var(--r-line);
+  box-shadow: inset 2px 0 0 var(--r-accent);
 }
 
 /* Overrides the r-tree button:focus-visible ring in css/tree.css. */

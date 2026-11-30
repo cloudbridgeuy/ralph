@@ -25,8 +25,9 @@ pub enum LoopExit {
     ShellCell,
     HeldQuit,
     SwitchRefused,
-    SwitchSaveFailed,
+    LeaveSaveFailed,
     ThreadOpRefused,
+    ThreadClose,
     TurnExit,
     History,
 }
@@ -39,11 +40,11 @@ pub enum ExitKind {
 
 pub fn exit_kind(exit: LoopExit) -> ExitKind {
     match exit {
-        LoopExit::IdleClose => ExitKind::Closed,
+        LoopExit::IdleClose | LoopExit::ThreadClose => ExitKind::Closed,
         LoopExit::ShellCell
         | LoopExit::HeldQuit
         | LoopExit::SwitchRefused
-        | LoopExit::SwitchSaveFailed
+        | LoopExit::LeaveSaveFailed
         | LoopExit::ThreadOpRefused
         | LoopExit::TurnExit
         | LoopExit::History => ExitKind::Quit,
@@ -84,13 +85,18 @@ mod tests {
     }
 
     #[test]
-    fn only_an_idle_close_is_closed() {
+    fn a_close_command_exit_counts_as_closed() {
+        assert_eq!(exit_kind(LoopExit::ThreadClose), ExitKind::Closed);
+    }
+
+    #[test]
+    fn only_an_idle_or_commanded_close_is_closed() {
         assert_eq!(exit_kind(LoopExit::IdleClose), ExitKind::Closed);
         for exit in [
             LoopExit::ShellCell,
             LoopExit::HeldQuit,
             LoopExit::SwitchRefused,
-            LoopExit::SwitchSaveFailed,
+            LoopExit::LeaveSaveFailed,
             LoopExit::ThreadOpRefused,
             LoopExit::TurnExit,
             LoopExit::History,

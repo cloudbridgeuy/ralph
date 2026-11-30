@@ -35,9 +35,36 @@ r-kv dd.src {
   white-space: nowrap;
 }
 
+r-kv dd.src.own {
+  color: var(--r-ink);
+}
+
 r-kv dd.src.set {
   color: var(--r-muted);
   font-weight: 500;
+}
+
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 3ch;
+}
+
+.config-grid r-kv dt,
+.config-grid r-kv dd {
+  overflow-wrap: break-word;
+}
+
+.config-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2ch;
+}
+
+.config-head .precedence {
+  color: var(--r-muted);
+  font-size: 12px;
 }
 
 r-kv[two] dl {

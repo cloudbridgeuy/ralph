@@ -235,7 +235,9 @@ Known limits: the allow-list hides shape, not meaning.
 
 The rule is `crates/ralph_server/src/config/redact.rs`, with the field rules in `redact_shapes.rs`, `redact_shapes/charset.rs` and `redact_shapes/formats.rs`. The handler is `crates/ralph_api/src/config_api.rs`.
 
-The shell shows the route as the sixth tab, `#/config`. It draws one `r-box` for each section, with the row count in the border. Each row is an `r-kv` line with the key, the value and the source as a pill (muted for `default`). A redacted row shows a muted `hidden` mark. No rows give an `r-empty` "No settings". A failed load gives an `r-error` "Config did not load" with the `why` text and a retry button. The contract is `crates/ralph_api/tests/config_screen_contract.rs`.
+The shell shows the route as the sixth tab, `#/config`. It opens with the breadcrumb `config`, the precedence `default < global < store < env` at the right in 12px muted, and a stat line: "N settings · default N · global N · store N · env N · hidden N". A pure function, `configStatLine`, builds the line. The sections sit in a two-column grid of `r-box`, one box for each section with the row count in the border. The grid has one column at 760 px and below. Each row is an `r-kv` line with the key, the value and the source as 12px right-aligned text, not a pill. A redacted row shows an outline `hidden` pill. A value wraps after a comma, so a hex list such as `ansi_dark` does not break inside a token. No rows give an `r-empty` "No settings." with the chip `ralph config show`. A failed load gives an `r-error` with the status-code pill, "Config did not load.", the `why` text, a retry button and the chip `ralph config check`. The contract is `crates/ralph_api/tests/config_screen_contract.rs`.
+
+The config sources depart from DESIGN.md 4.6. The `default` source is `--r-muted` and the sources `global`, `store` and `env` are `--r-ink`. The design uses `--r-faint` for `default`, but faint text fails 4.5:1 (see the tokens.css section).
 
 ## Embedded assets
 
@@ -560,6 +562,6 @@ Never approve with `--all` before you read the report.
 ### Limits
 
 - Baselines are valid on the machine that made them. Fonts and anti-aliasing differ between machines and cause noise above the threshold. Rebuild the baseline on a new machine.
-- The nav wraps. At the 500 px minimum window, pages are 485 to 500 px wide. There is no mobile layout. The memory tab strip clips the merge pill. Config hex values break inside a token.
+- The nav wraps. At the 500 px minimum window, pages are 485 to 500 px wide. There is no mobile layout. The memory tab strip clips the merge pill. Config values wrap after a comma, so a hex list no longer breaks inside a token.
 - The tool needs a built ralph and an installed Firefox Developer Edition. It does not check the version of either.
 - The audit recheck of the shots against the Vercel guidelines is in [ralph web audit](ralph-web-audit.md#shot-recheck).

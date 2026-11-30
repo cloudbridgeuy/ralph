@@ -59,12 +59,11 @@ fn each_section_is_a_box_titled_in_the_border_with_its_row_count_aside() {
 }
 
 #[test]
-fn rows_are_kv_lines_with_the_source_as_a_pill() {
+fn rows_are_kv_lines_with_the_source_as_text() {
     let block = config_block(&fetch("/app.js"));
     assert!(block.contains("el(\"r-kv\""));
-    assert!(block.contains("el(\"r-pill\""));
+    assert!(block.contains("class: row.source === \"default\" ? \"src\" : \"src own\""));
     assert!(block.contains("row.source"));
-    assert!(block.contains("row.source === \"default\""));
 }
 
 #[test]
@@ -77,14 +76,14 @@ fn a_redacted_row_shows_a_muted_hidden_mark_not_the_value() {
 #[test]
 fn no_rows_is_an_empty_status() {
     let block = config_block(&fetch("/app.js"));
-    assert!(block.contains("emptyState(\"No settings\")"));
+    assert!(block.contains("emptyState(\"No settings.\")"));
 }
 
 #[test]
 fn a_failure_is_an_alert_with_what_why_next_and_a_retry_button() {
     let js = fetch("/app.js");
-    assert!(js.contains("Config did not load"));
-    assert!(js.contains("Fix config.toml, then retry"));
+    assert!(js.contains("Config did not load."));
+    assert!(!js.contains("Fix config.toml"));
     assert!(js.contains("error.why"));
     assert!(js.contains("role: \"alert\""));
     assert!(js.contains("class: \"btn\""));

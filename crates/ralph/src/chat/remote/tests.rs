@@ -523,6 +523,15 @@ fn ls_and_bad_thread_lines_are_refused_and_other_lines_are_not_threads() {
 }
 
 #[test]
+fn connect_refuses_thread_close() {
+    for line in ["/thread close", "/thread close --drop"] {
+        let refusal = "/thread close is not served over --connect".to_string();
+        assert_eq!(request(line), Some(Err(refusal)), "{line}");
+    }
+    assert!(matches!(request("/thread close side"), Some(Err(_))));
+}
+
+#[test]
 fn switch_and_main_move_the_attached_thread() {
     let switch = ThreadCmd::Switch { name: "fix".into() };
     assert_eq!(attached_after(None, &switch), Some("fix".into()));

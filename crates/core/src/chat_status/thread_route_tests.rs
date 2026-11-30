@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat_help::help_text;
-use crate::chat_thread::ThreadName;
+use crate::chat_thread::{AutoMode, ThreadName};
 use crate::chat_thread_cmd::{is_cell_command, op_refusal};
 
 fn route(line: &str) -> Route {
@@ -236,4 +236,34 @@ fn help_lists_drop_and_revive() {
     for row in ["/thread drop <name>", "/thread revive <name>"] {
         assert!(wide.contains(row), "{row}");
     }
+}
+
+#[test]
+fn a_close_line_waits_for_the_turn_to_end() {
+    for (line, flag) in [
+        ("/thread close", None),
+        ("/thread close --merge", Some(AutoMode::Merge)),
+        ("/thread close --drop", Some(AutoMode::Drop)),
+    ] {
+        let routed = route(line);
+        assert_eq!(
+            routed,
+            Route::CloseThread {
+                parsed: Ok(flag),
+                line: line.to_string()
+            }
+        );
+        assert!(!routed.runs_mid_turn(), "{line}");
+        assert!(is_cell_command(line), "{line}");
+    }
+}
+
+#[test]
+fn a_bad_close_line_shows_usage_mid_turn() {
+    let routed = route("/thread close side");
+    assert!(
+        matches!(routed, Route::CloseThread { parsed: Err(_), .. }),
+        "{routed:?}"
+    );
+    assert!(routed.runs_mid_turn());
 }
