@@ -6,7 +6,7 @@ no_background = true
 wrap_width = 96
 cell_output_limit = 40
 
-[claude]
+[workers]
 shell = "sh -c 'X_TOKEN=abc123 run'"
 
 [usage]

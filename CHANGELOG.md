@@ -6,6 +6,7 @@
 
 - The `/fork <name>` chat command is removed, with no alias. Use `/thread open <name>`; typing `/fork` now sends the text as a normal message. (GUZ-1619)
 - The headless Claude worker is now the default `claude` harness, and the tmux Claude worker is now `claude-tmux`. The `claude-headless` and `tmux` names are no longer accepted, and the old `cursor: true/false` worker records no longer load. Store dirs `claude-headless*` are now `claude*`. (GUZ-1538)
+- The `[claude] shell` setting is removed. `ralph config check` reports it as `unknown key: claude.shell`, and `claude-tmux` workers start in `zsh`. Delete the key from your config. (GUZ-1843)
 
 ### Upgrade
 

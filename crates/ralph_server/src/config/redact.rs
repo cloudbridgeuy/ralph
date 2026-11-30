@@ -10,7 +10,6 @@ const REDACT_KEYS: &[&str] = &[
     "chat.worktree_dir",
     "claude.config_dir",
     "usage.ledger",
-    "claude.shell",
     "workers.shell",
     "chat.editor",
     "chat.send_it_verify",

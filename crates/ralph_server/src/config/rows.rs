@@ -152,7 +152,7 @@ mod tests {
         for secret in ["abc123", "/Users", "sk-secret"] {
             assert!(!text.contains(secret), "{secret}");
         }
-        assert!(find(&rows, "claude", "shell").redacted);
+        assert!(find(&rows, "workers", "shell").redacted);
         assert!(find(&rows, "usage", "ledger").redacted);
         assert!(!find(&rows, "chat", "wrap_width").redacted);
     }
@@ -211,7 +211,7 @@ mod tests {
     fn keys_split_into_section_and_rest() {
         let (g, s) = dirs_with(Some(FIXTURE), None);
         let rows = rows(&g, &s, no_env);
-        let shell = find(&rows, "claude", "shell");
+        let shell = find(&rows, "workers", "shell");
         assert_eq!(shell.source, RowSource::Global);
         assert!(rows
             .iter()

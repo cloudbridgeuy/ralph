@@ -5,9 +5,9 @@ use crate::subprocess::timed_output;
 use crate::worker_verify::{step, version_probe, Budget, Checks};
 use ralph_core::claude_leftovers::configured_dir;
 use ralph_core::worker::{
-    claude_permission_check, claude_prompt_check, flags_check, probe_text, resolve_claude_shell,
-    startup_check, stop_seen, tmux_claude_version, CheckResult, Verdict, VerifyPaths,
-    CLAUDE_COMMAND, CLAUDE_VERIFY_MCP, CLAUDE_VERIFY_PERMISSION_PROMPT, VERSION_PROBE_LIMIT,
+    claude_permission_check, claude_prompt_check, flags_check, probe_text, startup_check,
+    stop_seen, tmux_claude_version, CheckResult, ClaudeShell, Verdict, VerifyPaths, CLAUDE_COMMAND,
+    CLAUDE_VERIFY_MCP, CLAUDE_VERIFY_PERMISSION_PROMPT, VERSION_PROBE_LIMIT,
 };
 use std::fs;
 use std::io;
@@ -77,12 +77,6 @@ fn launch(
         .map_err(|error| format!("could not resolve {}: {error}", dir.display()))?;
     let paths = VerifyPaths::new(&dir, ledger);
     prepare(&paths).map_err(|error| format!("could not prepare the verify folder: {error}"))?;
-    let (shell, _) = resolve_claude_shell(
-        config
-            .as_ref()
-            .map(|config| config.claude.shell_setting())
-            .map_err(String::as_str),
-    );
     let config_dir = config.as_ref().ok().and_then(|config| {
         configured_dir(
             config.claude.config_dir.as_deref(),
@@ -100,7 +94,7 @@ fn launch(
         .args(["new-session", "-d", "-s", &name])
         .arg("-c")
         .arg(&paths.work)
-        .args(paths.command(shell, config_dir.as_deref(), model)))
+        .args(paths.command(ClaudeShell::default(), config_dir.as_deref(), model)))
     .map_err(|error| format!("could not start the tmux session: {error}"))?;
     Ok((Session(name), paths))
 }

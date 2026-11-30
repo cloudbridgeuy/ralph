@@ -20,16 +20,16 @@ use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
 use ralph_core::worker::{
     branch_name, claude_worker_settings_with_config, close_clear_paths, encode_spawn_record,
     exclude_lines, fetch_env, fetch_origin_args, fetch_ssh_command, fetch_timeout_text,
-    import_servers, opencode_config, resolve_claude_model, resolve_claude_shell,
-    resolve_codex_warning, resolve_cursor_model, resolve_opencode_model, resolve_ticket,
-    rollback_plan, rollback_report, session_name, spawn_base_sha, spawn_event, spawn_handoff,
-    spawn_record_path, startup_state, task_dir_path, task_file_path, trust_key, with_mcptools_asks,
-    with_start_warning, worker_command, worker_config_path, worker_mcp_args, worker_mcp_config,
-    worker_settings_path, worktree_add_args, wt_switch_args, ClaudeShell, ClaudeWorkerArgs,
-    Handoff, HandoffFiles, HarnessId, OpencodeSpawn, Owner, Rollback, SpawnFacts, SpawnFootprint,
-    SpawnRecord, SpawnRequest, SpawnTarget, Startup, TargetRequest, Ticket, TicketKeys, UsageSink,
-    WorkPhase, WorkerId, WorkerImport, WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia,
-    AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS,
+    import_servers, opencode_config, resolve_claude_model, resolve_codex_warning,
+    resolve_cursor_model, resolve_opencode_model, resolve_ticket, rollback_plan, rollback_report,
+    session_name, spawn_base_sha, spawn_event, spawn_handoff, spawn_record_path, startup_state,
+    task_dir_path, task_file_path, trust_key, with_mcptools_asks, with_start_warning,
+    worker_command, worker_config_path, worker_mcp_args, worker_mcp_config, worker_settings_path,
+    worktree_add_args, wt_switch_args, ClaudeShell, ClaudeWorkerArgs, Handoff, HandoffFiles,
+    HarnessId, OpencodeSpawn, Owner, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord,
+    SpawnRequest, SpawnTarget, Startup, TargetRequest, Ticket, TicketKeys, UsageSink, WorkPhase,
+    WorkerId, WorkerImport, WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT,
+    ATTACHMENTS_DIR, CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS,
     FETCH_TIMEOUT_SECS, HANDOFF_POLL, ID_OPTION, INBOX_DIR, OPENCODE_CONFIG_FILE, STORE_OPTION,
     WORKERS_DIR,
 };
@@ -119,19 +119,8 @@ impl Workers {
         } else {
             None
         };
-        let (shell, shell_warning) = resolve_claude_shell(
-            config
-                .as_ref()
-                .map(|config| config.claude.shell_setting())
-                .map_err(String::as_str),
-        );
-        let shell_warning = shell_warning.filter(|_| harness == HarnessId::ClaudeTmux);
-        self.preflight(id, harness, shell).map_err(|e| {
-            io::Error::new(
-                e.kind(),
-                with_start_warning(e.to_string(), shell_warning.as_deref()),
-            )
-        })?;
+        let shell = ClaudeShell::default();
+        self.preflight(id, harness, shell)?;
         let session = session_name(&project, id);
         let (worktree, worktree_dir) = match target.lane() {
             Some((lane, _)) => (
@@ -232,7 +221,6 @@ impl Workers {
         let mut warnings = vec![
             worktree_dir.warning.as_deref(),
             model_warning.as_deref(),
-            shell_warning.as_deref(),
             version_warning.as_deref(),
         ];
         warnings.extend(

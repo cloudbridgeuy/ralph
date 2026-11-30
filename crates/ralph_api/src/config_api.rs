@@ -142,7 +142,7 @@ mod tests {
             assert!(!all.contains(leak), "{leak}");
         }
         let value = body(&response);
-        assert_eq!(row(&value, "claude", "shell")["redacted"], true);
+        assert_eq!(row(&value, "workers", "shell")["redacted"], true);
     }
 
     #[test]
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn invalid_toml_is_422_without_paths_or_content() {
-        let (g, s) = setup(None, Some("[claude]\nshell = \"X_TOKEN=abc123\n"));
+        let (g, s) = setup(None, Some("[workers]\nshell = \"X_TOKEN=abc123\n"));
         let response = respond(&g, &s, no_env);
         assert_eq!(response.status, 422);
         let value = body(&response);
@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn parse_errors_never_quote_a_secret_line() {
-        let (g, s) = setup(None, Some("[claude]\nshell = \"sk-abc123\" oops\n"));
+        let (g, s) = setup(None, Some("[workers]\nshell = \"sk-abc123\" oops\n"));
         let response = respond(&g, &s, no_env);
         assert_eq!(response.status, 422);
         assert!(

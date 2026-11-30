@@ -188,7 +188,7 @@ The three memory routes read the chat store in `--store` (`thread=main`, the def
 Redaction: a row has `redacted: true` and its value is the text `[redacted]` when any of these holds.
 
 - The value comes from an environment override.
-- The key is on the redact list: commands (`claude.shell`, `workers.shell`, `chat.editor`, `chat.send_it_verify`, `chat.view_pager`), paths (`chat.worktree_dir`, `claude.config_dir`, `usage.ledger`), prompts (`chat.prompt_file`, `chat.append_prompt_files`, `chat.empty_prompt`), `chat.skills`, MCP servers (`chat.mcp_servers`), and any key with a `sandbox` segment or a segment that starts with `permission`.
+- The key is on the redact list: commands (`workers.shell`, `chat.editor`, `chat.send_it_verify`, `chat.view_pager`), paths (`chat.worktree_dir`, `claude.config_dir`, `usage.ledger`), prompts (`chat.prompt_file`, `chat.append_prompt_files`, `chat.empty_prompt`), `chat.skills`, MCP servers (`chat.mcp_servers`), and any key with a `sandbox` segment or a segment that starts with `permission`.
 - The key is not on the safe list.
 - A value or a key segment fails its field rule.
 

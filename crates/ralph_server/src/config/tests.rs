@@ -1,6 +1,5 @@
 use super::*;
 use ralph_core::diff_command::DiffPager;
-use ralph_core::worker::ClaudeShell;
 use tempfile::TempDir;
 
 #[test]
@@ -777,27 +776,16 @@ fn valid_layers_load_without_value_errors() {
 }
 
 #[test]
-fn global_bad_claude_shell_keeps_other_keys() {
-    let (_dir, global, _store) = layer_files("[claude]\nshell = \"fish\"\nmodel = \"x\"\n", "");
-    let (result, _notices) = AppConfig::load_from(&global, None);
-    let config = result.unwrap();
-    assert_eq!(config.claude.model.as_deref(), Some("x"));
-    let (shell, warning) = config.claude.shell_setting();
-    assert_eq!(shell, ClaudeShell::Zsh);
-    assert!(warning.is_some());
-}
-
-#[test]
-fn store_bad_claude_shell_keeps_store_keys() {
+fn a_leftover_claude_shell_key_still_loads_the_other_keys() {
     let (_dir, global, store) = layer_files(
-        "",
-        "[claude]\nshell = \"fish\"\n[theme]\nname = \"store\"\n",
+        "[claude]\nshell = \"fish\"\nmodel = \"x\"\n",
+        "[claude]\nshell = \"bash\"\n[theme]\nname = \"store\"\n",
     );
     let (result, notices) = AppConfig::load_from(&global, Some(&store));
-    assert_eq!(result.unwrap().theme.name.as_deref(), Some("store"));
-    assert!(notices
-        .iter()
-        .all(|n| !n.key.starts_with("store-fallback:")));
+    let config = result.unwrap();
+    assert_eq!(config.claude.model.as_deref(), Some("x"));
+    assert_eq!(config.theme.name.as_deref(), Some("store"));
+    assert!(notices.is_empty());
 }
 
 #[test]

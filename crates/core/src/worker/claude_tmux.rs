@@ -1,37 +1,20 @@
 use super::*;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ClaudeShell {
     #[default]
     Zsh,
-    Bash,
 }
 
 impl ClaudeShell {
     pub fn program(self) -> &'static str {
         match self {
             Self::Zsh => "zsh",
-            Self::Bash => "bash",
         }
     }
 
     pub fn login_flags(self) -> &'static str {
         "-lic"
-    }
-}
-
-pub fn resolve_claude_shell(
-    config: Result<(ClaudeShell, Option<String>), &str>,
-) -> (ClaudeShell, Option<String>) {
-    match config {
-        Ok((shell, warning)) => (shell, warning.map(|w| format!("Warning: {w}"))),
-        Err(error) => (
-            ClaudeShell::default(),
-            Some(format!(
-                "Warning: [claude] shell was skipped because the ralph config did not load ({error}). Used zsh instead."
-            )),
-        ),
     }
 }
 
@@ -123,33 +106,10 @@ mod tests {
     }
 
     #[test]
-    fn claude_shell_resolves_config_or_warns_and_uses_zsh() {
-        assert_eq!(
-            resolve_claude_shell(Ok((ClaudeShell::Bash, None))),
-            (ClaudeShell::Bash, None)
-        );
-        let (shell, warning) = resolve_claude_shell(Err("bad toml"));
-        assert_eq!(shell, ClaudeShell::Zsh);
-        let warning = warning.unwrap();
-        assert!(warning.contains("bad toml") && warning.contains("zsh"));
-    }
-
-    #[test]
     fn claude_shell_names_program_and_login_flags() {
         assert_eq!(ClaudeShell::default(), ClaudeShell::Zsh);
         assert_eq!(ClaudeShell::Zsh.program(), "zsh");
-        assert_eq!(ClaudeShell::Bash.program(), "bash");
         assert_eq!(ClaudeShell::Zsh.login_flags(), "-lic");
-        assert_eq!(ClaudeShell::Bash.login_flags(), "-lic");
-    }
-
-    #[test]
-    fn worker_command_runs_claude_through_bash_when_configured() {
-        let args = worker_command(&ClaudeWorkerArgs {
-            shell: ClaudeShell::Bash,
-            ..claude_args(None)
-        });
-        assert_eq!(args[..2], ["bash", "-lic"]);
     }
 
     #[test]
@@ -198,19 +158,16 @@ mod tests {
     }
 
     #[test]
-    fn worker_inbox_assignment_is_one_argument_for_both_login_shells() {
-        for shell in [ClaudeShell::Zsh, ClaudeShell::Bash] {
-            let args = worker_command(&ClaudeWorkerArgs {
-                store: Path::new("/chat's store"),
-                shell,
-                ..claude_args(None)
-            });
-            assert_eq!(&args[..2], [shell.program(), "-lic"]);
-            assert_eq!(
-                &args[3..6],
-                ["env", "RALPH_INBOX=/chat's store/inbox", "claude"]
-            );
-        }
+    fn worker_inbox_assignment_is_one_argument_after_the_login_shell() {
+        let args = worker_command(&ClaudeWorkerArgs {
+            store: Path::new("/chat's store"),
+            ..claude_args(None)
+        });
+        assert_eq!(&args[..2], ["zsh", "-lic"]);
+        assert_eq!(
+            &args[3..6],
+            ["env", "RALPH_INBOX=/chat's store/inbox", "claude"]
+        );
     }
 
     #[test]
