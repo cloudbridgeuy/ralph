@@ -11,6 +11,7 @@ use crate::chat_send_it::{parse_send_it_args, SendItCommand};
 use crate::chat_spec::Keyword;
 use crate::chat_stage::{parse_stage_args, StageCommand};
 use crate::chat_switch::SwitchTarget;
+use crate::chat_thread::AutoMode;
 use crate::chat_thread_auto::PendingClose;
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine, ThreadOp};
 use crate::chat_view::{parse_view_args, ViewArgs};
@@ -158,6 +159,10 @@ pub enum Route {
         op: Result<ThreadOp, String>,
         line: String,
     },
+    CloseThread {
+        parsed: Result<Option<AutoMode>, String>,
+        line: String,
+    },
     Answer(Result<AnswerArgs, String>),
     History(MemoryCall),
     HistoryRefused {
@@ -259,7 +264,8 @@ impl Route {
             | Route::Schedule(ScheduleCommand::List | ScheduleCommand::Usage)
             | Route::Diff(DiffArgs::Usage(_) | DiffArgs::UnclosedQuote)
             | Route::Switch { parsed: Err(_), .. }
-            | Route::ThreadOp { op: Err(_), .. } => true,
+            | Route::ThreadOp { op: Err(_), .. }
+            | Route::CloseThread { parsed: Err(_), .. } => true,
             Route::ThreadOp { op: Ok(op), .. } => !matches!(op, ThreadOp::Merge { .. }),
             Route::Send(_)
             | Route::Shell(_)
@@ -271,6 +277,7 @@ impl Route {
             | Route::SendIt(_)
             | Route::Stage(_)
             | Route::Switch { parsed: Ok(_), .. }
+            | Route::CloseThread { parsed: Ok(_), .. }
             | Route::View(_)
             | Route::Rerender(_)
             | Route::Watch(WatchCommand::Start(_) | WatchCommand::Stop(_))
@@ -325,6 +332,10 @@ pub fn route_input(
                     },
                     ThreadLine::Op(op) => Route::ThreadOp {
                         op,
+                        line: line.to_string(),
+                    },
+                    ThreadLine::Close(parsed) => Route::CloseThread {
+                        parsed,
                         line: line.to_string(),
                     },
                 },
