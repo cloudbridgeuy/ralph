@@ -403,7 +403,9 @@ impl Server {
                             let (sender, receiver) = mpsc::channel();
                             for rq in client {
                                 messages.push(rq.with_notify_sender(sender.clone()));
-                                receiver.recv().unwrap();
+                                if receiver.recv().is_err() {
+                                    break;
+                                }
                             }
                         } else {
                             for rq in client {

@@ -98,7 +98,7 @@ impl<R: Write> Write for NotifyOnDrop<R> {
 }
 impl<R> Drop for NotifyOnDrop<R> {
     fn drop(&mut self) {
-        self.sender.send(()).unwrap();
+        let _ = self.sender.send(());
     }
 }
 
@@ -526,7 +526,7 @@ impl Drop for Request {
             let response = Response::empty(500);
             let _ = self.respond_impl(response); // ignoring any potential error
             if let Some(sender) = self.notify_when_responded.take() {
-                sender.send(()).unwrap();
+                let _ = sender.send(());
             }
         }
     }
@@ -618,6 +618,21 @@ mod tests {
             .respond_and_close(Response::empty(204), move || hook.store(true, Ordering::SeqCst))
             .unwrap();
         assert!(ran.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn dropping_an_unanswered_request_survives_a_dropped_notify_receiver() {
+        drop(bodiless_request_with_dropped_receiver());
+    }
+
+    #[test]
+    fn dropping_notify_on_drop_survives_a_dropped_receiver() {
+        let (sender, receiver) = mpsc::channel();
+        drop(receiver);
+        drop(super::NotifyOnDrop {
+            inner: std::io::sink(),
+            sender,
+        });
     }
 
     #[test]
