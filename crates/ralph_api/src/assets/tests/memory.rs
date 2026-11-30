@@ -181,6 +181,19 @@ fn a_hovered_tree_row_has_the_hover_fill_and_the_same_accent_bar() {
     assert!(!rule_body(&css, ROW_HOVER).unwrap().contains("--r-selected"));
 }
 
+const ROW_PRESSED: &str = "r-tree li[role=\"treeitem\"]:not([aria-selected=\"true\"]):hover:not(:has(> ul[role=\"group\"]:hover)):has(> button:active)::before,\nr-tree li[aria-selected=\"true\"]:has(> button:active)::before";
+
+#[test]
+fn a_pressed_tree_row_paints_the_pressed_fill_on_the_whole_row() {
+    let app = css();
+    assert_declares(&app, ROW_PRESSED, "background: var(--r-line);");
+    assert!(!app.contains("r-tree li > button:active"));
+    assert!(ROW_PRESSED.contains(&format!(
+        "{}:has(> button:active)",
+        &ROW_HOVER[..ROW_HOVER.len() - 8]
+    )));
+}
+
 #[test]
 fn the_row_fill_cannot_cover_the_child_group_or_collapse() {
     let css = memory_css();

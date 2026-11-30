@@ -1004,10 +1004,6 @@ r-tree li > button {
   cursor: pointer;
 }
 
-r-tree li > button:active {
-  background: var(--r-line);
-}
-
 r-tree .id {
   color: var(--r-ink-strong);
 }
@@ -1238,6 +1234,11 @@ r-tree li[role="treeitem"]:not([aria-selected="true"]):hover:not(:has(> ul[role=
 r-tree li[aria-selected="true"]::before {
   background: var(--r-selected);
   box-shadow: inset 2px 0 0 var(--r-accent);
+}
+
+r-tree li[role="treeitem"]:not([aria-selected="true"]):hover:not(:has(> ul[role="group"]:hover)):has(> button:active)::before,
+r-tree li[aria-selected="true"]:has(> button:active)::before {
+  background: var(--r-line);
 }
 
 /* Overrides the r-tree button:focus-visible ring in css/tree.css. */
