@@ -20,6 +20,7 @@ mod refusal;
 mod remote;
 mod rerender;
 mod resize;
+mod rex;
 mod route;
 mod schedule;
 pub(crate) use ralph_server::chat::tag_store;
@@ -35,13 +36,13 @@ mod term_status;
 pub(crate) mod terminal;
 pub(crate) mod thread;
 pub(crate) mod thread_cmd;
-mod view;
+pub(crate) mod view;
 mod workers;
 
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::{client_events, client_sink, watch_headless, watch_input};
 use crate::chat::editor::build_editor;
-use crate::chat::inbox::Display;
+pub(crate) use crate::chat::inbox::Display;
 use crate::chat::keys::Keys;
 use crate::chat::prompt::ChatPrompt;
 use crate::chat::resize::{Resize, Watch};
@@ -59,6 +60,7 @@ use crate::config::{ConfigSnapshot, FileState, MermaidStyleExt, ThemeWarnings};
 use crate::highlight::{Highlighter, ThemeConfig};
 use crate::input_theme::suggestion_color;
 use crate::markdown::{MarkdownTheme, RolePalette, ThemeRole};
+use crate::program_resume::Resumer;
 use crate::render::{cap_wrap_width, RenderContext};
 use crate::signal;
 use crate::theme_slots::ResolveColors;
@@ -70,8 +72,12 @@ use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_memory::store_in_use_message;
 use ralph_core::chat_status::orphan_hint;
 use ralph_core::chat_switch::SwitchArgv;
+use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_view::{resolve_view_target, view_host};
 use ralph_core::claude_leftovers::claude_dir;
 use ralph_core::inbox_alert::AlertConfig;
+use ralph_core::mermaid_file::DIAGRAMS_DIR;
+use ralph_core::program_resume::{ChatFlags, Departure, ResumeSetting, ResumeTarget};
 use ralph_core::program_status::{
     rex_pane, RexBlock, RexPane, StatusSetting, Stdout, REX_BLOCK_ENV,
 };
@@ -81,7 +87,7 @@ use ralph_server::chat::monitor::ready_ids;
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::chat::workers_remote::RemoteStatus;
 use ralph_server::chat::{memory, name};
-use ralph_server::config::{AppConfig, ChatSection};
+use ralph_server::config::{AppConfig, ChatSection, ThemeSection};
 use ralph_server::cursor_owner::{acp_alive_ids, resumable_ids};
 use ralph_server::paths::absolute_from;
 use ralph_server::warn::{warn, warn_if_err};
@@ -93,6 +99,7 @@ use session::resolve_store;
 use session::{chat_dir, load_custom_prompt, print_history, store_dir};
 use std::cell::RefCell;
 use std::io::{self, IsTerminal};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 pub(crate) use switch::ChatExit;
@@ -108,8 +115,11 @@ fn resolve_rex_pane(
     stdout: Stdout,
     env: impl FnOnce(&str) -> Option<String>,
 ) -> Option<RexPane> {
-    let block = env(REX_BLOCK_ENV).as_deref().and_then(RexBlock::parse);
-    rex_pane(setting, stdout, block.as_ref())
+    rex_pane(setting, stdout, rex_block(env).as_ref())
+}
+
+fn rex_block(env: impl FnOnce(&str) -> Option<String>) -> Option<RexBlock> {
+    env(REX_BLOCK_ENV).as_deref().and_then(RexBlock::parse)
 }
 
 fn reply_style(config: &ThemeConfig) -> (Highlighter, MarkdownTheme) {
@@ -118,6 +128,23 @@ fn reply_style(config: &ThemeConfig) -> (Highlighter, MarkdownTheme) {
         Highlighter::new()
     });
     (highlighter, MarkdownTheme::from_config(Some(config)))
+}
+
+pub(crate) fn agent_style(
+    theme: &ThemeConfig,
+    section: &ThemeSection,
+) -> (Highlighter, MarkdownTheme) {
+    let agent = section.agent();
+    let highlighter =
+        Highlighter::with_config(theme.clone().merge_cli(agent.code.as_deref(), false))
+            .unwrap_or_else(|e| {
+                warn(format!("Failed to load agent theme: {e}"));
+                Highlighter::new()
+            });
+    (
+        highlighter,
+        MarkdownTheme::new(agent.palette(ThemeRole::Agent).0),
+    )
 }
 
 fn alert_config(
@@ -133,16 +160,46 @@ fn alert_config(
     }
 }
 
+fn resume_target(
+    thread: Option<ThreadName>,
+    model: Option<String>,
+    flags: ChatFlags,
+) -> ResumeTarget {
+    match thread {
+        Some(name) => ResumeTarget::Thread { name, model, flags },
+        None => ResumeTarget::Main(flags),
+    }
+}
+
+fn departure(exit: &Result<ChatExit, Box<dyn std::error::Error>>, terminated: bool) -> Departure {
+    match exit {
+        Ok(ChatExit::Closed) if !terminated => Departure::UserQuit,
+        Ok(ChatExit::Switch(..)) => Departure::Switch,
+        _ => Departure::Restart,
+    }
+}
+
+fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std::error::Error>> {
+    let chat = AppConfig::load().map_or_else(
+        |error| {
+            warn(format!("Using the default chat settings: {error}"));
+            ChatSection::default()
+        },
+        |config| config.chat,
+    );
+    let resumer = Resumer::from_env(ResumeSetting::from_bool(chat.program_resume));
+    resumer.publish(&ResumeTarget::Connect {
+        socket: std::path::absolute(socket).unwrap_or_else(|_| socket.to_path_buf()),
+        no_inbox_sound: args.no_inbox_sound,
+        no_inbox_notification: args.no_inbox_notification,
+    });
+    resumer.leave(remote::run(socket, alert_config(args, &chat, None))?);
+    Ok(ChatExit::Quit)
+}
+
 pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
     if let Some(socket) = &args.connect {
-        let chat = AppConfig::load().map_or_else(
-            |error| {
-                warn(format!("Using the default inbox alerts: {error}"));
-                ChatSection::default()
-            },
-            |config| config.chat,
-        );
-        return remote::run(socket, alert_config(&args, &chat, None));
+        return run_connected(&args, socket);
     }
     if let Some(ChatCommand::History(history)) = args.command {
         print_history(&chat_dir(args.store, args.thread.as_ref())?, &history)?;
@@ -190,6 +247,12 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
     let diff_colors = *theme_config.diff();
     let tool_colors = *theme_config.tools();
     let (edit_mode, edit_mode_warning) = resolve_edit_mode(chat_config.edit_mode.as_deref());
+    let (view_target, view_warning) = resolve_view_target(chat_config.view.as_deref());
+    let view_host = view_host(
+        view_target,
+        Stdout::from_is_terminal(std::io::stdout().is_terminal()),
+        view::rex_host(rex_block(|name| std::env::var(name).ok()), &store_dir),
+    );
     let setting_warnings: Vec<String> = config
         .theme
         .deprecations()
@@ -198,16 +261,10 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         .chain(config.changes.warnings())
         .chain(config.mermaid.style.warnings())
         .chain(edit_mode_warning)
+        .chain(view_warning)
         .collect();
     setting_warnings.iter().for_each(warn);
-    let agent = config.theme.agent();
-    let agent_highlighter =
-        Highlighter::with_config(theme_config.clone().merge_cli(agent.code.as_deref(), false))
-            .unwrap_or_else(|e| {
-                warn(format!("Failed to load agent theme: {e}"));
-                Highlighter::new()
-            });
-    let agent_theme = MarkdownTheme::new(agent.palette(ThemeRole::Agent).0);
+    let (agent_highlighter, agent_theme) = agent_style(&theme_config, &config.theme);
     let (reply_highlighter, reply_theme) = reply_style(&theme_config);
     let prompt_files = chat_config.prompt_files(dirs::home_dir().as_deref());
     let (custom_prompt, prompt_warnings) = load_custom_prompt(&prompt_files);
@@ -261,6 +318,29 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         model_args,
         close: _close,
     } = assembled;
+    let switch_argv = SwitchArgv {
+        store: thread::config_root(&store_dir),
+        recent_history_tokens: args.recent_history_tokens,
+        wrap_width: args.wrap_width,
+        skills: args.skills.clone(),
+        permission_mode: args.permission_mode.clone(),
+        worktree_dir: args.worktree_dir.clone(),
+        no_inbox_sound: args.no_inbox_sound,
+        no_inbox_notification: args.no_inbox_notification,
+        skip_summary: args.skip_summary,
+    };
+    let resumer = Resumer::from_env(ResumeSetting::from_bool(chat_config.program_resume));
+    resumer.publish(&resume_target(
+        thread.clone(),
+        args.model.clone(),
+        ChatFlags {
+            switch: SwitchArgv {
+                store: canonical_store(switch_argv.store.clone()),
+                ..switch_argv.clone()
+            },
+            name: args.name.clone(),
+        },
+    ));
     let monitor = Arc::clone(&session.core);
     let suggestions = session.turn.suggestions.clone();
     let run = session.turn.run.clone();
@@ -391,10 +471,12 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         empty_submit,
         sent_style,
     };
+    let diagrams_dir = store_dir.join(DIAGRAMS_DIR);
     let inbox_display = |color| Display {
         ctx: RenderContext::new(&agent_highlighter, color)
             .with_diff(diff_colors)
-            .with_tools(tool_colors),
+            .with_tools(tool_colors)
+            .with_diagrams(&diagrams_dir, *theme_config.ui()),
         theme: &agent_theme,
         color,
         ui: *theme_config.ui(),
@@ -402,7 +484,8 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
     let reply_display = Display {
         ctx: RenderContext::new(&reply_highlighter, color)
             .with_diff(diff_colors)
-            .with_tools(tool_colors),
+            .with_tools(tool_colors)
+            .with_diagrams(&diagrams_dir, *theme_config.ui()),
         theme: &reply_theme,
         color,
         ui: *theme_config.ui(),
@@ -426,6 +509,7 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         config: &config_snapshot,
         columns: prompt::screen_columns,
         resize: &resize,
+        view_host: view_host.as_ref(),
     };
     let keys = Keys {
         gate: &turn.gate,
@@ -458,17 +542,7 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         idle: &idle,
         store_dir: &store_dir,
         thread: args.thread.as_ref(),
-        switch_argv: SwitchArgv {
-            store: thread::config_root(&store_dir),
-            recent_history_tokens: args.recent_history_tokens,
-            wrap_width: args.wrap_width,
-            skills: args.skills.clone(),
-            permission_mode: args.permission_mode.clone(),
-            worktree_dir: args.worktree_dir.clone(),
-            no_inbox_sound: args.no_inbox_sound,
-            no_inbox_notification: args.no_inbox_notification,
-            skip_summary: args.skip_summary,
-        },
+        switch_argv,
         shell: cell::ShellState::default(),
         keys: &keys,
         cell_limits,
@@ -505,6 +579,7 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         scope.spawn(|| watch.run());
         let exit = lp.run();
         done.store(true, Ordering::SeqCst);
+        resumer.leave(departure(&exit, signal::is_terminated()));
         exit
     })
 }

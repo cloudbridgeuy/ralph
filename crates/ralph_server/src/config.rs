@@ -31,6 +31,7 @@ mod permissions;
 #[cfg(test)]
 mod recent_history_tests;
 mod redact;
+mod redact_shapes;
 #[cfg(test)]
 mod reset_limits_tests;
 #[cfg(test)]
@@ -400,6 +401,8 @@ pub struct ChatSection {
     pub terminal_status: bool,
     #[serde(default = "default_true")]
     pub terminal_title: bool,
+    #[serde(default = "default_true")]
+    pub program_resume: bool,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default = "default_true")]
@@ -424,6 +427,10 @@ pub struct ChatSection {
     pub empty_submit: Option<String>,
     #[serde(default)]
     pub empty_prompt: Option<String>,
+    #[serde(default)]
+    pub view_pager: Option<String>,
+    #[serde(default)]
+    pub view: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -485,6 +492,7 @@ impl Default for ChatSection {
             status_powerline: false,
             terminal_status: true,
             terminal_title: true,
+            program_resume: true,
             name: None,
             auto_hold: true,
             auto_continue: true,
@@ -497,6 +505,8 @@ impl Default for ChatSection {
             edit_mode: None,
             empty_submit: None,
             empty_prompt: None,
+            view_pager: None,
+            view: None,
         }
     }
 }

@@ -66,6 +66,74 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
     }
 }
 
+#[derive(Default)]
+pub struct AgyStream {
+    held: String,
+}
+
+impl AgyStream {
+    pub fn events(&mut self, event: &AgyEvent) -> Vec<StreamEvent> {
+        if let AgyEvent::Update(update) = event {
+            if update["sessionUpdate"].as_str() == Some("agent_message_chunk") {
+                return self.hold(update["content"]["text"].as_str().unwrap_or_default());
+            }
+        }
+        let breaks_text = match event {
+            AgyEvent::Update(update) => matches!(
+                update["sessionUpdate"].as_str(),
+                Some("tool_call" | "tool_call_update")
+            ),
+            AgyEvent::Done { .. } => true,
+        };
+        let mut events = if breaks_text {
+            self.release()
+        } else {
+            Vec::new()
+        };
+        events.extend(agy_stream_events(event));
+        events
+    }
+
+    fn hold(&mut self, text: &str) -> Vec<StreamEvent> {
+        self.held.push_str(text);
+        let end = safe_end(&self.held);
+        if end == 0 {
+            return Vec::new();
+        }
+        let ready: String = self.held.drain(..end).collect();
+        vec![assistant(ContentBlock::Text { text: ready })]
+    }
+
+    fn release(&mut self) -> Vec<StreamEvent> {
+        if self.held.is_empty() {
+            return Vec::new();
+        }
+        vec![assistant(ContentBlock::Text {
+            text: std::mem::take(&mut self.held),
+        })]
+    }
+}
+
+fn safe_end(held: &str) -> usize {
+    let mut fenced = false;
+    let mut offset = 0;
+    let mut safe = 0;
+    for line in held.split_inclusive('\n') {
+        if !line.ends_with('\n') {
+            break;
+        }
+        offset += line.len();
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+        }
+        if !fenced && !trimmed.starts_with('|') {
+            safe = offset;
+        }
+    }
+    safe
+}
+
 fn update_events(update: &Value) -> Vec<StreamEvent> {
     match update["sessionUpdate"].as_str() {
         Some("agent_message_chunk") => update["content"]["text"]
@@ -301,5 +369,75 @@ mod tests {
     fn usage_update_without_used_is_ignored() {
         let update = json!({"sessionUpdate": "usage_update", "size": 1000000});
         assert!(agy_stream_events(&AgyEvent::Update(&update)).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    fn text_of(events: Vec<StreamEvent>) -> Vec<String> {
+        events
+            .into_iter()
+            .flat_map(|event| match event {
+                StreamEvent::Assistant(assistant) => assistant.message.content,
+                other => panic!("{other:?}"),
+            })
+            .map(|block| match block {
+                ContentBlock::Text { text } => text,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    fn chunk(text: &str) -> Value {
+        json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+    }
+
+    #[test]
+    fn a_partial_line_waits_for_its_end() {
+        let mut stream = AgyStream::default();
+        assert!(stream.events(&AgyEvent::Update(&chunk("PING-"))).is_empty());
+        let ready = stream.events(&AgyEvent::Update(&chunk("1\nrest")));
+        assert_eq!(text_of(ready), ["PING-1\n"]);
+    }
+
+    #[test]
+    fn a_tool_call_releases_the_held_line() {
+        let mut stream = AgyStream::default();
+        stream.events(&AgyEvent::Update(&chunk("done")));
+        let call = json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "Read"});
+        let events = stream.events(&AgyEvent::Update(&call));
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(text_of(events[..1].to_vec()), ["done"]);
+    }
+
+    #[test]
+    fn an_open_fence_waits_for_its_close() {
+        let mut stream = AgyStream::default();
+        let opened = stream.events(&AgyEvent::Update(&chunk("intro\n```rust\nfn a() {}\n")));
+        assert_eq!(text_of(opened), ["intro\n"]);
+        let closed = stream.events(&AgyEvent::Update(&chunk("```\nafter\n")));
+        assert_eq!(text_of(closed), ["```rust\nfn a() {}\n```\nafter\n"]);
+    }
+
+    #[test]
+    fn trailing_table_rows_wait_for_the_next_line() {
+        let mut stream = AgyStream::default();
+        let rows = stream.events(&AgyEvent::Update(&chunk("head\n| a | b |\n|---|---|\n")));
+        assert_eq!(text_of(rows), ["head\n"]);
+        let ended = stream.events(&AgyEvent::Update(&chunk("| 1 | 2 |\nnext\n")));
+        assert_eq!(text_of(ended), ["| a | b |\n|---|---|\n| 1 | 2 |\nnext\n"]);
+    }
+
+    #[test]
+    fn a_usage_update_keeps_the_line_open() {
+        let mut stream = AgyStream::default();
+        stream.events(&AgyEvent::Update(&chunk("inter")));
+        let usage = json!({"sessionUpdate": "usage_update", "used": 5});
+        let events = stream.events(&AgyEvent::Update(&usage));
+        assert!(text_of(events).is_empty());
+        let ready = stream.events(&AgyEvent::Update(&chunk("rupt\n")));
+        assert_eq!(text_of(ready), ["interrupt\n"]);
     }
 }
