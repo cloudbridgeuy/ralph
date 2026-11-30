@@ -133,7 +133,13 @@ pub fn break_lines(text: &str, first: usize, rest: usize) -> Vec<Range<usize>> {
     let mut next = 0;
     while let Some(&end) = breaks.get(next) {
         let limit = if lines.is_empty() { first } else { rest }.max(1);
-        if end <= start || columns(trim_breaking_end(&text[start..end])) <= limit {
+        let segment = &text[start..end];
+        let fitted = if end == text.len() {
+            segment.trim_end()
+        } else {
+            trim_breaking_end(segment)
+        };
+        if end <= start || columns(fitted) <= limit {
             fit = (end > start).then_some(end);
             next += 1;
             continue;
@@ -143,7 +149,7 @@ pub fn break_lines(text: &str, first: usize, rest: usize) -> Vec<Range<usize>> {
         start = cut;
     }
     if start < text.len() || lines.is_empty() {
-        lines.push(start..trim_breaking_end(text).len().max(start));
+        lines.push(start..text.trim_end().len().max(start));
     }
     lines
 }
@@ -413,6 +419,16 @@ mod tests {
             .map(|range| &text[range])
             .collect();
         assert_eq!(lines, ["ab\u{A0}", "cd"]);
+    }
+
+    #[test]
+    fn a_trailing_nbsp_at_the_end_of_the_text_is_ignored_for_width() {
+        let text = "abc\u{A0}";
+        let lines: Vec<&str> = break_lines(text, 3, 3)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(lines, ["abc"]);
     }
 
     #[test]
