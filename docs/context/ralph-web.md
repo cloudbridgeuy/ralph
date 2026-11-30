@@ -188,7 +188,7 @@ The three memory routes read the chat store in `--store` (`thread=main`, the def
 Redaction: a row has `redacted: true` and its value is the text `[redacted]` when any of these holds.
 
 - The value comes from an environment override.
-- The key is on the redact list: shells, editor, file and directory paths, MCP servers, prompts, and any key with a `sandbox` segment or a segment that starts with `permission`.
+- The key is on the redact list: commands (`claude.shell`, `workers.shell`, `chat.editor`, `chat.send_it_verify`, `chat.view_pager`), paths (`chat.worktree_dir`, `claude.config_dir`, `usage.ledger`), prompts (`chat.prompt_file`, `chat.append_prompt_files`, `chat.empty_prompt`), `chat.skills`, MCP servers (`chat.mcp_servers`), and any key with a `sandbox` segment or a segment that starts with `permission`.
 - The key is not on the safe list.
 - A value or a key segment fails its field rule.
 
@@ -218,7 +218,7 @@ Keys:
 - Map keys use the same check as loose values: the charset, the 24-character piece cap, no mixed piece of 8 or more, and the hex-run cap of 32. This holds for keys under `theme.*`, `mermaid.style.colors.*`, `mermaid.style.config.*`, `wire.prices.*` and `tickets.*`, and for object keys inside values at any depth, also inside arrays.
 - The part of a row key after that prefix counts as one string with its dots. It is not empty and has 64 characters or fewer, and an empty segment fails. Each object key is not empty and has 64 characters or fewer.
 - A key that fails redacts the row.
-- A row that is not on the safe list also masks any key segment after the section and field name. The names `chat.claude.permission_mode` and `ask.claude.permission_mode` are declared nested names and are exempt from this masking. Their key is shown. Their value is still hidden, because permission keys are on the redact list.
+- A key is masked when a key segment fails its check, or when the key is not on the safe list, has more than 2 segments and is not a declared nested name. A masked key keeps only its section: everything after the section is hidden, field name included. The names `chat.claude.permission_mode` and `ask.claude.permission_mode` are declared nested names and are exempt from this masking. Their key is shown. Their value is still hidden, because permission keys are on the redact list.
 - A masked key is served as `[redacted-N]` in the same section. N counts the masked rows of that section in output position. It shows no key text and no key length.
 - The rows come in sorted key order, so the place of a masked row among the other rows still shows roughly where the hidden key sorts. The row count shows how many fields the hidden entries set.
 - A key with a sensitive segment redacts the row even under a safe prefix such as `wire.prices.`.
