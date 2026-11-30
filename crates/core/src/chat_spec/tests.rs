@@ -89,6 +89,15 @@ fn close_is_offered_only_inside_a_thread() {
 }
 
 #[test]
+fn close_offers_merge_and_drop() {
+    let both = words(&["--drop", "--merge"]);
+    assert_eq!(complete("/thread close ", Some("side")), both);
+    assert_eq!(complete("/thread close --", Some("side")), both);
+    assert_eq!(complete("/thread close --merge ", Some("side")), None);
+    assert_eq!(complete("/thread close ", None), None);
+}
+
+#[test]
 fn completion_stops_after_the_name_and_where_nothing_is_offered() {
     for line in [
         "/thread switch auth ",
@@ -178,15 +187,19 @@ fn every_offered_flag_is_accepted_by_the_parser() {
         "/thread open x --auto-drop ",
         "/thread open x --model opus ",
         "/thread merge x ",
+        "/thread close ",
     ] {
-        let offered = complete(line, None).unwrap_or_default();
+        let offered = complete(line, Some("side")).unwrap_or_default();
         assert!(!offered.is_empty(), "{line}");
         for flag in offered {
             let value = if flag == "--model" { " opus" } else { "" };
             let typed = format!("{line}{flag}{value}");
             let args = typed.strip_prefix("/thread").unwrap();
             assert!(
-                matches!(parse_thread_args(args), ThreadLine::Op(Ok(_))),
+                matches!(
+                    parse_thread_args(args),
+                    ThreadLine::Op(Ok(_)) | ThreadLine::Close(Ok(_))
+                ),
                 "{typed}"
             );
         }
