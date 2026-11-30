@@ -199,3 +199,49 @@ fn git_refs_reject_lock_and_trailing_dot_segments() {
         assert_secret("chat.worker_base", text);
     }
 }
+
+#[test]
+fn git_refs_reject_colons() {
+    for text in ["alice:hunter2", "host:2222/alice", "a:b"] {
+        assert_secret("chat.worker_base", text);
+    }
+}
+
+#[test]
+fn out_of_range_datetimes_stay_hidden() {
+    for text in [
+        "9999-99-99",
+        "2024-13-01",
+        "2024-00-10",
+        "2024-01-32",
+        "2024-01-00",
+        "24:00:00",
+        "12:60:00",
+        "12:00:61",
+        "1979-05-27T07:32:00+25:00",
+        "1979-05-27T07:32:00+01:60",
+    ] {
+        assert!(
+            redacts("mermaid.style.config.x", &json!(text), false),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn real_datetimes_in_range_stay_visible() {
+    for text in [
+        "1979-05-27T07:32:00Z",
+        "1979-05-27",
+        "07:32:00",
+        "1979-05-27 07:32:00.999999+01:00",
+        "2016-12-31T23:59:60Z",
+        "2024-12-31T23:59:59-23:59",
+        "4111-11-11T11:11:11.111111111+11:11",
+    ] {
+        assert!(
+            !redacts("mermaid.style.config.x", &json!(text), false),
+            "{text}"
+        );
+    }
+}

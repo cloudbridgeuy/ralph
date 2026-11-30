@@ -48,7 +48,7 @@ pub fn is_model_alias(text: &str) -> bool {
 }
 
 fn is_ref_segment(text: &str) -> bool {
-    is_segment(text) && !text.ends_with(".lock") && !text.ends_with('.')
+    is_segment(text) && !text.contains(':') && !text.ends_with(".lock") && !text.ends_with('.')
 }
 
 pub fn is_git_ref(text: &str) -> bool {
@@ -63,6 +63,16 @@ fn matches_pattern(text: &[u8], pattern: &[u8]) -> bool {
             b'd' => byte.is_ascii_digit(),
             literal => byte == literal,
         })
+}
+
+fn field_in(bytes: &[u8], range: std::ops::RangeInclusive<u8>) -> bool {
+    match bytes {
+        [tens, ones] => {
+            let value = (tens - b'0') * 10 + (ones - b'0');
+            range.contains(&value)
+        }
+        _ => false,
+    }
 }
 
 fn fraction_len(rest: &[u8]) -> Option<usize> {
@@ -80,7 +90,11 @@ fn fraction_len(rest: &[u8]) -> Option<usize> {
 fn is_offset(rest: &[u8]) -> bool {
     match rest {
         [] | [b'Z'] => true,
-        [b'+' | b'-', tail @ ..] => matches_pattern(tail, OFFSET_PATTERN),
+        [b'+' | b'-', tail @ ..] => {
+            matches_pattern(tail, OFFSET_PATTERN)
+                && field_in(&tail[0..2], 0..=23)
+                && field_in(&tail[3..5], 0..=59)
+        }
         _ => false,
     }
 }
@@ -94,6 +108,9 @@ fn is_time(text: &[u8], allow_offset: bool) -> bool {
     };
     let tail = &rest[fraction..];
     matches_pattern(clock, TIME_PATTERN)
+        && field_in(&clock[0..2], 0..=23)
+        && field_in(&clock[3..5], 0..=59)
+        && field_in(&clock[6..8], 0..=60)
         && if allow_offset {
             is_offset(tail)
         } else {
@@ -112,7 +129,10 @@ pub fn is_datetime(text: &str) -> bool {
     let Some((date, rest)) = bytes.split_at_checked(DATE_PATTERN.len()) else {
         return false;
     };
-    if !matches_pattern(date, DATE_PATTERN) {
+    if !matches_pattern(date, DATE_PATTERN)
+        || !field_in(&date[5..7], 1..=12)
+        || !field_in(&date[8..10], 1..=31)
+    {
         return false;
     }
     match rest {

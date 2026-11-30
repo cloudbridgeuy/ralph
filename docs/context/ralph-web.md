@@ -210,8 +210,8 @@ Format fields:
 - Base name rule: the first character is a letter or a digit, the rest are letters, digits and `.` `_` `:` `-`. A whole value has 64 characters or fewer, no `..`, and the piece rules.
 - `opencode.model` is one name or two names joined by one `/`.
 - `claude.model` and `chat.claude.model` are a name with an optional alias suffix: `[`, 1 to 3 digits, `k` or `m`, then `]`, as in `opus[1m]`. The 64-character and piece rules apply to the name before the suffix.
-- `chat.worker_base` is 1 to 3 names joined by `/`. No `..` is allowed, and a part must not end with `.` or `.lock`.
-- A TOML datetime is ASCII and 35 characters or fewer. It is a date (`2024-01-02`), a date and time (`T`, `t` or a space between them, optional fraction of 1 to 9 digits, optional `Z` or `+hh:mm` or `-hh:mm` offset), or a time only (`hh:mm:ss`, optional fraction, no offset). Only the digit layout is checked, not the ranges.
+- `chat.worker_base` is 1 to 3 names joined by `/`. No `..` is allowed, and a part must not contain `:` and must not end with `.` or `.lock`.
+- A TOML datetime is ASCII and 35 characters or fewer. It is a date (`2024-01-02`), a date and time (`T`, `t` or a space between them, optional fraction of 1 to 9 digits, optional `Z` or `+hh:mm` or `-hh:mm` offset), or a time only (`hh:mm:ss`, optional fraction, no offset). The fields are range checked: month 01-12, day 01-31, hour 00-23, minute 00-59, second 00-60, offset hour 00-23 and offset minute 00-59.
 
 Keys:
 

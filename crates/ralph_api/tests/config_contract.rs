@@ -486,7 +486,12 @@ fn config_secret_and_path_lookalikes_in_format_fields_are_absent_from_the_http_b
         ),
         ("[chat]\nworker_base = \"/Users/alice/acme\"\n", "alice"),
         ("[chat]\nworker_base = \"a:b@host\"\n", "a:b@host"),
+        ("[chat]\nworker_base = \"alice:hunter2\"\n", "alice:hunter2"),
         ("[claude]\nmodel = \"opus[1m]x\"\n", "opus[1m]x"),
+        (
+            "[mermaid.style.config]\nstamp = \"2024-13-01T07:32:00Z\"\n",
+            "2024-13-01",
+        ),
         (
             "[mermaid.style.config]\nstamp = \"2024-01-01T07:32:00Zsecret\"\n",
             "2024-01-01",
