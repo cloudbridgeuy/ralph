@@ -38,6 +38,23 @@ pub fn close_plan(event: CloseEvent, meta: &ThreadMeta) -> ClosePlan {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseChoice {
+    RefusedInMain,
+    Close(AutoMode),
+}
+
+pub fn close_choice(
+    stored: Option<AutoMode>,
+    flag: Option<AutoMode>,
+    is_main: bool,
+) -> CloseChoice {
+    match is_main {
+        true => CloseChoice::RefusedInMain,
+        false => CloseChoice::Close(flag.or(stored).unwrap_or(AutoMode::Merge)),
+    }
+}
+
 pub fn thread_closed_notice(name: &ThreadName, auto: AutoMode) -> String {
     let suffix = match auto {
         AutoMode::Merge => THREAD_CLOSED_NOTICE.merge,

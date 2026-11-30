@@ -2,14 +2,32 @@ use super::{read_meta, thread_dir, write_meta};
 use crate::chat::session::store_dir;
 use crate::chat::ChatExit;
 use crate::cli::ChatCommand;
-use ralph_core::chat_thread::{ThreadMeta, ThreadName};
-use ralph_core::chat_thread_auto::{close_plan, thread_closed_report, CloseEvent, ClosePlan};
+use ralph_core::chat_thread::{AutoMode, ThreadMeta, ThreadName};
+use ralph_core::chat_thread_auto::{
+    close_choice, close_plan, thread_closed_report, with_auto, CloseChoice, CloseEvent, ClosePlan,
+};
+use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
 use ralph_core::worker::INBOX_DIR;
 use ralph_server::worker_mcp::Inbox;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn closes_on_exit(command: Option<&ChatCommand>) -> bool {
     !matches!(command, Some(ChatCommand::History(_)))
+}
+
+pub(in crate::chat) fn close_update(
+    store_dir: &Path,
+    thread: Option<&ThreadName>,
+    flag: Option<AutoMode>,
+) -> Result<Option<ThreadMeta>, String> {
+    let meta = thread
+        .map(|name| read_meta(store_dir).map_err(|e| format!("could not close thread {name}: {e}")))
+        .transpose()?;
+    let stored = meta.as_ref().and_then(|meta| meta.auto);
+    match close_choice(stored, flag, thread.is_none()) {
+        CloseChoice::RefusedInMain => Err(CLOSE_IN_MAIN.to_string()),
+        CloseChoice::Close(auto) => Ok(meta.and_then(|meta| with_auto(&meta, Some(auto)))),
+    }
 }
 
 pub(crate) fn record_exit(store: Option<PathBuf>, thread: Option<&ThreadName>, exit: &ChatExit) {
@@ -63,8 +81,6 @@ pub(super) fn record_close(
 mod tests {
     use super::*;
     use crate::cli::{HistoryArgs, HistoryTool};
-    use ralph_core::chat_thread::AutoMode;
-    use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
     use ralph_core::worker::Report;
     use std::fs;
 

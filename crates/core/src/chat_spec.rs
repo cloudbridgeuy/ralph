@@ -255,10 +255,9 @@ fn cursor_offers(args: &[&str]) -> Offers {
 
 fn thread_offers(args: &[&str], partial: &str, facts: &CompletionFacts) -> Offers {
     let Some((first, rest)) = args.split_first() else {
-        let subs = ThreadSub::ALL
-            .iter()
-            .copied()
-            .filter(|sub| facts.current.is_some() || *sub != ThreadSub::Main);
+        let subs = ThreadSub::ALL.iter().copied().filter(|sub| {
+            facts.current.is_some() || !matches!(sub, ThreadSub::Close | ThreadSub::Main)
+        });
         return Offers::keywords(subs.map(Keyword::word));
     };
     match ThreadSub::parse(first) {
@@ -279,6 +278,7 @@ fn thread_offers(args: &[&str], partial: &str, facts: &CompletionFacts) -> Offer
         }
         Some(
             ThreadSub::Switch
+            | ThreadSub::Close
             | ThreadSub::Drop
             | ThreadSub::Ls
             | ThreadSub::Main

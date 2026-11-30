@@ -25,8 +25,9 @@ pub enum LoopExit {
     ShellCell,
     HeldQuit,
     SwitchRefused,
-    SwitchSaveFailed,
+    LeaveSaveFailed,
     ThreadOpRefused,
+    ThreadClose,
     TurnExit,
     History,
 }
@@ -39,11 +40,11 @@ pub enum ExitKind {
 
 pub fn exit_kind(exit: LoopExit) -> ExitKind {
     match exit {
-        LoopExit::IdleClose => ExitKind::Closed,
+        LoopExit::IdleClose | LoopExit::ThreadClose => ExitKind::Closed,
         LoopExit::ShellCell
         | LoopExit::HeldQuit
         | LoopExit::SwitchRefused
-        | LoopExit::SwitchSaveFailed
+        | LoopExit::LeaveSaveFailed
         | LoopExit::ThreadOpRefused
         | LoopExit::TurnExit
         | LoopExit::History => ExitKind::Quit,
@@ -95,7 +96,7 @@ mod tests {
             LoopExit::ShellCell,
             LoopExit::HeldQuit,
             LoopExit::SwitchRefused,
-            LoopExit::SwitchSaveFailed,
+            LoopExit::LeaveSaveFailed,
             LoopExit::ThreadOpRefused,
             LoopExit::TurnExit,
             LoopExit::History,

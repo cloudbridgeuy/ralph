@@ -215,6 +215,11 @@ fn thread_request(route: &Route) -> Option<Result<ThreadCmd, String>> {
             }),
             Err(usage) => Some(Err(usage.clone())),
         },
+        Route::CloseThread { parsed, .. } => {
+            Some(Err(parsed.as_ref().map_or_else(Clone::clone, |_| {
+                "/thread close is not served over --connect".to_string()
+            })))
+        }
         _ => None,
     }
 }

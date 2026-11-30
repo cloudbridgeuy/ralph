@@ -7,6 +7,8 @@ use crate::chat_thread_model::validate_thread_model;
 pub const VIEW_FLAG: &str = "--view";
 const VIEW_ALIAS: &str = "--rebase";
 const LS_USAGE: &str = "usage: /thread ls takes no arguments.";
+const CLOSE_USAGE: &str = "usage: /thread close [--merge | --drop] closes this thread's chat and asks main to merge or drop it; with no flag the stored choice is kept, else merge; run it in a thread's chat.";
+pub const CLOSE_IN_MAIN: &str = "/thread close runs in a thread's chat. usage: /thread close [--merge | --drop]. In main, use /thread merge <name> or /thread drop <name>.";
 const MAIN_USAGE: &str = "usage: /thread main takes no arguments and switches this chat to main.";
 const SWITCH_USAGE: &str =
     "usage: /thread switch <name> switches this chat to thread <name>; /thread main returns to main.";
@@ -23,6 +25,7 @@ const DROP_USAGE: &str =
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadSub {
+    Close,
     Drop,
     Ls,
     Main,
@@ -36,6 +39,7 @@ pub enum ThreadSub {
 
 impl Keyword for ThreadSub {
     const ALL: &'static [Self] = &[
+        ThreadSub::Close,
         ThreadSub::Drop,
         ThreadSub::Ls,
         ThreadSub::Main,
@@ -49,6 +53,7 @@ impl Keyword for ThreadSub {
 
     fn word(self) -> &'static str {
         match self {
+            ThreadSub::Close => "close",
             ThreadSub::Drop => "drop",
             ThreadSub::Ls => "ls",
             ThreadSub::Main => "main",
@@ -58,6 +63,32 @@ impl Keyword for ThreadSub {
             ThreadSub::Pull => "pull",
             ThreadSub::Revive => "revive",
             ThreadSub::Switch => "switch",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseFlag {
+    Merge,
+    Drop,
+}
+
+impl Keyword for CloseFlag {
+    const ALL: &'static [Self] = &[CloseFlag::Merge, CloseFlag::Drop];
+
+    fn word(self) -> &'static str {
+        match self {
+            CloseFlag::Merge => "--merge",
+            CloseFlag::Drop => "--drop",
+        }
+    }
+}
+
+impl CloseFlag {
+    fn mode(self) -> AutoMode {
+        match self {
+            CloseFlag::Merge => AutoMode::Merge,
+            CloseFlag::Drop => AutoMode::Drop,
         }
     }
 }
@@ -135,6 +166,7 @@ pub struct OpenOpts {
 pub enum ThreadLine {
     Switch(Result<SwitchTarget, String>),
     Op(Result<ThreadOp, String>),
+    Close(Result<Option<AutoMode>, String>),
 }
 
 pub fn parse_thread_args(args: &str) -> ThreadLine {
@@ -146,6 +178,7 @@ pub fn parse_thread_args(args: &str) -> ThreadLine {
         return ThreadLine::Switch(Err(thread_usage()));
     };
     match sub {
+        ThreadSub::Close => ThreadLine::Close(parse_close(rest)),
         ThreadSub::Ls if rest.is_empty() => ThreadLine::Op(Ok(ThreadOp::Ls)),
         ThreadSub::Ls => ThreadLine::Op(Err(LS_USAGE.to_string())),
         ThreadSub::Main if rest.is_empty() => ThreadLine::Switch(Ok(SwitchTarget::Main)),
@@ -175,7 +208,7 @@ pub fn op_refusal(in_thread: bool, op: &ThreadOp) -> Option<String> {
 
 fn thread_usage() -> String {
     format!(
-        "usage: /thread <ls | open <name> | switch <name> | main | pull <name> | park <name> | revive <name> | drop <name> | merge <name> [{VIEW_FLAG}]>"
+        "usage: /thread <close [--merge | --drop] | ls | open <name> | switch <name> | main | pull <name> | park <name> | revive <name> | drop <name> | merge <name> [{VIEW_FLAG}]>"
     )
 }
 
@@ -183,6 +216,17 @@ fn merge_usage() -> String {
     format!(
         "usage: /thread merge <name> [{VIEW_FLAG}] merges thread <name> into a digest in main's log; {VIEW_FLAG} posts its memory view to main's log with no model call and no confirmation; run it in main's chat."
     )
+}
+
+fn parse_close(words: &[&str]) -> Result<Option<AutoMode>, String> {
+    let usage = || CLOSE_USAGE.to_string();
+    match words {
+        [] => Ok(None),
+        [word] => CloseFlag::parse(word)
+            .map(|flag| Some(flag.mode()))
+            .ok_or_else(usage),
+        _ => Err(usage()),
+    }
 }
 
 fn parse_merge(words: &[&str]) -> Result<ThreadOp, String> {
