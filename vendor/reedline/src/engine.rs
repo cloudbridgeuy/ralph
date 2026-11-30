@@ -2297,10 +2297,14 @@ impl Reedline {
         self.run_edit_commands_with_status(commands);
     }
 
+    /// Discards the undo and redo history, so earlier edits cannot be brought back.
+    /// The line buffer is not changed.
     pub fn reset_undo_stack(&mut self) {
         self.editor.reset_undo_stack();
     }
 
+    /// Abandons a suspended prompt, if any, moving the cursor past it to a new line.
+    /// Call this when `read_line` will not be called again to resume that prompt.
     pub fn leave_suspended_prompt(&mut self) -> Result<()> {
         if self.suspended_state.take().is_some() {
             self.painter.move_cursor_to_end()?;
