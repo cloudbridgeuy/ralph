@@ -66,10 +66,12 @@ fn matches_pattern(text: &[u8], pattern: &[u8]) -> bool {
 
 fn field_in(bytes: &[u8], range: std::ops::RangeInclusive<u8>) -> bool {
     match bytes {
-        [tens, ones] => {
-            let value = (tens - b'0') * 10 + (ones - b'0');
-            range.contains(&value)
-        }
+        [tens, ones] => match ((*tens as char).to_digit(10), (*ones as char).to_digit(10)) {
+            (Some(tens), Some(ones)) => u8::try_from(tens * 10 + ones)
+                .map(|value| range.contains(&value))
+                .unwrap_or(false),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -141,6 +143,16 @@ pub fn is_datetime(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_field_is_two_digits_inside_the_range() {
+        assert!(field_in(b"00", 0..=23));
+        assert!(field_in(b"23", 0..=23));
+        assert!(!field_in(b"24", 0..=23));
+        for bytes in [&b"1x"[..], b"x1", b"/9", b":0", b"\xff1", b"1", b"123", b""] {
+            assert!(!field_in(bytes, 0..=99), "{bytes:?}");
+        }
+    }
 
     #[test]
     fn a_slash_model_is_one_or_two_names() {
