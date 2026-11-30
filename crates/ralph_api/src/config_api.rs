@@ -650,4 +650,38 @@ mod tests {
         let raw = text(&respond(&g, &s, no_env));
         assert!(!raw.contains("AbCdEf0123"), "{raw}");
     }
+
+    #[test]
+    fn documented_model_ref_and_datetime_values_are_visible_in_the_body() {
+        let config = "[opencode]\nmodel = \"openai/gpt-6.1-sol\"\n[chat]\nworker_base = \"origin/main\"\n[claude]\nmodel = \"opus[1m]\"\n[mermaid.style.config]\nstamp = 1979-05-27T07:32:00Z\nd = 1979-05-27\nt = 07:32:00\n";
+        let (g, s) = setup(None, Some(config));
+        let value = body(&respond(&g, &s, no_env));
+        for (section, key, shown) in [
+            ("opencode", "model", "openai/gpt-6.1-sol"),
+            ("chat", "worker_base", "origin/main"),
+            ("claude", "model", "opus[1m]"),
+            ("mermaid", "style.config.stamp", "1979-05-27T07:32:00Z"),
+            ("mermaid", "style.config.d", "1979-05-27"),
+            ("mermaid", "style.config.t", "07:32:00"),
+        ] {
+            let found = row(&value, section, key);
+            assert_eq!(found["value"], shown, "{section}.{key}");
+            assert_eq!(found["redacted"], false, "{section}.{key}");
+        }
+    }
+
+    #[test]
+    fn lookalikes_in_format_fields_never_reach_the_body() {
+        for (config, leak) in [
+            ("[chat]\nworker_base = \"/Users/alice/acme\"\n", "alice"),
+            ("[chat]\nworker_base = \"a:b@host\"\n", "a:b@host"),
+            ("[claude]\nmodel = \"opus[1m]x\"\n", "opus[1m]x"),
+            ("[opencode]\nmodel = \"a/b/c\"\n", "a/b/c"),
+        ] {
+            let (g, s) = setup(None, Some(config));
+            let raw = text(&respond(&g, &s, no_env));
+            assert!(!raw.contains(leak), "{config}: {raw}");
+            assert!(raw.contains("\"redacted\":true"), "{config}: {raw}");
+        }
+    }
 }

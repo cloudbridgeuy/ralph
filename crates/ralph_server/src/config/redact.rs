@@ -1,4 +1,4 @@
-use super::redact_shapes::{key_class, key_shape_ok, text_has_path_shape, value_shape_ok};
+use super::redact_shapes::{key_class, key_shape_ok, value_shape_ok};
 use serde_json::Value;
 
 pub const REDACTED: &str = "[redacted]";
@@ -98,8 +98,6 @@ const SAFE_PREFIXES: &[&str] = &["theme.", "mermaid.style.", "wire.prices.", "ti
 const DECLARED_NESTED_KEYS: &[&str] =
     &["chat.claude.permission_mode", "ask.claude.permission_mode"];
 
-const VALUE_MARKERS: [&str; 5] = ["@", "key=", "token=", "password=", "secret="];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listing {
     Redact,
@@ -122,11 +120,6 @@ pub fn listing(key: &str) -> Listing {
     }
 }
 
-fn text_is_sensitive(text: &str) -> bool {
-    let lowered = text.to_ascii_lowercase();
-    text_has_path_shape(text) || VALUE_MARKERS.iter().any(|marker| lowered.contains(marker))
-}
-
 fn has_free_key_tail(key: &str) -> bool {
     listing(key) != Listing::Safe
         && key.split('.').count() > 2
@@ -134,7 +127,7 @@ fn has_free_key_tail(key: &str) -> bool {
 }
 
 fn key_is_sensitive(key: &str) -> bool {
-    key.split('.').any(text_is_sensitive) || !key_shape_ok(key)
+    !key_shape_ok(key)
 }
 
 fn key_needs_mask(key: &str) -> bool {
@@ -145,30 +138,18 @@ pub fn mask_key(key: &str) -> String {
     if !key_needs_mask(key) {
         return key.to_string();
     }
-    match key.split_once('.') {
-        Some((section, _)) if !text_is_sensitive(section) => format!("{section}.{REDACTED}"),
-        _ => REDACTED.to_string(),
-    }
-}
-
-fn value_is_sensitive(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text_is_sensitive(text),
-        Value::Array(items) => items.iter().any(value_is_sensitive),
-        Value::Object(map) => map
-            .iter()
-            .any(|(key, value)| text_is_sensitive(key) || value_is_sensitive(value)),
-        _ => false,
-    }
+    let section = key.split('.').next().unwrap_or_default();
+    format!("{section}.{REDACTED}")
 }
 
 pub fn redacts(key: &str, value: &Value, from_env: bool) -> bool {
     from_env
         || listing(key) != Listing::Safe
         || key_is_sensitive(key)
-        || value_is_sensitive(value)
         || !value_shape_ok(key_class(key), value)
 }
 
+#[cfg(test)]
+mod format_tests;
 #[cfg(test)]
 mod tests;

@@ -27,10 +27,9 @@ pub struct ConfigRow {
 }
 
 fn split_key(key: &str) -> (String, String) {
-    match key.split_once('.') {
-        Some((section, rest)) => (section.to_string(), rest.to_string()),
-        None => ("root".to_string(), key.to_string()),
-    }
+    key.split_once('.')
+        .map(|(section, rest)| (section.to_string(), rest.to_string()))
+        .unwrap_or_default()
 }
 
 fn source_of(source: Source) -> RowSource {
@@ -135,6 +134,10 @@ mod tests {
         (g, s)
     }
 
+    fn rows_for(g: &TempDir, s: &TempDir) -> Vec<ConfigRow> {
+        rows(g, s, |_| Some("x".to_string()))
+    }
+
     fn rows(g: &TempDir, s: &TempDir, env: impl Fn(&str) -> Option<String>) -> Vec<ConfigRow> {
         config_rows(&g.path().join("config.toml"), s.path(), env).unwrap()
     }
@@ -216,15 +219,33 @@ mod tests {
     }
 
     #[test]
-    fn keys_without_a_section_use_root() {
-        assert_eq!(
-            super::split_key("verbose"),
-            ("root".to_string(), "verbose".to_string())
-        );
+    fn keys_split_at_the_first_dot() {
         assert_eq!(
             super::split_key("theme.assistant.code"),
             ("theme".to_string(), "assistant.code".to_string())
         );
+    }
+
+    #[test]
+    fn every_row_key_has_a_section() {
+        let masked = "[wire.prices.\"/Users/x\"]\ninput = 1\n";
+        let effective: Table = format!("{FIXTURE}\n{masked}").parse().unwrap();
+        let empty = Table::new();
+        let layered = leaf_sources(&effective, &empty, &empty);
+        assert!(layered.iter().all(|layer| layer.key.contains('.')));
+        let overrides = env_settings(&[], |_| Some("x".to_string()));
+        assert!(overrides
+            .iter()
+            .all(|setting| setting.key.is_some_and(|key| key.contains('.'))));
+        let rows = build_rows(&layered, &overrides);
+        assert!(rows
+            .iter()
+            .all(|row| !row.section.is_empty() && row.section != "root" && !row.key.is_empty()));
+        let (g, s) = dirs_with(Some(&format!("{FIXTURE}\n{masked}")), None);
+        let rows = rows_for(&g, &s);
+        assert!(rows
+            .iter()
+            .all(|row| !row.section.is_empty() && row.section != "root" && !row.key.is_empty()));
     }
 
     #[test]
@@ -293,7 +314,7 @@ mod tests {
         let numbered = number_masked(vec![
             (true, plain("wire", "[redacted]")),
             (false, plain("wire", "x")),
-            (true, plain("root", "[redacted]")),
+            (true, plain("chat", "[redacted]")),
             (true, plain("wire", "[redacted]")),
         ]);
         let keys: Vec<&str> = numbered.iter().map(|row| row.key.as_str()).collect();
