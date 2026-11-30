@@ -245,3 +245,39 @@ fn real_datetimes_in_range_stay_visible() {
         );
     }
 }
+
+#[test]
+fn the_total_cap_is_64_characters_for_every_format_field() {
+    let word = "ghijklmnopqrstuvwxyzghij";
+    let over = format!("{word}-{word}-{word}");
+    let exact = format!("{word}-{word}-ghijklmnopqrst");
+    assert_eq!(over.len(), 74);
+    assert_eq!(exact.len(), 64);
+    for key in ["opencode.model", "claude.model", "chat.worker_base"] {
+        assert_secret(key, &over);
+        assert!(!redacts(key, &json!(exact), false), "{key}");
+    }
+}
+
+#[test]
+fn size_suffix_digits_must_be_ascii_digits() {
+    for text in ["opus[abm]", "opus[a/bm]", "opus[x9m]", "opus[\u{663}m]"] {
+        assert_secret("claude.model", text);
+        assert_secret("chat.claude.model", text);
+    }
+}
+
+#[test]
+fn non_ascii_and_over_long_datetimes_stay_hidden() {
+    for text in [
+        "1979-05-27T07:32:00.123456789+01:00x",
+        "１979-05-27",
+        "1979-05-27T07:32:00é",
+        "1979-05-27T07:32:00.123456789+01:00 extra",
+    ] {
+        assert!(
+            redacts("mermaid.style.config.x", &json!(text), false),
+            "{text}"
+        );
+    }
+}

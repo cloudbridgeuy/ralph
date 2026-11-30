@@ -4,7 +4,6 @@ const TOTAL_MAX: usize = 64;
 const REF_SEGMENTS_MAX: usize = 3;
 const SLASH_MODEL_PARTS_MAX: usize = 2;
 const SIZE_DIGITS_MAX: usize = 3;
-const DATETIME_MAX: usize = 35;
 const FRACTION_DIGITS_MAX: usize = 9;
 const DATE_PATTERN: &[u8] = b"dddd-dd-dd";
 const TIME_PATTERN: &[u8] = b"dd:dd:dd";
@@ -119,9 +118,6 @@ fn is_time(text: &[u8], allow_offset: bool) -> bool {
 }
 
 pub fn is_datetime(text: &str) -> bool {
-    if !text.is_ascii() || text.len() > DATETIME_MAX {
-        return false;
-    }
     let bytes = text.as_bytes();
     if is_time(bytes, false) {
         return true;
