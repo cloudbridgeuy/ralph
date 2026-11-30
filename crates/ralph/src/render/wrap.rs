@@ -432,6 +432,26 @@ mod tests {
     }
 
     #[test]
+    fn an_nbsp_before_a_break_space_survives_the_fit_check() {
+        let text = "ab\u{A0} cd";
+        let lines: Vec<&str> = break_lines(text, 3, 3)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(lines, ["ab\u{A0}", "cd"]);
+    }
+
+    #[test]
+    fn an_nbsp_followed_by_several_spaces_keeps_the_nbsp() {
+        let text = "ab\u{A0}  cd";
+        let lines: Vec<&str> = break_lines(text, 3, 3)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(lines, ["ab\u{A0}", "cd"]);
+    }
+
+    #[test]
     fn trim_breaking_end_trims_whitespace_but_not_nbsp() {
         assert_eq!(trim_breaking_end("ab \t\n"), "ab");
         assert_eq!(trim_breaking_end("ab\u{A0}"), "ab\u{A0}");
