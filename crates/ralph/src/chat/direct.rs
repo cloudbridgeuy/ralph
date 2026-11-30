@@ -9,9 +9,9 @@ use std::io;
 
 pub fn run(direct: Direct, ctx: &LocalRoute) {
     let monitor = ctx.monitor;
-    let known: Vec<String> = monitor.status().workers.into_iter().map(|w| w.id).collect();
+    let workers = monitor.status().workers;
     let blocked = |id: &str| blocked_path(&monitor.store_dir, id).exists();
-    let direct = match resolve_direct(direct, &known, blocked) {
+    let direct = match resolve_direct(direct, &workers, blocked) {
         Ok(direct) => direct,
         Err(line) => return println!("{line}"),
     };

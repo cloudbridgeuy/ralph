@@ -1,6 +1,8 @@
 use crate::prelude::*;
 use error::Result;
+use std::ffi::OsString;
 use std::io::BufRead;
+use std::path::{Path, PathBuf};
 
 mod colour;
 mod deps;
@@ -66,6 +68,13 @@ pub struct LintCommand {
     /// Test installed git hooks
     #[arg(long, conflicts_with_all = &["install_hooks", "uninstall_hooks", "hooks_status"])]
     pub test_hooks: bool,
+
+    #[arg(
+        long,
+        value_name = "DIR",
+        help = "Build directory for cargo check, clippy and test"
+    )]
+    pub target_dir: Option<PathBuf>,
 }
 
 pub async fn run(command: LintCommand, global: crate::Global) -> Result<()> {
@@ -113,18 +122,17 @@ async fn run_lint_checks(command: &LintCommand, global: &crate::Global) -> Resul
         all_passed = false;
     }
 
-    // 2. Run cargo check
-    if !run_cargo_check(global).await? {
+    let target_dir = command.target_dir.as_deref();
+
+    if !run_cargo_check(global, target_dir).await? {
         all_passed = false;
     }
 
-    // 3. Run cargo clippy
-    if !run_cargo_clippy(global).await? {
+    if !run_cargo_clippy(global, target_dir).await? {
         all_passed = false;
     }
 
-    // 4. Run cargo test
-    if !run_cargo_test(global).await? {
+    if !run_cargo_test(global, target_dir).await? {
         all_passed = false;
     }
 
@@ -230,13 +238,20 @@ async fn run_cargo_fmt(command: &LintCommand, global: &crate::Global) -> Result<
     }
 }
 
-async fn run_cargo_check(global: &crate::Global) -> Result<bool> {
+fn target_dir_args(target_dir: Option<&Path>) -> Vec<OsString> {
+    target_dir
+        .map(|dir| vec![OsString::from("--target-dir"), dir.into()])
+        .unwrap_or_default()
+}
+
+async fn run_cargo_check(global: &crate::Global, target_dir: Option<&Path>) -> Result<bool> {
     if !global.is_silent() {
         aprintln!("{} {}", p_b("🔧"), p_b("Running cargo check..."));
     }
 
     let mut cmd = tokio::process::Command::new("cargo");
     cmd.args(["check", "--all-targets"]);
+    cmd.args(target_dir_args(target_dir));
 
     if !global.is_verbose() {
         cmd.arg("--quiet");
@@ -256,13 +271,14 @@ async fn run_cargo_check(global: &crate::Global) -> Result<bool> {
     }
 }
 
-async fn run_cargo_clippy(global: &crate::Global) -> Result<bool> {
+async fn run_cargo_clippy(global: &crate::Global, target_dir: Option<&Path>) -> Result<bool> {
     if !global.is_silent() {
         aprintln!("{} {}", p_b("🔧"), p_b("Running cargo clippy..."));
     }
 
     let mut cmd = tokio::process::Command::new("cargo");
     cmd.args(["clippy", "--all-targets"]);
+    cmd.args(target_dir_args(target_dir));
 
     if !global.is_verbose() {
         cmd.arg("--quiet");
@@ -300,9 +316,10 @@ const GIT_ENV_SCRUBBED: [&str; 6] = [
     "GIT_CONFIG_COUNT",
 ];
 
-fn test_command(verbose: bool) -> tokio::process::Command {
+fn test_command(verbose: bool, target_dir: Option<&Path>) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("cargo");
     cmd.args(["test", "--all-targets"]);
+    cmd.args(target_dir_args(target_dir));
 
     if !verbose {
         cmd.arg("--quiet");
@@ -315,12 +332,14 @@ fn test_command(verbose: bool) -> tokio::process::Command {
     cmd
 }
 
-async fn run_cargo_test(global: &crate::Global) -> Result<bool> {
+async fn run_cargo_test(global: &crate::Global, target_dir: Option<&Path>) -> Result<bool> {
     if !global.is_silent() {
         aprintln!("{} {}", p_b("🔧"), p_b("Running cargo test..."));
     }
 
-    let status = test_command(global.is_verbose()).status().await?;
+    let status = test_command(global.is_verbose(), target_dir)
+        .status()
+        .await?;
 
     if status.success() {
         if !global.is_silent() {
@@ -509,8 +528,16 @@ mod tests {
     }
 
     #[test]
+    fn target_dir_reaches_the_cargo_arguments() {
+        assert_eq!(
+            args_of(&test_command(true, Some(Path::new("/tmp/build")))),
+            ["test", "--all-targets", "--target-dir", "/tmp/build"]
+        );
+    }
+
+    #[test]
     fn test_command_removes_git_env() {
-        let cmd = test_command(false);
+        let cmd = test_command(false, None);
         let envs: Vec<_> = cmd.as_std().get_envs().collect();
         let expected = [
             "GIT_DIR",
@@ -530,13 +557,16 @@ mod tests {
 
     #[test]
     fn test_command_verbose_omits_quiet() {
-        assert_eq!(args_of(&test_command(true)), ["test", "--all-targets"]);
+        assert_eq!(
+            args_of(&test_command(true, None)),
+            ["test", "--all-targets"]
+        );
     }
 
     #[test]
     fn test_command_quiet_when_not_verbose() {
         assert_eq!(
-            args_of(&test_command(false)),
+            args_of(&test_command(false, None)),
             ["test", "--all-targets", "--quiet"]
         );
     }

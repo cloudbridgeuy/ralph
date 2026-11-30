@@ -11,6 +11,7 @@ use crate::chat_send_it::{parse_send_it_args, SendItCommand};
 use crate::chat_spec::Keyword;
 use crate::chat_stage::{parse_stage_args, StageCommand};
 use crate::chat_switch::SwitchTarget;
+use crate::chat_thread::AutoMode;
 use crate::chat_thread_auto::PendingClose;
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine, ThreadOp};
 use crate::chat_view::{parse_view_args, ViewArgs};
@@ -22,10 +23,11 @@ use crate::status_queue::QueueCell;
 use crate::watch_command::{format_left, parse_watch_args, time_left, WatchCommand};
 use crate::watch_store::SavedWatch;
 use crate::worker::{
-    opencode_session_id, same_store, tagged_sessions, Attention, HarnessId, Report, ReportKind,
-    WorkerId,
+    opencode_session_id, same_store, tagged_sessions, Attention, ChildState, HarnessId, Report,
+    ReportKind, WorkerId,
 };
 use crate::worker_costs::args::{parse_costs_args, CostsArgs};
+use crate::workers_view::RowState;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -36,18 +38,26 @@ const SEPARATOR: &str = " · ";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerState {
     pub id: String,
-    pub state: WorkerActivity,
+    pub state: RowState,
 }
 
 impl WorkerState {
+    pub fn is_gone(&self) -> bool {
+        self.state == RowState::Gone
+    }
+
     pub fn is_blocked(&self) -> bool {
-        self.state == WorkerActivity::Permission
+        self.state == RowState::Live(WorkerActivity::Permission)
     }
 
     pub fn is_running(&self) -> bool {
         match self.state {
-            WorkerActivity::Running | WorkerActivity::Busy | WorkerActivity::Permission => true,
-            WorkerActivity::Reported(_) | WorkerActivity::Idle => false,
+            RowState::Live(
+                WorkerActivity::Running | WorkerActivity::Busy | WorkerActivity::Permission,
+            ) => true,
+            RowState::Live(WorkerActivity::Reported(_) | WorkerActivity::Idle) | RowState::Gone => {
+                false
+            }
         }
     }
 }
@@ -81,10 +91,19 @@ impl WorkerActivity {
     }
 }
 
-impl std::fmt::Display for WorkerActivity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
+pub fn present_ids(workers: &[WorkerState]) -> Vec<String> {
+    workers
+        .iter()
+        .filter(|worker| !worker.is_gone())
+        .map(|worker| worker.id.clone())
+        .collect()
+}
+
+pub fn actionable_ids(workers: &[WorkerState]) -> Vec<String> {
+    present_ids(workers)
+        .into_iter()
+        .filter(|id| WorkerId::parse(id).is_ok())
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,20 +120,113 @@ pub struct ScheduleState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningWorker {
-    pub id: String,
+    pub id: WorkerId,
     pub session: String,
     #[serde(default)]
     pub kind: HarnessId,
+    #[serde(default)]
+    pub child: ChildState,
 }
 
 impl RunningWorker {
-    pub fn headless(id: &str, kind: HarnessId) -> Self {
+    pub fn headless(id: WorkerId, kind: HarnessId) -> Self {
         Self {
-            id: id.to_string(),
+            id,
             session: String::new(),
             kind,
+            child: ChildState::default(),
         }
     }
+
+    pub fn is_live(&self) -> bool {
+        self.child != ChildState::Exited
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawId(String);
+
+impl RawId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listed {
+    Worker(RunningWorker),
+    Unparsed { raw: RawId, harness: HarnessId },
+}
+
+impl Listed {
+    pub fn headless(raw: &str, harness: HarnessId) -> Self {
+        Self::read(raw, harness, |id| RunningWorker::headless(id, harness))
+    }
+
+    fn read(raw: &str, harness: HarnessId, worker: impl FnOnce(WorkerId) -> RunningWorker) -> Self {
+        match WorkerId::parse(raw) {
+            Ok(id) => Self::Worker(worker(id)),
+            Err(_) => Self::Unparsed {
+                raw: RawId(raw.to_string()),
+                harness,
+            },
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Worker(worker) => worker.id.as_str(),
+            Self::Unparsed { raw, .. } => &raw.0,
+        }
+    }
+
+    pub fn harness(&self) -> HarnessId {
+        match self {
+            Self::Worker(worker) => worker.kind,
+            Self::Unparsed { harness, .. } => *harness,
+        }
+    }
+
+    pub fn worker(&self) -> Option<&RunningWorker> {
+        match self {
+            Self::Worker(worker) => Some(worker),
+            Self::Unparsed { .. } => None,
+        }
+    }
+
+    pub fn worker_mut(&mut self) -> Option<&mut RunningWorker> {
+        match self {
+            Self::Worker(worker) => Some(worker),
+            Self::Unparsed { .. } => None,
+        }
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.worker().is_none_or(RunningWorker::is_live)
+    }
+}
+
+pub fn parsed_workers(listed: Vec<Listed>) -> Vec<RunningWorker> {
+    listed
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Listed::Worker(worker) => Some(worker),
+            Listed::Unparsed { .. } => None,
+        })
+        .collect()
+}
+
+pub fn live_workers(workers: &[RunningWorker]) -> impl Iterator<Item = &RunningWorker> {
+    workers.iter().filter(|worker| worker.is_live())
+}
+
+pub fn live_ids(listed: &[Listed]) -> Vec<WorkerId> {
+    listed
+        .iter()
+        .filter_map(Listed::worker)
+        .filter(|worker| worker.is_live())
+        .map(|worker| worker.id.clone())
+        .collect()
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -156,6 +268,10 @@ pub enum Route {
     },
     ThreadOp {
         op: Result<ThreadOp, String>,
+        line: String,
+    },
+    CloseThread {
+        parsed: Result<Option<AutoMode>, String>,
         line: String,
     },
     Answer(Result<AnswerArgs, String>),
@@ -259,7 +375,8 @@ impl Route {
             | Route::Schedule(ScheduleCommand::List | ScheduleCommand::Usage)
             | Route::Diff(DiffArgs::Usage(_) | DiffArgs::UnclosedQuote)
             | Route::Switch { parsed: Err(_), .. }
-            | Route::ThreadOp { op: Err(_), .. } => true,
+            | Route::ThreadOp { op: Err(_), .. }
+            | Route::CloseThread { parsed: Err(_), .. } => true,
             Route::ThreadOp { op: Ok(op), .. } => !matches!(op, ThreadOp::Merge { .. }),
             Route::Send(_)
             | Route::Shell(_)
@@ -271,6 +388,7 @@ impl Route {
             | Route::SendIt(_)
             | Route::Stage(_)
             | Route::Switch { parsed: Ok(_), .. }
+            | Route::CloseThread { parsed: Ok(_), .. }
             | Route::View(_)
             | Route::Rerender(_)
             | Route::Watch(WatchCommand::Start(_) | WatchCommand::Stop(_))
@@ -325,6 +443,10 @@ pub fn route_input(
                     },
                     ThreadLine::Op(op) => Route::ThreadOp {
                         op,
+                        line: line.to_string(),
+                    },
+                    ThreadLine::Close(parsed) => Route::CloseThread {
+                        parsed,
                         line: line.to_string(),
                     },
                 },
@@ -475,23 +597,26 @@ fn schedule_time(task: &Task, today: chrono::NaiveDate, offset: chrono::FixedOff
     }
 }
 
-pub fn store_workers(tmux_sessions: &str, store: &str) -> Vec<RunningWorker> {
-    let mut workers: Vec<RunningWorker> = tagged_sessions(tmux_sessions)
+pub fn store_workers(tmux_sessions: &str, store: &str) -> Vec<Listed> {
+    let mut workers: Vec<Listed> = tagged_sessions(tmux_sessions)
         .into_iter()
         .filter(|session| same_store(&session.store, store) && !session.id.is_empty())
-        .map(|session| RunningWorker {
-            id: session.id,
-            session: session.name,
-            kind: HarnessId::ClaudeTmux,
+        .map(|session| {
+            Listed::read(&session.id, HarnessId::ClaudeTmux, |id| RunningWorker {
+                id,
+                session: session.name,
+                kind: HarnessId::ClaudeTmux,
+                child: ChildState::Alive,
+            })
         })
         .collect();
-    workers.sort_by(|a, b| a.id.cmp(&b.id));
+    workers.sort_by(|a, b| a.id().cmp(b.id()));
     workers
 }
 
 pub fn orphan_hint(
     ready_ids: &[String],
-    running: &[RunningWorker],
+    running: &[Listed],
     acp_alive: &[String],
     resumable: &[String],
 ) -> Option<String> {
@@ -509,16 +634,15 @@ pub fn orphan_hint(
     })
 }
 
-/// A ready id is covered by a discovered running worker, a Cursor worker whose
-/// `agent acp` process group is still the recorded one, or a Cursor worker that
-/// still has a session record to resume.
 fn ready_is_covered(
     id: &str,
-    running: &[RunningWorker],
+    running: &[Listed],
     acp_alive: &[String],
     resumable: &[String],
 ) -> bool {
-    running.iter().any(|worker| worker.id == id)
+    running
+        .iter()
+        .any(|entry| entry.is_live() && entry.id() == id)
         || acp_alive.iter().any(|alive| alive == id)
         || resumable.iter().any(|session| session == id)
 }
@@ -526,29 +650,49 @@ fn ready_is_covered(
 pub fn latest_states(reports: &[Report]) -> HashMap<WorkerId, ReportKind> {
     reports
         .iter()
-        .filter_map(|r| r.from.worker().map(|id| (id.clone(), r.status)))
+        .flat_map(|r| r.from.workers().iter().map(|id| (id.clone(), r.status)))
         .collect()
 }
 
+pub fn shown_state(worker: &RunningWorker, states: &[WorkerState]) -> Option<RowState> {
+    if !worker.is_live() {
+        return Some(RowState::Gone);
+    }
+    reported_state(worker.id.as_str(), states)
+}
+
+pub fn reported_state(id: &str, states: &[WorkerState]) -> Option<RowState> {
+    states
+        .iter()
+        .find(|state| state.id == id)
+        .map(|state| state.state)
+}
+
 pub fn worker_states(
-    workers: &[RunningWorker],
+    listed: &[Listed],
     seen: &HashMap<WorkerId, ReportKind>,
     sent: &HashSet<String>,
     active: Option<&HashSet<String>>,
     blocked: &HashSet<String>,
 ) -> Vec<WorkerState> {
-    workers
+    listed
         .iter()
-        .map(|worker| WorkerState {
-            id: worker.id.clone(),
-            state: worker_state(
-                worker,
-                blocked.contains(&worker.id),
-                seen.get(worker.id.as_str())
-                    .copied()
-                    .filter(|status| !superseded(*status, sent.contains(&worker.id))),
-                active,
-            ),
+        .map(|entry| {
+            let id = entry.id();
+            let state = match entry.worker() {
+                Some(worker) => {
+                    let reported = seen
+                        .get(id)
+                        .copied()
+                        .filter(|status| !superseded(*status, sent.contains(id)));
+                    worker_state(worker, blocked.contains(id), reported, active)
+                }
+                None => RowState::Live(WorkerActivity::Running),
+            };
+            WorkerState {
+                id: id.to_string(),
+                state,
+            }
         })
         .collect()
 }
@@ -562,17 +706,21 @@ fn worker_state(
     permission_pending: bool,
     reported: Option<ReportKind>,
     active: Option<&HashSet<String>>,
-) -> WorkerActivity {
+) -> RowState {
+    if !worker.is_live() {
+        return RowState::Gone;
+    }
     let session_active = active
         .filter(|_| worker.kind == HarnessId::Opencode)
-        .map(|active| active.contains(&opencode_session_id(&worker.id)));
-    match (session_active, reported) {
+        .map(|active| active.contains(&opencode_session_id(worker.id.as_str())));
+    let activity = match (session_active, reported) {
         _ if permission_pending => WorkerActivity::Permission,
         (Some(true), _) => WorkerActivity::Busy,
         (_, Some(kind)) => WorkerActivity::Reported(kind),
         (Some(false), None) => WorkerActivity::Idle,
         (None, None) => WorkerActivity::Running,
-    }
+    };
+    RowState::Live(activity)
 }
 
 fn fit(candidates: Vec<String>, width: usize) -> String {
@@ -625,6 +773,8 @@ pub fn footer(unread: usize, width: usize) -> String {
     format!("{}\n", fit(candidates, width))
 }
 
+#[cfg(test)]
+mod orphan_tests;
 #[cfg(test)]
 mod rerender_tests;
 #[cfg(test)]

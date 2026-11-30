@@ -738,6 +738,7 @@ pub enum StopReason {
     NeedsYou,
     TookOver,
     Refused { tool: String },
+    WorkerExited { step: usize },
 }
 
 const DETAIL_LINES: usize = 3;
@@ -812,6 +813,9 @@ impl StopReason {
             StopReason::NeedsYou => "a schedule waits for your approval".to_string(),
             StopReason::TookOver => "you took over".to_string(),
             StopReason::Refused { tool } => format!("the plan does not allow `{tool}`"),
+            StopReason::WorkerExited { step } => {
+                format!("the worker of step {step} exited with no pending report")
+            }
         };
         match kept.and_then(|file| Some((resume_step(file)?, file.plan.steps.len()))) {
             Some((step, steps)) => format!("send-it stopped at step {step}/{steps}: {why}."),

@@ -2,7 +2,9 @@ use crate::chat::fork::{open_fork, Fork};
 use crate::chat::memory::{Answer, Reach, Store};
 use crate::history_log;
 use ralph_core::chat_memory::{resolve_scope, CallContext, CallSource, MemoryCall};
-use ralph_core::chat_thread::{fork_check, Scope, ThreadName, THREADS_DIR, THREAD_FILE};
+use ralph_core::chat_thread::{
+    fork_check, unknown_thread_line, Scope, ThreadName, THREADS_DIR, THREAD_FILE,
+};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -60,7 +62,7 @@ impl Memory {
                 let main = fork.as_ref().map_or(&self.own, |fork| &fork.main);
                 let dir = thread_dir(main.dir(), name);
                 if !dir.join(THREAD_FILE).is_file() {
-                    return Err(format!("no thread {name}; `ralph thread ls` lists them."));
+                    return Err(unknown_thread_line(name));
                 }
                 let reach = Reach {
                     limit: None,

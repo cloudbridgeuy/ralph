@@ -3,8 +3,8 @@ use crate::cursor_owner::{now_secs, write_file};
 use crate::warn::warn_if_err;
 use crate::watches::locked;
 use ralph_core::chat_status::RunningWorker;
-use ralph_core::worker::WorkerId;
 use ralph_core::worker::{activity_path, sent_path, ActivityMark, HarnessId, Report};
+use ralph_core::worker::{NoticeSender, WorkerId};
 use ralph_core::worker_stall::{
     after_send, alert_text, auto_continue_log_path, auto_continued_path, gate_send, log_line,
     report_secs, reported_since_go_ahead, stall_action, AutoContinue, ContinueStep, StallAction,
@@ -85,7 +85,7 @@ impl Monitor {
     }
 
     fn stall_step(&self, worker: &RunningWorker) {
-        let id = &worker.id;
+        let id = worker.id.as_str();
         let found = self.facts_of(id);
         if found.reported && found.record.is_some() {
             std::fs::remove_file(auto_continued_path(&self.store_dir, id)).ok();
@@ -102,7 +102,7 @@ impl Monitor {
     }
 
     fn auto_continue_worker(&self, worker: &RunningWorker) {
-        let id = &worker.id;
+        let id = worker.id.as_str();
         if stall_action(&self.facts_of(id)) != StallAction::Continue {
             return;
         }
@@ -141,7 +141,7 @@ impl Monitor {
     }
 
     fn run_steps(&self, worker: &RunningWorker, at: u64, steps: &[ContinueStep]) {
-        let id = &worker.id;
+        let id = worker.id.as_str();
         let record_path = auto_continued_path(&self.store_dir, id);
         for step in steps {
             match step {
@@ -167,10 +167,12 @@ impl Monitor {
     }
 
     fn alert_stalled(&self, worker: &RunningWorker, record: Option<AutoContinue>) {
-        let id = &worker.id;
+        let id = worker.id.as_str();
         let tmux = (worker.kind == HarnessId::ClaudeTmux).then_some(worker.session.as_str());
-        let report = WorkerId::parse(id)
-            .map(|worker| Report::check(&worker, chrono::Utc::now(), alert_text(id, tmux)));
+        let report = WorkerId::parse(id).map(|worker| {
+            let from = NoticeSender::Worker(worker);
+            Report::check(&from, chrono::Utc::now(), alert_text(id, tmux))
+        });
         warn_if_err(
             report
                 .map_err(std::io::Error::other)

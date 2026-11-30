@@ -1,18 +1,24 @@
-use super::{post_problem, post_prompt, record_usage, OpencodeHost, Session, Target};
-use crate::cursor_owner::{now_secs, take_answer, write_file, write_interrupt_result};
+use super::{post_problem, post_prompt, OpencodeHost, Session, Target};
+use crate::agent_pid::AgentPidFile;
+use crate::cursor_owner::{
+    now_secs, take_answer, write_file, write_file_atomic, write_interrupt_result,
+};
 use crate::permission_queue::post_denial;
 use crate::warn::warn;
 use crate::worker_events::Events;
 use crate::worker_mcp::Inbox;
+use crate::workers::exit_scope;
 use crate::workers::headless::{
     deliver_to_worker, drain_queued, mark_prompt_lost, report_interrupt_gone, Heartbeat,
 };
+use agent_client_protocol::schema::v1::SessionId;
 use ralph_core::snapshot::WorkerSite;
 use ralph_core::worker::{
-    create_session_body, keeps_interrupt_request, opencode_session_id, request_stale, task_prompt,
-    unattended, ActivityState, BlockedContent, HandoffFiles, HeadlessState, HeadlessWorker,
-    OpencodeRecord, OpencodeSpawn, OpencodeTurnUsage, PermissionAnswer, PermissionDecision,
-    QueuedFacts, QueuedOwner, QueuedWorker, TurnState, WorkerCommand, WorkerEvent, WorkerMarkers,
+    create_session_body, keeps_interrupt_request, opencode_queued_facts, opencode_session_id,
+    request_stale, session_removal, task_prompt, unattended, ActivityState, BlockedContent,
+    HandoffFiles, HeadlessState, HeadlessWorker, OpencodeRecord, OpencodeSessionFacts,
+    OpencodeSpawn, OpencodeTurnUsage, PermissionAnswer, PermissionDecision, QueuedFacts,
+    SessionRemoval, TurnState, WorkerCommand, WorkerEvent, WorkerId, WorkerMarkers,
     OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR, OPENCODE_INTERRUPT_DIR, OPENCODE_PREFLIGHT_DIR,
     OPENCODE_PROMPT_DIR, OPENCODE_SPAWN_DIR,
 };
@@ -163,7 +169,7 @@ impl OpencodeHost {
             inbox: request.inbox.clone(),
             scheduled: request.scheduled,
         };
-        write_file(&files.session, &record.render())
+        write_file_atomic(&files.session, &record.render())
             .map_err(|e| format!("could not write the opencode session record: {e}"))?;
         let markers = WorkerMarkers::new(&self.store_dir, id);
         let heartbeat = Heartbeat::new(markers.activity.clone(), markers.gone.clone());
@@ -196,25 +202,28 @@ impl OpencodeHost {
         );
         if let Err(message) = post_prompt(&api, &session_id, &text) {
             self.sessions().remove(&session_id);
+            AgentPidFile::new(&self.store_dir, id).remove();
             fs::remove_file(&files.session).ok();
             api.delete(&format!("/api/session/{session_id}")).ok();
             return Err(format!("could not send the first prompt: {message}"));
         }
+        self.record_server_pid();
         write_file(&files.owner, "")
             .and_then(|()| write_file(&markers.ready, ""))
             .map_err(|e| format!("could not write the worker markers: {e}"))
     }
 
     fn queued_facts(&self, id: &str) -> QueuedFacts {
-        let worker = match self.find(id) {
-            Some(_) => QueuedWorker::Alive,
-            None => QueuedWorker::Absent,
-        };
-        QueuedFacts {
-            worker,
-            starting: false,
-            owner: QueuedOwner::Missing,
-        }
+        let verified = self
+            .sessions()
+            .values()
+            .find(|session| session.target.worker == id)
+            .map(|session| session.verified);
+        opencode_queued_facts(verified.map(|verified| OpencodeSessionFacts {
+            verified,
+            server_up: self.api().is_some(),
+            exit: exit_scope(&self.store_dir, id),
+        }))
     }
 
     fn deliver(&self, id: &str, interrupt: bool) {
@@ -309,8 +318,10 @@ impl OpencodeHost {
             .and_then(|text| OpencodeRecord::parse(&text))
             .map(|record| record.cwd);
         match self.delete_session(id) {
-            Ok(()) => {
-                self.evict(directory.as_deref());
+            Ok(removal) => {
+                if removal == SessionRemoval::Delete {
+                    self.evict(directory.as_deref());
+                }
                 self.forget(id);
             }
             Err(message) => self.fail(id, &message),
@@ -327,30 +338,37 @@ impl OpencodeHost {
         }
     }
 
-    fn delete_session(&self, id: &str) -> Result<(), String> {
+    fn delete_session(&self, id: &str) -> Result<SessionRemoval, String> {
+        let removal = session_removal(self.link());
         let Some(session_id) = self
             .find(id)
             .map(|(session_id, _)| session_id)
             .or_else(|| self.recorded_session_id(id))
         else {
-            return Ok(());
+            return Ok(removal);
         };
+        match removal {
+            SessionRemoval::ForgetLocal => {
+                let worker = WorkerId::parse(id).map_err(|error| error.to_string())?;
+                self.forget_locally(&worker, &SessionId::new(session_id));
+            }
+            SessionRemoval::Delete => self.delete_on_server(id, &session_id)?,
+        }
+        Ok(removal)
+    }
+
+    fn delete_on_server(&self, id: &str, session_id: &str) -> Result<(), String> {
         let running = self
             .sessions()
-            .get(&session_id)
+            .get(session_id)
             .is_some_and(|session| session.turn.in_flight);
         if running {
-            self.interrupt(id, &session_id, "");
+            self.interrupt(id, session_id, "");
         }
-        self.worker(id, &session_id)
-            .send(WorkerCommand::Close)
-            .inspect(|()| {
-                self.apply_events(id, &session_id);
-                let removed = self.sessions().remove(&session_id);
-                if let Some(mut session) = removed {
-                    record_usage(&session_id, &session.target, None, &session.usage.take());
-                }
-            })
+        self.worker(id, session_id).send(WorkerCommand::Close)?;
+        self.apply_events(id, session_id);
+        self.drop_session(session_id);
+        Ok(())
     }
 
     fn recorded_session_id(&self, id: &str) -> Option<String> {
@@ -367,7 +385,10 @@ impl OpencodeHost {
         fs::remove_dir_all(&files.prompt).ok();
         fs::remove_dir_all(&files.interrupt).ok();
         fs::remove_dir_all(&files.interrupt_result).ok();
-        fs::remove_file(&WorkerMarkers::new(&self.store_dir, id).ready).ok();
+        let markers = WorkerMarkers::new(&self.store_dir, id);
+        fs::remove_file(&markers.ready).ok();
+        AgentPidFile::new(&self.store_dir, id).remove();
+        fs::remove_file(&markers.gone).ok();
         fs::remove_file(&files.owner).ok();
     }
 }
@@ -375,7 +396,17 @@ impl OpencodeHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::worker::Effect;
+    use ralph_core::worker::{AgentPidRecord, Effect, Scope};
+
+    #[test]
+    fn a_forgotten_worker_keeps_no_pid() {
+        let store = tempfile::tempdir().unwrap();
+        let host = OpencodeHost::new(store.path().to_path_buf());
+        let pid = AgentPidFile::new(store.path(), "A");
+        pid.write(41);
+        host.forget("A");
+        assert_eq!(pid.read(), AgentPidRecord::Cleared);
+    }
 
     #[test]
     fn a_session_gone_at_send_with_no_reported_outcome_is_an_error() {
@@ -411,6 +442,20 @@ mod tests {
         }
         write_file(&files.prompt.join("0001"), "hello").unwrap();
         (host, files)
+    }
+
+    #[test]
+    fn a_dead_chats_owner_without_a_session_stays_exited_until_close() {
+        let store = tempfile::tempdir().unwrap();
+        let files = HandoffFiles::opencode(store.path(), "A");
+        write_file(&files.owner, "").unwrap();
+        let host = OpencodeHost::new(store.path().to_path_buf());
+        assert!(files.owner.exists());
+        assert_eq!(exit_scope(store.path(), "A"), Some(Scope::Worker));
+        write_file(&files.close, "").unwrap();
+        host.poll();
+        assert!(!files.owner.exists());
+        assert_eq!(exit_scope(store.path(), "A"), None);
     }
 
     #[test]

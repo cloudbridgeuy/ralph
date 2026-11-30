@@ -1,4 +1,4 @@
-use ralph_core::worker::ChildSession;
+use ralph_core::worker::{AgentPid, AgentProcess, ChildSession, ProcessStart};
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -38,16 +38,69 @@ pub fn signal_group(child: &Child) {
 }
 
 pub fn exited_unreaped(child: &Child) -> bool {
+    unreaped_exit(child.id()).unwrap_or(true)
+}
+
+fn unreaped_exit(pid: u32) -> Option<bool> {
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     let found = unsafe {
         libc::waitid(
             libc::P_PID,
-            child.id() as libc::id_t,
+            pid as libc::id_t,
             &mut info,
             libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
         )
     };
-    found != 0 || info.si_signo != 0
+    (found == 0).then_some(info.si_signo != 0)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn native_start(pid: u32) -> Option<ProcessStart> {
+    let raw = libc::c_int::try_from(pid).ok()?;
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let written = unsafe {
+        libc::proc_pidinfo(
+            raw,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            std::ptr::addr_of_mut!(info).cast(),
+            size,
+        )
+    };
+    (written == size)
+        .then(|| ProcessStart::from_timeval(info.pbi_start_tvsec, info.pbi_start_tvusec))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn native_start(pid: u32) -> Option<ProcessStart> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    ProcessStart::from_proc_stat(&String::from_utf8_lossy(&stat))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn native_start(_pid: u32) -> Option<ProcessStart> {
+    None
+}
+
+pub(crate) fn probe_agent(pid: AgentPid, started: Option<ProcessStart>) -> AgentProcess {
+    probe_pid(pid.get()).unless_reused(started, native_start(pid.get()))
+}
+
+fn probe_pid(pid: u32) -> AgentProcess {
+    let Some(raw) = libc::pid_t::try_from(pid).ok().filter(|raw| *raw > 0) else {
+        return AgentProcess::Unknown;
+    };
+    if unreaped_exit(pid) == Some(true) {
+        return AgentProcess::Dead;
+    }
+    if unsafe { libc::kill(raw, 0) } == 0 {
+        return AgentProcess::Running;
+    }
+    match io::Error::last_os_error().raw_os_error() {
+        Some(libc::ESRCH) => AgentProcess::Dead,
+        _ => AgentProcess::Unknown,
+    }
 }
 
 pub fn spawn_detached(command: &mut Command) -> io::Result<()> {
@@ -88,5 +141,31 @@ pub fn detach_from_terminal(command: &mut Command) {
             }
             Ok(())
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn own_pid() -> AgentPid {
+        AgentPid::new(std::process::id()).unwrap()
+    }
+
+    #[test]
+    fn the_own_start_time_reads_and_stays() {
+        let start = native_start(own_pid().get());
+        assert!(start.is_some());
+        assert_eq!(native_start(own_pid().get()), start);
+    }
+
+    #[test]
+    fn a_pid_with_another_start_time_probes_as_dead() {
+        let real = native_start(own_pid().get());
+        for started in [None, real] {
+            assert_eq!(probe_agent(own_pid(), started), AgentProcess::Running);
+        }
+        let other = Some(ProcessStart::from_timeval(0, 1));
+        assert_eq!(probe_agent(own_pid(), other), AgentProcess::Dead);
     }
 }

@@ -279,7 +279,7 @@ pub enum ThreadCommand {
     #[command(about = "List the threads: name, fork point, message count, creation time.")]
     Ls,
     #[command(
-        about = "Delete a thread's folder. Refuses while a chat or a worker uses it, or once it is merged."
+        about = "Delete a thread's folder. Refuses while a chat uses it, while it lists any worker, or once it is merged."
     )]
     Drop {
         #[arg(value_parser = ThreadName::parse, help = "Thread name")]

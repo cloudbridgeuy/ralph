@@ -732,22 +732,48 @@ async function loadConfig() {
 
 function configFailure(error, retry) {
   const box = el("r-error", null, { role: "alert" });
+  const what = el("span", null, { class: "what" });
+  if (error && error.status) append(what, failedPill(String(error.status)));
+  append(what, el("span", "Config did not load."));
   const why = el("span", null, { class: "why" });
   why.textContent = error.why || error.message || String(error);
   const button = el("button", "Retry", { type: "button", class: "btn" });
   button.addEventListener("click", retry);
-  append(
-    box,
-    el("span", "Config did not load", { class: "what" }),
-    why,
-    append(el("span", null, { class: "next" }), el("span", "Fix config.toml, then retry "), button),
-  );
-  return box;
+  const chip = el("span", "ralph config check", { class: "cmd", translate: "no" });
+  return append(box, what, why, append(el("span", null, { class: "next" }), button, document.createTextNode(" "), chip));
+}
+
+function commaChunks(text) {
+  const parts = (text === null || text === undefined ? "" : String(text)).split(",");
+  return parts.map((part, at) => (at < parts.length - 1 ? part + "," : part));
+}
+
+function configValue(text) {
+  const span = el("span");
+  commaChunks(text).forEach((chunk, at) => {
+    if (at > 0) append(span, el("wbr"));
+    append(span, document.createTextNode(chunk));
+  });
+  return span;
+}
+
+const CONFIG_SOURCES = ["default", "global", "store", "env"];
+
+function configStatLine(rows) {
+  const counts = CONFIG_SOURCES.map((source) => source + " " + rows.filter((row) => row.source === source).length);
+  return [rows.length + " settings", ...counts, "hidden " + rows.filter((row) => row.redacted).length].join(" \u00b7 ");
+}
+
+function configHead() {
+  const precedence = el("span", CONFIG_SOURCES.join(" < "), { class: "precedence" });
+  return append(el("div", null, { class: "config-head" }), crumbs([{ label: "config", hash: null }]), precedence);
 }
 
 function drawConfig(main, data) {
   if (data.rows.length === 0) {
-    main.replaceChildren(emptyState("No settings"));
+    const chip = el("span", "ralph config show", { class: "cmd", translate: "no" });
+    const next = append(el("span", null, { class: "next" }), chip);
+    main.replaceChildren(configHead(), append(emptyState("No settings."), next));
     return;
   }
   const sections = new Map();
@@ -755,12 +781,11 @@ function drawConfig(main, data) {
   const boxes = [...sections].map(([name, rows]) => {
     const list = el("dl");
     rows.forEach((row) => {
-      const tone = row.source === "default" ? "neutral" : "info";
       const mark = row.redacted
         ? append(el("r-pill", null, { tone: "neutral", shape: "square", variant: "outline" }), el("span", "hidden"))
-        : el("span", row.value);
-      const source = append(el("r-pill", null, { tone, shape: "square" }), el("span", row.source));
-      append(list, append(el("div"), el("dt", row.key), append(el("dd"), mark, document.createTextNode(" "), source)));
+        : configValue(row.value);
+      const source = el("dd", row.source, { class: row.source === "default" ? "src" : "src own" });
+      append(list, append(el("div"), el("dt", row.key), append(el("dd"), mark), source));
     });
     const box = el("r-box", null, { shape: "square" });
     return append(
@@ -770,7 +795,8 @@ function drawConfig(main, data) {
       append(el("r-kv"), list),
     );
   });
-  main.replaceChildren(...boxes);
+  const stats = el("p", configStatLine(data.rows), { class: "statline" });
+  main.replaceChildren(configHead(), stats, append(el("div", null, { class: "config-grid" }), ...boxes));
 }
 
 function listPill(text, tone) {

@@ -139,7 +139,7 @@ impl<'de> Deserialize<'de> for ReportKind {
 mod tests {
     use super::*;
     use crate::chat_thread::ThreadName;
-    use crate::worker::{Report, SourceName, WatchId, WorkerId};
+    use crate::worker::{NoticeSender, Report, SourceName, WatchId, WorkerId};
     use serde_json::{json, Value};
 
     #[test]
@@ -264,7 +264,11 @@ mod tests {
                 "blocked",
             ),
             (
-                Report::check(&worker, chrono::DateTime::UNIX_EPOCH, "c".into()),
+                Report::check(
+                    &NoticeSender::Worker(worker.clone()),
+                    chrono::DateTime::UNIX_EPOCH,
+                    "c".into(),
+                ),
                 "w1",
                 "check",
             ),

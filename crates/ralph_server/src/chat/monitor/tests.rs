@@ -1,0 +1,267 @@
+use super::Monitor;
+use crate::chat::schedule_worker::tests::monitor;
+use crate::subprocess::probe_agent;
+use crate::workers::observe_exit;
+use ralph_core::chat_status::{parsed_workers, Listed, RunningWorker};
+use ralph_core::worker::{
+    activity_path, agent_pid_path, gone_path, ChildState, HarnessId, WorkerId, CODEX_OWNER_DIR,
+    INBOX_DIR, UNMARKED_EXIT_GRACE,
+};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const NOTICE: &str = "worker agent connection ended: process exited without an exit mark";
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn worker(child: ChildState) -> RunningWorker {
+    RunningWorker {
+        child,
+        ..RunningWorker::headless(WorkerId::parse("A").unwrap(), HarnessId::Codex)
+    }
+}
+
+fn a_only() -> BTreeSet<WorkerId> {
+    BTreeSet::from([WorkerId::parse("A").unwrap()])
+}
+
+fn tick(monitor: &Monitor, child: ChildState, now: Instant) {
+    monitor.check_workers(vec![worker(child)], now);
+}
+
+fn posted(monitor: &Monitor) -> Vec<String> {
+    let reports = monitor.inbox.peek().unwrap();
+    reports.into_iter().map(|report| report.text).collect()
+}
+
+#[test]
+fn check_posts_no_quiet_report_for_a_dead_agent_without_a_gone_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&activity_path(dir.path(), "A"), "1 running");
+    write(
+        &dir.path().join(CODEX_OWNER_DIR).join("A"),
+        r#"{"chat_pid":1,"chat_start":"x","group":2147483646,"group_start":"y"}"#,
+    );
+    let mut entry = Listed::headless("A", HarnessId::Codex);
+    observe_exit(dir.path(), &mut entry, probe_agent);
+    let monitor = monitor(dir.path());
+    monitor.check_workers(parsed_workers(vec![entry]), Instant::now());
+    assert_eq!(posted(&monitor), Vec::<String>::new());
+}
+
+#[test]
+fn a_dead_recorded_pid_posts_the_notice_after_the_grace() {
+    for harness in [HarnessId::Cursor, HarnessId::Opencode] {
+        let dir = tempfile::tempdir().unwrap();
+        write(&activity_path(dir.path(), "A"), "1 running");
+        write(&agent_pid_path(dir.path(), "A"), "2147483646");
+        let mut entry = Listed::headless("A", harness);
+        observe_exit(dir.path(), &mut entry, probe_agent);
+        let running = parsed_workers(vec![entry]);
+        let monitor = monitor(dir.path());
+        let start = Instant::now();
+        monitor.check_workers(running.clone(), start);
+        monitor.check_workers(running, start + UNMARKED_EXIT_GRACE);
+        assert_eq!(posted(&monitor), [NOTICE], "{harness:?}");
+    }
+}
+
+#[test]
+fn an_unmarked_exit_waits_out_the_grace() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&activity_path(dir.path(), "A"), "1 running");
+    let monitor = monitor(dir.path());
+    let start = Instant::now();
+    tick(&monitor, ChildState::Exited, start);
+    let almost = start + UNMARKED_EXIT_GRACE - Duration::from_millis(1);
+    tick(&monitor, ChildState::Exited, almost);
+    assert_eq!(posted(&monitor), Vec::<String>::new());
+    tick(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    assert_eq!(posted(&monitor), [NOTICE]);
+}
+
+#[test]
+fn an_unmarked_exit_alerts_dead_once() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&activity_path(dir.path(), "A"), "1 running");
+    let monitor = monitor(dir.path());
+    let start = Instant::now();
+    for graces in 0..4 {
+        tick(
+            &monitor,
+            ChildState::Exited,
+            start + UNMARKED_EXIT_GRACE * graces,
+        );
+    }
+    assert_eq!(posted(&monitor), [NOTICE]);
+    assert!(!gone_path(dir.path(), "A").exists());
+}
+
+#[test]
+fn a_late_mark_posts_no_second_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&activity_path(dir.path(), "A"), "1 running");
+    let monitor = monitor(dir.path());
+    let start = Instant::now();
+    tick(&monitor, ChildState::Exited, start);
+    tick(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    write(&gone_path(dir.path(), "A"), "agent exited");
+    tick(
+        &monitor,
+        ChildState::Exited,
+        start + UNMARKED_EXIT_GRACE * 2,
+    );
+    assert_eq!(posted(&monitor), [NOTICE]);
+    assert_eq!(monitor.posted_unmarked_exits(), a_only());
+}
+
+#[test]
+fn a_revived_worker_forgets_its_unmarked_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&activity_path(dir.path(), "A"), "1 idle");
+    let monitor = monitor(dir.path());
+    let start = Instant::now();
+    tick(&monitor, ChildState::Exited, start);
+    tick(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    assert_eq!(monitor.posted_unmarked_exits(), a_only());
+    tick(&monitor, ChildState::Alive, start + UNMARKED_EXIT_GRACE * 2);
+    assert!(monitor.posted_unmarked_exits().is_empty());
+    let again = start + UNMARKED_EXIT_GRACE * 3;
+    tick(&monitor, ChildState::Exited, again);
+    assert_eq!(posted(&monitor), [NOTICE]);
+    tick(&monitor, ChildState::Exited, again + UNMARKED_EXIT_GRACE);
+    assert_eq!(posted(&monitor), [NOTICE, NOTICE]);
+}
+
+fn checking_monitor(dir: &Path) -> Monitor {
+    write(&activity_path(dir, "A"), "1 running");
+    Monitor {
+        worker_check_secs: Some(60),
+        ..monitor(dir)
+    }
+}
+
+fn refreshed(monitor: &Monitor, child: ChildState, now: Instant) {
+    monitor.post_unmarked_exits(&[worker(child)], now);
+}
+
+#[test]
+fn an_unmarked_exit_posts_after_the_grace_without_a_check_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = checking_monitor(dir.path());
+    let start = Instant::now();
+    refreshed(&monitor, ChildState::Exited, start);
+    let almost = start + UNMARKED_EXIT_GRACE - Duration::from_millis(1);
+    refreshed(&monitor, ChildState::Exited, almost);
+    assert_eq!(posted(&monitor), Vec::<String>::new());
+    refreshed(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    assert_eq!(posted(&monitor), [NOTICE]);
+    assert_eq!(monitor.posted_unmarked_exits(), a_only());
+}
+
+#[test]
+fn checks_off_posts_no_unmarked_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = Monitor {
+        worker_check_secs: None,
+        ..checking_monitor(dir.path())
+    };
+    let start = Instant::now();
+    refreshed(&monitor, ChildState::Exited, start);
+    refreshed(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    assert_eq!(posted(&monitor), Vec::<String>::new());
+}
+
+#[test]
+fn refresh_and_check_post_one_notice_between_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = checking_monitor(dir.path());
+    let start = Instant::now();
+    tick(&monitor, ChildState::Exited, start);
+    refreshed(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    assert_eq!(posted(&monitor), [NOTICE]);
+    tick(
+        &monitor,
+        ChildState::Exited,
+        start + UNMARKED_EXIT_GRACE * 2,
+    );
+    refreshed(
+        &monitor,
+        ChildState::Exited,
+        start + UNMARKED_EXIT_GRACE * 3,
+    );
+    assert_eq!(posted(&monitor), [NOTICE]);
+}
+
+#[test]
+fn a_refresh_forgets_the_exit_of_a_worker_alive_again_or_unlisted() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = checking_monitor(dir.path());
+    let start = Instant::now();
+    let at = |halves: u32| start + UNMARKED_EXIT_GRACE / 2 * halves;
+    refreshed(&monitor, ChildState::Exited, at(0));
+    refreshed(&monitor, ChildState::Alive, at(1));
+    refreshed(&monitor, ChildState::Exited, at(2));
+    assert_eq!(posted(&monitor), Vec::<String>::new());
+    refreshed(&monitor, ChildState::Exited, at(4));
+    refreshed(&monitor, ChildState::Alive, at(5));
+    assert!(monitor.posted_unmarked_exits().is_empty());
+    refreshed(&monitor, ChildState::Exited, at(6));
+    refreshed(&monitor, ChildState::Exited, at(8));
+    assert_eq!(posted(&monitor), [NOTICE, NOTICE]);
+    monitor.post_unmarked_exits(&[], at(9));
+    assert!(monitor.posted_unmarked_exits().is_empty());
+    refreshed(&monitor, ChildState::Exited, at(10));
+    refreshed(&monitor, ChildState::Exited, at(12));
+    assert_eq!(posted(&monitor), [NOTICE, NOTICE, NOTICE]);
+}
+
+#[test]
+fn a_notice_the_inbox_refused_is_not_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = checking_monitor(dir.path());
+    let inbox = dir.path().join(INBOX_DIR);
+    write(&inbox, "");
+    let start = Instant::now();
+    refreshed(&monitor, ChildState::Exited, start);
+    refreshed(&monitor, ChildState::Exited, start + UNMARKED_EXIT_GRACE);
+    fs::remove_file(inbox).unwrap();
+    refreshed(
+        &monitor,
+        ChildState::Exited,
+        start + UNMARKED_EXIT_GRACE * 2,
+    );
+    tick(
+        &monitor,
+        ChildState::Exited,
+        start + UNMARKED_EXIT_GRACE * 3,
+    );
+    assert_eq!(posted(&monitor), Vec::<String>::new());
+    assert!(monitor.posted_unmarked_exits().is_empty());
+}
+
+#[test]
+fn a_server_death_posts_one_notice_naming_every_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let workers = ["o1", "o2"].map(|id| {
+        write(&activity_path(dir.path(), id), "1 idle");
+        write(&gone_path(dir.path(), id), "scope server pid 7\ngone");
+        RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Opencode)
+    });
+    let monitor = checking_monitor(dir.path());
+    let start = Instant::now();
+    for graces in 0..3 {
+        let now = start + UNMARKED_EXIT_GRACE * graces;
+        monitor.check_workers(workers.to_vec(), now);
+        monitor.post_unmarked_exits(&workers, now);
+    }
+    assert_eq!(
+        posted(&monitor),
+        ["opencode server pid 7 ended: gone; affected workers: o1, o2"]
+    );
+}

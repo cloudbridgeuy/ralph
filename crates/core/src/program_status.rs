@@ -221,6 +221,7 @@ mod tests {
     use super::*;
     use crate::chat_hold::HoldFilter;
     use crate::chat_status::{WorkerActivity, WorkerState};
+    use crate::workers_view::RowState;
 
     fn report(state: State, msg: Option<&str>) -> Report {
         Report {
@@ -360,7 +361,7 @@ mod tests {
     fn running_worker() -> WorkerState {
         WorkerState {
             id: "w".into(),
-            state: WorkerActivity::Running,
+            state: RowState::Live(WorkerActivity::Running),
         }
     }
 

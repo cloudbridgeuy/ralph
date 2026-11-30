@@ -211,6 +211,7 @@ mod tests {
             group: 7,
             group_start: "agent".into(),
             instance: None,
+            agent_start: None,
         };
         write_file(&owner, &record.render())?;
         let old = publish_turn(store.path(), "A", 1, 7)?;

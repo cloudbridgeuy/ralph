@@ -3,6 +3,7 @@ use crate::chat_send_it::{run_end_prefill, Next as SendItNext, StopReason};
 use crate::chat_status::{ScheduleState, WatchState, WorkerActivity, WorkerState};
 use crate::inbox::Entry;
 use crate::worker::{Report, ReportKind, ReportStatus};
+use crate::workers_view::RowState;
 use serde_json::json;
 
 fn parse(text: &str) -> Result<String, String> {
@@ -201,7 +202,7 @@ fn record_trims_sent_and_serializes_exact_keys() {
 fn running(id: &str) -> WorkerState {
     WorkerState {
         id: id.to_string(),
-        state: WorkerActivity::Running,
+        state: RowState::Live(WorkerActivity::Running),
     }
 }
 
@@ -211,11 +212,13 @@ fn status() -> Status {
             running("GUZ-1"),
             WorkerState {
                 id: "GUZ-9".to_string(),
-                state: WorkerActivity::Reported(ReportKind::Worker(ReportStatus::Done)),
+                state: RowState::Live(WorkerActivity::Reported(ReportKind::Worker(
+                    ReportStatus::Done,
+                ))),
             },
             WorkerState {
                 id: "GUZ-5".to_string(),
-                state: WorkerActivity::Idle,
+                state: RowState::Live(WorkerActivity::Idle),
             },
         ],
         watches: vec![WatchState {
@@ -319,6 +322,20 @@ fn a_bare_hold_prefills_without_targets() {
         status: &Status::default(),
     });
     assert_eq!(next, fill("/hold"));
+}
+
+#[test]
+fn a_gone_worker_target_prefills() {
+    let mut status = status();
+    status.workers[0].state = RowState::Gone;
+    let next = turn_end(TurnEnd {
+        auto_hold: true,
+        replied: true,
+        draft: None,
+        suggestion: Some(Suggestion::Open("/hold GUZ-1".to_string())),
+        status: &status,
+    });
+    assert_eq!(next, fill("/hold GUZ-1"));
 }
 
 #[test]

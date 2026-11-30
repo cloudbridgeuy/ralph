@@ -37,21 +37,74 @@ pub fn gone_path(store: &Path, id: &str) -> PathBuf {
 }
 
 const SERVER_GONE_PREFIX: &str = "scope server ";
+const POSTED_PREFIX: &str = "notice posted\n";
 
-pub fn render_gone(scope: &Scope, reason: &str) -> String {
-    match scope {
-        Scope::Worker => reason.to_string(),
-        Scope::Server(name) => format!("{SERVER_GONE_PREFIX}{name}\n{reason}"),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    Pending,
+    Posted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitMark {
+    pub scope: Scope,
+    pub reason: String,
+    pub notice: Notice,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MarkWrite {
+    Keep,
+    Write(ExitMark),
+}
+
+pub fn posted_step(current: Option<&ExitMark>, alerted: &ExitMark) -> MarkWrite {
+    match current {
+        Some(current) if current == alerted => MarkWrite::Write(ExitMark {
+            notice: Notice::Posted,
+            ..alerted.clone()
+        }),
+        _ => MarkWrite::Keep,
     }
 }
 
-pub fn parse_gone(text: &str) -> (Scope, String) {
-    let server = text
-        .split_once('\n')
-        .and_then(|(head, reason)| Some((head.strip_prefix(SERVER_GONE_PREFIX)?, reason)));
-    match server {
-        Some((name, reason)) => (Scope::Server(name.to_string()), reason.trim().to_string()),
-        None => (Scope::Worker, text.trim().to_string()),
+impl ExitMark {
+    pub fn unmarked() -> Self {
+        Self {
+            scope: Scope::Worker,
+            reason: "process exited without an exit mark".to_string(),
+            notice: Notice::Pending,
+        }
+    }
+
+    pub fn render(&self) -> String {
+        let body = match &self.scope {
+            Scope::Worker => self.reason.clone(),
+            Scope::Server(name) => format!("{SERVER_GONE_PREFIX}{name}\n{}", self.reason),
+        };
+        match self.notice {
+            Notice::Pending => body,
+            Notice::Posted => format!("{POSTED_PREFIX}{body}"),
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let (notice, text) = match text.strip_prefix(POSTED_PREFIX) {
+            Some(body) => (Notice::Posted, body),
+            None => (Notice::Pending, text),
+        };
+        let server = text
+            .split_once('\n')
+            .and_then(|(head, reason)| Some((head.strip_prefix(SERVER_GONE_PREFIX)?, reason)));
+        let (scope, reason) = match server {
+            Some((name, reason)) => (Scope::Server(name.to_string()), reason),
+            None => (Scope::Worker, text),
+        };
+        Self {
+            scope,
+            reason: reason.trim().to_string(),
+            notice,
+        }
     }
 }
 
@@ -197,18 +250,54 @@ mod tests {
         );
     }
 
+    fn mark(scope: Scope, reason: &str) -> ExitMark {
+        ExitMark {
+            scope,
+            reason: reason.to_string(),
+            notice: Notice::Pending,
+        }
+    }
+
     #[test]
     fn gone_marker_round_trips_both_scopes() {
-        let server = Scope::Server("pid 7".into());
+        let server = mark(Scope::Server("pid 7".into()), "exited");
+        assert_eq!(server.render(), "scope server pid 7\nexited");
+        assert_eq!(ExitMark::parse(&server.render()), server);
+        let worker = mark(Scope::Worker, "boom");
+        assert_eq!(worker.render(), "boom");
+        assert_eq!(ExitMark::parse(&worker.render()), worker);
+        assert_eq!(ExitMark::parse("server x\nboom\n").scope, Scope::Worker);
+        for sent in [server, worker] {
+            let sent = ExitMark {
+                notice: Notice::Posted,
+                ..sent
+            };
+            assert_eq!(ExitMark::parse(&sent.render()), sent);
+        }
+    }
+
+    #[test]
+    fn a_newer_exit_mark_is_not_marked_posted() {
+        let alerted = mark(Scope::Worker, "old exit");
+        let posted = ExitMark {
+            notice: Notice::Posted,
+            ..alerted.clone()
+        };
         assert_eq!(
-            parse_gone(&render_gone(&server, "exited")),
-            (server, "exited".into())
+            posted_step(Some(&mark(Scope::Worker, "new exit")), &alerted),
+            MarkWrite::Keep
         );
+        assert_eq!(posted_step(None, &alerted), MarkWrite::Keep);
         assert_eq!(
-            parse_gone(&render_gone(&Scope::Worker, "boom")),
-            (Scope::Worker, "boom".into())
+            posted_step(Some(&alerted), &alerted),
+            MarkWrite::Write(posted)
         );
-        assert_eq!(parse_gone("server x\nboom\n").0, Scope::Worker);
+    }
+
+    #[test]
+    fn only_a_worker_scope_ends_the_worker() {
+        assert!(Scope::Worker.ends_worker());
+        assert!(!Scope::Server("pid 7".into()).ends_worker());
     }
 
     #[test]

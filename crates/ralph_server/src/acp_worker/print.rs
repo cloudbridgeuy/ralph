@@ -1,6 +1,7 @@
 use super::print_hooks::PrintHooks;
 use super::{agent_version_warning, SHUTDOWN_GRACE};
 use crate::acp_log::{drain_stderr, CappedLog};
+use crate::agent_pid::AgentPidFile;
 use crate::cursor_owner::{claim_owner, report_start_warning, write_file, write_interrupt_result};
 use crate::cursor_sweep::sweep_worker_server;
 use crate::cursor_usage::{record_cursor_usage, CursorTurn};
@@ -33,6 +34,9 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use turn_pid::{adopt_child, begin_turn, clear_then, end_on_result, retire_child};
+
+mod turn_pid;
 
 const INTERRUPT_GRACE: Duration = Duration::from_secs(3);
 const NO_SIGINT: u64 = u64::MAX;
@@ -161,6 +165,7 @@ struct Shared {
     events: Events,
     heartbeat: Arc<Heartbeat>,
     markers: WorkerMarkers,
+    agent_pid: AgentPidFile,
     inbox: Inbox,
     results: PathBuf,
     chat: Mutex<Option<String>>,
@@ -190,9 +195,8 @@ impl Shared {
         for action in actions.into_iter().filter(performed) {
             match action {
                 Action::Start(text) => {
-                    fs::remove_file(&self.markers.gone).ok();
+                    begin_turn(&self.proc, &self.heartbeat, &self.agent_pid);
                     fs::remove_file(&self.markers.reported).ok();
-                    *locked(&self.proc) = begin_start();
                     let turn = Arc::clone(self);
                     thread::spawn(move || turn.run_turn(&text));
                 }
@@ -255,7 +259,9 @@ impl Shared {
 
     fn send_interrupt(self: &Arc<Self>, group: Group) {
         self.sigint_turn.store(group.turn, Ordering::SeqCst);
-        crate::cursor_owner::signal_group(group.pgid, "INT");
+        clear_then(&self.agent_pid, || {
+            crate::cursor_owner::signal_group(group.pgid, "INT")
+        });
         let shared = Arc::clone(self);
         thread::spawn(move || {
             thread::sleep(INTERRUPT_GRACE);
@@ -290,16 +296,6 @@ impl Shared {
         let reported = take_reported(&self.markers.reported);
         self.log
             .append("turn", print_end_note(exit, &end, reported).as_bytes());
-        self.drive(|turns| {
-            print_turn_signals(reported, end)
-                .into_iter()
-                .flat_map(|signal| turns.signal(signal, closing))
-                .collect()
-        });
-        if let Some(usage) = &usage {
-            let turn_id = locked(&self.snapshot).take();
-            self.record_usage(usage, turn_id);
-        }
         if gone && !closing {
             let reason = format!("{} -p exited without a result", CURSOR_AGENT.command);
             self.heartbeat.gone(&Scope::Worker, &reason);
@@ -310,6 +306,16 @@ impl Shared {
                     reason,
                 },
             );
+        }
+        self.drive(|turns| {
+            print_turn_signals(reported, end)
+                .into_iter()
+                .flat_map(|signal| turns.signal(signal, closing))
+                .collect()
+        });
+        if let Some(usage) = &usage {
+            let turn_id = locked(&self.snapshot).take();
+            self.record_usage(usage, turn_id);
         }
     }
 
@@ -349,18 +355,13 @@ impl Shared {
         let turn = self.spawns.fetch_add(1, Ordering::SeqCst);
         self.log
             .append("turn", print_spawn_note(turn, chat.as_deref()).as_bytes());
-        let held = {
-            let mut state = locked(&self.proc);
-            let group = Group {
-                pgid: child.id(),
-                turn,
-            };
-            let (next, held) = on_spawned(*state, group);
-            *state = next;
-            held
+        let group = Group {
+            pgid: child.id(),
+            turn,
         };
+        let held = adopt_child(&self.proc, group, &self.closing, &self.agent_pid);
         if self.closing.load(Ordering::SeqCst) {
-            self.release_child(&mut child);
+            clear_then(&self.agent_pid, || self.release_child(&mut child));
             return Ok(closed_turn());
         }
         if let Some(group) = held {
@@ -368,7 +369,7 @@ impl Shared {
         }
         drain_stderr(stderr, Arc::clone(&self.log));
         if let Err(e) = stdin.write_all(text.as_bytes()) {
-            self.release_child(&mut child);
+            clear_then(&self.agent_pid, || self.release_child(&mut child));
             return Err(format!(
                 "could not write the prompt to the cursor agent: {e}"
             ));
@@ -401,7 +402,7 @@ impl Shared {
                     result = Some(end);
                     spend = usage;
                     result_at = Some(Instant::now());
-                    begin_result_grace(&self.turns, &self.proc);
+                    end_on_result(&self.turns, &self.proc, &self.agent_pid);
                 }
             }
         }
@@ -459,6 +460,8 @@ impl PrintWorker {
             PermissionMode::Ask => Some(PrintHooks::start(id, request, &store, &events)?),
             PermissionMode::Yolo => None,
         };
+        let agent_pid = AgentPidFile::new(&store, id);
+        agent_pid.remove();
         claim_owner(&files.owner)
             .map_err(|e| format!("could not write the {} owner file: {e}", CURSOR_AGENT.name))?;
         let markers = WorkerMarkers::new(&store, id);
@@ -501,6 +504,7 @@ impl PrintWorker {
             events,
             heartbeat,
             markers,
+            agent_pid,
             inbox: Inbox::new(request.inbox.clone()),
             results: files.interrupt_result.clone(),
             chat: Mutex::new(chat),
@@ -571,10 +575,9 @@ impl PrintWorker {
             return;
         }
         self.stopped = true;
-        let group = live_group(*locked(&self.shared.proc));
-        if let Some(group) = group {
+        retire_child(&self.shared.proc, &self.shared.agent_pid, |group| {
             stop_groups(&[group], SHUTDOWN_GRACE, || true);
-        }
+        });
         self.hooks = None;
         fs::remove_file(&self.owner).ok();
         if let Some(home) = dirs::home_dir() {

@@ -1,6 +1,13 @@
 use super::*;
-use crate::chat_status::{route_input, EmptySubmit, Route, WorkerActivity, WorkerState};
-use std::collections::BTreeSet;
+use crate::chat_hold::hold_targets;
+use crate::chat_nudge::{resolve_nudge, NudgeCommand};
+use crate::chat_status::{
+    present_ids, route_input, worker_states, EmptySubmit, Listed, Route, WorkerActivity,
+    WorkerState,
+};
+use crate::worker::HarnessId;
+use crate::workers_view::RowState;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 fn route(line: &str) -> Route {
     route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new())
@@ -13,19 +20,18 @@ fn direct(id: &str, text: &str) -> Direct {
     }
 }
 
-fn ids(ids: &[&str]) -> Vec<String> {
-    ids.iter().map(|id| id.to_string()).collect()
+fn workers(ids: &[&str]) -> Vec<WorkerState> {
+    ids.iter()
+        .map(|id| WorkerState {
+            id: id.to_string(),
+            state: RowState::Live(WorkerActivity::Running),
+        })
+        .collect()
 }
 
 fn status() -> Status {
     Status {
-        workers: ["GUZ-2", "GUZ-1", "w1"]
-            .iter()
-            .map(|id| WorkerState {
-                id: id.to_string(),
-                state: WorkerActivity::Running,
-            })
-            .collect(),
+        workers: workers(&["GUZ-2", "GUZ-1", "w1"]),
         ..Status::default()
     }
 }
@@ -79,7 +85,7 @@ fn bare_at_routes_to_send() {
 
 #[test]
 fn empty_text_is_refused() {
-    let refusal = resolve_direct(direct("w1", ""), &ids(&["w1"]), |_| false).unwrap_err();
+    let refusal = resolve_direct(direct("w1", ""), &workers(&["w1"]), |_| false).unwrap_err();
     assert!(refusal.starts_with("@w1: "), "{refusal}");
     assert!(refusal.contains("text"), "{refusal}");
 }
@@ -87,14 +93,15 @@ fn empty_text_is_refused() {
 #[test]
 fn thread_report_id_is_refused() {
     let refusal =
-        resolve_direct(direct("thread:x", "hi"), &ids(&["thread:x"]), |_| false).unwrap_err();
+        resolve_direct(direct("thread:x", "hi"), &workers(&["thread:x"]), |_| false).unwrap_err();
     assert!(refusal.starts_with("@thread:x: "), "{refusal}");
     assert!(refusal.contains("digest"), "{refusal}");
 }
 
 #[test]
 fn unknown_id_lists_known_ids() {
-    let refusal = resolve_direct(direct("nope", "hi"), &ids(&["b", "a"]), |_| false).unwrap_err();
+    let refusal =
+        resolve_direct(direct("nope", "hi"), &workers(&["b", "a"]), |_| false).unwrap_err();
     assert!(refusal.starts_with("@nope: "), "{refusal}");
     assert!(refusal.contains("a, b"), "{refusal}");
     assert!(refusal.contains("@@"), "{refusal}");
@@ -104,11 +111,12 @@ fn unknown_id_lists_known_ids() {
 
 #[test]
 fn blocked_worker_is_refused() {
-    let refusal = resolve_direct(direct("w1", "hi"), &ids(&["w1"]), |id| id == "w1").unwrap_err();
+    let refusal =
+        resolve_direct(direct("w1", "hi"), &workers(&["w1"]), |id| id == "w1").unwrap_err();
     assert!(refusal.starts_with("@w1: "), "{refusal}");
     assert!(refusal.contains("permission"), "{refusal}");
     assert_eq!(
-        resolve_direct(direct("w1", "hi"), &ids(&["w1"]), |_| false),
+        resolve_direct(direct("w1", "hi"), &workers(&["w1"]), |_| false),
         Ok(direct("w1", "hi"))
     );
 }
@@ -125,6 +133,20 @@ fn completes_ids_after_at() {
 }
 
 #[test]
+fn a_gone_worker_is_not_completed_after_at() {
+    let mut status = status();
+    status.workers[0].state = RowState::Gone;
+    let completion = direct_completions("@", 1, &status).unwrap();
+    assert_eq!(completion.values, ["GUZ-1", "w1"]);
+    let refusal = resolve_direct(direct("nope", "hi"), &status.workers, |_| false).unwrap_err();
+    assert!(refusal.contains("running: GUZ-1, w1;"), "{refusal}");
+    assert_eq!(
+        resolve_direct(direct("GUZ-2", "hi"), &status.workers, |_| false),
+        Ok(direct("GUZ-2", "hi"))
+    );
+}
+
+#[test]
 fn direct_route_waits_for_turn_end() {
     assert!(!Route::Direct(direct("w1", "hi")).runs_mid_turn());
 }
@@ -135,4 +157,19 @@ fn memory_line_shows_text_and_result() {
         memory_line(&direct("w1", "a\nb"), "Sent to worker w1; busy."),
         "@w1 a\nb\nResult: Sent to worker w1; busy."
     );
+}
+
+#[test]
+fn an_unparsed_entry_is_listed_but_takes_no_action() {
+    let listed = [Listed::headless("bad_id", HarnessId::Claude)];
+    let none = HashSet::new();
+    let status = Status {
+        workers: worker_states(&listed, &HashMap::new(), &none, None, &none),
+        ..Status::default()
+    };
+    assert_eq!(present_ids(&status.workers), ["bad_id"]);
+    assert!(hold_targets(&status).is_empty());
+    assert!(resolve_direct(direct("bad_id", "hi"), &status.workers, |_| false).is_err());
+    assert!(resolve_nudge(NudgeCommand::Bare, &status.workers, |_| false).is_err());
+    assert!(direct_completions("@", 1, &status).is_none_or(|found| found.values.is_empty()));
 }

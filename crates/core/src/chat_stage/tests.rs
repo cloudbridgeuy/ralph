@@ -1,6 +1,7 @@
 use super::*;
 use crate::chat_status::{ScheduleState, WatchState, WorkerActivity, WorkerState};
 use crate::worker::{ReportKind, ReportStatus};
+use crate::workers_view::RowState;
 use serde_json::json;
 
 fn item(id: &str, kind: Kind, turn: usize) -> Item {
@@ -22,7 +23,7 @@ const DONE: WorkerActivity = WorkerActivity::Reported(ReportKind::Worker(ReportS
 fn worker(id: &str, state: WorkerActivity) -> WorkerState {
     WorkerState {
         id: id.to_string(),
-        state,
+        state: RowState::Live(state),
     }
 }
 
@@ -64,6 +65,10 @@ fn workers_needing_the_user_get_their_own_line() {
             worker("w3", BLOCKED),
             worker("w4", WorkerActivity::Permission),
             worker("w5", DONE),
+            WorkerState {
+                id: "w6".to_string(),
+                state: RowState::Gone,
+            },
         ],
         ..Status::default()
     };
@@ -71,6 +76,18 @@ fn workers_needing_the_user_get_their_own_line() {
         render(&[], &status, None),
         "Stage:\nneeds you: w1 question, w3 blocked, w4 permission\nworkers: w2, w5"
     );
+}
+
+#[test]
+fn only_gone_workers_render_nothing() {
+    let status = Status {
+        workers: vec![WorkerState {
+            id: "w1".to_string(),
+            state: RowState::Gone,
+        }],
+        ..Status::default()
+    };
+    assert_eq!(render(&[], &status, None), "");
 }
 
 #[test]
@@ -280,7 +297,7 @@ fn side() -> ThreadName {
 #[test]
 fn a_thread_stage_opens_with_the_fixed_line_even_when_otherwise_empty() {
     let thread = side();
-    let line = "thread side: unresolved, end with /thread merge or drop";
+    let line = "thread side: unresolved, end with /thread close --merge|--drop";
     assert_eq!(
         render(&[], &Status::default(), Some(&thread)),
         format!("Stage:\n{line}")

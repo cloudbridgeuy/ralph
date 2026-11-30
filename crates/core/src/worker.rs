@@ -10,8 +10,10 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 mod acp;
+mod agent_pid;
 mod claude;
 mod claude_mode;
+mod claude_start;
 mod claude_tmux;
 mod claude_tmux_verify;
 mod claude_verify;
@@ -57,8 +59,10 @@ mod verify;
 mod version_gate;
 mod worktree;
 pub use acp::*;
+pub use agent_pid::*;
 pub use claude::*;
 pub use claude_mode::*;
+pub use claude_start::*;
 pub use claude_tmux::*;
 pub use claude_tmux_verify::*;
 pub use claude_verify::*;
@@ -138,6 +142,38 @@ pub const CLAUDE_TMUX_HARNESS: &str = "claude-tmux";
 pub const STORE_OPTION: &str = "@ralph_store";
 pub const ID_OPTION: &str = "@ralph_id";
 pub const SESSION_FORMAT: &str = "#{session_name}\t#{@ralph_store}\t#{@ralph_id}";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChildState {
+    NotSeen,
+    #[default]
+    Alive,
+    Exited,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ownership {
+    Held,
+    Unheld,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentProcess {
+    Running,
+    Dead,
+    Unknown,
+}
+
+impl ChildState {
+    pub fn observed(ownership: Ownership, exit: Option<&Scope>, process: AgentProcess) -> Self {
+        match (exit.map(Scope::ends_worker), ownership, process) {
+            (Some(true), _, _) | (None, Ownership::Held, AgentProcess::Dead) => Self::Exited,
+            (Some(false), Ownership::Held, _)
+            | (None, Ownership::Held, AgentProcess::Running | AgentProcess::Unknown) => Self::Alive,
+            (Some(false) | None, Ownership::Unheld, _) => Self::NotSeen,
+        }
+    }
+}
 
 pub fn is_model_id(model: &str) -> bool {
     matches!(model.split_once('/'), Some((provider, name)) if !provider.is_empty() && !name.is_empty())
@@ -242,7 +278,7 @@ impl Report {
         text: String,
     ) -> Self {
         Self::with_kind(
-            Sender::Worker(worker.clone()),
+            Sender::Workers(NoticeSender::Worker(worker.clone())),
             at,
             ReportKind::Worker(status),
             text,
@@ -253,13 +289,13 @@ impl Report {
         Self::from_worker(worker, at, ReportStatus::Blocked, text)
     }
 
-    pub fn check(worker: &WorkerId, at: DateTime<Utc>, text: String) -> Self {
-        Self::with_kind(Sender::Worker(worker.clone()), at, ReportKind::Check, text)
+    pub fn check(from: &NoticeSender, at: DateTime<Utc>, text: String) -> Self {
+        Self::with_kind(Sender::Workers(from.clone()), at, ReportKind::Check, text)
     }
 
     pub fn warning(worker: &WorkerId, at: DateTime<Utc>, text: String) -> Self {
         Self::with_kind(
-            Sender::Worker(worker.clone()),
+            Sender::Workers(NoticeSender::Worker(worker.clone())),
             at,
             ReportKind::Warning,
             text,
@@ -473,9 +509,11 @@ pub fn exclude_lines(harness: HarnessId, repo: &Path, worktree_dir: &Path) -> Ve
 
 pub fn inbox_file_name(report: &Report, seq: u64) -> String {
     let stamp = report.at.format("%Y%m%d%H%M%S%9f");
-    let worker: String = report
-        .from
-        .to_string()
+    let from = match &report.from {
+        Sender::Workers(NoticeSender::Server { .. }) => "server".to_string(),
+        from => from.to_string(),
+    };
+    let slug: String = from
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' {
@@ -485,7 +523,7 @@ pub fn inbox_file_name(report: &Report, seq: u64) -> String {
             }
         })
         .collect();
-    format!("{stamp}-{seq:06}-{worker}.json")
+    format!("{stamp}-{seq:06}-{slug}.json")
 }
 
 pub fn chat_message(reports: &[Report]) -> String {
@@ -499,7 +537,7 @@ pub fn chat_message(reports: &[Report]) -> String {
                 r.status,
                 mark_untrusted(&r.text)
             ),
-            Sender::Worker(_) | Sender::Watch(_) => {
+            Sender::Workers(_) | Sender::Watch(_) => {
                 format!("[worker {} · {}]\n{}", r.from, r.status, r.text)
             }
         })

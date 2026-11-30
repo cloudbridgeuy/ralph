@@ -70,6 +70,7 @@ use ralph_core::chat_close::LoopExit;
 use ralph_core::chat_draft::editor_argv;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_memory::store_in_use_message;
+use ralph_core::chat_recap::live_count;
 use ralph_core::chat_status::orphan_hint;
 use ralph_core::chat_switch::SwitchArgv;
 use ralph_core::chat_thread::ThreadName;
@@ -372,7 +373,13 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
     );
     if chat_config.resume_summary && !args.skip_summary {
         let width = prompt::screen_columns();
-        recap::print_recap(&store, running.len(), sent_style, width, &mut io::stdout())?;
+        recap::print_recap(
+            &store,
+            live_count(&running),
+            sent_style,
+            width,
+            &mut io::stdout(),
+        )?;
     }
     let at_prompt = Arc::new(AtomicBool::new(false));
     let idle = Arc::new(AtomicBool::new(false));

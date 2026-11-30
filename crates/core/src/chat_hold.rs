@@ -1,8 +1,9 @@
-use crate::chat_status::Status;
+use crate::chat_status::{actionable_ids, Status, WorkerState};
 use crate::chat_thread_auto::is_close_report;
 use crate::inbox::{Entry, Position};
 use crate::schedule::watch_id;
-use crate::schedule_worker::source_matches_worker;
+use crate::schedule_worker::{source_matches_worker, worker_id};
+use crate::worker::{Sender, WorkerId};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -62,14 +63,18 @@ impl HoldFilter {
     pub fn matches(&self, entry: &Entry) -> bool {
         match self {
             HoldFilter::Any => true,
-            HoldFilter::Source(source) => {
-                source_matches_worker(source, &entry.report.from.to_string())
-            }
+            HoldFilter::Source(source) => sent_by(source, &entry.report.from),
             HoldFilter::Set(sources) => sources
                 .iter()
-                .any(|source| source_matches_worker(source, &entry.report.from.to_string())),
+                .any(|source| sent_by(source, &entry.report.from)),
         }
     }
+}
+
+fn sent_by(source: &str, from: &Sender) -> bool {
+    from.addresses()
+        .iter()
+        .any(|address| source_matches_worker(source, address))
 }
 
 pub fn first_match(entries: &[Entry], filter: &HoldFilter) -> Option<Position> {
@@ -77,6 +82,53 @@ pub fn first_match(entries: &[Entry], filter: &HoldFilter) -> Option<Position> {
         .iter()
         .position(|entry| !is_close_report(&entry.report) && filter.matches(entry))
         .and_then(Position::at_index)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldCheck {
+    Wait,
+    Item(Position),
+    Ended,
+}
+
+pub fn hold_check(
+    filter: &HoldFilter,
+    pending: &[Entry],
+    status: &Status,
+    posted: &BTreeSet<WorkerId>,
+) -> HoldCheck {
+    match first_match(pending, filter) {
+        Some(position) => HoldCheck::Item(position),
+        None if sources_exited(filter, status, posted) => HoldCheck::Ended,
+        None => HoldCheck::Wait,
+    }
+}
+
+fn sources_exited(filter: &HoldFilter, status: &Status, posted: &BTreeSet<WorkerId>) -> bool {
+    let sources = match filter {
+        HoldFilter::Any => return false,
+        HoldFilter::Source(source) => std::slice::from_ref(source),
+        HoldFilter::Set(sources) => sources,
+    };
+    sources.iter().all(|source| {
+        let mut listed = status
+            .workers
+            .iter()
+            .filter(|worker| worker.id == *source)
+            .peekable();
+        listed.peek().is_some()
+            && listed.all(WorkerState::is_gone)
+            && posted.iter().any(|id| id.as_str() == source)
+            && !may_still_report(source, status)
+    })
+}
+
+fn may_still_report(source: &str, status: &Status) -> bool {
+    status.watches.iter().any(|watch| watch.id == source)
+        || status
+            .schedule
+            .iter()
+            .any(|task| source_matches_worker(source, &worker_id(&task.id)))
 }
 
 pub fn redraw(bar: &str, painted: usize, columns: usize) -> String {
@@ -88,10 +140,21 @@ pub fn redraw(bar: &str, painted: usize, columns: usize) -> String {
 }
 
 pub fn hold_targets(status: &Status) -> BTreeSet<String> {
-    status
+    let workers = status
         .workers
         .iter()
         .map(|worker| worker.id.clone())
+        .filter(|id| WorkerId::parse(id).is_ok());
+    targets(workers, status)
+}
+
+pub(crate) fn offered_hold_targets(status: &Status) -> BTreeSet<String> {
+    targets(actionable_ids(&status.workers), status)
+}
+
+fn targets(workers: impl IntoIterator<Item = String>, status: &Status) -> BTreeSet<String> {
+    workers
+        .into_iter()
         .chain(status.watches.iter().map(|watch| watch.id.clone()))
         .chain(status.schedule.iter().map(|task| watch_id(&task.id)))
         .collect()
@@ -105,7 +168,7 @@ pub struct HoldCompletion {
 
 pub fn hold_completions(line: &str, cursor: usize, status: &Status) -> Option<HoldCompletion> {
     let args = command_args(line, cursor, HOLD)?;
-    Some(word_completion(args, cursor, hold_targets(status)))
+    Some(word_completion(args, cursor, offered_hold_targets(status)))
 }
 
 pub(crate) fn command_args<'a>(line: &'a str, cursor: usize, command: &str) -> Option<&'a str> {

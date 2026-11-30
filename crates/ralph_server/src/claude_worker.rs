@@ -13,6 +13,7 @@ use crate::permission_queue::{host_process_token, PermissionQueue};
 use crate::private_file::write_worker_config;
 use crate::process_tree::{snapshot_tree, sweep_tree};
 use crate::schedule_store::scheduled_tasks;
+use crate::subprocess::exited_unreaped;
 use crate::transport::stdio::{stop_child, stop_groups};
 use crate::warn::{warn, warn_if_err};
 use crate::watches::locked;
@@ -34,11 +35,12 @@ use ralph_core::worker::{
     decode_claude_version, decode_line, deny_line, gone_path, headless_claude_args, import_servers,
     interrupt_lines, interrupted_end, join_start_warnings, mcptools_decision, permission_response,
     prompt_failure_report, ready_path, reduce, request_stale, resumed_session, shutdown_steps,
-    start_steps, stuck_permission_report, turn_end_activity, turn_lost_at_resume,
+    start_step, start_steps, stuck_permission_report, turn_end_activity, turn_lost_at_resume,
     unattended_claude_answer, usage_seen_path, uuid_v4, worker_config_path, Action, ActivityState,
-    Classes, ClaudeArgs, ClaudeLine, ClaudePermission, ClaudeSession, HandoffFiles, HarnessId,
-    HeadlessState, Leftover, McptoolsDecision, PermissionAnswer, PermissionMode, QueuedFacts,
-    QueuedWorker, SessionRecord, ShutdownStep, SpawnRequest, StartFault, StartStep, ThreadSignal,
+    ChildProbe, ChildWatch, Classes, ClaudeArgs, ClaudeLine, ClaudePermission, ClaudeSession,
+    ExitEvidence, HandoffFiles, HarnessId, HeadlessState, InitSignal, Leftover, McptoolsDecision,
+    PermissionAnswer, PermissionMode, QueuedFacts, QueuedWorker, ReadyStep, SessionRecord,
+    ShutdownStep, SpawnRequest, StartFailure, StartFault, StartStep, StartupFacts, ThreadSignal,
     Turns, WorkerEvent, WorkerId, WorkerMarkers, ALLOW_ALWAYS, ATTACHMENTS_DIR, CLAUDE_ANSWER_DIR,
     CLAUDE_CLOSE_DIR, CLAUDE_COMMAND, CLAUDE_GATE, CLAUDE_INTERRUPT_DIR, CLAUDE_OWNER_DIR,
     CLAUDE_PROMPT_DIR, CLAUDE_SESSION_DIR, CLAUDE_SPAWN_DIR,
@@ -53,13 +55,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod verify;
 
 pub(crate) use verify::verify;
 
-const READY_TIMEOUT: Duration = Duration::from_secs(20);
+const READY_SLICE: Duration = Duration::from_millis(100);
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 const LOST_TURN: &str = "the turn in flight was lost when the chat exited; prompt it again";
 
@@ -88,6 +90,7 @@ struct Shared {
     turn_seq: AtomicU64,
     closing: AtomicBool,
     exited: AtomicBool,
+    finished: AtomicBool,
     usage: Option<HeadlessUsage>,
 }
 
@@ -276,11 +279,7 @@ impl Shared {
         }
     }
 
-    fn read(
-        &self,
-        lines: mpsc::Receiver<String>,
-        mut ready: Option<mpsc::Sender<Result<String, String>>>,
-    ) {
+    fn read(&self, lines: mpsc::Receiver<String>, mut ready: Option<mpsc::Sender<InitSignal>>) {
         for line in lines {
             self.heartbeat.touch();
             match decode_line(&line) {
@@ -288,7 +287,7 @@ impl Shared {
                     let status = status
                         .and_then(|found| resumed_session(self.expected_session.as_deref(), found));
                     if let Some(ready) = ready.take() {
-                        ready.send(status).ok();
+                        ready.send(InitSignal::from(status)).ok();
                     } else if let Err(problem) = status {
                         self.perform(vec![Action::PostFailure(problem)]);
                     }
@@ -311,9 +310,14 @@ impl Shared {
             }
         }
         if let Some(ready) = ready {
-            ready
-                .send(Err("claude exited before it was ready".to_string()))
-                .ok();
+            ready.send(InitSignal::StreamClosed).ok();
+        }
+        self.finish(ExitEvidence::StreamClosed);
+    }
+
+    fn finish(&self, evidence: ExitEvidence) {
+        if !evidence.is_final() || self.finished.swap(true, Ordering::SeqCst) {
+            return;
         }
         self.drive(Turns::process_gone);
         self.record_usage();
@@ -447,6 +451,7 @@ struct ClaudeWorker {
     owner: PathBuf,
     state: HeadlessState,
     session: String,
+    exit: ChildWatch,
 }
 
 impl ClaudeWorker {
@@ -565,6 +570,7 @@ impl ClaudeWorker {
             turn_seq: AtomicU64::new(0),
             closing: AtomicBool::new(false),
             exited: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
             usage: headless_usage(id, store, request, &config, &expected_session),
         });
         let fresh;
@@ -589,6 +595,7 @@ impl ClaudeWorker {
             owner: files.owner.clone(),
             state: HeadlessState::default(),
             session: String::new(),
+            exit: ChildWatch::default(),
         };
         let (ready_tx, ready) = mpsc::channel();
         let reader = Arc::clone(&shared);
@@ -598,12 +605,9 @@ impl ClaudeWorker {
             Some(record) => Ok(record.session_id.clone()),
             None => {
                 shared.accept(request.prompt());
-                ready.recv_timeout(READY_TIMEOUT).unwrap_or_else(|_| {
-                    Err(format!(
-                        "claude was not ready after {}s",
-                        READY_TIMEOUT.as_secs()
-                    ))
-                })
+                worker
+                    .await_ready(&ready)
+                    .map_err(|failure| failure.to_string())
             }
         };
         let session = session.inspect_err(|_| {
@@ -612,6 +616,44 @@ impl ClaudeWorker {
         })?;
         worker.session = session;
         Ok(worker)
+    }
+
+    fn await_ready(&mut self, ready: &mpsc::Receiver<InitSignal>) -> Result<String, StartFailure> {
+        let began = Instant::now();
+        loop {
+            let init = match ready.recv_timeout(READY_SLICE) {
+                Ok(signal) => Some(signal),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => Some(InitSignal::StreamClosed),
+            };
+            let facts = StartupFacts {
+                init,
+                child: self.child_evidence(),
+                waited: began.elapsed(),
+            };
+            match start_step(facts) {
+                ReadyStep::Wait => {}
+                ReadyStep::Ready(session) => return Ok(session.into_id()),
+                ReadyStep::Fail(failure) => return Err(failure),
+            }
+        }
+    }
+
+    fn child_evidence(&mut self) -> Option<ExitEvidence> {
+        let probe = if exited_unreaped(&self.child) {
+            ChildProbe::ExitedUnreaped
+        } else {
+            ChildProbe::Running
+        };
+        let now = Instant::now();
+        self.exit = self.exit.observe(probe, now);
+        self.exit.evidence(now)
+    }
+
+    fn observe_exit(&mut self) {
+        if let Some(evidence) = self.child_evidence() {
+            self.shared.finish(evidence);
+        }
     }
 
     fn apply_events(&mut self) {
@@ -837,6 +879,7 @@ impl HeadlessHost for ClaudeHost {
             return false;
         }
         for worker in locked(&self.workers).values_mut() {
+            worker.observe_exit();
             worker.apply_events();
         }
         for id in request_ids(&self.store_dir, CLAUDE_CLOSE_DIR) {

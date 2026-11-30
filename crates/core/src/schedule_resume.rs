@@ -1,6 +1,6 @@
 use crate::schedule::{Task, TaskStatus};
 use crate::schedule_worker::{is_worker_task, worker_deadline, worker_id, STARTUP_GRACE_SECS};
-use crate::worker::{branch_name, SessionRef, Worker, WorkerId, WorkerState};
+use crate::worker::{branch_name, ChildState, SessionRef, Worker, WorkerId, WorkerState};
 use chrono::{DateTime, Duration, Utc};
 
 pub const FINISH_TURN_MESSAGE: &str =
@@ -10,23 +10,6 @@ pub const FINISH_TURN_MESSAGE: &str =
 pub enum Message {
     Unsent,
     Sent,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChildState {
-    NotSeen,
-    Alive,
-    Exited,
-}
-
-impl ChildState {
-    pub fn observed(held: bool, exit_marked: bool) -> Self {
-        match (exit_marked, held) {
-            (true, _) => Self::Exited,
-            (false, true) => Self::Alive,
-            (false, false) => Self::NotSeen,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,7 +106,7 @@ mod tests {
     use super::*;
     use crate::schedule::TaskKind;
     use crate::schedule_repeat::Repeat;
-    use crate::worker::HarnessId;
+    use crate::worker::{AgentProcess, HarnessId, Ownership, Scope};
     use std::path::PathBuf;
 
     const RECORD: &str = "/store/claude-session/sched-a";
@@ -254,20 +237,37 @@ mod tests {
 
     #[test]
     fn an_exit_outranks_the_hold_on_a_worker() {
-        for (held, exit_marked, child) in [
-            (true, true, ChildState::Exited),
-            (false, true, ChildState::Exited),
-            (true, false, ChildState::Alive),
-            (false, false, ChildState::NotSeen),
+        use AgentProcess::{Dead, Running, Unknown};
+        let server = Scope::Server("pid 7".to_string());
+        for (ownership, exit, process, child) in [
+            (
+                Ownership::Held,
+                Some(&Scope::Worker),
+                Running,
+                ChildState::Exited,
+            ),
+            (
+                Ownership::Unheld,
+                Some(&Scope::Worker),
+                Unknown,
+                ChildState::Exited,
+            ),
+            (Ownership::Held, Some(&server), Unknown, ChildState::Alive),
+            (Ownership::Held, Some(&server), Dead, ChildState::Alive),
+            (Ownership::Held, None, Running, ChildState::Alive),
+            (Ownership::Held, None, Unknown, ChildState::Alive),
+            (Ownership::Held, None, Dead, ChildState::Exited),
+            (Ownership::Unheld, None, Dead, ChildState::NotSeen),
         ] {
-            assert_eq!(ChildState::observed(held, exit_marked), child);
+            assert_eq!(ChildState::observed(ownership, exit, process), child);
         }
     }
 
     #[test]
     fn a_resumed_child_that_exited_fails_the_turn_at_once() {
         for message in [Message::Unsent, Message::Sent] {
-            let child = ChildState::observed(true, true);
+            let child =
+                ChildState::observed(Ownership::Held, Some(&Scope::Worker), AgentProcess::Unknown);
             assert_eq!(
                 finish_step(&turn(message), child, restarted()),
                 FinishStep::Fail

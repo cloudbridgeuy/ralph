@@ -84,15 +84,10 @@ impl HoldCompleter {
             Some((main, name)) => (main, Some(name)),
             None => (self.store.clone(), None),
         };
-        let workers: Vec<String> = status
-            .workers
-            .iter()
-            .map(|worker| worker.id.clone())
-            .collect();
         let facts = CompletionFacts {
             current: current.as_ref(),
             threads: &open_names(&main),
-            workers: &workers,
+            workers: &status.workers,
         };
         spec_completions(line, pos, &facts)
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat_status::RunningWorker;
 use crate::inbox_alert::UnknownFocus;
 use crate::program_status::{
     rex_pane, Kind, Report as ProgramReport, RexBlock, State, StatusSetting, Stdout,
@@ -272,7 +273,10 @@ fn start(file: &RunFile, known: &[(&str, &str)], running: &[&str]) -> Option<Tic
             )
         })
         .collect();
-    let running: Vec<String> = running.iter().map(ToString::to_string).collect();
+    let running: Vec<RunningWorker> = running
+        .iter()
+        .map(|id| RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Claude))
+        .collect();
     start_run(
         file,
         &Seen {

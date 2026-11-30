@@ -5,18 +5,19 @@ use crate::cursor_owner::{
 };
 use crate::opencode_worker::{entry_ids, running_opencode_sessions};
 use crate::outcome_log;
+use crate::subprocess::probe_agent;
 use crate::warn::warn_if_err;
-use ralph_core::chat_status::{store_workers, RunningWorker};
+use ralph_core::chat_status::{store_workers, Listed};
 use ralph_core::worker::{
     activity_path, base_branch, base_config_key, blocked_path, branch_name, capabilities,
-    close_clear_paths, close_handoff, close_remove_paths, delivery_line, describe, interrupt_reply,
-    legacy_base_unset_warning, lost_marker_name, opencode_close_handoff, parse_interrupt_result,
-    prompt_entry_name, ready_path, reply_event, resolve_worktree_dir, sent_path, session_name,
-    session_owner, session_survived_kill, stop_step, tagged_sessions, uptake, via_permission,
-    worktree_for_branch, worktree_path, ActivityMark, Base, ClaudeMode, CloseStep, Feature,
-    Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner, Probe, ReplyFacts, Support, Sweep,
-    TaggedSession, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT, OPENCODE_OWNER_DIR, REPLY_CONFIRM,
-    SESSION_FORMAT, WORKTREE_DIR_ENV,
+    close_clear_paths, close_handoff, close_remove_paths, delivery_line, describe, gone_path,
+    interrupt_reply, legacy_base_unset_warning, lost_marker_name, opencode_close_handoff,
+    parse_interrupt_result, prompt_entry_name, ready_path, reply_event, resolve_worktree_dir,
+    sent_path, session_name, session_owner, session_survived_kill, stop_step, tagged_sessions,
+    uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base, ClaudeMode,
+    CloseStep, ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner, Probe,
+    ReplyFacts, Scope, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT,
+    OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
 };
 use ralph_core::worker_check::pane_busy;
 use std::collections::HashSet;
@@ -34,7 +35,11 @@ pub(crate) use guard::common_dir;
 pub mod headless;
 #[cfg(test)]
 mod interrupt_token_test;
+mod listing;
 mod reply;
+#[cfg(test)]
+pub(crate) use listing::observe_exit;
+pub use listing::store_owners;
 pub use reply::answer_permission;
 mod spawn;
 mod target;
@@ -587,7 +592,7 @@ fn headless_files(store_dir: &Path, id: &str) -> Option<(HarnessId, HandoffFiles
         .then_some((HarnessId::Opencode, opencode))
 }
 
-fn clear_marker(marker: &Path) -> io::Result<()> {
+pub(crate) fn clear_marker(marker: &Path) -> io::Result<()> {
     if let Some(dir) = marker.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -697,43 +702,38 @@ fn exclude(repo: &Path, lines: &[String]) -> io::Result<()> {
     fs::write(&path, format!("{current}{separator}{missing}"))
 }
 
-pub fn running_workers(store_dir: &Path) -> Vec<RunningWorker> {
+pub fn running_workers(store_dir: &Path) -> Vec<Listed> {
     running_workers_in(&tmux_listing(), store_dir)
 }
 
-pub fn running_workers_in(listing: &str, store_dir: &Path) -> Vec<RunningWorker> {
+pub fn running_workers_in(listing: &str, store_dir: &Path) -> Vec<Listed> {
     let mut workers = store_workers(listing, &store_dir.to_string_lossy());
+    let owned = [
+        (owned_agy_ids(store_dir), HarnessId::Agy),
+        (owned_cursor_ids(store_dir), HarnessId::Cursor),
+        (owned_codex_ids(store_dir), HarnessId::Codex),
+        (owned_claude_ids(store_dir), HarnessId::Claude),
+        (
+            entry_ids(store_dir, OPENCODE_OWNER_DIR),
+            HarnessId::Opencode,
+        ),
+    ];
     workers.extend(
-        owned_agy_ids(store_dir)
-            .iter()
-            .map(|id| RunningWorker::headless(id, HarnessId::Agy)),
-    );
-    workers.extend(
-        owned_cursor_ids(store_dir)
-            .iter()
-            .map(|id| RunningWorker::headless(id, HarnessId::Cursor)),
-    );
-    workers.extend(
-        owned_codex_ids(store_dir)
-            .iter()
-            .map(|id| RunningWorker::headless(id, HarnessId::Codex)),
-    );
-    workers.extend(
-        owned_claude_ids(store_dir)
-            .iter()
-            .map(|id| RunningWorker::headless(id, HarnessId::Claude)),
-    );
-    workers.extend(
-        entry_ids(store_dir, OPENCODE_OWNER_DIR)
+        owned
             .into_iter()
-            .map(|id| RunningWorker {
-                id,
-                session: String::new(),
-                kind: HarnessId::Opencode,
-            }),
+            .flat_map(|(ids, kind)| ids.into_iter().map(move |id| Listed::headless(&id, kind))),
     );
-    workers.sort_by(|a, b| a.id.cmp(&b.id));
+    for entry in &mut workers {
+        listing::observe_exit(store_dir, entry, probe_agent);
+    }
+    workers.sort_by(|a, b| a.id().cmp(b.id()));
     workers
+}
+
+pub fn exit_scope(store_dir: &Path, id: &str) -> Option<Scope> {
+    fs::read_to_string(gone_path(store_dir, id))
+        .ok()
+        .map(|text| ExitMark::parse(&text).scope)
 }
 
 pub fn capture_pane(session: &str) -> Option<String> {
@@ -919,8 +919,11 @@ mod tests {
     fn running_workers_list_opencode_http_workers_as_headless() {
         let dir = tempfile::tempdir().unwrap();
         write_file(&HandoffFiles::opencode(dir.path(), "A").owner, "").unwrap();
+        write_file(&HandoffFiles::opencode(dir.path(), "bad_id").owner, "").unwrap();
         let running = running_workers(dir.path());
-        let worker = running.iter().find(|worker| worker.id == "A").unwrap();
+        let listed: Vec<&str> = running.iter().map(Listed::id).collect();
+        assert_eq!(listed, ["A", "bad_id"]);
+        let worker = running[0].worker().unwrap();
         assert!(worker.kind == HarnessId::Opencode && worker.session.is_empty());
     }
 

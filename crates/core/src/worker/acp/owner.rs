@@ -1,5 +1,5 @@
 use super::AcpAgent;
-use crate::worker::PermissionMode;
+use crate::worker::{AgentPid, AgentPidRecord, PermissionMode, ProcessStart};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -13,6 +13,8 @@ pub struct OwnerRecord {
     pub group_start: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_start: Option<ProcessStart>,
 }
 
 impl OwnerRecord {
@@ -22,6 +24,15 @@ impl OwnerRecord {
 
     pub fn render(&self) -> String {
         json!(self).to_string()
+    }
+
+    pub fn agent_pid_record(&self) -> AgentPidRecord {
+        AgentPid::new(self.group)
+            .filter(|_| self.group != self.chat_pid)
+            .map_or(AgentPidRecord::Cleared, |pid| AgentPidRecord::Recorded {
+                pid,
+                started: self.agent_start,
+            })
     }
 }
 
@@ -123,11 +134,12 @@ pub fn owned_by(record: &OwnerRecord, pid: u32, instance: Option<&str>) -> bool 
 }
 
 pub fn turn_token(record: &OwnerRecord, generation: u64) -> String {
-    let without_instance = OwnerRecord {
+    let first_four_fields = OwnerRecord {
         instance: None,
+        agent_start: None,
         ..record.clone()
     };
-    format!("{}#{generation}", without_instance.render())
+    format!("{}#{generation}", first_four_fields.render())
 }
 
 pub fn caller_owns_worker(owner_chat_pid: u32, caller_ancestry: &[u32]) -> bool {
@@ -292,6 +304,7 @@ mod tests {
             group: 2,
             group_start: "Mon Oct 15 10:00:01 2026".into(),
             instance: None,
+            agent_start: None,
         };
         assert_eq!(OwnerRecord::parse(&record.render()), Some(record));
         assert_eq!(OwnerRecord::parse("4242"), None);
@@ -306,6 +319,7 @@ mod tests {
             group: 2,
             group_start: "g".into(),
             instance: instance.map(str::to_string),
+            agent_start: None,
         }
     }
 
@@ -356,6 +370,16 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_start_reaches_the_pid_record_and_not_the_turn_token() {
+        let old = owner(1, None);
+        assert_eq!(old.agent_pid_record(), AgentPidRecord::parse("2"),);
+        let new = OwnerRecord::parse(&OLD_OWNER.replace('}', r#","agent_start":9}"#)).unwrap();
+        assert_eq!(new.agent_pid_record(), AgentPidRecord::parse("2 9"));
+        assert_eq!(turn_token(&new, 3), turn_token(&old, 3));
+        assert_eq!(owner(2, None).agent_pid_record(), AgentPidRecord::Cleared);
+    }
+
+    #[test]
     fn turn_token_ignores_the_instance_so_it_survives_an_upgrade() {
         assert_eq!(
             turn_token(&owner(1, Some("1@c")), 3),
@@ -377,6 +401,7 @@ mod tests {
             group: 8,
             group_start: "g".to_string(),
             instance: instance.map(str::to_string),
+            agent_start: None,
         }
     }
 

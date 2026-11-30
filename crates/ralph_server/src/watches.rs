@@ -4,7 +4,7 @@ use crate::watch_store::WatchStore;
 use crate::worker_mcp::Inbox;
 use chrono::{DateTime, Utc};
 use ralph_core::watch::{
-    build_report, poll_decision, ChildState, PollDecision, StopReason, Tail, WatchKind,
+    build_report, poll_decision, PollDecision, StopReason, Tail, WatchChild, WatchKind,
     WatchOutcome, WatchSpec, TAIL_MAX_BYTES, TAIL_MAX_LINES,
 };
 use ralph_core::watch_command::{decide_stop, StopAction, StopResult};
@@ -100,12 +100,12 @@ impl Waiter {
         loop {
             let stop = *locked(&self.stop);
             let child = match self.child.try_wait() {
-                Ok(Some(status)) => ChildState::Exited {
+                Ok(Some(status)) => WatchChild::Exited {
                     code: status.code(),
                     signal: status.signal(),
                 },
-                Ok(None) => ChildState::Running,
-                Err(e) => ChildState::WaitFailed(e.to_string()),
+                Ok(None) => WatchChild::Running,
+                Err(e) => WatchChild::WaitFailed(e.to_string()),
             };
             match poll_decision(&self.spec, started.elapsed(), stop, child) {
                 PollDecision::Wait => thread::sleep(POLL),

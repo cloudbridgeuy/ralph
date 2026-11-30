@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat_process::{cost_variants, process_variants};
-use crate::chat_status::ScheduleState;
+use crate::chat_status::{present_ids, ScheduleState};
 
 pub(super) const MODE_PRIORITY: u8 = 0;
 const NAME_PRIORITY: u8 = 1;
@@ -36,27 +36,22 @@ pub fn model_variants(resolved: Option<&str>, alias: Option<&str>) -> Vec<String
 }
 
 fn workers_variants(status: &Status) -> Vec<String> {
-    let count = status.workers.len();
-    let names = |with_state: bool| {
-        let names: Vec<String> = status
-            .workers
-            .iter()
-            .map(|w| {
-                if with_state {
-                    format!("{} {}", w.id, w.state)
-                } else {
-                    w.id.clone()
-                }
-            })
-            .collect();
-        format!("workers {}", names.join(", "))
-    };
-    vec![
-        names(true),
-        names(false),
-        format!("{count} workers"),
-        format!("{count}w"),
-    ]
+    let labelled: Vec<String> = status
+        .workers
+        .iter()
+        .map(|w| format!("{} {}", w.id, w.state))
+        .collect();
+    let present = present_ids(&status.workers);
+    let count = present.len();
+    let mut variants = vec![format!("workers {}", labelled.join(", "))];
+    if count > 0 {
+        variants.extend([
+            format!("workers {}", present.join(", ")),
+            format!("{count} workers"),
+            format!("{count}w"),
+        ]);
+    }
+    variants
 }
 
 fn watches_variants(status: &Status) -> Vec<String> {
@@ -224,6 +219,7 @@ mod tests {
     use crate::chat_hold::HoldFilter;
     use crate::chat_process::ProcessCell;
     use crate::status_queue::QueueCell;
+    use crate::workers_view::RowState;
 
     #[test]
     fn full_width_shows_every_segment_in_long_form() {
@@ -330,6 +326,26 @@ mod tests {
         };
         let all = line(&none, 200);
         assert!(!all.contains("worker") && !all.contains("watch"));
+    }
+
+    #[test]
+    fn short_worker_forms_leave_out_gone_workers() {
+        let mut status = status();
+        status.workers[0].state = RowState::Gone;
+        assert_eq!(
+            workers_variants(&status),
+            [
+                "workers GUZ-416 gone, GUZ-417 question",
+                "workers GUZ-417",
+                "1 workers",
+                "1w"
+            ]
+        );
+        status.workers[1].state = RowState::Gone;
+        assert_eq!(
+            workers_variants(&status),
+            ["workers GUZ-416 gone, GUZ-417 gone"]
+        );
     }
 
     #[test]

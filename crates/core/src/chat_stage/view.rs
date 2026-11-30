@@ -4,7 +4,7 @@ use crate::chat_spec::Keyword;
 use crate::chat_status::{ScheduleState, Status, WatchState, WorkerState};
 use crate::chat_thread::ThreadName;
 use crate::worker::Attention;
-use crate::workers_view::{activity_tone, block, dim, plain, span, spans_text, Span, Tone};
+use crate::workers_view::{block, dim, plain, row_tone, span, spans_text, Span, Tone};
 use std::fmt;
 use unicode_width::UnicodeWidthStr;
 
@@ -115,6 +115,7 @@ pub fn stage_view(input: &StageInput) -> Option<StageView> {
     let (needing, other): (Vec<WorkerState>, Vec<WorkerState>) = status
         .workers
         .iter()
+        .filter(|worker| !worker.is_gone())
         .cloned()
         .partition(|worker| worker.state.attention() == Attention::NeedsUser);
     let needs: Vec<Need> = input
@@ -268,7 +269,7 @@ fn need_lines(needs: &[Need], columns: &Columns) -> Vec<Vec<Span>> {
                 columns,
             ),
             Need::Worker(worker) => {
-                let tone = activity_tone(worker.state);
+                let tone = row_tone(worker.state);
                 vec![vec![
                     plain(INDENT),
                     span(tone, "▲"),
@@ -320,7 +321,7 @@ fn fact_line(fact: &Fact) -> (&'static str, Vec<Span>) {
             separated(workers.iter().map(|worker| {
                 vec![
                     plain(format!("{} ", worker.id)),
-                    span(activity_tone(worker.state), worker.state.as_str()),
+                    span(row_tone(worker.state), worker.state.as_str()),
                 ]
             })),
         ),

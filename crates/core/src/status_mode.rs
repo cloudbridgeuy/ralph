@@ -41,11 +41,12 @@ mod tests {
     use crate::chat_hold::HoldFilter;
     use crate::chat_status::{WatchState, WorkerActivity, WorkerState};
     use crate::worker::{ReportKind, ReportStatus};
+    use crate::workers_view::RowState;
 
     fn worker(state: WorkerActivity) -> WorkerState {
         WorkerState {
             id: "w".into(),
-            state,
+            state: RowState::Live(state),
         }
     }
 

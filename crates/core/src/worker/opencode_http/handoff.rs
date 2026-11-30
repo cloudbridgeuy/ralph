@@ -1,5 +1,8 @@
 use super::{opencode_blocked_content, permission_decision, PermissionAsked, PermissionDecision};
-use crate::worker::{close_handoff, match_option, no_option_message, pending_position, Handoff};
+use crate::worker::{
+    close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff, MarkWrite,
+    Notice, QueuedFacts, QueuedOwner, QueuedWorker, Scope,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -154,6 +157,48 @@ pub fn opencode_close_handoff(
     close_handoff(owner_exists || session_exists, elapsed)
 }
 
+pub fn orphan_owners<'a>(owners: &'a [String], loaded: &[&str]) -> Vec<&'a str> {
+    owners
+        .iter()
+        .map(String::as_str)
+        .filter(|owner| !loaded.contains(owner))
+        .collect()
+}
+
+pub fn orphan_mark(existing: Option<&ExitMark>) -> MarkWrite {
+    match existing {
+        Some(mark) if mark.notice == Notice::Posted => MarkWrite::Keep,
+        _ => MarkWrite::Write(ExitMark {
+            scope: Scope::Worker,
+            reason: "the chat that ran this opencode worker ended".to_string(),
+            notice: Notice::Pending,
+        }),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpencodeSessionFacts {
+    pub verified: bool,
+    pub server_up: bool,
+    pub exit: Option<Scope>,
+}
+
+pub fn opencode_queued_facts(session: Option<OpencodeSessionFacts>) -> QueuedFacts {
+    let (worker, starting) = match session {
+        None => (QueuedWorker::Absent, false),
+        Some(facts) if facts.verified || facts.server_up => (QueuedWorker::Alive, false),
+        Some(facts) if facts.exit.as_ref().is_some_and(Scope::ends_worker) => {
+            (QueuedWorker::Exited, false)
+        }
+        Some(_) => (QueuedWorker::Absent, true),
+    };
+    QueuedFacts {
+        worker,
+        starting,
+        owner: QueuedOwner::Missing,
+    }
+}
+
 pub fn session_missing(message: &str) -> bool {
     message.contains("HTTP 404")
 }
@@ -169,6 +214,45 @@ pub fn transient_request_error(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worker::{queued_disposition, Queued};
+
+    #[test]
+    fn an_orphan_mark_keeps_a_posted_mark() {
+        let MarkWrite::Write(first) = orphan_mark(None) else {
+            panic!("an orphan with no mark gets one");
+        };
+        assert_eq!(first.notice, Notice::Pending);
+        let posted = ExitMark {
+            notice: Notice::Posted,
+            ..first.clone()
+        };
+        assert_eq!(orphan_mark(Some(&posted)), MarkWrite::Keep);
+        assert_eq!(orphan_mark(Some(&first)), MarkWrite::Write(first.clone()));
+    }
+
+    #[test]
+    fn only_owners_without_a_loaded_session_are_orphans() {
+        let owners = ["A".to_string(), "B".to_string()];
+        assert_eq!(orphan_owners(&owners, &["B"]), ["A"]);
+    }
+
+    #[test]
+    fn an_unverified_session_holds_its_queue_until_a_server_or_an_exit() {
+        let queued = |server_up, exit| {
+            queued_disposition(&opencode_queued_facts(Some(OpencodeSessionFacts {
+                verified: false,
+                server_up,
+                exit,
+            })))
+        };
+        assert_eq!(queued(false, None), Queued::Hold);
+        assert_eq!(
+            queued(false, Some(Scope::Server("pid 7".into()))),
+            Queued::Hold
+        );
+        assert_eq!(queued(false, Some(Scope::Worker)), Queued::Lost);
+        assert_eq!(queued(true, None), Queued::Deliver);
+    }
 
     #[test]
     fn spawn_request_round_trips_and_rejects_garbage() {

@@ -70,7 +70,7 @@ impl WatchOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ChildState {
+pub enum WatchChild {
     Running,
     Exited {
         code: Option<i32>,
@@ -89,7 +89,7 @@ pub fn poll_decision(
     spec: &WatchSpec,
     elapsed: Duration,
     stop: Option<StopReason>,
-    child: ChildState,
+    child: WatchChild,
 ) -> PollDecision {
     if let Some(reason) = stop {
         return PollDecision::Finish(reason.outcome());
@@ -99,11 +99,11 @@ pub fn poll_decision(
         return PollDecision::Finish(Some(WatchOutcome::TimedOut(limit)));
     }
     match child {
-        ChildState::Running => PollDecision::Wait,
-        ChildState::Exited { code, signal } => {
+        WatchChild::Running => PollDecision::Wait,
+        WatchChild::Exited { code, signal } => {
             PollDecision::Finish(Some(WatchOutcome::from_exit(code, signal)))
         }
-        ChildState::WaitFailed(error) => {
+        WatchChild::WaitFailed(error) => {
             PollDecision::Finish(Some(WatchOutcome::WaitFailed(error)))
         }
     }
@@ -256,11 +256,11 @@ mod tests {
     #[test]
     fn poll_waits_while_running_before_the_timeout() {
         assert_eq!(
-            poll_decision(&timed(60, 60), secs(59), None, ChildState::Running),
+            poll_decision(&timed(60, 60), secs(59), None, WatchChild::Running),
             PollDecision::Wait
         );
         assert_eq!(
-            poll_decision(&spec(None), secs(99_999), None, ChildState::Running),
+            poll_decision(&spec(None), secs(99_999), None, WatchChild::Running),
             PollDecision::Wait
         );
     }
@@ -268,18 +268,18 @@ mod tests {
     #[test]
     fn poll_times_out_at_the_timeout_and_reports_the_original_limit() {
         assert_eq!(
-            poll_decision(&timed(10, 60), secs(10), None, ChildState::Running),
+            poll_decision(&timed(10, 60), secs(10), None, WatchChild::Running),
             PollDecision::Finish(Some(WatchOutcome::TimedOut(secs(60))))
         );
         assert_eq!(
-            poll_decision(&timed(60, 60), secs(61), None, ChildState::Running),
+            poll_decision(&timed(60, 60), secs(61), None, WatchChild::Running),
             PollDecision::Finish(Some(WatchOutcome::TimedOut(secs(60))))
         );
     }
 
     #[test]
     fn poll_stop_wins_over_timeout_and_exit() {
-        let exited = ChildState::Exited {
+        let exited = WatchChild::Exited {
             code: Some(0),
             signal: None,
         };
@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn poll_timeout_wins_over_exit() {
-        let exited = ChildState::Exited {
+        let exited = WatchChild::Exited {
             code: Some(0),
             signal: None,
         };
@@ -317,7 +317,7 @@ mod tests {
                 &spec(None),
                 secs(1),
                 None,
-                ChildState::Exited {
+                WatchChild::Exited {
                     code: None,
                     signal: Some(9)
                 }
@@ -329,7 +329,7 @@ mod tests {
                 &spec(None),
                 secs(1),
                 None,
-                ChildState::WaitFailed("x".into())
+                WatchChild::WaitFailed("x".into())
             ),
             PollDecision::Finish(Some(WatchOutcome::WaitFailed("x".into())))
         );

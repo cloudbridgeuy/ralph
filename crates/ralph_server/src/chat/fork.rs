@@ -1,7 +1,8 @@
 use crate::chat::memory::Store;
 use ralph_core::chat_memory::{view, ViewSplit};
 use ralph_core::chat_thread::{
-    fork_of, thread_split, ThreadMeta, ThreadName, MAIN_PREFIX_LINES, THREAD_FILE,
+    fork_of, thread_split, unreadable_thread_line, ThreadMeta, ThreadName, MAIN_PREFIX_LINES,
+    THREAD_FILE,
 };
 use std::fs;
 use std::io;
@@ -17,7 +18,7 @@ pub fn open_fork(store: &Path) -> Result<Option<Fork>, String> {
     let Some((main, name)) = fork_of(store) else {
         return Ok(None);
     };
-    let meta = read_meta(store).map_err(|e| format!("thread {name}: {e}"))?;
+    let meta = read_meta(store).map_err(|e| unreadable_thread_line(&name, &e))?;
     Ok(Some(Fork {
         main: Store::new(main),
         name,

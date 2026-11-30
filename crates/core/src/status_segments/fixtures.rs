@@ -2,6 +2,7 @@ use super::*;
 use crate::chat_process::{Cache, Ctx, ProcessCell, SessionCost};
 use crate::chat_status::{ScheduleState, WatchState, WorkerActivity, WorkerState};
 use crate::worker::{ReportKind, ReportStatus};
+use crate::workers_view::RowState;
 
 pub(super) fn status() -> Status {
     Status {
@@ -10,11 +11,13 @@ pub(super) fn status() -> Status {
         workers: vec![
             WorkerState {
                 id: "GUZ-416".into(),
-                state: WorkerActivity::Running,
+                state: RowState::Live(WorkerActivity::Running),
             },
             WorkerState {
                 id: "GUZ-417".into(),
-                state: WorkerActivity::Reported(ReportKind::Worker(ReportStatus::Question)),
+                state: RowState::Live(WorkerActivity::Reported(ReportKind::Worker(
+                    ReportStatus::Question,
+                ))),
             },
         ],
         watches: Vec::new(),

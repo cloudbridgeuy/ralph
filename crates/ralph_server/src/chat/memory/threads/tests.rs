@@ -4,6 +4,7 @@ use crate::chat::thread::thread_dir;
 use ralph_core::chat_memory::Role;
 use ralph_core::chat_thread::{AutoMode, Merged, Parked, ThreadName, THREAD_FILE};
 use ralph_core::chat_thread_log::{tombstone_line, DROPPED_FILE};
+use ralph_core::worker::{gone_path, OPENCODE_OWNER_DIR};
 use std::fs::{self, File};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -119,6 +120,21 @@ fn thread_rows_golden() {
 }
 
 #[test]
+fn a_thread_row_does_not_count_an_exited_worker() {
+    let root = seeded_store();
+    let thread = name("lint-sweep");
+    let store = canonical_store(thread_dir(root.path(), &thread));
+    let exited = gone_path(&store, "A");
+    fs::create_dir_all(store.join(OPENCODE_OWNER_DIR)).unwrap();
+    fs::create_dir_all(exited.parent().unwrap()).unwrap();
+    fs::write(store.join(OPENCODE_OWNER_DIR).join("A"), "").unwrap();
+    fs::write(store.join(OPENCODE_OWNER_DIR).join("B"), "").unwrap();
+    fs::write(exited, "left").unwrap();
+    let row = row_of(root.path(), "", &thread, &meta(2, "2026-01-02T00:00:00Z")).unwrap();
+    assert_eq!(row.workers, 1);
+}
+
+#[test]
 fn a_store_with_no_threads_gives_an_empty_snapshot() {
     let root = tempfile::tempdir().unwrap();
     let snapshot = thread_rows(&root.path().join("missing")).unwrap();
@@ -140,7 +156,7 @@ fn running_workers_in_keeps_only_the_sessions_tagged_with_that_store() {
     let ids = |dir: &Path| -> Vec<String> {
         running_workers_in(&listing, dir)
             .into_iter()
-            .map(|worker| worker.id)
+            .map(|entry| entry.id().to_string())
             .collect()
     };
     assert_eq!(ids(mine.path()), ["A", "C"]);

@@ -48,9 +48,15 @@ fn last_byte(file: &mut File) -> io::Result<Option<u8>> {
 #[cfg(test)]
 mod tests {
     use super::separator;
-    use crate::chat::thread::{drop_thread, ensure, open_names, rows, thread_dir};
-    use ralph_core::chat_thread::{ThreadName, THREADS_DIR};
+    use crate::chat::thread::{
+        drop_thread, ensure, open_names, read_meta, rows, thread_dir, write_meta,
+    };
+    use ralph_core::chat_status::Listed;
+    use ralph_core::chat_thread::{
+        DropRefused, Merged, ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE,
+    };
     use ralph_core::chat_thread_log::{parse_tombstones, DROPPED_FILE};
+    use ralph_core::worker::{HarnessId, WorkerId};
     use ralph_server::chat::memory::Store;
     use std::path::Path;
 
@@ -67,7 +73,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
         let meta = ensure(&main, &name("auth")).unwrap();
-        drop_thread(&main, &name("auth"), &[]).unwrap();
+        drop_thread(&main, &name("auth"), Vec::new).unwrap();
         assert!(!thread_dir(&main, &name("auth")).exists());
         let text = dropped(&main);
         assert_eq!(text.lines().count(), 1);
@@ -83,7 +89,7 @@ mod tests {
         let main = root.path().join("chat");
         for thread in ["one", "two"] {
             ensure(&main, &name(thread)).unwrap();
-            drop_thread(&main, &name(thread), &[]).unwrap();
+            drop_thread(&main, &name(thread), Vec::new).unwrap();
         }
         let names: Vec<_> = parse_tombstones(&dropped(&main))
             .into_iter()
@@ -98,7 +104,7 @@ mod tests {
         let main = root.path().join("chat");
         ensure(&main, &name("keep")).unwrap();
         ensure(&main, &name("gone")).unwrap();
-        drop_thread(&main, &name("gone"), &[]).unwrap();
+        drop_thread(&main, &name("gone"), Vec::new).unwrap();
         let listed = rows(&main, &|_| 0).unwrap();
         let names: Vec<&str> = listed.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, vec!["keep"]);
@@ -110,15 +116,109 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
         ensure(&main, &name("auth")).unwrap();
-        assert!(drop_thread(&main, &name("auth"), &["w1".to_string()]).is_err());
+        assert!(drop_thread(&main, &name("auth"), || vec![Listed::headless(
+            "w1",
+            HarnessId::Claude
+        )])
+        .is_err());
         let held = Store::new(thread_dir(&main, &name("auth")))
             .claim_chat()
             .unwrap()
             .unwrap();
-        assert!(drop_thread(&main, &name("auth"), &[]).is_err());
+        assert!(drop_thread(&main, &name("auth"), Vec::new).is_err());
         drop(held);
         assert!(!main.join(THREADS_DIR).join(DROPPED_FILE).exists());
         assert!(thread_dir(&main, &name("auth")).exists());
+    }
+
+    fn refused_for(main: &Path, ids: &[&str]) -> DropRefused {
+        ensure(main, &name("auth")).unwrap();
+        let listed = ids.iter().map(|id| Listed::headless(id, HarnessId::Claude));
+        drop_thread(main, &name("auth"), || listed.collect()).unwrap_err()
+    }
+
+    #[test]
+    fn a_drop_refused_for_workers_carries_their_ids() {
+        let root = tempfile::tempdir().unwrap();
+        let w1 = WorkerId::parse("w1").unwrap();
+        assert_eq!(
+            refused_for(root.path(), &["w1"]),
+            DropRefused::Workers(vec![w1])
+        );
+    }
+
+    #[test]
+    fn a_drop_refused_for_an_unparsed_entry_keeps_its_raw_text() {
+        let root = tempfile::tempdir().unwrap();
+        let refused = refused_for(root.path(), &["bad_id", "w1"]);
+        assert!(
+            matches!(
+                &refused,
+                DropRefused::Unparsed { workers, raw }
+                    if workers.len() == 1 && raw.len() == 1 && raw[0].as_str() == "bad_id"
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(
+            refused.line(&name("auth")),
+            "thread auth has workers (bad_id, w1); close them from thread auth's chat first."
+        );
+    }
+
+    #[test]
+    fn a_drop_of_a_held_thread_names_the_holding_pid() {
+        let root = tempfile::tempdir().unwrap();
+        ensure(root.path(), &name("auth")).unwrap();
+        let _held = Store::new(thread_dir(root.path(), &name("auth")))
+            .claim_chat()
+            .unwrap()
+            .unwrap();
+        let pid = Some(std::process::id());
+        assert_eq!(refused_for(root.path(), &[]), DropRefused::InUse { pid });
+    }
+
+    #[test]
+    fn a_drop_of_a_missing_thread_names_it() {
+        let root = tempfile::tempdir().unwrap();
+        let ghost = name("ghost");
+        let refused = drop_thread(root.path(), &ghost, Vec::new).unwrap_err();
+        assert_eq!(refused, DropRefused::UnknownThread(ghost.clone()));
+        assert_eq!(
+            refused.line(&ghost),
+            "no thread ghost; `ralph thread ls` lists them."
+        );
+    }
+
+    #[test]
+    fn a_drop_of_a_merged_thread_names_it() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = name("auth");
+        let meta = ensure(root.path(), &auth).unwrap();
+        let merged = Some(Merged {
+            at: meta.created.clone(),
+            digest: String::new(),
+            landed: None,
+        });
+        let dir = thread_dir(root.path(), &auth);
+        write_meta(&dir, &ThreadMeta { merged, ..meta }).unwrap();
+        let refused = drop_thread(root.path(), &auth, Vec::new).unwrap_err();
+        assert_eq!(refused, DropRefused::Merged(auth.clone()));
+        assert_eq!(
+            refused.line(&auth),
+            "thread auth is merged into main and stays read-only; `ralph chat --thread auth history` still reads it."
+        );
+    }
+
+    #[test]
+    fn a_drop_of_an_unreadable_thread_record_is_a_read_error() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = name("auth");
+        ensure(root.path(), &auth).unwrap();
+        let dir = thread_dir(root.path(), &auth);
+        std::fs::write(dir.join(THREAD_FILE), "{").unwrap();
+        let text = format!("thread auth: {}", read_meta(&dir).unwrap_err());
+        let refused = drop_thread(root.path(), &auth, Vec::new).unwrap_err();
+        assert_eq!(refused, DropRefused::Io(text));
     }
 
     #[test]
@@ -129,7 +229,7 @@ mod tests {
         std::fs::create_dir_all(&threads).unwrap();
         std::fs::write(threads.join(DROPPED_FILE), "{\"name\":\"old").unwrap();
         ensure(&main, &name("new")).unwrap();
-        drop_thread(&main, &name("new"), &[]).unwrap();
+        drop_thread(&main, &name("new"), Vec::new).unwrap();
         let text = dropped(&main);
         assert_eq!(text.lines().count(), 2, "{text}");
         assert_eq!(text.lines().next(), Some("{\"name\":\"old"));
@@ -151,7 +251,7 @@ mod tests {
     fn dropping_an_unknown_thread_writes_nothing() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        assert!(drop_thread(&main, &name("ghost"), &[]).is_err());
+        assert!(drop_thread(&main, &name("ghost"), Vec::new).is_err());
         assert_eq!(dropped(&main), "");
     }
 }

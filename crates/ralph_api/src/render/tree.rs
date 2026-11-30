@@ -57,7 +57,7 @@ fn extent_geometry(extent: &Extent) -> Option<(f64, f64)> {
 }
 
 fn number(value: f64) -> String {
-    // Half away from zero, as the script's Math.round does for these positive values.
+    // Half up, as Math.round. Extent values are never negative, so this equals half away from zero.
     ((value * 100.0).round() / 100.0).to_string()
 }
 

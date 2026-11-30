@@ -1,5 +1,5 @@
 use crate::chat_hold::{command_args, word_completion, HoldCompletion};
-use crate::chat_status::Status;
+use crate::chat_status::{actionable_ids, Status, WorkerState};
 use crate::chat_thread::refuse_thread_report;
 
 const NUDGE: &str = "/nudge";
@@ -30,18 +30,19 @@ pub fn parse_nudge_args(args: &str) -> NudgeCommand {
 
 pub fn resolve_nudge(
     command: NudgeCommand,
-    running: &[String],
+    workers: &[WorkerState],
     blocked: impl Fn(&str) -> bool,
 ) -> Result<(String, String), String> {
-    let (id, text) = match (command, running) {
-        (NudgeCommand::Send { id, text }, _) => (id, text),
-        (NudgeCommand::Bare, []) => return Err(format!("{NUDGE}: no workers running")),
-        (NudgeCommand::Bare, [id]) => (id.clone(), PROGRESS_REQUEST.to_string()),
-        (NudgeCommand::Bare, ids) => {
-            let mut ids = ids.to_vec();
-            ids.sort();
-            return Err(format!("{NUDGE_USAGE}; running: {}", ids.join(", ")));
-        }
+    let (id, text) = match command {
+        NudgeCommand::Send { id, text } => (id, text),
+        NudgeCommand::Bare => match actionable_ids(workers).as_mut_slice() {
+            [] => return Err(format!("{NUDGE}: no workers running")),
+            [id] => (id.clone(), PROGRESS_REQUEST.to_string()),
+            ids => {
+                ids.sort();
+                return Err(format!("{NUDGE_USAGE}; running: {}", ids.join(", ")));
+            }
+        },
     };
     refuse_thread_report(&id)?;
     if blocked(&id) {
@@ -55,8 +56,8 @@ pub fn nudge_completions(line: &str, cursor: usize, status: &Status) -> Option<H
     if args.trim_start().contains(char::is_whitespace) {
         return None;
     }
-    let workers = status.workers.iter().map(|worker| worker.id.clone());
-    Some(word_completion(args, cursor, workers.collect()))
+    let ids = actionable_ids(&status.workers).into_iter().collect();
+    Some(word_completion(args, cursor, ids))
 }
 
 pub fn blocked_refusal(id: &str) -> String {

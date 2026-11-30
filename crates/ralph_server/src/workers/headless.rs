@@ -9,8 +9,8 @@ use crate::opencode_worker::OpencodeHost;
 use crate::warn::warn;
 use crate::watches::Watches;
 use ralph_core::worker::{
-    lost_marker_name, queued_disposition, render_gone, ActivityMark, ActivityState,
-    InterruptOutcome, Queued, QueuedFacts, QueuedOwner, Scope,
+    lost_marker_name, queued_disposition, ActivityMark, ActivityState, ExitMark, InterruptOutcome,
+    Notice, Queued, QueuedFacts, QueuedOwner, Scope,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -75,7 +75,16 @@ impl Heartbeat {
     }
 
     pub(crate) fn gone(&self, scope: &Scope, reason: &str) {
-        write_file(&self.gone, &render_gone(scope, reason)).ok();
+        let mark = ExitMark {
+            scope: scope.clone(),
+            reason: reason.to_string(),
+            notice: Notice::Pending,
+        };
+        write_file(&self.gone, &mark.render()).ok();
+    }
+
+    pub(crate) fn clear_gone(&self) {
+        fs::remove_file(&self.gone).ok();
     }
 
     fn write(&self, at: u64, state: Option<ActivityState>) {
@@ -338,6 +347,17 @@ mod tests {
             fs::read_to_string(results.join("0001")).ok().as_deref(),
             Some("gone")
         );
+    }
+
+    #[test]
+    fn a_new_turn_clears_the_exit_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("gone").join("A");
+        let heartbeat = Heartbeat::new(dir.path().join("activity").join("A"), gone.clone());
+        heartbeat.gone(&Scope::Worker, "cursor-agent -p exited without a result");
+        assert!(gone.exists());
+        heartbeat.clear_gone();
+        assert!(!gone.exists());
     }
 
     #[test]

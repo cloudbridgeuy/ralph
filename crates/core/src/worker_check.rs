@@ -1,6 +1,6 @@
 use crate::chat_memory::{Entry, Role};
 use crate::worker::{
-    startup_state, ActivityState, HarnessId, Report, ReportKind, Startup, WorkerId,
+    startup_state, ActivityState, ChildState, HarnessId, Report, ReportKind, Startup, WorkerId,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -10,7 +10,7 @@ pub const NUDGE_TEXT: &str =
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerObservation {
-    pub id: String,
+    pub id: WorkerId,
     pub session: String,
     pub kind: HarnessId,
     pub ready: bool,
@@ -22,6 +22,7 @@ pub struct WorkerObservation {
     pub activity: Option<ActivityState>,
     pub activity_age_secs: u64,
     pub auto_continue: bool,
+    pub child: ChildState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +38,7 @@ pub enum WorkerState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckAction {
     Nudge(String),
-    Inbox(String, String),
+    Inbox(WorkerId, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -56,7 +57,14 @@ pub fn last_reports(reports: &[Report]) -> HashMap<String, String> {
     reports
         .iter()
         .filter(|report| report.status.worker_status().is_some())
-        .map(|report| (report.from.to_string(), report.at.to_rfc3339()))
+        .flat_map(|report| {
+            let at = report.at.to_rfc3339();
+            report
+                .from
+                .addresses()
+                .into_iter()
+                .map(move |address| (address, at.clone()))
+        })
         .collect()
 }
 
@@ -182,6 +190,9 @@ fn inbox_text(state: WorkerState, obs: &WorkerObservation) -> Option<String> {
     let id = &obs.id;
     let session = &obs.session;
     if obs.kind != HarnessId::ClaudeTmux {
+        if obs.child == ChildState::Exited {
+            return None;
+        }
         return match state {
             WorkerState::Waiting => Some(format!("Worker {id} stopped without calling report.")),
             WorkerState::BlockedPermission if obs.kind == HarnessId::Opencode => Some(format!(
@@ -215,10 +226,10 @@ pub fn plan(
     let mut next = CheckMemory::default();
     for obs in observations {
         let state = classify(obs);
-        let prev_entry = prev.workers.get(&obs.id);
+        let prev_entry = prev.workers.get(obs.id.as_str());
         let mut nudged = prev_entry.is_some_and(|p| p.nudged) && !obs.reported_since_nudge;
-        if state == WorkerState::Waiting && !nudged {
-            actions.push(CheckAction::Nudge(obs.id.clone()));
+        if state == WorkerState::Waiting && !nudged && obs.child != ChildState::Exited {
+            actions.push(CheckAction::Nudge(obs.id.to_string()));
             nudged = true;
         }
         let was_unknown_posted = prev_entry.is_some_and(|p| p.unknown_posted);
@@ -234,7 +245,7 @@ pub fn plan(
             _ => false,
         };
         next.workers.insert(
-            obs.id.clone(),
+            obs.id.to_string(),
             WorkerMemory {
                 state,
                 nudged,
@@ -246,6 +257,9 @@ pub fn plan(
 }
 
 #[cfg(test)]
+mod exited;
+
+#[cfg(test)]
 mod failed_turn;
 
 #[cfg(test)]
@@ -255,11 +269,11 @@ mod stale_busy;
 mod tests {
     use super::*;
     use crate::worker::ReportStatus;
-    use crate::worker::WorkerId;
+    use crate::worker::{NoticeSender, Sender, WorkerId};
 
     fn obs() -> WorkerObservation {
         WorkerObservation {
-            id: "w1".to_string(),
+            id: WorkerId::parse("w1").unwrap(),
             session: "sess".to_string(),
             kind: HarnessId::ClaudeTmux,
             ready: true,
@@ -271,6 +285,7 @@ mod tests {
             activity: None,
             activity_age_secs: 0,
             auto_continue: false,
+            child: ChildState::Alive,
         }
     }
 
@@ -528,8 +543,19 @@ mod tests {
         let (actions, memory) = plan(&CheckMemory::default(), &[waiting()]);
         assert_eq!(actions.len(), 2);
         assert_eq!(actions[0], CheckAction::Nudge("w1".to_string()));
-        assert!(matches!(&actions[1], CheckAction::Inbox(id, _) if id == "w1"));
+        assert!(matches!(&actions[1], CheckAction::Inbox(id, _) if id.as_str() == "w1"));
         assert!(memory.workers["w1"].nudged);
+    }
+
+    #[test]
+    fn an_exited_waiting_worker_is_not_nudged() {
+        let exited = WorkerObservation {
+            child: ChildState::Exited,
+            ..waiting()
+        };
+        let (actions, memory) = plan(&CheckMemory::default(), &[exited]);
+        assert_eq!(nudges(&actions), 0);
+        assert!(!memory.workers["w1"].nudged);
     }
 
     #[test]
@@ -720,7 +746,7 @@ mod tests {
     #[test]
     fn unobserved_workers_are_dropped() {
         let other = WorkerObservation {
-            id: "w2".to_string(),
+            id: WorkerId::parse("w2").unwrap(),
             ..obs()
         };
         let (_, memory) = plan(&CheckMemory::default(), &[obs(), other.clone()]);
@@ -739,12 +765,12 @@ mod tests {
                 String::new(),
             ),
             Report::check(
-                &WorkerId::parse("w1").unwrap(),
+                &NoticeSender::Worker(WorkerId::parse("w1").unwrap()),
                 chrono::DateTime::UNIX_EPOCH,
                 String::new(),
             ),
             Report::check(
-                &WorkerId::parse("w2").unwrap(),
+                &NoticeSender::Worker(WorkerId::parse("w2").unwrap()),
                 chrono::DateTime::UNIX_EPOCH,
                 String::new(),
             ),
@@ -758,6 +784,20 @@ mod tests {
         let last = last_reports(&reports);
         assert_eq!(last.len(), 1);
         assert_eq!(last["w1"], "2026-01-01T00:00:04+00:00");
+    }
+
+    #[test]
+    fn a_report_from_a_server_sender_answers_the_nudge_of_each_worker() {
+        let report = Report {
+            from: Sender::parse("server:w1,w2").unwrap(),
+            at: chrono::DateTime::UNIX_EPOCH,
+            status: ReportKind::Worker(ReportStatus::Done),
+            text: String::new(),
+        };
+        let last = last_reports(&[report]);
+        for id in ["w1", "w2"] {
+            assert!(reported_since_nudge(last.get(id), Some(&None)), "{id}");
+        }
     }
 
     fn worker_entry(at: &str, text: &str) -> Entry {

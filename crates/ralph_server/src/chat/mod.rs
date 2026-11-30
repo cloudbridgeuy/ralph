@@ -15,6 +15,7 @@ pub mod name;
 pub mod port;
 pub mod schedule;
 pub mod schedule_worker;
+pub mod scheduled_reports;
 pub mod send_it;
 pub mod serve_proto;
 pub mod serve_socket;

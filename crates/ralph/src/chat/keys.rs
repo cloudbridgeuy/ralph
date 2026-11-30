@@ -89,23 +89,27 @@ pub(super) enum Step {
 
 pub(super) fn answer_oldest_worker(monitor: &Monitor, choice: Choice) -> Option<String> {
     let store = &monitor.store_dir;
-    let markers: Vec<(String, u128, String)> = monitor
-        .status()
-        .workers
-        .into_iter()
+    let workers = monitor.status().workers;
+    let markers: Vec<(&str, u128, String)> = workers
+        .iter()
         .filter_map(|worker| {
             let path = blocked_path(store, &worker.id);
             let since = std::fs::metadata(&path)
                 .and_then(|meta| meta.modified())
                 .ok()?;
             let since = since.duration_since(UNIX_EPOCH).ok()?.as_millis();
-            Some((worker.id, since, std::fs::read_to_string(path).ok()?))
+            Some((
+                worker.id.as_str(),
+                since,
+                std::fs::read_to_string(path).ok()?,
+            ))
         })
         .collect();
     let answer = oldest_worker_answer(
+        &workers,
         markers
             .iter()
-            .map(|(id, since, marker)| (id.as_str(), *since, marker.as_str())),
+            .map(|(id, since, marker)| (*id, *since, marker.as_str())),
         choice,
     )?;
     let before = saved_grants(store);

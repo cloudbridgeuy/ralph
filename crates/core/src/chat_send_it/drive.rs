@@ -1,6 +1,7 @@
 use super::*;
+use crate::chat_status::{live_workers, RunningWorker};
 use crate::worker::{
-    branch_name, worktree_for_branch, ReportKind, ReportStatus, WatchId, WorkerId,
+    branch_name, worktree_for_branch, NoticeSender, ReportKind, ReportStatus, WatchId, WorkerId,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -29,7 +30,7 @@ impl Default for Progress {
 
 pub struct Seen<'a> {
     pub last: &'a HashMap<WorkerId, ReportKind>,
-    pub running: &'a [String],
+    pub running: &'a [RunningWorker],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -67,7 +68,7 @@ pub enum StepMove {
 }
 
 pub fn step_move(report: &Report, awaited: Option<&WorkerId>) -> StepMove {
-    let from_awaited = awaited.is_some_and(|id| report.from.worker() == Some(id));
+    let from_awaited = awaited.is_some_and(|id| report.from.workers().contains(id));
     let unmet = if from_awaited {
         StepMove::Fail
     } else {
@@ -356,7 +357,9 @@ pub fn resolve_check(
 fn awaiting(next: &Next, progress: Progress) -> Awaiting {
     match next {
         Next::Judge => Awaiting::Verdict,
-        Next::Hold(worker) => Awaiting::Report(Sender::Worker(worker.clone())),
+        Next::Hold(worker) => {
+            Awaiting::Report(Sender::Workers(NoticeSender::Worker(worker.clone())))
+        }
         Next::Watch(_) | Next::Check(_) => Awaiting::check(progress.step),
         _ => Awaiting::Turn,
     }
@@ -371,7 +374,9 @@ fn probe(plan: &RunPlan, progress: Progress, seen: &Seen) -> (Progress, Next) {
             Some(ReportKind::Worker(ReportStatus::Done)) => {
                 done_reported(plan, progress, &step.criterion)
             }
-            known if known.is_some() || seen.running.iter().any(|id| id == worker.as_str()) => {
+            known
+                if known.is_some() || live_workers(seen.running).any(|held| held.id == *worker) =>
+            {
                 (progress, Next::Hold(worker.clone()))
             }
             _ => advance(plan, progress, Event::Start),
@@ -553,7 +558,6 @@ fn events<'a>(
     match awaiting {
         Awaiting::Turn => Vec::new(),
         Awaiting::Verdict => vec![Event::Verdict(ended.step_result)],
-        // Reached when a resume finds a stale report from a stopped run's check; do not delete as dead code.
         Awaiting::Report(source) => ended
             .watched
             .map(Event::Watched)
@@ -563,7 +567,7 @@ fn events<'a>(
                     .drained
                     .iter()
                     .filter(|report| {
-                        report.from == *source && needs_user(report, awaited).is_none()
+                        report.from.covers(source) && needs_user(report, awaited).is_none()
                     })
                     .map(Event::Report),
             )

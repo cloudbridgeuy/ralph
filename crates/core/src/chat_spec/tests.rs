@@ -1,7 +1,9 @@
 use super::*;
 use crate::chat_help::Command;
+use crate::chat_status::{WorkerActivity, WorkerState};
 use crate::chat_thread::ThreadName;
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine};
+use crate::workers_view::RowState;
 
 fn texts(found: Option<SpecCompletion>) -> Vec<String> {
     found.map_or_else(Vec::new, |found| {
@@ -43,10 +45,17 @@ fn paths_and_prose_are_left_to_other_completers() {
     }
 }
 
+fn worker(id: &str, state: RowState) -> WorkerState {
+    WorkerState {
+        id: id.to_string(),
+        state,
+    }
+}
+
 fn complete(line: &str, current: Option<&str>) -> Option<Vec<String>> {
     let current = current.map(|name| ThreadName::parse(name).unwrap());
     let threads = ["auth", "side", "sub"].map(String::from);
-    let workers = ["w1", "w2"].map(String::from);
+    let workers = ["w1", "w2"].map(|id| worker(id, RowState::Live(WorkerActivity::Idle)));
     let facts = CompletionFacts {
         current: current.as_ref(),
         threads: &threads,
@@ -72,7 +81,7 @@ fn switch_completion_lists_open_threads_without_the_current_one() {
 #[test]
 fn subcommand_completion_offers_main_only_inside_a_thread() {
     let inside = [
-        "drop", "ls", "main", "merge", "open", "park", "pull", "revive", "switch",
+        "close", "drop", "ls", "main", "merge", "open", "park", "pull", "revive", "switch",
     ];
     assert_eq!(complete("/thread ", Some("side")), words(&inside));
     assert_eq!(
@@ -80,6 +89,21 @@ fn subcommand_completion_offers_main_only_inside_a_thread() {
         words(&["main", "merge"])
     );
     assert_eq!(complete("/thread m", None), words(&["merge"]));
+}
+
+#[test]
+fn close_is_offered_only_inside_a_thread() {
+    assert_eq!(complete("/thread c", Some("side")), words(&["close"]));
+    assert_eq!(complete("/thread c", None), None);
+}
+
+#[test]
+fn close_offers_merge_and_drop() {
+    let both = words(&["--drop", "--merge"]);
+    assert_eq!(complete("/thread close ", Some("side")), both);
+    assert_eq!(complete("/thread close --", Some("side")), both);
+    assert_eq!(complete("/thread close --merge ", Some("side")), None);
+    assert_eq!(complete("/thread close ", None), None);
 }
 
 #[test]
@@ -172,15 +196,19 @@ fn every_offered_flag_is_accepted_by_the_parser() {
         "/thread open x --auto-drop ",
         "/thread open x --model opus ",
         "/thread merge x ",
+        "/thread close ",
     ] {
-        let offered = complete(line, None).unwrap_or_default();
+        let offered = complete(line, Some("side")).unwrap_or_default();
         assert!(!offered.is_empty(), "{line}");
         for flag in offered {
             let value = if flag == "--model" { " opus" } else { "" };
             let typed = format!("{line}{flag}{value}");
             let args = typed.strip_prefix("/thread").unwrap();
             assert!(
-                matches!(parse_thread_args(args), ThreadLine::Op(Ok(_))),
+                matches!(
+                    parse_thread_args(args),
+                    ThreadLine::Op(Ok(_)) | ThreadLine::Close(Ok(_))
+                ),
                 "{typed}"
             );
         }
@@ -251,6 +279,25 @@ fn workers_offers_ids_and_the_costs_words() {
 fn answer_completes_only_the_worker() {
     assert_eq!(complete("/answer w", None), words(&["w1", "w2"]));
     assert_eq!(complete("/answer w1 ", None), None);
+}
+
+#[test]
+fn only_answer_leaves_out_gone_and_unparsed_workers() {
+    let live = RowState::Live(WorkerActivity::Running);
+    let workers = [
+        worker("bad_id", live),
+        worker("gone", RowState::Gone),
+        worker("w1", live),
+    ];
+    let facts = CompletionFacts {
+        workers: &workers,
+        ..CompletionFacts::default()
+    };
+    let offered = |line: &str| texts(spec_completions(line, line.len(), &facts));
+    assert_eq!(offered("/answer "), ["w1"]);
+    assert_eq!(offered("/hold "), [""; 0]);
+    assert_eq!(offered("/diff worker "), ["bad_id", "gone", "w1"]);
+    assert_eq!(offered("/workers "), ["bad_id", "costs", "gone", "w1"]);
 }
 
 #[test]

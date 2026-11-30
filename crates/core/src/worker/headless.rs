@@ -197,6 +197,12 @@ pub enum Scope {
     Server(String),
 }
 
+impl Scope {
+    pub fn ends_worker(&self) -> bool {
+        matches!(self, Self::Worker)
+    }
+}
+
 pub fn decide(caps: &Capabilities, command: WorkerCommand) -> Result<WorkerCommand, WorkerEvent> {
     let feature = command.feature();
     if !caps.headless() {

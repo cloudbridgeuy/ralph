@@ -1,3 +1,4 @@
+use crate::agent_pid::AgentPidFile;
 use crate::config::AppConfig;
 use crate::cursor_owner::{now_secs, process_start, request_ids, write_file};
 use crate::opencode_usage::{record_opencode_usage, OpencodeTurn};
@@ -12,7 +13,6 @@ use crate::worker_mcp::Inbox;
 use crate::worker_shell::{in_shell, worker_shell};
 use crate::workers::headless::{HeadlessHost, Heartbeat};
 use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
-use ralph_core::worker::Scope;
 use ralph_core::worker::WorkerId;
 use ralph_core::worker::{
     advance, decode_opencode_usage, descendants, hex_encode, opencode_failure_report,
@@ -22,10 +22,9 @@ use ralph_core::worker::{
     session_update, spawn_failure, stale_server_group, start_failure, turn_end_activity,
     turn_result, ActivityState, ApiData, Effect, HandoffFiles, HeadlessState, HeadlessWorker,
     OpencodeModelUsage, OpencodeRecord, OpencodeTurnUsage, PermissionAsked, RecordFate,
-    ServerEvent, ServerRecord, ServerRecordFacts, SessionMessage, SessionSnapshot, SessionUpdate,
-    TurnFacts, TurnState, WorkerEvent, WorkerMarkers, OPENCODE_INTERRUPT_RESULT_DIR,
-    OPENCODE_OWNER_DIR, OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY,
-    SILENCE_TIMEOUT,
+    ServerEvent, ServerLink, ServerRecord, ServerRecordFacts, SessionMessage, SessionSnapshot,
+    SessionUpdate, TurnFacts, TurnState, WorkerEvent, WorkerMarkers, OPENCODE_INTERRUPT_RESULT_DIR,
+    OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY, SILENCE_TIMEOUT,
 };
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -41,10 +40,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod marks;
 mod requests;
 mod session;
 mod verify;
 
+pub(crate) use marks::{drop_orphan_owner, owner_record_step};
+use marks::{mark_orphans, ServerEnd};
 pub(crate) use requests::entry_ids;
 use session::OpencodeSession;
 pub(crate) use verify::verify;
@@ -365,6 +367,7 @@ fn load_sessions(store: &Path, snapshots: bool) -> HashMap<String, Session> {
         .unwrap_or_default();
     ids.into_iter()
         .filter_map(|id| {
+            AgentPidFile::new(store, &id).remove();
             let record = fs::read_to_string(opencode_session_path(store, &id))
                 .ok()
                 .and_then(|text| OpencodeRecord::parse(&text));
@@ -406,22 +409,25 @@ fn load_sessions(store: &Path, snapshots: bool) -> HashMap<String, Session> {
 pub struct OpencodeHost {
     store_dir: PathBuf,
     server: Mutex<Option<Server>>,
+    link: Mutex<ServerLink>,
     sessions: Mutex<HashMap<String, Session>>,
     closed: AtomicBool,
 }
 
 impl OpencodeHost {
     pub(crate) fn new(store_dir: PathBuf) -> Arc<Self> {
-        fs::remove_dir_all(store_dir.join(OPENCODE_OWNER_DIR)).ok();
         fs::remove_dir_all(store_dir.join(OPENCODE_INTERRUPT_RESULT_DIR)).ok();
         clear_claims(&store_dir);
+        let sessions = load_sessions(
+            &store_dir,
+            snapshots_enabled(AppConfig::load().ok().map(|config| config.changes.enabled)),
+        );
+        mark_orphans(&store_dir, &sessions);
         Arc::new(Self {
-            sessions: Mutex::new(load_sessions(
-                &store_dir,
-                snapshots_enabled(AppConfig::load().ok().map(|config| config.changes.enabled)),
-            )),
+            sessions: Mutex::new(sessions),
             store_dir,
             server: Mutex::new(None),
+            link: Mutex::new(ServerLink::Starting),
             closed: AtomicBool::new(false),
         })
     }
@@ -476,20 +482,12 @@ impl OpencodeHost {
     fn lose_server(&self) {
         let taken = self.server().take();
         if let Some(server) = taken {
-            self.mark_gone(&server.label(), "unreachable");
-            server.stop();
+            let end = ServerEnd::Lost {
+                label: &server.label(),
+                how: "unreachable",
+            };
+            self.end_server(end, || server.stop());
             self.lose_sessions();
-        }
-    }
-
-    fn mark_gone(&self, label: &str, how: &str) {
-        if self.closed() {
-            return;
-        }
-        let scope = Scope::Server(label.to_string());
-        let reason = format!("{how}; see opencode-server.log");
-        for session in self.sessions().values() {
-            session.heartbeat.gone(&scope, &reason);
         }
     }
 
@@ -713,6 +711,7 @@ impl OpencodeHost {
                     self.sessions().remove(&session_id);
                     let files = self.files(&target.worker);
                     fs::remove_file(&files.session).ok();
+                    fs::remove_file(&files.owner).ok();
                     write_file(
                         &files.error,
                         &format!("opencode session {session_id} is gone; the worker cannot resume"),
@@ -793,6 +792,7 @@ impl OpencodeHost {
                         start_failures += 1;
                         if start_failures >= START_ATTEMPTS {
                             warn("giving up on the opencode server");
+                            self.give_up();
                             return;
                         }
                         thread::sleep(RECONNECT_DELAY);
@@ -804,6 +804,7 @@ impl OpencodeHost {
                 match self.reconnect(delay) {
                     Some(new) => {
                         self.reconcile_all();
+                        self.record_server_pid();
                         link = Some(new);
                         delay = RECONNECT_DELAY;
                     }
@@ -841,9 +842,9 @@ impl OpencodeHost {
     fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
         let taken = self.server().take();
-        if let Some(server) = taken {
-            server.stop();
-        }
+        self.end_server(ServerEnd::ChatExit, || {
+            taken.into_iter().for_each(Server::stop)
+        });
     }
 }
 

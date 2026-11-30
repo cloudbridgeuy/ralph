@@ -1,6 +1,44 @@
 use super::{HeadlessState, Liveness, Phase, Scope, WorkerEvent};
-use crate::worker::{parse_gone, ActivityMark};
+use crate::worker::{ActivityMark, ChildState, ExitMark, Notice, NoticeSender, WorkerId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::time::Duration;
+
+pub const EXIT_DRAIN_GRACE: Duration = Duration::from_secs(2);
+pub const UNMARKED_EXIT_GRACE: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitEvidence {
+    StreamClosed,
+    ChildExited { held_for: Duration },
+}
+
+impl ExitEvidence {
+    pub fn is_final(self) -> bool {
+        match self {
+            Self::StreamClosed => true,
+            Self::ChildExited { held_for } => held_for >= EXIT_DRAIN_GRACE,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExitView {
+    NotExited,
+    Draining,
+    Marked(ExitMark),
+    Unmarked,
+}
+
+impl ExitView {
+    pub fn observe(gone: Option<&str>, child: ChildState, unmarked_for: Duration) -> Self {
+        match (gone, child) {
+            (Some(text), _) => Self::Marked(ExitMark::parse(text)),
+            (None, ChildState::Exited) if unmarked_for >= UNMARKED_EXIT_GRACE => Self::Unmarked,
+            (None, ChildState::Exited) => Self::Draining,
+            (None, ChildState::Alive | ChildState::NotSeen) => Self::NotExited,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AlertKind {
@@ -14,31 +52,81 @@ pub struct Alert {
     pub text: String,
 }
 
-pub fn group_alerts(alerts: Vec<(String, Alert)>) -> Vec<(String, String)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedAlert {
+    pub worker: WorkerId,
+    pub alert: Alert,
+    pub mark: Option<ExitMark>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlertPost {
+    Exit {
+        worker: WorkerId,
+        mark: ExitMark,
+        text: String,
+    },
+    Other {
+        from: NoticeSender,
+        text: String,
+    },
+}
+
+fn joined_workers(workers: &[WorkerId]) -> String {
+    workers
+        .iter()
+        .map(WorkerId::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn group_alerts(alerts: Vec<ObservedAlert>) -> Vec<AlertPost> {
     let mut out = Vec::new();
-    let mut servers: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
-    for (worker, alert) in alerts {
-        match alert.kind {
-            AlertKind::Dead {
-                scope: Scope::Server(name),
-                reason,
-            } => servers
+    let mut servers: BTreeMap<String, (String, Vec<WorkerId>)> = BTreeMap::new();
+    for ObservedAlert {
+        worker,
+        alert,
+        mark,
+    } in alerts
+    {
+        match (alert.kind, mark) {
+            (
+                AlertKind::Dead {
+                    scope: Scope::Server(name),
+                    reason,
+                },
+                _,
+            ) => servers
                 .entry(name)
                 .or_insert_with(|| (reason, Vec::new()))
                 .1
                 .push(worker),
-            _ => out.push((worker, alert.text)),
+            (
+                AlertKind::Dead {
+                    scope: Scope::Worker,
+                    ..
+                },
+                Some(mark),
+            ) => out.push(AlertPost::Exit {
+                worker,
+                mark,
+                text: alert.text,
+            }),
+            _ => out.push(AlertPost::Other {
+                from: NoticeSender::Worker(worker),
+                text: alert.text,
+            }),
         }
     }
-    for (name, (reason, mut workers)) in servers {
-        workers.sort();
-        let joined = workers.join(", ");
+    out.extend(servers.into_iter().filter_map(|(name, (reason, workers))| {
+        let from = NoticeSender::server(workers).ok()?;
         let text = format!(
-            "{}; affected workers: {joined}",
-            dead_text(&Scope::Server(name), &reason)
+            "{}; affected workers: {}",
+            dead_text(&Scope::Server(name), &reason),
+            joined_workers(from.workers())
         );
-        out.push((joined, text));
-    }
+        Some(AlertPost::Other { from, text })
+    }));
     out
 }
 
@@ -93,6 +181,16 @@ pub fn liveness(
     (next, alert)
 }
 
+pub fn restore_notice(state: HeadlessState, notice: Notice) -> HeadlessState {
+    match (&state.liveness, notice) {
+        (Liveness::Dead { .. }, Notice::Posted) => HeadlessState {
+            alerted: true,
+            ..state
+        },
+        _ => state,
+    }
+}
+
 pub fn gone_acknowledged(state: &HeadlessState) -> bool {
     state.alerted
         && matches!(
@@ -118,16 +216,23 @@ pub fn vanished_claude(
         .collect()
 }
 
-pub fn rearm(state: HeadlessState, gone: bool) -> HeadlessState {
-    if !gone && matches!(state.liveness, Liveness::Dead { .. }) {
-        return HeadlessState::default();
+pub fn rearm(state: HeadlessState, mark: Option<&Scope>) -> HeadlessState {
+    match (&state.liveness, mark) {
+        (Liveness::Dead { .. }, None)
+        | (
+            Liveness::Dead {
+                scope: Scope::Server(_),
+                ..
+            },
+            Some(Scope::Worker),
+        ) => HeadlessState::default(),
+        _ => state,
     }
-    state
 }
 
 pub fn marker_state(
     activity: Option<&str>,
-    gone: Option<&str>,
+    exit: Option<&ExitMark>,
     blocked: bool,
 ) -> (Phase, Vec<WorkerEvent>) {
     let mark = activity.and_then(ActivityMark::parse);
@@ -140,9 +245,9 @@ pub fn marker_state(
     let events = mark
         .map(|mark| WorkerEvent::Activity { at: mark.at })
         .into_iter()
-        .chain(gone.map(|text| {
-            let (scope, reason) = parse_gone(text);
-            WorkerEvent::ProcessGone { scope, reason }
+        .chain(exit.map(|mark| WorkerEvent::ProcessGone {
+            scope: mark.scope.clone(),
+            reason: mark.reason.clone(),
         }))
         .collect();
     (phase, events)
@@ -163,6 +268,14 @@ mod tests {
 
     fn feed(state: &HeadlessState, event: WorkerEvent) -> HeadlessState {
         reduce(state, &event).0
+    }
+
+    #[test]
+    fn a_child_exit_is_final_only_after_the_drain_grace() {
+        let held = |held_for| ExitEvidence::ChildExited { held_for };
+        assert!(ExitEvidence::StreamClosed.is_final());
+        assert!(!held(EXIT_DRAIN_GRACE - Duration::from_millis(1)).is_final());
+        assert!(held(EXIT_DRAIN_GRACE).is_final());
     }
 
     #[test]
@@ -192,6 +305,21 @@ mod tests {
         let fresh = feed(&quiet, WorkerEvent::Activity { at: 450 });
         assert_eq!(fresh.liveness, Liveness::Live);
         assert!(liveness(&fresh, 800, 300).1.is_some());
+    }
+
+    #[test]
+    fn a_posted_mark_restores_alerted() {
+        let gone = WorkerEvent::ProcessGone {
+            scope: Scope::Worker,
+            reason: "ended".into(),
+        };
+        let dead = feed(&state(Phase::Running, 5), gone);
+        let restored = restore_notice(dead.clone(), Notice::Posted);
+        assert_eq!(liveness(&restored, 6, 300).1, None);
+        let pending = restore_notice(dead, Notice::Pending);
+        assert!(liveness(&pending, 6, 300).1.is_some());
+        let quiet = restore_notice(state(Phase::Running, 100), Notice::Posted);
+        assert!(liveness(&quiet, 400, 300).1.is_some());
     }
 
     #[test]
@@ -241,22 +369,30 @@ mod tests {
     #[test]
     fn rearm_resets_only_dead_state_without_a_marker() {
         let dead = dead_server_state(true);
-        assert_eq!(rearm(dead.clone(), false), HeadlessState::default());
-        assert_eq!(rearm(dead.clone(), true), dead);
+        assert_eq!(rearm(dead.clone(), None), HeadlessState::default());
+        let server = Scope::Server("pid 7".into());
+        assert_eq!(rearm(dead.clone(), Some(&server)), dead);
         let live = state(Phase::Running, 5);
-        assert_eq!(rearm(live.clone(), false), live);
+        assert_eq!(rearm(live.clone(), None), live);
         let (quiet, _) = liveness(&state(Phase::Running, 100), 400, 300);
-        assert_eq!(rearm(quiet.clone(), false), quiet);
+        assert_eq!(rearm(quiet.clone(), None), quiet);
+    }
+
+    #[test]
+    fn a_worker_mark_rearms_a_dead_server_state() {
+        let dead = dead_server_state(true);
+        assert_eq!(rearm(dead, Some(&Scope::Worker)), HeadlessState::default());
     }
 
     #[test]
     fn repeated_server_death_alerts_each_time_after_acknowledgement() {
         let text = "scope server pid 7\ngone";
         let tick = |previous: HeadlessState, gone: Option<&str>| {
-            let (phase, events) = marker_state(Some("7 idle"), gone, false);
+            let mark = gone.map(ExitMark::parse);
+            let (phase, events) = marker_state(Some("7 idle"), mark.as_ref(), false);
             let mut current = HeadlessState {
                 phase,
-                ..rearm(previous, gone.is_some())
+                ..rearm(previous, mark.as_ref().map(|mark| &mark.scope))
             };
             for event in &events {
                 current = feed(&current, event.clone());
@@ -295,29 +431,53 @@ mod tests {
         }
     }
 
+    fn worker(id: &str) -> WorkerId {
+        WorkerId::parse(id).unwrap()
+    }
+
+    fn observed(id: &str, alert: Alert) -> ObservedAlert {
+        ObservedAlert {
+            worker: worker(id),
+            alert,
+            mark: None,
+        }
+    }
+
     #[test]
     fn one_server_death_yields_one_alert_naming_every_worker() {
         let alerts = ["C", "A", "B"]
-            .map(|id| (id.to_string(), server_dead("pid 7")))
+            .map(|id| observed(id, server_dead("pid 7")))
             .to_vec();
         let grouped = group_alerts(alerts);
-        assert_eq!(grouped.len(), 1);
-        assert_eq!(grouped[0].0, "A, B, C");
-        assert!(grouped[0].1.contains("pid 7"));
-        assert!(grouped[0].1.contains("exited"));
-        assert!(grouped[0].1.ends_with("A, B, C"));
+        let [AlertPost::Other { from, text }] = grouped.as_slice() else {
+            panic!("one grouped post: {grouped:?}");
+        };
+        assert_eq!(from.to_string(), "server:A,B,C");
+        assert!(text.contains("pid 7"));
+        assert!(text.contains("exited"));
+        assert!(text.ends_with("A, B, C"));
     }
 
     #[test]
     fn quiet_and_other_servers_stay_separate() {
         let grouped = group_alerts(vec![
-            ("A".into(), quiet()),
-            ("B".into(), quiet()),
-            ("C".into(), server_dead("pid 1")),
-            ("D".into(), server_dead("pid 2")),
+            observed("A", quiet()),
+            observed("B", quiet()),
+            observed("C", server_dead("pid 1")),
+            observed("D", server_dead("pid 2")),
         ]);
         assert_eq!(grouped.len(), 4);
-        assert_eq!(grouped[0], ("A".to_string(), "quiet".to_string()));
+        assert_eq!(
+            grouped[0],
+            AlertPost::Other {
+                from: NoticeSender::Worker(worker("A")),
+                text: "quiet".to_string()
+            }
+        );
+        assert!(matches!(
+            &grouped[2],
+            AlertPost::Other { from: NoticeSender::Server { workers }, .. } if *workers == [worker("C")]
+        ));
     }
 
     #[test]
@@ -327,8 +487,10 @@ mod tests {
             marker_state(Some("7 running"), None, true).0,
             Phase::Blocked
         );
-        let (phase, events) = marker_state(Some("7 idle"), Some("boom\n"), false);
-        let server = marker_state(None, Some("scope server pid 7\ngone"), false).1;
+        let boom = ExitMark::parse("boom\n");
+        let (phase, events) = marker_state(Some("7 idle"), Some(&boom), false);
+        let ended = ExitMark::parse("scope server pid 7\ngone");
+        let server = marker_state(None, Some(&ended), false).1;
         assert_eq!(
             server,
             vec![WorkerEvent::ProcessGone {

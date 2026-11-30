@@ -33,7 +33,7 @@ use ralph_core::chat_process::UsageTail;
 use ralph_core::chat_send_it::{propose_prompt, usage, Limits, Seen, SendItCommand, Ticked};
 use ralph_core::chat_skills::{build_plugin_args, resolve_skills, ChatSkill, SkillSources};
 use ralph_core::chat_socket::system_prompt_path;
-use ralph_core::chat_status::{latest_states, Status};
+use ralph_core::chat_status::{latest_states, parsed_workers, RunningWorker, Status};
 use ralph_core::program_status::Phase;
 use ralph_core::schedule_request::SCHEDULE_DIR;
 use ralph_core::worker::{Report, ReportKind, WorkerId, INBOX_DIR};
@@ -185,7 +185,7 @@ pub fn open_core(parts: CoreParts) -> Monitor {
         fresh: Mutex::new((Vec::new(), 0)),
         starting: Arc::default(),
         resuming: Mutex::new(Vec::new()),
-        scheduled_reports: Mutex::new(Vec::new()),
+        scheduled_reports: Default::default(),
         warned: Mutex::new(HashSet::new()),
         unrecorded: Mutex::new(HashSet::new()),
         live: parts.live,
@@ -213,6 +213,7 @@ pub fn serve(
             send_it: send_it.clone(),
             watches: core.watches.clone(),
             inbox: Arc::clone(&core.inbox),
+            scheduled_reports: Arc::clone(&core.scheduled_reports),
         },
         roster,
     );
@@ -297,18 +298,14 @@ impl Reply {
 }
 
 impl Session {
-    pub fn worker_states(&self) -> (HashMap<WorkerId, ReportKind>, Vec<String>) {
+    pub fn worker_states(&self) -> (HashMap<WorkerId, ReportKind>, Vec<RunningWorker>) {
         let mut last = Store::new(self.core.store_dir.clone())
             .load()
             .map(|(entries, _)| logged_states(&entries))
             .unwrap_or_default();
         last.extend(locked(&self.core.seen).clone());
         last.extend(latest_states(&self.core.inbox.peek().unwrap_or_default()));
-        let running = running_workers(&self.core.store_dir)
-            .into_iter()
-            .map(|worker| worker.id)
-            .collect();
-        (last, running)
+        (last, parsed_workers(running_workers(&self.core.store_dir)))
     }
 }
 

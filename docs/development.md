@@ -98,7 +98,12 @@ cargo xtask lint --fix
 
 # Check all files (not just staged)
 cargo xtask lint --force
+
+# Build check, clippy and test in another target directory
+cargo xtask lint --target-dir /tmp/ralph-target
 ```
+
+`--target-dir` applies to the cargo commands that lint starts. The xtask binary itself still builds in the default target directory.
 
 The lint command runs these checks in order:
 

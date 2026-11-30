@@ -1,11 +1,8 @@
-//! `/workers`: the live workers as a table or a list, built from data the
-//! shell collected.
-
 use crate::chat_memory::{Entry, Role};
 use crate::chat_status::WorkerActivity;
 use crate::inbox::age;
 use crate::worker::{
-    branch_name, ActivityMark, Report, ReportKind, ReportStatus, StatusLine, Ticket,
+    branch_name, ActivityMark, Attention, Report, ReportKind, ReportStatus, StatusLine, Ticket,
 };
 use crate::worker_check::{message_header, worker_report};
 use crate::worker_costs::window::instant;
@@ -138,6 +135,19 @@ impl RowState {
             Self::Gone => "gone",
         }
     }
+
+    pub fn attention(self) -> Attention {
+        match self {
+            Self::Live(activity) => activity.attention(),
+            Self::Gone => Attention::Informs,
+        }
+    }
+}
+
+impl std::fmt::Display for RowState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 fn report_tone(kind: ReportKind) -> Tone {
@@ -155,7 +165,7 @@ fn report_tone(kind: ReportKind) -> Tone {
     }
 }
 
-pub(crate) fn activity_tone(activity: WorkerActivity) -> Tone {
+fn activity_tone(activity: WorkerActivity) -> Tone {
     match activity {
         WorkerActivity::Reported(kind) => report_tone(kind),
         WorkerActivity::Permission => Tone::Attention,
@@ -164,7 +174,7 @@ pub(crate) fn activity_tone(activity: WorkerActivity) -> Tone {
     }
 }
 
-fn status_tone(state: RowState) -> Tone {
+pub(crate) fn row_tone(state: RowState) -> Tone {
     match state {
         RowState::Live(activity) => activity_tone(activity),
         RowState::Gone => Tone::Plain,
@@ -173,7 +183,7 @@ fn status_tone(state: RowState) -> Tone {
 
 fn state_span(row: &WorkerRow) -> Span {
     match row.state {
-        Some(state) => span(status_tone(state), state.as_str()),
+        Some(state) => span(row_tone(state), state.as_str()),
         None => dim("-"),
     }
 }

@@ -79,6 +79,8 @@ fn step_move_covers_every_report_kind() {
             ("E1", Some(&e1), true),
             ("E2", Some(&e1), false),
             ("E1", None, false),
+            ("server:E1,E2", Some(&e1), true),
+            ("server:E2,E3", Some(&e1), false),
             ("watch:nightly", None, false),
         ] {
             let report = worker_report(from, kind.as_str());

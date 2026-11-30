@@ -64,7 +64,7 @@ pub fn run_local(
     refresh: impl Fn(),
 ) -> io::Result<Option<String>> {
     let output = match route {
-        Route::DropInbox(id) => inbox::drop_report(ctx.inbox, id)?,
+        Route::DropInbox(id) => inbox::drop_report(&ctx.monitor.scheduled_reports, ctx.inbox, id)?,
         Route::Watch(command) => watch::run(command, ctx.watches),
         Route::Schedule(command) => {
             schedule::run(command, ctx.schedule, ctx.watches, &ctx.monitor.workers)
@@ -124,7 +124,7 @@ fn run_thread(op: Result<ThreadOp, String>, ctx: &LocalRoute) -> String {
     };
     op.and_then(|op| {
         thread_cmd::run(&op, &env, &mut |_| None, &|name| {
-            thread::running_ids(&main, name)
+            thread::thread_workers(&main, name)
         })
     })
     .unwrap_or_else(|text| text)
@@ -195,10 +195,14 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         }
         Route::Switch {
             parsed: Err(usage), ..
+        }
+        | Route::CloseThread {
+            parsed: Err(usage), ..
         } => writeln!(out, "{usage}")?,
         Route::Send(_)
         | Route::Switch { .. }
         | Route::ThreadOp { .. }
+        | Route::CloseThread { .. }
         | Route::Shell(_)
         | Route::ReadInbox(_)
         | Route::Hold(_)

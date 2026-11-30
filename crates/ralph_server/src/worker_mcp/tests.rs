@@ -1,4 +1,5 @@
 use super::*;
+use ralph_core::worker::NoticeSender;
 
 fn stop_hook(reported: &Path, payload: &str) -> String {
     let unreported = reported.with_file_name("unreported");
@@ -100,7 +101,8 @@ fn drop_worker_removes_its_queued_reports_and_logs_each() {
         );
         inbox.post(&report, seq).unwrap();
     }
-    assert_eq!(inbox.drop_worker("A").unwrap(), 2);
+    let a = WorkerId::parse("A").unwrap();
+    assert_eq!(inbox.drop_worker(&a).unwrap().entries.len(), 2);
     let left: Vec<String> = inbox
         .peek()
         .unwrap()
@@ -110,7 +112,22 @@ fn drop_worker_removes_its_queued_reports_and_logs_each() {
     assert_eq!(left, ["B"]);
     let log = fs::read_to_string(dir.path().join(DROP_LOG)).unwrap();
     assert_eq!(log.lines().count(), 2);
-    assert_eq!(inbox.drop_worker("A").unwrap(), 0);
+    assert!(inbox.drop_worker(&a).unwrap().entries.is_empty());
+}
+
+#[test]
+fn a_notice_naming_many_workers_posts() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    let workers = (0..100).map(|n| WorkerId::parse(&format!("worker-{n}")).unwrap());
+    let from = NoticeSender::server(workers.collect()).unwrap();
+    let report = Report::check(
+        &from,
+        chrono::DateTime::UNIX_EPOCH,
+        "server ended".to_string(),
+    );
+    inbox.post(&report, 0).unwrap();
+    assert_eq!(inbox.peek().unwrap(), [report]);
 }
 
 #[test]

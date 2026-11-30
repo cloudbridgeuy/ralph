@@ -388,6 +388,13 @@ fn stop_view(
             vec![format!("allow `{tool}` in the plan or edit it")],
             "/send-it edit, then /send-it go".to_string(),
         ),
+        StopReason::WorkerExited { .. } => view(
+            "the worker exited with no pending report".to_string(),
+            "✗",
+            "no report is pending".to_string(),
+            vec![format!("check the worker or edit step {step}")],
+            resume,
+        ),
         StopReason::Off => view(String::new(), "…", unfinished(), vec![], resume),
     }
 }
@@ -474,7 +481,8 @@ pub fn run_end_prefill(next: &Next) -> Option<String> {
             | StopReason::CheckNotStarted { .. }
             | StopReason::NoReply
             | StopReason::NeedsYou
-            | StopReason::Refused { .. } => Some(GO_LINE.to_string()),
+            | StopReason::Refused { .. }
+            | StopReason::WorkerExited { .. } => Some(GO_LINE.to_string()),
         },
     }
 }

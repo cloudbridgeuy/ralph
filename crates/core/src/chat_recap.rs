@@ -1,4 +1,5 @@
 use crate::chat_memory::{Entry, Role};
+use crate::chat_status::Listed;
 use crate::inbox::age;
 use crate::workers_view::cut;
 use chrono::{DateTime, Utc};
@@ -11,6 +12,10 @@ pub struct RecapFacts<'a> {
     pub workers: usize,
     pub unpushed: usize,
     pub width: usize,
+}
+
+pub fn live_count(listed: &[Listed]) -> usize {
+    listed.iter().filter(|entry| entry.is_live()).count()
 }
 
 pub fn recap(facts: &RecapFacts) -> Vec<String> {

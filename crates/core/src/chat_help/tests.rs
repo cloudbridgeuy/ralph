@@ -9,7 +9,7 @@ use crate::chat_status::{
     route_input, EmptySubmit, Route, ScheduleState, Status, WatchState, WorkerState,
 };
 use crate::chat_status::{HistoryFlag, InboxSub, WorkersSub};
-use crate::chat_thread_cmd::{MergeFlag, OpenFlag, ThreadSub, VIEW_FLAG};
+use crate::chat_thread_cmd::{CloseFlag, MergeFlag, OpenFlag, ThreadSub, VIEW_FLAG};
 use crate::chat_thread_model::THREAD_MODEL_ALIASES;
 use crate::diff_command::DiffWord;
 use crate::schedule_command::ScheduleSub;
@@ -54,7 +54,7 @@ fn full_status() -> Status {
         closes: Vec::new(),
         workers: vec![WorkerState {
             id: "w1".into(),
-            state: crate::chat_status::WorkerActivity::Running,
+            state: crate::workers_view::RowState::Live(crate::chat_status::WorkerActivity::Running),
         }],
         watches: vec![WatchState {
             id: "watch:w1".into(),
@@ -581,6 +581,7 @@ fn keywords(command: Command) -> Vec<&'static str> {
         Command::Stage => [listed::<StageVerb>(), listed::<StageKind>()].concat(),
         Command::Thread => [
             listed::<ThreadSub>(),
+            listed::<CloseFlag>(),
             listed::<OpenFlag>(),
             listed::<MergeFlag>(),
             THREAD_MODEL_ALIASES.to_vec(),

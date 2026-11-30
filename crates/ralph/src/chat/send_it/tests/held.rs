@@ -39,7 +39,7 @@ pub(in crate::chat) fn monitor(dir: &Path) -> Monitor {
         fresh: Mutex::new((Vec::new(), 0)),
         starting: Arc::default(),
         resuming: Mutex::new(Vec::new()),
-        scheduled_reports: Mutex::new(Vec::new()),
+        scheduled_reports: Default::default(),
         warned: Mutex::new(HashSet::new()),
         unrecorded: Mutex::new(HashSet::new()),
         live: Arc::new(AtomicBool::new(false)),

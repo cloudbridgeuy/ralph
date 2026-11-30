@@ -2,12 +2,11 @@ use ralph_core::inbox::{
     decode_message, drop_log_line, DecodeError, Entry, Ledger, Position, Selection,
 };
 use ralph_core::mcp::tool_result;
-use ralph_core::worker::WorkerId;
 use ralph_core::worker::{
     accept_report, append_status, decode_statuses, encode_statuses, handle_request,
     inbox_file_name, refuses_repeat_report, report_event, reported_path, sent_path, status_path,
     stop_activity_state, stop_block_output, stop_decision, unreported_path, ActivityMark,
-    ActivityState, Outcome, Report, ReportFacts, ReportStatus, StatusLine, StopDecision,
+    ActivityState, Outcome, Report, ReportFacts, ReportStatus, StatusLine, StopDecision, WorkerId,
     REPEAT_REPORT_REFUSAL,
 };
 use serde_json::Value;
@@ -57,6 +56,11 @@ impl LedgerChange {
 struct LoadedLedger {
     ledger: Ledger,
     state: LedgerState,
+}
+
+pub struct Dropped {
+    pub entries: Vec<Entry>,
+    pub logged: io::Result<()>,
 }
 
 pub struct Inbox {
@@ -358,17 +362,17 @@ impl Inbox {
         })?
     }
 
-    pub fn drop_worker(&self, worker: &str) -> io::Result<usize> {
+    pub fn drop_worker(&self, worker: &WorkerId) -> io::Result<Dropped> {
         let log = self.dir.with_file_name(DROP_LOG);
         self.sync(|ledger| {
-            let dropped = ledger.drop_worker(worker);
+            let entries = ledger.drop_worker(worker.as_str());
             let now = chrono::Utc::now();
-            let logged = dropped
+            let logged = entries
                 .iter()
                 .try_for_each(|entry| append_line(&log, &drop_log_line(entry, now)));
-            let change = LedgerChange::from_changed(!dropped.is_empty());
-            (logged.map(|()| dropped.len()), change)
-        })?
+            let change = LedgerChange::from_changed(!entries.is_empty());
+            (Dropped { entries, logged }, change)
+        })
     }
 
     pub fn ledger(&self) -> io::Result<Ledger> {

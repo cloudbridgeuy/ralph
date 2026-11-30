@@ -201,6 +201,7 @@ impl CursorHost {
                 fs::remove_dir_all(&files.interrupt_result).ok();
             }
         }
+        AgentPidFile::new(&self.store_dir, id).remove();
         fs::remove_file(activity_path(&self.store_dir, id)).ok();
         fs::remove_file(gone_path(&self.store_dir, id)).ok();
         if self.agy || close {

@@ -1,9 +1,9 @@
 use crate::chat::bounded::stdout_within;
 use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_hold_progress::{
-    held_ids, last_hint, lines, rebase_progress, redraw, HoldProgress,
+    hold_state, last_hint, lines, rebase_progress, redraw, HoldProgress, HoldState,
 };
-use ralph_core::chat_status::RunningWorker;
+use ralph_core::chat_status::{parsed_workers, RunningWorker};
 use ralph_core::worker::{
     activity_path, branch_name, worktree_for_branch, ActivityMark, HarnessId,
 };
@@ -141,18 +141,17 @@ fn gather(
     filter: &HoldFilter,
     config: &Result<AppConfig, String>,
 ) -> Vec<HoldProgress> {
-    let running = running_workers(store_dir);
-    let ids: Vec<String> = running.iter().map(|worker| worker.id.clone()).collect();
-    let held = held_ids(filter, &ids);
+    let running = parsed_workers(running_workers(store_dir));
+    let HoldState::Holding(held) = hold_state(filter, &running) else {
+        return Vec::new();
+    };
     let porcelain = git_out(None, &["worktree", "list", "--porcelain"]);
     let base = base_with(config, git_out(None, &ORIGIN_HEAD_ARGS).as_deref());
-    running
-        .iter()
-        .filter(|worker| held.contains(&worker.id))
+    held.into_iter()
         .map(|worker| {
             let tree = porcelain
                 .as_deref()
-                .and_then(|listing| worktree_for_branch(listing, &branch_name(&worker.id)));
+                .and_then(|listing| worktree_for_branch(listing, &branch_name(worker.id.as_str())));
             progress_of(store_dir, worker, tree.as_deref(), &base)
         })
         .collect()
@@ -165,9 +164,9 @@ fn progress_of(
     base: &str,
 ) -> HoldProgress {
     HoldProgress {
-        id: worker.id.clone(),
+        id: worker.id.to_string(),
         elapsed_secs: 0,
-        activity: std::fs::read_to_string(activity_path(store_dir, &worker.id))
+        activity: std::fs::read_to_string(activity_path(store_dir, worker.id.as_str()))
             .ok()
             .and_then(|text| ActivityMark::parse(&text))
             .map(|mark| mark.state),

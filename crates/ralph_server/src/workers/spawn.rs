@@ -7,6 +7,7 @@ use crate::chat::skills::read_claude_config;
 use crate::config::AppConfig;
 use crate::cursor_owner::{now_secs, write_file};
 use crate::git_probe::branch_exists;
+use crate::opencode_worker::{drop_orphan_owner, owner_record_step};
 use crate::outcome_log;
 use crate::paths::absolute_from;
 use crate::private_file::{check_path, write_private, write_worker_config};
@@ -27,8 +28,8 @@ use ralph_core::worker::{
     worker_settings_path, worktree_add_args, wt_switch_args, ClaudeShell, ClaudeWorkerArgs,
     Handoff, HandoffFiles, HarnessId, OpencodeSpawn, Owner, Rollback, SpawnFacts, SpawnFootprint,
     SpawnRecord, SpawnRequest, SpawnTarget, Startup, TargetRequest, Ticket, TicketKeys, UsageSink,
-    WorkPhase, WorkerImport, WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT,
-    ATTACHMENTS_DIR, CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS,
+    WorkPhase, WorkerId, WorkerImport, WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia,
+    AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS,
     FETCH_TIMEOUT_SECS, HANDOFF_POLL, ID_OPTION, INBOX_DIR, OPENCODE_CONFIG_FILE, STORE_OPTION,
     WORKERS_DIR,
 };
@@ -90,6 +91,8 @@ impl Workers {
         let target = resolve_spawn_target(&request)?;
         let repo = target.repo().to_path_buf();
         let project = target.slug();
+        let worker = WorkerId::parse(id).map_err(io::Error::other)?;
+        owner_record_step(&self.store_dir, &worker)?;
         self.refuse_busy_headless(id, false)?;
         match self.owner(&project, id) {
             Owner::Missing => {}
@@ -367,6 +370,8 @@ impl Workers {
         for marker in close_clear_paths(&self.store_dir, id) {
             clear_marker(&marker)?;
         }
+        let worker = WorkerId::parse(id).map_err(io::Error::other)?;
+        drop_orphan_owner(&self.store_dir, &worker)?;
         self.write_spawn_record(launch)?;
         let command = match harness {
             HarnessId::Agy => {

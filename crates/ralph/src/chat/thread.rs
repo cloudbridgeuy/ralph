@@ -5,13 +5,15 @@ use crate::{run_curator, Curator};
 use chrono::{DateTime, Utc};
 use ralph_core::chat::VIEW_LINES;
 use ralph_core::chat_memory::{view, CallSite, Entry, Tree};
+use ralph_core::chat_status::{live_ids, Listed};
 pub use ralph_core::chat_thread::config_root;
 pub(super) use ralph_core::chat_thread::fork_of;
 use ralph_core::chat_thread::{
-    digest_with, drop_message, empty_list_message, guard_check, label_item, merge_prompt,
-    merged_check, merged_report, open_check, open_launch, pull_message, revive_check, view_block,
-    view_report, Guarded, Live, Merged, OpenLaunch, OpenSpawn, Parked, ThreadMeta, ThreadName,
-    THREADS_DIR, THREAD_FILE, VIEW_BLOCK_LINES,
+    counted_owners, digest_with, drop_guard, drop_message, empty_list_message, guard_check,
+    label_item, merge_prompt, merged_check, merged_report, open_check, open_launch, pull_message,
+    revive_check, unreadable_thread_line, view_block, view_report, DropRefused, Guarded, Live,
+    Merged, OpenLaunch, OpenSpawn, Parked, ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE,
+    VIEW_BLOCK_LINES,
 };
 use ralph_core::chat_thread_cmd::{
     merge_posted_message, parked_message, revived_message, view_posted_message, OpenOpts,
@@ -26,7 +28,8 @@ use ralph_server::chat::memory::Store;
 use ralph_server::private_file::check_path;
 use ralph_server::schedule_store::ScheduleStore;
 use ralph_server::watch_store::WatchStore;
-use ralph_server::workers::{canonical_store, running_workers};
+use ralph_server::workers::{canonical_store, running_workers, store_owners};
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -45,15 +48,17 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
     let main = super::store_dir(args.store)?;
     match args.command {
         ThreadCommand::Ls => {
-            let rows = rows(&main, &|name| running_ids(&main, name).len())?;
+            let rows = rows(&main, &|name| live_ids(&thread_workers(&main, name)).len())?;
             let empty = empty_list_message(&main);
             println!("{}", default_listing(&rows, screen_columns(), &empty));
         }
         ThreadCommand::Drop { name } => {
-            println!("{}", drop_thread(&main, &name, &running_ids(&main, &name))?);
+            let dropped = drop_thread(&main, &name, || thread_workers(&main, &name))
+                .map_err(|refused| refused.line(&name))?;
+            println!("{dropped}");
         }
         ThreadCommand::Merge { name, view: true } => {
-            let message = view_thread(&main, &name, &running_ids(&main, &name))?;
+            let message = view_thread(&main, &name, || thread_workers(&main, &name))?;
             let output = view_posted_message(&name, &message);
             println!("{output}");
             record_cli_merge(&main, &name, &merge_line(&name, true), &output);
@@ -67,16 +72,18 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
                 run: None,
                 timeout: MERGE_TIMEOUT_SECS,
             };
-            let running = running_ids(&main, &name);
-            let message = merge_thread(&main, &name, &running, &mut |prompt: &str| {
-                run_curator(prompt, &curator)
-            })?;
+            let message = merge_thread(
+                &main,
+                &name,
+                || thread_workers(&main, &name),
+                &mut |prompt: &str| run_curator(prompt, &curator),
+            )?;
             let output = merge_posted_message(&name, &message);
             println!("{output}");
             record_cli_merge(&main, &name, &merge_line(&name, false), &output);
         }
         ThreadCommand::Park { name } => {
-            park_thread(&main, &name, &running_ids(&main, &name))?;
+            park_thread(&main, &name, || thread_workers(&main, &name))?;
             println!("{}", parked_message(&name));
         }
         ThreadCommand::Revive { name } => {
@@ -89,11 +96,8 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-pub(crate) fn running_ids(main: &Path, name: &ThreadName) -> Vec<String> {
+pub(crate) fn thread_workers(main: &Path, name: &ThreadName) -> Vec<Listed> {
     running_workers(&canonical_store(thread_dir(main, name)))
-        .into_iter()
-        .map(|worker| worker.id)
-        .collect()
 }
 
 pub fn store_config_path(written: &Path) -> PathBuf {
@@ -122,7 +126,7 @@ pub fn ensure(main: &Path, name: &ThreadName) -> io::Result<ThreadMeta> {
     Ok(meta)
 }
 
-fn write_meta(dir: &Path, meta: &ThreadMeta) -> io::Result<()> {
+pub(super) fn write_meta(dir: &Path, meta: &ThreadMeta) -> io::Result<()> {
     let path = dir.join(THREAD_FILE);
     check_path(&path)?;
     fs::write(path, serde_json::to_string(meta).map_err(io::Error::other)?)
@@ -131,10 +135,10 @@ fn write_meta(dir: &Path, meta: &ThreadMeta) -> io::Result<()> {
 pub fn merge_thread(
     main: &Path,
     name: &ThreadName,
-    running: &[String],
+    running_of: impl FnOnce() -> Vec<Listed>,
     curate: &mut impl FnMut(&str) -> Result<String, String>,
 ) -> Result<String, String> {
-    merge_with(main, name, running, |meta, entries, tree, at| {
+    merge_with(main, name, running_of, |meta, entries, tree, at| {
         let lines: Vec<String> = view(entries, tree, VIEW_LINES)
             .iter()
             .map(|line| label_item(line, name))
@@ -145,8 +149,12 @@ pub fn merge_thread(
     })
 }
 
-pub fn view_thread(main: &Path, name: &ThreadName, running: &[String]) -> Result<String, String> {
-    merge_with(main, name, running, |meta, entries, tree, at| {
+pub fn view_thread(
+    main: &Path,
+    name: &ThreadName,
+    running_of: impl FnOnce() -> Vec<Listed>,
+) -> Result<String, String> {
+    merge_with(main, name, running_of, |meta, entries, tree, at| {
         let block = view_block(name, meta.base, &view(entries, tree, VIEW_BLOCK_LINES))?;
         Ok(view_report(name, &block, at))
     })
@@ -155,14 +163,18 @@ pub fn view_thread(main: &Path, name: &ThreadName, running: &[String]) -> Result
 fn merge_with(
     main: &Path,
     name: &ThreadName,
-    running: &[String],
+    running_of: impl FnOnce() -> Vec<Listed>,
     report: impl FnOnce(&ThreadMeta, &[Entry], &Tree, DateTime<Utc>) -> Result<Report, String>,
 ) -> Result<String, String> {
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     merged_check(name, &meta)?;
-    guard_check(name, Guarded::Merge, live(&dir, running))?;
     let _claim = claim_closed(&dir, name)?;
+    guard_check(
+        name,
+        Guarded::Merge,
+        thread_facts(&dir, &running_of()).live(),
+    )?;
     let failed = |e: io::Error| format!("could not merge thread {name}: {e}");
     let (entries, tree) = Store::new(dir.clone()).load().map_err(failed)?;
     let now = Utc::now();
@@ -183,51 +195,68 @@ fn merge_with(
 pub(super) fn merge_precheck(
     main: &Path,
     name: &ThreadName,
-    running: &[String],
+    running: &[Listed],
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
     merged_check(name, &known_meta(&dir, name)?)?;
-    guard_check(name, Guarded::Merge, live(&dir, running))?;
+    guard_check(name, Guarded::Merge, thread_facts(&dir, running).live())?;
     claim_closed(&dir, name).map(drop)
 }
 
 pub(super) fn drop_precheck(
     main: &Path,
     name: &ThreadName,
-    running: &[String],
+    running: &[Listed],
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
     merged_check(name, &known_meta(&dir, name)?)?;
-    guard_check(name, Guarded::Drop, live(&dir, running))?;
+    guard_check(name, Guarded::Drop, thread_facts(&dir, running).live())?;
     claim_closed(&dir, name).map(drop)
 }
 
-fn live<'a>(dir: &Path, running: &'a [String]) -> Live<'a> {
+struct ThreadFacts {
+    workers: Vec<Listed>,
+    records: usize,
+}
+
+impl ThreadFacts {
+    fn live(&self) -> Live<'_> {
+        Live {
+            workers: &self.workers,
+            records: self.records,
+        }
+    }
+}
+
+fn thread_facts(dir: &Path, listed: &[Listed]) -> ThreadFacts {
     let records = WatchStore::new(dir.join(WATCHES_DIR)).load_all().len()
         + ScheduleStore::new(dir.join(SCHEDULE_DIR)).load_all().len();
-    Live {
-        workers: running,
+    ThreadFacts {
+        workers: counted_owners(listed, store_owners(dir)),
         records,
     }
 }
 
-fn known_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, String> {
+fn find_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, DropRefused> {
     if !dir.join(THREAD_FILE).is_file() {
-        return Err(format!("no thread {name}; `ralph thread ls` lists them."));
+        return Err(DropRefused::UnknownThread(name.clone()));
     }
-    read_meta(dir).map_err(|e| format!("thread {name}: {e}"))
+    read_meta(dir).map_err(|e| DropRefused::Io(unreadable_thread_line(name, &e)))
+}
+
+fn known_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, String> {
+    find_meta(dir, name).map_err(|refused| refused.line(name))
+}
+
+fn claim_thread(dir: &Path, name: &ThreadName) -> Result<ChatClaim, DropRefused> {
+    Store::new(dir.to_path_buf())
+        .claim_chat()
+        .map_err(|e| DropRefused::Io(format!("could not claim thread {name}: {e}")))?
+        .map_err(|pid| DropRefused::InUse { pid })
 }
 
 pub(crate) fn claim_closed(dir: &Path, name: &ThreadName) -> Result<ChatClaim, String> {
-    Store::new(dir.to_path_buf())
-        .claim_chat()
-        .map_err(|e| format!("could not claim thread {name}: {e}"))?
-        .map_err(|holder| {
-            let by = holder
-                .map(|pid| format!(" by pid {pid}"))
-                .unwrap_or_default();
-            format!("thread {name} is in use{by}; close its chat first.")
-        })
+    claim_thread(dir, name).map_err(|refused| refused.line(name))
 }
 
 fn open_ready(store: &Path, name: &ThreadName) -> Result<PathBuf, String> {
@@ -236,7 +265,7 @@ fn open_ready(store: &Path, name: &ThreadName) -> Result<PathBuf, String> {
     if !dir.join(THREAD_FILE).is_file() {
         return Ok(main);
     }
-    let meta = read_meta(&dir).map_err(|e| format!("thread {name}: {e}"))?;
+    let meta = read_meta(&dir).map_err(|e| unreadable_thread_line(name, &e))?;
     open_check(name, &meta).map_err(|e| match meta.parked {
         Some(_) => format!("{e} In main's chat, /thread revive {name} does it."),
         None => e,
@@ -289,24 +318,52 @@ pub fn open_names(main: &Path) -> Vec<String> {
         .collect()
 }
 
-pub fn drop_thread(main: &Path, name: &ThreadName, running: &[String]) -> Result<String, String> {
-    let dir = thread_dir(main, name);
-    let meta = known_meta(&dir, name)?;
-    merged_check(name, &meta)?;
-    let live = live(&dir, running);
-    guard_check(name, Guarded::Drop, live)?;
-    let _claim = claim_closed(&dir, name)?;
-    fs::remove_dir_all(&dir).map_err(|e| format!("could not drop thread {name}: {e}"))?;
-    tombstone::record_drop(main, name, &meta);
-    Ok(drop_message(name, live.records))
+#[derive(Debug)]
+pub struct Dropped {
+    name: ThreadName,
+    records: usize,
 }
 
-pub fn park_thread(main: &Path, name: &ThreadName, running: &[String]) -> Result<(), String> {
+impl fmt::Display for Dropped {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(&drop_message(&self.name, self.records))
+    }
+}
+
+pub fn drop_thread(
+    main: &Path,
+    name: &ThreadName,
+    running_of: impl FnOnce() -> Vec<Listed>,
+) -> Result<Dropped, DropRefused> {
+    let dir = thread_dir(main, name);
+    let meta = find_meta(&dir, name)?;
+    merged_check(name, &meta).map_err(|_| DropRefused::Merged(name.clone()))?;
+    let _claim = claim_thread(&dir, name)?;
+    let facts = thread_facts(&dir, &running_of());
+    drop_guard(&facts.workers)?;
+    fs::remove_dir_all(&dir)
+        .map_err(|e| DropRefused::Io(format!("could not drop thread {name}: {e}")))?;
+    tombstone::record_drop(main, name, &meta);
+    Ok(Dropped {
+        name: name.clone(),
+        records: facts.records,
+    })
+}
+
+pub fn park_thread(
+    main: &Path,
+    name: &ThreadName,
+    running_of: impl FnOnce() -> Vec<Listed>,
+) -> Result<(), String> {
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     open_check(name, &meta)?;
-    guard_check(name, Guarded::Park, live(&dir, running))?;
     let _claim = claim_closed(&dir, name)?;
+    guard_check(
+        name,
+        Guarded::Park,
+        thread_facts(&dir, &running_of()).live(),
+    )?;
     let parked = Some(Parked {
         at: chrono::Utc::now().to_rfc3339(),
     });
@@ -354,6 +411,7 @@ mod tests {
     use ralph_core::schedule::{Task, TaskKind, TaskStatus};
     use ralph_core::watch::WatchKind;
     use ralph_core::watch_store::SavedWatch;
+    use ralph_core::worker::HarnessId;
     use ralph_core::worker::INBOX_DIR;
     use ralph_server::chat::fork::fork_view;
     use ralph_server::worker_mcp::Inbox;
@@ -507,6 +565,18 @@ mod tests {
     }
 
     #[test]
+    fn drop_reads_workers_under_the_claim() {
+        let (_root, main, dir) = forked();
+        let mut held = false;
+        drop_thread(&main, &name("auth"), || {
+            held = claim_closed(&dir, &name("auth")).is_err();
+            Vec::new()
+        })
+        .unwrap();
+        assert!(held);
+    }
+
+    #[test]
     fn ls_lists_threads_and_drop_refuses_an_open_one() {
         let (_root, main, dir) = forked();
         ensure(&main, &name("b-side")).unwrap();
@@ -514,18 +584,23 @@ mod tests {
         let names: Vec<&str> = listed.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, vec!["auth", "b-side"]);
         assert_eq!(listed[0].base, 2);
-        assert!(drop_thread(&main, &name("auth"), &["w1".to_string()])
-            .unwrap_err()
-            .contains("running workers (w1)"));
+        assert!(drop_thread(&main, &name("auth"), || vec![Listed::headless(
+            "w1",
+            HarnessId::Claude
+        )])
+        .unwrap_err()
+        .line(&name("auth"))
+        .contains("has workers (w1)"));
         assert!(dir.join(THREAD_FILE).is_file());
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
-        assert!(drop_thread(&main, &name("auth"), &[])
+        assert!(drop_thread(&main, &name("auth"), Vec::new)
             .unwrap_err()
+            .line(&name("auth"))
             .contains("in use"));
         std::mem::drop(held);
-        drop_thread(&main, &name("auth"), &[]).unwrap();
+        drop_thread(&main, &name("auth"), Vec::new).unwrap();
         assert!(!dir.exists());
-        assert!(drop_thread(&main, &name("auth"), &[]).is_err());
+        assert!(drop_thread(&main, &name("auth"), Vec::new).is_err());
         assert_eq!(rows(&main, &|_| 0).unwrap().len(), 1);
     }
 
@@ -538,7 +613,7 @@ mod tests {
         let (_root, main, dir) = forked();
         let log_before = Store::new(main.clone()).log_len().unwrap();
         let mut asked = Vec::new();
-        let printed = merge_thread(&main, &name("auth"), &[], &mut |prompt: &str| {
+        let printed = merge_thread(&main, &name("auth"), Vec::new, &mut |prompt: &str| {
             asked.push(prompt.to_string());
             Ok("Picked a needle. #auth:0".to_string())
         })
@@ -556,10 +631,11 @@ mod tests {
         let listed = rows(&main, &|_| 0).unwrap();
         assert_eq!(listed[0].state, ThreadState::Merged(merged.at.clone()));
         let frozen = "thread auth is merged into main and stays read-only";
-        let again = merge_thread(&main, &name("auth"), &[], &mut digest("x #auth:0"));
+        let again = merge_thread(&main, &name("auth"), Vec::new, &mut digest("x #auth:0"));
         assert!(again.unwrap_err().starts_with(frozen));
-        assert!(drop_thread(&main, &name("auth"), &[])
+        assert!(drop_thread(&main, &name("auth"), Vec::new)
             .unwrap_err()
+            .line(&name("auth"))
             .starts_with(frozen));
         assert!(dir.join(THREAD_FILE).is_file());
         assert!(Inbox::new(main.join(INBOX_DIR))
@@ -572,15 +648,20 @@ mod tests {
     fn a_refused_merge_changes_nothing() {
         let (_root, main, dir) = forked();
         let auth = name("auth");
-        let rejected = merge_thread(&main, &auth, &[], &mut digest("no cites"));
+        let rejected = merge_thread(&main, &auth, Vec::new, &mut digest("no cites"));
         assert!(rejected.unwrap_err().contains("rejected 3 times"));
-        let busy = merge_thread(&main, &auth, &["w1".to_string()], &mut digest("x #auth:0"));
+        let busy = merge_thread(
+            &main,
+            &auth,
+            || vec![Listed::headless("w1", HarnessId::Claude)],
+            &mut digest("x #auth:0"),
+        );
         assert!(busy.unwrap_err().contains("running workers (w1)"));
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
-        let open = merge_thread(&main, &auth, &[], &mut digest("x #auth:0"));
+        let open = merge_thread(&main, &auth, Vec::new, &mut digest("x #auth:0"));
         assert!(open.unwrap_err().contains("in use"));
         std::mem::drop(held);
-        let unknown = merge_thread(&main, &name("nope"), &[], &mut digest("x #nope:0"));
+        let unknown = merge_thread(&main, &name("nope"), Vec::new, &mut digest("x #nope:0"));
         assert!(unknown.unwrap_err().starts_with("no thread nope"));
         assert_eq!(read_meta(&dir).unwrap().merged, None);
         let inbox = Inbox::new(main.join(INBOX_DIR)).peek().unwrap_or_default();
@@ -591,12 +672,12 @@ mod tests {
     fn park_freezes_a_thread_until_revive() {
         let (_root, main, dir) = forked();
         let auth = name("auth");
-        park_thread(&main, &auth, &[]).unwrap();
+        park_thread(&main, &auth, Vec::new).unwrap();
         let parked = read_meta(&dir).unwrap().parked.unwrap();
         let listed = rows(&main, &|_| 0).unwrap();
         assert_eq!(listed[0].state, ThreadState::Parked(parked.at.clone()));
         assert_eq!(
-            park_thread(&main, &auth, &[]).unwrap_err(),
+            park_thread(&main, &auth, Vec::new).unwrap_err(),
             "thread auth is parked; `ralph thread revive auth` opens it again."
         );
         revive_thread(&main, &auth).unwrap();
@@ -611,21 +692,23 @@ mod tests {
     fn a_refused_park_changes_nothing() {
         let (_root, main, dir) = forked();
         let auth = name("auth");
-        let busy = park_thread(&main, &auth, &["w1".to_string()]);
+        let busy = park_thread(&main, &auth, || {
+            vec![Listed::headless("w1", HarnessId::Claude)]
+        });
         assert!(busy.unwrap_err().contains("running workers (w1)"));
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
-        assert!(park_thread(&main, &auth, &[])
+        assert!(park_thread(&main, &auth, Vec::new)
             .unwrap_err()
             .contains("in use"));
         std::mem::drop(held);
-        let unknown = park_thread(&main, &name("nope"), &[]);
+        let unknown = park_thread(&main, &name("nope"), Vec::new);
         assert!(unknown.unwrap_err().starts_with("no thread nope"));
         assert!(revive_thread(&main, &name("nope"))
             .unwrap_err()
             .starts_with("no thread nope"));
-        merge_thread(&main, &auth, &[], &mut digest("x #auth:0")).unwrap();
+        merge_thread(&main, &auth, Vec::new, &mut digest("x #auth:0")).unwrap();
         let frozen = "thread auth is merged into main and stays read-only";
-        assert!(park_thread(&main, &auth, &[])
+        assert!(park_thread(&main, &auth, Vec::new)
             .unwrap_err()
             .starts_with(frozen));
         assert!(revive_thread(&main, &auth).unwrap_err().starts_with(frozen));
@@ -643,13 +726,13 @@ mod tests {
             ..read_meta(&dir).unwrap()
         };
         write_meta(&dir, &parked).unwrap();
-        merge_thread(&main, &auth, &[], &mut digest("x #auth:0")).unwrap();
+        merge_thread(&main, &auth, Vec::new, &mut digest("x #auth:0")).unwrap();
         let meta = read_meta(&dir).unwrap();
         assert!(meta.merged.is_some());
         assert_eq!(meta.parked, None);
         ensure(&main, &name("spare")).unwrap();
-        park_thread(&main, &name("spare"), &[]).unwrap();
-        drop_thread(&main, &name("spare"), &[]).unwrap();
+        park_thread(&main, &name("spare"), Vec::new).unwrap();
+        drop_thread(&main, &name("spare"), Vec::new).unwrap();
         assert!(!thread_dir(&main, &name("spare")).exists());
     }
 
@@ -674,13 +757,13 @@ mod tests {
         let open = open_ready(&dir, &auth).unwrap_err();
         assert!(open.starts_with("thread auth is in use"), "{open}");
         drop(held);
-        park_thread(&main, &auth, &[]).unwrap();
+        park_thread(&main, &auth, Vec::new).unwrap();
         for store in [&main, &dir] {
             let parked = open_ready(store, &auth).unwrap_err();
             assert!(parked.contains("is parked"), "{parked}");
             assert!(parked.ends_with("/thread revive auth does it."), "{parked}");
         }
-        merge_thread(&main, &auth, &[], &mut digest("x #auth:0")).unwrap();
+        merge_thread(&main, &auth, Vec::new, &mut digest("x #auth:0")).unwrap();
         for store in [&main, &dir] {
             let merged = open_ready(store, &auth).unwrap_err();
             assert!(merged.contains("merged"), "{merged}");
@@ -722,7 +805,7 @@ mod tests {
         let (_root, main, dir) = forked();
         let auth = name("auth");
         let log_before = Store::new(main.clone()).log_len().unwrap();
-        let printed = view_thread(&main, &auth, &[]).unwrap();
+        let printed = view_thread(&main, &auth, Vec::new).unwrap();
         let head = "[thread auth · view]\nThread auth, forked from main at #2, with its memory view posted to main:\n--- ";
         assert!(printed.starts_with(head), "{printed}");
         assert!(printed.contains("\n#auth:0 user"), "{printed}");
@@ -733,7 +816,7 @@ mod tests {
             .unwrap_or_default()
             .is_empty());
         assert_eq!(Store::new(main.clone()).log_len().unwrap(), log_before);
-        let again = view_thread(&main, &auth, &[]).unwrap_err();
+        let again = view_thread(&main, &auth, Vec::new).unwrap_err();
         assert!(
             again.starts_with("thread auth is merged into main"),
             "{again}"
@@ -748,20 +831,23 @@ mod tests {
     fn view_refuses_like_merge_before_writing() {
         let (_root, main, dir) = forked();
         let auth = name("auth");
-        let busy = view_thread(&main, &auth, &["w1".to_string()]).unwrap_err();
+        let busy = view_thread(&main, &auth, || {
+            vec![Listed::headless("w1", HarnessId::Claude)]
+        })
+        .unwrap_err();
         assert!(busy.contains("running workers (w1)"), "{busy}");
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
-        let open = view_thread(&main, &auth, &[]).unwrap_err();
+        let open = view_thread(&main, &auth, Vec::new).unwrap_err();
         assert!(open.contains("in use"), "{open}");
         std::mem::drop(held);
         save_records(&dir);
-        let saved = view_thread(&main, &auth, &[]).unwrap_err();
+        let saved = view_thread(&main, &auth, Vec::new).unwrap_err();
         assert!(saved.starts_with("thread auth has 2 saved"), "{saved}");
-        let unknown = view_thread(&main, &name("nope"), &[]).unwrap_err();
+        let unknown = view_thread(&main, &name("nope"), Vec::new).unwrap_err();
         assert!(unknown.starts_with("no thread nope"), "{unknown}");
         ensure(&main, &name("empty")).unwrap();
         assert_eq!(
-            view_thread(&main, &name("empty"), &[]).unwrap_err(),
+            view_thread(&main, &name("empty"), Vec::new).unwrap_err(),
             "thread empty has no messages to post."
         );
         assert_eq!(
@@ -781,7 +867,7 @@ mod tests {
         let auth = name("auth");
         save_records(&dir);
         let mut asked = 0;
-        let refused = merge_thread(&main, &auth, &[], &mut |_: &str| {
+        let refused = merge_thread(&main, &auth, Vec::new, &mut |_: &str| {
             asked += 1;
             Ok("x #auth:0".to_string())
         });
@@ -802,11 +888,11 @@ mod tests {
         let (_root, main, dir) = forked();
         let auth = name("auth");
         save_records(&dir);
-        park_thread(&main, &auth, &[]).unwrap();
+        park_thread(&main, &auth, Vec::new).unwrap();
         revive_thread(&main, &auth).unwrap();
-        assert_eq!(live(&dir, &[]).records, 2);
+        assert_eq!(thread_facts(&dir, &[]).records, 2);
         assert_eq!(
-            drop_thread(&main, &auth, &[]).unwrap(),
+            drop_thread(&main, &auth, Vec::new).unwrap().to_string(),
             "dropped thread auth and its 2 saved watches or schedules"
         );
         assert!(!dir.exists());
@@ -867,7 +953,7 @@ mod tests {
         assert!(pull_thread(&main, &name("nope"))
             .unwrap_err()
             .starts_with("no thread nope"));
-        merge_thread(&main, &auth, &[], &mut digest("x #auth:0")).unwrap();
+        merge_thread(&main, &auth, Vec::new, &mut digest("x #auth:0")).unwrap();
         assert!(pull_thread(&main, &auth)
             .unwrap_err()
             .starts_with("thread auth is merged into main and stays read-only"));

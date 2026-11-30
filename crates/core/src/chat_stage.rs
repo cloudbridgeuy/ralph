@@ -11,7 +11,7 @@ pub const STAGE_REPEAT_TURNS: usize = 5;
 pub const STAGE_ADD: &str = "stage_add";
 pub const STAGE_DONE: &str = "stage_done";
 pub const STAGE_EMPTY_LINE: &str = "Stage: empty";
-pub const THREAD_UNRESOLVED: &str = "unresolved, end with /thread merge or drop";
+pub const THREAD_UNRESOLVED: &str = "unresolved, end with /thread close --merge|--drop";
 pub const STAGE_USAGE: &str = "Usage:\n/stage\n/stage raw\n/stage add <decision|owed|followup> <text>\n/stage done <id>\n/stage edit <id> <text>";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +172,7 @@ pub fn render(items: &[Item], status: &Status, thread: Option<&ThreadName>) -> S
     let (needing, other): (Vec<_>, Vec<_>) = status
         .workers
         .iter()
+        .filter(|worker| !worker.is_gone())
         .partition(|worker| worker.state.attention() == Attention::NeedsUser);
     let facts = [
         line(

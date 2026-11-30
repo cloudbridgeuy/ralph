@@ -10,6 +10,7 @@ use crate::Curator;
 use ralph_core::chat_local::local_record;
 use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_memory::Role;
+use ralph_core::chat_status::{live_ids, Listed};
 use ralph_core::chat_thread::{ThreadName, THREADS_DIR, THREAD_FILE};
 use ralph_core::chat_thread_cmd::{
     drop_answer, drop_question, merge_answer, merge_posted_message, merge_question, merging_notice,
@@ -35,7 +36,7 @@ pub(crate) fn run(
     op: &ThreadOp,
     env: &ThreadEnv,
     confirm: &mut impl FnMut(&str) -> Option<bool>,
-    running_of: &impl Fn(&ThreadName) -> Vec<String>,
+    running_of: &impl Fn(&ThreadName) -> Vec<Listed>,
 ) -> Result<String, String> {
     if let Some(refusal) = op_refusal(env.in_thread, op) {
         return Err(refusal);
@@ -46,7 +47,7 @@ pub(crate) fn run(
     let main = config_root(env.store_dir);
     match op {
         ThreadOp::Ls => {
-            let listed = rows(&main, &|name| running_of(name).len())
+            let listed = rows(&main, &|name| live_ids(&running_of(name)).len())
                 .map_err(|e| format!("could not list threads: {e}"))?;
             let display = env.display.ok_or("thread listing needs a terminal")?;
             Ok(listing(&listed, display, env.width, "no threads"))
@@ -57,7 +58,7 @@ pub(crate) fn run(
             false => message,
         }),
         ThreadOp::Park(name) => {
-            park_thread(&main, name, &running_of(name)).map(|()| parked_message(name))
+            park_thread(&main, name, || running_of(name)).map(|()| parked_message(name))
         }
         ThreadOp::Revive(name) => revive_thread(&main, name).map(|()| revived_message(name)),
         ThreadOp::Drop(name) => {
@@ -65,17 +66,17 @@ pub(crate) fn run(
             if !drop_answer(confirm(&drop_question(name)))? {
                 return Ok("drop cancelled.".to_string());
             }
-            drop_thread(&main, name, &running_of(name))
+            drop_thread(&main, name, || running_of(name))
+                .map(|dropped| dropped.to_string())
+                .map_err(|refused| refused.line(name))
         }
-        ThreadOp::Merge { name, view: true } => view_thread(&main, name, &running_of(name))
+        ThreadOp::Merge { name, view: true } => view_thread(&main, name, || running_of(name))
             .map(|message| view_posted_message(name, &message)),
         ThreadOp::Merge { name, view: false } => {
-            let running = running_of(name);
-            merge_precheck(&main, name, &running)?;
+            merge_precheck(&main, name, &running_of(name))?;
             if !merge_answer(confirm(&merge_question(name)))? {
                 return Ok("merge cancelled.".to_string());
             }
-            let running = running_of(name);
             (env.notice)(&merging_notice(name));
             let dir = thread_dir(&main, name);
             let curator = Curator {
@@ -84,7 +85,7 @@ pub(crate) fn run(
                 run: None,
                 timeout: MERGE_TIMEOUT_SECS,
             };
-            merge_thread(&main, name, &running, &mut |prompt: &str| {
+            merge_thread(&main, name, || running_of(name), &mut |prompt: &str| {
                 (env.curate)(prompt, &curator)
             })
             .map(|message| merge_posted_message(name, &message))
@@ -154,6 +155,7 @@ mod tests {
     use crate::ui_theme::UiColors;
     use ralph_core::chat_thread_log::DROPPED_FILE;
     use ralph_core::chat_thread_table::{threads_view, ThreadTableOpts};
+    use ralph_core::worker::HarnessId;
     use ralph_core::workers_view::View;
 
     #[test]
@@ -198,7 +200,7 @@ mod tests {
         Store::new(thread_dir(&main, &auth))
             .append(Role::User, "side")
             .unwrap();
-        let message = view_thread(&main, &auth, &[]).unwrap();
+        let message = view_thread(&main, &auth, Vec::new).unwrap();
         record_cli_merge(
             &main,
             &auth,
@@ -256,7 +258,8 @@ mod tests {
         assert!(unknown.starts_with("no thread auth"), "{unknown}");
         ensure(&main, &auth).unwrap();
         assert_eq!(merge_precheck(&main, &auth, &[]), Ok(()));
-        let busy = merge_precheck(&main, &auth, &["w1".to_string()]).unwrap_err();
+        let busy =
+            merge_precheck(&main, &auth, &[Listed::headless("w1", HarnessId::Claude)]).unwrap_err();
         assert!(busy.contains("running workers (w1)"), "{busy}");
         let held = Store::new(thread_dir(&main, &auth))
             .claim_chat()
@@ -343,7 +346,7 @@ mod tests {
         );
     }
 
-    fn idle(_: &ThreadName) -> Vec<String> {
+    fn idle(_: &ThreadName) -> Vec<Listed> {
         Vec::new()
     }
 
@@ -495,11 +498,11 @@ mod tests {
         ensure(&main, &ThreadName::parse("auth").unwrap()).unwrap();
         let busy = with_env(&main, false, |env| {
             run(&drop_auth(), env, &mut confirm, &|_: &ThreadName| {
-                vec!["w1".to_string()]
+                vec![Listed::headless("w1", HarnessId::Claude)]
             })
         })
         .unwrap_err();
-        assert!(busy.contains("running workers (w1)"), "{busy}");
+        assert!(busy.contains("has workers (w1)"), "{busy}");
         let in_thread = with_env(&main, true, |env| {
             run(&drop_auth(), env, &mut confirm, &idle)
         })
@@ -597,7 +600,7 @@ mod tests {
             if lookups.get() == 1 {
                 Vec::new()
             } else {
-                vec!["w1".to_string()]
+                vec![Listed::headless("w1", HarnessId::Claude)]
             }
         };
         let refusal = with_env(&main, false, |env| {

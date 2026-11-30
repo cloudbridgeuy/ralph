@@ -1,6 +1,7 @@
 use super::*;
 use crate::chat_status::{ScheduleState, Status, WatchState, WorkerActivity, WorkerState};
 use crate::worker::{Report, ReportKind, ReportStatus};
+use crate::workers_view::RowState;
 
 fn entry(worker: &str) -> Entry {
     Entry {
@@ -194,7 +195,7 @@ fn status(workers: &[&str], watches: &[&str], schedule: &[&str]) -> Status {
             .iter()
             .map(|id| WorkerState {
                 id: id.to_string(),
-                state: WorkerActivity::Running,
+                state: RowState::Live(WorkerActivity::Running),
             })
             .collect(),
         watches: watches
@@ -347,10 +348,19 @@ fn completion_ignores_a_cursor_inside_a_character() {
 }
 
 #[test]
+fn completion_leaves_out_gone_workers() {
+    let mut status = status(&["w1", "w2"], &[], &[]);
+    status.workers[0].state = RowState::Gone;
+    assert_eq!(values("/hold ", &status), ["w2"]);
+}
+
+#[test]
 fn targets_are_every_listed_worker_watches_and_schedules() {
     let mut status = status(&["GUZ-1", "GUZ-2", "GUZ-3"], &["watch:ci"], &["nightly"]);
-    status.workers[1].state = WorkerActivity::Reported(ReportKind::Worker(ReportStatus::Done));
-    status.workers[2].state = WorkerActivity::Idle;
+    status.workers[1].state = RowState::Live(WorkerActivity::Reported(ReportKind::Worker(
+        ReportStatus::Done,
+    )));
+    status.workers[2].state = RowState::Gone;
     let targets: Vec<String> = hold_targets(&status).into_iter().collect();
     assert_eq!(
         targets,
@@ -361,8 +371,10 @@ fn targets_are_every_listed_worker_watches_and_schedules() {
 #[test]
 fn completion_offers_idle_and_done_workers() {
     let mut status = status(&["w1", "w2"], &[], &[]);
-    status.workers[0].state = WorkerActivity::Idle;
-    status.workers[1].state = WorkerActivity::Reported(ReportKind::Worker(ReportStatus::Done));
+    status.workers[0].state = RowState::Live(WorkerActivity::Idle);
+    status.workers[1].state = RowState::Live(WorkerActivity::Reported(ReportKind::Worker(
+        ReportStatus::Done,
+    )));
     assert_eq!(values("/hold ", &status), ["w1", "w2"]);
 }
 
@@ -378,4 +390,67 @@ fn first_match_none_when_only_close_entry() {
     let entries = [close_entry("side")];
     assert_eq!(first_match(&entries, &HoldFilter::Any), None);
     assert_eq!(first_match(&entries, &source("thread:side")), None);
+}
+
+fn exited(ids: &[&str]) -> (Status, BTreeSet<WorkerId>) {
+    let mut status = status(ids, &[], &[]);
+    for worker in &mut status.workers {
+        worker.state = RowState::Gone;
+    }
+    let posted = ids.iter().map(|id| WorkerId::parse(id).unwrap()).collect();
+    (status, posted)
+}
+
+#[test]
+fn a_hold_on_an_exited_worker_with_no_pending_report_ends() {
+    let (status, posted) = exited(&["a", "b"]);
+    for filter in [source("a"), set(&["a", "b"])] {
+        let check = hold_check(&filter, &[entry("c")], &status, &posted);
+        assert_eq!(check, HoldCheck::Ended);
+    }
+}
+
+#[test]
+fn an_unlisted_source_keeps_the_hold_open() {
+    let (status, posted) = exited(&["a"]);
+    for filter in [source("ci"), set(&["a", "ci"]), HoldFilter::Any] {
+        assert_eq!(hold_check(&filter, &[], &status, &posted), HoldCheck::Wait);
+    }
+    let unposted = hold_check(&source("a"), &[], &status, &BTreeSet::new());
+    assert_eq!(unposted, HoldCheck::Wait);
+}
+
+#[test]
+fn a_watch_with_the_exited_worker_id_keeps_the_hold_open() {
+    let (mut status, posted) = exited(&["a"]);
+    status.watches = self::status(&[], &["a"], &[]).watches;
+    assert_eq!(
+        hold_check(&source("a"), &[], &status, &posted),
+        HoldCheck::Wait
+    );
+}
+
+#[test]
+fn a_listed_schedule_of_the_exited_worker_keeps_the_hold_open() {
+    let (mut status, posted) = exited(&["sched-nightly"]);
+    status.schedule = self::status(&[], &[], &["nightly"]).schedule;
+    let check = hold_check(&source("sched-nightly"), &[], &status, &posted);
+    assert_eq!(check, HoldCheck::Wait);
+}
+
+#[test]
+fn a_pending_report_wins_over_the_exit() {
+    let (status, posted) = exited(&["a"]);
+    let pending = [entry("a")];
+    let check = hold_check(&source("a"), &pending, &status, &posted);
+    let first = Position::at_index(0).unwrap();
+    assert_eq!(check, HoldCheck::Item(first));
+}
+
+#[test]
+fn a_server_notice_matches_a_hold_on_any_of_its_workers() {
+    let entry = entry("server:o1,o2");
+    assert!(source("o2").matches(&entry));
+    assert!(set(&["x", "o1"]).matches(&entry));
+    assert!(!source("o3").matches(&entry));
 }

@@ -1,4 +1,6 @@
 use super::*;
+use crate::chat_status::RunningWorker;
+use crate::worker::{ChildState, HarnessId, WorkerId};
 
 const NOW: &str = "2026-11-02T12:00:00Z";
 
@@ -150,4 +152,23 @@ fn next_step_is_none_without_a_next_line_or_with_empty_text() {
     assert_eq!(next_step("Nothing to do."), None);
     assert_eq!(next_step("Next step:"), None);
     assert_eq!(next_step("The next steps are unclear"), None);
+}
+
+#[test]
+fn the_live_count_leaves_out_an_exited_child_of_each_harness() {
+    for kind in HarnessId::ALL {
+        let worker = |id: &str, child| {
+            let id = WorkerId::parse(id).unwrap();
+            Listed::Worker(RunningWorker {
+                child,
+                ..RunningWorker::headless(id, kind)
+            })
+        };
+        let listed = [
+            worker("alive", ChildState::Alive),
+            worker("exited", ChildState::Exited),
+            Listed::headless("bad_id", kind),
+        ];
+        assert_eq!(live_count(&listed), 2, "{}", kind.as_str());
+    }
 }

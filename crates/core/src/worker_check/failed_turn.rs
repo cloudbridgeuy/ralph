@@ -2,7 +2,7 @@ use super::*;
 
 fn failed_idle(auto_continue: bool) -> WorkerObservation {
     WorkerObservation {
-        id: "w1".to_string(),
+        id: crate::worker::WorkerId::parse("w1").unwrap(),
         session: "sess".to_string(),
         kind: HarnessId::ClaudeTmux,
         ready: true,
@@ -14,6 +14,7 @@ fn failed_idle(auto_continue: bool) -> WorkerObservation {
         activity: Some(ActivityState::Failed),
         activity_age_secs: 0,
         auto_continue,
+        child: Default::default(),
     }
 }
 

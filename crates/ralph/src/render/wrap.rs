@@ -133,13 +133,19 @@ pub fn break_lines(text: &str, first: usize, rest: usize) -> Vec<Range<usize>> {
     let mut next = 0;
     while let Some(&end) = breaks.get(next) {
         let limit = if lines.is_empty() { first } else { rest }.max(1);
-        if end <= start || columns(text[start..end].trim_end()) <= limit {
+        let segment = &text[start..end];
+        let fitted = if end == text.len() {
+            segment.trim_end()
+        } else {
+            trim_breaking_end(segment)
+        };
+        if end <= start || columns(fitted) <= limit {
             fit = (end > start).then_some(end);
             next += 1;
             continue;
         }
         let cut = fit.take().unwrap_or_else(|| hard_cut(text, start, limit));
-        lines.push(start..start + text[start..cut].trim_end().len());
+        lines.push(start..start + trim_breaking_end(&text[start..cut]).len());
         start = cut;
     }
     if start < text.len() || lines.is_empty() {
@@ -174,11 +180,25 @@ fn hard_cut(text: &str, start: usize, limit: usize) -> usize {
         }
         used += ch.width().unwrap_or(0);
         if used > limit {
-            return start + taken_end.unwrap_or(index + ch.len_utf8());
+            return start + taken_end.unwrap_or_else(|| closing_run_end(text, start, index, ch));
         }
         taken_end = Some(index + ch.len_utf8());
     }
     text.len()
+}
+
+fn closing_run_end(text: &str, start: usize, index: usize, ch: char) -> usize {
+    let after = index + ch.len_utf8();
+    let closing: usize = text[start + after..]
+        .chars()
+        .take_while(|&next| is_closing_marker(next))
+        .map(char::len_utf8)
+        .sum();
+    after + closing
+}
+
+fn trim_breaking_end(text: &str) -> &str {
+    text.trim_end_matches(|ch: char| ch.is_whitespace() && ch != '\u{A0}')
 }
 
 fn columns(text: &str) -> usize {
@@ -372,6 +392,72 @@ mod tests {
             hard_cut("a\u{FDD0}\u{FDD6}\u{FDD1}bc", 0, 1),
             "a\u{FDD0}\u{FDD6}".len()
         );
+    }
+
+    #[test]
+    fn closing_markers_stay_with_an_over_wide_first_char() {
+        let text = "日\u{FDD0}x";
+        assert_eq!(hard_cut(text, 0, 1), "日\u{FDD0}".len());
+        let text = "日\u{FDD0}";
+        let lines: Vec<&str> = break_lines(text, 1, 1)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.chars().any(|ch| !is_marker(ch))),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_hard_cut_right_after_an_inner_nbsp_keeps_the_nbsp() {
+        let text = "ab\u{A0}cd";
+        let lines: Vec<&str> = break_lines(text, 3, 3)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(lines, ["ab\u{A0}", "cd"]);
+    }
+
+    #[test]
+    fn a_trailing_nbsp_at_the_end_of_the_text_is_ignored_for_width() {
+        let text = "abc\u{A0}";
+        let lines: Vec<&str> = break_lines(text, 3, 3)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(lines, ["abc"]);
+    }
+
+    #[test]
+    fn an_nbsp_before_a_break_space_survives_the_fit_check() {
+        let text = "ab\u{A0} cd";
+        let lines: Vec<&str> = break_lines(text, 3, 3)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(lines, ["ab\u{A0}", "cd"]);
+    }
+
+    #[test]
+    fn an_nbsp_followed_by_several_spaces_keeps_the_nbsp() {
+        let text = "ab\u{A0}  cd";
+        let lines: Vec<&str> = break_lines(text, 3, 3)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(lines, ["ab\u{A0}", "cd"]);
+    }
+
+    #[test]
+    fn trim_breaking_end_trims_whitespace_but_not_nbsp() {
+        assert_eq!(trim_breaking_end("ab \t\n"), "ab");
+        assert_eq!(trim_breaking_end("ab\u{A0}"), "ab\u{A0}");
+        assert_eq!(trim_breaking_end("ab\u{A0} "), "ab\u{A0}");
+        assert_eq!(trim_breaking_end(" \u{A0} "), " \u{A0}");
+        assert_eq!(trim_breaking_end(""), "");
     }
 
     #[test]

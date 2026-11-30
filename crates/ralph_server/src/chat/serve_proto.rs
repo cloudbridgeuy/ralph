@@ -379,6 +379,7 @@ mod tests {
     use ralph_core::program_status::{Kind, State};
     use ralph_core::turn_event::Wait;
     use ralph_core::worker::ReportKind;
+    use ralph_core::workers_view::RowState;
 
     fn bash_result(content: String) -> OutputBlock {
         OutputBlock::tool_result(
@@ -574,7 +575,7 @@ mod tests {
     fn worker(id: &str, state: WorkerActivity) -> WorkerState {
         WorkerState {
             id: id.into(),
-            state,
+            state: RowState::Live(state),
         }
     }
 

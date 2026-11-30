@@ -1,5 +1,6 @@
 use super::*;
-use crate::worker::Sender;
+use crate::chat_status::RunningWorker;
+use crate::worker::{ChildState, Sender, WorkerId};
 use std::collections::HashSet;
 
 fn replying(allowed: bool) -> RunFile {
@@ -81,6 +82,20 @@ fn an_answer_the_plan_does_not_allow_still_stops_the_run() {
         },
     );
     assert!(is_flagged(&ticked.next), "{:?}", ticked.next);
+}
+
+#[test]
+fn a_server_notice_naming_the_held_worker_fails_the_step() {
+    let file = replying(false);
+    let drained = [worker_report("server:E1,E2", "check")];
+    let ticked = tick(
+        &held(&file),
+        &Ended {
+            drained: &drained,
+            ..ended(&file)
+        },
+    );
+    assert_eq!(ticked.next, Next::Stop(StopReason::Unmet { step: 1 }));
 }
 
 #[test]
@@ -186,6 +201,23 @@ fn a_resumed_worker_step_with_a_known_or_running_worker_holds_and_does_not_resen
         );
         assert_eq!(started.met, None);
     }
+}
+
+#[test]
+fn a_resumed_worker_step_whose_worker_exited_does_not_hold_on_it() {
+    let running = [
+        RunningWorker {
+            child: ChildState::Exited,
+            ..RunningWorker::headless(WorkerId::parse("E1").unwrap(), HarnessId::Claude)
+        },
+        RunningWorker::headless(WorkerId::parse("X9").unwrap(), HarnessId::Claude),
+    ];
+    let seen = Seen {
+        last: &HashMap::new(),
+        running: &running,
+    };
+    let started = start_run(&stopped_on(1), &seen, TRUST).unwrap();
+    assert!(matches!(started.next, Next::Send(_)), "{:?}", started.next);
 }
 
 #[test]

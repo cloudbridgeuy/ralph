@@ -1,7 +1,7 @@
 use super::remote::{pr_cell, pr_detail, ticket_detail};
 use super::{
-    block, cell_text, cut, lines_text, row_lines, spans_text, title, Remote, WorkerDetail,
-    WorkerRow, REPORT_LIMIT,
+    block, cell_text, cut, lines_text, row_lines, spans_text, title, Remote, RowState,
+    WorkerDetail, WorkerRow, REPORT_LIMIT,
 };
 use crate::inbox::age;
 use chrono::{DateTime, Utc};
@@ -52,7 +52,8 @@ pub fn detail_view(detail: &WorkerDetail, now: DateTime<Utc>, width: usize) -> S
     if !detail.markers.is_empty() {
         lines.push(("markers", cell_text(detail.markers.join(", "))));
     }
-    if let Some(mark) = &detail.heartbeat {
+    let heartbeat = detail.heartbeat.as_ref();
+    if let Some(mark) = heartbeat.filter(|_| row.state != Some(RowState::Gone)) {
         let at = DateTime::from_timestamp(i64::try_from(mark.at).unwrap_or(i64::MAX), 0)
             .map(|at| at.to_rfc3339())
             .unwrap_or_default();
@@ -108,7 +109,9 @@ pub fn detail_view(detail: &WorkerDetail, now: DateTime<Utc>, width: usize) -> S
 #[cfg(test)]
 mod tests {
     use super::super::tests::{line, now, row};
-    use super::super::{ActivityMark, Pr, PrState, Remote, Review, TicketRemote, WorkerDetail};
+    use super::super::{
+        ActivityMark, Pr, PrState, Remote, Review, RowState, TicketRemote, WorkerDetail,
+    };
     use super::*;
     use crate::worker::{ActivityState, StatusLine, Ticket, Tracker};
     use unicode_width::UnicodeWidthStr;
@@ -260,6 +263,24 @@ mod tests {
             history: vec![],
             reports: vec![],
         }
+    }
+
+    #[test]
+    fn detail_of_a_gone_worker_does_not_call_it_running() {
+        let detail = WorkerDetail {
+            row: WorkerRow {
+                state: Some(RowState::Gone),
+                ..row("GUZ-1")
+            },
+            heartbeat: Some(ActivityMark {
+                at: 1_767_229_200 - 30,
+                state: ActivityState::Running,
+            }),
+            ..bare_detail(None)
+        };
+        let text = detail_view(&detail, now(), 200);
+        assert!(text.contains("GUZ-1 · claude · gone"), "{text}");
+        assert_eq!(text.lines().find(|line| line.contains("running")), None);
     }
 
     #[test]

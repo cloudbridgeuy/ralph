@@ -2,17 +2,18 @@ use crate::chat::monitor::{Monitor, POLL};
 use crate::cursor_owner::saved_workers;
 use crate::warn::warn_if_err;
 use crate::watches::locked;
-use crate::workers::{running_workers, SpawnArgs, Workers};
+use crate::workers::{exit_scope, running_workers, SpawnArgs, Workers};
+use ralph_core::chat_status::{parsed_workers, RunningWorker};
 use ralph_core::schedule::{Task, TaskStatus};
 use ralph_core::schedule_resume::{
-    finish_step, resume_failed_text, ChildState, FinishStep, Message, FINISH_TURN_MESSAGE,
+    finish_step, resume_failed_text, FinishStep, Message, FINISH_TURN_MESSAGE,
 };
 use ralph_core::schedule_worker::{
-    alive_with_starting, chat_report, is_still_running, is_worker_task, plan_worker_tick,
-    start_failure_text, timed_out_text, vanished_text, worker_brief, worker_deadline, worker_id,
-    WorkerEnd, WorkerFire, SCHEDULED_HARNESS,
+    chat_report, is_still_running, is_worker_task, plan_worker_tick, start_failure_text,
+    timed_out_text, vanished_text, worker_brief, worker_deadline, worker_id, EndInput, WorkerEnd,
+    WorkerFire, SCHEDULED_HARNESS,
 };
-use ralph_core::worker::{gone_path, TargetRequest, Worker, WorkerId};
+use ralph_core::worker::{AgentProcess, ChildState, Ownership, TargetRequest, Worker, WorkerId};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -35,20 +36,10 @@ impl Drop for Starting {
     }
 }
 
-fn alive_worker_ids(store_dir: &Path) -> Vec<String> {
-    running_workers(store_dir)
-        .into_iter()
-        .map(|worker| worker.id)
-        .collect()
-}
-
 pub fn stored_workers(store_dir: &Path) -> Vec<Worker> {
-    running_workers(store_dir)
+    parsed_workers(running_workers(store_dir))
         .into_iter()
-        .filter_map(|worker| {
-            let id = WorkerId::parse(&worker.id).ok()?;
-            Some(Worker::running(id, worker.kind))
-        })
+        .map(|worker| Worker::running(worker.id, worker.kind))
         .chain(saved_workers(store_dir))
         .collect()
 }
@@ -63,15 +54,25 @@ pub fn tick_workers(monitor: &Monitor, starts: &mut Vec<std::thread::JoinHandle<
         .iter()
         .any(|task| is_worker_task(task) && task.status == TaskStatus::Running);
     let running = if any_running {
-        alive_worker_ids(&monitor.store_dir)
+        let running = parsed_workers(running_workers(&monitor.store_dir));
+        monitor
+            .scheduled_reports
+            .ingest(|| monitor.inbox.peek())
+            .ok();
+        running
     } else {
         Vec::new()
     };
-    let held = [starting_ids(monitor), resuming_ids(monitor)].concat();
-    let alive = alive_with_starting(&running, &held);
-    let reports = locked(&monitor.scheduled_reports).clone();
+    let starting = starting_workers(monitor);
+    let reports = monitor.scheduled_reports.snapshot();
     let now = chrono::Utc::now();
-    let plan = plan_worker_tick(&tasks, &reports, &alive, now, POLL);
+    let input = EndInput {
+        reports: &reports,
+        running: &running,
+        starting: &starting,
+        now,
+    };
+    let plan = plan_worker_tick(&tasks, &input, POLL);
     for (task, end) in &plan.ended {
         end_task(monitor, task, end, now);
     }
@@ -90,7 +91,19 @@ fn resuming_ids(monitor: &Monitor) -> Vec<String> {
         .collect()
 }
 
-fn finish_lost_turns(monitor: &Monitor, running: &[String], now: chrono::DateTime<chrono::Utc>) {
+fn starting_workers(monitor: &Monitor) -> Vec<WorkerId> {
+    starting_ids(monitor)
+        .into_iter()
+        .chain(resuming_ids(monitor))
+        .filter_map(|task| WorkerId::parse(&worker_id(&task)).ok())
+        .collect()
+}
+
+fn finish_lost_turns(
+    monitor: &Monitor,
+    running: &[RunningWorker],
+    now: chrono::DateTime<chrono::Utc>,
+) {
     let tasks = monitor.schedule.load_all();
     locked(&monitor.resuming).retain_mut(|turn| {
         let Some(task) = tasks
@@ -100,10 +113,16 @@ fn finish_lost_turns(monitor: &Monitor, running: &[String], now: chrono::DateTim
             return false;
         };
         let worker = worker_id(&task.id);
-        let child = ChildState::observed(
-            running.contains(&worker),
-            gone_path(&monitor.store_dir, &worker).exists(),
-        );
+        let held = running
+            .iter()
+            .any(|held| held.id.as_str() == worker && held.is_live());
+        let ownership = if held {
+            Ownership::Held
+        } else {
+            Ownership::Unheld
+        };
+        let exit = exit_scope(&monitor.store_dir, &worker);
+        let child = ChildState::observed(ownership, exit.as_ref(), AgentProcess::Unknown);
         match finish_step(turn, child, now) {
             FinishStep::Wait => return true,
             FinishStep::Send => match monitor.workers.nudge(&worker, FINISH_TURN_MESSAGE) {
@@ -239,7 +258,7 @@ fn start_task(
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::chat) mod tests {
     use super::*;
     use crate::chat::check::CheckState;
     use crate::chat::keepalive::Stamp;
@@ -254,12 +273,12 @@ mod tests {
     use ralph_core::program_status::Phase;
     use ralph_core::schedule::TaskKind;
     use ralph_core::schedule_resume::LostTurn;
-    use ralph_core::worker::{ClaudeMode, SessionRef};
+    use ralph_core::worker::{gone_path, ClaudeMode, SessionRef};
     use std::collections::{HashMap, HashSet};
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
 
-    fn monitor(dir: &Path) -> Monitor {
+    pub(in crate::chat) fn monitor(dir: &Path) -> Monitor {
         let inbox = Arc::new(Inbox::new(dir.join("inbox")));
         let store = Store::new(dir.to_path_buf());
         Monitor {
@@ -287,7 +306,7 @@ mod tests {
             fresh: Mutex::new((Vec::new(), 0)),
             starting: Arc::default(),
             resuming: Mutex::new(Vec::new()),
-            scheduled_reports: Mutex::new(Vec::new()),
+            scheduled_reports: Default::default(),
             warned: Mutex::new(HashSet::new()),
             unrecorded: Mutex::new(HashSet::new()),
             live: Arc::new(AtomicBool::new(false)),
