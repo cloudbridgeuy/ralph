@@ -5,6 +5,7 @@ mod common;
 use common::{Host, Reply, TestServer};
 
 const APP_JS: &str = include_str!("../assets/app.js");
+const THREADS_JS: &str = include_str!("../assets/threads.js");
 
 const CSP: &str = "default-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -612,4 +613,58 @@ fn the_at_cell_and_the_tree_time_carry_the_at_class() {
     assert!(row.contains(r#"{ class: "at", title: entry.at }"#));
     let cell = function_body(&body, "function summaryCell(");
     assert!(cell.contains(r#"{ class: "at", title: at }"#));
+}
+
+fn th_calls(source: &str) -> Vec<String> {
+    let mut calls = Vec::new();
+    let mut rest = source;
+    while let Some(at) = rest.find("el(\"th\"") {
+        let call = &rest[at..];
+        let mut depth = 0usize;
+        let mut end = call.len();
+        for (index, ch) in call.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = index + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        calls.push(call[..end].to_string());
+        rest = &call[end..];
+    }
+    calls
+}
+
+fn has_col_scope(call: &str) -> bool {
+    let compact: String = call.chars().filter(|ch| !ch.is_whitespace()).collect();
+    compact.contains(r#"scope:"col""#)
+}
+
+#[test]
+fn th_calls_are_found_whole_even_when_nested_or_reformatted() {
+    let source = "a(el(\"th\", f(x), { scope: \"col\" })); el(\"th\",\n  y)";
+    let calls = th_calls(source);
+    assert_eq!(calls.len(), 2);
+    assert!(has_col_scope(&calls[0]));
+    assert!(!has_col_scope(&calls[1]));
+    assert!(th_calls("el(\"td\", x)").is_empty());
+}
+
+#[test]
+fn every_script_built_th_scopes_its_column() {
+    for (name, source) in [("app.js", APP_JS), ("threads.js", THREADS_JS)] {
+        let calls = th_calls(source);
+        assert!(!calls.is_empty(), "{name} builds no th");
+        for call in calls {
+            assert!(has_col_scope(&call), "{name} th lacks scope col: {call}");
+        }
+    }
+    assert_eq!(th_calls(APP_JS).len(), 2);
+    assert_eq!(th_calls(THREADS_JS).len(), 1);
 }
