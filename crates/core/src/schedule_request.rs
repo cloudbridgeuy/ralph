@@ -57,6 +57,7 @@ impl ScheduleRequest {
             timeout_secs: self.timeout_secs,
             status: TaskStatus::Proposed,
             late: false,
+            started: None,
             deadline: None,
             repeat: self.repeat,
         })

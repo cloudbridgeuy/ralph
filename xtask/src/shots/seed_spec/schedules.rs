@@ -55,6 +55,7 @@ fn pending(name: &str, kind: TaskKind, offset: i64) -> Task {
         timeout_secs: None,
         status: TaskStatus::Pending,
         late: false,
+        started: None,
         deadline: None,
         repeat: None,
     }

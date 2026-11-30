@@ -37,6 +37,8 @@ pub struct Task {
     pub status: TaskStatus,
     pub late: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<crate::schedule_worker::RunStart>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<crate::schedule_repeat::Repeat>,
@@ -170,6 +172,7 @@ pub fn plan_restore(tasks: Vec<Task>, now: DateTime<Utc>, workers: &[Worker]) ->
             TaskStatus::Running => Task {
                 status: TaskStatus::Pending,
                 late: task.late || task.at < now,
+                started: None,
                 deadline: None,
                 ..task
             },
@@ -360,6 +363,7 @@ mod tests {
             timeout_secs: None,
             status,
             late: false,
+            started: None,
             deadline: None,
             repeat: None,
         }

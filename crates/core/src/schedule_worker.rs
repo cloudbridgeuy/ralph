@@ -7,6 +7,7 @@ use crate::worker::{
     Attention, HarnessId, Report, ReportKind, SenderError, WatchId, WorkerId, WorkerIdError,
 };
 use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, Utc};
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 pub const WORKER_ID_PREFIX: &str = "sched-";
@@ -115,6 +116,26 @@ fn timeout_of(task: &Task) -> ChronoDuration {
 
 pub fn worker_deadline(task: &Task, now: DateTime<Utc>) -> DateTime<Utc> {
     now.checked_add_signed(timeout_of(task)).unwrap_or(now)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RunStart(DateTime<Utc>);
+
+impl RunStart {
+    pub fn at(time: DateTime<Utc>) -> Self {
+        Self(time)
+    }
+}
+
+pub fn begin_run(task: &Task, late: bool, now: DateTime<Utc>) -> Task {
+    Task {
+        status: TaskStatus::Running,
+        late,
+        started: Some(RunStart::at(now)),
+        deadline: Some(worker_deadline(task, now)),
+        ..task.clone()
+    }
 }
 
 fn started_at(task: &Task) -> DateTime<Utc> {

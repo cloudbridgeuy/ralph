@@ -219,6 +219,7 @@ mod tests {
                 timeout_secs: None,
                 status: TaskStatus::Proposed,
                 late: false,
+                started: None,
                 deadline: None,
                 repeat: None,
             })

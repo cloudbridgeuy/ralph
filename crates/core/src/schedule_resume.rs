@@ -136,6 +136,7 @@ mod tests {
             timeout_secs: Some(3600),
             status,
             late: false,
+            started: None,
             deadline: Some(started() + Duration::seconds(3600)),
             repeat: Some(Repeat::Every { every_secs: 86400 }),
         }

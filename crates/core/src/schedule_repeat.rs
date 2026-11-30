@@ -190,6 +190,7 @@ pub fn plan_rearm<Tz: TimeZone>(task: &Task, now: DateTime<Utc>, zone: &Tz) -> O
         status: TaskStatus::Pending,
         at,
         late: false,
+        started: None,
         deadline: None,
         ..task.clone()
     })
@@ -300,6 +301,7 @@ mod tests {
             timeout_secs: None,
             status: TaskStatus::Proposed,
             late: false,
+            started: None,
             deadline: None,
             repeat,
         }
@@ -411,6 +413,7 @@ mod tests {
             timeout_secs: None,
             status: TaskStatus::Pending,
             late: false,
+            started: None,
             deadline: None,
             repeat,
         }
@@ -727,6 +730,7 @@ mod tests {
             timeout_secs: None,
             status,
             late: false,
+            started: None,
             deadline: None,
             repeat,
         }

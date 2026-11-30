@@ -1,4 +1,6 @@
 use super::*;
+use crate::schedule::plan_restore;
+use crate::schedule_repeat::{plan_rearm, Repeat};
 use crate::worker::{ChildState, WorkerId};
 
 #[test]
@@ -23,6 +25,7 @@ fn worker(id: &str, at: &str, status: TaskStatus) -> Task {
         timeout_secs: Some(3600),
         status,
         late: false,
+        started: None,
         deadline: None,
         repeat: None,
     }
@@ -442,4 +445,45 @@ fn a_reply_to_a_scheduled_worker_is_refused_while_its_record_exists() {
     assert_eq!(reply_refusal("sched-b", &tasks), None);
     assert_eq!(reply_refusal("sched-a", &[]), None);
     assert_eq!(reply_refusal("a", &tasks), None);
+}
+
+#[test]
+fn a_new_run_stores_its_start_and_deadline() {
+    let row = worker("a", "2026-01-01T09:00:00Z", TaskStatus::Pending);
+    let now = utc("2026-01-01T09:05:00Z");
+    let run = begin_run(&row, false, now);
+    assert_eq!(run.status, TaskStatus::Running);
+    assert_eq!(run.started, Some(RunStart::at(now)));
+    assert_eq!(run.deadline, Some(utc("2026-01-01T10:05:00Z")));
+}
+
+#[test]
+fn a_rearmed_row_has_no_run_start() {
+    let row = Task {
+        repeat: Some(Repeat::Every { every_secs: 86400 }),
+        ..worker("a", "2026-01-01T09:00:00Z", TaskStatus::Pending)
+    };
+    let now = utc("2026-01-01T09:05:00Z");
+    let run = begin_run(&row, false, now);
+    assert_eq!(plan_rearm(&run, now, &Utc).unwrap().started, None);
+}
+
+#[test]
+fn a_requeued_row_has_no_run_start() {
+    let now = utc("2026-01-01T09:05:00Z");
+    let run = begin_run(
+        &worker("a", "2026-01-01T09:00:00Z", TaskStatus::Pending),
+        false,
+        now,
+    );
+    assert_eq!(plan_restore(vec![run], now, &[])[0].started, None);
+}
+
+#[test]
+fn a_row_without_a_start_loads_and_saves_without_the_key() {
+    let text = r#"{"id":"a","kind":"worker","brief":"do it","follow_up":null,"at":"2026-01-01T09:00:00Z","timeout_secs":3600,"status":"running","late":false,"deadline":"2026-01-01T10:00:00Z"}"#;
+    let task: Task = serde_json::from_str(text).unwrap();
+    assert_eq!(task.started, None);
+    let json = serde_json::to_string(&task).unwrap();
+    assert!(!json.contains("started"));
 }

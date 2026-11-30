@@ -37,6 +37,7 @@ fn task(id: &str, kind: TaskKind, at: &str, status: TaskStatus) -> Task {
         timeout_secs: None,
         status,
         late: false,
+        started: None,
         deadline: None,
         repeat: None,
     }

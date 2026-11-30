@@ -272,6 +272,7 @@ mod tests {
             timeout_secs: None,
             status,
             late,
+            started: None,
             deadline: None,
             repeat: None,
         }

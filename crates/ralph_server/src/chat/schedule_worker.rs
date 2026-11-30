@@ -9,9 +9,9 @@ use ralph_core::schedule_resume::{
     finish_step, resume_failed_text, FinishStep, Message, FINISH_TURN_MESSAGE,
 };
 use ralph_core::schedule_worker::{
-    chat_report, is_still_running, is_worker_task, plan_worker_tick, start_failure_text,
-    timed_out_text, vanished_text, worker_brief, worker_deadline, worker_id, EndInput, WorkerEnd,
-    WorkerFire, SCHEDULED_HARNESS,
+    begin_run, chat_report, is_still_running, is_worker_task, plan_worker_tick, start_failure_text,
+    timed_out_text, vanished_text, worker_brief, worker_id, EndInput, WorkerEnd, WorkerFire,
+    SCHEDULED_HARNESS,
 };
 use ralph_core::worker::{AgentProcess, ChildState, Ownership, TargetRequest, Worker, WorkerId};
 use std::path::Path;
@@ -199,12 +199,7 @@ fn start_task(
     if crate::schedule_rearm::refuse_open_branch(monitor, fire.task, now) {
         return None;
     }
-    let task = Task {
-        status: TaskStatus::Running,
-        late: fire.late,
-        deadline: Some(worker_deadline(fire.task, now)),
-        ..fire.task.clone()
-    };
+    let task = begin_run(fire.task, fire.late, now);
     let offset = *chrono::Local::now().offset();
     let brief = worker_brief(&task, now, offset)?;
     if let Err(error) = monitor.schedule.save(&task) {
@@ -349,6 +344,7 @@ pub(in crate::chat) mod tests {
             timeout_secs: Some(3600),
             status: TaskStatus::Running,
             late: false,
+            started: None,
             deadline: None,
             repeat: None,
         };

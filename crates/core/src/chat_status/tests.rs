@@ -465,6 +465,7 @@ fn schedule_states_list_armed_and_running_tasks_by_time_in_local_hours() {
         timeout_secs: None,
         status,
         late: false,
+        started: None,
         deadline: None,
         repeat: None,
     };
@@ -506,6 +507,7 @@ fn schedule_states_mark_tasks_due_on_a_later_local_day() {
         timeout_secs: None,
         status: TaskStatus::Pending,
         late: false,
+        started: None,
         deadline: None,
         repeat: None,
     };

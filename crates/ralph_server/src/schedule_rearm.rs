@@ -140,6 +140,7 @@ mod tests {
             timeout_secs: None,
             status: TaskStatus::Running,
             late: true,
+            started: None,
             deadline: Some(Utc::now()),
             repeat,
         }

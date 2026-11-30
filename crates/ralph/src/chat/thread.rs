@@ -794,6 +794,7 @@ mod tests {
                 timeout_secs: None,
                 status: TaskStatus::Pending,
                 late: false,
+                started: None,
                 deadline: None,
                 repeat: None,
             })
