@@ -174,11 +174,21 @@ fn hard_cut(text: &str, start: usize, limit: usize) -> usize {
         }
         used += ch.width().unwrap_or(0);
         if used > limit {
-            return start + taken_end.unwrap_or(index + ch.len_utf8());
+            return start + taken_end.unwrap_or_else(|| closing_run_end(text, start, index, ch));
         }
         taken_end = Some(index + ch.len_utf8());
     }
     text.len()
+}
+
+fn closing_run_end(text: &str, start: usize, index: usize, ch: char) -> usize {
+    let after = index + ch.len_utf8();
+    let closing: usize = text[start + after..]
+        .chars()
+        .take_while(|&next| is_closing_marker(next))
+        .map(char::len_utf8)
+        .sum();
+    after + closing
 }
 
 fn columns(text: &str) -> usize {
@@ -371,6 +381,23 @@ mod tests {
         assert_eq!(
             hard_cut("a\u{FDD0}\u{FDD6}\u{FDD1}bc", 0, 1),
             "a\u{FDD0}\u{FDD6}".len()
+        );
+    }
+
+    #[test]
+    fn closing_markers_stay_with_an_over_wide_first_char() {
+        let text = "日\u{FDD0}x";
+        assert_eq!(hard_cut(text, 0, 1), "日\u{FDD0}".len());
+        let text = "日\u{FDD0}";
+        let lines: Vec<&str> = break_lines(text, 1, 1)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.chars().any(|ch| !is_marker(ch))),
+            "{lines:?}"
         );
     }
 
