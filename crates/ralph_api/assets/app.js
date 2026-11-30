@@ -755,12 +755,11 @@ function drawConfig(main, data) {
   const boxes = [...sections].map(([name, rows]) => {
     const list = el("dl");
     rows.forEach((row) => {
-      const tone = row.source === "default" ? "neutral" : "info";
       const mark = row.redacted
         ? append(el("r-pill", null, { tone: "neutral", shape: "square", variant: "outline" }), el("span", "hidden"))
         : el("span", row.value);
-      const source = append(el("r-pill", null, { tone, shape: "square" }), el("span", row.source));
-      append(list, append(el("div"), el("dt", row.key), append(el("dd"), mark, document.createTextNode(" "), source)));
+      const source = el("dd", row.source, { class: row.source === "default" ? "src" : "src own" });
+      append(list, append(el("div"), el("dt", row.key), append(el("dd"), mark), source));
     });
     const box = el("r-box", null, { shape: "square" });
     return append(

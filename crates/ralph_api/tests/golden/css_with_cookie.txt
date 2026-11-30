@@ -350,6 +350,10 @@ r-kv dd.src {
   white-space: nowrap;
 }
 
+r-kv dd.src.own {
+  color: var(--r-ink);
+}
+
 r-kv dd.src.set {
   color: var(--r-muted);
   font-weight: 500;
