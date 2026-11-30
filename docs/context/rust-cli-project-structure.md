@@ -57,15 +57,13 @@ Local patch in `vendor/tiny_http`: `Timeouts.header` sets a total deadline for t
 
 Local patch in `vendor/tiny_http`: `Request::respond_and_close(response, after_write)` writes and flushes the response, then shuts down both directions of the socket. The body drain then reads end of file at once, and the client thread ends the connection. `respond` and `respond_then` do not change. Risk: if the client is still sending, the close can send a TCP reset, and the client may see the reset instead of the response (GUZ-1851).
 
-Local patch in `vendor/tiny_http`: a failed socket clone drops the connection and logs a warning. It does not panic. Each plain connection uses 3 file descriptors. Every accept error waits 50 ms and retries until close. The log is throttled: it shows the first error of a streak and every 100th. A failed `set_timeouts` or socket clone after accept drops only that connection. The clone-failure warning is throttled in the same way, with its own streak that resets on the next good connection (GUZ-1918, GUZ-1930).
+Local patch in `vendor/tiny_http`: a failed socket clone drops the connection and logs a warning. It does not panic. Each plain connection uses 3 file descriptors. Every accept error waits 50 ms and retries until close. The log is throttled: it shows the first error of a streak and every 100th. A failed `set_timeouts` or socket clone after accept drops only that connection. A failed `set_timeouts` still logs one warning per connection, with no limit (GUZ-1918).
 
 Local patch in `vendor/tiny_http`: `Request::respond_then` writes and flushes the response, then runs a caller hook, and only then drops the request, which drains the unread body. `respond` calls it with a no-op hook. The hook runs on a write error too (GUZ-1851).
 
-Local patch in `vendor/tiny_http`: the clone-failure log uses the pure `record_failure`. It shows the first failure of a streak and every 100th, so a flood of bad connections cannot flood the log (GUZ-1930).
+Local patch in `vendor/tiny_http`: the accept-error log and the clone-failure log both use the pure `record_failure`. Each has its own streak. The clone-failure streak resets on the next good connection. A streak logs its first failure and every 100th. The streak wraps from `u32::MAX` to 1, so the log never goes silent (GUZ-1930).
 
-Local patch in `vendor/tiny_http`: the failure streak wraps from `u32::MAX` to 1 instead of staying at the maximum, so the log never goes silent (GUZ-1930).
-
-Local patch in `vendor/tiny_http`: a dropped notify channel does not panic. `NotifyOnDrop`, `Request` drop and the HTTPS loop ignore a failed send or receive, and the loop ends on a failed receive (GUZ-1930).
+Local patch in `vendor/tiny_http`: a dropped notify channel does not panic. `NotifyOnDrop` and `Request` drop ignore a failed send. The HTTPS loop ends on a failed receive (GUZ-1930).
 
 ## Two-Crate Architecture (Functional Core - Imperative Shell)
 
