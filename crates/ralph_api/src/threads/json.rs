@@ -1,16 +1,25 @@
 use crate::render::graph_svg;
 use crate::threads::cells::{lane_cells, Lane};
 use chrono::{DateTime, SecondsFormat, Utc};
+use ralph_core::chat_thread::AutoMode;
 use ralph_core::chat_thread_log::Tombstone;
 use ralph_core::chat_thread_table::{ago, ThreadRow, ThreadState};
-use ralph_server::chat::memory::ThreadsSnapshot;
+use ralph_server::chat::memory::{ThreadMark, ThreadsSnapshot};
 use serde_json::{json, Value};
 
-fn state_name(state: &ThreadState) -> &'static str {
+fn state_name(state: &ThreadState, mark: ThreadMark) -> &'static str {
     match state {
+        ThreadState::Open if mark.closed => "closed",
         ThreadState::Open => "open",
         ThreadState::Parked(_) => "parked",
         ThreadState::Merged(_) => "merged",
+    }
+}
+
+fn auto_name(auto: AutoMode) -> &'static str {
+    match auto {
+        AutoMode::Merge => "merge",
+        AutoMode::Drop => "drop",
     }
 }
 
@@ -30,11 +39,12 @@ fn created_text(created: &str) -> String {
         .unwrap_or_else(|_| created.to_string())
 }
 
-fn thread_row(row: &ThreadRow, now: DateTime<Utc>, last: bool) -> Value {
+fn thread_row(row: &ThreadRow, mark: ThreadMark, now: DateTime<Utc>, last: bool) -> Value {
     json!({
         "kind": "thread",
         "name": row.name,
-        "state": state_name(&row.state),
+        "state": state_name(&row.state, mark),
+        "auto": mark.auto.map(auto_name),
         "age": state_age(&row.state, now),
         "base": row.base,
         "created": created_text(&row.created),
@@ -100,11 +110,10 @@ pub(crate) fn threads_body(store: &str, snapshot: &ThreadsSnapshot, now: DateTim
     let dropped = dropped_in_name_order(&snapshot.tombstones);
     let total = 1 + snapshot.rows.len() + dropped.len();
     let is_last = |index: usize| index + 1 == total;
-    let threads = snapshot
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(index, row)| thread_row(row, now, is_last(index + 1)));
+    let threads = snapshot.rows.iter().enumerate().map(|(index, row)| {
+        let mark = snapshot.marks.get(&row.name).copied().unwrap_or_default();
+        thread_row(row, mark, now, is_last(index + 1))
+    });
     let tombstones = dropped
         .into_iter()
         .enumerate()
@@ -120,6 +129,7 @@ pub(crate) fn threads_body(store: &str, snapshot: &ThreadsSnapshot, now: DateTim
 mod tests {
     use super::*;
     use crate::render::golden::assert_golden_in;
+    use std::collections::BTreeMap;
 
     fn now() -> DateTime<Utc> {
         DateTime::parse_from_rfc3339("2026-01-07T00:00:00Z")
@@ -163,6 +173,7 @@ mod tests {
                     "2026-01-04T00:00:00Z",
                 ),
             ],
+            marks: BTreeMap::new(),
             head_messages: 4,
             tombstones: vec![Tombstone {
                 name: "old-idea".to_string(),
@@ -184,6 +195,7 @@ mod tests {
         let offset = row("offset", ThreadState::Open, 1, "2026-01-02T05:04:05+02:00");
         let snapshot = ThreadsSnapshot {
             rows: vec![real, offset],
+            marks: BTreeMap::new(),
             head_messages: 1,
             tombstones: vec![],
         };
@@ -197,6 +209,7 @@ mod tests {
         let odd = row("odd", ThreadState::Open, 1, "yesterday-ish");
         let snapshot = ThreadsSnapshot {
             rows: vec![odd],
+            marks: BTreeMap::new(),
             head_messages: 1,
             tombstones: vec![],
         };
@@ -207,6 +220,7 @@ mod tests {
     fn empty() -> ThreadsSnapshot {
         ThreadsSnapshot {
             rows: vec![],
+            marks: BTreeMap::new(),
             head_messages: 0,
             tombstones: vec![],
         }
@@ -413,5 +427,97 @@ mod tests {
         let body = threads_body("chat", &fixture(), now());
         assert_eq!(rows(&body)[1]["age"], Value::Null);
         assert_eq!(rows(&body)[2]["age"], "4d ago");
+    }
+
+    fn marked(name: &str, state: ThreadState, mark: ThreadMark) -> ThreadsSnapshot {
+        ThreadsSnapshot {
+            rows: vec![row(name, state, 1, "2026-01-02T00:00:00Z")],
+            marks: BTreeMap::from([(name.to_string(), mark)]),
+            head_messages: 1,
+            tombstones: vec![],
+        }
+    }
+
+    fn closed_mark() -> ThreadMark {
+        ThreadMark {
+            closed: true,
+            auto: None,
+        }
+    }
+
+    fn auto_mark(auto: ralph_core::chat_thread::AutoMode) -> ThreadMark {
+        ThreadMark {
+            closed: false,
+            auto: Some(auto),
+        }
+    }
+
+    #[test]
+    fn a_closed_open_thread_has_state_closed() {
+        let snapshot = marked("shut", ThreadState::Open, closed_mark());
+        let body = threads_body("chat", &snapshot, now());
+        assert_eq!(rows(&body)[1]["state"], "closed");
+        assert_eq!(rows(&body)[1]["age"], Value::Null);
+    }
+
+    #[test]
+    fn a_closed_thread_keeps_the_open_lane_graph() {
+        let snapshot = marked("shut", ThreadState::Open, closed_mark());
+        let body = threads_body("chat", &snapshot, now());
+        let expected = graph_svg(&lane_cells(Lane::Open, true));
+        assert_eq!(rows(&body)[1]["svg"], expected.as_str());
+    }
+
+    #[test]
+    fn a_closed_flag_does_not_hide_a_parked_or_merged_state() {
+        let at = "2026-01-03T00:00:00Z".to_string();
+        let parked = marked("p", ThreadState::Parked(at.clone()), closed_mark());
+        let merged = marked("m", ThreadState::Merged(at), closed_mark());
+        assert_eq!(
+            rows(&threads_body("chat", &parked, now()))[1]["state"],
+            "parked"
+        );
+        assert_eq!(
+            rows(&threads_body("chat", &merged, now()))[1]["state"],
+            "merged"
+        );
+    }
+
+    #[test]
+    fn an_auto_thread_stays_open_and_carries_its_mode() {
+        for (mode, word) in [
+            (ralph_core::chat_thread::AutoMode::Merge, "merge"),
+            (ralph_core::chat_thread::AutoMode::Drop, "drop"),
+        ] {
+            let snapshot = marked("auto-one", ThreadState::Open, auto_mark(mode));
+            let body = threads_body("chat", &snapshot, now());
+            assert_eq!(rows(&body)[1]["state"], "open");
+            assert_eq!(rows(&body)[1]["auto"], word);
+        }
+    }
+
+    #[test]
+    fn a_closed_auto_thread_has_state_closed_and_its_mode() {
+        let mark = ThreadMark {
+            closed: true,
+            auto: Some(ralph_core::chat_thread::AutoMode::Merge),
+        };
+        let snapshot = marked("both", ThreadState::Open, mark);
+        let body = threads_body("chat", &snapshot, now());
+        assert_eq!(rows(&body)[1]["state"], "closed");
+        assert_eq!(rows(&body)[1]["auto"], "merge");
+    }
+
+    #[test]
+    fn unmarked_rows_have_a_null_auto_and_keep_their_states() {
+        let body = threads_body("chat", &fixture(), now());
+        let states: Vec<&str> = rows(&body)
+            .iter()
+            .map(|row| row["state"].as_str().unwrap())
+            .collect();
+        assert_eq!(states, ["head", "open", "parked", "merged", "dropped"]);
+        for index in 1..=3 {
+            assert_eq!(rows(&body)[index]["auto"], Value::Null, "row {index}");
+        }
     }
 }

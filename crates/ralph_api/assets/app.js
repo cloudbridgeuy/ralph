@@ -402,7 +402,7 @@ function setExpanded(item, expanded) {
 }
 
 async function fillRendered(row, markdown, retried) {
-  const stop = delayedSpinner(row, "Loading text");
+  const stop = delayedSpinner(row, "Loading text\u2026");
   try {
     setRendered(row, (await renderMarkdown(markdown)).html);
     if (retried) {
@@ -451,7 +451,7 @@ async function openNode(item, ctx, retried) {
   const level = Number(item.getAttribute("aria-level")) + 1;
   const total = Number(item.closest("r-tree").dataset.total);
   const mine = generation;
-  const stop = delayedSpinner(group, "Loading entries");
+  const stop = delayedSpinner(group, "Loading entries\u2026");
   try {
     const zoom = await getJson("/api/memory", { thread: ctx.thread, node: item.dataset.node });
     stop();
@@ -613,7 +613,7 @@ function entryRow(entry, current) {
 }
 
 function entriesTable(page) {
-  const head = append(el("tr"), ...ENTRY_COLUMNS.map((name) => el("th", name, name === "#" ? { class: "num" } : {})));
+  const head = append(el("tr"), ...ENTRY_COLUMNS.map((name) => el("th", name, { scope: "col", ...(name === "#" ? { class: "num" } : {}) })));
   const body = el("tbody");
   if (page.items.length === 0) {
     append(body, stateRow(ENTRY_COLUMNS.length, emptyState("no entries in this page", true)));
@@ -692,7 +692,7 @@ async function selectNode(list, item, screen, retried) {
   const state = { thread: screen.ctx.thread, node: item.dataset.node, after: null };
   history.replaceState(null, "", buildHash(state));
   const mine = ++detailGeneration;
-  const stop = delayedSpinner(screen.pane, "Loading detail");
+  const stop = delayedSpinner(screen.pane, "Loading detail\u2026");
   try {
     const detail = await loadDetail(state, screen.roots);
     if (mine !== detailGeneration) return;
@@ -841,7 +841,7 @@ function listFailure(name, error, retry) {
 }
 
 function listTable(spec, rows) {
-  const head = append(el("tr"), ...spec.columns.map((name) => el("th", name)));
+  const head = append(el("tr"), ...spec.columns.map((name) => el("th", name, { scope: "col" })));
   const body = el("tbody");
   rows.forEach((row) => {
     const cells = spec.cells(row).map((cell) => append(el("td"), typeof cell === "string" ? document.createTextNode(cell) : cell));
@@ -881,7 +881,7 @@ async function show(refocus) {
   if (state.route === THREADS_ROUTE) return showThreads(main, mine, refocus);
   const config = state.route === "/config";
   const list = LISTS[state.route];
-  const stop = delayedSpinner(main, list ? "Loading " + list.name.toLowerCase() : config ? "Loading config" : "Loading memory");
+  const stop = delayedSpinner(main, list ? "Loading " + list.name.toLowerCase() + "\u2026" : config ? "Loading config\u2026" : "Loading memory\u2026");
   try {
     const data = await (list ? loadList(list) : config ? loadConfig() : loadMemory(state));
     if (mine !== generation) return;
@@ -901,6 +901,14 @@ async function show(refocus) {
     if (refocus) focusRetry(box);
   }
 }
+
+function onSkip(event) {
+  if (!event.target.closest(".skip")) return;
+  event.preventDefault();
+  focusTarget(document.getElementById("main"));
+}
+
+document.addEventListener("click", onSkip);
 
 window.addEventListener("hashchange", () => show());
 document.addEventListener("keydown", onPagerKey);

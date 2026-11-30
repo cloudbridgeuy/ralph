@@ -262,6 +262,10 @@ impl Command {
                     "switch this chat to main in the same terminal; takes no other arguments; refused in main and under the same limits as /thread switch",
                 ),
                 (
+                    "/thread close [--merge|--drop]",
+                    "close this thread's chat and quit ralph, so main asks to merge or drop it; --merge or --drop (one at most) replaces the stored choice; with no flag the stored choice is kept, else merge; a thread's chat only (in main use /thread merge <name> or /thread drop <name>); not served over --connect; no model call; while a turn runs it waits in the queue",
+                ),
+                (
                     "/thread pull <name>",
                     "move thread <name>'s fork point to the end of main, like ralph thread pull; main's chat only, with no model call; refused when the thread's own chat is open, when the thread is merged or unknown, and inside a thread's chat (run /thread main first); works on a parked thread; the next ralph chat --thread <name> starts with the newer main messages; while a turn runs it runs at once and the new base comes before the reply in flight",
                 ),

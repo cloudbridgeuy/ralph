@@ -202,7 +202,7 @@ fn no_stage_write_can_remove_the_thread_line() {
     let rendered = rendered(dir.path(), &Status::default(), Some(&thread)).unwrap();
     assert_eq!(
         rendered,
-        "Stage:\nthread side: unresolved, end with /thread merge or drop"
+        "Stage:\nthread side: unresolved, end with /thread close --merge|--drop"
     );
 }
 

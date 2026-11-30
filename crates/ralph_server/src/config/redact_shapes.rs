@@ -1,4 +1,5 @@
 mod charset;
+mod formats;
 
 use charset::{FLAG, FONT, PLAIN};
 use serde_json::Value;
@@ -15,6 +16,7 @@ const GRAMMAR_KEY_PREFIXES: [&str; 5] = [
     "wire.prices.",
     "tickets.",
 ];
+const FLAG_SECRET_MARKERS: [&str; 4] = ["key=", "token=", "password=", "secret="];
 const COLOUR_FUNCTIONS: [&str; 4] = ["rgb", "rgba", "hsl", "hsla"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +31,9 @@ pub enum Class {
     Font,
     Flag,
     Number,
+    ModelSlash,
+    ModelAlias,
+    GitRef,
 }
 
 pub fn key_class(key: &str) -> Class {
@@ -40,6 +45,9 @@ pub fn key_class(key: &str) -> Class {
         "web.font" | "mermaid.style.font_family" | "mermaid.style.font_family_mono" => Class::Font,
         "changes.diff_args" => Class::Flag,
         "web.ansi_dark" | "web.ansi_light" => Class::Colour,
+        "opencode.model" => Class::ModelSlash,
+        "claude.model" | "chat.claude.model" => Class::ModelAlias,
+        "chat.worker_base" => Class::GitRef,
         "chat.reset_turns" | "chat.reset_tokens" | "chat.worker_quiet_secs" => Class::Number,
         _ if key == "mermaid.style.config" || key.starts_with("mermaid.style.config.") => {
             Class::Free
@@ -119,11 +127,16 @@ fn string_shape_ok(class: Class, text: &str) -> bool {
         Class::Word => is_word(text),
         Class::Ident => is_ident(text),
         Class::Enum(allowed) => allowed.contains(&text),
-        Class::Free => is_colour(text) || is_word(text) || is_plain_number(text),
+        Class::Free => {
+            is_colour(text) || is_word(text) || is_plain_number(text) || formats::is_datetime(text)
+        }
         Class::Loose => charset::text_ok(PLAIN, text),
         Class::Font => charset::text_ok(FONT, text),
-        Class::Flag => charset::text_ok(FLAG, text),
+        Class::Flag => flag_ok(text),
         Class::Number => false,
+        Class::ModelSlash => formats::is_model_slash(text),
+        Class::ModelAlias => formats::is_model_alias(text),
+        Class::GitRef => formats::is_git_ref(text),
     }
 }
 
@@ -141,6 +154,14 @@ pub fn value_shape_ok(class: Class, value: &Value) -> bool {
     }
 }
 
+pub fn flag_ok(text: &str) -> bool {
+    let lowered = text.to_ascii_lowercase();
+    charset::text_ok(FLAG, text)
+        && !FLAG_SECRET_MARKERS
+            .iter()
+            .any(|marker| lowered.contains(marker))
+}
+
 pub fn key_shape_ok(key: &str) -> bool {
     GRAMMAR_KEY_PREFIXES
         .iter()
@@ -148,64 +169,10 @@ pub fn key_shape_ok(key: &str) -> bool {
         .is_none_or(|rest| !rest.split('.').any(str::is_empty) && is_ident(rest))
 }
 
-fn is_variable_start(c: char) -> bool {
-    c.is_ascii_alphabetic() || c == '_'
-}
-
-fn has_percent_variable(text: &str) -> bool {
-    text.match_indices('%').any(|(index, _)| {
-        let rest = &text[index + 1..];
-        let name_len = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .unwrap_or(rest.len());
-        name_len > 0 && rest.starts_with(is_variable_start) && rest[name_len..].starts_with('%')
-    })
-}
-
-fn has_dollar_variable(text: &str) -> bool {
-    text.match_indices('$').any(|(index, _)| {
-        text[index + 1..]
-            .chars()
-            .next()
-            .is_some_and(|c| is_variable_start(c) || c == '{')
-    })
-}
-
-pub fn text_has_path_shape(text: &str) -> bool {
-    text.contains(['/', '~', '\\']) || has_percent_variable(text) || has_dollar_variable(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn backslash_and_unc_paths_have_a_path_shape() {
-        for text in [r"C:\Users\alice", r"\\host\share", r"a\b", r"C:\x"] {
-            assert!(text_has_path_shape(text), "{text}");
-        }
-    }
-
-    #[test]
-    fn unix_and_drive_slash_paths_have_a_path_shape() {
-        for text in ["/Users/x", "~/notes", "D:/x", "a/b", "~", "a~b"] {
-            assert!(text_has_path_shape(text), "{text}");
-        }
-    }
-
-    #[test]
-    fn env_variable_references_have_a_path_shape() {
-        for text in [
-            "%USERPROFILE%",
-            "%APPDATA%x",
-            "$HOME",
-            "${HOME}",
-            "$HOME_DIR",
-        ] {
-            assert!(text_has_path_shape(text), "{text}");
-        }
-    }
 
     #[test]
     fn key_class_maps_tight_and_loose_fields() {
@@ -223,7 +190,13 @@ mod tests {
         assert_eq!(key_class("tickets.linear"), Class::Ident);
         assert_eq!(key_class("workers.view"), Class::Enum(VIEW_VALUES));
         assert_eq!(key_class("web.font"), Class::Font);
-        assert_eq!(key_class("claude.model"), Class::Loose);
+        assert_eq!(key_class("claude.model"), Class::ModelAlias);
+        assert_eq!(key_class("chat.claude.model"), Class::ModelAlias);
+        assert_eq!(key_class("opencode.model"), Class::ModelSlash);
+        assert_eq!(key_class("chat.worker_base"), Class::GitRef);
+        assert_eq!(key_class("agy.model"), Class::Loose);
+        assert_eq!(key_class("codex.model"), Class::Loose);
+        assert_eq!(key_class("nap.model"), Class::Loose);
         assert_eq!(key_class("chat.reset_turns"), Class::Number);
         assert_eq!(key_class("chat.reset_tokens"), Class::Number);
         assert_eq!(key_class("chat.worker_quiet_secs"), Class::Number);
@@ -370,22 +343,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn plain_text_has_no_path_shape() {
-        for text in [
-            "x:1",
-            "C:foo",
-            "tokyo-night",
-            "claude-opus-4-1-20250805",
-            "50%",
-            "hsl(10, 50%, 50%)",
-            "cost $5",
-            "100%",
-        ] {
-            assert!(!text_has_path_shape(text), "{text}");
-        }
-    }
-
     const GHP: &str = concat!("gh", "p_AbCdEf0123456789AbCdEf0123456789abcd");
     const HEX40: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b";
     const LETTERS40: &str = "QWERTYUIOPASDFGHJKLZXCVBNMQWERTYUIOPASDF";
@@ -471,16 +428,6 @@ mod tests {
     }
 
     #[test]
-    fn a_percent_pair_needs_a_letter_or_underscore_to_start_the_name() {
-        for text in ["%1x%", "100%2a%", "%9%"] {
-            assert!(!text_has_path_shape(text), "{text}");
-        }
-        for text in ["%a1%", "%_x%", "50%PATH%"] {
-            assert!(text_has_path_shape(text), "{text}");
-        }
-    }
-
-    #[test]
     fn a_plain_number_string_has_digits_and_dots_up_to_twelve_characters() {
         assert!(value_shape_ok(Class::Free, &json!("123456789012")));
         assert!(value_shape_ok(Class::Free, &json!("1.5")));
@@ -497,5 +444,35 @@ mod tests {
         assert!(is_name(&forty));
         assert!(!is_name(&format!("{forty}b")));
         assert!(!is_name(&["xyz"; 11].join(" ")));
+    }
+
+    #[test]
+    fn flag_ok_rejects_secret_markers_in_any_case() {
+        for text in [
+            "key=1",
+            "token=1",
+            "password=1",
+            "secret=1",
+            "KEY=qq1",
+            "--Token=abc123",
+            "--PASSWORD=hunter2",
+            "--api-key=zzz9",
+            "--secret=hunter2",
+            "GH_TOKEN=abc",
+        ] {
+            assert!(!flag_ok(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn flag_ok_accepts_ordinary_flags() {
+        for text in ["--color=always", "--stat", "-U3", "monkey", "secrets"] {
+            assert!(flag_ok(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_flag_charset_rejects_at_signs() {
+        assert!(!charset::text_ok(FLAG, "a@b"));
     }
 }

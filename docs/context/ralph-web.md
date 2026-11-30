@@ -163,9 +163,9 @@ The three memory routes read the chat store in `--store` (`thread=main`, the def
 
 `GET /api/threads` takes no parameters. Only `token` is allowed in the query.
 
-- Body: `{store, rows: [{kind, name, state, age, base, created, active, messages, workers, unread, svg}]}`. `store` is the last path component, as in the other routes. There is no paging.
+- Body: `{store, rows: [{kind, name, state, auto, age, base, created, active, messages, workers, unread, svg}]}`. `store` is the last path component, as in the other routes. There is no paging.
 - Row order is the order of the table in `ralph thread ls`: the head row (`kind` `head`, name `main`), then open, parked and merged threads, then dropped threads sorted by name. `ralph thread log` has a different layout (a graph by fork point); this route does not follow it.
-- `kind` is `head`, `thread` or `dropped`. `state` is `head`, `open`, `parked`, `merged` or `dropped`. `age` is the time since the park or merge, and `null` for the other states.
+- `kind` is `head`, `thread` or `dropped`. `state` is `head`, `open`, `closed`, `parked`, `merged` or `dropped`. `closed` is an open thread whose auto turn ended and that waits for a merge or drop; it has the open lane and sorts with the open threads. A thread row has `auto`, the mode `merge` or `drop` of an auto thread, else `null`; the head and dropped rows have no `auto`. The table shows `auto` as a small outline pill after the state pill, and a state the page does not know gets a neutral fallback pill. `age` is the time since the park or merge, and `null` for the other states.
 - The head row has `messages` (the length of the main log) and nulls for `age`, `base`, `created`, `active`, `workers` and `unread`. A dropped row has only `name`, `kind` and `state` and `svg`; the other fields are null.
 - A thread row has `base` (the fork point), `created` (in UTC as `YYYY-MM-DDTHH:MM:SSZ`; a stored value that does not parse is sent as it is), `active` (the time since the last write to its log, or `null`), `messages`, `workers` (running workers) and `unread` (unread inbox reports). The values come from the same readers as `ralph thread ls`: `Store::log_len`, the mtime of `log.jsonl`, `running_workers_in` and `Inbox::unread_count`. `thread_rows` takes one tmux listing for each request and passes it to `running_workers_in` for each thread, with the store of that thread, so the request runs `tmux` once. `running_workers` still serves the other callers: it takes its own listing and calls `running_workers_in`. The code is a second copy of that read in `ralph_server::chat::memory::thread_rows`, and both sort with `sort_rows`.
 - `svg` is one three-cell lane for each row, drawn on the server as an [r-graph](#primitives). Column 0 is `├` on every row except the last. The last row has `╰`, which ends the trunk at the curve. The head row keeps `●`. A dropped row is `├─✕` unless it is the last row.
@@ -185,7 +185,55 @@ The three memory routes read the chat store in `--store` (`thread=main`, the def
 | 500 `{"error":"config unavailable"}` | the file cannot be read or serialised |
 | other method | 405 with `Allow: GET` |
 
-Redaction: a row has `redacted: true` and its value is the text `[redacted]` when its key is on the redact list (shells, editor, file and directory paths, MCP servers, prompts, permission and sandbox keys), when its key is not on the safe list, or when a value or key segment fails its field rule. Every value is also checked for path shapes (`/`, `~`, any backslash, `%VAR%`, `$VAR`) and the markers `@`, `key=`, `token=`, `password=` and `secret=` (the `=` markers in any case). Loose fields (model, effort, harness, `chat.name`, `chat.edit_mode`, `chat.worker_base`, `changes.pager` and the like) use a charset allow-list. Each string, and each string in an array, is served only when every character is a letter, a digit or one of `.` `_` `:` `-`; the value has 64 characters or fewer; each piece between non-alphanumeric characters has 24 characters or fewer; no piece of 8 or more characters mixes letters and digits; and no run of hex-only pieces reaches 32 characters. Anything else is hidden, including spaces, quotes, `/`, `=`, `@`, `!`, `#` and non-ASCII characters. `web.font` and `mermaid.style.font_family*` also allow space, `,` and `"` (120 characters or fewer). `changes.diff_args` also allows `=`. The numeric settings `chat.reset_turns`, `chat.reset_tokens` and `chat.worker_quiet_secs` are number-only: text, arrays and tables are hidden. Tight fields must match a closed grammar: `theme.name` takes a name (letters, digits, spaces, `.`, parentheses and `-`, 40 characters or fewer), other `theme.*`, `mermaid.style.*` and `web.ansi_*` take a colour or a short word, `mermaid.style.palette` and `curve` take a short word, `workers.view` and `workers.pr_provider` take their enum words, `tickets.*` and `wire.prices.<name>` take the loose-field charset, and strings in `mermaid.style.config` must be a colour, a number or a short word. Names and words also pass the piece rules. Map keys use the same check as loose values: the charset, the 24-character piece cap, no mixed piece of 8 or more, and the hex-run cap of 32. This holds for keys under `theme.*`, `mermaid.style.colors.*`, `mermaid.style.config.*`, `wire.prices.*` and `tickets.*`, and for object keys inside values at any depth, also inside arrays. The part of a row key after that prefix counts as one string with its dots, and it has 64 characters or fewer; an empty segment fails. Each object key is not empty and has 64 characters or fewer. A key that fails redacts the row. A row that is not on the safe list also masks any key segment after the section and field name. Known limits: the allow-list hides shape, not meaning. A short secret that meets every cap can pass: a lowercase word, a name or word of 24 characters or fewer, a piece of fewer than 8 characters that mixes letters and digits, or such pieces joined by `.` `_` `:` `-` up to 64 characters. A piece of digits only passes up to 24 characters (a 24-digit piece is served), but two such pieces that reach 32 hex characters together are hidden. A UUID, or a hex string of 32 or more characters, is hidden even when it is not a secret. `theme.name` and the code-theme fields `theme.assistant.code`, `theme.agent.code` and the legacy `theme.agent` take the name grammar: 40 characters or fewer with spaces, so a short phrase such as `my pass hunter2` can pass. Font fields take letters, digits, `.` `_` `:` `-`, space, `,` and `"` up to 120 characters, with the piece caps. A JSON number in `mermaid.style.config` is served at any size, and a string of digits and `.` is served up to 12 characters. Inside `rgb()`, `rgba()`, `hsl()` and `hsla()` the digits, `.`, `%`, `,` and spaces have no length cap. Booleans and null are always safe, and numbers are safe except in a hidden field. A key with a sensitive segment redacts the row even under a safe prefix such as `wire.prices.`; the key of such a row is served as `[redacted-N]` in the same section, or under section `root` when the section itself is sensitive. N counts the masked rows of that section in output position. It shows no key text and no key length. The rows come in sorted key order, so the place of a masked row among the other rows still shows roughly where the hidden key sorts. The row count shows how many fields the hidden entries set. The rule is `crates/ralph_server/src/config/redact.rs`, with the field rules in `redact_shapes.rs` and `redact_shapes/charset.rs`. The handler is `crates/ralph_api/src/config_api.rs`.
+Redaction: a row has `redacted: true` and its value is the text `[redacted]` when any of these holds.
+
+- The value comes from an environment override.
+- The key is on the redact list: commands (`claude.shell`, `workers.shell`, `chat.editor`, `chat.send_it_verify`, `chat.view_pager`), paths (`chat.worktree_dir`, `claude.config_dir`, `usage.ledger`), prompts (`chat.prompt_file`, `chat.append_prompt_files`, `chat.empty_prompt`), `chat.skills`, MCP servers (`chat.mcp_servers`), and any key with a `sandbox` segment or a segment that starts with `permission`.
+- The key is not on the safe list.
+- A value or a key segment fails its field rule.
+
+Field rules:
+
+- Loose fields use a charset allow-list. They are `*.model` (except the formats below), `*.effort`, `*.harness`, `chat.name`, `chat.edit_mode`, `changes.pager`, `wire.prices.<name>` and the like. Each string, and each string in an array, is served only when every character is a letter, a digit or one of `.` `_` `:` `-`. The value has 64 characters or fewer. Each piece between non-alphanumeric characters has 24 characters or fewer. No piece of 8 or more characters mixes letters and digits. No run of hex-only pieces reaches 32 characters. Anything else is hidden, including spaces, quotes, `/`, `=`, `@`, `~`, `\`, `$`, `%`, `!`, `#` and non-ASCII characters. The charset has no path characters, so path shapes cannot pass.
+- `web.font` and `mermaid.style.font_family*` also allow space, `,` and `"` (120 characters or fewer).
+- `changes.diff_args` also allows `=`. It is the only field with a marker check: a value that holds `key=`, `token=`, `password=` or `secret=` in any case is hidden.
+- The numeric settings `chat.reset_turns`, `chat.reset_tokens` and `chat.worker_quiet_secs` are number-only: text, arrays and tables are hidden.
+- `tickets.*` takes the loose charset, but the value must not be empty.
+- `theme.name`, `theme.agent`, `theme.assistant.code` and `theme.agent.code` take a name: 40 characters or fewer, the first character a letter or a digit, then letters, digits, spaces, `.`, parentheses and `-`. A name also passes the piece rules.
+- Other `theme.*`, `mermaid.style.*` and `web.ansi_*` take a colour: `#` and 3, 4, 6 or 8 hex digits; `rgb()`, `rgba()`, `hsl()` or `hsla()` with digits, `.`, `%`, `,` and spaces; a lowercase word of 24 characters or fewer (lowercase letters, `_` and `-`, starting with a letter); or an index of 1 to 3 digits.
+- `mermaid.style.palette` and `mermaid.style.curve` take a word: 24 characters or fewer, starting with a letter, then letters, digits and `-`, with the piece rules.
+- `workers.view` and `workers.pr_provider` take their enum words.
+- Strings in `mermaid.style.config` must be a colour, a word, a number of digits and `.` (12 characters or fewer) or a TOML datetime.
+
+Format fields:
+
+- Base name rule: the first character is a letter or a digit, the rest are letters, digits and `.` `_` `:` `-`. A whole value has 64 characters or fewer, no `..`, and the piece rules.
+- `opencode.model` is one name or two names joined by one `/`.
+- `claude.model` and `chat.claude.model` are a name with an optional alias suffix: `[`, 1 to 3 digits, `k` or `m`, then `]`, as in `opus[1m]`. The 64-character and piece rules apply to the name before the suffix.
+- `chat.worker_base` is 1 to 3 names joined by `/`. No `..` is allowed, and a part must not contain `:` and must not end with `.` or `.lock`.
+- A TOML datetime is ASCII and 35 characters or fewer. It is a date (`2024-01-02`), a date and time (`T`, `t` or a space between them, optional fraction of 1 to 9 digits, optional `Z` or `+hh:mm` or `-hh:mm` offset), or a time only (`hh:mm:ss`, optional fraction, no offset). The fields are range checked: month 01-12, day 01-31, hour 00-23, minute 00-59, second 00-60, offset hour 00-23 and offset minute 00-59.
+
+Keys:
+
+- Map keys use the same check as loose values: the charset, the 24-character piece cap, no mixed piece of 8 or more, and the hex-run cap of 32. This holds for keys under `theme.*`, `mermaid.style.colors.*`, `mermaid.style.config.*`, `wire.prices.*` and `tickets.*`, and for object keys inside values at any depth, also inside arrays.
+- The part of a row key after that prefix counts as one string with its dots. It is not empty and has 64 characters or fewer, and an empty segment fails. Each object key is not empty and has 64 characters or fewer.
+- A key that fails redacts the row.
+- A key is masked when a key segment fails its check, or when the key is not on the safe list, has more than 2 segments and is not a declared nested name. A masked key keeps only its section: everything after the section is hidden, field name included. The names `chat.claude.permission_mode` and `ask.claude.permission_mode` are declared nested names and are exempt from this masking. Their key is shown. Their value is still hidden, because permission keys are on the redact list.
+- A masked key is served as `[redacted-N]` in the same section. N counts the masked rows of that section in output position. It shows no key text and no key length.
+- The rows come in sorted key order, so the place of a masked row among the other rows still shows roughly where the hidden key sorts. The row count shows how many fields the hidden entries set.
+- A key with a sensitive segment redacts the row even under a safe prefix such as `wire.prices.`.
+
+Known limits: the allow-list hides shape, not meaning.
+
+- A short secret that meets every cap can pass: a lowercase word, a name or word of 24 characters or fewer, a piece of fewer than 8 characters that mixes letters and digits, or such pieces joined by `.` `_` `:` `-` up to 64 characters.
+- A relative path such as `projects/acme` can pass as a `chat.worker_base` git ref. A value such as `name/name` passes as an `opencode.model` id. These are the same kind of limit as the short secret.
+- A piece of digits only passes up to 24 characters (a 24-digit piece is served), but two such pieces that reach 32 hex characters together are hidden. A UUID, or a hex string of 32 or more characters, is hidden even when it is not a secret.
+- `theme.name` and the code-theme fields take the name grammar with spaces, so a short phrase such as `my pass hunter2` can pass.
+- Font fields take up to 120 characters, with the piece caps.
+- A JSON number in `mermaid.style.config` is served at any size. Inside `rgb()`, `rgba()`, `hsl()` and `hsla()` the digits, `.`, `%`, `,` and spaces have no length cap.
+- Booleans and null are always safe, and numbers are safe except in a hidden field.
+
+The rule is `crates/ralph_server/src/config/redact.rs`, with the field rules in `redact_shapes.rs`, `redact_shapes/charset.rs` and `redact_shapes/formats.rs`. The handler is `crates/ralph_api/src/config_api.rs`.
 
 The shell shows the route as the sixth tab, `#/config`. It draws one `r-box` for each section, with the row count in the border. Each row is an `r-kv` line with the key, the value and the source as a pill (muted for `default`). A redacted row shows a muted `hidden` mark. No rows give an `r-empty` "No settings". A failed load gives an `r-error` "Config did not load" with the `why` text and a retry button. The contract is `crates/ralph_api/tests/config_screen_contract.rs`.
 
@@ -337,7 +385,7 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
   - Detail head (`r-kv`): range, entries, depth, children and summary (`none` or `summarised`). Only for a selected node.
   - The summary, rendered once. A node with no summary shows the muted text `no summary yet` (class `none`) in place of the text. There is no count, pill or border.
   - The entries of the node range, 20 rows a page, in an `r-table`. With no node the range is the whole thread.
-  - Columns `#`, `role` and `at` stay on one line (`white-space: nowrap` in `css/memory.css`; the base table rules let table cells break anywhere, which cut them to one character). The text column takes the rest and ends with an ellipsis. In the stacked layout (760px or narrower) the three cells are the meta line and the text is the second line.
+  - Columns `#`, `role` and `at` stay on one line (`white-space: nowrap` in `css/memory.css`; data cells do not break words and scroll inside the table wrapper, and state rows wrap inside the visible width). The text column takes the rest and ends with an ellipsis. In the stacked layout (760px or narrower) the three cells are the meta line and the text is the second line.
   - `at` shows `YYYY-MM-DD HH:MM` (UTC, from `compactAt`). The full time is in the `title` of the cell. A value that is not an ISO UTC time is shown as it is.
   - The pager.
 - Tree rows:
@@ -512,5 +560,6 @@ Never approve with `--all` before you read the report.
 ### Limits
 
 - Baselines are valid on the machine that made them. Fonts and anti-aliasing differ between machines and cause noise above the threshold. Rebuild the baseline on a new machine.
-- At 390 px the shell overflows. The full-page shots are wider than 390 px.
+- The nav wraps. At the 500 px minimum window, pages are 485 to 500 px wide. There is no mobile layout. The memory tab strip clips the merge pill. Config hex values break inside a token.
 - The tool needs a built ralph and an installed Firefox Developer Edition. It does not check the version of either.
+- The audit recheck of the shots against the Vercel guidelines is in [ralph web audit](ralph-web-audit.md#shot-recheck).

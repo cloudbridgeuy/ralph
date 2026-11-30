@@ -126,7 +126,7 @@ pub fn ensure(main: &Path, name: &ThreadName) -> io::Result<ThreadMeta> {
     Ok(meta)
 }
 
-fn write_meta(dir: &Path, meta: &ThreadMeta) -> io::Result<()> {
+pub(super) fn write_meta(dir: &Path, meta: &ThreadMeta) -> io::Result<()> {
     let path = dir.join(THREAD_FILE);
     check_path(&path)?;
     fs::write(path, serde_json::to_string(meta).map_err(io::Error::other)?)

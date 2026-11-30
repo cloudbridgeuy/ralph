@@ -79,13 +79,18 @@ r-tree li[role="treeitem"]::before {
   align-self: stretch;
 }
 
-r-tree li[role="treeitem"]:not([aria-selected="true"]):hover:not(:has(> ul[role="group"]:hover))::before {
+r-tree li[role="treeitem"]:not([aria-selected="true"]):hover:not(:has(> ul[role="group"]:hover)):not(:has(> button:active))::before {
   background: var(--r-hover);
   box-shadow: inset 2px 0 0 var(--r-accent);
 }
 
 r-tree li[aria-selected="true"]::before {
   background: var(--r-selected);
+  box-shadow: inset 2px 0 0 var(--r-accent);
+}
+
+r-tree li[role="treeitem"]:has(> button:active)::before {
+  background: var(--r-line);
   box-shadow: inset 2px 0 0 var(--r-accent);
 }
 
@@ -143,6 +148,10 @@ kbd {
 
 r-table tbody tr[tabindex] {
   cursor: pointer;
+}
+
+r-table tbody tr[tabindex]:active > td {
+  background: var(--r-line);
 }
 
 r-table tbody tr[tabindex]:focus-visible {

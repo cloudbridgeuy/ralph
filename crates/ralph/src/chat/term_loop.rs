@@ -32,7 +32,7 @@ use ralph_core::chat_suggestion::{
     auto_hold_notice, turn_end, Next, Prefill, Suggestion, SuggestionRecord, TurnEnd,
 };
 use ralph_core::chat_switch::{SwitchArgv, SwitchTarget};
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::{AutoMode, ThreadName};
 use ralph_core::chat_thread_auto::{close_footer, close_names, fresh_closes};
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::program_status::Phase;
@@ -233,6 +233,10 @@ impl TerminalLoop<'_> {
                     Flow::Next => continue,
                     Flow::Stop => break,
                 },
+                Route::CloseThread { parsed, line } => match self.close_thread(parsed, &line)? {
+                    Flow::Next => continue,
+                    Flow::Stop => break,
+                },
                 local => {
                     if let Some(output) = run_local(local, self.local, &mut io::stdout(), || {
                         session.refresh();
@@ -388,13 +392,64 @@ impl TerminalLoop<'_> {
             Err(refusal) => {
                 println!("{refusal}");
                 self.note(record, &refusal);
-                if refuse_or_exit(&mut self.editor, line, std::mem::take(&mut self.carried))? {
-                    self.leaving = Some(chat_exit(LoopExit::ThreadOpRefused));
-                    return Ok(Flow::Stop);
-                }
+                return self.refuse_line(line, LoopExit::ThreadOpRefused);
             }
         }
         Ok(Flow::Next)
+    }
+
+    fn close_thread(
+        &mut self,
+        parsed: Result<Option<AutoMode>, String>,
+        line: &str,
+    ) -> Result<Flow, Box<dyn Error>> {
+        let planned =
+            parsed.and_then(|flag| thread::close::close_update(self.store_dir, self.thread, flag));
+        let update = match planned {
+            Ok(update) => update,
+            Err(refusal) => {
+                println!("{refusal}");
+                return self.refuse_line(line, LoopExit::ThreadOpRefused);
+            }
+        };
+        let unsent = match self.save_before_leaving(line, "close") {
+            Ok(unsent) => unsent,
+            Err(flow) => return Ok(flow),
+        };
+        let stored = update.map_or(Ok(()), |meta| thread::write_meta(self.store_dir, &meta));
+        if let Err(error) = stored {
+            println!("could not close the thread: {error}");
+            return self.refuse_line(line, LoopExit::ThreadOpRefused);
+        }
+        print_exit_notice(unsent, true);
+        warn_if_err(self.editor.sync_history(), "Failed to save chat history");
+        self.leaving = Some(chat_exit(LoopExit::ThreadClose));
+        Ok(Flow::Stop)
+    }
+
+    fn refuse_line(&mut self, line: &str, exit: LoopExit) -> Result<Flow, Box<dyn Error>> {
+        if refuse_or_exit(&mut self.editor, line, std::mem::take(&mut self.carried))? {
+            self.leaving = Some(chat_exit(exit));
+            return Ok(Flow::Stop);
+        }
+        Ok(Flow::Next)
+    }
+
+    fn save_before_leaving(&mut self, line: &str, action: &str) -> Result<usize, Flow> {
+        let lost = unsent_texts(&self.carried, self.editor.current_buffer_contents());
+        let saved = save_unsent(self.editor.history_mut(), &lost);
+        if saved {
+            return Ok(lost.len());
+        }
+        if signal::is_terminated() {
+            print_exit_notice(lost.len(), saved);
+            eprintln!("could not save the unsent text; exiting on signal.");
+            self.leaving = Some(chat_exit(LoopExit::LeaveSaveFailed));
+            return Err(Flow::Stop);
+        }
+        eprintln!("could not save the unsent text; the {action} is cancelled.");
+        restore_prompt(&mut self.editor, line, std::mem::take(&mut self.carried));
+        Err(Flow::Next)
     }
 
     pub(super) fn shell(&mut self, line: &str) -> Result<Flow, Box<dyn Error>> {
@@ -482,27 +537,14 @@ impl TerminalLoop<'_> {
             Ok(target) => target,
             Err(refusal) => {
                 println!("{refusal}");
-                if refuse_or_exit(&mut self.editor, line, std::mem::take(&mut self.carried))? {
-                    self.leaving = Some(chat_exit(LoopExit::SwitchRefused));
-                    return Ok(Flow::Stop);
-                }
-                return Ok(Flow::Next);
+                return self.refuse_line(line, LoopExit::SwitchRefused);
             }
         };
-        let lost = unsent_texts(&self.carried, self.editor.current_buffer_contents());
-        let saved = save_unsent(self.editor.history_mut(), &lost);
-        if !saved {
-            if signal::is_terminated() {
-                print_exit_notice(lost.len(), saved);
-                eprintln!("could not save the unsent text; exiting on signal.");
-                self.leaving = Some(chat_exit(LoopExit::SwitchSaveFailed));
-                return Ok(Flow::Stop);
-            }
-            eprintln!("could not save the unsent text; the switch is cancelled.");
-            restore_prompt(&mut self.editor, line, std::mem::take(&mut self.carried));
-            return Ok(Flow::Next);
-        }
-        print_exit_notice(lost.len(), saved);
+        let unsent = match self.save_before_leaving(line, "switch") {
+            Ok(unsent) => unsent,
+            Err(flow) => return Ok(flow),
+        };
+        print_exit_notice(unsent, true);
         warn_if_err(self.editor.sync_history(), "Failed to save chat history");
         self.idle.store(false, Ordering::SeqCst);
         self.session.end_session();

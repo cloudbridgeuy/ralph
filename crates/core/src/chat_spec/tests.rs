@@ -81,7 +81,7 @@ fn switch_completion_lists_open_threads_without_the_current_one() {
 #[test]
 fn subcommand_completion_offers_main_only_inside_a_thread() {
     let inside = [
-        "drop", "ls", "main", "merge", "open", "park", "pull", "revive", "switch",
+        "close", "drop", "ls", "main", "merge", "open", "park", "pull", "revive", "switch",
     ];
     assert_eq!(complete("/thread ", Some("side")), words(&inside));
     assert_eq!(
@@ -89,6 +89,21 @@ fn subcommand_completion_offers_main_only_inside_a_thread() {
         words(&["main", "merge"])
     );
     assert_eq!(complete("/thread m", None), words(&["merge"]));
+}
+
+#[test]
+fn close_is_offered_only_inside_a_thread() {
+    assert_eq!(complete("/thread c", Some("side")), words(&["close"]));
+    assert_eq!(complete("/thread c", None), None);
+}
+
+#[test]
+fn close_offers_merge_and_drop() {
+    let both = words(&["--drop", "--merge"]);
+    assert_eq!(complete("/thread close ", Some("side")), both);
+    assert_eq!(complete("/thread close --", Some("side")), both);
+    assert_eq!(complete("/thread close --merge ", Some("side")), None);
+    assert_eq!(complete("/thread close ", None), None);
 }
 
 #[test]
@@ -181,15 +196,19 @@ fn every_offered_flag_is_accepted_by_the_parser() {
         "/thread open x --auto-drop ",
         "/thread open x --model opus ",
         "/thread merge x ",
+        "/thread close ",
     ] {
-        let offered = complete(line, None).unwrap_or_default();
+        let offered = complete(line, Some("side")).unwrap_or_default();
         assert!(!offered.is_empty(), "{line}");
         for flag in offered {
             let value = if flag == "--model" { " opus" } else { "" };
             let typed = format!("{line}{flag}{value}");
             let args = typed.strip_prefix("/thread").unwrap();
             assert!(
-                matches!(parse_thread_args(args), ThreadLine::Op(Ok(_))),
+                matches!(
+                    parse_thread_args(args),
+                    ThreadLine::Op(Ok(_)) | ThreadLine::Close(Ok(_))
+                ),
                 "{typed}"
             );
         }

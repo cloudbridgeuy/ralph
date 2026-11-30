@@ -187,3 +187,33 @@ fn every_path_is_unique_and_absolute() {
             .all(|other| other.path != asset.path));
     }
 }
+
+#[test]
+fn the_skip_link_comes_first_and_targets_a_focusable_main() {
+    let html = shell();
+    let skip = html.find("<a class=\"skip\" href=\"#main\">").unwrap();
+    assert!(skip < html.find("<header").unwrap());
+    assert!(skip < html.find("<nav").unwrap());
+    assert!(html.contains("<main id=\"main\" tabindex=\"-1\">"));
+}
+
+#[test]
+fn the_shell_has_one_page_heading() {
+    let html = shell();
+    assert_eq!(html.matches("<h1").count(), 1);
+    assert!(html.contains("<h1 class=\"page-title\">ralph web</h1>"));
+}
+
+#[test]
+fn the_skip_link_shows_on_focus_and_is_handled_without_a_hash_change() {
+    let css = css();
+    assert!(css.contains(".skip:focus-visible"));
+    assert!(css.contains(".page-title"));
+    let js = script();
+    let start = js.find("function onSkip(event) {").unwrap();
+    let body = &js[start..start + js[start..].find("\n}\n").unwrap()];
+    assert!(body.contains("event.target.closest(\".skip\")"));
+    assert!(body.contains("event.preventDefault();"));
+    assert!(body.contains("focusTarget(document.getElementById(\"main\"));"));
+    assert!(js.contains("document.addEventListener(\"click\", onSkip);"));
+}

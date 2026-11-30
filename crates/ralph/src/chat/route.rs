@@ -195,10 +195,14 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         }
         Route::Switch {
             parsed: Err(usage), ..
+        }
+        | Route::CloseThread {
+            parsed: Err(usage), ..
         } => writeln!(out, "{usage}")?,
         Route::Send(_)
         | Route::Switch { .. }
         | Route::ThreadOp { .. }
+        | Route::CloseThread { .. }
         | Route::Shell(_)
         | Route::ReadInbox(_)
         | Route::Hold(_)
