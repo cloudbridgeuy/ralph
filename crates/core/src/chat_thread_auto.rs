@@ -432,4 +432,46 @@ mod tests {
         let drop = close_refusal(&name(), AutoMode::Drop, "no thread side");
         assert!(drop.contains("ralph thread drop side"), "{drop}");
     }
+
+    const CHOICES: [Option<AutoMode>; 3] = [None, Some(AutoMode::Merge), Some(AutoMode::Drop)];
+
+    #[test]
+    fn close_in_main_is_refused_whatever_the_flag_or_stored_choice() {
+        for stored in CHOICES {
+            for flag in CHOICES {
+                assert_eq!(close_choice(stored, flag, true), CloseChoice::RefusedInMain);
+            }
+        }
+    }
+
+    #[test]
+    fn a_close_flag_replaces_the_stored_choice() {
+        for stored in CHOICES {
+            for flag in [AutoMode::Merge, AutoMode::Drop] {
+                assert_eq!(
+                    close_choice(stored, Some(flag), false),
+                    CloseChoice::Close(flag),
+                    "{stored:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_close_with_no_flag_keeps_the_stored_choice() {
+        for stored in [AutoMode::Merge, AutoMode::Drop] {
+            assert_eq!(
+                close_choice(Some(stored), None, false),
+                CloseChoice::Close(stored)
+            );
+        }
+    }
+
+    #[test]
+    fn a_close_with_no_flag_and_nothing_stored_means_merge() {
+        assert_eq!(
+            close_choice(None, None, false),
+            CloseChoice::Close(AutoMode::Merge)
+        );
+    }
 }

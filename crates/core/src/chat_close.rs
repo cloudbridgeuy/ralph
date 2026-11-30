@@ -84,7 +84,12 @@ mod tests {
     }
 
     #[test]
-    fn only_an_idle_close_is_closed() {
+    fn a_close_command_exit_counts_as_closed() {
+        assert_eq!(exit_kind(LoopExit::ThreadClose), ExitKind::Closed);
+    }
+
+    #[test]
+    fn only_an_idle_or_commanded_close_is_closed() {
         assert_eq!(exit_kind(LoopExit::IdleClose), ExitKind::Closed);
         for exit in [
             LoopExit::ShellCell,

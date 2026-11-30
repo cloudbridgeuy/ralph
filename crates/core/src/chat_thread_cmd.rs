@@ -651,4 +651,33 @@ mod tests {
             "{notice}"
         );
     }
+
+    #[test]
+    fn close_takes_at_most_one_flag_and_no_name() {
+        for (line, flag) in [
+            ("close", None),
+            (" close --merge ", Some(AutoMode::Merge)),
+            ("close --drop", Some(AutoMode::Drop)),
+        ] {
+            assert_eq!(
+                parse_thread_args(line),
+                ThreadLine::Close(Ok(flag)),
+                "{line}"
+            );
+        }
+        for line in [
+            "close --merge --drop",
+            "close --drop --drop",
+            "close --force",
+            "close --auto-merge",
+            "close side",
+            "close side --merge",
+        ] {
+            assert_eq!(
+                parse_thread_args(line),
+                ThreadLine::Close(Err(CLOSE_USAGE.to_string())),
+                "{line}"
+            );
+        }
+    }
 }

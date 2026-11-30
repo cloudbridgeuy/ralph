@@ -72,7 +72,7 @@ fn switch_completion_lists_open_threads_without_the_current_one() {
 #[test]
 fn subcommand_completion_offers_main_only_inside_a_thread() {
     let inside = [
-        "drop", "ls", "main", "merge", "open", "park", "pull", "revive", "switch",
+        "close", "drop", "ls", "main", "merge", "open", "park", "pull", "revive", "switch",
     ];
     assert_eq!(complete("/thread ", Some("side")), words(&inside));
     assert_eq!(
@@ -80,6 +80,12 @@ fn subcommand_completion_offers_main_only_inside_a_thread() {
         words(&["main", "merge"])
     );
     assert_eq!(complete("/thread m", None), words(&["merge"]));
+}
+
+#[test]
+fn close_is_offered_only_inside_a_thread() {
+    assert_eq!(complete("/thread c", Some("side")), words(&["close"]));
+    assert_eq!(complete("/thread c", None), None);
 }
 
 #[test]
