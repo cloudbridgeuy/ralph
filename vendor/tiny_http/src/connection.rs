@@ -33,7 +33,7 @@ impl Listener {
     pub(crate) fn accept(
         &self,
         timeouts: Timeouts,
-    ) -> std::io::Result<Option<(Connection, Option<SocketAddr>)>> {
+    ) -> std::io::Result<std::io::Result<(Connection, Option<SocketAddr>)>> {
         let (conn, addr) = match self {
             Self::Tcp(l) => l
                 .accept()
@@ -49,14 +49,8 @@ fn apply_timeouts(
     conn: Connection,
     timeouts: Timeouts,
     set: impl FnOnce(&Connection, Timeouts) -> std::io::Result<()>,
-) -> Option<Connection> {
-    match set(&conn, timeouts) {
-        Ok(()) => Some(conn),
-        Err(e) => {
-            log::warn!("Dropping connection, setting timeouts failed: {}", e);
-            None
-        }
-    }
+) -> std::io::Result<Connection> {
+    set(&conn, timeouts).map(|()| conn)
 }
 impl From<TcpListener> for Listener {
     fn from(s: TcpListener) -> Self {
@@ -272,13 +266,16 @@ mod tests {
         let kept = apply_timeouts(tcp_connection(), Timeouts::default(), |_, _| {
             Err(std::io::Error::from(std::io::ErrorKind::InvalidInput))
         });
-        assert!(kept.is_none());
+        assert_eq!(
+            kept.unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]
     fn a_successful_timeout_setter_keeps_the_connection() {
         let kept = apply_timeouts(tcp_connection(), Timeouts::default(), |_, _| Ok(()));
-        assert!(kept.is_some());
+        assert!(kept.is_ok());
     }
 
     #[test]

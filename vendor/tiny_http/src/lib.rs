@@ -350,14 +350,19 @@ impl Server {
             log::debug!("Running accept thread");
             let mut consecutive_failures = 0u32;
             let mut clone_failures = 0u32;
+            let mut timeout_failures = 0u32;
             while !inside_close_trigger.load(Relaxed) {
                 let client = match server.accept(timeouts) {
-                    Ok(None) => {
+                    Ok(Err(e)) => {
                         consecutive_failures = 0;
+                        if record_failure(&mut timeout_failures) {
+                            log::warn!("Dropping connection, setting timeouts failed: {}", e);
+                        }
                         continue;
                     }
-                    Ok(Some((sock, _))) => {
+                    Ok(Ok((sock, _))) => {
                         consecutive_failures = 0;
+                        timeout_failures = 0;
                         use util::RefinedTcpStream;
                         let split = match ssl {
                             None => RefinedTcpStream::new(sock),
