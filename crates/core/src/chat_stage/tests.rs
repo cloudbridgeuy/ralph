@@ -280,7 +280,7 @@ fn side() -> ThreadName {
 #[test]
 fn a_thread_stage_opens_with_the_fixed_line_even_when_otherwise_empty() {
     let thread = side();
-    let line = "thread side: unresolved, end with /thread merge or drop";
+    let line = "thread side: unresolved, end with /thread close --merge|--drop";
     assert_eq!(
         render(&[], &Status::default(), Some(&thread)),
         format!("Stage:\n{line}")

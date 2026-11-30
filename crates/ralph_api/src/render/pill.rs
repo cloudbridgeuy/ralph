@@ -1,4 +1,5 @@
 use crate::render::{escape, Tone};
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PillShape {
@@ -60,11 +61,12 @@ fn icon_svg(icon: Icon) -> String {
     )
 }
 
-/// The CSS cuts a pill at 32ch, so only longer text needs its full form in a tooltip.
-const CUT_AT_CHARS: usize = 32;
+/// The CSS cuts the pill's text (`r-pill > span`) at 32ch, so only longer text needs its full form
+/// in a tooltip. The title check uses display width as an approximation of ch.
+const CUT_AT_WIDTH: usize = 32;
 
 fn title_attribute(text: &str) -> String {
-    if text.chars().count() > CUT_AT_CHARS {
+    if text.width() > CUT_AT_WIDTH {
         format!(" title=\"{}\"", escape(text))
     } else {
         String::new()
@@ -165,12 +167,20 @@ mod tests {
     }
 
     #[test]
-    fn title_starts_past_32_chars_not_bytes() {
+    fn title_starts_past_32_columns_not_bytes() {
         let at_limit = "é".repeat(32);
         let past = "é".repeat(33);
         assert!(!pill(Tone::Ok, PillShape::Round, None, &at_limit).contains("title"));
         assert!(pill(Tone::Ok, PillShape::Round, None, &past).contains("title="));
         assert!(!pill(Tone::Ok, PillShape::Round, None, "idle").contains("title"));
+    }
+
+    #[test]
+    fn title_counts_wide_characters_by_display_width() {
+        let at_limit = "漢".repeat(16);
+        let past = "漢".repeat(17);
+        assert!(!pill(Tone::Ok, PillShape::Round, None, &at_limit).contains("title="));
+        assert!(pill(Tone::Ok, PillShape::Round, None, &past).contains("title="));
     }
 
     #[test]

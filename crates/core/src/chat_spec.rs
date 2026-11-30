@@ -5,7 +5,7 @@ use crate::chat_send_it::SendItSub;
 use crate::chat_stage::{Kind, StageVerb};
 use crate::chat_status::{HistoryFlag, InboxSub, WorkersSub};
 use crate::chat_thread::ThreadName;
-use crate::chat_thread_cmd::{MergeFlag, OpenFlag, ThreadSub};
+use crate::chat_thread_cmd::{CloseFlag, MergeFlag, OpenFlag, ThreadSub};
 use crate::chat_thread_model::THREAD_MODEL_ALIASES;
 use crate::diff_command::{is_worker_id, DiffWord};
 use crate::schedule_command::ScheduleSub;
@@ -255,10 +255,9 @@ fn cursor_offers(args: &[&str]) -> Offers {
 
 fn thread_offers(args: &[&str], partial: &str, facts: &CompletionFacts) -> Offers {
     let Some((first, rest)) = args.split_first() else {
-        let subs = ThreadSub::ALL
-            .iter()
-            .copied()
-            .filter(|sub| facts.current.is_some() || *sub != ThreadSub::Main);
+        let subs = ThreadSub::ALL.iter().copied().filter(|sub| {
+            facts.current.is_some() || !matches!(sub, ThreadSub::Close | ThreadSub::Main)
+        });
         return Offers::keywords(subs.map(Keyword::word));
     };
     match ThreadSub::parse(first) {
@@ -272,6 +271,9 @@ fn thread_offers(args: &[&str], partial: &str, facts: &CompletionFacts) -> Offer
         }
         Some(ThreadSub::Open) => open_offers(rest, partial),
         Some(ThreadSub::Merge) => merge_offers(rest, partial, facts),
+        Some(ThreadSub::Close) if rest.is_empty() && facts.current.is_some() => {
+            every::<CloseFlag>()
+        }
         Some(ThreadSub::Drop | ThreadSub::Park | ThreadSub::Pull)
             if rest.is_empty() && facts.current.is_none() =>
         {
@@ -279,6 +281,7 @@ fn thread_offers(args: &[&str], partial: &str, facts: &CompletionFacts) -> Offer
         }
         Some(
             ThreadSub::Switch
+            | ThreadSub::Close
             | ThreadSub::Drop
             | ThreadSub::Ls
             | ThreadSub::Main

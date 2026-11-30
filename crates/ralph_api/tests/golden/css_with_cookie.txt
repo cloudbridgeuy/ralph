@@ -1257,7 +1257,7 @@ r-tree li[role="treeitem"]::before {
   align-self: stretch;
 }
 
-r-tree li[role="treeitem"]:not([aria-selected="true"]):hover:not(:has(> ul[role="group"]:hover))::before {
+r-tree li[role="treeitem"]:not([aria-selected="true"]):hover:not(:has(> ul[role="group"]:hover)):not(:has(> button:active))::before {
   background: var(--r-hover);
   box-shadow: inset 2px 0 0 var(--r-accent);
 }
@@ -1267,9 +1267,9 @@ r-tree li[aria-selected="true"]::before {
   box-shadow: inset 2px 0 0 var(--r-accent);
 }
 
-r-tree li[role="treeitem"]:not([aria-selected="true"]):hover:not(:has(> ul[role="group"]:hover)):has(> button:active)::before,
-r-tree li[aria-selected="true"]:has(> button:active)::before {
+r-tree li[role="treeitem"]:has(> button:active)::before {
   background: var(--r-line);
+  box-shadow: inset 2px 0 0 var(--r-accent);
 }
 
 /* Overrides the r-tree button:focus-visible ring in css/tree.css. */

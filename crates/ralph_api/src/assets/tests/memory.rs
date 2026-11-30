@@ -166,7 +166,7 @@ fn tabs_mark_the_current_thread_with_the_accent_bar() {
 
 const ROW_BAR: &str = "box-shadow: inset 2px 0 0 var(--r-accent);";
 const ROW_SELECTED: &str = "r-tree li[aria-selected=\"true\"]::before";
-const ROW_HOVER: &str = "r-tree li[role=\"treeitem\"]:not([aria-selected=\"true\"]):hover:not(:has(> ul[role=\"group\"]:hover))::before";
+const ROW_HOVER: &str = "r-tree li[role=\"treeitem\"]:not([aria-selected=\"true\"]):hover:not(:has(> ul[role=\"group\"]:hover)):not(:has(> button:active))::before";
 const ROW_BASE: &str = "r-tree li[role=\"treeitem\"]::before";
 
 #[test]
@@ -184,17 +184,26 @@ fn a_hovered_tree_row_has_the_hover_fill_and_the_same_accent_bar() {
     assert!(!rule_body(&css, ROW_HOVER).unwrap().contains("--r-selected"));
 }
 
-const ROW_PRESSED: &str = "r-tree li[role=\"treeitem\"]:not([aria-selected=\"true\"]):hover:not(:has(> ul[role=\"group\"]:hover)):has(> button:active)::before,\nr-tree li[aria-selected=\"true\"]:has(> button:active)::before";
+const ROW_PRESSED: &str = "r-tree li[role=\"treeitem\"]:has(> button:active)::before";
 
 #[test]
 fn a_pressed_tree_row_paints_the_pressed_fill_on_the_whole_row() {
     let app = css();
     assert_declares(&app, ROW_PRESSED, "background: var(--r-line);");
+    assert_declares(&app, ROW_PRESSED, ROW_BAR);
     assert!(!app.contains("r-tree li > button:active"));
-    assert!(ROW_PRESSED.contains(&format!(
-        "{}:has(> button:active)",
-        &ROW_HOVER[..ROW_HOVER.len() - 8]
-    )));
+    assert!(!ROW_PRESSED.contains(":hover"));
+    assert!(!app.contains(":hover:not(:has(> ul[role=\"group\"]:hover)):has(> button:active)"));
+}
+
+#[test]
+fn a_hovered_row_yields_to_the_pressed_fill() {
+    let css = memory_css();
+    let hover = css.find(ROW_HOVER).unwrap();
+    let pressed = css.find(ROW_PRESSED).unwrap();
+    assert!(ROW_HOVER.contains(":not(:has(> button:active))"));
+    assert!(hover < pressed);
+    assert!(css.find(ROW_SELECTED).unwrap() < pressed);
 }
 
 #[test]
