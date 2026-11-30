@@ -138,10 +138,14 @@ pub fn begin_run(task: &Task, late: bool, now: DateTime<Utc>) -> Task {
     }
 }
 
-fn started_at(task: &Task) -> DateTime<Utc> {
-    task.deadline
-        .and_then(|deadline| deadline.checked_sub_signed(timeout_of(task)))
-        .unwrap_or(task.at)
+pub fn run_start(task: &Task) -> RunStart {
+    task.started.unwrap_or_else(|| {
+        RunStart::at(
+            task.deadline
+                .and_then(|deadline| deadline.checked_sub_signed(timeout_of(task)))
+                .unwrap_or(task.at),
+        )
+    })
 }
 
 pub fn worker_brief(task: &Task, now: DateTime<Utc>, offset: FixedOffset) -> Option<String> {
@@ -161,7 +165,7 @@ pub fn worker_brief(task: &Task, now: DateTime<Utc>, offset: FixedOffset) -> Opt
 
 fn report_end(task: &Task, reports: &[Report]) -> Option<WorkerEnd> {
     let worker = worker_id(&task.id);
-    let started = started_at(task);
+    let RunStart(started) = run_start(task);
     reports
         .iter()
         .filter(|report| report.from.to_string() == worker)
@@ -175,14 +179,15 @@ fn report_end(task: &Task, reports: &[Report]) -> Option<WorkerEnd> {
 }
 
 fn running_end(task: &Task, input: &EndInput) -> Option<WorkerEnd> {
+    let RunStart(started) = run_start(task);
     let deadline = task
         .deadline
-        .or_else(|| started_at(task).checked_add_signed(timeout_of(task)))?;
+        .or_else(|| started.checked_add_signed(timeout_of(task)))?;
     report_end(task, input.reports).or_else(|| {
         if input.now >= deadline {
             Some(WorkerEnd::TimedOut)
         } else if input.presence(&worker_id(&task.id)) == Presence::Gone
-            && input.now >= started_at(task) + ChronoDuration::seconds(STARTUP_GRACE_SECS)
+            && input.now >= started + ChronoDuration::seconds(STARTUP_GRACE_SECS)
         {
             Some(WorkerEnd::Vanished)
         } else {

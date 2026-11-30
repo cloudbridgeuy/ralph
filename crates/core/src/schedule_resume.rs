@@ -1,5 +1,7 @@
 use crate::schedule::{Task, TaskStatus};
-use crate::schedule_worker::{is_worker_task, worker_deadline, worker_id, STARTUP_GRACE_SECS};
+use crate::schedule_worker::{
+    is_worker_task, run_start, worker_deadline, worker_id, STARTUP_GRACE_SECS,
+};
 use crate::worker::{branch_name, ChildState, SessionRef, Worker, WorkerId, WorkerState};
 use chrono::{DateTime, Duration, Utc};
 
@@ -37,8 +39,14 @@ pub fn plan_lost_turns(
         .into_iter()
         .map(|task| match lost_turn(&task, workers, now) {
             Some(turn) => {
+                let started = Some(run_start(&task));
                 let deadline = Some(worker_deadline(&task, now));
-                (Task { deadline, ..task }, Some(turn))
+                let kept = Task {
+                    started,
+                    deadline,
+                    ..task
+                };
+                (kept, Some(turn))
             }
             None => (task, None),
         })
@@ -106,6 +114,7 @@ mod tests {
     use super::*;
     use crate::schedule::TaskKind;
     use crate::schedule_repeat::Repeat;
+    use crate::schedule_worker::RunStart;
     use crate::worker::{AgentProcess, HarnessId, Ownership, Scope};
     use std::path::PathBuf;
 
@@ -187,6 +196,7 @@ mod tests {
         assert_eq!(
             tasks,
             vec![Task {
+                started: Some(RunStart::at(started())),
                 deadline: Some(restarted() + Duration::seconds(3600)),
                 ..before
             }]

@@ -1,7 +1,9 @@
 use super::*;
 use crate::schedule::plan_restore;
 use crate::schedule_repeat::{plan_rearm, Repeat};
-use crate::worker::{ChildState, WorkerId};
+use crate::schedule_resume::plan_lost_turns;
+use crate::worker::{ChildState, SessionRef, Worker, WorkerId};
+use std::path::PathBuf;
 
 #[test]
 fn a_scheduled_worker_runs_on_headless_claude() {
@@ -486,4 +488,85 @@ fn a_row_without_a_start_loads_and_saves_without_the_key() {
     assert_eq!(task.started, None);
     let json = serde_json::to_string(&task).unwrap();
     assert!(!json.contains("started"));
+}
+
+fn restarted(tasks: Vec<Task>, now: &str) -> Vec<Task> {
+    let id = WorkerId::parse("sched-a").unwrap();
+    let session = SessionRef::new(PathBuf::from("/store/claude-session/sched-a"));
+    let saved = Worker::saved(id, HarnessId::Claude, session).unwrap();
+    plan_lost_turns(tasks, &[saved], utc(now)).0
+}
+
+#[test]
+fn a_done_report_from_before_a_restart_ends_the_restored_run() {
+    let tasks = restarted(
+        vec![running("a", "2026-01-01T09:00:00Z")],
+        "2026-01-01T09:30:00Z",
+    );
+    let reports = [report("sched-a", "2026-01-01T09:10:00Z", "done")];
+    let plan = plan_at(
+        &tasks,
+        &reports,
+        &alive(&["sched-a"]),
+        utc("2026-01-01T09:30:00Z"),
+    );
+    assert_eq!(
+        plan.ended.first().map(|(_, end)| end),
+        Some(&WorkerEnd::Done)
+    );
+}
+
+#[test]
+fn a_blocked_report_from_before_a_restart_needs_the_user() {
+    let tasks = restarted(
+        vec![running("a", "2026-01-01T09:00:00Z")],
+        "2026-01-01T09:30:00Z",
+    );
+    let reports = [report("sched-a", "2026-01-01T09:10:00Z", "blocked")];
+    let plan = plan_at(
+        &tasks,
+        &reports,
+        &alive(&["sched-a"]),
+        utc("2026-01-01T09:30:00Z"),
+    );
+    assert_eq!(
+        plan.ended.first().map(|(_, end)| end),
+        Some(&WorkerEnd::Attention)
+    );
+}
+
+#[test]
+fn a_second_restart_keeps_the_first_run_start() {
+    let once = restarted(
+        vec![running("a", "2026-01-01T09:00:00Z")],
+        "2026-01-01T09:20:00Z",
+    );
+    let twice = restarted(once, "2026-01-01T09:40:00Z");
+    let reports = [report("sched-a", "2026-01-01T09:30:00Z", "done")];
+    let plan = plan_at(
+        &twice,
+        &reports,
+        &alive(&["sched-a"]),
+        utc("2026-01-01T09:40:00Z"),
+    );
+    assert_eq!(
+        plan.ended.first().map(|(_, end)| end),
+        Some(&WorkerEnd::Done)
+    );
+}
+
+#[test]
+fn a_report_older_than_the_run_does_not_end_a_restored_run() {
+    let tasks = restarted(
+        vec![running("a", "2026-01-01T09:00:00Z")],
+        "2026-01-01T09:30:00Z",
+    );
+    let reports = [report("sched-a", "2026-01-01T08:59:00Z", "done")];
+    let plan = plan_at(
+        &tasks,
+        &reports,
+        &alive(&["sched-a"]),
+        utc("2026-01-01T09:30:00Z"),
+    );
+    assert!(plan.ended.is_empty());
 }
