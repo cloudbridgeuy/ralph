@@ -2,7 +2,7 @@ use super::*;
 
 fn waiting(kind: HarnessId, child: ChildState) -> WorkerObservation {
     WorkerObservation {
-        id: "w1".to_string(),
+        id: crate::worker::WorkerId::parse("w1").unwrap(),
         session: "sess".to_string(),
         kind,
         ready: true,

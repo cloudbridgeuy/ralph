@@ -5,7 +5,7 @@ const BUSY_FOOTER: &str = "─────\n❯\n─────\n  esc to inter
 
 fn busy_marked(state: ActivityState, age: u64, pane: Option<&str>) -> WorkerObservation {
     WorkerObservation {
-        id: "w1".to_string(),
+        id: crate::worker::WorkerId::parse("w1").unwrap(),
         session: "sess".to_string(),
         kind: HarnessId::ClaudeTmux,
         ready: true,

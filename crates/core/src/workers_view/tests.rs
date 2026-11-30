@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat_status::WorkerActivity;
 use crate::worker::ReportStatus;
-use crate::worker::WorkerId;
+use crate::worker::{NoticeSender, WorkerId};
 
 const BUSY: RowState = RowState::Live(WorkerActivity::Busy);
 
@@ -80,7 +80,7 @@ fn non_report_statuses_and_other_roles_are_ignored() {
         entry(Role::User, "2026-01-01T00:11:00Z", "[worker A · done]\nx"),
     ];
     let unread = [Report::check(
-        &WorkerId::parse("A").unwrap(),
+        &NoticeSender::Worker(WorkerId::parse("A").unwrap()),
         "2026-01-01T00:12:00Z".parse().unwrap(),
         "quiet".into(),
     )];

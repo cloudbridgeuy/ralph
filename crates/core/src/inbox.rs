@@ -212,9 +212,10 @@ impl Ledger {
     }
 
     pub fn drop_worker(&mut self, worker: &str) -> Vec<Entry> {
-        let (dropped, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries)
-            .into_iter()
-            .partition(|e| e.report.from.to_string() == worker);
+        let (dropped, kept): (Vec<Entry>, Vec<Entry>) =
+            std::mem::take(&mut self.entries).into_iter().partition(
+                |e| matches!(e.report.from.addresses().as_slice(), [only] if only == worker),
+            );
         self.entries = kept;
         dropped
     }
@@ -387,6 +388,21 @@ mod tests {
         );
         assert_eq!(sources(&ledger), ["2"]);
         assert!(ledger.drop_worker("A").is_empty());
+    }
+
+    #[test]
+    fn drop_worker_keeps_a_notice_that_names_other_workers() {
+        let notice = |from: &str| Report {
+            from: crate::worker::Sender::parse(from).unwrap(),
+            ..entry("A", "2026-01-01T00:00:01Z").report
+        };
+        let mut ledger = Ledger::default();
+        ledger.ingest(vec![
+            ("1".to_string(), notice("server:A")),
+            ("2".to_string(), notice("server:A,B")),
+        ]);
+        ledger.drop_worker("A");
+        assert_eq!(sources(&ledger), ["2"]);
     }
 
     #[test]

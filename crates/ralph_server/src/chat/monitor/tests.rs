@@ -244,3 +244,24 @@ fn a_notice_the_inbox_refused_is_not_tried_again() {
     assert_eq!(posted(&monitor), Vec::<String>::new());
     assert!(monitor.posted_unmarked_exits().is_empty());
 }
+
+#[test]
+fn a_server_death_posts_one_notice_naming_every_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let workers = ["o1", "o2"].map(|id| {
+        write(&activity_path(dir.path(), id), "1 idle");
+        write(&gone_path(dir.path(), id), "scope server pid 7\ngone");
+        RunningWorker::headless(WorkerId::parse(id).unwrap(), HarnessId::Opencode)
+    });
+    let monitor = checking_monitor(dir.path());
+    let start = Instant::now();
+    for graces in 0..3 {
+        let now = start + UNMARKED_EXIT_GRACE * graces;
+        monitor.check_workers(workers.to_vec(), now);
+        monitor.post_unmarked_exits(&workers, now);
+    }
+    assert_eq!(
+        posted(&monitor),
+        ["opencode server pid 7 ended: gone; affected workers: o1, o2"]
+    );
+}

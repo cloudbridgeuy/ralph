@@ -1,5 +1,5 @@
 use super::*;
-use crate::worker::WorkerId;
+use crate::worker::{NoticeSender, WorkerId};
 use crate::workers_view::RowState;
 
 #[test]
@@ -310,12 +310,14 @@ fn latest_states_keep_only_worker_senders() {
     let reports = [
         Report::watch(&watch, chrono::DateTime::UNIX_EPOCH, "x".into()),
         Report::check(
-            &WorkerId::parse("A").unwrap(),
+            &NoticeSender::server(["A", "B"].map(|id| WorkerId::parse(id).unwrap()).to_vec())
+                .unwrap(),
             chrono::DateTime::UNIX_EPOCH,
             "y".into(),
         ),
     ];
     let states = latest_states(&reports);
-    assert_eq!(states.len(), 1);
+    assert_eq!(states.len(), 2);
     assert_eq!(states.get("A"), Some(&ReportKind::Check));
+    assert_eq!(states.get("B"), Some(&ReportKind::Check));
 }

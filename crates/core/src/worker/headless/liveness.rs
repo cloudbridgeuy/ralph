@@ -1,5 +1,5 @@
 use super::{HeadlessState, Liveness, Phase, Scope, WorkerEvent};
-use crate::worker::{ActivityMark, ChildState, ExitMark, Notice, WorkerId};
+use crate::worker::{ActivityMark, ChildState, ExitMark, Notice, NoticeSender, WorkerId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 
@@ -67,12 +67,12 @@ pub enum AlertPost {
         text: String,
     },
     Other {
-        workers: Vec<WorkerId>,
+        from: NoticeSender,
         text: String,
     },
 }
 
-pub fn joined_workers(workers: &[WorkerId]) -> String {
+fn joined_workers(workers: &[WorkerId]) -> String {
     workers
         .iter()
         .map(WorkerId::as_str)
@@ -113,20 +113,20 @@ pub fn group_alerts(alerts: Vec<ObservedAlert>) -> Vec<AlertPost> {
                 text: alert.text,
             }),
             _ => out.push(AlertPost::Other {
-                workers: vec![worker],
+                from: NoticeSender::Worker(worker),
                 text: alert.text,
             }),
         }
     }
-    for (name, (reason, mut workers)) in servers {
-        workers.sort();
+    out.extend(servers.into_iter().filter_map(|(name, (reason, workers))| {
+        let from = NoticeSender::server(workers).ok()?;
         let text = format!(
             "{}; affected workers: {}",
             dead_text(&Scope::Server(name), &reason),
-            joined_workers(&workers)
+            joined_workers(from.workers())
         );
-        out.push(AlertPost::Other { workers, text });
-    }
+        Some(AlertPost::Other { from, text })
+    }));
     out
 }
 
@@ -449,10 +449,10 @@ mod tests {
             .map(|id| observed(id, server_dead("pid 7")))
             .to_vec();
         let grouped = group_alerts(alerts);
-        let [AlertPost::Other { workers, text }] = grouped.as_slice() else {
+        let [AlertPost::Other { from, text }] = grouped.as_slice() else {
             panic!("one grouped post: {grouped:?}");
         };
-        assert_eq!(joined_workers(workers), "A, B, C");
+        assert_eq!(from.to_string(), "server:A,B,C");
         assert!(text.contains("pid 7"));
         assert!(text.contains("exited"));
         assert!(text.ends_with("A, B, C"));
@@ -470,10 +470,14 @@ mod tests {
         assert_eq!(
             grouped[0],
             AlertPost::Other {
-                workers: vec![worker("A")],
+                from: NoticeSender::Worker(worker("A")),
                 text: "quiet".to_string()
             }
         );
+        assert!(matches!(
+            &grouped[2],
+            AlertPost::Other { from: NoticeSender::Server { workers }, .. } if *workers == [worker("C")]
+        ));
     }
 
     #[test]

@@ -278,7 +278,7 @@ impl Report {
         text: String,
     ) -> Self {
         Self::with_kind(
-            Sender::Worker(worker.clone()),
+            Sender::Workers(NoticeSender::Worker(worker.clone())),
             at,
             ReportKind::Worker(status),
             text,
@@ -289,13 +289,13 @@ impl Report {
         Self::from_worker(worker, at, ReportStatus::Blocked, text)
     }
 
-    pub fn check(worker: &WorkerId, at: DateTime<Utc>, text: String) -> Self {
-        Self::with_kind(Sender::Worker(worker.clone()), at, ReportKind::Check, text)
+    pub fn check(from: &NoticeSender, at: DateTime<Utc>, text: String) -> Self {
+        Self::with_kind(Sender::Workers(from.clone()), at, ReportKind::Check, text)
     }
 
     pub fn warning(worker: &WorkerId, at: DateTime<Utc>, text: String) -> Self {
         Self::with_kind(
-            Sender::Worker(worker.clone()),
+            Sender::Workers(NoticeSender::Worker(worker.clone())),
             at,
             ReportKind::Warning,
             text,
@@ -509,9 +509,11 @@ pub fn exclude_lines(harness: HarnessId, repo: &Path, worktree_dir: &Path) -> Ve
 
 pub fn inbox_file_name(report: &Report, seq: u64) -> String {
     let stamp = report.at.format("%Y%m%d%H%M%S%9f");
-    let worker: String = report
-        .from
-        .to_string()
+    let from = match &report.from {
+        Sender::Workers(NoticeSender::Server { .. }) => "server".to_string(),
+        from => from.to_string(),
+    };
+    let slug: String = from
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' {
@@ -521,7 +523,7 @@ pub fn inbox_file_name(report: &Report, seq: u64) -> String {
             }
         })
         .collect();
-    format!("{stamp}-{seq:06}-{worker}.json")
+    format!("{stamp}-{seq:06}-{slug}.json")
 }
 
 pub fn chat_message(reports: &[Report]) -> String {
@@ -535,7 +537,7 @@ pub fn chat_message(reports: &[Report]) -> String {
                 r.status,
                 mark_untrusted(&r.text)
             ),
-            Sender::Worker(_) | Sender::Watch(_) => {
+            Sender::Workers(_) | Sender::Watch(_) => {
                 format!("[worker {} · {}]\n{}", r.from, r.status, r.text)
             }
         })

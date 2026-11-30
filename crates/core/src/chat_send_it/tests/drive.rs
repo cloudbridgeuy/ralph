@@ -85,6 +85,20 @@ fn an_answer_the_plan_does_not_allow_still_stops_the_run() {
 }
 
 #[test]
+fn a_server_notice_naming_the_held_worker_fails_the_step() {
+    let file = replying(false);
+    let drained = [worker_report("server:E1,E2", "check")];
+    let ticked = tick(
+        &held(&file),
+        &Ended {
+            drained: &drained,
+            ..ended(&file)
+        },
+    );
+    assert_eq!(ticked.next, Next::Stop(StopReason::Unmet { step: 1 }));
+}
+
+#[test]
 fn one_unanswered_flagged_report_among_answered_ones_stops_the_run() {
     let file = replying(true);
     let drained = [

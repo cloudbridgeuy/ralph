@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat_status::{live_workers, RunningWorker};
 use crate::worker::{
-    branch_name, worktree_for_branch, ReportKind, ReportStatus, WatchId, WorkerId,
+    branch_name, worktree_for_branch, NoticeSender, ReportKind, ReportStatus, WatchId, WorkerId,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -68,7 +68,7 @@ pub enum StepMove {
 }
 
 pub fn step_move(report: &Report, awaited: Option<&WorkerId>) -> StepMove {
-    let from_awaited = awaited.is_some_and(|id| report.from.worker() == Some(id));
+    let from_awaited = awaited.is_some_and(|id| report.from.workers().contains(id));
     let unmet = if from_awaited {
         StepMove::Fail
     } else {
@@ -357,7 +357,9 @@ pub fn resolve_check(
 fn awaiting(next: &Next, progress: Progress) -> Awaiting {
     match next {
         Next::Judge => Awaiting::Verdict,
-        Next::Hold(worker) => Awaiting::Report(Sender::Worker(worker.clone())),
+        Next::Hold(worker) => {
+            Awaiting::Report(Sender::Workers(NoticeSender::Worker(worker.clone())))
+        }
         Next::Watch(_) | Next::Check(_) => Awaiting::check(progress.step),
         _ => Awaiting::Turn,
     }
@@ -556,7 +558,6 @@ fn events<'a>(
     match awaiting {
         Awaiting::Turn => Vec::new(),
         Awaiting::Verdict => vec![Event::Verdict(ended.step_result)],
-        // Reached when a resume finds a stale report from a stopped run's check; do not delete as dead code.
         Awaiting::Report(source) => ended
             .watched
             .map(Event::Watched)
@@ -566,7 +567,7 @@ fn events<'a>(
                     .drained
                     .iter()
                     .filter(|report| {
-                        report.from == *source && needs_user(report, awaited).is_none()
+                        report.from.covers(source) && needs_user(report, awaited).is_none()
                     })
                     .map(Event::Report),
             )

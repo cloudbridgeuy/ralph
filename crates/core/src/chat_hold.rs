@@ -3,7 +3,7 @@ use crate::chat_thread_auto::is_close_report;
 use crate::inbox::{Entry, Position};
 use crate::schedule::watch_id;
 use crate::schedule_worker::{source_matches_worker, worker_id};
-use crate::worker::WorkerId;
+use crate::worker::{Sender, WorkerId};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -63,14 +63,18 @@ impl HoldFilter {
     pub fn matches(&self, entry: &Entry) -> bool {
         match self {
             HoldFilter::Any => true,
-            HoldFilter::Source(source) => {
-                source_matches_worker(source, &entry.report.from.to_string())
-            }
+            HoldFilter::Source(source) => sent_by(source, &entry.report.from),
             HoldFilter::Set(sources) => sources
                 .iter()
-                .any(|source| source_matches_worker(source, &entry.report.from.to_string())),
+                .any(|source| sent_by(source, &entry.report.from)),
         }
     }
+}
+
+fn sent_by(source: &str, from: &Sender) -> bool {
+    from.addresses()
+        .iter()
+        .any(|address| source_matches_worker(source, address))
 }
 
 pub fn first_match(entries: &[Entry], filter: &HoldFilter) -> Option<Position> {

@@ -639,7 +639,7 @@ fn ready_is_covered(
 pub fn latest_states(reports: &[Report]) -> HashMap<WorkerId, ReportKind> {
     reports
         .iter()
-        .filter_map(|r| r.from.worker().map(|id| (id.clone(), r.status)))
+        .flat_map(|r| r.from.workers().iter().map(|id| (id.clone(), r.status)))
         .collect()
 }
 

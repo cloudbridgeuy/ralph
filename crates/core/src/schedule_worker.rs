@@ -247,8 +247,9 @@ pub fn new_scheduled_reports(known: &[Report], incoming: &[Report]) -> Vec<Repor
     for report in incoming {
         let relevant = report
             .from
-            .worker()
-            .is_some_and(|id| id.as_str().starts_with(WORKER_ID_PREFIX))
+            .workers()
+            .iter()
+            .any(|id| id.as_str().starts_with(WORKER_ID_PREFIX))
             && report.status.worker_status().is_some();
         let seen = known
             .iter()

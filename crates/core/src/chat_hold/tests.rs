@@ -446,3 +446,11 @@ fn a_pending_report_wins_over_the_exit() {
     let first = Position::at_index(0).unwrap();
     assert_eq!(check, HoldCheck::Item(first));
 }
+
+#[test]
+fn a_server_notice_matches_a_hold_on_any_of_its_workers() {
+    let entry = entry("server:o1,o2");
+    assert!(source("o2").matches(&entry));
+    assert!(set(&["x", "o1"]).matches(&entry));
+    assert!(!source("o3").matches(&entry));
+}

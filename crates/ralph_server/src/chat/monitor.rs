@@ -26,11 +26,11 @@ use ralph_core::inbox_alert::fresh_reports;
 use ralph_core::program_status::{self, report_for, Phase};
 use ralph_core::schedule_resume::LostTurn;
 use ralph_core::worker::{
-    activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, joined_workers,
-    liveness, marker_state, posted_step, ready_path, rearm, reduce, restore_notice, sent_path,
+    activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
+    marker_state, posted_step, ready_path, rearm, reduce, restore_notice, sent_path,
     unreported_path, vanished_claude, waiting_path, ActivityMark, AlertPost, ChildState, ExitMark,
-    ExitView, HarnessId, MarkWrite, Notice, ObservedAlert, Report, ReportKind, Scope, WorkerId,
-    READY_DIR,
+    ExitView, HarnessId, MarkWrite, Notice, NoticeSender, ObservedAlert, Report, ReportKind, Scope,
+    WorkerId, READY_DIR,
 };
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, NUDGE_TEXT,
@@ -173,7 +173,7 @@ impl Monitor {
             .ok()
             .and_then(|text| ActivityMark::parse(&text));
         WorkerObservation {
-            id: id.to_string(),
+            id: worker.id.clone(),
             session: worker.session.clone(),
             kind: worker.kind,
             ready,
@@ -310,30 +310,18 @@ impl Monitor {
         })
     }
 
-    fn post_check(&self, worker: &WorkerId, text: String) -> bool {
-        let report = Report::check(worker, chrono::Utc::now(), text);
+    fn post_check(&self, from: &NoticeSender, text: String) -> bool {
+        let report = Report::check(from, chrono::Utc::now(), text);
         let posted = self.inbox.post(&report, 0);
         let delivered = posted.is_ok();
-        warn_if_err(posted, format!("posting check for worker {worker}"));
+        warn_if_err(posted, format!("posting check for {from}"));
         delivered
-    }
-
-    fn post_named_check(&self, name: &str, text: String) {
-        match WorkerId::parse(name) {
-            Ok(worker) => {
-                self.post_check(&worker, text);
-            }
-            Err(error) => warn_if_err(
-                Err::<(), _>(error),
-                format!("posting check for worker {name}"),
-            ),
-        }
     }
 
     fn post_alert(&self, post: AlertPost) {
         match post {
             AlertPost::Exit { worker, mark, text } => {
-                if self.post_check(&worker, text) {
+                if self.post_check(&NoticeSender::Worker(worker.clone()), text) {
                     if mark == ExitMark::unmarked() {
                         self.record_unmarked_notice(&worker);
                     } else {
@@ -341,8 +329,8 @@ impl Monitor {
                     }
                 }
             }
-            AlertPost::Other { workers, text } => {
-                self.post_named_check(&joined_workers(&workers), text);
+            AlertPost::Other { from, text } => {
+                self.post_check(&from, text);
             }
         }
     }
@@ -435,7 +423,7 @@ impl Monitor {
                     format!("nudging worker {id}"),
                 ),
                 CheckAction::Inbox(id, text) => {
-                    self.post_named_check(&id, text);
+                    self.post_check(&NoticeSender::Worker(id), text);
                 }
             }
         }
