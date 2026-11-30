@@ -180,6 +180,13 @@ mod accept_log_test {
     }
 
     #[test]
+    fn record_failure_wraps_u32_max_to_one_and_logs() {
+        let mut streak = u32::MAX;
+        assert!(record_failure(&mut streak));
+        assert_eq!(streak, 1);
+    }
+
+    #[test]
     fn streak_u32_max_does_not_log_because_it_is_not_a_multiple_of_100() {
         assert!(!should_log_accept_error(u32::MAX));
     }
