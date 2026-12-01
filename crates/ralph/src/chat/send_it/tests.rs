@@ -18,7 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub(in crate::chat) mod held;
+pub(crate) mod held;
 mod screen;
 
 const LIMITS: Limits = Limits {

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 
-pub(in crate::chat) fn monitor(dir: &Path) -> Monitor {
+pub(crate) fn monitor(dir: &Path) -> Monitor {
     let inbox = Arc::new(Inbox::new(dir.join("inbox")));
     let store = Store::new(dir.to_path_buf());
     Monitor {
@@ -186,10 +186,31 @@ fn a_settled_passing_check_on_the_last_step_finishes_with_no_prefill() {
 fn taking_over_a_run_carries_no_prefill() {
     let dir = tempfile::tempdir().unwrap();
     let (send_it, active) = started(dir.path());
-    let driven = took_over(&send_it, &active);
+    let driven = took_over(&send_it, &monitor(dir.path()), &active);
     assert_eq!(driven.prefill, None);
     assert!(driven.route.is_none());
     assert!(driven.active.is_none());
+}
+
+#[test]
+fn taking_over_a_run_stops_its_check_watch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (send_it, active) = started(dir.path());
+    let monitor = monitor(dir.path());
+    let slot = monitor
+        .watches
+        .start(ralph_core::chat_send_it::check_spec(0, "sleep 30"))
+        .unwrap();
+    let watching = Active {
+        driving: active.driving,
+        watched: Some(slot),
+    };
+    took_over(&send_it, &monitor, &watching);
+    let again = monitor
+        .watches
+        .start(ralph_core::chat_send_it::check_spec(0, "true"));
+    monitor.watches.kill_all();
+    assert!(again.is_ok());
 }
 
 #[test]

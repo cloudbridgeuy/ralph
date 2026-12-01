@@ -7,9 +7,9 @@ use crate::chat::term_loop::run_turn;
 use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_send_it::{
-    awaits_check, briefed_turn, done_block, done_notice, judge_echo, judge_prompt, resolve_check,
-    run_end_prefill, running_line, step_line, stop_block, verify_worker, Driving, Ended, Next,
-    StopReason, Ticked,
+    awaits_check, briefed_turn, check_watch_id, done_block, done_notice, judge_echo, judge_prompt,
+    resolve_check, run_end_prefill, running_line, step_line, stop_block, verify_worker, Driving,
+    Ended, Next, StopReason, Ticked,
 };
 use ralph_core::chat_status::Route;
 use ralph_core::chat_suggestion::driven_fill;
@@ -299,19 +299,39 @@ fn stopped(send_it: &SendIt, reason: StopReason, driving: &Driving, show: Show) 
     }
 }
 
-pub(super) fn took_over(send_it: &SendIt, active: &Active) -> Driven {
-    took_over_at(send_it, active, Show::Now(screen_columns()))
+fn stop_check(monitor: &Monitor, active: &Active) {
+    if active.watched.is_some() {
+        monitor
+            .watches
+            .stop(&check_watch_id(active.driving.progress.step));
+    }
 }
 
-pub(crate) fn took_over_at(send_it: &SendIt, active: &Active, show: Show) -> Driven {
+pub(super) fn took_over(send_it: &SendIt, monitor: &Monitor, active: &Active) -> Driven {
+    took_over_at(send_it, monitor, active, Show::Now(screen_columns()))
+}
+
+pub(crate) fn took_over_at(
+    send_it: &SendIt,
+    monitor: &Monitor,
+    active: &Active,
+    show: Show,
+) -> Driven {
+    stop_check(monitor, active);
     stopped(send_it, StopReason::TookOver, &active.driving, show)
 }
 
-pub(super) fn worker_exited(send_it: &SendIt, active: &Active) -> Driven {
-    worker_exited_at(send_it, active, Show::Now(screen_columns()))
+pub(super) fn worker_exited(send_it: &SendIt, monitor: &Monitor, active: &Active) -> Driven {
+    worker_exited_at(send_it, monitor, active, Show::Now(screen_columns()))
 }
 
-pub(crate) fn worker_exited_at(send_it: &SendIt, active: &Active, show: Show) -> Driven {
+pub(crate) fn worker_exited_at(
+    send_it: &SendIt,
+    monitor: &Monitor,
+    active: &Active,
+    show: Show,
+) -> Driven {
+    stop_check(monitor, active);
     let step = active.driving.progress.step + 1;
     stopped(
         send_it,
@@ -321,7 +341,8 @@ pub(crate) fn worker_exited_at(send_it: &SendIt, active: &Active, show: Show) ->
     )
 }
 
-pub(crate) fn off_at(send_it: &SendIt, active: &Active, show: Show) -> Driven {
+pub(crate) fn off_at(send_it: &SendIt, monitor: &Monitor, active: &Active, show: Show) -> Driven {
+    stop_check(monitor, active);
     let driven = stopped(send_it, StopReason::Off, &active.driving, show);
     send_it.off();
     driven
@@ -377,4 +398,4 @@ impl InboxTurn<'_> {
 }
 
 #[cfg(test)]
-pub(in crate::chat) mod tests;
+pub(crate) mod tests;

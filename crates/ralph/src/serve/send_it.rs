@@ -13,6 +13,7 @@ use ralph_core::chat_send_it::{Ended, Ticked, Trust};
 use ralph_core::chat_status::Route;
 use ralph_core::inbox::{unread_turn, InboxId, Selection};
 use ralph_core::worker::Report;
+use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::send_it::{Screen, SendIt};
 use ralph_server::chat::serve_proto::ServerMsg;
@@ -46,8 +47,16 @@ impl RunControl {
     }
 }
 
-fn off_stop(send_it: &SendIt, control: &RunControl, active: &Active, show: Show) -> Option<Driven> {
-    control.is_off().then(|| off_at(send_it, active, show))
+fn off_stop(
+    send_it: &SendIt,
+    monitor: &Monitor,
+    control: &RunControl,
+    active: &Active,
+    show: Show,
+) -> Option<Driven> {
+    control
+        .is_off()
+        .then(|| off_at(send_it, monitor, active, show))
 }
 
 fn wait_held(
@@ -67,10 +76,16 @@ fn wait_held(
     }
 }
 
-fn leave_hold(send_it: &SendIt, active: &Active, held: Held, show: Show) -> Driven {
+fn leave_hold(
+    send_it: &SendIt,
+    monitor: &Monitor,
+    active: &Active,
+    held: Held,
+    show: Show,
+) -> Driven {
     match held {
-        Held::Ended => worker_exited_at(send_it, active, show),
-        _ => took_over_at(send_it, active, show),
+        Held::Ended => worker_exited_at(send_it, monitor, active, show),
+        _ => took_over_at(send_it, monitor, active, show),
     }
 }
 
@@ -161,11 +176,23 @@ struct Live<'a, 'w> {
 impl Live<'_, '_> {
     fn converse(&mut self, active: Active, call: &TurnCall, drained: Vec<Report>) -> Driven {
         let session = &self.open.session;
-        if let Some(driven) = off_stop(&session.send_it, &self.control, &active, self.show) {
+        if let Some(driven) = off_stop(
+            &session.send_it,
+            &session.core,
+            &self.control,
+            &active,
+            self.show,
+        ) {
             return driven;
         }
         let outcome = self.open.turn_call(call, &self.control.cancel);
-        if let Some(driven) = off_stop(&session.send_it, &self.control, &active, self.show) {
+        if let Some(driven) = off_stop(
+            &session.send_it,
+            &session.core,
+            &self.control,
+            &active,
+            self.show,
+        ) {
             return driven;
         }
         if let Err(error) = &outcome {
@@ -192,7 +219,7 @@ impl Live<'_, '_> {
             Err(error) => {
                 session.send_it.show(error);
                 return sending.map_or_else(Driven::default, |active| {
-                    took_over_at(&session.send_it, &active, self.show)
+                    took_over_at(&session.send_it, &session.core, &active, self.show)
                 });
             }
         };
@@ -215,7 +242,7 @@ impl Live<'_, '_> {
             Ok(drained) => drained,
             Err(error) => {
                 send_it.show(error);
-                return took_over_at(send_it, &active, self.show);
+                return took_over_at(send_it, &session.core, &active, self.show);
             }
         };
         let unread = match unread_turn(selection, &drained) {
@@ -277,12 +304,12 @@ impl RunHost for Live<'_, '_> {
             Held::Left
         });
         let send_it = &open.session.send_it;
-        if let Some(driven) = off_stop(send_it, &self.control, &active, self.show) {
+        if let Some(driven) = off_stop(send_it, monitor, &self.control, &active, self.show) {
             return driven;
         }
         match held {
             Held::Item(id) => self.deliver(active, id, filter),
-            held => leave_hold(send_it, &active, held, self.show),
+            held => leave_hold(send_it, monitor, &active, held, self.show),
         }
     }
 }
@@ -314,6 +341,7 @@ pub(super) fn run(
 mod tests {
     use super::*;
     use crate::chat::hold::Held;
+    use crate::chat::send_it::tests::held::monitor;
     use crate::serve::sink::SocketSink;
     use ralph_core::chat_hold::HoldCheck;
     use ralph_core::chat_send_it::{Limits, Next, Seen, StopReason, VerifyMode};
@@ -521,9 +549,35 @@ mod tests {
         control.cancel.cancel();
         let held = wait_held(&control, || Ok(HoldCheck::Wait), || {}).unwrap();
         assert_eq!(held, Held::Left);
-        let driven = leave_hold(&send_it, &active, held, Show::Later(80));
+        let driven = leave_hold(
+            &send_it,
+            &monitor(dir.path()),
+            &active,
+            held,
+            Show::Later(80),
+        );
         assert!(driven.block.unwrap().contains("you took over"));
         assert!(send_it.load().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_cancel_during_a_hold_stops_the_check_watch() {
+        let dir = tempfile::tempdir().unwrap();
+        let send_it = proposed(dir.path());
+        let monitor = monitor(dir.path());
+        let mut active = running(&send_it);
+        active.watched = Some(
+            monitor
+                .watches
+                .start(ralph_core::chat_send_it::check_spec(0, "sleep 30"))
+                .unwrap(),
+        );
+        leave_hold(&send_it, &monitor, &active, Held::Left, Show::Later(80));
+        let again = monitor
+            .watches
+            .start(ralph_core::chat_send_it::check_spec(0, "true"));
+        monitor.watches.kill_all();
+        assert!(again.is_ok());
     }
 
     #[test]
@@ -547,10 +601,24 @@ mod tests {
         let send_it = proposed(dir.path());
         let active = running(&send_it);
         let control = RunControl::default();
-        assert!(off_stop(&send_it, &control, &active, Show::Later(80)).is_none());
+        assert!(off_stop(
+            &send_it,
+            &monitor(dir.path()),
+            &control,
+            &active,
+            Show::Later(80)
+        )
+        .is_none());
         control.stop();
         assert!(control.cancel.is_cancelled());
-        let driven = off_stop(&send_it, &control, &active, Show::Later(80)).unwrap();
+        let driven = off_stop(
+            &send_it,
+            &monitor(dir.path()),
+            &control,
+            &active,
+            Show::Later(80),
+        )
+        .unwrap();
         assert!(driven.block.unwrap().contains("send-it off"));
         assert!(send_it.load().unwrap().is_none());
     }

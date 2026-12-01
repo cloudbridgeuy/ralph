@@ -497,7 +497,8 @@ impl TerminalLoop<'_> {
                 session.set_phase(Phase::Prompt);
                 match self.sending.take() {
                     Some(active) => {
-                        worker_exited(&session.send_it, &active).enter(&mut self.editor);
+                        worker_exited(&session.send_it, &session.core, &active)
+                            .enter(&mut self.editor);
                     }
                     None => println!("{} exited; no report is pending", filter.label()),
                 }
@@ -505,7 +506,7 @@ impl TerminalLoop<'_> {
             Held::Left => {
                 session.set_phase(Phase::Prompt);
                 if let Some(active) = self.sending.take() {
-                    self.enter(took_over(&session.send_it, &active));
+                    self.enter(took_over(&session.send_it, &session.core, &active));
                 }
             }
             Held::Quit => {
