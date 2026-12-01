@@ -6,7 +6,7 @@ use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_hold::{hold_check, hold_key, HoldCheck, HoldFilter};
 use ralph_core::chat_status::Status;
-use ralph_core::inbox::Position;
+use ralph_core::inbox::InboxId;
 use ralph_core::worker::{gone_path, ExitMark, Notice, WorkerId};
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::warn::warn;
@@ -19,7 +19,7 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Held {
-    Item(Position),
+    Item(InboxId),
     Ended,
     Left,
     Quit,
@@ -114,7 +114,7 @@ fn wait(
             return Ok(Held::Left);
         }
         match check_inbox(monitor, filter, &status)? {
-            HoldCheck::Item(position) => return Ok(Held::Item(position)),
+            HoldCheck::Item(id) => return Ok(Held::Item(id)),
             HoldCheck::Ended => return Ok(Held::Ended),
             HoldCheck::Wait => {}
         }

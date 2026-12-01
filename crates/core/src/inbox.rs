@@ -12,12 +12,6 @@ use std::str::FromStr;
 pub struct Position(NonZeroUsize);
 
 impl Position {
-    pub const FIRST: Position = Position(NonZeroUsize::MIN);
-
-    pub fn at_index(index: usize) -> Option<Self> {
-        NonZeroUsize::new(index.checked_add(1)?).map(Self)
-    }
-
     fn index(self) -> usize {
         self.0.get() - 1
     }
@@ -316,12 +310,12 @@ impl Ledger {
     }
 
     pub fn take(&mut self, selection: Selection) -> Vec<Report> {
-        let pick = match selection {
+        let found = match selection {
             Selection::All => return self.entries.drain(..).map(|e| e.report).collect(),
-            Selection::Next => Pick::At(Position::FIRST),
-            Selection::One(pick) => pick,
+            Selection::Next => self.entries.first(),
+            Selection::One(pick) => self.find(pick),
         };
-        self.find(pick)
+        found
             .map(|e| e.id)
             .and_then(|id| self.remove(id))
             .map(|e| e.report)
@@ -352,8 +346,9 @@ pub struct UnreadTurn {
 pub fn unread_turn(selection: Selection, reports: &[Report]) -> Result<UnreadTurn, String> {
     if reports.is_empty() {
         return Err(match selection {
-            Selection::All | Selection::Next | Selection::One(Pick::Id(_)) => {
-                "No unread reports.".to_string()
+            Selection::All | Selection::Next => "No unread reports.".to_string(),
+            Selection::One(Pick::Id(_)) => {
+                "That report left the queue. /inbox list shows the queue.".to_string()
             }
             Selection::One(Pick::At(position)) => {
                 format!("No report {position}. /inbox list shows the queue.")
@@ -580,13 +575,6 @@ mod tests {
     }
 
     #[test]
-    fn at_index_is_one_based_and_total() {
-        assert_eq!(Position::at_index(0), Some(Position::FIRST));
-        assert_eq!(Position::at_index(4).unwrap().to_string(), "5");
-        assert_eq!(Position::at_index(usize::MAX), None);
-    }
-
-    #[test]
     fn position_parses_positive_numbers_only() {
         assert_eq!("12".parse::<Position>().unwrap().to_string(), "12");
         for bad in ["0", "-1", "x", ""] {
@@ -689,6 +677,15 @@ mod tests {
         assert_eq!(
             err(Selection::One(Pick::At(pos(3)))),
             "No report 3. /inbox list shows the queue."
+        );
+    }
+
+    #[test]
+    fn a_held_report_that_left_the_queue_says_so() {
+        let gone = Selection::One(Pick::Id(InboxId::FIRST));
+        assert_eq!(
+            unread_turn(gone, &[]).unwrap_err(),
+            "That report left the queue. /inbox list shows the queue."
         );
     }
 

@@ -13,7 +13,7 @@ use ralph_core::chat_send_it::{
 };
 use ralph_core::chat_status::Route;
 use ralph_core::chat_suggestion::driven_fill;
-use ralph_core::inbox::{Pick, Position, Selection};
+use ralph_core::inbox::{InboxId, Pick, Selection};
 use ralph_core::program_status::Phase;
 use ralph_core::worker::Report;
 use ralph_server::chat::monitor::Monitor;
@@ -81,10 +81,10 @@ pub(super) fn tick(send_it: &SendIt, active: &Active, ended: Ended) -> Ticked {
 pub(super) fn held_item(
     send_it: &SendIt,
     sending: &mut Option<Active>,
-    position: Position,
+    id: InboxId,
     monitor: &Monitor,
 ) -> io::Result<Driven> {
-    let read = Driven::reading(Route::ReadInbox(Selection::One(Pick::At(position))));
+    let read = Driven::reading(Route::ReadInbox(Selection::One(Pick::Id(id))));
     let outcome = sending
         .as_ref()
         .filter(|active| awaits_check(&active.driving))
@@ -93,7 +93,7 @@ pub(super) fn held_item(
     let Some(outcome) = outcome else {
         return Ok(read);
     };
-    let reports = monitor.drain(Selection::One(Pick::At(position)))?;
+    let reports = monitor.drain(Selection::One(Pick::Id(id)))?;
     monitor.refresh(true);
     let Some(active) = sending.take() else {
         return Ok(read);

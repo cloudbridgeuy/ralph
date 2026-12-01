@@ -1,5 +1,8 @@
 use super::*;
+use ralph_core::chat_hold::{hold_check, HoldCheck, HoldFilter};
+use ralph_core::chat_status::Status;
 use ralph_core::worker::NoticeSender;
+use std::collections::BTreeSet;
 
 fn stop_hook(reported: &Path, payload: &str) -> String {
     let unreported = reported.with_file_name("unreported");
@@ -370,6 +373,36 @@ fn set_status_works_while_the_owner_exists() {
     let reply: Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(reply["result"]["isError"], false);
     assert!(status_path(dir.path(), "GUZ-1").exists());
+}
+
+#[test]
+fn a_held_report_is_read_after_an_earlier_one_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    for (seq, worker) in (0..).zip(["A", "B", "C"]) {
+        let report = Report::from_worker(
+            &WorkerId::parse(worker).unwrap(),
+            chrono::DateTime::UNIX_EPOCH,
+            ReportStatus::Done,
+            format!("from {worker}"),
+        );
+        inbox.post(&report, seq).unwrap();
+    }
+    let check = hold_check(
+        &HoldFilter::Source("B".to_string()),
+        inbox.ledger().unwrap().entries(),
+        &Status::default(),
+        &BTreeSet::new(),
+    );
+    let HoldCheck::Item(held) = check else {
+        panic!("no held report: {check:?}");
+    };
+
+    inbox.drop_report(Pick::At("1".parse().unwrap())).unwrap();
+    let taken = inbox.drain(Selection::One(Pick::Id(held))).unwrap();
+
+    let texts: Vec<String> = taken.into_iter().map(|report| report.text).collect();
+    assert_eq!(texts, ["from B"]);
 }
 
 #[test]

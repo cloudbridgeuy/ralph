@@ -58,7 +58,7 @@ pub(in crate::chat) fn monitor(dir: &Path) -> Monitor {
 }
 
 fn reads_inbox(route: Option<Route>) -> bool {
-    matches!(route, Some(Route::ReadInbox(Selection::One(Pick::At(position)))) if position == Position::FIRST)
+    matches!(route, Some(Route::ReadInbox(Selection::One(Pick::Id(id)))) if id == InboxId::FIRST)
 }
 
 fn with_outcome(active: &Active, outcome: WatchOutcome) -> Active {
@@ -73,14 +73,9 @@ fn with_no_run_the_held_item_is_read_from_the_inbox() {
     let dir = tempfile::tempdir().unwrap();
     let (send_it, _) = started(dir.path());
     let mut sending = None;
-    let route = held_item(
-        &send_it,
-        &mut sending,
-        Position::FIRST,
-        &monitor(dir.path()),
-    )
-    .unwrap()
-    .route;
+    let route = held_item(&send_it, &mut sending, InboxId::FIRST, &monitor(dir.path()))
+        .unwrap()
+        .route;
     assert!(reads_inbox(route));
     assert!(sending.is_none());
 }
@@ -93,14 +88,9 @@ fn a_run_not_awaiting_a_check_keeps_its_state_and_reads_the_inbox() {
     turn.driving.awaiting = Awaiting::Turn;
     let expected = turn.driving.clone();
     let mut sending = Some(turn);
-    let route = held_item(
-        &send_it,
-        &mut sending,
-        Position::FIRST,
-        &monitor(dir.path()),
-    )
-    .unwrap()
-    .route;
+    let route = held_item(&send_it, &mut sending, InboxId::FIRST, &monitor(dir.path()))
+        .unwrap()
+        .route;
     assert!(reads_inbox(route));
     assert_eq!(sending.unwrap().driving, expected);
 }
@@ -111,14 +101,9 @@ fn a_check_with_no_outcome_yet_keeps_its_state_and_reads_the_inbox() {
     let (send_it, active) = started(dir.path());
     let expected = active.driving.clone();
     let mut sending = Some(active);
-    let route = held_item(
-        &send_it,
-        &mut sending,
-        Position::FIRST,
-        &monitor(dir.path()),
-    )
-    .unwrap()
-    .route;
+    let route = held_item(&send_it, &mut sending, InboxId::FIRST, &monitor(dir.path()))
+        .unwrap()
+        .route;
     assert!(reads_inbox(route));
     assert_eq!(sending.unwrap().driving, expected);
 }
@@ -129,7 +114,7 @@ fn a_settled_check_dispatches_with_no_inbox_read() {
     let (send_it, active) = started(dir.path());
     let monitor = monitor(dir.path());
     let mut sending = Some(with_outcome(&active, WatchOutcome::Exited(0)));
-    let route = held_item(&send_it, &mut sending, Position::FIRST, &monitor)
+    let route = held_item(&send_it, &mut sending, InboxId::FIRST, &monitor)
         .unwrap()
         .route;
     assert!(!reads_inbox(route));
@@ -147,7 +132,7 @@ fn a_settle_that_cannot_drain_the_inbox_keeps_the_run() {
     let settled = with_outcome(&active, WatchOutcome::Exited(0));
     let expected = settled.driving.clone();
     let mut sending = Some(settled);
-    let result = held_item(&send_it, &mut sending, Position::FIRST, &monitor);
+    let result = held_item(&send_it, &mut sending, InboxId::FIRST, &monitor);
     assert!(result.is_err());
     assert_eq!(sending.unwrap().driving, expected);
 }
@@ -181,13 +166,7 @@ fn a_settled_failing_check_that_stops_the_run_carries_the_go_prefill() {
     let dir = tempfile::tempdir().unwrap();
     let (send_it, active) = started(dir.path());
     let mut sending = Some(with_outcome(&active, WatchOutcome::Exited(1)));
-    let driven = held_item(
-        &send_it,
-        &mut sending,
-        Position::FIRST,
-        &monitor(dir.path()),
-    )
-    .unwrap();
+    let driven = held_item(&send_it, &mut sending, InboxId::FIRST, &monitor(dir.path())).unwrap();
     assert_eq!(driven.prefill.as_deref(), Some("/send-it go"));
     assert!(driven.route.is_none());
 }
@@ -197,13 +176,7 @@ fn a_settled_passing_check_on_the_last_step_finishes_with_no_prefill() {
     let dir = tempfile::tempdir().unwrap();
     let (send_it, active) = started(dir.path());
     let mut sending = Some(with_outcome(&active, WatchOutcome::Exited(0)));
-    let driven = held_item(
-        &send_it,
-        &mut sending,
-        Position::FIRST,
-        &monitor(dir.path()),
-    )
-    .unwrap();
+    let driven = held_item(&send_it, &mut sending, InboxId::FIRST, &monitor(dir.path())).unwrap();
     assert!(driven.prefill.is_none());
     assert!(driven.route.is_none());
     assert!(driven.active.is_none());
