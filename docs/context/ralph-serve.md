@@ -73,7 +73,7 @@ Every reply carries the request `id`. A failure replies `{"type":"error","messag
 - Protocol version 3 added `send_it` and `reply` (client) and `notice`, `ask`, `alert`, `screen` and `prefill` (server). A version 2 client is refused at `hello`.
 - `notice`: a line of session text, sent to the connection that holds the bound sink. A block event goes to every client.
 - `ask`: a question the server needs answered. `{"kind":"line","prompt":"..."}` is a y/n or text line. `{"kind":"edit","path":"..."}` asks the client to open that server path in an editor. The client answers with `reply`. A `reply` with no open question is ignored, with no frame back. Another frame while a question is open gets `error` for its id and the server keeps waiting.
-- `alert`: `{thread, notice}`, pushed with id `0` to other clients, for a notice of a run in a session this connection does not hold.
+- `alert`: `{thread, notice}`, pushed with id `0` to every client, the one that runs the turn included, when a worker blocks.
 - `screen`: `{text, styled}`, a rendered `/send-it` view. The client prints `styled` when stdout is a terminal, else `text`.
 - `prefill`: `{line}`, the next prompt text after a run ends. The client inserts it at once, with no check of what is typed.
 
@@ -111,7 +111,7 @@ The client turns a `/send-it` line into one `send_it` frame. The server runs it 
 - Take-over is Ctrl-C only. In a turn it ends the turn; in a hold it takes over.
 - Detach does not stop a run. It continues, notices to that connection are dropped, and alerts reach the other clients. Serve shutdown cancels the run.
 - A thread closed and reopened, or a `serve` restart, gives the session a new key: send `go` again.
-- The run ends with one `screen` frame, then the server sends `prefill`.
+- The run ends with one `screen` frame. The server sends `prefill` just before it.
 
 Limits:
 
