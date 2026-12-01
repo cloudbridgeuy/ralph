@@ -1,11 +1,21 @@
 use super::*;
 use crate::chat_status::{ScheduleState, Status, WatchState, WorkerActivity, WorkerState};
+use crate::inbox::ArrivalName;
 use crate::worker::{Report, ReportKind, ReportStatus};
 use crate::workers_view::RowState;
+use std::path::Path;
+
+fn file_name(worker: &str) -> String {
+    format!("20261025122100-000003-{worker}.json")
+}
+
+fn arrival_name(worker: &str) -> ArrivalName {
+    ArrivalName::from_path(Path::new(&file_name(worker))).unwrap()
+}
 
 fn entry(worker: &str) -> Entry {
     Entry {
-        source: format!("20261025122100-000003-{worker}.json"),
+        source: arrival_name(worker),
         report: Report {
             from: crate::worker::Sender::parse(worker).unwrap(),
             at: chrono::DateTime::UNIX_EPOCH,
@@ -18,7 +28,7 @@ fn entry(worker: &str) -> Entry {
 fn close_entry(thread: &str) -> Entry {
     let worker = format!("thread:{thread}");
     Entry {
-        source: format!("20261025122100-000003-{worker}.json"),
+        source: arrival_name(&worker),
         report: Report::thread_closed(
             &crate::chat_thread::ThreadName::parse(thread).unwrap(),
             chrono::DateTime::UNIX_EPOCH,
@@ -130,7 +140,7 @@ fn a_schedule_tag_matches_its_scheduled_worker_too() {
 fn source_matches_the_worker_not_the_file_name() {
     let held = entry("w2");
     assert!(source("w2").matches(&held));
-    assert!(!source(&held.source).matches(&held));
+    assert!(!source(&file_name("w2")).matches(&held));
 }
 
 #[test]

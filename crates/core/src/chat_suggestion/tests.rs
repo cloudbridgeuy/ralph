@@ -1,10 +1,11 @@
 use super::*;
 use crate::chat_send_it::{run_end_prefill, Next as SendItNext, StopReason};
 use crate::chat_status::{ScheduleState, WatchState, WorkerActivity, WorkerState};
-use crate::inbox::Entry;
+use crate::inbox::{ArrivalName, Entry};
 use crate::worker::{Report, ReportKind, ReportStatus};
 use crate::workers_view::RowState;
 use serde_json::json;
+use std::path::Path;
 
 fn parse(text: &str) -> Result<String, String> {
     checked(text)
@@ -283,7 +284,7 @@ fn a_schedule_target_holds_and_matches_the_task_reports() {
     };
     for worker in ["schedule:nightly", "sched-nightly"] {
         let entry = Entry {
-            source: "s".to_string(),
+            source: ArrivalName::from_path(Path::new("s")).unwrap(),
             report: Report {
                 from: crate::worker::Sender::parse(worker).unwrap(),
                 at: chrono::DateTime::UNIX_EPOCH,

@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::num::NonZeroUsize;
+use std::path::Path;
 use std::str::FromStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,9 +36,26 @@ impl FromStr for Position {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ArrivalName(String);
+
+impl ArrivalName {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        path.file_name()
+            .map(|name| Self(name.to_string_lossy().into_owned()))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Arrival {
+    pub name: ArrivalName,
+    pub report: Report,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
-    pub source: String,
+    pub source: ArrivalName,
     pub report: Report,
 }
 
@@ -98,7 +116,7 @@ pub struct Ledger {
 
 #[derive(Deserialize)]
 struct StoredEntry {
-    source: String,
+    source: ArrivalName,
     #[serde(default)]
     read: bool,
     report: Report,
@@ -186,9 +204,12 @@ impl Ledger {
         (Self { entries }, skipped)
     }
 
-    pub fn ingest(&mut self, arrivals: Vec<(String, Report)>) {
-        for (source, report) in arrivals {
-            let entry = Entry { source, report };
+    pub fn ingest(&mut self, arrivals: impl IntoIterator<Item = Arrival>) {
+        for Arrival { name, report } in arrivals {
+            let entry = Entry {
+                source: name,
+                report,
+            };
             if !self.entries.contains(&entry) {
                 self.entries.push(entry);
             }
@@ -336,9 +357,20 @@ mod tests {
     use crate::worker::ReportStatus;
     use crate::worker::WorkerId;
 
-    fn arrival(source: &str) -> (String, Report) {
-        (
-            source.to_string(),
+    fn name(source: &str) -> ArrivalName {
+        ArrivalName::from_path(Path::new(source)).unwrap()
+    }
+
+    fn arrived(source: &str, report: Report) -> Arrival {
+        Arrival {
+            name: name(source),
+            report,
+        }
+    }
+
+    fn arrival(source: &str) -> Arrival {
+        arrived(
+            source,
             Report::from_worker(
                 &WorkerId::parse("A").unwrap(),
                 chrono::DateTime::UNIX_EPOCH,
@@ -353,12 +385,12 @@ mod tests {
     }
 
     fn sources(ledger: &Ledger) -> Vec<&str> {
-        ledger.entries.iter().map(|e| e.source.as_str()).collect()
+        ledger.entries.iter().map(|e| e.source.0.as_str()).collect()
     }
 
     fn entry(worker: &str, at: &str) -> Entry {
         Entry {
-            source: worker.to_string(),
+            source: name(worker),
             report: Report::from_worker(
                 &WorkerId::parse(worker).unwrap(),
                 at.parse().unwrap(),
@@ -376,9 +408,9 @@ mod tests {
     fn drop_worker_removes_only_that_workers_entries_in_order() {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![
-            ("1".to_string(), entry("A", "2026-01-01T00:00:01Z").report),
-            ("2".to_string(), entry("B", "2026-01-01T00:00:02Z").report),
-            ("3".to_string(), entry("A", "2026-01-01T00:00:03Z").report),
+            arrived("1", entry("A", "2026-01-01T00:00:01Z").report),
+            arrived("2", entry("B", "2026-01-01T00:00:02Z").report),
+            arrived("3", entry("A", "2026-01-01T00:00:03Z").report),
         ]);
         let dropped = ledger.drop_worker("A");
         let times: Vec<String> = dropped.iter().map(|e| e.report.at.to_string()).collect();
@@ -398,8 +430,8 @@ mod tests {
         };
         let mut ledger = Ledger::default();
         ledger.ingest(vec![
-            ("1".to_string(), notice("server:A")),
-            ("2".to_string(), notice("server:A,B")),
+            arrived("1", notice("server:A")),
+            arrived("2", notice("server:A,B")),
         ]);
         ledger.drop_worker("A");
         assert_eq!(sources(&ledger), ["2"]);
@@ -416,14 +448,55 @@ mod tests {
     #[test]
     fn ingest_keeps_a_different_report_under_a_known_source() {
         let mut ledger = Ledger::default();
-        let (source, first) = arrival("a");
+        let first = arrival("a").report;
         let second = Report {
             text: "second".to_string(),
             ..first.clone()
         };
-        ledger.ingest(vec![(source.clone(), first.clone())]);
-        ledger.ingest(vec![(source, second.clone())]);
+        ledger.ingest(vec![arrived("a", first.clone())]);
+        ledger.ingest(vec![arrived("a", second.clone())]);
         assert_eq!(ledger.reports(), [first, second]);
+    }
+
+    #[test]
+    fn a_path_with_no_file_name_makes_no_arrival_name() {
+        for path in ["", "/", "inbox/.."] {
+            assert_eq!(ArrivalName::from_path(Path::new(path)), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn an_arrival_name_is_the_file_name_of_the_path() {
+        let name = name("store/inbox/a.json");
+        assert_eq!(serde_json::to_value(name).unwrap(), "a.json");
+    }
+
+    #[test]
+    fn ingest_takes_typed_arrivals_and_keeps_one_per_name_and_report() {
+        let mut ledger = Ledger::default();
+        let other = arrived("a", arrival("b").report);
+        ledger.ingest(
+            [arrival("a"), arrival("a"), other, arrival("b")]
+                .into_iter()
+                .filter(|_| true),
+        );
+        assert_eq!(sources(&ledger), ["a", "a", "b"]);
+    }
+
+    #[test]
+    fn a_stored_source_string_loads_and_saves_unchanged() {
+        let report = serde_json::json!({"worker": "A", "at": "2026-01-01T00:00:00Z", "status": "done", "text": ""});
+        let raw = serde_json::json!({
+            "entries": [
+                {"source": "a.json", "report": report},
+                {"source": "", "report": report},
+            ],
+        });
+        let (ledger, skipped) = Ledger::decode(&serde_json::to_vec(&raw).unwrap());
+        assert!(skipped.is_empty());
+        let saved = serde_json::to_value(&ledger).unwrap();
+        assert_eq!(saved["entries"][0]["source"], "a.json");
+        assert_eq!(saved["entries"][1]["source"], "");
     }
 
     #[test]
@@ -445,7 +518,7 @@ mod tests {
     fn get_finds_by_position_and_removes_nothing() {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![arrival("a"), arrival("b")]);
-        assert_eq!(ledger.get(pos(2)).unwrap().source, "b");
+        assert_eq!(ledger.get(pos(2)).unwrap().source, name("b"));
         assert!(ledger.get(pos(3)).is_none());
         assert_eq!(ledger.reports().len(), 2);
         assert_eq!(sources(&ledger), ["a", "b"]);
@@ -455,9 +528,9 @@ mod tests {
     fn remove_shifts_later_positions() {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![arrival("a"), arrival("b"), arrival("c")]);
-        assert_eq!(ledger.remove(pos(2)).unwrap().source, "b");
+        assert_eq!(ledger.remove(pos(2)).unwrap().source, name("b"));
         assert!(ledger.remove(pos(3)).is_none());
-        assert_eq!(ledger.get(pos(2)).unwrap().source, "c");
+        assert_eq!(ledger.get(pos(2)).unwrap().source, name("c"));
     }
 
     #[test]
@@ -472,7 +545,7 @@ mod tests {
         assert_eq!(texts, ["a", "b"]);
         assert!(ledger.entries().is_empty());
         ledger.ingest(vec![arrival("c")]);
-        assert_eq!(ledger.get(pos(1)).unwrap().source, "c");
+        assert_eq!(ledger.get(pos(1)).unwrap().source, name("c"));
     }
 
     #[test]
@@ -486,7 +559,7 @@ mod tests {
             .collect();
         assert_eq!(texts, ["b"]);
         assert_eq!(sources(&ledger), ["a", "c"]);
-        assert_eq!(ledger.get(pos(2)).unwrap().source, "c");
+        assert_eq!(ledger.get(pos(2)).unwrap().source, name("c"));
     }
 
     #[test]
@@ -524,7 +597,7 @@ mod tests {
 
     #[test]
     fn unread_turn_logs_each_report_and_sends_them_together() {
-        let reports = vec![arrival("a").1, arrival("b").1];
+        let reports = vec![arrival("a").report, arrival("b").report];
         let turn = unread_turn(Selection::All, &reports).unwrap();
         assert_eq!(turn.logged.len(), 2);
         assert_eq!(turn.logged[1], chat_message(&reports[1..]));
@@ -619,14 +692,14 @@ mod tests {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![
             arrival("a"),
-            ("c".to_string(), closed.clone()),
+            arrived("c", closed.clone()),
             arrival("b"),
         ]);
         assert_eq!(ledger.take_closes(), vec![closed.clone()]);
         assert_eq!(sources(&ledger), ["a", "b"]);
 
         let mut only = Ledger::default();
-        only.ingest(vec![("c".to_string(), closed)]);
+        only.ingest(vec![arrived("c", closed)]);
         let (_, rest) = split_close_reports(only.take(Selection::All));
         assert!(unread_turn(Selection::All, &rest).is_err());
     }
@@ -738,7 +811,7 @@ mod tests {
 
     #[test]
     fn decode_message_decodes_valid_report_and_rejects_malformed() {
-        let report = arrival("a").1;
+        let report = arrival("a").report;
         let bytes = serde_json::to_vec(&report).unwrap();
         assert_eq!(decode_message(&bytes).unwrap(), report);
         assert!(match decode_message(b"not json").unwrap_err() {

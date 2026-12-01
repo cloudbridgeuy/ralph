@@ -1,5 +1,6 @@
 use ralph_core::inbox::{
-    decode_message, drop_log_line, DecodeError, Entry, Ledger, Position, Selection,
+    decode_message, drop_log_line, Arrival, ArrivalName, DecodeError, Entry, Ledger, Position,
+    Selection,
 };
 use ralph_core::mcp::tool_result;
 use ralph_core::worker::{
@@ -163,19 +164,20 @@ impl Inbox {
         remove_if_present(&unreported_path(store, worker))
     }
 
-    fn pending(&self) -> io::Result<Vec<PathBuf>> {
-        let mut paths = match fs::read_dir(&self.dir) {
+    fn pending(&self) -> io::Result<Vec<(PathBuf, ArrivalName)>> {
+        let mut messages = match fs::read_dir(&self.dir) {
             Ok(entries) => entries
                 .filter_map(|e| e.ok())
                 .filter(|e| !e.file_type().is_ok_and(|t| t.is_dir()))
                 .map(|e| e.path())
                 .filter(|p| is_message(p))
+                .filter_map(|path| ArrivalName::from_path(&path).map(|name| (path, name)))
                 .collect::<Vec<_>>(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
         };
-        paths.sort();
-        Ok(paths)
+        messages.sort_by(|(left, _), (right, _)| left.cmp(right));
+        Ok(messages)
     }
 
     fn ledger_path(&self) -> PathBuf {
@@ -285,7 +287,7 @@ impl Inbox {
         let pending = self.pending()?;
         let mut arrivals = Vec::new();
         let mut accepted = Vec::new();
-        for path in pending {
+        for (path, name) in pending {
             let bytes = match fs::read(&path) {
                 Ok(bytes) => bytes,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -293,11 +295,7 @@ impl Inbox {
             };
             match decode_message(&bytes) {
                 Ok(report) => {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    arrivals.push((name, report));
+                    arrivals.push(Arrival { name, report });
                     accepted.push(path);
                 }
                 Err(reason) => self.reject_and_warn(&path, &reason, warn),

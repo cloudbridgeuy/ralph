@@ -180,3 +180,26 @@ fn post_gives_up_after_a_thousand_taken_names() {
     );
     assert_eq!(files, 1000);
 }
+
+#[test]
+fn pending_pairs_each_message_path_with_its_file_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox_dir = dir.path().join("inbox");
+    fs::create_dir_all(&inbox_dir).unwrap();
+    for name in ["b.json", "a.json", ".hidden.json", "note.txt"] {
+        fs::write(inbox_dir.join(name), "{}").unwrap();
+    }
+    let listed: Vec<(PathBuf, Value)> = Inbox::new(inbox_dir.clone())
+        .pending()
+        .unwrap()
+        .into_iter()
+        .map(|(path, name)| (path, serde_json::to_value(name).unwrap()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (inbox_dir.join("a.json"), Value::from("a.json")),
+            (inbox_dir.join("b.json"), Value::from("b.json")),
+        ]
+    );
+}
