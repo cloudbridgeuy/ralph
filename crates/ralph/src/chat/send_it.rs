@@ -20,6 +20,7 @@ use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::send_it::SendIt;
 use ralph_server::chat::turn::TurnOutcome;
+use ralph_server::warn::warn_if_err;
 use ralph_server::watches::{locked, OutcomeSlot};
 use reedline::{EditCommand, Reedline};
 use std::io;
@@ -301,10 +302,28 @@ fn stopped(send_it: &SendIt, reason: StopReason, driving: &Driving, show: Show) 
 
 fn stop_check(monitor: &Monitor, active: &Active) {
     if active.watched.is_some() {
-        monitor
-            .watches
-            .stop(&check_watch_id(active.driving.progress.step));
+        let id = check_watch_id(active.driving.progress.step);
+        monitor.watches.stop(&id);
+        warn_if_err(
+            discard_reports(monitor, &id),
+            "discarding a stopped check report",
+        );
     }
+}
+
+fn discard_reports(monitor: &Monitor, source: &str) -> io::Result<()> {
+    let ids: Vec<InboxId> = monitor
+        .inbox
+        .ledger()?
+        .entries()
+        .iter()
+        .filter(|entry| entry.report.from.to_string() == source)
+        .map(|entry| entry.id)
+        .collect();
+    for id in ids {
+        monitor.drain(Selection::One(Pick::Id(id)))?;
+    }
+    Ok(())
 }
 
 pub(super) fn took_over(send_it: &SendIt, monitor: &Monitor, active: &Active) -> Driven {
