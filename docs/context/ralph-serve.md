@@ -118,7 +118,6 @@ Limits:
 - A run closes with one `screen` frame and no `turn_done`.
 - A hung-up terminal read as closed input before SIGHUP could cancel a task.
 - An unanswered schedule question holds the slot, with no timeout.
-- `[chat] editor` is not read by the remote client. It uses `$VISUAL`, `$EDITOR`, then `vi`.
 - Serve does not log `save` and `off` notes to the chat memory.
 - A `held_item` block at the end of a run shows as a notice.
 - The client inserts a `prefill` unconditionally.
@@ -165,7 +164,7 @@ Served:
 - Ctrl-D: detach. The client closes its connection. `shutdown` is never sent. This is a user quit: it clears the resume record.
 - SIGTERM / SIGHUP: detach and exit 0 at the prompt or mid-request; neither `cancel` nor `shutdown` is sent.
 - Tool blocks: `serve` runs every turn with tool blocks on, so `turn` frames carry `ToolInvocation` and `ToolResult` blocks. The client prints them only when its stdout is a terminal, the same gate as the terminal chat. Piped, it drops them and prints the rest.
-- Inbox alerts: the sound and the notification of [Inbox alerts](ralph-chat.md#worker-inbox), with the same focus check and the idle terminal state. The client reads the `[chat] inbox_alert_*` keys from its own config and obeys `--no-inbox-sound` and `--no-inbox-notification`. If the config does not load, it warns and uses the defaults.
+- Inbox alerts: the sound and the notification of [Inbox alerts](ralph-chat.md#worker-inbox), with the same focus check and the idle terminal state. The client reads the `[chat] inbox_alert_*` keys from its own config and obeys `--no-inbox-sound` and `--no-inbox-notification`. If the config does not load, it warns and uses the defaults. The Edit ask opens `[chat] editor` from that config, then `$VISUAL`, `$EDITOR`, then `vi`.
 - Dial: while the socket is missing, refuses connections or closes before the `hello` reply, the client tries again, from 250 ms doubling to 5 s. It prints one waiting notice. Ctrl-C quits and clears the resume record. SIGTERM / SIGHUP quits and keeps it. Any other dial error, an `error` reply to `hello` included, ends the client.
 - Attach: the client sends `status` and prints `<key>: <state>, <n> unread[, blocked: <ids>]`. The terminal status line (OSC) is not sent.
 

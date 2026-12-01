@@ -11,7 +11,6 @@ use crate::turn_sink::TerminalSink;
 use chrono::DateTime;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::AnswerArgs;
-use ralph_core::chat_draft::editor_argv;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
 use ralph_core::chat_switch::SwitchTarget;
@@ -492,6 +491,7 @@ impl RemoteSession {
         reader: BufReader<UnixStream>,
         sink: Box<dyn TurnSink>,
         alert: AlertConfig,
+        editor: Vec<String>,
     ) -> Self {
         Self {
             socket: socket.to_path_buf(),
@@ -503,12 +503,7 @@ impl RemoteSession {
             stdout_is_tty: io::stdout().is_terminal(),
             alert,
             prefill: RefCell::new(None),
-            editor: editor_argv(
-                None,
-                std::env::var("VISUAL").ok().as_deref(),
-                std::env::var("EDITOR").ok().as_deref(),
-            )
-            .0,
+            editor,
         }
     }
 
@@ -936,7 +931,11 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
     }
 }
 
-pub(super) fn run(socket: &Path, alert: AlertConfig) -> Result<Departure, Box<dyn Error>> {
+pub(super) fn run(
+    socket: &Path,
+    alert: AlertConfig,
+    editor: Vec<String>,
+) -> Result<Departure, Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     let theme = ThemeConfig::from_config_and_env();
     let sink = TerminalSink::new(None, &theme, screen_columns)?;
@@ -945,7 +944,7 @@ pub(super) fn run(socket: &Path, alert: AlertConfig) -> Result<Departure, Box<dy
         Dialed::UserQuit => return Ok(Departure::UserQuit),
         Dialed::Terminated => return Ok(Departure::Restart),
     };
-    let remote = RemoteSession::greeted(socket, reader, Box::new(sink), alert);
+    let remote = RemoteSession::greeted(socket, reader, Box::new(sink), alert, editor);
     if settle(remote.status_line().map(print_or_exit))? == Flow::Exit {
         remote.end_session();
         return Ok(Departure::Restart);
