@@ -159,6 +159,7 @@ mod tests {
 
     fn meta_with(auto: Option<AutoMode>, closed: bool) -> ThreadMeta {
         ThreadMeta {
+            name: None,
             base: 1,
             created: "t".to_string(),
             merged: None,
@@ -217,6 +218,7 @@ mod tests {
         for event in [CloseEvent::Closed, CloseEvent::Switched] {
             assert_eq!(close_plan(event, &live(None)), ClosePlan::Nothing);
             let merged = ThreadMeta {
+                name: None,
                 merged: Some(crate::chat_thread::Merged {
                     at: "t".to_string(),
                     digest: "d".to_string(),
@@ -226,6 +228,7 @@ mod tests {
             };
             assert_eq!(close_plan(event, &merged), ClosePlan::Nothing);
             let parked = ThreadMeta {
+                name: None,
                 parked: Some(crate::chat_thread::Parked {
                     at: "t".to_string(),
                 }),
@@ -363,6 +366,7 @@ mod tests {
         let side = name();
         let other = ThreadId::parse("other").unwrap();
         let merged = ThreadMeta {
+            name: None,
             merged: Some(crate::chat_thread::Merged {
                 at: "t".to_string(),
                 digest: "d".to_string(),
@@ -371,6 +375,7 @@ mod tests {
             ..closed_meta(Some(AutoMode::Merge))
         };
         let parked = ThreadMeta {
+            name: None,
             parked: Some(crate::chat_thread::Parked {
                 at: "t".to_string(),
             }),

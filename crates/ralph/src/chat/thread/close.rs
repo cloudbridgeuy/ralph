@@ -104,6 +104,7 @@ mod tests {
         let dir = thread_dir(main, &name(n));
         fs::create_dir_all(&dir).unwrap();
         let meta = ThreadMeta {
+            name: None,
             base: 0,
             created: "t".to_string(),
             merged: None,

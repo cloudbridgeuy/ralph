@@ -288,6 +288,7 @@ mod tests {
         let thread = crate::chat::thread::thread_dir(&main, &auth);
         std::fs::create_dir_all(&thread).unwrap();
         let meta = ralph_core::chat_thread::ThreadMeta {
+            name: None,
             base: 0,
             created: "t".to_string(),
             merged: None,

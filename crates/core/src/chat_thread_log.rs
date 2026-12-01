@@ -1,4 +1,4 @@
-use crate::chat_thread::{Merged, ThreadId, ThreadMeta};
+use crate::chat_thread::{Merged, ThreadId, ThreadLabel, ThreadMeta};
 use serde::{Deserialize, Serialize};
 
 pub const DROPPED_FILE: &str = "dropped.jsonl";
@@ -6,6 +6,8 @@ pub const DROPPED_FILE: &str = "dropped.jsonl";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tombstone {
     pub name: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<ThreadLabel>,
     pub base: usize,
     pub created: String,
     pub dropped_at: String,
@@ -14,6 +16,7 @@ pub struct Tombstone {
 pub fn tombstone_line(name: &ThreadId, meta: &ThreadMeta, dropped_at: &str) -> String {
     let tombstone = Tombstone {
         name: name.clone(),
+        label: meta.name.clone(),
         base: meta.base,
         created: meta.created.clone(),
         dropped_at: dropped_at.to_string(),
@@ -97,6 +100,7 @@ mod tests {
 
     fn meta(base: usize) -> ThreadMeta {
         ThreadMeta {
+            name: None,
             base,
             created: "2026-01-01T00:00:00Z".to_string(),
             merged: None,
@@ -121,6 +125,7 @@ mod tests {
         assert_eq!(
             parsed,
             vec![Tombstone {
+                label: None,
                 name: ThreadId::parse("alpha").unwrap(),
                 base: 7,
                 created: "2026-01-01T00:00:00Z".to_string(),

@@ -107,6 +107,7 @@ mod tests {
 
     fn meta() -> ThreadMeta {
         ThreadMeta {
+            name: None,
             base: 3,
             created: "now".to_string(),
             merged: None,
@@ -183,6 +184,7 @@ mod tests {
     fn merged_and_parked_threads_are_refused() {
         let side = name("side");
         let merged = ThreadMeta {
+            name: None,
             merged: Some(Merged {
                 at: "t".to_string(),
                 digest: "d".to_string(),
@@ -191,6 +193,7 @@ mod tests {
             ..meta()
         };
         let parked = ThreadMeta {
+            name: None,
             parked: Some(Parked {
                 at: "t".to_string(),
             }),

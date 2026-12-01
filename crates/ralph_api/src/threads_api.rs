@@ -84,6 +84,7 @@ mod tests {
         let dir = thread_dir(main, &name);
         fs::create_dir_all(&dir).unwrap();
         let meta = ThreadMeta {
+            name: None,
             base: 2,
             created: "2026-01-02T00:00:00Z".to_string(),
             merged: None,

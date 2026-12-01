@@ -88,6 +88,7 @@ pub fn thread_specs() -> Vec<ThreadSpec> {
 
 pub fn thread_meta(spec: &ThreadSpec) -> ThreadMeta {
     ThreadMeta {
+        name: None,
         base: spec.base,
         created: stamp(spec.created),
         merged: (spec.state == ThreadState::Merged).then(|| Merged {

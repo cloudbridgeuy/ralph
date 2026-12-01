@@ -519,6 +519,7 @@ mod tests {
 
     fn meta(base: usize) -> ThreadMeta {
         ThreadMeta {
+            name: None,
             base,
             created: "c".to_string(),
             merged: None,
@@ -531,6 +532,7 @@ mod tests {
 
     fn tombstone(name: &str, base: usize) -> Tombstone {
         Tombstone {
+            label: None,
             name: crate::chat_thread::ThreadId::parse(name).unwrap(),
             base,
             created: "c".to_string(),
@@ -541,6 +543,7 @@ mod tests {
     #[test]
     fn lanes_come_from_each_thread_state_and_each_tombstone() {
         let merged = ThreadMeta {
+            name: None,
             merged: Some(Merged {
                 at: "t".to_string(),
                 digest: "d".to_string(),
@@ -549,6 +552,7 @@ mod tests {
             ..meta(2)
         };
         let unknown = ThreadMeta {
+            name: None,
             merged: Some(Merged {
                 at: "t".to_string(),
                 digest: "d".to_string(),
@@ -557,6 +561,7 @@ mod tests {
             ..meta(3)
         };
         let parked = ThreadMeta {
+            name: None,
             parked: Some(Parked {
                 at: "t".to_string(),
             }),

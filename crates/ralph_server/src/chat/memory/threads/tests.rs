@@ -14,6 +14,7 @@ fn name(s: &str) -> ThreadId {
 
 fn meta(base: usize, created: &str) -> ThreadMeta {
     ThreadMeta {
+        name: None,
         base,
         created: created.to_string(),
         merged: None,

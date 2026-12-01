@@ -3,7 +3,10 @@ pub use crate::chat_thread_guard::{
     close_guard, counted_owners, drop_guard, guard_check, DropRefused, Guarded, Live, StoreOwner,
 };
 use crate::chat_thread_id::MAIN;
-pub use crate::chat_thread_id::{ThreadId, MAX_ID_CHARS};
+pub use crate::chat_thread_id::{
+    next_count, resolve, Accepts, FindError, RowState, ThreadId, ThreadLabel, ThreadRef,
+    MAX_ID_CHARS, MAX_LABEL_CHARS,
+};
 pub use crate::chat_thread_root::{config_root, fork_of};
 use crate::program_status::{rex_split_argv, RexBlock, RexSplit};
 use crate::worker::{shell_quote, Report};
@@ -22,6 +25,8 @@ pub const MAX_MERGE_ATTEMPTS: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<ThreadLabel>,
     pub base: usize,
     pub created: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -34,6 +39,28 @@ pub struct ThreadMeta {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub closed: bool,
+}
+
+impl ThreadMeta {
+    pub fn label(&self, id: &ThreadId) -> ThreadLabel {
+        self.name.clone().unwrap_or_else(|| ThreadLabel::of(id))
+    }
+}
+
+pub fn parse_meta(text: &str) -> Result<(ThreadMeta, Option<String>), serde_json::Error> {
+    match serde_json::from_str::<ThreadMeta>(text) {
+        Ok(meta) => Ok((meta, None)),
+        Err(err) => {
+            if let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(text) {
+                if map.remove("name").is_some() {
+                    if let Ok(meta) = serde_json::from_value::<ThreadMeta>(Value::Object(map)) {
+                        return Ok((meta, Some(err.to_string())));
+                    }
+                }
+            }
+            Err(err)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -443,6 +470,7 @@ mod tests {
     #[test]
     fn thread_meta_round_trips_as_json() {
         let meta = ThreadMeta {
+            name: None,
             base: 42,
             created: "2026-11-02T10:00:00Z".to_string(),
             merged: None,
@@ -455,6 +483,7 @@ mod tests {
         assert_eq!(text, r#"{"base":42,"created":"2026-11-02T10:00:00Z"}"#);
         assert_eq!(serde_json::from_str::<ThreadMeta>(&text).unwrap(), meta);
         let merged = ThreadMeta {
+            name: None,
             merged: Some(Merged {
                 at: "2026-11-03T10:00:00Z".to_string(),
                 digest: "Picked x. #auth:0".to_string(),
@@ -471,6 +500,7 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<ThreadMeta>(&text).unwrap(), merged);
         let parked = ThreadMeta {
+            name: None,
             parked: Some(Parked {
                 at: "2026-11-04T10:00:00Z".to_string(),
             }),
@@ -496,6 +526,7 @@ mod tests {
     fn thread_meta_round_trips_auto_and_closed() {
         for (auto, word) in [(AutoMode::Merge, "merge"), (AutoMode::Drop, "drop")] {
             let meta = ThreadMeta {
+                name: None,
                 base: 1,
                 created: "t".to_string(),
                 merged: None,
@@ -515,6 +546,7 @@ mod tests {
 
     fn merged_meta() -> ThreadMeta {
         ThreadMeta {
+            name: None,
             base: 4,
             created: "c".to_string(),
             merged: Some(Merged {

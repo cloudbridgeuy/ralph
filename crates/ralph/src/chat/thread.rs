@@ -113,6 +113,7 @@ pub fn ensure(main: &Path, name: &ThreadId) -> io::Result<ThreadMeta> {
         known => return known,
     }
     let meta = ThreadMeta {
+        name: None,
         base: Store::new(main.to_path_buf()).log_len()?,
         created: chrono::Utc::now().to_rfc3339(),
         merged: None,
@@ -180,6 +181,7 @@ fn merge_with(
     let now = Utc::now();
     let report = report(&meta, &entries, &tree, now)?;
     let merged = ThreadMeta {
+        name: None,
         merged: Some(Merged {
             at: now.to_rfc3339(),
             digest: report.text.clone(),
@@ -720,6 +722,7 @@ mod tests {
         let (_root, main, dir) = forked();
         let auth = name("auth");
         let parked = ThreadMeta {
+            name: None,
             parked: Some(Parked {
                 at: "p".to_string(),
             }),
