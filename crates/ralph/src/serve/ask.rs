@@ -8,7 +8,7 @@ use ralph_server::chat::serve_proto::{
 };
 use ralph_server::chat::turn::TurnOutcome;
 use std::error::Error;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
@@ -78,7 +78,11 @@ impl<R: BufRead, W: Write> WireAsk<R, W> {
             if self.cancel.is_cancelled() || self.pending.len() > MAX_FRAME_BYTES {
                 return None;
             }
-            match self.reader.read_until(b'\n', &mut self.pending) {
+            let room = (MAX_FRAME_BYTES + 1 - self.pending.len()) as u64;
+            match (&mut self.reader)
+                .take(room)
+                .read_until(b'\n', &mut self.pending)
+            {
                 Ok(0) => return None,
                 Ok(_) if self.pending.ends_with(b"\n") => {
                     let line = std::mem::take(&mut self.pending);
@@ -284,6 +288,15 @@ mod tests {
         assert!(!ask.lost());
         assert_eq!(ask.answer("go? "), None);
         assert!(ask.lost());
+    }
+
+    #[test]
+    fn a_reply_without_a_newline_is_cut_at_the_frame_limit() {
+        let flood = vec![Some(vec![b'x'; 4096]); MAX_FRAME_BYTES * 3 / 4096];
+        let mut ask = WireAsk::new(reader(flood), Vec::new(), 1, CancelToken::default());
+        assert_eq!(ask.answer("go? "), None);
+        assert!(ask.lost());
+        assert!(ask.pending.len() <= MAX_FRAME_BYTES + 1);
     }
 
     #[test]
