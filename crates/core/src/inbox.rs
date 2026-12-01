@@ -2,20 +2,16 @@ use crate::chat_thread_auto::is_close_report;
 use crate::worker::{chat_message, Report};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
+use std::path::Path;
 use std::str::FromStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position(NonZeroUsize);
 
 impl Position {
-    pub const FIRST: Position = Position(NonZeroUsize::MIN);
-
-    pub fn at_index(index: usize) -> Option<Self> {
-        NonZeroUsize::new(index.checked_add(1)?).map(Self)
-    }
-
     fn index(self) -> usize {
         self.0.get() - 1
     }
@@ -35,9 +31,44 @@ impl FromStr for Position {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ArrivalName(String);
+
+impl ArrivalName {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        path.file_name()
+            .map(|name| Self(name.to_string_lossy().into_owned()))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Arrival {
+    pub name: ArrivalName,
+    pub report: Report,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct InboxId(NonZeroU64);
+
+impl InboxId {
+    pub const FIRST: Self = Self(NonZeroU64::MIN);
+
+    fn stored(raw: &serde_json::Value) -> Option<Self> {
+        let raw = u32::try_from(raw.as_u64()?).ok()?;
+        NonZeroU64::new(u64::from(raw)).map(Self)
+    }
+
+    fn after(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
-    pub source: String,
+    pub id: InboxId,
+    pub source: ArrivalName,
     pub report: Report,
 }
 
@@ -91,14 +122,24 @@ impl fmt::Display for Skipped {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Ledger {
+    next_id: InboxId,
     entries: Vec<Entry>,
+}
+
+impl Default for Ledger {
+    fn default() -> Self {
+        Self {
+            next_id: InboxId::FIRST,
+            entries: Vec::new(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
 struct StoredEntry {
-    source: String,
+    source: ArrivalName,
     #[serde(default)]
     read: bool,
     report: Report,
@@ -124,9 +165,11 @@ impl Ledger {
                 );
             }
         };
-        let items = match value {
+        let (stored_next, items) = match value {
             serde_json::Value::Object(mut map) => match map.remove("entries") {
-                Some(serde_json::Value::Array(items)) => items,
+                Some(serde_json::Value::Array(items)) => {
+                    (map.get("next_id").and_then(InboxId::stored), items)
+                }
                 Some(_) => {
                     return (
                         Self::default(),
@@ -163,19 +206,17 @@ impl Ledger {
                 );
             }
         };
-        let mut entries = Vec::new();
+        let mut loaded = Vec::new();
         let mut skipped = Vec::new();
         for (index, raw) in items.into_iter().enumerate() {
             let source = raw
                 .get("source")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string);
+            let id = raw.get("id").and_then(InboxId::stored);
             match serde_json::from_value::<StoredEntry>(raw) {
                 Ok(entry) if entry.read => {}
-                Ok(entry) => entries.push(Entry {
-                    source: entry.source,
-                    report: entry.report,
-                }),
+                Ok(entry) => loaded.push((id, entry)),
                 Err(error) => skipped.push(Skipped {
                     index: Some(index),
                     source,
@@ -183,14 +224,50 @@ impl Ledger {
                 }),
             }
         }
-        (Self { entries }, skipped)
+        (Self::numbered(stored_next, loaded), skipped)
     }
 
-    pub fn ingest(&mut self, arrivals: Vec<(String, Report)>) {
-        for (source, report) in arrivals {
-            let entry = Entry { source, report };
-            if !self.entries.contains(&entry) {
-                self.entries.push(entry);
+    fn numbered(stored_next: Option<InboxId>, loaded: Vec<(Option<InboxId>, StoredEntry)>) -> Self {
+        let past_largest = loaded.iter().filter_map(|(id, _)| *id).max();
+        let mut ledger = Self {
+            next_id: stored_next
+                .max(past_largest.map(InboxId::after))
+                .unwrap_or(InboxId::FIRST),
+            entries: Vec::new(),
+        };
+        let mut taken = BTreeSet::new();
+        for (stored, entry) in loaded {
+            let id = stored
+                .filter(|id| taken.insert(*id))
+                .unwrap_or_else(|| ledger.claim_id());
+            ledger.entries.push(Entry {
+                id,
+                source: entry.source,
+                report: entry.report,
+            });
+        }
+        ledger
+    }
+
+    fn claim_id(&mut self) -> InboxId {
+        let id = self.next_id;
+        self.next_id = id.after();
+        id
+    }
+
+    pub fn ingest(&mut self, arrivals: impl IntoIterator<Item = Arrival>) {
+        for Arrival { name, report } in arrivals {
+            let known = self
+                .entries
+                .iter()
+                .any(|entry| entry.source == name && entry.report == report);
+            if !known {
+                let id = self.claim_id();
+                self.entries.push(Entry {
+                    id,
+                    source: name,
+                    report,
+                });
             }
         }
     }
@@ -199,12 +276,16 @@ impl Ledger {
         &self.entries
     }
 
-    pub fn get(&self, position: Position) -> Option<&Entry> {
-        self.entries.get(position.index())
+    pub fn find(&self, pick: Pick) -> Option<&Entry> {
+        match pick {
+            Pick::At(position) => self.entries.get(position.index()),
+            Pick::Id(id) => self.entries.iter().find(|entry| entry.id == id),
+        }
     }
 
-    pub fn remove(&mut self, position: Position) -> Option<Entry> {
-        (position.index() < self.entries.len()).then(|| self.entries.remove(position.index()))
+    pub fn remove(&mut self, id: InboxId) -> Option<Entry> {
+        let index = self.entries.iter().position(|entry| entry.id == id)?;
+        Some(self.entries.remove(index))
     }
 
     pub fn reports(&self) -> Vec<Report> {
@@ -229,12 +310,14 @@ impl Ledger {
     }
 
     pub fn take(&mut self, selection: Selection) -> Vec<Report> {
-        let position = match selection {
+        let found = match selection {
             Selection::All => return self.entries.drain(..).map(|e| e.report).collect(),
-            Selection::Next => Position::FIRST,
-            Selection::At(position) => position,
+            Selection::Next => self.entries.first(),
+            Selection::One(pick) => self.find(pick),
         };
-        self.remove(position)
+        found
+            .map(|e| e.id)
+            .and_then(|id| self.remove(id))
             .map(|e| e.report)
             .into_iter()
             .collect()
@@ -242,10 +325,16 @@ impl Ledger {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    At(Position),
+    Id(InboxId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
     All,
     Next,
-    At(Position),
+    One(Pick),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,7 +347,10 @@ pub fn unread_turn(selection: Selection, reports: &[Report]) -> Result<UnreadTur
     if reports.is_empty() {
         return Err(match selection {
             Selection::All | Selection::Next => "No unread reports.".to_string(),
-            Selection::At(position) => {
+            Selection::One(Pick::Id(_)) => {
+                "That report left the queue. /inbox list shows the queue.".to_string()
+            }
+            Selection::One(Pick::At(position)) => {
                 format!("No report {position}. /inbox list shows the queue.")
             }
         });
@@ -335,10 +427,24 @@ mod tests {
     use super::*;
     use crate::worker::ReportStatus;
     use crate::worker::WorkerId;
+    use ids::{numbering, saved_ids};
 
-    fn arrival(source: &str) -> (String, Report) {
-        (
-            source.to_string(),
+    mod ids;
+
+    fn name(source: &str) -> ArrivalName {
+        ArrivalName::from_path(Path::new(source)).unwrap()
+    }
+
+    fn arrived(source: &str, report: Report) -> Arrival {
+        Arrival {
+            name: name(source),
+            report,
+        }
+    }
+
+    fn arrival(source: &str) -> Arrival {
+        arrived(
+            source,
             Report::from_worker(
                 &WorkerId::parse("A").unwrap(),
                 chrono::DateTime::UNIX_EPOCH,
@@ -353,12 +459,13 @@ mod tests {
     }
 
     fn sources(ledger: &Ledger) -> Vec<&str> {
-        ledger.entries.iter().map(|e| e.source.as_str()).collect()
+        ledger.entries.iter().map(|e| e.source.0.as_str()).collect()
     }
 
     fn entry(worker: &str, at: &str) -> Entry {
         Entry {
-            source: worker.to_string(),
+            id: InboxId::FIRST,
+            source: name(worker),
             report: Report::from_worker(
                 &WorkerId::parse(worker).unwrap(),
                 at.parse().unwrap(),
@@ -376,9 +483,9 @@ mod tests {
     fn drop_worker_removes_only_that_workers_entries_in_order() {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![
-            ("1".to_string(), entry("A", "2026-01-01T00:00:01Z").report),
-            ("2".to_string(), entry("B", "2026-01-01T00:00:02Z").report),
-            ("3".to_string(), entry("A", "2026-01-01T00:00:03Z").report),
+            arrived("1", entry("A", "2026-01-01T00:00:01Z").report),
+            arrived("2", entry("B", "2026-01-01T00:00:02Z").report),
+            arrived("3", entry("A", "2026-01-01T00:00:03Z").report),
         ]);
         let dropped = ledger.drop_worker("A");
         let times: Vec<String> = dropped.iter().map(|e| e.report.at.to_string()).collect();
@@ -398,8 +505,8 @@ mod tests {
         };
         let mut ledger = Ledger::default();
         ledger.ingest(vec![
-            ("1".to_string(), notice("server:A")),
-            ("2".to_string(), notice("server:A,B")),
+            arrived("1", notice("server:A")),
+            arrived("2", notice("server:A,B")),
         ]);
         ledger.drop_worker("A");
         assert_eq!(sources(&ledger), ["2"]);
@@ -416,21 +523,55 @@ mod tests {
     #[test]
     fn ingest_keeps_a_different_report_under_a_known_source() {
         let mut ledger = Ledger::default();
-        let (source, first) = arrival("a");
+        let first = arrival("a").report;
         let second = Report {
             text: "second".to_string(),
             ..first.clone()
         };
-        ledger.ingest(vec![(source.clone(), first.clone())]);
-        ledger.ingest(vec![(source, second.clone())]);
+        ledger.ingest(vec![arrived("a", first.clone())]);
+        ledger.ingest(vec![arrived("a", second.clone())]);
         assert_eq!(ledger.reports(), [first, second]);
     }
 
     #[test]
-    fn at_index_is_one_based_and_total() {
-        assert_eq!(Position::at_index(0), Some(Position::FIRST));
-        assert_eq!(Position::at_index(4).unwrap().to_string(), "5");
-        assert_eq!(Position::at_index(usize::MAX), None);
+    fn a_path_with_no_file_name_makes_no_arrival_name() {
+        for path in ["", "/", "inbox/.."] {
+            assert_eq!(ArrivalName::from_path(Path::new(path)), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn an_arrival_name_is_the_file_name_of_the_path() {
+        let name = name("store/inbox/a.json");
+        assert_eq!(serde_json::to_value(name).unwrap(), "a.json");
+    }
+
+    #[test]
+    fn ingest_takes_typed_arrivals_and_keeps_one_per_name_and_report() {
+        let mut ledger = Ledger::default();
+        let other = arrived("a", arrival("b").report);
+        ledger.ingest(
+            [arrival("a"), arrival("a"), other, arrival("b")]
+                .into_iter()
+                .filter(|_| true),
+        );
+        assert_eq!(sources(&ledger), ["a", "a", "b"]);
+    }
+
+    #[test]
+    fn a_stored_source_string_loads_and_saves_unchanged() {
+        let report = serde_json::json!({"worker": "A", "at": "2026-01-01T00:00:00Z", "status": "done", "text": ""});
+        let raw = serde_json::json!({
+            "entries": [
+                {"source": "a.json", "report": report},
+                {"source": "", "report": report},
+            ],
+        });
+        let (ledger, skipped) = Ledger::decode(&serde_json::to_vec(&raw).unwrap());
+        assert!(skipped.is_empty());
+        let saved = serde_json::to_value(&ledger).unwrap();
+        assert_eq!(saved["entries"][0]["source"], "a.json");
+        assert_eq!(saved["entries"][1]["source"], "");
     }
 
     #[test]
@@ -442,11 +583,11 @@ mod tests {
     }
 
     #[test]
-    fn get_finds_by_position_and_removes_nothing() {
+    fn find_by_position_removes_nothing() {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![arrival("a"), arrival("b")]);
-        assert_eq!(ledger.get(pos(2)).unwrap().source, "b");
-        assert!(ledger.get(pos(3)).is_none());
+        assert_eq!(ledger.find(Pick::At(pos(2))).unwrap().source, name("b"));
+        assert!(ledger.find(Pick::At(pos(3))).is_none());
         assert_eq!(ledger.reports().len(), 2);
         assert_eq!(sources(&ledger), ["a", "b"]);
     }
@@ -455,9 +596,26 @@ mod tests {
     fn remove_shifts_later_positions() {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![arrival("a"), arrival("b"), arrival("c")]);
-        assert_eq!(ledger.remove(pos(2)).unwrap().source, "b");
-        assert!(ledger.remove(pos(3)).is_none());
-        assert_eq!(ledger.get(pos(2)).unwrap().source, "c");
+        let second = ledger.entries[1].id;
+        assert_eq!(ledger.remove(second).unwrap().source, name("b"));
+        assert!(ledger.remove(second).is_none());
+        assert_eq!(ledger.find(Pick::At(pos(2))).unwrap().source, name("c"));
+    }
+
+    #[test]
+    fn a_number_and_an_id_pick_the_same_report() {
+        let mut ledger = Ledger::default();
+        ledger.ingest([arrival("a"), arrival("b"), arrival("c")]);
+        ledger.take(Selection::Next);
+        let by_number = ledger.find(Pick::At(pos(1))).unwrap().clone();
+        assert_eq!(by_number.source, name("b"));
+        assert_eq!(ledger.find(Pick::Id(by_number.id)), Some(&by_number));
+        assert_eq!(
+            ledger.take(Selection::One(Pick::Id(by_number.id))),
+            [by_number.report]
+        );
+        assert!(ledger.find(Pick::Id(by_number.id)).is_none());
+        assert_eq!(sources(&ledger), ["c"]);
     }
 
     #[test]
@@ -472,7 +630,7 @@ mod tests {
         assert_eq!(texts, ["a", "b"]);
         assert!(ledger.entries().is_empty());
         ledger.ingest(vec![arrival("c")]);
-        assert_eq!(ledger.get(pos(1)).unwrap().source, "c");
+        assert_eq!(ledger.find(Pick::At(pos(1))).unwrap().source, name("c"));
     }
 
     #[test]
@@ -480,20 +638,20 @@ mod tests {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![arrival("a"), arrival("b"), arrival("c")]);
         let texts: Vec<_> = ledger
-            .take(Selection::At(pos(2)))
+            .take(Selection::One(Pick::At(pos(2))))
             .into_iter()
             .map(|r| r.text)
             .collect();
         assert_eq!(texts, ["b"]);
         assert_eq!(sources(&ledger), ["a", "c"]);
-        assert_eq!(ledger.get(pos(2)).unwrap().source, "c");
+        assert_eq!(ledger.find(Pick::At(pos(2))).unwrap().source, name("c"));
     }
 
     #[test]
     fn take_missing_position_returns_nothing_and_keeps_the_queue() {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![arrival("a")]);
-        assert!(ledger.take(Selection::At(pos(2))).is_empty());
+        assert!(ledger.take(Selection::One(Pick::At(pos(2)))).is_empty());
         assert_eq!(sources(&ledger), ["a"]);
     }
 
@@ -517,14 +675,23 @@ mod tests {
         assert_eq!(err(Selection::All), "No unread reports.");
         assert_eq!(err(Selection::Next), "No unread reports.");
         assert_eq!(
-            err(Selection::At(pos(3))),
+            err(Selection::One(Pick::At(pos(3)))),
             "No report 3. /inbox list shows the queue."
         );
     }
 
     #[test]
+    fn a_held_report_that_left_the_queue_says_so() {
+        let gone = Selection::One(Pick::Id(InboxId::FIRST));
+        assert_eq!(
+            unread_turn(gone, &[]).unwrap_err(),
+            "That report left the queue. /inbox list shows the queue."
+        );
+    }
+
+    #[test]
     fn unread_turn_logs_each_report_and_sends_them_together() {
-        let reports = vec![arrival("a").1, arrival("b").1];
+        let reports = vec![arrival("a").report, arrival("b").report];
         let turn = unread_turn(Selection::All, &reports).unwrap();
         assert_eq!(turn.logged.len(), 2);
         assert_eq!(turn.logged[1], chat_message(&reports[1..]));
@@ -545,6 +712,7 @@ mod tests {
         let (ledger, skipped) = Ledger::decode(&serde_json::to_vec(&old).unwrap());
         assert!(skipped.is_empty());
         assert_eq!(sources(&ledger), ["b", "c"]);
+        assert_eq!(saved_ids(&ledger), numbering(4, &[2, 3]));
     }
 
     #[test]
@@ -557,8 +725,11 @@ mod tests {
             keys.sort();
             keys
         };
-        assert_eq!(sorted_keys(&value), ["entries"]);
-        assert_eq!(sorted_keys(&value["entries"][0]), ["report", "source"]);
+        assert_eq!(sorted_keys(&value), ["entries", "next_id"]);
+        assert_eq!(
+            sorted_keys(&value["entries"][0]),
+            ["id", "report", "source"]
+        );
         let (decoded, skipped) = Ledger::decode(&serde_json::to_vec(&value).unwrap());
         assert!(skipped.is_empty());
         assert_eq!(decoded, ledger);
@@ -619,14 +790,14 @@ mod tests {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![
             arrival("a"),
-            ("c".to_string(), closed.clone()),
+            arrived("c", closed.clone()),
             arrival("b"),
         ]);
         assert_eq!(ledger.take_closes(), vec![closed.clone()]);
         assert_eq!(sources(&ledger), ["a", "b"]);
 
         let mut only = Ledger::default();
-        only.ingest(vec![("c".to_string(), closed)]);
+        only.ingest(vec![arrived("c", closed)]);
         let (_, rest) = split_close_reports(only.take(Selection::All));
         assert!(unread_turn(Selection::All, &rest).is_err());
     }
@@ -738,7 +909,7 @@ mod tests {
 
     #[test]
     fn decode_message_decodes_valid_report_and_rejects_malformed() {
-        let report = arrival("a").1;
+        let report = arrival("a").report;
         let bytes = serde_json::to_vec(&report).unwrap();
         assert_eq!(decode_message(&bytes).unwrap(), report);
         assert!(match decode_message(b"not json").unwrap_err() {

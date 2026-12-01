@@ -180,3 +180,53 @@ fn post_gives_up_after_a_thousand_taken_names() {
     );
     assert_eq!(files, 1000);
 }
+
+#[test]
+fn pending_pairs_each_message_path_with_its_file_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox_dir = dir.path().join("inbox");
+    fs::create_dir_all(&inbox_dir).unwrap();
+    for name in ["b.json", "a.json", ".hidden.json", "note.txt"] {
+        fs::write(inbox_dir.join(name), "{}").unwrap();
+    }
+    let listed: Vec<(PathBuf, Value)> = Inbox::new(inbox_dir.clone())
+        .pending()
+        .unwrap()
+        .into_iter()
+        .map(|(path, name)| (path, serde_json::to_value(name).unwrap()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (inbox_dir.join("a.json"), Value::from("a.json")),
+            (inbox_dir.join("b.json"), Value::from("b.json")),
+        ]
+    );
+}
+
+#[test]
+fn dropping_by_number_logs_and_removes_that_report_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    for (seq, text) in (0..).zip(["one", "two", "three"]) {
+        let report = Report::from_worker(
+            &WorkerId::parse("A").unwrap(),
+            chrono::DateTime::UNIX_EPOCH,
+            ReportStatus::Done,
+            text.to_string(),
+        );
+        inbox.post(&report, seq).unwrap();
+    }
+
+    let dropped = inbox
+        .drop_report(Pick::At("2".parse().unwrap()))
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(dropped.report.text, "two");
+    let log = fs::read_to_string(dir.path().join(DROP_LOG)).unwrap();
+    assert_eq!(log.lines().count(), 1);
+    assert!(log.contains("\"two\""));
+    let left: Vec<String> = inbox.peek().unwrap().into_iter().map(|r| r.text).collect();
+    assert_eq!(left, ["one", "three"]);
+}

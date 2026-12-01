@@ -859,7 +859,7 @@ fn a_settled_check_logs_its_notice_once_and_before_its_met_line() {
     held_item(
         &send_it,
         &mut sending,
-        Position::FIRST,
+        InboxId::FIRST,
         &held::monitor(dir.path()),
     )
     .unwrap();
@@ -895,7 +895,7 @@ fn a_settled_last_check_logs_only_the_done_notice() {
     held_item(
         &send_it,
         &mut sending,
-        Position::FIRST,
+        InboxId::FIRST,
         &held::monitor(dir.path()),
     )
     .unwrap();

@@ -487,9 +487,8 @@ impl TerminalLoop<'_> {
         let held = hold::run(filter, &session.core, &self.prompt.bar);
         self.idle.store(false, Ordering::SeqCst);
         match held {
-            Held::Item(position) => {
-                let driven =
-                    held_item(&session.send_it, &mut self.sending, position, &session.core)?;
+            Held::Item(id) => {
+                let driven = held_item(&session.send_it, &mut self.sending, id, &session.core)?;
                 self.pending = self.enter(driven);
             }
             Held::Ended => {

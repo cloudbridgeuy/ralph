@@ -1,11 +1,22 @@
 use super::*;
 use crate::chat_status::{ScheduleState, Status, WatchState, WorkerActivity, WorkerState};
+use crate::inbox::{Arrival, ArrivalName, InboxId, Ledger};
 use crate::worker::{Report, ReportKind, ReportStatus};
 use crate::workers_view::RowState;
+use std::path::Path;
+
+fn file_name(worker: &str) -> String {
+    format!("20261025122100-000003-{worker}.json")
+}
+
+fn arrival_name(worker: &str) -> ArrivalName {
+    ArrivalName::from_path(Path::new(&file_name(worker))).unwrap()
+}
 
 fn entry(worker: &str) -> Entry {
     Entry {
-        source: format!("20261025122100-000003-{worker}.json"),
+        id: InboxId::FIRST,
+        source: arrival_name(worker),
         report: Report {
             from: crate::worker::Sender::parse(worker).unwrap(),
             at: chrono::DateTime::UNIX_EPOCH,
@@ -18,13 +29,23 @@ fn entry(worker: &str) -> Entry {
 fn close_entry(thread: &str) -> Entry {
     let worker = format!("thread:{thread}");
     Entry {
-        source: format!("20261025122100-000003-{worker}.json"),
+        id: InboxId::FIRST,
+        source: arrival_name(&worker),
         report: Report::thread_closed(
             &crate::chat_thread::ThreadName::parse(thread).unwrap(),
             chrono::DateTime::UNIX_EPOCH,
             String::new(),
         ),
     }
+}
+
+fn queued<const N: usize>(entries: [Entry; N]) -> Vec<Entry> {
+    let mut ledger = Ledger::default();
+    ledger.ingest(entries.into_iter().enumerate().map(|(n, entry)| Arrival {
+        name: arrival_name(&n.to_string()),
+        report: entry.report,
+    }));
+    ledger.entries().to_vec()
 }
 
 fn source(name: &str) -> HoldFilter {
@@ -94,9 +115,9 @@ fn a_schedule_member_of_a_set_matches_its_worker() {
 
 #[test]
 fn first_match_hits_any_member_of_a_set() {
-    let entries = [entry("c"), entry("b"), entry("a")];
-    let found = first_match(&entries, &set(&["a", "b"])).unwrap();
-    assert_eq!(found.to_string(), "2");
+    let entries = queued([entry("c"), entry("b"), entry("a")]);
+    let found = first_match(&entries, &set(&["a", "b"]));
+    assert_eq!(found, Some(entries[1].id));
 }
 
 #[test]
@@ -130,7 +151,7 @@ fn a_schedule_tag_matches_its_scheduled_worker_too() {
 fn source_matches_the_worker_not_the_file_name() {
     let held = entry("w2");
     assert!(source("w2").matches(&held));
-    assert!(!source(&held.source).matches(&held));
+    assert!(!source(&file_name("w2")).matches(&held));
 }
 
 #[test]
@@ -139,19 +160,16 @@ fn first_match_is_none_without_entries() {
 }
 
 #[test]
-fn first_match_any_is_the_first_position() {
-    let entries = [entry("a"), entry("b")];
-    assert_eq!(
-        first_match(&entries, &HoldFilter::Any),
-        Some(Position::FIRST)
-    );
+fn first_match_any_is_the_first_entry() {
+    let entries = queued([entry("a"), entry("b")]);
+    assert_eq!(first_match(&entries, &HoldFilter::Any), Some(entries[0].id));
 }
 
 #[test]
-fn first_match_skips_other_sources_and_is_one_based() {
-    let entries = [entry("a"), entry("b"), entry("b")];
-    let found = first_match(&entries, &source("b")).unwrap();
-    assert_eq!(found.to_string(), "2");
+fn first_match_skips_other_sources_and_takes_the_earliest() {
+    let entries = queued([entry("a"), entry("b"), entry("b")]);
+    let found = first_match(&entries, &source("b"));
+    assert_eq!(found, Some(entries[1].id));
 }
 
 #[test]
@@ -380,9 +398,9 @@ fn completion_offers_idle_and_done_workers() {
 
 #[test]
 fn first_match_skips_thread_closed_entries() {
-    let entries = [close_entry("side"), entry("w1")];
-    let found = first_match(&entries, &HoldFilter::Any).unwrap();
-    assert_eq!(found.to_string(), "2");
+    let entries = queued([close_entry("side"), entry("w1")]);
+    let found = first_match(&entries, &HoldFilter::Any);
+    assert_eq!(found, Some(entries[1].id));
 }
 
 #[test]
@@ -443,8 +461,7 @@ fn a_pending_report_wins_over_the_exit() {
     let (status, posted) = exited(&["a"]);
     let pending = [entry("a")];
     let check = hold_check(&source("a"), &pending, &status, &posted);
-    let first = Position::at_index(0).unwrap();
-    assert_eq!(check, HoldCheck::Item(first));
+    assert_eq!(check, HoldCheck::Item(InboxId::FIRST));
 }
 
 #[test]

@@ -16,7 +16,7 @@ use crate::chat_thread_auto::PendingClose;
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine, ThreadOp};
 use crate::chat_view::{parse_view_args, ViewArgs};
 use crate::diff_command::{parse_diff_args, DiffArgs};
-use crate::inbox::{Position, Selection};
+use crate::inbox::{Pick, Position, Selection};
 use crate::schedule::{Task, TaskStatus};
 use crate::schedule_command::{parse_schedule_args, ScheduleCommand};
 use crate::status_queue::QueueCell;
@@ -551,9 +551,9 @@ fn inbox_route(args: &str) -> Route {
         (Some(InboxSub::Next | InboxSub::List | InboxSub::Peek | InboxSub::Drop), _) => {
             Route::InboxUsage
         }
-        (None, []) => first
-            .parse()
-            .map_or(Route::InboxUsage, |p| Route::ReadInbox(Selection::At(p))),
+        (None, []) => first.parse().map_or(Route::InboxUsage, |p| {
+            Route::ReadInbox(Selection::One(Pick::At(p)))
+        }),
         (None, _) => Route::InboxUsage,
     }
 }

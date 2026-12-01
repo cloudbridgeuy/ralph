@@ -1,6 +1,6 @@
 use crate::chat_status::{actionable_ids, Status, WorkerState};
 use crate::chat_thread_auto::is_close_report;
-use crate::inbox::{Entry, Position};
+use crate::inbox::{Entry, InboxId};
 use crate::schedule::watch_id;
 use crate::schedule_worker::{source_matches_worker, worker_id};
 use crate::worker::{Sender, WorkerId};
@@ -77,17 +77,17 @@ fn sent_by(source: &str, from: &Sender) -> bool {
         .any(|address| source_matches_worker(source, address))
 }
 
-pub fn first_match(entries: &[Entry], filter: &HoldFilter) -> Option<Position> {
+pub fn first_match(entries: &[Entry], filter: &HoldFilter) -> Option<InboxId> {
     entries
         .iter()
-        .position(|entry| !is_close_report(&entry.report) && filter.matches(entry))
-        .and_then(Position::at_index)
+        .find(|entry| !is_close_report(&entry.report) && filter.matches(entry))
+        .map(|entry| entry.id)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldCheck {
     Wait,
-    Item(Position),
+    Item(InboxId),
     Ended,
 }
 
@@ -98,7 +98,7 @@ pub fn hold_check(
     posted: &BTreeSet<WorkerId>,
 ) -> HoldCheck {
     match first_match(pending, filter) {
-        Some(position) => HoldCheck::Item(position),
+        Some(id) => HoldCheck::Item(id),
         None if sources_exited(filter, status, posted) => HoldCheck::Ended,
         None => HoldCheck::Wait,
     }
