@@ -1,5 +1,5 @@
 use crate::chat_switch::{switch_argv, SwitchArgv, SwitchTarget};
-use crate::chat_thread::ThreadName;
+use crate::chat_thread::ThreadId;
 use crate::program_status::{Stdout, TooLong};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -70,7 +70,7 @@ pub enum ResumeTarget {
     },
     Main(ChatFlags),
     Thread {
-        name: ThreadName,
+        name: ThreadId,
         model: Option<String>,
         flags: ChatFlags,
     },
@@ -400,7 +400,7 @@ mod tests {
     #[test]
     fn a_thread_resumes_with_its_name_and_model() {
         let target = ResumeTarget::Thread {
-            name: ThreadName::parse("side").unwrap(),
+            name: ThreadId::parse("side").unwrap(),
             model: Some("opus".to_string()),
             flags: flags(None),
         };

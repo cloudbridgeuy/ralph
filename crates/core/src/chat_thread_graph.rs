@@ -53,7 +53,7 @@ pub fn lanes_from(threads: &[(String, ThreadMeta)], tombstones: &[Tombstone]) ->
         end: end_of(meta),
     });
     let dropped = tombstones.iter().map(|tombstone| Lane {
-        name: tombstone.name.clone(),
+        name: tombstone.name.to_string(),
         base: tombstone.base,
         end: LaneEnd::Dropped,
     });
@@ -531,7 +531,7 @@ mod tests {
 
     fn tombstone(name: &str, base: usize) -> Tombstone {
         Tombstone {
-            name: name.to_string(),
+            name: crate::chat_thread::ThreadId::parse(name).unwrap(),
             base,
             created: "c".to_string(),
             dropped_at: "d".to_string(),

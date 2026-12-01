@@ -290,8 +290,8 @@ fn edit_replaces_the_text_and_keeps_the_rest() {
     assert!(edit(stage, "s9", "x").is_err());
 }
 
-fn side() -> ThreadName {
-    ThreadName::parse("side").unwrap()
+fn side() -> ThreadId {
+    ThreadId::parse("side").unwrap()
 }
 
 #[test]

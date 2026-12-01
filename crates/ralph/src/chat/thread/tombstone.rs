@@ -78,7 +78,7 @@ mod tests {
         let text = dropped(&main);
         assert_eq!(text.lines().count(), 1);
         let tombstones = parse_tombstones(&text);
-        assert_eq!(tombstones[0].name, "auth");
+        assert_eq!(tombstones[0].name.as_str(), "auth");
         assert_eq!(tombstones[0].base, meta.base);
         assert_eq!(tombstones[0].created, meta.created);
     }
@@ -93,7 +93,7 @@ mod tests {
         }
         let names: Vec<_> = parse_tombstones(&dropped(&main))
             .into_iter()
-            .map(|t| t.name)
+            .map(|t| t.name.to_string())
             .collect();
         assert_eq!(names, vec!["one", "two"]);
     }
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(text.lines().next(), Some("{\"name\":\"old"));
         let names: Vec<_> = parse_tombstones(&text)
             .into_iter()
-            .map(|t| t.name)
+            .map(|t| t.name.to_string())
             .collect();
         assert_eq!(names, vec!["new"]);
     }

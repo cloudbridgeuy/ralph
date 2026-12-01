@@ -2,55 +2,25 @@ use crate::chat_memory::{MemoryCall, Tool, ViewSplit};
 pub use crate::chat_thread_guard::{
     close_guard, counted_owners, drop_guard, guard_check, DropRefused, Guarded, Live, StoreOwner,
 };
+use crate::chat_thread_id::MAIN;
+pub use crate::chat_thread_id::{ThreadId, MAX_ID_CHARS};
 pub use crate::chat_thread_root::{config_root, fork_of};
 use crate::program_status::{rex_split_argv, RexBlock, RexSplit};
 use crate::worker::{shell_quote, Report};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fmt;
+
+pub type ThreadName = ThreadId;
 
 pub const THREADS_DIR: &str = "threads";
 pub const THREAD_FILE: &str = "thread.json";
 pub const MAIN_PREFIX_LINES: usize = 100;
-pub const MAX_NAME_CHARS: usize = 32;
 pub const THREAD_REPORT_PREFIX: &str = "thread:";
 pub const VIEW_BLOCK_LINES: usize = 100;
 pub const MAX_VIEW_BLOCK_BYTES: usize = 64 * 1024;
 pub const MAX_DIGEST_BYTES: usize = 2048;
 pub const MAX_MERGE_ATTEMPTS: usize = 3;
-const MAIN: &str = "main";
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ThreadName(String);
-
-impl ThreadName {
-    pub fn parse(s: &str) -> Result<ThreadName, String> {
-        let valid = (1..=MAX_NAME_CHARS).contains(&s.len())
-            && !s.starts_with('-')
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if !valid {
-            return Err(format!(
-                "'{s}' is not a thread name. Use 1 to {MAX_NAME_CHARS} lowercase letters, digits or dashes, not starting with a dash."
-            ));
-        }
-        if s == MAIN {
-            return Err("'main' is the main chat, not a thread name.".to_string());
-        }
-        Ok(ThreadName(s.to_string()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for ThreadName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadMeta {
@@ -92,28 +62,28 @@ pub struct Parked {
     pub at: String,
 }
 
-pub fn merged_check(name: &ThreadName, meta: &ThreadMeta) -> Result<(), String> {
+pub fn merged_check(name: &ThreadId, meta: &ThreadMeta) -> Result<(), String> {
     match meta.merged {
         None => Ok(()),
         Some(_) => Err(merged_line(name)),
     }
 }
 
-pub fn unknown_thread_line(name: &ThreadName) -> String {
+pub fn unknown_thread_line(name: &ThreadId) -> String {
     format!("no thread {name}; `ralph thread ls` lists them.")
 }
 
-pub fn unreadable_thread_line(name: &ThreadName, error: &std::io::Error) -> String {
+pub fn unreadable_thread_line(name: &ThreadId, error: &std::io::Error) -> String {
     format!("thread {name}: {error}")
 }
 
-pub(crate) fn merged_line(name: &ThreadName) -> String {
+pub(crate) fn merged_line(name: &ThreadId) -> String {
     format!(
         "thread {name} is merged into main and stays read-only; `ralph chat --thread {name} history` still reads it."
     )
 }
 
-pub fn open_check(name: &ThreadName, meta: &ThreadMeta) -> Result<(), String> {
+pub fn open_check(name: &ThreadId, meta: &ThreadMeta) -> Result<(), String> {
     merged_check(name, meta)?;
     match meta.parked {
         None => Ok(()),
@@ -123,7 +93,7 @@ pub fn open_check(name: &ThreadName, meta: &ThreadMeta) -> Result<(), String> {
     }
 }
 
-pub fn revive_check(name: &ThreadName, meta: &ThreadMeta) -> Result<(), String> {
+pub fn revive_check(name: &ThreadId, meta: &ThreadMeta) -> Result<(), String> {
     merged_check(name, meta)?;
     match meta.parked {
         Some(_) => Ok(()),
@@ -131,7 +101,7 @@ pub fn revive_check(name: &ThreadName, meta: &ThreadMeta) -> Result<(), String> 
     }
 }
 
-pub fn pull_message(name: &ThreadName, from: usize, to: usize) -> String {
+pub fn pull_message(name: &ThreadId, from: usize, to: usize) -> String {
     match to.saturating_sub(from) {
         0 => format!("thread {name} is already at main's end (#{to})."),
         1 => format!("pulled thread {name}: fork point #{from} -> #{to}, 1 new main message."),
@@ -154,7 +124,7 @@ pub fn refuse_thread_report(id: &str) -> Result<(), String> {
     ))
 }
 
-pub fn merge_prompt(name: &ThreadName, base: usize, lines: &[String]) -> String {
+pub fn merge_prompt(name: &ThreadId, base: usize, lines: &[String]) -> String {
     format!(
         "Write the merge digest of chat thread {name}, forked from main at #{base}. \
          Main reads it once, as one row in main's log, instead of the whole thread.\n\
@@ -179,7 +149,7 @@ fn cited_threads(text: &str) -> Vec<&str> {
         .collect()
 }
 
-pub fn check_digest(reply: &str, name: &ThreadName) -> Result<String, String> {
+pub fn check_digest(reply: &str, name: &ThreadId) -> Result<String, String> {
     let digest = reply.trim();
     if digest.is_empty() {
         return Err("the digest is empty.".to_string());
@@ -204,7 +174,7 @@ pub fn check_digest(reply: &str, name: &ThreadName) -> Result<String, String> {
 
 pub fn digest_with(
     prompt: &str,
-    name: &ThreadName,
+    name: &ThreadId,
     curate: &mut impl FnMut(&str) -> Result<String, String>,
 ) -> Result<String, String> {
     let mut asked = prompt.to_string();
@@ -225,11 +195,11 @@ pub fn digest_with(
     ))
 }
 
-pub fn merged_report(name: &ThreadName, digest: &str, at: DateTime<Utc>) -> Report {
+pub fn merged_report(name: &ThreadId, digest: &str, at: DateTime<Utc>) -> Report {
     Report::merged(name, at, digest.to_string())
 }
 
-pub fn view_block(name: &ThreadName, base: usize, lines: &[String]) -> Result<String, String> {
+pub fn view_block(name: &ThreadId, base: usize, lines: &[String]) -> Result<String, String> {
     if lines.is_empty() {
         return Err(format!("thread {name} has no messages to post."));
     }
@@ -247,7 +217,7 @@ pub fn view_block(name: &ThreadName, base: usize, lines: &[String]) -> Result<St
     Ok(block)
 }
 
-pub fn view_report(name: &ThreadName, block: &str, at: DateTime<Utc>) -> Report {
+pub fn view_report(name: &ThreadId, block: &str, at: DateTime<Utc>) -> Report {
     Report::view(name, at, block.to_string())
 }
 
@@ -255,7 +225,7 @@ pub fn view_report(name: &ThreadName, block: &str, at: DateTime<Utc>) -> Report 
 pub enum Scope {
     Own,
     Main,
-    Thread(ThreadName),
+    Thread(ThreadId),
 }
 
 pub fn split_scope(id: &str) -> Result<(Scope, &str), String> {
@@ -263,14 +233,14 @@ pub fn split_scope(id: &str) -> Result<(Scope, &str), String> {
     match id.split_once(':') {
         None => Ok((Scope::Main, id)),
         Some((MAIN, rest)) => Ok((Scope::Main, rest)),
-        Some((name, rest)) => Ok((Scope::Thread(ThreadName::parse(name)?), rest)),
+        Some((name, rest)) => Ok((Scope::Thread(ThreadId::parse(name)?), rest)),
     }
 }
 
 fn scope_name(s: &str) -> Result<Scope, String> {
     match s.trim() {
         MAIN => Ok(Scope::Main),
-        s => ThreadName::parse(s).map(Scope::Thread),
+        s => ThreadId::parse(s).map(Scope::Thread),
     }
 }
 
@@ -295,7 +265,7 @@ pub fn in_scope(call: MemoryCall, scope: &str) -> Result<MemoryCall, String> {
     }
 }
 
-pub fn drop_message(name: &ThreadName, records: usize) -> String {
+pub fn drop_message(name: &ThreadId, records: usize) -> String {
     match records {
         0 => format!("dropped thread {name}"),
         n => format!("dropped thread {name} and its {}", saved_records(n)),
@@ -304,7 +274,7 @@ pub fn drop_message(name: &ThreadName, records: usize) -> String {
 
 #[derive(Debug, Clone, Copy)]
 pub struct OpenSpawn<'a> {
-    pub name: &'a ThreadName,
+    pub name: &'a ThreadId,
     pub exe: &'a str,
     pub main: &'a str,
     pub cwd: &'a str,
@@ -364,7 +334,7 @@ fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-pub fn label_item(item: &str, name: &ThreadName) -> String {
+pub fn label_item(item: &str, name: &ThreadId) -> String {
     for mark in ["#", "[#"] {
         if let Some(rest) = item.strip_prefix(mark) {
             return format!("{mark}{name}:{rest}");
@@ -373,7 +343,7 @@ pub fn label_item(item: &str, name: &ThreadName) -> String {
     item.to_string()
 }
 
-pub fn label_lines(text: &str, name: &ThreadName) -> String {
+pub fn label_lines(text: &str, name: &ThreadId) -> String {
     text.lines()
         .map(|line| label_item(line, name))
         .collect::<Vec<_>>()
@@ -394,7 +364,7 @@ pub fn fork_check(tool: &Tool, base: usize) -> Result<(), String> {
 pub fn thread_split(
     main_prefix: Vec<String>,
     base: usize,
-    name: &ThreadName,
+    name: &ThreadId,
     own: ViewSplit,
 ) -> ViewSplit {
     let label = |lines: Vec<String>| -> Vec<String> {
@@ -419,8 +389,8 @@ mod tests {
     use crate::chat_memory::{Node, RangeRequest};
     use serde_json::json;
 
-    fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     #[test]
@@ -430,9 +400,16 @@ mod tests {
     }
 
     #[test]
-    fn thread_names_are_short_lowercase_words() {
-        assert_eq!(name("auth-fix2").as_str(), "auth-fix2");
-        assert!(ThreadName::parse(&"a".repeat(32)).is_ok());
+    fn thread_id_keeps_the_legacy_rule() {
+        let id = ThreadId::parse("auth-fix2").unwrap();
+        assert_eq!(id.as_str(), "auth-fix2");
+        assert_eq!(serde_json::to_string(&id).unwrap(), r#""auth-fix2""#);
+        assert_eq!(
+            serde_json::from_str::<ThreadId>(r#""auth-fix2""#).unwrap(),
+            id
+        );
+        assert!(serde_json::from_str::<ThreadId>(r#""main""#).is_err());
+        assert!(ThreadId::parse(&"a".repeat(32)).is_ok());
         for bad in [
             "",
             "-x",
@@ -443,7 +420,25 @@ mod tests {
             "main",
             &"a".repeat(33),
         ] {
-            assert!(ThreadName::parse(bad).is_err(), "{bad}");
+            assert!(ThreadId::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn thread_names_are_short_lowercase_words() {
+        assert_eq!(name("auth-fix2").as_str(), "auth-fix2");
+        assert!(ThreadId::parse(&"a".repeat(32)).is_ok());
+        for bad in [
+            "",
+            "-x",
+            "Auth",
+            "a b",
+            "a/b",
+            "a:b",
+            "main",
+            &"a".repeat(33),
+        ] {
+            assert!(ThreadId::parse(bad).is_err(), "{bad}");
         }
     }
 
@@ -755,7 +750,7 @@ mod tests {
         assert!(in_scope(call("recall", json!({"pattern": "x"})), "Bad").is_err());
     }
 
-    fn spawn<'a>(auth: &'a ThreadName, block: Option<&'a RexBlock>) -> OpenSpawn<'a> {
+    fn spawn<'a>(auth: &'a ThreadId, block: Option<&'a RexBlock>) -> OpenSpawn<'a> {
         OpenSpawn {
             name: auth,
             exe: "/bin/ralph",

@@ -1,19 +1,19 @@
-use crate::chat_thread::{Merged, ThreadMeta, ThreadName};
+use crate::chat_thread::{Merged, ThreadId, ThreadMeta};
 use serde::{Deserialize, Serialize};
 
 pub const DROPPED_FILE: &str = "dropped.jsonl";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tombstone {
-    pub name: String,
+    pub name: ThreadId,
     pub base: usize,
     pub created: String,
     pub dropped_at: String,
 }
 
-pub fn tombstone_line(name: &ThreadName, meta: &ThreadMeta, dropped_at: &str) -> String {
+pub fn tombstone_line(name: &ThreadId, meta: &ThreadMeta, dropped_at: &str) -> String {
     let tombstone = Tombstone {
-        name: name.to_string(),
+        name: name.clone(),
         base: meta.base,
         created: meta.created.clone(),
         dropped_at: dropped_at.to_string(),
@@ -28,7 +28,6 @@ pub fn tombstone_line(name: &ThreadName, meta: &ThreadMeta, dropped_at: &str) ->
 pub fn parse_tombstones(text: &str) -> Vec<Tombstone> {
     text.lines()
         .filter_map(|line| serde_json::from_str::<Tombstone>(line).ok())
-        .filter(|tombstone| ThreadName::parse(&tombstone.name).is_ok())
         .collect()
 }
 
@@ -110,7 +109,7 @@ mod tests {
 
     fn line(name: &str, base: usize) -> String {
         tombstone_line(
-            &ThreadName::parse(name).unwrap(),
+            &ThreadId::parse(name).unwrap(),
             &meta(base),
             "2026-02-02T00:00:00Z",
         )
@@ -122,7 +121,7 @@ mod tests {
         assert_eq!(
             parsed,
             vec![Tombstone {
-                name: "alpha".to_string(),
+                name: ThreadId::parse("alpha").unwrap(),
                 base: 7,
                 created: "2026-01-01T00:00:00Z".to_string(),
                 dropped_at: "2026-02-02T00:00:00Z".to_string(),
@@ -146,7 +145,7 @@ mod tests {
         );
         let names: Vec<_> = parse_tombstones(&text)
             .into_iter()
-            .map(|t| t.name)
+            .map(|t| t.name.to_string())
             .collect();
         assert_eq!(names, vec!["a", "b"]);
     }
@@ -157,7 +156,7 @@ mod tests {
         let text = format!("{hand_edited}\n{}", line("ok", 2));
         let names: Vec<_> = parse_tombstones(&text)
             .into_iter()
-            .map(|t| t.name)
+            .map(|t| t.name.to_string())
             .collect();
         assert_eq!(names, vec!["ok"]);
     }
@@ -167,8 +166,38 @@ mod tests {
         let text = format!("{}{}{}", line("z", 5), line("a", 1), line("m", 3));
         let names: Vec<_> = parse_tombstones(&text)
             .into_iter()
-            .map(|t| t.name)
+            .map(|t| t.name.to_string())
             .collect();
         assert_eq!(names, vec!["z", "a", "m"]);
+    }
+
+    #[test]
+    fn tombstone_json_shape_is_unchanged() {
+        let id = ThreadId::parse("alpha").unwrap();
+        let text = tombstone_line(&id, &meta(7), "2026-02-02T00:00:00Z");
+        let parsed: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "name": "alpha",
+                "base": 7,
+                "created": "2026-01-01T00:00:00Z",
+                "dropped_at": "2026-02-02T00:00:00Z",
+            })
+        );
+        let round = parse_tombstones(&text);
+        assert_eq!(round.len(), 1);
+        assert_eq!(round[0].name, id);
+    }
+
+    #[test]
+    fn tombstone_with_a_bad_id_is_skipped() {
+        let bad = r#"{"name":"Bad Name","base":1,"created":"c","dropped_at":"d"}"#;
+        let text = format!("{bad}\n{}", line("ok", 2));
+        let ids: Vec<ThreadId> = parse_tombstones(&text)
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(ids, vec![ThreadId::parse("ok").unwrap()]);
     }
 }

@@ -780,10 +780,10 @@ mod tests {
 
     #[test]
     fn take_closes_removes_only_thread_closed_reports() {
-        use crate::chat_thread::{AutoMode, ThreadName};
+        use crate::chat_thread::{AutoMode, ThreadId};
         use crate::chat_thread_auto::{split_close_reports, thread_closed_report};
         let closed = thread_closed_report(
-            &ThreadName::parse("side").unwrap(),
+            &ThreadId::parse("side").unwrap(),
             AutoMode::Merge,
             chrono::DateTime::UNIX_EPOCH,
         );

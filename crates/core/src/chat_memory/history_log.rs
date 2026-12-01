@@ -1,5 +1,5 @@
 use super::{MemoryCall, Mode, SearchRequest, Tool};
-use crate::chat_thread::{Scope, ThreadName};
+use crate::chat_thread::{Scope, ThreadId};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -63,7 +63,7 @@ pub fn next_turn_number(current: Option<&str>, run: &str) -> u64 {
     }
 }
 
-pub fn resolve_scope(scope: &Scope, fork: Option<&ThreadName>) -> Scope {
+pub fn resolve_scope(scope: &Scope, fork: Option<&ThreadId>) -> Scope {
     match (scope, fork) {
         (Scope::Own, Some(name)) => Scope::Thread(name.clone()),
         (Scope::Own, None) => Scope::Main,
@@ -410,7 +410,7 @@ fn raw_scope(raw: &Value) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorScope<'a> {
     AsTyped,
-    Within(Option<&'a ThreadName>),
+    Within(Option<&'a ThreadId>),
 }
 
 fn error_scope(raw: &Value, scope: ErrorScope) -> String {

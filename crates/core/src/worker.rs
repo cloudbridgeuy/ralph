@@ -1,4 +1,4 @@
-use crate::chat_thread::ThreadName;
+use crate::chat_thread::ThreadId;
 use crate::inbox_post::mark_untrusted;
 use crate::schedule_request::ScheduleRequest;
 use crate::watch_request::WatchRequest;
@@ -306,15 +306,15 @@ impl Report {
         Self::with_kind(Sender::Watch(watch.clone()), at, ReportKind::Watch, text)
     }
 
-    pub fn merged(thread: &ThreadName, at: DateTime<Utc>, text: String) -> Self {
+    pub fn merged(thread: &ThreadId, at: DateTime<Utc>, text: String) -> Self {
         Self::with_kind(Sender::Thread(thread.clone()), at, ReportKind::Merged, text)
     }
 
-    pub fn view(thread: &ThreadName, at: DateTime<Utc>, text: String) -> Self {
+    pub fn view(thread: &ThreadId, at: DateTime<Utc>, text: String) -> Self {
         Self::with_kind(Sender::Thread(thread.clone()), at, ReportKind::View, text)
     }
 
-    pub fn thread_closed(thread: &ThreadName, at: DateTime<Utc>, text: String) -> Self {
+    pub fn thread_closed(thread: &ThreadId, at: DateTime<Utc>, text: String) -> Self {
         Self::with_kind(
             Sender::Thread(thread.clone()),
             at,

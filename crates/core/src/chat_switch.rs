@@ -1,12 +1,12 @@
 use crate::chat_status::Listed;
-use crate::chat_thread::{open_check, ThreadMeta, ThreadName};
+use crate::chat_thread::{open_check, ThreadId, ThreadMeta};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwitchTarget {
     Main,
-    Thread(ThreadName),
+    Thread(ThreadId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +23,7 @@ pub struct SwitchArgv {
 }
 
 pub fn switch_decision(
-    current: Option<&ThreadName>,
+    current: Option<&ThreadId>,
     target: &SwitchTarget,
     meta: Option<&ThreadMeta>,
 ) -> Result<(), String> {
@@ -96,13 +96,13 @@ pub fn switch_argv(opts: &SwitchArgv, target: &SwitchTarget) -> Vec<OsString> {
 mod tests {
     use super::*;
     use crate::chat_status::RunningWorker;
-    use crate::chat_thread::{Merged, Parked, ThreadMeta, ThreadName};
+    use crate::chat_thread::{Merged, Parked, ThreadId, ThreadMeta};
     use crate::worker::{ChildState, HarnessId, WorkerId};
     use std::ffi::OsString;
     use std::path::PathBuf;
 
-    fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     fn meta() -> ThreadMeta {

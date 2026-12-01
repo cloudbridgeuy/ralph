@@ -155,7 +155,7 @@ fn claimed_by(op: &ThreadOp) -> Option<SessionKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat_thread::ThreadName;
+    use crate::chat_thread::ThreadId;
 
     #[test]
     fn start_opens_main() {
@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn send_to_a_closed_thread_is_refused() {
         let (mut sup, _) = Supervisor::start();
-        let key = SessionKey::Thread(ThreadName::parse("side").unwrap());
+        let key = SessionKey::Thread(ThreadId::parse("side").unwrap());
         assert_eq!(
             sup.step(Input::Send(key)),
             vec![Effect::Refuse("thread side is not open".to_string())]
@@ -244,8 +244,8 @@ mod tests {
         );
     }
 
-    fn side() -> ThreadName {
-        ThreadName::parse("side").unwrap()
+    fn side() -> ThreadId {
+        ThreadId::parse("side").unwrap()
     }
 
     #[test]
@@ -297,7 +297,7 @@ mod tests {
             sup.step(Input::Thread(drop.clone())),
             vec![Effect::Close(key), Effect::RunThread(drop)]
         );
-        let elsewhere = ThreadOp::Drop(ThreadName::parse("other").unwrap());
+        let elsewhere = ThreadOp::Drop(ThreadId::parse("other").unwrap());
         assert_eq!(
             sup.step(Input::Thread(elsewhere.clone())),
             vec![Effect::RunThread(elsewhere)]

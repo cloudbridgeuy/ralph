@@ -1,5 +1,5 @@
 use crate::chat_status::{Listed, RawId};
-use crate::chat_thread::{merged_line, saved_records, unknown_thread_line, ThreadName};
+use crate::chat_thread::{merged_line, saved_records, unknown_thread_line, ThreadId};
 use crate::worker::{OwnerFacts, WorkerId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,13 +46,13 @@ pub enum DropRefused {
         workers: Vec<WorkerId>,
         raw: Vec<RawId>,
     },
-    UnknownThread(ThreadName),
-    Merged(ThreadName),
+    UnknownThread(ThreadId),
+    Merged(ThreadId),
     Io(String),
 }
 
 impl DropRefused {
-    pub fn line(&self, name: &ThreadName) -> String {
+    pub fn line(&self, name: &ThreadId) -> String {
         match self {
             Self::InUse { pid } => {
                 let by = pid.map(|pid| format!(" by pid {pid}")).unwrap_or_default();
@@ -106,7 +106,7 @@ fn holding(verb: Guarded, workers: &[Listed]) -> Vec<&Listed> {
         .collect()
 }
 
-fn holding_line(name: &ThreadName, verb: Guarded, ids: Vec<&str>) -> String {
+fn holding_line(name: &ThreadId, verb: Guarded, ids: Vec<&str>) -> String {
     let noun = match verb {
         Guarded::Drop => "workers",
         Guarded::Merge | Guarded::Park => "running workers",
@@ -117,7 +117,7 @@ fn holding_line(name: &ThreadName, verb: Guarded, ids: Vec<&str>) -> String {
     )
 }
 
-pub fn guard_check(name: &ThreadName, verb: Guarded, live: Live) -> Result<(), String> {
+pub fn guard_check(name: &ThreadId, verb: Guarded, live: Live) -> Result<(), String> {
     let held = holding(verb, live.workers);
     if !held.is_empty() {
         let ids = held.iter().map(|entry| entry.id()).collect();
@@ -164,7 +164,7 @@ mod tests {
             switch_blockers(&workers, &[]),
             Err("workers are running (bad_id); close them before you switch.".to_string())
         );
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         for verb in [Guarded::Drop, Guarded::Merge, Guarded::Park] {
             let live = Live {
                 workers: &workers,
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn workers_guard_every_verb_and_saved_records_guard_only_merge() {
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         let exited = RunningWorker {
             child: ChildState::Exited,
             ..RunningWorker::headless(WorkerId::parse("gone").unwrap(), HarnessId::Claude)

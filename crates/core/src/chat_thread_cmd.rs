@@ -1,7 +1,7 @@
 use crate::chat_help::Command;
 use crate::chat_spec::Keyword;
 use crate::chat_switch::SwitchTarget;
-use crate::chat_thread::{AutoMode, ThreadName};
+use crate::chat_thread::{AutoMode, ThreadId};
 use crate::chat_thread_model::validate_thread_model;
 
 pub const VIEW_FLAG: &str = "--view";
@@ -148,16 +148,16 @@ impl MergeFlag {
 pub enum ThreadOp {
     Ls,
     Open(OpenOpts),
-    Pull(ThreadName),
-    Park(ThreadName),
-    Revive(ThreadName),
-    Drop(ThreadName),
-    Merge { name: ThreadName, view: bool },
+    Pull(ThreadId),
+    Park(ThreadId),
+    Revive(ThreadId),
+    Drop(ThreadId),
+    Merge { name: ThreadId, view: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenOpts {
-    pub name: ThreadName,
+    pub name: ThreadId,
     pub auto: Option<AutoMode>,
     pub model: Option<String>,
 }
@@ -243,7 +243,7 @@ fn parse_merge(words: &[&str]) -> Result<ThreadOp, String> {
         MergeFlag::View => true,
     });
     match (flags.len(), rest.as_slice()) {
-        (0 | 1, [word]) => ThreadName::parse(word)
+        (0 | 1, [word]) => ThreadId::parse(word)
             .map(|name| ThreadOp::Merge { name, view })
             .map_err(|e| format!("{e}\n{}", merge_usage())),
         _ => Err(merge_usage()),
@@ -280,30 +280,30 @@ fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
     one_name(&names, OPEN_USAGE).map(|name| ThreadOp::Open(OpenOpts { name, auto, model }))
 }
 
-fn one_name(words: &[&str], usage: &str) -> Result<ThreadName, String> {
+fn one_name(words: &[&str], usage: &str) -> Result<ThreadId, String> {
     match words {
-        [word] => ThreadName::parse(word).map_err(|e| format!("{e}\n{usage}")),
+        [word] => ThreadId::parse(word).map_err(|e| format!("{e}\n{usage}")),
         _ => Err(usage.to_string()),
     }
 }
 
-pub fn view_posted_message(name: &ThreadName, report: &str) -> String {
+pub fn view_posted_message(name: &ThreadId, report: &str) -> String {
     format!("posted thread {name}'s memory view to main's log.\n{report}")
 }
 
-pub fn merge_posted_message(name: &ThreadName, digest: &str) -> String {
+pub fn merge_posted_message(name: &ThreadId, digest: &str) -> String {
     format!("merged thread {name}; the digest is in main's log\n{digest}")
 }
 
-pub fn parked_message(name: &ThreadName) -> String {
+pub fn parked_message(name: &ThreadId) -> String {
     format!("parked thread {name}; `ralph thread revive {name}` opens it again")
 }
 
-pub fn revived_message(name: &ThreadName) -> String {
+pub fn revived_message(name: &ThreadId) -> String {
     format!("revived thread {name}")
 }
 
-pub fn drop_question(name: &ThreadName) -> String {
+pub fn drop_question(name: &ThreadId) -> String {
     format!("Drop thread {name}? This deletes its folder and cannot be undone. [y/n] ")
 }
 
@@ -330,11 +330,11 @@ pub fn is_cell_command(line: &str) -> bool {
     Command::Thread.args(line).is_some()
 }
 
-pub fn merging_notice(name: &ThreadName) -> String {
+pub fn merging_notice(name: &ThreadId) -> String {
     format!("merging {name} (one paid curator call, up to 3 if the digest is refused)...")
 }
 
-pub fn merge_question(name: &ThreadName) -> String {
+pub fn merge_question(name: &ThreadId) -> String {
     format!(
         "Merge thread {name} into main? This makes one paid curator call, and up to 3 if the digest is refused. [y/n] "
     )
@@ -376,8 +376,8 @@ mod tests {
         assert!(message.contains("still in flight"), "{message}");
     }
 
-    fn auth() -> ThreadName {
-        ThreadName::parse("auth").unwrap()
+    fn auth() -> ThreadId {
+        ThreadId::parse("auth").unwrap()
     }
 
     fn op(args: &str) -> Result<ThreadOp, String> {
@@ -596,7 +596,7 @@ mod tests {
     #[test]
     fn subcommand_words_are_not_reserved_as_thread_names() {
         for sub in ["ls", "drop", "switch", "merge", "park", "pull"] {
-            let name = ThreadName::parse(sub).unwrap();
+            let name = ThreadId::parse(sub).unwrap();
             assert_eq!(
                 parse_thread_args(&format!("switch {sub}")),
                 ThreadLine::Switch(Ok(SwitchTarget::Thread(name.clone())))

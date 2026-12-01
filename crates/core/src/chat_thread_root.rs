@@ -1,12 +1,12 @@
-use crate::chat_thread::{ThreadName, THREADS_DIR};
+use crate::chat_thread::{ThreadId, THREADS_DIR};
 use std::path::{Path, PathBuf};
 
-pub fn fork_of(store: &Path) -> Option<(PathBuf, ThreadName)> {
+pub fn fork_of(store: &Path) -> Option<(PathBuf, ThreadId)> {
     let threads = store.parent()?;
     if threads.file_name()? != THREADS_DIR {
         return None;
     }
-    let name = ThreadName::parse(store.file_name()?.to_str()?).ok()?;
+    let name = ThreadId::parse(store.file_name()?.to_str()?).ok()?;
     Some((threads.parent()?.to_path_buf(), name))
 }
 

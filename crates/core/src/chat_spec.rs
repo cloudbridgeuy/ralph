@@ -4,7 +4,7 @@ use crate::chat_memory::Mode;
 use crate::chat_send_it::SendItSub;
 use crate::chat_stage::{Kind, StageVerb};
 use crate::chat_status::{actionable_ids, HistoryFlag, InboxSub, WorkerState, WorkersSub};
-use crate::chat_thread::ThreadName;
+use crate::chat_thread::ThreadId;
 use crate::chat_thread_cmd::{CloseFlag, MergeFlag, OpenFlag, ThreadSub};
 use crate::chat_thread_model::THREAD_MODEL_ALIASES;
 use crate::diff_command::{is_worker_id, DiffWord};
@@ -58,7 +58,7 @@ impl From<HoldCompletion> for SpecCompletion {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CompletionFacts<'a> {
-    pub current: Option<&'a ThreadName>,
+    pub current: Option<&'a ThreadId>,
     pub threads: &'a [String],
     pub workers: &'a [WorkerState],
 }
@@ -266,7 +266,7 @@ fn thread_offers(args: &[&str], partial: &str, facts: &CompletionFacts) -> Offer
     };
     match ThreadSub::parse(first) {
         Some(ThreadSub::Switch) if rest.is_empty() => {
-            let current = facts.current.map(ThreadName::as_str);
+            let current = facts.current.map(ThreadId::as_str);
             let others = facts
                 .threads
                 .iter()

@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat_memory::{parse_search_args, Mode, Node, RangeRequest, Tool};
-use crate::chat_thread::{Scope, ThreadName};
+use crate::chat_thread::{Scope, ThreadId};
 use chrono::DateTime;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -238,7 +238,7 @@ fn optional_fields_are_skipped_when_none() {
 fn the_scope_names_main_threads_and_own() {
     assert_eq!(scope_label(&Scope::Own), "own");
     assert_eq!(scope_label(&Scope::Main), "main");
-    let thread = Scope::Thread(ThreadName::parse("auth").unwrap());
+    let thread = Scope::Thread(ThreadId::parse("auth").unwrap());
     assert_eq!(scope_label(&thread), "auth");
 }
 
@@ -298,7 +298,7 @@ fn bad(tool: HistoryTool, raw: Value, message: &str) -> MalformedCall {
 
 #[test]
 fn an_error_row_resolves_an_untyped_scope_through_the_fork() {
-    let auth = ThreadName::parse("auth").unwrap();
+    let auth = ThreadId::parse("auth").unwrap();
     let scope = |raw: Value, within: ErrorScope| {
         let row = history_error_row(&key(), &bad(HistoryTool::Zoom, raw, "x"), within, ctx());
         value(&row)["scope"].clone()
@@ -391,7 +391,7 @@ fn the_next_turn_number_counts_on_within_a_run() {
 
 #[test]
 fn own_resolves_to_the_fork_or_main() {
-    let fork = ThreadName::parse("auth").unwrap();
+    let fork = ThreadId::parse("auth").unwrap();
     assert_eq!(
         scope_label(&resolve_scope(&Scope::Own, Some(&fork))),
         "auth"
@@ -401,7 +401,7 @@ fn own_resolves_to_the_fork_or_main() {
         scope_label(&resolve_scope(&Scope::Main, Some(&fork))),
         "main"
     );
-    let other = Scope::Thread(ThreadName::parse("db").unwrap());
+    let other = Scope::Thread(ThreadId::parse("db").unwrap());
     assert_eq!(scope_label(&resolve_scope(&other, Some(&fork))), "db");
 }
 

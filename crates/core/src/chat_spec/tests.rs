@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat_help::Command;
 use crate::chat_status::{WorkerActivity, WorkerState};
-use crate::chat_thread::ThreadName;
+use crate::chat_thread::ThreadId;
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine};
 use crate::workers_view::RowState;
 
@@ -53,7 +53,7 @@ fn worker(id: &str, state: RowState) -> WorkerState {
 }
 
 fn complete(line: &str, current: Option<&str>) -> Option<Vec<String>> {
-    let current = current.map(|name| ThreadName::parse(name).unwrap());
+    let current = current.map(|name| ThreadId::parse(name).unwrap());
     let threads = ["auth", "side", "sub"].map(String::from);
     let workers = ["w1", "w2"].map(|id| worker(id, RowState::Live(WorkerActivity::Idle)));
     let facts = CompletionFacts {

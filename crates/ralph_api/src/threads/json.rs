@@ -176,7 +176,7 @@ mod tests {
             marks: BTreeMap::new(),
             head_messages: 4,
             tombstones: vec![Tombstone {
-                name: "old-idea".to_string(),
+                name: ralph_core::chat_thread::ThreadId::parse("old-idea").unwrap(),
                 base: 2,
                 created: "2025-12-30T00:00:00Z".to_string(),
                 dropped_at: "2026-01-06T00:00:00Z".to_string(),
@@ -308,7 +308,7 @@ mod tests {
 
     fn tomb(name: &str) -> Tombstone {
         Tombstone {
-            name: name.to_string(),
+            name: ralph_core::chat_thread::ThreadId::parse(name).unwrap(),
             base: 2,
             created: "2025-12-30T00:00:00Z".to_string(),
             dropped_at: "2026-01-06T00:00:00Z".to_string(),

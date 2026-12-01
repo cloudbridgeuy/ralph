@@ -1,14 +1,14 @@
 use super::*;
 use crate::chat_help::help_text;
-use crate::chat_thread::{AutoMode, ThreadName};
+use crate::chat_thread::{AutoMode, ThreadId};
 use crate::chat_thread_cmd::{is_cell_command, op_refusal};
 
 fn route(line: &str) -> Route {
     route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new())
 }
 
-fn name(word: &str) -> ThreadName {
-    ThreadName::parse(word).unwrap()
+fn name(word: &str) -> ThreadId {
+    ThreadId::parse(word).unwrap()
 }
 
 fn op(op: ThreadOp, line: &str) -> Route {
@@ -201,17 +201,17 @@ fn op_debug(line: &str) -> String {
 
 #[test]
 fn thread_drop_and_revive_route_to_the_thread_operations() {
-    assert_eq!(op_debug("/thread drop auth"), "Drop(ThreadName(\"auth\"))");
+    assert_eq!(op_debug("/thread drop auth"), "Drop(ThreadId(\"auth\"))");
     assert_eq!(
         op_debug("/thread revive auth"),
-        "Revive(ThreadName(\"auth\"))"
+        "Revive(ThreadId(\"auth\"))"
     );
 }
 
 #[test]
 fn drop_and_revive_accept_subcommand_words_as_thread_names() {
-    assert_eq!(op_debug("/thread drop drop"), "Drop(ThreadName(\"drop\"))");
-    assert_eq!(op_debug("/thread revive ls"), "Revive(ThreadName(\"ls\"))");
+    assert_eq!(op_debug("/thread drop drop"), "Drop(ThreadId(\"drop\"))");
+    assert_eq!(op_debug("/thread revive ls"), "Revive(ThreadId(\"ls\"))");
 }
 
 #[test]

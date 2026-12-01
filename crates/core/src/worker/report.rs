@@ -138,7 +138,7 @@ impl<'de> Deserialize<'de> for ReportKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat_thread::ThreadName;
+    use crate::chat_thread::ThreadId;
     use crate::worker::{NoticeSender, Report, SourceName, WatchId, WorkerId};
     use serde_json::{json, Value};
 
@@ -225,7 +225,7 @@ mod tests {
     fn constructors_write_their_typed_sender_and_status() {
         let worker = WorkerId::parse("w1").unwrap();
         let watch = WatchId::parse("watch:ci").unwrap();
-        let thread = ThreadName::parse("side").unwrap();
+        let thread = ThreadId::parse("side").unwrap();
         let source = SourceName::parse("ci").unwrap();
         let cases = [
             (
