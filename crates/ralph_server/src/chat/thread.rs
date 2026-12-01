@@ -1,10 +1,13 @@
-use crate::chat::fork::{open_fork, Fork};
+use crate::chat::fork::{open_fork, read_meta, Fork};
 use crate::chat::memory::{Answer, Reach, Store};
 use crate::history_log;
 use ralph_core::chat_memory::{resolve_scope, CallContext, CallSource, MemoryCall};
 use ralph_core::chat_thread::{
-    fork_check, unknown_thread_line, Scope, ThreadId, THREADS_DIR, THREAD_FILE,
+    fork_check, resolve, unknown_thread_line, Accepts, FindError, RowState, Scope, ThreadId,
+    ThreadRef, THREADS_DIR, THREAD_FILE,
 };
+use ralph_core::chat_thread_id::ThreadRow;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -80,6 +83,32 @@ impl Memory {
 
 pub fn thread_dir(main: &Path, name: &ThreadId) -> PathBuf {
     main.join(THREADS_DIR).join(name.as_str())
+}
+
+pub fn rows(main: &Path) -> Vec<ThreadRow> {
+    let Ok(entries) = fs::read_dir(main.join(THREADS_DIR)) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|entry| ThreadId::parse(entry.ok()?.file_name().to_str()?).ok())
+        .filter_map(|id| {
+            let meta = read_meta(&thread_dir(main, &id)).ok()?;
+            let state = match (&meta.merged, &meta.parked) {
+                (Some(_), _) => RowState::Merged,
+                (None, Some(_)) => RowState::Parked,
+                (None, None) => RowState::Open,
+            };
+            Some(ThreadRow {
+                label: meta.label(&id),
+                id,
+                state,
+            })
+        })
+        .collect()
+}
+
+pub fn find(main: &Path, typed: &ThreadRef, accepts: Accepts) -> Result<ThreadId, FindError> {
+    resolve(typed, &rows(main), accepts)
 }
 
 #[cfg(test)]

@@ -34,6 +34,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod alloc;
 pub(crate) mod close;
 mod graph;
 pub(super) mod landing;

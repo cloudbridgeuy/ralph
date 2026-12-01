@@ -343,7 +343,8 @@ fn test_cli_chat_thread_takes_a_short_lowercase_name() {
         panic!("expected chat");
     };
     assert_eq!(chat.thread.map(|t| t.to_string()).as_deref(), Some("auth"));
-    for bad in ["Auth", "main", &"a".repeat(33)] {
+    assert!(Cli::try_parse_from(["ralph", "chat", "--thread", "Auth fix", "--new"]).is_ok());
+    for bad in ["", "main", "a\x1bb", &"a".repeat(81)] {
         assert!(
             Cli::try_parse_from(["ralph", "chat", "--thread", bad]).is_err(),
             "{bad}"

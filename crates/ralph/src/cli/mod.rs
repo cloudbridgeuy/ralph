@@ -4,7 +4,7 @@
 //! It provides the main CLI struct and all subcommand definitions.
 
 use clap::{Parser, Subcommand};
-use ralph_core::chat_thread::ThreadId;
+use ralph_core::chat_thread::{ThreadId, ThreadRef};
 use ralph_core::chat_thread_model::parse_thread_model;
 use ralph_core::inbox_post::validate_source;
 use std::path::PathBuf;
@@ -553,10 +553,17 @@ pub struct ChatArgs {
         long,
         value_name = "NAME",
         global = true,
-        value_parser = ThreadId::parse,
+        value_parser = ThreadRef::parse,
         help = "Create or open the side chat <NAME>, forked from main"
     )]
-    pub thread: Option<ThreadId>,
+    pub thread: Option<ThreadRef>,
+
+    #[arg(
+        long = "new",
+        requires = "thread",
+        help = "Create a new thread even if an open thread already has that name"
+    )]
+    pub new_thread: bool,
 
     #[arg(
         long,

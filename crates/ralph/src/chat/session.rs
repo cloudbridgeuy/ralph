@@ -8,7 +8,8 @@ use ralph_core::chat::{prompt_text, CustomPrompt};
 use ralph_core::chat_hold::hold_targets;
 use ralph_core::chat_memory::{history_tool, history_tool_named, CallSource};
 use ralph_core::chat_status::route_input;
-use ralph_core::chat_thread::{in_scope, ThreadId};
+use ralph_core::chat_thread::{in_scope, Accepts, ThreadId, ThreadRef};
+use ralph_server::chat::thread::find;
 use ralph_server::config::PromptFiles;
 use ralph_server::history_log;
 use ralph_server::warn::warn_if_err;
@@ -58,12 +59,33 @@ fn canonical_or_raw(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-pub(super) fn chat_dir(flag: Option<PathBuf>, thread: Option<&ThreadId>) -> io::Result<PathBuf> {
+pub(super) fn history_dir(
+    flag: Option<PathBuf>,
+    thread: Option<&ThreadRef>,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let main = store_dir(flag)?;
-    Ok(match thread {
-        Some(name) => thread::thread_dir(&main, name),
-        None => main,
-    })
+    match thread {
+        Some(typed) => {
+            let id = find(&main, typed, Accepts::ANY)?;
+            Ok(thread::thread_dir(&main, &id))
+        }
+        None => Ok(main),
+    }
+}
+
+pub(super) fn open_chat_dir(
+    flag: Option<PathBuf>,
+    thread: Option<&ThreadRef>,
+    new_thread: bool,
+) -> Result<(PathBuf, Option<ThreadId>), Box<dyn std::error::Error>> {
+    let main = store_dir(flag)?;
+    match thread {
+        Some(typed) => {
+            let id = thread::alloc::open_or_create(&main, typed, new_thread)?;
+            Ok((thread::thread_dir(&main, &id), Some(id)))
+        }
+        None => Ok((main, None)),
+    }
 }
 
 pub(super) fn print_history(

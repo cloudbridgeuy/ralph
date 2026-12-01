@@ -72,6 +72,7 @@ fn main() -> ExitCode {
         store: None,
         name: None,
         thread: None,
+        new_thread: false,
         connect: None,
         model: None,
         recent_history_tokens: None,
@@ -117,9 +118,8 @@ fn main() -> ExitCode {
 
 fn execute_chat(args: ChatArgs) -> Result<(), Box<dyn std::error::Error>> {
     let store = args.store.clone();
-    let thread = args.thread.clone();
     let closes = chat::thread::close::closes_on_exit(args.command.as_ref());
-    let exit = chat::run(args)?;
+    let (exit, thread) = chat::run(args)?;
     if closes {
         chat::thread::close::record_exit(store, thread.as_ref(), &exit);
     }
