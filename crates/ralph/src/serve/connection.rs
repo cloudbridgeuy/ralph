@@ -1,3 +1,4 @@
+use super::ask::{ask_proposed, asks_after, Wire};
 use super::clients::{write_frame, Writer};
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::open::prepare_open;
@@ -43,6 +44,7 @@ enum Action {
     Answer(Answer),
     Attach(SessionKey),
     Shutdown,
+    Ignore,
     Refuse(String),
 }
 
@@ -78,13 +80,19 @@ fn converse(
                 host.stop.store(true, Ordering::SeqCst);
                 return Ok(());
             }
+            Action::Ignore => continue,
             Action::Refuse(message) => ServerMsg::Error { message },
             Action::Hello(proto) => match step(&host.supervisor, Input::Hello { proto }) {
                 Ok(effects) => answer(&effects),
                 Err(message) => ServerMsg::Error { message },
             },
             Action::Send { key, text } => {
-                let (reply, effects) = send(host, &key, &text, id, writer);
+                let mut wire = Wire {
+                    id,
+                    reader: &mut reader,
+                    writer,
+                };
+                let (reply, effects) = send(host, &key, &text, &mut wire);
                 after = effects;
                 reply
             }
@@ -218,17 +226,11 @@ fn run_thread_op(host: &Host, op: &ThreadOp) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
-fn send(
-    host: &Host,
-    key: &SessionKey,
-    text: &str,
-    id: u64,
-    writer: &Writer,
-) -> (ServerMsg, Vec<Effect>) {
+fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {
     let mut after = Vec::new();
     let run = step(&host.supervisor, Input::Send(key.clone())).and_then(|effects| permit(&effects));
     let result = run.and_then(|key| {
-        let outcome = run_turn(host, &key, text, id, writer);
+        let outcome = run_turn(host, &key, text, wire);
         after = step(&host.supervisor, Input::TurnDone(key))?;
         outcome
     });
@@ -239,19 +241,16 @@ fn send(
     (reply, after)
 }
 
-fn run_turn(
-    host: &Host,
-    key: &SessionKey,
-    text: &str,
-    id: u64,
-    writer: &Writer,
-) -> Result<(), String> {
+fn run_turn(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> Result<(), String> {
     let open = host
         .sessions
         .get(key)
         .ok_or_else(|| format!("{key} is not open"))?;
-    open.sink.bind(id, Arc::clone(writer));
+    open.sink.bind(wire.id, Arc::clone(wire.writer));
     let outcome = open.turn(text);
+    if asks_after(&outcome) {
+        ask_proposed(&open, wire);
+    }
     open.sink.unbind();
     outcome.map(|_| ()).map_err(|e| e.to_string())
 }
@@ -324,7 +323,7 @@ fn classify(greeted: bool, attached: &SessionKey, frame: Result<ClientMsg, Strin
             Err(message) => Action::Refuse(message),
         },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
-        Ok(ClientMsg::Reply { .. }) => Action::Refuse("no question is open".to_string()),
+        Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }
 }
 
@@ -549,6 +548,20 @@ mod tests {
         assert_eq!(
             permit(&[Effect::Refuse("down".into())]),
             Err("down".to_string())
+        );
+    }
+
+    #[test]
+    fn a_reply_with_no_open_question_gets_no_frame() {
+        let reply = || {
+            Ok(ClientMsg::Reply {
+                answer: ralph_server::chat::serve_proto::AskReply::Line(None),
+            })
+        };
+        assert_eq!(classify(true, &SessionKey::Main, reply()), Action::Ignore);
+        assert_eq!(
+            classify(false, &SessionKey::Main, reply()),
+            Action::Refuse("unexpected message before hello".into())
         );
     }
 

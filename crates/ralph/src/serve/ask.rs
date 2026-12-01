@@ -1,0 +1,317 @@
+use super::clients::Writer;
+use super::open::OpenSession;
+use ralph_core::cancel::CancelToken;
+use ralph_core::chat_socket::MAX_FRAME_BYTES;
+use ralph_server::chat::ask::Ask;
+use ralph_server::chat::serve_proto::{
+    decode_frame, encode_frame, AskKind, AskReply, ClientMsg, Envelope, ServerMsg,
+};
+use ralph_server::chat::turn::TurnOutcome;
+use std::error::Error;
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+const POLL: Duration = Duration::from_millis(200);
+
+pub(super) struct Wire<'a> {
+    pub id: u64,
+    pub reader: &'a mut BufReader<UnixStream>,
+    pub writer: &'a Writer,
+}
+
+struct SharedWriter(Writer);
+
+impl Write for SharedWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.locked().write(buf)
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        self.locked().write_all(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.locked().flush()
+    }
+}
+
+impl SharedWriter {
+    fn locked(&self) -> std::sync::MutexGuard<'_, dyn Write + Send + 'static> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+struct WireAsk<R, W> {
+    reader: R,
+    writer: W,
+    id: u64,
+    cancel: CancelToken,
+    lost: bool,
+    pending: Vec<u8>,
+}
+
+impl<R: BufRead, W: Write> WireAsk<R, W> {
+    fn new(reader: R, writer: W, id: u64, cancel: CancelToken) -> Self {
+        Self {
+            reader,
+            writer,
+            id,
+            cancel,
+            lost: false,
+            pending: Vec::new(),
+        }
+    }
+
+    fn send(&mut self, id: u64, msg: &ServerMsg) -> bool {
+        self.writer
+            .write_all(encode_frame(id, msg).as_bytes())
+            .is_ok()
+    }
+
+    fn line(&mut self) -> Option<String> {
+        loop {
+            if self.cancel.is_cancelled() || self.pending.len() > MAX_FRAME_BYTES {
+                return None;
+            }
+            match self.reader.read_until(b'\n', &mut self.pending) {
+                Ok(0) => return None,
+                Ok(_) if self.pending.ends_with(b"\n") => {
+                    let line = std::mem::take(&mut self.pending);
+                    return Some(String::from_utf8_lossy(&line).into_owned());
+                }
+                Ok(_) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
+impl<R: BufRead, W: Write> Ask for WireAsk<R, W> {
+    fn answer(&mut self, prompt: &str) -> Option<String> {
+        let asked = ServerMsg::Ask {
+            ask: AskKind::Line {
+                prompt: prompt.to_string(),
+            },
+        };
+        if !self.send(self.id, &asked) {
+            self.lost = true;
+            return None;
+        }
+        loop {
+            let Some(line) = self.line() else {
+                self.lost = true;
+                return None;
+            };
+            let (id, message) = match decode_frame::<ClientMsg>(line.trim_end()) {
+                Ok(Envelope {
+                    body:
+                        ClientMsg::Reply {
+                            answer: AskReply::Line(answer),
+                        },
+                    ..
+                }) => return answer,
+                Ok(Envelope { id, .. }) => (id, "a question is open".to_string()),
+                Err(message) => (0, message),
+            };
+            if !self.send(id, &ServerMsg::Error { message }) {
+                self.lost = true;
+                return None;
+            }
+        }
+    }
+
+    fn edit(&mut self, _path: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn lost(&self) -> bool {
+        self.lost
+    }
+}
+
+pub(super) fn asks_after(outcome: &Result<TurnOutcome, Box<dyn Error>>) -> bool {
+    matches!(outcome, Ok(ended) if *ended != TurnOutcome::Exit)
+}
+
+pub(super) fn ask_proposed(open: &OpenSession, wire: &mut Wire) {
+    if wire.reader.get_ref().set_read_timeout(Some(POLL)).is_err() {
+        return;
+    }
+    let mut ask = WireAsk::new(
+        &mut *wire.reader,
+        SharedWriter(Arc::clone(wire.writer)),
+        wire.id,
+        open.begin_ask(),
+    );
+    open.approve_proposed(&mut ask);
+    let _ = wire.reader.get_ref().set_read_timeout(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use ralph_core::schedule::{Task, TaskKind, TaskStatus};
+    use ralph_server::chat::schedule::approve_proposed;
+    use ralph_server::chat::serve_proto::decode_frame;
+    use ralph_server::chat::session::Emit;
+    use ralph_server::schedule_store::ScheduleStore;
+    use std::collections::VecDeque;
+    use std::io::Read;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    struct Steps(VecDeque<Option<Vec<u8>>>);
+
+    impl Read for Steps {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.pop_front() {
+                None => Ok(0),
+                Some(None) => Err(io::ErrorKind::WouldBlock.into()),
+                Some(Some(bytes)) => {
+                    buf[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+            }
+        }
+    }
+
+    fn reader(steps: Vec<Option<Vec<u8>>>) -> BufReader<Steps> {
+        BufReader::new(Steps(steps.into()))
+    }
+
+    fn reply(id: u64, line: Option<&str>) -> Vec<u8> {
+        encode_frame(
+            id,
+            &ClientMsg::Reply {
+                answer: AskReply::Line(line.map(str::to_string)),
+            },
+        )
+        .into_bytes()
+    }
+
+    fn propose(store: &ScheduleStore, id: &str) {
+        store
+            .save(&Task {
+                id: id.to_string(),
+                kind: TaskKind::Command {
+                    command: format!("echo {id}"),
+                },
+                follow_up: None,
+                at: Utc::now() + chrono::Duration::minutes(30),
+                timeout_secs: None,
+                status: TaskStatus::Proposed,
+                late: false,
+                started: None,
+                deadline: None,
+                repeat: None,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_plain_turn_asks_about_each_proposed_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ScheduleStore::new(dir.path().to_path_buf());
+        propose(&store, "a");
+        propose(&store, "b");
+        let mut written = Vec::new();
+        let input = [reply(7, Some("y")), reply(7, Some("n"))].concat();
+        let mut ask = WireAsk::new(
+            reader(vec![Some(input)]),
+            &mut written,
+            7,
+            CancelToken::default(),
+        );
+        let emit: Emit = Arc::new(|_| {});
+        assert!(approve_proposed(
+            &store,
+            Duration::from_secs(60),
+            &mut ask,
+            &emit
+        ));
+        let asked: Vec<_> = std::str::from_utf8(&written)
+            .unwrap()
+            .lines()
+            .map(|line| decode_frame::<ServerMsg>(line).unwrap())
+            .collect();
+        assert_eq!(asked.len(), 2);
+        assert!(asked.iter().all(|frame| frame.id == 7));
+        assert!(asked
+            .iter()
+            .all(|frame| matches!(frame.body, ServerMsg::Ask { .. })));
+        let left = store.load_all();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].status, TaskStatus::Pending);
+        assert!(asks_after(&Ok(TurnOutcome::Replied)));
+        assert!(asks_after(&Ok(TurnOutcome::Unanswered)));
+        assert!(!asks_after(&Ok(TurnOutcome::Exit)));
+        assert!(!asks_after(&Err("down".into())));
+    }
+
+    #[test]
+    fn a_closed_connection_answers_none_and_marks_the_ask_lost() {
+        let mut written = Vec::new();
+        let mut ask = WireAsk::new(reader(vec![]), &mut written, 1, CancelToken::default());
+        assert!(!ask.lost());
+        assert_eq!(ask.answer("go? "), None);
+        assert!(ask.lost());
+    }
+
+    #[test]
+    fn a_cancelled_ask_answers_none_and_is_lost() {
+        let cancel = CancelToken::default();
+        cancel.cancel();
+        let mut ask = WireAsk::new(reader(vec![None]), Vec::new(), 1, cancel);
+        assert_eq!(ask.answer("go? "), None);
+        assert!(ask.lost());
+    }
+
+    #[test]
+    fn a_partial_reply_line_survives_a_read_timeout() {
+        let whole = reply(3, Some("y"));
+        let (head, tail) = whole.split_at(whole.len() / 2);
+        let mut ask = WireAsk::new(
+            reader(vec![Some(head.to_vec()), None, Some(tail.to_vec())]),
+            Vec::new(),
+            3,
+            CancelToken::default(),
+        );
+        assert_eq!(ask.answer("go? "), Some("y".to_string()));
+        assert!(!ask.lost());
+    }
+
+    #[test]
+    fn another_frame_while_asking_gets_an_error_and_the_wait_continues() {
+        let status = encode_frame(9, &ClientMsg::Status { thread: None }).into_bytes();
+        let input = [status, reply(3, None)].concat();
+        let mut written = Vec::new();
+        let mut ask = WireAsk::new(
+            reader(vec![Some(input)]),
+            &mut written,
+            3,
+            CancelToken::default(),
+        );
+        assert_eq!(ask.answer("go? "), None);
+        assert!(!ask.lost());
+        let frames: Vec<_> = std::str::from_utf8(&written)
+            .unwrap()
+            .lines()
+            .map(|line| decode_frame::<ServerMsg>(line).unwrap())
+            .collect();
+        assert_eq!(frames[1].id, 9);
+        assert!(matches!(frames[1].body, ServerMsg::Error { .. }));
+    }
+}

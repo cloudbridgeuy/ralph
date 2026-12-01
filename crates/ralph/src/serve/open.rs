@@ -9,12 +9,14 @@ use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::turn_event::TurnSink;
 use ralph_core::worker::Grants;
+use ralph_server::chat::ask::Ask;
 use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::fork::open_fork;
 use ralph_server::chat::host::{spawn_session_host, HostGuard};
 use ralph_server::chat::port::{SessionPort, TurnCall};
+use ralph_server::chat::schedule::approve_proposed as approve;
 use ralph_server::chat::serve_proto::{status_frame, ServerMsg};
-use ralph_server::chat::session::Session;
+use ralph_server::chat::session::{Emit, Session};
 use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::effective_grants;
@@ -26,6 +28,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub(super) struct OpenSession {
     maintenance: Mutex<Option<HostGuard>>,
@@ -34,6 +37,8 @@ pub(super) struct OpenSession {
     store: PathBuf,
     pub(super) sink: Arc<SocketSink>,
     cancel: Mutex<CancelToken>,
+    emit: Emit,
+    watch_timeout: Duration,
     _claim: Option<ChatClaim>,
     _guard: SocketGuard,
     _close: CloseGuard,
@@ -76,6 +81,19 @@ impl OpenSession {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    pub(super) fn begin_ask(&self) -> CancelToken {
+        renew(&self.cancel)
+    }
+
+    pub(super) fn approve_proposed(&self, ask: &mut dyn Ask) -> bool {
+        approve(
+            &self.session.core.schedule,
+            self.watch_timeout,
+            ask,
+            &self.emit,
+        )
+    }
+
     pub(super) fn cancel(&self) {
         self.current_cancel().cancel();
     }
@@ -94,6 +112,12 @@ impl OpenSession {
         drop(maintenance.take());
         self.session.end_session();
     }
+}
+
+fn renew(slot: &Mutex<CancelToken>) -> CancelToken {
+    let fresh = CancelToken::default();
+    *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = fresh.clone();
+    fresh
 }
 
 fn start_hosts<H, M>(
@@ -119,6 +143,7 @@ pub(super) fn open_session(
     let (custom_prompt, warnings) = load_custom_prompt(&files);
     warnings.iter().for_each(warn);
     let sink = Arc::new(SocketSink::default());
+    let emit = session_events(key.clone(), Arc::clone(&sink), Arc::clone(&clients));
     let turn_sink: Arc<dyn TurnSink> = sink.clone();
     let Assembled {
         session,
@@ -138,7 +163,7 @@ pub(super) fn open_session(
             turn_sink,
             effective_grants(&settings.loaded.config.chat, store_dir),
         ),
-        events: session_events(key.clone(), Arc::clone(&sink), Arc::clone(&clients)),
+        events: Arc::clone(&emit),
     })?;
     let idle = Arc::new(AtomicBool::new(true));
     let (headless, maintenance) = start_hosts(
@@ -162,6 +187,8 @@ pub(super) fn open_session(
         store: store_dir.to_path_buf(),
         sink,
         cancel: Mutex::new(CancelToken::default()),
+        emit,
+        watch_timeout: settings.tuning.watch_timeout,
         _claim: None,
         _guard: guard,
         _close: close,
@@ -222,6 +249,16 @@ mod tests {
     use super::*;
     use ralph_core::chat_thread::ThreadName;
     use std::cell::RefCell;
+
+    #[test]
+    fn a_cancelled_turn_asks_with_a_new_cancel_token() {
+        let slot = Mutex::new(CancelToken::default());
+        slot.lock().unwrap().cancel();
+        let fresh = renew(&slot);
+        assert!(!fresh.is_cancelled());
+        slot.lock().unwrap().cancel();
+        assert!(fresh.is_cancelled());
+    }
 
     #[test]
     fn serve_output_keeps_tool_blocks_for_remote_clients() {
