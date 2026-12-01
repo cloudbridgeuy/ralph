@@ -618,7 +618,13 @@ fn a_remote_send_it_line_becomes_a_send_it_frame() {
             ..
         })
     ));
-    assert!(frame("/send-it go").is_none());
+    assert!(matches!(
+        frame("/send-it go"),
+        Some(ClientMsg::SendIt {
+            command: SendItCommand::Go,
+            ..
+        })
+    ));
     assert!(frame("hello").is_none());
 }
 

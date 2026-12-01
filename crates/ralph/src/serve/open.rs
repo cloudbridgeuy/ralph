@@ -35,7 +35,7 @@ use std::time::Duration;
 pub(super) struct OpenSession {
     maintenance: Mutex<Option<HostGuard>>,
     idle: Arc<AtomicBool>,
-    session: Session,
+    pub(super) session: Session,
     store: PathBuf,
     pub(super) sink: Arc<SocketSink>,
     cancel: Mutex<CancelToken>,
@@ -107,6 +107,10 @@ impl OpenSession {
     pub(super) fn send_it(&self, command: SendItCommand, at: &At) -> Result<Reply, String> {
         send_it_gate(&command, self.idle.load(Ordering::SeqCst))?;
         Ok(self.reply(command, at, &mut NoQuestions))
+    }
+
+    pub(super) fn go(&self, at: &At) -> Reply {
+        self.reply(SendItCommand::Go, at, &mut NoQuestions)
     }
 
     pub(super) fn reply(&self, command: SendItCommand, at: &At, ask: &mut dyn Ask) -> Reply {

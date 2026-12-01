@@ -1,6 +1,7 @@
 use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::clients::{write_frame, Writer};
-use super::send_it::Shown;
+use super::open::OpenSession;
+use super::send_it::{run, Shown};
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::open::prepare_open;
 use crate::chat::thread::thread_workers;
@@ -13,6 +14,7 @@ use ralph_core::chat_thread::ThreadName;
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_core::worker::HANDOFF_TIMEOUT;
+use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply, ClientMsg, ServerMsg, ThreadRequest,
 };
@@ -209,7 +211,10 @@ fn send_it(
 }
 
 fn takes_slot(command: &SendItCommand) -> bool {
-    matches!(command, SendItCommand::Propose(_) | SendItCommand::Edit)
+    matches!(
+        command,
+        SendItCommand::Propose(_) | SendItCommand::Edit | SendItCommand::Go
+    )
 }
 
 fn run_send_it(
@@ -223,6 +228,9 @@ fn run_send_it(
         .sessions
         .get(key)
         .ok_or_else(|| format!("{key} is not open"))?;
+    if matches!(command, SendItCommand::Go) {
+        return Ok(run_go(&open, key, width, link));
+    }
     let Link { wire, shown, peer } = link;
     open.sink.bind(wire.id, Arc::clone(wire.writer));
     let at = shown.at(key, width, *peer);
@@ -242,6 +250,21 @@ fn run_send_it(
     });
     open.sink.unbind();
     ended
+}
+
+fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -> ServerMsg {
+    let Link { wire, shown, peer } = link;
+    let at = shown.at(key, width, *peer);
+    let reply = open.go(&at);
+    shown.update(key, reply.shown);
+    let Some(started) = reply.started else {
+        return ServerMsg::Screen(reply.screen.into());
+    };
+    open.sink.bind(wire.id, Arc::clone(wire.writer));
+    open.session.send_it.show(&reply.screen.text);
+    let ended = run(open, started, wire, width);
+    open.sink.unbind();
+    ServerMsg::Screen(Screen::text(ended).into())
 }
 
 fn answer_permission(host: &Host, answer: &Answer) -> ServerMsg {
@@ -679,7 +702,21 @@ mod tests {
         assert!(takes_slot(&propose));
         assert!(takes_slot(&SendItCommand::Edit));
         assert!(!takes_slot(&SendItCommand::Status));
-        assert!(!takes_slot(&SendItCommand::Go));
+        assert_eq!(claim(&supervisor, &SessionKey::Main), Ok(SessionKey::Main));
+        assert_eq!(
+            claim(&supervisor, &SessionKey::Main),
+            Err("main is busy".to_string())
+        );
+    }
+
+    #[test]
+    fn a_go_is_accepted_while_another_session_runs_a_turn() {
+        let (supervisor, _) = Supervisor::start();
+        let supervisor = Mutex::new(supervisor);
+        let side = SessionKey::Thread(ThreadName::parse("side").unwrap());
+        step(&supervisor, Input::Open(side.clone())).unwrap();
+        assert!(takes_slot(&SendItCommand::Go));
+        assert_eq!(claim(&supervisor, &side), Ok(side.clone()));
         assert_eq!(claim(&supervisor, &SessionKey::Main), Ok(SessionKey::Main));
         assert_eq!(
             claim(&supervisor, &SessionKey::Main),

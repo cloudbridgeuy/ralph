@@ -24,7 +24,7 @@ mod rex;
 mod route;
 mod schedule;
 pub(crate) use ralph_server::chat::tag_store;
-mod send_it;
+pub(crate) mod send_it;
 mod sent;
 pub(crate) mod session;
 mod stash;

@@ -171,8 +171,8 @@ pub(super) fn asking<T>(
     Some(ran)
 }
 
-pub(super) fn ask_proposed(open: &OpenSession, wire: &mut Wire) {
-    asking(open, wire, |ask| open.approve_proposed(ask));
+pub(super) fn ask_proposed(open: &OpenSession, wire: &mut Wire) -> bool {
+    asking(open, wire, |ask| open.approve_proposed(ask)).unwrap_or(false)
 }
 
 #[cfg(test)]

@@ -24,15 +24,40 @@ use ralph_server::watches::{locked, OutcomeSlot};
 use reedline::{EditCommand, Reedline};
 use std::io;
 
-pub(super) struct Active {
-    driving: Driving,
-    watched: Option<OutcomeSlot>,
+pub(crate) struct Active {
+    pub(crate) driving: Driving,
+    pub(crate) watched: Option<OutcomeSlot>,
 }
 
-pub(super) struct Driven {
-    pub(super) active: Option<Active>,
-    pub(super) route: Option<Route>,
-    pub(super) prefill: Option<String>,
+pub(crate) struct Driven {
+    pub(crate) active: Option<Active>,
+    pub(crate) route: Option<Route>,
+    pub(crate) prefill: Option<String>,
+    pub(crate) block: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Show {
+    Now(usize),
+    Later(usize),
+}
+
+impl Show {
+    fn columns(self) -> usize {
+        match self {
+            Show::Now(columns) | Show::Later(columns) => columns,
+        }
+    }
+
+    fn block(self, send_it: &SendIt, block: &str) -> Option<String> {
+        match self {
+            Show::Now(_) => {
+                send_it.show(block);
+                None
+            }
+            Show::Later(_) => Some(block.to_string()),
+        }
+    }
 }
 
 pub(super) fn prefill_commands(prefill: Option<&str>) -> Vec<EditCommand> {
@@ -55,6 +80,7 @@ impl Driven {
             active: Some(Active { driving, watched }),
             route: Some(route),
             prefill: None,
+            block: None,
         }
     }
 
@@ -70,11 +96,12 @@ impl Driven {
             active: None,
             route: None,
             prefill: None,
+            block: None,
         }
     }
 }
 
-pub(super) fn tick(send_it: &SendIt, active: &Active, ended: Ended) -> Ticked {
+pub(crate) fn tick(send_it: &SendIt, active: &Active, ended: Ended) -> Ticked {
     send_it.tick(&active.driving, active.watched.as_ref(), ended)
 }
 
@@ -100,7 +127,7 @@ pub(super) fn held_item(
     };
     let ticked = send_it.settle(&active.driving, &outcome, &reports);
     log_shown(send_it, &ticked);
-    let mut driven = route(send_it, ticked, monitor);
+    let mut driven = route(send_it, ticked, monitor, Show::Now(screen_columns()));
     if driven.route.is_none() {
         monitor.set_phase(Phase::Prompt);
     }
@@ -125,8 +152,17 @@ pub(super) fn brief_unread(
 }
 
 pub(super) fn dispatch(send_it: &SendIt, ticked: Ticked, monitor: &Monitor) -> Driven {
+    dispatch_at(send_it, ticked, monitor, Show::Now(screen_columns()))
+}
+
+pub(crate) fn dispatch_at(
+    send_it: &SendIt,
+    ticked: Ticked,
+    monitor: &Monitor,
+    show: Show,
+) -> Driven {
     log_shown(send_it, &ticked);
-    route(send_it, ticked, monitor)
+    route(send_it, ticked, monitor, show)
 }
 
 fn log_shown(send_it: &SendIt, ticked: &Ticked) {
@@ -135,7 +171,7 @@ fn log_shown(send_it: &SendIt, ticked: &Ticked) {
     }
 }
 
-fn route(send_it: &SendIt, ticked: Ticked, monitor: &Monitor) -> Driven {
+fn route(send_it: &SendIt, ticked: Ticked, monitor: &Monitor, show: Show) -> Driven {
     for line in ticked.shown_lines() {
         send_it.show(line);
     }
@@ -159,7 +195,7 @@ fn route(send_it: &SendIt, ticked: Ticked, monitor: &Monitor) -> Driven {
                 send_it.show(echo);
                 Driven::keep(driving, Route::Send(prompt), None)
             }
-            None => stopped(send_it, StopReason::PlanChanged(None), &driving),
+            None => stopped(send_it, StopReason::PlanChanged(None), &driving, show),
         },
         Next::Hold(worker) => Driven::keep(
             driving,
@@ -185,7 +221,7 @@ fn route(send_it: &SendIt, ticked: Ticked, monitor: &Monitor) -> Driven {
                 porcelain.as_deref(),
             ) {
                 Ok(spec) => spec,
-                Err(reason) => return stopped(send_it, reason, &driving),
+                Err(reason) => return stopped(send_it, reason, &driving, show),
             };
             let id = spec.id.clone();
             match monitor.watches.start(spec) {
@@ -200,17 +236,19 @@ fn route(send_it: &SendIt, ticked: Ticked, monitor: &Monitor) -> Driven {
                             error: error.to_string(),
                         },
                         &driving,
+                        show,
                     )
                 }
             }
         }
-        Next::Stop(reason) => stopped(send_it, reason, &driving),
+        Next::Stop(reason) => stopped(send_it, reason, &driving, show),
         Next::Done => match &plan {
             Some(plan) => ended(
                 send_it,
                 &done_notice(plan, &driving.run),
-                &done_block(plan, &driving, screen_columns()),
+                &done_block(plan, &driving, show.columns()),
                 &driving,
+                show,
             ),
             None => {
                 if let Some(met) = ticked.met.as_deref() {
@@ -224,20 +262,26 @@ fn route(send_it: &SendIt, ticked: Ticked, monitor: &Monitor) -> Driven {
     }
 }
 
-fn ended(send_it: &SendIt, notice: &str, block: &str, driving: &Driving) -> Driven {
-    send_it.show(block);
+fn ended(send_it: &SendIt, notice: &str, block: &str, driving: &Driving, show: Show) -> Driven {
+    let block = show.block(send_it, block);
     send_it.log_notice(notice);
     if let Err(error) = send_it.release(&driving.hash, None) {
         send_it.show(error);
     }
-    Driven::ended()
+    Driven {
+        block,
+        ..Driven::ended()
+    }
 }
 
-fn stopped(send_it: &SendIt, reason: StopReason, driving: &Driving) -> Driven {
+fn stopped(send_it: &SendIt, reason: StopReason, driving: &Driving, show: Show) -> Driven {
     let kept = send_it.release(&driving.hash, Some(driving.progress.step + 1));
     let kept_file = kept.as_ref().ok().and_then(Option::as_ref);
     let notice = reason.notice(&driving.run, kept_file);
-    send_it.show(stop_block(&reason, kept_file, driving, screen_columns()));
+    let block = show.block(
+        send_it,
+        &stop_block(&reason, kept_file, driving, show.columns()),
+    );
     send_it.log_notice(&notice);
     if let Err(error) = kept {
         send_it.show(error);
@@ -245,17 +289,27 @@ fn stopped(send_it: &SendIt, reason: StopReason, driving: &Driving) -> Driven {
     send_it.blocked(&notice);
     Driven {
         prefill: run_end_prefill(&Next::Stop(reason)),
+        block,
         ..Driven::ended()
     }
 }
 
 pub(super) fn took_over(send_it: &SendIt, active: &Active) -> Driven {
-    stopped(send_it, StopReason::TookOver, &active.driving)
+    took_over_at(send_it, active, Show::Now(screen_columns()))
+}
+
+pub(crate) fn took_over_at(send_it: &SendIt, active: &Active, show: Show) -> Driven {
+    stopped(send_it, StopReason::TookOver, &active.driving, show)
 }
 
 pub(super) fn worker_exited(send_it: &SendIt, active: &Active) -> Driven {
     let step = active.driving.progress.step + 1;
-    stopped(send_it, StopReason::WorkerExited { step }, &active.driving)
+    stopped(
+        send_it,
+        StopReason::WorkerExited { step },
+        &active.driving,
+        Show::Now(screen_columns()),
+    )
 }
 
 pub(super) struct InboxTurn<'a> {

@@ -208,15 +208,7 @@ fn status_summary(
 
 fn send_it_request(route: &Route, thread: Option<String>, width: usize) -> Option<ClientMsg> {
     match route {
-        Route::SendIt(
-            command @ (SendItCommand::Status
-            | SendItCommand::Save { .. }
-            | SendItCommand::Templates
-            | SendItCommand::Usage
-            | SendItCommand::Off
-            | SendItCommand::Propose(_)
-            | SendItCommand::Edit),
-        ) => Some(ClientMsg::SendIt {
+        Route::SendIt(command) => Some(ClientMsg::SendIt {
             thread,
             command: command.clone(),
             width,
