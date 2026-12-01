@@ -5,19 +5,21 @@ use crate::chat::thread::thread_workers;
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
-use ralph_core::chat_thread::config_root;
-use ralph_core::chat_thread::{ThreadId, ThreadRef};
+use ralph_core::chat_switch::SwitchRequest;
+use ralph_core::chat_thread::{config_root, Accepts, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::serve_supervisor::{Effect, Input};
 use ralph_core::worker::HANDOFF_TIMEOUT;
 use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply, ClientMsg, ServerMsg, ThreadRequest,
 };
+use ralph_server::chat::thread::find;
 use ralph_server::warn::warn;
 use ralph_server::workers::answer_permission as answer_worker_permission;
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,7 +29,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, PartialEq, Eq)]
 struct Answer {
-    key: SessionKey,
+    thread: Option<ThreadRef>,
     worker: String,
     request: String,
     option: String,
@@ -36,12 +38,15 @@ struct Answer {
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
     Hello(u32),
-    Send { key: SessionKey, text: String },
-    Cancel(SessionKey),
-    Status(SessionKey),
-    Thread(ThreadOp<ThreadId>),
+    Send {
+        thread: Option<ThreadRef>,
+        text: String,
+    },
+    Cancel(Option<ThreadRef>),
+    Status(Option<ThreadRef>),
+    Thread(ThreadOp),
     Answer(Answer),
-    Attach(SessionKey),
+    Attach(SwitchRequest),
     Shutdown,
     Refuse(String),
 }
@@ -70,7 +75,7 @@ fn converse(
     while let Some(line) = read_frame(&mut reader)? {
         let frame = decode_frame::<ClientMsg>(line.trim_end());
         let id = frame.as_ref().map_or(0, |envelope| envelope.id);
-        let action = classify(greeted, &attached, frame.map(|envelope| envelope.body));
+        let action = classify(greeted, frame.map(|envelope| envelope.body));
         let closes = closes_on_error(&action);
         let mut after = Vec::new();
         let reply = match action {
@@ -83,21 +88,44 @@ fn converse(
                 Ok(effects) => answer(&effects),
                 Err(message) => ServerMsg::Error { message },
             },
-            Action::Send { key, text } => {
-                let (reply, effects) = send(host, &key, &text, id, writer);
-                after = effects;
-                reply
-            }
-            Action::Cancel(key) => cancel(host, &key),
-            Action::Status(key) => status(host, &key),
-            Action::Thread(op) => thread(host, op),
-            Action::Answer(answer) => answer_permission(host, &answer),
-            Action::Attach(key) => {
-                attached = key;
-                ServerMsg::Done {
-                    message: format!("attached to {attached}"),
+            Action::Send { thread, text } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => {
+                        let (reply, effects) = send(host, &key, &text, id, writer);
+                        after = effects;
+                        reply
+                    }
+                    Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::Cancel(thread) => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => cancel(host, &key),
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
+            Action::Status(thread) => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => status(host, &key),
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
+            Action::Thread(op) => thread(host, op),
+            Action::Answer(answer) => {
+                match resolve_session(&host.store_dir, answer.thread.as_ref(), &attached) {
+                    Ok(key) => answer_permission(host, &key, &answer),
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
+            Action::Attach(req) => match resolve_attach(&host.store_dir, req) {
+                Ok(key) => {
+                    attached = key;
+                    ServerMsg::Done {
+                        message: format!("attached to {attached}"),
+                    }
+                }
+                Err(message) => ServerMsg::Error { message },
+            },
         };
         if matches!(reply, ServerMsg::Hello { .. }) && client.is_none() {
             *client = Some(host.clients.greet(writer, id, &reply)?);
@@ -139,10 +167,10 @@ fn status(host: &Host, key: &SessionKey) -> ServerMsg {
         })
 }
 
-fn answer_permission(host: &Host, answer: &Answer) -> ServerMsg {
-    let Some(store) = host.sessions.store(&answer.key) else {
+fn answer_permission(host: &Host, key: &SessionKey, answer: &Answer) -> ServerMsg {
+    let Some(store) = host.sessions.store(key) else {
         return ServerMsg::Error {
-            message: format!("{} is not open", answer.key),
+            message: format!("{key} is not open"),
         };
     };
     match answer_worker_permission(
@@ -159,10 +187,11 @@ fn answer_permission(host: &Host, answer: &Answer) -> ServerMsg {
     }
 }
 
-fn thread(host: &Host, op: ThreadOp<ThreadId>) -> ServerMsg {
+fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
     let result = match op {
         ThreadOp::Open(opts) => open(host, &opts),
-        op => step(&host.supervisor, Input::Thread(op))
+        op => resolve_op(&host.store_dir, &op)
+            .and_then(|resolved| step(&host.supervisor, Input::Thread(resolved)))
             .and_then(|effects| {
                 let op = permit_thread(&effects)?;
                 drive(host, effects).map_err(|e| e.to_string())?;
@@ -176,24 +205,23 @@ fn thread(host: &Host, op: ThreadOp<ThreadId>) -> ServerMsg {
     }
 }
 
-fn open(host: &Host, opts: &OpenOpts<ThreadId>) -> Result<String, String> {
-    let key = SessionKey::Thread(opts.name.clone());
-    permit_open(&step(
-        &host.supervisor,
-        Input::Thread(ThreadOp::Open(opts.clone())),
-    )?)?;
-    let effects = step(&host.supervisor, Input::Open(key.clone()))?;
-    permit_open(&effects)?;
-    let ref_opts = OpenOpts {
-        name: ThreadRef::of(&opts.name),
+fn open(host: &Host, opts: &OpenOpts) -> Result<String, String> {
+    let (_, id) = prepare_open(&host.store_dir, opts)?;
+    let key = SessionKey::Thread(id.clone());
+    let resolved_opts = OpenOpts {
+        name: id,
         new: opts.new,
         auto: opts.auto,
         model: opts.model.clone(),
     };
-    let opened = prepare_open(&host.store_dir, &ref_opts)
-        .and_then(|_| drive(host, effects).map_err(|e| e.to_string()));
-    match opened {
-        Ok(_) => Ok(format!("{key} is open")),
+    permit_open(&step(
+        &host.supervisor,
+        Input::Thread(ThreadOp::Open(resolved_opts)),
+    )?)?;
+    let effects = step(&host.supervisor, Input::Open(key.clone()))?;
+    permit_open(&effects)?;
+    match drive(host, effects).map_err(|e| e.to_string()) {
+        Ok(()) => Ok(format!("{key} is open")),
         Err(message) => {
             step(&host.supervisor, Input::Closed(key))?;
             Err(message)
@@ -288,48 +316,76 @@ fn read_frame(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
     Ok((read > 0).then_some(line))
 }
 
-fn session_key(thread: Option<&str>, attached: &SessionKey) -> Result<SessionKey, String> {
-    thread.map_or(Ok(attached.clone()), |name| {
-        ThreadId::parse(name).map(SessionKey::Thread)
-    })
+fn resolve_session(
+    store: &Path,
+    thread: Option<&ThreadRef>,
+    attached: &SessionKey,
+) -> Result<SessionKey, String> {
+    match thread {
+        None => Ok(attached.clone()),
+        Some(typed) => find(&config_root(store), typed, Accepts::OPEN)
+            .map(SessionKey::Thread)
+            .map_err(|e| e.to_string()),
+    }
 }
 
-fn classify(greeted: bool, attached: &SessionKey, frame: Result<ClientMsg, String>) -> Action {
+fn resolve_attach(store: &Path, req: SwitchRequest) -> Result<SessionKey, String> {
+    match req {
+        SwitchRequest::Main => Ok(SessionKey::Main),
+        SwitchRequest::Thread(typed) => find(&config_root(store), &typed, Accepts::OPEN)
+            .map(SessionKey::Thread)
+            .map_err(|e| e.to_string()),
+    }
+}
+
+fn resolve_op(store: &Path, op: &ThreadOp) -> Result<ThreadOp<ThreadId>, String> {
+    let main = config_root(store);
+    let lookup = |typed: &ThreadRef, accepts: Accepts| {
+        find(&main, typed, accepts).map_err(|e| e.to_string())
+    };
+    match op {
+        ThreadOp::Ls => Ok(ThreadOp::Ls),
+        ThreadOp::Pull(name) => lookup(name, Accepts::OPEN).map(ThreadOp::Pull),
+        ThreadOp::Park(name) => lookup(name, Accepts::OPEN).map(ThreadOp::Park),
+        ThreadOp::Revive(name) => lookup(name, Accepts::PARKED).map(ThreadOp::Revive),
+        ThreadOp::Drop(name) => lookup(name, Accepts::OPEN_OR_PARKED).map(ThreadOp::Drop),
+        ThreadOp::Merge { name, view } => {
+            lookup(name, Accepts::OPEN).map(|name| ThreadOp::Merge { name, view: *view })
+        }
+        ThreadOp::Open(opts) => lookup(&opts.name, Accepts::OPEN).map(|name| {
+            ThreadOp::Open(OpenOpts {
+                name,
+                new: opts.new,
+                auto: opts.auto,
+                model: opts.model.clone(),
+            })
+        }),
+    }
+}
+
+fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
     match frame {
         Err(message) => Action::Refuse(message),
         Ok(ClientMsg::Hello { proto }) => Action::Hello(proto),
         Ok(_) if !greeted => Action::Refuse("unexpected message before hello".to_string()),
-        Ok(ClientMsg::Send { thread, text }) => match session_key(thread.as_deref(), attached) {
-            Ok(key) => Action::Send { key, text },
-            Err(message) => Action::Refuse(message),
-        },
-        Ok(ClientMsg::Cancel { thread }) => match session_key(thread.as_deref(), attached) {
-            Ok(key) => Action::Cancel(key),
-            Err(message) => Action::Refuse(message),
-        },
-        Ok(ClientMsg::Status { thread }) => match session_key(thread.as_deref(), attached) {
-            Ok(key) => Action::Status(key),
-            Err(message) => Action::Refuse(message),
-        },
-        Ok(ClientMsg::Thread(cmd)) => match cmd.parse() {
-            Ok(ThreadRequest::Op(op)) => Action::Thread(op),
-            Ok(ThreadRequest::Attach(key)) => Action::Attach(key),
-            Err(message) => Action::Refuse(message),
+        Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
+        Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
+        Ok(ClientMsg::Status { thread }) => Action::Status(thread),
+        Ok(ClientMsg::Thread(cmd)) => match cmd.into_request() {
+            ThreadRequest::Op(op) => Action::Thread(op),
+            ThreadRequest::Attach(req) => Action::Attach(req),
         },
         Ok(ClientMsg::Answer {
             thread,
             worker,
             request,
             option,
-        }) => match session_key(thread.as_deref(), attached) {
-            Ok(key) => Action::Answer(Answer {
-                key,
-                worker,
-                request,
-                option,
-            }),
-            Err(message) => Action::Refuse(message),
-        },
+        }) => Action::Answer(Answer {
+            thread,
+            worker,
+            request,
+            option,
+        }),
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
     }
 }
@@ -409,14 +465,17 @@ mod tests {
         assert_eq!(timeout_change(false, false), None);
     }
 
+    fn tref(s: &str) -> ThreadRef {
+        ThreadRef::parse(s).unwrap()
+    }
+
     #[test]
     fn classify_routes_a_send_to_a_session_key() {
         let send = |thread: Option<&str>| {
             classify(
                 true,
-                &SessionKey::Main,
                 Ok(ClientMsg::Send {
-                    thread: thread.map(str::to_string),
+                    thread: thread.map(tref),
                     text: "hi".into(),
                 }),
             )
@@ -424,23 +483,20 @@ mod tests {
         assert_eq!(
             send(None),
             Action::Send {
-                key: SessionKey::Main,
+                thread: None,
                 text: "hi".into()
             }
         );
         assert_eq!(
             send(Some("side")),
             Action::Send {
-                key: SessionKey::Thread(ThreadId::parse("side").unwrap()),
+                thread: Some(tref("side")),
                 text: "hi".into()
             }
         );
-        assert!(matches!(send(Some("../x")), Action::Refuse(_)));
-        assert!(matches!(send(Some("main")), Action::Refuse(_)));
         assert_eq!(
             classify(
                 false,
-                &SessionKey::Main,
                 Ok(ClientMsg::Send {
                     thread: None,
                     text: "hi".into()
@@ -452,25 +508,16 @@ mod tests {
 
     #[test]
     fn classify_routes_cancel_and_status_to_a_session_key() {
-        let side = SessionKey::Thread(ThreadId::parse("side").unwrap());
-        let cancel = |thread: Option<&str>| {
-            classify(
-                true,
-                &side,
-                Ok(ClientMsg::Cancel {
-                    thread: thread.map(str::to_string),
-                }),
-            )
-        };
-        assert_eq!(cancel(None), Action::Cancel(side.clone()));
         assert_eq!(
-            cancel(Some("main")),
-            Action::Refuse(ThreadId::parse("main").unwrap_err())
+            classify(true, Ok(ClientMsg::Cancel { thread: None })),
+            Action::Cancel(None)
         );
-        let status = classify(true, &side, Ok(ClientMsg::Status { thread: None }));
-        assert_eq!(status, Action::Status(side));
-        assert!(!closes_on_error(&Action::Cancel(SessionKey::Main)));
-        assert!(!closes_on_error(&Action::Status(SessionKey::Main)));
+        assert_eq!(
+            classify(true, Ok(ClientMsg::Status { thread: None })),
+            Action::Status(None)
+        );
+        assert!(!closes_on_error(&Action::Cancel(None)));
+        assert!(!closes_on_error(&Action::Status(None)));
     }
 
     #[test]
@@ -478,66 +525,40 @@ mod tests {
         let answer = |thread: Option<&str>| {
             classify(
                 true,
-                &SessionKey::Main,
                 Ok(ClientMsg::Answer {
-                    thread: thread.map(str::to_string),
+                    thread: thread.map(tref),
                     worker: "w1".into(),
                     request: "per_1".into(),
                     option: "once".into(),
                 }),
             )
         };
-        let expected = |key| {
+        let expected = |thread| {
             Action::Answer(Answer {
-                key,
+                thread,
                 worker: "w1".into(),
                 request: "per_1".into(),
                 option: "once".into(),
             })
         };
-        assert_eq!(answer(None), expected(SessionKey::Main));
-        assert_eq!(
-            answer(Some("side")),
-            expected(SessionKey::Thread(ThreadId::parse("side").unwrap()))
-        );
-        assert!(matches!(answer(Some("main")), Action::Refuse(_)));
-        assert!(!closes_on_error(&expected(SessionKey::Main)));
+        assert_eq!(answer(None), expected(None));
+        assert_eq!(answer(Some("side")), expected(Some(tref("side"))));
+        assert!(!closes_on_error(&expected(None)));
     }
 
     #[test]
     fn switch_changes_the_send_key() {
-        let side = SessionKey::Thread(ThreadId::parse("side").unwrap());
-        let send = |attached: &SessionKey| {
-            classify(
-                true,
-                attached,
-                Ok(ClientMsg::Send {
-                    thread: None,
-                    text: "hi".into(),
-                }),
-            )
-        };
         let switch = classify(
             true,
-            &SessionKey::Main,
-            Ok(ClientMsg::Thread(ThreadCmd::Switch {
-                name: "side".into(),
-            })),
+            Ok(ClientMsg::Thread(ThreadCmd::Switch { name: tref("side") })),
         );
-        assert_eq!(switch, Action::Attach(side.clone()));
-        assert_eq!(
-            send(&side),
-            Action::Send {
-                key: side,
-                text: "hi".into()
-            }
-        );
+        assert_eq!(switch, Action::Attach(SwitchRequest::Thread(tref("side"))));
     }
 
     #[test]
     fn refusal_keeps_the_connection_open() {
         let send = Action::Send {
-            key: SessionKey::Main,
+            thread: None,
             text: "hi".into(),
         };
         assert!(!closes_on_error(&send));
@@ -561,20 +582,44 @@ mod tests {
     #[test]
     fn classify_gates_on_hello() {
         assert_eq!(
-            classify(false, &SessionKey::Main, Ok(ClientMsg::Hello { proto: 1 })),
+            classify(false, Ok(ClientMsg::Hello { proto: 1 })),
             Action::Hello(1)
         );
         assert_eq!(
-            classify(false, &SessionKey::Main, Ok(ClientMsg::Shutdown)),
+            classify(false, Ok(ClientMsg::Shutdown)),
             Action::Refuse("unexpected message before hello".into())
         );
+        assert_eq!(classify(true, Ok(ClientMsg::Shutdown)), Action::Shutdown);
         assert_eq!(
-            classify(true, &SessionKey::Main, Ok(ClientMsg::Shutdown)),
-            Action::Shutdown
-        );
-        assert_eq!(
-            classify(true, &SessionKey::Main, Err("bad".into())),
+            classify(true, Err("bad".into())),
             Action::Refuse("bad".into())
         );
+    }
+
+    #[test]
+    fn serve_switch_by_label_attaches_the_id() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("chat");
+        let name = tref("auth fix");
+        let id = crate::chat::thread::alloc::open_or_create(&main, &name, false).unwrap();
+        let attached = resolve_attach(&main, SwitchRequest::Thread(name)).unwrap();
+        assert_eq!(attached, SessionKey::Thread(id));
+    }
+
+    #[test]
+    fn serve_open_duplicate_label_replies_ambiguous() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("chat");
+        let name = tref("auth fix");
+        crate::chat::thread::alloc::open_or_create(&main, &name, false).unwrap();
+        crate::chat::thread::alloc::open_or_create(&main, &name, true).unwrap();
+        let opts = OpenOpts {
+            name,
+            new: false,
+            auto: None,
+            model: None,
+        };
+        let err = prepare_open(&main, &opts).unwrap_err();
+        assert_eq!(err, "2 threads are named 'auth fix': t1, t2. Use the id.");
     }
 }

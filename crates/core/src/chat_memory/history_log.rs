@@ -292,6 +292,7 @@ pub fn scope_label(scope: &Scope) -> String {
         Scope::Own => "own".to_string(),
         Scope::Main => "main".to_string(),
         Scope::Thread(name) => name.as_str().to_string(),
+        Scope::Named(name) => name.to_string(),
     }
 }
 

@@ -265,6 +265,7 @@ pub enum Scope {
     Own,
     Main,
     Thread(ThreadId),
+    Named(ThreadRef),
 }
 
 pub fn split_scope(id: &str) -> Result<(Scope, &str), String> {
@@ -279,7 +280,7 @@ pub fn split_scope(id: &str) -> Result<(Scope, &str), String> {
 fn scope_name(s: &str) -> Result<Scope, String> {
     match s.trim() {
         MAIN => Ok(Scope::Main),
-        s => ThreadId::parse(s).map(Scope::Thread),
+        s => ThreadRef::parse(s).map(Scope::Named),
     }
 }
 
@@ -774,7 +775,7 @@ mod tests {
         assert_eq!(scope_arg(&json!({"thread": "main"})).unwrap(), Scope::Main);
         assert_eq!(
             scope_arg(&json!({"thread": "auth"})).unwrap(),
-            Scope::Thread(name("auth"))
+            Scope::Named(ThreadRef::parse("auth").unwrap())
         );
         assert!(scope_arg(&json!({"thread": 3})).is_err());
     }
@@ -786,12 +787,15 @@ mod tests {
         assert_eq!(recall.scope, Scope::Main);
         assert_eq!(recall.tool, Tool::Recall("x".to_string()));
         let search = in_scope(call("search", json!({"query": "x"})), "auth").unwrap();
-        assert_eq!(search.scope, Scope::Thread(name("auth")));
+        assert_eq!(
+            search.scope,
+            Scope::Named(ThreadRef::parse("auth").unwrap())
+        );
         assert_eq!(
             in_scope(call("zoom", json!({"id": "3"})), "main").unwrap_err(),
             "--in only applies to recall and search; zoom and read take the thread in the id, as #name:3."
         );
-        assert!(in_scope(call("recall", json!({"pattern": "x"})), "Bad").is_err());
+        assert!(in_scope(call("recall", json!({"pattern": "x"})), "a\x1bb").is_err());
     }
 
     fn spawn<'a>(auth: &'a ThreadId, block: Option<&'a RexBlock>) -> OpenSpawn<'a> {

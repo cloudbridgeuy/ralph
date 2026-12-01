@@ -85,9 +85,13 @@ fn head_row(messages: usize, last: bool) -> Value {
 }
 
 fn dropped_row(tombstone: &Tombstone, last: bool) -> Value {
+    let label = tombstone
+        .label
+        .as_ref()
+        .map_or(tombstone.name.as_str(), |l| l.as_str());
     json!({
         "kind": "dropped",
-        "name": tombstone.name,
+        "name": label,
         "state": "dropped",
         "age": null,
         "base": null,

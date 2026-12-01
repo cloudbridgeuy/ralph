@@ -26,10 +26,17 @@ impl Memory {
 
     pub fn call(&self, call: &MemoryCall, source: CallSource) -> Result<Answer, String> {
         let started = Instant::now();
-        let result = self.dispatch(call);
+        let resolved_call = self.resolve_named(call);
+        let (call_for_log, result) = match resolved_call {
+            Ok(ref resolved) => (resolved, self.dispatch(resolved)),
+            Err(err) => (call, Err(err)),
+        };
         let resolved = MemoryCall {
-            scope: resolve_scope(&call.scope, self.fork.as_ref().map(|fork| &fork.name)),
-            tool: call.tool.clone(),
+            scope: resolve_scope(
+                &call_for_log.scope,
+                self.fork.as_ref().map(|fork| &fork.name),
+            ),
+            tool: call_for_log.tool.clone(),
         };
         history_log::record_call(
             self.dir(),
@@ -45,6 +52,18 @@ impl Memory {
             },
         );
         result
+    }
+
+    fn resolve_named(&self, call: &MemoryCall) -> Result<MemoryCall, String> {
+        let Scope::Named(typed) = &call.scope else {
+            return Ok(call.clone());
+        };
+        let main = self.fork.as_ref().map_or(&self.own, |fork| &fork.main);
+        let id = find(main.dir(), typed, Accepts::ANY).map_err(|e| e.to_string())?;
+        Ok(MemoryCall {
+            scope: Scope::Thread(id),
+            tool: call.tool.clone(),
+        })
     }
 
     fn dispatch(&self, call: &MemoryCall) -> Result<Answer, String> {
@@ -73,6 +92,7 @@ impl Memory {
                 };
                 Store::new(dir).call(&call.tool, reach)
             }
+            (Scope::Named(typed), _) => Err(FindError::Unknown(typed.clone()).to_string()),
         }
     }
 

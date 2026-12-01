@@ -12,6 +12,7 @@ use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
 use ralph_core::chat_switch::SwitchRequest;
+use ralph_core::chat_thread::{ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::inbox_alert::{inbox_alert, AlertConfig};
 use ralph_core::program_resume::Departure;
@@ -111,7 +112,11 @@ fn read_push(msg: &ServerMsg) -> Option<Push> {
             worker,
             content,
         } => Some(Push {
-            line: blocked_notice(thread.as_deref(), worker, content.as_ref()),
+            line: blocked_notice(
+                thread.as_ref().map(ThreadId::as_str),
+                worker,
+                content.as_ref(),
+            ),
             needs_user: None,
         }),
         ServerMsg::Inbox {
@@ -119,7 +124,7 @@ fn read_push(msg: &ServerMsg) -> Option<Push> {
             report,
             unread,
         } => {
-            let label = thread.as_deref().unwrap_or("main");
+            let label = thread.as_ref().map_or("main", ThreadId::as_str);
             let line = format!(
                 "{label}/{} {} ({unread} unread): {}",
                 report.worker, report.status, report.text
@@ -185,32 +190,23 @@ fn thread_request(route: &Route) -> Option<Result<ThreadCmd, String>> {
     match route {
         Route::Switch { parsed, .. } => match parsed {
             Ok(SwitchRequest::Main) => cmd(ThreadCmd::Main),
-            Ok(SwitchRequest::Thread(name)) => cmd(ThreadCmd::Switch {
-                name: name.to_string(),
-            }),
+            Ok(SwitchRequest::Thread(name)) => cmd(ThreadCmd::Switch { name: name.clone() }),
             Err(usage) => Some(Err(usage.clone())),
         },
         Route::ThreadOp { op, .. } => match op {
             Ok(ThreadOp::Ls) => Some(Err("/thread ls is not served over --connect".into())),
             Ok(ThreadOp::Open(opts)) => cmd(ThreadCmd::Open {
-                name: opts.name.to_string(),
+                name: opts.name.clone(),
+                new: opts.new,
                 model: opts.model.clone(),
                 auto: opts.auto,
             }),
-            Ok(ThreadOp::Pull(name)) => cmd(ThreadCmd::Pull {
-                name: name.to_string(),
-            }),
-            Ok(ThreadOp::Park(name)) => cmd(ThreadCmd::Park {
-                name: name.to_string(),
-            }),
-            Ok(ThreadOp::Revive(name)) => cmd(ThreadCmd::Revive {
-                name: name.to_string(),
-            }),
-            Ok(ThreadOp::Drop(name)) => cmd(ThreadCmd::Drop {
-                name: name.to_string(),
-            }),
+            Ok(ThreadOp::Pull(name)) => cmd(ThreadCmd::Pull { name: name.clone() }),
+            Ok(ThreadOp::Park(name)) => cmd(ThreadCmd::Park { name: name.clone() }),
+            Ok(ThreadOp::Revive(name)) => cmd(ThreadCmd::Revive { name: name.clone() }),
+            Ok(ThreadOp::Drop(name)) => cmd(ThreadCmd::Drop { name: name.clone() }),
             Ok(ThreadOp::Merge { name, view }) => cmd(ThreadCmd::Merge {
-                name: name.to_string(),
+                name: name.clone(),
                 view: *view,
             }),
             Err(usage) => Some(Err(usage.clone())),
@@ -224,7 +220,7 @@ fn thread_request(route: &Route) -> Option<Result<ThreadCmd, String>> {
     }
 }
 
-fn attached_after(current: Option<String>, cmd: &ThreadCmd) -> Option<String> {
+fn attached_after(current: Option<ThreadRef>, cmd: &ThreadCmd) -> Option<ThreadRef> {
     match cmd {
         ThreadCmd::Switch { name } => Some(name.clone()),
         ThreadCmd::Main => None,
@@ -433,7 +429,7 @@ struct RemoteSession {
     stream: RefCell<BufReader<UnixStream>>,
     next_id: Cell<u64>,
     turns: Cell<u64>,
-    attached: RefCell<Option<String>>,
+    attached: RefCell<Option<ThreadRef>>,
     sink: Box<dyn TurnSink>,
     stdout_is_tty: bool,
     alert: AlertConfig,
@@ -541,8 +537,9 @@ impl RemoteSession {
                 stage,
             } => {
                 self.turns.set(turns);
+                let label = attached.as_ref().map(ToString::to_string);
                 Ok(Some(status_summary(
-                    attached.as_deref(),
+                    label.as_deref(),
                     report.state,
                     unread,
                     &blocked,

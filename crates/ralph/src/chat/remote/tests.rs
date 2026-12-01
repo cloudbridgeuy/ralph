@@ -171,7 +171,7 @@ fn a_blocked_push_becomes_a_notice() {
         pending: Vec::new(),
     };
     let raised = on_frame(ServerMsg::Blocked {
-        thread: Some("side".into()),
+        thread: Some(ThreadId::parse("side").unwrap()),
         worker: "w1".into(),
         content: Some(content),
     });
@@ -314,7 +314,7 @@ fn only_an_unsent_line_on_a_restored_attachment_is_resent() {
 #[test]
 fn a_thread_that_is_not_open_falls_back_to_main() {
     let (session, mut server) = pair_session(Duration::from_millis(20));
-    *session.attached.borrow_mut() = Some("side".into());
+    *session.attached.borrow_mut() = Some(ThreadRef::parse("side").unwrap());
     let done = ServerMsg::Done {
         message: "attached".into(),
     };
@@ -334,7 +334,7 @@ fn a_thread_that_is_not_open_falls_back_to_main() {
         .take(3)
         .map(|line| decode_frame(&line.unwrap()).unwrap().body)
         .collect();
-    let side = || "side".to_string();
+    let side = || ThreadRef::parse("side").unwrap();
     assert_eq!(
         sent,
         [
@@ -480,7 +480,7 @@ fn status_summary_lists_unread_and_blocked_workers() {
 
 #[test]
 fn thread_lines_map_to_frames() {
-    let name = |n: &str| n.to_string();
+    let name = |n: &str| ThreadRef::parse(n).unwrap();
     let cases = [
         ("/thread main", ThreadCmd::Main),
         (
@@ -505,7 +505,8 @@ fn thread_lines_map_to_frames() {
             "/thread open fix --model opus",
             ThreadCmd::Open {
                 name: name("fix"),
-                model: Some(name("opus")),
+                new: false,
+                model: Some("opus".to_string()),
                 auto: None,
             },
         ),
@@ -533,14 +534,12 @@ fn connect_refuses_thread_close() {
 
 #[test]
 fn switch_and_main_move_the_attached_thread() {
-    let switch = ThreadCmd::Switch { name: "fix".into() };
-    assert_eq!(attached_after(None, &switch), Some("fix".into()));
-    assert_eq!(attached_after(Some("fix".into()), &ThreadCmd::Main), None);
-    let pull = ThreadCmd::Pull { name: "x".into() };
-    assert_eq!(
-        attached_after(Some("fix".into()), &pull),
-        Some("fix".into())
-    );
+    let tref = |s: &str| ThreadRef::parse(s).unwrap();
+    let switch = ThreadCmd::Switch { name: tref("fix") };
+    assert_eq!(attached_after(None, &switch), Some(tref("fix")));
+    assert_eq!(attached_after(Some(tref("fix")), &ThreadCmd::Main), None);
+    let pull = ThreadCmd::Pull { name: tref("x") };
+    assert_eq!(attached_after(Some(tref("fix")), &pull), Some(tref("fix")));
 }
 
 #[test]

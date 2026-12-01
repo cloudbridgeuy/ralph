@@ -1,7 +1,8 @@
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::{decode_line, encode_line, MAX_FRAME_BYTES};
 use ralph_core::chat_status::Status;
-use ralph_core::chat_thread::{AutoMode, ThreadId};
+use ralph_core::chat_switch::SwitchRequest;
+use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::program_status::{report_for, Phase, Report};
 use ralph_core::stream::blocks::{OutputBlock, ToolResultVariant};
@@ -25,66 +26,61 @@ pub struct Envelope<B> {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ThreadCmd {
     Pull {
-        name: String,
+        name: ThreadRef,
     },
     Park {
-        name: String,
+        name: ThreadRef,
     },
     Revive {
-        name: String,
+        name: ThreadRef,
     },
     Drop {
-        name: String,
+        name: ThreadRef,
     },
     Merge {
-        name: String,
+        name: ThreadRef,
         view: bool,
     },
     Open {
-        name: String,
+        name: ThreadRef,
+        #[serde(default)]
+        new: bool,
         model: Option<String>,
         auto: Option<AutoMode>,
     },
     Switch {
-        name: String,
+        name: ThreadRef,
     },
     Main,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadRequest {
-    Op(ThreadOp<ThreadId>),
-    Attach(SessionKey),
+    Op(ThreadOp),
+    Attach(SwitchRequest),
 }
 
 impl ThreadCmd {
-    pub fn parse(self) -> Result<ThreadRequest, String> {
-        let name = |name: &str| ThreadId::parse(name);
-        let op = |op: ThreadOp<ThreadId>| ThreadRequest::Op(op);
+    pub fn into_request(self) -> ThreadRequest {
         match self {
-            ThreadCmd::Pull { name: n } => name(&n).map(|n| op(ThreadOp::Pull(n))),
-            ThreadCmd::Park { name: n } => name(&n).map(|n| op(ThreadOp::Park(n))),
-            ThreadCmd::Revive { name: n } => name(&n).map(|n| op(ThreadOp::Revive(n))),
-            ThreadCmd::Drop { name: n } => name(&n).map(|n| op(ThreadOp::Drop(n))),
-            ThreadCmd::Merge { name: n, view } => {
-                name(&n).map(|name| op(ThreadOp::Merge { name, view }))
-            }
+            ThreadCmd::Pull { name } => ThreadRequest::Op(ThreadOp::Pull(name)),
+            ThreadCmd::Park { name } => ThreadRequest::Op(ThreadOp::Park(name)),
+            ThreadCmd::Revive { name } => ThreadRequest::Op(ThreadOp::Revive(name)),
+            ThreadCmd::Drop { name } => ThreadRequest::Op(ThreadOp::Drop(name)),
+            ThreadCmd::Merge { name, view } => ThreadRequest::Op(ThreadOp::Merge { name, view }),
             ThreadCmd::Open {
-                name: n,
+                name,
+                new,
                 model,
                 auto,
-            } => name(&n).map(|name| {
-                op(ThreadOp::Open(OpenOpts {
-                    name,
-                    new: false,
-                    auto,
-                    model,
-                }))
-            }),
-            ThreadCmd::Switch { name: n } => {
-                name(&n).map(|n| ThreadRequest::Attach(SessionKey::Thread(n)))
-            }
-            ThreadCmd::Main => Ok(ThreadRequest::Attach(SessionKey::Main)),
+            } => ThreadRequest::Op(ThreadOp::Open(OpenOpts {
+                name,
+                new,
+                auto,
+                model,
+            })),
+            ThreadCmd::Switch { name } => ThreadRequest::Attach(SwitchRequest::Thread(name)),
+            ThreadCmd::Main => ThreadRequest::Attach(SwitchRequest::Main),
         }
     }
 }
@@ -96,18 +92,18 @@ pub enum ClientMsg {
         proto: u32,
     },
     Send {
-        thread: Option<String>,
+        thread: Option<ThreadRef>,
         text: String,
     },
     Cancel {
-        thread: Option<String>,
+        thread: Option<ThreadRef>,
     },
     Status {
-        thread: Option<String>,
+        thread: Option<ThreadRef>,
     },
     Thread(ThreadCmd),
     Answer {
-        thread: Option<String>,
+        thread: Option<ThreadRef>,
         worker: String,
         request: String,
         option: String,
@@ -161,12 +157,12 @@ pub enum ServerMsg {
         stage: usize,
     },
     Blocked {
-        thread: Option<String>,
+        thread: Option<ThreadId>,
         worker: String,
         content: Option<BlockedContent>,
     },
     Inbox {
-        thread: Option<String>,
+        thread: Option<ThreadId>,
         report: WireReport,
         unread: usize,
     },
@@ -177,7 +173,7 @@ pub fn inbox_frame(key: &SessionKey, report: InboxReport, unread: usize) -> Serv
     let bytes = report.worker.len() + report.status.len() + report.at.len() + report.text.len();
     let thread = match key {
         SessionKey::Main => None,
-        SessionKey::Thread(name) => Some(name.to_string()),
+        SessionKey::Thread(name) => Some(name.clone()),
     };
     let mut frame = ServerMsg::Inbox {
         thread,
@@ -309,7 +305,7 @@ fn result_text(variant: &mut ToolResultVariant) -> (Vec<&mut String>, Option<&mu
     }
 }
 
-pub type BlockedKey = (Option<String>, String);
+pub type BlockedKey = (Option<ThreadId>, String);
 pub type BlockedMap = BTreeMap<BlockedKey, BlockedContent>;
 
 pub fn blocked_pushes(prev: &BlockedMap, now: &BlockedMap) -> Vec<ServerMsg> {
@@ -463,7 +459,7 @@ mod tests {
                 stage: 2,
             },
             ServerMsg::Blocked {
-                thread: Some("side".into()),
+                thread: Some(ThreadId::parse("side").unwrap()),
                 worker: "w1".into(),
                 content: Some(content("r1", "Bash")),
             },
@@ -486,7 +482,10 @@ mod tests {
     }
 
     fn key(thread: Option<&str>, worker: &str) -> BlockedKey {
-        (thread.map(str::to_string), worker.to_string())
+        (
+            thread.map(|s| ThreadId::parse(s).unwrap()),
+            worker.to_string(),
+        )
     }
 
     fn pushes(prev: &BlockedMap, now: &BlockedMap) -> Vec<serde_json::Value> {
@@ -498,7 +497,7 @@ mod tests {
 
     fn blocked(thread: Option<&str>, worker: &str, content: Option<BlockedContent>) -> Value {
         serde_json::to_value(ServerMsg::Blocked {
-            thread: thread.map(str::to_string),
+            thread: thread.map(|s| ThreadId::parse(s).unwrap()),
             worker: worker.into(),
             content,
         })
@@ -528,6 +527,10 @@ mod tests {
         );
     }
 
+    fn tref(s: &str) -> ThreadRef {
+        ThreadRef::parse(s).unwrap()
+    }
+
     fn client_messages() -> Vec<ClientMsg> {
         vec![
             ClientMsg::Hello { proto: VERSION },
@@ -536,16 +539,16 @@ mod tests {
                 text: "hi".into(),
             },
             ClientMsg::Send {
-                thread: Some("side".into()),
+                thread: Some(tref("side")),
                 text: "hi".into(),
             },
             ClientMsg::Thread(ThreadCmd::Merge {
-                name: "side".into(),
+                name: tref("side"),
                 view: true,
             }),
             ClientMsg::Cancel { thread: None },
             ClientMsg::Cancel {
-                thread: Some("side".into()),
+                thread: Some(tref("side")),
             },
             ClientMsg::Status { thread: None },
             ClientMsg::Shutdown,
@@ -620,7 +623,7 @@ mod tests {
         let line = encode_frame(
             4,
             &ClientMsg::Cancel {
-                thread: Some("side".into()),
+                thread: Some(tref("side")),
             },
         );
         assert_eq!(
@@ -647,9 +650,7 @@ mod tests {
     fn a_thread_command_travels_under_the_thread_type() {
         let line = encode_frame(
             2,
-            &ClientMsg::Thread(ThreadCmd::Pull {
-                name: "auth".into(),
-            }),
+            &ClientMsg::Thread(ThreadCmd::Pull { name: tref("auth") }),
         );
         assert_eq!(
             line.trim_end(),
@@ -660,26 +661,18 @@ mod tests {
     #[test]
     fn a_thread_command_parses_names_at_the_boundary() {
         let merge = ThreadCmd::Merge {
-            name: "auth".into(),
+            name: tref("auth"),
             view: true,
         };
         assert_eq!(
-            merge.parse(),
-            Ok(ThreadRequest::Op(ThreadOp::Merge {
-                name: ThreadId::parse("auth").unwrap(),
+            merge.into_request(),
+            ThreadRequest::Op(ThreadOp::Merge {
+                name: tref("auth"),
                 view: true
-            }))
+            })
         );
-        assert!(ThreadCmd::Drop {
-            name: "../x".into()
-        }
-        .parse()
-        .is_err());
-        assert!(ThreadCmd::Pull {
-            name: "main".into()
-        }
-        .parse()
-        .is_err());
+        assert!(serde_json::from_str::<ThreadCmd>(r#"{"op":"drop","name":"bad\u001b"}"#).is_err());
+        assert!(serde_json::from_str::<ThreadCmd>(r#"{"op":"pull","name":"main"}"#).is_err());
     }
 
     #[test]
@@ -688,26 +681,23 @@ mod tests {
         let ClientMsg::Thread(open) = serde_json::from_str(line).unwrap() else {
             panic!("expected a thread command");
         };
-        let auth = ThreadId::parse("auth").unwrap();
+        let auth = tref("auth");
         assert_eq!(
-            open.parse(),
-            Ok(ThreadRequest::Op(ThreadOp::Open(OpenOpts {
+            open.into_request(),
+            ThreadRequest::Op(ThreadOp::Open(OpenOpts {
                 name: auth.clone(),
                 new: false,
                 auto: Some(AutoMode::Merge),
                 model: None
-            })))
+            }))
         );
         assert_eq!(
-            ThreadCmd::Switch {
-                name: "auth".into()
-            }
-            .parse(),
-            Ok(ThreadRequest::Attach(SessionKey::Thread(auth)))
+            ThreadCmd::Switch { name: auth.clone() }.into_request(),
+            ThreadRequest::Attach(SwitchRequest::Thread(auth))
         );
         assert_eq!(
-            ThreadCmd::Main.parse(),
-            Ok(ThreadRequest::Attach(SessionKey::Main))
+            ThreadCmd::Main.into_request(),
+            ThreadRequest::Attach(SwitchRequest::Main)
         );
     }
 
@@ -814,5 +804,42 @@ mod tests {
         assert!(line.len() <= MAX_FRAME_BYTES);
         let body = decode_frame::<ServerMsg>(&line).unwrap().body;
         assert!(matches!(body, ServerMsg::Inbox { report, .. } if report.text.ends_with('…')));
+    }
+
+    #[test]
+    fn client_frame_thread_ref_is_a_plain_string() {
+        let msg = ClientMsg::Send {
+            thread: Some(ralph_core::chat_thread::ThreadRef::parse("auth fix").unwrap()),
+            text: "hi".into(),
+        };
+        let value = serde_json::to_value(&msg).unwrap();
+        assert_eq!(value["thread"], serde_json::json!("auth fix"));
+        let decoded: ClientMsg = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, msg);
+    }
+
+    #[test]
+    fn inbox_frame_thread_id_is_a_plain_string() {
+        let id = ThreadId::parse("t1").unwrap();
+        let report = InboxReport::external(
+            &ralph_core::worker::SourceName::parse("w").unwrap(),
+            chrono::DateTime::UNIX_EPOCH,
+            "ok".into(),
+        );
+        let frame = inbox_frame(&SessionKey::Thread(id.clone()), report, 1);
+        let value = serde_json::to_value(&frame).unwrap();
+        assert_eq!(value["thread"], serde_json::json!("t1"));
+        assert!(matches!(frame, ServerMsg::Inbox { thread: Some(t), .. } if t == id));
+    }
+
+    #[test]
+    fn thread_cmd_json_is_unchanged() {
+        let raw = r#"{"type":"thread","op":"pull","name":"auth fix"}"#;
+        let msg: ClientMsg = serde_json::from_str(raw).unwrap();
+        let back: serde_json::Value = serde_json::to_value(&msg).unwrap();
+        assert_eq!(
+            back,
+            serde_json::json!({"type": "thread", "op": "pull", "name": "auth fix"})
+        );
     }
 }

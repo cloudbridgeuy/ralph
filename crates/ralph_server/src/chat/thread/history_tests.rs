@@ -245,3 +245,35 @@ fn a_thread_scope_read_uses_the_thread_tags_not_mains() {
     let row = "{\"v\":1,\"n\":0,\"rule\":true,\"approval\":false,\"model\":\"m\",\"prompt\":\"v1\",\"at\":\"t\"}\n";
     assert!(own(row).contains("[rule]"));
 }
+
+#[test]
+fn memory_thread_param_resolves_a_label() {
+    let dir = seeded();
+    let t1 = thread_dir(dir.path(), &ThreadId::parse("t1").unwrap());
+    fs::create_dir_all(&t1).unwrap();
+    fs::write(
+        t1.join(THREAD_FILE),
+        r#"{"name":"auth fix","base":1,"created":"2026-01-01T00:00:00Z"}"#,
+    )
+    .unwrap();
+    fs::write(
+        t1.join("log.jsonl"),
+        "{\"role\":\"user\",\"at\":\"2026-10-20T12:00:00+00:00\",\"text\":\"oauth token rotated\"}\n",
+    )
+    .unwrap();
+    let text = call(
+        dir.path(),
+        "recall",
+        json!({"pattern": "oauth", "thread": "auth fix"}),
+        CallSource::Mcp,
+    )
+    .unwrap();
+    assert!(text.contains("#t1:0"), "{text}");
+    assert!(text.contains("oauth token rotated"), "{text}");
+}
+
+#[test]
+fn memory_id_prefix_takes_ids_only() {
+    assert!(parse_tool_call("read", &json!({"id": "#auth fix:0"})).is_err());
+    assert!(parse_tool_call("zoom", &json!({"id": "#t1:0"})).is_ok());
+}

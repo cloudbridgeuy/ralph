@@ -144,4 +144,28 @@ mod tests {
         let text = String::from_utf8(response.body).unwrap();
         assert!(!text.contains(&root.path().to_string_lossy().into_owned()));
     }
+
+    #[test]
+    fn api_threads_lists_the_name() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path();
+        let id = ThreadId::parse("t1").unwrap();
+        let dir = thread_dir(main, &id);
+        fs::create_dir_all(&dir).unwrap();
+        let meta = ThreadMeta {
+            name: Some(ralph_core::chat_thread::ThreadLabel::parse("auth fix").unwrap()),
+            base: 0,
+            created: "2026-01-02T00:00:00Z".to_string(),
+            merged: None,
+            parked: None,
+            auto: None,
+            model: None,
+            closed: false,
+        };
+        fs::write(dir.join(THREAD_FILE), serde_json::to_string(&meta).unwrap()).unwrap();
+        let response = send("GET", "", main);
+        assert_eq!(response.status, 200);
+        let json = body(&response);
+        assert_eq!(json["rows"][1]["name"], "auth fix");
+    }
 }
