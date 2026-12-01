@@ -118,7 +118,6 @@ Limits:
 - A run closes with one `screen` frame and no `turn_done`.
 - A hung-up terminal read as closed input before SIGHUP could cancel a task.
 - An unanswered schedule question holds the slot, with no timeout.
-- Serve does not log `save` and `off` notes to the chat memory.
 - A `held_item` block at the end of a run shows as a notice.
 - The client inserts a `prefill` unconditionally.
 

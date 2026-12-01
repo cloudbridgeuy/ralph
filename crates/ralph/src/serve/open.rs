@@ -4,17 +4,21 @@ use super::sink::{inbox_sink, session_events, SocketSink};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless;
 use crate::chat::session::load_custom_prompt;
+use crate::chat::thread_cmd::append_row;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat::ReplyImages;
+use ralph_core::chat_local::CommandRecord;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
+use ralph_core::chat_status::Route;
 use ralph_core::turn_event::TurnSink;
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::fork::open_fork;
 use ralph_server::chat::host::{spawn_session_host, HostGuard};
+use ralph_server::chat::memory::Store;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::schedule::approve_proposed as approve;
 use ralph_server::chat::send_it::Screen;
@@ -134,15 +138,21 @@ impl OpenSession {
     }
 
     pub(super) fn send_it(&self, command: SendItCommand, at: &At) -> Result<Reply, String> {
-        if command == SendItCommand::Off {
+        let reply = self.send_it_reply(&command, at)?;
+        record_note(&Store::new(self.store.clone()), &command, &reply);
+        Ok(reply)
+    }
+
+    fn send_it_reply(&self, command: &SendItCommand, at: &At) -> Result<Reply, String> {
+        if *command == SendItCommand::Off {
             if let Some(control) = self.running().clone() {
                 control.stop();
                 self.cancel();
                 return Ok(Reply::noted("send-it off: the run is ending."));
             }
         }
-        send_it_gate(&command, self.idle.load(Ordering::SeqCst))?;
-        Ok(self.reply(command, at, &mut NoQuestions))
+        send_it_gate(command, self.idle.load(Ordering::SeqCst))?;
+        Ok(self.reply(command.clone(), at, &mut NoQuestions))
     }
 
     pub(super) fn go(&self, at: &At) -> Reply {
@@ -194,6 +204,30 @@ fn send_it_gate(command: &SendItCommand, idle: bool) -> Result<(), String> {
         SendItCommand::Propose(_) | SendItCommand::Edit | SendItCommand::Go => {
             Err("this /send-it command is not served over --connect".into())
         }
+    }
+}
+
+fn send_it_line(command: &SendItCommand) -> Option<String> {
+    match command {
+        SendItCommand::Off => Some("/send-it off".to_string()),
+        SendItCommand::Save { name, ticket } => Some(
+            ["/send-it", "save", name]
+                .into_iter()
+                .chain(ticket.as_deref())
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        _ => None,
+    }
+}
+
+fn record_note(store: &Store, command: &SendItCommand, reply: &Reply) {
+    let Some(line) = send_it_line(command).filter(|_| reply.note) else {
+        return;
+    };
+    let record = CommandRecord::for_route(&Route::SendIt(command.clone()), &line);
+    if let Some(row) = record.row(&reply.screen.text) {
+        append_row(store, &row);
     }
 }
 
@@ -333,6 +367,28 @@ mod tests {
     use super::*;
     use ralph_core::chat_thread::ThreadName;
     use std::cell::RefCell;
+
+    #[test]
+    fn save_and_off_notes_reach_the_chat_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf());
+        let save = SendItCommand::Save {
+            name: "n".into(),
+            ticket: Some("T-1".into()),
+        };
+        record_note(&store, &save, &Reply::noted("saved"));
+        record_note(&store, &SendItCommand::Off, &Reply::noted("off"));
+        record_note(&store, &SendItCommand::Status, &Reply::plain("status"));
+        let (log, _) = store.load_log_quiet().unwrap();
+        let texts: Vec<&str> = log.iter().map(|entry| entry.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "/send-it save n T-1\nResult: saved",
+                "/send-it off\nResult: off"
+            ]
+        );
+    }
 
     #[test]
     fn a_cancelled_turn_asks_with_a_new_cancel_token() {
