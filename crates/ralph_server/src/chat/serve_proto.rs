@@ -53,14 +53,14 @@ pub enum ThreadCmd {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadRequest {
-    Op(ThreadOp),
+    Op(ThreadOp<ThreadId>),
     Attach(SessionKey),
 }
 
 impl ThreadCmd {
     pub fn parse(self) -> Result<ThreadRequest, String> {
         let name = |name: &str| ThreadId::parse(name);
-        let op = |op: ThreadOp| ThreadRequest::Op(op);
+        let op = |op: ThreadOp<ThreadId>| ThreadRequest::Op(op);
         match self {
             ThreadCmd::Pull { name: n } => name(&n).map(|n| op(ThreadOp::Pull(n))),
             ThreadCmd::Park { name: n } => name(&n).map(|n| op(ThreadOp::Park(n))),
@@ -73,7 +73,14 @@ impl ThreadCmd {
                 name: n,
                 model,
                 auto,
-            } => name(&n).map(|name| op(ThreadOp::Open(OpenOpts { name, auto, model }))),
+            } => name(&n).map(|name| {
+                op(ThreadOp::Open(OpenOpts {
+                    name,
+                    new: false,
+                    auto,
+                    model,
+                }))
+            }),
             ThreadCmd::Switch { name: n } => {
                 name(&n).map(|n| ThreadRequest::Attach(SessionKey::Thread(n)))
             }
@@ -686,6 +693,7 @@ mod tests {
             open.parse(),
             Ok(ThreadRequest::Op(ThreadOp::Open(OpenOpts {
                 name: auth.clone(),
+                new: false,
                 auto: Some(AutoMode::Merge),
                 model: None
             })))

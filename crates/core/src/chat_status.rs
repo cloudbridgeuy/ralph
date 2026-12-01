@@ -10,7 +10,7 @@ use crate::chat_rerender::parse_rerender_args;
 use crate::chat_send_it::{parse_send_it_args, SendItCommand};
 use crate::chat_spec::Keyword;
 use crate::chat_stage::{parse_stage_args, StageCommand};
-use crate::chat_switch::SwitchTarget;
+use crate::chat_switch::SwitchRequest;
 use crate::chat_thread::AutoMode;
 use crate::chat_thread_auto::PendingClose;
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine, ThreadOp};
@@ -263,7 +263,7 @@ pub enum Route {
     SendIt(SendItCommand),
     Stage(StageCommand),
     Switch {
-        parsed: Result<SwitchTarget, String>,
+        parsed: Result<SwitchRequest, String>,
         line: String,
     },
     ThreadOp {

@@ -11,7 +11,7 @@ use ralph_core::chat_local::local_record;
 use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_memory::Role;
 use ralph_core::chat_status::{live_ids, Listed};
-use ralph_core::chat_thread::{ThreadId, THREADS_DIR, THREAD_FILE};
+use ralph_core::chat_thread::{Accepts, ThreadId, ThreadRef, THREADS_DIR, THREAD_FILE};
 use ralph_core::chat_thread_cmd::{
     drop_answer, drop_question, merge_answer, merge_posted_message, merge_question, merging_notice,
     mid_turn_refusal, op_refusal, parked_message, pull_mid_turn_message, revived_message,
@@ -19,6 +19,7 @@ use ralph_core::chat_thread_cmd::{
 };
 use ralph_server::chat::ask::yes_no;
 use ralph_server::chat::memory::Store;
+use ralph_server::chat::thread::find;
 use ralph_server::warn::warn_if_err;
 use std::path::Path;
 
@@ -53,42 +54,54 @@ pub(crate) fn run(
             Ok(listing(&listed, display, env.width, "no threads"))
         }
         ThreadOp::Open(opts) => open_thread(env.store_dir, opts),
-        ThreadOp::Pull(name) => pull_thread(&main, name).map(|message| match env.mid_turn {
-            true => pull_mid_turn_message(&message),
-            false => message,
-        }),
-        ThreadOp::Park(name) => {
-            park_thread(&main, name, || running_of(name)).map(|()| parked_message(name))
+        ThreadOp::Pull(name) => {
+            let id = find(&main, name, Accepts::OPEN).map_err(|e| e.to_string())?;
+            pull_thread(&main, &id).map(|message| match env.mid_turn {
+                true => pull_mid_turn_message(&message),
+                false => message,
+            })
         }
-        ThreadOp::Revive(name) => revive_thread(&main, name).map(|()| revived_message(name)),
+        ThreadOp::Park(name) => {
+            let id = find(&main, name, Accepts::OPEN).map_err(|e| e.to_string())?;
+            park_thread(&main, &id, || running_of(&id)).map(|()| parked_message(&id))
+        }
+        ThreadOp::Revive(name) => {
+            let id = find(&main, name, Accepts::PARKED).map_err(|e| e.to_string())?;
+            revive_thread(&main, &id).map(|()| revived_message(&id))
+        }
         ThreadOp::Drop(name) => {
-            drop_precheck(&main, name, &running_of(name))?;
-            if !drop_answer(confirm(&drop_question(name)))? {
+            let id = find(&main, name, Accepts::OPEN_OR_PARKED).map_err(|e| e.to_string())?;
+            drop_precheck(&main, &id, &running_of(&id))?;
+            if !drop_answer(confirm(&drop_question(&id)))? {
                 return Ok("drop cancelled.".to_string());
             }
-            drop_thread(&main, name, || running_of(name))
+            drop_thread(&main, &id, || running_of(&id))
                 .map(|dropped| dropped.to_string())
-                .map_err(|refused| refused.line(name))
+                .map_err(|refused| refused.line(&id))
         }
-        ThreadOp::Merge { name, view: true } => view_thread(&main, name, || running_of(name))
-            .map(|message| view_posted_message(name, &message)),
+        ThreadOp::Merge { name, view: true } => {
+            let id = find(&main, name, Accepts::OPEN).map_err(|e| e.to_string())?;
+            view_thread(&main, &id, || running_of(&id))
+                .map(|message| view_posted_message(&id, &message))
+        }
         ThreadOp::Merge { name, view: false } => {
-            merge_precheck(&main, name, &running_of(name))?;
-            if !merge_answer(confirm(&merge_question(name)))? {
+            let id = find(&main, name, Accepts::OPEN).map_err(|e| e.to_string())?;
+            merge_precheck(&main, &id, &running_of(&id))?;
+            if !merge_answer(confirm(&merge_question(&id)))? {
                 return Ok("merge cancelled.".to_string());
             }
-            (env.notice)(&merging_notice(name));
-            let dir = thread_dir(&main, name);
+            (env.notice)(&merging_notice(&id));
+            let dir = thread_dir(&main, &id);
             let curator = Curator {
                 kind: CallSite::Merge,
                 store: &dir,
                 run: None,
                 timeout: MERGE_TIMEOUT_SECS,
             };
-            merge_thread(&main, name, || running_of(name), &mut |prompt: &str| {
+            merge_thread(&main, &id, || running_of(&id), &mut |prompt: &str| {
                 (env.curate)(prompt, &curator)
             })
-            .map(|message| merge_posted_message(name, &message))
+            .map(|message| merge_posted_message(&id, &message))
         }
     }
 }
@@ -112,10 +125,14 @@ pub(crate) fn record_cli_merge(main: &Path, name: &ThreadId, line: &str, output:
             kept.display()
         ),
     );
-    land(main, Some(name.clone()), id);
+    land(
+        main,
+        Some(ThreadRef::parse(name.as_str()).ok()).flatten(),
+        id,
+    );
 }
 
-pub(super) fn merging(op: &Result<ThreadOp, String>) -> Option<ThreadId> {
+pub(super) fn merging(op: &Result<ThreadOp, String>) -> Option<ThreadRef> {
     match op {
         Ok(ThreadOp::Merge { name, .. }) => Some(name.clone()),
         _ => None,
@@ -129,12 +146,14 @@ pub(super) fn append_row(store: &Store, row: &str) -> Option<usize> {
     id
 }
 
-pub(super) fn land(main: &Path, merged: Option<ThreadId>, id: Option<usize>) {
-    if let (Some(name), Some(id)) = (merged, id) {
-        warn_if_err(
-            set_landed(main, &name, id),
-            "Failed to record where the merge landed",
-        );
+pub(super) fn land(main: &Path, merged: Option<ThreadRef>, id: Option<usize>) {
+    if let (Some(name), Some(row_id)) = (merged, id) {
+        if let Ok(thread_id) = find(main, &name, Accepts::ANY) {
+            warn_if_err(
+                set_landed(main, &thread_id, row_id),
+                "Failed to record where the merge landed",
+            );
+        }
     }
 }
 
@@ -224,7 +243,7 @@ mod tests {
         ensure(&main, &auth).unwrap();
         let dropped = with_env(&main, false, |env| {
             run(
-                &ThreadOp::Drop(auth.clone()),
+                &ThreadOp::Drop(ThreadRef::of(&auth)),
                 env,
                 &mut |_| Some(true),
                 &|_| Vec::new(),
@@ -238,7 +257,7 @@ mod tests {
 
     #[test]
     fn only_a_merge_op_names_a_thread_to_land() {
-        let auth = ThreadId::parse("auth").unwrap();
+        let auth = ThreadRef::parse("auth").unwrap();
         let merge = Ok(ThreadOp::Merge {
             name: auth.clone(),
             view: false,
@@ -352,7 +371,7 @@ mod tests {
 
     fn merge_auth() -> ThreadOp {
         ThreadOp::Merge {
-            name: ThreadId::parse("auth").unwrap(),
+            name: ThreadRef::parse("auth").unwrap(),
             view: false,
         }
     }
@@ -435,7 +454,7 @@ mod tests {
     }
 
     fn drop_auth() -> ThreadOp {
-        ThreadOp::Drop(ThreadId::parse("auth").unwrap())
+        ThreadOp::Drop(ThreadRef::parse("auth").unwrap())
     }
 
     #[test]
@@ -534,7 +553,7 @@ mod tests {
         let main = root.path().join("chat");
         let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
-        let pull = ThreadOp::Pull(auth);
+        let pull = ThreadOp::Pull(ThreadRef::of(&auth));
         let mut confirm = |_: &str| -> Option<bool> { panic!("must not ask") };
         let idle_pull = with_mode(&main, false, false, |env| {
             run(&pull, env, &mut confirm, &idle)
@@ -554,8 +573,8 @@ mod tests {
         let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
         let mut confirm = |_: &str| -> Option<bool> { panic!("must not ask") };
-        let park = ThreadOp::Park(auth.clone());
-        let revive = ThreadOp::Revive(auth.clone());
+        let park = ThreadOp::Park(ThreadRef::of(&auth));
+        let revive = ThreadOp::Revive(ThreadRef::of(&auth));
         for mid_turn in [false, true] {
             let parked = with_mode(&main, false, mid_turn, |env| {
                 run(&park, env, &mut confirm, &idle)
@@ -578,12 +597,12 @@ mod tests {
         let main = root.path().join("chat");
         let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
-        let revive = ThreadOp::Revive(auth.clone());
+        let revive = ThreadOp::Revive(ThreadRef::of(&auth));
         let mut confirm = |_: &str| -> Option<bool> { panic!("must not ask") };
         let not_parked =
             with_env(&main, false, |env| run(&revive, env, &mut confirm, &idle)).unwrap_err();
         assert_eq!(not_parked, "thread auth is not parked.");
-        let park = ThreadOp::Park(auth);
+        let park = ThreadOp::Park(ThreadRef::of(&auth));
         with_env(&main, false, |env| run(&park, env, &mut confirm, &idle)).unwrap();
         let revived = with_env(&main, false, |env| run(&revive, env, &mut confirm, &idle));
         assert_eq!(revived, Ok("revived thread auth".to_string()));
@@ -609,5 +628,20 @@ mod tests {
         .unwrap_err();
         assert!(refusal.contains("running workers (w1)"), "{refusal}");
         assert_eq!(lookups.get(), 2);
+    }
+
+    #[test]
+    fn park_by_duplicate_name_refuses_with_ids() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("chat");
+        let name = ralph_core::chat_thread::ThreadRef::parse("auth fix").unwrap();
+        crate::chat::thread::alloc::open_or_create(&main, &name, false).unwrap();
+        crate::chat::thread::alloc::open_or_create(&main, &name, true).unwrap();
+        let park = ThreadOp::Park(name);
+        let err = with_env(&main, false, |env| {
+            run(&park, env, &mut |_: &str| None, &|_| Vec::new())
+        })
+        .unwrap_err();
+        assert_eq!(err, "2 threads are named 'auth fix': t1, t2. Use the id.");
     }
 }

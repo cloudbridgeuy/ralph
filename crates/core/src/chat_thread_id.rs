@@ -111,6 +111,10 @@ impl ThreadRef {
         validate_label_text(raw).map(ThreadRef)
     }
 
+    pub fn of(id: &ThreadId) -> ThreadRef {
+        ThreadRef(id.0.clone())
+    }
+
     pub fn to_label(&self) -> ThreadLabel {
         ThreadLabel(self.0.clone())
     }

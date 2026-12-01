@@ -1,14 +1,14 @@
 use super::*;
 use crate::chat_help::help_text;
-use crate::chat_thread::{AutoMode, ThreadId};
+use crate::chat_thread::{AutoMode, ThreadRef};
 use crate::chat_thread_cmd::{is_cell_command, op_refusal};
 
 fn route(line: &str) -> Route {
     route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new())
 }
 
-fn name(word: &str) -> ThreadId {
-    ThreadId::parse(word).unwrap()
+fn name(word: &str) -> ThreadRef {
+    ThreadRef::parse(word).unwrap()
 }
 
 fn op(op: ThreadOp, line: &str) -> Route {
@@ -18,7 +18,7 @@ fn op(op: ThreadOp, line: &str) -> Route {
     }
 }
 
-fn switch(target: SwitchTarget, line: &str) -> Route {
+fn switch(target: SwitchRequest, line: &str) -> Route {
     Route::Switch {
         parsed: Ok(target),
         line: line.to_string(),
@@ -62,11 +62,11 @@ fn thread_subcommands_route_to_the_thread_operations() {
 fn thread_switch_takes_a_thread_name_and_main_stays_a_keyword() {
     assert_eq!(
         route("/thread switch auth"),
-        switch(SwitchTarget::Thread(name("auth")), "/thread switch auth")
+        switch(SwitchRequest::Thread(name("auth")), "/thread switch auth")
     );
     assert_eq!(
         route("/thread main"),
-        switch(SwitchTarget::Main, "/thread main")
+        switch(SwitchRequest::Main, "/thread main")
     );
     for line in [
         "/thread switch main",
@@ -85,7 +85,7 @@ fn thread_switch_takes_a_thread_name_and_main_stays_a_keyword() {
 fn reserved_looking_thread_names_stay_valid_names() {
     assert_eq!(
         route("/thread switch ls"),
-        switch(SwitchTarget::Thread(name("ls")), "/thread switch ls")
+        switch(SwitchRequest::Thread(name("ls")), "/thread switch ls")
     );
     assert_eq!(
         route("/thread park drop"),
@@ -107,7 +107,7 @@ fn malformed_thread_subcommands_get_a_usage_refusal() {
         "/thread merge a b",
         "/thread merge --view",
         "/thread merge a --force",
-        "/thread pull Bad_Name",
+        "/thread pull main",
     ] {
         assert!(
             matches!(route(line), Route::ThreadOp { op: Err(_), .. }),
@@ -201,17 +201,17 @@ fn op_debug(line: &str) -> String {
 
 #[test]
 fn thread_drop_and_revive_route_to_the_thread_operations() {
-    assert_eq!(op_debug("/thread drop auth"), "Drop(ThreadId(\"auth\"))");
+    assert_eq!(op_debug("/thread drop auth"), "Drop(ThreadRef(\"auth\"))");
     assert_eq!(
         op_debug("/thread revive auth"),
-        "Revive(ThreadId(\"auth\"))"
+        "Revive(ThreadRef(\"auth\"))"
     );
 }
 
 #[test]
 fn drop_and_revive_accept_subcommand_words_as_thread_names() {
-    assert_eq!(op_debug("/thread drop drop"), "Drop(ThreadId(\"drop\"))");
-    assert_eq!(op_debug("/thread revive ls"), "Revive(ThreadId(\"ls\"))");
+    assert_eq!(op_debug("/thread drop drop"), "Drop(ThreadRef(\"drop\"))");
+    assert_eq!(op_debug("/thread revive ls"), "Revive(ThreadRef(\"ls\"))");
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn malformed_drop_and_revive_get_a_usage_refusal() {
     for line in [
         "/thread drop",
         "/thread drop a b",
-        "/thread drop Bad_Name",
+        "/thread drop main",
         "/thread revive",
         "/thread revive a b",
     ] {

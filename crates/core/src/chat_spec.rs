@@ -312,7 +312,7 @@ fn open_offers(args: &[&str], partial: &str) -> Offers {
                     OpenFlag::Model => {
                         words.next();
                     }
-                    OpenFlag::AutoMerge | OpenFlag::AutoDrop => {}
+                    OpenFlag::AutoMerge | OpenFlag::AutoDrop | OpenFlag::New => {}
                 }
             }
             None => names.push(*word),

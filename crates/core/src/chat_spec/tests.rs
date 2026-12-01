@@ -136,7 +136,7 @@ fn subcommands_take_a_space_and_thread_names_do_not() {
 
 #[test]
 fn open_offers_flags_once_a_name_or_a_dash_is_typed() {
-    let all = ["--auto-drop", "--auto-merge", "--model"];
+    let all = ["--auto-drop", "--auto-merge", "--model", "--new"];
     for line in ["/thread open x ", "/thread open x --", "/thread open --"] {
         assert_eq!(complete(line, None), words(&all), "{line}");
     }
@@ -146,11 +146,11 @@ fn open_offers_flags_once_a_name_or_a_dash_is_typed() {
 fn used_and_exclusive_open_flags_are_not_offered() {
     assert_eq!(
         complete("/thread open x --auto-merge --", None),
-        words(&["--model"])
+        words(&["--model", "--new"])
     );
     assert_eq!(
         complete("/thread open x --model opus --", None),
-        words(&["--auto-drop", "--auto-merge"])
+        words(&["--auto-drop", "--auto-merge", "--new"])
     );
     for line in ["/thread open x y --", "/thread open x --nope --"] {
         assert_eq!(complete(line, None), None, "{line}");

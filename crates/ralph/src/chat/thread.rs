@@ -54,19 +54,34 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", default_listing(&rows, screen_columns(), &empty));
         }
         ThreadCommand::Drop { name } => {
-            let dropped = drop_thread(&main, &name, || thread_workers(&main, &name))
-                .map_err(|refused| refused.line(&name))?;
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::OPEN_OR_PARKED,
+            )?;
+            let dropped = drop_thread(&main, &id, || thread_workers(&main, &id))
+                .map_err(|refused| refused.line(&id))?;
             println!("{dropped}");
         }
         ThreadCommand::Merge { name, view: true } => {
-            let message = view_thread(&main, &name, || thread_workers(&main, &name))?;
-            let output = view_posted_message(&name, &message);
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::OPEN,
+            )?;
+            let message = view_thread(&main, &id, || thread_workers(&main, &id))?;
+            let output = view_posted_message(&id, &message);
             println!("{output}");
-            record_cli_merge(&main, &name, &merge_line(&name, true), &output);
+            record_cli_merge(&main, &id, &merge_line(&id, true), &output);
         }
         ThreadCommand::Merge { name, view: false } => {
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::OPEN,
+            )?;
             ralph_server::config::set_store_layer(&main);
-            let dir = thread_dir(&main, &name);
+            let dir = thread_dir(&main, &id);
             let curator = Curator {
                 kind: CallSite::Merge,
                 store: &dir,
@@ -75,24 +90,41 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
             };
             let message = merge_thread(
                 &main,
-                &name,
-                || thread_workers(&main, &name),
+                &id,
+                || thread_workers(&main, &id),
                 &mut |prompt: &str| run_curator(prompt, &curator),
             )?;
-            let output = merge_posted_message(&name, &message);
+            let output = merge_posted_message(&id, &message);
             println!("{output}");
-            record_cli_merge(&main, &name, &merge_line(&name, false), &output);
+            record_cli_merge(&main, &id, &merge_line(&id, false), &output);
         }
         ThreadCommand::Park { name } => {
-            park_thread(&main, &name, || thread_workers(&main, &name))?;
-            println!("{}", parked_message(&name));
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::OPEN,
+            )?;
+            park_thread(&main, &id, || thread_workers(&main, &id))?;
+            println!("{}", parked_message(&id));
         }
         ThreadCommand::Revive { name } => {
-            revive_thread(&main, &name)?;
-            println!("{}", revived_message(&name));
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::PARKED,
+            )?;
+            revive_thread(&main, &id)?;
+            println!("{}", revived_message(&id));
         }
         ThreadCommand::Log => graph::print_log(&main, screen_columns())?,
-        ThreadCommand::Pull { name } => println!("{}", pull_thread(&main, &name)?),
+        ThreadCommand::Pull { name } => {
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::OPEN,
+            )?;
+            println!("{}", pull_thread(&main, &id)?);
+        }
     }
     Ok(())
 }
@@ -262,28 +294,11 @@ pub(crate) fn claim_closed(dir: &Path, name: &ThreadId) -> Result<ChatClaim, Str
     claim_thread(dir, name).map_err(|refused| refused.line(name))
 }
 
-fn open_ready(store: &Path, name: &ThreadId) -> Result<PathBuf, String> {
-    let main = config_root(store);
-    let dir = thread_dir(&main, name);
-    if !dir.join(THREAD_FILE).is_file() {
-        return Ok(main);
-    }
-    let meta = read_meta(&dir).map_err(|e| unreadable_thread_line(name, &e))?;
-    open_check(name, &meta).map_err(|e| match meta.parked {
-        Some(_) => format!("{e} In main's chat, /thread revive {name} does it."),
-        None => e,
-    })?;
-    claim_closed(&dir, name)
-        .map(|_| main)
-        .map_err(|e| format!("{e} Once it is closed, /thread switch {name} moves this chat there."))
-}
-
 pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
-    let name = &opts.name;
-    let main = open::prepare_open(store, opts)?;
+    let (main, id) = open::prepare_open(store, opts)?;
     let (exe, cwd) = match (std::env::current_exe(), std::env::current_dir()) {
         (Ok(exe), Ok(cwd)) => (exe, cwd),
-        (Err(e), _) | (_, Err(e)) => return Err(format!("could not open thread {name}: {e}")),
+        (Err(e), _) | (_, Err(e)) => return Err(format!("could not open thread {id}: {e}")),
     };
     let (exe, main, cwd) = (
         exe.to_string_lossy(),
@@ -293,7 +308,7 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     let block = super::rex_block(|name| std::env::var(name).ok());
     let config_dir = std::env::var("RALPH_CONFIG_DIR").ok();
     let spawn = OpenSpawn {
-        name,
+        name: &id,
         exe: &exe,
         main: &main,
         cwd: &cwd,
@@ -303,7 +318,7 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     match open_launch(spawn) {
         OpenLaunch::Manual(text) => Ok(text),
         OpenLaunch::Rex(argv) => {
-            super::rex::split(&argv).map(|()| format!("opened thread {name} in a new Rex block"))
+            super::rex::split(&argv).map(|()| format!("opened thread {id} in a new Rex block"))
         }
     }
 }
@@ -744,32 +759,42 @@ mod tests {
     fn open_refuses_open_parked_merged_and_forks_a_sibling_from_inside_a_thread() {
         let (_root, main, dir) = forked();
         let auth = name("auth");
-        assert_eq!(open_ready(&main, &name("fresh")), Ok(main.clone()));
-        assert!(!thread_dir(&main, &name("fresh")).exists());
-        assert_eq!(open_ready(&main, &auth), Ok(main.clone()));
+        let open_ref = |store: &Path, s: &str| {
+            open::prepare_open(
+                store,
+                &OpenOpts {
+                    name: ralph_core::chat_thread::ThreadRef::parse(s).unwrap(),
+                    new: false,
+                    auto: None,
+                    model: None,
+                },
+            )
+        };
+        assert_eq!(open_ref(&main, "fresh").unwrap().0, main);
+        assert_eq!(open_ref(&main, "auth"), Ok((main.clone(), auth.clone())));
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
-        let open = open_ready(&main, &auth).unwrap_err();
+        let open = open_ref(&main, "auth").unwrap_err();
         assert!(open.starts_with("thread auth is in use"), "{open}");
         assert!(
             open.ends_with("/thread switch auth moves this chat there."),
             "{open}"
         );
         drop(held);
-        assert_eq!(open_ready(&dir, &name("other")), Ok(main.clone()));
+        assert_eq!(open_ref(&dir, "other").unwrap().0, main);
         // A thread's chat holds its own claim, so it cannot fork itself.
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
-        let open = open_ready(&dir, &auth).unwrap_err();
+        let open = open_ref(&dir, "auth").unwrap_err();
         assert!(open.starts_with("thread auth is in use"), "{open}");
         drop(held);
         park_thread(&main, &auth, Vec::new).unwrap();
         for store in [&main, &dir] {
-            let parked = open_ready(store, &auth).unwrap_err();
+            let parked = open_ref(store, "auth").unwrap_err();
             assert!(parked.contains("is parked"), "{parked}");
             assert!(parked.ends_with("/thread revive auth does it."), "{parked}");
         }
         merge_thread(&main, &auth, Vec::new, &mut digest("x #auth:0")).unwrap();
         for store in [&main, &dir] {
-            let merged = open_ready(store, &auth).unwrap_err();
+            let merged = open_ref(store, "auth").unwrap_err();
             assert!(merged.contains("merged"), "{merged}");
         }
     }

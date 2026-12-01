@@ -1,9 +1,12 @@
 use crate::chat::thread::{claim_closed, config_root, read_meta, thread_dir};
 use ralph_core::chat_close::{exit_kind, ExitKind, LoopExit};
-use ralph_core::chat_switch::{switch_blockers, switch_decision, SwitchArgv, SwitchTarget};
-use ralph_core::chat_thread::{unreadable_thread_line, ThreadId, THREAD_FILE};
+use ralph_core::chat_switch::{
+    switch_blockers, switch_decision, SwitchArgv, SwitchRequest, SwitchTarget,
+};
+use ralph_core::chat_thread::{unreadable_thread_line, Accepts, ThreadId, THREAD_FILE};
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::monitor::Monitor;
+use ralph_server::chat::thread::find;
 use ralph_server::workers::running_workers;
 use std::path::Path;
 
@@ -26,9 +29,16 @@ pub(super) struct Leave<'a> {
     pub monitor: &'a Monitor,
 }
 
-pub(super) fn check(leave: &Leave, target: &SwitchTarget) -> Result<(), String> {
+pub(super) fn check(leave: &Leave, request: &SwitchRequest) -> Result<SwitchTarget, String> {
     let main = config_root(leave.store_dir);
-    let known = match target {
+    let target = match request {
+        SwitchRequest::Main => SwitchTarget::Main,
+        SwitchRequest::Thread(typed) => {
+            let id = find(&main, typed, Accepts::OPEN).map_err(|e| e.to_string())?;
+            SwitchTarget::Thread(id)
+        }
+    };
+    let known = match &target {
         SwitchTarget::Thread(name) => {
             let dir = thread_dir(&main, name);
             if dir.join(THREAD_FILE).is_file() {
@@ -40,7 +50,7 @@ pub(super) fn check(leave: &Leave, target: &SwitchTarget) -> Result<(), String> 
         }
         SwitchTarget::Main => None,
     };
-    switch_decision(leave.current, target, known.as_ref().map(|(_, meta)| meta))?;
+    switch_decision(leave.current, &target, known.as_ref().map(|(_, meta)| meta))?;
     let workers = running_workers(&leave.monitor.store_dir);
     let watches: Vec<String> = leave
         .monitor
@@ -50,11 +60,12 @@ pub(super) fn check(leave: &Leave, target: &SwitchTarget) -> Result<(), String> 
         .map(|watch| watch.id)
         .collect();
     switch_blockers(&workers, &watches)?;
-    match (target, known) {
-        (SwitchTarget::Thread(name), Some((dir, _))) => claim_closed(&dir, name).map(drop),
-        (SwitchTarget::Main, _) => main_free(&main),
-        (SwitchTarget::Thread(_), None) => Ok(()),
+    match (&target, known) {
+        (SwitchTarget::Thread(name), Some((dir, _))) => claim_closed(&dir, name).map(drop)?,
+        (SwitchTarget::Main, _) => main_free(&main)?,
+        (SwitchTarget::Thread(_), None) => {}
     }
+    Ok(target)
 }
 
 fn main_free(main: &Path) -> Result<(), String> {

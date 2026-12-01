@@ -11,7 +11,7 @@ use ralph_core::chat_answer::AnswerArgs;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
-use ralph_core::chat_switch::SwitchTarget;
+use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::inbox_alert::{inbox_alert, AlertConfig};
 use ralph_core::program_resume::Departure;
@@ -184,8 +184,8 @@ fn thread_request(route: &Route) -> Option<Result<ThreadCmd, String>> {
     let cmd = |cmd| Some(Ok(cmd));
     match route {
         Route::Switch { parsed, .. } => match parsed {
-            Ok(SwitchTarget::Main) => cmd(ThreadCmd::Main),
-            Ok(SwitchTarget::Thread(name)) => cmd(ThreadCmd::Switch {
+            Ok(SwitchRequest::Main) => cmd(ThreadCmd::Main),
+            Ok(SwitchRequest::Thread(name)) => cmd(ThreadCmd::Switch {
                 name: name.to_string(),
             }),
             Err(usage) => Some(Err(usage.clone())),

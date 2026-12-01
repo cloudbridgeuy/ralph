@@ -1,7 +1,7 @@
 use crate::chat_help::Command;
 use crate::chat_spec::Keyword;
-use crate::chat_switch::SwitchTarget;
-use crate::chat_thread::{AutoMode, ThreadId};
+use crate::chat_switch::SwitchRequest;
+use crate::chat_thread::{AutoMode, ThreadId, ThreadRef};
 use crate::chat_thread_model::validate_thread_model;
 
 pub const VIEW_FLAG: &str = "--view";
@@ -98,16 +98,23 @@ pub enum OpenFlag {
     AutoMerge,
     AutoDrop,
     Model,
+    New,
 }
 
 impl Keyword for OpenFlag {
-    const ALL: &'static [Self] = &[OpenFlag::AutoMerge, OpenFlag::AutoDrop, OpenFlag::Model];
+    const ALL: &'static [Self] = &[
+        OpenFlag::AutoMerge,
+        OpenFlag::AutoDrop,
+        OpenFlag::Model,
+        OpenFlag::New,
+    ];
 
     fn word(self) -> &'static str {
         match self {
             OpenFlag::AutoMerge => "--auto-merge",
             OpenFlag::AutoDrop => "--auto-drop",
             OpenFlag::Model => "--model",
+            OpenFlag::New => "--new",
         }
     }
 }
@@ -119,6 +126,7 @@ impl OpenFlag {
                 matches!(other, OpenFlag::AutoMerge | OpenFlag::AutoDrop)
             }
             OpenFlag::Model => other == OpenFlag::Model,
+            OpenFlag::New => other == OpenFlag::New,
         }
     }
 }
@@ -144,33 +152,101 @@ impl MergeFlag {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ThreadOp {
-    Ls,
-    Open(OpenOpts),
-    Pull(ThreadId),
-    Park(ThreadId),
-    Revive(ThreadId),
-    Drop(ThreadId),
-    Merge { name: ThreadId, view: bool },
+pub fn split_args(args: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut in_word = false;
+    let mut in_quotes = false;
+    let mut chars = args.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                in_quotes = !in_quotes;
+                in_word = true;
+            }
+            '\\' if in_quotes => match chars.next() {
+                Some(next @ ('"' | '\\')) => current.push(next),
+                Some(next) => {
+                    current.push('\\');
+                    current.push(next);
+                }
+                None => return Err("unclosed quote in /thread arguments.".to_string()),
+            },
+            c if c.is_whitespace() && !in_quotes => {
+                if in_word {
+                    words.push(std::mem::take(&mut current));
+                    in_word = false;
+                }
+            }
+            c => {
+                current.push(c);
+                in_word = true;
+            }
+        }
+    }
+    if in_quotes {
+        return Err("unclosed quote in /thread arguments.".to_string());
+    }
+    if in_word {
+        words.push(current);
+    }
+    Ok(words)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenOpts {
-    pub name: ThreadId,
+pub enum ThreadOp<T = ThreadRef> {
+    Ls,
+    Open(OpenOpts<T>),
+    Pull(T),
+    Park(T),
+    Revive(T),
+    Drop(T),
+    Merge { name: T, view: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenOpts<T = ThreadRef> {
+    pub name: T,
+    pub new: bool,
     pub auto: Option<AutoMode>,
     pub model: Option<String>,
 }
 
+impl<T> ThreadOp<T> {
+    pub fn map_name<U>(&self, f: impl FnOnce(&T) -> U) -> ThreadOp<U> {
+        match self {
+            ThreadOp::Ls => ThreadOp::Ls,
+            ThreadOp::Open(opts) => ThreadOp::Open(OpenOpts {
+                name: f(&opts.name),
+                new: opts.new,
+                auto: opts.auto,
+                model: opts.model.clone(),
+            }),
+            ThreadOp::Pull(name) => ThreadOp::Pull(f(name)),
+            ThreadOp::Park(name) => ThreadOp::Park(f(name)),
+            ThreadOp::Revive(name) => ThreadOp::Revive(f(name)),
+            ThreadOp::Drop(name) => ThreadOp::Drop(f(name)),
+            ThreadOp::Merge { name, view } => ThreadOp::Merge {
+                name: f(name),
+                view: *view,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadLine {
-    Switch(Result<SwitchTarget, String>),
+    Switch(Result<SwitchRequest, String>),
     Op(Result<ThreadOp, String>),
     Close(Result<Option<AutoMode>, String>),
 }
 
 pub fn parse_thread_args(args: &str) -> ThreadLine {
-    let words: Vec<&str> = args.split_whitespace().collect();
+    let owned = match split_args(args) {
+        Ok(words) => words,
+        Err(err) => return ThreadLine::Switch(Err(err)),
+    };
+    let words: Vec<&str> = owned.iter().map(String::as_str).collect();
     let found = words
         .split_first()
         .and_then(|(word, rest)| ThreadSub::parse(word).map(|sub| (sub, rest)));
@@ -181,21 +257,23 @@ pub fn parse_thread_args(args: &str) -> ThreadLine {
         ThreadSub::Close => ThreadLine::Close(parse_close(rest)),
         ThreadSub::Ls if rest.is_empty() => ThreadLine::Op(Ok(ThreadOp::Ls)),
         ThreadSub::Ls => ThreadLine::Op(Err(LS_USAGE.to_string())),
-        ThreadSub::Main if rest.is_empty() => ThreadLine::Switch(Ok(SwitchTarget::Main)),
+        ThreadSub::Main if rest.is_empty() => ThreadLine::Switch(Ok(SwitchRequest::Main)),
         ThreadSub::Main => ThreadLine::Switch(Err(MAIN_USAGE.to_string())),
         ThreadSub::Switch => {
-            ThreadLine::Switch(one_name(rest, SWITCH_USAGE).map(SwitchTarget::Thread))
+            ThreadLine::Switch(one_name("switch", rest, SWITCH_USAGE).map(SwitchRequest::Thread))
         }
         ThreadSub::Open => ThreadLine::Op(parse_open(rest)),
-        ThreadSub::Pull => ThreadLine::Op(one_name(rest, PULL_USAGE).map(ThreadOp::Pull)),
-        ThreadSub::Park => ThreadLine::Op(one_name(rest, PARK_USAGE).map(ThreadOp::Park)),
-        ThreadSub::Revive => ThreadLine::Op(one_name(rest, REVIVE_USAGE).map(ThreadOp::Revive)),
-        ThreadSub::Drop => ThreadLine::Op(one_name(rest, DROP_USAGE).map(ThreadOp::Drop)),
+        ThreadSub::Pull => ThreadLine::Op(one_name("pull", rest, PULL_USAGE).map(ThreadOp::Pull)),
+        ThreadSub::Park => ThreadLine::Op(one_name("park", rest, PARK_USAGE).map(ThreadOp::Park)),
+        ThreadSub::Revive => {
+            ThreadLine::Op(one_name("revive", rest, REVIVE_USAGE).map(ThreadOp::Revive))
+        }
+        ThreadSub::Drop => ThreadLine::Op(one_name("drop", rest, DROP_USAGE).map(ThreadOp::Drop)),
         ThreadSub::Merge => ThreadLine::Op(parse_merge(rest)),
     }
 }
 
-pub fn op_refusal(in_thread: bool, op: &ThreadOp) -> Option<String> {
+pub fn op_refusal<T>(in_thread: bool, op: &ThreadOp<T>) -> Option<String> {
     match op {
         ThreadOp::Ls | ThreadOp::Open(_) => None,
         ThreadOp::Pull(_) => in_thread.then(|| main_only("pull")),
@@ -239,20 +317,17 @@ fn parse_merge(words: &[&str]) -> Result<ThreadOp, String> {
         .copied()
         .filter(|word| MergeFlag::typed(word).is_none())
         .collect();
-    let view = flags.iter().any(|flag| match flag {
-        MergeFlag::View => true,
-    });
-    match (flags.len(), rest.as_slice()) {
-        (0 | 1, [word]) => ThreadId::parse(word)
-            .map(|name| ThreadOp::Merge { name, view })
-            .map_err(|e| format!("{e}\n{}", merge_usage())),
-        _ => Err(merge_usage()),
+    if rest.iter().any(|w| w.starts_with("--")) || flags.len() > 1 {
+        return Err(merge_usage());
     }
+    let view = !flags.is_empty();
+    one_name("merge", &rest, &merge_usage()).map(|name| ThreadOp::Merge { name, view })
 }
 
 fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
     let mut auto = None;
     let mut model = None;
+    let mut new = false;
     let mut names = Vec::new();
     let mut words = words.iter().copied();
     while let Some(word) = words.next() {
@@ -261,6 +336,12 @@ fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
                 let value = words.next().ok_or_else(|| OPEN_USAGE.to_string())?;
                 validate_thread_model(value).map_err(|e| format!("{e}\n{OPEN_USAGE}"))?;
                 if model.replace(value.to_string()).is_some() {
+                    return Err(OPEN_USAGE.to_string());
+                }
+                continue;
+            }
+            Some(OpenFlag::New) => {
+                if std::mem::replace(&mut new, true) {
                     return Err(OPEN_USAGE.to_string());
                 }
                 continue;
@@ -277,12 +358,23 @@ fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
             return Err(OPEN_USAGE.to_string());
         }
     }
-    one_name(&names, OPEN_USAGE).map(|name| ThreadOp::Open(OpenOpts { name, auto, model }))
+    one_name("open", &names, OPEN_USAGE).map(|name| {
+        ThreadOp::Open(OpenOpts {
+            name,
+            new,
+            auto,
+            model,
+        })
+    })
 }
 
-fn one_name(words: &[&str], usage: &str) -> Result<ThreadId, String> {
+fn one_name(sub: &str, words: &[&str], usage: &str) -> Result<ThreadRef, String> {
     match words {
-        [word] => ThreadId::parse(word).map_err(|e| format!("{e}\n{usage}")),
+        [word] => ThreadRef::parse(word).map_err(|e| format!("{e}\n{usage}")),
+        words if words.len() > 1 => Err(format!(
+            "quote a name with spaces: /thread {sub} \"{}\"\n{usage}",
+            words.join(" ")
+        )),
         _ => Err(usage.to_string()),
     }
 }
@@ -313,7 +405,7 @@ pub fn drop_answer(answer: Option<bool>) -> Result<bool, String> {
 
 pub const QUEUED_SWITCH_NOTICE: &str = "queued: runs when the turn ends.";
 
-pub fn mid_turn_refusal(op: &ThreadOp) -> Option<String> {
+pub fn mid_turn_refusal<T: std::fmt::Display>(op: &ThreadOp<T>) -> Option<String> {
     match op {
         ThreadOp::Drop(name) => Some(format!(
             "drop asks y/n and cannot ask while a turn runs; run /thread drop {name} at the prompt once the turn ends."
@@ -376,7 +468,11 @@ mod tests {
         assert!(message.contains("still in flight"), "{message}");
     }
 
-    fn auth() -> ThreadId {
+    fn auth() -> ThreadRef {
+        ThreadRef::parse("auth").unwrap()
+    }
+
+    fn auth_id() -> ThreadId {
         ThreadId::parse("auth").unwrap()
     }
 
@@ -415,9 +511,10 @@ mod tests {
     fn pull_and_park_refuse_no_name_two_names_or_a_bad_name_with_usage() {
         for (sub, usage) in [("pull", PULL_USAGE), ("park", PARK_USAGE)] {
             assert_eq!(op(sub), Err(usage.to_string()));
-            assert_eq!(op(&format!("{sub} auth now")), Err(usage.to_string()));
-            let bad = op(&format!("{sub} Bad_Name")).unwrap_err();
-            assert!(bad.starts_with("'Bad_Name' is not a thread name."), "{bad}");
+            let two = op(&format!("{sub} auth now")).unwrap_err();
+            assert!(two.contains("quote a name with spaces") && two.ends_with(usage));
+            let bad = op(&format!("{sub} main")).unwrap_err();
+            assert!(bad.starts_with("'main' is the main chat"), "{bad}");
             assert!(bad.ends_with(usage), "{bad}");
         }
     }
@@ -432,8 +529,9 @@ mod tests {
     fn revive_and_drop_refuse_no_name_two_names_or_a_bad_name_with_usage() {
         for (sub, usage) in [("revive", REVIVE_USAGE), ("drop", DROP_USAGE)] {
             assert_eq!(op(sub), Err(usage.to_string()));
-            assert_eq!(op(&format!("{sub} auth now")), Err(usage.to_string()));
-            let bad = op(&format!("{sub} Bad_Name")).unwrap_err();
+            let two = op(&format!("{sub} auth now")).unwrap_err();
+            assert!(two.contains("quote a name with spaces") && two.ends_with(usage));
+            let bad = op(&format!("{sub} main")).unwrap_err();
             assert!(bad.ends_with(usage), "{bad}");
         }
     }
@@ -446,6 +544,7 @@ mod tests {
     fn open(auto: Option<AutoMode>) -> ThreadOp {
         ThreadOp::Open(OpenOpts {
             name: auth(),
+            new: false,
             auto,
             model: None,
         })
@@ -466,6 +565,7 @@ mod tests {
     fn open_with_model(model: &str) -> ThreadOp {
         ThreadOp::Open(OpenOpts {
             name: auth(),
+            new: false,
             auto: None,
             model: Some(model.to_string()),
         })
@@ -480,6 +580,7 @@ mod tests {
             op("open auth --auto-drop --model claude-haiku-4-5"),
             Ok(ThreadOp::Open(OpenOpts {
                 name: auth(),
+                new: false,
                 auto: Some(AutoMode::Drop),
                 model: Some("claude-haiku-4-5".to_string()),
             }))
@@ -507,19 +608,22 @@ mod tests {
             "open auth --auto-drop --auto-drop",
             "open auth --auto",
             "open --auto-merge",
-            "open auth other --auto-merge",
         ] {
             assert_eq!(op(line), Err(OPEN_USAGE.to_string()), "{line}");
         }
+        assert!(op("open auth other --auto-merge")
+            .unwrap_err()
+            .ends_with(OPEN_USAGE));
     }
 
     #[test]
     fn open_refuses_no_name_two_names_or_a_bad_name_with_usage() {
         let usage = OPEN_USAGE;
         assert_eq!(op("open"), Err(usage.to_string()));
-        assert_eq!(op("open auth now"), Err(usage.to_string()));
-        let bad = op("open Bad_Name").unwrap_err();
-        assert!(bad.starts_with("'Bad_Name' is not a thread name."), "{bad}");
+        let two = op("open auth now").unwrap_err();
+        assert!(two.contains("quote a name with spaces") && two.ends_with(usage));
+        let bad = op("open main").unwrap_err();
+        assert!(bad.starts_with("'main' is the main chat"), "{bad}");
         assert!(bad.ends_with(usage), "{bad}");
     }
 
@@ -541,7 +645,6 @@ mod tests {
         for line in [
             "merge",
             "merge --view",
-            "merge auth other",
             "merge auth --view --rebase",
             "merge auth --view --view",
             "merge auth --force",
@@ -552,17 +655,20 @@ mod tests {
                 "{line}: {err}"
             );
         }
-        let bad = op("merge Bad_Name").unwrap_err();
-        assert!(bad.starts_with("'Bad_Name' is not a thread name."), "{bad}");
+        assert!(op("merge auth other")
+            .unwrap_err()
+            .contains("quote a name with spaces"));
+        let bad = op("merge main").unwrap_err();
+        assert!(bad.starts_with("'main' is the main chat"), "{bad}");
     }
 
     #[test]
     fn switch_takes_one_thread_name_and_never_main() {
         assert_eq!(
             parse_thread_args("switch auth"),
-            ThreadLine::Switch(Ok(SwitchTarget::Thread(auth())))
+            ThreadLine::Switch(Ok(SwitchRequest::Thread(auth())))
         );
-        for line in ["switch", "switch a b", "switch Bad_Name", "switch main"] {
+        for line in ["switch", "switch a b", "switch main"] {
             let ThreadLine::Switch(Err(err)) = parse_thread_args(line) else {
                 panic!("{line}: not a switch refusal");
             };
@@ -574,7 +680,7 @@ mod tests {
     fn main_takes_no_arguments() {
         assert_eq!(
             parse_thread_args(" main "),
-            ThreadLine::Switch(Ok(SwitchTarget::Main))
+            ThreadLine::Switch(Ok(SwitchRequest::Main))
         );
         assert_eq!(
             parse_thread_args("main side"),
@@ -596,10 +702,10 @@ mod tests {
     #[test]
     fn subcommand_words_are_not_reserved_as_thread_names() {
         for sub in ["ls", "drop", "switch", "merge", "park", "pull"] {
-            let name = ThreadId::parse(sub).unwrap();
+            let name = ThreadRef::parse(sub).unwrap();
             assert_eq!(
                 parse_thread_args(&format!("switch {sub}")),
-                ThreadLine::Switch(Ok(SwitchTarget::Thread(name.clone())))
+                ThreadLine::Switch(Ok(SwitchRequest::Thread(name.clone())))
             );
             assert_eq!(op(&format!("park {sub}")), Ok(ThreadOp::Park(name)));
         }
@@ -635,7 +741,7 @@ mod tests {
 
     #[test]
     fn the_merge_question_names_the_thread_the_cost_and_the_answer_keys() {
-        let question = merge_question(&auth());
+        let question = merge_question(&auth_id());
         assert!(question.contains("auth"), "{question}");
         assert!(question.contains("curator"), "{question}");
         assert!(question.ends_with("[y/n] "), "{question}");
@@ -651,7 +757,7 @@ mod tests {
 
     #[test]
     fn the_drop_question_names_the_thread_and_that_it_cannot_be_undone() {
-        let question = drop_question(&auth());
+        let question = drop_question(&auth_id());
         assert!(question.contains("auth"), "{question}");
         assert!(question.contains("cannot be undone"), "{question}");
         assert!(question.ends_with("[y/n] "), "{question}");
@@ -659,13 +765,13 @@ mod tests {
 
     #[test]
     fn the_revived_message_names_the_thread() {
-        assert_eq!(revived_message(&auth()), "revived thread auth");
+        assert_eq!(revived_message(&auth_id()), "revived thread auth");
     }
 
     #[test]
     fn the_view_posted_message_names_the_thread_and_keeps_the_report() {
         assert_eq!(
-            view_posted_message(&auth(), "[thread auth · view]\nblock"),
+            view_posted_message(&auth_id(), "[thread auth · view]\nblock"),
             "posted thread auth's memory view to main's log.\n[thread auth · view]\nblock"
         );
     }
@@ -673,7 +779,7 @@ mod tests {
     #[test]
     fn the_merge_posted_message_names_the_thread_and_keeps_the_digest() {
         assert_eq!(
-            merge_posted_message(&auth(), "[digest] Picked x. #auth:0"),
+            merge_posted_message(&auth_id(), "[digest] Picked x. #auth:0"),
             "merged thread auth; the digest is in main's log\n[digest] Picked x. #auth:0"
         );
     }
@@ -681,14 +787,14 @@ mod tests {
     #[test]
     fn the_parked_message_names_the_thread_and_the_way_back() {
         assert_eq!(
-            parked_message(&auth()),
+            parked_message(&auth_id()),
             "parked thread auth; `ralph thread revive auth` opens it again"
         );
     }
 
     #[test]
     fn the_merging_notice_names_the_thread_and_the_retry_cost() {
-        let notice = merging_notice(&auth());
+        let notice = merging_notice(&auth_id());
         assert!(notice.contains("auth"), "{notice}");
         assert!(
             notice.contains("up to 3 if the digest is refused"),
@@ -723,5 +829,32 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    #[test]
+    fn split_args_keeps_a_quoted_name() {
+        assert_eq!(
+            split_args(r#"open "auth fix" --model haiku"#),
+            Ok(vec![
+                "open".to_string(),
+                "auth fix".to_string(),
+                "--model".to_string(),
+                "haiku".to_string(),
+            ])
+        );
+        assert_eq!(
+            split_args(r#"park "say \"hi\"""#),
+            Ok(vec!["park".to_string(), r#"say "hi""#.to_string()])
+        );
+        assert!(split_args(r#"park "unclosed"#).is_err());
+    }
+
+    #[test]
+    fn unquoted_spaced_name_is_refused() {
+        let err = op("park auth fix").unwrap_err();
+        assert!(
+            err.contains(r#"quote a name with spaces: /thread park "auth fix""#),
+            "{err}"
+        );
     }
 }

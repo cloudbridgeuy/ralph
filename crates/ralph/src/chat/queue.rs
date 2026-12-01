@@ -1,6 +1,6 @@
 use ralph_core::chat_cell::{bang, Bang};
 use ralph_core::chat_status::Route;
-use ralph_core::chat_switch::SwitchTarget;
+use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread_cmd::{is_cell_command, QUEUED_SWITCH_NOTICE};
 use ralph_server::chat::turn::TurnOutcome;
 
@@ -16,7 +16,7 @@ pub(super) struct Queue {
 
 pub(super) enum MidTurn {
     Run(Box<Route>),
-    Check(SwitchTarget),
+    Check(SwitchRequest),
     Queue,
 }
 

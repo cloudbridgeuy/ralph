@@ -381,8 +381,8 @@ fn test_cli_thread_ls_and_drop_take_a_store() {
     let ThreadCommand::Drop { name } = thread.command else {
         panic!("expected drop");
     };
-    assert_eq!(name.as_str(), "auth");
-    assert!(Cli::try_parse_from(["ralph", "thread", "drop", "Bad"]).is_err());
+    assert_eq!(name.to_string(), "auth");
+    assert!(Cli::try_parse_from(["ralph", "thread", "drop", "main"]).is_err());
 }
 
 #[test]
@@ -398,8 +398,8 @@ fn test_cli_thread_park_and_revive_take_a_name() {
             (ThreadCommand::Park { name }, true) | (ThreadCommand::Revive { name }, false) => name,
             (other, _) => panic!("{verb} parsed as {other:?}"),
         };
-        assert_eq!(name.as_str(), "auth");
-        assert!(Cli::try_parse_from(["ralph", "thread", verb, "Bad"]).is_err());
+        assert_eq!(name.to_string(), "auth");
+        assert!(Cli::try_parse_from(["ralph", "thread", verb, "main"]).is_err());
     }
 }
 
@@ -416,7 +416,11 @@ fn test_cli_thread_merge_takes_view() {
         let ThreadCommand::Merge { name, view: got } = thread.command else {
             panic!("expected merge");
         };
-        assert_eq!((name.as_str(), got), ("auth", view), "{args:?}");
+        assert_eq!(
+            (name.to_string(), got),
+            ("auth".to_string(), view),
+            "{args:?}"
+        );
     }
 }
 
@@ -452,8 +456,8 @@ fn test_cli_thread_pull_takes_a_name() {
     let ThreadCommand::Pull { name } = thread.command else {
         panic!("expected pull");
     };
-    assert_eq!(name.as_str(), "auth");
-    assert!(Cli::try_parse_from(["ralph", "thread", "pull", "Bad"]).is_err());
+    assert_eq!(name.to_string(), "auth");
+    assert!(Cli::try_parse_from(["ralph", "thread", "pull", "main"]).is_err());
 }
 
 #[test]

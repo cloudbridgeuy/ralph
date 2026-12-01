@@ -6,7 +6,7 @@ use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, T
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_thread::config_root;
-use ralph_core::chat_thread::ThreadId;
+use ralph_core::chat_thread::{ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::serve_supervisor::{Effect, Input};
 use ralph_core::worker::HANDOFF_TIMEOUT;
@@ -39,7 +39,7 @@ enum Action {
     Send { key: SessionKey, text: String },
     Cancel(SessionKey),
     Status(SessionKey),
-    Thread(ThreadOp),
+    Thread(ThreadOp<ThreadId>),
     Answer(Answer),
     Attach(SessionKey),
     Shutdown,
@@ -159,7 +159,7 @@ fn answer_permission(host: &Host, answer: &Answer) -> ServerMsg {
     }
 }
 
-fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
+fn thread(host: &Host, op: ThreadOp<ThreadId>) -> ServerMsg {
     let result = match op {
         ThreadOp::Open(opts) => open(host, &opts),
         op => step(&host.supervisor, Input::Thread(op))
@@ -176,7 +176,7 @@ fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
     }
 }
 
-fn open(host: &Host, opts: &OpenOpts) -> Result<String, String> {
+fn open(host: &Host, opts: &OpenOpts<ThreadId>) -> Result<String, String> {
     let key = SessionKey::Thread(opts.name.clone());
     permit_open(&step(
         &host.supervisor,
@@ -184,7 +184,13 @@ fn open(host: &Host, opts: &OpenOpts) -> Result<String, String> {
     )?)?;
     let effects = step(&host.supervisor, Input::Open(key.clone()))?;
     permit_open(&effects)?;
-    let opened = prepare_open(&host.store_dir, opts)
+    let ref_opts = OpenOpts {
+        name: ThreadRef::of(&opts.name),
+        new: opts.new,
+        auto: opts.auto,
+        model: opts.model.clone(),
+    };
+    let opened = prepare_open(&host.store_dir, &ref_opts)
         .and_then(|_| drive(host, effects).map_err(|e| e.to_string()));
     match opened {
         Ok(_) => Ok(format!("{key} is open")),
@@ -195,7 +201,7 @@ fn open(host: &Host, opts: &OpenOpts) -> Result<String, String> {
     }
 }
 
-fn run_thread_op(host: &Host, op: &ThreadOp) -> Result<String, String> {
+fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>) -> Result<String, String> {
     let main = config_root(&host.store_dir);
     let notices = RefCell::new(Vec::new());
     let env = ThreadEnv {
@@ -207,7 +213,8 @@ fn run_thread_op(host: &Host, op: &ThreadOp) -> Result<String, String> {
         notice: &|text| notices.borrow_mut().push(text.to_string()),
         curate: &|prompt, curator| crate::run_curator(prompt, curator),
     };
-    let message = run_thread(op, &env, &mut |_| Some(true), &|name| {
+    let ref_op = op.map_name(ThreadRef::of);
+    let message = run_thread(&ref_op, &env, &mut |_| Some(true), &|name| {
         thread_workers(&main, name)
     })?;
     if let ThreadOp::Merge { name, view } = op {
@@ -337,7 +344,7 @@ fn permit_open(effects: &[Effect]) -> Result<(), String> {
     }
 }
 
-fn permit_thread(effects: &[Effect]) -> Result<ThreadOp, String> {
+fn permit_thread(effects: &[Effect]) -> Result<ThreadOp<ThreadId>, String> {
     effects
         .iter()
         .find_map(|effect| match effect {

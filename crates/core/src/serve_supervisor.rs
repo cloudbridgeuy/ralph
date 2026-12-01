@@ -1,4 +1,5 @@
 use crate::chat_process::SessionKey;
+use crate::chat_thread::ThreadId;
 use crate::chat_thread_cmd::ThreadOp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,7 +16,7 @@ pub enum Input {
     Send(SessionKey),
     Cancel(SessionKey),
     TurnDone(SessionKey),
-    Thread(ThreadOp),
+    Thread(ThreadOp<ThreadId>),
     Open(SessionKey),
     Closed(SessionKey),
 }
@@ -26,7 +27,7 @@ pub enum Effect {
     Answer { proto: u32 },
     Refuse(String),
     Run(SessionKey),
-    RunThread(ThreadOp),
+    RunThread(ThreadOp<ThreadId>),
     Cancel(SessionKey),
     Close(SessionKey),
     Exit,
@@ -142,7 +143,7 @@ impl Supervisor {
     }
 }
 
-fn claimed_by(op: &ThreadOp) -> Option<SessionKey> {
+fn claimed_by(op: &ThreadOp<ThreadId>) -> Option<SessionKey> {
     match op {
         ThreadOp::Pull(name)
         | ThreadOp::Park(name)
@@ -312,6 +313,7 @@ mod tests {
         let open = |auto| {
             ThreadOp::Open(OpenOpts {
                 name: side(),
+                new: false,
                 auto,
                 model: None,
             })

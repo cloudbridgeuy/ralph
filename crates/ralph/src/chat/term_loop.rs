@@ -31,7 +31,7 @@ use ralph_core::chat_status::Route;
 use ralph_core::chat_suggestion::{
     auto_hold_notice, turn_end, Next, Prefill, Suggestion, SuggestionRecord, TurnEnd,
 };
-use ralph_core::chat_switch::{SwitchArgv, SwitchTarget};
+use ralph_core::chat_switch::{SwitchArgv, SwitchRequest};
 use ralph_core::chat_thread::{AutoMode, ThreadId};
 use ralph_core::chat_thread_auto::{close_footer, close_names, fresh_closes};
 use ralph_core::chat_thread_cmd::ThreadOp;
@@ -527,7 +527,7 @@ impl TerminalLoop<'_> {
 
     pub(super) fn switch(
         &mut self,
-        parsed: Result<SwitchTarget, String>,
+        parsed: Result<SwitchRequest, String>,
         line: &str,
     ) -> Result<Flow, Box<dyn Error>> {
         let leave = Leave {
@@ -535,8 +535,7 @@ impl TerminalLoop<'_> {
             current: self.thread,
             monitor: &self.session.core,
         };
-        let target = match parsed.and_then(|target| check_switch(&leave, &target).map(|()| target))
-        {
+        let target = match parsed.and_then(|target| check_switch(&leave, &target)) {
             Ok(target) => target,
             Err(refusal) => {
                 println!("{refusal}");

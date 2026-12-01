@@ -1,7 +1,13 @@
 use crate::chat_status::Listed;
-use crate::chat_thread::{open_check, ThreadId, ThreadMeta};
+use crate::chat_thread::{open_check, ThreadId, ThreadMeta, ThreadRef};
 use std::ffi::OsString;
 use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwitchRequest {
+    Main,
+    Thread(ThreadRef),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwitchTarget {
