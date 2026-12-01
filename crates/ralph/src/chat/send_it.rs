@@ -7,9 +7,9 @@ use crate::chat::term_loop::run_turn;
 use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_send_it::{
-    awaits_check, briefed_turn, check_watch_id, done_block, done_notice, judge_echo, judge_prompt,
-    resolve_check, run_end_prefill, running_line, step_line, stop_block, verify_worker, Driving,
-    Ended, Next, StopReason, Ticked,
+    awaits_check, briefed_turn, check_to_stop, done_block, done_notice, judge_echo, judge_prompt,
+    reports_from, resolve_check, run_end_prefill, running_line, step_line, stop_block,
+    verify_worker, Driving, Ended, Next, StopReason, Ticked,
 };
 use ralph_core::chat_status::Route;
 use ralph_core::chat_suggestion::driven_fill;
@@ -301,8 +301,8 @@ fn stopped(send_it: &SendIt, reason: StopReason, driving: &Driving, show: Show) 
 }
 
 fn stop_check(monitor: &Monitor, active: &Active) {
-    if active.watched.is_some() {
-        let id = check_watch_id(active.driving.progress.step);
+    let step = active.driving.progress.step;
+    if let Some(id) = check_to_stop(active.watched.is_some(), step) {
         monitor.watches.stop(&id);
         warn_if_err(
             discard_reports(monitor, &id),
@@ -312,15 +312,8 @@ fn stop_check(monitor: &Monitor, active: &Active) {
 }
 
 fn discard_reports(monitor: &Monitor, source: &str) -> io::Result<()> {
-    let ids: Vec<InboxId> = monitor
-        .inbox
-        .ledger()?
-        .entries()
-        .iter()
-        .filter(|entry| entry.report.from.to_string() == source)
-        .map(|entry| entry.id)
-        .collect();
-    for id in ids {
+    let ledger = monitor.inbox.ledger()?;
+    for id in reports_from(ledger.entries(), source) {
         monitor.drain(Selection::One(Pick::Id(id)))?;
     }
     Ok(())

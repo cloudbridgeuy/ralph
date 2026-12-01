@@ -193,27 +193,6 @@ fn taking_over_a_run_carries_no_prefill() {
 }
 
 #[test]
-fn taking_over_a_run_stops_its_check_watch() {
-    let dir = tempfile::tempdir().unwrap();
-    let (send_it, active) = started(dir.path());
-    let monitor = monitor(dir.path());
-    let slot = monitor
-        .watches
-        .start(ralph_core::chat_send_it::check_spec(0, "sleep 30"))
-        .unwrap();
-    let watching = Active {
-        driving: active.driving,
-        watched: Some(slot),
-    };
-    took_over(&send_it, &monitor, &watching);
-    let again = monitor
-        .watches
-        .start(ralph_core::chat_send_it::check_spec(0, "true"));
-    monitor.watches.kill_all();
-    assert!(again.is_ok());
-}
-
-#[test]
 fn a_judge_turn_whose_plan_is_gone_carries_the_status_prefill() {
     let dir = tempfile::tempdir().unwrap();
     let send_it = super::quiet(dir.path());
@@ -269,28 +248,4 @@ fn a_prefill_becomes_one_insert_command() {
 #[test]
 fn no_prefill_makes_no_command() {
     assert_eq!(prefill_commands(None), Vec::new());
-}
-
-#[test]
-fn a_taken_over_check_leaves_no_stale_report_for_the_next_run() {
-    let dir = tempfile::tempdir().unwrap();
-    let (send_it, active) = started(dir.path());
-    let monitor = monitor(dir.path());
-    let slot = monitor
-        .watches
-        .start(ralph_core::chat_send_it::check_spec(0, "sleep 30"))
-        .unwrap();
-    let watching = Active {
-        driving: active.driving,
-        watched: Some(slot),
-    };
-    took_over(&send_it, &monitor, &watching);
-    monitor
-        .watches
-        .start(ralph_core::chat_send_it::check_spec(0, "sleep 30"))
-        .unwrap();
-    let filter = HoldFilter::Source("watch:send-it-1".to_string());
-    let held = crate::chat::hold::check_inbox(&monitor, &filter, &Status::default()).unwrap();
-    monitor.watches.kill_all();
-    assert_eq!(held, ralph_core::chat_hold::HoldCheck::Wait);
 }

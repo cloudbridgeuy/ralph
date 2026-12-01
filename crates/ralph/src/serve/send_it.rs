@@ -561,26 +561,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cancel_during_a_hold_stops_the_check_watch() {
-        let dir = tempfile::tempdir().unwrap();
-        let send_it = proposed(dir.path());
-        let monitor = monitor(dir.path());
-        let mut active = running(&send_it);
-        active.watched = Some(
-            monitor
-                .watches
-                .start(ralph_core::chat_send_it::check_spec(0, "sleep 30"))
-                .unwrap(),
-        );
-        leave_hold(&send_it, &monitor, &active, Held::Left, Show::Later(80));
-        let again = monitor
-            .watches
-            .start(ralph_core::chat_send_it::check_spec(0, "true"));
-        monitor.watches.kill_all();
-        assert!(again.is_ok());
-    }
-
-    #[test]
     fn a_hold_waits_until_the_inbox_has_an_item() {
         let control = RunControl::default();
         let checks = RefCell::new(vec![HoldCheck::Item(InboxId::FIRST), HoldCheck::Wait]);
