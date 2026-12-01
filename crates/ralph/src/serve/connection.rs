@@ -324,6 +324,7 @@ fn classify(greeted: bool, attached: &SessionKey, frame: Result<ClientMsg, Strin
             Err(message) => Action::Refuse(message),
         },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
+        Ok(ClientMsg::Reply { .. }) => Action::Refuse("no question is open".to_string()),
     }
 }
 
@@ -382,8 +383,8 @@ mod tests {
     #[test]
     fn answer_maps_hello_and_refusals() {
         assert!(matches!(
-            answer(&[Effect::Answer { proto: 2 }]),
-            ServerMsg::Hello { proto: 2 }
+            answer(&[Effect::Answer { proto: 3 }]),
+            ServerMsg::Hello { proto: 3 }
         ));
         assert!(matches!(
             answer(&[Effect::Answer { proto: 1 }]),

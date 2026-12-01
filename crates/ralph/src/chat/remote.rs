@@ -1,5 +1,6 @@
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
+use crate::chat::schedule::Keyboard;
 use crate::chat::term_loop::run_turn;
 use crate::highlight::ThemeConfig;
 use crate::inbox_alert;
@@ -25,7 +26,8 @@ use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, encode_frame, ClientMsg, ServerMsg, ThreadCmd, WireReport, VERSION,
+    decode_frame, encode_frame, AskKind, AskReply, ClientMsg, ServerMsg, ThreadCmd, WireReport,
+    VERSION,
 };
 use ralph_server::chat::session::{At, Proposal, Reply};
 use ralph_server::chat::turn::TurnOutcome;
@@ -53,6 +55,7 @@ enum Step {
     Finished,
     Failed(String),
     Push(Push),
+    Question(String),
     Ignored,
 }
 
@@ -67,6 +70,9 @@ fn on_frame(msg: ServerMsg) -> Step {
         ServerMsg::Turn { event } => Step::Render(event),
         ServerMsg::TurnDone => Step::Finished,
         ServerMsg::Error { message } => Step::Failed(message),
+        ServerMsg::Ask {
+            ask: AskKind::Line { prompt },
+        } => Step::Question(prompt),
         _ => read_push(&msg).map_or(Step::Ignored, Step::Push),
     }
 }
@@ -112,6 +118,10 @@ fn read_push(msg: &ServerMsg) -> Option<Push> {
             content,
         } => Some(Push {
             line: blocked_notice(thread.as_deref(), worker, content.as_ref()),
+            needs_user: None,
+        }),
+        ServerMsg::Notice { text } => Some(Push {
+            line: strip_controls(text).to_string(),
             needs_user: None,
         }),
         ServerMsg::Inbox {
@@ -247,6 +257,14 @@ fn wait_step(terminated: bool, cancelled: bool, sent: bool) -> WaitStep {
     } else {
         WaitStep::Continue
     }
+}
+
+fn question_reply(answer: Option<String>, terminated: bool) -> Option<AskReply> {
+    (!terminated).then_some(AskReply::Line(answer))
+}
+
+fn cancel_sent_after_question(sent: bool, cancelled: bool) -> bool {
+    sent || cancelled
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -683,6 +701,13 @@ impl SessionPort for RemoteSession {
                 }
                 Step::Failed(message) => return Err(Refused(message).into()),
                 Step::Push(push) => self.show(push),
+                Step::Question(prompt) => {
+                    let answer = Keyboard { editor: &[] }.answer(&prompt);
+                    if let Some(answer) = question_reply(answer, signal::is_terminated()) {
+                        self.write(&ClientMsg::Reply { answer })?;
+                    }
+                    sent = cancel_sent_after_question(sent, cancel.is_cancelled());
+                }
                 Step::Ignored => {}
             }
         }

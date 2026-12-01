@@ -549,3 +549,38 @@ fn only_server_refusals_keep_the_chat_open() {
     let closed: Box<dyn Error> = "ralph serve closed the connection".into();
     assert!(!keeps_chat_open(&*closed));
 }
+
+#[test]
+fn a_terminated_client_sends_no_reply() {
+    assert_eq!(question_reply(Some("y".into()), true), None);
+    assert_eq!(question_reply(None, true), None);
+}
+
+#[test]
+fn ctrl_c_at_a_prompt_sends_the_quit_reply() {
+    assert_eq!(question_reply(None, false), Some(AskReply::Line(None)));
+    assert_eq!(
+        question_reply(Some("y".into()), false),
+        Some(AskReply::Line(Some("y".into())))
+    );
+}
+
+#[test]
+fn ctrl_c_at_a_question_sends_no_cancel() {
+    let sent = cancel_sent_after_question(false, true);
+    assert_eq!(wait_step(false, true, sent), WaitStep::Continue);
+}
+
+#[test]
+fn a_question_frame_asks_and_a_notice_frame_shows() {
+    let ask = ServerMsg::Ask {
+        ask: AskKind::Line {
+            prompt: "Arm it? ".into(),
+        },
+    };
+    assert_eq!(on_frame(ask), Step::Question("Arm it? ".into()));
+    let notice = ServerMsg::Notice {
+        text: "armed".into(),
+    };
+    assert_eq!(on_frame(notice), plain("armed"));
+}
