@@ -1,5 +1,5 @@
 use super::{read_meta, thread_dir};
-use ralph_core::chat_thread::{ThreadMeta, ThreadName, THREADS_DIR};
+use ralph_core::chat_thread::{ThreadId, ThreadMeta, THREADS_DIR};
 use ralph_core::chat_thread_graph::{graph_lines, graph_opts, lanes_from, GraphOpts};
 use ralph_core::chat_thread_log::{parse_tombstones, Tombstone, DROPPED_FILE};
 use ralph_server::chat::memory::Store;
@@ -24,7 +24,7 @@ fn live_threads(main: &Path) -> Vec<(String, ThreadMeta)> {
         return Vec::new();
     };
     entries
-        .filter_map(|entry| ThreadName::parse(entry.ok()?.file_name().to_str()?).ok())
+        .filter_map(|entry| ThreadId::parse(entry.ok()?.file_name().to_str()?).ok())
         .filter_map(|name| {
             let meta = read_meta(&thread_dir(main, &name)).ok()?;
             Some((name.to_string(), meta))
@@ -43,8 +43,8 @@ mod tests {
     use crate::chat::thread::{drop_thread, ensure, merge_thread, park_thread};
     use ralph_core::chat_memory::Role;
 
-    fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     #[test]

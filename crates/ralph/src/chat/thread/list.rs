@@ -7,7 +7,7 @@ use crate::highlight::Highlighter;
 use crate::markdown::MarkdownTheme;
 use crate::render::RenderContext;
 use crate::ui_theme::UiColors;
-use ralph_core::chat_thread::{ThreadName, THREADS_DIR};
+use ralph_core::chat_thread::{ThreadId, THREADS_DIR};
 use ralph_core::chat_thread_table::{
     sort_rows, threads_view, ThreadRow, ThreadState, ThreadTableOpts,
 };
@@ -18,14 +18,13 @@ use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::Path;
 
-pub fn rows(main: &Path, workers: &dyn Fn(&ThreadName) -> usize) -> io::Result<Vec<ThreadRow>> {
+pub fn rows(main: &Path, workers: &dyn Fn(&ThreadId) -> usize) -> io::Result<Vec<ThreadRow>> {
     let entries = match fs::read_dir(main.join(THREADS_DIR)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
     };
     let mut rows = Vec::new();
-    for name in
-        entries.filter_map(|entry| ThreadName::parse(entry.ok()?.file_name().to_str()?).ok())
+    for name in entries.filter_map(|entry| ThreadId::parse(entry.ok()?.file_name().to_str()?).ok())
     {
         let dir = thread_dir(main, &name);
         let Ok(meta) = read_meta(&dir) else {

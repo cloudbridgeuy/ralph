@@ -137,7 +137,7 @@ mod tests {
     use super::*;
     use crate::render::golden::assert_golden_in;
     use ralph_core::chat_memory::{page, root_view, zoom_view, Entry, Node, Role, Tree};
-    use ralph_core::chat_thread::ThreadName;
+    use ralph_core::chat_thread::ThreadId;
 
     fn entry(role: Role, minute: usize, text: &str) -> Entry {
         Entry {
@@ -188,7 +188,7 @@ mod tests {
     }
 
     fn plan() -> Scope {
-        Scope::Thread(ThreadName::parse("plan-b").unwrap())
+        Scope::Thread(ThreadId::parse("plan-b").unwrap())
     }
 
     #[test]

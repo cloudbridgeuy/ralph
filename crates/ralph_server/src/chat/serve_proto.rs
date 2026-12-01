@@ -1,7 +1,7 @@
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::{decode_line, encode_line, MAX_FRAME_BYTES};
 use ralph_core::chat_status::Status;
-use ralph_core::chat_thread::{AutoMode, ThreadName};
+use ralph_core::chat_thread::{AutoMode, ThreadId};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::program_status::{report_for, Phase, Report};
 use ralph_core::stream::blocks::{OutputBlock, ToolResultVariant};
@@ -59,7 +59,7 @@ pub enum ThreadRequest {
 
 impl ThreadCmd {
     pub fn parse(self) -> Result<ThreadRequest, String> {
-        let name = |name: &str| ThreadName::parse(name);
+        let name = |name: &str| ThreadId::parse(name);
         let op = |op: ThreadOp| ThreadRequest::Op(op);
         match self {
             ThreadCmd::Pull { name: n } => name(&n).map(|n| op(ThreadOp::Pull(n))),
@@ -659,7 +659,7 @@ mod tests {
         assert_eq!(
             merge.parse(),
             Ok(ThreadRequest::Op(ThreadOp::Merge {
-                name: ThreadName::parse("auth").unwrap(),
+                name: ThreadId::parse("auth").unwrap(),
                 view: true
             }))
         );
@@ -681,7 +681,7 @@ mod tests {
         let ClientMsg::Thread(open) = serde_json::from_str(line).unwrap() else {
             panic!("expected a thread command");
         };
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         assert_eq!(
             open.parse(),
             Ok(ThreadRequest::Op(ThreadOp::Open(OpenOpts {

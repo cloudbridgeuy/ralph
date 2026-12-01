@@ -1,7 +1,7 @@
 use super::memory::encode_log;
 use super::{stamp, FileWrite};
 use ralph_core::chat_memory::{NewEntry, Role};
-use ralph_core::chat_thread::{AutoMode, Merged, Parked, ThreadMeta, ThreadName, THREAD_FILE};
+use ralph_core::chat_thread::{AutoMode, Merged, Parked, ThreadId, ThreadMeta, THREAD_FILE};
 use ralph_server::chat::thread::thread_dir;
 use std::path::Path;
 
@@ -121,7 +121,7 @@ fn thread_entries(spec: &ThreadSpec) -> Vec<NewEntry> {
 }
 
 pub(super) fn thread_files(store: &Path, spec: &ThreadSpec) -> Result<Vec<FileWrite>, String> {
-    let dir = thread_dir(store, &ThreadName::parse(spec.name)?);
+    let dir = thread_dir(store, &ThreadId::parse(spec.name)?);
     let meta = serde_json::to_string(&thread_meta(spec)).map_err(|error| error.to_string())?;
     Ok(vec![
         FileWrite {
@@ -192,7 +192,7 @@ mod tests {
     fn thread_names_parse_and_bases_fit_the_main_log() {
         let total = memory_entries().len();
         for spec in thread_specs() {
-            assert!(ralph_core::chat_thread::ThreadName::parse(spec.name).is_ok());
+            assert!(ralph_core::chat_thread::ThreadId::parse(spec.name).is_ok());
             assert!((1..=3).contains(&spec.notes.len()), "{}", spec.name);
             assert!(spec.base <= total, "{}", spec.name);
         }

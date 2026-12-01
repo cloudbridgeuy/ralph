@@ -1,7 +1,7 @@
 use super::read_optional;
 use crate::chat::thread::thread_dir;
 use ralph_core::chat_memory::{parse_log, parse_tree, tree_within, Entry, Tree};
-use ralph_core::chat_thread::{ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE};
+use ralph_core::chat_thread::{ThreadId, ThreadMeta, THREADS_DIR, THREAD_FILE};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -38,7 +38,7 @@ fn read_thread_meta(dir: &Path) -> Option<ThreadMeta> {
     serde_json::from_slice(&bytes).ok()
 }
 
-pub fn thread_exists(main: &Path, name: &ThreadName) -> bool {
+pub fn thread_exists(main: &Path, name: &ThreadId) -> bool {
     read_thread_meta(&thread_dir(main, name)).is_some()
 }
 
@@ -54,7 +54,7 @@ pub fn list_threads(main: &Path) -> io::Result<Vec<ThreadInfo>> {
         let Some(name) = item.file_name().to_str().map(str::to_string) else {
             continue;
         };
-        if ThreadName::parse(&name).is_err() {
+        if ThreadId::parse(&name).is_err() {
             continue;
         }
         let Some(meta) = read_thread_meta(&item.path()) else {

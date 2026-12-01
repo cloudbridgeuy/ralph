@@ -220,7 +220,7 @@ fn serve_output(sink: Arc<dyn TurnSink>, grants: Grants) -> TurnOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::chat_thread::ThreadName;
+    use ralph_core::chat_thread::ThreadId;
     use std::cell::RefCell;
 
     #[test]
@@ -232,10 +232,7 @@ mod tests {
     fn main_and_thread_start_maintenance_after_headless_ownership() {
         for (key, daily) in [
             (SessionKey::Main, true),
-            (
-                SessionKey::Thread(ThreadName::parse("side").unwrap()),
-                false,
-            ),
+            (SessionKey::Thread(ThreadId::parse("side").unwrap()), false),
         ] {
             let starts = RefCell::new(Vec::new());
             start_hosts(

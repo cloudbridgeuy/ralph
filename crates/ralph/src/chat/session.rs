@@ -8,7 +8,7 @@ use ralph_core::chat::{prompt_text, CustomPrompt};
 use ralph_core::chat_hold::hold_targets;
 use ralph_core::chat_memory::{history_tool, history_tool_named, CallSource};
 use ralph_core::chat_status::route_input;
-use ralph_core::chat_thread::{in_scope, ThreadName};
+use ralph_core::chat_thread::{in_scope, ThreadId};
 use ralph_server::config::PromptFiles;
 use ralph_server::history_log;
 use ralph_server::warn::warn_if_err;
@@ -58,7 +58,7 @@ fn canonical_or_raw(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-pub(super) fn chat_dir(flag: Option<PathBuf>, thread: Option<&ThreadName>) -> io::Result<PathBuf> {
+pub(super) fn chat_dir(flag: Option<PathBuf>, thread: Option<&ThreadId>) -> io::Result<PathBuf> {
     let main = store_dir(flag)?;
     Ok(match thread {
         Some(name) => thread::thread_dir(&main, name),

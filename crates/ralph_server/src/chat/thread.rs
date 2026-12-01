@@ -3,7 +3,7 @@ use crate::chat::memory::{Answer, Reach, Store};
 use crate::history_log;
 use ralph_core::chat_memory::{resolve_scope, CallContext, CallSource, MemoryCall};
 use ralph_core::chat_thread::{
-    fork_check, unknown_thread_line, Scope, ThreadName, THREADS_DIR, THREAD_FILE,
+    fork_check, unknown_thread_line, Scope, ThreadId, THREADS_DIR, THREAD_FILE,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -78,7 +78,7 @@ impl Memory {
     }
 }
 
-pub fn thread_dir(main: &Path, name: &ThreadName) -> PathBuf {
+pub fn thread_dir(main: &Path, name: &ThreadId) -> PathBuf {
     main.join(THREADS_DIR).join(name.as_str())
 }
 

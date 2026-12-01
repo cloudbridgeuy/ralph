@@ -4,7 +4,7 @@
 //! It provides the main CLI struct and all subcommand definitions.
 
 use clap::{Parser, Subcommand};
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 use ralph_core::chat_thread_model::parse_thread_model;
 use ralph_core::inbox_post::validate_source;
 use std::path::PathBuf;
@@ -282,15 +282,15 @@ pub enum ThreadCommand {
         about = "Delete a thread's folder. Refuses while a chat uses it, while it lists any worker, or once it is merged."
     )]
     Drop {
-        #[arg(value_parser = ThreadName::parse, help = "Thread name")]
-        name: ThreadName,
+        #[arg(value_parser = ThreadId::parse, help = "Thread name")]
+        name: ThreadId,
     },
     #[command(
         about = "Squash a thread into main: the configured curator writes a digest (up to 3 calls) that is written to main's log; the thread stays read-only."
     )]
     Merge {
-        #[arg(value_parser = ThreadName::parse, help = "Thread name")]
-        name: ThreadName,
+        #[arg(value_parser = ThreadId::parse, help = "Thread name")]
+        name: ThreadId,
         #[arg(
             long,
             alias = "rebase",
@@ -302,13 +302,13 @@ pub enum ThreadCommand {
         about = "Park a thread: it refuses to open, so its watches and schedules pause, until revive. Refuses while a chat or a worker uses it."
     )]
     Park {
-        #[arg(value_parser = ThreadName::parse, help = "Thread name")]
-        name: ThreadName,
+        #[arg(value_parser = ThreadId::parse, help = "Thread name")]
+        name: ThreadId,
     },
     #[command(about = "Revive a parked thread, so it opens again.")]
     Revive {
-        #[arg(value_parser = ThreadName::parse, help = "Thread name")]
-        name: ThreadName,
+        #[arg(value_parser = ThreadId::parse, help = "Thread name")]
+        name: ThreadId,
     },
     #[command(
         about = "Draw main and the threads forked from it as a graph: fork points, merge landings, and parked, dropped and open threads. No model call."
@@ -318,8 +318,8 @@ pub enum ThreadCommand {
         about = "Move a thread's fork point to main's current end; its next chat starts with main's newer messages. Refuses while its chat is open."
     )]
     Pull {
-        #[arg(value_parser = ThreadName::parse, help = "Thread name")]
-        name: ThreadName,
+        #[arg(value_parser = ThreadId::parse, help = "Thread name")]
+        name: ThreadId,
     },
 }
 
@@ -553,10 +553,10 @@ pub struct ChatArgs {
         long,
         value_name = "NAME",
         global = true,
-        value_parser = ThreadName::parse,
+        value_parser = ThreadId::parse,
         help = "Create or open the side chat <NAME>, forked from main"
     )]
-    pub thread: Option<ThreadName>,
+    pub thread: Option<ThreadId>,
 
     #[arg(
         long,

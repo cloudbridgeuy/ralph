@@ -1,4 +1,4 @@
-use ralph_core::chat_thread::{ThreadMeta, ThreadName, THREADS_DIR};
+use ralph_core::chat_thread::{ThreadId, ThreadMeta, THREADS_DIR};
 use ralph_core::chat_thread_log::{tombstone_line, DROPPED_FILE};
 use ralph_server::private_file::check_path;
 use ralph_server::warn::warn_if_err;
@@ -6,7 +6,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-pub(super) fn record_drop(main: &Path, name: &ThreadName, meta: &ThreadMeta) {
+pub(super) fn record_drop(main: &Path, name: &ThreadId, meta: &ThreadMeta) {
     let line = tombstone_line(name, meta, &chrono::Utc::now().to_rfc3339());
     warn_if_err(
         append(main, &line),
@@ -53,15 +53,15 @@ mod tests {
     };
     use ralph_core::chat_status::Listed;
     use ralph_core::chat_thread::{
-        DropRefused, Merged, ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE,
+        DropRefused, Merged, ThreadId, ThreadMeta, THREADS_DIR, THREAD_FILE,
     };
     use ralph_core::chat_thread_log::{parse_tombstones, DROPPED_FILE};
     use ralph_core::worker::{HarnessId, WorkerId};
     use ralph_server::chat::memory::Store;
     use std::path::Path;
 
-    fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     fn dropped(main: &Path) -> String {

@@ -12,7 +12,7 @@ use ralph_core::chat_thread::{
     counted_owners, digest_with, drop_guard, drop_message, empty_list_message, guard_check,
     label_item, merge_prompt, merged_check, merged_report, open_check, open_launch, pull_message,
     revive_check, unreadable_thread_line, view_block, view_report, DropRefused, Guarded, Live,
-    Merged, OpenLaunch, OpenSpawn, Parked, ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE,
+    Merged, OpenLaunch, OpenSpawn, Parked, ThreadId, ThreadMeta, THREADS_DIR, THREAD_FILE,
     VIEW_BLOCK_LINES,
 };
 use ralph_core::chat_thread_cmd::{
@@ -96,7 +96,7 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-pub(crate) fn thread_workers(main: &Path, name: &ThreadName) -> Vec<Listed> {
+pub(crate) fn thread_workers(main: &Path, name: &ThreadId) -> Vec<Listed> {
     running_workers(&canonical_store(thread_dir(main, name)))
 }
 
@@ -106,7 +106,7 @@ pub fn store_config_path(written: &Path) -> PathBuf {
 
 pub use ralph_server::chat::thread::{thread_dir, Memory};
 
-pub fn ensure(main: &Path, name: &ThreadName) -> io::Result<ThreadMeta> {
+pub fn ensure(main: &Path, name: &ThreadId) -> io::Result<ThreadMeta> {
     let dir = thread_dir(main, name);
     match read_meta(&dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -134,7 +134,7 @@ pub(super) fn write_meta(dir: &Path, meta: &ThreadMeta) -> io::Result<()> {
 
 pub fn merge_thread(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
     curate: &mut impl FnMut(&str) -> Result<String, String>,
 ) -> Result<String, String> {
@@ -151,7 +151,7 @@ pub fn merge_thread(
 
 pub fn view_thread(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<String, String> {
     merge_with(main, name, running_of, |meta, entries, tree, at| {
@@ -162,7 +162,7 @@ pub fn view_thread(
 
 fn merge_with(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
     report: impl FnOnce(&ThreadMeta, &[Entry], &Tree, DateTime<Utc>) -> Result<Report, String>,
 ) -> Result<String, String> {
@@ -194,7 +194,7 @@ fn merge_with(
 
 pub(super) fn merge_precheck(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running: &[Listed],
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
@@ -205,7 +205,7 @@ pub(super) fn merge_precheck(
 
 pub(super) fn drop_precheck(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running: &[Listed],
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
@@ -237,29 +237,29 @@ fn thread_facts(dir: &Path, listed: &[Listed]) -> ThreadFacts {
     }
 }
 
-fn find_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, DropRefused> {
+fn find_meta(dir: &Path, name: &ThreadId) -> Result<ThreadMeta, DropRefused> {
     if !dir.join(THREAD_FILE).is_file() {
         return Err(DropRefused::UnknownThread(name.clone()));
     }
     read_meta(dir).map_err(|e| DropRefused::Io(unreadable_thread_line(name, &e)))
 }
 
-fn known_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, String> {
+fn known_meta(dir: &Path, name: &ThreadId) -> Result<ThreadMeta, String> {
     find_meta(dir, name).map_err(|refused| refused.line(name))
 }
 
-fn claim_thread(dir: &Path, name: &ThreadName) -> Result<ChatClaim, DropRefused> {
+fn claim_thread(dir: &Path, name: &ThreadId) -> Result<ChatClaim, DropRefused> {
     Store::new(dir.to_path_buf())
         .claim_chat()
         .map_err(|e| DropRefused::Io(format!("could not claim thread {name}: {e}")))?
         .map_err(|pid| DropRefused::InUse { pid })
 }
 
-pub(crate) fn claim_closed(dir: &Path, name: &ThreadName) -> Result<ChatClaim, String> {
+pub(crate) fn claim_closed(dir: &Path, name: &ThreadId) -> Result<ChatClaim, String> {
     claim_thread(dir, name).map_err(|refused| refused.line(name))
 }
 
-fn open_ready(store: &Path, name: &ThreadName) -> Result<PathBuf, String> {
+fn open_ready(store: &Path, name: &ThreadId) -> Result<PathBuf, String> {
     let main = config_root(store);
     let dir = thread_dir(&main, name);
     if !dir.join(THREAD_FILE).is_file() {
@@ -310,7 +310,7 @@ pub fn open_names(main: &Path) -> Vec<String> {
         return Vec::new();
     };
     entries
-        .filter_map(|entry| ThreadName::parse(entry.ok()?.file_name().to_str()?).ok())
+        .filter_map(|entry| ThreadId::parse(entry.ok()?.file_name().to_str()?).ok())
         .filter(|name| {
             read_meta(&thread_dir(main, name)).is_ok_and(|meta| open_check(name, &meta).is_ok())
         })
@@ -320,7 +320,7 @@ pub fn open_names(main: &Path) -> Vec<String> {
 
 #[derive(Debug)]
 pub struct Dropped {
-    name: ThreadName,
+    name: ThreadId,
     records: usize,
 }
 
@@ -332,7 +332,7 @@ impl fmt::Display for Dropped {
 
 pub fn drop_thread(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<Dropped, DropRefused> {
     let dir = thread_dir(main, name);
@@ -352,7 +352,7 @@ pub fn drop_thread(
 
 pub fn park_thread(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
@@ -371,7 +371,7 @@ pub fn park_thread(
         .map_err(|e| format!("could not park thread {name}: {e}"))
 }
 
-pub fn revive_thread(main: &Path, name: &ThreadName) -> Result<(), String> {
+pub fn revive_thread(main: &Path, name: &ThreadId) -> Result<(), String> {
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     revive_check(name, &meta)?;
@@ -386,7 +386,7 @@ pub fn revive_thread(main: &Path, name: &ThreadName) -> Result<(), String> {
     .map_err(|e| format!("could not revive thread {name}: {e}"))
 }
 
-pub fn pull_thread(main: &Path, name: &ThreadName) -> Result<String, String> {
+pub fn pull_thread(main: &Path, name: &ThreadId) -> Result<String, String> {
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     merged_check(name, &meta)?;
@@ -418,8 +418,8 @@ mod tests {
     use serde_json::json;
     use std::fs;
 
-    pub(super) fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    pub(super) fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     fn call(memory: &Memory, tool: &str, args: serde_json::Value) -> Result<String, String> {

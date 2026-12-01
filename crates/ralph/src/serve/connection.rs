@@ -6,7 +6,7 @@ use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, T
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_thread::config_root;
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::serve_supervisor::{Effect, Input};
 use ralph_core::worker::HANDOFF_TIMEOUT;
@@ -283,7 +283,7 @@ fn read_frame(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
 
 fn session_key(thread: Option<&str>, attached: &SessionKey) -> Result<SessionKey, String> {
     thread.map_or(Ok(attached.clone()), |name| {
-        ThreadName::parse(name).map(SessionKey::Thread)
+        ThreadId::parse(name).map(SessionKey::Thread)
     })
 }
 
@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(
             send(Some("side")),
             Action::Send {
-                key: SessionKey::Thread(ThreadName::parse("side").unwrap()),
+                key: SessionKey::Thread(ThreadId::parse("side").unwrap()),
                 text: "hi".into()
             }
         );
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn classify_routes_cancel_and_status_to_a_session_key() {
-        let side = SessionKey::Thread(ThreadName::parse("side").unwrap());
+        let side = SessionKey::Thread(ThreadId::parse("side").unwrap());
         let cancel = |thread: Option<&str>| {
             classify(
                 true,
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(cancel(None), Action::Cancel(side.clone()));
         assert_eq!(
             cancel(Some("main")),
-            Action::Refuse(ThreadName::parse("main").unwrap_err())
+            Action::Refuse(ThreadId::parse("main").unwrap_err())
         );
         let status = classify(true, &side, Ok(ClientMsg::Status { thread: None }));
         assert_eq!(status, Action::Status(side));
@@ -491,7 +491,7 @@ mod tests {
         assert_eq!(answer(None), expected(SessionKey::Main));
         assert_eq!(
             answer(Some("side")),
-            expected(SessionKey::Thread(ThreadName::parse("side").unwrap()))
+            expected(SessionKey::Thread(ThreadId::parse("side").unwrap()))
         );
         assert!(matches!(answer(Some("main")), Action::Refuse(_)));
         assert!(!closes_on_error(&expected(SessionKey::Main)));
@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn switch_changes_the_send_key() {
-        let side = SessionKey::Thread(ThreadName::parse("side").unwrap());
+        let side = SessionKey::Thread(ThreadId::parse("side").unwrap());
         let send = |attached: &SessionKey| {
             classify(
                 true,

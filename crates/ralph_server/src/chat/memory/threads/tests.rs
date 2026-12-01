@@ -2,14 +2,14 @@ use super::*;
 use crate::chat::memory::Store;
 use crate::chat::thread::thread_dir;
 use ralph_core::chat_memory::Role;
-use ralph_core::chat_thread::{AutoMode, Merged, Parked, ThreadName, THREAD_FILE};
+use ralph_core::chat_thread::{AutoMode, Merged, Parked, ThreadId, THREAD_FILE};
 use ralph_core::chat_thread_log::{tombstone_line, DROPPED_FILE};
 use ralph_core::worker::{gone_path, OPENCODE_OWNER_DIR};
 use std::fs::{self, File};
 use std::time::{Duration, UNIX_EPOCH};
 
-fn name(s: &str) -> ThreadName {
-    ThreadName::parse(s).unwrap()
+fn name(s: &str) -> ThreadId {
+    ThreadId::parse(s).unwrap()
 }
 
 fn meta(base: usize, created: &str) -> ThreadMeta {

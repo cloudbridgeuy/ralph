@@ -10,7 +10,7 @@ use ralph_core::chat_memory::{
 };
 use ralph_core::chat_process::{absorb_usage, tail_read, FileStamp, UsageTail};
 use ralph_core::chat_suggestion::SuggestionRecord;
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 use ralph_core::worker::{parse_pending_turn, pending_turn_marker, PENDING_TURN_FILE};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -88,7 +88,7 @@ pub fn load_usage(path: &Path) -> io::Result<String> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Reach<'a> {
     pub limit: Option<usize>,
-    pub label: Option<&'a ThreadName>,
+    pub label: Option<&'a ThreadId>,
 }
 
 pub struct Store {

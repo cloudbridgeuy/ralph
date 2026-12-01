@@ -1,7 +1,7 @@
 use crate::chat::memory::Store;
 use ralph_core::chat_memory::{view, ViewSplit};
 use ralph_core::chat_thread::{
-    fork_of, thread_split, unreadable_thread_line, ThreadMeta, ThreadName, MAIN_PREFIX_LINES,
+    fork_of, thread_split, unreadable_thread_line, ThreadId, ThreadMeta, MAIN_PREFIX_LINES,
     THREAD_FILE,
 };
 use std::fs;
@@ -10,7 +10,7 @@ use std::path::Path;
 
 pub struct Fork {
     pub main: Store,
-    pub name: ThreadName,
+    pub name: ThreadId,
     pub meta: ThreadMeta,
 }
 

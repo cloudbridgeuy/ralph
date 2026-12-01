@@ -4,7 +4,7 @@ use crate::chat::thread::thread_dir;
 use crate::worker_mcp::Inbox;
 use crate::workers::{canonical_store, running_workers_in, tmux_listing};
 use ralph_core::chat_status::live_ids;
-use ralph_core::chat_thread::{AutoMode, ThreadMeta, ThreadName, THREADS_DIR};
+use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadMeta, THREADS_DIR};
 use ralph_core::chat_thread_log::{parse_tombstones, Tombstone, DROPPED_FILE};
 use ralph_core::chat_thread_table::{sort_rows, ThreadRow, ThreadState};
 use ralph_core::worker::INBOX_DIR;
@@ -45,13 +45,13 @@ pub fn thread_rows(store: &Path) -> io::Result<ThreadsSnapshot> {
     })
 }
 
-fn live_threads(store: &Path) -> io::Result<Vec<(ThreadName, ThreadMeta)>> {
+fn live_threads(store: &Path) -> io::Result<Vec<(ThreadId, ThreadMeta)>> {
     let entries = match fs::read_dir(store.join(THREADS_DIR)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
     };
     Ok(entries
-        .filter_map(|entry| ThreadName::parse(entry.ok()?.file_name().to_str()?).ok())
+        .filter_map(|entry| ThreadId::parse(entry.ok()?.file_name().to_str()?).ok())
         .filter_map(|name| {
             let meta = read_meta(&thread_dir(store, &name)).ok()?;
             Some((name, meta))
@@ -62,7 +62,7 @@ fn live_threads(store: &Path) -> io::Result<Vec<(ThreadName, ThreadMeta)>> {
 fn row_of(
     store: &Path,
     listing: &str,
-    name: &ThreadName,
+    name: &ThreadId,
     meta: &ThreadMeta,
 ) -> io::Result<ThreadRow> {
     let dir = thread_dir(store, name);

@@ -1,5 +1,5 @@
 use super::{ensure, open_ready, thread_dir, write_meta};
-use ralph_core::chat_thread::{open_check, ThreadName};
+use ralph_core::chat_thread::{open_check, ThreadId};
 use ralph_core::chat_thread_auto::{clear_closed, with_auto};
 use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_core::chat_thread_model::{build_model_args, with_model};
@@ -23,7 +23,7 @@ pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<PathBuf, Str
 
 pub(in crate::chat) fn reopen(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     model: Option<&str>,
 ) -> io::Result<Option<String>> {
     let meta = ensure(main, name)?;
@@ -38,7 +38,7 @@ pub(in crate::chat) fn reopen(
 
 pub(crate) fn model_args(
     store: &Path,
-    thread: Option<&ThreadName>,
+    thread: Option<&ThreadId>,
     model: Option<&str>,
 ) -> io::Result<Vec<String>> {
     thread.map_or(Ok(Vec::new()), |name| {
@@ -53,8 +53,8 @@ mod tests {
     use crate::chat::thread::{claim_closed, park_thread, pull_thread, read_meta, revive_thread};
     use ralph_core::chat_thread::{AutoMode, Merged, Parked, ThreadMeta, THREAD_FILE};
 
-    fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     fn model_opts(n: &str, model: Option<&str>) -> OpenOpts {

@@ -4,7 +4,7 @@ use ralph_core::chat_memory::{
     cover_candidates, cover_size, found_metrics, read_metrics, recall_found, search_found,
     zoom_metrics, Archive, ByteSource, CallMetrics, Found, Marks, NodeSource, Tool,
 };
-use ralph_core::chat_thread::{label_item, label_lines, ThreadName};
+use ralph_core::chat_thread::{label_item, label_lines, ThreadId};
 use std::io;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub struct Answer {
 fn lookup_answer<B: ByteSource>(
     archive: &mut Archive<B>,
     found: Found,
-    label: Option<&ThreadName>,
+    label: Option<&ThreadId>,
     lines: impl FnOnce(String) -> String,
 ) -> Answer {
     let total = archive.count();

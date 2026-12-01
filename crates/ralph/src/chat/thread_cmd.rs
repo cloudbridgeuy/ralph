@@ -11,7 +11,7 @@ use ralph_core::chat_local::local_record;
 use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_memory::Role;
 use ralph_core::chat_status::{live_ids, Listed};
-use ralph_core::chat_thread::{ThreadName, THREADS_DIR, THREAD_FILE};
+use ralph_core::chat_thread::{ThreadId, THREADS_DIR, THREAD_FILE};
 use ralph_core::chat_thread_cmd::{
     drop_answer, drop_question, merge_answer, merge_posted_message, merge_question, merging_notice,
     mid_turn_refusal, op_refusal, parked_message, pull_mid_turn_message, revived_message,
@@ -36,7 +36,7 @@ pub(crate) fn run(
     op: &ThreadOp,
     env: &ThreadEnv,
     confirm: &mut impl FnMut(&str) -> Option<bool>,
-    running_of: &impl Fn(&ThreadName) -> Vec<Listed>,
+    running_of: &impl Fn(&ThreadId) -> Vec<Listed>,
 ) -> Result<String, String> {
     if let Some(refusal) = op_refusal(env.in_thread, op) {
         return Err(refusal);
@@ -93,14 +93,14 @@ pub(crate) fn run(
     }
 }
 
-pub(crate) fn merge_line(name: &ThreadName, view: bool) -> String {
+pub(crate) fn merge_line(name: &ThreadId, view: bool) -> String {
     match view {
         true => format!("/thread merge {name} {VIEW_FLAG}"),
         false => format!("/thread merge {name}"),
     }
 }
 
-pub(crate) fn record_cli_merge(main: &Path, name: &ThreadName, line: &str, output: &str) {
+pub(crate) fn record_cli_merge(main: &Path, name: &ThreadId, line: &str, output: &str) {
     let kept = Path::new(THREADS_DIR).join(name.as_str()).join(THREAD_FILE);
     let store = Store::new(main.to_path_buf());
     let appended = store.append_id(Role::User, &local_record(line, output));
@@ -115,7 +115,7 @@ pub(crate) fn record_cli_merge(main: &Path, name: &ThreadName, line: &str, outpu
     land(main, Some(name.clone()), id);
 }
 
-pub(super) fn merging(op: &Result<ThreadOp, String>) -> Option<ThreadName> {
+pub(super) fn merging(op: &Result<ThreadOp, String>) -> Option<ThreadId> {
     match op {
         Ok(ThreadOp::Merge { name, .. }) => Some(name.clone()),
         _ => None,
@@ -129,7 +129,7 @@ pub(super) fn append_row(store: &Store, row: &str) -> Option<usize> {
     id
 }
 
-pub(super) fn land(main: &Path, merged: Option<ThreadName>, id: Option<usize>) {
+pub(super) fn land(main: &Path, merged: Option<ThreadId>, id: Option<usize>) {
     if let (Some(name), Some(id)) = (merged, id) {
         warn_if_err(
             set_landed(main, &name, id),
@@ -160,14 +160,14 @@ mod tests {
 
     #[test]
     fn the_merge_line_names_the_thread_and_the_view_flag() {
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         assert_eq!(merge_line(&auth, false), "/thread merge auth");
         assert_eq!(merge_line(&auth, true), "/thread merge auth --view");
     }
 
     #[test]
     fn a_cli_merge_appends_one_row_with_the_digest() {
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         for view in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let main = root.path().join("chat");
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn a_cli_merge_records_the_row_it_landed_on() {
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
         let store = Store::new(main.clone());
@@ -220,7 +220,7 @@ mod tests {
     fn a_chat_drop_leaves_a_tombstone() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
         let dropped = with_env(&main, false, |env| {
             run(
@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn only_a_merge_op_names_a_thread_to_land() {
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         let merge = Ok(ThreadOp::Merge {
             name: auth.clone(),
             view: false,
@@ -253,7 +253,7 @@ mod tests {
     fn the_merge_precheck_refuses_before_any_question() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         let unknown = merge_precheck(&main, &auth, &[]).unwrap_err();
         assert!(unknown.starts_with("no thread auth"), "{unknown}");
         ensure(&main, &auth).unwrap();
@@ -304,7 +304,7 @@ mod tests {
     fn ls_in_a_chat_prints_a_table_with_the_chat_display() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        ensure(&main, &ThreadName::parse("auth").unwrap()).unwrap();
+        ensure(&main, &ThreadId::parse("auth").unwrap()).unwrap();
         let highlighter = Highlighter::new();
         let theme = MarkdownTheme::default();
         let display = Display {
@@ -332,7 +332,7 @@ mod tests {
             width: 200,
             styled: true,
         };
-        let listed = rows(&main, &|_: &ThreadName| 0).unwrap();
+        let listed = rows(&main, &|_: &ThreadId| 0).unwrap();
         let Some(View::Table(md)) = threads_view(&listed, &opts) else {
             panic!("not a table");
         };
@@ -346,13 +346,13 @@ mod tests {
         );
     }
 
-    fn idle(_: &ThreadName) -> Vec<Listed> {
+    fn idle(_: &ThreadId) -> Vec<Listed> {
         Vec::new()
     }
 
     fn merge_auth() -> ThreadOp {
         ThreadOp::Merge {
-            name: ThreadName::parse("auth").unwrap(),
+            name: ThreadId::parse("auth").unwrap(),
             view: false,
         }
     }
@@ -361,7 +361,7 @@ mod tests {
     fn a_declined_merge_cancels_after_one_question() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        ensure(&main, &ThreadName::parse("auth").unwrap()).unwrap();
+        ensure(&main, &ThreadId::parse("auth").unwrap()).unwrap();
         let mut asked = 0;
         let mut confirm = |_: &str| {
             asked += 1;
@@ -378,7 +378,7 @@ mod tests {
     fn the_merge_notice_goes_to_the_callback() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
         let noticed = std::cell::RefCell::new(Vec::new());
         let env = ThreadEnv {
@@ -398,7 +398,7 @@ mod tests {
     fn an_aborted_merge_question_is_refused_not_cancelled() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        ensure(&main, &ThreadName::parse("auth").unwrap()).unwrap();
+        ensure(&main, &ThreadId::parse("auth").unwrap()).unwrap();
         let refusal = with_env(&main, false, |env| {
             run(&merge_auth(), env, &mut |_: &str| None, &idle)
         })
@@ -422,7 +422,7 @@ mod tests {
     fn merging_from_a_thread_refuses_without_asking() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        ensure(&main, &ThreadName::parse("auth").unwrap()).unwrap();
+        ensure(&main, &ThreadId::parse("auth").unwrap()).unwrap();
         let mut confirm = |_: &str| -> Option<bool> { panic!("must not ask") };
         let refusal = with_env(&main, true, |env| {
             run(&merge_auth(), env, &mut confirm, &idle)
@@ -435,14 +435,14 @@ mod tests {
     }
 
     fn drop_auth() -> ThreadOp {
-        ThreadOp::Drop(ThreadName::parse("auth").unwrap())
+        ThreadOp::Drop(ThreadId::parse("auth").unwrap())
     }
 
     #[test]
     fn a_confirmed_drop_deletes_the_thread_after_one_question() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
         let mut asked = 0;
         let mut confirm = |question: &str| {
@@ -462,7 +462,7 @@ mod tests {
     fn a_declined_drop_keeps_the_thread() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
         let result = with_env(&main, false, |env| {
             run(&drop_auth(), env, &mut |_: &str| Some(false), &idle)
@@ -475,7 +475,7 @@ mod tests {
     fn an_aborted_drop_question_is_refused_and_keeps_the_thread() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
         let refusal = with_env(&main, false, |env| {
             run(&drop_auth(), env, &mut |_: &str| None, &idle)
@@ -495,9 +495,9 @@ mod tests {
         })
         .unwrap_err();
         assert!(unknown.starts_with("no thread auth"), "{unknown}");
-        ensure(&main, &ThreadName::parse("auth").unwrap()).unwrap();
+        ensure(&main, &ThreadId::parse("auth").unwrap()).unwrap();
         let busy = with_env(&main, false, |env| {
-            run(&drop_auth(), env, &mut confirm, &|_: &ThreadName| {
+            run(&drop_auth(), env, &mut confirm, &|_: &ThreadId| {
                 vec![Listed::headless("w1", HarnessId::Claude)]
             })
         })
@@ -517,7 +517,7 @@ mod tests {
     fn a_mid_turn_drop_is_refused_without_asking_and_keeps_the_thread() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
         let mut confirm = |_: &str| -> Option<bool> { panic!("must not ask") };
         let refusal = with_mode(&main, false, true, |env| {
@@ -532,7 +532,7 @@ mod tests {
     fn a_mid_turn_pull_flags_the_reply_in_flight_and_an_idle_pull_does_not() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
         let pull = ThreadOp::Pull(auth);
         let mut confirm = |_: &str| -> Option<bool> { panic!("must not ask") };
@@ -551,7 +551,7 @@ mod tests {
     fn park_and_revive_give_the_same_result_mid_turn_as_at_the_prompt() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
         let mut confirm = |_: &str| -> Option<bool> { panic!("must not ask") };
         let park = ThreadOp::Park(auth.clone());
@@ -576,7 +576,7 @@ mod tests {
     fn revive_opens_a_parked_thread_and_refuses_one_that_is_not_parked() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         ensure(&main, &auth).unwrap();
         let revive = ThreadOp::Revive(auth.clone());
         let mut confirm = |_: &str| -> Option<bool> { panic!("must not ask") };
@@ -593,9 +593,9 @@ mod tests {
     fn a_worker_that_starts_during_the_question_refuses_the_merge() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
-        ensure(&main, &ThreadName::parse("auth").unwrap()).unwrap();
+        ensure(&main, &ThreadId::parse("auth").unwrap()).unwrap();
         let lookups = std::cell::Cell::new(0);
-        let running_of = |_: &ThreadName| {
+        let running_of = |_: &ThreadId| {
             lookups.set(lookups.get() + 1);
             if lookups.get() == 1 {
                 Vec::new()

@@ -11,7 +11,7 @@ use ralph_core::chat_stage::{
 use ralph_core::chat_stage::{STAGE_ADD, STAGE_DONE};
 use ralph_core::chat_status::Status;
 use ralph_core::chat_suggestion::Suggestion;
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -50,18 +50,14 @@ pub fn append_audit(dir: &Path, rows: &[AuditRow]) -> Result<(), String> {
         .map_err(|error| format!("could not write {}: {error}", path.display()))
 }
 
-pub fn rendered(
-    dir: &Path,
-    status: &Status,
-    thread: Option<&ThreadName>,
-) -> Result<String, String> {
+pub fn rendered(dir: &Path, status: &Status, thread: Option<&ThreadId>) -> Result<String, String> {
     Ok(render(&load(dir)?.items, status, thread))
 }
 
 pub fn view(
     store: &Store,
     status: &Status,
-    thread: Option<&ThreadName>,
+    thread: Option<&ThreadId>,
 ) -> Result<Option<StageView>, String> {
     let log_len = store.log_len().map_err(|error| error.to_string())?;
     Ok(stage_view(&StageInput {

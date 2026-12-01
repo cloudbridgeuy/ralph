@@ -8,7 +8,7 @@ use crate::cli::MERGE_TIMEOUT_SECS;
 use crate::{run_curator, Curator};
 use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_status::Listed;
-use ralph_core::chat_thread::{AutoMode, ThreadName};
+use ralph_core::chat_thread::{AutoMode, ThreadId};
 use ralph_core::chat_thread_auto::{
     clear_closed, close_answer, close_question, close_refusal, PendingClose,
 };
@@ -33,7 +33,7 @@ pub(in crate::chat) fn scan(main: &Path, inbox: &Inbox) -> bool {
             }
             line
         },
-        &mut |name: &ThreadName, prompt: &str| {
+        &mut |name: &ThreadId, prompt: &str| {
             let dir = thread_dir(main, name);
             let curator = Curator {
                 kind: CallSite::Merge,
@@ -43,7 +43,7 @@ pub(in crate::chat) fn scan(main: &Path, inbox: &Inbox) -> bool {
             };
             run_curator(prompt, &curator)
         },
-        &|name: &ThreadName| thread_workers(main, name),
+        &|name: &ThreadId| thread_workers(main, name),
     );
     messages.iter().for_each(|message| println!("{message}"));
     !messages.is_empty()
@@ -52,8 +52,8 @@ pub(in crate::chat) fn scan(main: &Path, inbox: &Inbox) -> bool {
 pub(super) fn settle(
     main: &Path,
     ask: &mut impl FnMut(&str) -> Option<String>,
-    curate: &mut impl FnMut(&ThreadName, &str) -> Result<String, String>,
-    running_of: &impl Fn(&ThreadName) -> Vec<Listed>,
+    curate: &mut impl FnMut(&ThreadId, &str) -> Result<String, String>,
+    running_of: &impl Fn(&ThreadId) -> Vec<Listed>,
 ) -> Vec<String> {
     pending(main)
         .into_iter()
@@ -65,8 +65,8 @@ fn settle_one(
     main: &Path,
     close: &PendingClose,
     ask: &mut impl FnMut(&str) -> Option<String>,
-    curate: &mut impl FnMut(&ThreadName, &str) -> Result<String, String>,
-    running_of: &impl Fn(&ThreadName) -> Vec<Listed>,
+    curate: &mut impl FnMut(&ThreadId, &str) -> Result<String, String>,
+    running_of: &impl Fn(&ThreadId) -> Vec<Listed>,
 ) -> String {
     let name = &close.name;
     let answer = ask(&close_question(name, close.auto));
@@ -90,9 +90,9 @@ fn settle_one(
 
 fn merge(
     main: &Path,
-    name: &ThreadName,
-    curate: &mut impl FnMut(&ThreadName, &str) -> Result<String, String>,
-    running_of: &impl Fn(&ThreadName) -> Vec<Listed>,
+    name: &ThreadId,
+    curate: &mut impl FnMut(&ThreadId, &str) -> Result<String, String>,
+    running_of: &impl Fn(&ThreadId) -> Vec<Listed>,
 ) -> Result<String, String> {
     merge_precheck(main, name, &running_of(name))?;
     println!("{}", merging_notice(name));
@@ -104,7 +104,7 @@ fn merge(
     Ok(output)
 }
 
-fn clear_mark(main: &Path, name: &ThreadName) {
+fn clear_mark(main: &Path, name: &ThreadId) {
     let dir = thread_dir(main, name);
     let cleared = read_meta(&dir).ok().and_then(|meta| clear_closed(&meta));
     if let Some(meta) = cleared {
@@ -155,11 +155,11 @@ mod tests {
                 asked.push(question.to_string());
                 answer.map(str::to_string)
             },
-            &mut |thread: &ThreadName, _: &str| {
+            &mut |thread: &ThreadId, _: &str| {
                 curated += 1;
                 Ok(format!("done #{thread}:0"))
             },
-            &|_: &ThreadName| running.clone(),
+            &|_: &ThreadId| running.clone(),
         );
         Run {
             asked,

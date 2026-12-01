@@ -48,13 +48,13 @@ impl TurnSink for SocketSink {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::chat_thread::ThreadName;
+    use ralph_core::chat_thread::ThreadId;
     use ralph_core::worker::Report;
     use std::cell::RefCell;
 
     #[test]
     fn fresh_reports_reach_the_sink_with_their_session_and_unread_count() {
-        let key = SessionKey::Thread(ThreadName::parse("side").unwrap());
+        let key = SessionKey::Thread(ThreadId::parse("side").unwrap());
         let report = Report::from_worker(
             &ralph_core::worker::WorkerId::parse("w1").unwrap(),
             chrono::DateTime::UNIX_EPOCH,

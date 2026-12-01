@@ -11,8 +11,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub type ThreadName = ThreadId;
-
 pub const THREADS_DIR: &str = "threads";
 pub const THREAD_FILE: &str = "thread.json";
 pub const MAIN_PREFIX_LINES: usize = 100;

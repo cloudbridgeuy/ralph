@@ -1,7 +1,7 @@
 use crate::chat::thread::{claim_closed, config_root, read_meta, thread_dir};
 use ralph_core::chat_close::{exit_kind, ExitKind, LoopExit};
 use ralph_core::chat_switch::{switch_blockers, switch_decision, SwitchArgv, SwitchTarget};
-use ralph_core::chat_thread::{unreadable_thread_line, ThreadName, THREAD_FILE};
+use ralph_core::chat_thread::{unreadable_thread_line, ThreadId, THREAD_FILE};
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::workers::running_workers;
@@ -22,7 +22,7 @@ pub(super) fn chat_exit(exit: LoopExit) -> ChatExit {
 
 pub(super) struct Leave<'a> {
     pub store_dir: &'a Path,
-    pub current: Option<&'a ThreadName>,
+    pub current: Option<&'a ThreadId>,
     pub monitor: &'a Monitor,
 }
 

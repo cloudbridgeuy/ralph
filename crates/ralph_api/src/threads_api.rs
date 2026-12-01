@@ -25,7 +25,7 @@ mod tests {
     use crate::route::route;
     use crate::token::Token;
     use ralph_core::chat_memory::Role;
-    use ralph_core::chat_thread::ThreadName;
+    use ralph_core::chat_thread::ThreadId;
     use ralph_core::chat_thread::{ThreadMeta, THREAD_FILE};
     use ralph_server::chat::memory::Store;
     use ralph_server::chat::thread::thread_dir;
@@ -80,7 +80,7 @@ mod tests {
         for i in 0..3 {
             store.append(Role::User, &format!("note {i}")).unwrap();
         }
-        let name = ThreadName::parse("lint-sweep").unwrap();
+        let name = ThreadId::parse("lint-sweep").unwrap();
         let dir = thread_dir(main, &name);
         fs::create_dir_all(&dir).unwrap();
         let meta = ThreadMeta {

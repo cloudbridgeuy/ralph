@@ -73,7 +73,7 @@ use ralph_core::chat_memory::store_in_use_message;
 use ralph_core::chat_recap::live_count;
 use ralph_core::chat_status::orphan_hint;
 use ralph_core::chat_switch::SwitchArgv;
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 use ralph_core::chat_view::{resolve_view_target, view_host};
 use ralph_core::claude_leftovers::claude_dir;
 use ralph_core::inbox_alert::AlertConfig;
@@ -162,7 +162,7 @@ fn alert_config(
 }
 
 fn resume_target(
-    thread: Option<ThreadName>,
+    thread: Option<ThreadId>,
     model: Option<String>,
     flags: ChatFlags,
 ) -> ResumeTarget {

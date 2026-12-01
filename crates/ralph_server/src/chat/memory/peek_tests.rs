@@ -1,6 +1,6 @@
 use super::peek::{list_threads, peek, thread_exists, ThreadInfo};
 use ralph_core::chat_memory::{encode_entry, encode_record, NewEntry, Node, Role, CORRUPT_TEXT};
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -201,8 +201,8 @@ fn list_threads_without_threads_dir_is_empty() {
 fn thread_exists_checks_thread_json() {
     let dir = tempfile::tempdir().unwrap();
     full_store(dir.path());
-    assert!(thread_exists(dir.path(), &ThreadName::parse("x").unwrap()));
-    assert!(!thread_exists(dir.path(), &ThreadName::parse("y").unwrap()));
+    assert!(thread_exists(dir.path(), &ThreadId::parse("x").unwrap()));
+    assert!(!thread_exists(dir.path(), &ThreadId::parse("y").unwrap()));
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn thread_exists_requires_a_parseable_thread_json() {
         .map(|info| info.name)
         .collect();
     for (name, _, ok) in cases {
-        let found = thread_exists(dir.path(), &ThreadName::parse(name).unwrap());
+        let found = thread_exists(dir.path(), &ThreadId::parse(name).unwrap());
         assert_eq!(found, ok, "thread_exists {name}");
         assert_eq!(listed.iter().any(|n| n == name), ok, "listed {name}");
     }

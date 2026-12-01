@@ -3,7 +3,7 @@ use crate::chat::session::store_dir;
 use crate::chat::ChatExit;
 use crate::cli::ChatCommand;
 use ralph_core::chat_status::Listed;
-use ralph_core::chat_thread::{close_guard, AutoMode, ThreadMeta, ThreadName};
+use ralph_core::chat_thread::{close_guard, AutoMode, ThreadId, ThreadMeta};
 use ralph_core::chat_thread_auto::{
     close_choice, close_plan, thread_closed_report, with_auto, CloseChoice, CloseEvent, ClosePlan,
 };
@@ -18,7 +18,7 @@ pub(crate) fn closes_on_exit(command: Option<&ChatCommand>) -> bool {
 
 pub(in crate::chat) fn close_update(
     store_dir: &Path,
-    thread: Option<&ThreadName>,
+    thread: Option<&ThreadId>,
     flag: Option<AutoMode>,
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<Option<ThreadMeta>, String> {
@@ -38,7 +38,7 @@ pub(in crate::chat) fn close_update(
     }
 }
 
-pub(crate) fn record_exit(store: Option<PathBuf>, thread: Option<&ThreadName>, exit: &ChatExit) {
+pub(crate) fn record_exit(store: Option<PathBuf>, thread: Option<&ThreadId>, exit: &ChatExit) {
     let Some(name) = thread else { return };
     let event = match exit {
         ChatExit::Closed => CloseEvent::Closed,
@@ -55,7 +55,7 @@ pub(crate) fn record_exit(store: Option<PathBuf>, thread: Option<&ThreadName>, e
 
 pub(super) fn record_close(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     event: CloseEvent,
     at: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), String> {
@@ -96,8 +96,8 @@ mod tests {
     const HELD_BY_W1: &str =
         "thread side has workers (w1); close them from thread side's chat first.";
 
-    fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     fn thread_with(main: &Path, n: &str, auto: Option<AutoMode>) {

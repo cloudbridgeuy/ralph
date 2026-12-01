@@ -16,7 +16,7 @@ use ralph_core::chat_memory::{history_tool_of, CallSource, MemoryCall};
 use ralph_core::chat_stage::view::{view_lines, StageView};
 use ralph_core::chat_stage::{stage_text, StageCommand, STAGE_EMPTY_LINE, STAGE_USAGE};
 use ralph_core::chat_status::Route;
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::chat_view::ViewHost;
 use ralph_core::diff_command::{DiffArgs, UNCLOSED_DIFF_QUOTE};
@@ -48,7 +48,7 @@ pub struct LocalRoute<'a> {
     pub prices: &'a BTreeMap<String, PriceOverride>,
     pub tickets: &'a TicketKeys,
     pub store: &'a Path,
-    pub thread: Option<&'a ThreadName>,
+    pub thread: Option<&'a ThreadId>,
     pub monitor: &'a Monitor,
     pub remote: &'a RemoteStatus,
     pub config: &'a ConfigSnapshot,
@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn a_failed_open_of_an_existing_store_logs_an_error_row() {
         let root = tempfile::tempdir().unwrap();
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         let thread = thread_dir(&root.path().join("chat"), &auth);
         std::fs::create_dir_all(&thread).unwrap();
         let err = history_call(&thread, &recall(), CallSource::Slash).unwrap_err();
@@ -464,7 +464,7 @@ mod tests {
     #[test]
     fn a_failed_open_of_a_missing_store_logs_nothing_and_creates_nothing() {
         let root = tempfile::tempdir().unwrap();
-        let auth = ThreadName::parse("auth").unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
         let thread = thread_dir(&root.path().join("chat"), &auth);
         assert!(history_call(&thread, &recall(), CallSource::Cli).is_err());
         assert!(!thread.exists());
