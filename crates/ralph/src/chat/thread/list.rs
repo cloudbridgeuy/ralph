@@ -30,12 +30,14 @@ pub fn rows(main: &Path, workers: &dyn Fn(&ThreadId) -> usize) -> io::Result<Vec
         let Ok(meta) = read_meta(&dir) else {
             continue;
         };
+        let label = meta.label(&name);
         let state = match (meta.merged, meta.parked) {
             (Some(merged), _) => ThreadState::Merged(merged.at),
             (None, Some(parked)) => ThreadState::Parked(parked.at),
             (None, None) => ThreadState::Open,
         };
         rows.push(ThreadRow {
+            id: name.to_string(),
             state,
             base: meta.base,
             created: meta.created,
@@ -43,7 +45,7 @@ pub fn rows(main: &Path, workers: &dyn Fn(&ThreadId) -> usize) -> io::Result<Vec
             messages: Store::new(dir.clone()).log_len()?,
             workers: workers(&name),
             unread: Inbox::new(dir.join(INBOX_DIR)).unread_count()?,
-            name: name.to_string(),
+            name: label.to_string(),
         });
     }
     sort_rows(&mut rows);
@@ -150,8 +152,8 @@ mod tests {
         };
         let listed = rows(&main, &|_| 0).unwrap();
         let text = listing(&listed, &display, 200, "none");
-        assert!(text.starts_with("| NAME | STATE | FORK |"), "{text}");
-        assert!(text.contains("| auth | open | #2 |"), "{text}");
+        assert!(text.starts_with("| ID | NAME | STATE | FORK |"), "{text}");
+        assert!(text.contains("| auth | auth | open | #2 |"), "{text}");
         assert!(!text.ends_with('\n'));
         assert_eq!(listing(&[], &display, 200, "none"), "none");
     }

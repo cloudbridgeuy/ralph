@@ -48,9 +48,7 @@ fn last_byte(file: &mut File) -> io::Result<Option<u8>> {
 #[cfg(test)]
 mod tests {
     use super::separator;
-    use crate::chat::thread::{
-        drop_thread, ensure, open_names, read_meta, rows, thread_dir, write_meta,
-    };
+    use crate::chat::thread::{drop_thread, ensure, read_meta, rows, thread_dir, write_meta};
     use ralph_core::chat_status::Listed;
     use ralph_core::chat_thread::{
         DropRefused, Merged, ThreadId, ThreadMeta, THREADS_DIR, THREAD_FILE,
@@ -108,7 +106,11 @@ mod tests {
         let listed = rows(&main, &|_| 0).unwrap();
         let names: Vec<&str> = listed.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, vec!["keep"]);
-        assert_eq!(open_names(&main), vec!["keep"]);
+        let open: Vec<String> = ralph_server::chat::thread::rows(&main)
+            .into_iter()
+            .map(|r| r.id.to_string())
+            .collect();
+        assert_eq!(open, vec!["keep"]);
     }
 
     #[test]

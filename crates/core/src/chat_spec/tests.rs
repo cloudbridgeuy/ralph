@@ -326,3 +326,34 @@ fn search_and_rules_offer_the_cursor_flag_where_it_parses() {
         assert_eq!(complete(line, None), None, "{line}");
     }
 }
+
+#[test]
+fn completion_quotes_a_spaced_name() {
+    use crate::chat_thread::{RowState, ThreadLabel};
+    use crate::chat_thread_id::ThreadRow;
+    let rows = [ThreadRow {
+        id: ThreadId::parse("t1").unwrap(),
+        label: ThreadLabel::parse("auth fix").unwrap(),
+        state: RowState::Open,
+    }];
+    assert_eq!(thread_completion_names(&rows, None), vec!["\"auth fix\""]);
+}
+
+#[test]
+fn completion_offers_ids_for_duplicate_names() {
+    use crate::chat_thread::{RowState, ThreadLabel};
+    use crate::chat_thread_id::ThreadRow;
+    let rows = [
+        ThreadRow {
+            id: ThreadId::parse("t1").unwrap(),
+            label: ThreadLabel::parse("auth fix").unwrap(),
+            state: RowState::Open,
+        },
+        ThreadRow {
+            id: ThreadId::parse("t2").unwrap(),
+            label: ThreadLabel::parse("auth fix").unwrap(),
+            state: RowState::Open,
+        },
+    ];
+    assert_eq!(thread_completion_names(&rows, None), vec!["t1", "t2"]);
+}

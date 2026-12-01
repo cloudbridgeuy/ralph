@@ -2,7 +2,7 @@ use super::{Item, Kind, STAGE_EXPIRY_LOG_DISTANCE, THREAD_UNRESOLVED};
 use crate::chat_help::wrap;
 use crate::chat_spec::Keyword;
 use crate::chat_status::{ScheduleState, Status, WatchState, WorkerState};
-use crate::chat_thread::ThreadId;
+use crate::chat_thread::ThreadLabel;
 use crate::worker::Attention;
 use crate::workers_view::{block, dim, plain, row_tone, span, spans_text, Span, Tone};
 use std::fmt;
@@ -37,7 +37,7 @@ impl fmt::Display for TicketRef {
 pub struct StageInput<'a> {
     pub items: &'a [Item],
     pub status: &'a Status,
-    pub thread: Option<&'a ThreadId>,
+    pub thread: Option<&'a ThreadLabel>,
     pub log_len: usize,
 }
 
@@ -77,7 +77,7 @@ pub enum Fact {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageView {
-    pub thread: Option<ThreadId>,
+    pub thread: Option<ThreadLabel>,
     pub needs: Vec<Need>,
     pub open: Vec<OpenRow>,
     pub running: Vec<Fact>,
@@ -175,7 +175,7 @@ fn padded(text: &str, column: usize) -> String {
     format!("{text:<column$}")
 }
 
-fn title_lines(thread: Option<&ThreadId>, width: usize) -> Vec<Vec<Span>> {
+fn title_lines(thread: Option<&ThreadLabel>, width: usize) -> Vec<Vec<Span>> {
     let Some(name) = thread else {
         return vec![vec![span(Tone::Name, TITLE)]];
     };

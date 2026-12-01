@@ -111,7 +111,7 @@ pub(crate) fn threads_body(store: &str, snapshot: &ThreadsSnapshot, now: DateTim
     let total = 1 + snapshot.rows.len() + dropped.len();
     let is_last = |index: usize| index + 1 == total;
     let threads = snapshot.rows.iter().enumerate().map(|(index, row)| {
-        let mark = snapshot.marks.get(&row.name).copied().unwrap_or_default();
+        let mark = snapshot.marks.get(&row.id).copied().unwrap_or_default();
         thread_row(row, mark, now, is_last(index + 1))
     });
     let tombstones = dropped
@@ -139,6 +139,7 @@ mod tests {
 
     fn row(name: &str, state: ThreadState, base: usize, created: &str) -> ThreadRow {
         ThreadRow {
+            id: name.to_string(),
             name: name.to_string(),
             state,
             base,

@@ -290,8 +290,8 @@ fn edit_replaces_the_text_and_keeps_the_rest() {
     assert!(edit(stage, "s9", "x").is_err());
 }
 
-fn side() -> ThreadId {
-    ThreadId::parse("side").unwrap()
+fn side() -> ThreadLabel {
+    ThreadLabel::parse("side").unwrap()
 }
 
 #[test]
@@ -319,10 +319,11 @@ fn main_never_carries_the_thread_line() {
 #[test]
 fn a_thread_stage_is_due_every_turn_unchanged() {
     let thread = side();
+    let thread_id = ThreadId::parse("side").unwrap();
     let rendered = render(&[], &Status::default(), Some(&thread));
     let mark = StageMark::sent(&rendered);
-    assert!(stage_due(None, &rendered, Some(&thread)));
-    assert!(stage_due(Some(&mark), &rendered, Some(&thread)));
+    assert!(stage_due(None, &rendered, Some(&thread_id)));
+    assert!(stage_due(Some(&mark), &rendered, Some(&thread_id)));
     assert!(!stage_due(Some(&mark), &rendered, None));
 }
 

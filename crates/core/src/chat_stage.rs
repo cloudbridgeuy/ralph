@@ -1,7 +1,7 @@
 use crate::chat_spec::Keyword;
 use crate::chat_status::Status;
 use crate::chat_suggestion::Suggestion;
-use crate::chat_thread::ThreadId;
+use crate::chat_thread::{ThreadId, ThreadLabel};
 use crate::worker::Attention;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -155,11 +155,11 @@ pub fn expire(stage: Stage, log_len: usize) -> (Stage, Vec<Item>) {
     )
 }
 
-pub fn thread_line(name: &ThreadId) -> String {
+pub fn thread_line(name: &ThreadLabel) -> String {
     format!("thread {name}: {THREAD_UNRESOLVED}")
 }
 
-pub fn render(items: &[Item], status: &Status, thread: Option<&ThreadId>) -> String {
+pub fn render(items: &[Item], status: &Status, thread: Option<&ThreadLabel>) -> String {
     let item_lines = items.iter().map(|item| match &item.reference {
         Some(reference) => format!(
             "{} {} {reference}: {}",

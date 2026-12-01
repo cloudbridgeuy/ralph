@@ -84,10 +84,18 @@ pub fn run_local(
 
 fn run_stage(command: StageCommand, ctx: &LocalRoute) -> String {
     let store = Store::new(ctx.store.to_path_buf());
+    let label = ctx.thread.map(|id| {
+        ralph_server::chat::fork::read_meta(ctx.store)
+            .ok()
+            .map_or_else(
+                || ralph_core::chat_thread::ThreadLabel::of(id),
+                |m| m.label(id),
+            )
+    });
     match command {
-        StageCommand::Show => stage::view(&store, &ctx.monitor.status(), ctx.thread)
+        StageCommand::Show => stage::view(&store, &ctx.monitor.status(), label.as_ref())
             .map(|view| stage_shown(view, (ctx.columns)(), ctx.display)),
-        StageCommand::Raw => stage::rendered(ctx.store, &ctx.monitor.status(), ctx.thread)
+        StageCommand::Raw => stage::rendered(ctx.store, &ctx.monitor.status(), label.as_ref())
             .map(|rendered| stage_text(&rendered).to_string()),
         StageCommand::Add(new) => stage::user_add(&store, new),
         StageCommand::Done(id) => stage::user_done(&store, &id),

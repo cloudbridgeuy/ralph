@@ -272,6 +272,7 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
     let (custom_prompt, prompt_warnings) = load_custom_prompt(&prompt_files);
     prompt_warnings.iter().for_each(warn);
     let thread = fork.as_ref().map(|fork| fork.name.clone());
+    let thread_label = fork.as_ref().map(|fork| fork.meta.label(&fork.name));
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let image_settings = crate::render::image::detect(color);
     let reply_images = if image_settings.is_some() {
@@ -352,7 +353,7 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
         &cwd,
         name::resolved_home().as_deref(),
     );
-    let thread_name = thread.as_ref().map(|name| name.as_str());
+    let thread_name = thread_label.as_ref().map(|label| label.as_str());
     term.start_title(&ralph_core::chat_name::title_name(
         &session_name,
         thread_name,

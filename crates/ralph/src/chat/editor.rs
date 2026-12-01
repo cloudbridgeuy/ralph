@@ -1,6 +1,6 @@
 use crate::chat::sent::SentStyle;
 use crate::chat::suggestion::SuggestionHighlighter;
-use crate::chat::thread::{fork_of, open_names};
+use crate::chat::thread::fork_of;
 use crate::clipboard::PASTE_IMAGE;
 use ralph_core::chat_direct::direct_completions;
 use ralph_core::chat_draft::{draft_below_separator, editor_prefill};
@@ -9,7 +9,9 @@ use ralph_core::chat_hold::{hold_completions, HoldCompletion};
 use ralph_core::chat_memory::Role;
 use ralph_core::chat_nudge::nudge_completions;
 use ralph_core::chat_path::{path_completion, path_word, PathRoot, MAX_READ};
-use ralph_core::chat_spec::{spec_completions, CompletionFacts, SpecCompletion};
+use ralph_core::chat_spec::{
+    spec_completions, thread_completion_names, CompletionFacts, SpecCompletion,
+};
 use ralph_core::chat_status::Status;
 use ralph_core::chat_view::{view_path_completion, view_path_query, DirEntry};
 use ralph_server::chat::memory::Store;
@@ -84,9 +86,11 @@ impl HoldCompleter {
             Some((main, name)) => (main, Some(name)),
             None => (self.store.clone(), None),
         };
+        let threads =
+            thread_completion_names(&ralph_server::chat::thread::rows(&main), current.as_ref());
         let facts = CompletionFacts {
             current: current.as_ref(),
-            threads: &open_names(&main),
+            threads: &threads,
             workers: &status.workers,
         };
         spec_completions(line, pos, &facts)

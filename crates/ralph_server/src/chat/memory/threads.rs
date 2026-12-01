@@ -67,7 +67,8 @@ fn row_of(
 ) -> io::Result<ThreadRow> {
     let dir = thread_dir(store, name);
     Ok(ThreadRow {
-        name: name.to_string(),
+        id: name.to_string(),
+        name: meta.label(name).to_string(),
         state: state_of(meta),
         base: meta.base,
         created: meta.created.clone(),

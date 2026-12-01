@@ -46,14 +46,21 @@ fn end_of(meta: &ThreadMeta) -> LaneEnd {
     }
 }
 
+fn lane_name(id: &str, label: Option<&crate::chat_thread::ThreadLabel>) -> String {
+    match label {
+        Some(label) if label.as_str() != id => format!("{label} ({id})"),
+        _ => id.to_string(),
+    }
+}
+
 pub fn lanes_from(threads: &[(String, ThreadMeta)], tombstones: &[Tombstone]) -> Vec<Lane> {
-    let live = threads.iter().map(|(name, meta)| Lane {
-        name: name.clone(),
+    let live = threads.iter().map(|(id, meta)| Lane {
+        name: lane_name(id, meta.name.as_ref()),
         base: meta.base,
         end: end_of(meta),
     });
     let dropped = tombstones.iter().map(|tombstone| Lane {
-        name: tombstone.name.to_string(),
+        name: lane_name(tombstone.name.as_str(), tombstone.label.as_ref()),
         base: tombstone.base,
         end: LaneEnd::Dropped,
     });
@@ -617,5 +624,16 @@ mod tests {
             }
         }
         shown
+    }
+
+    #[test]
+    fn log_draws_label_with_id() {
+        let mut m = meta(1);
+        m.name = Some(crate::chat_thread::ThreadLabel::parse("auth fix").unwrap());
+        let mut tomb = tombstone("t2", 1);
+        tomb.label = Some(crate::chat_thread::ThreadLabel::parse("old idea").unwrap());
+        let lanes = lanes_from(&[("t1".to_string(), m)], &[tomb]);
+        assert_eq!(lanes[0].name, "auth fix (t1)");
+        assert_eq!(lanes[1].name, "old idea (t2)");
     }
 }

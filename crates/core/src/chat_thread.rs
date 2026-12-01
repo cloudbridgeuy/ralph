@@ -150,8 +150,22 @@ pub fn refuse_thread_report(id: &str) -> Result<(), String> {
 }
 
 pub fn merge_prompt(name: &ThreadId, base: usize, lines: &[String]) -> String {
+    merge_prompt_named(name, &ThreadLabel::of(name), base, lines)
+}
+
+pub fn merge_prompt_named(
+    name: &ThreadId,
+    label: &ThreadLabel,
+    base: usize,
+    lines: &[String],
+) -> String {
+    let described = if label.as_str() == name.as_str() {
+        format!("{name}")
+    } else {
+        format!("{name} (\"{label}\")")
+    };
     format!(
-        "Write the merge digest of chat thread {name}, forked from main at #{base}. \
+        "Write the merge digest of chat thread {described}, forked from main at #{base}. \
          Main reads it once, as one row in main's log, instead of the whole thread.\n\
          Keep the decisions, results and open items; drop the chatter. \
          Cite the thread ids behind each point as #{name}:a-b or #{name}:a.\n\

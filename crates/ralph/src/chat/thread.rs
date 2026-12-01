@@ -10,9 +10,9 @@ pub use ralph_core::chat_thread::config_root;
 pub(super) use ralph_core::chat_thread::fork_of;
 use ralph_core::chat_thread::{
     counted_owners, digest_with, drop_guard, drop_message, empty_list_message, guard_check,
-    label_item, merge_prompt, merged_check, merged_report, open_check, open_launch, pull_message,
-    revive_check, unreadable_thread_line, view_block, view_report, DropRefused, Guarded, Live,
-    Merged, OpenLaunch, OpenSpawn, Parked, ThreadId, ThreadMeta, THREADS_DIR, THREAD_FILE,
+    label_item, merge_prompt_named, merged_check, merged_report, open_check, open_launch,
+    pull_message, revive_check, unreadable_thread_line, view_block, view_report, DropRefused,
+    Guarded, Live, Merged, OpenLaunch, OpenSpawn, Parked, ThreadId, ThreadMeta, THREAD_FILE,
     VIEW_BLOCK_LINES,
 };
 use ralph_core::chat_thread_cmd::{
@@ -177,8 +177,13 @@ pub fn merge_thread(
             .iter()
             .map(|line| label_item(line, name))
             .collect();
-        let digest = digest_with(&merge_prompt(name, meta.base, &lines), name, curate)
-            .map_err(|e| format!("thread {name} was not merged: {e}"))?;
+        let label = meta.label(name);
+        let digest = digest_with(
+            &merge_prompt_named(name, &label, meta.base, &lines),
+            name,
+            curate,
+        )
+        .map_err(|e| format!("thread {name} was not merged: {e}"))?;
         Ok(merged_report(name, &digest, at))
     })
 }
@@ -321,19 +326,6 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
             super::rex::split(&argv).map(|()| format!("opened thread {id} in a new Rex block"))
         }
     }
-}
-
-pub fn open_names(main: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(main.join(THREADS_DIR)) else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(|entry| ThreadId::parse(entry.ok()?.file_name().to_str()?).ok())
-        .filter(|name| {
-            read_meta(&thread_dir(main, name)).is_ok_and(|meta| open_check(name, &meta).is_ok())
-        })
-        .map(|name| name.to_string())
-        .collect()
 }
 
 #[derive(Debug)]

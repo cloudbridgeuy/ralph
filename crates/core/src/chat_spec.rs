@@ -4,8 +4,9 @@ use crate::chat_memory::Mode;
 use crate::chat_send_it::SendItSub;
 use crate::chat_stage::{Kind, StageVerb};
 use crate::chat_status::{actionable_ids, HistoryFlag, InboxSub, WorkerState, WorkersSub};
-use crate::chat_thread::ThreadId;
+use crate::chat_thread::{RowState, ThreadId};
 use crate::chat_thread_cmd::{CloseFlag, MergeFlag, OpenFlag, ThreadSub};
+use crate::chat_thread_id::ThreadRow;
 use crate::chat_thread_model::THREAD_MODEL_ALIASES;
 use crate::diff_command::{is_worker_id, DiffWord};
 use crate::schedule_command::ScheduleSub;
@@ -255,6 +256,34 @@ fn cursor_offers(args: &[&str]) -> Offers {
     } else {
         every::<HistoryFlag>()
     }
+}
+
+pub fn thread_completion_names(rows: &[ThreadRow], current: Option<&ThreadId>) -> Vec<String> {
+    let open: Vec<&ThreadRow> = rows
+        .iter()
+        .filter(|row| row.state == RowState::Open)
+        .collect();
+    let mut names: Vec<String> = open
+        .iter()
+        .filter(|row| Some(&row.id) != current)
+        .map(|row| {
+            let matches = open.iter().filter(|other| other.label == row.label).count();
+            if matches > 1 {
+                row.id.to_string()
+            } else if row.label.as_str().chars().any(char::is_whitespace) {
+                let escaped = row
+                    .label
+                    .as_str()
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"");
+                format!("\"{escaped}\"")
+            } else {
+                row.label.to_string()
+            }
+        })
+        .collect();
+    names.sort();
+    names
 }
 
 fn thread_offers(args: &[&str], partial: &str, facts: &CompletionFacts) -> Offers {
