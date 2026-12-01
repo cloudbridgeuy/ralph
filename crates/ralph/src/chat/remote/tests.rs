@@ -584,3 +584,26 @@ fn a_question_frame_asks_and_a_notice_frame_shows() {
     };
     assert_eq!(on_frame(notice), plain("armed"));
 }
+
+#[test]
+fn a_remote_send_it_line_becomes_a_send_it_frame() {
+    let frame = |line: &str| send_it_request(&route(line), Some("side".into()), 90);
+    assert_eq!(
+        frame("/send-it status"),
+        Some(ClientMsg::SendIt {
+            thread: Some("side".into()),
+            command: SendItCommand::Status,
+            width: 90,
+        })
+    );
+    assert!(matches!(
+        frame("/send-it save nightly"),
+        Some(ClientMsg::SendIt {
+            command: SendItCommand::Save { .. },
+            ..
+        })
+    ));
+    assert!(frame("/send-it go").is_none());
+    assert!(frame("/send-it ship it").is_none());
+    assert!(frame("hello").is_none());
+}

@@ -7,6 +7,7 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::chat::ReplyImages;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::turn_event::TurnSink;
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
@@ -16,13 +17,14 @@ use ralph_server::chat::host::{spawn_session_host, HostGuard};
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::schedule::approve_proposed as approve;
 use ralph_server::chat::serve_proto::{status_frame, ServerMsg};
-use ralph_server::chat::session::{Emit, Session};
+use ralph_server::chat::session::{At, Emit, PeerUid, Session};
 use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::effective_grants;
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::warn;
 use ralph_server::watches::CloseGuard;
+use ralph_server::wire::store::current_uid;
 use ralph_server::workers::headless::HeadlessShutdown;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -102,6 +104,20 @@ impl OpenSession {
         status_frame(&self.session.status(), self.session.turns())
     }
 
+    pub(super) fn send_it(&self, command: SendItCommand, width: usize) -> ServerMsg {
+        if let Err(message) = send_it_gate(&command, self.idle.load(Ordering::SeqCst)) {
+            return ServerMsg::Error { message };
+        }
+        let at = At {
+            shown_plan: None,
+            typed_at_prompt: true,
+            width,
+            peer_uid: PeerUid(current_uid()),
+        };
+        let reply = self.session.send_it(command, &at, &mut NoQuestions);
+        ServerMsg::Screen(reply.screen.into())
+    }
+
     pub(super) fn end(&self) {
         self.cancel();
         let mut maintenance = self
@@ -111,6 +127,34 @@ impl OpenSession {
         self.idle.store(false, Ordering::SeqCst);
         drop(maintenance.take());
         self.session.end_session();
+    }
+}
+
+struct NoQuestions;
+
+impl Ask for NoQuestions {
+    fn answer(&mut self, _prompt: &str) -> Option<String> {
+        None
+    }
+
+    fn edit(&mut self, _path: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::other("no editor over --connect"))
+    }
+}
+
+fn send_it_gate(command: &SendItCommand, idle: bool) -> Result<(), String> {
+    match command {
+        SendItCommand::Status
+        | SendItCommand::Templates
+        | SendItCommand::Usage
+        | SendItCommand::Save { .. } => Ok(()),
+        SendItCommand::Off if idle => Ok(()),
+        SendItCommand::Off => {
+            Err("/send-it off is not served over --connect while the session is busy".into())
+        }
+        SendItCommand::Propose(_) | SendItCommand::Edit | SendItCommand::Go => {
+            Err("this /send-it command is not served over --connect".into())
+        }
     }
 }
 
@@ -285,5 +329,23 @@ mod tests {
             );
             assert_eq!(starts.into_inner(), ["headless", "maintenance"], "{key}");
         }
+    }
+
+    #[test]
+    fn status_is_answered_while_the_session_runs_a_turn() {
+        for command in [
+            SendItCommand::Status,
+            SendItCommand::Templates,
+            SendItCommand::Usage,
+            SendItCommand::Save {
+                name: "n".into(),
+                ticket: None,
+            },
+        ] {
+            assert_eq!(send_it_gate(&command, false), Ok(()), "{command:?}");
+        }
+        assert_eq!(send_it_gate(&SendItCommand::Off, true), Ok(()));
+        assert!(send_it_gate(&SendItCommand::Off, false).is_err());
+        assert!(send_it_gate(&SendItCommand::Go, true).is_err());
     }
 }

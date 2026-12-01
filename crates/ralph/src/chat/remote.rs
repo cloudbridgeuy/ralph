@@ -198,6 +198,23 @@ fn status_summary(
     line
 }
 
+fn send_it_request(route: &Route, thread: Option<String>, width: usize) -> Option<ClientMsg> {
+    match route {
+        Route::SendIt(
+            command @ (SendItCommand::Status
+            | SendItCommand::Save { .. }
+            | SendItCommand::Templates
+            | SendItCommand::Usage
+            | SendItCommand::Off),
+        ) => Some(ClientMsg::SendIt {
+            thread,
+            command: command.clone(),
+            width,
+        }),
+        _ => None,
+    }
+}
+
 fn thread_request(route: &Route) -> Option<Result<ThreadCmd, String>> {
     let cmd = |cmd| Some(Ok(cmd));
     match route {
@@ -595,6 +612,19 @@ impl RemoteSession {
         }
     }
 
+    fn send_it_screen(&self, request: ClientMsg) -> Result<Option<String>, Box<dyn Error>> {
+        let Some(reply) = self.ask(&request)? else {
+            return Ok(None);
+        };
+        match reply {
+            ServerMsg::Screen(screen) => {
+                Ok(Some(screen.for_terminal(self.stdout_is_tty).to_string()))
+            }
+            ServerMsg::Error { message } => Err(Refused(message).into()),
+            _ => Err("ralph serve did not answer the send-it request".into()),
+        }
+    }
+
     fn answer(&self, args: AnswerArgs) -> Result<Option<String>, Box<dyn Error>> {
         let thread = self.attached.borrow().clone();
         let Some(reply) = self.ask(&ClientMsg::Answer {
@@ -821,6 +851,11 @@ fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
                 Ok(Flow::Continue)
             }
         };
+    }
+    if let Some(request) =
+        send_it_request(&route, remote.attached.borrow().clone(), screen_columns())
+    {
+        return Ok(print_or_exit(remote.send_it_screen(request)?));
     }
     match thread_request(&route) {
         Some(Ok(cmd)) => Ok(print_or_exit(remote.thread(cmd)?)),

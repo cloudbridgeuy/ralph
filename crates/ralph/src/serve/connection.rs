@@ -5,6 +5,7 @@ use crate::chat::thread::open::prepare_open;
 use crate::chat::thread::thread_workers;
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
 use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_thread::config_root;
 use ralph_core::chat_thread::ThreadName;
@@ -37,9 +38,17 @@ struct Answer {
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
     Hello(u32),
-    Send { key: SessionKey, text: String },
+    Send {
+        key: SessionKey,
+        text: String,
+    },
     Cancel(SessionKey),
     Status(SessionKey),
+    SendIt {
+        key: SessionKey,
+        command: SendItCommand,
+        width: usize,
+    },
     Thread(ThreadOp),
     Answer(Answer),
     Attach(SessionKey),
@@ -98,6 +107,11 @@ fn converse(
             }
             Action::Cancel(key) => cancel(host, &key),
             Action::Status(key) => status(host, &key),
+            Action::SendIt {
+                key,
+                command,
+                width,
+            } => send_it(host, &key, command, width),
             Action::Thread(op) => thread(host, op),
             Action::Answer(answer) => answer_permission(host, &answer),
             Action::Attach(key) => {
@@ -145,6 +159,15 @@ fn status(host: &Host, key: &SessionKey) -> ServerMsg {
         .unwrap_or_else(|| ServerMsg::Error {
             message: format!("{key} is not open"),
         })
+}
+
+fn send_it(host: &Host, key: &SessionKey, command: SendItCommand, width: usize) -> ServerMsg {
+    host.sessions.get(key).map_or_else(
+        || ServerMsg::Error {
+            message: format!("{key} is not open"),
+        },
+        |open| open.send_it(command, width),
+    )
 }
 
 fn answer_permission(host: &Host, answer: &Answer) -> ServerMsg {
@@ -261,6 +284,7 @@ fn closes_on_error(action: &Action) -> bool {
         Action::Send { .. }
             | Action::Cancel(_)
             | Action::Status(_)
+            | Action::SendIt { .. }
             | Action::Thread(_)
             | Action::Answer(_)
             | Action::Attach(_)
@@ -301,6 +325,18 @@ fn classify(greeted: bool, attached: &SessionKey, frame: Result<ClientMsg, Strin
         },
         Ok(ClientMsg::Status { thread }) => match session_key(thread.as_deref(), attached) {
             Ok(key) => Action::Status(key),
+            Err(message) => Action::Refuse(message),
+        },
+        Ok(ClientMsg::SendIt {
+            thread,
+            command,
+            width,
+        }) => match session_key(thread.as_deref(), attached) {
+            Ok(key) => Action::SendIt {
+                key,
+                command,
+                width,
+            },
             Err(message) => Action::Refuse(message),
         },
         Ok(ClientMsg::Thread(cmd)) => match cmd.parse() {

@@ -401,7 +401,7 @@ impl Keyword for SendItSub {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SendItCommand {
     Usage,
     Propose(String),

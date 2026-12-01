@@ -1,4 +1,6 @@
+use crate::chat::send_it::Screen;
 use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::{decode_line, encode_line, MAX_FRAME_BYTES};
 use ralph_core::chat_status::Status;
 use ralph_core::chat_thread::{AutoMode, ThreadName};
@@ -109,6 +111,11 @@ pub enum ClientMsg {
     Reply {
         answer: AskReply,
     },
+    SendIt {
+        thread: Option<String>,
+        command: SendItCommand,
+        width: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +151,30 @@ impl From<InboxReport> for WireReport {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireScreen {
+    pub text: String,
+    pub styled: String,
+}
+
+impl From<Screen> for WireScreen {
+    fn from(screen: Screen) -> Self {
+        Self {
+            text: screen.text,
+            styled: screen.styled,
+        }
+    }
+}
+
+impl WireScreen {
+    pub fn for_terminal(&self, color: bool) -> &str {
+        match color {
+            true => &self.styled,
+            false => &self.text,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
@@ -167,6 +198,7 @@ pub enum ServerMsg {
         event: TurnEvent,
     },
     TurnDone,
+    Screen(WireScreen),
     Done {
         message: String,
     },
