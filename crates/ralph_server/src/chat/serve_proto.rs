@@ -153,6 +153,10 @@ pub enum ServerMsg {
     Ask {
         ask: AskKind,
     },
+    Alert {
+        thread: Option<String>,
+        notice: String,
+    },
     Error {
         message: String,
     },

@@ -124,6 +124,14 @@ fn read_push(msg: &ServerMsg) -> Option<Push> {
             line: strip_controls(text).to_string(),
             needs_user: None,
         }),
+        ServerMsg::Alert { thread, notice } => Some(Push {
+            line: strip_controls(&match thread {
+                Some(thread) => format!("{thread}: {notice}"),
+                None => notice.clone(),
+            })
+            .to_string(),
+            needs_user: None,
+        }),
         ServerMsg::Inbox {
             thread,
             report,

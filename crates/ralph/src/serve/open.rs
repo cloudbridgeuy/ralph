@@ -1,5 +1,5 @@
 use super::clients::Clients;
-use super::sink::{inbox_sink, SocketSink};
+use super::sink::{inbox_sink, session_events, SocketSink};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless;
 use crate::chat::session::load_custom_prompt;
@@ -138,7 +138,7 @@ pub(super) fn open_session(
             turn_sink,
             effective_grants(&settings.loaded.config.chat, store_dir),
         ),
-        events: Arc::new(|_| {}),
+        events: session_events(key.clone(), Arc::clone(&sink), Arc::clone(&clients)),
     })?;
     let idle = Arc::new(AtomicBool::new(true));
     let (headless, maintenance) = start_hosts(
