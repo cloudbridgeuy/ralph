@@ -14,6 +14,7 @@ pub(crate) mod codex_usage;
 pub(crate) mod codex_worker;
 pub mod config;
 pub(crate) mod cursor_cleanup;
+pub(crate) mod cursor_mcp_auth;
 pub mod cursor_owner;
 pub(crate) mod cursor_sweep;
 pub(crate) mod cursor_usage;

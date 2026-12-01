@@ -2,6 +2,7 @@ use super::print_hooks::PrintHooks;
 use super::{agent_version_warning, SHUTDOWN_GRACE};
 use crate::acp_log::{drain_stderr, CappedLog};
 use crate::agent_pid::AgentPidFile;
+use crate::cursor_mcp_auth::{seed_cursor_mcp_auth, sync_cursor_mcp_auth_back};
 use crate::cursor_owner::{claim_owner, report_start_warning, write_file, write_interrupt_result};
 use crate::cursor_sweep::sweep_worker_server;
 use crate::cursor_usage::{record_cursor_usage, CursorTurn};
@@ -338,6 +339,12 @@ impl Shared {
             return Ok(closed_turn());
         }
         let chat = locked(&self.chat).clone();
+        if let Some(home) = dirs::home_dir() {
+            warn_if_err(
+                seed_cursor_mcp_auth(&home, &self.run.worktree),
+                "seeding Cursor MCP auth",
+            );
+        }
         let args = print_args(&PrintArgs {
             workspace: &self.run.worktree,
             model: &self.run.model,
@@ -407,6 +414,12 @@ impl Shared {
             }
         }
         self.release_child(&mut child);
+        if let Some(home) = dirs::home_dir() {
+            warn_if_err(
+                sync_cursor_mcp_auth_back(&home, &self.run.worktree, None),
+                "syncing Cursor MCP auth",
+            );
+        }
         let sigint_sent = sigint_hit_turn(self.sigint_turn.load(Ordering::SeqCst), turn);
         Ok((exit_outcome(result.is_some(), sigint_sent), result, spend))
     }
@@ -455,6 +468,12 @@ impl PrintWorker {
         let store = request.inbox.parent().ok_or("worker inbox has no store")?;
         let store = fs::canonicalize(store).map_err(|e| e.to_string())?;
         write_mcp_config(id, request, files)?;
+        if let Some(home) = dirs::home_dir() {
+            warn_if_err(
+                seed_cursor_mcp_auth(&home, &request.worktree),
+                "seeding Cursor MCP auth",
+            );
+        }
         let events = Events::default();
         let hooks = match mode {
             PermissionMode::Ask => Some(PrintHooks::start(id, request, &store, &events)?),

@@ -1,6 +1,7 @@
 use crate::acp_log::{drain_stderr, CappedLog};
 use crate::agent_pid::AgentPidFile;
 use crate::config::{configured_permission_mode, AppConfig};
+use crate::cursor_mcp_auth::seed_cursor_mcp_auth;
 use crate::cursor_owner::request_ids;
 use crate::cursor_owner::{
     claim_owner, now_secs, report_start_warning, sweep_owner, take_answer, write_file,
@@ -8,7 +9,7 @@ use crate::cursor_owner::{
 };
 use crate::subprocess::{exited_unreaped, signal_group, unregister_group};
 use crate::transport::stdio::{spawn_piped, stop_child, stop_groups};
-use crate::warn::warn;
+use crate::warn::{warn, warn_if_err};
 use crate::watches::locked;
 use crate::worker_changes::WorkerChanges;
 use crate::worker_events::{apply_effect, push_event, Events};
@@ -254,6 +255,9 @@ impl AcpWorker {
         let mut command = agy_settings::command(agent.command, permission_mode);
         command.current_dir(&cwd);
         if agent == CURSOR_AGENT {
+            if let Some(home) = dirs::home_dir() {
+                warn_if_err(seed_cursor_mcp_auth(&home, &cwd), "seeding Cursor MCP auth");
+            }
             let store = request.inbox.parent().ok_or("worker inbox has no store")?;
             command.envs([ralph_core::worker::inbox_env(
                 &fs::canonicalize(store).map_err(|e| e.to_string())?,

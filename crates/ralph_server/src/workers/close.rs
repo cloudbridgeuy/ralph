@@ -5,6 +5,7 @@ use super::{
 use crate::claude_cleanup::cleanup_worktree_leftovers;
 use crate::config::AppConfig;
 use crate::cursor_cleanup::cleanup_cursor_leftovers;
+use crate::cursor_mcp_auth::sync_cursor_mcp_auth_back;
 use crate::cursor_sweep::sweep_worker_server;
 use crate::git_probe::branch_exists;
 use crate::outcome_log;
@@ -194,6 +195,10 @@ impl Workers {
             dirs::home_dir()
                 .map(|home| {
                     sweep_worker_server(&home.join(".cursor/projects"), &real_worktree);
+                    warn_if_err(
+                        sync_cursor_mcp_auth_back(&home, &real_worktree, Some(&repo)),
+                        "syncing Cursor MCP auth",
+                    );
                     cleanup_cursor_leftovers(&home, &worktree, &real_worktree, porcelain.as_deref())
                 })
                 .unwrap_or_default()

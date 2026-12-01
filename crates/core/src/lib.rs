@@ -63,6 +63,7 @@ pub mod claude_leftovers;
 pub mod claude_md;
 pub mod code_frame;
 pub mod cursor_leftovers;
+pub mod cursor_mcp_auth;
 pub mod diff_command;
 pub mod directive;
 pub mod file_link;
