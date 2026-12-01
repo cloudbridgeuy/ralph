@@ -29,6 +29,7 @@ pub(crate) struct Active {
     pub(crate) watched: Option<OutcomeSlot>,
 }
 
+#[derive(Default)]
 pub(crate) struct Driven {
     pub(crate) active: Option<Active>,
     pub(crate) route: Option<Route>,
@@ -105,7 +106,7 @@ pub(crate) fn tick(send_it: &SendIt, active: &Active, ended: Ended) -> Ticked {
     send_it.tick(&active.driving, active.watched.as_ref(), ended)
 }
 
-pub(super) fn held_item(
+pub(crate) fn held_item(
     send_it: &SendIt,
     sending: &mut Option<Active>,
     id: InboxId,
@@ -135,7 +136,7 @@ pub(super) fn held_item(
     Ok(driven)
 }
 
-pub(super) fn brief_unread(
+pub(crate) fn brief_unread(
     send_it: &SendIt,
     sending: &mut Option<Active>,
     message: String,
@@ -303,13 +304,23 @@ pub(crate) fn took_over_at(send_it: &SendIt, active: &Active, show: Show) -> Dri
 }
 
 pub(super) fn worker_exited(send_it: &SendIt, active: &Active) -> Driven {
+    worker_exited_at(send_it, active, Show::Now(screen_columns()))
+}
+
+pub(crate) fn worker_exited_at(send_it: &SendIt, active: &Active, show: Show) -> Driven {
     let step = active.driving.progress.step + 1;
     stopped(
         send_it,
         StopReason::WorkerExited { step },
         &active.driving,
-        Show::Now(screen_columns()),
+        show,
     )
+}
+
+pub(crate) fn off_at(send_it: &SendIt, active: &Active, show: Show) -> Driven {
+    let driven = stopped(send_it, StopReason::Off, &active.driving, show);
+    send_it.off();
+    driven
 }
 
 pub(super) struct InboxTurn<'a> {

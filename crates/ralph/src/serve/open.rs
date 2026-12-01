@@ -1,4 +1,5 @@
 use super::clients::Clients;
+use super::send_it::RunControl;
 use super::sink::{inbox_sink, session_events, SocketSink};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless;
@@ -39,6 +40,7 @@ pub(super) struct OpenSession {
     store: PathBuf,
     pub(super) sink: Arc<SocketSink>,
     cancel: Mutex<CancelToken>,
+    run: Mutex<Option<RunControl>>,
     emit: Emit,
     watch_timeout: Duration,
     _claim: Option<ChatClaim>,
@@ -55,6 +57,14 @@ impl OpenSession {
             logged: &logged,
             sent: text,
         };
+        self.turn_call(&call, &renew(&self.cancel))
+    }
+
+    pub(super) fn turn_call(
+        &self,
+        call: &TurnCall,
+        cancel: &CancelToken,
+    ) -> Result<TurnOutcome, Box<dyn Error>> {
         let maintenance = self
             .maintenance
             .lock()
@@ -63,13 +73,32 @@ impl OpenSession {
             return Err("session is closed".into());
         }
         self.idle.store(false, Ordering::SeqCst);
-        let cancel = CancelToken::default();
-        *self.current_cancel() = cancel.clone();
         let mut ran = None;
         self.session
-            .around(&mut || ran = Some(self.session.turn(&call, &cancel)));
+            .around(&mut || ran = Some(self.session.turn(call, cancel)));
         self.idle.store(true, Ordering::SeqCst);
         ran.ok_or("snapshots did not run the turn")?
+    }
+
+    pub(super) fn begin_run(&self) -> RunControl {
+        let control = RunControl::default();
+        *self.current_cancel() = control.cancel.clone();
+        *self.running() = Some(control.clone());
+        control
+    }
+
+    pub(super) fn end_run(&self) {
+        *self.running() = None;
+    }
+
+    pub(super) fn set_idle(&self, idle: bool) {
+        self.idle.store(idle, Ordering::SeqCst);
+    }
+
+    fn running(&self) -> std::sync::MutexGuard<'_, Option<RunControl>> {
+        self.run
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(super) fn holding(mut self, claim: ChatClaim) -> Self {
@@ -105,6 +134,13 @@ impl OpenSession {
     }
 
     pub(super) fn send_it(&self, command: SendItCommand, at: &At) -> Result<Reply, String> {
+        if command == SendItCommand::Off {
+            if let Some(control) = self.running().clone() {
+                control.stop();
+                self.cancel();
+                return Ok(Reply::noted("send-it off: the run is ending."));
+            }
+        }
         send_it_gate(&command, self.idle.load(Ordering::SeqCst))?;
         Ok(self.reply(command, at, &mut NoQuestions))
     }
@@ -234,6 +270,7 @@ pub(super) fn open_session(
         store: store_dir.to_path_buf(),
         sink,
         cancel: Mutex::new(CancelToken::default()),
+        run: Mutex::new(None),
         emit,
         watch_timeout: settings.tuning.watch_timeout,
         _claim: None,

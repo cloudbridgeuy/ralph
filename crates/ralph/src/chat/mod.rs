@@ -8,7 +8,7 @@ mod corrupt_tests;
 mod diff;
 mod direct;
 mod editor;
-mod hold;
+pub(crate) mod hold;
 mod hold_progress;
 mod inbox;
 mod keys;

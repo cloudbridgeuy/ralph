@@ -18,7 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Held {
+pub(crate) enum Held {
     Item(InboxId),
     Ended,
     Left,
@@ -43,7 +43,11 @@ fn posted_mark(store: &Path, id: &WorkerId) -> bool {
     })
 }
 
-fn check_inbox(monitor: &Monitor, filter: &HoldFilter, status: &Status) -> io::Result<HoldCheck> {
+pub(crate) fn check_inbox(
+    monitor: &Monitor,
+    filter: &HoldFilter,
+    status: &Status,
+) -> io::Result<HoldCheck> {
     let posted = posted_exits(monitor, status);
     let ledger = monitor.inbox.ledger()?;
     Ok(hold_check(filter, ledger.entries(), status, &posted))
