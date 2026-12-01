@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ralph_core::chat_socket::check_socket_path;
 
+use crate::chat::session::PeerUid;
 use crate::wire::store::{current_uid, ensure_store_root};
 
 pub struct ServeSocket {
@@ -48,17 +49,18 @@ impl ServeSocket {
         })
     }
 
-    pub fn accept(&self) -> io::Result<Option<UnixStream>> {
+    pub fn accept(&self) -> io::Result<Option<(UnixStream, PeerUid)>> {
         let stream = match self.listener.accept() {
             Ok((stream, _)) => stream,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
             Err(e) => return Err(e),
         };
         stream.set_nonblocking(false)?;
-        if peer_uid(&stream)? != self.uid {
+        let peer = peer_uid(&stream)?;
+        if peer != self.uid {
             return Ok(None);
         }
-        Ok(Some(stream))
+        Ok(Some((stream, PeerUid(peer))))
     }
 }
 
@@ -202,6 +204,25 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(accepted.is_some());
+    }
+
+    #[test]
+    fn accept_hands_over_the_peer_uid_it_checked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = store_root(&tmp);
+        let socket = paths(&root);
+        let bound = ServeSocket::bind(&root, &socket).unwrap();
+        let _client = UnixStream::connect(&socket).unwrap();
+        let mut accepted = None;
+        for _ in 0..50 {
+            accepted = bound.accept().unwrap();
+            if accepted.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (_stream, peer) = accepted.unwrap();
+        assert_eq!(peer, PeerUid(current_uid()));
     }
 
     #[test]

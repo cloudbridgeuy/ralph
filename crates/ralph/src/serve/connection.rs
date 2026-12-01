@@ -1,5 +1,6 @@
 use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::clients::{write_frame, Writer};
+use super::send_it::Shown;
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::open::prepare_open;
 use crate::chat::thread::thread_workers;
@@ -15,6 +16,7 @@ use ralph_core::worker::HANDOFF_TIMEOUT;
 use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply, ClientMsg, ServerMsg, ThreadRequest,
 };
+use ralph_server::chat::session::PeerUid;
 use ralph_server::warn::warn;
 use ralph_server::workers::answer_permission as answer_worker_permission;
 use std::cell::RefCell;
@@ -57,13 +59,19 @@ enum Action {
     Refuse(String),
 }
 
-pub(super) fn handle(stream: UnixStream, host: &Host) -> std::io::Result<()> {
+struct Link<'a> {
+    wire: Wire<'a>,
+    shown: &'a mut Shown,
+    peer: PeerUid,
+}
+
+pub(super) fn handle(stream: UnixStream, peer: PeerUid, host: &Host) -> std::io::Result<()> {
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let reader = BufReader::new(stream.try_clone()?);
     let writer: Writer = Arc::new(Mutex::new(stream));
     let mut client = None;
-    let result = converse(reader, &writer, host, &mut client);
+    let result = converse(reader, &writer, host, &mut client, peer);
     if let Some(client) = client {
         host.clients.detach(client);
     }
@@ -75,8 +83,10 @@ fn converse(
     writer: &Writer,
     host: &Host,
     client: &mut Option<u64>,
+    peer: PeerUid,
 ) -> std::io::Result<()> {
     let mut greeted = false;
+    let mut shown = Shown::default();
     let mut attached = SessionKey::Main;
     while let Some(line) = read_frame(&mut reader)? {
         let frame = decode_frame::<ClientMsg>(line.trim_end());
@@ -112,12 +122,16 @@ fn converse(
                 command,
                 width,
             } => {
-                let mut wire = Wire {
-                    id,
-                    reader: &mut reader,
-                    writer,
+                let mut link = Link {
+                    wire: Wire {
+                        id,
+                        reader: &mut reader,
+                        writer,
+                    },
+                    shown: &mut shown,
+                    peer,
                 };
-                let (reply, effects) = send_it(host, &key, command, width, &mut wire);
+                let (reply, effects) = send_it(host, &key, command, width, &mut link);
                 after = effects;
                 reply
             }
@@ -175,19 +189,22 @@ fn send_it(
     key: &SessionKey,
     command: SendItCommand,
     width: usize,
-    wire: &mut Wire,
+    link: &mut Link,
 ) -> (ServerMsg, Vec<Effect>) {
     if takes_slot(&command) {
         return slot(host, key, |key| {
-            run_send_it(host, key, command, width, wire)
+            run_send_it(host, key, command, width, link)
         });
     }
-    let reply = host.sessions.get(key).map_or_else(
-        || ServerMsg::Error {
-            message: format!("{key} is not open"),
-        },
-        |open| open.send_it(command, width),
-    );
+    let Some(open) = host.sessions.get(key) else {
+        let message = format!("{key} is not open");
+        return (ServerMsg::Error { message }, Vec::new());
+    };
+    let at = link.shown.at(key, width, link.peer);
+    let reply = match open.send_it(command, &at) {
+        Ok(reply) => link.shown.reply(key, reply),
+        Err(message) => ServerMsg::Error { message },
+    };
     (reply, Vec::new())
 }
 
@@ -200,24 +217,26 @@ fn run_send_it(
     key: &SessionKey,
     command: SendItCommand,
     width: usize,
-    wire: &mut Wire,
+    link: &mut Link,
 ) -> Result<ServerMsg, String> {
     let open = host
         .sessions
         .get(key)
         .ok_or_else(|| format!("{key} is not open"))?;
+    let Link { wire, shown, peer } = link;
     open.sink.bind(wire.id, Arc::clone(wire.writer));
-    let reply = asking(&open, wire, |ask| open.reply(command, width, ask))
+    let at = shown.at(key, width, *peer);
+    let reply = asking(&open, wire, |ask| open.reply(command, &at, ask))
         .ok_or_else(|| "the connection is not usable".to_string());
     let ended = reply.and_then(|reply| match reply.proposal {
-        None => Ok(ServerMsg::Screen(reply.screen.into())),
+        None => Ok(shown.reply(key, reply)),
         Some(proposal) => {
             let outcome = open.turn(&proposal.sent);
             if asks_after(&outcome) {
                 ask_proposed(&open, wire);
             }
             outcome
-                .map(|_| open.proposed(proposal, width))
+                .map(|_| shown.screen(key, open.proposed(proposal, width)))
                 .map_err(|e| e.to_string())
         }
     });

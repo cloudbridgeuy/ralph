@@ -16,15 +16,15 @@ use ralph_server::chat::fork::open_fork;
 use ralph_server::chat::host::{spawn_session_host, HostGuard};
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::schedule::approve_proposed as approve;
+use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{status_frame, ServerMsg};
-use ralph_server::chat::session::{At, Emit, PeerUid, Proposal, Reply, Session};
+use ralph_server::chat::session::{At, Emit, Proposal, Reply, Session};
 use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::effective_grants;
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::warn;
 use ralph_server::watches::CloseGuard;
-use ralph_server::wire::store::current_uid;
 use ralph_server::workers::headless::HeadlessShutdown;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -104,25 +104,17 @@ impl OpenSession {
         status_frame(&self.session.status(), self.session.turns())
     }
 
-    pub(super) fn send_it(&self, command: SendItCommand, width: usize) -> ServerMsg {
-        if let Err(message) = send_it_gate(&command, self.idle.load(Ordering::SeqCst)) {
-            return ServerMsg::Error { message };
-        }
-        ServerMsg::Screen(self.reply(command, width, &mut NoQuestions).screen.into())
+    pub(super) fn send_it(&self, command: SendItCommand, at: &At) -> Result<Reply, String> {
+        send_it_gate(&command, self.idle.load(Ordering::SeqCst))?;
+        Ok(self.reply(command, at, &mut NoQuestions))
     }
 
-    pub(super) fn reply(&self, command: SendItCommand, width: usize, ask: &mut dyn Ask) -> Reply {
-        let at = At {
-            shown_plan: None,
-            typed_at_prompt: true,
-            width,
-            peer_uid: PeerUid(current_uid()),
-        };
-        self.session.send_it(command, &at, ask)
+    pub(super) fn reply(&self, command: SendItCommand, at: &At, ask: &mut dyn Ask) -> Reply {
+        self.session.send_it(command, at, ask)
     }
 
-    pub(super) fn proposed(&self, proposal: Proposal, width: usize) -> ServerMsg {
-        ServerMsg::Screen(self.session.proposed(proposal, width).into())
+    pub(super) fn proposed(&self, proposal: Proposal, width: usize) -> Screen {
+        self.session.proposed(proposal, width)
     }
 
     pub(super) fn end(&self) {
