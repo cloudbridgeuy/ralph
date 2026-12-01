@@ -385,7 +385,9 @@ fn drain_some_takes_only_that_position() {
         );
         inbox.post(&report, seq).unwrap();
     }
-    let taken = inbox.drain(Selection::At("2".parse().unwrap())).unwrap();
+    let taken = inbox
+        .drain(Selection::One(Pick::At("2".parse().unwrap())))
+        .unwrap();
     assert_eq!(taken[0].text, "two");
     assert_eq!(inbox.peek().unwrap().len(), 1);
 }

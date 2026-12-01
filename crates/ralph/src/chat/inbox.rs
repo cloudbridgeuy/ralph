@@ -3,7 +3,7 @@ use crate::markdown::MarkdownTheme;
 use crate::render::{render_markdown, RenderContext};
 use crate::ui_theme::UiColors;
 use ralph_core::chat_status::INBOX_USAGE;
-use ralph_core::inbox::{self, Position, Selection, UnreadTurn};
+use ralph_core::inbox::{self, Pick, Position, Selection, UnreadTurn};
 use ralph_core::worker::Report;
 use ralph_server::chat::scheduled_reports::ScheduledReports;
 use ralph_server::worker_mcp::Inbox;
@@ -51,7 +51,7 @@ pub fn peek(
     width: usize,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    match inbox.ledger()?.get(position) {
+    match inbox.ledger()?.find(Pick::At(position)) {
         Some(e) => writeln!(out, "{}", render_report(&e.report, display, width)),
         None => writeln!(out, "No report {position}. /inbox list shows the queue."),
     }
@@ -62,7 +62,7 @@ pub fn drop_report(
     inbox: &Inbox,
     position: Position,
 ) -> io::Result<String> {
-    Ok(match scheduled.drop_report(inbox, position)? {
+    Ok(match scheduled.drop_report(inbox, Pick::At(position))? {
         Some(_) => format!("Dropped report {position}."),
         None => format!("No report {position}. /inbox list shows the queue."),
     })

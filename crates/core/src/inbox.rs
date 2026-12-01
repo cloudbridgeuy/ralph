@@ -282,12 +282,16 @@ impl Ledger {
         &self.entries
     }
 
-    pub fn get(&self, position: Position) -> Option<&Entry> {
-        self.entries.get(position.index())
+    pub fn find(&self, pick: Pick) -> Option<&Entry> {
+        match pick {
+            Pick::At(position) => self.entries.get(position.index()),
+            Pick::Id(id) => self.entries.iter().find(|entry| entry.id == id),
+        }
     }
 
-    pub fn remove(&mut self, position: Position) -> Option<Entry> {
-        (position.index() < self.entries.len()).then(|| self.entries.remove(position.index()))
+    pub fn remove(&mut self, id: InboxId) -> Option<Entry> {
+        let index = self.entries.iter().position(|entry| entry.id == id)?;
+        Some(self.entries.remove(index))
     }
 
     pub fn reports(&self) -> Vec<Report> {
@@ -312,12 +316,14 @@ impl Ledger {
     }
 
     pub fn take(&mut self, selection: Selection) -> Vec<Report> {
-        let position = match selection {
+        let pick = match selection {
             Selection::All => return self.entries.drain(..).map(|e| e.report).collect(),
-            Selection::Next => Position::FIRST,
-            Selection::At(position) => position,
+            Selection::Next => Pick::At(Position::FIRST),
+            Selection::One(pick) => pick,
         };
-        self.remove(position)
+        self.find(pick)
+            .map(|e| e.id)
+            .and_then(|id| self.remove(id))
             .map(|e| e.report)
             .into_iter()
             .collect()
@@ -325,10 +331,16 @@ impl Ledger {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    At(Position),
+    Id(InboxId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
     All,
     Next,
-    At(Position),
+    One(Pick),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,8 +352,10 @@ pub struct UnreadTurn {
 pub fn unread_turn(selection: Selection, reports: &[Report]) -> Result<UnreadTurn, String> {
     if reports.is_empty() {
         return Err(match selection {
-            Selection::All | Selection::Next => "No unread reports.".to_string(),
-            Selection::At(position) => {
+            Selection::All | Selection::Next | Selection::One(Pick::Id(_)) => {
+                "No unread reports.".to_string()
+            }
+            Selection::One(Pick::At(position)) => {
                 format!("No report {position}. /inbox list shows the queue.")
             }
         });
@@ -581,11 +595,11 @@ mod tests {
     }
 
     #[test]
-    fn get_finds_by_position_and_removes_nothing() {
+    fn find_by_position_removes_nothing() {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![arrival("a"), arrival("b")]);
-        assert_eq!(ledger.get(pos(2)).unwrap().source, name("b"));
-        assert!(ledger.get(pos(3)).is_none());
+        assert_eq!(ledger.find(Pick::At(pos(2))).unwrap().source, name("b"));
+        assert!(ledger.find(Pick::At(pos(3))).is_none());
         assert_eq!(ledger.reports().len(), 2);
         assert_eq!(sources(&ledger), ["a", "b"]);
     }
@@ -594,9 +608,26 @@ mod tests {
     fn remove_shifts_later_positions() {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![arrival("a"), arrival("b"), arrival("c")]);
-        assert_eq!(ledger.remove(pos(2)).unwrap().source, name("b"));
-        assert!(ledger.remove(pos(3)).is_none());
-        assert_eq!(ledger.get(pos(2)).unwrap().source, name("c"));
+        let second = ledger.entries[1].id;
+        assert_eq!(ledger.remove(second).unwrap().source, name("b"));
+        assert!(ledger.remove(second).is_none());
+        assert_eq!(ledger.find(Pick::At(pos(2))).unwrap().source, name("c"));
+    }
+
+    #[test]
+    fn a_number_and_an_id_pick_the_same_report() {
+        let mut ledger = Ledger::default();
+        ledger.ingest([arrival("a"), arrival("b"), arrival("c")]);
+        ledger.take(Selection::Next);
+        let by_number = ledger.find(Pick::At(pos(1))).unwrap().clone();
+        assert_eq!(by_number.source, name("b"));
+        assert_eq!(ledger.find(Pick::Id(by_number.id)), Some(&by_number));
+        assert_eq!(
+            ledger.take(Selection::One(Pick::Id(by_number.id))),
+            [by_number.report]
+        );
+        assert!(ledger.find(Pick::Id(by_number.id)).is_none());
+        assert_eq!(sources(&ledger), ["c"]);
     }
 
     #[test]
@@ -611,7 +642,7 @@ mod tests {
         assert_eq!(texts, ["a", "b"]);
         assert!(ledger.entries().is_empty());
         ledger.ingest(vec![arrival("c")]);
-        assert_eq!(ledger.get(pos(1)).unwrap().source, name("c"));
+        assert_eq!(ledger.find(Pick::At(pos(1))).unwrap().source, name("c"));
     }
 
     #[test]
@@ -619,20 +650,20 @@ mod tests {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![arrival("a"), arrival("b"), arrival("c")]);
         let texts: Vec<_> = ledger
-            .take(Selection::At(pos(2)))
+            .take(Selection::One(Pick::At(pos(2))))
             .into_iter()
             .map(|r| r.text)
             .collect();
         assert_eq!(texts, ["b"]);
         assert_eq!(sources(&ledger), ["a", "c"]);
-        assert_eq!(ledger.get(pos(2)).unwrap().source, name("c"));
+        assert_eq!(ledger.find(Pick::At(pos(2))).unwrap().source, name("c"));
     }
 
     #[test]
     fn take_missing_position_returns_nothing_and_keeps_the_queue() {
         let mut ledger = Ledger::default();
         ledger.ingest(vec![arrival("a")]);
-        assert!(ledger.take(Selection::At(pos(2))).is_empty());
+        assert!(ledger.take(Selection::One(Pick::At(pos(2)))).is_empty());
         assert_eq!(sources(&ledger), ["a"]);
     }
 
@@ -656,7 +687,7 @@ mod tests {
         assert_eq!(err(Selection::All), "No unread reports.");
         assert_eq!(err(Selection::Next), "No unread reports.");
         assert_eq!(
-            err(Selection::At(pos(3))),
+            err(Selection::One(Pick::At(pos(3)))),
             "No report 3. /inbox list shows the queue."
         );
     }

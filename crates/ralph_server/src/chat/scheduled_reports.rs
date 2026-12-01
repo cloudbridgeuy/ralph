@@ -1,6 +1,6 @@
 use crate::watches::locked;
 use crate::worker_mcp::{Dropped, Inbox};
-use ralph_core::inbox::{Entry, Position};
+use ralph_core::inbox::{Entry, Pick};
 use ralph_core::schedule_worker::new_scheduled_reports;
 use ralph_core::worker::{Report, WorkerId};
 use std::io;
@@ -20,9 +20,9 @@ impl ScheduledReports {
         Ok(reports)
     }
 
-    pub fn drop_report(&self, inbox: &Inbox, position: Position) -> io::Result<Option<Entry>> {
+    pub fn drop_report(&self, inbox: &Inbox, pick: Pick) -> io::Result<Option<Entry>> {
         let mut known = locked(&self.0);
-        let dropped = inbox.drop_report(position)?;
+        let dropped = inbox.drop_report(pick)?;
         if let Some(entry) = &dropped {
             record(&mut known, std::slice::from_ref(&entry.report));
         }
@@ -92,7 +92,9 @@ mod tests {
         let done = done_report();
         inbox.post(&done, 0).unwrap();
         let scheduled = ScheduledReports::default();
-        scheduled.drop_report(&inbox, "1".parse().unwrap()).unwrap();
+        scheduled
+            .drop_report(&inbox, Pick::At("1".parse().unwrap()))
+            .unwrap();
         assert_eq!(scheduled.snapshot(), [done]);
     }
 

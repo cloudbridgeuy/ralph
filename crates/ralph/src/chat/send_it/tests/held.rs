@@ -58,7 +58,7 @@ pub(in crate::chat) fn monitor(dir: &Path) -> Monitor {
 }
 
 fn reads_inbox(route: Option<Route>) -> bool {
-    matches!(route, Some(Route::ReadInbox(Selection::At(position))) if position == Position::FIRST)
+    matches!(route, Some(Route::ReadInbox(Selection::One(Pick::At(position)))) if position == Position::FIRST)
 }
 
 fn with_outcome(active: &Active, outcome: WatchOutcome) -> Active {

@@ -1,5 +1,5 @@
 use ralph_core::inbox::{
-    decode_message, drop_log_line, Arrival, ArrivalName, DecodeError, Entry, Ledger, Position,
+    decode_message, drop_log_line, Arrival, ArrivalName, DecodeError, Entry, Ledger, Pick,
     Selection,
 };
 use ralph_core::mcp::tool_result;
@@ -346,14 +346,14 @@ impl Inbox {
         })
     }
 
-    pub fn drop_report(&self, position: Position) -> io::Result<Option<Entry>> {
+    pub fn drop_report(&self, pick: Pick) -> io::Result<Option<Entry>> {
         let log = self.dir.with_file_name(DROP_LOG);
-        self.sync(|ledger| match ledger.get(position).cloned() {
+        self.sync(|ledger| match ledger.find(pick).cloned() {
             None => (Ok(None), LedgerChange::Unchanged),
             Some(entry) => match append_line(&log, &drop_log_line(&entry, chrono::Utc::now())) {
                 Err(e) => (Err(e), LedgerChange::Unchanged),
                 Ok(()) => {
-                    ledger.remove(position);
+                    ledger.remove(entry.id);
                     (Ok(Some(entry)), LedgerChange::Changed)
                 }
             },

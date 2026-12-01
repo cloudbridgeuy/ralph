@@ -405,7 +405,7 @@ fn route_input_decides_from_line_and_unread() {
     );
     assert_eq!(
         route_input("/inbox 2", 0, &EmptySubmit::Inbox, &BTreeSet::new()),
-        Route::ReadInbox(Selection::At("2".parse().unwrap()))
+        Route::ReadInbox(Selection::One(Pick::At("2".parse().unwrap())))
     );
     assert_eq!(
         route_input("", 0, &EmptySubmit::Inbox, &BTreeSet::new()),
