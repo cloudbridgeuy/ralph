@@ -1,3 +1,4 @@
+use super::send_it::prefill_commands;
 use crate::chat::editor::open_in_editor;
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
@@ -12,7 +13,6 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::AnswerArgs;
 use ralph_core::chat_draft::editor_argv;
 use ralph_core::chat_memory::Trigger;
-use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
 use ralph_core::chat_switch::SwitchTarget;
 use ralph_core::chat_thread_cmd::ThreadOp;
@@ -26,12 +26,10 @@ use ralph_core::worker::{blocked_notice, Attention, Report, ReportKind, Sender};
 use ralph_server::backoff::wait_unless;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::{SessionPort, TurnCall};
-use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, AskKind, AskReply, ClientMsg, ServerMsg, ThreadCmd, WireReport,
     WireScreen, VERSION,
 };
-use ralph_server::chat::session::{At, Proposal, Reply};
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::warn::{notice, warn_if_err};
 use reedline::{DefaultPrompt, Reedline, Signal};
@@ -56,6 +54,7 @@ enum Step {
     Render(TurnEvent),
     Finished,
     Screen(WireScreen),
+    Prefill(String),
     Failed(String),
     Push(Push),
     Question(String),
@@ -81,6 +80,7 @@ fn on_frame(msg: ServerMsg) -> Step {
             ask: AskKind::Edit { path },
         } => Step::Edit(path),
         ServerMsg::Screen(screen) => Step::Screen(screen),
+        ServerMsg::Prefill { line } => Step::Prefill(line),
         _ => read_push(&msg).map_or(Step::Ignored, Step::Push),
     }
 }
@@ -483,6 +483,7 @@ struct RemoteSession {
     stdout_is_tty: bool,
     alert: AlertConfig,
     editor: Vec<String>,
+    prefill: RefCell<Option<String>>,
 }
 
 impl RemoteSession {
@@ -501,6 +502,7 @@ impl RemoteSession {
             sink,
             stdout_is_tty: io::stdout().is_terminal(),
             alert,
+            prefill: RefCell::new(None),
             editor: editor_argv(
                 None,
                 std::env::var("VISUAL").ok().as_deref(),
@@ -650,6 +652,7 @@ impl RemoteSession {
                     return Ok(Some(None));
                 }
                 Step::Screen(screen) => return Ok(Some(Some(screen))),
+                Step::Prefill(line) => *self.prefill.borrow_mut() = Some(line),
                 Step::Failed(message) => return Err(Refused(message).into()),
                 Step::Push(push) => self.show(push),
                 Step::Question(prompt) => {
@@ -777,14 +780,6 @@ impl SessionPort for RemoteSession {
             None => TurnOutcome::Exit,
             Some(_) => TurnOutcome::Replied,
         })
-    }
-
-    fn send_it(&self, _command: SendItCommand, _at: &At, _ask: &mut dyn Ask) -> Reply {
-        Reply::plain("/send-it is not served over --connect")
-    }
-
-    fn proposed(&self, _proposal: Proposal, _width: usize) -> Screen {
-        Screen::text("")
     }
 
     fn set_phase(&self, _phase: Phase) {}
@@ -960,7 +955,13 @@ pub(super) fn run(socket: &Path, alert: AlertConfig) -> Result<Departure, Box<dy
     let mut editor = Reedline::create().with_break_signal(Arc::clone(&break_flag));
     let prompt = DefaultPrompt::default();
     let mut departure = Departure::Restart;
-    while let Some(sig) = read_prompt_until(|| editor.read_line(&prompt), signal::is_terminated)? {
+    while let Some(sig) = read_prompt_until(
+        || {
+            editor.run_edit_commands(&prefill_commands(remote.prefill.take().as_deref()));
+            editor.read_line(&prompt)
+        },
+        signal::is_terminated,
+    )? {
         match prompt_step(sig, signal::is_terminated()) {
             PromptStep::Send(line) => {
                 if let Some(how) = deliver(&remote, &line)? {

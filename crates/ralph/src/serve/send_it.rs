@@ -140,13 +140,13 @@ pub(super) trait RunHost {
     fn hold(&mut self, active: Active, filter: HoldFilter) -> Driven;
 }
 
-pub(super) fn drive(host: &mut impl RunHost, first: Driven) -> Option<String> {
+pub(super) fn drive(host: &mut impl RunHost, first: Driven) -> Driven {
     let mut driven = first;
     loop {
         driven = match (driven.active.take(), driven.route.take()) {
             (Some(active), Some(Route::Send(line))) => host.turn(active, line),
             (Some(active), Some(Route::Hold(filter))) => host.hold(active, filter),
-            _ => return driven.block,
+            _ => return driven,
         };
     }
 }
@@ -287,7 +287,12 @@ impl RunHost for Live<'_, '_> {
     }
 }
 
-pub(super) fn run(open: &OpenSession, started: Ticked, wire: &mut Wire, width: usize) -> String {
+pub(super) fn run(
+    open: &OpenSession,
+    started: Ticked,
+    wire: &mut Wire,
+    width: usize,
+) -> (String, Option<String>) {
     let show = Show::Later(width);
     let first = dispatch_at(&open.session.send_it, started, &open.session.core, show);
     let control = open.begin_run();
@@ -299,7 +304,10 @@ pub(super) fn run(open: &OpenSession, started: Ticked, wire: &mut Wire, width: u
     };
     let ended = drive(&mut live, first);
     open.end_run();
-    ended.unwrap_or_else(|| RUN_ENDED.to_string())
+    (
+        ended.block.unwrap_or_else(|| RUN_ENDED.to_string()),
+        ended.prefill,
+    )
 }
 
 #[cfg(test)]
@@ -480,7 +488,7 @@ mod tests {
             prefill: None,
             block: None,
         };
-        assert_eq!(drive(&mut host, first), Some("done".to_string()));
+        assert_eq!(drive(&mut host, first).block, Some("done".to_string()));
         assert_eq!(host.turns, 3);
     }
 
@@ -500,7 +508,7 @@ mod tests {
             prefill: None,
             block: None,
         };
-        assert_eq!(drive(&mut host, first), Some("held".to_string()));
+        assert_eq!(drive(&mut host, first).block, Some("held".to_string()));
         assert_eq!(host.turns, 0);
     }
 

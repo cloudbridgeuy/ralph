@@ -1,4 +1,5 @@
 use super::*;
+use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::inbox_alert::UnknownFocus;
 use ralph_core::program_status::{Report, State};
 use ralph_core::stream::blocks::{
@@ -52,6 +53,14 @@ fn on_a_terminal_every_block_stays() {
     let mut blocks = vec![kept_block()];
     blocks.extend(bash_blocks());
     assert_eq!(remote_blocks(blocks.clone(), true), blocks);
+}
+
+#[test]
+fn a_prefill_frame_fills_the_next_prompt_line() {
+    let step = on_frame(ServerMsg::Prefill {
+        line: "/send-it go".into(),
+    });
+    assert_eq!(step, Step::Prefill("/send-it go".into()));
 }
 
 #[test]
@@ -420,6 +429,7 @@ fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
             terminal_status: None,
         },
         editor: Vec::new(),
+        prefill: RefCell::new(None),
     };
     (session, server)
 }

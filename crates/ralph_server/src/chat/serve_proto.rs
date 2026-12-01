@@ -202,6 +202,9 @@ pub enum ServerMsg {
     },
     TurnDone,
     Screen(WireScreen),
+    Prefill {
+        line: String,
+    },
     Done {
         message: String,
     },

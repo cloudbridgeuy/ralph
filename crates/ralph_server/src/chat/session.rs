@@ -313,16 +313,8 @@ impl Session {
     }
 }
 
-impl SessionPort for Session {
-    fn around(&self, run: &mut dyn FnMut()) {
-        self.snapshots.around(run);
-    }
-
-    fn turn(&self, call: &TurnCall, cancel: &CancelToken) -> Result<TurnOutcome, Box<dyn Error>> {
-        self.turn.run(call.trigger, call.logged, call.sent, cancel)
-    }
-
-    fn send_it(&self, command: SendItCommand, at: &At, ask: &mut dyn Ask) -> Reply {
+impl Session {
+    pub fn send_it(&self, command: SendItCommand, at: &At, ask: &mut dyn Ask) -> Reply {
         match command {
             SendItCommand::Propose(text) => {
                 if let Some((ticket, name)) = self.send_it.template_use(&text) {
@@ -366,8 +358,18 @@ impl SessionPort for Session {
         }
     }
 
-    fn proposed(&self, proposal: Proposal, width: usize) -> Screen {
+    pub fn proposed(&self, proposal: Proposal, width: usize) -> Screen {
         self.send_it.proposed(proposal.before, width)
+    }
+}
+
+impl SessionPort for Session {
+    fn around(&self, run: &mut dyn FnMut()) {
+        self.snapshots.around(run);
+    }
+
+    fn turn(&self, call: &TurnCall, cancel: &CancelToken) -> Result<TurnOutcome, Box<dyn Error>> {
+        self.turn.run(call.trigger, call.logged, call.sent, cancel)
     }
 
     fn set_phase(&self, phase: Phase) {

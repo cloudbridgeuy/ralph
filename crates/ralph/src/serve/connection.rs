@@ -19,7 +19,7 @@ use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply, ClientMsg, ServerMsg, ThreadRequest,
 };
 use ralph_server::chat::session::PeerUid;
-use ralph_server::warn::warn;
+use ralph_server::warn::{warn, warn_if_err};
 use ralph_server::workers::answer_permission as answer_worker_permission;
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read};
@@ -262,7 +262,13 @@ fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -
     };
     open.sink.bind(wire.id, Arc::clone(wire.writer));
     open.session.send_it.show(&reply.screen.text);
-    let ended = run(open, started, wire, width);
+    let (ended, prefill) = run(open, started, wire, width);
+    if let Some(line) = prefill {
+        warn_if_err(
+            write_frame(wire.writer, wire.id, &ServerMsg::Prefill { line }),
+            "Failed to send the prefill frame",
+        );
+    }
     open.sink.unbind();
     ServerMsg::Screen(Screen::text(ended).into())
 }
