@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat_send_it::{run_end_prefill, Next as SendItNext, StopReason};
 use crate::chat_status::{ScheduleState, WatchState, WorkerActivity, WorkerState};
-use crate::inbox::{ArrivalName, Entry};
+use crate::inbox::{ArrivalName, Entry, InboxId};
 use crate::worker::{Report, ReportKind, ReportStatus};
 use crate::workers_view::RowState;
 use serde_json::json;
@@ -284,6 +284,7 @@ fn a_schedule_target_holds_and_matches_the_task_reports() {
     };
     for worker in ["schedule:nightly", "sched-nightly"] {
         let entry = Entry {
+            id: InboxId::FIRST,
             source: ArrivalName::from_path(Path::new("s")).unwrap(),
             report: Report {
                 from: crate::worker::Sender::parse(worker).unwrap(),

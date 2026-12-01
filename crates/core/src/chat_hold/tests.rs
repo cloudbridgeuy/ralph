@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat_status::{ScheduleState, Status, WatchState, WorkerActivity, WorkerState};
-use crate::inbox::ArrivalName;
+use crate::inbox::{ArrivalName, InboxId};
 use crate::worker::{Report, ReportKind, ReportStatus};
 use crate::workers_view::RowState;
 use std::path::Path;
@@ -15,6 +15,7 @@ fn arrival_name(worker: &str) -> ArrivalName {
 
 fn entry(worker: &str) -> Entry {
     Entry {
+        id: InboxId::FIRST,
         source: arrival_name(worker),
         report: Report {
             from: crate::worker::Sender::parse(worker).unwrap(),
@@ -28,6 +29,7 @@ fn entry(worker: &str) -> Entry {
 fn close_entry(thread: &str) -> Entry {
     let worker = format!("thread:{thread}");
     Entry {
+        id: InboxId::FIRST,
         source: arrival_name(&worker),
         report: Report::thread_closed(
             &crate::chat_thread::ThreadName::parse(thread).unwrap(),

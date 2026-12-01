@@ -2,8 +2,9 @@ use crate::chat_thread_auto::is_close_report;
 use crate::worker::{chat_message, Report};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::str::FromStr;
 
@@ -53,8 +54,26 @@ pub struct Arrival {
     pub report: Report,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct InboxId(NonZeroU64);
+
+impl InboxId {
+    pub const FIRST: Self = Self(NonZeroU64::MIN);
+
+    fn stored(raw: &serde_json::Value) -> Option<Self> {
+        let raw = u32::try_from(raw.as_u64()?).ok()?;
+        NonZeroU64::new(u64::from(raw)).map(Self)
+    }
+
+    fn after(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
+    pub id: InboxId,
     pub source: ArrivalName,
     pub report: Report,
 }
@@ -109,9 +128,19 @@ impl fmt::Display for Skipped {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Ledger {
+    next_id: InboxId,
     entries: Vec<Entry>,
+}
+
+impl Default for Ledger {
+    fn default() -> Self {
+        Self {
+            next_id: InboxId::FIRST,
+            entries: Vec::new(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -142,9 +171,11 @@ impl Ledger {
                 );
             }
         };
-        let items = match value {
+        let (stored_next, items) = match value {
             serde_json::Value::Object(mut map) => match map.remove("entries") {
-                Some(serde_json::Value::Array(items)) => items,
+                Some(serde_json::Value::Array(items)) => {
+                    (map.get("next_id").and_then(InboxId::stored), items)
+                }
                 Some(_) => {
                     return (
                         Self::default(),
@@ -181,19 +212,17 @@ impl Ledger {
                 );
             }
         };
-        let mut entries = Vec::new();
+        let mut loaded = Vec::new();
         let mut skipped = Vec::new();
         for (index, raw) in items.into_iter().enumerate() {
             let source = raw
                 .get("source")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string);
+            let id = raw.get("id").and_then(InboxId::stored);
             match serde_json::from_value::<StoredEntry>(raw) {
                 Ok(entry) if entry.read => {}
-                Ok(entry) => entries.push(Entry {
-                    source: entry.source,
-                    report: entry.report,
-                }),
+                Ok(entry) => loaded.push((id, entry)),
                 Err(error) => skipped.push(Skipped {
                     index: Some(index),
                     source,
@@ -201,17 +230,50 @@ impl Ledger {
                 }),
             }
         }
-        (Self { entries }, skipped)
+        (Self::numbered(stored_next, loaded), skipped)
+    }
+
+    fn numbered(stored_next: Option<InboxId>, loaded: Vec<(Option<InboxId>, StoredEntry)>) -> Self {
+        let past_largest = loaded.iter().filter_map(|(id, _)| *id).max();
+        let mut ledger = Self {
+            next_id: stored_next
+                .max(past_largest.map(InboxId::after))
+                .unwrap_or(InboxId::FIRST),
+            entries: Vec::new(),
+        };
+        let mut taken = BTreeSet::new();
+        for (stored, entry) in loaded {
+            let id = stored
+                .filter(|id| taken.insert(*id))
+                .unwrap_or_else(|| ledger.claim_id());
+            ledger.entries.push(Entry {
+                id,
+                source: entry.source,
+                report: entry.report,
+            });
+        }
+        ledger
+    }
+
+    fn claim_id(&mut self) -> InboxId {
+        let id = self.next_id;
+        self.next_id = id.after();
+        id
     }
 
     pub fn ingest(&mut self, arrivals: impl IntoIterator<Item = Arrival>) {
         for Arrival { name, report } in arrivals {
-            let entry = Entry {
-                source: name,
-                report,
-            };
-            if !self.entries.contains(&entry) {
-                self.entries.push(entry);
+            let known = self
+                .entries
+                .iter()
+                .any(|entry| entry.source == name && entry.report == report);
+            if !known {
+                let id = self.claim_id();
+                self.entries.push(Entry {
+                    id,
+                    source: name,
+                    report,
+                });
             }
         }
     }
@@ -356,6 +418,9 @@ mod tests {
     use super::*;
     use crate::worker::ReportStatus;
     use crate::worker::WorkerId;
+    use ids::{numbering, saved_ids};
+
+    mod ids;
 
     fn name(source: &str) -> ArrivalName {
         ArrivalName::from_path(Path::new(source)).unwrap()
@@ -390,6 +455,7 @@ mod tests {
 
     fn entry(worker: &str, at: &str) -> Entry {
         Entry {
+            id: InboxId::FIRST,
             source: name(worker),
             report: Report::from_worker(
                 &WorkerId::parse(worker).unwrap(),
@@ -618,6 +684,7 @@ mod tests {
         let (ledger, skipped) = Ledger::decode(&serde_json::to_vec(&old).unwrap());
         assert!(skipped.is_empty());
         assert_eq!(sources(&ledger), ["b", "c"]);
+        assert_eq!(saved_ids(&ledger), numbering(4, &[2, 3]));
     }
 
     #[test]
@@ -630,8 +697,11 @@ mod tests {
             keys.sort();
             keys
         };
-        assert_eq!(sorted_keys(&value), ["entries"]);
-        assert_eq!(sorted_keys(&value["entries"][0]), ["report", "source"]);
+        assert_eq!(sorted_keys(&value), ["entries", "next_id"]);
+        assert_eq!(
+            sorted_keys(&value["entries"][0]),
+            ["id", "report", "source"]
+        );
         let (decoded, skipped) = Ledger::decode(&serde_json::to_vec(&value).unwrap());
         assert!(skipped.is_empty());
         assert_eq!(decoded, ledger);
