@@ -1,4 +1,4 @@
-use super::send_it::prefill_commands;
+use super::send_it::fill_prompt;
 use crate::chat::editor::open_in_editor;
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
@@ -958,7 +958,7 @@ pub(super) fn run(
     let mut departure = Departure::Restart;
     while let Some(sig) = read_prompt_until(
         || {
-            editor.run_edit_commands(&prefill_commands(remote.prefill.take().as_deref()));
+            fill_prompt(&mut editor, remote.prefill.take().as_deref());
             editor.read_line(&prompt)
         },
         signal::is_terminated,

@@ -75,7 +75,7 @@ Every reply carries the request `id`. A failure replies `{"type":"error","messag
 - `ask`: a question the server needs answered. `{"kind":"line","prompt":"..."}` is a y/n or text line. `{"kind":"edit","path":"..."}` asks the client to open that server path in an editor. The client answers with `reply`. A `reply` with no open question is ignored, with no frame back. Another frame while a question is open gets `error` for its id and the server keeps waiting.
 - `alert`: `{thread, notice}`, pushed with id `0` to every client, the one that runs the turn included, when a worker blocks.
 - `screen`: `{text, styled}`, a rendered `/send-it` view. The client prints `styled` when stdout is a terminal, else `text`.
-- `prefill`: `{line}`, the next prompt text after a run ends. The client inserts it at once, with no check of what is typed.
+- `prefill`: `{line}`, the next prompt text after a run ends. The client inserts it only when the prompt buffer is empty, as local chat does.
 
 ## Schedule question
 
@@ -119,7 +119,7 @@ Limits:
 - A hung-up terminal read as closed input before SIGHUP could cancel a task.
 - An unanswered schedule question holds the slot, with no timeout.
 - A `held_item` block at the end of a run shows as a notice.
-- The client inserts a `prefill` unconditionally.
+- A `prefill` is skipped when the prompt buffer is not empty.
 
 ## Threads
 

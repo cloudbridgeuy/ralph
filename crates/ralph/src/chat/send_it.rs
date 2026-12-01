@@ -68,11 +68,15 @@ pub(super) fn prefill_commands(prefill: Option<&str>) -> Vec<EditCommand> {
         .collect()
 }
 
+pub(super) fn fill_prompt(editor: &mut Reedline, prefill: Option<&str>) {
+    let fill = driven_fill(editor.current_buffer_contents(), prefill);
+    editor.run_edit_commands(&prefill_commands(fill.as_deref()));
+}
+
 impl Driven {
     pub(super) fn enter(self, editor: &mut Reedline) -> Option<Submitted> {
         // Plain buffer insert on purpose: no dim suggestion styling and no suggestion-ledger row, since this is for check-only stops.
-        let fill = driven_fill(editor.current_buffer_contents(), self.prefill.as_deref());
-        editor.run_edit_commands(&prefill_commands(fill.as_deref()));
+        fill_prompt(editor, self.prefill.as_deref());
         self.route.map(Submitted::internal)
     }
 

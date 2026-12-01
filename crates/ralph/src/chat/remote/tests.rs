@@ -674,3 +674,18 @@ fn an_edit_question_and_its_reply_survive_the_wire() {
         );
     }
 }
+
+#[test]
+fn a_prefill_is_skipped_when_the_prompt_buffer_is_not_empty() {
+    let mut editor = Reedline::create();
+    editor.run_edit_commands(&[reedline::EditCommand::InsertString("my draft".to_string())]);
+    fill_prompt(&mut editor, Some("/send-it go"));
+    assert_eq!(editor.current_buffer_contents(), "my draft");
+}
+
+#[test]
+fn a_prefill_is_inserted_when_the_prompt_buffer_is_empty() {
+    let mut editor = Reedline::create();
+    fill_prompt(&mut editor, Some("/send-it go"));
+    assert_eq!(editor.current_buffer_contents(), "/send-it go");
+}
