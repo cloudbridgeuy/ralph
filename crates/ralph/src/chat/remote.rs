@@ -289,8 +289,8 @@ fn question_reply(answer: Option<String>, terminated: bool) -> Option<AskReply> 
     (!terminated).then_some(AskReply::Line(answer))
 }
 
-fn cancel_sent_after_question(sent: bool, cancelled: bool) -> bool {
-    sent || cancelled
+fn cancel_sent_after_question(sent: bool, tripped_before: bool, cancelled: bool) -> bool {
+    sent || (cancelled && !tripped_before)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -651,20 +651,22 @@ impl RemoteSession {
                 Step::Failed(message) => return Err(Refused(message).into()),
                 Step::Push(push) => self.show(push),
                 Step::Question(prompt) => {
+                    let tripped_before = cancel.is_cancelled();
                     let answer = Keyboard { editor: &[] }.answer(&prompt);
                     if let Some(answer) = question_reply(answer, signal::is_terminated()) {
                         self.write(&ClientMsg::Reply { answer })?;
                     }
-                    sent = cancel_sent_after_question(sent, cancel.is_cancelled());
+                    sent = cancel_sent_after_question(sent, tripped_before, cancel.is_cancelled());
                 }
                 Step::Edit(path) => {
+                    let tripped_before = cancel.is_cancelled();
                     let edited = open_in_editor(&self.editor, &path).map_err(|e| e.to_string());
                     if !signal::is_terminated() {
                         self.write(&ClientMsg::Reply {
                             answer: AskReply::Edited(edited),
                         })?;
                     }
-                    sent = cancel_sent_after_question(sent, cancel.is_cancelled());
+                    sent = cancel_sent_after_question(sent, tripped_before, cancel.is_cancelled());
                 }
                 Step::Ignored => {}
             }

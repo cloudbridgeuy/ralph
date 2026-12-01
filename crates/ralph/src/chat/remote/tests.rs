@@ -578,8 +578,14 @@ fn ctrl_c_at_a_prompt_sends_the_quit_reply() {
 
 #[test]
 fn ctrl_c_at_a_question_sends_no_cancel() {
-    let sent = cancel_sent_after_question(false, true);
+    let sent = cancel_sent_after_question(false, false, true);
     assert_eq!(wait_step(false, true, sent), WaitStep::Continue);
+}
+
+#[test]
+fn ctrl_c_before_a_question_still_sends_its_cancel() {
+    let sent = cancel_sent_after_question(false, true, true);
+    assert_eq!(wait_step(false, true, sent), WaitStep::SendCancel);
 }
 
 #[test]
