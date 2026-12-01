@@ -249,10 +249,14 @@ pub struct Session {
     pub snapshots: TurnSnapshots,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerUid(pub u32);
+
 pub struct At<'a> {
     pub shown_plan: Option<&'a str>,
     pub typed_at_prompt: bool,
     pub width: usize,
+    pub peer_uid: PeerUid,
 }
 
 pub struct Proposal {
@@ -346,7 +350,7 @@ impl SessionPort for Session {
                     last: &last,
                     running: &running,
                 };
-                let (text, started) = self.send_it.go(at.shown_plan, at.typed_at_prompt, &seen);
+                let (text, started) = self.send_it.go(at, &seen);
                 Reply {
                     shown: started.as_ref().map(|_| None),
                     started,
