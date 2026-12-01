@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 pub const VERSION: u32 = 3;
 
@@ -122,12 +123,14 @@ pub enum ClientMsg {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AskKind {
     Line { prompt: String },
+    Edit { path: PathBuf },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskReply {
     Line(Option<String>),
+    Edited(Result<(), String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

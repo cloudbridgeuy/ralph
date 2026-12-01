@@ -98,14 +98,9 @@ impl<R: BufRead, W: Write> WireAsk<R, W> {
     }
 }
 
-impl<R: BufRead, W: Write> Ask for WireAsk<R, W> {
-    fn answer(&mut self, prompt: &str) -> Option<String> {
-        let asked = ServerMsg::Ask {
-            ask: AskKind::Line {
-                prompt: prompt.to_string(),
-            },
-        };
-        if !self.send(self.id, &asked) {
+impl<R: BufRead, W: Write> WireAsk<R, W> {
+    fn exchange(&mut self, asked: AskKind) -> Option<AskReply> {
+        if !self.send(self.id, &ServerMsg::Ask { ask: asked }) {
             self.lost = true;
             return None;
         }
@@ -116,12 +111,9 @@ impl<R: BufRead, W: Write> Ask for WireAsk<R, W> {
             };
             let (id, message) = match decode_frame::<ClientMsg>(line.trim_end()) {
                 Ok(Envelope {
-                    body:
-                        ClientMsg::Reply {
-                            answer: AskReply::Line(answer),
-                        },
+                    body: ClientMsg::Reply { answer },
                     ..
-                }) => return answer,
+                }) => return Some(answer),
                 Ok(Envelope { id, .. }) => (id, "a question is open".to_string()),
                 Err(message) => (0, message),
             };
@@ -131,9 +123,26 @@ impl<R: BufRead, W: Write> Ask for WireAsk<R, W> {
             }
         }
     }
+}
 
-    fn edit(&mut self, _path: &Path) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
+impl<R: BufRead, W: Write> Ask for WireAsk<R, W> {
+    fn answer(&mut self, prompt: &str) -> Option<String> {
+        match self.exchange(AskKind::Line {
+            prompt: prompt.to_string(),
+        }) {
+            Some(AskReply::Line(answer)) => answer,
+            _ => None,
+        }
+    }
+
+    fn edit(&mut self, path: &Path) -> io::Result<()> {
+        match self.exchange(AskKind::Edit {
+            path: path.to_path_buf(),
+        }) {
+            Some(AskReply::Edited(edited)) => edited.map_err(io::Error::other),
+            Some(AskReply::Line(_)) => Err(io::Error::other("the client did not open the editor")),
+            None => Err(io::Error::other("the client went away")),
+        }
     }
 
     fn lost(&self) -> bool {
@@ -145,18 +154,25 @@ pub(super) fn asks_after(outcome: &Result<TurnOutcome, Box<dyn Error>>) -> bool 
     matches!(outcome, Ok(ended) if *ended != TurnOutcome::Exit)
 }
 
-pub(super) fn ask_proposed(open: &OpenSession, wire: &mut Wire) {
-    if wire.reader.get_ref().set_read_timeout(Some(POLL)).is_err() {
-        return;
-    }
+pub(super) fn asking<T>(
+    open: &OpenSession,
+    wire: &mut Wire,
+    run: impl FnOnce(&mut dyn Ask) -> T,
+) -> Option<T> {
+    wire.reader.get_ref().set_read_timeout(Some(POLL)).ok()?;
     let mut ask = WireAsk::new(
         &mut *wire.reader,
         SharedWriter(Arc::clone(wire.writer)),
         wire.id,
         open.begin_ask(),
     );
-    open.approve_proposed(&mut ask);
+    let ran = run(&mut ask);
     let _ = wire.reader.get_ref().set_read_timeout(None);
+    Some(ran)
+}
+
+pub(super) fn ask_proposed(open: &OpenSession, wire: &mut Wire) {
+    asking(open, wire, |ask| open.approve_proposed(ask));
 }
 
 #[cfg(test)]
@@ -313,5 +329,43 @@ mod tests {
             .collect();
         assert_eq!(frames[1].id, 9);
         assert!(matches!(frames[1].body, ServerMsg::Error { .. }));
+    }
+
+    #[test]
+    fn an_edit_question_returns_the_client_editor_result() {
+        let edited = |result: Result<(), String>| {
+            let input = encode_frame(
+                5,
+                &ClientMsg::Reply {
+                    answer: AskReply::Edited(result),
+                },
+            )
+            .into_bytes();
+            let mut written = Vec::new();
+            let mut ask = WireAsk::new(
+                reader(vec![Some(input)]),
+                &mut written,
+                5,
+                CancelToken::default(),
+            );
+            let outcome = ask.edit(Path::new("/store/run.toml"));
+            let lost = ask.lost();
+            let asked =
+                decode_frame::<ServerMsg>(std::str::from_utf8(&written).unwrap().trim_end())
+                    .unwrap();
+            assert_eq!(asked.id, 5);
+            assert!(matches!(
+                asked.body,
+                ServerMsg::Ask { ask: AskKind::Edit { path } } if path == Path::new("/store/run.toml")
+            ));
+            (outcome, lost)
+        };
+        let (done, lost) = edited(Ok(()));
+        assert!(done.is_ok() && !lost);
+        let (failed, _) = edited(Err("editor exited".into()));
+        assert_eq!(failed.unwrap_err().to_string(), "editor exited");
+        let mut gone = WireAsk::new(reader(vec![]), Vec::new(), 5, CancelToken::default());
+        assert!(gone.edit(Path::new("/x")).is_err());
+        assert!(gone.lost());
     }
 }

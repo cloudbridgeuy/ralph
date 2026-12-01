@@ -1,4 +1,4 @@
-use super::ask::{ask_proposed, asks_after, Wire};
+use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::clients::{write_frame, Writer};
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::open::prepare_open;
@@ -10,7 +10,7 @@ use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_thread::config_root;
 use ralph_core::chat_thread::ThreadName;
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
-use ralph_core::serve_supervisor::{Effect, Input};
+use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_core::worker::HANDOFF_TIMEOUT;
 use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply, ClientMsg, ServerMsg, ThreadRequest,
@@ -111,7 +111,16 @@ fn converse(
                 key,
                 command,
                 width,
-            } => send_it(host, &key, command, width),
+            } => {
+                let mut wire = Wire {
+                    id,
+                    reader: &mut reader,
+                    writer,
+                };
+                let (reply, effects) = send_it(host, &key, command, width, &mut wire);
+                after = effects;
+                reply
+            }
             Action::Thread(op) => thread(host, op),
             Action::Answer(answer) => answer_permission(host, &answer),
             Action::Attach(key) => {
@@ -161,13 +170,59 @@ fn status(host: &Host, key: &SessionKey) -> ServerMsg {
         })
 }
 
-fn send_it(host: &Host, key: &SessionKey, command: SendItCommand, width: usize) -> ServerMsg {
-    host.sessions.get(key).map_or_else(
+fn send_it(
+    host: &Host,
+    key: &SessionKey,
+    command: SendItCommand,
+    width: usize,
+    wire: &mut Wire,
+) -> (ServerMsg, Vec<Effect>) {
+    if takes_slot(&command) {
+        return slot(host, key, |key| {
+            run_send_it(host, key, command, width, wire)
+        });
+    }
+    let reply = host.sessions.get(key).map_or_else(
         || ServerMsg::Error {
             message: format!("{key} is not open"),
         },
         |open| open.send_it(command, width),
-    )
+    );
+    (reply, Vec::new())
+}
+
+fn takes_slot(command: &SendItCommand) -> bool {
+    matches!(command, SendItCommand::Propose(_) | SendItCommand::Edit)
+}
+
+fn run_send_it(
+    host: &Host,
+    key: &SessionKey,
+    command: SendItCommand,
+    width: usize,
+    wire: &mut Wire,
+) -> Result<ServerMsg, String> {
+    let open = host
+        .sessions
+        .get(key)
+        .ok_or_else(|| format!("{key} is not open"))?;
+    open.sink.bind(wire.id, Arc::clone(wire.writer));
+    let reply = asking(&open, wire, |ask| open.reply(command, width, ask))
+        .ok_or_else(|| "the connection is not usable".to_string());
+    let ended = reply.and_then(|reply| match reply.proposal {
+        None => Ok(ServerMsg::Screen(reply.screen.into())),
+        Some(proposal) => {
+            let outcome = open.turn(&proposal.sent);
+            if asks_after(&outcome) {
+                ask_proposed(&open, wire);
+            }
+            outcome
+                .map(|_| open.proposed(proposal, width))
+                .map_err(|e| e.to_string())
+        }
+    });
+    open.sink.unbind();
+    ended
 }
 
 fn answer_permission(host: &Host, answer: &Answer) -> ServerMsg {
@@ -249,19 +304,29 @@ fn run_thread_op(host: &Host, op: &ThreadOp) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
-fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {
+fn claim(supervisor: &Mutex<Supervisor>, key: &SessionKey) -> Result<SessionKey, String> {
+    step(supervisor, Input::Send(key.clone())).and_then(|effects| permit(&effects))
+}
+
+fn slot(
+    host: &Host,
+    key: &SessionKey,
+    run: impl FnOnce(&SessionKey) -> Result<ServerMsg, String>,
+) -> (ServerMsg, Vec<Effect>) {
     let mut after = Vec::new();
-    let run = step(&host.supervisor, Input::Send(key.clone())).and_then(|effects| permit(&effects));
-    let result = run.and_then(|key| {
-        let outcome = run_turn(host, &key, text, wire);
+    let result = claim(&host.supervisor, key).and_then(|key| {
+        let outcome = run(&key);
         after = step(&host.supervisor, Input::TurnDone(key))?;
         outcome
     });
-    let reply = match result {
-        Ok(()) => ServerMsg::TurnDone,
-        Err(message) => ServerMsg::Error { message },
-    };
+    let reply = result.unwrap_or_else(|message| ServerMsg::Error { message });
     (reply, after)
+}
+
+fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {
+    slot(host, key, |key| {
+        run_turn(host, key, text, wire).map(|()| ServerMsg::TurnDone)
+    })
 }
 
 fn run_turn(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> Result<(), String> {
@@ -584,6 +649,22 @@ mod tests {
         assert_eq!(
             permit(&[Effect::Refuse("down".into())]),
             Err("down".to_string())
+        );
+    }
+
+    #[test]
+    fn propose_and_edit_are_refused_while_the_session_is_busy() {
+        let (supervisor, _) = Supervisor::start();
+        let supervisor = Mutex::new(supervisor);
+        let propose = SendItCommand::Propose("ship it".into());
+        assert!(takes_slot(&propose));
+        assert!(takes_slot(&SendItCommand::Edit));
+        assert!(!takes_slot(&SendItCommand::Status));
+        assert!(!takes_slot(&SendItCommand::Go));
+        assert_eq!(claim(&supervisor, &SessionKey::Main), Ok(SessionKey::Main));
+        assert_eq!(
+            claim(&supervisor, &SessionKey::Main),
+            Err("main is busy".to_string())
         );
     }
 

@@ -1,3 +1,4 @@
+use crate::chat::editor::open_in_editor;
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
 use crate::chat::schedule::Keyboard;
@@ -9,6 +10,7 @@ use crate::turn_sink::TerminalSink;
 use chrono::DateTime;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::AnswerArgs;
+use ralph_core::chat_draft::editor_argv;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
@@ -27,7 +29,7 @@ use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, AskKind, AskReply, ClientMsg, ServerMsg, ThreadCmd, WireReport,
-    VERSION,
+    WireScreen, VERSION,
 };
 use ralph_server::chat::session::{At, Proposal, Reply};
 use ralph_server::chat::turn::TurnOutcome;
@@ -53,9 +55,11 @@ const DIAL_DELAY_CAP: Duration = Duration::from_secs(5);
 enum Step {
     Render(TurnEvent),
     Finished,
+    Screen(WireScreen),
     Failed(String),
     Push(Push),
     Question(String),
+    Edit(PathBuf),
     Ignored,
 }
 
@@ -73,6 +77,10 @@ fn on_frame(msg: ServerMsg) -> Step {
         ServerMsg::Ask {
             ask: AskKind::Line { prompt },
         } => Step::Question(prompt),
+        ServerMsg::Ask {
+            ask: AskKind::Edit { path },
+        } => Step::Edit(path),
+        ServerMsg::Screen(screen) => Step::Screen(screen),
         _ => read_push(&msg).map_or(Step::Ignored, Step::Push),
     }
 }
@@ -205,7 +213,9 @@ fn send_it_request(route: &Route, thread: Option<String>, width: usize) -> Optio
             | SendItCommand::Save { .. }
             | SendItCommand::Templates
             | SendItCommand::Usage
-            | SendItCommand::Off),
+            | SendItCommand::Off
+            | SendItCommand::Propose(_)
+            | SendItCommand::Edit),
         ) => Some(ClientMsg::SendIt {
             thread,
             command: command.clone(),
@@ -480,6 +490,7 @@ struct RemoteSession {
     sink: Box<dyn TurnSink>,
     stdout_is_tty: bool,
     alert: AlertConfig,
+    editor: Vec<String>,
 }
 
 impl RemoteSession {
@@ -498,6 +509,12 @@ impl RemoteSession {
             sink,
             stdout_is_tty: io::stdout().is_terminal(),
             alert,
+            editor: editor_argv(
+                None,
+                std::env::var("VISUAL").ok().as_deref(),
+                std::env::var("EDITOR").ok().as_deref(),
+            )
+            .0,
         }
     }
 
@@ -613,15 +630,54 @@ impl RemoteSession {
     }
 
     fn send_it_screen(&self, request: ClientMsg) -> Result<Option<String>, Box<dyn Error>> {
-        let Some(reply) = self.ask(&request)? else {
-            return Ok(None);
-        };
-        match reply {
-            ServerMsg::Screen(screen) => {
-                Ok(Some(screen.for_terminal(self.stdout_is_tty).to_string()))
+        let cancel = CancelToken::default();
+        let _armed = signal::arm(&cancel);
+        match self.exchange(&request, &cancel)? {
+            None => Ok(None),
+            Some(Some(screen)) => Ok(Some(screen.for_terminal(self.stdout_is_tty).to_string())),
+            Some(None) => Err("ralph serve did not answer the send-it request".into()),
+        }
+    }
+
+    fn exchange(
+        &self,
+        request: &ClientMsg,
+        cancel: &CancelToken,
+    ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
+        self.write(request)?;
+        let mut line = String::new();
+        let mut sent = false;
+        loop {
+            let Some(msg) = self.read_frame(&mut line, Some((cancel, &mut sent)))? else {
+                return Ok(None);
+            };
+            match on_frame(msg) {
+                Step::Render(event) => self.sink.emit(remote_event(event, self.stdout_is_tty)),
+                Step::Finished => {
+                    self.turns.set(self.turns.get() + 1);
+                    return Ok(Some(None));
+                }
+                Step::Screen(screen) => return Ok(Some(Some(screen))),
+                Step::Failed(message) => return Err(Refused(message).into()),
+                Step::Push(push) => self.show(push),
+                Step::Question(prompt) => {
+                    let answer = Keyboard { editor: &[] }.answer(&prompt);
+                    if let Some(answer) = question_reply(answer, signal::is_terminated()) {
+                        self.write(&ClientMsg::Reply { answer })?;
+                    }
+                    sent = cancel_sent_after_question(sent, cancel.is_cancelled());
+                }
+                Step::Edit(path) => {
+                    let edited = open_in_editor(&self.editor, &path).map_err(|e| e.to_string());
+                    if !signal::is_terminated() {
+                        self.write(&ClientMsg::Reply {
+                            answer: AskReply::Edited(edited),
+                        })?;
+                    }
+                    sent = cancel_sent_after_question(sent, cancel.is_cancelled());
+                }
+                Step::Ignored => {}
             }
-            ServerMsg::Error { message } => Err(Refused(message).into()),
-            _ => Err("ralph serve did not answer the send-it request".into()),
         }
     }
 
@@ -721,34 +777,14 @@ impl SessionPort for RemoteSession {
     }
 
     fn turn(&self, call: &TurnCall, cancel: &CancelToken) -> Result<TurnOutcome, Box<dyn Error>> {
-        self.write(&ClientMsg::Send {
+        let request = ClientMsg::Send {
             thread: None,
             text: call.sent.to_owned(),
-        })?;
-        let mut line = String::new();
-        let mut sent = false;
-        loop {
-            let Some(msg) = self.read_frame(&mut line, Some((cancel, &mut sent)))? else {
-                return Ok(TurnOutcome::Exit);
-            };
-            match on_frame(msg) {
-                Step::Render(event) => self.sink.emit(remote_event(event, self.stdout_is_tty)),
-                Step::Finished => {
-                    self.turns.set(self.turns.get() + 1);
-                    return Ok(TurnOutcome::Replied);
-                }
-                Step::Failed(message) => return Err(Refused(message).into()),
-                Step::Push(push) => self.show(push),
-                Step::Question(prompt) => {
-                    let answer = Keyboard { editor: &[] }.answer(&prompt);
-                    if let Some(answer) = question_reply(answer, signal::is_terminated()) {
-                        self.write(&ClientMsg::Reply { answer })?;
-                    }
-                    sent = cancel_sent_after_question(sent, cancel.is_cancelled());
-                }
-                Step::Ignored => {}
-            }
-        }
+        };
+        Ok(match self.exchange(&request, cancel)? {
+            None => TurnOutcome::Exit,
+            Some(_) => TurnOutcome::Replied,
+        })
     }
 
     fn send_it(&self, _command: SendItCommand, _at: &At, _ask: &mut dyn Ask) -> Reply {

@@ -17,7 +17,7 @@ use ralph_server::chat::host::{spawn_session_host, HostGuard};
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::schedule::approve_proposed as approve;
 use ralph_server::chat::serve_proto::{status_frame, ServerMsg};
-use ralph_server::chat::session::{At, Emit, PeerUid, Session};
+use ralph_server::chat::session::{At, Emit, PeerUid, Proposal, Reply, Session};
 use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::effective_grants;
@@ -108,14 +108,21 @@ impl OpenSession {
         if let Err(message) = send_it_gate(&command, self.idle.load(Ordering::SeqCst)) {
             return ServerMsg::Error { message };
         }
+        ServerMsg::Screen(self.reply(command, width, &mut NoQuestions).screen.into())
+    }
+
+    pub(super) fn reply(&self, command: SendItCommand, width: usize, ask: &mut dyn Ask) -> Reply {
         let at = At {
             shown_plan: None,
             typed_at_prompt: true,
             width,
             peer_uid: PeerUid(current_uid()),
         };
-        let reply = self.session.send_it(command, &at, &mut NoQuestions);
-        ServerMsg::Screen(reply.screen.into())
+        self.session.send_it(command, &at, ask)
+    }
+
+    pub(super) fn proposed(&self, proposal: Proposal, width: usize) -> ServerMsg {
+        ServerMsg::Screen(self.session.proposed(proposal, width).into())
     }
 
     pub(super) fn end(&self) {

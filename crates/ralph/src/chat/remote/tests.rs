@@ -419,6 +419,7 @@ fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
             unknown_focus: UnknownFocus::Silent,
             terminal_status: None,
         },
+        editor: Vec::new(),
     };
     (session, server)
 }
@@ -603,7 +604,51 @@ fn a_remote_send_it_line_becomes_a_send_it_frame() {
             ..
         })
     ));
+    assert!(matches!(
+        frame("/send-it ship it"),
+        Some(ClientMsg::SendIt {
+            command: SendItCommand::Propose(_),
+            ..
+        })
+    ));
+    assert!(matches!(
+        frame("/send-it edit"),
+        Some(ClientMsg::SendIt {
+            command: SendItCommand::Edit,
+            ..
+        })
+    ));
     assert!(frame("/send-it go").is_none());
-    assert!(frame("/send-it ship it").is_none());
     assert!(frame("hello").is_none());
+}
+
+#[test]
+fn an_edit_question_and_its_reply_survive_the_wire() {
+    let ask = ServerMsg::Ask {
+        ask: AskKind::Edit {
+            path: "/store/run.toml".into(),
+        },
+    };
+    assert_eq!(
+        on_frame(ask),
+        Step::Edit(std::path::PathBuf::from("/store/run.toml"))
+    );
+    let reply = |edited| {
+        encode_frame(
+            3,
+            &ClientMsg::Reply {
+                answer: AskReply::Edited(edited),
+            },
+        )
+    };
+    for edited in [Ok(()), Err("editor exited".to_string())] {
+        let line = reply(edited.clone());
+        let decoded = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
+        assert_eq!(
+            decoded.body,
+            ClientMsg::Reply {
+                answer: AskReply::Edited(edited)
+            }
+        );
+    }
 }
