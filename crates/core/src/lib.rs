@@ -89,6 +89,7 @@ pub mod schedule_resume;
 pub mod schedule_worker;
 pub mod semver;
 pub mod serve;
+pub mod serve_close;
 pub mod serve_supervisor;
 pub mod shell_format;
 pub mod snapshot;
