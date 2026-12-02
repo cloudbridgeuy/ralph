@@ -1,0 +1,120 @@
+use super::{Loss, RemoteSession};
+use crate::chat::schedule::Keyboard;
+use crate::signal;
+use ralph_core::chat_thread::{AutoMode, ThreadName};
+use ralph_core::chat_thread_auto::{close_answer, close_question};
+use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
+use ralph_core::serve_close::{CloseId, Consent};
+use ralph_server::chat::ask::Ask;
+use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, ThreadCmd};
+use std::error::Error;
+
+pub(super) fn close_request(
+    attached: Option<&str>,
+    parsed: Result<Option<AutoMode>, String>,
+) -> Result<ThreadCmd, String> {
+    let auto = parsed?;
+    attached
+        .map(|name| ThreadCmd::Close {
+            name: name.to_string(),
+            auto,
+        })
+        .ok_or_else(|| CLOSE_IN_MAIN.to_string())
+}
+
+pub(super) fn close_consent(answer: Option<&str>, terminated: bool) -> Option<Consent> {
+    if terminated || answer.is_none() {
+        return None;
+    }
+    Some(if close_answer(answer) {
+        Consent::Yes
+    } else {
+        Consent::No
+    })
+}
+
+fn unanswered(error: Box<dyn Error>) -> Box<dyn Error> {
+    if error.is::<Loss>() {
+        Loss::Unanswered.into()
+    } else {
+        error
+    }
+}
+
+pub(super) enum Closed {
+    Said(String),
+    Offer {
+        name: ThreadName,
+        auto: AutoMode,
+        id: CloseId,
+    },
+    Gone,
+}
+
+impl RemoteSession {
+    pub(super) fn request_close(
+        &self,
+        parsed: Result<Option<AutoMode>, String>,
+    ) -> Result<Closed, Box<dyn Error>> {
+        let attached = self.attached.borrow().clone();
+        let cmd = match close_request(attached.as_deref(), parsed) {
+            Ok(cmd) => cmd,
+            Err(message) => return Ok(Closed::Said(message)),
+        };
+        let Some(reply) = self.ask(&ClientMsg::Thread(cmd))? else {
+            return Ok(Closed::Gone);
+        };
+        match reply {
+            ServerMsg::CloseAsk { name, auto, id } => Ok(Closed::Offer {
+                name: ThreadName::parse(&name)?,
+                auto,
+                id,
+            }),
+            ServerMsg::Error { message } => Err(super::Refused(message).into()),
+            _ => Err("ralph serve did not answer the close request".into()),
+        }
+    }
+
+    pub(super) fn send_settle(
+        &self,
+        name: &ThreadName,
+        id: CloseId,
+        consent: Consent,
+    ) -> Result<Option<String>, Box<dyn Error>> {
+        let settle = ClientMsg::Thread(ThreadCmd::Settle {
+            name: name.to_string(),
+            id,
+            consent,
+        });
+        let reply = self.ask(&settle).map_err(unanswered)?;
+        match reply {
+            None => Ok(None),
+            Some(ServerMsg::Done { message }) => {
+                self.attached.take();
+                Ok(Some(message))
+            }
+            Some(ServerMsg::Error { message }) => Err(super::Refused(message).into()),
+            Some(_) => Err("ralph serve did not answer the settle request".into()),
+        }
+    }
+
+    pub(super) fn close(
+        &self,
+        parsed: Result<Option<AutoMode>, String>,
+    ) -> Result<Option<String>, Box<dyn Error>> {
+        let (name, auto, id) = match self.request_close(parsed)? {
+            Closed::Said(message) => return Ok(Some(message)),
+            Closed::Gone => return Ok(None),
+            Closed::Offer { name, auto, id } => (name, auto, id),
+        };
+        let answer = Keyboard { editor: &[] }.answer(&close_question(&name, auto));
+        let terminated = signal::is_terminated();
+        match close_consent(answer.as_deref(), terminated) {
+            Some(consent) => self.send_settle(&name, id, consent),
+            None if terminated => Ok(None),
+            None => Ok(Some(format!(
+                "thread {name} stays closed, unsettled; the next main chat asks again"
+            ))),
+        }
+    }
+}

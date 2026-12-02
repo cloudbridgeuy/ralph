@@ -135,11 +135,6 @@ impl Supervisor {
                 vec![Effect::Open(key)]
             }
             (_, Input::Open(_)) => vec![Effect::Refuse("ralph serve is shutting down".to_string())],
-            (Phase::Running, Input::Thread(ThreadOp::Open(opts))) if opts.auto.is_some() => {
-                vec![Effect::Refuse(
-                    "auto merge/drop is not supported by serve yet".to_string(),
-                )]
-            }
             (Phase::Running, Input::Thread(op))
                 if named(&op).is_some_and(|name| self.closes.withdraw(name).is_err()) =>
             {
@@ -418,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn open_with_auto_is_refused() {
+    fn open_with_auto_reaches_the_shell() {
         use crate::chat_thread::AutoMode;
         use crate::chat_thread_cmd::OpenOpts;
         let (mut sup, _) = Supervisor::start();
@@ -430,16 +425,12 @@ mod tests {
                 model: None,
             })
         };
-        assert_eq!(
-            sup.step(Input::Thread(open(Some(AutoMode::Merge)))),
-            vec![Effect::Refuse(
-                "auto merge/drop is not supported by serve yet".to_string()
-            )]
-        );
-        assert_eq!(
-            sup.step(Input::Thread(open(None))),
-            vec![Effect::RunThread(open(None))]
-        );
+        for auto in [Some(AutoMode::Merge), Some(AutoMode::Drop), None] {
+            assert_eq!(
+                sup.step(Input::Thread(open(auto))),
+                vec![Effect::RunThread(open(auto))]
+            );
+        }
     }
 
     #[test]

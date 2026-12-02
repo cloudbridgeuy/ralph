@@ -247,11 +247,6 @@ fn thread_request(route: &Route) -> Option<Result<ThreadCmd, String>> {
             }),
             Err(usage) => Some(Err(usage.clone())),
         },
-        Route::CloseThread { parsed, .. } => {
-            Some(Err(parsed.as_ref().map_or_else(Clone::clone, |_| {
-                "/thread close is not served over --connect".to_string()
-            })))
-        }
         _ => None,
     }
 }
@@ -874,6 +869,9 @@ fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
     {
         return Ok(print_or_exit(remote.send_it_screen(request)?));
     }
+    if let Route::CloseThread { parsed, .. } = route {
+        return Ok(print_or_exit(remote.close(parsed)?));
+    }
     match thread_request(&route) {
         Some(Ok(cmd)) => Ok(print_or_exit(remote.thread(cmd)?)),
         Some(Err(message)) => {
@@ -978,5 +976,6 @@ pub(super) fn run(
     Ok(departure)
 }
 
+mod close;
 #[cfg(test)]
 mod tests;
