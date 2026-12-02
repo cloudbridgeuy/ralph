@@ -1,4 +1,5 @@
 use crate::chat::memory::Store;
+use crate::chat::settle::stage_threads;
 use crate::json_file::{read_json, write_json};
 use ralph_core::chat_local::notice_record;
 use ralph_core::chat_memory::Role;
@@ -55,7 +56,12 @@ pub fn rendered(
     status: &Status,
     thread: Option<&ThreadLabel>,
 ) -> Result<String, String> {
-    Ok(render(&load(dir)?.items, status, thread))
+    Ok(render(
+        &load(dir)?.items,
+        status,
+        thread,
+        &stage_threads(dir),
+    ))
 }
 
 pub fn view(
@@ -69,6 +75,7 @@ pub fn view(
         status,
         thread,
         log_len,
+        merges: &stage_threads(store.dir()),
     }))
 }
 

@@ -1,3 +1,4 @@
+use super::threads::{row_words, MergeState, MergeThread};
 use super::{Item, Kind, STAGE_EXPIRY_LOG_DISTANCE, THREAD_UNRESOLVED};
 use crate::chat_help::wrap;
 use crate::chat_spec::Keyword;
@@ -39,6 +40,7 @@ pub struct StageInput<'a> {
     pub status: &'a Status,
     pub thread: Option<&'a ThreadLabel>,
     pub log_len: usize,
+    pub merges: &'a [MergeThread],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +72,7 @@ pub struct OpenRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fact {
     Workers(Vec<WorkerState>),
+    Threads(Vec<MergeThread>),
     Watches(Vec<WatchState>),
     Schedule(Vec<ScheduleState>),
     Inbox(usize),
@@ -130,8 +133,14 @@ pub fn stage_view(input: &StageInput) -> Option<StageView> {
         .iter()
         .filter_map(|item| open_row(item, input.log_len))
         .collect();
+    let merges = if input.thread.is_some() {
+        &[]
+    } else {
+        input.merges
+    };
     let running: Vec<Fact> = [
         (!other.is_empty()).then_some(Fact::Workers(other)),
+        (!merges.is_empty()).then(|| Fact::Threads(merges.to_vec())),
         (!status.watches.is_empty()).then(|| Fact::Watches(status.watches.clone())),
         (!status.schedule.is_empty()).then(|| Fact::Schedule(status.schedule.clone())),
         (status.unread > 0).then_some(Fact::Inbox(status.unread)),
@@ -314,6 +323,14 @@ fn separated(entries: impl Iterator<Item = Vec<Span>>) -> Vec<Span> {
         .collect()
 }
 
+fn thread_tone(state: &MergeState) -> Tone {
+    match state {
+        MergeState::Open => Tone::Active,
+        MergeState::Closed => Tone::Attention,
+        MergeState::Refused(_) => Tone::Blocked,
+    }
+}
+
 fn fact_line(fact: &Fact) -> (&'static str, Vec<Span>) {
     match fact {
         Fact::Workers(workers) => (
@@ -322,6 +339,15 @@ fn fact_line(fact: &Fact) -> (&'static str, Vec<Span>) {
                 vec![
                     plain(format!("{} ", worker.id)),
                     span(row_tone(worker.state), worker.state.as_str()),
+                ]
+            })),
+        ),
+        Fact::Threads(threads) => (
+            "threads",
+            separated(threads.iter().map(|thread| {
+                vec![
+                    plain(format!("{} ", thread.name)),
+                    span(thread_tone(&thread.state), row_words(&thread.state)),
                 ]
             })),
         ),

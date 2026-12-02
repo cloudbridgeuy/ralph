@@ -5,6 +5,7 @@ use crate::chat_thread::{ThreadId, ThreadLabel};
 use crate::worker::Attention;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use threads::{turn_line, MergeThread};
 
 pub const STAGE_EXPIRY_LOG_DISTANCE: usize = 60;
 pub const STAGE_REPEAT_TURNS: usize = 5;
@@ -159,7 +160,12 @@ pub fn thread_line(name: &ThreadLabel) -> String {
     format!("thread {name}: {THREAD_UNRESOLVED}")
 }
 
-pub fn render(items: &[Item], status: &Status, thread: Option<&ThreadLabel>) -> String {
+pub fn render(
+    items: &[Item],
+    status: &Status,
+    thread: Option<&ThreadLabel>,
+    merges: &[MergeThread],
+) -> String {
     let item_lines = items.iter().map(|item| match &item.reference {
         Some(reference) => format!(
             "{} {} {reference}: {}",
@@ -180,6 +186,7 @@ pub fn render(items: &[Item], status: &Status, thread: Option<&ThreadLabel>) -> 
             needing.iter().map(|w| format!("{} {}", w.id, w.state)),
         ),
         line("workers", other.iter().map(|w| w.id.clone())),
+        turn_line(if thread.is_some() { &[] } else { merges }),
         line("watches", status.watches.iter().map(|w| w.id.clone())),
         line(
             "schedule",
@@ -495,4 +502,5 @@ fn one_line(raw: Option<&str>, name: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests;
 
+pub mod threads;
 pub mod view;

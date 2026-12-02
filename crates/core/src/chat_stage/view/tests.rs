@@ -1,7 +1,9 @@
 use super::*;
 use crate::chat_local::turn_texts;
+use crate::chat_stage::threads::{MergeState, MergeThread};
 use crate::chat_stage::{render, Kind};
 use crate::chat_status::WorkerActivity;
+use crate::chat_thread_auto::{Refusal, RefusalReason};
 use crate::worker::{ReportKind, ReportStatus};
 use crate::workers_view::RowState;
 use crate::workers_view::{lines_text, Span, Tone};
@@ -94,6 +96,7 @@ fn sample_view() -> StageView {
         status: &status,
         thread: Some(&thread),
         log_len: LOG_LEN,
+        merges: &[],
     })
     .unwrap()
 }
@@ -104,21 +107,22 @@ fn view_of(items: &[Item], status: &Status) -> Option<StageView> {
         status,
         thread: None,
         log_len: LOG_LEN,
+        merges: &[],
     })
 }
 
 #[test]
 fn the_model_text_is_unchanged_by_the_view() {
     let (items, status, thread) = (sample_items(), sample_status(), sample_thread());
-    assert_eq!(render(&items, &status, Some(&thread)), MODEL_TEXT);
+    assert_eq!(render(&items, &status, Some(&thread), &[]), MODEL_TEXT);
     sample_view();
-    assert_eq!(render(&items, &status, Some(&thread)), MODEL_TEXT);
+    assert_eq!(render(&items, &status, Some(&thread), &[]), MODEL_TEXT);
 }
 
 #[test]
 fn turn_texts_carry_the_stage_text_not_the_view() {
     let (items, status, thread) = (sample_items(), sample_status(), sample_thread());
-    let rendered = render(&items, &status, Some(&thread));
+    let rendered = render(&items, &status, Some(&thread), &[]);
     let live = turn_texts(&[], &rendered, "hello", &[]).live;
     assert_eq!(live, format!("{MODEL_TEXT}\n\nNew message:\nhello"));
     assert!(!live.contains(['◆', '▲', '●', '○', '\u{1b}']), "{live}");
@@ -236,6 +240,7 @@ fn a_thread_view_opens_with_the_thread_even_when_otherwise_empty() {
         status: &Status::default(),
         thread: Some(&thread),
         log_len: 0,
+        merges: &[],
     })
     .unwrap();
     assert_eq!(
@@ -387,6 +392,7 @@ fn a_blocked_worker_and_a_near_expiry_stand_out() {
         status: &status,
         thread: None,
         log_len: 50,
+        merges: &[],
     })
     .unwrap();
     let lines = view_lines(&view, 80);
@@ -394,4 +400,71 @@ fn a_blocked_worker_and_a_near_expiry_stand_out() {
     assert_eq!(tone_of(&lines, "blocked"), Tone::Blocked);
     assert_eq!(tone_of(&lines, "~5 turns left"), Tone::Attention);
     assert_eq!(tone_of(&lines, "~6 turns left"), Tone::Dim);
+}
+
+fn merge(name: &str, state: MergeState) -> MergeThread {
+    MergeThread {
+        name: ThreadId::parse(name).unwrap(),
+        state,
+    }
+}
+
+fn running_text(merges: &[MergeThread], status: &Status) -> String {
+    let view = stage_view(&StageInput {
+        items: &[],
+        status,
+        thread: None,
+        log_len: LOG_LEN,
+        merges,
+    })
+    .unwrap();
+    text_at(&view, 120)
+}
+
+#[test]
+fn an_open_auto_merge_thread_is_in_the_running_threads_row() {
+    let text = running_text(&[merge("side", MergeState::Open)], &Status::default());
+    assert_eq!(text, "Stage\n\nRunning\n  threads  side auto-merge open");
+    let view = stage_view(&StageInput {
+        items: &[],
+        status: &Status::default(),
+        thread: None,
+        log_len: LOG_LEN,
+        merges: &[merge("side", MergeState::Open)],
+    })
+    .unwrap();
+    assert_eq!(
+        tone_of(&view_lines(&view, 120), "auto-merge open"),
+        Tone::Active
+    );
+}
+
+#[test]
+fn the_threads_row_follows_the_workers_row() {
+    let text = running_text(&[merge("side", MergeState::Open)], &sample_status());
+    let rows: Vec<&str> = text.lines().skip_while(|line| *line != "Running").collect();
+    assert!(rows[1].trim_start().starts_with("workers"), "{text}");
+    assert!(rows[2].trim_start().starts_with("threads "), "{text}");
+    assert!(rows[2].ends_with("side auto-merge open"), "{text}");
+    assert!(rows[3].trim_start().starts_with("watches"), "{text}");
+}
+
+#[test]
+fn a_closed_auto_merge_thread_says_awaiting_y_n() {
+    let merges = [merge("side", MergeState::Closed)];
+    let text = running_text(&merges, &Status::default());
+    assert!(
+        text.ends_with("side auto-merge closed, awaiting y/n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_refused_merge_says_refused_kept() {
+    let refusal = Refusal {
+        reason: RefusalReason::new("curator said no\nwhy"),
+    };
+    let merges = [merge("side", MergeState::Refused(refusal))];
+    let text = running_text(&merges, &Status::default());
+    assert!(text.ends_with("side auto-merge refused, kept"), "{text}");
 }

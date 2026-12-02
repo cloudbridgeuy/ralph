@@ -255,6 +255,7 @@ mod tests {
             status: &Status::default(),
             thread: None,
             log_len: 0,
+            merges: &[],
         })
         .unwrap()
     }

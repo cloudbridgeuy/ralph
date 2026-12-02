@@ -1,3 +1,4 @@
+use super::threads::{MergeState, MergeThread};
 use super::*;
 use crate::chat_status::{ScheduleState, WatchState, WorkerActivity, WorkerState};
 use crate::worker::{ReportKind, ReportStatus};
@@ -29,7 +30,7 @@ fn worker(id: &str, state: WorkerActivity) -> WorkerState {
 
 #[test]
 fn nothing_open_renders_nothing() {
-    assert_eq!(render(&[], &Status::default(), None), "");
+    assert_eq!(render(&[], &Status::default(), None, &[]), "");
 }
 
 #[test]
@@ -38,7 +39,7 @@ fn empty_categories_are_omitted() {
         unread: 2,
         ..Status::default()
     };
-    assert_eq!(render(&[], &status, None), "Stage:\ninbox: 2 unread");
+    assert_eq!(render(&[], &status, None, &[]), "Stage:\ninbox: 2 unread");
 }
 
 #[test]
@@ -49,6 +50,7 @@ fn model_items_take_one_line_each_with_the_ref_when_given() {
         &[first, item("s3", Kind::Owed, 0)],
         &Status::default(),
         None,
+        &[],
     );
     assert_eq!(
         rendered,
@@ -73,7 +75,7 @@ fn workers_needing_the_user_get_their_own_line() {
         ..Status::default()
     };
     assert_eq!(
-        render(&[], &status, None),
+        render(&[], &status, None, &[]),
         "Stage:\nneeds you: w1 question, w3 blocked, w4 permission\nworkers: w2, w5"
     );
 }
@@ -87,7 +89,7 @@ fn only_gone_workers_render_nothing() {
         }],
         ..Status::default()
     };
-    assert_eq!(render(&[], &status, None), "");
+    assert_eq!(render(&[], &status, None, &[]), "");
 }
 
 #[test]
@@ -104,7 +106,7 @@ fn watches_show_no_countdown_and_schedules_show_their_time() {
         ..Status::default()
     };
     assert_eq!(
-        render(&[], &status, None),
+        render(&[], &status, None, &[]),
         "Stage:\nwatches: wa1\nschedule: sc1 14:30"
     );
 }
@@ -299,28 +301,30 @@ fn a_thread_stage_opens_with_the_fixed_line_even_when_otherwise_empty() {
     let thread = side();
     let line = "thread side: unresolved, end with /thread close --merge|--drop";
     assert_eq!(
-        render(&[], &Status::default(), Some(&thread)),
+        render(&[], &Status::default(), Some(&thread), &[]),
         format!("Stage:\n{line}")
     );
     let status = Status {
         unread: 1,
         ..Status::default()
     };
-    let rendered = render(&[item("s1", Kind::Owed, 0)], &status, Some(&thread));
+    let rendered = render(&[item("s1", Kind::Owed, 0)], &status, Some(&thread), &[]);
     assert_eq!(rendered.lines().nth(1), Some(line));
     assert!(rendered.lines().nth(2).unwrap().starts_with("s1 "));
 }
 
 #[test]
 fn main_never_carries_the_thread_line() {
-    assert!(!render(&[item("s1", Kind::Owed, 0)], &Status::default(), None).contains("thread"));
+    assert!(
+        !render(&[item("s1", Kind::Owed, 0)], &Status::default(), None, &[]).contains("thread")
+    );
 }
 
 #[test]
 fn a_thread_stage_is_due_every_turn_unchanged() {
     let thread = side();
     let thread_id = ThreadId::parse("side").unwrap();
-    let rendered = render(&[], &Status::default(), Some(&thread));
+    let rendered = render(&[], &Status::default(), Some(&thread), &[]);
     let mark = StageMark::sent(&rendered);
     assert!(stage_due(None, &rendered, Some(&thread_id)));
     assert!(stage_due(Some(&mark), &rendered, Some(&thread_id)));
@@ -421,4 +425,23 @@ fn the_usage_lists_every_stage_verb() {
             verb.word()
         );
     }
+}
+
+fn closed_merge() -> [MergeThread; 1] {
+    [MergeThread {
+        name: ThreadId::parse("side").unwrap(),
+        state: MergeState::Closed,
+    }]
+}
+
+#[test]
+fn a_thread_stage_lists_no_auto_merge_threads() {
+    let thread = ThreadLabel::parse("other").unwrap();
+    let rendered = render(&[], &Status::default(), Some(&thread), &closed_merge());
+    assert!(!rendered.contains("threads:"), "{rendered}");
+}
+
+#[test]
+fn a_closed_auto_merge_thread_is_not_a_pending_decision() {
+    assert!(pending_decisions(&[], &Status::default()).is_empty());
 }
