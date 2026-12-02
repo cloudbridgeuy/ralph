@@ -180,6 +180,7 @@ mod tests {
     #[test]
     fn config_check_reports_an_unknown_view_value() {
         assert!(errors("[chat]\nview = \"rex-pane\"\n").is_empty());
+        assert!(errors("[chat]\nview = \"rex-float\"\n").is_empty());
         let reported = errors("[chat]\nview = \"tab\"\n");
         assert_eq!(reported.len(), 1, "{reported:?}");
         assert!(reported[0].contains("\"tab\""), "{reported:?}");
