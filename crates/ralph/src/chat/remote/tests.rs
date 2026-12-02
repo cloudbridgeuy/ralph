@@ -1,4 +1,5 @@
 use super::*;
+use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::inbox_alert::UnknownFocus;
 use ralph_core::program_status::{Report, State};
 use ralph_core::stream::blocks::{
@@ -52,6 +53,14 @@ fn on_a_terminal_every_block_stays() {
     let mut blocks = vec![kept_block()];
     blocks.extend(bash_blocks());
     assert_eq!(remote_blocks(blocks.clone(), true), blocks);
+}
+
+#[test]
+fn a_prefill_frame_fills_the_next_prompt_line() {
+    let step = on_frame(ServerMsg::Prefill {
+        line: "/send-it go".into(),
+    });
+    assert_eq!(step, Step::Prefill("/send-it go".into()));
 }
 
 #[test]
@@ -419,6 +428,8 @@ fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
             unknown_focus: UnknownFocus::Silent,
             terminal_status: None,
         },
+        editor: Vec::new(),
+        prefill: RefCell::new(None),
     };
     (session, server)
 }
@@ -548,4 +559,133 @@ fn only_server_refusals_keep_the_chat_open() {
     assert!(keeps_chat_open(&Refused("main is busy".into())));
     let closed: Box<dyn Error> = "ralph serve closed the connection".into();
     assert!(!keeps_chat_open(&*closed));
+}
+
+#[test]
+fn a_terminated_client_sends_no_reply() {
+    assert_eq!(question_reply(Some("y".into()), true), None);
+    assert_eq!(question_reply(None, true), None);
+}
+
+#[test]
+fn ctrl_c_at_a_prompt_sends_the_quit_reply() {
+    assert_eq!(question_reply(None, false), Some(AskReply::Line(None)));
+    assert_eq!(
+        question_reply(Some("y".into()), false),
+        Some(AskReply::Line(Some("y".into())))
+    );
+}
+
+#[test]
+fn ctrl_c_at_a_question_sends_no_cancel() {
+    let sent = cancel_sent_after_question(false, false, true);
+    assert_eq!(wait_step(false, true, sent), WaitStep::Continue);
+}
+
+#[test]
+fn ctrl_c_before_a_question_still_sends_its_cancel() {
+    let sent = cancel_sent_after_question(false, true, true);
+    assert_eq!(wait_step(false, true, sent), WaitStep::SendCancel);
+}
+
+#[test]
+fn a_question_frame_asks_and_a_notice_frame_shows() {
+    let ask = ServerMsg::Ask {
+        ask: AskKind::Line {
+            prompt: "Arm it? ".into(),
+        },
+    };
+    assert_eq!(on_frame(ask), Step::Question("Arm it? ".into()));
+    let notice = ServerMsg::Notice {
+        text: "armed".into(),
+    };
+    assert_eq!(on_frame(notice), plain("armed"));
+}
+
+#[test]
+fn a_remote_send_it_line_becomes_a_send_it_frame() {
+    let frame = |line: &str| send_it_request(&route(line), Some("side".into()), 90);
+    assert_eq!(
+        frame("/send-it status"),
+        Some(ClientMsg::SendIt {
+            thread: Some("side".into()),
+            command: SendItCommand::Status,
+            width: 90,
+        })
+    );
+    assert!(matches!(
+        frame("/send-it save nightly"),
+        Some(ClientMsg::SendIt {
+            command: SendItCommand::Save { .. },
+            ..
+        })
+    ));
+    assert!(matches!(
+        frame("/send-it ship it"),
+        Some(ClientMsg::SendIt {
+            command: SendItCommand::Propose(_),
+            ..
+        })
+    ));
+    assert!(matches!(
+        frame("/send-it edit"),
+        Some(ClientMsg::SendIt {
+            command: SendItCommand::Edit,
+            ..
+        })
+    ));
+    assert!(matches!(
+        frame("/send-it go"),
+        Some(ClientMsg::SendIt {
+            command: SendItCommand::Go,
+            ..
+        })
+    ));
+    assert!(frame("hello").is_none());
+}
+
+#[test]
+fn an_edit_question_and_its_reply_survive_the_wire() {
+    let ask = ServerMsg::Ask {
+        ask: AskKind::Edit {
+            path: "/store/run.toml".into(),
+        },
+    };
+    assert_eq!(
+        on_frame(ask),
+        Step::Edit(std::path::PathBuf::from("/store/run.toml"))
+    );
+    let reply = |edited| {
+        encode_frame(
+            3,
+            &ClientMsg::Reply {
+                answer: AskReply::Edited(edited),
+            },
+        )
+    };
+    for edited in [Ok(()), Err("editor exited".to_string())] {
+        let line = reply(edited.clone());
+        let decoded = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
+        assert_eq!(
+            decoded.body,
+            ClientMsg::Reply {
+                answer: AskReply::Edited(edited)
+            }
+        );
+    }
+}
+
+#[test]
+fn a_prefill_is_skipped_when_the_prompt_buffer_is_not_empty() {
+    let mut editor = Reedline::create();
+    editor.run_edit_commands(&[reedline::EditCommand::InsertString("my draft".to_string())]);
+    fill_prompt(&mut editor, Some("/send-it go"));
+    assert_eq!(editor.current_buffer_contents(), "my draft");
+}
+
+#[test]
+fn a_prefill_is_inserted_when_the_prompt_buffer_is_empty() {
+    let mut editor = Reedline::create();
+    fill_prompt(&mut editor, Some("/send-it go"));
+    assert_eq!(editor.current_buffer_contents(), "/send-it go");
 }

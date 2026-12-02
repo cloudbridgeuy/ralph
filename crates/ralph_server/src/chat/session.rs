@@ -249,10 +249,14 @@ pub struct Session {
     pub snapshots: TurnSnapshots,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerUid(pub u32);
+
 pub struct At<'a> {
     pub shown_plan: Option<&'a str>,
     pub typed_at_prompt: bool,
     pub width: usize,
+    pub peer_uid: PeerUid,
 }
 
 pub struct Proposal {
@@ -309,16 +313,8 @@ impl Session {
     }
 }
 
-impl SessionPort for Session {
-    fn around(&self, run: &mut dyn FnMut()) {
-        self.snapshots.around(run);
-    }
-
-    fn turn(&self, call: &TurnCall, cancel: &CancelToken) -> Result<TurnOutcome, Box<dyn Error>> {
-        self.turn.run(call.trigger, call.logged, call.sent, cancel)
-    }
-
-    fn send_it(&self, command: SendItCommand, at: &At, ask: &mut dyn Ask) -> Reply {
+impl Session {
+    pub fn send_it(&self, command: SendItCommand, at: &At, ask: &mut dyn Ask) -> Reply {
         match command {
             SendItCommand::Propose(text) => {
                 if let Some((ticket, name)) = self.send_it.template_use(&text) {
@@ -346,7 +342,7 @@ impl SessionPort for Session {
                     last: &last,
                     running: &running,
                 };
-                let (text, started) = self.send_it.go(at.shown_plan, at.typed_at_prompt, &seen);
+                let (text, started) = self.send_it.go(at, &seen);
                 Reply {
                     shown: started.as_ref().map(|_| None),
                     started,
@@ -362,8 +358,18 @@ impl SessionPort for Session {
         }
     }
 
-    fn proposed(&self, proposal: Proposal, width: usize) -> Screen {
+    pub fn proposed(&self, proposal: Proposal, width: usize) -> Screen {
         self.send_it.proposed(proposal.before, width)
+    }
+}
+
+impl SessionPort for Session {
+    fn around(&self, run: &mut dyn FnMut()) {
+        self.snapshots.around(run);
+    }
+
+    fn turn(&self, call: &TurnCall, cancel: &CancelToken) -> Result<TurnOutcome, Box<dyn Error>> {
+        self.turn.run(call.trigger, call.logged, call.sent, cancel)
     }
 
     fn set_phase(&self, phase: Phase) {

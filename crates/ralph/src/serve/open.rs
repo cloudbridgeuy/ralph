@@ -1,20 +1,29 @@
 use super::clients::Clients;
-use super::sink::{inbox_sink, SocketSink};
+use super::send_it::RunControl;
+use super::sink::{inbox_sink, session_events, SocketSink};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless;
 use crate::chat::session::load_custom_prompt;
+use crate::chat::thread_cmd::append_row;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat::ReplyImages;
+use ralph_core::chat_local::CommandRecord;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_send_it::SendItCommand;
+use ralph_core::chat_status::Route;
 use ralph_core::turn_event::TurnSink;
 use ralph_core::worker::Grants;
+use ralph_server::chat::ask::Ask;
 use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::fork::open_fork;
 use ralph_server::chat::host::{spawn_session_host, HostGuard};
+use ralph_server::chat::memory::Store;
 use ralph_server::chat::port::{SessionPort, TurnCall};
+use ralph_server::chat::schedule::approve_proposed as approve;
+use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{status_frame, ServerMsg};
-use ralph_server::chat::session::Session;
+use ralph_server::chat::session::{At, Emit, Proposal, Reply, Session};
 use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::effective_grants;
@@ -26,14 +35,18 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub(super) struct OpenSession {
     maintenance: Mutex<Option<HostGuard>>,
     idle: Arc<AtomicBool>,
-    session: Session,
+    pub(super) session: Session,
     store: PathBuf,
     pub(super) sink: Arc<SocketSink>,
     cancel: Mutex<CancelToken>,
+    run: Mutex<Option<RunControl>>,
+    emit: Emit,
+    watch_timeout: Duration,
     _claim: Option<ChatClaim>,
     _guard: SocketGuard,
     _close: CloseGuard,
@@ -48,6 +61,14 @@ impl OpenSession {
             logged: &logged,
             sent: text,
         };
+        self.turn_call(&call, &renew(&self.cancel))
+    }
+
+    pub(super) fn turn_call(
+        &self,
+        call: &TurnCall,
+        cancel: &CancelToken,
+    ) -> Result<TurnOutcome, Box<dyn Error>> {
         let maintenance = self
             .maintenance
             .lock()
@@ -56,13 +77,32 @@ impl OpenSession {
             return Err("session is closed".into());
         }
         self.idle.store(false, Ordering::SeqCst);
-        let cancel = CancelToken::default();
-        *self.current_cancel() = cancel.clone();
         let mut ran = None;
         self.session
-            .around(&mut || ran = Some(self.session.turn(&call, &cancel)));
+            .around(&mut || ran = Some(self.session.turn(call, cancel)));
         self.idle.store(true, Ordering::SeqCst);
         ran.ok_or("snapshots did not run the turn")?
+    }
+
+    pub(super) fn begin_run(&self) -> RunControl {
+        let control = RunControl::default();
+        *self.current_cancel() = control.cancel.clone();
+        *self.running() = Some(control.clone());
+        control
+    }
+
+    pub(super) fn end_run(&self) {
+        *self.running() = None;
+    }
+
+    pub(super) fn set_idle(&self, idle: bool) {
+        self.idle.store(idle, Ordering::SeqCst);
+    }
+
+    fn running(&self) -> std::sync::MutexGuard<'_, Option<RunControl>> {
+        self.run
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(super) fn holding(mut self, claim: ChatClaim) -> Self {
@@ -76,12 +116,55 @@ impl OpenSession {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    pub(super) fn begin_ask(&self) -> CancelToken {
+        renew(&self.cancel)
+    }
+
+    pub(super) fn approve_proposed(&self, ask: &mut dyn Ask) -> bool {
+        approve(
+            &self.session.core.schedule,
+            self.watch_timeout,
+            ask,
+            &self.emit,
+        )
+    }
+
     pub(super) fn cancel(&self) {
         self.current_cancel().cancel();
     }
 
     pub(super) fn status(&self) -> ServerMsg {
         status_frame(&self.session.status(), self.session.turns())
+    }
+
+    pub(super) fn send_it(&self, command: SendItCommand, at: &At) -> Result<Reply, String> {
+        let reply = self.send_it_reply(&command, at)?;
+        record_note(&Store::new(self.store.clone()), &command, &reply);
+        Ok(reply)
+    }
+
+    fn send_it_reply(&self, command: &SendItCommand, at: &At) -> Result<Reply, String> {
+        if *command == SendItCommand::Off {
+            if let Some(control) = self.running().clone() {
+                control.stop();
+                self.cancel();
+                return Ok(Reply::noted("send-it off: the run is ending."));
+            }
+        }
+        send_it_gate(command, self.idle.load(Ordering::SeqCst))?;
+        Ok(self.reply(command.clone(), at, &mut NoQuestions))
+    }
+
+    pub(super) fn go(&self, at: &At) -> Reply {
+        self.reply(SendItCommand::Go, at, &mut NoQuestions)
+    }
+
+    pub(super) fn reply(&self, command: SendItCommand, at: &At, ask: &mut dyn Ask) -> Reply {
+        self.session.send_it(command, at, ask)
+    }
+
+    pub(super) fn proposed(&self, proposal: Proposal, width: usize) -> Screen {
+        self.session.proposed(proposal, width)
     }
 
     pub(super) fn end(&self) {
@@ -94,6 +177,64 @@ impl OpenSession {
         drop(maintenance.take());
         self.session.end_session();
     }
+}
+
+struct NoQuestions;
+
+impl Ask for NoQuestions {
+    fn answer(&mut self, _prompt: &str) -> Option<String> {
+        None
+    }
+
+    fn edit(&mut self, _path: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::other("no editor over --connect"))
+    }
+}
+
+fn send_it_gate(command: &SendItCommand, idle: bool) -> Result<(), String> {
+    match command {
+        SendItCommand::Status
+        | SendItCommand::Templates
+        | SendItCommand::Usage
+        | SendItCommand::Save { .. } => Ok(()),
+        SendItCommand::Off if idle => Ok(()),
+        SendItCommand::Off => {
+            Err("/send-it off is not served over --connect while the session is busy".into())
+        }
+        SendItCommand::Propose(_) | SendItCommand::Edit | SendItCommand::Go => {
+            Err("this /send-it command is not served over --connect".into())
+        }
+    }
+}
+
+fn send_it_line(command: &SendItCommand) -> Option<String> {
+    match command {
+        SendItCommand::Off => Some("/send-it off".to_string()),
+        SendItCommand::Save { name, ticket } => Some(
+            ["/send-it", "save", name]
+                .into_iter()
+                .chain(ticket.as_deref())
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        _ => None,
+    }
+}
+
+fn record_note(store: &Store, command: &SendItCommand, reply: &Reply) {
+    let Some(line) = send_it_line(command).filter(|_| reply.note) else {
+        return;
+    };
+    let record = CommandRecord::for_route(&Route::SendIt(command.clone()), &line);
+    if let Some(row) = record.row(&reply.screen.text) {
+        append_row(store, &row);
+    }
+}
+
+fn renew(slot: &Mutex<CancelToken>) -> CancelToken {
+    let fresh = CancelToken::default();
+    *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = fresh.clone();
+    fresh
 }
 
 fn start_hosts<H, M>(
@@ -119,6 +260,7 @@ pub(super) fn open_session(
     let (custom_prompt, warnings) = load_custom_prompt(&files);
     warnings.iter().for_each(warn);
     let sink = Arc::new(SocketSink::default());
+    let emit = session_events(key.clone(), Arc::clone(&sink), Arc::clone(&clients));
     let turn_sink: Arc<dyn TurnSink> = sink.clone();
     let Assembled {
         session,
@@ -138,7 +280,7 @@ pub(super) fn open_session(
             turn_sink,
             effective_grants(&settings.loaded.config.chat, store_dir),
         ),
-        events: Arc::new(|_| {}),
+        events: Arc::clone(&emit),
     })?;
     let idle = Arc::new(AtomicBool::new(true));
     let (headless, maintenance) = start_hosts(
@@ -162,6 +304,9 @@ pub(super) fn open_session(
         store: store_dir.to_path_buf(),
         sink,
         cancel: Mutex::new(CancelToken::default()),
+        run: Mutex::new(None),
+        emit,
+        watch_timeout: settings.tuning.watch_timeout,
         _claim: None,
         _guard: guard,
         _close: close,
@@ -224,6 +369,38 @@ mod tests {
     use std::cell::RefCell;
 
     #[test]
+    fn save_and_off_notes_reach_the_chat_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf());
+        let save = SendItCommand::Save {
+            name: "n".into(),
+            ticket: Some("T-1".into()),
+        };
+        record_note(&store, &save, &Reply::noted("saved"));
+        record_note(&store, &SendItCommand::Off, &Reply::noted("off"));
+        record_note(&store, &SendItCommand::Status, &Reply::plain("status"));
+        let (log, _) = store.load_log_quiet().unwrap();
+        let texts: Vec<&str> = log.iter().map(|entry| entry.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "/send-it save n T-1\nResult: saved",
+                "/send-it off\nResult: off"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cancelled_turn_asks_with_a_new_cancel_token() {
+        let slot = Mutex::new(CancelToken::default());
+        slot.lock().unwrap().cancel();
+        let fresh = renew(&slot);
+        assert!(!fresh.is_cancelled());
+        slot.lock().unwrap().cancel();
+        assert!(fresh.is_cancelled());
+    }
+
+    #[test]
     fn serve_output_keeps_tool_blocks_for_remote_clients() {
         assert!(serve_output(Arc::new(SocketSink::default()), Grants::default()).show_tools);
     }
@@ -248,5 +425,23 @@ mod tests {
             );
             assert_eq!(starts.into_inner(), ["headless", "maintenance"], "{key}");
         }
+    }
+
+    #[test]
+    fn status_is_answered_while_the_session_runs_a_turn() {
+        for command in [
+            SendItCommand::Status,
+            SendItCommand::Templates,
+            SendItCommand::Usage,
+            SendItCommand::Save {
+                name: "n".into(),
+                ticket: None,
+            },
+        ] {
+            assert_eq!(send_it_gate(&command, false), Ok(()), "{command:?}");
+        }
+        assert_eq!(send_it_gate(&SendItCommand::Off, true), Ok(()));
+        assert!(send_it_gate(&SendItCommand::Off, false).is_err());
+        assert!(send_it_gate(&SendItCommand::Go, true).is_err());
     }
 }

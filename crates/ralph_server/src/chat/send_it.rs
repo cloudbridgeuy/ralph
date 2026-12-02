@@ -1,9 +1,8 @@
 use crate::chat::ask::Ask;
 use crate::chat::memory::Store;
-use crate::chat::session::{Emit, Event};
+use crate::chat::session::{At, Emit, Event};
 use crate::warn::warn_if_err;
 use crate::watches::{locked, OutcomeSlot};
-use crate::wire::store::current_uid;
 use ralph_core::chat_local::notice_record;
 use ralph_core::chat_memory::Role;
 use ralph_core::chat_send_it::template::{
@@ -257,12 +256,7 @@ impl SendIt {
         }
     }
 
-    pub fn go(
-        &self,
-        shown: Option<&str>,
-        typed_at_prompt: bool,
-        seen: &Seen,
-    ) -> (String, Option<Ticked>) {
+    pub fn go(&self, at: &At, seen: &Seen) -> (String, Option<Ticked>) {
         let file = match self.load() {
             Ok(Some(file)) => file,
             Ok(None) => return (NO_RUN.to_string(), None),
@@ -274,7 +268,7 @@ impl SendIt {
             .map_or_else(String::new, |refusal| {
                 format!("{}\n", refusal_line(refusal))
             });
-        match self.signed_approval(&file, shown, typed_at_prompt) {
+        match self.signed_approval(&file, at) {
             Ok(approved) => (
                 format!(
                     "{refused}Plan {} approved. Running it.",
@@ -286,21 +280,16 @@ impl SendIt {
         }
     }
 
-    fn signed_approval(
-        &self,
-        file: &RunFile,
-        shown: Option<&str>,
-        typed_at_prompt: bool,
-    ) -> Result<RunFile, String> {
+    fn signed_approval(&self, file: &RunFile, at: &At) -> Result<RunFile, String> {
         let nonce = hex_encode(&random_bytes::<NONCE_BYTES>().map_err(|error| error.to_string())?);
-        let at = chrono::Utc::now().to_rfc3339();
+        let signed_at = chrono::Utc::now().to_rfc3339();
         let signing = Signing {
             key: self.key.as_slice(),
-            at: &at,
-            peer_uid: current_uid(),
+            at: &signed_at,
+            peer_uid: at.peer_uid.0,
             nonce: &nonce,
         };
-        let approved = approve(file, shown, typed_at_prompt, &signing)?;
+        let approved = approve(file, at.shown_plan, at.typed_at_prompt, &signing)?;
         self.save(&approved)?;
         *locked(&self.live) = Some(nonce);
         Ok(approved)
@@ -428,6 +417,8 @@ impl Screen {
 mod tests {
     use super::*;
     use crate::chat::ask::Ask;
+    use crate::chat::session::PeerUid;
+    use crate::wire::store::current_uid;
     use ralph_core::chat_send_it::Seen;
     use ralph_core::chat_send_it::VerifyMode;
     use serde_json::json;
@@ -444,6 +435,15 @@ mod tests {
             "goal": "ship GUZ-1",
             "steps": [{"do": "run the checks", "criterion": {"kind": "check_passes", "command": "cargo xtask lint"}}]
         })
+    }
+
+    fn at(shown: Option<&str>, peer_uid: u32) -> At<'_> {
+        At {
+            shown_plan: shown,
+            typed_at_prompt: true,
+            width: 80,
+            peer_uid: PeerUid(peer_uid),
+        }
     }
 
     fn quiet(dir: &Path) -> SendIt {
@@ -533,8 +533,7 @@ mod tests {
         send_it.propose(&plan_args()).unwrap();
         assert!(send_it.propose(&plan_args()).is_ok());
         send_it.go(
-            Some(&hash),
-            true,
+            &at(Some(&hash), current_uid()),
             &Seen {
                 last: &HashMap::new(),
                 running: &[],
@@ -546,6 +545,22 @@ mod tests {
                 "Plan {hash} is approved and active. Stop it with /send-it off first."
             ))
         );
+    }
+
+    #[test]
+    fn a_go_signs_the_approval_with_the_uid_it_was_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let send_it = quiet(dir.path());
+        send_it.propose(&plan_args()).unwrap();
+        let hash = send_it.status(80).shown.unwrap();
+        let seen = Seen {
+            last: &HashMap::new(),
+            running: &[],
+        };
+        send_it.go(&at(Some(&hash), 4242), &seen);
+        let file = send_it.load().unwrap().unwrap();
+        assert_eq!(file.approved.as_ref().unwrap().peer_uid, 4242);
+        assert_eq!(send_it.gate(|trust| approval_refusal(&file, trust)), None);
     }
 
     #[test]
@@ -563,7 +578,7 @@ mod tests {
             last: &HashMap::new(),
             running: &[],
         };
-        let (shown, _) = send_it.go(Some(&hash), true, &seen);
+        let (shown, _) = send_it.go(&at(Some(&hash), current_uid()), &seen);
         assert!(shown.starts_with(line), "{shown}");
         assert!(shown.contains("approved. Running it."), "{shown}");
     }
@@ -590,7 +605,7 @@ mod tests {
             last: &HashMap::new(),
             running: &[],
         };
-        send_it.go(Some(&hash), true, &seen);
+        send_it.go(&at(Some(&hash), current_uid()), &seen);
         let failed = send_it.edit(&mut Editor(Some("no editor")), 80);
         assert!(
             failed.text.starts_with("Editor failed: no editor\n"),
@@ -609,8 +624,7 @@ mod tests {
         send_it.propose(&plan_args()).unwrap();
         let hash = send_it.status(80).shown.unwrap();
         send_it.go(
-            Some(&hash),
-            true,
+            &at(Some(&hash), current_uid()),
             &Seen {
                 last: &HashMap::new(),
                 running: &[],

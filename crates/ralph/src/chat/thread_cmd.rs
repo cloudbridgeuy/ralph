@@ -122,7 +122,7 @@ pub(super) fn merging(op: &Result<ThreadOp, String>) -> Option<ThreadName> {
     }
 }
 
-pub(super) fn append_row(store: &Store, row: &str) -> Option<usize> {
+pub(crate) fn append_row(store: &Store, row: &str) -> Option<usize> {
     let appended = store.append_id(Role::User, row);
     let id = appended.as_ref().ok().copied();
     warn_if_err(appended, "Failed to record the command");

@@ -1,4 +1,6 @@
+use crate::chat::send_it::Screen;
 use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::{decode_line, encode_line, MAX_FRAME_BYTES};
 use ralph_core::chat_status::Status;
 use ralph_core::chat_thread::{AutoMode, ThreadName};
@@ -11,8 +13,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -106,6 +109,28 @@ pub enum ClientMsg {
         option: String,
     },
     Shutdown,
+    Reply {
+        answer: AskReply,
+    },
+    SendIt {
+        thread: Option<String>,
+        command: SendItCommand,
+        width: usize,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AskKind {
+    Line { prompt: String },
+    Edit { path: PathBuf },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskReply {
+    Line(Option<String>),
+    Edited(Result<(), String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,9 +154,43 @@ impl From<InboxReport> for WireReport {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireScreen {
+    pub text: String,
+    pub styled: String,
+}
+
+impl From<Screen> for WireScreen {
+    fn from(screen: Screen) -> Self {
+        Self {
+            text: screen.text,
+            styled: screen.styled,
+        }
+    }
+}
+
+impl WireScreen {
+    pub fn for_terminal(&self, color: bool) -> &str {
+        match color {
+            true => &self.styled,
+            false => &self.text,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
+    Notice {
+        text: String,
+    },
+    Ask {
+        ask: AskKind,
+    },
+    Alert {
+        thread: Option<String>,
+        notice: String,
+    },
     Error {
         message: String,
     },
@@ -142,6 +201,10 @@ pub enum ServerMsg {
         event: TurnEvent,
     },
     TurnDone,
+    Screen(WireScreen),
+    Prefill {
+        line: String,
+    },
     Done {
         message: String,
     },
@@ -593,7 +656,7 @@ mod tests {
         let line = encode_frame(5, &status_frame(&status, 3));
         assert_eq!(
             line.trim_end(),
-            r#"{"v":2,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0}}"#
+            r#"{"v":3,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0}}"#
         );
     }
 
@@ -618,7 +681,48 @@ mod tests {
         );
         assert_eq!(
             line.trim_end(),
-            r#"{"v":2,"id":4,"body":{"type":"cancel","thread":"side"}}"#
+            r#"{"v":3,"id":4,"body":{"type":"cancel","thread":"side"}}"#
+        );
+    }
+
+    #[test]
+    fn a_question_and_its_reply_survive_the_wire() {
+        let ask =
+            r#"{"v":3,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
+        let decoded = decode_frame::<ServerMsg>(ask).unwrap();
+        let ServerMsg::Ask {
+            ask: AskKind::Line { prompt },
+        } = decoded.body
+        else {
+            panic!("not a line question");
+        };
+        assert_eq!(prompt, "Arm it? ");
+        for (reply, json) in [
+            (AskReply::Line(Some("y".into())), r#"{"line":"y"}"#),
+            (AskReply::Line(None), r#"{"line":null}"#),
+        ] {
+            let line = encode_frame(
+                7,
+                &ClientMsg::Reply {
+                    answer: reply.clone(),
+                },
+            );
+            assert_eq!(
+                line.trim_end(),
+                format!(r#"{{"v":3,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
+            );
+            let back = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
+            assert_eq!(back.body, ClientMsg::Reply { answer: reply });
+        }
+        let notice = encode_frame(
+            5,
+            &ServerMsg::Notice {
+                text: "armed".into(),
+            },
+        );
+        assert_eq!(
+            notice.trim_end(),
+            r#"{"v":3,"id":5,"body":{"type":"notice","text":"armed"}}"#
         );
     }
 
@@ -632,7 +736,7 @@ mod tests {
         );
         assert_eq!(
             line.trim_end(),
-            r#"{"v":2,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
+            r#"{"v":3,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
         );
     }
 
@@ -646,7 +750,7 @@ mod tests {
         );
         assert_eq!(
             line.trim_end(),
-            r#"{"v":2,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
+            r#"{"v":3,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
         );
     }
 
@@ -722,9 +826,9 @@ mod tests {
 
     #[test]
     fn another_version_is_refused_even_with_an_unknown_body() {
-        let line = r#"{"v":3,"id":1,"body":{"type":"from_the_future"}}"#;
+        let line = r#"{"v":4,"id":1,"body":{"type":"from_the_future"}}"#;
         let error = decode_frame::<ClientMsg>(line).unwrap_err();
-        assert!(error.contains('3'), "{error}");
+        assert!(error.contains('4'), "{error}");
     }
 
     #[test]
@@ -773,7 +877,7 @@ mod tests {
 
     #[test]
     fn an_inbox_frame_with_an_unknown_status_decodes() {
-        let line = r#"{"v":2,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
+        let line = r#"{"v":3,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
         let body = decode_frame::<ServerMsg>(line).unwrap().body;
         assert!(matches!(
             body,
