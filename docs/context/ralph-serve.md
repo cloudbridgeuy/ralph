@@ -33,16 +33,19 @@
 
 ## Protocol
 
-One JSON frame per line: `{"v":3,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
+One JSON frame per line: `{"v":4,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
 
 | Client body | Reply |
 |---|---|
-| `{"type":"hello","proto":3}` (must be first) | `{"type":"hello","proto":3}` |
+| `{"type":"hello","proto":4}` (must be first) | `{"type":"hello","proto":4}` |
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"thread","op":"pull\|park\|revive\|drop","name":"n"}` | `{"type":"done","message":"..."}` |
 | `{"type":"thread","op":"merge","name":"n","view":false}` | `done` |
 | `{"type":"thread","op":"open","name":"n","model":null\|"m","auto":null\|"merge"\|"drop"}` | `done` |
 | `{"type":"thread","op":"switch","name":"n"}` and `{"type":"thread","op":"main"}` | `done` with `attached to <key>` |
+| `{"type":"thread","op":"close","name":"<label or id>","auto":null\|"merge"\|"drop"}` | `close_ask` `{name, thread, auto, id}` (`name` is the label, `thread` the id), or `error` |
+| `{"type":"thread","op":"settle","name":"<id>","id":<n>,"consent":"yes"\|"no"}` | `done` with the settlement result, or `error` |
+| `{"type":"stage","thread":null\|"<label or id>","form":"view"\|"raw"}` | `{"type":"stage","reply":{"form":"view","view":{...}\|null}}` or `{"form":"raw","turn_text":"..."}` |
 | `{"type":"cancel","thread":null\|"name"}` | `{"type":"done","message":"cancelled <key>"}` |
 | `{"type":"answer","thread":null\|"name","worker":"id","request":"per_1","option":"once"}` | `{"type":"done","message":"Answered the permission request of worker <id>."}` or `error` with the host refusal |
 | `{"type":"status","thread":null\|"name"}` | `{"type":"status","report":{"state":"Idle","msg":null},"unread":0,"blocked":["id"],"turns":0}` |
@@ -70,6 +73,7 @@ Every reply carries the request `id`. A failure replies `{"type":"error","messag
 - A `turn` frame over `MAX_FRAME_BYTES` is cut by `turn_frame()` before it is written: the text of every tool result is halved, largest first, until the whole encoded frame fits, and each cut ends in `…` and sets `truncated` when the result has that field. A frame that already fits is never cut. Protocol version 2 added this; a version 1 client is refused at `hello`.
 - A turn streams on the connection that sent it. Other connections do not see its events.
 - Each open session runs the headless worker hosts for its own store (main, and each open thread). About once per second `serve` reads the `blocked/` markers of the open stores and pushes a `blocked` frame to every client that sent `hello`, with envelope id `0`: `{thread, worker, content}`. `content` is the front permission request (`request_id`, `tool`, `summary`, `options`) when it is new or changed, and `null` when the request settled. Empty or unparsable markers are skipped. Replies, turn events and pushes share one write lock per connection, so lines never interleave. A client with no read loop sees pushes at its next request. `ralph chat --connect` prints each push as one line.
+- Protocol version 4 added `close`, `settle` and `stage` (client) and `close_ask` (server). A version 3 client is refused at `hello`.
 - Protocol version 3 added `send_it` and `reply` (client) and `notice`, `ask`, `alert`, `screen` and `prefill` (server). A version 2 client is refused at `hello`.
 - `notice`: a line of session text, sent to the connection that holds the bound sink. A block event goes to every client.
 - `ask`: a question the server needs answered. `{"kind":"line","prompt":"..."}` is a y/n or text line. `{"kind":"edit","path":"..."}` asks the client to open that server path in an editor. The client answers with `reply`. A `reply` with no open question is ignored, with no frame back. Another frame while a question is open gets `error` for its id and the server keeps waiting.
@@ -124,15 +128,26 @@ Limits:
 ## Threads
 
 - `open` runs `prepare_open` (checks the thread, writes `model` to its meta) and then opens a session in the `serve` process. It does not start a Rex block. A second `open` of an open thread gets `thread <name> is already open`.
-- `open` with `auto` set is refused with `auto merge/drop is not supported by serve yet`. The connection stays open and nothing is created. Running auto at close is a later ticket.
+- `open` accepts `auto`: a `--auto-merge` or `--auto-drop` thread is served, and the choice is stored in `thread.json`.
 - `pull`, `park`, `drop` and `merge` need the thread claim. If the thread is open, `serve` closes its session first, then runs the operation. A failed or refused operation leaves the thread closed. Reopen it with `open`. `revive` does not close.
 - These operations are refused with `<key> is busy` while the thread runs a turn.
 - `merge` without `view` is confirmed by the client: `serve` answers yes. The merge notice is part of the `done` message. The merge is recorded in main as the CLI does.
 - `ls` is not served.
 
+### Close and settle
+
+`/thread close [--merge|--drop]` over `--connect` takes two frames, so no wait holds the supervisor lock. The thread moves through three states (`Closing` in `crates/core/src/serve_close.rs`):
+
+- Gating: `close` runs the worker gate, ends the session and sets the `closed` mark. A refusal (live worker, busy turn) keeps the session.
+- Offered: serve replied `close_ask` with a close `id`. The client asks `merge <label>? [y/n]` (`drop` for drop) and sends `settle` with the thread id as `name`, the same `id` and `consent` `yes` or `no`. A second or stale `settle` is refused.
+- Settling: the guarded merge or drop runs, as local main does. A refusal keeps the thread and stores the reason (see [Threads](threads.md#close-from-inside-the-thread)).
+
+A reopen or a named op on the thread withdraws the offer; the mark stays, so the next local main asks. While a close is gating or settling, `open`, `send` and thread ops get `thread <id> is closing`. A client lost after `settle` does not stop the settlement. A serve close only marks the thread: it posts no `thread-closed` inbox report.
+- `stage` returns the stage of the attached session as `StageReply` (`crates/ralph_server/src/chat/serve_proto/stage.rs`): `form` `view` carries the typed `StageView`, `raw` carries the model text. The client paints the view with its own width and colour. `/stage add`, `done` and `edit` are not served.
+
 ## Stop
 
-SIGINT, SIGTERM, SIGHUP or a client `shutdown` feed `Stop` to the supervisor. It moves to Draining. An idle session starts closing at once. Closing stops its maintenance host and waits for any tick, keepalive ping, or scheduled worker start already in progress. A session in a turn gets its turn cancelled (`Cancel`), and it closes only after the turn ends and its `turn_done` or `error` frame is written (`TurnDone` then `Close`). `serve` exits when every session is closed (main releases the `CHAT` lease and the runtime dir goes). If a session does not close within 5 s (`DRAIN_BOUND` in `crates/ralph/src/serve/mod.rs`), `serve` warns and exits anyway, so a stuck turn or maintenance task cannot hang shutdown. While it drains, `hello`, `send` and thread operations get `error` `ralph serve is shutting down`. A second stop does nothing.
+SIGINT, SIGTERM, SIGHUP or a client `shutdown` feed `Stop` to the supervisor. It moves to Draining. An idle session starts closing at once. Closing stops its maintenance host and waits for any tick, keepalive ping, or scheduled worker start already in progress. A session in a turn gets its turn cancelled (`Cancel`), and it closes only after the turn ends and its `turn_done` or `error` frame is written (`TurnDone` then `Close`). `serve` exits when every session is closed (main releases the `CHAT` lease and the runtime dir goes). If a session does not close within 5 s (`DRAIN_BOUND` in `crates/ralph/src/serve/mod.rs`), `serve` warns and exits anyway, so a stuck turn or maintenance task cannot hang shutdown. While it drains, `hello`, `send` and thread operations get `error` `ralph serve is shutting down`. A stop waits for a close that is gating or settling; the 5 s bound does not run while one settles. An unanswered offer does not hold the stop: it is dropped and the mark stays. A stop with an open auto thread records nothing. A second stop does nothing.
 
 ## Program resume
 
@@ -169,7 +184,7 @@ Served:
 
 - `/send-it ...`: one `send_it` frame, see [/send-it](#send-it). A question is answered at the prompt. Ctrl-C during a run cancels it.
 
-Not served (prints `<line> is not served over --connect`): `/thread ls`, `/thread close`, inbox, hold, shell, cost.
+Not served (prints `<line> is not served over --connect`): `/thread ls`, `/stage add`, `/stage done`, `/stage edit`, inbox, hold, shell, cost. `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](#close-and-settle). Ctrl-D still detaches.
 
 Errors:
 
