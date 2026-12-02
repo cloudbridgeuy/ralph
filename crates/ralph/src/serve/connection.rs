@@ -183,14 +183,17 @@ fn converse(
                 Ok(name) => {
                     let (reply, effects) = close_thread(host, &name, auto);
                     after = effects;
+                    attached = after_close(attached, &name, &reply);
                     reply
                 }
                 Err(message) => ServerMsg::Error { message },
             },
             Action::Settle { name, id, consent } => match resolve_thread(&host.store_dir, &name) {
                 Ok(name) => {
+                    let closed = name.clone();
                     let (reply, effects) = settle_thread(host, Settlement { name, id, consent });
                     after = effects;
+                    attached = after_close(attached, &closed, &reply);
                     reply
                 }
                 Err(message) => ServerMsg::Error { message },
@@ -518,6 +521,14 @@ fn resolve_session(
     }
 }
 
+fn after_close(attached: SessionKey, closed: &ThreadId, reply: &ServerMsg) -> SessionKey {
+    match (&attached, reply) {
+        (_, ServerMsg::Error { .. }) => attached,
+        (SessionKey::Thread(id), _) if id == closed => SessionKey::Main,
+        _ => attached,
+    }
+}
+
 fn resolve_thread(store: &Path, typed: &ThreadRef) -> Result<ThreadId, String> {
     find(&config_root(store), typed, Accepts::OPEN).map_err(|e| e.to_string())
 }
@@ -669,6 +680,43 @@ mod tests {
         assert_eq!(timeout_change(false, true), Some(None));
         assert_eq!(timeout_change(true, true), None);
         assert_eq!(timeout_change(false, false), None);
+    }
+
+    fn side() -> ThreadId {
+        ThreadId::parse("side").unwrap()
+    }
+
+    fn done() -> ServerMsg {
+        ServerMsg::Done {
+            message: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_closing_connection_returns_to_main_and_resolves_there() {
+        let attached = after_close(SessionKey::Thread(side()), &side(), &done());
+        assert_eq!(attached, SessionKey::Main);
+        let key = resolve_session(Path::new("/nonexistent"), None, &attached).unwrap();
+        assert_eq!(key, SessionKey::Main);
+    }
+
+    #[test]
+    fn a_refused_close_keeps_the_attached_thread() {
+        let refused = ServerMsg::Error {
+            message: "no".into(),
+        };
+        let attached = SessionKey::Thread(side());
+        assert_eq!(after_close(attached.clone(), &side(), &refused), attached);
+    }
+
+    #[test]
+    fn a_close_of_another_thread_keeps_the_attachment() {
+        let attached = SessionKey::Thread(ThreadId::parse("other").unwrap());
+        assert_eq!(after_close(attached.clone(), &side(), &done()), attached);
+        assert_eq!(
+            after_close(SessionKey::Main, &side(), &done()),
+            SessionKey::Main
+        );
     }
 
     fn tref(s: &str) -> ThreadRef {

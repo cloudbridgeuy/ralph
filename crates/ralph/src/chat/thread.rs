@@ -83,6 +83,7 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
             )?;
             ralph_server::config::set_store_layer(&main);
             let dir = thread_dir(&main, &id);
+            let label = label_in(&dir, &id);
             let curator = Curator {
                 kind: CallSite::Merge,
                 store: &dir,
@@ -95,7 +96,7 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
                 || thread_workers(&main, &id),
                 &mut |prompt: &str| run_curator(prompt, &curator),
             )?;
-            let output = merge_posted_message(&id, &message);
+            let output = merge_posted_message(&label, &message);
             println!("{output}");
             record_cli_merge(&main, &id, &merge_line(&id, false), &output);
         }
@@ -343,7 +344,7 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
 
 #[derive(Debug)]
 pub struct Dropped {
-    name: ThreadId,
+    name: ThreadLabel,
     records: usize,
 }
 
@@ -369,7 +370,7 @@ pub fn drop_thread(
         .map_err(|e| DropRefused::Io(format!("could not drop thread {label}: {e}")))?;
     tombstone::record_drop(main, name, &meta);
     Ok(Dropped {
-        name: name.clone(),
+        name: label,
         records: facts.records,
     })
 }

@@ -107,10 +107,11 @@ fn merge(
 ) -> Result<String, String> {
     merge_precheck(main, name, &running_of(name))?;
     println!("{}", merging_notice(name));
+    let label = label_in(&thread_dir(main, name), name);
     let message = merge_thread(main, name, || running_of(name), &mut |prompt: &str| {
         curate(name, prompt)
     })?;
-    let output = merge_posted_message(name, &message);
+    let output = merge_posted_message(&label, &message);
     record_cli_merge(main, name, &merge_line(name, false), &output);
     Ok(output)
 }

@@ -308,7 +308,7 @@ pub fn in_scope(call: MemoryCall, scope: &str) -> Result<MemoryCall, String> {
     }
 }
 
-pub fn drop_message(name: &ThreadId, records: usize) -> String {
+pub fn drop_message(name: &ThreadLabel, records: usize) -> String {
     match records {
         0 => format!("dropped thread {name}"),
         n => format!("dropped thread {name} and its {}", saved_records(n)),
@@ -914,7 +914,7 @@ mod tests {
 
     #[test]
     fn a_drop_says_how_many_saved_records_went_with_it() {
-        let auth = name("auth");
+        let auth = ThreadLabel::of(&name("auth"));
         assert_eq!(drop_message(&auth, 0), "dropped thread auth");
         assert_eq!(
             drop_message(&auth, 1),
