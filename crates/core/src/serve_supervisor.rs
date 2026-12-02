@@ -71,6 +71,26 @@ impl Supervisor {
         )
     }
 
+    pub fn settling(&self) -> bool {
+        self.closes.in_flight()
+    }
+
+    fn drain(&mut self) -> Vec<Effect> {
+        if self.phase != Phase::Draining || self.settling() {
+            return Vec::new();
+        }
+        if self.open.is_empty() {
+            self.phase = Phase::Done;
+            return vec![Effect::Exit];
+        }
+        self.open
+            .iter()
+            .filter(|key| !self.busy.contains(key))
+            .cloned()
+            .map(Effect::Close)
+            .collect()
+    }
+
     pub fn step(&mut self, input: Input) -> Vec<Effect> {
         match (self.phase, input) {
             (Phase::Running, Input::Hello { proto }) => vec![Effect::Answer { proto }],
@@ -141,7 +161,7 @@ impl Supervisor {
             (_, Input::Hello { .. }) => {
                 vec![Effect::Refuse("ralph serve is shutting down".to_string())]
             }
-            (Phase::Running, Input::Stop) if self.open.is_empty() => {
+            (Phase::Running, Input::Stop) if self.open.is_empty() && !self.settling() => {
                 self.phase = Phase::Done;
                 vec![Effect::Exit]
             }
@@ -150,16 +170,17 @@ impl Supervisor {
                 self.open
                     .iter()
                     .cloned()
-                    .map(|key| match self.busy.contains(&key) {
-                        true => Effect::Cancel(key),
-                        false => Effect::Close(key),
+                    .filter_map(|key| match (self.busy.contains(&key), self.settling()) {
+                        (true, _) => Some(Effect::Cancel(key)),
+                        (false, false) => Some(Effect::Close(key)),
+                        (false, true) => None,
                     })
                     .collect()
             }
             (_, Input::Stop) => Vec::new(),
             (phase, Input::TurnDone(key)) => {
                 self.busy.retain(|busy| *busy != key);
-                match phase == Phase::Draining && self.open.contains(&key) {
+                match phase == Phase::Draining && self.open.contains(&key) && !self.settling() {
                     true => vec![Effect::Close(key)],
                     false => Vec::new(),
                 }
@@ -182,15 +203,17 @@ impl Supervisor {
             }
             (_, Input::CloseFailed(name) | Input::Settled(name)) => {
                 self.closes.release(&name);
-                Vec::new()
+                self.drain()
             }
             (_, Input::CloseMarked { name, auto }) => {
                 let key = SessionKey::Thread(name.clone());
                 self.open.retain(|open| *open != key);
-                match self.closes.offer(name, auto) {
+                let mut effects = match self.closes.offer(name, auto) {
                     Some(offer) => vec![Effect::Offer(offer)],
                     None => Vec::new(),
-                }
+                };
+                effects.extend(self.drain());
+                effects
             }
             (Phase::Running, Input::Consent { name, id, consent }) => {
                 match self.closes.consent(&name, id) {
@@ -205,7 +228,11 @@ impl Supervisor {
                 let before = self.open.len();
                 self.open.retain(|open| *open != key);
                 self.busy.retain(|busy| *busy != key);
-                if phase == Phase::Draining && before != self.open.len() && self.open.is_empty() {
+                if phase == Phase::Draining
+                    && before != self.open.len()
+                    && self.open.is_empty()
+                    && !self.settling()
+                {
                     self.phase = Phase::Done;
                     vec![Effect::Exit]
                 } else {
@@ -614,6 +641,37 @@ mod tests {
         assert_eq!(
             sup.step(Input::CloseThread(side())),
             vec![Effect::Refuse("thread side is busy".to_string())]
+        );
+    }
+
+    fn settling_main(sup: &mut Supervisor) -> Offer {
+        let offer = offered(sup);
+        sup.step(consent(&offer, Consent::Yes));
+        offer
+    }
+
+    #[test]
+    fn stop_keeps_main_open_while_a_thread_settles() {
+        let (mut sup, _) = Supervisor::start();
+        settling_main(&mut sup);
+        assert!(sup.settling());
+        assert_eq!(sup.step(Input::Stop), Vec::new());
+        assert_eq!(sup.step(Input::Stop), Vec::new());
+    }
+
+    #[test]
+    fn main_closes_after_the_settlement_ends() {
+        let (mut sup, _) = Supervisor::start();
+        settling_main(&mut sup);
+        sup.step(Input::Stop);
+        assert_eq!(
+            sup.step(Input::Settled(side())),
+            vec![Effect::Close(SessionKey::Main)]
+        );
+        assert!(!sup.settling());
+        assert_eq!(
+            sup.step(Input::Closed(SessionKey::Main)),
+            vec![Effect::Exit]
         );
     }
 }

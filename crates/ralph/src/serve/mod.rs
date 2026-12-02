@@ -117,7 +117,12 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             if host.exited.load(Ordering::SeqCst) {
                 break;
             }
-            if since.elapsed() > DRAIN_BOUND {
+            let settling = host
+                .supervisor
+                .lock()
+                .map(|supervisor| supervisor.settling())
+                .map_err(|_| POISONED.to_string())?;
+            if drain_expired(since.elapsed(), settling) {
                 warn("ralph serve: a session did not close in time; exiting".to_string());
                 break;
             }
@@ -137,6 +142,10 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         Departure::Restart
     });
     Ok(())
+}
+
+fn drain_expired(elapsed: Duration, settling: bool) -> bool {
+    !settling && elapsed > DRAIN_BOUND
 }
 
 fn step(supervisor: &Mutex<Supervisor>, input: Input) -> Result<Vec<Effect>, String> {
@@ -212,5 +221,18 @@ fn spawn_connection(stream: UnixStream, peer: PeerUid, host: &Arc<Host>) {
         warn(format!(
             "ralph serve: cannot start a connection thread: {e}"
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_drain_bound_does_not_run_out_while_settling() {
+        let late = DRAIN_BOUND * 200;
+        assert!(!drain_expired(late, true));
+        assert!(drain_expired(late, false));
+        assert!(!drain_expired(DRAIN_BOUND, false));
     }
 }

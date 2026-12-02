@@ -94,7 +94,6 @@ impl Closes {
         self.open.iter().any(|(held, _)| held == name)
     }
 
-    #[allow(dead_code, reason = "wired by the settle-hold commit")]
     pub(crate) fn in_flight(&self) -> bool {
         self.open
             .iter()
