@@ -539,6 +539,7 @@ mod tests {
             serde_json::from_str(r#"{"base":42,"created":"2026-11-02T10:00:00Z"}"#).unwrap();
         assert_eq!(meta.auto, None);
         assert!(!meta.closed);
+        assert_eq!(meta.refused, None);
     }
 
     #[test]
@@ -562,12 +563,6 @@ mod tests {
             );
             assert_eq!(serde_json::from_str::<ThreadMeta>(&text).unwrap(), meta);
         }
-    }
-
-    #[test]
-    fn a_thread_file_without_a_refusal_still_loads() {
-        let meta: ThreadMeta = serde_json::from_str(r#"{"base":1,"created":"t"}"#).unwrap();
-        assert_eq!(meta.refused, None);
     }
 
     fn merged_meta() -> ThreadMeta {

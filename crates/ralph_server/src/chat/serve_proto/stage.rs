@@ -66,7 +66,7 @@ mod tests {
     fn a_bad_thread_name_is_refused_on_the_wire() {
         let reply = StageReply::View { view: Some(view()) };
         let mut value = serde_json::to_value(&reply).unwrap();
-        value["view"]["thread"] = serde_json::json!("Bad Name");
+        value["view"]["thread"] = serde_json::json!("bad\u{1b}name");
         let line = serde_json::to_string(&serde_json::json!({
             "v": super::super::VERSION,
             "id": 1,
