@@ -9,6 +9,7 @@ use drive::{awaiting_report, hold};
 use signing::*;
 
 mod block;
+mod check_stop;
 mod drive;
 mod end_block;
 mod footer;

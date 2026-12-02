@@ -143,6 +143,10 @@ The run lives only in the chat process. If you quit the chat, the run ends. The 
 
 The signing key does not survive a quit. After you start the chat again, the plan is not approved, even if `run.toml` still has the record. Type `/send-it go` to approve it again. A record is also valid only until the plan is written again or `/send-it off` runs, so a copy of an old record does not approve the plan.
 
+## Over --connect
+
+`ralph chat --connect` runs every `/send-it` command on the served session: propose, edit, go, status, off, save and templates. Over `--connect`, any process that runs as your uid can connect and approve a plan with `go`. This is intended. Take-over is Ctrl-C only, `edit` opens the plan on the server host, and detaching does not stop a run. Frames, gates and limits: [ralph serve](ralph-serve.md#send-it).
+
 ## Templates
 
 Templates are optional. Use them to run the same plan for a different ticket.

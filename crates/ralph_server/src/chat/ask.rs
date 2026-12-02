@@ -5,6 +5,10 @@ use std::path::Path;
 pub trait Ask {
     fn answer(&mut self, prompt: &str) -> Option<String>;
     fn edit(&mut self, path: &Path) -> io::Result<()>;
+
+    fn lost(&self) -> bool {
+        false
+    }
 }
 
 pub fn yes_no(ask: &mut dyn Ask, question: impl Fn() -> String) -> Option<bool> {

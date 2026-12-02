@@ -39,10 +39,11 @@ use ralph_core::program_status::Phase;
 use ralph_core::worker::Report;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::port::{SessionPort, TurnCall};
-use ralph_server::chat::session::{phase_after, trigger_for, At, Session};
+use ralph_server::chat::session::{phase_after, trigger_for, At, PeerUid, Session};
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::chat::turn::{draft_after, TurnOutcome};
 use ralph_server::warn::warn_if_err;
+use ralph_server::wire::store::current_uid;
 use ralph_server::workers::running_workers;
 use reedline::{EditCommand, Reedline};
 use std::collections::HashSet;
@@ -328,6 +329,7 @@ impl TerminalLoop<'_> {
             shown_plan: self.shown_plan.as_deref(),
             typed_at_prompt,
             width: screen_columns(),
+            peer_uid: PeerUid(current_uid()),
         };
         let mut keyboard = Keyboard {
             editor: &self.prompt.editor,
@@ -495,7 +497,8 @@ impl TerminalLoop<'_> {
                 session.set_phase(Phase::Prompt);
                 match self.sending.take() {
                     Some(active) => {
-                        worker_exited(&session.send_it, &active).enter(&mut self.editor);
+                        worker_exited(&session.send_it, &session.core, &active)
+                            .enter(&mut self.editor);
                     }
                     None => println!("{} exited; no report is pending", filter.label()),
                 }
@@ -503,7 +506,7 @@ impl TerminalLoop<'_> {
             Held::Left => {
                 session.set_phase(Phase::Prompt);
                 if let Some(active) = self.sending.take() {
-                    self.enter(took_over(&session.send_it, &active));
+                    self.enter(took_over(&session.send_it, &session.core, &active));
                 }
             }
             Held::Quit => {

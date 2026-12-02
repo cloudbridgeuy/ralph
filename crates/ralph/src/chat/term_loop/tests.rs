@@ -2,14 +2,10 @@ use super::run_turn;
 use crate::chat::queue::Queue;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_memory::Trigger;
-use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::Status;
 use ralph_core::program_status::Phase;
 use ralph_core::worker::Report;
-use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::{SessionPort, TurnCall};
-use ralph_server::chat::send_it::Screen;
-use ralph_server::chat::session::{At, Proposal, Reply};
 use ralph_server::chat::turn::TurnOutcome;
 use std::cell::RefCell;
 use std::error::Error;
@@ -45,14 +41,6 @@ impl SessionPort for FakePort {
             call.trigger, call.logged, call.sent
         ));
         Ok(self.outcome)
-    }
-
-    fn send_it(&self, _command: SendItCommand, _at: &At, _ask: &mut dyn Ask) -> Reply {
-        Reply::plain("")
-    }
-
-    fn proposed(&self, _proposal: Proposal, _width: usize) -> Screen {
-        Screen::text("")
     }
 
     fn set_phase(&self, _phase: Phase) {}

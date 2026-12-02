@@ -8,7 +8,7 @@ mod corrupt_tests;
 mod diff;
 mod direct;
 mod editor;
-mod hold;
+pub(crate) mod hold;
 mod hold_progress;
 mod inbox;
 mod keys;
@@ -24,7 +24,7 @@ mod rex;
 mod route;
 mod schedule;
 pub(crate) use ralph_server::chat::tag_store;
-mod send_it;
+pub(crate) mod send_it;
 mod sent;
 pub(crate) mod session;
 mod stash;
@@ -41,6 +41,7 @@ mod workers;
 
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::{client_events, client_sink, watch_headless, watch_input};
+use crate::chat::config::editor_command;
 use crate::chat::editor::build_editor;
 pub(crate) use crate::chat::inbox::Display;
 use crate::chat::keys::Keys;
@@ -67,7 +68,6 @@ use crate::theme_slots::ResolveColors;
 use ralph_core::chat::{resolve_wrap_width, ReplyImages};
 use ralph_core::chat_cell::resolve_cell_limits;
 use ralph_core::chat_close::LoopExit;
-use ralph_core::chat_draft::editor_argv;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_memory::store_in_use_message;
 use ralph_core::chat_recap::live_count;
@@ -194,7 +194,17 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
         no_inbox_sound: args.no_inbox_sound,
         no_inbox_notification: args.no_inbox_notification,
     });
-    resumer.leave(remote::run(socket, alert_config(args, &chat, None))?);
+    let (editor, editor_warnings) = editor_command(
+        &chat,
+        std::env::var("VISUAL").ok().as_deref(),
+        std::env::var("EDITOR").ok().as_deref(),
+    );
+    editor_warnings.iter().for_each(warn);
+    resumer.leave(remote::run(
+        socket,
+        alert_config(args, &chat, None),
+        editor,
+    )?);
     Ok(ChatExit::Quit)
 }
 
@@ -416,16 +426,14 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
         }),
     );
     crate::render::image::enable_images(image_settings);
-    let (configured_editor, config_warning) = chat_config.editor_setting();
-    let (editor_cmd, editor_warning) = editor_argv(
-        configured_editor,
+    let (editor_cmd, editor_warnings) = editor_command(
+        chat_config,
         std::env::var("VISUAL").ok().as_deref(),
         std::env::var("EDITOR").ok().as_deref(),
     );
     let (empty_submit, empty_warning) = chat_config.empty_submit_setting();
-    let late_warnings: Vec<String> = config_warning
+    let late_warnings: Vec<String> = editor_warnings
         .into_iter()
-        .chain(editor_warning)
         .chain(tuning.quiet_warning.clone())
         .chain(tuning.reset_warnings.clone())
         .chain(start_warnings)

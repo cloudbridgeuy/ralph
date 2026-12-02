@@ -1,3 +1,4 @@
+use super::config::editor_command;
 use super::editor::{
     edit_mode, emacs_keybindings, esc_esc, idle_typing_bindings, queue_bindings, vi_keybindings,
     visual_reset, IDLE_CTRL_C, OPEN_EDITOR, STASH_DRAFT,
@@ -404,4 +405,23 @@ fn reprint_matches_the_streamed_reply_theme() {
 fn reprint_keeps_emphasis_and_pill_style() {
     let config = styled_config(true);
     assert_eq!(reply_text(&config, SAMPLE), streamed_text(&config, SAMPLE));
+}
+
+fn chat_with_editor(argv: Option<&str>) -> ralph_server::config::ChatSection {
+    let toml = argv.map_or(String::new(), |value| format!("editor = {value}"));
+    toml::from_str(&toml).unwrap()
+}
+
+#[test]
+fn the_editor_is_config_then_visual_then_editor_then_vi() {
+    let configured = chat_with_editor(Some("[\"nvim\", \"-f\"]"));
+    let plain = chat_with_editor(None);
+    let argv = |chat, visual, editor| editor_command(chat, visual, editor).0;
+    assert_eq!(
+        argv(&configured, Some("code"), Some("nano")),
+        ["nvim", "-f"]
+    );
+    assert_eq!(argv(&plain, Some("code"), Some("nano")), ["code"]);
+    assert_eq!(argv(&plain, Some(""), Some("nano")), ["nano"]);
+    assert_eq!(argv(&plain, None, None), ["vi"]);
 }

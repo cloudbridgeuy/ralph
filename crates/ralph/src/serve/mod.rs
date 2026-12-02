@@ -1,7 +1,9 @@
+mod ask;
 mod blocked;
 mod clients;
 mod connection;
 mod open;
+mod send_it;
 mod sink;
 
 use crate::chat::thread::open::model_args;
@@ -23,6 +25,7 @@ use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::serve_proto::{blocked_pushes, BlockedMap};
 use ralph_server::chat::serve_socket::ServeSocket;
+use ralph_server::chat::session::PeerUid;
 use ralph_server::config::{AppConfig, ChatSection};
 use ralph_server::warn::warn;
 use ralph_server::wire::store::default_runtime_root;
@@ -120,7 +123,7 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         match socket.accept() {
-            Ok(Some(stream)) => spawn_connection(stream, &host),
+            Ok(Some((stream, peer))) => spawn_connection(stream, peer, &host),
             Ok(None) => std::thread::sleep(ACCEPT_RETRY),
             Err(e) => {
                 warn(format!("ralph serve: accept failed: {e}"));
@@ -196,12 +199,12 @@ fn open_thread_session(host: &Host, name: &ThreadId) -> Result<(), Box<dyn std::
     Ok(())
 }
 
-fn spawn_connection(stream: UnixStream, host: &Arc<Host>) {
+fn spawn_connection(stream: UnixStream, peer: PeerUid, host: &Arc<Host>) {
     let host = Arc::clone(host);
     let spawned = std::thread::Builder::new()
         .name("serve-connection".to_string())
         .spawn(move || {
-            if let Err(e) = connection::handle(stream, &host) {
+            if let Err(e) = connection::handle(stream, peer, &host) {
                 warn(format!("ralph serve: connection ended: {e}"));
             }
         });

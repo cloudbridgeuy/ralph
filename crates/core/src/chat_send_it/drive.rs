@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat_status::{live_workers, RunningWorker};
+use crate::inbox::{Entry, InboxId};
 use crate::worker::{
     branch_name, worktree_for_branch, NoticeSender, ReportKind, ReportStatus, WatchId, WorkerId,
 };
@@ -301,6 +302,18 @@ const CHECK_ID: &str = "send-it-";
 
 pub fn check_watch_id(step: usize) -> String {
     watch_id(&format!("{CHECK_ID}{}", step + 1))
+}
+
+pub fn check_to_stop(watched: bool, step: usize) -> Option<String> {
+    watched.then(|| check_watch_id(step))
+}
+
+pub fn reports_from(pending: &[Entry], source: &str) -> Vec<InboxId> {
+    pending
+        .iter()
+        .filter(|entry| entry.report.from.to_string() == source)
+        .map(|entry| entry.id)
+        .collect()
 }
 
 pub fn is_check_watch_id(id: &str) -> bool {

@@ -261,6 +261,8 @@ A local command that changes state the model reasons about appends one `user` en
 
 ### /send-it
 
+Over `ralph chat --connect`: see [ralph serve](ralph-serve.md#send-it).
+
 `/send-it <instructions>` runs an approved plan unattended: ralph restates free-form instructions as numbered steps, each with an exit criterion, plus the actions the run may take, explicit grants and caps; the person approves once and the run needs no input. `/send-itx` is a normal message. For a task-first how-to, see the [send-it guide](send-it.md).
 
 - `/send-it <instructions>` sends one user turn that asks the model to call the chat-mcp tool `propose_run` once and not start the work. The tool parses the plan (a step with no criterion is refused) and stores it as `<store>/send-it/run.toml`, with no approval. After the turn, ralph prints the plan (styled in the terminal; the log and the model get plain text) and the status line `<hash> · not approved · /send-it go to approve`, or `No new run plan was stored. ...` when the turn stored none. One active run: while an approved plan exists, both `/send-it <instructions>` and the tool refuse with `Plan <hash> is approved and active. Stop it with /send-it off first.`; an unapproved plan is replaced. Bare `/send-it` prints the usage and default caps.

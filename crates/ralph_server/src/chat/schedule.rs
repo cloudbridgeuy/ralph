@@ -99,30 +99,53 @@ pub fn approve_proposed(
 ) -> bool {
     let tasks = proposed(store.load_all());
     for task in &tasks {
-        if decide(task, default_timeout, ask) {
-            let armed = store.save(&Task {
-                status: TaskStatus::Pending,
-                ..task.clone()
-            });
-            match armed {
-                Ok(()) => emit(Event::Notice(format!("Armed {}.", task.id))),
-                Err(error) => emit(Event::Notice(format!("Could not arm {}: {error}", task.id))),
+        match decide(task, default_timeout, ask) {
+            Verdict::Arm => {
+                let armed = store.save(&Task {
+                    status: TaskStatus::Pending,
+                    ..task.clone()
+                });
+                match armed {
+                    Ok(()) => emit(Event::Notice(format!("Armed {}.", task.id))),
+                    Err(error) => {
+                        emit(Event::Notice(format!("Could not arm {}: {error}", task.id)))
+                    }
+                }
             }
-        } else {
-            store.remove(&task.id);
-            emit(Event::Notice(format!("Cancelled {}.", task.id)));
+            Verdict::Cancel => {
+                store.remove(&task.id);
+                emit(Event::Notice(format!("Cancelled {}.", task.id)));
+            }
+            Verdict::Keep => break,
         }
     }
     !tasks.is_empty()
 }
 
-fn decide(task: &Task, default_timeout: Duration, ask: &mut dyn Ask) -> bool {
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Arm,
+    Cancel,
+    Keep,
+}
+
+fn verdict(answer: Option<bool>, lost: bool) -> Verdict {
+    match answer {
+        Some(true) => Verdict::Arm,
+        Some(false) => Verdict::Cancel,
+        None if lost => Verdict::Keep,
+        None => Verdict::Cancel,
+    }
+}
+
+fn decide(task: &Task, default_timeout: Duration, ask: &mut dyn Ask) -> Verdict {
     let question = || {
         let now = chrono::Utc::now();
         let offset = *chrono::Local::now().offset();
         approval_question(task, now, offset, default_timeout)
     };
-    yes_no(ask, question).unwrap_or(false)
+    let answer = yes_no(ask, question);
+    verdict(answer, ask.lost())
 }
 
 pub fn run(
@@ -382,6 +405,57 @@ mod tests {
         let (_, _, notices) = run(&store, &[None]);
         assert!(statuses(&store).is_empty());
         assert_eq!(notices, "Cancelled a.\n");
+    }
+
+    struct Lost {
+        prompts: usize,
+    }
+
+    impl Ask for Lost {
+        fn answer(&mut self, _prompt: &str) -> Option<String> {
+            self.prompts += 1;
+            None
+        }
+
+        fn edit(&mut self, _path: &Path) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn lost(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_lost_question_keeps_the_task_proposed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ScheduleStore::new(dir.path().to_path_buf());
+        propose(&store, "a", 5);
+        propose(&store, "b", 10);
+        let mut ask = Lost { prompts: 0 };
+        let emit: Emit = Arc::new(|_| {});
+        assert!(approve_proposed(
+            &store,
+            Duration::from_secs(60),
+            &mut ask,
+            &emit
+        ));
+        assert_eq!(ask.prompts, 1);
+        assert_eq!(
+            statuses(&store),
+            vec![
+                ("a".to_string(), TaskStatus::Proposed),
+                ("b".to_string(), TaskStatus::Proposed)
+            ]
+        );
+    }
+
+    #[test]
+    fn verdict_keeps_only_when_unanswered_and_lost() {
+        assert_eq!(verdict(Some(true), true), Verdict::Arm);
+        assert_eq!(verdict(Some(false), true), Verdict::Cancel);
+        assert_eq!(verdict(None, true), Verdict::Keep);
+        assert_eq!(verdict(None, false), Verdict::Cancel);
     }
 
     #[test]

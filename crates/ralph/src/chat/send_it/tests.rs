@@ -8,7 +8,7 @@ use ralph_core::watch::WatchOutcome;
 use ralph_core::{chat_local::notice_record, worker::ClaudeMode};
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::send_it::{Screen, NOT_PROPOSED, NO_RUN};
-use ralph_server::chat::session::{Emit, Event};
+use ralph_server::chat::session::{At, Emit, Event, PeerUid};
 use ralph_server::chat::socket::serve::{respond, Shared};
 use ralph_server::watches::Watches;
 use ralph_server::worker_mcp::Inbox;
@@ -18,7 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub(in crate::chat) mod held;
+pub(crate) mod held;
 mod screen;
 
 const LIMITS: Limits = Limits {
@@ -35,14 +35,21 @@ fn plan_args() -> Value {
 }
 
 fn go(send_it: &SendIt, shown: Option<&str>, typed: bool) -> (String, Option<Ticked>) {
-    send_it.go(
-        shown,
-        typed,
-        &Seen {
-            last: &Default::default(),
-            running: &[],
-        },
-    )
+    let seen = Seen {
+        last: &Default::default(),
+        running: &[],
+    };
+    go_seen(send_it, shown, typed, &seen)
+}
+
+fn go_seen(s: &SendIt, shown: Option<&str>, typed: bool, seen: &Seen) -> (String, Option<Ticked>) {
+    let at = At {
+        shown_plan: shown,
+        typed_at_prompt: typed,
+        width: 80,
+        peer_uid: PeerUid(7),
+    };
+    s.go(&at, seen)
 }
 
 fn proposed(dir: &Path) -> (SendIt, String) {
@@ -60,7 +67,7 @@ fn go_stores_a_signed_record_for_the_shown_plan() {
     let approval = send_it.load().unwrap().unwrap().approved.unwrap();
     assert_eq!(approval.mac.len(), 64);
     assert!(approval.subject_hash.starts_with(&hash));
-    assert_eq!(approval.peer_uid, ralph_server::wire::store::current_uid());
+    assert_eq!(approval.peer_uid, 7);
     assert_eq!(approval.nonce.len(), 32);
 }
 
@@ -675,7 +682,7 @@ fn go_on_a_stopped_worker_step_skips_it_once_the_worker_reported_done() {
         last: &last,
         running: &[],
     };
-    let resumed = send_it.go(Some(&hash), true, &seen).1.unwrap();
+    let resumed = go_seen(&send_it, Some(&hash), true, &seen).1.unwrap();
     assert_eq!(
         resumed.met.as_deref(),
         Some("send-it: step 1/2 met (worker GUZ-1 reports done)")

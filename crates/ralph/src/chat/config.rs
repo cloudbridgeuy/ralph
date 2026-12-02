@@ -1,6 +1,8 @@
 use super::STORE_ENV;
 use crate::cli::ChatArgs;
 use crate::config::{config_view, effective_now, env_settings, ConfigSnapshot, Origin, Setting};
+use ralph_core::chat_draft::editor_argv;
+use ralph_server::config::ChatSection;
 use ralph_server::paths::RALPH_CONFIG_DIR_ENV;
 use std::path::Path;
 use toml::Value;
@@ -12,6 +14,19 @@ const CHAT_ENV: [&str; 5] = [
     "VISUAL",
     "EDITOR",
 ];
+
+pub(super) fn editor_command(
+    chat: &ChatSection,
+    visual: Option<&str>,
+    editor: Option<&str>,
+) -> (Vec<String>, Vec<String>) {
+    let (configured, config_warning) = chat.editor_setting();
+    let (argv, editor_warning) = editor_argv(configured, visual, editor);
+    (
+        argv,
+        config_warning.into_iter().chain(editor_warning).collect(),
+    )
+}
 
 fn path_value(path: &Path) -> Value {
     Value::String(path.display().to_string())

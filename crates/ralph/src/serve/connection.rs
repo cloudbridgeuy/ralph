@@ -1,20 +1,26 @@
+use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::clients::{write_frame, Writer};
+use super::open::OpenSession;
+use super::send_it::{run, Shown};
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::open::prepare_open;
 use crate::chat::thread::thread_workers;
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
 use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, Accepts, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
-use ralph_core::serve_supervisor::{Effect, Input};
+use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_core::worker::HANDOFF_TIMEOUT;
+use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply, ClientMsg, ServerMsg, ThreadRequest,
 };
+use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
-use ralph_server::warn::warn;
+use ralph_server::warn::{warn, warn_if_err};
 use ralph_server::workers::answer_permission as answer_worker_permission;
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read};
@@ -44,20 +50,32 @@ enum Action {
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
+    SendIt {
+        thread: Option<ThreadRef>,
+        command: SendItCommand,
+        width: usize,
+    },
     Thread(ThreadOp),
     Answer(Answer),
     Attach(SwitchRequest),
     Shutdown,
+    Ignore,
     Refuse(String),
 }
 
-pub(super) fn handle(stream: UnixStream, host: &Host) -> std::io::Result<()> {
+struct Link<'a> {
+    wire: Wire<'a>,
+    shown: &'a mut Shown,
+    peer: PeerUid,
+}
+
+pub(super) fn handle(stream: UnixStream, peer: PeerUid, host: &Host) -> std::io::Result<()> {
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let reader = BufReader::new(stream.try_clone()?);
     let writer: Writer = Arc::new(Mutex::new(stream));
     let mut client = None;
-    let result = converse(reader, &writer, host, &mut client);
+    let result = converse(reader, &writer, host, &mut client, peer);
     if let Some(client) = client {
         host.clients.detach(client);
     }
@@ -69,8 +87,10 @@ fn converse(
     writer: &Writer,
     host: &Host,
     client: &mut Option<u64>,
+    peer: PeerUid,
 ) -> std::io::Result<()> {
     let mut greeted = false;
+    let mut shown = Shown::default();
     let mut attached = SessionKey::Main;
     while let Some(line) = read_frame(&mut reader)? {
         let frame = decode_frame::<ClientMsg>(line.trim_end());
@@ -83,6 +103,7 @@ fn converse(
                 host.stop.store(true, Ordering::SeqCst);
                 return Ok(());
             }
+            Action::Ignore => continue,
             Action::Refuse(message) => ServerMsg::Error { message },
             Action::Hello(proto) => match step(&host.supervisor, Input::Hello { proto }) {
                 Ok(effects) => answer(&effects),
@@ -91,13 +112,39 @@ fn converse(
             Action::Send { thread, text } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                     Ok(key) => {
-                        let (reply, effects) = send(host, &key, &text, id, writer);
+                        let mut wire = Wire {
+                            id,
+                            reader: &mut reader,
+                            writer,
+                        };
+                        let (reply, effects) = send(host, &key, &text, &mut wire);
                         after = effects;
                         reply
                     }
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::SendIt {
+                thread,
+                command,
+                width,
+            } => match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                Ok(key) => {
+                    let mut link = Link {
+                        wire: Wire {
+                            id,
+                            reader: &mut reader,
+                            writer,
+                        },
+                        shown: &mut shown,
+                        peer,
+                    };
+                    let (reply, effects) = send_it(host, &key, command, width, &mut link);
+                    after = effects;
+                    reply
+                }
+                Err(message) => ServerMsg::Error { message },
+            },
             Action::Cancel(thread) => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                     Ok(key) => cancel(host, &key),
@@ -165,6 +212,93 @@ fn status(host: &Host, key: &SessionKey) -> ServerMsg {
         .unwrap_or_else(|| ServerMsg::Error {
             message: format!("{key} is not open"),
         })
+}
+
+fn send_it(
+    host: &Host,
+    key: &SessionKey,
+    command: SendItCommand,
+    width: usize,
+    link: &mut Link,
+) -> (ServerMsg, Vec<Effect>) {
+    if takes_slot(&command) {
+        return slot(host, key, |key| {
+            run_send_it(host, key, command, width, link)
+        });
+    }
+    let Some(open) = host.sessions.get(key) else {
+        let message = format!("{key} is not open");
+        return (ServerMsg::Error { message }, Vec::new());
+    };
+    let at = link.shown.at(key, width, link.peer);
+    let reply = match open.send_it(command, &at) {
+        Ok(reply) => link.shown.reply(key, reply),
+        Err(message) => ServerMsg::Error { message },
+    };
+    (reply, Vec::new())
+}
+
+fn takes_slot(command: &SendItCommand) -> bool {
+    matches!(
+        command,
+        SendItCommand::Propose(_) | SendItCommand::Edit | SendItCommand::Go
+    )
+}
+
+fn run_send_it(
+    host: &Host,
+    key: &SessionKey,
+    command: SendItCommand,
+    width: usize,
+    link: &mut Link,
+) -> Result<ServerMsg, String> {
+    let open = host
+        .sessions
+        .get(key)
+        .ok_or_else(|| format!("{key} is not open"))?;
+    if matches!(command, SendItCommand::Go) {
+        return Ok(run_go(&open, key, width, link));
+    }
+    let Link { wire, shown, peer } = link;
+    open.sink.bind(wire.id, Arc::clone(wire.writer));
+    let at = shown.at(key, width, *peer);
+    let reply = asking(&open, wire, |ask| open.reply(command, &at, ask))
+        .ok_or_else(|| "the connection is not usable".to_string());
+    let ended = reply.and_then(|reply| match reply.proposal {
+        None => Ok(shown.reply(key, reply)),
+        Some(proposal) => {
+            let outcome = open.turn(&proposal.sent);
+            if asks_after(&outcome) {
+                ask_proposed(&open, wire);
+            }
+            outcome
+                .map(|_| shown.screen(key, open.proposed(proposal, width)))
+                .map_err(|e| e.to_string())
+        }
+    });
+    open.sink.unbind();
+    ended
+}
+
+fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -> ServerMsg {
+    let Link { wire, shown, peer } = link;
+    let at = shown.at(key, width, *peer);
+    let reply = open.go(&at);
+    shown.update(key, reply.shown);
+    let Some(started) = reply.started else {
+        return ServerMsg::Screen(reply.screen.into());
+    };
+    open.sink.bind(wire.id, Arc::clone(wire.writer));
+    open.session.send_it.show(&reply.screen.text);
+    let (ended, prefill) = run(open, started, wire, width);
+    if let Some(line) = prefill {
+        warn_if_err(
+            write_frame(wire.writer, wire.id, &ServerMsg::Prefill { line }),
+            "Failed to send the prefill frame",
+        );
+    }
+    open.sink.unbind();
+    ServerMsg::Screen(Screen::text(ended).into())
 }
 
 fn answer_permission(host: &Host, key: &SessionKey, answer: &Answer) -> ServerMsg {
@@ -253,40 +387,41 @@ fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>) -> Result<String, String>
     Ok(lines.join("\n"))
 }
 
-fn send(
+fn claim(supervisor: &Mutex<Supervisor>, key: &SessionKey) -> Result<SessionKey, String> {
+    step(supervisor, Input::Send(key.clone())).and_then(|effects| permit(&effects))
+}
+
+fn slot(
     host: &Host,
     key: &SessionKey,
-    text: &str,
-    id: u64,
-    writer: &Writer,
+    run: impl FnOnce(&SessionKey) -> Result<ServerMsg, String>,
 ) -> (ServerMsg, Vec<Effect>) {
     let mut after = Vec::new();
-    let run = step(&host.supervisor, Input::Send(key.clone())).and_then(|effects| permit(&effects));
-    let result = run.and_then(|key| {
-        let outcome = run_turn(host, &key, text, id, writer);
+    let result = claim(&host.supervisor, key).and_then(|key| {
+        let outcome = run(&key);
         after = step(&host.supervisor, Input::TurnDone(key))?;
         outcome
     });
-    let reply = match result {
-        Ok(()) => ServerMsg::TurnDone,
-        Err(message) => ServerMsg::Error { message },
-    };
+    let reply = result.unwrap_or_else(|message| ServerMsg::Error { message });
     (reply, after)
 }
 
-fn run_turn(
-    host: &Host,
-    key: &SessionKey,
-    text: &str,
-    id: u64,
-    writer: &Writer,
-) -> Result<(), String> {
+fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {
+    slot(host, key, |key| {
+        run_turn(host, key, text, wire).map(|()| ServerMsg::TurnDone)
+    })
+}
+
+fn run_turn(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> Result<(), String> {
     let open = host
         .sessions
         .get(key)
         .ok_or_else(|| format!("{key} is not open"))?;
-    open.sink.bind(id, Arc::clone(writer));
+    open.sink.bind(wire.id, Arc::clone(wire.writer));
     let outcome = open.turn(text);
+    if asks_after(&outcome) {
+        ask_proposed(&open, wire);
+    }
     open.sink.unbind();
     outcome.map(|_| ()).map_err(|e| e.to_string())
 }
@@ -297,6 +432,7 @@ fn closes_on_error(action: &Action) -> bool {
         Action::Send { .. }
             | Action::Cancel(_)
             | Action::Status(_)
+            | Action::SendIt { .. }
             | Action::Thread(_)
             | Action::Answer(_)
             | Action::Attach(_)
@@ -371,6 +507,15 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
         Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
+        Ok(ClientMsg::SendIt {
+            thread,
+            command,
+            width,
+        }) => Action::SendIt {
+            thread,
+            command,
+            width,
+        },
         Ok(ClientMsg::Thread(cmd)) => match cmd.into_request() {
             ThreadRequest::Op(op) => Action::Thread(op),
             ThreadRequest::Attach(req) => Action::Attach(req),
@@ -387,6 +532,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             option,
         }),
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
+        Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }
 }
 
@@ -445,8 +591,8 @@ mod tests {
     #[test]
     fn answer_maps_hello_and_refusals() {
         assert!(matches!(
-            answer(&[Effect::Answer { proto: 2 }]),
-            ServerMsg::Hello { proto: 2 }
+            answer(&[Effect::Answer { proto: 3 }]),
+            ServerMsg::Hello { proto: 3 }
         ));
         assert!(matches!(
             answer(&[Effect::Answer { proto: 1 }]),
@@ -576,6 +722,50 @@ mod tests {
         assert_eq!(
             permit(&[Effect::Refuse("down".into())]),
             Err("down".to_string())
+        );
+    }
+
+    #[test]
+    fn propose_and_edit_are_refused_while_the_session_is_busy() {
+        let (supervisor, _) = Supervisor::start();
+        let supervisor = Mutex::new(supervisor);
+        let propose = SendItCommand::Propose("ship it".into());
+        assert!(takes_slot(&propose));
+        assert!(takes_slot(&SendItCommand::Edit));
+        assert!(!takes_slot(&SendItCommand::Status));
+        assert_eq!(claim(&supervisor, &SessionKey::Main), Ok(SessionKey::Main));
+        assert_eq!(
+            claim(&supervisor, &SessionKey::Main),
+            Err("main is busy".to_string())
+        );
+    }
+
+    #[test]
+    fn a_go_is_accepted_while_another_session_runs_a_turn() {
+        let (supervisor, _) = Supervisor::start();
+        let supervisor = Mutex::new(supervisor);
+        let side = SessionKey::Thread(ThreadId::parse("side").unwrap());
+        step(&supervisor, Input::Open(side.clone())).unwrap();
+        assert!(takes_slot(&SendItCommand::Go));
+        assert_eq!(claim(&supervisor, &side), Ok(side.clone()));
+        assert_eq!(claim(&supervisor, &SessionKey::Main), Ok(SessionKey::Main));
+        assert_eq!(
+            claim(&supervisor, &SessionKey::Main),
+            Err("main is busy".to_string())
+        );
+    }
+
+    #[test]
+    fn a_reply_with_no_open_question_gets_no_frame() {
+        let reply = || {
+            Ok(ClientMsg::Reply {
+                answer: ralph_server::chat::serve_proto::AskReply::Line(None),
+            })
+        };
+        assert_eq!(classify(true, reply()), Action::Ignore);
+        assert_eq!(
+            classify(false, reply()),
+            Action::Refuse("unexpected message before hello".into())
         );
     }
 

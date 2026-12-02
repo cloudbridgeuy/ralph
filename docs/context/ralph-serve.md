@@ -33,11 +33,11 @@
 
 ## Protocol
 
-One JSON frame per line: `{"v":2,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
+One JSON frame per line: `{"v":3,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
 
 | Client body | Reply |
 |---|---|
-| `{"type":"hello","proto":2}` (must be first) | `{"type":"hello","proto":2}` |
+| `{"type":"hello","proto":3}` (must be first) | `{"type":"hello","proto":3}` |
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"thread","op":"pull\|park\|revive\|drop","name":"n"}` | `{"type":"done","message":"..."}` |
 | `{"type":"thread","op":"merge","name":"n","view":false}` | `done` |
@@ -46,6 +46,8 @@ One JSON frame per line: `{"v":2,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYT
 | `{"type":"cancel","thread":null\|"name"}` | `{"type":"done","message":"cancelled <key>"}` |
 | `{"type":"answer","thread":null\|"name","worker":"id","request":"per_1","option":"once"}` | `{"type":"done","message":"Answered the permission request of worker <id>."}` or `error` with the host refusal |
 | `{"type":"status","thread":null\|"name"}` | `{"type":"status","report":{"state":"Idle","msg":null},"unread":0,"blocked":["id"],"turns":0}` |
+| `{"type":"send_it","thread":null\|"name","command":{...},"width":80}` | `screen`, or a run: `notice`, `ask`, `alert` and `turn` frames, then one `screen` |
+| `{"type":"reply","answer":{"line":"y"\|null}\|{"edited":{"Ok":null}\|{"Err":"msg"}}}` | none; answers the open `ask` |
 | `{"type":"shutdown"}` after hello | none; `serve` stops |
 
 `send`, `cancel` and `status` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only.
@@ -68,7 +70,56 @@ Every reply carries the request `id`. A failure replies `{"type":"error","messag
 - A `turn` frame over `MAX_FRAME_BYTES` is cut by `turn_frame()` before it is written: the text of every tool result is halved, largest first, until the whole encoded frame fits, and each cut ends in `…` and sets `truncated` when the result has that field. A frame that already fits is never cut. Protocol version 2 added this; a version 1 client is refused at `hello`.
 - A turn streams on the connection that sent it. Other connections do not see its events.
 - Each open session runs the headless worker hosts for its own store (main, and each open thread). About once per second `serve` reads the `blocked/` markers of the open stores and pushes a `blocked` frame to every client that sent `hello`, with envelope id `0`: `{thread, worker, content}`. `content` is the front permission request (`request_id`, `tool`, `summary`, `options`) when it is new or changed, and `null` when the request settled. Empty or unparsable markers are skipped. Replies, turn events and pushes share one write lock per connection, so lines never interleave. A client with no read loop sees pushes at its next request. `ralph chat --connect` prints each push as one line.
-- `SendIt` events are dropped. `/send-it` is not served.
+- Protocol version 3 added `send_it` and `reply` (client) and `notice`, `ask`, `alert`, `screen` and `prefill` (server). A version 2 client is refused at `hello`.
+- `notice`: a line of session text, sent to the connection that holds the bound sink. A block event goes to every client.
+- `ask`: a question the server needs answered. `{"kind":"line","prompt":"..."}` is a y/n or text line. `{"kind":"edit","path":"..."}` asks the client to open that server path in an editor. The client answers with `reply`. A `reply` with no open question is ignored, with no frame back. Another frame while a question is open gets `error` for its id and the server keeps waiting.
+- `alert`: `{thread, notice}`, pushed with id `0` to every client, the one that runs the turn included, when a worker blocks.
+- `screen`: `{text, styled}`, a rendered `/send-it` view. The client prints `styled` when stdout is a terminal, else `text`.
+- `prefill`: `{line}`, the next prompt text after a run ends. The client inserts it only when the prompt buffer is empty, as local chat does.
+
+## Schedule question
+
+After a plain turn that proposed a schedule, the connection that sent the turn gets an `ask` inside the busy slot, with the sink still bound. One session has one question at a time.
+
+| At the question | Outcome |
+|---|---|
+| `y` / `n` / other | arm / remove / ask again |
+| Ctrl-C or Ctrl-D at the client prompt | remove, as local; no `cancel` frame |
+| client closed, killed or SIGHUP | keep proposed; stop asking |
+| `cancel` from another connection, serve shutdown | keep proposed; stop asking |
+| turn was interrupted | still asks, with a new cancel token |
+| turn returned an error or exit | no question; the next turn asks |
+
+The same question runs when a turn proposes a schedule during a `/send-it` run; the run then stops, as local.
+
+## /send-it
+
+The client turns a `/send-it` line into one `send_it` frame. The server runs it on the session of that frame.
+
+| Command | Session idle | Session busy (turn, question or run) |
+|---|---|---|
+| status, save, templates, usage | answered | answered, no slot taken |
+| propose, edit, go | takes the slot | `<key> is busy` |
+| off | plan deleted | run: flag, cancel, Off stop, then delete; busy with no run: refused |
+
+- Another session's busy state never blocks `go`.
+- Over `--connect`, any process that runs as your uid can connect and approve a plan with `go`. This is intended.
+- The server keeps `shown` per connection as the session key and plan hash. `go` is accepted only for the plan this connection was shown by a proposal, `status` or `edit`. After a reconnect `shown` is lost: `go` is refused until `status`. The run state is unchanged.
+- The frame carries no `shown` and no `typed_at_prompt`. The server sets the latter to true. The peer uid of the connection signs the approval.
+- `edit` sends an `ask` of kind `edit` with the plan path on the server. The client opens it, so the client must run on the same host as `serve`.
+- A run drives its steps on the connection that sent `go`, inside one busy slot. A hold polls the inbox and the cancel token and marks the session idle.
+- Take-over is Ctrl-C only. In a turn it ends the turn; in a hold it takes over.
+- Detach does not stop a run. It continues, notices to that connection are dropped, and alerts reach the other clients. Serve shutdown cancels the run.
+- A thread closed and reopened, or a `serve` restart, gives the session a new key: send `go` again.
+- The run ends with one `screen` frame. The server sends `prefill` just before it.
+
+Limits:
+
+- A run closes with one `screen` frame and no `turn_done`.
+- A hung-up terminal read as closed input before SIGHUP could cancel a task.
+- An unanswered schedule question holds the slot, with no timeout.
+- A `held_item` block at the end of a run shows as a notice.
+- A `prefill` is skipped when the prompt buffer is not empty.
 
 ## Threads
 
@@ -112,11 +163,13 @@ Served:
 - Ctrl-D: detach. The client closes its connection. `shutdown` is never sent. This is a user quit: it clears the resume record.
 - SIGTERM / SIGHUP: detach and exit 0 at the prompt or mid-request; neither `cancel` nor `shutdown` is sent.
 - Tool blocks: `serve` runs every turn with tool blocks on, so `turn` frames carry `ToolInvocation` and `ToolResult` blocks. The client prints them only when its stdout is a terminal, the same gate as the terminal chat. Piped, it drops them and prints the rest.
-- Inbox alerts: the sound and the notification of [Inbox alerts](ralph-chat.md#worker-inbox), with the same focus check and the idle terminal state. The client reads the `[chat] inbox_alert_*` keys from its own config and obeys `--no-inbox-sound` and `--no-inbox-notification`. If the config does not load, it warns and uses the defaults.
+- Inbox alerts: the sound and the notification of [Inbox alerts](ralph-chat.md#worker-inbox), with the same focus check and the idle terminal state. The client reads the `[chat] inbox_alert_*` keys from its own config and obeys `--no-inbox-sound` and `--no-inbox-notification`. If the config does not load, it warns and uses the defaults. The Edit ask opens `[chat] editor` from that config, then `$VISUAL`, `$EDITOR`, then `vi`.
 - Dial: while the socket is missing, refuses connections or closes before the `hello` reply, the client tries again, from 250 ms doubling to 5 s. It prints one waiting notice. Ctrl-C quits and clears the resume record. SIGTERM / SIGHUP quits and keeps it. Any other dial error, an `error` reply to `hello` included, ends the client.
 - Attach: the client sends `status` and prints `<key>: <state>, <n> unread[, blocked: <ids>]`. The terminal status line (OSC) is not sent.
 
-Not served (prints `<line> is not served over --connect`): `/thread ls`, `/thread close`, send-it, inbox, hold, shell, cost.
+- `/send-it ...`: one `send_it` frame, see [/send-it](#send-it). A question is answered at the prompt. Ctrl-C during a run cancels it.
+
+Not served (prints `<line> is not served over --connect`): `/thread ls`, `/thread close`, inbox, hold, shell, cost.
 
 Errors:
 
