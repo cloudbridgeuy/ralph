@@ -17,7 +17,7 @@ use clients::Clients;
 use open::{open_session, Sessions};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::{serve_socket_path, StoreKey};
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 use ralph_core::program_resume::{Departure, ResumeSetting, ResumeTarget};
 use ralph_core::serve::{serve_refusal, serve_store_gate};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
@@ -189,7 +189,7 @@ fn drive(host: &Host, effects: Vec<Effect>) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-fn open_thread_session(host: &Host, name: &ThreadName) -> Result<(), Box<dyn std::error::Error>> {
+fn open_thread_session(host: &Host, name: &ThreadId) -> Result<(), Box<dyn std::error::Error>> {
     let dir = thread_dir(&config_root(&host.store_dir), name);
     let model_args = model_args(&host.store_dir, Some(name), None)?;
     let claim = claim_closed(&dir, name)?;

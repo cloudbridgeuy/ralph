@@ -83,8 +83,8 @@ fn sample_status() -> Status {
     }
 }
 
-fn sample_thread() -> ThreadName {
-    ThreadName::parse("stage-output").unwrap()
+fn sample_thread() -> crate::chat_thread::ThreadLabel {
+    crate::chat_thread::ThreadLabel::parse("stage-output").unwrap()
 }
 
 fn sample_view() -> StageView {

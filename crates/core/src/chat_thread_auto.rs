@@ -1,5 +1,5 @@
 use crate::chat_status::truncate_to_width;
-use crate::chat_thread::{AutoMode, ThreadMeta, ThreadName};
+use crate::chat_thread::{AutoMode, ThreadId, ThreadMeta};
 use crate::worker::{Report, ReportKind, Sender};
 use chrono::{DateTime, Utc};
 
@@ -55,7 +55,7 @@ pub fn close_choice(
     }
 }
 
-pub fn thread_closed_notice(name: &ThreadName, auto: AutoMode) -> String {
+pub fn thread_closed_notice(name: &ThreadId, auto: AutoMode) -> String {
     let suffix = match auto {
         AutoMode::Merge => THREAD_CLOSED_NOTICE.merge,
         AutoMode::Drop => THREAD_CLOSED_NOTICE.drop,
@@ -63,7 +63,7 @@ pub fn thread_closed_notice(name: &ThreadName, auto: AutoMode) -> String {
     format!("{name}{suffix}")
 }
 
-pub fn thread_closed_report(name: &ThreadName, auto: AutoMode, at: DateTime<Utc>) -> Report {
+pub fn thread_closed_report(name: &ThreadId, auto: AutoMode, at: DateTime<Utc>) -> Report {
     Report::thread_closed(name, at, thread_closed_notice(name, auto))
 }
 
@@ -84,11 +84,11 @@ pub fn clear_closed(meta: &ThreadMeta) -> Option<ThreadMeta> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingClose {
-    pub name: ThreadName,
+    pub name: ThreadId,
     pub auto: AutoMode,
 }
 
-pub fn pending_closes(threads: &[(ThreadName, ThreadMeta)]) -> Vec<PendingClose> {
+pub fn pending_closes(threads: &[(ThreadId, ThreadMeta)]) -> Vec<PendingClose> {
     threads
         .iter()
         .filter(|(_, meta)| meta.closed && meta.merged.is_none() && meta.parked.is_none())
@@ -111,7 +111,7 @@ pub fn close_footer(closes: &[PendingClose], width: usize) -> Option<String> {
     Some(truncate_to_width(&line, width))
 }
 
-pub fn fresh_closes(pending: &[PendingClose], shown: &[ThreadName]) -> Vec<PendingClose> {
+pub fn fresh_closes(pending: &[PendingClose], shown: &[ThreadId]) -> Vec<PendingClose> {
     pending
         .iter()
         .filter(|close| !shown.contains(&close.name))
@@ -119,7 +119,7 @@ pub fn fresh_closes(pending: &[PendingClose], shown: &[ThreadName]) -> Vec<Pendi
         .collect()
 }
 
-pub fn close_names(pending: &[PendingClose]) -> Vec<ThreadName> {
+pub fn close_names(pending: &[PendingClose]) -> Vec<ThreadId> {
     pending.iter().map(|close| close.name.clone()).collect()
 }
 
@@ -130,7 +130,7 @@ fn verb(auto: AutoMode) -> &'static str {
     }
 }
 
-pub fn close_question(name: &ThreadName, auto: AutoMode) -> String {
+pub fn close_question(name: &ThreadId, auto: AutoMode) -> String {
     format!("{} {name}? [y/n]", verb(auto))
 }
 
@@ -146,7 +146,7 @@ pub fn split_close_reports(reports: Vec<Report>) -> (Vec<Report>, Vec<Report>) {
     reports.into_iter().partition(is_close_report)
 }
 
-pub fn close_refusal(name: &ThreadName, auto: AutoMode, reason: &str) -> String {
+pub fn close_refusal(name: &ThreadId, auto: AutoMode, reason: &str) -> String {
     format!(
         "{reason}\nthread {name} is kept; `ralph thread {} {name}` retries it.",
         verb(auto)
@@ -159,6 +159,7 @@ mod tests {
 
     fn meta_with(auto: Option<AutoMode>, closed: bool) -> ThreadMeta {
         ThreadMeta {
+            name: None,
             base: 1,
             created: "t".to_string(),
             merged: None,
@@ -194,8 +195,8 @@ mod tests {
         assert_eq!(clear_closed(&meta_with(None, false)), None);
     }
 
-    fn name() -> ThreadName {
-        ThreadName::parse("side").unwrap()
+    fn name() -> ThreadId {
+        ThreadId::parse("side").unwrap()
     }
 
     fn live(auto: Option<AutoMode>) -> ThreadMeta {
@@ -217,6 +218,7 @@ mod tests {
         for event in [CloseEvent::Closed, CloseEvent::Switched] {
             assert_eq!(close_plan(event, &live(None)), ClosePlan::Nothing);
             let merged = ThreadMeta {
+                name: None,
                 merged: Some(crate::chat_thread::Merged {
                     at: "t".to_string(),
                     digest: "d".to_string(),
@@ -226,6 +228,7 @@ mod tests {
             };
             assert_eq!(close_plan(event, &merged), ClosePlan::Nothing);
             let parked = ThreadMeta {
+                name: None,
                 parked: Some(crate::chat_thread::Parked {
                     at: "t".to_string(),
                 }),
@@ -267,7 +270,7 @@ mod tests {
 
     fn pending(name: &str, auto: AutoMode) -> PendingClose {
         PendingClose {
-            name: ThreadName::parse(name).unwrap(),
+            name: ThreadId::parse(name).unwrap(),
             auto,
         }
     }
@@ -310,7 +313,7 @@ mod tests {
             pending("auth", AutoMode::Merge),
             pending("db", AutoMode::Drop),
         ];
-        let shown = [ThreadName::parse("auth").unwrap()];
+        let shown = [ThreadId::parse("auth").unwrap()];
         assert_eq!(
             close_footer(&fresh_closes(&pending, &shown), 200).unwrap(),
             "db closed \u{b7} Enter to drop or keep it"
@@ -337,7 +340,7 @@ mod tests {
         ];
         let settled = [pending("db", AutoMode::Merge)];
         let shown = close_names(&settled);
-        assert_eq!(shown, [ThreadName::parse("db").unwrap()]);
+        assert_eq!(shown, [ThreadId::parse("db").unwrap()]);
         assert_eq!(
             fresh_closes(&both, &shown),
             [pending("auth", AutoMode::Merge)]
@@ -361,8 +364,9 @@ mod tests {
     #[test]
     fn pending_closes_table() {
         let side = name();
-        let other = ThreadName::parse("other").unwrap();
+        let other = ThreadId::parse("other").unwrap();
         let merged = ThreadMeta {
+            name: None,
             merged: Some(crate::chat_thread::Merged {
                 at: "t".to_string(),
                 digest: "d".to_string(),
@@ -371,6 +375,7 @@ mod tests {
             ..closed_meta(Some(AutoMode::Merge))
         };
         let parked = ThreadMeta {
+            name: None,
             parked: Some(crate::chat_thread::Parked {
                 at: "t".to_string(),
             }),
@@ -380,12 +385,12 @@ mod tests {
             (side.clone(), closed_meta(Some(AutoMode::Drop))),
             (other.clone(), closed_meta(Some(AutoMode::Merge))),
             (
-                ThreadName::parse("open").unwrap(),
+                ThreadId::parse("open").unwrap(),
                 live(Some(AutoMode::Merge)),
             ),
-            (ThreadName::parse("plain").unwrap(), closed_meta(None)),
-            (ThreadName::parse("done").unwrap(), merged),
-            (ThreadName::parse("away").unwrap(), parked),
+            (ThreadId::parse("plain").unwrap(), closed_meta(None)),
+            (ThreadId::parse("done").unwrap(), merged),
+            (ThreadId::parse("away").unwrap(), parked),
         ];
         assert_eq!(
             pending_closes(&threads),

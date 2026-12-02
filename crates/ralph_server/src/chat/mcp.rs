@@ -284,10 +284,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
         std::fs::create_dir_all(&main).unwrap();
-        let auth = ralph_core::chat_thread::ThreadName::parse("auth").unwrap();
+        let auth = ralph_core::chat_thread::ThreadId::parse("auth").unwrap();
         let thread = crate::chat::thread::thread_dir(&main, &auth);
         std::fs::create_dir_all(&thread).unwrap();
         let meta = ralph_core::chat_thread::ThreadMeta {
+            name: None,
             base: 0,
             created: "t".to_string(),
             merged: None,

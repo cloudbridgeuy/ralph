@@ -246,4 +246,17 @@ mod tests {
             .line(&status(), 100)
             .starts_with(" INBOX │ ralph-chat │ claude-opus-5 │"));
     }
+
+    #[test]
+    fn status_bar_shows_the_label() {
+        let context = context(Some("auth fix"), &[]);
+        let bar = StatusBar::new(
+            &StatusTheme::default(),
+            &ChatSection::default(),
+            false,
+            &context,
+        );
+        let shown = bar.line(&status(), 100);
+        assert!(shown.contains("thread auth fix"), "{shown}");
+    }
 }

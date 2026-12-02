@@ -8,7 +8,7 @@ pub(super) fn read_blocked(stores: &[(SessionKey, PathBuf)]) -> BlockedMap {
     for (key, store) in stores {
         let thread = match key {
             SessionKey::Main => None,
-            SessionKey::Thread(name) => Some(name.to_string()),
+            SessionKey::Thread(name) => Some(name.clone()),
         };
         let Ok(entries) = std::fs::read_dir(store.join(BLOCKED_DIR)) else {
             continue;

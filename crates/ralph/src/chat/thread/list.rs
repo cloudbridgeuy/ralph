@@ -7,7 +7,7 @@ use crate::highlight::Highlighter;
 use crate::markdown::MarkdownTheme;
 use crate::render::RenderContext;
 use crate::ui_theme::UiColors;
-use ralph_core::chat_thread::{ThreadName, THREADS_DIR};
+use ralph_core::chat_thread::{ThreadId, THREADS_DIR};
 use ralph_core::chat_thread_table::{
     sort_rows, threads_view, ThreadRow, ThreadState, ThreadTableOpts,
 };
@@ -18,25 +18,26 @@ use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::Path;
 
-pub fn rows(main: &Path, workers: &dyn Fn(&ThreadName) -> usize) -> io::Result<Vec<ThreadRow>> {
+pub fn rows(main: &Path, workers: &dyn Fn(&ThreadId) -> usize) -> io::Result<Vec<ThreadRow>> {
     let entries = match fs::read_dir(main.join(THREADS_DIR)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
     };
     let mut rows = Vec::new();
-    for name in
-        entries.filter_map(|entry| ThreadName::parse(entry.ok()?.file_name().to_str()?).ok())
+    for name in entries.filter_map(|entry| ThreadId::parse(entry.ok()?.file_name().to_str()?).ok())
     {
         let dir = thread_dir(main, &name);
         let Ok(meta) = read_meta(&dir) else {
             continue;
         };
+        let label = meta.label(&name);
         let state = match (meta.merged, meta.parked) {
             (Some(merged), _) => ThreadState::Merged(merged.at),
             (None, Some(parked)) => ThreadState::Parked(parked.at),
             (None, None) => ThreadState::Open,
         };
         rows.push(ThreadRow {
+            id: name.to_string(),
             state,
             base: meta.base,
             created: meta.created,
@@ -44,7 +45,7 @@ pub fn rows(main: &Path, workers: &dyn Fn(&ThreadName) -> usize) -> io::Result<V
             messages: Store::new(dir.clone()).log_len()?,
             workers: workers(&name),
             unread: Inbox::new(dir.join(INBOX_DIR)).unread_count()?,
-            name: name.to_string(),
+            name: label.to_string(),
         });
     }
     sort_rows(&mut rows);
@@ -151,8 +152,8 @@ mod tests {
         };
         let listed = rows(&main, &|_| 0).unwrap();
         let text = listing(&listed, &display, 200, "none");
-        assert!(text.starts_with("| NAME | STATE | FORK |"), "{text}");
-        assert!(text.contains("| auth | open | #2 |"), "{text}");
+        assert!(text.starts_with("| ID | NAME | STATE | FORK |"), "{text}");
+        assert!(text.contains("| auth | auth | open | #2 |"), "{text}");
         assert!(!text.ends_with('\n'));
         assert_eq!(listing(&[], &display, 200, "none"), "none");
     }

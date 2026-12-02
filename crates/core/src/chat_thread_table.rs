@@ -24,6 +24,7 @@ impl ThreadState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadRow {
+    pub id: String,
     pub name: String,
     pub state: ThreadState,
     pub base: usize,
@@ -35,7 +36,7 @@ pub struct ThreadRow {
 }
 
 pub fn sort_rows(rows: &mut [ThreadRow]) {
-    rows.sort_by(|a, b| (a.state.rank(), &a.name).cmp(&(b.state.rank(), &b.name)));
+    rows.sort_by(|a, b| (a.state.rank(), &a.name, &a.id).cmp(&(b.state.rank(), &b.name, &b.id)));
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +48,7 @@ pub struct ThreadTableOpts {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Column {
+    Id,
     Name,
     State,
     Fork,
@@ -57,7 +59,8 @@ enum Column {
     Unread,
 }
 
-const ALL_COLUMNS: [Column; 8] = [
+const ALL_COLUMNS: [Column; 9] = [
+    Column::Id,
     Column::Name,
     Column::State,
     Column::Fork,
@@ -72,6 +75,7 @@ const DROP_ORDER: [Column; 3] = [Column::Active, Column::Unread, Column::Workers
 impl Column {
     fn header(self) -> &'static str {
         match self {
+            Column::Id => "ID",
             Column::Name => "NAME",
             Column::State => "STATE",
             Column::Fork => "FORK",
@@ -90,6 +94,7 @@ impl Column {
             n => span(tone, n.to_string()),
         };
         vec![match self {
+            Column::Id => dim(row.id.as_str()),
             Column::Name => span(Tone::Name, row.name.as_str()),
             Column::State => state_span(&row.state, now),
             Column::Fork => plain(format!("#{}", row.base)),
@@ -149,11 +154,11 @@ fn blocks(rows: &[ThreadRow], opts: &ThreadTableOpts) -> Vec<Vec<Span>> {
                 plain(" · "),
                 state,
             ];
-            let labels: Vec<String> = ALL_COLUMNS[2..]
+            let labels: Vec<String> = ALL_COLUMNS[3..]
                 .iter()
                 .map(|c| c.header().to_lowercase())
                 .collect();
-            let lines: Vec<(&str, Vec<Span>)> = ALL_COLUMNS[2..]
+            let lines: Vec<(&str, Vec<Span>)> = ALL_COLUMNS[3..]
                 .iter()
                 .zip(&labels)
                 .map(|(c, label)| (label.as_str(), c.cell(row, opts.now)))
@@ -187,6 +192,7 @@ mod tests {
 
     pub(super) fn row(name: &str, state: ThreadState) -> ThreadRow {
         ThreadRow {
+            id: name.into(),
             name: name.into(),
             state,
             base: 1,
@@ -258,10 +264,10 @@ mod tests {
         assert_eq!(
             table(200, false),
             concat!(
-                "| NAME | STATE | FORK | CREATED | ACTIVE | MSGS | WORKERS | UNREAD |\n",
-                "| --- | --- | --- | --- | --- | --- | --- | --- |\n",
-                "| api-design | open | #12 | 2d ago | 3h ago | 14 | 1 | 2 |\n",
-                "| old-idea | parked 7d ago | #5 | 9d ago | `-` | 0 | `-` | `-` |"
+                "| ID | NAME | STATE | FORK | CREATED | ACTIVE | MSGS | WORKERS | UNREAD |\n",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+                "| api-design | api-design | open | #12 | 2d ago | 3h ago | 14 | 1 | 2 |\n",
+                "| old-idea | old-idea | parked 7d ago | #5 | 9d ago | `-` | 0 | `-` | `-` |"
             )
         );
     }
@@ -280,10 +286,10 @@ mod tests {
     #[test]
     fn narrow_widths_drop_active_then_unread_then_workers() {
         let header = |width| table(width, false).lines().next().unwrap().to_string();
-        assert!(header(66).contains("ACTIVE"));
-        assert!(!header(65).contains("ACTIVE") && header(65).contains("UNREAD"));
-        assert!(!header(58).contains("UNREAD") && header(58).contains("WORKERS"));
-        assert!(!header(51).contains("WORKERS") && header(51).contains("MSGS"));
+        assert!(header(77).contains("ACTIVE"));
+        assert!(!header(76).contains("ACTIVE") && header(76).contains("UNREAD"));
+        assert!(!header(69).contains("UNREAD") && header(69).contains("WORKERS"));
+        assert!(!header(62).contains("WORKERS") && header(62).contains("MSGS"));
     }
 
     #[test]
@@ -317,5 +323,16 @@ mod tests {
         assert!(text.contains("  created  2d ago"), "{text}");
         assert!(text.contains("● old-idea · parked 7d ago"), "{text}");
         assert!(text.contains("  active   -"), "{text}");
+    }
+
+    #[test]
+    fn ls_shows_id_and_name() {
+        let mut r = row("auth fix", ThreadState::Open);
+        r.id = "t1".into();
+        let Some(View::Table(markdown)) = threads_view(&[r], &opts(200, false)) else {
+            panic!("not a table");
+        };
+        assert!(markdown.starts_with("| ID | NAME | STATE |"), "{markdown}");
+        assert!(markdown.contains("| t1 | auth fix | open |"), "{markdown}");
     }
 }

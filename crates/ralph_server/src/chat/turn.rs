@@ -302,8 +302,9 @@ impl Turn {
             Trigger::Worker => Cow::Borrowed(message),
         };
         let thread = self.fork.as_ref().map(|fork| &fork.name);
-        let rendered =
-            stage::rendered(&self.store_dir, &(self.status)(), thread).unwrap_or_else(|e| {
+        let thread_label = self.fork.as_ref().map(|fork| fork.meta.label(&fork.name));
+        let rendered = stage::rendered(&self.store_dir, &(self.status)(), thread_label.as_ref())
+            .unwrap_or_else(|e| {
                 self.warn(format!("Failed to read the stage: {e}"));
                 String::new()
             });

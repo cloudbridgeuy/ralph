@@ -453,8 +453,8 @@ mod tests {
 
     #[test]
     fn ids_and_the_thread_argument_carry_a_scope() {
-        use crate::chat_thread::{Scope, ThreadName};
-        let auth = Scope::Thread(ThreadName::parse("auth").unwrap());
+        use crate::chat_thread::{Scope, ThreadId};
+        let auth = Scope::Thread(ThreadId::parse("auth").unwrap());
         let scoped = |name: &str, args: Value| parse_tool_call(name, &args).unwrap();
         let zoom = scoped("zoom", json!({"id": "#auth:4-7"}));
         assert_eq!(zoom.scope, auth);

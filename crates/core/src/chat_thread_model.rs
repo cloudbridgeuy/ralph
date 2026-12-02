@@ -52,6 +52,7 @@ mod tests {
 
     fn meta(model: Option<&str>) -> ThreadMeta {
         ThreadMeta {
+            name: None,
             base: 1,
             created: "t".to_string(),
             merged: None,

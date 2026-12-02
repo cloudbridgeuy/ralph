@@ -1,6 +1,6 @@
 use super::{WorkerId, WorkerIdError};
 use crate::chat_send_it::check_watch_id;
-use crate::chat_thread::{ThreadName, THREAD_REPORT_PREFIX};
+use crate::chat_thread::{ThreadId, THREAD_REPORT_PREFIX};
 use crate::inbox_post::{validate_source, EXTERNAL_REPORT_PREFIX};
 use crate::schedule::SCHEDULE_ID_PREFIX;
 use crate::watch::WATCH_ID_PREFIX;
@@ -96,7 +96,7 @@ impl fmt::Display for NoticeSender {
 pub enum Sender {
     Workers(NoticeSender),
     Watch(WatchId),
-    Thread(ThreadName),
+    Thread(ThreadId),
     External(SourceName),
 }
 
@@ -125,7 +125,7 @@ impl std::error::Error for SenderError {}
 impl Sender {
     pub fn parse(text: &str) -> Result<Self, SenderError> {
         if let Some(name) = text.strip_prefix(THREAD_REPORT_PREFIX) {
-            return ThreadName::parse(name)
+            return ThreadId::parse(name)
                 .map(Self::Thread)
                 .map_err(SenderError::Thread);
         }

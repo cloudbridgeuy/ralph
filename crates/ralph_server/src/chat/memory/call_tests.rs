@@ -1,6 +1,6 @@
 use super::*;
 use ralph_core::chat_memory::{parse_tool_call, CallMetrics, Tool};
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 use serde_json::{json, Value};
 
 const STAMP: &str = "2026-01-01T00:00";
@@ -390,7 +390,7 @@ fn a_zoom_or_read_row_has_no_hit_ids() {
 #[test]
 fn thread_hit_ids_carry_the_thread_label() {
     let (_dir, store) = small_store();
-    let name = ThreadName::parse("auth").unwrap();
+    let name = ThreadId::parse("auth").unwrap();
     let reach = Reach {
         limit: None,
         label: Some(&name),

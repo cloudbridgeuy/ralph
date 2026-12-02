@@ -406,7 +406,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let send_it = proposed(dir.path());
         let mut shown = Shown::default();
-        let side = SessionKey::Thread(ralph_core::chat_thread::ThreadName::parse("side").unwrap());
+        let side = SessionKey::Thread(ralph_core::chat_thread::ThreadId::parse("side").unwrap());
         shown.update(&side, Some(send_it.status(80).shown));
         assert!(!go(&send_it, &shown));
         shown.update(&SessionKey::Main, Some(send_it.status(80).shown));

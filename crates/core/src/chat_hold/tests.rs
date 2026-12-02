@@ -32,7 +32,7 @@ fn close_entry(thread: &str) -> Entry {
         id: InboxId::FIRST,
         source: arrival_name(&worker),
         report: Report::thread_closed(
-            &crate::chat_thread::ThreadName::parse(thread).unwrap(),
+            &crate::chat_thread::ThreadId::parse(thread).unwrap(),
             chrono::DateTime::UNIX_EPOCH,
             String::new(),
         ),

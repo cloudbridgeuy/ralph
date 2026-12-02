@@ -73,7 +73,7 @@ use ralph_core::chat_memory::store_in_use_message;
 use ralph_core::chat_recap::live_count;
 use ralph_core::chat_status::orphan_hint;
 use ralph_core::chat_switch::SwitchArgv;
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 use ralph_core::chat_view::{resolve_view_target, view_host};
 use ralph_core::claude_leftovers::claude_dir;
 use ralph_core::inbox_alert::AlertConfig;
@@ -97,7 +97,7 @@ use ralph_server::workers::{canonical_store, running_workers};
 use reedline::ExternalPrinter;
 #[cfg(test)]
 use session::resolve_store;
-use session::{chat_dir, load_custom_prompt, print_history, store_dir};
+use session::{history_dir, load_custom_prompt, open_chat_dir, print_history, store_dir};
 use std::cell::RefCell;
 use std::io::{self, IsTerminal};
 use std::path::Path;
@@ -162,7 +162,7 @@ fn alert_config(
 }
 
 fn resume_target(
-    thread: Option<ThreadName>,
+    thread: Option<ThreadId>,
     model: Option<String>,
     flags: ChatFlags,
 ) -> ResumeTarget {
@@ -208,18 +208,19 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
     Ok(ChatExit::Quit)
 }
 
-pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
+pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::error::Error>> {
     if let Some(socket) = &args.connect {
-        return run_connected(&args, socket);
+        return Ok((run_connected(&args, socket)?, None));
     }
     if let Some(ChatCommand::History(history)) = args.command {
-        print_history(&chat_dir(args.store, args.thread.as_ref())?, &history)?;
-        return Ok(chat_exit(LoopExit::History));
+        print_history(&history_dir(args.store, args.thread.as_ref())?, &history)?;
+        return Ok((chat_exit(LoopExit::History), None));
     }
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
     let flags = config::flag_settings(&args);
-    let store_dir = chat_dir(args.store.clone(), args.thread.as_ref())?;
+    let (store_dir, resolved_thread) =
+        open_chat_dir(args.store.clone(), args.thread.as_ref(), args.new_thread)?;
     std::fs::create_dir_all(&store_dir)?;
     let store_root = canonical_store(store_dir.clone());
     ralph_server::config::set_store_layer(&store_dir);
@@ -228,7 +229,7 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         .claim_chat()?
         .map_err(|holder| store_in_use_message(&store_root, holder))?;
     let model_args =
-        thread::open::model_args(&store_dir, args.thread.as_ref(), args.model.as_deref())?;
+        thread::open::model_args(&store_dir, resolved_thread.as_ref(), args.model.as_deref())?;
     let fork = thread::open_fork(&store_dir)?;
     let settings = load_settings(
         &store_dir,
@@ -281,6 +282,7 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
     let (custom_prompt, prompt_warnings) = load_custom_prompt(&prompt_files);
     prompt_warnings.iter().for_each(warn);
     let thread = fork.as_ref().map(|fork| fork.name.clone());
+    let thread_label = fork.as_ref().map(|fork| fork.meta.label(&fork.name));
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let image_settings = crate::render::image::detect(color);
     let reply_images = if image_settings.is_some() {
@@ -361,7 +363,7 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         &cwd,
         name::resolved_home().as_deref(),
     );
-    let thread_name = thread.as_ref().map(|name| name.as_str());
+    let thread_name = thread_label.as_ref().map(|label| label.as_str());
     term.start_title(&ralph_core::chat_name::title_name(
         &session_name,
         thread_name,
@@ -518,7 +520,7 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         prices: &config.wire.prices,
         tickets: &config.tickets,
         store: &store_dir,
-        thread: args.thread.as_ref(),
+        thread: resolved_thread.as_ref(),
         monitor: &monitor,
         remote: &remote,
         config: &config_snapshot,
@@ -556,7 +558,7 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         display: &display,
         idle: &idle,
         store_dir: &store_dir,
-        thread: args.thread.as_ref(),
+        thread: resolved_thread.as_ref(),
         switch_argv,
         shell: cell::ShellState::default(),
         keys: &keys,
@@ -590,13 +592,14 @@ pub fn run(args: ChatArgs) -> Result<ChatExit, Box<dyn std::error::Error>> {
         display: &reply_display,
         sink: resize_sink,
     };
-    std::thread::scope(|scope| {
+    let exit = std::thread::scope(|scope| {
         scope.spawn(|| watch.run());
         let exit = lp.run();
         done.store(true, Ordering::SeqCst);
         resumer.leave(departure(&exit, signal::is_terminated()));
         exit
-    })
+    })?;
+    Ok((exit, resolved_thread))
 }
 
 #[cfg(test)]

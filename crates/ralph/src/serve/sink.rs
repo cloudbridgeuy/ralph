@@ -86,7 +86,7 @@ impl TurnSink for SocketSink {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::chat_thread::ThreadName;
+    use ralph_core::chat_thread::ThreadId;
     use ralph_core::worker::Report;
     use ralph_server::chat::serve_proto::{decode_frame, hello_reply, VERSION};
     use std::cell::RefCell;
@@ -115,7 +115,7 @@ mod tests {
             (buffer, writer)
         });
         sink.bind(9, bound.1.clone());
-        let side = SessionKey::Thread(ThreadName::parse("side").unwrap());
+        let side = SessionKey::Thread(ThreadId::parse("side").unwrap());
         let emit = session_events(side, Arc::clone(&sink), Arc::clone(&clients));
         emit(Event::Notice("run line".into()));
         emit(Event::Blocked("w1 is blocked".into()));
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn fresh_reports_reach_the_sink_with_their_session_and_unread_count() {
-        let key = SessionKey::Thread(ThreadName::parse("side").unwrap());
+        let key = SessionKey::Thread(ThreadId::parse("side").unwrap());
         let report = Report::from_worker(
             &ralph_core::worker::WorkerId::parse("w1").unwrap(),
             chrono::DateTime::UNIX_EPOCH,

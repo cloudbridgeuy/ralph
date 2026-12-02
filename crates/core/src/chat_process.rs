@@ -1,6 +1,6 @@
 use crate::chat::ResetLimits;
 use crate::chat_backend::{cache_ttl_secs, Caps};
-use crate::chat_thread::ThreadName;
+use crate::chat_thread::ThreadId;
 use crate::worker::Support;
 use crate::worker_costs::window::instant;
 use chrono::{DateTime, Utc};
@@ -114,7 +114,7 @@ pub struct ProcessCell {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionKey {
     Main,
-    Thread(ThreadName),
+    Thread(ThreadId),
 }
 
 impl std::fmt::Display for SessionKey {

@@ -328,7 +328,7 @@ impl Keys<'_> {
                         current: self.local.thread,
                         monitor: self.monitor,
                     };
-                    let verdict = switch_verdict(switch::check(&leave, &target));
+                    let verdict = switch_verdict(switch::check(&leave, &target).map(|_| ()));
                     println!("{}", verdict.notice());
                     match verdict.keeps_line() {
                         true => EditorExit::Submitted(text),

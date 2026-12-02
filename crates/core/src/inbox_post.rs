@@ -1,5 +1,5 @@
 use crate::chat_name::is_format_char;
-use crate::chat_thread::MAX_NAME_CHARS;
+use crate::chat_thread::MAX_ID_CHARS;
 use crate::sanitize::forbidden_control;
 use crate::worker::{Report, SourceName};
 use chrono::{DateTime, Utc};
@@ -8,7 +8,7 @@ pub const EXTERNAL_REPORT_PREFIX: &str = "external:";
 pub const MAX_TEXT_BYTES: usize = 65536;
 
 pub fn validate_source(source: &str) -> Result<(), String> {
-    let valid = (1..=MAX_NAME_CHARS).contains(&source.len())
+    let valid = (1..=MAX_ID_CHARS).contains(&source.len())
         && !source.starts_with('-')
         && source
             .bytes()
@@ -17,7 +17,7 @@ pub fn validate_source(source: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "'{source}' is not a source name. Use 1 to {MAX_NAME_CHARS} lowercase letters, digits or dashes, not starting with a dash."
+            "'{source}' is not a source name. Use 1 to {MAX_ID_CHARS} lowercase letters, digits or dashes, not starting with a dash."
         ))
     }
 }

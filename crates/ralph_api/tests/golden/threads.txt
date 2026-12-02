@@ -16,6 +16,7 @@
     },
     {
       "kind": "thread",
+      "id": "lint-sweep",
       "name": "lint-sweep",
       "state": "open",
       "auto": null,
@@ -30,6 +31,7 @@
     },
     {
       "kind": "thread",
+      "id": "docs-pass",
       "name": "docs-pass",
       "state": "parked",
       "auto": null,
@@ -44,6 +46,7 @@
     },
     {
       "kind": "thread",
+      "id": "cache-fix",
       "name": "cache-fix",
       "state": "merged",
       "auto": null,
@@ -58,6 +61,7 @@
     },
     {
       "kind": "dropped",
+      "id": "old-idea",
       "name": "old-idea",
       "state": "dropped",
       "age": null,

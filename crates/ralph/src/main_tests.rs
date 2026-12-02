@@ -210,7 +210,7 @@ fn codex_final_text_reaches_nap_merge_and_tag_parsers() {
     assert_eq!(
         ralph_core::chat_thread::check_digest(
             &merged,
-            &ralph_core::chat_thread::ThreadName::parse("auth").unwrap()
+            &ralph_core::chat_thread::ThreadId::parse("auth").unwrap()
         )
         .unwrap(),
         "A merged summary #auth:1"

@@ -188,7 +188,7 @@ fn the_stage_lock_blocks_a_second_holder_until_it_is_dropped() {
 fn no_stage_write_can_remove_the_thread_line() {
     let dir = tempfile::tempdir().unwrap();
     let store = log_of(dir.path(), 0);
-    let thread = ralph_core::chat_thread::ThreadName::parse("side").unwrap();
+    let thread = ralph_core::chat_thread::ThreadLabel::parse("side").unwrap();
     let add = NewItem {
         kind: Kind::Owed,
         reference: None,

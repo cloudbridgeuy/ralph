@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat_help::Command;
 use crate::chat_status::{WorkerActivity, WorkerState};
-use crate::chat_thread::ThreadName;
+use crate::chat_thread::ThreadId;
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine};
 use crate::workers_view::RowState;
 
@@ -53,7 +53,7 @@ fn worker(id: &str, state: RowState) -> WorkerState {
 }
 
 fn complete(line: &str, current: Option<&str>) -> Option<Vec<String>> {
-    let current = current.map(|name| ThreadName::parse(name).unwrap());
+    let current = current.map(|name| ThreadId::parse(name).unwrap());
     let threads = ["auth", "side", "sub"].map(String::from);
     let workers = ["w1", "w2"].map(|id| worker(id, RowState::Live(WorkerActivity::Idle)));
     let facts = CompletionFacts {
@@ -136,7 +136,7 @@ fn subcommands_take_a_space_and_thread_names_do_not() {
 
 #[test]
 fn open_offers_flags_once_a_name_or_a_dash_is_typed() {
-    let all = ["--auto-drop", "--auto-merge", "--model"];
+    let all = ["--auto-drop", "--auto-merge", "--model", "--new"];
     for line in ["/thread open x ", "/thread open x --", "/thread open --"] {
         assert_eq!(complete(line, None), words(&all), "{line}");
     }
@@ -146,11 +146,11 @@ fn open_offers_flags_once_a_name_or_a_dash_is_typed() {
 fn used_and_exclusive_open_flags_are_not_offered() {
     assert_eq!(
         complete("/thread open x --auto-merge --", None),
-        words(&["--model"])
+        words(&["--model", "--new"])
     );
     assert_eq!(
         complete("/thread open x --model opus --", None),
-        words(&["--auto-drop", "--auto-merge"])
+        words(&["--auto-drop", "--auto-merge", "--new"])
     );
     for line in ["/thread open x y --", "/thread open x --nope --"] {
         assert_eq!(complete(line, None), None, "{line}");
@@ -325,4 +325,35 @@ fn search_and_rules_offer_the_cursor_flag_where_it_parses() {
     ] {
         assert_eq!(complete(line, None), None, "{line}");
     }
+}
+
+#[test]
+fn completion_quotes_a_spaced_name() {
+    use crate::chat_thread::{RowState, ThreadLabel};
+    use crate::chat_thread_id::ThreadRow;
+    let rows = [ThreadRow {
+        id: ThreadId::parse("t1").unwrap(),
+        label: ThreadLabel::parse("auth fix").unwrap(),
+        state: RowState::Open,
+    }];
+    assert_eq!(thread_completion_names(&rows, None), vec!["\"auth fix\""]);
+}
+
+#[test]
+fn completion_offers_ids_for_duplicate_names() {
+    use crate::chat_thread::{RowState, ThreadLabel};
+    use crate::chat_thread_id::ThreadRow;
+    let rows = [
+        ThreadRow {
+            id: ThreadId::parse("t1").unwrap(),
+            label: ThreadLabel::parse("auth fix").unwrap(),
+            state: RowState::Open,
+        },
+        ThreadRow {
+            id: ThreadId::parse("t2").unwrap(),
+            label: ThreadLabel::parse("auth fix").unwrap(),
+            state: RowState::Open,
+        },
+    ];
+    assert_eq!(thread_completion_names(&rows, None), vec!["t1", "t2"]);
 }

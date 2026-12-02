@@ -1,29 +1,52 @@
-use super::{ensure, open_ready, thread_dir, write_meta};
-use ralph_core::chat_thread::{open_check, ThreadName};
+use super::{alloc, claim_closed, config_root, ensure, read_meta, thread_dir, write_meta};
+use ralph_core::chat_thread::{open_check, Accepts, FindError, RowState, ThreadId};
 use ralph_core::chat_thread_auto::{clear_closed, with_auto};
 use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_core::chat_thread_model::{build_model_args, with_model};
+use ralph_server::chat::thread::find;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<PathBuf, String> {
-    let main = open_ready(store, &opts.name)?;
+pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<(PathBuf, ThreadId), String> {
+    let main = config_root(store);
+    let id = if opts.new {
+        alloc::open_or_create(&main, &opts.name, true)?
+    } else {
+        match find(&main, &opts.name, Accepts::OPEN) {
+            Ok(id) => {
+                claim_closed(&thread_dir(&main, &id), &id).map_err(|e| {
+                    format!("{e} Once it is closed, /thread switch {id} moves this chat there.")
+                })?;
+                id
+            }
+            Err(FindError::Unknown(_)) => alloc::open_or_create(&main, &opts.name, true)?,
+            Err(FindError::WrongState {
+                id,
+                state: RowState::Parked,
+            }) => {
+                return Err(format!(
+                    "thread {id} is parked; `ralph thread revive {id}` opens it again. In main's chat, /thread revive {id} does it."
+                ));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
     if opts.auto.is_some() || opts.model.is_some() {
-        let dir = thread_dir(&main, &opts.name);
-        let failed = |e: io::Error| format!("could not open thread {}: {e}", opts.name);
-        let meta = ensure(&main, &opts.name).map_err(failed)?;
+        let dir = thread_dir(&main, &id);
+        let failed = |e: io::Error| format!("could not open thread {id}: {e}");
+        let meta = read_meta(&dir).map_err(failed)?;
         let with_auto = with_auto(&meta, opts.auto);
         let current = with_auto.as_ref().unwrap_or(&meta);
         if let Some(updated) = with_model(current, opts.model.as_deref()).or(with_auto) {
             write_meta(&dir, &updated).map_err(failed)?;
         }
     }
-    Ok(main)
+    Ok((main, id))
 }
 
 pub(in crate::chat) fn reopen(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     model: Option<&str>,
 ) -> io::Result<Option<String>> {
     let meta = ensure(main, name)?;
@@ -38,7 +61,7 @@ pub(in crate::chat) fn reopen(
 
 pub(crate) fn model_args(
     store: &Path,
-    thread: Option<&ThreadName>,
+    thread: Option<&ThreadId>,
     model: Option<&str>,
 ) -> io::Result<Vec<String>> {
     thread.map_or(Ok(Vec::new()), |name| {
@@ -51,10 +74,10 @@ pub(crate) fn model_args(
 mod tests {
     use super::*;
     use crate::chat::thread::{claim_closed, park_thread, pull_thread, read_meta, revive_thread};
-    use ralph_core::chat_thread::{AutoMode, Merged, Parked, ThreadMeta, THREAD_FILE};
+    use ralph_core::chat_thread::{AutoMode, Merged, Parked, ThreadMeta, ThreadRef};
 
-    fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     fn model_opts(n: &str, model: Option<&str>) -> OpenOpts {
@@ -66,45 +89,46 @@ mod tests {
 
     fn opts(n: &str, auto: Option<AutoMode>) -> OpenOpts {
         OpenOpts {
-            name: name(n),
+            name: ThreadRef::parse(n).unwrap(),
+            new: false,
             auto,
             model: None,
         }
     }
 
-    fn stored(root: &Path, n: &str) -> ThreadMeta {
-        read_meta(&thread_dir(root, &name(n))).unwrap()
+    fn stored(root: &Path, id: &ThreadId) -> ThreadMeta {
+        read_meta(&thread_dir(root, id)).unwrap()
     }
 
     #[test]
     fn prepare_open_stores_auto_on_a_fresh_thread() {
         for auto in [AutoMode::Merge, AutoMode::Drop] {
             let root = tempfile::tempdir().unwrap();
-            prepare_open(root.path(), &opts("fresh", Some(auto))).unwrap();
-            assert_eq!(stored(root.path(), "fresh").auto, Some(auto));
+            let (_, id) = prepare_open(root.path(), &opts("fresh", Some(auto))).unwrap();
+            assert_eq!(stored(root.path(), &id).auto, Some(auto));
         }
     }
 
     #[test]
     fn prepare_open_overwrites_auto_on_an_existing_thread() {
         let root = tempfile::tempdir().unwrap();
-        ensure(root.path(), &name("t")).unwrap();
+        let id = name("t");
+        ensure(root.path(), &id).unwrap();
         prepare_open(root.path(), &opts("t", Some(AutoMode::Merge))).unwrap();
         prepare_open(root.path(), &opts("t", Some(AutoMode::Drop))).unwrap();
-        assert_eq!(stored(root.path(), "t").auto, Some(AutoMode::Drop));
+        assert_eq!(stored(root.path(), &id).auto, Some(AutoMode::Drop));
     }
 
     #[test]
-    fn prepare_open_without_auto_writes_nothing_new() {
+    fn prepare_open_without_auto_keeps_existing_auto() {
         let root = tempfile::tempdir().unwrap();
-        prepare_open(root.path(), &opts("new", None)).unwrap();
-        assert!(!thread_dir(root.path(), &name("new"))
-            .join(THREAD_FILE)
-            .exists());
-        ensure(root.path(), &name("old")).unwrap();
+        let (_, new_id) = prepare_open(root.path(), &opts("new", None)).unwrap();
+        assert_eq!(stored(root.path(), &new_id).auto, None);
+        let old = name("old");
+        ensure(root.path(), &old).unwrap();
         prepare_open(root.path(), &opts("old", Some(AutoMode::Merge))).unwrap();
         prepare_open(root.path(), &opts("old", None)).unwrap();
-        assert_eq!(stored(root.path(), "old").auto, Some(AutoMode::Merge));
+        assert_eq!(stored(root.path(), &old).auto, Some(AutoMode::Merge));
     }
 
     #[test]
@@ -112,8 +136,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let main = root.path();
         for (n, mark) in [("merged", 0), ("parked", 1)] {
-            let dir = thread_dir(main, &name(n));
-            let mut meta = ensure(main, &name(n)).unwrap();
+            let id = name(n);
+            let dir = thread_dir(main, &id);
+            let mut meta = ensure(main, &id).unwrap();
             if mark == 0 {
                 meta.merged = Some(Merged {
                     at: "t".to_string(),
@@ -127,23 +152,24 @@ mod tests {
             }
             write_meta(&dir, &meta).unwrap();
             assert!(prepare_open(main, &opts(n, Some(AutoMode::Drop))).is_err());
-            assert_eq!(stored(main, n).auto, None);
+            assert_eq!(stored(main, &id).auto, None);
         }
-        ensure(main, &name("busy")).unwrap();
-        let _claim = claim_closed(&thread_dir(main, &name("busy")), &name("busy")).unwrap();
+        let busy = name("busy");
+        ensure(main, &busy).unwrap();
+        let _claim = claim_closed(&thread_dir(main, &busy), &busy).unwrap();
         assert!(prepare_open(main, &opts("busy", Some(AutoMode::Drop))).is_err());
-        assert_eq!(stored(main, "busy").auto, None);
+        assert_eq!(stored(main, &busy).auto, None);
     }
 
     #[test]
     fn prepare_open_stores_a_model_and_a_later_model_overrides_it() {
         let root = tempfile::tempdir().unwrap();
-        prepare_open(root.path(), &model_opts("t", Some("haiku"))).unwrap();
-        assert_eq!(stored(root.path(), "t").model.as_deref(), Some("haiku"));
+        let (_, id) = prepare_open(root.path(), &model_opts("t", Some("haiku"))).unwrap();
+        assert_eq!(stored(root.path(), &id).model.as_deref(), Some("haiku"));
         prepare_open(root.path(), &model_opts("t", Some("opus"))).unwrap();
-        assert_eq!(stored(root.path(), "t").model.as_deref(), Some("opus"));
+        assert_eq!(stored(root.path(), &id).model.as_deref(), Some("opus"));
         prepare_open(root.path(), &model_opts("t", None)).unwrap();
-        assert_eq!(stored(root.path(), "t").model.as_deref(), Some("opus"));
+        assert_eq!(stored(root.path(), &id).model.as_deref(), Some("opus"));
     }
 
     #[test]
@@ -153,8 +179,8 @@ mod tests {
             auto: Some(AutoMode::Drop),
             ..model_opts("t", Some("haiku"))
         };
-        prepare_open(root.path(), &both).unwrap();
-        let meta = stored(root.path(), "t");
+        let (_, id) = prepare_open(root.path(), &both).unwrap();
+        let meta = stored(root.path(), &id);
         assert_eq!(meta.model.as_deref(), Some("haiku"));
         assert_eq!(meta.auto, Some(AutoMode::Drop));
     }
@@ -162,42 +188,39 @@ mod tests {
     #[test]
     fn prepare_open_refuses_a_model_change_while_the_thread_chat_is_open() {
         let root = tempfile::tempdir().unwrap();
-        prepare_open(root.path(), &model_opts("busy", Some("opus"))).unwrap();
-        let _claim = claim_closed(&thread_dir(root.path(), &name("busy")), &name("busy")).unwrap();
+        let (_, id) = prepare_open(root.path(), &model_opts("busy", Some("opus"))).unwrap();
+        let _claim = claim_closed(&thread_dir(root.path(), &id), &id).unwrap();
         assert!(prepare_open(root.path(), &model_opts("busy", Some("haiku"))).is_err());
-        assert_eq!(stored(root.path(), "busy").model.as_deref(), Some("opus"));
+        assert_eq!(stored(root.path(), &id).model.as_deref(), Some("opus"));
     }
 
     #[test]
     fn reopen_returns_the_stored_model() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(reopen(root.path(), &name("plain"), None).unwrap(), None);
-        prepare_open(root.path(), &model_opts("t", Some("haiku"))).unwrap();
+        let (_, id) = prepare_open(root.path(), &model_opts("t", Some("haiku"))).unwrap();
         assert_eq!(
-            reopen(root.path(), &name("t"), None).unwrap().as_deref(),
+            reopen(root.path(), &id, None).unwrap().as_deref(),
             Some("haiku")
         );
         assert_eq!(
-            reopen(root.path(), &name("t"), Some("opus"))
-                .unwrap()
-                .as_deref(),
+            reopen(root.path(), &id, Some("opus")).unwrap().as_deref(),
             Some("opus")
         );
-        assert_eq!(stored(root.path(), "t").model.as_deref(), Some("opus"));
+        assert_eq!(stored(root.path(), &id).model.as_deref(), Some("opus"));
     }
 
     #[test]
     fn park_revive_and_pull_keep_the_model() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path();
-        let n = name("t");
-        prepare_open(main, &model_opts("t", Some("haiku"))).unwrap();
-        park_thread(main, &n, Vec::new).unwrap();
-        assert_eq!(stored(main, "t").model.as_deref(), Some("haiku"));
-        revive_thread(main, &n).unwrap();
-        assert_eq!(stored(main, "t").model.as_deref(), Some("haiku"));
-        pull_thread(main, &n).unwrap();
-        assert_eq!(stored(main, "t").model.as_deref(), Some("haiku"));
+        let (_, id) = prepare_open(main, &model_opts("t", Some("haiku"))).unwrap();
+        park_thread(main, &id, Vec::new).unwrap();
+        assert_eq!(stored(main, &id).model.as_deref(), Some("haiku"));
+        revive_thread(main, &id).unwrap();
+        assert_eq!(stored(main, &id).model.as_deref(), Some("haiku"));
+        pull_thread(main, &id).unwrap();
+        assert_eq!(stored(main, &id).model.as_deref(), Some("haiku"));
     }
 
     #[test]

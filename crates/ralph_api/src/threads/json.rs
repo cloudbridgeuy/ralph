@@ -42,6 +42,7 @@ fn created_text(created: &str) -> String {
 fn thread_row(row: &ThreadRow, mark: ThreadMark, now: DateTime<Utc>, last: bool) -> Value {
     json!({
         "kind": "thread",
+        "id": row.id,
         "name": row.name,
         "state": state_name(&row.state, mark),
         "auto": mark.auto.map(auto_name),
@@ -85,9 +86,14 @@ fn head_row(messages: usize, last: bool) -> Value {
 }
 
 fn dropped_row(tombstone: &Tombstone, last: bool) -> Value {
+    let label = tombstone
+        .label
+        .as_ref()
+        .map_or(tombstone.name.as_str(), |l| l.as_str());
     json!({
         "kind": "dropped",
-        "name": tombstone.name,
+        "id": tombstone.name.as_str(),
+        "name": label,
         "state": "dropped",
         "age": null,
         "base": null,
@@ -111,7 +117,7 @@ pub(crate) fn threads_body(store: &str, snapshot: &ThreadsSnapshot, now: DateTim
     let total = 1 + snapshot.rows.len() + dropped.len();
     let is_last = |index: usize| index + 1 == total;
     let threads = snapshot.rows.iter().enumerate().map(|(index, row)| {
-        let mark = snapshot.marks.get(&row.name).copied().unwrap_or_default();
+        let mark = snapshot.marks.get(&row.id).copied().unwrap_or_default();
         thread_row(row, mark, now, is_last(index + 1))
     });
     let tombstones = dropped
@@ -139,6 +145,7 @@ mod tests {
 
     fn row(name: &str, state: ThreadState, base: usize, created: &str) -> ThreadRow {
         ThreadRow {
+            id: name.to_string(),
             name: name.to_string(),
             state,
             base,
@@ -176,7 +183,8 @@ mod tests {
             marks: BTreeMap::new(),
             head_messages: 4,
             tombstones: vec![Tombstone {
-                name: "old-idea".to_string(),
+                label: None,
+                name: ralph_core::chat_thread::ThreadId::parse("old-idea").unwrap(),
                 base: 2,
                 created: "2025-12-30T00:00:00Z".to_string(),
                 dropped_at: "2026-01-06T00:00:00Z".to_string(),
@@ -308,7 +316,8 @@ mod tests {
 
     fn tomb(name: &str) -> Tombstone {
         Tombstone {
-            name: name.to_string(),
+            label: None,
+            name: ralph_core::chat_thread::ThreadId::parse(name).unwrap(),
             base: 2,
             created: "2025-12-30T00:00:00Z".to_string(),
             dropped_at: "2026-01-06T00:00:00Z".to_string(),

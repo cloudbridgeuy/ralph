@@ -25,7 +25,7 @@ mod tests {
     use crate::route::route;
     use crate::token::Token;
     use ralph_core::chat_memory::Role;
-    use ralph_core::chat_thread::ThreadName;
+    use ralph_core::chat_thread::ThreadId;
     use ralph_core::chat_thread::{ThreadMeta, THREAD_FILE};
     use ralph_server::chat::memory::Store;
     use ralph_server::chat::thread::thread_dir;
@@ -80,10 +80,11 @@ mod tests {
         for i in 0..3 {
             store.append(Role::User, &format!("note {i}")).unwrap();
         }
-        let name = ThreadName::parse("lint-sweep").unwrap();
+        let name = ThreadId::parse("lint-sweep").unwrap();
         let dir = thread_dir(main, &name);
         fs::create_dir_all(&dir).unwrap();
         let meta = ThreadMeta {
+            name: None,
             base: 2,
             created: "2026-01-02T00:00:00Z".to_string(),
             merged: None,
@@ -142,5 +143,64 @@ mod tests {
         );
         let text = String::from_utf8(response.body).unwrap();
         assert!(!text.contains(&root.path().to_string_lossy().into_owned()));
+    }
+
+    #[test]
+    fn api_threads_lists_the_name() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path();
+        let id = ThreadId::parse("t1").unwrap();
+        let dir = thread_dir(main, &id);
+        fs::create_dir_all(&dir).unwrap();
+        let meta = ThreadMeta {
+            name: Some(ralph_core::chat_thread::ThreadLabel::parse("auth fix").unwrap()),
+            base: 0,
+            created: "2026-01-02T00:00:00Z".to_string(),
+            merged: None,
+            parked: None,
+            auto: None,
+            model: None,
+            closed: false,
+        };
+        fs::write(dir.join(THREAD_FILE), serde_json::to_string(&meta).unwrap()).unwrap();
+        let response = send("GET", "", main);
+        assert_eq!(response.status, 200);
+        let json = body(&response);
+        assert_eq!(json["rows"][1]["name"], "auth fix");
+    }
+
+    #[test]
+    fn api_threads_returns_distinct_ids_for_same_label() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path();
+        for id_str in ["t1", "t2"] {
+            let id = ThreadId::parse(id_str).unwrap();
+            let dir = thread_dir(main, &id);
+            fs::create_dir_all(&dir).unwrap();
+            let meta = ThreadMeta {
+                name: Some(ralph_core::chat_thread::ThreadLabel::parse("auth fix").unwrap()),
+                base: 0,
+                created: "2026-01-02T00:00:00Z".to_string(),
+                merged: None,
+                parked: None,
+                auto: None,
+                model: None,
+                closed: false,
+            };
+            fs::write(dir.join(THREAD_FILE), serde_json::to_string(&meta).unwrap()).unwrap();
+        }
+        let response = send("GET", "", main);
+        assert_eq!(response.status, 200);
+        let json = body(&response);
+        let rows = json["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1]["name"], "auth fix");
+        assert_eq!(rows[2]["name"], "auth fix");
+        let mut ids = [
+            rows[1]["id"].as_str().unwrap_or("<missing>"),
+            rows[2]["id"].as_str().unwrap_or("<missing>"),
+        ];
+        ids.sort_unstable();
+        assert_eq!(ids, ["t1", "t2"]);
     }
 }

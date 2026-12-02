@@ -31,8 +31,8 @@ use ralph_core::chat_status::Route;
 use ralph_core::chat_suggestion::{
     auto_hold_notice, turn_end, Next, Prefill, Suggestion, SuggestionRecord, TurnEnd,
 };
-use ralph_core::chat_switch::{SwitchArgv, SwitchTarget};
-use ralph_core::chat_thread::{AutoMode, ThreadName};
+use ralph_core::chat_switch::{SwitchArgv, SwitchRequest};
+use ralph_core::chat_thread::{AutoMode, ThreadId};
 use ralph_core::chat_thread_auto::{close_footer, close_names, fresh_closes};
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::program_status::Phase;
@@ -67,7 +67,7 @@ pub(super) struct TerminalLoop<'a> {
     pub(super) display: &'a Display<'a>,
     pub(super) idle: &'a AtomicBool,
     pub(super) store_dir: &'a Path,
-    pub(super) thread: Option<&'a ThreadName>,
+    pub(super) thread: Option<&'a ThreadId>,
     pub(super) switch_argv: SwitchArgv,
     pub(super) shell: ShellState,
     pub(super) keys: &'a Keys<'a>,
@@ -86,7 +86,7 @@ pub(super) struct TerminalLoop<'a> {
     pub(super) offered: Option<(String, u64)>,
     pub(super) carried: Vec<String>,
     pub(super) leaving: Option<ChatExit>,
-    pub(super) announced: Vec<ThreadName>,
+    pub(super) announced: Vec<ThreadId>,
     pub(super) resize: &'a Resize,
 }
 
@@ -530,7 +530,7 @@ impl TerminalLoop<'_> {
 
     pub(super) fn switch(
         &mut self,
-        parsed: Result<SwitchTarget, String>,
+        parsed: Result<SwitchRequest, String>,
         line: &str,
     ) -> Result<Flow, Box<dyn Error>> {
         let leave = Leave {
@@ -538,8 +538,7 @@ impl TerminalLoop<'_> {
             current: self.thread,
             monitor: &self.session.core,
         };
-        let target = match parsed.and_then(|target| check_switch(&leave, &target).map(|()| target))
-        {
+        let target = match parsed.and_then(|target| check_switch(&leave, &target)) {
             Ok(target) => target,
             Err(refusal) => {
                 println!("{refusal}");

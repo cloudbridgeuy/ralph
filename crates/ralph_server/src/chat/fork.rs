@@ -1,8 +1,9 @@
 use crate::chat::memory::Store;
+use crate::warn::warn;
 use ralph_core::chat_memory::{view, ViewSplit};
 use ralph_core::chat_thread::{
-    fork_of, thread_split, unreadable_thread_line, ThreadMeta, ThreadName, MAIN_PREFIX_LINES,
-    THREAD_FILE,
+    fork_of, parse_meta, thread_split, unreadable_thread_line, ThreadId, ThreadMeta,
+    MAIN_PREFIX_LINES, THREAD_FILE,
 };
 use std::fs;
 use std::io;
@@ -10,7 +11,7 @@ use std::path::Path;
 
 pub struct Fork {
     pub main: Store,
-    pub name: ThreadName,
+    pub name: ThreadId,
     pub meta: ThreadMeta,
 }
 
@@ -35,5 +36,15 @@ pub fn fork_view(fork: &Fork, own: ViewSplit) -> io::Result<ViewSplit> {
 
 pub fn read_meta(dir: &Path) -> io::Result<ThreadMeta> {
     let text = fs::read_to_string(dir.join(THREAD_FILE))?;
-    serde_json::from_str(&text).map_err(io::Error::other)
+    let (meta, warning) = parse_meta(&text).map_err(io::Error::other)?;
+    if let Some(reason) = warning {
+        let id = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown");
+        warn(format!(
+            "thread {id}: invalid name in {THREAD_FILE} ({reason}); using id instead"
+        ));
+    }
+    Ok(meta)
 }

@@ -148,7 +148,7 @@ fn session_rows_skip_worker_usage_lines() {
 }
 
 fn thread(name: &str) -> SessionKey {
-    SessionKey::Thread(ThreadName::parse(name).unwrap())
+    SessionKey::Thread(ThreadId::parse(name).unwrap())
 }
 
 #[test]

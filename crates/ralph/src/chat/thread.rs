@@ -10,9 +10,9 @@ pub use ralph_core::chat_thread::config_root;
 pub(super) use ralph_core::chat_thread::fork_of;
 use ralph_core::chat_thread::{
     counted_owners, digest_with, drop_guard, drop_message, empty_list_message, guard_check,
-    label_item, merge_prompt, merged_check, merged_report, open_check, open_launch, pull_message,
-    revive_check, unreadable_thread_line, view_block, view_report, DropRefused, Guarded, Live,
-    Merged, OpenLaunch, OpenSpawn, Parked, ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE,
+    label_item, merge_prompt_named, merged_check, merged_report, open_check, open_launch,
+    pull_message, revive_check, unreadable_thread_line, view_block, view_report, DropRefused,
+    Guarded, Live, Merged, OpenLaunch, OpenSpawn, Parked, ThreadId, ThreadMeta, THREAD_FILE,
     VIEW_BLOCK_LINES,
 };
 use ralph_core::chat_thread_cmd::{
@@ -34,6 +34,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod alloc;
 pub(crate) mod close;
 mod graph;
 pub(super) mod landing;
@@ -53,19 +54,34 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", default_listing(&rows, screen_columns(), &empty));
         }
         ThreadCommand::Drop { name } => {
-            let dropped = drop_thread(&main, &name, || thread_workers(&main, &name))
-                .map_err(|refused| refused.line(&name))?;
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::OPEN_OR_PARKED,
+            )?;
+            let dropped = drop_thread(&main, &id, || thread_workers(&main, &id))
+                .map_err(|refused| refused.line(&id))?;
             println!("{dropped}");
         }
         ThreadCommand::Merge { name, view: true } => {
-            let message = view_thread(&main, &name, || thread_workers(&main, &name))?;
-            let output = view_posted_message(&name, &message);
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::OPEN,
+            )?;
+            let message = view_thread(&main, &id, || thread_workers(&main, &id))?;
+            let output = view_posted_message(&id, &message);
             println!("{output}");
-            record_cli_merge(&main, &name, &merge_line(&name, true), &output);
+            record_cli_merge(&main, &id, &merge_line(&id, true), &output);
         }
         ThreadCommand::Merge { name, view: false } => {
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::OPEN,
+            )?;
             ralph_server::config::set_store_layer(&main);
-            let dir = thread_dir(&main, &name);
+            let dir = thread_dir(&main, &id);
             let curator = Curator {
                 kind: CallSite::Merge,
                 store: &dir,
@@ -74,29 +90,46 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
             };
             let message = merge_thread(
                 &main,
-                &name,
-                || thread_workers(&main, &name),
+                &id,
+                || thread_workers(&main, &id),
                 &mut |prompt: &str| run_curator(prompt, &curator),
             )?;
-            let output = merge_posted_message(&name, &message);
+            let output = merge_posted_message(&id, &message);
             println!("{output}");
-            record_cli_merge(&main, &name, &merge_line(&name, false), &output);
+            record_cli_merge(&main, &id, &merge_line(&id, false), &output);
         }
         ThreadCommand::Park { name } => {
-            park_thread(&main, &name, || thread_workers(&main, &name))?;
-            println!("{}", parked_message(&name));
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::OPEN,
+            )?;
+            park_thread(&main, &id, || thread_workers(&main, &id))?;
+            println!("{}", parked_message(&id));
         }
         ThreadCommand::Revive { name } => {
-            revive_thread(&main, &name)?;
-            println!("{}", revived_message(&name));
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::PARKED,
+            )?;
+            revive_thread(&main, &id)?;
+            println!("{}", revived_message(&id));
         }
         ThreadCommand::Log => graph::print_log(&main, screen_columns())?,
-        ThreadCommand::Pull { name } => println!("{}", pull_thread(&main, &name)?),
+        ThreadCommand::Pull { name } => {
+            let id = ralph_server::chat::thread::find(
+                &main,
+                &name,
+                ralph_core::chat_thread::Accepts::OPEN,
+            )?;
+            println!("{}", pull_thread(&main, &id)?);
+        }
     }
     Ok(())
 }
 
-pub(crate) fn thread_workers(main: &Path, name: &ThreadName) -> Vec<Listed> {
+pub(crate) fn thread_workers(main: &Path, name: &ThreadId) -> Vec<Listed> {
     running_workers(&canonical_store(thread_dir(main, name)))
 }
 
@@ -106,13 +139,14 @@ pub fn store_config_path(written: &Path) -> PathBuf {
 
 pub use ralph_server::chat::thread::{thread_dir, Memory};
 
-pub fn ensure(main: &Path, name: &ThreadName) -> io::Result<ThreadMeta> {
+pub fn ensure(main: &Path, name: &ThreadId) -> io::Result<ThreadMeta> {
     let dir = thread_dir(main, name);
     match read_meta(&dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         known => return known,
     }
     let meta = ThreadMeta {
+        name: None,
         base: Store::new(main.to_path_buf()).log_len()?,
         created: chrono::Utc::now().to_rfc3339(),
         merged: None,
@@ -134,7 +168,7 @@ pub(super) fn write_meta(dir: &Path, meta: &ThreadMeta) -> io::Result<()> {
 
 pub fn merge_thread(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
     curate: &mut impl FnMut(&str) -> Result<String, String>,
 ) -> Result<String, String> {
@@ -143,15 +177,20 @@ pub fn merge_thread(
             .iter()
             .map(|line| label_item(line, name))
             .collect();
-        let digest = digest_with(&merge_prompt(name, meta.base, &lines), name, curate)
-            .map_err(|e| format!("thread {name} was not merged: {e}"))?;
+        let label = meta.label(name);
+        let digest = digest_with(
+            &merge_prompt_named(name, &label, meta.base, &lines),
+            name,
+            curate,
+        )
+        .map_err(|e| format!("thread {name} was not merged: {e}"))?;
         Ok(merged_report(name, &digest, at))
     })
 }
 
 pub fn view_thread(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<String, String> {
     merge_with(main, name, running_of, |meta, entries, tree, at| {
@@ -162,7 +201,7 @@ pub fn view_thread(
 
 fn merge_with(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
     report: impl FnOnce(&ThreadMeta, &[Entry], &Tree, DateTime<Utc>) -> Result<Report, String>,
 ) -> Result<String, String> {
@@ -180,6 +219,7 @@ fn merge_with(
     let now = Utc::now();
     let report = report(&meta, &entries, &tree, now)?;
     let merged = ThreadMeta {
+        name: None,
         merged: Some(Merged {
             at: now.to_rfc3339(),
             digest: report.text.clone(),
@@ -194,7 +234,7 @@ fn merge_with(
 
 pub(super) fn merge_precheck(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running: &[Listed],
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
@@ -205,7 +245,7 @@ pub(super) fn merge_precheck(
 
 pub(super) fn drop_precheck(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running: &[Listed],
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
@@ -237,50 +277,33 @@ fn thread_facts(dir: &Path, listed: &[Listed]) -> ThreadFacts {
     }
 }
 
-fn find_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, DropRefused> {
+fn find_meta(dir: &Path, name: &ThreadId) -> Result<ThreadMeta, DropRefused> {
     if !dir.join(THREAD_FILE).is_file() {
         return Err(DropRefused::UnknownThread(name.clone()));
     }
     read_meta(dir).map_err(|e| DropRefused::Io(unreadable_thread_line(name, &e)))
 }
 
-fn known_meta(dir: &Path, name: &ThreadName) -> Result<ThreadMeta, String> {
+fn known_meta(dir: &Path, name: &ThreadId) -> Result<ThreadMeta, String> {
     find_meta(dir, name).map_err(|refused| refused.line(name))
 }
 
-fn claim_thread(dir: &Path, name: &ThreadName) -> Result<ChatClaim, DropRefused> {
+fn claim_thread(dir: &Path, name: &ThreadId) -> Result<ChatClaim, DropRefused> {
     Store::new(dir.to_path_buf())
         .claim_chat()
         .map_err(|e| DropRefused::Io(format!("could not claim thread {name}: {e}")))?
         .map_err(|pid| DropRefused::InUse { pid })
 }
 
-pub(crate) fn claim_closed(dir: &Path, name: &ThreadName) -> Result<ChatClaim, String> {
+pub(crate) fn claim_closed(dir: &Path, name: &ThreadId) -> Result<ChatClaim, String> {
     claim_thread(dir, name).map_err(|refused| refused.line(name))
 }
 
-fn open_ready(store: &Path, name: &ThreadName) -> Result<PathBuf, String> {
-    let main = config_root(store);
-    let dir = thread_dir(&main, name);
-    if !dir.join(THREAD_FILE).is_file() {
-        return Ok(main);
-    }
-    let meta = read_meta(&dir).map_err(|e| unreadable_thread_line(name, &e))?;
-    open_check(name, &meta).map_err(|e| match meta.parked {
-        Some(_) => format!("{e} In main's chat, /thread revive {name} does it."),
-        None => e,
-    })?;
-    claim_closed(&dir, name)
-        .map(|_| main)
-        .map_err(|e| format!("{e} Once it is closed, /thread switch {name} moves this chat there."))
-}
-
 pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
-    let name = &opts.name;
-    let main = open::prepare_open(store, opts)?;
+    let (main, id) = open::prepare_open(store, opts)?;
     let (exe, cwd) = match (std::env::current_exe(), std::env::current_dir()) {
         (Ok(exe), Ok(cwd)) => (exe, cwd),
-        (Err(e), _) | (_, Err(e)) => return Err(format!("could not open thread {name}: {e}")),
+        (Err(e), _) | (_, Err(e)) => return Err(format!("could not open thread {id}: {e}")),
     };
     let (exe, main, cwd) = (
         exe.to_string_lossy(),
@@ -290,7 +313,7 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     let block = super::rex_block(|name| std::env::var(name).ok());
     let config_dir = std::env::var("RALPH_CONFIG_DIR").ok();
     let spawn = OpenSpawn {
-        name,
+        name: &id,
         exe: &exe,
         main: &main,
         cwd: &cwd,
@@ -300,27 +323,14 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     match open_launch(spawn) {
         OpenLaunch::Manual(text) => Ok(text),
         OpenLaunch::Rex(argv) => {
-            super::rex::split(&argv).map(|()| format!("opened thread {name} in a new Rex block"))
+            super::rex::split(&argv).map(|()| format!("opened thread {id} in a new Rex block"))
         }
     }
 }
 
-pub fn open_names(main: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(main.join(THREADS_DIR)) else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(|entry| ThreadName::parse(entry.ok()?.file_name().to_str()?).ok())
-        .filter(|name| {
-            read_meta(&thread_dir(main, name)).is_ok_and(|meta| open_check(name, &meta).is_ok())
-        })
-        .map(|name| name.to_string())
-        .collect()
-}
-
 #[derive(Debug)]
 pub struct Dropped {
-    name: ThreadName,
+    name: ThreadId,
     records: usize,
 }
 
@@ -332,7 +342,7 @@ impl fmt::Display for Dropped {
 
 pub fn drop_thread(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<Dropped, DropRefused> {
     let dir = thread_dir(main, name);
@@ -352,7 +362,7 @@ pub fn drop_thread(
 
 pub fn park_thread(
     main: &Path,
-    name: &ThreadName,
+    name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
@@ -371,7 +381,7 @@ pub fn park_thread(
         .map_err(|e| format!("could not park thread {name}: {e}"))
 }
 
-pub fn revive_thread(main: &Path, name: &ThreadName) -> Result<(), String> {
+pub fn revive_thread(main: &Path, name: &ThreadId) -> Result<(), String> {
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     revive_check(name, &meta)?;
@@ -386,7 +396,7 @@ pub fn revive_thread(main: &Path, name: &ThreadName) -> Result<(), String> {
     .map_err(|e| format!("could not revive thread {name}: {e}"))
 }
 
-pub fn pull_thread(main: &Path, name: &ThreadName) -> Result<String, String> {
+pub fn pull_thread(main: &Path, name: &ThreadId) -> Result<String, String> {
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     merged_check(name, &meta)?;
@@ -418,8 +428,8 @@ mod tests {
     use serde_json::json;
     use std::fs;
 
-    pub(super) fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    pub(super) fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     fn call(memory: &Memory, tool: &str, args: serde_json::Value) -> Result<String, String> {
@@ -720,6 +730,7 @@ mod tests {
         let (_root, main, dir) = forked();
         let auth = name("auth");
         let parked = ThreadMeta {
+            name: None,
             parked: Some(Parked {
                 at: "p".to_string(),
             }),
@@ -740,32 +751,42 @@ mod tests {
     fn open_refuses_open_parked_merged_and_forks_a_sibling_from_inside_a_thread() {
         let (_root, main, dir) = forked();
         let auth = name("auth");
-        assert_eq!(open_ready(&main, &name("fresh")), Ok(main.clone()));
-        assert!(!thread_dir(&main, &name("fresh")).exists());
-        assert_eq!(open_ready(&main, &auth), Ok(main.clone()));
+        let open_ref = |store: &Path, s: &str| {
+            open::prepare_open(
+                store,
+                &OpenOpts {
+                    name: ralph_core::chat_thread::ThreadRef::parse(s).unwrap(),
+                    new: false,
+                    auto: None,
+                    model: None,
+                },
+            )
+        };
+        assert_eq!(open_ref(&main, "fresh").unwrap().0, main);
+        assert_eq!(open_ref(&main, "auth"), Ok((main.clone(), auth.clone())));
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
-        let open = open_ready(&main, &auth).unwrap_err();
+        let open = open_ref(&main, "auth").unwrap_err();
         assert!(open.starts_with("thread auth is in use"), "{open}");
         assert!(
             open.ends_with("/thread switch auth moves this chat there."),
             "{open}"
         );
         drop(held);
-        assert_eq!(open_ready(&dir, &name("other")), Ok(main.clone()));
+        assert_eq!(open_ref(&dir, "other").unwrap().0, main);
         // A thread's chat holds its own claim, so it cannot fork itself.
         let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
-        let open = open_ready(&dir, &auth).unwrap_err();
+        let open = open_ref(&dir, "auth").unwrap_err();
         assert!(open.starts_with("thread auth is in use"), "{open}");
         drop(held);
         park_thread(&main, &auth, Vec::new).unwrap();
         for store in [&main, &dir] {
-            let parked = open_ready(store, &auth).unwrap_err();
+            let parked = open_ref(store, "auth").unwrap_err();
             assert!(parked.contains("is parked"), "{parked}");
             assert!(parked.ends_with("/thread revive auth does it."), "{parked}");
         }
         merge_thread(&main, &auth, Vec::new, &mut digest("x #auth:0")).unwrap();
         for store in [&main, &dir] {
-            let merged = open_ready(store, &auth).unwrap_err();
+            let merged = open_ref(store, "auth").unwrap_err();
             assert!(merged.contains("merged"), "{merged}");
         }
     }

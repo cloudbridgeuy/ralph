@@ -1,4 +1,4 @@
-use ralph_core::chat_thread::{ThreadMeta, ThreadName, THREADS_DIR};
+use ralph_core::chat_thread::{ThreadId, ThreadMeta, THREADS_DIR};
 use ralph_core::chat_thread_log::{tombstone_line, DROPPED_FILE};
 use ralph_server::private_file::check_path;
 use ralph_server::warn::warn_if_err;
@@ -6,7 +6,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-pub(super) fn record_drop(main: &Path, name: &ThreadName, meta: &ThreadMeta) {
+pub(super) fn record_drop(main: &Path, name: &ThreadId, meta: &ThreadMeta) {
     let line = tombstone_line(name, meta, &chrono::Utc::now().to_rfc3339());
     warn_if_err(
         append(main, &line),
@@ -48,20 +48,18 @@ fn last_byte(file: &mut File) -> io::Result<Option<u8>> {
 #[cfg(test)]
 mod tests {
     use super::separator;
-    use crate::chat::thread::{
-        drop_thread, ensure, open_names, read_meta, rows, thread_dir, write_meta,
-    };
+    use crate::chat::thread::{drop_thread, ensure, read_meta, rows, thread_dir, write_meta};
     use ralph_core::chat_status::Listed;
     use ralph_core::chat_thread::{
-        DropRefused, Merged, ThreadMeta, ThreadName, THREADS_DIR, THREAD_FILE,
+        DropRefused, Merged, ThreadId, ThreadMeta, THREADS_DIR, THREAD_FILE,
     };
     use ralph_core::chat_thread_log::{parse_tombstones, DROPPED_FILE};
     use ralph_core::worker::{HarnessId, WorkerId};
     use ralph_server::chat::memory::Store;
     use std::path::Path;
 
-    fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     fn dropped(main: &Path) -> String {
@@ -78,7 +76,7 @@ mod tests {
         let text = dropped(&main);
         assert_eq!(text.lines().count(), 1);
         let tombstones = parse_tombstones(&text);
-        assert_eq!(tombstones[0].name, "auth");
+        assert_eq!(tombstones[0].name.as_str(), "auth");
         assert_eq!(tombstones[0].base, meta.base);
         assert_eq!(tombstones[0].created, meta.created);
     }
@@ -93,7 +91,7 @@ mod tests {
         }
         let names: Vec<_> = parse_tombstones(&dropped(&main))
             .into_iter()
-            .map(|t| t.name)
+            .map(|t| t.name.to_string())
             .collect();
         assert_eq!(names, vec!["one", "two"]);
     }
@@ -108,7 +106,11 @@ mod tests {
         let listed = rows(&main, &|_| 0).unwrap();
         let names: Vec<&str> = listed.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, vec!["keep"]);
-        assert_eq!(open_names(&main), vec!["keep"]);
+        let open: Vec<String> = ralph_server::chat::thread::rows(&main)
+            .into_iter()
+            .map(|r| r.id.to_string())
+            .collect();
+        assert_eq!(open, vec!["keep"]);
     }
 
     #[test]
@@ -235,7 +237,7 @@ mod tests {
         assert_eq!(text.lines().next(), Some("{\"name\":\"old"));
         let names: Vec<_> = parse_tombstones(&text)
             .into_iter()
-            .map(|t| t.name)
+            .map(|t| t.name.to_string())
             .collect();
         assert_eq!(names, vec!["new"]);
     }

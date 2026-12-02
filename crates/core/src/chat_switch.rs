@@ -1,12 +1,18 @@
 use crate::chat_status::Listed;
-use crate::chat_thread::{open_check, ThreadMeta, ThreadName};
+use crate::chat_thread::{open_check, ThreadId, ThreadMeta, ThreadRef};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwitchRequest {
+    Main,
+    Thread(ThreadRef),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwitchTarget {
     Main,
-    Thread(ThreadName),
+    Thread(ThreadId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +29,7 @@ pub struct SwitchArgv {
 }
 
 pub fn switch_decision(
-    current: Option<&ThreadName>,
+    current: Option<&ThreadId>,
     target: &SwitchTarget,
     meta: Option<&ThreadMeta>,
 ) -> Result<(), String> {
@@ -96,17 +102,18 @@ pub fn switch_argv(opts: &SwitchArgv, target: &SwitchTarget) -> Vec<OsString> {
 mod tests {
     use super::*;
     use crate::chat_status::RunningWorker;
-    use crate::chat_thread::{Merged, Parked, ThreadMeta, ThreadName};
+    use crate::chat_thread::{Merged, Parked, ThreadId, ThreadMeta};
     use crate::worker::{ChildState, HarnessId, WorkerId};
     use std::ffi::OsString;
     use std::path::PathBuf;
 
-    fn name(s: &str) -> ThreadName {
-        ThreadName::parse(s).unwrap()
+    fn name(s: &str) -> ThreadId {
+        ThreadId::parse(s).unwrap()
     }
 
     fn meta() -> ThreadMeta {
         ThreadMeta {
+            name: None,
             base: 3,
             created: "now".to_string(),
             merged: None,
@@ -183,6 +190,7 @@ mod tests {
     fn merged_and_parked_threads_are_refused() {
         let side = name("side");
         let merged = ThreadMeta {
+            name: None,
             merged: Some(Merged {
                 at: "t".to_string(),
                 digest: "d".to_string(),
@@ -191,6 +199,7 @@ mod tests {
             ..meta()
         };
         let parked = ThreadMeta {
+            name: None,
             parked: Some(Parked {
                 at: "t".to_string(),
             }),

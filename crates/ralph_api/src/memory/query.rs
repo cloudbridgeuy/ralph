@@ -1,5 +1,5 @@
 use ralph_core::chat_memory::Node;
-use ralph_core::chat_thread::ThreadName;
+use ralph_core::chat_thread::ThreadId;
 
 const MAIN: &str = "main";
 const TOKEN_KEY: &str = "token";
@@ -9,7 +9,7 @@ pub(crate) const MAX_LIMIT: usize = 200;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Scope {
     Main,
-    Thread(ThreadName),
+    Thread(ThreadId),
 }
 
 impl Scope {
@@ -123,7 +123,7 @@ fn split_fields(raw: &str) -> Result<Fields, QueryError> {
 fn parse_scope(value: Option<&str>) -> Result<Scope, QueryError> {
     match value {
         None | Some(MAIN) => Ok(Scope::Main),
-        Some(name) => ThreadName::parse(name)
+        Some(name) => ThreadId::parse(name)
             .map(Scope::Thread)
             .map_err(|_| QueryError::Thread),
     }
@@ -172,7 +172,7 @@ mod tests {
     use super::*;
 
     fn thread(name: &str) -> Scope {
-        Scope::Thread(ThreadName::parse(name).unwrap())
+        Scope::Thread(ThreadId::parse(name).unwrap())
     }
 
     fn ok(raw: &str) -> MemoryQuery {

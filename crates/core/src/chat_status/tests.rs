@@ -706,12 +706,12 @@ fn send_it_never_runs_mid_turn() {
 
 #[test]
 fn a_valid_switch_waits_for_the_turn_and_a_usage_error_prints_at_once() {
-    use crate::chat_switch::SwitchTarget;
+    use crate::chat_switch::SwitchRequest;
     let switch = |parsed| Route::Switch {
         parsed,
         line: String::new(),
     };
-    assert!(!switch(Ok(SwitchTarget::Main)).runs_mid_turn());
+    assert!(!switch(Ok(SwitchRequest::Main)).runs_mid_turn());
     assert!(switch(Err("usage".into())).runs_mid_turn());
 }
 

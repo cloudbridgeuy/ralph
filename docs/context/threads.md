@@ -17,9 +17,11 @@ A thread has no separate create command. Open it by name and ralph creates it on
 
 To run the thread's chat on another model, add `--model <m>` to either form: `ralph chat --thread <name> --model haiku` or `/thread open <name> --model haiku`. See [Run a thread on another model](#run-a-thread-on-another-model).
 
-A name has 1 to 32 lowercase letters, digits or dashes. It cannot start with a dash. `main` is not a valid name.
+A thread has two things: a stable **id** (`t1`, `t2`, …) that ralph allocates and never reuses, and a free-form **name** (1 to 80 characters; spaces and unicode allowed; control/format characters and `main` refused). Names can be reused once a thread is merged, parked or dropped, and `--new` creates a second live thread with the same name. Commands accept either an id or a name: an exact id always wins, and a name that matches more than one thread in the accepted states is refused with the ids listed. In `/thread` commands, quote names with spaces: `/thread open "auth fix"`.
 
-`/thread open` creates nothing itself, except with `--auto-merge`, `--auto-drop` or `--model`: it then creates the thread and stores the choice in `thread.json` (see [Auto-merge and auto-drop](#auto-merge-and-auto-drop)). The chat it starts creates the thread otherwise. Inside a thread, `/thread open <name>` forks a sibling thread from main, not a nested thread. It opens as it does from main.
+Legacy threads (created before separate ids) keep their folder slug as both id and name; nothing moves on disk. An old binary reading a new `thread.json` ignores `name` and drops it if it rewrites the file, in which case the label falls back to the id. An invalid hand-edited `name` in `thread.json` prints a warning and falls back to the id.
+
+`/thread open` creates the thread folder and `thread.json` (storing `name`, plus `--auto-merge`, `--auto-drop` or `--model` when given). Inside a thread, `/thread open <name>` forks a sibling thread from main, not a nested thread. It opens as it does from main.
 
 The thread starts from main's memory as it was at that moment. This point is the fork point. The thread does not see main messages that come later until you pull them.
 
@@ -49,8 +51,8 @@ Switch back in the same terminal, or quit the thread chat.
 Type `/thread switch <name>` to move this chat to another thread in the same terminal. Type `/thread main` to go back to main. The chat quits and a new `ralph chat` starts on the target.
 
 - `/thread switch <name>` takes one thread name; `/thread switch main` is refused. `/thread main` takes no arguments. A bare `/thread <name>` gets the usage refusal. Subcommand words such as `ls` or `drop` are valid thread names: `/thread switch ls` switches to the thread `ls`.
-- Tab after `/thread ` completes the subcommands (`main` and `close` only inside a thread). Tab after `/thread switch ` completes the names of threads that are not merged or parked. In main, Tab also completes those names after `pull`, `park`, `drop` and `merge`. `revive` completes no names. Flags: see [Tab completion](ralph-chat.md#tab-completion).
-- An unknown name creates the thread, like `ralph chat --thread <name>`.
+- Tab after `/thread ` completes the subcommands (`main` and `close` only inside a thread). Tab after `/thread switch ` completes open threads: the label (quoted if it has spaces) when unique, otherwise the ids. In main, Tab also completes open threads after `pull`, `park`, `drop` and `merge`. `revive` completes no names. Flags: see [Tab completion](ralph-chat.md#tab-completion).
+- `/thread switch <name>` refuses an unknown or ambiguous name; use `/thread open <name>` or `ralph chat --thread <name>` to create a new thread.
 - The switch is refused when you are already in the target, when the thread is merged or parked, or when the target chat is open elsewhere. Main counts as a target: after `/thread open`, `/thread main` from the thread is refused while main's chat is open.
 - The switch is refused while workers or watches run. The message names them. Stop them first.
 - Type the switch during a turn and ralph checks it at once. A refusal prints and the line is dropped. Otherwise ralph prints `queued: runs when the turn ends.` and the switch waits in the queue.
@@ -69,7 +71,7 @@ ralph thread ls
 
 Inside a chat, type `/thread ls` for the same list. It works in main's chat and in a thread's chat, takes no other arguments and starts no turn. A turn in progress does not block it: `ls`, `open`, `pull`, `park` and `revive` run at once. A mid-turn `pull` puts the new base before the reply still in flight. `merge` waits for the turn. The log rows of these commands are written when the turn ends. Details are in [ralph-chat](ralph-chat.md#threads). Queued `/thread` lines (`switch`, `main`, `merge`, `close`) run alone in the queue, never joined with other lines, in typed order.
 
-The list is a table with one row per thread: `NAME`, `STATE` (`open`, `parked 7d ago` or `merged 3d ago`), `FORK` (`#<base>`), `CREATED`, `ACTIVE` (the age of the thread's `log.jsonl` file; `-` when the thread has no messages yet), `MSGS`, `WORKERS` and `UNREAD`. Open threads come first, then parked, then merged, each group by name. `WORKERS` and `UNREAD` show a dim `-` when they are zero. In a terminal the table uses the same borders and colours as `/workers`; piped or with `NO_COLOR` set, it prints as plain markdown pipes. With colour on and a narrow screen, the table drops `ACTIVE`, then `UNREAD`, then `WORKERS`, and below that prints one block per thread. Plain output always has all eight columns. A time that does not parse shows a dim `-`. When there are none, the command prints `no threads in <store>`, with the store path that it read. It is safe while a thread chat is open.
+The list is a table with one row per thread: `ID`, `NAME`, `STATE` (`open`, `parked 7d ago` or `merged 3d ago`), `FORK` (`#<base>`), `CREATED`, `ACTIVE` (the age of the thread's `log.jsonl` file; `-` when the thread has no messages yet), `MSGS`, `WORKERS` and `UNREAD`. Open threads come first, then parked, then merged, each group by name then id. `WORKERS` and `UNREAD` show a dim `-` when they are zero. In a terminal the table uses the same borders and colours as `/workers`; piped or with `NO_COLOR` set, it prints as plain markdown pipes. With colour on and a narrow screen, the table drops `ACTIVE`, then `UNREAD`, then `WORKERS`, and below that prints one block per thread. Plain output always has all nine columns. A time that does not parse shows a dim `-`. When there are none, the command prints `no threads in <store>`, with the store path that it read. It is safe while a thread chat is open.
 
 ## Pull main's new messages
 
@@ -249,7 +251,9 @@ Each message is quoted in its stable part. `<name>` is the thread. The checks ar
 | `thread <name> is not parked` | `revive` found a thread that is not parked. | None. |
 | `/thread pull runs in main's chat.` (also `park`, `revive`, `drop`, `merge`) | You typed one of those `/thread` subcommands in a thread's chat (`op_refusal` in `crates/core/src/chat_thread_cmd.rs`). | Run `/thread main`, then the same command with the name. |
 | `/thread close runs in a thread's chat.` | You typed `/thread close` in main's chat (`CLOSE_IN_MAIN` in `crates/core/src/chat_thread_cmd.rs`). | Run `/thread merge <name>` or `/thread drop <name>`. |
-| `no thread <name>` | The name is unknown. | Run `ralph thread ls`. |
+| `no thread <name>` | The name or id is unknown. | Run `ralph thread ls`. |
+| `<N> threads are named '<name>': <ids>. Use the id.` | More than one thread in the accepted states has that name (`FindError::Ambiguous` in `crates/core/src/chat_thread_id.rs`). | Re-run with one of the listed ids. |
+| `quote a name with spaces: /thread <subcommand> "<name>"` | Unquoted spaces in a `/thread` command (`crates/core/src/chat_thread_cmd.rs`). | Wrap the name in double quotes. |
 | `#N is after this thread's fork point` | A thread read a main id newer than its fork point. | Run `ralph thread pull <name>`, then reopen the chat. |
 
 See also: [CLI reference](../cli-reference.md), [ralph chat](ralph-chat.md).
