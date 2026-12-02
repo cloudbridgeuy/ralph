@@ -93,7 +93,7 @@ pub struct Parked {
 pub fn merged_check(name: &ThreadId, meta: &ThreadMeta) -> Result<(), String> {
     match meta.merged {
         None => Ok(()),
-        Some(_) => Err(merged_line(name)),
+        Some(_) => Err(merged_line(&meta.label(name))),
     }
 }
 
@@ -105,7 +105,7 @@ pub fn unreadable_thread_line(name: &ThreadId, error: &std::io::Error) -> String
     format!("thread {name}: {error}")
 }
 
-pub(crate) fn merged_line(name: &ThreadId) -> String {
+pub(crate) fn merged_line(name: &impl std::fmt::Display) -> String {
     format!(
         "thread {name} is merged into main and stays read-only; `ralph chat --thread {name} history` still reads it."
     )

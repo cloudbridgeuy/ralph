@@ -1,5 +1,5 @@
 use super::{
-    drop_precheck, drop_thread, merge_precheck, merge_thread, read_meta, thread_dir,
+    drop_precheck, drop_thread, label_in, merge_precheck, merge_thread, read_meta, thread_dir,
     thread_workers, write_meta,
 };
 use crate::chat::schedule::Keyboard;
@@ -84,7 +84,7 @@ pub(crate) fn settle_one(
         AutoMode::Drop => drop_precheck(main, name, &running_of(name)).and_then(|()| {
             drop_thread(main, name, || running_of(name))
                 .map(|dropped| dropped.to_string())
-                .map_err(|refused| refused.line(name))
+                .map_err(|refused| refused.line(&label_in(&thread_dir(main, name), name)))
         }),
     };
     done.unwrap_or_else(|reason| {
@@ -365,5 +365,91 @@ mod tests {
             "{headline}"
         );
         assert!(!headline.contains("auth"), "{headline}");
+    }
+
+    fn labelled(auto: AutoMode) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (root, main, dir) = closed_auth(auto);
+        let meta = ThreadMeta {
+            name: Some(ralph_core::chat_thread::ThreadLabel::parse("login-rework").unwrap()),
+            ..read_meta(&dir).unwrap()
+        };
+        write_meta(&dir, &meta).unwrap();
+        (root, main, dir)
+    }
+
+    fn stored_reason(dir: &Path) -> String {
+        read_meta(dir)
+            .unwrap()
+            .refused
+            .unwrap()
+            .reason
+            .headline()
+            .to_string()
+    }
+
+    fn names_label_only(text: &str) {
+        assert!(text.contains("login-rework"), "{text}");
+        assert!(!text.contains("auth"), "{text}");
+    }
+
+    #[test]
+    fn a_workers_refusal_names_the_label_for_merge_and_drop() {
+        for auto in [AutoMode::Merge, AutoMode::Drop] {
+            let (_root, main, dir) = labelled(auto);
+            let ran = run(&main, Some("y"), &["w1"]);
+            assert!(
+                ran.messages.join("\n").contains("has"),
+                "{:?}",
+                ran.messages
+            );
+            names_label_only(&stored_reason(&dir));
+        }
+    }
+
+    #[test]
+    fn an_in_use_refusal_names_the_label_for_merge_and_drop() {
+        for auto in [AutoMode::Merge, AutoMode::Drop] {
+            let (_root, main, dir) = labelled(auto);
+            let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
+            run(&main, Some("y"), &[]);
+            drop(held);
+            let reason = stored_reason(&dir);
+            assert!(reason.contains("in use"), "{reason}");
+            names_label_only(&reason);
+        }
+    }
+
+    #[test]
+    fn an_already_merged_refusal_names_the_label() {
+        let (_root, main, dir) = labelled(AutoMode::Merge);
+        let meta = ThreadMeta {
+            merged: Some(ralph_core::chat_thread::Merged {
+                at: "2026-01-01T00:00:00Z".to_string(),
+                digest: "d".to_string(),
+                landed: None,
+            }),
+            ..read_meta(&dir).unwrap()
+        };
+        write_meta(&dir, &meta).unwrap();
+        for text in [
+            merge_precheck(&main, &name("auth"), &[]).unwrap_err(),
+            drop_precheck(&main, &name("auth"), &[]).unwrap_err(),
+        ] {
+            assert!(text.contains("is merged"), "{text}");
+            names_label_only(&text);
+        }
+    }
+
+    #[test]
+    fn a_saved_records_refusal_names_the_label() {
+        let (_root, main, _dir) = labelled(AutoMode::Merge);
+        let text = merge_precheck(
+            &main,
+            &name("auth"),
+            &[Listed::headless("w1", HarnessId::Claude)],
+        )
+        .unwrap_err();
+        assert!(text.contains("has"), "{text}");
+        names_label_only(&text);
     }
 }

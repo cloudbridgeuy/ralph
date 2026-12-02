@@ -1,6 +1,7 @@
 use crate::chat_status::{Listed, RawId};
 use crate::chat_thread::{merged_line, saved_records, unknown_thread_line, ThreadId};
 use crate::worker::{OwnerFacts, WorkerId};
+use std::fmt::Display;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreOwner {
@@ -52,7 +53,7 @@ pub enum DropRefused {
 }
 
 impl DropRefused {
-    pub fn line(&self, name: &ThreadId) -> String {
+    pub fn line(&self, name: &impl Display) -> String {
         match self {
             Self::InUse { pid } => {
                 let by = pid.map(|pid| format!(" by pid {pid}")).unwrap_or_default();
@@ -72,7 +73,7 @@ impl DropRefused {
                 holding_line(name, Guarded::Drop, ids)
             }
             Self::UnknownThread(thread) => unknown_thread_line(thread),
-            Self::Merged(thread) => merged_line(thread),
+            Self::Merged(_) => merged_line(name),
             Self::Io(text) => text.clone(),
         }
     }
@@ -106,7 +107,7 @@ fn holding(verb: Guarded, workers: &[Listed]) -> Vec<&Listed> {
         .collect()
 }
 
-fn holding_line(name: &ThreadId, verb: Guarded, ids: Vec<&str>) -> String {
+fn holding_line(name: &impl Display, verb: Guarded, ids: Vec<&str>) -> String {
     let noun = match verb {
         Guarded::Drop => "workers",
         Guarded::Merge | Guarded::Park => "running workers",
@@ -117,7 +118,7 @@ fn holding_line(name: &ThreadId, verb: Guarded, ids: Vec<&str>) -> String {
     )
 }
 
-pub fn guard_check(name: &ThreadId, verb: Guarded, live: Live) -> Result<(), String> {
+pub fn guard_check(name: &impl Display, verb: Guarded, live: Live) -> Result<(), String> {
     let held = holding(verb, live.workers);
     if !held.is_empty() {
         let ids = held.iter().map(|entry| entry.id()).collect();

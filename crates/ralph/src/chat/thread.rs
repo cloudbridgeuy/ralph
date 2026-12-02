@@ -12,8 +12,8 @@ use ralph_core::chat_thread::{
     counted_owners, digest_with, drop_guard, drop_message, empty_list_message, guard_check,
     label_item, merge_prompt_named, merged_check, merged_report, open_check, open_launch,
     pull_message, revive_check, unreadable_thread_line, view_block, view_report, DropRefused,
-    Guarded, Live, Merged, OpenLaunch, OpenSpawn, Parked, ThreadId, ThreadMeta, THREAD_FILE,
-    VIEW_BLOCK_LINES,
+    Guarded, Live, Merged, OpenLaunch, OpenSpawn, Parked, ThreadId, ThreadLabel, ThreadMeta,
+    THREAD_FILE, VIEW_BLOCK_LINES,
 };
 use ralph_core::chat_thread_cmd::{
     merge_posted_message, parked_message, revived_message, view_posted_message, OpenOpts,
@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod alloc;
 pub(crate) mod close;
+pub(crate) use close::label_in;
 mod graph;
 pub(super) mod landing;
 mod list;
@@ -60,7 +61,7 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
                 ralph_core::chat_thread::Accepts::OPEN_OR_PARKED,
             )?;
             let dropped = drop_thread(&main, &id, || thread_workers(&main, &id))
-                .map_err(|refused| refused.line(&id))?;
+                .map_err(|refused| refused.line(&label_in(&thread_dir(&main, &id), &id)))?;
             println!("{dropped}");
         }
         ThreadCommand::Merge { name, view: true } => {
@@ -211,7 +212,7 @@ fn merge_with(
     merged_check(name, &meta)?;
     let _claim = claim_closed(&dir, name)?;
     guard_check(
-        name,
+        &meta.label(name),
         Guarded::Merge,
         thread_facts(&dir, &running_of()).live(),
     )?;
@@ -239,8 +240,13 @@ pub(super) fn merge_precheck(
     running: &[Listed],
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
-    merged_check(name, &known_meta(&dir, name)?)?;
-    guard_check(name, Guarded::Merge, thread_facts(&dir, running).live())?;
+    let meta = known_meta(&dir, name)?;
+    merged_check(name, &meta)?;
+    guard_check(
+        &meta.label(name),
+        Guarded::Merge,
+        thread_facts(&dir, running).live(),
+    )?;
     claim_closed(&dir, name).map(drop)
 }
 
@@ -250,8 +256,13 @@ pub(super) fn drop_precheck(
     running: &[Listed],
 ) -> Result<(), String> {
     let dir = thread_dir(main, name);
-    merged_check(name, &known_meta(&dir, name)?)?;
-    guard_check(name, Guarded::Drop, thread_facts(&dir, running).live())?;
+    let meta = known_meta(&dir, name)?;
+    merged_check(name, &meta)?;
+    guard_check(
+        &meta.label(name),
+        Guarded::Drop,
+        thread_facts(&dir, running).live(),
+    )?;
     claim_closed(&dir, name).map(drop)
 }
 
@@ -289,15 +300,16 @@ fn known_meta(dir: &Path, name: &ThreadId) -> Result<ThreadMeta, String> {
     find_meta(dir, name).map_err(|refused| refused.line(name))
 }
 
-fn claim_thread(dir: &Path, name: &ThreadId) -> Result<ChatClaim, DropRefused> {
+fn claim_thread(dir: &Path, label: &ThreadLabel) -> Result<ChatClaim, DropRefused> {
     Store::new(dir.to_path_buf())
         .claim_chat()
-        .map_err(|e| DropRefused::Io(format!("could not claim thread {name}: {e}")))?
+        .map_err(|e| DropRefused::Io(format!("could not claim thread {label}: {e}")))?
         .map_err(|pid| DropRefused::InUse { pid })
 }
 
 pub(crate) fn claim_closed(dir: &Path, name: &ThreadId) -> Result<ChatClaim, String> {
-    claim_thread(dir, name).map_err(|refused| refused.line(name))
+    let label = label_in(dir, name);
+    claim_thread(dir, &label).map_err(|refused| refused.line(&label))
 }
 
 pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
@@ -348,12 +360,13 @@ pub fn drop_thread(
 ) -> Result<Dropped, DropRefused> {
     let dir = thread_dir(main, name);
     let meta = find_meta(&dir, name)?;
+    let label = meta.label(name);
     merged_check(name, &meta).map_err(|_| DropRefused::Merged(name.clone()))?;
-    let _claim = claim_thread(&dir, name)?;
+    let _claim = claim_thread(&dir, &label)?;
     let facts = thread_facts(&dir, &running_of());
     drop_guard(&facts.workers)?;
     fs::remove_dir_all(&dir)
-        .map_err(|e| DropRefused::Io(format!("could not drop thread {name}: {e}")))?;
+        .map_err(|e| DropRefused::Io(format!("could not drop thread {label}: {e}")))?;
     tombstone::record_drop(main, name, &meta);
     Ok(Dropped {
         name: name.clone(),
@@ -371,7 +384,7 @@ pub fn park_thread(
     open_check(name, &meta)?;
     let _claim = claim_closed(&dir, name)?;
     guard_check(
-        name,
+        &meta.label(name),
         Guarded::Park,
         thread_facts(&dir, &running_of()).live(),
     )?;

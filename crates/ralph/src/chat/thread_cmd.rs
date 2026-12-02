@@ -2,8 +2,8 @@ use crate::chat::inbox::Display;
 use crate::chat::schedule::Keyboard;
 use crate::chat::thread::landing::set_landed;
 use crate::chat::thread::{
-    config_root, drop_precheck, drop_thread, listing, merge_precheck, merge_thread, open_thread,
-    park_thread, pull_thread, revive_thread, rows, thread_dir, view_thread,
+    config_root, drop_precheck, drop_thread, label_in, listing, merge_precheck, merge_thread,
+    open_thread, park_thread, pull_thread, revive_thread, rows, thread_dir, view_thread,
 };
 use crate::cli::MERGE_TIMEOUT_SECS;
 use crate::Curator;
@@ -77,7 +77,7 @@ pub(crate) fn run(
             }
             drop_thread(&main, &id, || running_of(&id))
                 .map(|dropped| dropped.to_string())
-                .map_err(|refused| refused.line(&id))
+                .map_err(|refused| refused.line(&label_in(&thread_dir(&main, &id), &id)))
         }
         ThreadOp::Merge { name, view: true } => {
             let id = find(&main, name, Accepts::OPEN).map_err(|e| e.to_string())?;
