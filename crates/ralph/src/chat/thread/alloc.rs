@@ -30,6 +30,7 @@ pub fn open_or_create(main: &Path, typed: &ThreadRef, new: bool) -> Result<Threa
         auto: None,
         model: None,
         closed: false,
+        refused: None,
     };
     create(main, &typed.to_label(), meta).map_err(failed)
 }
@@ -112,6 +113,7 @@ mod tests {
             auto: None,
             model: None,
             closed: false,
+            refused: None,
         }
     }
 

@@ -3,6 +3,7 @@ use crate::chat_local::turn_texts;
 use crate::chat_stage::threads::{MergeState, MergeThread};
 use crate::chat_stage::{render, Kind};
 use crate::chat_status::WorkerActivity;
+use crate::chat_thread::ThreadId;
 use crate::chat_thread_auto::{Refusal, RefusalReason};
 use crate::worker::{ReportKind, ReportStatus};
 use crate::workers_view::RowState;

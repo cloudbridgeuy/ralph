@@ -34,20 +34,24 @@ pub(in crate::chat) fn scan(main: &Path, inbox: &Inbox) -> bool {
             }
             line
         },
-        &mut |name: &ThreadId, prompt: &str| {
-            let dir = thread_dir(main, name);
-            let curator = Curator {
-                kind: CallSite::Merge,
-                store: &dir,
-                run: None,
-                timeout: MERGE_TIMEOUT_SECS,
-            };
-            run_curator(prompt, &curator)
-        },
+        &mut curator(main),
         &|name: &ThreadId| thread_workers(main, name),
     );
     messages.iter().for_each(|message| println!("{message}"));
     !messages.is_empty()
+}
+
+pub(crate) fn curator(main: &Path) -> impl FnMut(&ThreadId, &str) -> Result<String, String> + '_ {
+    move |name: &ThreadId, prompt: &str| {
+        let dir = thread_dir(main, name);
+        let curator = Curator {
+            kind: CallSite::Merge,
+            store: &dir,
+            run: None,
+            timeout: MERGE_TIMEOUT_SECS,
+        };
+        run_curator(prompt, &curator)
+    }
 }
 
 pub(super) fn settle(
@@ -62,7 +66,7 @@ pub(super) fn settle(
         .collect()
 }
 
-fn settle_one(
+pub(crate) fn settle_one(
     main: &Path,
     close: &PendingClose,
     ask: &mut impl FnMut(&str) -> Option<String>,
@@ -119,7 +123,7 @@ fn clear_mark(main: &Path, name: &ThreadId) {
     }
 }
 
-fn mark_refused(main: &Path, name: &ThreadName, refusal: Refusal) {
+fn mark_refused(main: &Path, name: &ThreadId, refusal: Refusal) {
     let dir = thread_dir(main, name);
     if let Ok(meta) = read_meta(&dir) {
         warn_if_err(

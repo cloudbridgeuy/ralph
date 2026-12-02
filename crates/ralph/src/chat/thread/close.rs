@@ -16,7 +16,7 @@ pub(crate) fn closes_on_exit(command: Option<&ChatCommand>) -> bool {
     !matches!(command, Some(ChatCommand::History(_)))
 }
 
-pub(in crate::chat) fn close_update(
+pub(crate) fn close_update(
     store_dir: &Path,
     thread: Option<&ThreadId>,
     flag: Option<AutoMode>,
@@ -53,7 +53,7 @@ pub(crate) fn record_exit(store: Option<PathBuf>, thread: Option<&ThreadId>, exi
     }
 }
 
-pub(super) fn record_close(
+pub(crate) fn record_close(
     main: &Path,
     name: &ThreadId,
     event: CloseEvent,

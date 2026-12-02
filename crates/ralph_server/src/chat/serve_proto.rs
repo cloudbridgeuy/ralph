@@ -4,9 +4,10 @@ use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::{decode_line, encode_line, MAX_FRAME_BYTES};
 use ralph_core::chat_status::Status;
 use ralph_core::chat_switch::SwitchRequest;
-use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadRef};
+use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::program_status::{report_for, Phase, Report};
+use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::stream::blocks::{OutputBlock, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
 use ralph_core::worker::{BlockedContent, Report as InboxReport};
@@ -16,7 +17,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -55,12 +56,23 @@ pub enum ThreadCmd {
         name: ThreadRef,
     },
     Main,
+    Close {
+        name: ThreadRef,
+        auto: Option<AutoMode>,
+    },
+    Settle {
+        name: ThreadRef,
+        id: CloseId,
+        consent: Consent,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadRequest {
     Op(ThreadOp),
     Attach(SwitchRequest),
+    Close(ThreadRef, Option<AutoMode>),
+    Settle(ThreadRef, CloseId, Consent),
 }
 
 impl ThreadCmd {
@@ -84,6 +96,8 @@ impl ThreadCmd {
             })),
             ThreadCmd::Switch { name } => ThreadRequest::Attach(SwitchRequest::Thread(name)),
             ThreadCmd::Main => ThreadRequest::Attach(SwitchRequest::Main),
+            ThreadCmd::Close { name, auto } => ThreadRequest::Close(name, auto),
+            ThreadCmd::Settle { name, id, consent } => ThreadRequest::Settle(name, id, consent),
         }
     }
 }
@@ -228,6 +242,12 @@ pub enum ServerMsg {
         thread: Option<ThreadId>,
         report: WireReport,
         unread: usize,
+    },
+    CloseAsk {
+        name: ThreadLabel,
+        thread: ThreadId,
+        auto: AutoMode,
+        id: CloseId,
     },
 }
 
@@ -666,7 +686,7 @@ mod tests {
         let line = encode_frame(5, &status_frame(&status, 3));
         assert_eq!(
             line.trim_end(),
-            r#"{"v":3,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0}}"#
+            r#"{"v":4,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0}}"#
         );
     }
 
@@ -691,14 +711,14 @@ mod tests {
         );
         assert_eq!(
             line.trim_end(),
-            r#"{"v":3,"id":4,"body":{"type":"cancel","thread":"side"}}"#
+            r#"{"v":4,"id":4,"body":{"type":"cancel","thread":"side"}}"#
         );
     }
 
     #[test]
     fn a_question_and_its_reply_survive_the_wire() {
         let ask =
-            r#"{"v":3,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
+            r#"{"v":4,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
         let decoded = decode_frame::<ServerMsg>(ask).unwrap();
         let ServerMsg::Ask {
             ask: AskKind::Line { prompt },
@@ -719,7 +739,7 @@ mod tests {
             );
             assert_eq!(
                 line.trim_end(),
-                format!(r#"{{"v":3,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
+                format!(r#"{{"v":4,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
             );
             let back = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
             assert_eq!(back.body, ClientMsg::Reply { answer: reply });
@@ -732,7 +752,7 @@ mod tests {
         );
         assert_eq!(
             notice.trim_end(),
-            r#"{"v":3,"id":5,"body":{"type":"notice","text":"armed"}}"#
+            r#"{"v":4,"id":5,"body":{"type":"notice","text":"armed"}}"#
         );
     }
 
@@ -746,7 +766,35 @@ mod tests {
         );
         assert_eq!(
             line.trim_end(),
-            r#"{"v":3,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
+            r#"{"v":4,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
+        );
+    }
+
+    #[test]
+    fn a_close_ask_survives_the_wire() {
+        let ask = r#"{"v":4,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
+        let decoded = decode_frame::<ServerMsg>(ask).unwrap();
+        assert_eq!(encode_frame(8, &decoded.body).trim_end(), ask);
+        let settle = r#"{"v":4,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
+        let ClientMsg::Thread(cmd) = decode_frame::<ClientMsg>(settle).unwrap().body else {
+            panic!("not a thread frame");
+        };
+        assert_eq!(
+            encode_frame(9, &ClientMsg::Thread(cmd.clone())).trim_end(),
+            settle
+        );
+        let id = serde_json::from_str::<CloseId>("1").unwrap();
+        assert_eq!(
+            cmd.into_request(),
+            ThreadRequest::Settle(tref("side"), id, Consent::Yes)
+        );
+        let close = ThreadCmd::Close {
+            name: tref("side"),
+            auto: Some(AutoMode::Drop),
+        };
+        assert_eq!(
+            close.into_request(),
+            ThreadRequest::Close(tref("side"), Some(AutoMode::Drop))
         );
     }
 
@@ -758,7 +806,7 @@ mod tests {
         );
         assert_eq!(
             line.trim_end(),
-            r#"{"v":3,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
+            r#"{"v":4,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
         );
     }
 
@@ -824,7 +872,7 @@ mod tests {
 
     #[test]
     fn another_version_is_refused_even_with_an_unknown_body() {
-        let line = r#"{"v":4,"id":1,"body":{"type":"from_the_future"}}"#;
+        let line = r#"{"v":5,"id":1,"body":{"type":"from_the_future"}}"#;
         let error = decode_frame::<ClientMsg>(line).unwrap_err();
         assert!(error.contains('4'), "{error}");
     }
@@ -875,7 +923,7 @@ mod tests {
 
     #[test]
     fn an_inbox_frame_with_an_unknown_status_decodes() {
-        let line = r#"{"v":3,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
+        let line = r#"{"v":4,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
         let body = decode_frame::<ServerMsg>(line).unwrap().body;
         assert!(matches!(
             body,

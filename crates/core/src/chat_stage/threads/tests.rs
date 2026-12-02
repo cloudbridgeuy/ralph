@@ -8,6 +8,7 @@ fn name(text: &str) -> ThreadId {
 
 fn meta(auto: Option<AutoMode>) -> ThreadMeta {
     ThreadMeta {
+        name: None,
         base: 1,
         created: "t".to_string(),
         merged: None,

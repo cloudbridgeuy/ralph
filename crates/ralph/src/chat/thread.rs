@@ -40,7 +40,7 @@ mod graph;
 pub(super) mod landing;
 mod list;
 pub(crate) mod open;
-pub(super) mod settle;
+pub(crate) mod settle;
 mod tombstone;
 pub use list::rows;
 pub(super) use list::{default_listing, listing};
@@ -161,7 +161,7 @@ pub fn ensure(main: &Path, name: &ThreadId) -> io::Result<ThreadMeta> {
     Ok(meta)
 }
 
-pub(super) fn write_meta(dir: &Path, meta: &ThreadMeta) -> io::Result<()> {
+pub(crate) fn write_meta(dir: &Path, meta: &ThreadMeta) -> io::Result<()> {
     let path = dir.join(THREAD_FILE);
     check_path(&path)?;
     fs::write(path, serde_json::to_string(meta).map_err(io::Error::other)?)

@@ -1,5 +1,6 @@
 use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::clients::{write_frame, Writer};
+use super::close::{close_thread, settle_thread, Settlement};
 use super::open::OpenSession;
 use super::send_it::{run, Shown};
 use super::{drive, step, Host, POISONED};
@@ -10,8 +11,9 @@ use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_switch::SwitchRequest;
-use ralph_core::chat_thread::{config_root, Accepts, ThreadId, ThreadRef};
+use ralph_core::chat_thread::{config_root, Accepts, AutoMode, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_core::worker::HANDOFF_TIMEOUT;
 use ralph_server::chat::send_it::Screen;
@@ -56,6 +58,15 @@ enum Action {
         width: usize,
     },
     Thread(ThreadOp),
+    Close {
+        name: ThreadRef,
+        auto: Option<AutoMode>,
+    },
+    Settle {
+        name: ThreadRef,
+        id: CloseId,
+        consent: Consent,
+    },
     Answer(Answer),
     Attach(SwitchRequest),
     Shutdown,
@@ -158,6 +169,22 @@ fn converse(
                 }
             }
             Action::Thread(op) => thread(host, op),
+            Action::Close { name, auto } => match resolve_thread(&host.store_dir, &name) {
+                Ok(name) => {
+                    let (reply, effects) = close_thread(host, &name, auto);
+                    after = effects;
+                    reply
+                }
+                Err(message) => ServerMsg::Error { message },
+            },
+            Action::Settle { name, id, consent } => match resolve_thread(&host.store_dir, &name) {
+                Ok(name) => {
+                    let (reply, effects) = settle_thread(host, Settlement { name, id, consent });
+                    after = effects;
+                    reply
+                }
+                Err(message) => ServerMsg::Error { message },
+            },
             Action::Answer(answer) => {
                 match resolve_session(&host.store_dir, answer.thread.as_ref(), &attached) {
                     Ok(key) => answer_permission(host, &key, &answer),
@@ -434,6 +461,8 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Status(_)
             | Action::SendIt { .. }
             | Action::Thread(_)
+            | Action::Close { .. }
+            | Action::Settle { .. }
             | Action::Answer(_)
             | Action::Attach(_)
     )
@@ -463,6 +492,10 @@ fn resolve_session(
             .map(SessionKey::Thread)
             .map_err(|e| e.to_string()),
     }
+}
+
+fn resolve_thread(store: &Path, typed: &ThreadRef) -> Result<ThreadId, String> {
+    find(&config_root(store), typed, Accepts::OPEN).map_err(|e| e.to_string())
 }
 
 fn resolve_attach(store: &Path, req: SwitchRequest) -> Result<SessionKey, String> {
@@ -519,6 +552,8 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Thread(cmd)) => match cmd.into_request() {
             ThreadRequest::Op(op) => Action::Thread(op),
             ThreadRequest::Attach(req) => Action::Attach(req),
+            ThreadRequest::Close(name, auto) => Action::Close { name, auto },
+            ThreadRequest::Settle(name, id, consent) => Action::Settle { name, id, consent },
         },
         Ok(ClientMsg::Answer {
             thread,
@@ -536,7 +571,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
     }
 }
 
-fn permit_open(effects: &[Effect]) -> Result<(), String> {
+pub(super) fn permit_open(effects: &[Effect]) -> Result<(), String> {
     match effects.iter().find_map(|effect| match effect {
         Effect::Refuse(message) => Some(message.clone()),
         _ => None,
@@ -591,8 +626,8 @@ mod tests {
     #[test]
     fn answer_maps_hello_and_refusals() {
         assert!(matches!(
-            answer(&[Effect::Answer { proto: 3 }]),
-            ServerMsg::Hello { proto: 3 }
+            answer(&[Effect::Answer { proto: 4 }]),
+            ServerMsg::Hello { proto: 4 }
         ));
         assert!(matches!(
             answer(&[Effect::Answer { proto: 1 }]),

@@ -1,4 +1,4 @@
-use crate::chat_thread::{AutoMode, ThreadMeta, ThreadId};
+use crate::chat_thread::{AutoMode, ThreadId, ThreadMeta};
 use crate::chat_thread_auto::Refusal;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
