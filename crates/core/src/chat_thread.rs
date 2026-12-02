@@ -1,4 +1,5 @@
 use crate::chat_memory::{MemoryCall, Tool, ViewSplit};
+use crate::chat_thread_auto::Refusal;
 pub use crate::chat_thread_guard::{
     close_guard, counted_owners, drop_guard, guard_check, DropRefused, Guarded, Live, StoreOwner,
 };
@@ -39,6 +40,8 @@ pub struct ThreadMeta {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub closed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<Refusal>,
 }
 
 impl ThreadMeta {
@@ -493,6 +496,7 @@ mod tests {
             auto: None,
             model: None,
             closed: false,
+            refused: None,
         };
         let text = serde_json::to_string(&meta).unwrap();
         assert_eq!(text, r#"{"base":42,"created":"2026-11-02T10:00:00Z"}"#);
@@ -549,6 +553,7 @@ mod tests {
                 auto: Some(auto),
                 model: None,
                 closed: true,
+                refused: None,
             };
             let text = serde_json::to_string(&meta).unwrap();
             assert_eq!(
@@ -557,6 +562,12 @@ mod tests {
             );
             assert_eq!(serde_json::from_str::<ThreadMeta>(&text).unwrap(), meta);
         }
+    }
+
+    #[test]
+    fn a_thread_file_without_a_refusal_still_loads() {
+        let meta: ThreadMeta = serde_json::from_str(r#"{"base":1,"created":"t"}"#).unwrap();
+        assert_eq!(meta.refused, None);
     }
 
     fn merged_meta() -> ThreadMeta {
@@ -573,6 +584,7 @@ mod tests {
             auto: None,
             model: None,
             closed: false,
+            refused: None,
         }
     }
 

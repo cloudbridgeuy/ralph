@@ -34,6 +34,7 @@ mod tests {
             auto: None,
             model: None,
             closed: false,
+            refused: None,
         };
         write_meta(&dir, &meta).unwrap();
     }

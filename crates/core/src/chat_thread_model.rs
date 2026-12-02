@@ -60,6 +60,7 @@ mod tests {
             auto: None,
             model: model.map(str::to_string),
             closed: false,
+            refused: None,
         }
     }
 

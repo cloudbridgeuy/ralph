@@ -154,6 +154,7 @@ pub fn ensure(main: &Path, name: &ThreadId) -> io::Result<ThreadMeta> {
         auto: None,
         model: None,
         closed: false,
+        refused: None,
     };
     fs::create_dir_all(&dir)?;
     write_meta(&dir, &meta)?;

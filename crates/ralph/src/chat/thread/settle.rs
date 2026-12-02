@@ -10,7 +10,8 @@ use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_status::Listed;
 use ralph_core::chat_thread::{AutoMode, ThreadId};
 use ralph_core::chat_thread_auto::{
-    clear_closed, close_answer, close_question, close_refusal, PendingClose,
+    clear_closed, close_answer, close_question, close_refusal, with_refusal, PendingClose, Refusal,
+    RefusalReason,
 };
 use ralph_core::chat_thread_cmd::{merge_posted_message, merging_notice};
 use ralph_server::chat::ask::Ask;
@@ -83,7 +84,13 @@ fn settle_one(
         }),
     };
     done.unwrap_or_else(|reason| {
-        clear_mark(main, name);
+        mark_refused(
+            main,
+            name,
+            Refusal {
+                reason: RefusalReason::new(&reason),
+            },
+        );
         close_refusal(name, close.auto, &reason)
     })
 }
@@ -109,6 +116,16 @@ fn clear_mark(main: &Path, name: &ThreadId) {
     let cleared = read_meta(&dir).ok().and_then(|meta| clear_closed(&meta));
     if let Some(meta) = cleared {
         warn_if_err(write_meta(&dir, &meta), "Failed to clear the closed mark");
+    }
+}
+
+fn mark_refused(main: &Path, name: &ThreadName, refusal: Refusal) {
+    let dir = thread_dir(main, name);
+    if let Ok(meta) = read_meta(&dir) {
+        warn_if_err(
+            write_meta(&dir, &with_refusal(&meta, refusal)),
+            "Failed to record the refusal",
+        );
     }
 }
 
@@ -234,6 +251,35 @@ mod tests {
         assert!(said.contains("ralph thread drop auth"), "{said}");
         assert!(dir.exists());
         assert!(!read_meta(&dir).unwrap().closed);
+    }
+
+    #[test]
+    fn a_refused_merge_is_recorded_in_the_thread_file() {
+        let (_root, main, dir) = closed_auth(AutoMode::Merge);
+        let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
+        run(&main, Some("y"), &[]);
+        drop(held);
+        let meta = read_meta(&dir).unwrap();
+        let refusal = meta.refused.unwrap();
+        assert!(refusal.reason.headline().contains("in use"));
+        assert!(!meta.closed);
+    }
+
+    #[test]
+    fn a_refused_drop_is_recorded_in_the_thread_file() {
+        let (_root, main, dir) = closed_auth(AutoMode::Drop);
+        run(&main, Some("y"), &["w1"]);
+        let meta = read_meta(&dir).unwrap();
+        let refusal = meta.refused.unwrap();
+        assert!(refusal.reason.headline().contains("has workers (w1)"));
+        assert!(!meta.closed);
+    }
+
+    #[test]
+    fn a_declined_close_records_no_refusal() {
+        let (_root, main, dir) = closed_auth(AutoMode::Merge);
+        run(&main, Some("n"), &[]);
+        assert_eq!(read_meta(&dir).unwrap().refused, None);
     }
 
     #[test]
