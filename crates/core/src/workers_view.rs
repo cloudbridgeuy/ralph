@@ -122,7 +122,7 @@ pub fn lines_text(lines: &[Vec<Span>]) -> String {
         .join("\n")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RowState {
     Live(WorkerActivity),
     Gone,

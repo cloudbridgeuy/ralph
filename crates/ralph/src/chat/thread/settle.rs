@@ -1,5 +1,5 @@
 use super::{
-    drop_precheck, drop_thread, merge_precheck, merge_thread, read_meta, thread_dir,
+    drop_precheck, drop_thread, label_in, merge_precheck, merge_thread, read_meta, thread_dir,
     thread_workers, write_meta,
 };
 use crate::chat::schedule::Keyboard;
@@ -10,7 +10,8 @@ use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_status::Listed;
 use ralph_core::chat_thread::{AutoMode, ThreadId};
 use ralph_core::chat_thread_auto::{
-    clear_closed, close_answer, close_question, close_refusal, PendingClose,
+    clear_closed, close_answer, close_question, close_refusal, with_refusal, PendingClose, Refusal,
+    RefusalReason,
 };
 use ralph_core::chat_thread_cmd::{merge_posted_message, merging_notice};
 use ralph_server::chat::ask::Ask;
@@ -33,20 +34,24 @@ pub(in crate::chat) fn scan(main: &Path, inbox: &Inbox) -> bool {
             }
             line
         },
-        &mut |name: &ThreadId, prompt: &str| {
-            let dir = thread_dir(main, name);
-            let curator = Curator {
-                kind: CallSite::Merge,
-                store: &dir,
-                run: None,
-                timeout: MERGE_TIMEOUT_SECS,
-            };
-            run_curator(prompt, &curator)
-        },
+        &mut curator(main),
         &|name: &ThreadId| thread_workers(main, name),
     );
     messages.iter().for_each(|message| println!("{message}"));
     !messages.is_empty()
+}
+
+pub(crate) fn curator(main: &Path) -> impl FnMut(&ThreadId, &str) -> Result<String, String> + '_ {
+    move |name: &ThreadId, prompt: &str| {
+        let dir = thread_dir(main, name);
+        let curator = Curator {
+            kind: CallSite::Merge,
+            store: &dir,
+            run: None,
+            timeout: MERGE_TIMEOUT_SECS,
+        };
+        run_curator(prompt, &curator)
+    }
 }
 
 pub(super) fn settle(
@@ -61,7 +66,7 @@ pub(super) fn settle(
         .collect()
 }
 
-fn settle_one(
+pub(crate) fn settle_one(
     main: &Path,
     close: &PendingClose,
     ask: &mut impl FnMut(&str) -> Option<String>,
@@ -79,11 +84,17 @@ fn settle_one(
         AutoMode::Drop => drop_precheck(main, name, &running_of(name)).and_then(|()| {
             drop_thread(main, name, || running_of(name))
                 .map(|dropped| dropped.to_string())
-                .map_err(|refused| refused.line(name))
+                .map_err(|refused| refused.line(&label_in(&thread_dir(main, name), name)))
         }),
     };
     done.unwrap_or_else(|reason| {
-        clear_mark(main, name);
+        mark_refused(
+            main,
+            name,
+            Refusal {
+                reason: RefusalReason::new(&reason),
+            },
+        );
         close_refusal(name, close.auto, &reason)
     })
 }
@@ -96,10 +107,11 @@ fn merge(
 ) -> Result<String, String> {
     merge_precheck(main, name, &running_of(name))?;
     println!("{}", merging_notice(name));
+    let label = label_in(&thread_dir(main, name), name);
     let message = merge_thread(main, name, || running_of(name), &mut |prompt: &str| {
         curate(name, prompt)
     })?;
-    let output = merge_posted_message(name, &message);
+    let output = merge_posted_message(&label, &message);
     record_cli_merge(main, name, &merge_line(name, false), &output);
     Ok(output)
 }
@@ -109,6 +121,16 @@ fn clear_mark(main: &Path, name: &ThreadId) {
     let cleared = read_meta(&dir).ok().and_then(|meta| clear_closed(&meta));
     if let Some(meta) = cleared {
         warn_if_err(write_meta(&dir, &meta), "Failed to clear the closed mark");
+    }
+}
+
+fn mark_refused(main: &Path, name: &ThreadId, refusal: Refusal) {
+    let dir = thread_dir(main, name);
+    if let Ok(meta) = read_meta(&dir) {
+        warn_if_err(
+            write_meta(&dir, &with_refusal(&meta, refusal)),
+            "Failed to record the refusal",
+        );
     }
 }
 
@@ -237,6 +259,35 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_merge_is_recorded_in_the_thread_file() {
+        let (_root, main, dir) = closed_auth(AutoMode::Merge);
+        let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
+        run(&main, Some("y"), &[]);
+        drop(held);
+        let meta = read_meta(&dir).unwrap();
+        let refusal = meta.refused.unwrap();
+        assert!(refusal.reason.headline().contains("in use"));
+        assert!(!meta.closed);
+    }
+
+    #[test]
+    fn a_refused_drop_is_recorded_in_the_thread_file() {
+        let (_root, main, dir) = closed_auth(AutoMode::Drop);
+        run(&main, Some("y"), &["w1"]);
+        let meta = read_meta(&dir).unwrap();
+        let refusal = meta.refused.unwrap();
+        assert!(refusal.reason.headline().contains("has workers (w1)"));
+        assert!(!meta.closed);
+    }
+
+    #[test]
+    fn a_declined_close_records_no_refusal() {
+        let (_root, main, dir) = closed_auth(AutoMode::Merge);
+        run(&main, Some("n"), &[]);
+        assert_eq!(read_meta(&dir).unwrap().refused, None);
+    }
+
+    #[test]
     fn nothing_pending_asks_nothing() {
         let (_root, main, dir) = forked();
         let ran = run(&main, Some("y"), &[]);
@@ -287,5 +338,119 @@ mod tests {
             thread_closed_report(&name("auth"), AutoMode::Merge, chrono::DateTime::UNIX_EPOCH);
         monitor.inbox.post(&closed, 0).unwrap();
         assert!(monitor.drain(Selection::All).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_refusal_reason_names_the_label_not_the_id() {
+        let (_root, main, dir) = closed_auth(AutoMode::Merge);
+        let meta = ThreadMeta {
+            name: Some(ralph_core::chat_thread::ThreadLabel::parse("login-rework").unwrap()),
+            ..read_meta(&dir).unwrap()
+        };
+        write_meta(&dir, &meta).unwrap();
+        settle(
+            &main,
+            &mut |_: &str| Some("y".to_string()),
+            &mut |_: &ThreadId, _: &str| Err("curator down".to_string()),
+            &|_: &ThreadId| Vec::new(),
+        );
+        let headline = read_meta(&dir)
+            .unwrap()
+            .refused
+            .unwrap()
+            .reason
+            .headline()
+            .to_string();
+        assert!(
+            headline.contains("thread login-rework was not merged"),
+            "{headline}"
+        );
+        assert!(!headline.contains("auth"), "{headline}");
+    }
+
+    fn labelled(auto: AutoMode) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (root, main, dir) = closed_auth(auto);
+        let meta = ThreadMeta {
+            name: Some(ralph_core::chat_thread::ThreadLabel::parse("login-rework").unwrap()),
+            ..read_meta(&dir).unwrap()
+        };
+        write_meta(&dir, &meta).unwrap();
+        (root, main, dir)
+    }
+
+    fn stored_reason(dir: &Path) -> String {
+        read_meta(dir)
+            .unwrap()
+            .refused
+            .unwrap()
+            .reason
+            .headline()
+            .to_string()
+    }
+
+    fn names_label_only(text: &str) {
+        assert!(text.contains("login-rework"), "{text}");
+        assert!(!text.contains("auth"), "{text}");
+    }
+
+    #[test]
+    fn a_workers_refusal_names_the_label_for_merge_and_drop() {
+        for auto in [AutoMode::Merge, AutoMode::Drop] {
+            let (_root, main, dir) = labelled(auto);
+            let ran = run(&main, Some("y"), &["w1"]);
+            assert!(
+                ran.messages.join("\n").contains("has"),
+                "{:?}",
+                ran.messages
+            );
+            names_label_only(&stored_reason(&dir));
+        }
+    }
+
+    #[test]
+    fn an_in_use_refusal_names_the_label_for_merge_and_drop() {
+        for auto in [AutoMode::Merge, AutoMode::Drop] {
+            let (_root, main, dir) = labelled(auto);
+            let held = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
+            run(&main, Some("y"), &[]);
+            drop(held);
+            let reason = stored_reason(&dir);
+            assert!(reason.contains("in use"), "{reason}");
+            names_label_only(&reason);
+        }
+    }
+
+    #[test]
+    fn an_already_merged_refusal_names_the_label() {
+        let (_root, main, dir) = labelled(AutoMode::Merge);
+        let meta = ThreadMeta {
+            merged: Some(ralph_core::chat_thread::Merged {
+                at: "2026-01-01T00:00:00Z".to_string(),
+                digest: "d".to_string(),
+                landed: None,
+            }),
+            ..read_meta(&dir).unwrap()
+        };
+        write_meta(&dir, &meta).unwrap();
+        for text in [
+            merge_precheck(&main, &name("auth"), &[]).unwrap_err(),
+            drop_precheck(&main, &name("auth"), &[]).unwrap_err(),
+        ] {
+            assert!(text.contains("is merged"), "{text}");
+            names_label_only(&text);
+        }
+    }
+
+    #[test]
+    fn a_saved_records_refusal_names_the_label() {
+        let (_root, main, _dir) = labelled(AutoMode::Merge);
+        let text = merge_precheck(
+            &main,
+            &name("auth"),
+            &[Listed::headless("w1", HarnessId::Claude)],
+        )
+        .unwrap_err();
+        assert!(text.contains("has"), "{text}");
+        names_label_only(&text);
     }
 }

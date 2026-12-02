@@ -22,6 +22,7 @@ fn meta(base: usize, created: &str) -> ThreadMeta {
         auto: None,
         model: None,
         closed: false,
+        refused: None,
     }
 }
 

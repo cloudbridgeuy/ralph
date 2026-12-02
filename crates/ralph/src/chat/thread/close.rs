@@ -3,7 +3,7 @@ use crate::chat::session::store_dir;
 use crate::chat::ChatExit;
 use crate::cli::ChatCommand;
 use ralph_core::chat_status::Listed;
-use ralph_core::chat_thread::{close_guard, AutoMode, ThreadId, ThreadMeta};
+use ralph_core::chat_thread::{close_guard, AutoMode, ThreadId, ThreadLabel, ThreadMeta};
 use ralph_core::chat_thread_auto::{
     close_choice, close_plan, thread_closed_report, with_auto, CloseChoice, CloseEvent, ClosePlan,
 };
@@ -12,11 +12,15 @@ use ralph_core::worker::INBOX_DIR;
 use ralph_server::worker_mcp::Inbox;
 use std::path::{Path, PathBuf};
 
+pub(crate) fn label_in(dir: &Path, name: &ThreadId) -> ThreadLabel {
+    read_meta(dir).map_or_else(|_| ThreadLabel::of(name), |meta| meta.label(name))
+}
+
 pub(crate) fn closes_on_exit(command: Option<&ChatCommand>) -> bool {
     !matches!(command, Some(ChatCommand::History(_)))
 }
 
-pub(in crate::chat) fn close_update(
+pub(crate) fn close_update(
     store_dir: &Path,
     thread: Option<&ThreadId>,
     flag: Option<AutoMode>,
@@ -31,7 +35,8 @@ pub(in crate::chat) fn close_update(
         CloseChoice::Close(auto) => {
             if let Some(name) = thread {
                 let facts = thread_facts(store_dir, &running_of());
-                close_guard(&facts.workers).map_err(|refused| refused.line(name))?;
+                close_guard(&facts.workers)
+                    .map_err(|refused| refused.line(&label_in(store_dir, name)))?;
             }
             Ok(meta.and_then(|meta| with_auto(&meta, Some(auto))))
         }
@@ -53,7 +58,7 @@ pub(crate) fn record_exit(store: Option<PathBuf>, thread: Option<&ThreadId>, exi
     }
 }
 
-pub(super) fn record_close(
+pub(crate) fn record_close(
     main: &Path,
     name: &ThreadId,
     event: CloseEvent,
@@ -112,6 +117,7 @@ mod tests {
             auto,
             model: None,
             closed: false,
+            refused: None,
         };
         write_meta(&dir, &meta).unwrap();
     }

@@ -534,6 +534,7 @@ mod tests {
             auto: None,
             model: None,
             closed: false,
+            refused: None,
         }
     }
 

@@ -1,7 +1,10 @@
 use super::*;
 use ralph_core::chat_send_it::SendItCommand;
+use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel};
+use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
 use ralph_core::inbox_alert::UnknownFocus;
 use ralph_core::program_status::{Report, State};
+use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::stream::blocks::{
     OutputBlock, ToolInvocationBlock, ToolInvocationVariant, ToolResultBlock, ToolResultVariant,
 };
@@ -405,13 +408,13 @@ fn read_prompt_until_stops_on_interrupted_when_terminated() {
     assert_eq!(skipped_calls, 0);
 }
 
-struct NoopSink;
+pub(super) struct NoopSink;
 
 impl TurnSink for NoopSink {
     fn emit(&self, _event: TurnEvent) {}
 }
 
-fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
+pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
     let (client, server) = UnixStream::pair().unwrap();
     client.set_read_timeout(Some(timeout)).unwrap();
     let session = RemoteSession {
@@ -532,15 +535,6 @@ fn ls_and_bad_thread_lines_are_refused_and_other_lines_are_not_threads() {
     assert!(matches!(request("/thread ls"), Some(Err(_))));
     assert!(matches!(request("/thread switch"), Some(Err(_))));
     assert_eq!(request("hello"), None);
-}
-
-#[test]
-fn connect_refuses_thread_close() {
-    for line in ["/thread close", "/thread close --drop"] {
-        let refusal = "/thread close is not served over --connect".to_string();
-        assert_eq!(request(line), Some(Err(refusal)), "{line}");
-    }
-    assert!(matches!(request("/thread close side"), Some(Err(_))));
 }
 
 #[test]
@@ -688,4 +682,116 @@ fn a_prefill_is_inserted_when_the_prompt_buffer_is_empty() {
     let mut editor = Reedline::create();
     fill_prompt(&mut editor, Some("/send-it go"));
     assert_eq!(editor.current_buffer_contents(), "/send-it go");
+}
+
+fn close_id() -> CloseId {
+    serde_json::from_str("1").unwrap()
+}
+
+pub(super) fn read_client(server: &mut UnixStream) -> ClientMsg {
+    let mut line = String::new();
+    BufReader::new(server.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    decode_frame::<ClientMsg>(line.trim_end()).unwrap().body
+}
+
+#[test]
+fn thread_close_sends_the_attached_name() {
+    let (session, mut server) = pair_session(Duration::from_secs(5));
+    *session.attached.borrow_mut() = Some(ThreadRef::parse("side").unwrap());
+    let reply = ServerMsg::CloseAsk {
+        name: ThreadLabel::parse("side").unwrap(),
+        thread: ThreadId::parse("t1").unwrap(),
+        auto: AutoMode::Merge,
+        id: close_id(),
+    };
+    let peer = std::thread::spawn(move || {
+        let sent = read_client(&mut server);
+        server
+            .write_all(encode_frame(1, &reply).as_bytes())
+            .unwrap();
+        sent
+    });
+    let closed = session.request_close(Ok(Some(AutoMode::Merge))).unwrap();
+    assert!(matches!(closed, close::Closed::Offer { .. }));
+    assert_eq!(
+        peer.join().unwrap(),
+        ClientMsg::Thread(ThreadCmd::Close {
+            name: ThreadRef::parse("side").unwrap(),
+            auto: Some(AutoMode::Merge),
+        })
+    );
+    session.attached.take();
+    let in_main = session.request_close(Ok(None)).unwrap();
+    assert!(matches!(in_main, close::Closed::Said(text) if text == CLOSE_IN_MAIN));
+}
+
+fn offer_reply() -> ServerMsg {
+    ServerMsg::CloseAsk {
+        name: ThreadLabel::parse("side").unwrap(),
+        thread: ThreadId::parse("t1").unwrap(),
+        auto: AutoMode::Merge,
+        id: close_id(),
+    }
+}
+
+fn close_with(reply: ServerMsg) -> Option<ThreadRef> {
+    let (session, mut server) = pair_session(Duration::from_secs(5));
+    *session.attached.borrow_mut() = Some(ThreadRef::parse("side").unwrap());
+    let peer = std::thread::spawn(move || {
+        read_client(&mut server);
+        server
+            .write_all(encode_frame(1, &reply).as_bytes())
+            .unwrap();
+    });
+    let _ = session.request_close(Ok(Some(AutoMode::Merge)));
+    peer.join().unwrap();
+    let attached = session.attached.borrow().clone();
+    attached
+}
+
+#[test]
+fn an_offered_close_returns_the_client_to_main() {
+    assert_eq!(close_with(offer_reply()), None);
+}
+
+#[test]
+fn a_close_refused_by_the_gate_keeps_the_client_attached() {
+    let refused = ServerMsg::Error {
+        message: "thread side has workers".to_string(),
+    };
+    assert_eq!(close_with(refused), Some(ThreadRef::parse("side").unwrap()));
+}
+
+#[test]
+fn a_signal_at_the_question_sends_no_consent() {
+    assert_eq!(close::close_consent(Some("y"), true), None);
+    assert_eq!(close::close_consent(None, false), None);
+    assert_eq!(close::close_consent(Some("y"), false), Some(Consent::Yes));
+    assert_eq!(close::close_consent(Some("n"), false), Some(Consent::No));
+    assert_eq!(close::close_consent(Some(""), false), Some(Consent::No));
+}
+
+#[test]
+fn a_lost_settle_reply_never_resends_the_line() {
+    let (session, server) = pair_session(Duration::from_secs(5));
+    drop(server);
+    let name = ThreadId::parse("side").unwrap();
+    let error = session
+        .send_settle(&name, close_id(), Consent::Yes)
+        .unwrap_err();
+    let loss = *error.downcast_ref::<Loss>().unwrap();
+    assert_eq!(
+        after_reconnect(loss, Reattach::Restored),
+        AfterReconnect::NotResent
+    );
+}
+
+#[test]
+fn ctrl_d_still_only_detaches() {
+    assert_eq!(
+        prompt_step(Signal::CtrlD, false),
+        PromptStep::Exit(Departure::UserQuit)
+    );
 }

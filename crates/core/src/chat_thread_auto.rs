@@ -2,6 +2,7 @@ use crate::chat_status::truncate_to_width;
 use crate::chat_thread::{AutoMode, ThreadId, ThreadMeta};
 use crate::worker::{Report, ReportKind, Sender};
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
 pub struct ThreadClosedNotice {
     pub merge: &'static str,
@@ -75,9 +76,36 @@ pub fn with_auto(meta: &ThreadMeta, auto: Option<AutoMode>) -> Option<ThreadMeta
         })
 }
 
-pub fn clear_closed(meta: &ThreadMeta) -> Option<ThreadMeta> {
-    meta.closed.then(|| ThreadMeta {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    pub reason: RefusalReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusalReason(String);
+
+impl RefusalReason {
+    pub fn new(message: &str) -> Self {
+        Self(message.to_string())
+    }
+
+    pub fn headline(&self) -> &str {
+        self.0.lines().next().unwrap_or_default()
+    }
+}
+
+pub fn with_refusal(meta: &ThreadMeta, refusal: Refusal) -> ThreadMeta {
+    ThreadMeta {
         closed: false,
+        refused: Some(refusal),
+        ..meta.clone()
+    }
+}
+
+pub fn clear_closed(meta: &ThreadMeta) -> Option<ThreadMeta> {
+    (meta.closed || meta.refused.is_some()).then(|| ThreadMeta {
+        closed: false,
+        refused: None,
         ..meta.clone()
     })
 }
@@ -130,7 +158,7 @@ fn verb(auto: AutoMode) -> &'static str {
     }
 }
 
-pub fn close_question(name: &ThreadId, auto: AutoMode) -> String {
+pub fn close_question(name: &impl std::fmt::Display, auto: AutoMode) -> String {
     format!("{} {name}? [y/n]", verb(auto))
 }
 
@@ -167,7 +195,22 @@ mod tests {
             auto,
             model: None,
             closed,
+            refused: None,
         }
+    }
+
+    #[test]
+    fn reopening_a_thread_clears_its_refusal() {
+        let refused = ThreadMeta {
+            refused: Some(Refusal {
+                reason: RefusalReason::new("in use\nsecond line"),
+            }),
+            ..meta_with(Some(AutoMode::Merge), false)
+        };
+        assert_eq!(
+            clear_closed(&refused),
+            Some(meta_with(Some(AutoMode::Merge), false))
+        );
     }
 
     #[test]

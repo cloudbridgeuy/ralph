@@ -2,8 +2,8 @@ use crate::chat::inbox::Display;
 use crate::chat::schedule::Keyboard;
 use crate::chat::thread::landing::set_landed;
 use crate::chat::thread::{
-    config_root, drop_precheck, drop_thread, listing, merge_precheck, merge_thread, open_thread,
-    park_thread, pull_thread, revive_thread, rows, thread_dir, view_thread,
+    config_root, drop_precheck, drop_thread, label_in, listing, merge_precheck, merge_thread,
+    open_thread, park_thread, pull_thread, revive_thread, rows, thread_dir, view_thread,
 };
 use crate::cli::MERGE_TIMEOUT_SECS;
 use crate::Curator;
@@ -77,7 +77,7 @@ pub(crate) fn run(
             }
             drop_thread(&main, &id, || running_of(&id))
                 .map(|dropped| dropped.to_string())
-                .map_err(|refused| refused.line(&id))
+                .map_err(|refused| refused.line(&label_in(&thread_dir(&main, &id), &id)))
         }
         ThreadOp::Merge { name, view: true } => {
             let id = find(&main, name, Accepts::OPEN).map_err(|e| e.to_string())?;
@@ -92,6 +92,7 @@ pub(crate) fn run(
             }
             (env.notice)(&merging_notice(&id));
             let dir = thread_dir(&main, &id);
+            let label = label_in(&dir, &id);
             let curator = Curator {
                 kind: CallSite::Merge,
                 store: &dir,
@@ -101,7 +102,7 @@ pub(crate) fn run(
             merge_thread(&main, &id, || running_of(&id), &mut |prompt: &str| {
                 (env.curate)(prompt, &curator)
             })
-            .map(|message| merge_posted_message(&id, &message))
+            .map(|message| merge_posted_message(&label, &message))
         }
     }
 }
@@ -172,6 +173,7 @@ mod tests {
     use crate::render::text::render_prose;
     use crate::render::RenderContext;
     use crate::ui_theme::UiColors;
+    use ralph_core::chat_thread::ThreadMeta;
     use ralph_core::chat_thread_log::DROPPED_FILE;
     use ralph_core::chat_thread_table::{threads_view, ThreadTableOpts};
     use ralph_core::worker::HarnessId;
@@ -233,6 +235,49 @@ mod tests {
             .landed;
         assert_eq!(landed, Some(2));
         assert_eq!(store.log_len().unwrap(), 3);
+    }
+
+    fn labeled(main: &Path, id: &ThreadId) {
+        let dir = thread_dir(main, id);
+        let meta = read_meta(&dir).unwrap();
+        let name = Some(ralph_core::chat_thread::ThreadLabel::parse("Auth work").unwrap());
+        crate::chat::thread::write_meta(&dir, &ThreadMeta { name, ..meta }).unwrap();
+    }
+
+    #[test]
+    fn a_confirmed_drop_names_the_label_not_the_id() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("chat");
+        let auth = ThreadId::parse("auth").unwrap();
+        ensure(&main, &auth).unwrap();
+        labeled(&main, &auth);
+        let result = with_env(&main, false, |env| {
+            run(&drop_auth(), env, &mut |_| Some(true), &idle)
+        });
+        assert_eq!(result, Ok("dropped thread Auth work".to_string()));
+    }
+
+    #[test]
+    fn a_confirmed_merge_names_the_label_not_the_id() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("chat");
+        let auth = ThreadId::parse("auth").unwrap();
+        ensure(&main, &auth).unwrap();
+        Store::new(thread_dir(&main, &auth))
+            .append(Role::User, "side")
+            .unwrap();
+        labeled(&main, &auth);
+        let env = ThreadEnv {
+            store_dir: &main,
+            in_thread: false,
+            mid_turn: false,
+            width: 200,
+            display: None,
+            notice: &|_| {},
+            curate: &|_, _| Ok("Picked x. #auth:0".to_string()),
+        };
+        let result = run(&merge_auth(), &env, &mut |_: &str| Some(true), &idle).unwrap();
+        assert!(result.starts_with("merged thread Auth work;"), "{result}");
     }
 
     #[test]

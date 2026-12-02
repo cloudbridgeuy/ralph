@@ -11,6 +11,7 @@ use crate::chat::thread_cmd::{self, ThreadEnv};
 use crate::chat::view;
 use crate::chat::workers;
 use crate::config::ConfigSnapshot;
+use crate::markdown::Palette;
 use ralph_core::chat_help::help_with_store;
 use ralph_core::chat_memory::{history_tool_of, CallSource, MemoryCall};
 use ralph_core::chat_stage::view::{view_lines, StageView};
@@ -93,8 +94,16 @@ fn run_stage(command: StageCommand, ctx: &LocalRoute) -> String {
             )
     });
     match command {
-        StageCommand::Show => stage::view(&store, &ctx.monitor.status(), label.as_ref())
-            .map(|view| stage_shown(view, (ctx.columns)(), ctx.display)),
+        StageCommand::Show => {
+            stage::view(&store, &ctx.monitor.status(), label.as_ref()).map(|view| {
+                stage_shown(
+                    view,
+                    (ctx.columns)(),
+                    &ctx.display.theme.palette,
+                    ctx.display.color,
+                )
+            })
+        }
         StageCommand::Raw => stage::rendered(ctx.store, &ctx.monitor.status(), label.as_ref())
             .map(|rendered| stage_text(&rendered).to_string()),
         StageCommand::Add(new) => stage::user_add(&store, new),
@@ -105,17 +114,16 @@ fn run_stage(command: StageCommand, ctx: &LocalRoute) -> String {
     .unwrap_or_else(|text| text)
 }
 
-fn stage_shown(view: Option<StageView>, width: usize, display: &Display) -> String {
-    let width = if display.color { width } else { usize::MAX };
+pub(super) fn stage_shown(
+    view: Option<StageView>,
+    width: usize,
+    palette: &Palette,
+    color: bool,
+) -> String {
+    let width = if color { width } else { usize::MAX };
     view.map_or_else(
         || STAGE_EMPTY_LINE.to_string(),
-        |view| {
-            workers::paint_lines(
-                &view_lines(&view, width),
-                &display.theme.palette,
-                display.color,
-            )
-        },
+        |view| workers::paint_lines(&view_lines(&view, width), palette, color),
     )
 }
 
@@ -255,6 +263,7 @@ mod tests {
             status: &Status::default(),
             thread: None,
             log_len: 0,
+            merges: &[],
         })
         .unwrap()
     }
@@ -268,7 +277,7 @@ mod tests {
             color,
             ui: UiColors::default(),
         };
-        stage_shown(view, width, &display)
+        stage_shown(view, width, &display.theme.palette, color)
     }
 
     #[test]

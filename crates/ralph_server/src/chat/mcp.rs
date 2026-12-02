@@ -296,6 +296,7 @@ mod tests {
             auto: None,
             model: None,
             closed: false,
+            refused: None,
         };
         std::fs::write(
             thread.join(ralph_core::chat_thread::THREAD_FILE),

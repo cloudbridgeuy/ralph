@@ -92,6 +92,7 @@ mod tests {
             auto: None,
             model: None,
             closed: false,
+            refused: None,
         };
         fs::write(dir.join(THREAD_FILE), serde_json::to_string(&meta).unwrap()).unwrap();
         root
@@ -161,6 +162,7 @@ mod tests {
             auto: None,
             model: None,
             closed: false,
+            refused: None,
         };
         fs::write(dir.join(THREAD_FILE), serde_json::to_string(&meta).unwrap()).unwrap();
         let response = send("GET", "", main);
@@ -186,6 +188,7 @@ mod tests {
                 auto: None,
                 model: None,
                 closed: false,
+                refused: None,
             };
             fs::write(dir.join(THREAD_FILE), serde_json::to_string(&meta).unwrap()).unwrap();
         }

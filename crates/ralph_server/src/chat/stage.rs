@@ -1,4 +1,6 @@
 use crate::chat::memory::Store;
+use crate::chat::serve_proto::{StageForm, StageReply};
+use crate::chat::settle::stage_threads;
 use crate::json_file::{read_json, write_json};
 use ralph_core::chat_local::notice_record;
 use ralph_core::chat_memory::Role;
@@ -6,7 +8,7 @@ use ralph_core::chat_socket::SocketRequest;
 use ralph_core::chat_stage::view::{stage_view, StageInput, StageView};
 use ralph_core::chat_stage::{
     add, close, edit, expire, next_step_gap, parse_add, parse_done, pending_decisions, render,
-    suggestion_after, Actor, AuditRow, Closing, NewItem, Op, Stage,
+    stage_text, suggestion_after, Actor, AuditRow, Closing, NewItem, Op, Stage,
 };
 use ralph_core::chat_stage::{STAGE_ADD, STAGE_DONE};
 use ralph_core::chat_status::Status;
@@ -55,7 +57,12 @@ pub fn rendered(
     status: &Status,
     thread: Option<&ThreadLabel>,
 ) -> Result<String, String> {
-    Ok(render(&load(dir)?.items, status, thread))
+    Ok(render(
+        &load(dir)?.items,
+        status,
+        thread,
+        &stage_threads(dir),
+    ))
 }
 
 pub fn view(
@@ -69,7 +76,22 @@ pub fn view(
         status,
         thread,
         log_len,
+        merges: &stage_threads(store.dir()),
     }))
+}
+
+pub fn reply(
+    store: &Store,
+    status: &Status,
+    thread: Option<&ThreadLabel>,
+    form: StageForm,
+) -> Result<StageReply, String> {
+    match form {
+        StageForm::View => view(store, status, thread).map(|view| StageReply::View { view }),
+        StageForm::Raw => rendered(store.dir(), status, thread).map(|text| StageReply::Raw {
+            turn_text: stage_text(&text).to_string(),
+        }),
+    }
 }
 
 pub fn check_next_step(

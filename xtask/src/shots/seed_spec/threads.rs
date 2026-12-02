@@ -102,6 +102,7 @@ pub fn thread_meta(spec: &ThreadSpec) -> ThreadMeta {
         auto: (spec.state == ThreadState::AutoMerge).then_some(AutoMode::Merge),
         model: None,
         closed: spec.state == ThreadState::Closed,
+        refused: None,
     }
 }
 

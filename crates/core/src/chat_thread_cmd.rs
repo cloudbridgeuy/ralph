@@ -1,7 +1,7 @@
 use crate::chat_help::Command;
 use crate::chat_spec::Keyword;
 use crate::chat_switch::SwitchRequest;
-use crate::chat_thread::{AutoMode, ThreadId, ThreadRef};
+use crate::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
 use crate::chat_thread_model::validate_thread_model;
 
 pub const VIEW_FLAG: &str = "--view";
@@ -383,7 +383,7 @@ pub fn view_posted_message(name: &ThreadId, report: &str) -> String {
     format!("posted thread {name}'s memory view to main's log.\n{report}")
 }
 
-pub fn merge_posted_message(name: &ThreadId, digest: &str) -> String {
+pub fn merge_posted_message(name: &ThreadLabel, digest: &str) -> String {
     format!("merged thread {name}; the digest is in main's log\n{digest}")
 }
 
@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn the_merge_posted_message_names_the_thread_and_keeps_the_digest() {
         assert_eq!(
-            merge_posted_message(&auth_id(), "[digest] Picked x. #auth:0"),
+            merge_posted_message(&ThreadLabel::of(&auth_id()), "[digest] Picked x. #auth:0"),
             "merged thread auth; the digest is in main's log\n[digest] Picked x. #auth:0"
         );
     }

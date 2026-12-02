@@ -106,7 +106,7 @@ The flag asks main to finish the thread for you once you close it. The two flags
 - `/hold` never wakes on or consumes a thread-closed report (`first_match` skips it). When main leaves `/hold` by Ctrl-Q, Ctrl-C, Ctrl-D or a wake, a pending close prints once as a dim line, the same text as the footer; a name that settles and closes again prints again.
 - Then ralph itself asks `merge <name>? [y/n]` or `drop <name>? [y/n]`, with no model turn. Only `y` or `yes` counts. `n`, an empty line, other text and a closed input all mean no.
 - Yes on merge runs the same path as `/thread merge <name>`, with no second confirm. It is the only paid call: one digest call, up to 3 attempts. Yes on drop drops the thread with no second confirm.
-- No, a closed input, an invalid answer or a refusal (saved records, workers, a lock held, a rejected digest) keeps the thread and its content and clears the mark. `auto` stays. A refusal prints the reason and the manual command: `ralph thread merge <name>` or `ralph thread drop <name>`.
+- No, a closed input, an invalid answer or a refusal (saved records, workers, a lock held, a rejected digest) keeps the thread and its content and clears the mark. `auto` stays. A refusal prints the reason and the manual command: `ralph thread merge <id>` or `ralph thread drop <id>`. A refusal also writes `refused` `{reason}` to `thread.json`, for merge and drop, and clears `closed`. A reopen, a later no, or a new refusal replaces it. A refused `--auto-merge` thread shows in main's [stage](ralph-chat.md#stage). An older binary ignores `refused` and drops it on its next rewrite of the file.
 
 ### Close from inside the thread
 
@@ -120,7 +120,7 @@ Type it in a thread's chat. It works in every thread, also one opened with no fl
 
 - `--merge` or `--drop` replaces the stored choice. With no flag the stored choice stays; with nothing stored it is merge.
 - Give one flag at most. Both flags, a repeated flag, a name or another word prints the usage.
-- In main's chat it is refused with a usage hint. Over `--connect` it is not served.
+- In main's chat it is refused with a usage hint. Over `--connect` it runs the two-frame close of [ralph serve](ralph-serve.md#close-and-settle): the client prints `merge <label>? [y/n]` (`drop` for drop), sends the answer, and serve runs the settlement. Ctrl-D still detaches and closes nothing. A serve close marks the thread and posts no report.
 - While the thread has a live worker it is refused with the `/thread drop` line: `thread <name> has workers (<ids>); close them from thread <name>'s chat first.` An idle worker is live, and so is a live worker of another chat in this thread. An exited worker does not block. The chat stays, nothing is saved or written, and the line returns to the prompt. The check is needed because a chat exit stops its headless workers, so main's later merge or drop check would not see them.
 - Ctrl-D and Ctrl-C quit have no such check. Watches and schedules do not block a close.
 - It makes no model call, asks no question and writes no log row.

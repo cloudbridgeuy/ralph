@@ -1,5 +1,6 @@
 use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::clients::{write_frame, Writer};
+use super::close::{close_thread, settle_thread, Settlement};
 use super::open::OpenSession;
 use super::send_it::{run, Shown};
 use super::{drive, step, Host, POISONED};
@@ -10,13 +11,14 @@ use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_switch::SwitchRequest;
-use ralph_core::chat_thread::{config_root, Accepts, ThreadId, ThreadRef};
+use ralph_core::chat_thread::{config_root, Accepts, AutoMode, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_core::worker::HANDOFF_TIMEOUT;
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, hello_reply, ClientMsg, ServerMsg, ThreadRequest,
+    decode_frame, hello_reply, ClientMsg, ServerMsg, StageForm, ThreadRequest,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
@@ -50,12 +52,25 @@ enum Action {
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
+    Stage {
+        thread: Option<ThreadRef>,
+        form: StageForm,
+    },
     SendIt {
         thread: Option<ThreadRef>,
         command: SendItCommand,
         width: usize,
     },
     Thread(ThreadOp),
+    Close {
+        name: ThreadRef,
+        auto: Option<AutoMode>,
+    },
+    Settle {
+        name: ThreadRef,
+        id: CloseId,
+        consent: Consent,
+    },
     Answer(Answer),
     Attach(SwitchRequest),
     Shutdown,
@@ -157,7 +172,32 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::Stage { thread, form } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => stage(host, &key, form),
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
             Action::Thread(op) => thread(host, op),
+            Action::Close { name, auto } => match resolve_thread(&host.store_dir, &name) {
+                Ok(name) => {
+                    let (reply, effects) = close_thread(host, &name, auto);
+                    after = effects;
+                    attached = after_close(attached, &name, &reply);
+                    reply
+                }
+                Err(message) => ServerMsg::Error { message },
+            },
+            Action::Settle { name, id, consent } => match resolve_thread(&host.store_dir, &name) {
+                Ok(name) => {
+                    let closed = name.clone();
+                    let (reply, effects) = settle_thread(host, Settlement { name, id, consent });
+                    after = effects;
+                    attached = after_close(attached, &closed, &reply);
+                    reply
+                }
+                Err(message) => ServerMsg::Error { message },
+            },
             Action::Answer(answer) => {
                 match resolve_session(&host.store_dir, answer.thread.as_ref(), &attached) {
                     Ok(key) => answer_permission(host, &key, &answer),
@@ -209,6 +249,19 @@ fn status(host: &Host, key: &SessionKey) -> ServerMsg {
     host.sessions
         .get(key)
         .map(|open| open.status())
+        .unwrap_or_else(|| ServerMsg::Error {
+            message: format!("{key} is not open"),
+        })
+}
+
+fn stage(host: &Host, key: &SessionKey, form: StageForm) -> ServerMsg {
+    let thread = match key {
+        SessionKey::Main => None,
+        SessionKey::Thread(name) => Some(name),
+    };
+    host.sessions
+        .get(key)
+        .map(|open| open.stage(thread, form))
         .unwrap_or_else(|| ServerMsg::Error {
             message: format!("{key} is not open"),
         })
@@ -432,8 +485,11 @@ fn closes_on_error(action: &Action) -> bool {
         Action::Send { .. }
             | Action::Cancel(_)
             | Action::Status(_)
+            | Action::Stage { .. }
             | Action::SendIt { .. }
             | Action::Thread(_)
+            | Action::Close { .. }
+            | Action::Settle { .. }
             | Action::Answer(_)
             | Action::Attach(_)
     )
@@ -463,6 +519,18 @@ fn resolve_session(
             .map(SessionKey::Thread)
             .map_err(|e| e.to_string()),
     }
+}
+
+fn after_close(attached: SessionKey, closed: &ThreadId, reply: &ServerMsg) -> SessionKey {
+    match (&attached, reply) {
+        (_, ServerMsg::Error { .. }) => attached,
+        (SessionKey::Thread(id), _) if id == closed => SessionKey::Main,
+        _ => attached,
+    }
+}
+
+fn resolve_thread(store: &Path, typed: &ThreadRef) -> Result<ThreadId, String> {
+    find(&config_root(store), typed, Accepts::OPEN).map_err(|e| e.to_string())
 }
 
 fn resolve_attach(store: &Path, req: SwitchRequest) -> Result<SessionKey, String> {
@@ -507,6 +575,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
         Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
+        Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
         Ok(ClientMsg::SendIt {
             thread,
             command,
@@ -519,6 +588,8 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Thread(cmd)) => match cmd.into_request() {
             ThreadRequest::Op(op) => Action::Thread(op),
             ThreadRequest::Attach(req) => Action::Attach(req),
+            ThreadRequest::Close(name, auto) => Action::Close { name, auto },
+            ThreadRequest::Settle(name, id, consent) => Action::Settle { name, id, consent },
         },
         Ok(ClientMsg::Answer {
             thread,
@@ -536,7 +607,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
     }
 }
 
-fn permit_open(effects: &[Effect]) -> Result<(), String> {
+pub(super) fn permit_open(effects: &[Effect]) -> Result<(), String> {
     match effects.iter().find_map(|effect| match effect {
         Effect::Refuse(message) => Some(message.clone()),
         _ => None,
@@ -591,8 +662,8 @@ mod tests {
     #[test]
     fn answer_maps_hello_and_refusals() {
         assert!(matches!(
-            answer(&[Effect::Answer { proto: 3 }]),
-            ServerMsg::Hello { proto: 3 }
+            answer(&[Effect::Answer { proto: 4 }]),
+            ServerMsg::Hello { proto: 4 }
         ));
         assert!(matches!(
             answer(&[Effect::Answer { proto: 1 }]),
@@ -609,6 +680,43 @@ mod tests {
         assert_eq!(timeout_change(false, true), Some(None));
         assert_eq!(timeout_change(true, true), None);
         assert_eq!(timeout_change(false, false), None);
+    }
+
+    fn side() -> ThreadId {
+        ThreadId::parse("side").unwrap()
+    }
+
+    fn done() -> ServerMsg {
+        ServerMsg::Done {
+            message: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_closing_connection_returns_to_main_and_resolves_there() {
+        let attached = after_close(SessionKey::Thread(side()), &side(), &done());
+        assert_eq!(attached, SessionKey::Main);
+        let key = resolve_session(Path::new("/nonexistent"), None, &attached).unwrap();
+        assert_eq!(key, SessionKey::Main);
+    }
+
+    #[test]
+    fn a_refused_close_keeps_the_attached_thread() {
+        let refused = ServerMsg::Error {
+            message: "no".into(),
+        };
+        let attached = SessionKey::Thread(side());
+        assert_eq!(after_close(attached.clone(), &side(), &refused), attached);
+    }
+
+    #[test]
+    fn a_close_of_another_thread_keeps_the_attachment() {
+        let attached = SessionKey::Thread(ThreadId::parse("other").unwrap());
+        assert_eq!(after_close(attached.clone(), &side(), &done()), attached);
+        assert_eq!(
+            after_close(SessionKey::Main, &side(), &done()),
+            SessionKey::Main
+        );
     }
 
     fn tref(s: &str) -> ThreadRef {

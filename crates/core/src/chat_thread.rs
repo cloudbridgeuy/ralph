@@ -1,4 +1,5 @@
 use crate::chat_memory::{MemoryCall, Tool, ViewSplit};
+use crate::chat_thread_auto::Refusal;
 pub use crate::chat_thread_guard::{
     close_guard, counted_owners, drop_guard, guard_check, DropRefused, Guarded, Live, StoreOwner,
 };
@@ -39,6 +40,8 @@ pub struct ThreadMeta {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub closed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<Refusal>,
 }
 
 impl ThreadMeta {
@@ -90,7 +93,7 @@ pub struct Parked {
 pub fn merged_check(name: &ThreadId, meta: &ThreadMeta) -> Result<(), String> {
     match meta.merged {
         None => Ok(()),
-        Some(_) => Err(merged_line(name)),
+        Some(_) => Err(merged_line(&meta.label(name))),
     }
 }
 
@@ -102,7 +105,7 @@ pub fn unreadable_thread_line(name: &ThreadId, error: &std::io::Error) -> String
     format!("thread {name}: {error}")
 }
 
-pub(crate) fn merged_line(name: &ThreadId) -> String {
+pub(crate) fn merged_line(name: &impl std::fmt::Display) -> String {
     format!(
         "thread {name} is merged into main and stays read-only; `ralph chat --thread {name} history` still reads it."
     )
@@ -305,7 +308,7 @@ pub fn in_scope(call: MemoryCall, scope: &str) -> Result<MemoryCall, String> {
     }
 }
 
-pub fn drop_message(name: &ThreadId, records: usize) -> String {
+pub fn drop_message(name: &ThreadLabel, records: usize) -> String {
     match records {
         0 => format!("dropped thread {name}"),
         n => format!("dropped thread {name} and its {}", saved_records(n)),
@@ -493,6 +496,7 @@ mod tests {
             auto: None,
             model: None,
             closed: false,
+            refused: None,
         };
         let text = serde_json::to_string(&meta).unwrap();
         assert_eq!(text, r#"{"base":42,"created":"2026-11-02T10:00:00Z"}"#);
@@ -535,6 +539,7 @@ mod tests {
             serde_json::from_str(r#"{"base":42,"created":"2026-11-02T10:00:00Z"}"#).unwrap();
         assert_eq!(meta.auto, None);
         assert!(!meta.closed);
+        assert_eq!(meta.refused, None);
     }
 
     #[test]
@@ -549,6 +554,7 @@ mod tests {
                 auto: Some(auto),
                 model: None,
                 closed: true,
+                refused: None,
             };
             let text = serde_json::to_string(&meta).unwrap();
             assert_eq!(
@@ -573,6 +579,7 @@ mod tests {
             auto: None,
             model: None,
             closed: false,
+            refused: None,
         }
     }
 
@@ -907,7 +914,7 @@ mod tests {
 
     #[test]
     fn a_drop_says_how_many_saved_records_went_with_it() {
-        let auth = name("auth");
+        let auth = ThreadLabel::of(&name("auth"));
         assert_eq!(drop_message(&auth, 0), "dropped thread auth");
         assert_eq!(
             drop_message(&auth, 1),
