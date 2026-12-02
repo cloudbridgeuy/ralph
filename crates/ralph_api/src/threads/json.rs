@@ -42,6 +42,7 @@ fn created_text(created: &str) -> String {
 fn thread_row(row: &ThreadRow, mark: ThreadMark, now: DateTime<Utc>, last: bool) -> Value {
     json!({
         "kind": "thread",
+        "id": row.id,
         "name": row.name,
         "state": state_name(&row.state, mark),
         "auto": mark.auto.map(auto_name),
@@ -91,6 +92,7 @@ fn dropped_row(tombstone: &Tombstone, last: bool) -> Value {
         .map_or(tombstone.name.as_str(), |l| l.as_str());
     json!({
         "kind": "dropped",
+        "id": tombstone.name.as_str(),
         "name": label,
         "state": "dropped",
         "age": null,
