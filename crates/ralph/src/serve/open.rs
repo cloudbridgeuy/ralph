@@ -12,19 +12,22 @@ use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::Route;
+use ralph_core::chat_thread::{ThreadId, ThreadLabel};
 use ralph_core::turn_event::TurnSink;
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::fork::open_fork;
+use ralph_server::chat::fork::read_meta;
 use ralph_server::chat::host::{spawn_session_host, HostGuard};
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::schedule::approve_proposed as approve;
 use ralph_server::chat::send_it::Screen;
-use ralph_server::chat::serve_proto::{status_frame, ServerMsg};
+use ralph_server::chat::serve_proto::{status_frame, ServerMsg, StageForm};
 use ralph_server::chat::session::{At, Emit, Proposal, Reply, Session};
 use ralph_server::chat::socket::serve::SocketGuard;
+use ralph_server::chat::stage::reply;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::effective_grants;
 use ralph_server::subprocess::OutputGate;
@@ -135,6 +138,17 @@ impl OpenSession {
 
     pub(super) fn status(&self) -> ServerMsg {
         status_frame(&self.session.status(), self.session.turns())
+    }
+
+    pub(super) fn stage(&self, thread: Option<&ThreadId>, form: StageForm) -> ServerMsg {
+        let store = Store::new(self.store.clone());
+        let label = thread.map(|id| {
+            read_meta(&self.store).map_or_else(|_| ThreadLabel::of(id), |meta| meta.label(id))
+        });
+        match reply(&store, &self.session.status(), label.as_ref(), form) {
+            Ok(reply) => ServerMsg::Stage { reply },
+            Err(message) => ServerMsg::Error { message },
+        }
     }
 
     pub(super) fn send_it(&self, command: SendItCommand, at: &At) -> Result<Reply, String> {

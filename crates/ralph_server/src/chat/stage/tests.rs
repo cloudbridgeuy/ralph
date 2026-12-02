@@ -1,6 +1,9 @@
 use super::*;
+use ralph_core::chat_stage::threads::{MergeState, MergeThread};
+use ralph_core::chat_stage::view::Fact;
 use ralph_core::chat_stage::{Item, Kind, NewItem};
 use ralph_core::chat_suggestion::Suggestion;
+use ralph_core::chat_thread::ThreadId;
 use serde_json::json;
 
 fn item(id: &str, kind: Kind) -> Item {
@@ -266,4 +269,71 @@ fn a_store_with_no_stage_has_no_view() {
     let dir = tempfile::tempdir().unwrap();
     let store = log_of(dir.path(), 3);
     assert_eq!(view(&store, &Status::default(), None), Ok(None));
+}
+
+fn unread(count: usize) -> Status {
+    Status {
+        unread: count,
+        ..Status::default()
+    }
+}
+
+fn open_auto_merge_thread(dir: &Path, name: &str) {
+    let thread = dir.join(ralph_core::chat_thread::THREADS_DIR).join(name);
+    fs::create_dir_all(&thread).unwrap();
+    fs::write(
+        thread.join("thread.json"),
+        r#"{"base":0,"created":"2026-01-01T00:00:00Z","auto":"merge"}"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_view_request_returns_the_stage_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = log_of(dir.path(), 1);
+    let reply = reply(&store, &unread(2), None, StageForm::View).unwrap();
+    let StageReply::View { view: Some(view) } = reply else {
+        panic!("no view: {reply:?}");
+    };
+    assert_eq!(view.running, vec![Fact::Inbox(2)]);
+}
+
+#[test]
+fn a_main_view_reply_holds_the_threads_row() {
+    let dir = tempfile::tempdir().unwrap();
+    open_auto_merge_thread(dir.path(), "a");
+    let store = log_of(dir.path(), 1);
+    let reply = reply(&store, &Status::default(), None, StageForm::View).unwrap();
+    let StageReply::View { view: Some(view) } = reply else {
+        panic!("no view: {reply:?}");
+    };
+    let name = ThreadId::parse("a").unwrap();
+    assert_eq!(
+        view.running,
+        vec![Fact::Threads(vec![MergeThread {
+            name,
+            state: MergeState::Open
+        }])]
+    );
+}
+
+#[test]
+fn a_raw_request_returns_the_turn_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = log_of(dir.path(), 1);
+    let reply = reply(&store, &unread(2), None, StageForm::Raw).unwrap();
+    let StageReply::Raw { turn_text } = reply else {
+        panic!("not raw: {reply:?}");
+    };
+    assert!(turn_text.starts_with("Stage:"), "{turn_text}");
+    assert!(turn_text.contains("inbox: 2 unread"), "{turn_text}");
+}
+
+#[test]
+fn an_empty_stage_replies_with_no_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = log_of(dir.path(), 1);
+    let reply = reply(&store, &Status::default(), None, StageForm::View).unwrap();
+    assert_eq!(reply, StageReply::View { view: None });
 }

@@ -6,6 +6,7 @@ use crate::chat_status::{ScheduleState, Status, WatchState, WorkerState};
 use crate::chat_thread::ThreadLabel;
 use crate::worker::Attention;
 use crate::workers_view::{block, dim, plain, row_tone, span, spans_text, Span, Tone};
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use unicode_width::UnicodeWidthStr;
 
@@ -16,7 +17,7 @@ const SEPARATOR: &str = " · ";
 const INDENT: &str = "  ";
 const COLUMN_GAP: usize = 2;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StageItemId(String);
 
 impl fmt::Display for StageItemId {
@@ -25,7 +26,7 @@ impl fmt::Display for StageItemId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketRef(String);
 
 impl fmt::Display for TicketRef {
@@ -43,33 +44,33 @@ pub struct StageInput<'a> {
     pub merges: &'a [MergeThread],
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemRow {
     pub id: StageItemId,
     pub reference: Option<TicketRef>,
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Need {
     Decision(ItemRow),
     Worker(WorkerState),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OpenKind {
     Owed,
     Followup,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenRow {
     pub kind: OpenKind,
     pub row: ItemRow,
     pub turns_left: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Fact {
     Workers(Vec<WorkerState>),
     Threads(Vec<MergeThread>),
@@ -78,7 +79,7 @@ pub enum Fact {
     Inbox(usize),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StageView {
     pub thread: Option<ThreadLabel>,
     pub needs: Vec<Need>,

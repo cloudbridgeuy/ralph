@@ -18,7 +18,7 @@ use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_core::worker::HANDOFF_TIMEOUT;
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, hello_reply, ClientMsg, ServerMsg, ThreadRequest,
+    decode_frame, hello_reply, ClientMsg, ServerMsg, StageForm, ThreadRequest,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
@@ -52,6 +52,10 @@ enum Action {
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
+    Stage {
+        thread: Option<ThreadRef>,
+        form: StageForm,
+    },
     SendIt {
         thread: Option<ThreadRef>,
         command: SendItCommand,
@@ -168,6 +172,12 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::Stage { thread, form } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => stage(host, &key, form),
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
             Action::Thread(op) => thread(host, op),
             Action::Close { name, auto } => match resolve_thread(&host.store_dir, &name) {
                 Ok(name) => {
@@ -236,6 +246,19 @@ fn status(host: &Host, key: &SessionKey) -> ServerMsg {
     host.sessions
         .get(key)
         .map(|open| open.status())
+        .unwrap_or_else(|| ServerMsg::Error {
+            message: format!("{key} is not open"),
+        })
+}
+
+fn stage(host: &Host, key: &SessionKey, form: StageForm) -> ServerMsg {
+    let thread = match key {
+        SessionKey::Main => None,
+        SessionKey::Thread(name) => Some(name),
+    };
+    host.sessions
+        .get(key)
+        .map(|open| open.stage(thread, form))
         .unwrap_or_else(|| ServerMsg::Error {
             message: format!("{key} is not open"),
         })
@@ -459,6 +482,7 @@ fn closes_on_error(action: &Action) -> bool {
         Action::Send { .. }
             | Action::Cancel(_)
             | Action::Status(_)
+            | Action::Stage { .. }
             | Action::SendIt { .. }
             | Action::Thread(_)
             | Action::Close { .. }
@@ -540,6 +564,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
         Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
+        Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
         Ok(ClientMsg::SendIt {
             thread,
             command,

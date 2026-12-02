@@ -1,14 +1,15 @@
 use crate::chat_thread::{AutoMode, ThreadId, ThreadMeta};
 use crate::chat_thread_auto::Refusal;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MergeState {
     Closed,
     Refused(Refusal),
     Open,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeThread {
     pub name: ThreadId,
     pub state: MergeState,

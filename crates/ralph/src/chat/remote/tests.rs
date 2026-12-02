@@ -1,6 +1,6 @@
 use super::*;
 use ralph_core::chat_send_it::SendItCommand;
-use ralph_core::chat_thread::{AutoMode, ThreadName};
+use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
 use ralph_core::inbox_alert::UnknownFocus;
 use ralph_core::program_status::{Report, State};
@@ -699,9 +699,10 @@ fn read_client(server: &mut UnixStream) -> ClientMsg {
 #[test]
 fn thread_close_sends_the_attached_name() {
     let (session, mut server) = pair_session(Duration::from_secs(5));
-    *session.attached.borrow_mut() = Some("side".to_string());
+    *session.attached.borrow_mut() = Some(ThreadRef::parse("side").unwrap());
     let reply = ServerMsg::CloseAsk {
-        name: "side".into(),
+        name: ThreadLabel::parse("side").unwrap(),
+        thread: ThreadId::parse("t1").unwrap(),
         auto: AutoMode::Merge,
         id: close_id(),
     };
@@ -717,7 +718,7 @@ fn thread_close_sends_the_attached_name() {
     assert_eq!(
         peer.join().unwrap(),
         ClientMsg::Thread(ThreadCmd::Close {
-            name: "side".into(),
+            name: ThreadRef::parse("side").unwrap(),
             auto: Some(AutoMode::Merge),
         })
     );
@@ -739,7 +740,7 @@ fn a_signal_at_the_question_sends_no_consent() {
 fn a_lost_settle_reply_never_resends_the_line() {
     let (session, server) = pair_session(Duration::from_secs(5));
     drop(server);
-    let name = ThreadName::parse("side").unwrap();
+    let name = ThreadId::parse("side").unwrap();
     let error = session
         .send_settle(&name, close_id(), Consent::Yes)
         .unwrap_err();

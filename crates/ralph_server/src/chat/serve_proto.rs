@@ -17,6 +17,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+mod stage;
+
+pub use stage::{StageForm, StageReply};
+
 pub const VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +138,10 @@ pub enum ClientMsg {
         command: SendItCommand,
         width: usize,
     },
+    Stage {
+        thread: Option<ThreadRef>,
+        form: StageForm,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +256,9 @@ pub enum ServerMsg {
         thread: ThreadId,
         auto: AutoMode,
         id: CloseId,
+    },
+    Stage {
+        reply: StageReply,
     },
 }
 

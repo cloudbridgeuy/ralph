@@ -158,7 +158,7 @@ fn verb(auto: AutoMode) -> &'static str {
     }
 }
 
-pub fn close_question(name: &ThreadId, auto: AutoMode) -> String {
+pub fn close_question(name: &impl std::fmt::Display, auto: AutoMode) -> String {
     format!("{} {name}? [y/n]", verb(auto))
 }
 
