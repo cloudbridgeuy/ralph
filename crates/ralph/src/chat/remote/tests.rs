@@ -408,13 +408,13 @@ fn read_prompt_until_stops_on_interrupted_when_terminated() {
     assert_eq!(skipped_calls, 0);
 }
 
-struct NoopSink;
+pub(super) struct NoopSink;
 
 impl TurnSink for NoopSink {
     fn emit(&self, _event: TurnEvent) {}
 }
 
-fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
+pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
     let (client, server) = UnixStream::pair().unwrap();
     client.set_read_timeout(Some(timeout)).unwrap();
     let session = RemoteSession {
@@ -688,7 +688,7 @@ fn close_id() -> CloseId {
     serde_json::from_str("1").unwrap()
 }
 
-fn read_client(server: &mut UnixStream) -> ClientMsg {
+pub(super) fn read_client(server: &mut UnixStream) -> ClientMsg {
     let mut line = String::new();
     BufReader::new(server.try_clone().unwrap())
         .read_line(&mut line)

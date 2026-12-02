@@ -869,6 +869,9 @@ fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
     {
         return Ok(print_or_exit(remote.send_it_screen(request)?));
     }
+    if let Route::Stage(command) = &route {
+        return Ok(print_or_exit(stage::run(remote, command, line)?));
+    }
     if let Route::CloseThread { parsed, .. } = route {
         return Ok(print_or_exit(remote.close(parsed)?));
     }
@@ -977,5 +980,6 @@ pub(super) fn run(
 }
 
 mod close;
+mod stage;
 #[cfg(test)]
 mod tests;
