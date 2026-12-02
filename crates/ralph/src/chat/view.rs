@@ -5,8 +5,8 @@ use crate::render::image::{draw_png, ImageBounds};
 use crate::render::{render_markdown_with, RenderContext};
 use crate::ui_theme::UiColors;
 use ralph_core::chat_view::{
-    rebase_images, view_refusal, view_split_argv, view_split_notice, FileKind, ViewArgs, ViewHost,
-    MAX_VIEW_BYTES,
+    rebase_images, view_refusal, view_split_argv, view_split_notice, FileKind, RexPlacement,
+    ViewArgs, ViewHost, ViewSite, MAX_VIEW_BYTES, VIEW_USAGE,
 };
 use ralph_core::chunk::{ChunkType, ParsedChunk};
 use ralph_core::kitty::ASSUMED_CELL_PX;
@@ -22,8 +22,8 @@ pub(crate) struct Viewed {
     pub file: PathBuf,
 }
 
-pub(super) fn rex_host(block: Option<RexBlock>, store: &Path) -> Option<ViewHost> {
-    Some(ViewHost {
+pub(super) fn rex_host(block: Option<RexBlock>, store: &Path) -> Option<ViewSite> {
+    Some(ViewSite {
         block: block?,
         exe: std::env::current_exe().ok()?.to_string_lossy().into_owned(),
         cwd: std::env::current_dir().ok()?.to_string_lossy().into_owned(),
@@ -35,9 +35,13 @@ pub(super) fn rex_host(block: Option<RexBlock>, store: &Path) -> Option<ViewHost
 }
 
 pub fn run(args: &ViewArgs, display: &Display, host: Option<&ViewHost>) {
-    let ViewArgs::File(typed) = args else {
-        println!("{}", ralph_core::chat_view::VIEW_USAGE);
-        return;
+    let (typed, host) = match args {
+        ViewArgs::File(typed) => (typed, host),
+        ViewArgs::Inline(typed) => (typed, None),
+        ViewArgs::Usage => {
+            println!("{VIEW_USAGE}");
+            return;
+        }
     };
     match load(&resolve(typed)) {
         Ok(viewed) => show(&viewed, display, host),
@@ -47,15 +51,24 @@ pub fn run(args: &ViewArgs, display: &Display, host: Option<&ViewHost>) {
 
 fn show(viewed: &Viewed, display: &Display, host: Option<&ViewHost>) {
     if let Some(host) = host {
-        match rex::split(&view_split_argv(host, &viewed.file)) {
-            Ok(()) => {
-                println!("opened {} in a new Rex block", viewed.file.display());
+        match open(host, &viewed.file) {
+            Ok(place) => {
+                println!("opened {} in {place}", viewed.file.display());
                 return;
             }
             Err(error) => println!("{}", view_split_notice(&error)),
         }
     }
     print!("{}", render(display, &viewed.text));
+}
+
+fn open(host: &ViewHost, file: &Path) -> Result<&'static str, String> {
+    match host.placement {
+        RexPlacement::Pane => {
+            rex::split(&view_split_argv(&host.site, file)).map(|()| "a new Rex block")
+        }
+        RexPlacement::Float => rex::float_view(&host.site, file).map(|()| "a floating Rex panel"),
+    }
 }
 
 pub(crate) fn render(display: &Display, text: &str) -> String {

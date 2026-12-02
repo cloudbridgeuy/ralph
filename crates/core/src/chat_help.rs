@@ -295,8 +295,8 @@ impl Command {
                 "the config this chat resolved at start: warnings, source files and paths, set RALPH_* and editor or color variables, start flags, and every merged key with its source (default, global, store, env or flag); notes config files changed on disk since start; starts no turn",
             )],
             Command::View => &[(
-                "/view <file.md>",
-                "print a local markdown file with the chat renderer; relative image paths resolve from the file's directory and draw inline where the terminal shows images; mermaid blocks draw as pictures where the terminal shows images and the text stays readable, else as text diagrams; refuses a missing file, a directory, a file that is not .md or .markdown, and a file over 2 MB; Tab completes the path from directories and .md or .markdown files; starts no turn",
+                "/view [--inline] <file.md>",
+                "print a local markdown file with the chat renderer; [chat] view = \"rex-pane\" or \"rex-float\" opens it in a new Rex block or a floating Rex panel instead, and a leading --inline prints it here whatever that is set to; relative image paths resolve from the file's directory and draw inline where the terminal shows images; mermaid blocks draw as pictures where the terminal shows images and the text stays readable, else as text diagrams; refuses a missing file, a directory, a file that is not .md or .markdown, and a file over 2 MB; Tab completes the path from directories and .md or .markdown files; starts no turn",
             )],
             Command::Rerender => &[(
                 "/rerender [N]",

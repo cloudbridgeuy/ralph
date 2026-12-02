@@ -211,8 +211,8 @@ fn q_and_ctrl_c_quit_the_wait() {
     }
 }
 
-fn host() -> ViewHost {
-    ViewHost {
+fn site() -> ViewSite {
+    ViewSite {
         block: RexBlock::parse("block:1").unwrap(),
         exe: "/bin/ralph".to_string(),
         cwd: "/w d".to_string(),
@@ -236,7 +236,15 @@ fn view_target_defaults_to_inline() {
 fn view_target_reads_rex_pane() {
     assert_eq!(
         resolve_view_target(Some(" rex-pane ")),
-        (ViewTarget::RexPane, None)
+        (ViewTarget::Rex(RexPlacement::Pane), None)
+    );
+}
+
+#[test]
+fn view_target_reads_rex_float() {
+    assert_eq!(
+        resolve_view_target(Some("rex-float")),
+        (ViewTarget::Rex(RexPlacement::Float), None)
     );
 }
 
@@ -248,25 +256,28 @@ fn unknown_view_target_warns_and_stays_inline() {
 }
 
 #[test]
-fn only_rex_pane_on_a_terminal_gets_a_view_host() {
-    assert_eq!(
-        view_host(ViewTarget::RexPane, Stdout::Tty, Some(host())),
-        Some(host())
-    );
-    assert_eq!(view_host(ViewTarget::RexPane, Stdout::Tty, None), None);
-    for (target, stdout) in [
-        (ViewTarget::Inline, Stdout::Tty),
-        (ViewTarget::Inline, Stdout::NotTty),
-        (ViewTarget::RexPane, Stdout::NotTty),
-    ] {
-        assert_eq!(view_host(target, stdout, Some(host())), None);
+fn only_a_rex_target_on_a_terminal_gets_a_view_host() {
+    for placement in [RexPlacement::Pane, RexPlacement::Float] {
+        let target = ViewTarget::Rex(placement);
+        assert_eq!(
+            view_host(target, Stdout::Tty, Some(site())),
+            Some(ViewHost {
+                placement,
+                site: site()
+            })
+        );
+        assert_eq!(view_host(target, Stdout::Tty, None), None);
+        assert_eq!(view_host(target, Stdout::NotTty, Some(site())), None);
+    }
+    for stdout in [Stdout::Tty, Stdout::NotTty] {
+        assert_eq!(view_host(ViewTarget::Inline, stdout, Some(site())), None);
     }
 }
 
 #[test]
 fn view_split_runs_ralph_view_on_the_absolute_path_with_the_chat_store() {
     assert_eq!(
-        view_split_argv(&host(), Path::new("/docs/my notes.md")),
+        view_split_argv(&site(), Path::new("/docs/my notes.md")),
         [
             "split",
             "-b",
@@ -288,7 +299,7 @@ fn view_split_runs_ralph_view_on_the_absolute_path_with_the_chat_store() {
 
 #[test]
 fn view_split_argv_sets_no_environment_variable() {
-    let argv = view_split_argv(&host(), Path::new("/a.md"));
+    let argv = view_split_argv(&site(), Path::new("/a.md"));
     assert!(
         !argv
             .iter()
@@ -303,4 +314,65 @@ fn a_failed_split_notice_is_one_line() {
         view_split_notice("rex split failed: no room\nsecond line"),
         "/view: rex split failed: no room; showing inline"
     );
+}
+
+#[test]
+fn only_a_leading_inline_flag_forces_inline() {
+    assert_eq!(
+        parse_view_args(" --inline  docs/my notes.md "),
+        ViewArgs::Inline("docs/my notes.md".to_string())
+    );
+    assert_eq!(parse_view_args("--inline"), ViewArgs::Usage);
+    assert_eq!(parse_view_args("--inline   "), ViewArgs::Usage);
+    for path in ["a.md --inline", "--inline.md", "--inlined a.md"] {
+        assert_eq!(parse_view_args(path), ViewArgs::File(path.to_string()));
+    }
+}
+
+#[test]
+fn completion_after_the_inline_flag_completes_the_path() {
+    let line = "/view --inline docs/R";
+    let query = view_path_query(line, line.len()).unwrap();
+    assert_eq!(query.span, 15..line.len());
+    assert_eq!((query.dir.as_str(), query.prefix.as_str()), ("docs/", "R"));
+    let empty = view_path_query("/view --inline ", 15).unwrap();
+    assert_eq!(empty.span, 15..15);
+    assert_eq!((empty.dir.as_str(), empty.prefix.as_str()), ("", ""));
+}
+
+#[test]
+fn view_float_opens_a_focused_centred_layer_running_ralph_view() {
+    let location = parse_rex_location(
+        r#"{"account":"a","session_id":"session:1","window_id":"window:2","block_id":"block:1"}"#,
+    )
+    .unwrap();
+    let argv = view_float_argv(&site(), &location, Path::new("/docs/my notes.md"));
+    assert_eq!(argv[..3], ["api", "call", "session.new_layer"]);
+    assert_eq!(argv.len(), 4);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&argv[3]).unwrap(),
+        serde_json::json!({
+            "session_id": "session:1",
+            "window_id": "window:2",
+            "bounds": [0.05, 0.05, 0.9, 0.9],
+            "focus": true,
+            "layout": {"block": {
+                "flavor": "com.superlogical.terminal.shell",
+                "label": "view my notes.md",
+                "options": {
+                    "command": ["/bin/ralph", "view", "--store", "/w d/.ralph", "/docs/my notes.md"],
+                    "cwd": "/w d",
+                    "interactive": true
+                }
+            }}
+        })
+    );
+}
+
+#[test]
+fn whoami_without_a_window_is_an_error() {
+    for output in [r#"{"session_id":"session:1"}"#, "not json"] {
+        let error = parse_rex_location(output).unwrap_err();
+        assert!(error.starts_with("rex whoami"), "{error}");
+    }
 }

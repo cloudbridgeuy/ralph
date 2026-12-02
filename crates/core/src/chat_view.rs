@@ -4,8 +4,13 @@ use crate::program_status::{rex_split_argv, RexBlock, RexSplit, Stdout};
 use std::ops::Range;
 use std::path::Path;
 
+mod rex_float;
+
+pub use rex_float::{parse_rex_location, view_float_argv, RexLocation, REX_WHOAMI_ARGV};
+
 const VIEW: &str = "/view";
-pub const VIEW_USAGE: &str = "Usage: /view <file.md>";
+const INLINE_FLAG: &str = "--inline";
+pub const VIEW_USAGE: &str = "Usage: /view [--inline] <file.md>";
 pub const MAX_VIEW_BYTES: u64 = 2 * 1024 * 1024;
 const MARKDOWN_EXTENSIONS: [&str; 2] = ["md", "markdown"];
 const DEFAULT_PAGER: &str = "less";
@@ -16,6 +21,7 @@ const CTRL_C: u8 = 0x03;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewArgs {
     File(String),
+    Inline(String),
     Usage,
 }
 
@@ -26,10 +32,17 @@ pub enum FileKind {
     File { bytes: u64 },
 }
 
+fn after_inline_flag(args: &str) -> Option<&str> {
+    let rest = args.strip_prefix(INLINE_FLAG)?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim_start())
+}
+
 pub fn parse_view_args(args: &str) -> ViewArgs {
-    match args.trim() {
-        "" => ViewArgs::Usage,
-        path => ViewArgs::File(path.to_string()),
+    let args = args.trim();
+    match (after_inline_flag(args), args) {
+        (Some(""), _) | (None, "") => ViewArgs::Usage,
+        (Some(path), _) => ViewArgs::Inline(path.to_string()),
+        (None, path) => ViewArgs::File(path.to_string()),
     }
 }
 
@@ -88,7 +101,11 @@ pub struct DirEntry {
 }
 
 pub fn view_path_query(line: &str, cursor: usize) -> Option<PathQuery> {
-    let typed = command_args(line, cursor, VIEW)?.trim_start();
+    let args = command_args(line, cursor, VIEW)?.trim_start();
+    let typed = args
+        .strip_prefix(INLINE_FLAG)
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .map_or(args, str::trim_start);
     let split = typed.rfind('/').map_or(0, |slash| slash + 1);
     Some(PathQuery {
         span: cursor - typed.len()..cursor,
@@ -178,49 +195,73 @@ pub fn quits(key: &[u8]) -> bool {
     matches!(key.first(), Some(&(b'q' | CTRL_C)))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RexPlacement {
+    Pane,
+    Float,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ViewTarget {
     #[default]
     Inline,
-    RexPane,
+    Rex(RexPlacement),
 }
 
 pub fn resolve_view_target(config: Option<&str>) -> (ViewTarget, Option<String>) {
     match config.map(str::trim) {
         None | Some("inline") => (ViewTarget::Inline, None),
-        Some("rex-pane") => (ViewTarget::RexPane, None),
+        Some("rex-pane") => (ViewTarget::Rex(RexPlacement::Pane), None),
+        Some("rex-float") => (ViewTarget::Rex(RexPlacement::Float), None),
         Some(other) => (
             ViewTarget::Inline,
             Some(format!(
-                "[chat] view = {other:?} is not \"inline\" or \"rex-pane\"; using \"inline\""
+                "[chat] view = {other:?} is not \"inline\", \"rex-pane\" or \"rex-float\"; using \"inline\""
             )),
         ),
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ViewHost {
+pub struct ViewSite {
     pub block: RexBlock,
     pub exe: String,
     pub cwd: String,
     pub store: String,
 }
 
-pub fn view_host(target: ViewTarget, stdout: Stdout, found: Option<ViewHost>) -> Option<ViewHost> {
-    found.filter(|_| target == ViewTarget::RexPane && stdout == Stdout::Tty)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewHost {
+    pub placement: RexPlacement,
+    pub site: ViewSite,
 }
 
-pub fn view_split_argv(host: &ViewHost, file: &Path) -> Vec<String> {
+pub fn view_host(target: ViewTarget, stdout: Stdout, found: Option<ViewSite>) -> Option<ViewHost> {
+    match (target, stdout) {
+        (ViewTarget::Rex(placement), Stdout::Tty) => found.map(|site| ViewHost { placement, site }),
+        _ => None,
+    }
+}
+
+fn view_label(file: &Path) -> String {
     let name = file.file_name().unwrap_or(file.as_os_str());
-    let label = format!("view {}", name.to_string_lossy());
+    format!("view {}", name.to_string_lossy())
+}
+
+fn view_command(site: &ViewSite, file: &Path) -> Vec<String> {
     let file = file.to_string_lossy();
-    let command = [&host.exe, "view", "--store", &host.store, &file].map(str::to_string);
+    [&site.exe, "view", "--store", &site.store, &file]
+        .map(str::to_string)
+        .to_vec()
+}
+
+pub fn view_split_argv(site: &ViewSite, file: &Path) -> Vec<String> {
     let split = RexSplit {
-        block: &host.block,
-        label: &label,
-        cwd: &host.cwd,
+        block: &site.block,
+        label: &view_label(file),
+        cwd: &site.cwd,
     };
-    rex_split_argv(split, command.to_vec())
+    rex_split_argv(split, view_command(site, file))
 }
 
 pub fn view_split_notice(error: &str) -> String {
