@@ -71,12 +71,15 @@ impl RemoteSession {
                 thread,
                 auto,
                 id,
-            } => Ok(Closed::Offer {
-                name,
-                thread,
-                auto,
-                id,
-            }),
+            } => {
+                self.attached.take();
+                Ok(Closed::Offer {
+                    name,
+                    thread,
+                    auto,
+                    id,
+                })
+            }
             ServerMsg::Error { message } => Err(super::Refused(message).into()),
             _ => Err("ralph serve did not answer the close request".into()),
         }

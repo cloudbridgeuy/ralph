@@ -139,7 +139,7 @@ Limits:
 `/thread close [--merge|--drop]` over `--connect` takes two frames, so no wait holds the supervisor lock. The thread moves through three states (`Closing` in `crates/core/src/serve_close.rs`):
 
 - Gating: `close` runs the worker gate, ends the session and sets the `closed` mark. A refusal (live worker, busy turn) keeps the session.
-- Offered: serve replied `close_ask` with a close `id`. The client asks `merge <label>? [y/n]` (`drop` for drop) and sends `settle` with the thread id as `name`, the same `id` and `consent` `yes` or `no`. A second or stale `settle` is refused.
+- Offered: serve replied `close_ask` with a close `id`. The client goes back to main, so a later `/stage` or send goes to main, then asks `merge <label>? [y/n]` (`drop` for drop) and sends `settle` with the thread id as `name`, the same `id` and `consent` `yes` or `no`. A second or stale `settle` is refused.
 - Settling: the guarded merge or drop runs, as local main does. A refusal keeps the thread and stores the reason (see [Threads](threads.md#close-from-inside-the-thread)).
 
 A reopen or a named op on the thread withdraws the offer; the mark stays, so the next local main asks. While a close is gating or settling, `open`, `send` and thread ops get `thread <id> is closing`. A client lost after `settle` does not stop the settlement. A serve close only marks the thread: it posts no `thread-closed` inbox report.

@@ -1,4 +1,4 @@
-use crate::chat_thread::{AutoMode, ThreadId, ThreadMeta};
+use crate::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadMeta};
 use crate::chat_thread_auto::Refusal;
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,7 @@ pub enum MergeState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeThread {
-    pub name: ThreadId,
+    pub name: ThreadLabel,
     pub state: MergeState,
 }
 
@@ -39,7 +39,7 @@ pub fn merge_threads(threads: &[(ThreadId, ThreadMeta)]) -> Vec<MergeThread> {
         .iter()
         .filter_map(|(name, meta)| {
             Some(MergeThread {
-                name: name.clone(),
+                name: meta.label(name),
                 state: merge_state(meta)?,
             })
         })

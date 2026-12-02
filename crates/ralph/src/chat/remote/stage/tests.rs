@@ -3,7 +3,7 @@ use crate::chat::remote::tests::{pair_session, read_client};
 use ralph_core::chat_stage::threads::{MergeState, MergeThread};
 use ralph_core::chat_stage::view::{Fact, StageView};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
-use ralph_core::chat_thread::{ThreadId, ThreadRef};
+use ralph_core::chat_thread::{ThreadLabel, ThreadRef};
 use ralph_server::chat::serve_proto::encode_frame;
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -22,7 +22,7 @@ fn threads_view() -> StageView {
         needs: Vec::new(),
         open: Vec::new(),
         running: vec![Fact::Threads(vec![MergeThread {
-            name: ThreadId::parse("side").unwrap(),
+            name: ThreadLabel::parse("side").unwrap(),
             state: MergeState::Open,
         }])],
     }

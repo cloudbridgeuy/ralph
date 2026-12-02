@@ -3,7 +3,7 @@ use ralph_core::chat_stage::threads::{MergeState, MergeThread};
 use ralph_core::chat_stage::view::Fact;
 use ralph_core::chat_stage::{Item, Kind, NewItem};
 use ralph_core::chat_suggestion::Suggestion;
-use ralph_core::chat_thread::ThreadId;
+use ralph_core::chat_thread::ThreadLabel;
 use serde_json::json;
 
 fn item(id: &str, kind: Kind) -> Item {
@@ -308,7 +308,7 @@ fn a_main_view_reply_holds_the_threads_row() {
     let StageReply::View { view: Some(view) } = reply else {
         panic!("no view: {reply:?}");
     };
-    let name = ThreadId::parse("a").unwrap();
+    let name = ThreadLabel::parse("a").unwrap();
     assert_eq!(
         view.running,
         vec![Fact::Threads(vec![MergeThread {

@@ -1,9 +1,14 @@
 use super::*;
+use crate::chat_thread::ThreadLabel;
 use crate::chat_thread::{AutoMode, Merged, Parked};
 use crate::chat_thread_auto::RefusalReason;
 
 fn name(text: &str) -> ThreadId {
     ThreadId::parse(text).unwrap()
+}
+
+fn label(text: &str) -> ThreadLabel {
+    ThreadLabel::parse(text).unwrap()
 }
 
 fn meta(auto: Option<AutoMode>) -> ThreadMeta {
@@ -109,16 +114,45 @@ fn an_auto_drop_thread_is_never_on_the_stage() {
 fn the_turn_text_gives_the_first_line_of_a_refusal() {
     let threads = [
         MergeThread {
-            name: name("foo"),
+            name: label("foo"),
             state: MergeState::Refused(refusal("curator refused\nsecond line")),
         },
         MergeThread {
-            name: name("ctrl-q"),
+            name: label("ctrl-q"),
             state: MergeState::Open,
         },
     ];
     assert_eq!(
         turn_line(&threads).as_deref(),
         Some("threads: foo auto-merge refused, kept (curator refused); ctrl-q auto-merge open")
+    );
+}
+
+fn labelled(id: &str, text: Option<&str>) -> (ThreadId, ThreadMeta) {
+    (
+        name(id),
+        ThreadMeta {
+            name: text.map(label),
+            ..meta(Some(AutoMode::Merge))
+        },
+    )
+}
+
+#[test]
+fn the_row_and_the_turn_line_show_the_label_not_the_id() {
+    let merges = merge_threads(&[labelled("t7", Some("login-rework"))]);
+    assert_eq!(merges[0].name.as_str(), "login-rework");
+    assert_eq!(
+        turn_line(&merges).as_deref(),
+        Some("threads: login-rework auto-merge open")
+    );
+}
+
+#[test]
+fn a_thread_without_a_name_shows_its_id() {
+    let merges = merge_threads(&[labelled("t7", None)]);
+    assert_eq!(
+        turn_line(&merges).as_deref(),
+        Some("threads: t7 auto-merge open")
     );
 }

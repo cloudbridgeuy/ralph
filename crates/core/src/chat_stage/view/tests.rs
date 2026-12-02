@@ -405,7 +405,7 @@ fn a_blocked_worker_and_a_near_expiry_stand_out() {
 
 fn merge(name: &str, state: MergeState) -> MergeThread {
     MergeThread {
-        name: ThreadId::parse(name).unwrap(),
+        name: crate::chat_thread::ThreadLabel::parse(name).unwrap(),
         state,
     }
 }
@@ -468,4 +468,27 @@ fn a_refused_merge_says_refused_kept() {
     let merges = [merge("side", MergeState::Refused(refusal))];
     let text = running_text(&merges, &Status::default());
     assert!(text.ends_with("side auto-merge refused, kept"), "{text}");
+}
+
+#[test]
+fn the_threads_row_shows_the_label_and_falls_back_to_the_id() {
+    let meta = |name: Option<&str>| crate::chat_thread::ThreadMeta {
+        name: name.map(|text| crate::chat_thread::ThreadLabel::parse(text).unwrap()),
+        base: 1,
+        created: "t".to_string(),
+        merged: None,
+        parked: None,
+        auto: Some(crate::chat_thread::AutoMode::Merge),
+        model: None,
+        closed: false,
+        refused: None,
+    };
+    let merges = crate::chat_stage::threads::merge_threads(&[
+        (ThreadId::parse("t1").unwrap(), meta(Some("login-rework"))),
+        (ThreadId::parse("t2").unwrap(), meta(None)),
+    ]);
+    let text = running_text(&merges, &Status::default());
+    assert!(text.contains("login-rework auto-merge open"), "{text}");
+    assert!(text.contains("t2 auto-merge open"), "{text}");
+    assert!(!text.contains("t1"), "{text}");
 }

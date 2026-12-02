@@ -429,7 +429,7 @@ fn the_usage_lists_every_stage_verb() {
 
 fn closed_merge() -> [MergeThread; 1] {
     [MergeThread {
-        name: ThreadId::parse("side").unwrap(),
+        name: crate::chat_thread::ThreadLabel::parse("side").unwrap(),
         state: MergeState::Closed,
     }]
 }

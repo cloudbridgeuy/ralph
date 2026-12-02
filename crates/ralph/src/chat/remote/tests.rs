@@ -727,6 +727,43 @@ fn thread_close_sends_the_attached_name() {
     assert!(matches!(in_main, close::Closed::Said(text) if text == CLOSE_IN_MAIN));
 }
 
+fn offer_reply() -> ServerMsg {
+    ServerMsg::CloseAsk {
+        name: ThreadLabel::parse("side").unwrap(),
+        thread: ThreadId::parse("t1").unwrap(),
+        auto: AutoMode::Merge,
+        id: close_id(),
+    }
+}
+
+fn close_with(reply: ServerMsg) -> Option<ThreadRef> {
+    let (session, mut server) = pair_session(Duration::from_secs(5));
+    *session.attached.borrow_mut() = Some(ThreadRef::parse("side").unwrap());
+    let peer = std::thread::spawn(move || {
+        read_client(&mut server);
+        server
+            .write_all(encode_frame(1, &reply).as_bytes())
+            .unwrap();
+    });
+    let _ = session.request_close(Ok(Some(AutoMode::Merge)));
+    peer.join().unwrap();
+    let attached = session.attached.borrow().clone();
+    attached
+}
+
+#[test]
+fn an_offered_close_returns_the_client_to_main() {
+    assert_eq!(close_with(offer_reply()), None);
+}
+
+#[test]
+fn a_close_refused_by_the_gate_keeps_the_client_attached() {
+    let refused = ServerMsg::Error {
+        message: "thread side has workers".to_string(),
+    };
+    assert_eq!(close_with(refused), Some(ThreadRef::parse("side").unwrap()));
+}
+
 #[test]
 fn a_signal_at_the_question_sends_no_consent() {
     assert_eq!(close::close_consent(Some("y"), true), None);

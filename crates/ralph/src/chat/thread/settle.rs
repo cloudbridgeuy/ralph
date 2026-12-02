@@ -338,4 +338,32 @@ mod tests {
         monitor.inbox.post(&closed, 0).unwrap();
         assert!(monitor.drain(Selection::All).unwrap().is_empty());
     }
+
+    #[test]
+    fn a_refusal_reason_names_the_label_not_the_id() {
+        let (_root, main, dir) = closed_auth(AutoMode::Merge);
+        let meta = ThreadMeta {
+            name: Some(ralph_core::chat_thread::ThreadLabel::parse("login-rework").unwrap()),
+            ..read_meta(&dir).unwrap()
+        };
+        write_meta(&dir, &meta).unwrap();
+        settle(
+            &main,
+            &mut |_: &str| Some("y".to_string()),
+            &mut |_: &ThreadId, _: &str| Err("curator down".to_string()),
+            &|_: &ThreadId| Vec::new(),
+        );
+        let headline = read_meta(&dir)
+            .unwrap()
+            .refused
+            .unwrap()
+            .reason
+            .headline()
+            .to_string();
+        assert!(
+            headline.contains("thread login-rework was not merged"),
+            "{headline}"
+        );
+        assert!(!headline.contains("auth"), "{headline}");
+    }
 }

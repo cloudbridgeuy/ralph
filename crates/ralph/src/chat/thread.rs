@@ -184,7 +184,7 @@ pub fn merge_thread(
             name,
             curate,
         )
-        .map_err(|e| format!("thread {name} was not merged: {e}"))?;
+        .map_err(|e| format!("thread {label} was not merged: {e}"))?;
         Ok(merged_report(name, &digest, at))
     })
 }
