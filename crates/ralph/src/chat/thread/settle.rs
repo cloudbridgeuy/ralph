@@ -307,6 +307,7 @@ mod tests {
             pending(&main),
             [PendingClose {
                 name: name("auth"),
+                label: ralph_core::chat_thread::ThreadLabel::of(&name("auth")),
                 auto: AutoMode::Drop
             }]
         );

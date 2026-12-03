@@ -57,7 +57,7 @@ pub fn close_choice(
     }
 }
 
-pub fn thread_closed_notice(name: &ThreadId, auto: AutoMode) -> String {
+pub fn thread_closed_notice(name: &impl std::fmt::Display, auto: AutoMode) -> String {
     let suffix = match auto {
         AutoMode::Merge => THREAD_CLOSED_NOTICE.merge,
         AutoMode::Drop => THREAD_CLOSED_NOTICE.drop,
@@ -114,6 +114,7 @@ pub fn clear_closed(meta: &ThreadMeta) -> Option<ThreadMeta> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingClose {
     pub name: ThreadId,
+    pub label: ThreadLabel,
     pub auto: AutoMode,
 }
 
@@ -124,6 +125,7 @@ pub fn pending_closes(threads: &[(ThreadId, ThreadMeta)]) -> Vec<PendingClose> {
         .filter_map(|(name, meta)| {
             meta.auto.map(|auto| PendingClose {
                 name: name.clone(),
+                label: meta.label(name),
                 auto,
             })
         })
@@ -132,7 +134,7 @@ pub fn pending_closes(threads: &[(ThreadId, ThreadMeta)]) -> Vec<PendingClose> {
 
 pub fn close_footer(closes: &[PendingClose], width: usize) -> Option<String> {
     let first = closes.first()?;
-    let notice = thread_closed_notice(&first.name, first.auto);
+    let notice = thread_closed_notice(&first.label, first.auto);
     let line = match closes.len() {
         1 => notice,
         count => format!("{count} threads closed \u{b7} {notice}"),
@@ -315,6 +317,7 @@ mod tests {
     fn pending(name: &str, auto: AutoMode) -> PendingClose {
         PendingClose {
             name: ThreadId::parse(name).unwrap(),
+            label: ThreadLabel::parse(name).unwrap(),
             auto,
         }
     }
@@ -328,6 +331,18 @@ mod tests {
         assert_eq!(
             close_footer(&[pending("auth", AutoMode::Drop)], 200).unwrap(),
             "auth closed \u{b7} Enter to drop or keep it"
+        );
+    }
+
+    #[test]
+    fn the_closed_footer_names_the_label() {
+        let close = PendingClose {
+            label: ThreadLabel::parse("Auth work").unwrap(),
+            ..pending("t4", AutoMode::Merge)
+        };
+        assert_eq!(
+            close_footer(&[close], 200).unwrap(),
+            "Auth work closed \u{b7} Enter to merge or keep it"
         );
     }
 
@@ -440,10 +455,12 @@ mod tests {
             pending_closes(&threads),
             vec![
                 PendingClose {
+                    label: ThreadLabel::of(&side),
                     name: side,
                     auto: AutoMode::Drop
                 },
                 PendingClose {
+                    label: ThreadLabel::of(&other),
                     name: other,
                     auto: AutoMode::Merge
                 },

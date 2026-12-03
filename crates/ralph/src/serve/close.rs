@@ -182,6 +182,7 @@ fn settle(
     };
     let close = PendingClose {
         name: offer.name.clone(),
+        label: label_in(&thread_dir(main, &offer.name), &offer.name),
         auto: offer.auto,
     };
     let message = settle_one(
