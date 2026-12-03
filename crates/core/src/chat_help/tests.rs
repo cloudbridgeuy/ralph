@@ -162,6 +162,33 @@ fn the_thread_pull_row_says_a_parked_thread_is_refused() {
 }
 
 #[test]
+fn the_thread_close_row_says_what_connect_does() {
+    let wide = help_text(2_000);
+    let row = wide
+        .lines()
+        .find(|line| line.trim_start().starts_with("/thread close "))
+        .unwrap();
+    assert!(
+        row.contains("over --connect the client stays open, goes back to main and asks itself"),
+        "{row}"
+    );
+    assert!(!row.contains("not served over --connect"), "{row}");
+}
+
+#[test]
+fn the_thread_merge_row_says_a_parked_thread_is_refused() {
+    let wide = help_text(2_000);
+    let row = wide
+        .lines()
+        .find(|line| line.trim_start().starts_with("/thread merge <name> "))
+        .unwrap();
+    assert!(
+        row.contains("when it is merged, parked or unknown"),
+        "{row}"
+    );
+}
+
+#[test]
 fn the_send_it_rows_cover_every_form_including_templates() {
     let wide = help_text(2_000);
     for form in [

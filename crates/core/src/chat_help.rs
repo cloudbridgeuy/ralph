@@ -263,7 +263,7 @@ impl Command {
                 ),
                 (
                     "/thread close [--merge|--drop]",
-                    "close this thread's chat and quit ralph, so main asks to merge or drop it; --merge or --drop (one at most) replaces the stored choice; with no flag the stored choice is kept, else merge; a thread's chat only (in main use /thread merge <name> or /thread drop <name>); not served over --connect; no model call; while a turn runs it waits in the queue",
+                    "close this thread's chat and quit ralph, so main asks to merge or drop it; --merge or --drop (one at most) replaces the stored choice; with no flag the stored choice is kept, else merge; a thread's chat only (in main use /thread merge <name> or /thread drop <name>); over --connect the client stays open, goes back to main and asks itself; no model call; while a turn runs it waits in the queue",
                 ),
                 (
                     "/thread pull <name>",
@@ -283,7 +283,7 @@ impl Command {
                 ),
                 (
                     "/thread merge <name>",
-                    "squash thread <name> into a digest in main's log (one row, no inbox report) and make the thread read-only, like ralph thread merge; asks y/n first because it makes one paid curator call, up to 3 if the digest is refused; runs in the foreground, so the prompt returns when it ends; main's chat only; refused when the thread's own chat is open, when it has running workers or saved watches or schedules, when it is merged or unknown, and inside a thread's chat (run /thread main first); while a turn runs it waits in the queue",
+                    "squash thread <name> into a digest in main's log (one row, no inbox report) and make the thread read-only, like ralph thread merge; asks y/n first because it makes one paid curator call, up to 3 if the digest is refused; runs in the foreground, so the prompt returns when it ends; main's chat only; refused when the thread's own chat is open, when it has running workers or saved watches or schedules, when it is merged, parked or unknown, and inside a thread's chat (run /thread main first); while a turn runs it waits in the queue",
                 ),
                 (
                     "/thread merge <name> --view",
