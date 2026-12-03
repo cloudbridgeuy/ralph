@@ -267,7 +267,7 @@ impl Command {
                 ),
                 (
                     "/thread pull <name>",
-                    "move thread <name>'s fork point to the end of main, like ralph thread pull; main's chat only, with no model call; refused when the thread's own chat is open, when the thread is merged or unknown, and inside a thread's chat (run /thread main first); works on a parked thread; the next ralph chat --thread <name> starts with the newer main messages; while a turn runs it runs at once and the new base comes before the reply in flight",
+                    "move thread <name>'s fork point to the end of main, like ralph thread pull; main's chat only, with no model call; refused when the thread's own chat is open, when the thread is merged, parked or unknown, and inside a thread's chat (run /thread main first); the next ralph chat --thread <name> starts with the newer main messages; while a turn runs it runs at once and the new base comes before the reply in flight",
                 ),
                 (
                     "/thread park <name>",

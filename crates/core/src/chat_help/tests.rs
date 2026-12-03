@@ -151,6 +151,17 @@ fn the_thread_open_row_says_it_opens_a_rex_block() {
 }
 
 #[test]
+fn the_thread_pull_row_says_a_parked_thread_is_refused() {
+    let wide = help_text(2_000);
+    let row = wide
+        .lines()
+        .find(|line| line.trim_start().starts_with("/thread pull <name> "))
+        .unwrap();
+    assert!(row.contains("is merged, parked or unknown"), "{row}");
+    assert!(!row.contains("works on a parked thread"), "{row}");
+}
+
+#[test]
 fn the_send_it_rows_cover_every_form_including_templates() {
     let wide = help_text(2_000);
     for form in [
