@@ -12,6 +12,7 @@ use crate::chat::view;
 use crate::chat::workers;
 use crate::config::ConfigSnapshot;
 use crate::markdown::Palette;
+use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_help::help_with_store;
 use ralph_core::chat_memory::{history_tool_of, CallSource, MemoryCall};
 use ralph_core::chat_stage::view::{view_lines, StageView};
@@ -179,7 +180,8 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         }
         Route::Answer(answer) => {
             let message = answer.and_then(|answer| {
-                if answer.worker == "@chat" {
+                let target = AnswerTarget::parse(&answer.worker).map_err(|e| e.to_string())?;
+                if target == AnswerTarget::Chat {
                     return Ok(ctx
                         .gate
                         .answer_permission(&answer.request, &answer.option)

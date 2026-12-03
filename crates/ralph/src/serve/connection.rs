@@ -1,3 +1,4 @@
+use super::answer::{answer_permission, Answer};
 use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::clients::{write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
@@ -7,6 +8,7 @@ use super::{drive, step, Host, POISONED};
 use crate::chat::thread::open::prepare_open;
 use crate::chat::thread::{label_in, thread_dir, thread_workers};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
+use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
@@ -15,7 +17,6 @@ use ralph_core::chat_thread::{config_root, Accepts, AutoMode, ThreadId, ThreadRe
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
-use ralph_core::worker::HANDOFF_TIMEOUT;
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply, ClientMsg, ServerMsg, StageForm, ThreadRequest,
@@ -23,7 +24,6 @@ use ralph_server::chat::serve_proto::{
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
 use ralph_server::warn::{warn, warn_if_err};
-use ralph_server::workers::answer_permission as answer_worker_permission;
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::net::UnixStream;
@@ -34,14 +34,6 @@ use std::time::Duration;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
-
-#[derive(Debug, PartialEq, Eq)]
-struct Answer {
-    thread: Option<ThreadRef>,
-    worker: String,
-    request: String,
-    option: String,
-}
 
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
@@ -362,26 +354,6 @@ fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -
     ServerMsg::Screen(Screen::text(ended).into())
 }
 
-fn answer_permission(host: &Host, key: &SessionKey, answer: &Answer) -> ServerMsg {
-    let Some(store) = host.sessions.store(key) else {
-        return ServerMsg::Error {
-            message: format!("{key} is not open"),
-        };
-    };
-    match answer_worker_permission(
-        &store,
-        HANDOFF_TIMEOUT,
-        &answer.worker,
-        &answer.request,
-        &answer.option,
-    ) {
-        Ok(message) => ServerMsg::Done { message },
-        Err(e) => ServerMsg::Error {
-            message: e.to_string(),
-        },
-    }
-}
-
 fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
     let result = match op {
         ThreadOp::Open(opts) => open(host, &opts),
@@ -634,12 +606,15 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             worker,
             request,
             option,
-        }) => Action::Answer(Answer {
-            thread,
-            worker,
-            request,
-            option,
-        }),
+        }) => match AnswerTarget::parse(&worker) {
+            Ok(target) => Action::Answer(Answer {
+                thread,
+                target,
+                request,
+                option,
+            }),
+            Err(e) => Action::Refuse(e.to_string()),
+        },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }
@@ -828,7 +803,7 @@ mod tests {
         let expected = |thread| {
             Action::Answer(Answer {
                 thread,
-                worker: "w1".into(),
+                target: AnswerTarget::parse("w1").unwrap(),
                 request: "per_1".into(),
                 option: "once".into(),
             })
@@ -836,6 +811,42 @@ mod tests {
         assert_eq!(answer(None), expected(None));
         assert_eq!(answer(Some("side")), expected(Some(tref("side"))));
         assert!(!closes_on_error(&expected(None)));
+    }
+
+    #[test]
+    fn classify_refuses_an_answer_whose_worker_is_not_a_dashed_id() {
+        assert_eq!(
+            classify_answer_worker("bad id"),
+            Action::Refuse("Worker id 'bad id' may only use letters, digits and dashes.".into())
+        );
+    }
+
+    #[test]
+    fn classify_refuses_an_answer_with_an_empty_worker() {
+        assert_eq!(
+            classify_answer_worker(""),
+            Action::Refuse("Worker id is empty.".into())
+        );
+    }
+
+    #[test]
+    fn classify_refuses_an_at_sign_worker_that_is_not_chat() {
+        assert_eq!(
+            classify_answer_worker("@w1"),
+            Action::Refuse("Worker id '@w1' may only use letters, digits and dashes.".into())
+        );
+    }
+
+    fn classify_answer_worker(worker: &str) -> Action {
+        classify(
+            true,
+            Ok(ClientMsg::Answer {
+                thread: None,
+                worker: worker.into(),
+                request: "per_1".into(),
+                option: "once".into(),
+            }),
+        )
     }
 
     #[test]
