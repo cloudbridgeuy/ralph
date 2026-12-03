@@ -4,11 +4,8 @@ use crate::chat_send_it::is_run_end_line;
 use crate::chat_status::Status;
 use serde::Serialize;
 
-pub const SUGGESTION_MAX_CHARS: usize = 200;
-
 fn checked(raw: &str) -> Result<String, String> {
     let text = raw.trim();
-    let length = text.chars().count();
     if text.is_empty() {
         Err("Suggested reply is empty. Pass the exact words the user would type.".to_string())
     } else if text
@@ -19,10 +16,6 @@ fn checked(raw: &str) -> Result<String, String> {
             "Suggested reply has a line break or control character. Pass one line of plain text."
                 .to_string(),
         )
-    } else if length > SUGGESTION_MAX_CHARS {
-        Err(format!(
-            "Suggested reply is {length} characters; the limit is {SUGGESTION_MAX_CHARS}. Shorten it."
-        ))
     } else {
         Ok(text.to_string())
     }
