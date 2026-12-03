@@ -563,7 +563,13 @@ impl RemoteSession {
             return;
         };
         let focus = inbox_alert::focus();
-        if let Some(alert) = inbox_alert(&[&report], focus, State::Idle, &self.alert) {
+        if let Some(alert) = inbox_alert(
+            &[&report],
+            focus,
+            State::Idle,
+            &self.alert,
+            &ThreadLabel::of,
+        ) {
             inbox_alert::deliver(&alert);
         }
     }
