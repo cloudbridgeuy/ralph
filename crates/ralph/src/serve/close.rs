@@ -33,7 +33,7 @@ pub(super) fn close_thread(host: &Host, name: &ThreadId, flag: Option<AutoMode>)
             Err(reply) => reply,
         }
     })
-    .unwrap_or_else(|message| failed(&host.supervisor, name, message))
+    .unwrap_or_else(|message| failed(&host.supervisor, &main, name, message))
 }
 
 pub(super) fn settle_thread(host: &Host, request: Settlement) -> Reply {
@@ -49,7 +49,7 @@ pub(super) fn settle_thread(host: &Host, request: Settlement) -> Reply {
         )
     })
     .unwrap_or_else(|message| {
-        let after = step(&host.supervisor, Input::Settled(name)).unwrap_or_default();
+        let after = step(&host.supervisor, &main, Input::Settled(name)).unwrap_or_default();
         (ServerMsg::Error { message }, after)
     })
 }
@@ -65,8 +65,8 @@ fn blocking<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, String> {
     })
 }
 
-fn failed(supervisor: &Mutex<Supervisor>, name: &ThreadId, message: String) -> Reply {
-    let after = step(supervisor, Input::CloseFailed(name.clone())).unwrap_or_default();
+fn failed(supervisor: &Mutex<Supervisor>, main: &Path, name: &ThreadId, message: String) -> Reply {
+    let after = step(supervisor, main, Input::CloseFailed(name.clone())).unwrap_or_default();
     (ServerMsg::Error { message }, after)
 }
 
@@ -82,10 +82,10 @@ fn gate(
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<AutoMode, Reply> {
     let refuse = |message: String| (ServerMsg::Error { message }, Vec::new());
-    step(supervisor, Input::CloseThread(name.clone()))
+    step(supervisor, main, Input::CloseThread(name.clone()))
         .and_then(|effects| permit_open(&effects))
         .map_err(refuse)?;
-    prepare(main, name, flag, running_of).map_err(|message| failed(supervisor, name, message))
+    prepare(main, name, flag, running_of).map_err(|message| failed(supervisor, main, name, message))
 }
 
 fn prepare(
@@ -111,6 +111,7 @@ fn finish(host: &Host, main: &Path, name: &ThreadId, auto: AutoMode) -> Reply {
         .and_then(|()| {
             step(
                 &host.supervisor,
+                main,
                 Input::CloseMarked {
                     name: name.clone(),
                     auto,
@@ -119,7 +120,7 @@ fn finish(host: &Host, main: &Path, name: &ThreadId, auto: AutoMode) -> Reply {
         });
     match marked {
         Ok(effects) => offered(main, effects),
-        Err(message) => failed(&host.supervisor, name, message),
+        Err(message) => failed(&host.supervisor, main, name, message),
     }
 }
 
@@ -160,16 +161,17 @@ fn settle(
     running_of: &impl Fn(&ThreadId) -> Vec<Listed>,
 ) -> Reply {
     let Settlement { name, id, consent } = request;
-    let granted = step(supervisor, Input::Consent { name, id, consent }).and_then(|effects| {
-        permit_open(&effects)?;
-        effects
-            .into_iter()
-            .find_map(|effect| match effect {
-                Effect::Settle(offer, consent) => Some((offer, consent)),
-                _ => None,
-            })
-            .ok_or_else(|| POISONED.to_string())
-    });
+    let granted =
+        step(supervisor, main, Input::Consent { name, id, consent }).and_then(|effects| {
+            permit_open(&effects)?;
+            effects
+                .into_iter()
+                .find_map(|effect| match effect {
+                    Effect::Settle(offer, consent) => Some((offer, consent)),
+                    _ => None,
+                })
+                .ok_or_else(|| POISONED.to_string())
+        });
     let (offer, consent) = match granted {
         Ok(granted) => granted,
         Err(message) => return (ServerMsg::Error { message }, Vec::new()),
@@ -189,7 +191,7 @@ fn settle(
         curate,
         running_of,
     );
-    let after = step(supervisor, Input::Settled(offer.name)).unwrap_or_default();
+    let after = step(supervisor, main, Input::Settled(offer.name)).unwrap_or_default();
     (ServerMsg::Done { message }, after)
 }
 
@@ -236,7 +238,7 @@ mod tests {
             .ok()
             .unwrap();
         record_close(main, &side(), CloseEvent::Switched, chrono::Utc::now()).unwrap();
-        let effects = step(supervisor, Input::CloseMarked { name: side(), auto }).unwrap();
+        let effects = step(supervisor, main, Input::CloseMarked { name: side(), auto }).unwrap();
         let Some(Effect::Offer(offer)) = effects.into_iter().next() else {
             panic!("no offer");
         };
@@ -259,6 +261,122 @@ mod tests {
             ServerMsg::Done { message } => message,
             _ => panic!("not a done frame"),
         }
+    }
+
+    fn auth_work() -> (tempfile::TempDir, PathBuf) {
+        let (root, main) = forked();
+        let dir = thread_dir(&main, &side());
+        let mut meta = read_meta(&dir).unwrap();
+        meta.name = Some(ThreadLabel::parse("Auth work").unwrap());
+        write_meta(&dir, &meta).unwrap();
+        (root, main)
+    }
+
+    fn refusal(supervisor: &Mutex<Supervisor>, main: &Path, input: Input) -> String {
+        permit_open(&step(supervisor, main, input).unwrap()).unwrap_err()
+    }
+
+    fn settled(supervisor: &Mutex<Supervisor>, main: &Path, id: CloseId) -> String {
+        let request = Settlement {
+            name: side(),
+            id,
+            consent: Consent::Yes,
+        };
+        let curate = &mut |_: &ThreadId, _: &str| Ok(String::new());
+        match settle(supervisor, main, request, curate, &|_| Vec::new()).0 {
+            ServerMsg::Error { message } => message,
+            _ => panic!("not an error frame"),
+        }
+    }
+
+    #[test]
+    fn a_settle_with_no_close_waiting_names_the_label() {
+        let (_root, main) = auth_work();
+        let supervisor = open_supervisor();
+        let id = offer(&supervisor, &main);
+        step(&supervisor, &main, Input::Settled(side())).unwrap();
+        assert_eq!(
+            settled(&supervisor, &main, id),
+            "thread Auth work has no close waiting"
+        );
+    }
+
+    #[test]
+    fn a_stale_settle_names_the_label() {
+        let (_root, main) = auth_work();
+        let supervisor = open_supervisor();
+        let stale = offer(&supervisor, &main);
+        step(&supervisor, &main, Input::Settled(side())).unwrap();
+        step(&supervisor, &main, Input::Open(SessionKey::Thread(side()))).unwrap();
+        step(&supervisor, &main, Input::CloseThread(side())).unwrap();
+        let auto = AutoMode::Merge;
+        step(
+            &supervisor,
+            &main,
+            Input::CloseMarked { name: side(), auto },
+        )
+        .unwrap();
+        assert_eq!(
+            settled(&supervisor, &main, stale),
+            "thread Auth work has a newer close"
+        );
+    }
+
+    #[test]
+    fn a_send_to_a_closing_thread_names_the_label() {
+        let (_root, main) = auth_work();
+        let supervisor = open_supervisor();
+        offer(&supervisor, &main);
+        assert_eq!(
+            refusal(&supervisor, &main, Input::Send(SessionKey::Thread(side()))),
+            "thread Auth work is closing"
+        );
+    }
+
+    #[test]
+    fn a_busy_thread_refusal_names_the_label() {
+        let (_root, main) = auth_work();
+        let supervisor = open_supervisor();
+        let send = || Input::Send(SessionKey::Thread(side()));
+        step(&supervisor, &main, send()).unwrap();
+        assert_eq!(
+            refusal(&supervisor, &main, send()),
+            "thread Auth work is busy"
+        );
+    }
+
+    #[test]
+    fn an_unopened_thread_refusal_names_the_label() {
+        let (_root, main) = auth_work();
+        let supervisor = Mutex::new(Supervisor::start().0);
+        assert_eq!(
+            refusal(&supervisor, &main, Input::Send(SessionKey::Thread(side()))),
+            "thread Auth work is not open"
+        );
+    }
+
+    #[test]
+    fn a_second_open_refusal_names_the_label() {
+        let (_root, main) = auth_work();
+        let supervisor = open_supervisor();
+        assert_eq!(
+            refusal(&supervisor, &main, Input::Open(SessionKey::Thread(side()))),
+            "thread Auth work is already open"
+        );
+    }
+
+    #[test]
+    fn an_idle_cancel_refusal_names_the_label() {
+        let (_root, main) = auth_work();
+        let supervisor = open_supervisor();
+        assert_eq!(
+            refusal(
+                &supervisor,
+                &main,
+                Input::Cancel(SessionKey::Thread(side()))
+            ),
+            "thread Auth work is not running a turn"
+        );
     }
 
     #[test]

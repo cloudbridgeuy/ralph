@@ -120,7 +120,11 @@ fn converse(
             }
             Action::Ignore => continue,
             Action::Refuse(message) => ServerMsg::Error { message },
-            Action::Hello(proto) => match step(&host.supervisor, Input::Hello { proto }) {
+            Action::Hello(proto) => match step(
+                &host.supervisor,
+                &config_root(&host.store_dir),
+                Input::Hello { proto },
+            ) {
                 Ok(effects) => answer(&effects),
                 Err(message) => ServerMsg::Error { message },
             },
@@ -234,9 +238,13 @@ fn converse(
 }
 
 fn cancel(host: &Host, key: &SessionKey) -> ServerMsg {
-    let result = step(&host.supervisor, Input::Cancel(key.clone()))
-        .and_then(|effects| permit_open(&effects).map(|()| effects))
-        .and_then(|effects| drive(host, effects).map_err(|e| e.to_string()));
+    let result = step(
+        &host.supervisor,
+        &config_root(&host.store_dir),
+        Input::Cancel(key.clone()),
+    )
+    .and_then(|effects| permit_open(&effects).map(|()| effects))
+    .and_then(|effects| drive(host, effects).map_err(|e| e.to_string()));
     match result {
         Ok(()) => ServerMsg::Done {
             message: format!("cancelled {key}"),
@@ -378,7 +386,13 @@ fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
     let result = match op {
         ThreadOp::Open(opts) => open(host, &opts),
         op => resolve_op(&host.store_dir, &op)
-            .and_then(|resolved| step(&host.supervisor, Input::Thread(resolved)))
+            .and_then(|resolved| {
+                step(
+                    &host.supervisor,
+                    &config_root(&host.store_dir),
+                    Input::Thread(resolved),
+                )
+            })
             .and_then(|effects| {
                 let op = permit_thread(&effects)?;
                 drive(host, effects).map_err(|e| e.to_string())?;
@@ -404,14 +418,23 @@ fn open(host: &Host, opts: &OpenOpts) -> Result<String, String> {
     };
     permit_open(&step(
         &host.supervisor,
+        &config_root(&host.store_dir),
         Input::Thread(ThreadOp::Open(resolved_opts)),
     )?)?;
-    let effects = step(&host.supervisor, Input::Open(key.clone()))?;
+    let effects = step(
+        &host.supervisor,
+        &config_root(&host.store_dir),
+        Input::Open(key.clone()),
+    )?;
     permit_open(&effects)?;
     match drive(host, effects).map_err(|e| e.to_string()) {
         Ok(()) => Ok(format!("thread {label} is open")),
         Err(message) => {
-            step(&host.supervisor, Input::Closed(key))?;
+            step(
+                &host.supervisor,
+                &config_root(&host.store_dir),
+                Input::Closed(key),
+            )?;
             Err(message)
         }
     }
@@ -441,8 +464,12 @@ fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>) -> Result<String, String>
     Ok(lines.join("\n"))
 }
 
-fn claim(supervisor: &Mutex<Supervisor>, key: &SessionKey) -> Result<SessionKey, String> {
-    step(supervisor, Input::Send(key.clone())).and_then(|effects| permit(&effects))
+fn claim(
+    supervisor: &Mutex<Supervisor>,
+    main: &Path,
+    key: &SessionKey,
+) -> Result<SessionKey, String> {
+    step(supervisor, main, Input::Send(key.clone())).and_then(|effects| permit(&effects))
 }
 
 fn slot(
@@ -451,9 +478,13 @@ fn slot(
     run: impl FnOnce(&SessionKey) -> Result<ServerMsg, String>,
 ) -> (ServerMsg, Vec<Effect>) {
     let mut after = Vec::new();
-    let result = claim(&host.supervisor, key).and_then(|key| {
+    let result = claim(&host.supervisor, &config_root(&host.store_dir), key).and_then(|key| {
         let outcome = run(&key);
-        after = step(&host.supervisor, Input::TurnDone(key))?;
+        after = step(
+            &host.supervisor,
+            &config_root(&host.store_dir),
+            Input::TurnDone(key),
+        )?;
         outcome
     });
     let reply = result.unwrap_or_else(|message| ServerMsg::Error { message });
@@ -842,9 +873,12 @@ mod tests {
         assert!(takes_slot(&propose));
         assert!(takes_slot(&SendItCommand::Edit));
         assert!(!takes_slot(&SendItCommand::Status));
-        assert_eq!(claim(&supervisor, &SessionKey::Main), Ok(SessionKey::Main));
         assert_eq!(
-            claim(&supervisor, &SessionKey::Main),
+            claim(&supervisor, Path::new("chat"), &SessionKey::Main),
+            Ok(SessionKey::Main)
+        );
+        assert_eq!(
+            claim(&supervisor, Path::new("chat"), &SessionKey::Main),
             Err("main is busy".to_string())
         );
     }
@@ -854,12 +888,18 @@ mod tests {
         let (supervisor, _) = Supervisor::start();
         let supervisor = Mutex::new(supervisor);
         let side = SessionKey::Thread(ThreadId::parse("side").unwrap());
-        step(&supervisor, Input::Open(side.clone())).unwrap();
+        step(&supervisor, Path::new("chat"), Input::Open(side.clone())).unwrap();
         assert!(takes_slot(&SendItCommand::Go));
-        assert_eq!(claim(&supervisor, &side), Ok(side.clone()));
-        assert_eq!(claim(&supervisor, &SessionKey::Main), Ok(SessionKey::Main));
         assert_eq!(
-            claim(&supervisor, &SessionKey::Main),
+            claim(&supervisor, Path::new("chat"), &side),
+            Ok(side.clone())
+        );
+        assert_eq!(
+            claim(&supervisor, Path::new("chat"), &SessionKey::Main),
+            Ok(SessionKey::Main)
+        );
+        assert_eq!(
+            claim(&supervisor, Path::new("chat"), &SessionKey::Main),
             Err("main is busy".to_string())
         );
     }
