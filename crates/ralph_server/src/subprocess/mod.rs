@@ -13,7 +13,7 @@ mod timed;
 mod timeout;
 mod types;
 
-pub use gate::{write_to, Outcome, OutputGate, Stream};
+pub use gate::{write_to, AskPush, Outcome, OutputGate, Stream};
 pub use invocation::Invocation;
 pub use session::{RunningCosts, Session};
 pub use spinner::{

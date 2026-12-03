@@ -10,7 +10,7 @@ use crate::signal;
 use crate::turn_sink::TerminalSink;
 use chrono::DateTime;
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat_answer::AnswerArgs;
+use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
 use ralph_core::chat_switch::SwitchRequest;
@@ -22,7 +22,7 @@ use ralph_core::program_status::{Phase, State};
 use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::{truncate_string, OutputBlock};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
-use ralph_core::worker::{blocked_notice, Attention, Report, ReportKind, Sender};
+use ralph_core::worker::{blocked_notice, Attention, BlockedContent, Report, ReportKind, Sender};
 use ralph_server::backoff::wait_unless;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::{SessionPort, TurnCall};
@@ -57,6 +57,7 @@ enum Step {
     Prefill(String),
     Failed(String),
     Push(Push),
+    ChatAsk(BlockedContent),
     Question(String),
     Edit(PathBuf),
     Ignored,
@@ -81,6 +82,11 @@ fn on_frame(msg: ServerMsg) -> Step {
         } => Step::Edit(path),
         ServerMsg::Screen(screen) => Step::Screen(screen),
         ServerMsg::Prefill { line } => Step::Prefill(line),
+        ServerMsg::Blocked {
+            worker,
+            content: Some(content),
+            ..
+        } if worker == CHAT_TARGET => Step::ChatAsk(content),
         _ => read_push(&msg).map_or(Step::Ignored, Step::Push),
     }
 }
@@ -652,6 +658,11 @@ impl RemoteSession {
                 Step::Prefill(line) => *self.prefill.borrow_mut() = Some(line),
                 Step::Failed(message) => return Err(Refused(message).into()),
                 Step::Push(push) => self.show(push),
+                Step::ChatAsk(content) => {
+                    let tripped_before = cancel.is_cancelled();
+                    self.answer_chat_ask(&content);
+                    sent = cancel_sent_after_question(sent, tripped_before, cancel.is_cancelled());
+                }
                 Step::Question(prompt) => {
                     let tripped_before = cancel.is_cancelled();
                     let answer = Keyboard { editor: &[] }.answer(&prompt);
@@ -745,23 +756,10 @@ impl RemoteSession {
     }
 
     fn cancel_remote(&self) -> io::Result<()> {
-        let mut stream = UnixStream::connect(&self.socket)?;
-        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-        for (id, msg) in [
-            ClientMsg::Hello { proto: VERSION },
-            ClientMsg::Cancel {
-                thread: self.attached.borrow().clone(),
-            },
-        ]
-        .iter()
-        .enumerate()
-        {
-            stream.write_all(encode_frame(id as u64 + 1, msg).as_bytes())?;
-        }
-        let mut reader = BufReader::new(stream);
-        reader.read_line(&mut String::new())?;
-        reader.read_line(&mut String::new())?;
-        Ok(())
+        self.side(&ClientMsg::Cancel {
+            thread: self.attached.borrow().clone(),
+        })
+        .map(|_| ())
     }
 }
 
@@ -990,6 +988,7 @@ pub(super) fn run(
 }
 
 mod close;
+mod permission;
 mod stage;
 #[cfg(test)]
 mod tests;

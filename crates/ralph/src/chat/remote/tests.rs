@@ -201,6 +201,31 @@ fn a_blocked_push_becomes_a_notice() {
     assert_eq!(settled, plain("w1 permission settled"));
 }
 
+fn blocked_by(worker: &str) -> ServerMsg {
+    ServerMsg::Blocked {
+        thread: None,
+        label: None,
+        worker: worker.into(),
+        content: Some(BlockedContent {
+            request_id: "r1".into(),
+            tool: "mcp__mcptools__execute".into(),
+            summary: "run".into(),
+            options: Vec::new(),
+            pending: Vec::new(),
+        }),
+    }
+}
+
+#[test]
+fn an_at_chat_blocked_frame_is_not_a_plain_push() {
+    assert!(!matches!(on_frame(blocked_by("@chat")), Step::Push(_)));
+}
+
+#[test]
+fn a_worker_blocked_frame_stays_a_push() {
+    assert!(matches!(on_frame(blocked_by("w1")), Step::Push(_)));
+}
+
 #[test]
 fn a_blocked_line_prefers_the_label() {
     let pushed = on_frame(ServerMsg::Blocked {

@@ -1,11 +1,30 @@
 use crate::config::confirm_answer;
 use ralph_core::worker::{
-    answer_hint, blocked_notice, permission_response, Choice, Classes, ClaudePermission, Grants,
-    ALLOW_ONCE,
+    answer_hint, blocked_notice, permission_response, BlockedContent, Choice, Classes,
+    ClaudePermission, Grants, ALLOW_ONCE,
 };
+use std::fmt;
 use std::io::{self, Write};
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+pub type AskPush = Arc<dyn Fn(&BlockedContent) -> bool + Send + Sync>;
+
+#[derive(Clone, Default)]
+enum Notify {
+    #[default]
+    Stdout,
+    Push(AskPush),
+}
+
+impl fmt::Debug for Notify {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Notify::Stdout => f.write_str("Stdout"),
+            Notify::Push(_) => f.write_str("Push"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
@@ -45,6 +64,7 @@ struct GateState {
     listening: bool,
     permissions: Vec<PendingPermission>,
     grants: Grants,
+    notify: Notify,
 }
 
 #[derive(Debug)]
@@ -134,6 +154,17 @@ impl OutputGate {
         }
     }
 
+    pub fn pushing(grants: Grants, push: AskPush) -> OutputGate {
+        OutputGate {
+            state: Mutex::new(GateState {
+                grants,
+                listening: true,
+                notify: Notify::Push(push),
+                ..GateState::default()
+            }),
+        }
+    }
+
     pub(super) fn grants(&self) -> Grants {
         self.lock().grants
     }
@@ -148,7 +179,7 @@ impl OutputGate {
         }
     }
 
-    pub(crate) fn request_permission(&self, ask: ClaudePermission, missing: Classes) -> bool {
+    pub fn request_permission(&self, ask: ClaudePermission, missing: Classes) -> bool {
         let mut state = self.lock();
         if !state.listening {
             return false;
@@ -172,17 +203,29 @@ impl OutputGate {
             answer_hint(&token, missing)
         );
         state.permissions.push(PendingPermission {
-            token,
+            token: token.clone(),
             ask,
             missing,
             answer: None,
         });
-        if state.paused {
-            state.held.push(Stream::Stdout, &notice);
-        } else {
-            write_direct(Stream::Stdout, &notice);
+        match state.notify.clone() {
+            Notify::Stdout => {
+                if state.paused {
+                    state.held.push(Stream::Stdout, &notice);
+                } else {
+                    write_direct(Stream::Stdout, &notice);
+                }
+                true
+            }
+            Notify::Push(push) => {
+                drop(state);
+                let sent = push(&content);
+                if !sent {
+                    self.lock().permissions.retain(|p| p.token != token);
+                }
+                sent
+            }
         }
-        true
     }
 
     pub fn answer_permission(&self, token: &str, option: &str) -> Outcome {
@@ -337,6 +380,63 @@ mod tests {
             panic!()
         };
         ask
+    }
+
+    fn pushing_gate(sent: bool) -> (OutputGate, Arc<Mutex<Vec<BlockedContent>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let push: AskPush = Arc::new(move |content| {
+            sink.lock().unwrap().push(content.clone());
+            sent
+        });
+        (OutputGate::pushing(Grants::default(), push), seen)
+    }
+
+    fn elevated(id: &str) -> String {
+        serde_json::json!({"type":"control_request","request_id":id,"request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true}}}).to_string()
+    }
+
+    fn control(gate: &OutputGate, id: &str) -> Result<Option<String>, ()> {
+        let line = elevated(id);
+        super::super::session::control_reply(
+            ralph_core::worker::decode_line(&line),
+            &line,
+            false,
+            Some(gate),
+        )
+    }
+
+    #[test]
+    fn a_pushing_gate_holds_an_ask_instead_of_denying() {
+        let (gate, _) = pushing_gate(true);
+        assert_eq!(control(&gate, "r"), Ok(None));
+    }
+
+    #[test]
+    fn a_pushing_gate_sends_the_token_the_answer_must_quote() {
+        let (gate, seen) = pushing_gate(true);
+        control(&gate, "r").unwrap();
+        let token = seen.lock().unwrap().first().map(|c| c.request_id.clone());
+        assert!(token.is_some_and(|t| answered(gate.answer_permission(&t, "allow_once"))));
+    }
+
+    #[test]
+    fn a_push_that_finds_no_client_denies_at_once() {
+        let (gate, seen) = pushing_gate(false);
+        let reply = control(&gate, "r").unwrap().unwrap();
+        assert!(reply.contains("deny"));
+        let pushed = seen.lock().unwrap().first().map(|c| c.request_id.clone());
+        if let Some(token) = pushed {
+            assert!(refused(gate.answer_permission(&token, "allow_once")));
+        }
+    }
+
+    #[test]
+    fn an_interrupted_turn_denies_a_pushed_ask() {
+        let (gate, _) = pushing_gate(true);
+        control(&gate, "r").unwrap();
+        let reply = gate.permission_reply(true).unwrap_or_default();
+        assert!(reply.contains("deny"));
     }
 
     #[test]

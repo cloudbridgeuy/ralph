@@ -1,3 +1,7 @@
+use crate::worker::{WorkerId, WorkerIdError};
+use std::fmt;
+
+pub const CHAT_TARGET: &str = "@chat";
 pub const ANSWER_USAGE: &str = "Usage: /answer <worker> <request> <option>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5,6 +9,30 @@ pub struct AnswerArgs {
     pub worker: String,
     pub request: String,
     pub option: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnswerTarget {
+    Chat,
+    Worker(WorkerId),
+}
+
+impl AnswerTarget {
+    pub fn parse(text: &str) -> Result<AnswerTarget, WorkerIdError> {
+        if text == CHAT_TARGET {
+            return Ok(AnswerTarget::Chat);
+        }
+        WorkerId::parse(text).map(AnswerTarget::Worker)
+    }
+}
+
+impl fmt::Display for AnswerTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AnswerTarget::Chat => f.write_str(CHAT_TARGET),
+            AnswerTarget::Worker(id) => id.fmt(f),
+        }
+    }
 }
 
 pub fn parse_answer_args(args: &str) -> Result<AnswerArgs, String> {
@@ -36,5 +64,28 @@ mod tests {
         for args in ["", "w1", "w1 per_1", "w1 per_1 once extra"] {
             assert_eq!(parse_answer_args(args), Err(ANSWER_USAGE.to_string()));
         }
+    }
+
+    #[test]
+    fn at_chat_parses_as_the_chat_target() {
+        assert_eq!(AnswerTarget::parse("@chat"), Ok(AnswerTarget::Chat));
+    }
+
+    #[test]
+    fn a_dashed_id_parses_as_a_worker_target() {
+        assert_eq!(
+            AnswerTarget::parse("w-1"),
+            Ok(AnswerTarget::Worker(WorkerId::parse("w-1").unwrap()))
+        );
+    }
+
+    #[test]
+    fn an_empty_target_is_the_empty_id_error() {
+        assert_eq!(AnswerTarget::parse(""), Err(WorkerIdError::Empty));
+    }
+
+    #[test]
+    fn the_chat_target_prints_as_at_chat() {
+        assert_eq!(AnswerTarget::Chat.to_string(), "@chat");
     }
 }
