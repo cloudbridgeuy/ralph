@@ -11,9 +11,7 @@ use ralph_core::chat_local::local_record;
 use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_memory::Role;
 use ralph_core::chat_status::{live_ids, Listed};
-use ralph_core::chat_thread::{
-    Accepts, ThreadId, ThreadLabel, ThreadRef, THREADS_DIR, THREAD_FILE,
-};
+use ralph_core::chat_thread::{Accepts, ThreadId, ThreadLabel, THREADS_DIR, THREAD_FILE};
 use ralph_core::chat_thread_cmd::{
     drop_answer, drop_question, merge_answer, merge_posted_message, merge_question, merging_notice,
     mid_turn_refusal, op_refusal, parked_message, pull_mid_turn_message, revived_message,
@@ -138,15 +136,19 @@ pub(crate) fn record_cli_merge(
             kept.display()
         ),
     );
-    let merged = ThreadRef::parse(name.as_str()).ok();
-    land(main, merged.map(|merged| (merged, label.clone())), id);
+    land(main, Some((name.clone(), label.clone())), id);
 }
 
-pub(super) fn merging(op: &Result<ThreadOp, String>) -> Option<ThreadRef> {
-    match op {
-        Ok(ThreadOp::Merge { name, .. }) => Some(name.clone()),
-        _ => None,
-    }
+pub(super) fn merge_target(
+    main: &Path,
+    op: &Result<ThreadOp, String>,
+) -> Option<(ThreadId, ThreadLabel)> {
+    let Ok(ThreadOp::Merge { name, .. }) = op else {
+        return None;
+    };
+    let id = find(main, name, Accepts::OPEN).ok()?;
+    let label = label_in(&thread_dir(main, &id), &id);
+    Some((id, label))
 }
 
 pub(crate) fn append_row(store: &Store, row: &str) -> Option<usize> {
@@ -156,19 +158,12 @@ pub(crate) fn append_row(store: &Store, row: &str) -> Option<usize> {
     id
 }
 
-pub(super) fn label_of(main: &Path, name: &ThreadRef) -> Option<ThreadLabel> {
-    let id = find(main, name, Accepts::ANY).ok()?;
-    Some(label_in(&thread_dir(main, &id), &id))
-}
-
-pub(super) fn land(main: &Path, merged: Option<(ThreadRef, ThreadLabel)>, id: Option<usize>) {
-    if let (Some((name, label)), Some(row_id)) = (merged, id) {
-        if let Ok(thread_id) = find(main, &name, Accepts::ANY) {
-            warn_if_err(
-                set_landed(main, &thread_id, &label, row_id),
-                "Failed to record where the merge landed",
-            );
-        }
+pub(super) fn land(main: &Path, merged: Option<(ThreadId, ThreadLabel)>, id: Option<usize>) {
+    if let (Some((thread_id, label)), Some(row_id)) = (merged, id) {
+        warn_if_err(
+            set_landed(main, &thread_id, &label, row_id),
+            "Failed to record where the merge landed",
+        );
     }
 }
 
@@ -189,6 +184,7 @@ mod tests {
     use crate::ui_theme::UiColors;
     use ralph_core::chat_thread::ThreadLabel;
     use ralph_core::chat_thread::ThreadMeta;
+    use ralph_core::chat_thread::ThreadRef;
     use ralph_core::chat_thread_log::DROPPED_FILE;
     use ralph_core::chat_thread_table::{threads_view, ThreadTableOpts};
     use ralph_core::worker::HarnessId;
@@ -333,6 +329,35 @@ mod tests {
 
     fn said(main: &Path, op: ThreadOp) -> Result<String, String> {
         with_env(main, false, |env| run(&op, env, &mut |_| Some(true), &idle))
+    }
+
+    fn landed_after_a_chat_merge(typed: &str) -> (Option<usize>, Option<usize>) {
+        let (_root, main, auth) = auth_work();
+        Store::new(thread_dir(&main, &auth))
+            .append(Role::User, "side")
+            .unwrap();
+        let op = ThreadOp::Merge {
+            name: ThreadRef::parse(typed).unwrap(),
+            view: true,
+        };
+        let target = merge_target(&main, &Ok(op.clone()));
+        let text = said(&main, op).unwrap();
+        let row = Store::new(main.clone()).append_id(Role::User, &text).ok();
+        land(&main, target, row);
+        let meta = read_meta(&thread_dir(&main, &auth)).unwrap();
+        (meta.merged.unwrap().landed, row)
+    }
+
+    #[test]
+    fn a_chat_merge_by_id_records_its_landing() {
+        let (landed, row) = landed_after_a_chat_merge("auth");
+        assert_eq!(landed, row);
+    }
+
+    #[test]
+    fn a_chat_merge_by_label_records_its_landing() {
+        let (landed, row) = landed_after_a_chat_merge("Auth work");
+        assert_eq!(landed, row);
     }
 
     #[test]
@@ -519,15 +544,18 @@ mod tests {
 
     #[test]
     fn only_a_merge_op_names_a_thread_to_land() {
-        let auth = ThreadRef::parse("auth").unwrap();
+        let (_root, main, auth) = auth_work();
+        let typed = ThreadRef::parse("Auth work").unwrap();
         let merge = Ok(ThreadOp::Merge {
-            name: auth.clone(),
+            name: typed.clone(),
             view: false,
         });
-        assert_eq!(merging(&merge), Some(auth.clone()));
-        assert_eq!(merging(&Ok(ThreadOp::Drop(auth.clone()))), None);
-        assert_eq!(merging(&Ok(ThreadOp::Ls)), None);
-        assert_eq!(merging(&Err("bad".to_string())), None);
+        let target = merge_target(&main, &merge).unwrap();
+        assert_eq!(target.0, auth);
+        assert_eq!(target.1.as_str(), "Auth work");
+        assert_eq!(merge_target(&main, &Ok(ThreadOp::Drop(typed))), None);
+        assert_eq!(merge_target(&main, &Ok(ThreadOp::Ls)), None);
+        assert_eq!(merge_target(&main, &Err("bad".to_string())), None);
     }
 
     #[test]
