@@ -2,7 +2,7 @@ use super::ExitEvidence;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-pub const CLAUDE_READY_TIMEOUT: Duration = Duration::from_secs(20);
+pub const CLAUDE_READY_TIMEOUT: Duration = Duration::from_secs(150);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChildProbe {
@@ -117,6 +117,31 @@ pub fn start_step(startup: StartupFacts) -> ReadyStep {
 mod tests {
     use super::*;
     use crate::worker::EXIT_DRAIN_GRACE;
+
+    #[test]
+    fn start_waits_past_two_minutes_and_fails_at_the_ready_timeout() {
+        let waiting = |waited| {
+            start_step(StartupFacts {
+                init: None,
+                child: None,
+                waited,
+            })
+        };
+        assert!(CLAUDE_READY_TIMEOUT > Duration::from_secs(120));
+        assert_eq!(waiting(Duration::from_secs(120)), ReadyStep::Wait);
+        assert_eq!(
+            waiting(CLAUDE_READY_TIMEOUT - Duration::from_millis(1)),
+            ReadyStep::Wait
+        );
+        let failed = StartFailure::NotReady {
+            after: CLAUDE_READY_TIMEOUT,
+        };
+        assert_eq!(
+            waiting(CLAUDE_READY_TIMEOUT),
+            ReadyStep::Fail(failed.clone())
+        );
+        assert_eq!(failed.to_string(), "claude was not ready after 150s");
+    }
 
     #[test]
     fn a_child_exit_before_ready_fails_the_start_after_the_drain_grace() {
