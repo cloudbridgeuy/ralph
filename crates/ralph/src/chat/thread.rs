@@ -1,23 +1,17 @@
-use crate::chat::prompt::screen_columns;
-use crate::chat::thread_cmd::{merge_line, record_cli_merge};
-use crate::cli::{ThreadArgs, ThreadCommand, MERGE_TIMEOUT_SECS};
-use crate::{run_curator, Curator};
 use chrono::{DateTime, Utc};
 use ralph_core::chat::VIEW_LINES;
-use ralph_core::chat_memory::{view, CallSite, Entry, Tree};
-use ralph_core::chat_status::{live_ids, Listed};
+use ralph_core::chat_memory::{view, Entry, Tree};
+use ralph_core::chat_status::Listed;
 pub use ralph_core::chat_thread::config_root;
 pub(super) use ralph_core::chat_thread::fork_of;
 use ralph_core::chat_thread::{
-    counted_owners, digest_with, drop_guard, drop_message, empty_list_message, guard_check,
-    label_item, merge_prompt_named, merged_check, merged_report, open_check, open_launch,
-    pull_message, revive_check, unreadable_thread_line, view_block, view_report, DropRefused,
-    Guarded, Live, Merged, OpenLaunch, OpenSpawn, Parked, ThreadId, ThreadLabel, ThreadMeta,
-    THREAD_FILE, VIEW_BLOCK_LINES,
+    counted_owners, digest_with, drop_guard, drop_message, guard_check, label_item,
+    merge_prompt_named, merged_check, merged_report, open_check, open_launch, pull_message,
+    revive_check, unreadable_thread_line, view_block, view_report, DropRefused, Guarded, Live,
+    Merged, OpenLaunch, OpenSpawn, Parked, ThreadId, ThreadLabel, ThreadMeta, THREAD_FILE,
+    VIEW_BLOCK_LINES,
 };
-use ralph_core::chat_thread_cmd::{
-    merge_posted_message, parked_message, revived_message, view_posted_message, OpenOpts,
-};
+use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_core::schedule_request::SCHEDULE_DIR;
 use ralph_core::watch_store::WATCHES_DIR;
 use ralph_core::worker::{chat_message, Report};
@@ -36,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod alloc;
 pub(crate) mod close;
+mod command;
 pub(crate) use close::label_in;
 mod graph;
 pub(super) mod landing;
@@ -43,93 +38,9 @@ mod list;
 pub(crate) mod open;
 pub(crate) mod settle;
 mod tombstone;
+pub use command::run;
 pub use list::rows;
 pub(super) use list::{default_listing, listing};
-
-pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
-    let main = super::store_dir(args.store)?;
-    match args.command {
-        ThreadCommand::Ls => {
-            let rows = rows(&main, &|name| live_ids(&thread_workers(&main, name)).len())?;
-            let empty = empty_list_message(&main);
-            println!("{}", default_listing(&rows, screen_columns(), &empty));
-        }
-        ThreadCommand::Drop { name } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::OPEN_OR_PARKED,
-            )?;
-            let dropped = drop_thread(&main, &id, || thread_workers(&main, &id))
-                .map_err(|refused| refused.line(&label_in(&thread_dir(&main, &id), &id)))?;
-            println!("{dropped}");
-        }
-        ThreadCommand::Merge { name, view: true } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::OPEN,
-            )?;
-            let message = view_thread(&main, &id, || thread_workers(&main, &id))?;
-            let output = view_posted_message(&id, &message);
-            println!("{output}");
-            record_cli_merge(&main, &id, &merge_line(&id, true), &output);
-        }
-        ThreadCommand::Merge { name, view: false } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::OPEN,
-            )?;
-            ralph_server::config::set_store_layer(&main);
-            let dir = thread_dir(&main, &id);
-            let label = label_in(&dir, &id);
-            let curator = Curator {
-                kind: CallSite::Merge,
-                store: &dir,
-                run: None,
-                timeout: MERGE_TIMEOUT_SECS,
-            };
-            let message = merge_thread(
-                &main,
-                &id,
-                || thread_workers(&main, &id),
-                &mut |prompt: &str| run_curator(prompt, &curator),
-            )?;
-            let output = merge_posted_message(&label, &message);
-            println!("{output}");
-            record_cli_merge(&main, &id, &merge_line(&id, false), &output);
-        }
-        ThreadCommand::Park { name } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::OPEN,
-            )?;
-            park_thread(&main, &id, || thread_workers(&main, &id))?;
-            println!("{}", parked_message(&id));
-        }
-        ThreadCommand::Revive { name } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::PARKED,
-            )?;
-            revive_thread(&main, &id)?;
-            println!("{}", revived_message(&id));
-        }
-        ThreadCommand::Log => graph::print_log(&main, screen_columns())?,
-        ThreadCommand::Pull { name } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::OPEN,
-            )?;
-            println!("{}", pull_thread(&main, &id)?);
-        }
-    }
-    Ok(())
-}
 
 pub(crate) fn thread_workers(main: &Path, name: &ThreadId) -> Vec<Listed> {
     running_workers(&canonical_store(thread_dir(main, name)))
