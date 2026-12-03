@@ -230,7 +230,7 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     let (main, id) = open::prepare_open(store, opts)?;
     let (exe, cwd) =
         open::launch_paths(&main, &id, std::env::current_exe(), std::env::current_dir())?;
-    let opened = main.clone();
+    let label = label_in(&thread_dir(&main, &id), &id);
     let (exe, main, cwd) = (
         exe.to_string_lossy(),
         main.to_string_lossy(),
@@ -240,6 +240,7 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     let config_dir = std::env::var("RALPH_CONFIG_DIR").ok();
     let spawn = OpenSpawn {
         name: &id,
+        label: &label,
         exe: &exe,
         main: &main,
         cwd: &cwd,
@@ -249,7 +250,6 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     match open_launch(spawn) {
         OpenLaunch::Manual(text) => Ok(text),
         OpenLaunch::Rex(argv) => {
-            let label = label_in(&thread_dir(&opened, &id), &id);
             super::rex::split(&argv).map(|()| format!("opened thread {label} in a new Rex block"))
         }
     }
