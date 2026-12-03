@@ -74,12 +74,13 @@ pub(crate) fn run(
         ThreadOp::Drop(name) => {
             let id = find(&main, name, Accepts::OPEN_OR_PARKED).map_err(|e| e.to_string())?;
             drop_precheck(&main, &id, &running_of(&id))?;
-            if !drop_answer(confirm(&drop_question(&id)))? {
+            let label = label_in(&thread_dir(&main, &id), &id);
+            if !drop_answer(confirm(&drop_question(&label)))? {
                 return Ok("drop cancelled.".to_string());
             }
             drop_thread(&main, &id, || running_of(&id))
                 .map(|dropped| dropped.to_string())
-                .map_err(|refused| refused.line(&label_in(&thread_dir(&main, &id), &id)))
+                .map_err(|refused| refused.line(&label))
         }
         ThreadOp::Merge { name, view: true } => {
             let id = find(&main, name, Accepts::OPEN).map_err(|e| e.to_string())?;
@@ -90,11 +91,11 @@ pub(crate) fn run(
         ThreadOp::Merge { name, view: false } => {
             let id = find(&main, name, Accepts::OPEN).map_err(|e| e.to_string())?;
             merge_precheck(&main, &id, &running_of(&id))?;
-            if !merge_answer(confirm(&merge_question(&id)))? {
-                return Ok("merge cancelled.".to_string());
-            }
             let dir = thread_dir(&main, &id);
             let label = label_in(&dir, &id);
+            if !merge_answer(confirm(&merge_question(&label)))? {
+                return Ok("merge cancelled.".to_string());
+            }
             (env.notice)(&merging_notice(&label));
             let curator = Curator {
                 kind: CallSite::Merge,
@@ -374,6 +375,39 @@ mod tests {
         assert!(
             posted.starts_with("posted thread Auth work's memory view to main's log."),
             "{posted}"
+        );
+    }
+
+    fn asked(main: &Path, op: &ThreadOp) -> String {
+        let mut question = String::new();
+        with_env(main, false, |env| {
+            let mut decline = |text: &str| {
+                question = text.to_string();
+                Some(false)
+            };
+            run(op, env, &mut decline, &idle)
+        })
+        .unwrap();
+        question
+    }
+
+    #[test]
+    fn the_drop_question_names_the_label() {
+        let (_root, main, _auth) = auth_work();
+        let question = asked(&main, &drop_auth());
+        assert!(question.starts_with("Drop thread Auth work?"), "{question}");
+    }
+
+    #[test]
+    fn the_merge_question_names_the_label() {
+        let (_root, main, auth) = auth_work();
+        Store::new(thread_dir(&main, &auth))
+            .append(Role::User, "side")
+            .unwrap();
+        let question = asked(&main, &merge_auth());
+        assert!(
+            question.starts_with("Merge thread Auth work into main?"),
+            "{question}"
         );
     }
 

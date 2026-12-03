@@ -230,6 +230,7 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
         (Ok(exe), Ok(cwd)) => (exe, cwd),
         (Err(e), _) | (_, Err(e)) => return Err(format!("could not open thread {id}: {e}")),
     };
+    let opened = main.clone();
     let (exe, main, cwd) = (
         exe.to_string_lossy(),
         main.to_string_lossy(),
@@ -248,7 +249,8 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     match open_launch(spawn) {
         OpenLaunch::Manual(text) => Ok(text),
         OpenLaunch::Rex(argv) => {
-            super::rex::split(&argv).map(|()| format!("opened thread {id} in a new Rex block"))
+            let label = label_in(&thread_dir(&opened, &id), &id);
+            super::rex::split(&argv).map(|()| format!("opened thread {label} in a new Rex block"))
         }
     }
 }

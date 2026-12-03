@@ -5,7 +5,7 @@ use super::open::OpenSession;
 use super::send_it::{run, Shown};
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::open::prepare_open;
-use crate::chat::thread::thread_workers;
+use crate::chat::thread::{label_in, thread_dir, thread_workers};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
@@ -395,6 +395,7 @@ fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
 fn open(host: &Host, opts: &OpenOpts) -> Result<String, String> {
     let (_, id) = prepare_open(&host.store_dir, opts)?;
     let key = SessionKey::Thread(id.clone());
+    let label = label_in(&thread_dir(&config_root(&host.store_dir), &id), &id);
     let resolved_opts = OpenOpts {
         name: id,
         new: opts.new,
@@ -408,7 +409,7 @@ fn open(host: &Host, opts: &OpenOpts) -> Result<String, String> {
     let effects = step(&host.supervisor, Input::Open(key.clone()))?;
     permit_open(&effects)?;
     match drive(host, effects).map_err(|e| e.to_string()) {
-        Ok(()) => Ok(format!("{key} is open")),
+        Ok(()) => Ok(format!("thread {label} is open")),
         Err(message) => {
             step(&host.supervisor, Input::Closed(key))?;
             Err(message)
