@@ -1,7 +1,7 @@
 use super::{
     alloc, claim_closed, config_root, ensure, label_in, read_meta, thread_dir, write_meta,
 };
-use ralph_core::chat_thread::{open_check, Accepts, FindError, RowState, ThreadId};
+use ralph_core::chat_thread::{open_check, Accepts, FindError, RowState, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_auto::{clear_closed, with_auto};
 use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_core::chat_thread_model::{build_model_args, with_model};
@@ -21,16 +21,16 @@ pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<(PathBuf, Th
                 })?;
                 id
             }
-            Err(FindError::Unknown(_)) => alloc::open_or_create(&main, &opts.name, true)?,
+            Err(FindError::Unknown(_)) => match find(&main, &opts.name, Accepts::PARKED) {
+                Ok(id) => return Err(parked_refusal(&label_in(&thread_dir(&main, &id), &id), &id)),
+                Err(FindError::Unknown(_)) => alloc::open_or_create(&main, &opts.name, true)?,
+                Err(e) => return Err(e.to_string()),
+            },
             Err(FindError::WrongState {
                 id,
                 label,
                 state: RowState::Parked,
-            }) => {
-                return Err(format!(
-                    "thread {label} is parked; `ralph thread revive {id}` opens it again. In main's chat, /thread revive {id} does it."
-                ));
-            }
+            }) => return Err(parked_refusal(&label, &id)),
             Err(e) => return Err(e.to_string()),
         }
     };
@@ -46,6 +46,12 @@ pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<(PathBuf, Th
         }
     }
     Ok((main, id))
+}
+
+fn parked_refusal(label: &ThreadLabel, id: &ThreadId) -> String {
+    format!(
+        "thread {label} is parked; `ralph thread revive {id}` opens it again. In main's chat, /thread revive {id} does it."
+    )
 }
 
 pub(super) fn launch_paths(
@@ -140,6 +146,15 @@ mod tests {
             refused.contains("/thread revive auth does it."),
             "{refused}"
         );
+    }
+
+    #[test]
+    fn opening_a_parked_thread_by_label_refuses_like_by_id() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = auth_work(root.path());
+        park_thread(root.path(), &auth, Vec::new).unwrap();
+        let by = |typed: &str| prepare_open(root.path(), &opts(typed, None)).map(|(_, id)| id);
+        assert_eq!(by("Auth work"), by("auth"));
     }
 
     fn stored(root: &Path, id: &ThreadId) -> ThreadMeta {
