@@ -1,7 +1,7 @@
 use super::{
     alloc, claim_closed, config_root, ensure, label_in, read_meta, thread_dir, write_meta,
 };
-use ralph_core::chat_thread::{open_check, Accepts, FindError, RowState, ThreadId, ThreadLabel};
+use ralph_core::chat_thread::{open_check, Accepts, FindError, RowState, ThreadId};
 use ralph_core::chat_thread_auto::{clear_closed, with_auto};
 use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_core::chat_thread_model::{build_model_args, with_model};
@@ -21,16 +21,12 @@ pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<(PathBuf, Th
                 })?;
                 id
             }
-            Err(FindError::Unknown(_)) => match find(&main, &opts.name, Accepts::PARKED) {
-                Ok(id) => return Err(parked_refusal(&label_in(&thread_dir(&main, &id), &id), &id)),
-                Err(FindError::Unknown(_)) => alloc::open_or_create(&main, &opts.name, true)?,
-                Err(e) => return Err(e.to_string()),
-            },
+            Err(FindError::Unknown(_)) => alloc::open_or_create(&main, &opts.name, false)?,
             Err(FindError::WrongState {
                 id,
                 label,
                 state: RowState::Parked,
-            }) => return Err(parked_refusal(&label, &id)),
+            }) => return Err(alloc::parked_refusal(&label, &id)),
             Err(e) => return Err(e.to_string()),
         }
     };
@@ -46,12 +42,6 @@ pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<(PathBuf, Th
         }
     }
     Ok((main, id))
-}
-
-fn parked_refusal(label: &ThreadLabel, id: &ThreadId) -> String {
-    format!(
-        "thread {label} is parked; `ralph thread revive {id}` opens it again. In main's chat, /thread revive {id} does it."
-    )
 }
 
 pub(super) fn launch_paths(
