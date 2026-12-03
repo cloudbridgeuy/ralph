@@ -1,5 +1,6 @@
+use crate::chat_thread::{ThreadId, ThreadLabel, THREAD_REPORT_PREFIX};
 use crate::program_status::{tmux_wrap, Kind, RexPane, State};
-use crate::worker::Report;
+use crate::worker::{Report, Sender};
 use serde::{Deserialize, Serialize};
 
 pub const PANE_FORMAT: &str = "#{pane_active} #{window_active} #{session_id}";
@@ -89,6 +90,7 @@ pub fn inbox_alert(
     focus: Focus,
     terminal: State,
     config: &AlertConfig,
+    label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
 ) -> Option<Alert> {
     let alert = match focus {
         Focus::Visible => false,
@@ -99,14 +101,21 @@ pub fn inbox_alert(
         config.terminal_status.is_some() && terminal == State::Blocked(Kind::Question);
     (alert && !terminal_owns && !fresh.is_empty() && config.enabled()).then(|| Alert {
         sound: config.sound,
-        notification: config.notification.then(|| notification_body(fresh)),
+        notification: config
+            .notification
+            .then(|| notification_body(fresh, label_of)),
     })
 }
 
-fn notification_body(fresh: &[&Report]) -> String {
+fn notification_body(fresh: &[&Report], label_of: &dyn Fn(&ThreadId) -> ThreadLabel) -> String {
     fresh
         .iter()
-        .map(|report| format!("{} {}", report.from, report.status))
+        .map(|report| match &report.from {
+            Sender::Thread(id) => {
+                format!("{THREAD_REPORT_PREFIX}{} {}", label_of(id), report.status)
+            }
+            from => format!("{from} {}", report.status),
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -238,9 +247,26 @@ mod tests {
                 &fresh,
                 Focus::Visible,
                 State::Idle,
-                &config(UnknownFocus::Alert)
+                &config(UnknownFocus::Alert),
+                &ThreadLabel::of
             ),
             None
+        );
+    }
+
+    #[test]
+    fn a_thread_notification_names_the_label() {
+        let id = ThreadId::parse("t4").unwrap();
+        let at = "2026-10-12T00:00:00Z".parse().unwrap();
+        let reports = [Report::thread_closed(&id, at, "closed".into())];
+        let fresh: Vec<&Report> = reports.iter().collect();
+        let config = config(UnknownFocus::Silent);
+        let alert = inbox_alert(&fresh, Focus::Hidden, State::Idle, &config, &|_| {
+            ThreadLabel::parse("Auth work").unwrap()
+        });
+        assert_eq!(
+            alert.unwrap().notification,
+            Some("thread:Auth work thread-closed".into())
         );
     }
 
@@ -253,7 +279,8 @@ mod tests {
                 &fresh,
                 Focus::Hidden,
                 State::Idle,
-                &config(UnknownFocus::Silent)
+                &config(UnknownFocus::Silent),
+                &ThreadLabel::of
             ),
             Some(Alert {
                 sound: true,
@@ -270,7 +297,8 @@ mod tests {
             &fresh,
             Focus::Unknown,
             State::Idle,
-            &config(UnknownFocus::Alert)
+            &config(UnknownFocus::Alert),
+            &ThreadLabel::of
         )
         .is_some());
         assert_eq!(
@@ -278,7 +306,8 @@ mod tests {
                 &fresh,
                 Focus::Unknown,
                 State::Idle,
-                &config(UnknownFocus::Silent)
+                &config(UnknownFocus::Silent),
+                &ThreadLabel::of
             ),
             None
         );
@@ -293,7 +322,13 @@ mod tests {
             ..config(UnknownFocus::Alert)
         };
         assert_eq!(
-            inbox_alert(&fresh, Focus::Hidden, State::Idle, &sound_only),
+            inbox_alert(
+                &fresh,
+                Focus::Hidden,
+                State::Idle,
+                &sound_only,
+                &ThreadLabel::of
+            ),
             Some(Alert {
                 sound: true,
                 notification: None
@@ -304,7 +339,13 @@ mod tests {
             ..config(UnknownFocus::Alert)
         };
         assert_eq!(
-            inbox_alert(&fresh, Focus::Hidden, State::Idle, &notification_only),
+            inbox_alert(
+                &fresh,
+                Focus::Hidden,
+                State::Idle,
+                &notification_only,
+                &ThreadLabel::of
+            ),
             Some(Alert {
                 sound: false,
                 notification: Some("a done".into())
@@ -315,7 +356,10 @@ mod tests {
             notification: false,
             ..config(UnknownFocus::Alert)
         };
-        assert_eq!(inbox_alert(&fresh, Focus::Hidden, State::Idle, &off), None);
+        assert_eq!(
+            inbox_alert(&fresh, Focus::Hidden, State::Idle, &off, &ThreadLabel::of),
+            None
+        );
     }
 
     #[test]
@@ -325,7 +369,8 @@ mod tests {
                 &[],
                 Focus::Hidden,
                 State::Idle,
-                &config(UnknownFocus::Alert)
+                &config(UnknownFocus::Alert),
+                &ThreadLabel::of
             ),
             None
         );
@@ -340,11 +385,23 @@ mod tests {
             ..config(UnknownFocus::Alert)
         };
         assert_eq!(
-            inbox_alert(&fresh, Focus::Hidden, State::Blocked(Kind::Question), &rex),
+            inbox_alert(
+                &fresh,
+                Focus::Hidden,
+                State::Blocked(Kind::Question),
+                &rex,
+                &ThreadLabel::of
+            ),
             None
         );
         assert_eq!(
-            inbox_alert(&fresh, Focus::Unknown, State::Blocked(Kind::Question), &rex),
+            inbox_alert(
+                &fresh,
+                Focus::Unknown,
+                State::Blocked(Kind::Question),
+                &rex,
+                &ThreadLabel::of
+            ),
             None
         );
     }
@@ -358,7 +415,7 @@ mod tests {
             ..config(UnknownFocus::Alert)
         };
         for terminal in [State::Working, State::Idle, State::Done] {
-            assert!(inbox_alert(&fresh, Focus::Hidden, terminal, &rex).is_some());
+            assert!(inbox_alert(&fresh, Focus::Hidden, terminal, &rex, &ThreadLabel::of).is_some());
         }
     }
 
@@ -370,7 +427,8 @@ mod tests {
             &fresh,
             Focus::Hidden,
             State::Blocked(Kind::Question),
-            &config(UnknownFocus::Alert)
+            &config(UnknownFocus::Alert),
+            &ThreadLabel::of
         )
         .is_some());
     }

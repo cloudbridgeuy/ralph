@@ -173,6 +173,7 @@ pub enum FindError {
     },
     WrongState {
         id: ThreadId,
+        label: ThreadLabel,
         state: RowState,
     },
 }
@@ -192,16 +193,16 @@ impl fmt::Display for FindError {
                     list.join(", ")
                 )
             }
-            FindError::WrongState { id, state } => match state {
+            FindError::WrongState { id, label, state } => match state {
                 RowState::Merged => write!(
                     f,
-                    "thread {id} is merged into main and stays read-only; `ralph chat --thread {id} history` still reads it."
+                    "thread {label} is merged into main and stays read-only; `ralph chat --thread {id} history` still reads it."
                 ),
                 RowState::Parked => write!(
                     f,
-                    "thread {id} is parked; `ralph thread revive {id}` opens it again."
+                    "thread {label} is parked; `ralph thread revive {id}` opens it again."
                 ),
-                RowState::Open => write!(f, "thread {id} is not parked."),
+                RowState::Open => write!(f, "thread {label} is not parked."),
             },
         }
     }
@@ -215,28 +216,40 @@ pub fn resolve(
     accepts: Accepts,
 ) -> Result<ThreadId, FindError> {
     if let Some(row) = rows.iter().find(|row| row.id.as_str() == typed.0) {
-        return if accepts.allows(row.state) {
-            Ok(row.id.clone())
-        } else {
-            Err(FindError::WrongState {
-                id: row.id.clone(),
-                state: row.state,
-            })
-        };
+        return row.accepted(accepts);
     }
-    let mut ids: Vec<ThreadId> = rows
+    let (mut named, others): (Vec<&ThreadRow>, Vec<&ThreadRow>) = rows
         .iter()
-        .filter(|row| accepts.allows(row.state) && row.label.as_str() == typed.0)
-        .map(|row| row.id.clone())
-        .collect();
-    ids.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-    match ids.as_slice() {
+        .filter(|row| row.label.as_str() == typed.0)
+        .partition(|row| accepts.allows(row.state));
+    if named.is_empty() {
+        named = others
+            .into_iter()
+            .filter(|row| row.state != RowState::Merged)
+            .collect();
+    }
+    named.sort_by(|a, b| a.id.sort_key().cmp(&b.id.sort_key()));
+    match named.as_slice() {
         [] => Err(FindError::Unknown(typed.clone())),
-        [_] => Ok(ids.remove(0)),
+        [row] => row.accepted(accepts),
         _ => Err(FindError::Ambiguous {
             typed: typed.clone(),
-            ids,
+            ids: named.iter().map(|row| row.id.clone()).collect(),
         }),
+    }
+}
+
+impl ThreadRow {
+    fn accepted(&self, accepts: Accepts) -> Result<ThreadId, FindError> {
+        if accepts.allows(self.state) {
+            Ok(self.id.clone())
+        } else {
+            Err(FindError::WrongState {
+                id: self.id.clone(),
+                label: self.label.clone(),
+                state: self.state,
+            })
+        }
     }
 }
 
@@ -406,11 +419,68 @@ mod tests {
         );
     }
 
+    fn refusal(typed: &str, rows: &[ThreadRow], accepts: Accepts) -> String {
+        resolve(&ThreadRef::parse(typed).unwrap(), rows, accepts)
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn merge_by_label_on_a_parked_thread_gives_the_parked_refusal() {
+        let r = [row("t1", "a", RowState::Parked)];
+        assert_eq!(
+            refusal("a", &r, Accepts::OPEN),
+            "thread a is parked; `ralph thread revive t1` opens it again."
+        );
+    }
+
+    #[test]
+    fn revive_by_label_on_an_open_thread_says_it_is_not_parked() {
+        assert_eq!(
+            refusal("a", &[open("t1", "a")], Accepts::PARKED),
+            "thread a is not parked."
+        );
+    }
+
+    #[test]
+    fn two_labels_in_another_state_ask_for_the_id() {
+        let r = [
+            row("t2", "a", RowState::Parked),
+            row("t1", "a", RowState::Parked),
+        ];
+        assert_eq!(
+            refusal("a", &r, Accepts::OPEN),
+            "2 threads are named 'a': t1, t2. Use the id."
+        );
+    }
+
     #[test]
     fn next_count_skips_folders_tombstones_and_counter() {
         assert_eq!(next_count(None, &[]), 1);
         assert_eq!(next_count(Some(5), &[id("t1"), id("t2")]), 5);
         assert_eq!(next_count(Some(2), &[id("t1"), id("t4"), id("auth")]), 5);
         assert_eq!(next_count(None, &[id("t1"), id("t3")]), 4);
+    }
+
+    #[test]
+    fn a_parked_refusal_names_the_label_and_hints_the_id() {
+        let err = find("auth", &[row("auth", "Auth work", RowState::Parked)]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "thread Auth work is parked; `ralph thread revive auth` opens it again."
+        );
+    }
+
+    #[test]
+    fn a_not_parked_refusal_names_the_label() {
+        let refused = resolve(
+            &ThreadRef::parse("auth").unwrap(),
+            &[row("auth", "Auth work", RowState::Open)],
+            Accepts::PARKED,
+        );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "thread Auth work is not parked."
+        );
     }
 }

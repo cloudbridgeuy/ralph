@@ -184,6 +184,7 @@ fn a_blocked_push_becomes_a_notice() {
     };
     let raised = on_frame(ServerMsg::Blocked {
         thread: Some(ThreadId::parse("side").unwrap()),
+        label: None,
         worker: "w1".into(),
         content: Some(content),
     });
@@ -193,10 +194,22 @@ fn a_blocked_push_becomes_a_notice() {
     );
     let settled = on_frame(ServerMsg::Blocked {
         thread: None,
+        label: None,
         worker: "w1".into(),
         content: None,
     });
     assert_eq!(settled, plain("w1 permission settled"));
+}
+
+#[test]
+fn a_blocked_line_prefers_the_label() {
+    let pushed = on_frame(ServerMsg::Blocked {
+        thread: Some(ThreadId::parse("t4").unwrap()),
+        label: Some(ralph_core::chat_thread::ThreadLabel::parse("Auth work").unwrap()),
+        worker: "w1".into(),
+        content: None,
+    });
+    assert_eq!(pushed, plain("Auth work/w1 permission settled"));
 }
 
 #[test]

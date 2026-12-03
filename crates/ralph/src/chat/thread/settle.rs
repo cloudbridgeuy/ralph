@@ -8,7 +8,7 @@ use crate::cli::MERGE_TIMEOUT_SECS;
 use crate::{run_curator, Curator};
 use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_status::Listed;
-use ralph_core::chat_thread::{AutoMode, ThreadId};
+use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_auto::{
     clear_closed, close_answer, close_question, close_refusal, with_refusal, PendingClose, Refusal,
     RefusalReason,
@@ -74,17 +74,18 @@ pub(crate) fn settle_one(
     running_of: &impl Fn(&ThreadId) -> Vec<Listed>,
 ) -> String {
     let name = &close.name;
-    let answer = ask(&close_question(name, close.auto));
+    let label = label_in(&thread_dir(main, name), name);
+    let answer = ask(&close_question(&label, close.auto));
     if !close_answer(answer.as_deref()) {
         clear_mark(main, name);
-        return format!("thread {name} is kept.");
+        return format!("thread {label} is kept.");
     }
     let done = match close.auto {
-        AutoMode::Merge => merge(main, name, curate, running_of),
+        AutoMode::Merge => merge(main, name, &label, curate, running_of),
         AutoMode::Drop => drop_precheck(main, name, &running_of(name)).and_then(|()| {
             drop_thread(main, name, || running_of(name))
                 .map(|dropped| dropped.to_string())
-                .map_err(|refused| refused.line(&label_in(&thread_dir(main, name), name)))
+                .map_err(|refused| refused.line(&label))
         }),
     };
     done.unwrap_or_else(|reason| {
@@ -95,24 +96,24 @@ pub(crate) fn settle_one(
                 reason: RefusalReason::new(&reason),
             },
         );
-        close_refusal(name, close.auto, &reason)
+        close_refusal(&label, name, close.auto, &reason)
     })
 }
 
 fn merge(
     main: &Path,
     name: &ThreadId,
+    label: &ThreadLabel,
     curate: &mut impl FnMut(&ThreadId, &str) -> Result<String, String>,
     running_of: &impl Fn(&ThreadId) -> Vec<Listed>,
 ) -> Result<String, String> {
     merge_precheck(main, name, &running_of(name))?;
-    println!("{}", merging_notice(name));
-    let label = label_in(&thread_dir(main, name), name);
+    println!("{}", merging_notice(label));
     let message = merge_thread(main, name, || running_of(name), &mut |prompt: &str| {
         curate(name, prompt)
     })?;
-    let output = merge_posted_message(&label, &message);
-    record_cli_merge(main, name, &merge_line(name, false), &output);
+    let output = merge_posted_message(label, &message);
+    record_cli_merge(main, name, label, &merge_line(name, false), &output);
     Ok(output)
 }
 
@@ -306,6 +307,7 @@ mod tests {
             pending(&main),
             [PendingClose {
                 name: name("auth"),
+                label: ralph_core::chat_thread::ThreadLabel::of(&name("auth")),
                 auto: AutoMode::Drop
             }]
         );
@@ -452,5 +454,23 @@ mod tests {
         .unwrap_err();
         assert!(text.contains("has"), "{text}");
         names_label_only(&text);
+    }
+
+    #[test]
+    fn a_declined_close_asks_and_keeps_by_label() {
+        let (_root, main, _dir) = labelled(AutoMode::Merge);
+        let ran = run(&main, Some("n"), &[]);
+        assert_eq!(ran.asked, ["merge login-rework? [y/n]"]);
+        assert_eq!(ran.messages, ["thread login-rework is kept."]);
+    }
+
+    #[test]
+    fn a_refused_close_keeps_by_label_and_retries_by_id() {
+        let (_root, main, _dir) = labelled(AutoMode::Merge);
+        let said = run(&main, Some("y"), &["w1"]).messages.join("\n");
+        assert!(
+            said.contains("thread login-rework is kept; `ralph thread merge auth` retries it."),
+            "{said}"
+        );
     }
 }

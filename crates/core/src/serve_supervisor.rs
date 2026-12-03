@@ -1,7 +1,7 @@
 use crate::chat_process::SessionKey;
 use crate::chat_thread::{AutoMode, ThreadId};
 use crate::chat_thread_cmd::ThreadOp;
-use crate::serve_close::{CloseId, Closes, Consent, Offer};
+use crate::serve_close::{CloseId, Closes, Consent, Offer, SessionRefusal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -41,6 +41,7 @@ pub enum Effect {
     Open(SessionKey),
     Answer { proto: u32 },
     Refuse(String),
+    RefuseSession(SessionKey, SessionRefusal),
     Run(SessionKey),
     RunThread(ThreadOp<ThreadId>),
     Cancel(SessionKey),
@@ -49,6 +50,10 @@ pub enum Effect {
     GateClose(ThreadId),
     Offer(Offer),
     Settle(Offer, Consent),
+}
+
+fn refused(key: SessionKey, refusal: SessionRefusal) -> Vec<Effect> {
+    vec![Effect::RefuseSession(key, refusal)]
 }
 
 pub struct Supervisor {
@@ -97,38 +102,34 @@ impl Supervisor {
             (Phase::Running, Input::Send(SessionKey::Thread(name)))
                 if self.closes.closing(&name) =>
             {
-                vec![Effect::Refuse(format!("thread {name} is closing"))]
+                refused(SessionKey::Thread(name), SessionRefusal::Closing)
             }
             (Phase::Running, Input::Send(key)) if self.busy.contains(&key) => {
-                vec![Effect::Refuse(format!("{key} is busy"))]
+                refused(key, SessionRefusal::Busy)
             }
             (Phase::Running, Input::Send(key)) if self.open.contains(&key) => {
                 self.busy.push(key.clone());
                 vec![Effect::Run(key)]
             }
-            (Phase::Running, Input::Send(key)) => {
-                vec![Effect::Refuse(format!("{key} is not open"))]
-            }
+            (Phase::Running, Input::Send(key)) => refused(key, SessionRefusal::NotOpen),
             (_, Input::Send(_)) => vec![Effect::Refuse("ralph serve is shutting down".to_string())],
             (Phase::Running, Input::Cancel(key)) if self.busy.contains(&key) => {
                 vec![Effect::Cancel(key)]
             }
             (Phase::Running, Input::Cancel(key)) if self.open.contains(&key) => {
-                vec![Effect::Refuse(format!("{key} is not running a turn"))]
+                refused(key, SessionRefusal::NotRunning)
             }
-            (Phase::Running, Input::Cancel(key)) => {
-                vec![Effect::Refuse(format!("{key} is not open"))]
-            }
+            (Phase::Running, Input::Cancel(key)) => refused(key, SessionRefusal::NotOpen),
             (_, Input::Cancel(_)) => {
                 vec![Effect::Refuse("ralph serve is shutting down".to_string())]
             }
             (Phase::Running, Input::Open(SessionKey::Thread(name)))
                 if self.closes.withdraw(&name).is_err() =>
             {
-                vec![Effect::Refuse(format!("thread {name} is closing"))]
+                refused(SessionKey::Thread(name), SessionRefusal::Closing)
             }
             (Phase::Running, Input::Open(key)) if self.open.contains(&key) => {
-                vec![Effect::Refuse(format!("{key} is already open"))]
+                refused(key, SessionRefusal::AlreadyOpen)
             }
             (Phase::Running, Input::Open(key)) => {
                 self.open.push(key.clone());
@@ -138,13 +139,12 @@ impl Supervisor {
             (Phase::Running, Input::Thread(op))
                 if named(&op).is_some_and(|name| self.closes.withdraw(name).is_err()) =>
             {
-                let name = named(&op).map(ToString::to_string).unwrap_or_default();
-                vec![Effect::Refuse(format!("thread {name} is closing"))]
+                named(&op)
+                    .map(|name| refused(SessionKey::Thread(name.clone()), SessionRefusal::Closing))
+                    .unwrap_or_default()
             }
             (Phase::Running, Input::Thread(op)) => match claimed_by(&op) {
-                Some(key) if self.busy.contains(&key) => {
-                    vec![Effect::Refuse(format!("{key} is busy"))]
-                }
+                Some(key) if self.busy.contains(&key) => refused(key, SessionRefusal::Busy),
                 Some(key) if self.open.contains(&key) => {
                     vec![Effect::Close(key), Effect::RunThread(op)]
                 }
@@ -183,14 +183,14 @@ impl Supervisor {
             (Phase::Running, Input::CloseThread(name)) => {
                 let key = SessionKey::Thread(name.clone());
                 if !self.open.contains(&key) {
-                    return vec![Effect::Refuse(format!("{key} is not open"))];
+                    return refused(key, SessionRefusal::NotOpen);
                 }
                 if self.busy.contains(&key) {
-                    return vec![Effect::Refuse(format!("{key} is busy"))];
+                    return refused(key, SessionRefusal::Busy);
                 }
                 match self.closes.reserve(&name) {
                     Ok(()) => vec![Effect::GateClose(name)],
-                    Err(refusal) => vec![Effect::Refuse(refusal)],
+                    Err(refusal) => refused(key, refusal),
                 }
             }
             (_, Input::CloseThread(_)) => {
@@ -213,7 +213,7 @@ impl Supervisor {
             (Phase::Running, Input::Consent { name, id, consent }) => {
                 match self.closes.consent(&name, id) {
                     Ok(offer) => vec![Effect::Settle(offer, consent)],
-                    Err(refusal) => vec![Effect::Refuse(refusal)],
+                    Err(refusal) => refused(SessionKey::Thread(name), refusal),
                 }
             }
             (_, Input::Consent { .. }) => {
@@ -317,7 +317,7 @@ mod tests {
         let key = SessionKey::Thread(ThreadId::parse("side").unwrap());
         assert_eq!(
             sup.step(Input::Send(key)),
-            vec![Effect::Refuse("thread side is not open".to_string())]
+            refused(SessionKey::Thread(side()), SessionRefusal::NotOpen)
         );
     }
 
@@ -337,7 +337,7 @@ mod tests {
         sup.step(Input::Send(SessionKey::Main));
         assert_eq!(
             sup.step(Input::Send(SessionKey::Main)),
-            vec![Effect::Refuse("main is busy".to_string())]
+            refused(SessionKey::Main, SessionRefusal::Busy)
         );
     }
 
@@ -371,7 +371,7 @@ mod tests {
         ] {
             assert_eq!(
                 sup.step(Input::Thread(op)),
-                vec![Effect::Refuse("thread side is busy".to_string())]
+                refused(SessionKey::Thread(side()), SessionRefusal::Busy)
             );
         }
         let revive = ThreadOp::Revive(side());
@@ -391,7 +391,7 @@ mod tests {
         );
         assert_eq!(
             sup.step(Input::Open(key)),
-            vec![Effect::Refuse("thread side is already open".to_string())]
+            refused(SessionKey::Thread(side()), SessionRefusal::AlreadyOpen)
         );
     }
 
@@ -483,11 +483,11 @@ mod tests {
         let (mut sup, _) = Supervisor::start();
         assert_eq!(
             sup.step(Input::Cancel(SessionKey::Main)),
-            vec![Effect::Refuse("main is not running a turn".to_string())]
+            refused(SessionKey::Main, SessionRefusal::NotRunning)
         );
         assert_eq!(
             sup.step(Input::Cancel(SessionKey::Thread(side()))),
-            vec![Effect::Refuse("thread side is not open".to_string())]
+            refused(SessionKey::Thread(side()), SessionRefusal::NotOpen)
         );
     }
 
@@ -510,7 +510,7 @@ mod tests {
     }
 
     fn closing_refusal() -> Vec<Effect> {
-        vec![Effect::Refuse("thread side is closing".to_string())]
+        refused(SessionKey::Thread(side()), SessionRefusal::Closing)
     }
 
     fn offered(sup: &mut Supervisor) -> Offer {
@@ -562,7 +562,7 @@ mod tests {
         );
         assert!(matches!(
             sup.step(consent(&offer, Consent::Yes)).as_slice(),
-            [Effect::Refuse(_)]
+            [Effect::RefuseSession(..)]
         ));
         assert_eq!(
             sup.step(Input::Send(SessionKey::Thread(side()))),
@@ -571,7 +571,7 @@ mod tests {
         sup.step(Input::Settled(side()));
         assert!(matches!(
             sup.step(consent(&offer, Consent::Yes)).as_slice(),
-            [Effect::Refuse(_)]
+            [Effect::RefuseSession(..)]
         ));
     }
 
@@ -584,7 +584,7 @@ mod tests {
         assert_ne!(stale.id, fresh.id);
         assert!(matches!(
             sup.step(consent(&stale, Consent::Yes)).as_slice(),
-            [Effect::Refuse(_)]
+            [Effect::RefuseSession(..)]
         ));
         assert_eq!(
             sup.step(consent(&fresh, Consent::No)),
@@ -600,7 +600,7 @@ mod tests {
         assert_eq!(sup.step(Input::Open(key.clone())), vec![Effect::Open(key)]);
         assert!(matches!(
             sup.step(consent(&offer, Consent::Yes)).as_slice(),
-            [Effect::Refuse(_)]
+            [Effect::RefuseSession(..)]
         ));
     }
 
@@ -615,7 +615,7 @@ mod tests {
         );
         assert!(matches!(
             sup.step(consent(&offer, Consent::Yes)).as_slice(),
-            [Effect::Refuse(_)]
+            [Effect::RefuseSession(..)]
         ));
     }
 
@@ -624,14 +624,14 @@ mod tests {
         let (mut sup, _) = Supervisor::start();
         assert_eq!(
             sup.step(Input::CloseThread(side())),
-            vec![Effect::Refuse("thread side is not open".to_string())]
+            refused(SessionKey::Thread(side()), SessionRefusal::NotOpen)
         );
         let key = SessionKey::Thread(side());
         sup.step(Input::Open(key.clone()));
         sup.step(Input::Send(key));
         assert_eq!(
             sup.step(Input::CloseThread(side())),
-            vec![Effect::Refuse("thread side is busy".to_string())]
+            refused(SessionKey::Thread(side()), SessionRefusal::Busy)
         );
     }
 

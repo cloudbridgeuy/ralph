@@ -1,23 +1,17 @@
-use crate::chat::prompt::screen_columns;
-use crate::chat::thread_cmd::{merge_line, record_cli_merge};
-use crate::cli::{ThreadArgs, ThreadCommand, MERGE_TIMEOUT_SECS};
-use crate::{run_curator, Curator};
 use chrono::{DateTime, Utc};
 use ralph_core::chat::VIEW_LINES;
-use ralph_core::chat_memory::{view, CallSite, Entry, Tree};
-use ralph_core::chat_status::{live_ids, Listed};
+use ralph_core::chat_memory::{view, Entry, Tree};
+use ralph_core::chat_status::Listed;
 pub use ralph_core::chat_thread::config_root;
 pub(super) use ralph_core::chat_thread::fork_of;
 use ralph_core::chat_thread::{
-    counted_owners, digest_with, drop_guard, drop_message, empty_list_message, guard_check,
-    label_item, merge_prompt_named, merged_check, merged_report, open_check, open_launch,
-    pull_message, revive_check, unreadable_thread_line, view_block, view_report, DropRefused,
-    Guarded, Live, Merged, OpenLaunch, OpenSpawn, Parked, ThreadId, ThreadLabel, ThreadMeta,
-    THREAD_FILE, VIEW_BLOCK_LINES,
+    counted_owners, digest_with, drop_guard, drop_message, guard_check, label_item,
+    merge_prompt_named, merged_check, merged_report, open_check, open_launch, pull_message,
+    revive_check, unreadable_thread_line, view_block, view_report, DropRefused, Guarded, Live,
+    Merged, OpenLaunch, OpenSpawn, Parked, ThreadId, ThreadLabel, ThreadMeta, THREAD_FILE,
+    VIEW_BLOCK_LINES,
 };
-use ralph_core::chat_thread_cmd::{
-    merge_posted_message, parked_message, revived_message, view_posted_message, OpenOpts,
-};
+use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_core::schedule_request::SCHEDULE_DIR;
 use ralph_core::watch_store::WATCHES_DIR;
 use ralph_core::worker::{chat_message, Report};
@@ -36,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod alloc;
 pub(crate) mod close;
+mod command;
 pub(crate) use close::label_in;
 mod graph;
 pub(super) mod landing;
@@ -43,93 +38,9 @@ mod list;
 pub(crate) mod open;
 pub(crate) mod settle;
 mod tombstone;
+pub use command::run;
 pub use list::rows;
 pub(super) use list::{default_listing, listing};
-
-pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
-    let main = super::store_dir(args.store)?;
-    match args.command {
-        ThreadCommand::Ls => {
-            let rows = rows(&main, &|name| live_ids(&thread_workers(&main, name)).len())?;
-            let empty = empty_list_message(&main);
-            println!("{}", default_listing(&rows, screen_columns(), &empty));
-        }
-        ThreadCommand::Drop { name } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::OPEN_OR_PARKED,
-            )?;
-            let dropped = drop_thread(&main, &id, || thread_workers(&main, &id))
-                .map_err(|refused| refused.line(&label_in(&thread_dir(&main, &id), &id)))?;
-            println!("{dropped}");
-        }
-        ThreadCommand::Merge { name, view: true } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::OPEN,
-            )?;
-            let message = view_thread(&main, &id, || thread_workers(&main, &id))?;
-            let output = view_posted_message(&id, &message);
-            println!("{output}");
-            record_cli_merge(&main, &id, &merge_line(&id, true), &output);
-        }
-        ThreadCommand::Merge { name, view: false } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::OPEN,
-            )?;
-            ralph_server::config::set_store_layer(&main);
-            let dir = thread_dir(&main, &id);
-            let label = label_in(&dir, &id);
-            let curator = Curator {
-                kind: CallSite::Merge,
-                store: &dir,
-                run: None,
-                timeout: MERGE_TIMEOUT_SECS,
-            };
-            let message = merge_thread(
-                &main,
-                &id,
-                || thread_workers(&main, &id),
-                &mut |prompt: &str| run_curator(prompt, &curator),
-            )?;
-            let output = merge_posted_message(&label, &message);
-            println!("{output}");
-            record_cli_merge(&main, &id, &merge_line(&id, false), &output);
-        }
-        ThreadCommand::Park { name } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::OPEN,
-            )?;
-            park_thread(&main, &id, || thread_workers(&main, &id))?;
-            println!("{}", parked_message(&id));
-        }
-        ThreadCommand::Revive { name } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::PARKED,
-            )?;
-            revive_thread(&main, &id)?;
-            println!("{}", revived_message(&id));
-        }
-        ThreadCommand::Log => graph::print_log(&main, screen_columns())?,
-        ThreadCommand::Pull { name } => {
-            let id = ralph_server::chat::thread::find(
-                &main,
-                &name,
-                ralph_core::chat_thread::Accepts::OPEN,
-            )?;
-            println!("{}", pull_thread(&main, &id)?);
-        }
-    }
-    Ok(())
-}
 
 pub(crate) fn thread_workers(main: &Path, name: &ThreadId) -> Vec<Listed> {
     running_workers(&canonical_store(thread_dir(main, name)))
@@ -197,7 +108,8 @@ pub fn view_thread(
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<String, String> {
     merge_with(main, name, running_of, |meta, entries, tree, at| {
-        let block = view_block(name, meta.base, &view(entries, tree, VIEW_BLOCK_LINES))?;
+        let lines = view(entries, tree, VIEW_BLOCK_LINES);
+        let block = view_block(name, &meta.label(name), meta.base, &lines)?;
         Ok(view_report(name, &block, at))
     })
 }
@@ -217,7 +129,8 @@ fn merge_with(
         Guarded::Merge,
         thread_facts(&dir, &running_of()).live(),
     )?;
-    let failed = |e: io::Error| format!("could not merge thread {name}: {e}");
+    let label = meta.label(name);
+    let failed = |e: io::Error| format!("could not merge thread {label}: {e}");
     let (entries, tree) = Store::new(dir.clone()).load().map_err(failed)?;
     let now = Utc::now();
     let report = report(&meta, &entries, &tree, now)?;
@@ -315,10 +228,9 @@ pub(crate) fn claim_closed(dir: &Path, name: &ThreadId) -> Result<ChatClaim, Str
 
 pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     let (main, id) = open::prepare_open(store, opts)?;
-    let (exe, cwd) = match (std::env::current_exe(), std::env::current_dir()) {
-        (Ok(exe), Ok(cwd)) => (exe, cwd),
-        (Err(e), _) | (_, Err(e)) => return Err(format!("could not open thread {id}: {e}")),
-    };
+    let (exe, cwd) =
+        open::launch_paths(&main, &id, std::env::current_exe(), std::env::current_dir())?;
+    let label = label_in(&thread_dir(&main, &id), &id);
     let (exe, main, cwd) = (
         exe.to_string_lossy(),
         main.to_string_lossy(),
@@ -328,6 +240,7 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     let config_dir = std::env::var("RALPH_CONFIG_DIR").ok();
     let spawn = OpenSpawn {
         name: &id,
+        label: &label,
         exe: &exe,
         main: &main,
         cwd: &cwd,
@@ -337,7 +250,7 @@ pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     match open_launch(spawn) {
         OpenLaunch::Manual(text) => Ok(text),
         OpenLaunch::Rex(argv) => {
-            super::rex::split(&argv).map(|()| format!("opened thread {id} in a new Rex block"))
+            super::rex::split(&argv).map(|()| format!("opened thread {label} in a new Rex block"))
         }
     }
 }
@@ -392,8 +305,9 @@ pub fn park_thread(
     let parked = Some(Parked {
         at: chrono::Utc::now().to_rfc3339(),
     });
+    let label = meta.label(name);
     write_meta(&dir, &ThreadMeta { parked, ..meta })
-        .map_err(|e| format!("could not park thread {name}: {e}"))
+        .map_err(|e| format!("could not park thread {label}: {e}"))
 }
 
 pub fn revive_thread(main: &Path, name: &ThreadId) -> Result<(), String> {
@@ -401,6 +315,7 @@ pub fn revive_thread(main: &Path, name: &ThreadId) -> Result<(), String> {
     let meta = known_meta(&dir, name)?;
     revive_check(name, &meta)?;
     let _claim = claim_closed(&dir, name)?;
+    let label = meta.label(name);
     write_meta(
         &dir,
         &ThreadMeta {
@@ -408,7 +323,7 @@ pub fn revive_thread(main: &Path, name: &ThreadId) -> Result<(), String> {
             ..meta
         },
     )
-    .map_err(|e| format!("could not revive thread {name}: {e}"))
+    .map_err(|e| format!("could not revive thread {label}: {e}"))
 }
 
 pub fn pull_thread(main: &Path, name: &ThreadId) -> Result<String, String> {
@@ -416,9 +331,10 @@ pub fn pull_thread(main: &Path, name: &ThreadId) -> Result<String, String> {
     let meta = known_meta(&dir, name)?;
     merged_check(name, &meta)?;
     let _claim = claim_closed(&dir, name)?;
-    let failed = |e: io::Error| format!("could not pull thread {name}: {e}");
+    let label = meta.label(name);
+    let failed = |e: io::Error| format!("could not pull thread {label}: {e}");
     let end = Store::new(main.to_path_buf()).log_len().map_err(failed)?;
-    let message = pull_message(name, meta.base, end);
+    let message = pull_message(&label, meta.base, end);
     if end != meta.base {
         write_meta(&dir, &ThreadMeta { base: end, ..meta }).map_err(failed)?;
     }

@@ -368,8 +368,8 @@ impl TerminalLoop<'_> {
         line: &str,
         record: &CommandRecord,
     ) -> Result<Flow, Box<dyn Error>> {
-        let merged = thread_cmd::merging(&op);
         let main = thread::config_root(self.store_dir);
+        let target = thread_cmd::merge_target(&main, &op);
         let ran = op.and_then(|op| {
             let env = thread_cmd::ThreadEnv {
                 store_dir: self.store_dir,
@@ -388,7 +388,7 @@ impl TerminalLoop<'_> {
             Ok(text) => {
                 println!("{text}");
                 let id = self.note(record, &text);
-                thread_cmd::land(&main, merged, id);
+                thread_cmd::land(&main, target, id);
                 self.session.refresh();
                 self.queue_next();
             }

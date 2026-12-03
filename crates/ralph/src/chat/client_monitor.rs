@@ -1,9 +1,11 @@
 use crate::chat::term_status::TermStatus;
+use crate::chat::thread::{label_in, thread_dir};
 use crate::inbox_alert;
 use crate::signal;
 use ralph_core::chat_input::{input_lost_at_prompt, InputWatch};
 use ralph_core::chat_keepalive::lock_wait_continues;
 use ralph_core::chat_send_it::{blocked_alert, blocked_report};
+use ralph_core::chat_thread::config_root;
 use ralph_core::inbox_alert::{inbox_alert, AlertConfig};
 use ralph_core::worker::{Report, HANDOFF_POLL};
 use ralph_server::chat::backend::ChatSession;
@@ -37,7 +39,12 @@ pub(super) fn client_sink(
             }
             let terminal = monitor.terminal_report(unread).state;
             let fresh: Vec<&Report> = fresh.iter().collect();
-            if let Some(alert) = inbox_alert(&fresh, inbox_alert::focus(), terminal, &alert) {
+            if let Some(alert) =
+                inbox_alert(&fresh, inbox_alert::focus(), terminal, &alert, &|id| {
+                    let main = config_root(&monitor.store_dir);
+                    label_in(&thread_dir(&main, id), id)
+                })
+            {
                 inbox_alert::deliver(&alert);
             }
         }

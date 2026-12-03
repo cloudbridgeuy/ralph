@@ -1,6 +1,7 @@
 use super::{thread_dir, write_meta};
 use ralph_core::chat_thread::{
-    next_count, Accepts, FindError, ThreadId, ThreadLabel, ThreadMeta, ThreadRef, THREADS_DIR,
+    next_count, Accepts, FindError, RowState, ThreadId, ThreadLabel, ThreadMeta, ThreadRef,
+    THREADS_DIR,
 };
 use ralph_core::chat_thread_log::{parse_tombstones, DROPPED_FILE};
 use ralph_server::chat::memory::Store;
@@ -17,7 +18,7 @@ pub fn open_or_create(main: &Path, typed: &ThreadRef, new: bool) -> Result<Threa
         match find(main, typed, Accepts::OPEN) {
             Ok(id) => return Ok(id),
             Err(FindError::Unknown(_)) => {}
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(open_refusal(&e)),
         }
     }
     let failed = |e: io::Error| format!("could not open thread {typed}: {e}");
@@ -33,6 +34,17 @@ pub fn open_or_create(main: &Path, typed: &ThreadRef, new: bool) -> Result<Threa
         refused: None,
     };
     create(main, &typed.to_label(), meta).map_err(failed)
+}
+
+fn open_refusal(refused: &FindError) -> String {
+    match refused {
+        FindError::WrongState {
+            id,
+            state: RowState::Parked,
+            ..
+        } => format!("{refused} In main's chat, /thread revive {id} does it."),
+        _ => refused.to_string(),
+    }
 }
 
 pub fn create(main: &Path, label: &ThreadLabel, mut meta: ThreadMeta) -> io::Result<ThreadId> {
@@ -171,6 +183,32 @@ mod tests {
         let t2 = open_or_create(&main, &name, true).unwrap();
         assert_eq!((t1.as_str(), t2.as_str()), ("t1", "t2"));
         assert!(open_or_create(&main, &name, false).is_err());
+    }
+
+    #[test]
+    fn a_parked_name_refuses_instead_of_making_a_second_thread() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("chat");
+        let name = ThreadRef::parse("auth fix").unwrap();
+        let park = |id: &ThreadId| {
+            let dir = thread_dir(&main, id);
+            let mut stored = read_meta(&dir).unwrap();
+            stored.parked = Some(ralph_core::chat_thread::Parked {
+                at: "2026-01-02T00:00:00Z".to_string(),
+            });
+            write_meta(&dir, &stored).unwrap();
+        };
+        let open = || open_or_create(&main, &name, false).map(|id| id.as_str().to_string());
+        park(&open_or_create(&main, &name, false).unwrap());
+        assert_eq!(
+            open(),
+            Err("thread auth fix is parked; `ralph thread revive t1` opens it again. In main's chat, /thread revive t1 does it.".to_string())
+        );
+        park(&open_or_create(&main, &name, true).unwrap());
+        assert_eq!(
+            open(),
+            Err("2 threads are named 'auth fix': t1, t2. Use the id.".to_string())
+        );
     }
 
     #[test]

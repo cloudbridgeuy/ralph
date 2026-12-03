@@ -1,5 +1,6 @@
 use crate::chat_status::truncate_to_width;
 use crate::chat_thread::{AutoMode, ThreadId, ThreadMeta};
+use crate::chat_thread_id::ThreadLabel;
 use crate::worker::{Report, ReportKind, Sender};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -56,7 +57,7 @@ pub fn close_choice(
     }
 }
 
-pub fn thread_closed_notice(name: &ThreadId, auto: AutoMode) -> String {
+pub fn thread_closed_notice(name: &impl std::fmt::Display, auto: AutoMode) -> String {
     let suffix = match auto {
         AutoMode::Merge => THREAD_CLOSED_NOTICE.merge,
         AutoMode::Drop => THREAD_CLOSED_NOTICE.drop,
@@ -113,6 +114,7 @@ pub fn clear_closed(meta: &ThreadMeta) -> Option<ThreadMeta> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingClose {
     pub name: ThreadId,
+    pub label: ThreadLabel,
     pub auto: AutoMode,
 }
 
@@ -123,6 +125,7 @@ pub fn pending_closes(threads: &[(ThreadId, ThreadMeta)]) -> Vec<PendingClose> {
         .filter_map(|(name, meta)| {
             meta.auto.map(|auto| PendingClose {
                 name: name.clone(),
+                label: meta.label(name),
                 auto,
             })
         })
@@ -131,7 +134,7 @@ pub fn pending_closes(threads: &[(ThreadId, ThreadMeta)]) -> Vec<PendingClose> {
 
 pub fn close_footer(closes: &[PendingClose], width: usize) -> Option<String> {
     let first = closes.first()?;
-    let notice = thread_closed_notice(&first.name, first.auto);
+    let notice = thread_closed_notice(&first.label, first.auto);
     let line = match closes.len() {
         1 => notice,
         count => format!("{count} threads closed \u{b7} {notice}"),
@@ -174,9 +177,9 @@ pub fn split_close_reports(reports: Vec<Report>) -> (Vec<Report>, Vec<Report>) {
     reports.into_iter().partition(is_close_report)
 }
 
-pub fn close_refusal(name: &ThreadId, auto: AutoMode, reason: &str) -> String {
+pub fn close_refusal(label: &ThreadLabel, id: &ThreadId, auto: AutoMode, reason: &str) -> String {
     format!(
-        "{reason}\nthread {name} is kept; `ralph thread {} {name}` retries it.",
+        "{reason}\nthread {label} is kept; `ralph thread {} {id}` retries it.",
         verb(auto)
     )
 }
@@ -314,6 +317,7 @@ mod tests {
     fn pending(name: &str, auto: AutoMode) -> PendingClose {
         PendingClose {
             name: ThreadId::parse(name).unwrap(),
+            label: ThreadLabel::parse(name).unwrap(),
             auto,
         }
     }
@@ -327,6 +331,18 @@ mod tests {
         assert_eq!(
             close_footer(&[pending("auth", AutoMode::Drop)], 200).unwrap(),
             "auth closed \u{b7} Enter to drop or keep it"
+        );
+    }
+
+    #[test]
+    fn the_closed_footer_names_the_label() {
+        let close = PendingClose {
+            label: ThreadLabel::parse("Auth work").unwrap(),
+            ..pending("t4", AutoMode::Merge)
+        };
+        assert_eq!(
+            close_footer(&[close], 200).unwrap(),
+            "Auth work closed \u{b7} Enter to merge or keep it"
         );
     }
 
@@ -439,10 +455,12 @@ mod tests {
             pending_closes(&threads),
             vec![
                 PendingClose {
+                    label: ThreadLabel::of(&side),
                     name: side,
                     auto: AutoMode::Drop
                 },
                 PendingClose {
+                    label: ThreadLabel::of(&other),
                     name: other,
                     auto: AutoMode::Merge
                 },
@@ -491,10 +509,20 @@ mod tests {
 
     #[test]
     fn a_refusal_names_the_reason_and_the_manual_command() {
-        let merge = close_refusal(&name(), AutoMode::Merge, "thread side is in use");
+        let merge = close_refusal(
+            &ThreadLabel::of(&name()),
+            &name(),
+            AutoMode::Merge,
+            "thread side is in use",
+        );
         assert!(merge.contains("thread side is in use"), "{merge}");
         assert!(merge.contains("ralph thread merge side"), "{merge}");
-        let drop = close_refusal(&name(), AutoMode::Drop, "no thread side");
+        let drop = close_refusal(
+            &ThreadLabel::of(&name()),
+            &name(),
+            AutoMode::Drop,
+            "no thread side",
+        );
         assert!(drop.contains("ralph thread drop side"), "{drop}");
     }
 

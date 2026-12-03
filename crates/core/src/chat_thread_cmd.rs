@@ -379,24 +379,24 @@ fn one_name(sub: &str, words: &[&str], usage: &str) -> Result<ThreadRef, String>
     }
 }
 
-pub fn view_posted_message(name: &ThreadId, report: &str) -> String {
-    format!("posted thread {name}'s memory view to main's log.\n{report}")
+pub fn view_posted_message(label: &ThreadLabel, report: &str) -> String {
+    format!("posted thread {label}'s memory view to main's log.\n{report}")
 }
 
 pub fn merge_posted_message(name: &ThreadLabel, digest: &str) -> String {
     format!("merged thread {name}; the digest is in main's log\n{digest}")
 }
 
-pub fn parked_message(name: &ThreadId) -> String {
-    format!("parked thread {name}; `ralph thread revive {name}` opens it again")
+pub fn parked_message(label: &ThreadLabel, id: &ThreadId) -> String {
+    format!("parked thread {label}; `ralph thread revive {id}` opens it again")
 }
 
-pub fn revived_message(name: &ThreadId) -> String {
-    format!("revived thread {name}")
+pub fn revived_message(label: &ThreadLabel) -> String {
+    format!("revived thread {label}")
 }
 
-pub fn drop_question(name: &ThreadId) -> String {
-    format!("Drop thread {name}? This deletes its folder and cannot be undone. [y/n] ")
+pub fn drop_question(label: &ThreadLabel) -> String {
+    format!("Drop thread {label}? This deletes its folder and cannot be undone. [y/n] ")
 }
 
 pub fn drop_answer(answer: Option<bool>) -> Result<bool, String> {
@@ -422,13 +422,13 @@ pub fn is_cell_command(line: &str) -> bool {
     Command::Thread.args(line).is_some()
 }
 
-pub fn merging_notice(name: &ThreadId) -> String {
-    format!("merging {name} (one paid curator call, up to 3 if the digest is refused)...")
+pub fn merging_notice(label: &ThreadLabel) -> String {
+    format!("merging {label} (one paid curator call, up to 3 if the digest is refused)...")
 }
 
-pub fn merge_question(name: &ThreadId) -> String {
+pub fn merge_question(label: &ThreadLabel) -> String {
     format!(
-        "Merge thread {name} into main? This makes one paid curator call, and up to 3 if the digest is refused. [y/n] "
+        "Merge thread {label} into main? This makes one paid curator call, and up to 3 if the digest is refused. [y/n] "
     )
 }
 
@@ -741,7 +741,7 @@ mod tests {
 
     #[test]
     fn the_merge_question_names_the_thread_the_cost_and_the_answer_keys() {
-        let question = merge_question(&auth_id());
+        let question = merge_question(&ThreadLabel::of(&auth_id()));
         assert!(question.contains("auth"), "{question}");
         assert!(question.contains("curator"), "{question}");
         assert!(question.ends_with("[y/n] "), "{question}");
@@ -757,7 +757,7 @@ mod tests {
 
     #[test]
     fn the_drop_question_names_the_thread_and_that_it_cannot_be_undone() {
-        let question = drop_question(&auth_id());
+        let question = drop_question(&ThreadLabel::of(&auth_id()));
         assert!(question.contains("auth"), "{question}");
         assert!(question.contains("cannot be undone"), "{question}");
         assert!(question.ends_with("[y/n] "), "{question}");
@@ -765,13 +765,16 @@ mod tests {
 
     #[test]
     fn the_revived_message_names_the_thread() {
-        assert_eq!(revived_message(&auth_id()), "revived thread auth");
+        assert_eq!(
+            revived_message(&ThreadLabel::of(&auth_id())),
+            "revived thread auth"
+        );
     }
 
     #[test]
     fn the_view_posted_message_names_the_thread_and_keeps_the_report() {
         assert_eq!(
-            view_posted_message(&auth_id(), "[thread auth · view]\nblock"),
+            view_posted_message(&ThreadLabel::of(&auth_id()), "[thread auth · view]\nblock"),
             "posted thread auth's memory view to main's log.\n[thread auth · view]\nblock"
         );
     }
@@ -787,14 +790,14 @@ mod tests {
     #[test]
     fn the_parked_message_names_the_thread_and_the_way_back() {
         assert_eq!(
-            parked_message(&auth_id()),
+            parked_message(&ThreadLabel::of(&auth_id()), &auth_id()),
             "parked thread auth; `ralph thread revive auth` opens it again"
         );
     }
 
     #[test]
     fn the_merging_notice_names_the_thread_and_the_retry_cost() {
-        let notice = merging_notice(&auth_id());
+        let notice = merging_notice(&ThreadLabel::of(&auth_id()));
         assert!(notice.contains("auth"), "{notice}");
         assert!(
             notice.contains("up to 3 if the digest is refused"),

@@ -8,7 +8,7 @@ mod send_it;
 mod sink;
 
 use crate::chat::thread::open::model_args;
-use crate::chat::thread::{claim_closed, config_root, thread_dir};
+use crate::chat::thread::{claim_closed, config_root, label_in, thread_dir};
 use crate::chat::STORE_ENV;
 use crate::cli::ServeArgs;
 use crate::program_resume::Resumer;
@@ -33,7 +33,7 @@ use ralph_server::wire::store::default_runtime_root;
 use ralph_server::workers::canonical_store;
 use std::collections::VecDeque;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -93,14 +93,16 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         if polled.elapsed() >= BLOCKED_POLL {
             polled = Instant::now();
             let now = read_blocked(&host.sessions.stores());
-            blocked_pushes(&seen, &now)
-                .iter()
-                .for_each(|push| host.clients.push(push));
+            blocked_pushes(&seen, &now, &|id| {
+                label_in(&thread_dir(&config_root(&host.store_dir), id), id)
+            })
+            .iter()
+            .for_each(|push| host.clients.push(push));
             seen = now;
         }
         if signal::is_terminated() || host.stop.load(Ordering::SeqCst) {
             let since = draining_since.get_or_insert_with(Instant::now);
-            let effects = step(&host.supervisor, Input::Stop)?;
+            let effects = step(&host.supervisor, &config_root(&host.store_dir), Input::Stop)?;
             for effect in effects {
                 if matches!(effect, Effect::Close(_)) {
                     let host = Arc::clone(&host);
@@ -149,11 +151,28 @@ fn drain_expired(elapsed: Duration, settling: bool) -> bool {
     !settling && elapsed > DRAIN_BOUND
 }
 
-fn step(supervisor: &Mutex<Supervisor>, input: Input) -> Result<Vec<Effect>, String> {
+fn step(supervisor: &Mutex<Supervisor>, main: &Path, input: Input) -> Result<Vec<Effect>, String> {
     supervisor
         .lock()
         .map(|mut supervisor| supervisor.step(input))
+        .map(|effects| {
+            effects
+                .into_iter()
+                .map(|effect| worded(main, effect))
+                .collect()
+        })
         .map_err(|_| POISONED.to_string())
+}
+
+fn worded(main: &Path, effect: Effect) -> Effect {
+    match effect {
+        Effect::RefuseSession(SessionKey::Thread(id), refusal) => {
+            let label = label_in(&thread_dir(main, &id), &id);
+            Effect::Refuse(refusal.line(&format!("thread {label}")))
+        }
+        Effect::RefuseSession(key, refusal) => Effect::Refuse(refusal.line(&key)),
+        effect => effect,
+    }
 }
 
 fn drive(host: &Host, effects: Vec<Effect>) -> Result<(), Box<dyn std::error::Error>> {
@@ -185,7 +204,11 @@ fn drive(host: &Host, effects: Vec<Effect>) -> Result<(), Box<dyn std::error::Er
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .take();
                 }
-                queue.extend(step(&host.supervisor, Input::Closed(key))?);
+                queue.extend(step(
+                    &host.supervisor,
+                    &config_root(&host.store_dir),
+                    Input::Closed(key),
+                )?);
             }
             Effect::Cancel(key) => {
                 if let Some(open) = host.sessions.get(&key) {

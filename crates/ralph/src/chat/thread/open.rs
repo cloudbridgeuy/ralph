@@ -1,39 +1,25 @@
-use super::{alloc, claim_closed, config_root, ensure, read_meta, thread_dir, write_meta};
-use ralph_core::chat_thread::{open_check, Accepts, FindError, RowState, ThreadId};
+use super::{
+    alloc, claim_closed, config_root, ensure, label_in, read_meta, thread_dir, write_meta,
+};
+use ralph_core::chat_thread::{open_check, ThreadId};
 use ralph_core::chat_thread_auto::{clear_closed, with_auto};
 use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_core::chat_thread_model::{build_model_args, with_model};
-use ralph_server::chat::thread::find;
 use std::io;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<(PathBuf, ThreadId), String> {
     let main = config_root(store);
-    let id = if opts.new {
-        alloc::open_or_create(&main, &opts.name, true)?
-    } else {
-        match find(&main, &opts.name, Accepts::OPEN) {
-            Ok(id) => {
-                claim_closed(&thread_dir(&main, &id), &id).map_err(|e| {
-                    format!("{e} Once it is closed, /thread switch {id} moves this chat there.")
-                })?;
-                id
-            }
-            Err(FindError::Unknown(_)) => alloc::open_or_create(&main, &opts.name, true)?,
-            Err(FindError::WrongState {
-                id,
-                state: RowState::Parked,
-            }) => {
-                return Err(format!(
-                    "thread {id} is parked; `ralph thread revive {id}` opens it again. In main's chat, /thread revive {id} does it."
-                ));
-            }
-            Err(e) => return Err(e.to_string()),
-        }
-    };
+    let id = alloc::open_or_create(&main, &opts.name, opts.new)?;
+    if !opts.new {
+        claim_closed(&thread_dir(&main, &id), &id).map_err(|e| {
+            format!("{e} Once it is closed, /thread switch {id} moves this chat there.")
+        })?;
+    }
     if opts.auto.is_some() || opts.model.is_some() {
         let dir = thread_dir(&main, &id);
-        let failed = |e: io::Error| format!("could not open thread {id}: {e}");
+        let label = label_in(&dir, &id);
+        let failed = |e: io::Error| format!("could not open thread {label}: {e}");
         let meta = read_meta(&dir).map_err(failed)?;
         let with_auto = with_auto(&meta, opts.auto);
         let current = with_auto.as_ref().unwrap_or(&meta);
@@ -42,6 +28,21 @@ pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<(PathBuf, Th
         }
     }
     Ok((main, id))
+}
+
+pub(super) fn launch_paths(
+    main: &Path,
+    id: &ThreadId,
+    exe: io::Result<PathBuf>,
+    cwd: io::Result<PathBuf>,
+) -> Result<(PathBuf, PathBuf), String> {
+    match (exe, cwd) {
+        (Ok(exe), Ok(cwd)) => Ok((exe, cwd)),
+        (Err(e), _) | (_, Err(e)) => Err(format!(
+            "could not open thread {}: {e}",
+            label_in(&thread_dir(main, id), id)
+        )),
+    }
 }
 
 pub(in crate::chat) fn reopen(
@@ -94,6 +95,42 @@ mod tests {
             auto,
             model: None,
         }
+    }
+
+    fn auth_work(root: &Path) -> ThreadId {
+        let auth = name("auth");
+        let label = ralph_core::chat_thread::ThreadLabel::parse("Auth work").unwrap();
+        let meta = ThreadMeta {
+            name: Some(label),
+            ..ensure(root, &auth).unwrap()
+        };
+        write_meta(&thread_dir(root, &auth), &meta).unwrap();
+        auth
+    }
+
+    #[test]
+    fn opening_a_parked_thread_names_the_label() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = auth_work(root.path());
+        park_thread(root.path(), &auth, Vec::new).unwrap();
+        let refused = prepare_open(root.path(), &opts("auth", None)).unwrap_err();
+        assert!(
+            refused.starts_with("thread Auth work is parked;"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("/thread revive auth does it."),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn opening_a_parked_thread_by_label_refuses_like_by_id() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = auth_work(root.path());
+        park_thread(root.path(), &auth, Vec::new).unwrap();
+        let by = |typed: &str| prepare_open(root.path(), &opts(typed, None)).map(|(_, id)| id);
+        assert_eq!(by("Auth work"), by("auth"));
     }
 
     fn stored(root: &Path, id: &ThreadId) -> ThreadMeta {
@@ -250,5 +287,39 @@ mod tests {
         reopen(main, &name("t"), None).unwrap();
         assert_eq!(load(&dir).unwrap(), Stage::default());
         assert_eq!(load(main).unwrap(), stage);
+    }
+
+    #[test]
+    fn a_missing_launch_path_names_the_label() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = auth_work(root.path());
+        let refused = launch_paths(
+            root.path(),
+            &auth,
+            Err(io::Error::other("gone")),
+            Ok(PathBuf::new()),
+        )
+        .unwrap_err();
+        assert_eq!(refused, "could not open thread Auth work: gone");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_open_option_write_names_the_label() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = auth_work(root.path());
+        read_only(&thread_dir(root.path(), &auth));
+        let refused = prepare_open(root.path(), &opts("auth", Some(AutoMode::Merge))).unwrap_err();
+        assert!(
+            refused.starts_with("could not open thread Auth work: "),
+            "{refused}"
+        );
+    }
+
+    #[cfg(unix)]
+    fn read_only(dir: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let file = dir.join(ralph_core::chat_thread::THREAD_FILE);
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o400)).unwrap();
     }
 }

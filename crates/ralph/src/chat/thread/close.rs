@@ -51,11 +51,19 @@ pub(crate) fn record_exit(store: Option<PathBuf>, thread: Option<&ThreadId>, exi
         ChatExit::Quit => CloseEvent::Other,
     };
     let result = store_dir(store)
-        .map_err(|e| e.to_string())
-        .and_then(|main| record_close(&main, name, event, chrono::Utc::now()));
-    if let Err(e) = result {
-        eprintln!("Could not record the close of thread {name}: {e}");
+        .map_err(|e| format!("Could not record the close of thread {name}: {e}"))
+        .and_then(|main| {
+            record_close(&main, name, event, chrono::Utc::now())
+                .map_err(|e| close_record_failure(&main, name, &e))
+        });
+    if let Err(line) = result {
+        eprintln!("{line}");
     }
+}
+
+fn close_record_failure(main: &Path, name: &ThreadId, error: &str) -> String {
+    let label = label_in(&thread_dir(main, name), name);
+    format!("Could not record the close of thread {label}: {error}")
 }
 
 pub(crate) fn record_close(
@@ -366,5 +374,21 @@ mod tests {
         assert!(!thread_dir(tmp.path(), &name("ghost"))
             .join("thread.json")
             .exists());
+    }
+
+    #[test]
+    fn a_failed_close_record_names_the_label() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = ThreadId::parse("auth").unwrap();
+        let meta = crate::chat::thread::ensure(root.path(), &auth).unwrap();
+        let named = ThreadMeta {
+            name: Some(ThreadLabel::parse("Auth work").unwrap()),
+            ..meta
+        };
+        write_meta(&thread_dir(root.path(), &auth), &named).unwrap();
+        assert_eq!(
+            close_record_failure(root.path(), &auth, "disk full"),
+            "Could not record the close of thread Auth work: disk full"
+        );
     }
 }

@@ -9,11 +9,13 @@ pub use crate::chat_thread_id::{
     MAX_ID_CHARS, MAX_LABEL_CHARS,
 };
 pub use crate::chat_thread_root::{config_root, fork_of};
-use crate::program_status::{rex_split_argv, RexBlock, RexSplit};
-use crate::worker::{shell_quote, Report};
+mod launch;
+use crate::worker::Report;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub use launch::{open_launch, OpenLaunch, OpenSpawn};
 
 pub const THREADS_DIR: &str = "threads";
 pub const THREAD_FILE: &str = "thread.json";
@@ -116,7 +118,8 @@ pub fn open_check(name: &ThreadId, meta: &ThreadMeta) -> Result<(), String> {
     match meta.parked {
         None => Ok(()),
         Some(_) => Err(format!(
-            "thread {name} is parked; `ralph thread revive {name}` opens it again."
+            "thread {} is parked; `ralph thread revive {name}` opens it again.",
+            meta.label(name)
         )),
     }
 }
@@ -125,16 +128,16 @@ pub fn revive_check(name: &ThreadId, meta: &ThreadMeta) -> Result<(), String> {
     merged_check(name, meta)?;
     match meta.parked {
         Some(_) => Ok(()),
-        None => Err(format!("thread {name} is not parked.")),
+        None => Err(format!("thread {} is not parked.", meta.label(name))),
     }
 }
 
-pub fn pull_message(name: &ThreadId, from: usize, to: usize) -> String {
+pub fn pull_message(label: &ThreadLabel, from: usize, to: usize) -> String {
     match to.saturating_sub(from) {
-        0 => format!("thread {name} is already at main's end (#{to})."),
-        1 => format!("pulled thread {name}: fork point #{from} -> #{to}, 1 new main message."),
+        0 => format!("thread {label} is already at main's end (#{to})."),
+        1 => format!("pulled thread {label}: fork point #{from} -> #{to}, 1 new main message."),
         new => {
-            format!("pulled thread {name}: fork point #{from} -> #{to}, {new} new main messages.")
+            format!("pulled thread {label}: fork point #{from} -> #{to}, {new} new main messages.")
         }
     }
 }
@@ -241,9 +244,14 @@ pub fn merged_report(name: &ThreadId, digest: &str, at: DateTime<Utc>) -> Report
     Report::merged(name, at, digest.to_string())
 }
 
-pub fn view_block(name: &ThreadId, base: usize, lines: &[String]) -> Result<String, String> {
+pub fn view_block(
+    name: &ThreadId,
+    label: &ThreadLabel,
+    base: usize,
+    lines: &[String],
+) -> Result<String, String> {
     if lines.is_empty() {
-        return Err(format!("thread {name} has no messages to post."));
+        return Err(format!("thread {label} has no messages to post."));
     }
     let labelled: Vec<String> = lines.iter().map(|line| label_item(line, name)).collect();
     let block = format!(
@@ -252,7 +260,7 @@ pub fn view_block(name: &ThreadId, base: usize, lines: &[String]) -> Result<Stri
     );
     if block.len() > MAX_VIEW_BLOCK_BYTES {
         return Err(format!(
-            "thread {name}'s view block is {} bytes; the limit is {MAX_VIEW_BLOCK_BYTES}. To merge it, use squash: `ralph thread merge {name}`.",
+            "thread {label}'s view block is {} bytes; the limit is {MAX_VIEW_BLOCK_BYTES}. To merge it, use squash: `ralph thread merge {name}`.",
             block.len()
         ));
     }
@@ -312,56 +320,6 @@ pub fn drop_message(name: &ThreadLabel, records: usize) -> String {
     match records {
         0 => format!("dropped thread {name}"),
         n => format!("dropped thread {name} and its {}", saved_records(n)),
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct OpenSpawn<'a> {
-    pub name: &'a ThreadId,
-    pub exe: &'a str,
-    pub main: &'a str,
-    pub cwd: &'a str,
-    pub block: Option<&'a RexBlock>,
-    pub config_dir: Option<&'a str>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OpenLaunch {
-    Rex(Vec<String>),
-    Manual(String),
-}
-
-pub fn open_launch(spawn: OpenSpawn) -> OpenLaunch {
-    let config = spawn
-        .config_dir
-        .map(|dir| ["env".to_string(), format!("RALPH_CONFIG_DIR={dir}")]);
-    let chat = [
-        spawn.exe,
-        "chat",
-        "--thread",
-        spawn.name.as_str(),
-        "--store",
-        spawn.main,
-    ]
-    .map(str::to_string);
-    let command: Vec<String> = config.into_iter().flatten().chain(chat).collect();
-    match spawn.block {
-        Some(block) => {
-            let label = format!("thread {}", spawn.name);
-            let split = RexSplit {
-                block,
-                label: &label,
-                cwd: spawn.cwd,
-            };
-            OpenLaunch::Rex(rex_split_argv(split, command))
-        }
-        None => {
-            let quoted: Vec<String> = command.iter().map(|word| shell_quote(word)).collect();
-            OpenLaunch::Manual(format!(
-                "not in a Rex block, so /thread open opens nothing; run this in another terminal:\n  {}",
-                quoted.join(" ")
-            ))
-        }
     }
 }
 
@@ -632,18 +590,43 @@ mod tests {
     }
 
     #[test]
+    fn the_open_and_revive_checks_name_the_label() {
+        let auth = name("auth");
+        let live: ThreadMeta = serde_json::from_value(json!({
+            "name": "Auth work",
+            "base": 0,
+            "created": "c",
+        }))
+        .unwrap();
+        let parked = ThreadMeta {
+            parked: Some(Parked {
+                at: "t".to_string(),
+            }),
+            ..live.clone()
+        };
+        assert_eq!(
+            open_check(&auth, &parked).unwrap_err(),
+            "thread Auth work is parked; `ralph thread revive auth` opens it again."
+        );
+        assert_eq!(
+            revive_check(&auth, &live).unwrap_err(),
+            "thread Auth work is not parked."
+        );
+    }
+
+    #[test]
     fn a_pull_says_how_far_the_fork_point_moved() {
         let auth = name("auth");
         assert_eq!(
-            pull_message(&auth, 2, 5),
+            pull_message(&ThreadLabel::of(&auth), 2, 5),
             "pulled thread auth: fork point #2 -> #5, 3 new main messages."
         );
         assert_eq!(
-            pull_message(&auth, 4, 5),
+            pull_message(&ThreadLabel::of(&auth), 4, 5),
             "pulled thread auth: fork point #4 -> #5, 1 new main message."
         );
         assert_eq!(
-            pull_message(&auth, 5, 5),
+            pull_message(&ThreadLabel::of(&auth), 5, 5),
             "thread auth is already at main's end (#5)."
         );
     }
@@ -805,74 +788,11 @@ mod tests {
         assert!(in_scope(call("recall", json!({"pattern": "x"})), "a\x1bb").is_err());
     }
 
-    fn spawn<'a>(auth: &'a ThreadId, block: Option<&'a RexBlock>) -> OpenSpawn<'a> {
-        OpenSpawn {
-            name: auth,
-            exe: "/bin/ralph",
-            main: "/s/chat",
-            cwd: "/repo",
-            block,
-            config_dir: None,
-        }
-    }
-
-    #[test]
-    fn open_splits_a_rex_block_running_the_thread_on_the_main_store() {
-        let auth = name("auth");
-        let block = RexBlock::parse("block:1").unwrap();
-        let words = |argv: &[&str]| -> Vec<String> { argv.iter().map(|w| w.to_string()).collect() };
-        assert_eq!(
-            open_launch(spawn(&auth, Some(&block))),
-            OpenLaunch::Rex(words(&[
-                "split",
-                "-b",
-                "block:1",
-                "--label",
-                "thread auth",
-                "-c",
-                "/repo",
-                "--interactive",
-                "--",
-                "/bin/ralph",
-                "chat",
-                "--thread",
-                "auth",
-                "--store",
-                "/s/chat",
-            ]))
-        );
-        let configured = OpenSpawn {
-            config_dir: Some("/cfg"),
-            ..spawn(&auth, Some(&block))
-        };
-        let OpenLaunch::Rex(argv) = open_launch(configured) else {
-            panic!("expected rex");
-        };
-        assert_eq!(
-            argv[9..12],
-            words(&["env", "RALPH_CONFIG_DIR=/cfg", "/bin/ralph"])
-        );
-    }
-
-    #[test]
-    fn open_outside_rex_prints_the_command_to_run() {
-        let auth = name("auth");
-        for block in [None, RexBlock::parse("")] {
-            assert_eq!(
-                open_launch(spawn(&auth, block.as_ref())),
-                OpenLaunch::Manual(
-                    "not in a Rex block, so /thread open opens nothing; run this in another terminal:\n  '/bin/ralph' 'chat' '--thread' 'auth' '--store' '/s/chat'"
-                        .to_string()
-                )
-            );
-        }
-    }
-
     #[test]
     fn a_view_block_labels_the_thread_lines_and_names_the_thread() {
         let lines = ["#0 user x hello".to_string(), "#1-4 summary y".to_string()];
         assert_eq!(
-            view_block(&name("auth"), 7, &lines).unwrap(),
+            view_block(&name("auth"), &ThreadLabel::of(&name("auth")), 7, &lines).unwrap(),
             "Thread auth, forked from main at #7, with its memory view posted to main:\n#auth:0 user x hello\n#auth:1-4 summary y"
         );
     }
@@ -881,13 +801,18 @@ mod tests {
     fn a_view_refuses_an_empty_thread_and_a_block_over_the_cap() {
         let auth = name("auth");
         assert_eq!(
-            view_block(&auth, 0, &[]).unwrap_err(),
+            view_block(&auth, &ThreadLabel::of(&auth), 0, &[]).unwrap_err(),
             "thread auth has no messages to post."
         );
         let fits = ["x".repeat(MAX_VIEW_BLOCK_BYTES - 200)];
-        assert!(view_block(&auth, 0, &fits).unwrap().len() <= MAX_VIEW_BLOCK_BYTES);
+        assert!(
+            view_block(&auth, &ThreadLabel::of(&auth), 0, &fits)
+                .unwrap()
+                .len()
+                <= MAX_VIEW_BLOCK_BYTES
+        );
         let big = ["x".repeat(MAX_VIEW_BLOCK_BYTES)];
-        let refused = view_block(&auth, 0, &big).unwrap_err();
+        let refused = view_block(&auth, &ThreadLabel::of(&auth), 0, &big).unwrap_err();
         assert!(
             refused.starts_with("thread auth's view block is ")
                 && refused.contains("bytes; the limit is 65536."),
