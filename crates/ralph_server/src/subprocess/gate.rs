@@ -158,6 +158,7 @@ impl OutputGate {
         OutputGate {
             state: Mutex::new(GateState {
                 grants,
+                listening: true,
                 notify: Notify::Push(push),
                 ..GateState::default()
             }),
@@ -379,6 +380,63 @@ mod tests {
             panic!()
         };
         ask
+    }
+
+    fn pushing_gate(sent: bool) -> (OutputGate, Arc<Mutex<Vec<BlockedContent>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let push: AskPush = Arc::new(move |content| {
+            sink.lock().unwrap().push(content.clone());
+            sent
+        });
+        (OutputGate::pushing(Grants::default(), push), seen)
+    }
+
+    fn elevated(id: &str) -> String {
+        serde_json::json!({"type":"control_request","request_id":id,"request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true}}}).to_string()
+    }
+
+    fn control(gate: &OutputGate, id: &str) -> Result<Option<String>, ()> {
+        let line = elevated(id);
+        super::super::session::control_reply(
+            ralph_core::worker::decode_line(&line),
+            &line,
+            false,
+            Some(gate),
+        )
+    }
+
+    #[test]
+    fn a_pushing_gate_holds_an_ask_instead_of_denying() {
+        let (gate, _) = pushing_gate(true);
+        assert_eq!(control(&gate, "r"), Ok(None));
+    }
+
+    #[test]
+    fn a_pushing_gate_sends_the_token_the_answer_must_quote() {
+        let (gate, seen) = pushing_gate(true);
+        control(&gate, "r").unwrap();
+        let token = seen.lock().unwrap().first().map(|c| c.request_id.clone());
+        assert!(token.is_some_and(|t| answered(gate.answer_permission(&t, "allow_once"))));
+    }
+
+    #[test]
+    fn a_push_that_finds_no_client_denies_at_once() {
+        let (gate, seen) = pushing_gate(false);
+        let reply = control(&gate, "r").unwrap().unwrap();
+        assert!(reply.contains("deny"));
+        let pushed = seen.lock().unwrap().first().map(|c| c.request_id.clone());
+        if let Some(token) = pushed {
+            assert!(refused(gate.answer_permission(&token, "allow_once")));
+        }
+    }
+
+    #[test]
+    fn an_interrupted_turn_denies_a_pushed_ask() {
+        let (gate, _) = pushing_gate(true);
+        control(&gate, "r").unwrap();
+        let reply = gate.permission_reply(true).unwrap_or_default();
+        assert!(reply.contains("deny"));
     }
 
     #[test]
