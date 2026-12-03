@@ -37,12 +37,11 @@ fn unicode_separators_and_control_characters_are_rejected() {
 }
 
 #[test]
-fn length_limit_counts_characters_and_never_truncates() {
-    assert_eq!(parse(&"a".repeat(200)).map(|t| t.len()), Ok(200));
-    let error = parse(&"a".repeat(201)).unwrap_err();
-    assert!(error.contains("201") && error.contains("200"));
-    assert_eq!(parse(&"é".repeat(200)).map(|t| t.chars().count()), Ok(200));
-    assert!(parse(&"é".repeat(201)).is_err());
+fn long_text_is_kept_whole() {
+    assert_eq!(
+        parse(&"é".repeat(5000)).map(|t| t.chars().count()),
+        Ok(5000)
+    );
 }
 
 fn some(text: &str) -> Option<String> {
@@ -503,10 +502,8 @@ fn from_reply_is_none_without_a_usable_line() {
 
 #[test]
 fn from_reply_never_truncates_and_never_errors() {
-    let fits = "a".repeat(SUGGESTION_MAX_CHARS);
-    let long = "a".repeat(SUGGESTION_MAX_CHARS + 1);
-    assert_eq!(from_reply(&format!("Next step: {fits}")), Some(fits));
-    assert_eq!(from_reply(&format!("Next step: {long}")), None);
+    let long = "a".repeat(1000);
+    assert_eq!(from_reply(&format!("Next step: {long}")), Some(long));
     assert_eq!(
         from_reply(&format!("Next step: \"{}\"", "é".repeat(200))),
         Some("é".repeat(200))
