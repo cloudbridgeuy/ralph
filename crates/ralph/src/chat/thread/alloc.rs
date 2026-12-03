@@ -1,6 +1,7 @@
-use super::{label_in, thread_dir, write_meta};
+use super::{thread_dir, write_meta};
 use ralph_core::chat_thread::{
-    next_count, Accepts, FindError, ThreadId, ThreadLabel, ThreadMeta, ThreadRef, THREADS_DIR,
+    next_count, Accepts, FindError, RowState, ThreadId, ThreadLabel, ThreadMeta, ThreadRef,
+    THREADS_DIR,
 };
 use ralph_core::chat_thread_log::{parse_tombstones, DROPPED_FILE};
 use ralph_server::chat::memory::Store;
@@ -16,8 +17,8 @@ pub fn open_or_create(main: &Path, typed: &ThreadRef, new: bool) -> Result<Threa
     if !new {
         match find(main, typed, Accepts::OPEN) {
             Ok(id) => return Ok(id),
-            Err(FindError::Unknown(_)) => refuse_parked(main, typed)?,
-            Err(e) => return Err(e.to_string()),
+            Err(FindError::Unknown(_)) => {}
+            Err(e) => return Err(open_refusal(&e)),
         }
     }
     let failed = |e: io::Error| format!("could not open thread {typed}: {e}");
@@ -35,18 +36,15 @@ pub fn open_or_create(main: &Path, typed: &ThreadRef, new: bool) -> Result<Threa
     create(main, &typed.to_label(), meta).map_err(failed)
 }
 
-fn refuse_parked(main: &Path, typed: &ThreadRef) -> Result<(), String> {
-    match find(main, typed, Accepts::PARKED) {
-        Ok(id) => Err(parked_refusal(&label_in(&thread_dir(main, &id), &id), &id)),
-        Err(FindError::Unknown(_)) => Ok(()),
-        Err(e) => Err(e.to_string()),
+fn open_refusal(refused: &FindError) -> String {
+    match refused {
+        FindError::WrongState {
+            id,
+            state: RowState::Parked,
+            ..
+        } => format!("{refused} In main's chat, /thread revive {id} does it."),
+        _ => refused.to_string(),
     }
-}
-
-pub(super) fn parked_refusal(label: &ThreadLabel, id: &ThreadId) -> String {
-    format!(
-        "thread {label} is parked; `ralph thread revive {id}` opens it again. In main's chat, /thread revive {id} does it."
-    )
 }
 
 pub fn create(main: &Path, label: &ThreadLabel, mut meta: ThreadMeta) -> io::Result<ThreadId> {

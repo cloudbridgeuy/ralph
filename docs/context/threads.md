@@ -17,7 +17,7 @@ A thread has no separate create command. Open it by name and ralph creates it on
 
 To run the thread's chat on another model, add `--model <m>` to either form: `ralph chat --thread <name> --model haiku` or `/thread open <name> --model haiku`. See [Run a thread on another model](#run-a-thread-on-another-model).
 
-A thread has two things: a stable **id** (`t1`, `t2`, …) that ralph allocates and never reuses, and a free-form **name** (1 to 80 characters; spaces and unicode allowed; control/format characters and `main` refused). Names can be reused once a thread is merged or dropped, and `--new` creates a second live thread with the same name. A parked thread keeps its name: with no open thread of that name, `/thread open <name>` and `ralph chat --thread <name>` refuse with the parked message and its revive hint instead of creating one. Two parked threads of one name are refused with their ids. Commands accept either an id or a name: an exact id always wins, and a name that matches more than one thread in the accepted states is refused with the ids listed. In `/thread` commands, quote names with spaces: `/thread open "auth fix"`.
+A thread has two things: a stable **id** (`t1`, `t2`, …) that ralph allocates and never reuses, and a free-form **name** (1 to 80 characters; spaces and unicode allowed; control/format characters and `main` refused). Names can be reused once a thread is merged or dropped, and `--new` creates a second live thread with the same name. A parked thread keeps its name: with no open thread of that name, `/thread open <name>` and `ralph chat --thread <name>` refuse with the parked message and its revive hint instead of creating one. Commands accept either an id or a name: an exact id always wins, and a name that matches more than one thread in the accepted states is refused with the ids listed. A name that no thread in an accepted state has, but an open or parked thread has, gets the same refusal as its id (`thread <name> is parked; ...` or `thread <name> is not parked.`); two such threads are refused with their ids. In `/thread` commands, quote names with spaces: `/thread open "auth fix"`.
 
 Legacy threads (created before separate ids) keep their folder slug as both id and name; nothing moves on disk. An old binary reading a new `thread.json` ignores `name` and drops it if it rewrites the file, in which case the label falls back to the id. An invalid hand-edited `name` in `thread.json` prints a warning and falls back to the id.
 
@@ -84,7 +84,7 @@ This moves the fork point of the thread to the end of main. The next `ralph chat
 - Close the thread chat first. Pull refuses while the chat is open.
 - In main's chat, type `/thread pull <name>` for the same result. It runs in main's chat only, makes no model call and does not leave the chat. In a thread's chat it refuses with `Run /thread main, then /thread pull <name>.`; the thread's own chat holds its claim, so it cannot pull itself.
 - Every `/thread` line is a command. A line with the wrong shape (no subcommand, a missing or extra name, a bad name, an unknown flag) prints the usage and returns to the prompt; it is not sent to the model. `/threads`, `/pull`, `/park`, `/merge` and `/main` no longer exist: typed alone they go to the model as a normal message.
-- Pull works on a parked thread.
+- Pull accepts open threads only. It refuses a parked thread; revive it first.
 - Pull prints `already at main's end` and changes nothing when the thread is up to date.
 
 ## Auto-merge and auto-drop
@@ -178,7 +178,7 @@ Park stops a thread from opening. Its saved watches and schedules wait. They kee
 - In main's chat, type `/thread park <name>` to park. It prints `parked thread <label>; `ralph thread revive <id>` opens it again`, the same text as the shell command (`parked_message`), makes no model call and does not leave the chat. It refuses in a thread's chat with `Run /thread main, then /thread park <name>.`
 - In main's chat, type `/thread revive <name>` to revive. It prints `revived thread <label>` (`revived_message`), makes no model call and does not leave the chat. It refuses in a thread's chat with `Run /thread main, then /thread revive <name>.`
 - In thread messages, `<label>` is the thread's label, or its id when it has none. Commands to type keep the id, because labels can repeat.
-- `history` still reads a parked thread. `pull`, `drop` and `merge` work on it.
+- `history` still reads a parked thread, and `drop` works on it. `pull` and `merge` refuse it; revive it first.
 
 ## Drop a thread
 
@@ -253,7 +253,7 @@ Each message is quoted in its stable part. `<name>` is the thread. The checks ar
 | `/thread pull runs in main's chat.` (also `park`, `revive`, `drop`, `merge`) | You typed one of those `/thread` subcommands in a thread's chat (`op_refusal` in `crates/core/src/chat_thread_cmd.rs`). | Run `/thread main`, then the same command with the name. |
 | `/thread close runs in a thread's chat.` | You typed `/thread close` in main's chat (`CLOSE_IN_MAIN` in `crates/core/src/chat_thread_cmd.rs`). | Run `/thread merge <name>` or `/thread drop <name>`. |
 | `no thread <name>` | The name or id is unknown. | Run `ralph thread ls`. |
-| `<N> threads are named '<name>': <ids>. Use the id.` | More than one thread in the accepted states has that name (`FindError::Ambiguous` in `crates/core/src/chat_thread_id.rs`). | Re-run with one of the listed ids. |
+| `<N> threads are named '<name>': <ids>. Use the id.` | More than one thread in the accepted states has that name, or none there and more than one open or parked thread has it (`FindError::Ambiguous` in `crates/core/src/chat_thread_id.rs`). | Re-run with one of the listed ids. |
 | `quote a name with spaces: /thread <subcommand> "<name>"` | Unquoted spaces in a `/thread` command (`crates/core/src/chat_thread_cmd.rs`). | Wrap the name in double quotes. |
 | `#N is after this thread's fork point` | A thread read a main id newer than its fork point. | Run `ralph thread pull <name>`, then reopen the chat. |
 

@@ -1,35 +1,21 @@
 use super::{
     alloc, claim_closed, config_root, ensure, label_in, read_meta, thread_dir, write_meta,
 };
-use ralph_core::chat_thread::{open_check, Accepts, FindError, RowState, ThreadId};
+use ralph_core::chat_thread::{open_check, ThreadId};
 use ralph_core::chat_thread_auto::{clear_closed, with_auto};
 use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_core::chat_thread_model::{build_model_args, with_model};
-use ralph_server::chat::thread::find;
 use std::io;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<(PathBuf, ThreadId), String> {
     let main = config_root(store);
-    let id = if opts.new {
-        alloc::open_or_create(&main, &opts.name, true)?
-    } else {
-        match find(&main, &opts.name, Accepts::OPEN) {
-            Ok(id) => {
-                claim_closed(&thread_dir(&main, &id), &id).map_err(|e| {
-                    format!("{e} Once it is closed, /thread switch {id} moves this chat there.")
-                })?;
-                id
-            }
-            Err(FindError::Unknown(_)) => alloc::open_or_create(&main, &opts.name, false)?,
-            Err(FindError::WrongState {
-                id,
-                label,
-                state: RowState::Parked,
-            }) => return Err(alloc::parked_refusal(&label, &id)),
-            Err(e) => return Err(e.to_string()),
-        }
-    };
+    let id = alloc::open_or_create(&main, &opts.name, opts.new)?;
+    if !opts.new {
+        claim_closed(&thread_dir(&main, &id), &id).map_err(|e| {
+            format!("{e} Once it is closed, /thread switch {id} moves this chat there.")
+        })?;
+    }
     if opts.auto.is_some() || opts.model.is_some() {
         let dir = thread_dir(&main, &id);
         let label = label_in(&dir, &id);
