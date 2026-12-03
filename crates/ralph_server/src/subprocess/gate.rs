@@ -1,11 +1,30 @@
 use crate::config::confirm_answer;
 use ralph_core::worker::{
-    answer_hint, blocked_notice, permission_response, Choice, Classes, ClaudePermission, Grants,
-    ALLOW_ONCE,
+    answer_hint, blocked_notice, permission_response, BlockedContent, Choice, Classes,
+    ClaudePermission, Grants, ALLOW_ONCE,
 };
+use std::fmt;
 use std::io::{self, Write};
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+pub type AskPush = Arc<dyn Fn(&BlockedContent) -> bool + Send + Sync>;
+
+#[derive(Clone, Default)]
+enum Notify {
+    #[default]
+    Stdout,
+    Push(AskPush),
+}
+
+impl fmt::Debug for Notify {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Notify::Stdout => f.write_str("Stdout"),
+            Notify::Push(_) => f.write_str("Push"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
@@ -45,6 +64,7 @@ struct GateState {
     listening: bool,
     permissions: Vec<PendingPermission>,
     grants: Grants,
+    notify: Notify,
 }
 
 #[derive(Debug)]
@@ -134,6 +154,16 @@ impl OutputGate {
         }
     }
 
+    pub fn pushing(grants: Grants, push: AskPush) -> OutputGate {
+        OutputGate {
+            state: Mutex::new(GateState {
+                grants,
+                notify: Notify::Push(push),
+                ..GateState::default()
+            }),
+        }
+    }
+
     pub(super) fn grants(&self) -> Grants {
         self.lock().grants
     }
@@ -172,17 +202,29 @@ impl OutputGate {
             answer_hint(&token, missing)
         );
         state.permissions.push(PendingPermission {
-            token,
+            token: token.clone(),
             ask,
             missing,
             answer: None,
         });
-        if state.paused {
-            state.held.push(Stream::Stdout, &notice);
-        } else {
-            write_direct(Stream::Stdout, &notice);
+        match state.notify.clone() {
+            Notify::Stdout => {
+                if state.paused {
+                    state.held.push(Stream::Stdout, &notice);
+                } else {
+                    write_direct(Stream::Stdout, &notice);
+                }
+                true
+            }
+            Notify::Push(push) => {
+                drop(state);
+                let sent = push(&content);
+                if !sent {
+                    self.lock().permissions.retain(|p| p.token != token);
+                }
+                sent
+            }
         }
-        true
     }
 
     pub fn answer_permission(&self, token: &str, option: &str) -> Outcome {

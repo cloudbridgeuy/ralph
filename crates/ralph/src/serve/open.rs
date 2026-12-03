@@ -46,6 +46,8 @@ pub(super) struct OpenSession {
     pub(super) session: Session,
     store: PathBuf,
     pub(super) sink: Arc<SocketSink>,
+    #[expect(dead_code, reason = "read by the @chat answer branch")]
+    pub(super) gate: Arc<OutputGate>,
     cancel: Mutex<CancelToken>,
     run: Mutex<Option<RunControl>>,
     emit: Emit,
@@ -281,6 +283,11 @@ pub(super) fn open_session(
         Arc::clone(&clients),
     );
     let turn_sink: Arc<dyn TurnSink> = sink.clone();
+    let output = serve_output(
+        turn_sink,
+        effective_grants(&settings.loaded.config.chat, store_dir),
+    );
+    let gate = Arc::clone(&output.gate);
     let Assembled {
         session,
         guard,
@@ -295,10 +302,7 @@ pub(super) fn open_session(
         skills: &[],
         worktree_dir: None,
         custom_prompt,
-        output: serve_output(
-            turn_sink,
-            effective_grants(&settings.loaded.config.chat, store_dir),
-        ),
+        output,
         events: Arc::clone(&emit),
     })?;
     let idle = Arc::new(AtomicBool::new(true));
@@ -322,6 +326,7 @@ pub(super) fn open_session(
         session,
         store: store_dir.to_path_buf(),
         sink,
+        gate,
         cancel: Mutex::new(CancelToken::default()),
         run: Mutex::new(None),
         emit,
