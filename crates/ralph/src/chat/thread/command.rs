@@ -37,8 +37,9 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
                 &name,
                 ralph_core::chat_thread::Accepts::OPEN,
             )?;
+            let label = label_in(&thread_dir(&main, &id), &id);
             let message = view_thread(&main, &id, || thread_workers(&main, &id))?;
-            let output = view_posted_message(&id, &message);
+            let output = view_posted_message(&label, &message);
             println!("{output}");
             record_cli_merge(&main, &id, &merge_line(&id, true), &output);
         }
@@ -74,7 +75,8 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
                 ralph_core::chat_thread::Accepts::OPEN,
             )?;
             park_thread(&main, &id, || thread_workers(&main, &id))?;
-            println!("{}", parked_message(&id));
+            let label = label_in(&thread_dir(&main, &id), &id);
+            println!("{}", parked_message(&label, &id));
         }
         ThreadCommand::Revive { name } => {
             let id = ralph_server::chat::thread::find(
@@ -83,7 +85,10 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
                 ralph_core::chat_thread::Accepts::PARKED,
             )?;
             revive_thread(&main, &id)?;
-            println!("{}", revived_message(&id));
+            println!(
+                "{}",
+                revived_message(&label_in(&thread_dir(&main, &id), &id))
+            );
         }
         ThreadCommand::Log => graph::print_log(&main, screen_columns())?,
         ThreadCommand::Pull { name } => {

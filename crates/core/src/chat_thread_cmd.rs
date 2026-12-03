@@ -379,20 +379,20 @@ fn one_name(sub: &str, words: &[&str], usage: &str) -> Result<ThreadRef, String>
     }
 }
 
-pub fn view_posted_message(name: &ThreadId, report: &str) -> String {
-    format!("posted thread {name}'s memory view to main's log.\n{report}")
+pub fn view_posted_message(label: &ThreadLabel, report: &str) -> String {
+    format!("posted thread {label}'s memory view to main's log.\n{report}")
 }
 
 pub fn merge_posted_message(name: &ThreadLabel, digest: &str) -> String {
     format!("merged thread {name}; the digest is in main's log\n{digest}")
 }
 
-pub fn parked_message(name: &ThreadId) -> String {
-    format!("parked thread {name}; `ralph thread revive {name}` opens it again")
+pub fn parked_message(label: &ThreadLabel, id: &ThreadId) -> String {
+    format!("parked thread {label}; `ralph thread revive {id}` opens it again")
 }
 
-pub fn revived_message(name: &ThreadId) -> String {
-    format!("revived thread {name}")
+pub fn revived_message(label: &ThreadLabel) -> String {
+    format!("revived thread {label}")
 }
 
 pub fn drop_question(name: &ThreadId) -> String {
@@ -765,13 +765,16 @@ mod tests {
 
     #[test]
     fn the_revived_message_names_the_thread() {
-        assert_eq!(revived_message(&auth_id()), "revived thread auth");
+        assert_eq!(
+            revived_message(&ThreadLabel::of(&auth_id())),
+            "revived thread auth"
+        );
     }
 
     #[test]
     fn the_view_posted_message_names_the_thread_and_keeps_the_report() {
         assert_eq!(
-            view_posted_message(&auth_id(), "[thread auth · view]\nblock"),
+            view_posted_message(&ThreadLabel::of(&auth_id()), "[thread auth · view]\nblock"),
             "posted thread auth's memory view to main's log.\n[thread auth · view]\nblock"
         );
     }
@@ -787,7 +790,7 @@ mod tests {
     #[test]
     fn the_parked_message_names_the_thread_and_the_way_back() {
         assert_eq!(
-            parked_message(&auth_id()),
+            parked_message(&ThreadLabel::of(&auth_id()), &auth_id()),
             "parked thread auth; `ralph thread revive auth` opens it again"
         );
     }

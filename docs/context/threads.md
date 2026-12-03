@@ -175,8 +175,9 @@ Park stops a thread from opening. Its saved watches and schedules wait. They kee
 
 - Park refuses an open chat, running workers, a merged thread and a thread that is already parked.
 - Revive refuses a thread that is not parked.
-- In main's chat, type `/thread park <name>` to park. It prints `parked thread <name>; `ralph thread revive <name>` opens it again`, the same text as the shell command (`parked_message`), makes no model call and does not leave the chat. It refuses in a thread's chat with `Run /thread main, then /thread park <name>.`
-- In main's chat, type `/thread revive <name>` to revive. It prints `revived thread <name>` (`revived_message`), makes no model call and does not leave the chat. It refuses in a thread's chat with `Run /thread main, then /thread revive <name>.`
+- In main's chat, type `/thread park <name>` to park. It prints `parked thread <label>; `ralph thread revive <id>` opens it again`, the same text as the shell command (`parked_message`), makes no model call and does not leave the chat. It refuses in a thread's chat with `Run /thread main, then /thread park <name>.`
+- In main's chat, type `/thread revive <name>` to revive. It prints `revived thread <label>` (`revived_message`), makes no model call and does not leave the chat. It refuses in a thread's chat with `Run /thread main, then /thread revive <name>.`
+- In thread messages, `<label>` is the thread's label, or its id when it has none. Commands to type keep the id, because labels can repeat.
 - `history` still reads a parked thread. `pull`, `drop` and `merge` work on it.
 
 ## Drop a thread

@@ -131,12 +131,12 @@ pub fn revive_check(name: &ThreadId, meta: &ThreadMeta) -> Result<(), String> {
     }
 }
 
-pub fn pull_message(name: &ThreadId, from: usize, to: usize) -> String {
+pub fn pull_message(label: &ThreadLabel, from: usize, to: usize) -> String {
     match to.saturating_sub(from) {
-        0 => format!("thread {name} is already at main's end (#{to})."),
-        1 => format!("pulled thread {name}: fork point #{from} -> #{to}, 1 new main message."),
+        0 => format!("thread {label} is already at main's end (#{to})."),
+        1 => format!("pulled thread {label}: fork point #{from} -> #{to}, 1 new main message."),
         new => {
-            format!("pulled thread {name}: fork point #{from} -> #{to}, {new} new main messages.")
+            format!("pulled thread {label}: fork point #{from} -> #{to}, {new} new main messages.")
         }
     }
 }
@@ -587,15 +587,15 @@ mod tests {
     fn a_pull_says_how_far_the_fork_point_moved() {
         let auth = name("auth");
         assert_eq!(
-            pull_message(&auth, 2, 5),
+            pull_message(&ThreadLabel::of(&auth), 2, 5),
             "pulled thread auth: fork point #2 -> #5, 3 new main messages."
         );
         assert_eq!(
-            pull_message(&auth, 4, 5),
+            pull_message(&ThreadLabel::of(&auth), 4, 5),
             "pulled thread auth: fork point #4 -> #5, 1 new main message."
         );
         assert_eq!(
-            pull_message(&auth, 5, 5),
+            pull_message(&ThreadLabel::of(&auth), 5, 5),
             "thread auth is already at main's end (#5)."
         );
     }

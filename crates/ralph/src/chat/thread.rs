@@ -329,7 +329,7 @@ pub fn pull_thread(main: &Path, name: &ThreadId) -> Result<String, String> {
     let _claim = claim_closed(&dir, name)?;
     let failed = |e: io::Error| format!("could not pull thread {name}: {e}");
     let end = Store::new(main.to_path_buf()).log_len().map_err(failed)?;
-    let message = pull_message(name, meta.base, end);
+    let message = pull_message(&meta.label(name), meta.base, end);
     if end != meta.base {
         write_meta(&dir, &ThreadMeta { base: end, ..meta }).map_err(failed)?;
     }
