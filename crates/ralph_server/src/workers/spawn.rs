@@ -17,6 +17,7 @@ use crate::warn::warn_if_err;
 use crate::worker_changes::WorkerChanges;
 use ralph_core::claude_leftovers::configured_dir;
 use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
+use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     branch_name, claude_worker_settings_with_config, close_clear_paths, encode_spawn_record,
     exclude_lines, fetch_env, fetch_origin_args, fetch_ssh_command, fetch_timeout_text,
@@ -428,16 +429,16 @@ impl Workers {
                 ));
             }
         };
-        run(Command::new("tmux")
+        run(tool_command("tmux")
             .args(["new-session", "-d", "-s", session])
             .arg("-c")
             .arg(worktree)
             .args(command))?;
         let target = format!("={session}:");
-        run(Command::new("tmux")
+        run(tool_command("tmux")
             .args(["set-option", "-t", &target, STORE_OPTION])
             .arg(&self.store_dir))?;
-        run(Command::new("tmux").args(["set-option", "-t", &target, ID_OPTION, id]))?;
+        run(tool_command("tmux").args(["set-option", "-t", &target, ID_OPTION, id]))?;
         let confirmed = await_startup(session, &markers.ready)?;
         Ok(if confirmed {
             format!("{started} Watch it with: tmux attach -t {session}")
@@ -718,7 +719,7 @@ fn commits_past(repo: &Path, start: &str, branch: &str) -> Option<u64> {
 fn roll_back(repo: &Path, launch: &Launch, plan: &Rollback) -> Vec<String> {
     let mut failures = Vec::new();
     if plan.remove_worktree {
-        let removed = run(Command::new("git")
+        let removed = run(tool_command("git")
             .arg("-C")
             .arg(repo)
             .args(["worktree", "remove"])
@@ -733,7 +734,7 @@ fn roll_back(repo: &Path, launch: &Launch, plan: &Rollback) -> Vec<String> {
     }
     if plan.delete_branch {
         let branch = branch_name(launch.id);
-        if let Err(e) = run(Command::new("git")
+        if let Err(e) = run(tool_command("git")
             .arg("-C")
             .arg(repo)
             .args(["branch", "-D", &branch]))
@@ -774,14 +775,14 @@ pub(super) fn await_startup(session: &str, ready: &Path) -> io::Result<bool> {
                 "worker exited during startup; its tmux session {session} is gone"
             )));
         }
-        let pane = run(Command::new("tmux").args(["capture-pane", "-p", "-t", &target]))?;
+        let pane = run(tool_command("tmux").args(["capture-pane", "-p", "-t", &target]))?;
         let text = String::from_utf8_lossy(&pane.stdout).into_owned();
         state = startup_state(&text, ready.exists());
         if state == Startup::Ready {
             return Ok(true);
         }
         if let Some(key) = trust_key(&text, previous.as_deref()) {
-            run(Command::new("tmux").args(["send-keys", "-t", &target, key]))?;
+            run(tool_command("tmux").args(["send-keys", "-t", &target, key]))?;
         }
         previous = Some(text);
         thread::sleep(STARTUP_POLL);
@@ -795,7 +796,7 @@ pub(super) fn await_startup(session: &str, ready: &Path) -> io::Result<bool> {
 }
 
 pub(super) fn session_exists(session: &str) -> io::Result<bool> {
-    Ok(Command::new("tmux")
+    Ok(tool_command("tmux")
         .args(["has-session", "-t", &format!("={session}")])
         .stderr(Stdio::null())
         .status()?
@@ -808,7 +809,7 @@ fn fetch_origin(repo: &Path) -> io::Result<()> {
         std::env::var("GIT_SSH_COMMAND").ok().as_deref(),
         git_value(repo, &["config", "--get", "core.sshCommand"])?.as_deref(),
     );
-    let mut child = Command::new("git")
+    let mut child = tool_command("git")
         .arg("-C")
         .arg(repo)
         .args(fetch_origin_args())
@@ -877,7 +878,7 @@ fn ensure_worktree(
             Err(e) => Some(e.to_string()),
         },
     };
-    run(Command::new("git")
+    run(tool_command("git")
         .arg("-C")
         .arg(repo)
         .args(worktree_add_args(

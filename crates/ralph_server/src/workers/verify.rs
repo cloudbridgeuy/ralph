@@ -4,6 +4,7 @@ use crate::config::AppConfig;
 use crate::subprocess::timed_output;
 use crate::worker_verify::{step, version_probe, Budget, Checks};
 use ralph_core::claude_leftovers::configured_dir;
+use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     claude_permission_check, claude_prompt_check, flags_check, probe_text, startup_check,
     stop_seen, tmux_claude_version, CheckResult, ClaudeShell, Verdict, VerifyPaths, CLAUDE_COMMAND,
@@ -31,7 +32,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        Command::new("tmux")
+        tool_command("tmux")
             .args(["kill-session", "-t", &format!("={}", self.0)])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -90,7 +91,7 @@ fn launch(
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis())
     );
-    run(Command::new("tmux")
+    run(tool_command("tmux")
         .args(["new-session", "-d", "-s", &name])
         .arg("-c")
         .arg(&paths.work)
@@ -144,7 +145,7 @@ fn permission_turn(session: &Session, paths: &VerifyPaths) -> CheckResult {
     }) && paths.markers.blocked.exists();
     if blocked {
         if let Err(error) =
-            run(Command::new("tmux").args(["send-keys", "-t", &session.target(), "Enter"]))
+            run(tool_command("tmux").args(["send-keys", "-t", &session.target(), "Enter"]))
         {
             return CheckResult::fail(
                 "permission",
@@ -178,7 +179,7 @@ pub(crate) fn verify(
         return Some(version);
     }
     let tmux_probe = version_probe(timed_output(
-        Command::new("tmux").arg("-V"),
+        tool_command("tmux").arg("-V"),
         VERSION_PROBE_LIMIT,
     ));
     let tmux = step(checks, "tmux", probe_text("tmux -V", &tmux_probe), |text| {

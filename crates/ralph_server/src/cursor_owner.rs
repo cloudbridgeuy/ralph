@@ -1,8 +1,9 @@
 use crate::process_tree::group_table;
-use crate::subprocess::native_start;
+use crate::subprocess::{native_parent, native_start};
 use crate::transport::stdio::stop_group;
 use crate::warn::warn;
 use ralph_core::chat_memory::instance_id;
+use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     agent_held, caller_owns_worker, cursor_group_reclaimable, group_live, interrupt_result_text,
     owned_by, sweep_decision, HandoffFiles, HarnessId, InterruptOutcome, OwnerFacts, OwnerRecord,
@@ -10,6 +11,7 @@ use ralph_core::worker::{
     CLAUDE_SESSION_DIR, CODEX_OWNER_DIR, CODEX_SESSION_DIR, CURSOR_OWNER_DIR, CURSOR_SESSION_DIR,
     OPENCODE_SESSION_DIR,
 };
+use std::cell::LazyCell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -32,7 +34,7 @@ pub(crate) fn signal_group(group: u32, signal: &str) {
 }
 
 pub fn process_start(pid: u32) -> Option<String> {
-    let output = Command::new("ps")
+    let output = tool_command("ps")
         .args(["-o", "lstart=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -108,9 +110,9 @@ fn alive_since(pid: u32, start: &str) -> bool {
     process_start(pid).is_some_and(|current| current == start)
 }
 
-fn own_ancestry() -> Vec<u32> {
-    let mut pids = vec![process::id()];
-    while let Some(parent) = pids.last().and_then(|pid| parent_pid(*pid)) {
+fn ancestry_with(start: u32, parent_of: impl Fn(u32) -> Option<u32>) -> Vec<u32> {
+    let mut pids = vec![start];
+    while let Some(parent) = pids.last().and_then(|pid| parent_of(*pid)) {
         if parent <= 1 || pids.contains(&parent) {
             break;
         }
@@ -119,8 +121,16 @@ fn own_ancestry() -> Vec<u32> {
     pids
 }
 
+fn own_ancestry() -> Vec<u32> {
+    ancestry_with(process::id(), parent_pid)
+}
+
 fn parent_pid(pid: u32) -> Option<u32> {
-    let output = Command::new("ps")
+    native_parent(pid).or_else(|| ps_parent(pid))
+}
+
+fn ps_parent(pid: u32) -> Option<u32> {
+    let output = tool_command("ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -137,17 +147,22 @@ pub fn report_start_warning(warning: String, spawn_file: Option<&Path>) {
     }
 }
 
-pub fn caller_owns(files: &HandoffFiles) -> bool {
+fn owned_by_ancestry(files: &HandoffFiles, ancestry: &[u32]) -> bool {
     fs::read_to_string(&files.owner)
         .ok()
         .and_then(|text| OwnerRecord::parse(&text))
-        .is_some_and(|record| caller_owns_worker(record.chat_pid, &own_ancestry()))
+        .is_some_and(|record| caller_owns_worker(record.chat_pid, ancestry))
+}
+
+pub fn caller_owns(files: &HandoffFiles) -> bool {
+    owned_by_ancestry(files, &own_ancestry())
 }
 
 fn owned_ids(store_dir: &Path, dir: &str, files: fn(&Path, &str) -> HandoffFiles) -> Vec<String> {
+    let ancestry = LazyCell::new(own_ancestry);
     let mut ids: Vec<String> = request_ids(store_dir, dir)
         .into_iter()
-        .filter(|id| caller_owns(&files(store_dir, id)))
+        .filter(|id| owned_by_ancestry(&files(store_dir, id), &ancestry))
         .collect();
     ids.sort();
     ids
@@ -452,6 +467,24 @@ pub(crate) fn queued_entries(dir: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ancestry_stops_at_init_and_at_cycles() {
+        let parents = |pid: u32| match pid {
+            30 => Some(20),
+            20 => Some(10),
+            10 => Some(1),
+            _ => None,
+        };
+        assert_eq!(ancestry_with(30, parents), vec![30, 20, 10]);
+        assert_eq!(ancestry_with(5, |_| Some(5)), vec![5]);
+    }
+
+    #[test]
+    fn own_parent_is_read_without_spawning_ps() {
+        let expected = u32::try_from(unsafe { libc::getppid() }).ok();
+        assert_eq!(native_parent(process::id()), expected);
+    }
 
     #[test]
     fn unreadable_live_process_is_not_reclaimed() {

@@ -4,6 +4,7 @@ use ralph_core::chat_hold_progress::{
     hold_state, last_hint, lines, rebase_progress, redraw, HoldProgress, HoldState,
 };
 use ralph_core::chat_status::{parsed_workers, RunningWorker};
+use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     activity_path, branch_name, worktree_for_branch, ActivityMark, HarnessId,
 };
@@ -12,7 +13,6 @@ use ralph_server::snapshot::{base_with, ORIGIN_HEAD_ARGS};
 use ralph_server::workers::running_workers;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -102,7 +102,7 @@ impl HoldPanel {
 }
 
 pub(super) fn git_out(dir: Option<&Path>, args: &[&str]) -> Option<String> {
-    let mut command = Command::new("git");
+    let mut command = tool_command("git");
     command.arg("--no-optional-locks");
     if let Some(dir) = dir {
         command.arg("-C").arg(dir);
@@ -111,7 +111,7 @@ pub(super) fn git_out(dir: Option<&Path>, args: &[&str]) -> Option<String> {
 }
 
 fn pane_of(session: &str) -> Option<String> {
-    let mut command = Command::new("tmux");
+    let mut command = tool_command("tmux");
     command.args(["capture-pane", "-p", "-t", &format!("={session}:")]);
     stdout_within(&mut command, COMMAND_LIMIT)
 }

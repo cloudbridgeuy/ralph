@@ -1,9 +1,9 @@
 use crate::chat::bounded::stdout_within;
 use crate::chat::sent::SentStyle;
 use ralph_core::chat_recap::{recap, RecapFacts};
+use ralph_core::tool_path::tool_command;
 use ralph_server::chat::memory::Store;
 use std::io::{self, Write};
-use std::process::Command;
 use std::time::Duration;
 
 const GIT_LIMIT: Duration = Duration::from_secs(2);
@@ -45,7 +45,7 @@ fn paint_recap_line(line: &str, style: SentStyle) -> String {
 }
 
 fn unpushed_commits() -> Option<usize> {
-    let mut command = Command::new("git");
+    let mut command = tool_command("git");
     command.args(["--no-optional-locks", "rev-list", "--count", "@{u}..HEAD"]);
     stdout_within(&mut command, GIT_LIMIT)?.parse().ok()
 }

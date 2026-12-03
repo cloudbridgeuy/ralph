@@ -55,6 +55,35 @@ fn unreaped_exit(pid: u32) -> Option<bool> {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) fn native_parent(pid: u32) -> Option<u32> {
+    let raw = libc::c_int::try_from(pid).ok()?;
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let written = unsafe {
+        libc::proc_pidinfo(
+            raw,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            std::ptr::addr_of_mut!(info).cast(),
+            size,
+        )
+    };
+    (written == size).then_some(info.pbi_ppid)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn native_parent(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, after_name) = stat.rsplit_once(')')?;
+    after_name.split_whitespace().nth(1)?.parse().ok()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn native_parent(_pid: u32) -> Option<u32> {
+    None
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn native_start(pid: u32) -> Option<ProcessStart> {
     let raw = libc::c_int::try_from(pid).ok()?;
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };

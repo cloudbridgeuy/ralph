@@ -8,6 +8,7 @@ use crate::outcome_log;
 use crate::subprocess::probe_agent;
 use crate::warn::warn_if_err;
 use ralph_core::chat_status::{store_workers, Listed};
+use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     activity_path, base_branch, base_config_key, blocked_path, branch_name, capabilities,
     close_clear_paths, close_handoff, close_remove_paths, delivery_line, describe, gone_path,
@@ -331,7 +332,7 @@ impl Workers {
         id: &str,
     ) -> io::Result<()> {
         let git = || {
-            let mut git = Command::new("git");
+            let mut git = tool_command("git");
             git.arg("-C").arg(repo);
             git
         };
@@ -365,7 +366,7 @@ impl Workers {
                 let ready = ready_path(&self.store_dir, id);
                 clear_marker(&ready)?;
                 let killed =
-                    run(Command::new("tmux").args(["kill-session", "-t", &format!("={session}")]));
+                    run(tool_command("tmux").args(["kill-session", "-t", &format!("={session}")]));
                 if session_survived_kill(killed.is_ok(), spawn::session_exists(session).ok()) {
                     write_file(&ready, "")?;
                     killed?;
@@ -540,7 +541,7 @@ pub fn opencode_active() -> Option<HashSet<String>> {
 }
 
 pub fn tmux_listing() -> String {
-    Command::new("tmux")
+    tool_command("tmux")
         .args(["list-sessions", "-F", SESSION_FORMAT])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -558,7 +559,7 @@ fn lost_marker(entry: &Path) -> Option<PathBuf> {
 
 pub(crate) fn repo_root() -> io::Result<PathBuf> {
     Ok(PathBuf::from(stdout_line(run(
-        Command::new("git").args(["rev-parse", "--show-toplevel"])
+        tool_command("git").args(["rev-parse", "--show-toplevel"])
     )?)))
 }
 
@@ -623,7 +624,7 @@ fn locate_worktree(
             .map_err(String::as_str),
     );
     let git = || {
-        let mut git = Command::new("git");
+        let mut git = tool_command("git");
         git.arg("-C").arg(repo);
         git
     };
@@ -635,7 +636,7 @@ fn locate_worktree(
 }
 
 fn git_value(repo: &Path, args: &[&str]) -> io::Result<Option<String>> {
-    let output = Command::new("git")
+    let output = tool_command("git")
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -660,7 +661,7 @@ fn resolve_base_branch(repo: &Path, config: &Result<AppConfig, String>) -> io::R
 }
 
 fn unset_legacy_base(repo: &Path, id: &str) -> Option<String> {
-    let exit_code = Command::new("git")
+    let exit_code = tool_command("git")
         .arg("-C")
         .arg(repo)
         .args(["config", "--unset", &base_config_key(id)])
@@ -672,7 +673,7 @@ fn unset_legacy_base(repo: &Path, id: &str) -> Option<String> {
 }
 
 fn exclude(repo: &Path, lines: &[String]) -> io::Result<()> {
-    let common = stdout_line(run(Command::new("git").arg("-C").arg(repo).args([
+    let common = stdout_line(run(tool_command("git").arg("-C").arg(repo).args([
         "rev-parse",
         "--path-format=absolute",
         "--git-common-dir",
@@ -738,14 +739,14 @@ pub fn exit_scope(store_dir: &Path, id: &str) -> Option<Scope> {
 
 pub fn capture_pane(session: &str) -> Option<String> {
     let output =
-        run(Command::new("tmux").args(["capture-pane", "-p", "-t", &format!("={session}:")]))
+        run(tool_command("tmux").args(["capture-pane", "-p", "-t", &format!("={session}:")]))
             .ok()?;
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn send_to_pane(session: &str, text: &str) -> io::Result<()> {
     let target = format!("={session}:");
-    let mut load = Command::new("tmux")
+    let mut load = tool_command("tmux")
         .args(["load-buffer", "-b", session, "-"])
         .stdin(Stdio::piped())
         .spawn()?;
@@ -753,8 +754,8 @@ fn send_to_pane(session: &str, text: &str) -> io::Result<()> {
         stdin.write_all(text.as_bytes())?;
     }
     check(load.wait_with_output()?)?;
-    run(Command::new("tmux").args(["paste-buffer", "-p", "-d", "-b", session, "-t", &target]))?;
-    run(Command::new("tmux").args(["send-keys", "-t", &target, "Enter"]))?;
+    run(tool_command("tmux").args(["paste-buffer", "-p", "-d", "-b", session, "-t", &target]))?;
+    run(tool_command("tmux").args(["send-keys", "-t", &target, "Enter"]))?;
     Ok(())
 }
 

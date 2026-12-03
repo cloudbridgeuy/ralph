@@ -15,6 +15,7 @@ use ralph_core::claude_leftovers::{
     cleans_claude_leftovers, spawned_claude_files, trust_lock_path, CLAUDE_CONFIG_DIR_ENV,
 };
 use ralph_core::cursor_leftovers::cleans_cursor_leftovers;
+use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     branch_name, close_clear_paths, close_event, close_harness, close_kind, close_plan,
     close_remove_paths, close_summary, diff_range, lane_observations, turn_count, CloseFacts,
@@ -25,10 +26,9 @@ use ralph_core::workers_view::{parse_numstat, Diff};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn branch_diff(repo: &Path, range: &str) -> Option<Diff> {
-    let output = run(Command::new("git")
+    let output = run(tool_command("git")
         .arg("-C")
         .arg(repo)
         .args(["diff", "--numstat", "--end-of-options"])
@@ -59,7 +59,7 @@ impl Workers {
         let branch = branch_name(id);
         let dirty_worktree = if worktree.join(".git").exists() {
             Some(
-                !run(Command::new("git")
+                !run(tool_command("git")
                     .arg("-C")
                     .arg(&worktree)
                     .args(["status", "--porcelain"]))?
@@ -71,7 +71,7 @@ impl Workers {
         };
         let base = resolve_base_branch(&repo, &config)?;
         let unmerged_commits = if branch_exists(&repo, &branch)? {
-            let count = stdout_line(run(Command::new("git")
+            let count = stdout_line(run(tool_command("git")
                 .arg("-C")
                 .arg(&repo)
                 .args(["rev-list", "--count"])
@@ -185,7 +185,7 @@ impl Workers {
                 })
                 .unwrap_or_default()
         } else if cleans_cursor_leftovers(&state, &steps) {
-            let porcelain = run(Command::new("git").arg("-C").arg(&repo).args([
+            let porcelain = run(tool_command("git").arg("-C").arg(&repo).args([
                 "worktree",
                 "list",
                 "--porcelain",

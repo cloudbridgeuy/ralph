@@ -1,5 +1,6 @@
+use ralph_core::tool_path::tool_command;
 use std::io::{IsTerminal, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -82,7 +83,7 @@ fn query_graphics(placement: Placement) -> Option<GraphicsReply> {
 
 fn tmux_passthrough() -> Option<String> {
     let pane = std::env::var("TMUX_PANE").ok()?;
-    let mut child = Command::new("tmux")
+    let mut child = tool_command("tmux")
         .args(["display", "-p", "-t", &pane, "#{allow-passthrough}"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

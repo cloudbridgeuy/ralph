@@ -5,6 +5,7 @@ use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::pill_style::PillStyle;
 use crate::render::{render_markdown, COLOR_OFF};
 use ralph_core::chat_status::{reported_state, shown_state, Listed, RunningWorker, WorkerState};
+use ralph_core::tool_path::tool_command;
 use ralph_core::wire::price::PriceOverride;
 use ralph_core::wire::provider::{provider, ProviderId};
 use ralph_core::wire::view::Pricing;
@@ -30,12 +31,12 @@ use ralph_server::snapshot::{base_with, stdout_of, ORIGIN_HEAD_ARGS};
 use ralph_server::workers::{exit_scope, running_workers};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use termimad::crossterm::style::Attribute;
 use termimad::CompoundStyle;
 
 fn git(dir: Option<&Path>, args: &[&str]) -> Option<String> {
-    let mut command = Command::new("git");
+    let mut command = tool_command("git");
     command.arg("--no-optional-locks");
     if let Some(dir) = dir {
         command.arg("-C").arg(dir);

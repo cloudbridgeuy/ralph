@@ -14,6 +14,7 @@ use ralph_core::snapshot::{
     IndexStep, SnapshotBase, CHAT_REF_PREFIX, CHECK_IGNORE_ARGS, HEAD_CHECK_ARGS, KEEP_TURNS,
     SNAPSHOT_LOCK_POLL,
 };
+use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{base_branch, project_slug};
 use std::ffi::OsString;
 use std::fs;
@@ -31,7 +32,7 @@ pub struct Snapshotter {
 }
 
 fn git(args: &[OsString]) -> Command {
-    let mut command = Command::new("git");
+    let mut command = tool_command("git");
     command.args(args).stdin(Stdio::null());
     command
 }
@@ -70,7 +71,7 @@ pub(crate) fn run_diff(
 
 pub(crate) fn git_line(worktree: &Path, args: &[&str]) -> Option<String> {
     stdout_of(
-        Command::new("git")
+        tool_command("git")
             .arg("-C")
             .arg(worktree)
             .args(args)
@@ -100,7 +101,7 @@ pub(crate) fn base_of(worktree: &Path) -> String {
 
 fn rev_parse(cwd: &Path, flag: &str) -> Option<PathBuf> {
     let output = stdout_of(
-        Command::new("git")
+        tool_command("git")
             .arg("-C")
             .arg(cwd)
             .args(["rev-parse", "--path-format=absolute", flag])
@@ -226,7 +227,7 @@ impl Snapshotter {
         I: IntoIterator<Item = S>,
         S: AsRef<std::ffi::OsStr>,
     {
-        let mut command = Command::new("git");
+        let mut command = tool_command("git");
         command
             .arg("-C")
             .arg(&self.repo)
@@ -345,7 +346,7 @@ impl Snapshotter {
 
     pub fn snapshot_base(&self, rev: &str) -> Option<SnapshotBase> {
         let text = stdout_of(
-            Command::new("git")
+            tool_command("git")
                 .arg("--git-dir")
                 .arg(&self.side)
                 .args(["cat-file", "commit", rev])

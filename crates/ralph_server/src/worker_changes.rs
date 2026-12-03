@@ -7,9 +7,10 @@ use ralph_core::snapshot::{
     next_worker_turn, parse_worker_turns, worker_owner, worker_ref, worker_ref_prefix, worker_refs,
     worker_refs_to_prune, WorkerSite, KEEP_TURNS,
 };
+use ralph_core::tool_path::tool_command;
 use std::io;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub struct WorkerChanges {
     snapshotter: Snapshotter,
@@ -63,7 +64,7 @@ impl WorkerChanges {
 
     fn since_spawn(&self, tree: &str) -> io::Result<String> {
         let merge_base = stdout_of(
-            Command::new("git")
+            tool_command("git")
                 .arg("-C")
                 .arg(&self.worktree)
                 .args(["merge-base", "HEAD", &base_of(&self.worktree)])

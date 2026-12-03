@@ -1,6 +1,7 @@
 use ralph_core::inbox_alert::{
     osc9, parse_pane, tmux_focus, Alert, Focus, CLIENT_FORMAT, NOTIFICATION_TITLE, PANE_FORMAT,
 };
+use ralph_core::tool_path::tool_command;
 use ralph_server::subprocess::spawn_detached;
 use ralph_server::warn::warn_if_err;
 use std::io::{self, Write};
@@ -11,7 +12,7 @@ const SOUND_FILE: &str = "/System/Library/Sounds/Glass.aiff";
 const BELL: &str = "\x07";
 
 fn tmux_output(args: &[&str]) -> Option<String> {
-    let output = Command::new("tmux")
+    let output = tool_command("tmux")
         .args(args)
         .stderr(Stdio::null())
         .output()

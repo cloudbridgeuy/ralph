@@ -1,4 +1,5 @@
 use super::{check, git_value};
+use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     abandoned_temp_hooks, guard_config_steps, hook_scripts, hooks_dir_in, parse_remote_urls,
     stale_hook_names, temp_hook_name, HookScript, RemoteUrls, UNSET_ALL_FLAG,
@@ -7,7 +8,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
@@ -30,7 +31,7 @@ pub(super) fn apply(repo: &Path, worktree: &Path) -> io::Result<()> {
     let steps = guard_config_steps(&hooks_dir, &remote_urls(&common)?).map_err(io::Error::other)?;
     write_hooks(&hooks_dir, &common.join("hooks"))?;
     for step in steps {
-        let output = Command::new("git")
+        let output = tool_command("git")
             .arg("-C")
             .arg(worktree)
             .args(&step)
@@ -52,7 +53,7 @@ pub(crate) fn common_dir(repo: &Path) -> io::Result<PathBuf> {
 }
 
 fn remote_urls(common: &Path) -> io::Result<RemoteUrls> {
-    let output = Command::new("git")
+    let output = tool_command("git")
         .arg("config")
         .arg("--file")
         .arg(common.join("config"))

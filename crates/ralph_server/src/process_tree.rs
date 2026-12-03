@@ -1,4 +1,5 @@
 use crate::cursor_owner::{process_start, TERM_GRACE, TERM_POLL};
+use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     descendants, parse_group_rows, parse_ps, still_running, GroupRow, Tracked,
 };
@@ -7,7 +8,7 @@ use std::thread;
 use std::time::Instant;
 
 pub(crate) fn process_table() -> Vec<(u32, u32)> {
-    Command::new("ps")
+    tool_command("ps")
         .args(["-axo", "pid=,ppid="])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -17,7 +18,7 @@ pub(crate) fn process_table() -> Vec<(u32, u32)> {
 }
 
 pub(crate) fn group_table() -> Vec<GroupRow> {
-    Command::new("ps")
+    tool_command("ps")
         .args(["-axo", "pid=,ppid=,pgid=,command="])
         .stdin(Stdio::null())
         .stderr(Stdio::null())

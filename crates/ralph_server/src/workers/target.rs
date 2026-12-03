@@ -1,4 +1,5 @@
 use super::{git_value, repo_root, run, Workers};
+use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     decode_spawn_record, parse_worktree_entries, project_slug, resolve_target, spawn_record_path,
     SpawnRecord, SpawnTarget, TargetFacts, TargetRequest,
@@ -6,7 +7,6 @@ use ralph_core::worker::{
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub(crate) fn resolve_spawn_target(request: &TargetRequest) -> io::Result<SpawnTarget> {
     let cwd = fs::canonicalize(std::env::current_dir()?)?;
@@ -31,7 +31,7 @@ pub(crate) fn resolve_spawn_target(request: &TargetRequest) -> io::Result<SpawnT
     let entries = repo_top
         .as_deref()
         .and_then(|top| {
-            run(Command::new("git")
+            run(tool_command("git")
                 .arg("-C")
                 .arg(top)
                 .args(["worktree", "list", "--porcelain"]))
