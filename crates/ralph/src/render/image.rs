@@ -1,4 +1,4 @@
-use ralph_core::tool_path::tool_command;
+use ralph_server::tool_path::tool_command;
 use std::io::{IsTerminal, Read, Write};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU8, Ordering};

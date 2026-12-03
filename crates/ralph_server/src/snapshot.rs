@@ -1,4 +1,5 @@
 use crate::config::AppConfig;
+use crate::tool_path::tool_command;
 use crate::warn::warn_once;
 use ralph_core::changes::{
     diff_args, diff_base, merge_tree_args, merged_tree, render_changes, with_note, ChangeRequest,
@@ -14,7 +15,6 @@ use ralph_core::snapshot::{
     IndexStep, SnapshotBase, CHAT_REF_PREFIX, CHECK_IGNORE_ARGS, HEAD_CHECK_ARGS, KEEP_TURNS,
     SNAPSHOT_LOCK_POLL,
 };
-use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{base_branch, project_slug};
 use std::ffi::OsString;
 use std::fs;

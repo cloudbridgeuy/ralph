@@ -37,6 +37,7 @@ pub mod schedule_store;
 pub mod snapshot;
 pub mod subprocess;
 pub mod timing;
+pub mod tool_path;
 pub(crate) mod transport;
 pub(crate) mod verified_agents;
 pub mod version_drift;

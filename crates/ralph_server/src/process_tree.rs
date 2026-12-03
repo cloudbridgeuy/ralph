@@ -1,5 +1,5 @@
 use crate::cursor_owner::{process_start, TERM_GRACE, TERM_POLL};
-use ralph_core::tool_path::tool_command;
+use crate::tool_path::tool_command;
 use ralph_core::worker::{
     descendants, parse_group_rows, parse_ps, still_running, GroupRow, Tracked,
 };

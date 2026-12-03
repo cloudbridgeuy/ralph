@@ -4,12 +4,12 @@ use ralph_core::chat_hold_progress::{
     hold_state, last_hint, lines, rebase_progress, redraw, HoldProgress, HoldState,
 };
 use ralph_core::chat_status::{parsed_workers, RunningWorker};
-use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     activity_path, branch_name, worktree_for_branch, ActivityMark, HarnessId,
 };
 use ralph_server::config::AppConfig;
 use ralph_server::snapshot::{base_with, ORIGIN_HEAD_ARGS};
+use ralph_server::tool_path::tool_command;
 use ralph_server::workers::running_workers;
 use std::io::Write;
 use std::path::{Path, PathBuf};

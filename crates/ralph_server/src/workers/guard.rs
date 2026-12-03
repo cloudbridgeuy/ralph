@@ -1,5 +1,5 @@
 use super::{check, git_value};
-use ralph_core::tool_path::tool_command;
+use crate::tool_path::tool_command;
 use ralph_core::worker::{
     abandoned_temp_hooks, guard_config_steps, hook_scripts, hooks_dir_in, parse_remote_urls,
     stale_hook_names, temp_hook_name, HookScript, RemoteUrls, UNSET_ALL_FLAG,

@@ -13,11 +13,11 @@ use crate::paths::absolute_from;
 use crate::private_file::{check_path, write_private, write_worker_config};
 use crate::subprocess::detach_from_terminal;
 use crate::subprocess::kill_process_group;
+use crate::tool_path::tool_command;
 use crate::warn::warn_if_err;
 use crate::worker_changes::WorkerChanges;
 use ralph_core::claude_leftovers::configured_dir;
 use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
-use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     branch_name, claude_worker_settings_with_config, close_clear_paths, encode_spawn_record,
     exclude_lines, fetch_env, fetch_origin_args, fetch_ssh_command, fetch_timeout_text,

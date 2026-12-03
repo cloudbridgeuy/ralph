@@ -1,5 +1,5 @@
 use super::{git_value, repo_root, run, Workers};
-use ralph_core::tool_path::tool_command;
+use crate::tool_path::tool_command;
 use ralph_core::worker::{
     decode_spawn_record, parse_worktree_entries, project_slug, resolve_target, spawn_record_path,
     SpawnRecord, SpawnTarget, TargetFacts, TargetRequest,

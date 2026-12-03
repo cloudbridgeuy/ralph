@@ -1,9 +1,9 @@
 use crate::process_tree::group_table;
 use crate::subprocess::{native_parent, native_start};
+use crate::tool_path::tool_command;
 use crate::transport::stdio::stop_group;
 use crate::warn::warn;
 use ralph_core::chat_memory::instance_id;
-use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     agent_held, caller_owns_worker, cursor_group_reclaimable, group_live, interrupt_result_text,
     owned_by, sweep_decision, HandoffFiles, HarnessId, InterruptOutcome, OwnerFacts, OwnerRecord,

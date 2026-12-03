@@ -6,9 +6,9 @@ use crate::cursor_owner::{
 use crate::opencode_worker::{entry_ids, running_opencode_sessions};
 use crate::outcome_log;
 use crate::subprocess::probe_agent;
+use crate::tool_path::tool_command;
 use crate::warn::warn_if_err;
 use ralph_core::chat_status::{store_workers, Listed};
-use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     activity_path, base_branch, base_config_key, blocked_path, branch_name, capabilities,
     close_clear_paths, close_handoff, close_remove_paths, delivery_line, describe, gone_path,

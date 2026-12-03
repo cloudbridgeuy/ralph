@@ -9,13 +9,13 @@ use crate::cursor_mcp_auth::sync_cursor_mcp_auth_back;
 use crate::cursor_sweep::sweep_worker_server;
 use crate::git_probe::branch_exists;
 use crate::outcome_log;
+use crate::tool_path::tool_command;
 use crate::warn::warn_if_err;
 use crate::worker_changes::WorkerChanges;
 use ralph_core::claude_leftovers::{
     cleans_claude_leftovers, spawned_claude_files, trust_lock_path, CLAUDE_CONFIG_DIR_ENV,
 };
 use ralph_core::cursor_leftovers::cleans_cursor_leftovers;
-use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     branch_name, close_clear_paths, close_event, close_harness, close_kind, close_plan,
     close_remove_paths, close_summary, diff_range, lane_observations, turn_count, CloseFacts,

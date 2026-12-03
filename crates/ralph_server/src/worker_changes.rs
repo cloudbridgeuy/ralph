@@ -1,4 +1,5 @@
 use crate::snapshot::{base_of, run_diff, stdout_of, Snapshotter};
+use crate::tool_path::tool_command;
 use crate::warn::warn_if_err;
 use ralph_core::changes::{
     append_changes, diff_args, render_changes, spawn_request, turn_request, SnapshotRange,
@@ -7,7 +8,6 @@ use ralph_core::snapshot::{
     next_worker_turn, parse_worker_turns, worker_owner, worker_ref, worker_ref_prefix, worker_refs,
     worker_refs_to_prune, WorkerSite, KEEP_TURNS,
 };
-use ralph_core::tool_path::tool_command;
 use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;

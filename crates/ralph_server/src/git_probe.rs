@@ -1,4 +1,4 @@
-use ralph_core::tool_path::tool_command;
+use crate::tool_path::tool_command;
 use ralph_core::worker::branch_is_open;
 use std::io;
 use std::path::Path;

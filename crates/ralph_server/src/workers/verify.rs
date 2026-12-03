@@ -2,9 +2,9 @@ use super::spawn::await_startup;
 use super::{run, send_to_pane};
 use crate::config::AppConfig;
 use crate::subprocess::timed_output;
+use crate::tool_path::tool_command;
 use crate::worker_verify::{step, version_probe, Budget, Checks};
 use ralph_core::claude_leftovers::configured_dir;
-use ralph_core::tool_path::tool_command;
 use ralph_core::worker::{
     claude_permission_check, claude_prompt_check, flags_check, probe_text, startup_check,
     stop_seen, tmux_claude_version, CheckResult, ClaudeShell, Verdict, VerifyPaths, CLAUDE_COMMAND,
