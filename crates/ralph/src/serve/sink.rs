@@ -38,7 +38,9 @@ pub(super) fn session_events(
 ) -> Emit {
     let dir = dir.to_path_buf();
     Arc::new(move |event| match event_route(&key, &dir, event) {
-        (Audience::Bound, msg) => sink.send(&msg),
+        (Audience::Bound, msg) => {
+            sink.send(&msg);
+        }
         (Audience::All, msg) => clients.push(&msg),
     })
 }
@@ -73,11 +75,9 @@ impl SocketSink {
         self.lock().take();
     }
 
-    fn send(&self, msg: &ServerMsg) {
+    pub(super) fn send(&self, msg: &ServerMsg) -> bool {
         let bound = self.lock().clone();
-        if let Some((id, writer)) = bound {
-            let _ = write_frame(&writer, id, msg);
-        }
+        bound.is_some_and(|(id, writer)| write_frame(&writer, id, msg).is_ok())
     }
 }
 
@@ -144,6 +144,22 @@ mod tests {
         sink.unbind();
         emit(Event::Notice("dropped".into()));
         assert_eq!(frames(&bound.0).len(), 2);
+    }
+
+    #[test]
+    fn an_unbound_sink_reports_the_frame_was_not_sent() {
+        let sink = SocketSink::default();
+        assert!(!sink.send(&ServerMsg::Notice { text: "x".into() }));
+    }
+
+    #[test]
+    fn a_bound_sink_reports_the_frame_was_sent() {
+        let sink = SocketSink::default();
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writer: Writer = buffer.clone();
+        sink.bind(1, writer);
+        assert!(sink.send(&ServerMsg::Notice { text: "x".into() }));
+        assert!(!buffer.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -179,7 +179,7 @@ impl OutputGate {
         }
     }
 
-    pub(crate) fn request_permission(&self, ask: ClaudePermission, missing: Classes) -> bool {
+    pub fn request_permission(&self, ask: ClaudePermission, missing: Classes) -> bool {
         let mut state = self.lock();
         if !state.listening {
             return false;

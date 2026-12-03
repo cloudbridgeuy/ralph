@@ -4,16 +4,17 @@ use super::sink::{inbox_sink, session_events, SocketSink};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless;
 use crate::chat::session::load_custom_prompt;
+use crate::chat::thread::label_in;
 use crate::chat::thread_cmd::append_row;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat::ReplyImages;
+use ralph_core::chat_answer::CHAT_TARGET;
 use ralph_core::chat_local::CommandRecord;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::Route;
 use ralph_core::chat_thread::{ThreadId, ThreadLabel};
-use ralph_core::turn_event::TurnSink;
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::claim::ChatClaim;
@@ -30,7 +31,7 @@ use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::stage::reply;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::effective_grants;
-use ralph_server::subprocess::OutputGate;
+use ralph_server::subprocess::{AskPush, OutputGate};
 use ralph_server::warn::warn;
 use ralph_server::watches::CloseGuard;
 use ralph_server::workers::headless::HeadlessShutdown;
@@ -44,9 +45,8 @@ pub(super) struct OpenSession {
     maintenance: Mutex<Option<HostGuard>>,
     idle: Arc<AtomicBool>,
     pub(super) session: Session,
-    store: PathBuf,
+    pub(super) store: PathBuf,
     pub(super) sink: Arc<SocketSink>,
-    #[expect(dead_code, reason = "read by the @chat answer branch")]
     pub(super) gate: Arc<OutputGate>,
     cancel: Mutex<CancelToken>,
     run: Mutex<Option<RunControl>>,
@@ -282,10 +282,10 @@ pub(super) fn open_session(
         Arc::clone(&sink),
         Arc::clone(&clients),
     );
-    let turn_sink: Arc<dyn TurnSink> = sink.clone();
     let output = serve_output(
-        turn_sink,
+        Arc::clone(&sink),
         effective_grants(&settings.loaded.config.chat, store_dir),
+        chat_ask(key, store_dir),
     );
     let gate = Arc::clone(&output.gate);
     let Assembled {
@@ -359,10 +359,6 @@ impl Sessions {
             .map(|(_, session)| Arc::clone(session))
     }
 
-    pub(super) fn store(&self, key: &SessionKey) -> Option<PathBuf> {
-        self.get(key).map(|session| session.store.clone())
-    }
-
     pub(super) fn stores(&self) -> Vec<(SessionKey, PathBuf)> {
         self.lock()
             .iter()
@@ -377,9 +373,36 @@ impl Sessions {
     }
 }
 
-fn serve_output(sink: Arc<dyn TurnSink>, grants: Grants) -> TurnOutput {
+struct ChatAsk {
+    thread: Option<ThreadId>,
+    label: Option<ThreadLabel>,
+}
+
+fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
+    match key {
+        SessionKey::Main => ChatAsk {
+            thread: None,
+            label: None,
+        },
+        SessionKey::Thread(id) => ChatAsk {
+            thread: Some(id.clone()),
+            label: Some(label_in(dir, id)),
+        },
+    }
+}
+
+fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) -> TurnOutput {
+    let wire = Arc::clone(&sink);
+    let push: AskPush = Arc::new(move |content| {
+        wire.send(&ServerMsg::Blocked {
+            thread: ask.thread.clone(),
+            label: ask.label.clone(),
+            worker: CHAT_TARGET.to_string(),
+            content: Some(content.clone()),
+        })
+    });
     TurnOutput {
-        gate: Arc::new(OutputGate::with_grants(grants)),
+        gate: Arc::new(OutputGate::pushing(grants, push)),
         sink,
         reply_images: ReplyImages::Text,
         show_tools: true,
@@ -426,7 +449,45 @@ mod tests {
 
     #[test]
     fn serve_output_keeps_tool_blocks_for_remote_clients() {
-        assert!(serve_output(Arc::new(SocketSink::default()), Grants::default()).show_tools);
+        assert!(
+            serve_output(
+                Arc::new(SocketSink::default()),
+                Grants::default(),
+                chat_ask(&SessionKey::Main, Path::new(""))
+            )
+            .show_tools
+        );
+    }
+
+    #[test]
+    fn serve_output_pushes_a_chat_blocked_frame_to_the_bound_client() {
+        let sink = Arc::new(SocketSink::default());
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writer: super::super::clients::Writer = buffer.clone();
+        sink.bind(7, writer);
+        let output = serve_output(
+            sink,
+            Grants::default(),
+            chat_ask(&SessionKey::Main, Path::new("")),
+        );
+        let line = serde_json::json!({"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true}}}).to_string();
+        let ralph_core::worker::ClaudeLine::Permission(ask) =
+            ralph_core::worker::decode_line(&line)
+        else {
+            panic!()
+        };
+        output
+            .gate
+            .request_permission(ask, ralph_core::worker::Classes::default());
+        let bytes = buffer.lock().unwrap().clone();
+        let text = String::from_utf8(bytes).unwrap();
+        let frame = ralph_server::chat::serve_proto::decode_frame::<ServerMsg>(
+            text.lines().next().unwrap_or_default(),
+        );
+        assert!(matches!(
+            frame.map(|frame| frame.body),
+            Ok(ServerMsg::Blocked { worker, content: Some(_), .. }) if worker == "@chat"
+        ));
     }
 
     #[test]
