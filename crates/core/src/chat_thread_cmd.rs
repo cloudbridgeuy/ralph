@@ -422,8 +422,8 @@ pub fn is_cell_command(line: &str) -> bool {
     Command::Thread.args(line).is_some()
 }
 
-pub fn merging_notice(name: &ThreadId) -> String {
-    format!("merging {name} (one paid curator call, up to 3 if the digest is refused)...")
+pub fn merging_notice(label: &ThreadLabel) -> String {
+    format!("merging {label} (one paid curator call, up to 3 if the digest is refused)...")
 }
 
 pub fn merge_question(name: &ThreadId) -> String {
@@ -794,7 +794,7 @@ mod tests {
 
     #[test]
     fn the_merging_notice_names_the_thread_and_the_retry_cost() {
-        let notice = merging_notice(&auth_id());
+        let notice = merging_notice(&ThreadLabel::of(&auth_id()));
         assert!(notice.contains("auth"), "{notice}");
         assert!(
             notice.contains("up to 3 if the digest is refused"),

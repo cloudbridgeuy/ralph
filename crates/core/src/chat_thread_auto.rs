@@ -1,5 +1,6 @@
 use crate::chat_status::truncate_to_width;
 use crate::chat_thread::{AutoMode, ThreadId, ThreadMeta};
+use crate::chat_thread_id::ThreadLabel;
 use crate::worker::{Report, ReportKind, Sender};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -174,9 +175,9 @@ pub fn split_close_reports(reports: Vec<Report>) -> (Vec<Report>, Vec<Report>) {
     reports.into_iter().partition(is_close_report)
 }
 
-pub fn close_refusal(name: &ThreadId, auto: AutoMode, reason: &str) -> String {
+pub fn close_refusal(label: &ThreadLabel, id: &ThreadId, auto: AutoMode, reason: &str) -> String {
     format!(
-        "{reason}\nthread {name} is kept; `ralph thread {} {name}` retries it.",
+        "{reason}\nthread {label} is kept; `ralph thread {} {id}` retries it.",
         verb(auto)
     )
 }
@@ -491,10 +492,20 @@ mod tests {
 
     #[test]
     fn a_refusal_names_the_reason_and_the_manual_command() {
-        let merge = close_refusal(&name(), AutoMode::Merge, "thread side is in use");
+        let merge = close_refusal(
+            &ThreadLabel::of(&name()),
+            &name(),
+            AutoMode::Merge,
+            "thread side is in use",
+        );
         assert!(merge.contains("thread side is in use"), "{merge}");
         assert!(merge.contains("ralph thread merge side"), "{merge}");
-        let drop = close_refusal(&name(), AutoMode::Drop, "no thread side");
+        let drop = close_refusal(
+            &ThreadLabel::of(&name()),
+            &name(),
+            AutoMode::Drop,
+            "no thread side",
+        );
         assert!(drop.contains("ralph thread drop side"), "{drop}");
     }
 

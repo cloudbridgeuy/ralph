@@ -90,9 +90,9 @@ pub(crate) fn run(
             if !merge_answer(confirm(&merge_question(&id)))? {
                 return Ok("merge cancelled.".to_string());
             }
-            (env.notice)(&merging_notice(&id));
             let dir = thread_dir(&main, &id);
             let label = label_in(&dir, &id);
+            (env.notice)(&merging_notice(&label));
             let curator = Curator {
                 kind: CallSite::Merge,
                 store: &dir,
@@ -281,6 +281,31 @@ mod tests {
     }
 
     #[test]
+    fn the_merge_notice_names_the_label() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("chat");
+        let auth = ThreadId::parse("auth").unwrap();
+        ensure(&main, &auth).unwrap();
+        Store::new(thread_dir(&main, &auth))
+            .append(Role::User, "side")
+            .unwrap();
+        labeled(&main, &auth);
+        let noticed = std::cell::RefCell::new(Vec::new());
+        let env = ThreadEnv {
+            store_dir: &main,
+            in_thread: false,
+            mid_turn: false,
+            width: 200,
+            display: None,
+            notice: &|text| noticed.borrow_mut().push(text.to_string()),
+            curate: &|_, _| Ok("Picked x. #auth:0".to_string()),
+        };
+        run(&merge_auth(), &env, &mut |_: &str| Some(true), &idle).unwrap();
+        let noticed = noticed.borrow();
+        assert!(noticed[0].starts_with("merging Auth work ("), "{noticed:?}");
+    }
+
+    #[test]
     fn a_chat_drop_leaves_a_tombstone() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
@@ -455,7 +480,12 @@ mod tests {
             curate: &|_, _| Ok("Picked x.".to_string()),
         };
         let _ = run(&merge_auth(), &env, &mut |_: &str| Some(true), &idle);
-        assert_eq!(*noticed.borrow(), vec![merging_notice(&auth)]);
+        assert_eq!(
+            *noticed.borrow(),
+            vec![merging_notice(&ralph_core::chat_thread::ThreadLabel::of(
+                &auth
+            ))]
+        );
     }
 
     #[test]
