@@ -11,7 +11,9 @@ use ralph_core::chat_local::local_record;
 use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_memory::Role;
 use ralph_core::chat_status::{live_ids, Listed};
-use ralph_core::chat_thread::{Accepts, ThreadId, ThreadRef, THREADS_DIR, THREAD_FILE};
+use ralph_core::chat_thread::{
+    Accepts, ThreadId, ThreadLabel, ThreadRef, THREADS_DIR, THREAD_FILE,
+};
 use ralph_core::chat_thread_cmd::{
     drop_answer, drop_question, merge_answer, merge_posted_message, merge_question, merging_notice,
     mid_turn_refusal, op_refusal, parked_message, pull_mid_turn_message, revived_message,
@@ -118,7 +120,13 @@ pub(crate) fn merge_line(name: &ThreadId, view: bool) -> String {
     }
 }
 
-pub(crate) fn record_cli_merge(main: &Path, name: &ThreadId, line: &str, output: &str) {
+pub(crate) fn record_cli_merge(
+    main: &Path,
+    name: &ThreadId,
+    label: &ThreadLabel,
+    line: &str,
+    output: &str,
+) {
     let kept = Path::new(THREADS_DIR).join(name.as_str()).join(THREAD_FILE);
     let store = Store::new(main.to_path_buf());
     let appended = store.append_id(Role::User, &local_record(line, output));
@@ -130,11 +138,8 @@ pub(crate) fn record_cli_merge(main: &Path, name: &ThreadId, line: &str, output:
             kept.display()
         ),
     );
-    land(
-        main,
-        Some(ThreadRef::parse(name.as_str()).ok()).flatten(),
-        id,
-    );
+    let merged = ThreadRef::parse(name.as_str()).ok();
+    land(main, merged.map(|merged| (merged, label.clone())), id);
 }
 
 pub(super) fn merging(op: &Result<ThreadOp, String>) -> Option<ThreadRef> {
@@ -151,11 +156,16 @@ pub(crate) fn append_row(store: &Store, row: &str) -> Option<usize> {
     id
 }
 
-pub(super) fn land(main: &Path, merged: Option<ThreadRef>, id: Option<usize>) {
-    if let (Some(name), Some(row_id)) = (merged, id) {
+pub(super) fn label_of(main: &Path, name: &ThreadRef) -> Option<ThreadLabel> {
+    let id = find(main, name, Accepts::ANY).ok()?;
+    Some(label_in(&thread_dir(main, &id), &id))
+}
+
+pub(super) fn land(main: &Path, merged: Option<(ThreadRef, ThreadLabel)>, id: Option<usize>) {
+    if let (Some((name, label)), Some(row_id)) = (merged, id) {
         if let Ok(thread_id) = find(main, &name, Accepts::ANY) {
             warn_if_err(
-                set_landed(main, &thread_id, row_id),
+                set_landed(main, &thread_id, &label, row_id),
                 "Failed to record where the merge landed",
             );
         }
@@ -202,6 +212,7 @@ mod tests {
             record_cli_merge(
                 &main,
                 &auth,
+                &ThreadLabel::of(&auth),
                 &line,
                 "merged thread auth\n[digest] Picked x. #auth:0",
             );
@@ -230,6 +241,7 @@ mod tests {
         record_cli_merge(
             &main,
             &auth,
+            &ThreadLabel::of(&auth),
             &merge_line(&auth, true),
             &view_posted_message(&ThreadLabel::of(&auth), &message),
         );

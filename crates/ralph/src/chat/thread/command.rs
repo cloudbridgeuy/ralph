@@ -41,7 +41,7 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
             let message = view_thread(&main, &id, || thread_workers(&main, &id))?;
             let output = view_posted_message(&label, &message);
             println!("{output}");
-            record_cli_merge(&main, &id, &merge_line(&id, true), &output);
+            record_cli_merge(&main, &id, &label, &merge_line(&id, true), &output);
         }
         ThreadCommand::Merge { name, view: false } => {
             let id = ralph_server::chat::thread::find(
@@ -66,7 +66,7 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
             )?;
             let output = merge_posted_message(&label, &message);
             println!("{output}");
-            record_cli_merge(&main, &id, &merge_line(&id, false), &output);
+            record_cli_merge(&main, &id, &label, &merge_line(&id, false), &output);
         }
         ThreadCommand::Park { name } => {
             let id = ralph_server::chat::thread::find(

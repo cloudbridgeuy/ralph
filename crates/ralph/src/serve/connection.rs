@@ -453,11 +453,17 @@ fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>) -> Result<String, String>
         curate: &|prompt, curator| crate::run_curator(prompt, curator),
     };
     let ref_op = op.map_name(ThreadRef::of);
+    let merge = match op {
+        ThreadOp::Merge { name, view } => {
+            Some((name, *view, label_in(&thread_dir(&main, name), name)))
+        }
+        _ => None,
+    };
     let message = run_thread(&ref_op, &env, &mut |_| Some(true), &|name| {
         thread_workers(&main, name)
     })?;
-    if let ThreadOp::Merge { name, view } = op {
-        record_cli_merge(&main, name, &merge_line(name, *view), &message);
+    if let Some((name, view, label)) = merge {
+        record_cli_merge(&main, name, &label, &merge_line(name, view), &message);
     }
     let mut lines = notices.into_inner();
     lines.push(message);

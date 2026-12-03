@@ -8,10 +8,11 @@ use std::path::Path;
 
 pub(super) fn record_drop(main: &Path, name: &ThreadId, meta: &ThreadMeta) {
     let line = tombstone_line(name, meta, &chrono::Utc::now().to_rfc3339());
-    warn_if_err(
-        append(main, &line),
-        format!("Failed to record the dropped thread {name}"),
-    );
+    warn_if_err(append(main, &line), drop_record_failure(name, meta));
+}
+
+fn drop_record_failure(name: &ThreadId, meta: &ThreadMeta) -> String {
+    format!("Failed to record the dropped thread {}", meta.label(name))
 }
 
 fn append(main: &Path, line: &str) -> io::Result<()> {
@@ -47,7 +48,7 @@ fn last_byte(file: &mut File) -> io::Result<Option<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::separator;
+    use super::{drop_record_failure, separator};
     use crate::chat::thread::{drop_thread, ensure, read_meta, rows, thread_dir, write_meta};
     use ralph_core::chat_status::Listed;
     use ralph_core::chat_thread::{
@@ -240,6 +241,21 @@ mod tests {
             .map(|t| t.name.to_string())
             .collect();
         assert_eq!(names, vec!["new"]);
+    }
+
+    #[test]
+    fn a_failed_drop_record_names_the_label() {
+        let root = tempfile::tempdir().unwrap();
+        let id = name("t4");
+        let label = ralph_core::chat_thread::ThreadLabel::parse("Auth work").unwrap();
+        let meta = ThreadMeta {
+            name: Some(label),
+            ..ensure(root.path(), &id).unwrap()
+        };
+        assert_eq!(
+            drop_record_failure(&id, &meta),
+            "Failed to record the dropped thread Auth work"
+        );
     }
 
     #[test]

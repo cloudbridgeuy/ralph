@@ -113,7 +113,7 @@ fn merge(
         curate(name, prompt)
     })?;
     let output = merge_posted_message(label, &message);
-    record_cli_merge(main, name, &merge_line(name, false), &output);
+    record_cli_merge(main, name, label, &merge_line(name, false), &output);
     Ok(output)
 }
 
