@@ -1,7 +1,21 @@
+use crate::worker::{HarnessId, CLAUDE_READY_TIMEOUT};
 use std::time::Duration;
 
 pub const HANDOFF_TIMEOUT: Duration = Duration::from_secs(30);
 pub const HANDOFF_POLL: Duration = Duration::from_millis(250);
+pub const CLAUDE_SPAWN_HANDOFF_TIMEOUT: Duration =
+    Duration::from_secs(CLAUDE_READY_TIMEOUT.as_secs() + 10);
+
+pub const fn spawn_handoff_timeout(harness: HarnessId) -> Duration {
+    match harness {
+        HarnessId::Claude => CLAUDE_SPAWN_HANDOFF_TIMEOUT,
+        HarnessId::ClaudeTmux
+        | HarnessId::Cursor
+        | HarnessId::Opencode
+        | HarnessId::Codex
+        | HarnessId::Agy => HANDOFF_TIMEOUT,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handoff {
@@ -11,11 +25,16 @@ pub enum Handoff {
     TimedOut,
 }
 
-pub fn spawn_handoff(ready: bool, error: Option<&str>, elapsed: Duration) -> Handoff {
+pub fn spawn_handoff(
+    ready: bool,
+    error: Option<&str>,
+    elapsed: Duration,
+    timeout: Duration,
+) -> Handoff {
     match (error, ready) {
         (Some(error), _) => Handoff::Failed(error.trim().to_string()),
         (None, true) => Handoff::Done,
-        (None, false) if elapsed >= HANDOFF_TIMEOUT => Handoff::TimedOut,
+        (None, false) if elapsed >= timeout => Handoff::TimedOut,
         (None, false) => Handoff::Pending,
     }
 }
@@ -48,17 +67,50 @@ mod tests {
     #[test]
     fn spawn_handoff_prefers_error_then_ready_then_timeout() {
         let early = Duration::from_secs(1);
-        assert_eq!(spawn_handoff(false, None, early), Handoff::Pending);
-        assert_eq!(spawn_handoff(true, None, early), Handoff::Done);
         assert_eq!(
-            spawn_handoff(true, Some("bad\n"), early),
+            spawn_handoff(false, None, early, HANDOFF_TIMEOUT),
+            Handoff::Pending
+        );
+        assert_eq!(
+            spawn_handoff(true, None, early, HANDOFF_TIMEOUT),
+            Handoff::Done
+        );
+        assert_eq!(
+            spawn_handoff(true, Some("bad\n"), early, HANDOFF_TIMEOUT),
             Handoff::Failed("bad".into())
         );
         assert_eq!(
-            spawn_handoff(false, None, HANDOFF_TIMEOUT),
+            spawn_handoff(false, None, HANDOFF_TIMEOUT, HANDOFF_TIMEOUT),
             Handoff::TimedOut
         );
-        assert_eq!(spawn_handoff(true, None, HANDOFF_TIMEOUT), Handoff::Done);
+        assert_eq!(
+            spawn_handoff(true, None, HANDOFF_TIMEOUT, HANDOFF_TIMEOUT),
+            Handoff::Done
+        );
+    }
+
+    #[test]
+    fn claude_spawn_handoff_outlasts_the_ready_timeout_while_other_harnesses_keep_30s() {
+        let claude = spawn_handoff_timeout(HarnessId::Claude);
+        assert_eq!(claude, CLAUDE_SPAWN_HANDOFF_TIMEOUT);
+        assert!(claude > CLAUDE_READY_TIMEOUT);
+        assert_eq!(
+            spawn_handoff(false, None, CLAUDE_READY_TIMEOUT, claude),
+            Handoff::Pending
+        );
+        assert_eq!(
+            spawn_handoff(false, None, claude, claude),
+            Handoff::TimedOut
+        );
+        for other in [
+            HarnessId::ClaudeTmux,
+            HarnessId::Cursor,
+            HarnessId::Opencode,
+            HarnessId::Codex,
+            HarnessId::Agy,
+        ] {
+            assert_eq!(spawn_handoff_timeout(other), HANDOFF_TIMEOUT);
+        }
     }
 
     #[test]

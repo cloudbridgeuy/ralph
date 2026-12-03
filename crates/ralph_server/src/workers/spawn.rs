@@ -22,14 +22,14 @@ use ralph_core::worker::{
     exclude_lines, fetch_env, fetch_origin_args, fetch_ssh_command, fetch_timeout_text,
     import_servers, opencode_config, resolve_claude_model, resolve_codex_warning,
     resolve_cursor_model, resolve_opencode_model, resolve_ticket, rollback_plan, rollback_report,
-    session_name, spawn_base_sha, spawn_event, spawn_handoff, spawn_record_path, startup_state,
-    task_dir_path, task_file_path, trust_key, with_mcptools_asks, with_start_warning,
-    worker_command, worker_config_path, worker_mcp_args, worker_mcp_config, worker_settings_path,
-    worktree_add_args, wt_switch_args, ClaudeShell, ClaudeWorkerArgs, Handoff, HandoffFiles,
-    HarnessId, OpencodeSpawn, Owner, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord,
-    SpawnRequest, SpawnTarget, Startup, TargetRequest, Ticket, TicketKeys, UsageSink, WorkPhase,
-    WorkerId, WorkerImport, WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT,
-    ATTACHMENTS_DIR, CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS,
+    session_name, spawn_base_sha, spawn_event, spawn_handoff, spawn_handoff_timeout,
+    spawn_record_path, startup_state, task_dir_path, task_file_path, trust_key, with_mcptools_asks,
+    with_start_warning, worker_command, worker_config_path, worker_mcp_args, worker_mcp_config,
+    worker_settings_path, worktree_add_args, wt_switch_args, ClaudeShell, ClaudeWorkerArgs,
+    Handoff, HandoffFiles, HarnessId, OpencodeSpawn, Owner, Rollback, SpawnFacts, SpawnFootprint,
+    SpawnRecord, SpawnRequest, SpawnTarget, Startup, TargetRequest, Ticket, TicketKeys, UsageSink,
+    WorkPhase, WorkerId, WorkerImport, WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia,
+    AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS,
     FETCH_TIMEOUT_SECS, HANDOFF_POLL, ID_OPTION, INBOX_DIR, OPENCODE_CONFIG_FILE, STORE_OPTION,
     WORKERS_DIR,
 };
@@ -364,7 +364,7 @@ impl Workers {
         let command = match harness {
             HarnessId::Agy => {
                 let warning =
-                    self.spawn_headless(launch, HandoffFiles::agy(&self.store_dir, id), "agy")?;
+                    self.spawn_headless(launch, HandoffFiles::agy(&self.store_dir, id))?;
                 return Ok(with_start_warning(
                     format!("{started} It runs headless inside ralph chat (no tmux session)."),
                     warning.as_deref(),
@@ -401,11 +401,8 @@ impl Workers {
                 ));
             }
             HarnessId::Cursor => {
-                let warning = self.spawn_headless(
-                    launch,
-                    HandoffFiles::cursor(&self.store_dir, id),
-                    "cursor",
-                )?;
+                let warning =
+                    self.spawn_headless(launch, HandoffFiles::cursor(&self.store_dir, id))?;
                 return Ok(with_start_warning(
                     format!("{started} It runs headless inside ralph chat (no tmux session)."),
                     warning.as_deref(),
@@ -413,7 +410,7 @@ impl Workers {
             }
             HarnessId::Codex => {
                 let warning =
-                    self.spawn_headless(launch, HandoffFiles::codex(&self.store_dir, id), "codex")?;
+                    self.spawn_headless(launch, HandoffFiles::codex(&self.store_dir, id))?;
                 return Ok(with_start_warning(
                     format!("{started} It runs headless inside ralph chat (no tmux session)."),
                     warning.as_deref(),
@@ -421,7 +418,7 @@ impl Workers {
             }
             HarnessId::Claude => {
                 let files = HandoffFiles::claude(&self.store_dir, id);
-                let warning = self.spawn_headless(launch, files, "claude")?;
+                let warning = self.spawn_headless(launch, files)?;
                 return Ok(with_start_warning(
                     format!("{started} It runs headless inside ralph chat (no tmux session)."),
                     warning.as_deref(),
@@ -485,14 +482,9 @@ impl Workers {
         }
     }
 
-    fn spawn_headless(
-        &self,
-        launch: &Launch,
-        files: HandoffFiles,
-        harness: &str,
-    ) -> io::Result<Option<String>> {
+    fn spawn_headless(&self, launch: &Launch, files: HandoffFiles) -> io::Result<Option<String>> {
         let id = launch.id;
-        let lock = if harness == "agy" {
+        let lock = if launch.harness == HarnessId::Agy {
             let lock = crate::acp_worker::recovery::lock(&files.owner)?;
             self.check_agy_locked(&files, id, false)?;
             clear_marker(&files.error)?;
@@ -516,14 +508,14 @@ impl Workers {
             scheduled: launch.scheduled,
         };
         let text = serde_json::to_string(&request).map_err(io::Error::other)?;
-        if harness == "agy" {
+        if launch.harness == HarnessId::Agy {
             crate::cursor_owner::write_file_atomic(&files.spawn, &text)?;
         } else {
             write_file(&files.spawn, &text)?;
         }
         drop(lock);
         let ready = WorkerMarkers::new(&self.store_dir, id).ready;
-        self.await_spawn(&files.spawn, &ready, &files.error, harness)?;
+        self.await_spawn(&files.spawn, &ready, &files.error, launch.harness)?;
         let warning = fs::read_to_string(&files.warning).ok();
         clear_marker(&files.warning)?;
         Ok(warning)
@@ -548,7 +540,7 @@ impl Workers {
         };
         write_file(&files.spawn, &request.render())?;
         let ready = WorkerMarkers::new(&self.store_dir, id).ready;
-        self.await_spawn(&files.spawn, &ready, &files.error, "opencode")
+        self.await_spawn(&files.spawn, &ready, &files.error, HarnessId::Opencode)
     }
 
     fn preflight_opencode(&self, id: &str) -> io::Result<()> {
@@ -559,7 +551,7 @@ impl Workers {
             clear_marker(path)?;
         }
         write_file(&preflight, &now_secs().to_string())?;
-        self.await_spawn(&preflight, &healthy, &files.error, "opencode")
+        self.await_spawn(&preflight, &healthy, &files.error, HarnessId::Opencode)
             .and_then(|()| clear_marker(&healthy))
     }
 
@@ -568,12 +560,18 @@ impl Workers {
         spawn: &Path,
         ready: &Path,
         error: &Path,
-        harness: &str,
+        harness: HarnessId,
     ) -> io::Result<()> {
         let started = Instant::now();
+        let timeout = spawn_handoff_timeout(harness);
         loop {
             let failure = fs::read_to_string(error).ok();
-            match spawn_handoff(ready.exists(), failure.as_deref(), started.elapsed()) {
+            match spawn_handoff(
+                ready.exists(),
+                failure.as_deref(),
+                started.elapsed(),
+                timeout,
+            ) {
                 Handoff::Done => return Ok(()),
                 Handoff::Failed(message) => {
                     clear_marker(error)?;
@@ -581,8 +579,9 @@ impl Workers {
                 }
                 Handoff::TimedOut => {
                     clear_marker(spawn)?;
+                    let name = harness.as_str();
                     return Err(io::Error::other(format!(
-                        "no ralph chat picked up the {harness} worker in time; {harness} workers start only from a running `ralph chat` with this store"
+                        "no ralph chat picked up the {name} worker in time; {name} workers start only from a running `ralph chat` with this store"
                     )));
                 }
                 Handoff::Pending => thread::sleep(HANDOFF_POLL),
