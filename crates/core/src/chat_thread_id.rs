@@ -173,6 +173,7 @@ pub enum FindError {
     },
     WrongState {
         id: ThreadId,
+        label: ThreadLabel,
         state: RowState,
     },
 }
@@ -192,16 +193,16 @@ impl fmt::Display for FindError {
                     list.join(", ")
                 )
             }
-            FindError::WrongState { id, state } => match state {
+            FindError::WrongState { id, label, state } => match state {
                 RowState::Merged => write!(
                     f,
-                    "thread {id} is merged into main and stays read-only; `ralph chat --thread {id} history` still reads it."
+                    "thread {label} is merged into main and stays read-only; `ralph chat --thread {id} history` still reads it."
                 ),
                 RowState::Parked => write!(
                     f,
-                    "thread {id} is parked; `ralph thread revive {id}` opens it again."
+                    "thread {label} is parked; `ralph thread revive {id}` opens it again."
                 ),
-                RowState::Open => write!(f, "thread {id} is not parked."),
+                RowState::Open => write!(f, "thread {label} is not parked."),
             },
         }
     }
@@ -220,6 +221,7 @@ pub fn resolve(
         } else {
             Err(FindError::WrongState {
                 id: row.id.clone(),
+                label: row.label.clone(),
                 state: row.state,
             })
         };
@@ -412,5 +414,27 @@ mod tests {
         assert_eq!(next_count(Some(5), &[id("t1"), id("t2")]), 5);
         assert_eq!(next_count(Some(2), &[id("t1"), id("t4"), id("auth")]), 5);
         assert_eq!(next_count(None, &[id("t1"), id("t3")]), 4);
+    }
+
+    #[test]
+    fn a_parked_refusal_names_the_label_and_hints_the_id() {
+        let err = find("auth", &[row("auth", "Auth work", RowState::Parked)]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "thread Auth work is parked; `ralph thread revive auth` opens it again."
+        );
+    }
+
+    #[test]
+    fn a_not_parked_refusal_names_the_label() {
+        let refused = resolve(
+            &ThreadRef::parse("auth").unwrap(),
+            &[row("auth", "Auth work", RowState::Open)],
+            Accepts::PARKED,
+        );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "thread Auth work is not parked."
+        );
     }
 }

@@ -22,10 +22,11 @@ pub(crate) fn prepare_open(store: &Path, opts: &OpenOpts) -> Result<(PathBuf, Th
             Err(FindError::Unknown(_)) => alloc::open_or_create(&main, &opts.name, true)?,
             Err(FindError::WrongState {
                 id,
+                label,
                 state: RowState::Parked,
             }) => {
                 return Err(format!(
-                    "thread {id} is parked; `ralph thread revive {id}` opens it again. In main's chat, /thread revive {id} does it."
+                    "thread {label} is parked; `ralph thread revive {id}` opens it again. In main's chat, /thread revive {id} does it."
                 ));
             }
             Err(e) => return Err(e.to_string()),
@@ -94,6 +95,33 @@ mod tests {
             auto,
             model: None,
         }
+    }
+
+    fn auth_work(root: &Path) -> ThreadId {
+        let auth = name("auth");
+        let label = ralph_core::chat_thread::ThreadLabel::parse("Auth work").unwrap();
+        let meta = ThreadMeta {
+            name: Some(label),
+            ..ensure(root, &auth).unwrap()
+        };
+        write_meta(&thread_dir(root, &auth), &meta).unwrap();
+        auth
+    }
+
+    #[test]
+    fn opening_a_parked_thread_names_the_label() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = auth_work(root.path());
+        park_thread(root.path(), &auth, Vec::new).unwrap();
+        let refused = prepare_open(root.path(), &opts("auth", None)).unwrap_err();
+        assert!(
+            refused.starts_with("thread Auth work is parked;"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("/thread revive auth does it."),
+            "{refused}"
+        );
     }
 
     fn stored(root: &Path, id: &ThreadId) -> ThreadMeta {

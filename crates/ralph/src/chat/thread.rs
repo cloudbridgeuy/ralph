@@ -108,7 +108,8 @@ pub fn view_thread(
     running_of: impl FnOnce() -> Vec<Listed>,
 ) -> Result<String, String> {
     merge_with(main, name, running_of, |meta, entries, tree, at| {
-        let block = view_block(name, meta.base, &view(entries, tree, VIEW_BLOCK_LINES))?;
+        let lines = view(entries, tree, VIEW_BLOCK_LINES);
+        let block = view_block(name, &meta.label(name), meta.base, &lines)?;
         Ok(view_report(name, &block, at))
     })
 }

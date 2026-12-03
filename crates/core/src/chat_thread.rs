@@ -118,7 +118,8 @@ pub fn open_check(name: &ThreadId, meta: &ThreadMeta) -> Result<(), String> {
     match meta.parked {
         None => Ok(()),
         Some(_) => Err(format!(
-            "thread {name} is parked; `ralph thread revive {name}` opens it again."
+            "thread {} is parked; `ralph thread revive {name}` opens it again.",
+            meta.label(name)
         )),
     }
 }
@@ -127,7 +128,7 @@ pub fn revive_check(name: &ThreadId, meta: &ThreadMeta) -> Result<(), String> {
     merged_check(name, meta)?;
     match meta.parked {
         Some(_) => Ok(()),
-        None => Err(format!("thread {name} is not parked.")),
+        None => Err(format!("thread {} is not parked.", meta.label(name))),
     }
 }
 
@@ -243,9 +244,14 @@ pub fn merged_report(name: &ThreadId, digest: &str, at: DateTime<Utc>) -> Report
     Report::merged(name, at, digest.to_string())
 }
 
-pub fn view_block(name: &ThreadId, base: usize, lines: &[String]) -> Result<String, String> {
+pub fn view_block(
+    name: &ThreadId,
+    label: &ThreadLabel,
+    base: usize,
+    lines: &[String],
+) -> Result<String, String> {
     if lines.is_empty() {
-        return Err(format!("thread {name} has no messages to post."));
+        return Err(format!("thread {label} has no messages to post."));
     }
     let labelled: Vec<String> = lines.iter().map(|line| label_item(line, name)).collect();
     let block = format!(
@@ -254,7 +260,7 @@ pub fn view_block(name: &ThreadId, base: usize, lines: &[String]) -> Result<Stri
     );
     if block.len() > MAX_VIEW_BLOCK_BYTES {
         return Err(format!(
-            "thread {name}'s view block is {} bytes; the limit is {MAX_VIEW_BLOCK_BYTES}. To merge it, use squash: `ralph thread merge {name}`.",
+            "thread {label}'s view block is {} bytes; the limit is {MAX_VIEW_BLOCK_BYTES}. To merge it, use squash: `ralph thread merge {name}`.",
             block.len()
         ));
     }
@@ -584,6 +590,31 @@ mod tests {
     }
 
     #[test]
+    fn the_open_and_revive_checks_name_the_label() {
+        let auth = name("auth");
+        let live: ThreadMeta = serde_json::from_value(json!({
+            "name": "Auth work",
+            "base": 0,
+            "created": "c",
+        }))
+        .unwrap();
+        let parked = ThreadMeta {
+            parked: Some(Parked {
+                at: "t".to_string(),
+            }),
+            ..live.clone()
+        };
+        assert_eq!(
+            open_check(&auth, &parked).unwrap_err(),
+            "thread Auth work is parked; `ralph thread revive auth` opens it again."
+        );
+        assert_eq!(
+            revive_check(&auth, &live).unwrap_err(),
+            "thread Auth work is not parked."
+        );
+    }
+
+    #[test]
     fn a_pull_says_how_far_the_fork_point_moved() {
         let auth = name("auth");
         assert_eq!(
@@ -761,7 +792,7 @@ mod tests {
     fn a_view_block_labels_the_thread_lines_and_names_the_thread() {
         let lines = ["#0 user x hello".to_string(), "#1-4 summary y".to_string()];
         assert_eq!(
-            view_block(&name("auth"), 7, &lines).unwrap(),
+            view_block(&name("auth"), &ThreadLabel::of(&name("auth")), 7, &lines).unwrap(),
             "Thread auth, forked from main at #7, with its memory view posted to main:\n#auth:0 user x hello\n#auth:1-4 summary y"
         );
     }
@@ -770,13 +801,18 @@ mod tests {
     fn a_view_refuses_an_empty_thread_and_a_block_over_the_cap() {
         let auth = name("auth");
         assert_eq!(
-            view_block(&auth, 0, &[]).unwrap_err(),
+            view_block(&auth, &ThreadLabel::of(&auth), 0, &[]).unwrap_err(),
             "thread auth has no messages to post."
         );
         let fits = ["x".repeat(MAX_VIEW_BLOCK_BYTES - 200)];
-        assert!(view_block(&auth, 0, &fits).unwrap().len() <= MAX_VIEW_BLOCK_BYTES);
+        assert!(
+            view_block(&auth, &ThreadLabel::of(&auth), 0, &fits)
+                .unwrap()
+                .len()
+                <= MAX_VIEW_BLOCK_BYTES
+        );
         let big = ["x".repeat(MAX_VIEW_BLOCK_BYTES)];
-        let refused = view_block(&auth, 0, &big).unwrap_err();
+        let refused = view_block(&auth, &ThreadLabel::of(&auth), 0, &big).unwrap_err();
         assert!(
             refused.starts_with("thread auth's view block is ")
                 && refused.contains("bytes; the limit is 65536."),

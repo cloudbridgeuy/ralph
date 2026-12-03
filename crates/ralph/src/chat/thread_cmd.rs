@@ -412,6 +412,19 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_view_names_the_label() {
+        let (_root, main, auth) = auth_work();
+        let view = ThreadOp::Merge {
+            name: ThreadRef::of(&auth),
+            view: true,
+        };
+        assert_eq!(
+            said(&main, view),
+            Err("thread Auth work has no messages to post.".to_string())
+        );
+    }
+
+    #[test]
     fn a_chat_drop_leaves_a_tombstone() {
         let root = tempfile::tempdir().unwrap();
         let main = root.path().join("chat");
