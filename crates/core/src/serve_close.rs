@@ -11,6 +11,32 @@ pub enum Consent {
     No,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionRefusal {
+    Closing,
+    Newer,
+    NoneWaiting,
+    Busy,
+    NotOpen,
+    AlreadyOpen,
+    NotRunning,
+}
+
+impl SessionRefusal {
+    pub fn line(self, subject: &impl std::fmt::Display) -> String {
+        let state = match self {
+            SessionRefusal::Closing => "is closing",
+            SessionRefusal::Newer => "has a newer close",
+            SessionRefusal::NoneWaiting => "has no close waiting",
+            SessionRefusal::Busy => "is busy",
+            SessionRefusal::NotOpen => "is not open",
+            SessionRefusal::AlreadyOpen => "is already open",
+            SessionRefusal::NotRunning => "is not running a turn",
+        };
+        format!("{subject} {state}")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     pub name: ThreadId,
@@ -32,9 +58,9 @@ pub(crate) struct Closes {
 }
 
 impl Closes {
-    pub(crate) fn reserve(&mut self, name: &ThreadId) -> Result<(), String> {
+    pub(crate) fn reserve(&mut self, name: &ThreadId) -> Result<(), SessionRefusal> {
         match self.closing(name) {
-            true => Err(closing_refusal(name)),
+            true => Err(SessionRefusal::Closing),
             false => {
                 self.open.push((name.clone(), Closing::Gating));
                 Ok(())
@@ -63,30 +89,34 @@ impl Closes {
         }
     }
 
-    pub(crate) fn consent(&mut self, name: &ThreadId, id: CloseId) -> Result<Offer, String> {
+    pub(crate) fn consent(
+        &mut self,
+        name: &ThreadId,
+        id: CloseId,
+    ) -> Result<Offer, SessionRefusal> {
         let entry = self
             .open
             .iter_mut()
             .find(|(held, _)| held == name)
-            .ok_or_else(|| format!("thread {name} has no close waiting"))?;
+            .ok_or(SessionRefusal::NoneWaiting)?;
         match &entry.1 {
             Closing::Offered(offer) if offer.id == id => {
                 let offer = offer.clone();
                 entry.1 = Closing::Settling;
                 Ok(offer)
             }
-            Closing::Offered(_) => Err(format!("thread {name} has a newer close")),
-            _ => Err(format!("thread {name} has no close waiting")),
+            Closing::Offered(_) => Err(SessionRefusal::Newer),
+            _ => Err(SessionRefusal::NoneWaiting),
         }
     }
 
-    pub(crate) fn withdraw(&mut self, name: &ThreadId) -> Result<(), String> {
+    pub(crate) fn withdraw(&mut self, name: &ThreadId) -> Result<(), SessionRefusal> {
         match self.open.iter().find(|(held, _)| held == name) {
             Some((_, Closing::Offered(_))) | None => {
                 self.release(name);
                 Ok(())
             }
-            Some(_) => Err(closing_refusal(name)),
+            Some(_) => Err(SessionRefusal::Closing),
         }
     }
 
@@ -99,8 +129,4 @@ impl Closes {
             .iter()
             .any(|(_, closing)| !matches!(closing, Closing::Offered(_)))
     }
-}
-
-fn closing_refusal(name: &ThreadId) -> String {
-    format!("thread {name} is closing")
 }

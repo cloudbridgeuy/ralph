@@ -152,8 +152,15 @@ fn drain_expired(elapsed: Duration, settling: bool) -> bool {
 fn step(supervisor: &Mutex<Supervisor>, input: Input) -> Result<Vec<Effect>, String> {
     supervisor
         .lock()
-        .map(|mut supervisor| supervisor.step(input))
+        .map(|mut supervisor| supervisor.step(input).into_iter().map(worded).collect())
         .map_err(|_| POISONED.to_string())
+}
+
+fn worded(effect: Effect) -> Effect {
+    match effect {
+        Effect::RefuseSession(key, refusal) => Effect::Refuse(refusal.line(&key)),
+        effect => effect,
+    }
 }
 
 fn drive(host: &Host, effects: Vec<Effect>) -> Result<(), Box<dyn std::error::Error>> {
