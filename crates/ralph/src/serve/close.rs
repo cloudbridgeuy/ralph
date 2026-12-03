@@ -2,7 +2,7 @@ use super::connection::permit_open;
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::close::{close_update, record_close};
 use crate::chat::thread::settle::{curator, settle_one};
-use crate::chat::thread::{thread_dir, thread_workers, write_meta};
+use crate::chat::thread::{label_in, thread_dir, thread_workers, write_meta};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_status::Listed;
 use ralph_core::chat_thread::{config_root, AutoMode, ThreadId, ThreadLabel};
@@ -101,7 +101,7 @@ fn prepare(
     read_meta(&dir)
         .map_err(|e| format!("could not close thread {name}: {e}"))?
         .auto
-        .ok_or_else(|| format!("thread {name} has no close choice"))
+        .ok_or_else(|| format!("thread {} has no close choice", label_in(&dir, name)))
 }
 
 fn finish(host: &Host, main: &Path, name: &ThreadId, auto: AutoMode) -> Reply {

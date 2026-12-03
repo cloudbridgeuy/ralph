@@ -129,7 +129,8 @@ fn merge_with(
         Guarded::Merge,
         thread_facts(&dir, &running_of()).live(),
     )?;
-    let failed = |e: io::Error| format!("could not merge thread {name}: {e}");
+    let label = meta.label(name);
+    let failed = |e: io::Error| format!("could not merge thread {label}: {e}");
     let (entries, tree) = Store::new(dir.clone()).load().map_err(failed)?;
     let now = Utc::now();
     let report = report(&meta, &entries, &tree, now)?;
@@ -227,10 +228,8 @@ pub(crate) fn claim_closed(dir: &Path, name: &ThreadId) -> Result<ChatClaim, Str
 
 pub fn open_thread(store: &Path, opts: &OpenOpts) -> Result<String, String> {
     let (main, id) = open::prepare_open(store, opts)?;
-    let (exe, cwd) = match (std::env::current_exe(), std::env::current_dir()) {
-        (Ok(exe), Ok(cwd)) => (exe, cwd),
-        (Err(e), _) | (_, Err(e)) => return Err(format!("could not open thread {id}: {e}")),
-    };
+    let (exe, cwd) =
+        open::launch_paths(&main, &id, std::env::current_exe(), std::env::current_dir())?;
     let opened = main.clone();
     let (exe, main, cwd) = (
         exe.to_string_lossy(),
@@ -306,8 +305,9 @@ pub fn park_thread(
     let parked = Some(Parked {
         at: chrono::Utc::now().to_rfc3339(),
     });
+    let label = meta.label(name);
     write_meta(&dir, &ThreadMeta { parked, ..meta })
-        .map_err(|e| format!("could not park thread {name}: {e}"))
+        .map_err(|e| format!("could not park thread {label}: {e}"))
 }
 
 pub fn revive_thread(main: &Path, name: &ThreadId) -> Result<(), String> {
@@ -315,6 +315,7 @@ pub fn revive_thread(main: &Path, name: &ThreadId) -> Result<(), String> {
     let meta = known_meta(&dir, name)?;
     revive_check(name, &meta)?;
     let _claim = claim_closed(&dir, name)?;
+    let label = meta.label(name);
     write_meta(
         &dir,
         &ThreadMeta {
@@ -322,7 +323,7 @@ pub fn revive_thread(main: &Path, name: &ThreadId) -> Result<(), String> {
             ..meta
         },
     )
-    .map_err(|e| format!("could not revive thread {name}: {e}"))
+    .map_err(|e| format!("could not revive thread {label}: {e}"))
 }
 
 pub fn pull_thread(main: &Path, name: &ThreadId) -> Result<String, String> {
@@ -330,9 +331,10 @@ pub fn pull_thread(main: &Path, name: &ThreadId) -> Result<String, String> {
     let meta = known_meta(&dir, name)?;
     merged_check(name, &meta)?;
     let _claim = claim_closed(&dir, name)?;
-    let failed = |e: io::Error| format!("could not pull thread {name}: {e}");
+    let label = meta.label(name);
+    let failed = |e: io::Error| format!("could not pull thread {label}: {e}");
     let end = Store::new(main.to_path_buf()).log_len().map_err(failed)?;
-    let message = pull_message(&meta.label(name), meta.base, end);
+    let message = pull_message(&label, meta.base, end);
     if end != meta.base {
         write_meta(&dir, &ThreadMeta { base: end, ..meta }).map_err(failed)?;
     }

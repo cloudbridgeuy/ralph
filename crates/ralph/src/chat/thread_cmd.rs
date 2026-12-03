@@ -424,6 +424,67 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    fn refused_write(main: &Path, auth: &ThreadId, op: ThreadOp) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let file = thread_dir(main, auth).join(ralph_core::chat_thread::THREAD_FILE);
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o400)).unwrap();
+        said(main, op).unwrap_err()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_merge_write_names_the_label() {
+        let (_root, main, auth) = auth_work();
+        Store::new(thread_dir(&main, &auth))
+            .append(Role::User, "side")
+            .unwrap();
+        let view = ThreadOp::Merge {
+            name: ThreadRef::of(&auth),
+            view: true,
+        };
+        let refused = refused_write(&main, &auth, view);
+        assert!(
+            refused.starts_with("could not merge thread Auth work: "),
+            "{refused}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_park_write_names_the_label() {
+        let (_root, main, auth) = auth_work();
+        let refused = refused_write(&main, &auth, ThreadOp::Park(ThreadRef::of(&auth)));
+        assert!(
+            refused.starts_with("could not park thread Auth work: "),
+            "{refused}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_revive_write_names_the_label() {
+        let (_root, main, auth) = auth_work();
+        said(&main, ThreadOp::Park(ThreadRef::of(&auth))).unwrap();
+        let refused = refused_write(&main, &auth, ThreadOp::Revive(ThreadRef::of(&auth)));
+        assert!(
+            refused.starts_with("could not revive thread Auth work: "),
+            "{refused}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_pull_write_names_the_label() {
+        let (_root, main, auth) = auth_work();
+        Store::new(main.clone()).append(Role::User, "one").unwrap();
+        let refused = refused_write(&main, &auth, ThreadOp::Pull(ThreadRef::of(&auth)));
+        assert!(
+            refused.starts_with("could not pull thread Auth work: "),
+            "{refused}"
+        );
+    }
+
     #[test]
     fn a_chat_drop_leaves_a_tombstone() {
         let root = tempfile::tempdir().unwrap();
