@@ -81,11 +81,13 @@ fn server_messages() -> Vec<ServerMsg> {
         },
         ServerMsg::Blocked {
             thread: Some(ThreadId::parse("side").unwrap()),
+            label: None,
             worker: "w1".into(),
             content: Some(content("r1", "Bash")),
         },
         ServerMsg::Blocked {
             thread: None,
+            label: None,
             worker: "w1".into(),
             content: None,
         },
@@ -110,7 +112,7 @@ fn key(thread: Option<&str>, worker: &str) -> BlockedKey {
 }
 
 fn pushes(prev: &BlockedMap, now: &BlockedMap) -> Vec<serde_json::Value> {
-    blocked_pushes(prev, now)
+    blocked_pushes(prev, now, &ThreadLabel::of)
         .iter()
         .map(|msg| serde_json::to_value(msg).unwrap())
         .collect()
@@ -119,10 +121,39 @@ fn pushes(prev: &BlockedMap, now: &BlockedMap) -> Vec<serde_json::Value> {
 fn blocked(thread: Option<&str>, worker: &str, content: Option<BlockedContent>) -> Value {
     serde_json::to_value(ServerMsg::Blocked {
         thread: thread.map(|s| ThreadId::parse(s).unwrap()),
+        label: thread.map(|s| ThreadLabel::parse(s).unwrap()),
         worker: worker.into(),
         content,
     })
     .unwrap()
+}
+
+#[test]
+fn blocked_frames_carry_the_label_and_keep_the_id() {
+    let now = BlockedMap::from([(key(Some("t4"), "w1"), content("r1", "Bash"))]);
+    let frames = blocked_pushes(&BlockedMap::new(), &now, &|_| {
+        ThreadLabel::parse("Auth work").unwrap()
+    });
+    let frame = serde_json::to_value(&frames[0]).unwrap();
+    assert_eq!(
+        (&frame["thread"], &frame["label"]),
+        (&Value::from("t4"), &Value::from("Auth work"))
+    );
+}
+
+#[test]
+fn a_blocked_frame_without_a_label_still_parses() {
+    let line =
+        r#"{"v":4,"id":0,"body":{"type":"blocked","thread":"t4","worker":"w1","content":null}}"#;
+    let frame = decode_frame::<ServerMsg>(line).unwrap();
+    assert!(matches!(
+        frame.body,
+        ServerMsg::Blocked {
+            thread: Some(_),
+            label: None,
+            ..
+        }
+    ));
 }
 
 #[test]

@@ -274,7 +274,12 @@ pub(super) fn open_session(
     let (custom_prompt, warnings) = load_custom_prompt(&files);
     warnings.iter().for_each(warn);
     let sink = Arc::new(SocketSink::default());
-    let emit = session_events(key.clone(), Arc::clone(&sink), Arc::clone(&clients));
+    let emit = session_events(
+        key.clone(),
+        store_dir,
+        Arc::clone(&sink),
+        Arc::clone(&clients),
+    );
     let turn_sink: Arc<dyn TurnSink> = sink.clone();
     let Assembled {
         session,

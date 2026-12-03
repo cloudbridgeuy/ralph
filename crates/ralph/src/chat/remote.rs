@@ -14,7 +14,7 @@ use ralph_core::chat_answer::AnswerArgs;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
 use ralph_core::chat_switch::SwitchRequest;
-use ralph_core::chat_thread::{ThreadId, ThreadRef};
+use ralph_core::chat_thread::{ThreadId, ThreadLabel, ThreadRef};
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::inbox_alert::{inbox_alert, AlertConfig};
 use ralph_core::program_resume::Departure;
@@ -122,11 +122,15 @@ fn read_push(msg: &ServerMsg) -> Option<Push> {
     match msg {
         ServerMsg::Blocked {
             thread,
+            label,
             worker,
             content,
         } => Some(Push {
             line: blocked_notice(
-                thread.as_ref().map(ThreadId::as_str),
+                label
+                    .as_ref()
+                    .map(ThreadLabel::as_str)
+                    .or(thread.as_ref().map(ThreadId::as_str)),
                 worker,
                 content.as_ref(),
             ),

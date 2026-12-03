@@ -243,6 +243,8 @@ pub enum ServerMsg {
     },
     Blocked {
         thread: Option<ThreadId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<ThreadLabel>,
         worker: String,
         content: Option<BlockedContent>,
     },
@@ -402,10 +404,15 @@ fn result_text(variant: &mut ToolResultVariant) -> (Vec<&mut String>, Option<&mu
 pub type BlockedKey = (Option<ThreadId>, String);
 pub type BlockedMap = BTreeMap<BlockedKey, BlockedContent>;
 
-pub fn blocked_pushes(prev: &BlockedMap, now: &BlockedMap) -> Vec<ServerMsg> {
+pub fn blocked_pushes(
+    prev: &BlockedMap,
+    now: &BlockedMap,
+    label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
+) -> Vec<ServerMsg> {
     let push =
         |(thread, worker): &BlockedKey, content: Option<&BlockedContent>| ServerMsg::Blocked {
             thread: thread.clone(),
+            label: thread.as_ref().map(label_of),
             worker: worker.clone(),
             content: content.cloned(),
         };

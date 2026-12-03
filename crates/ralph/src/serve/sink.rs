@@ -1,9 +1,11 @@
 use super::clients::{write_frame, Clients, Writer};
+use crate::chat::thread::label_in;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_server::chat::host::HostEvent;
 use ralph_server::chat::serve_proto::{inbox_frame, turn_frame, ServerMsg};
 use ralph_server::chat::session::{Emit, Event};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -12,7 +14,7 @@ enum Audience {
     All,
 }
 
-fn event_route(key: &SessionKey, event: Event) -> (Audience, ServerMsg) {
+fn event_route(key: &SessionKey, dir: &Path, event: Event) -> (Audience, ServerMsg) {
     match event {
         Event::Notice(text) => (Audience::Bound, ServerMsg::Notice { text }),
         Event::Blocked(notice) => (
@@ -20,7 +22,7 @@ fn event_route(key: &SessionKey, event: Event) -> (Audience, ServerMsg) {
             ServerMsg::Alert {
                 thread: match key {
                     SessionKey::Main => None,
-                    SessionKey::Thread(name) => Some(name.to_string()),
+                    SessionKey::Thread(id) => Some(label_in(dir, id).to_string()),
                 },
                 notice,
             },
@@ -30,10 +32,12 @@ fn event_route(key: &SessionKey, event: Event) -> (Audience, ServerMsg) {
 
 pub(super) fn session_events(
     key: SessionKey,
+    dir: &Path,
     sink: Arc<SocketSink>,
     clients: Arc<Clients>,
 ) -> Emit {
-    Arc::new(move |event| match event_route(&key, event) {
+    let dir = dir.to_path_buf();
+    Arc::new(move |event| match event_route(&key, &dir, event) {
         (Audience::Bound, msg) => sink.send(&msg),
         (Audience::All, msg) => clients.push(&msg),
     })
@@ -86,7 +90,9 @@ impl TurnSink for SocketSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::thread::{ensure, thread_dir, write_meta};
     use ralph_core::chat_thread::ThreadId;
+    use ralph_core::chat_thread::ThreadLabel;
     use ralph_core::worker::Report;
     use ralph_server::chat::serve_proto::{decode_frame, hello_reply, VERSION};
     use std::cell::RefCell;
@@ -116,7 +122,12 @@ mod tests {
         });
         sink.bind(9, bound.1.clone());
         let side = SessionKey::Thread(ThreadId::parse("side").unwrap());
-        let emit = session_events(side, Arc::clone(&sink), Arc::clone(&clients));
+        let emit = session_events(
+            side,
+            Path::new("absent"),
+            Arc::clone(&sink),
+            Arc::clone(&clients),
+        );
         emit(Event::Notice("run line".into()));
         emit(Event::Blocked("w1 is blocked".into()));
         let alert = serde_json::json!({
@@ -133,6 +144,29 @@ mod tests {
         sink.unbind();
         emit(Event::Notice("dropped".into()));
         assert_eq!(frames(&bound.0).len(), 2);
+    }
+
+    #[test]
+    fn an_alert_frame_carries_the_label() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("chat");
+        ralph_server::chat::memory::Store::new(main.clone())
+            .append(ralph_core::chat_memory::Role::User, "main one")
+            .unwrap();
+        let id = ThreadId::parse("t4").unwrap();
+        ensure(&main, &id).unwrap();
+        let dir = thread_dir(&main, &id);
+        let mut meta = ralph_server::chat::fork::read_meta(&dir).unwrap();
+        meta.name = Some(ThreadLabel::parse("Auth work").unwrap());
+        write_meta(&dir, &meta).unwrap();
+        let clients = Arc::new(Clients::default());
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writer: Writer = buffer.clone();
+        clients.greet(&writer, 1, &hello_reply(VERSION)).unwrap();
+        let key = SessionKey::Thread(id);
+        let emit = session_events(key, &dir, Arc::default(), clients);
+        emit(Event::Blocked("w1 is blocked".into()));
+        assert_eq!(frames(&buffer)[0].1["thread"], "Auth work");
     }
 
     #[test]

@@ -93,9 +93,11 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         if polled.elapsed() >= BLOCKED_POLL {
             polled = Instant::now();
             let now = read_blocked(&host.sessions.stores());
-            blocked_pushes(&seen, &now)
-                .iter()
-                .for_each(|push| host.clients.push(push));
+            blocked_pushes(&seen, &now, &|id| {
+                label_in(&thread_dir(&config_root(&host.store_dir), id), id)
+            })
+            .iter()
+            .for_each(|push| host.clients.push(push));
             seen = now;
         }
         if signal::is_terminated() || host.stop.load(Ordering::SeqCst) {
