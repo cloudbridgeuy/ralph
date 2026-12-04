@@ -82,6 +82,76 @@ mod tests {
     use ralph_core::chat_process::SessionKey;
     use ralph_core::worker::Report;
     use ralph_server::chat::serve_proto::{decode_frame, hello_reply, inbox_frame, VERSION};
+    use std::io::{BufRead, BufReader, ErrorKind, Read};
+    use std::time::Duration;
+
+    const GIVE_UP: Duration = Duration::from_millis(20);
+
+    fn deaf_pair() -> (Writer, UnixStream, UnixStream) {
+        let (server, peer) = UnixStream::pair().unwrap();
+        server.set_write_timeout(Some(GIVE_UP)).unwrap();
+        peer.set_read_timeout(Some(GIVE_UP)).unwrap();
+        let reader = server.try_clone().unwrap();
+        (client_writer(server), reader, peer)
+    }
+
+    fn notice(text: &str) -> ServerMsg {
+        ServerMsg::Notice { text: text.into() }
+    }
+
+    fn oversized() -> ServerMsg {
+        notice(&"x".repeat(1 << 20))
+    }
+
+    fn drain(peer: &mut UnixStream) -> Result<(), ErrorKind> {
+        peer.read_to_end(&mut Vec::new())
+            .map(drop)
+            .map_err(|error| error.kind())
+    }
+
+    #[test]
+    fn a_client_whose_push_times_out_reads_eof() {
+        let (writer, _reader, mut peer) = deaf_pair();
+        let clients = Clients::default();
+        clients.greet(&writer, 1, &hello_reply(VERSION)).unwrap();
+        clients.push(&oversized());
+        assert_eq!(drain(&mut peer), Ok(()));
+    }
+
+    #[test]
+    fn nothing_is_written_after_a_torn_frame() {
+        let (writer, _reader, mut peer) = deaf_pair();
+        assert!(write_frame(&writer, 1, &oversized()).is_err());
+        let _ = drain(&mut peer);
+        let later = write_frame(&writer, 2, &notice("later"));
+        assert_eq!(
+            later.map_err(|error| error.kind()),
+            Err(ErrorKind::BrokenPipe)
+        );
+    }
+
+    #[test]
+    fn other_clients_still_get_the_push() {
+        let (deaf, _reader, _peer) = deaf_pair();
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let other: Writer = buffer.clone();
+        let clients = Clients::default();
+        clients.greet(&deaf, 1, &hello_reply(VERSION)).unwrap();
+        clients.greet(&other, 1, &hello_reply(VERSION)).unwrap();
+        clients.push(&oversized());
+        let received = buffer.lock().unwrap();
+        assert!(received.ends_with(encode_frame(0, &oversized()).as_bytes()));
+    }
+
+    #[test]
+    fn a_cut_client_can_still_send_its_answer() {
+        let (writer, reader, mut peer) = deaf_pair();
+        assert!(write_frame(&writer, 1, &oversized()).is_err());
+        peer.write_all(b"answer\n").unwrap();
+        let mut answer = String::new();
+        BufReader::new(reader).read_line(&mut answer).unwrap();
+        assert_eq!(answer, "answer\n");
+    }
 
     #[test]
     fn every_greeted_client_receives_inbox_reports() {
