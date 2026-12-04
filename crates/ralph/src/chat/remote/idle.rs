@@ -1,0 +1,314 @@
+use super::{read_push, show, Loss, Push};
+use ralph_core::inbox_alert::AlertConfig;
+use ralph_server::chat::serve_proto::{decode_frame, encode_frame, ServerMsg};
+use ralph_server::warn::{notice, warn, warn_if_err};
+use std::error::Error;
+use std::io::{self, BufRead, BufReader};
+use std::os::unix::net::UnixStream;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+const IDLE_BATCH: usize = 16;
+const SERVE_CLOSED: &str = "ralph serve closed the connection. The next command reconnects.";
+
+pub(super) struct Wire {
+    pub(super) reader: BufReader<UnixStream>,
+    pub(super) partial: Vec<u8>,
+    listening: Listening,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Listening {
+    Open,
+    Ended,
+}
+
+impl Wire {
+    pub(super) fn new(stream: UnixStream) -> Self {
+        Self {
+            reader: BufReader::new(stream),
+            partial: Vec::new(),
+            listening: Listening::Open,
+        }
+    }
+
+    fn drain_idle(&mut self) -> Vec<IdleStep> {
+        if self.listening == Listening::Ended {
+            return Vec::new();
+        }
+        let Self {
+            reader, partial, ..
+        } = self;
+        let steps = match reader.get_ref().set_nonblocking(true) {
+            Ok(()) => drain(|| idle_step(next_frame(reader, partial)), IDLE_BATCH),
+            Err(error) => vec![idle_step(Err(error.into()))],
+        };
+        warn_if_err(
+            reader.get_ref().set_nonblocking(false),
+            "Failed to restore the connection",
+        );
+        if matches!(steps.last(), Some(IdleStep::End(_))) {
+            self.listening = Listening::Ended;
+        }
+        steps
+    }
+}
+
+pub(super) fn lock(wire: &Mutex<Wire>) -> MutexGuard<'_, Wire> {
+    wire.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) fn listen(wire: &Mutex<Wire>, alert: &AlertConfig) {
+    let steps = lock(wire).drain_idle();
+    for step in steps {
+        match step {
+            IdleStep::Show(push) => show(alert, push),
+            IdleStep::Stray(msg) => warn(format!(
+                "Unexpected frame at the idle prompt: {}",
+                encode_frame(0, &msg).trim_end()
+            )),
+            IdleStep::Quiet => {}
+            IdleStep::End(Ended::ServeClosed) => notice(SERVE_CLOSED),
+            IdleStep::End(Ended::Failed(reason)) => warn(format!(
+                "Stopped reading ralph serve at the idle prompt: {reason}"
+            )),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Ended {
+    ServeClosed,
+    Failed(String),
+}
+
+enum IdleStep {
+    Show(Push),
+    Stray(ServerMsg),
+    Quiet,
+    End(Ended),
+}
+
+pub(super) fn next_frame(
+    reader: &mut impl BufRead,
+    partial: &mut Vec<u8>,
+) -> Result<Option<ServerMsg>, Box<dyn Error>> {
+    match reader.read_until(b'\n', partial) {
+        Ok(0) => Err(Loss::Unanswered.into()),
+        Ok(_) if partial.ends_with(b"\n") => {
+            let frame = decode_frame::<ServerMsg>(std::str::from_utf8(partial)?.trim_end())?;
+            partial.clear();
+            Ok(Some(frame.body))
+        }
+        Ok(_) => Ok(None),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(e) if e.kind() == io::ErrorKind::ConnectionReset => Err(Loss::Unanswered.into()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn idle_step(read: Result<Option<ServerMsg>, Box<dyn Error>>) -> IdleStep {
+    match read {
+        Ok(Some(msg)) => match read_push(&msg) {
+            Some(push) => IdleStep::Show(push),
+            None => IdleStep::Stray(msg),
+        },
+        Ok(None) => IdleStep::Quiet,
+        Err(error) if error.is::<Loss>() => IdleStep::End(Ended::ServeClosed),
+        Err(error) => IdleStep::End(Ended::Failed(error.to_string())),
+    }
+}
+
+fn drain(mut next: impl FnMut() -> IdleStep, batch: usize) -> Vec<IdleStep> {
+    let mut steps = Vec::new();
+    while steps.len() < batch {
+        let step = next();
+        if matches!(step, IdleStep::Quiet) {
+            break;
+        }
+        let ended = matches!(step, IdleStep::End(_));
+        steps.push(step);
+        if ended {
+            break;
+        }
+    }
+    steps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Loss;
+    use super::*;
+    use ralph_core::worker::{BlockedContent, PermissionOption};
+    use ralph_server::chat::serve_proto::{encode_frame, WireReport};
+    use std::collections::VecDeque;
+    use std::io::{self, BufReader, Read};
+
+    fn shown(step: IdleStep) -> Option<Push> {
+        match step {
+            IdleStep::Show(push) => Some(push),
+            _ => None,
+        }
+    }
+
+    fn line(text: &str) -> Option<Push> {
+        Some(Push {
+            line: text.into(),
+            needs_user: None,
+        })
+    }
+
+    fn pushed(msg: ServerMsg) -> Option<Push> {
+        shown(idle_step(Ok(Some(msg))))
+    }
+
+    fn blocked(worker: &str, content: Option<BlockedContent>) -> ServerMsg {
+        ServerMsg::Blocked {
+            thread: None,
+            label: None,
+            worker: worker.into(),
+            content,
+        }
+    }
+
+    fn bash_ask() -> BlockedContent {
+        BlockedContent {
+            request_id: "r1".into(),
+            tool: "Bash".into(),
+            summary: "ls".into(),
+            options: vec![PermissionOption {
+                option_id: "allow_once".into(),
+                name: "Allow once".into(),
+                kind: "allow_once".into(),
+            }],
+            pending: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_pushed_inbox_frame_at_the_idle_prompt_is_shown() {
+        let inbox = ServerMsg::Inbox {
+            thread: None,
+            report: WireReport {
+                worker: "external:stub".into(),
+                at: "2026-12-04T00:00:00Z".into(),
+                status: "report".into(),
+                text: "STUBREPORT\n".into(),
+            },
+            unread: 1,
+        };
+        assert_eq!(
+            pushed(inbox),
+            line("main/external:stub report (1 unread): STUBREPORT")
+        );
+    }
+
+    #[test]
+    fn a_settled_worker_ask_at_the_idle_prompt_is_shown() {
+        assert_eq!(pushed(blocked("w1", None)), line("w1 permission settled"));
+    }
+
+    #[test]
+    fn a_held_chat_ask_at_the_idle_prompt_is_shown_with_its_request_id() {
+        assert_eq!(
+            pushed(blocked("@chat", Some(bash_ask()))),
+            line("@chat blocked: Bash ls request r1 options allow_once")
+        );
+    }
+
+    #[test]
+    fn a_reply_frame_with_no_request_is_stray() {
+        let step = idle_step(Ok(Some(ServerMsg::TurnDone)));
+        assert!(matches!(step, IdleStep::Stray(ServerMsg::TurnDone)));
+    }
+
+    #[test]
+    fn a_closed_connection_ends_listening_once() {
+        let step = idle_step(Err(Loss::Unanswered.into()));
+        assert!(matches!(step, IdleStep::End(Ended::ServeClosed)));
+        let failed = idle_step(Err("boom".into()));
+        assert!(matches!(
+            failed,
+            IdleStep::End(ended) if ended == Ended::Failed("boom".into())
+        ));
+        let mut reads = 0;
+        let steps = drain(
+            || {
+                reads += 1;
+                IdleStep::End(Ended::ServeClosed)
+            },
+            4,
+        );
+        assert!(matches!(steps[..], [IdleStep::End(Ended::ServeClosed)]));
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn draining_stops_at_the_first_quiet_read() {
+        let mut reads = VecDeque::from([
+            IdleStep::Stray(ServerMsg::TurnDone),
+            IdleStep::Quiet,
+            IdleStep::Stray(ServerMsg::TurnDone),
+        ]);
+        let steps = drain(|| reads.pop_front().unwrap_or(IdleStep::Quiet), 8);
+        assert!(matches!(steps[..], [IdleStep::Stray(ServerMsg::TurnDone)]));
+        assert_eq!(reads.len(), 1);
+    }
+
+    #[test]
+    fn draining_takes_no_more_than_one_batch_per_tick() {
+        let mut reads = 0;
+        let steps = drain(
+            || {
+                reads += 1;
+                IdleStep::Show(Push {
+                    line: reads.to_string(),
+                    needs_user: None,
+                })
+            },
+            3,
+        );
+        let lines: Vec<String> = steps
+            .into_iter()
+            .filter_map(shown)
+            .map(|push| push.line)
+            .collect();
+        assert_eq!(lines, ["1", "2", "3"]);
+        assert_eq!(reads, 3);
+    }
+
+    struct Chunks(VecDeque<io::Result<Vec<u8>>>);
+
+    impl Read for Chunks {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let Some(chunk) = self.0.pop_front() else {
+                return Ok(0);
+            };
+            let chunk = chunk?;
+            buf[..chunk.len()].copy_from_slice(&chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    #[test]
+    fn a_frame_split_inside_a_character_is_decoded_whole() {
+        let frame = encode_frame(0, &ServerMsg::Notice { text: "é".into() }).into_bytes();
+        let split = frame.iter().position(|byte| !byte.is_ascii()).unwrap_or(0) + 1;
+        let mut reader = BufReader::new(Chunks(VecDeque::from([
+            Ok(frame[..split].to_vec()),
+            Err(io::ErrorKind::WouldBlock.into()),
+            Ok(frame[split..].to_vec()),
+        ])));
+        let mut partial = Vec::new();
+        let first = next_frame(&mut reader, &mut partial);
+        assert!(matches!(first, Ok(None)));
+        let second = next_frame(&mut reader, &mut partial);
+        assert!(matches!(second, Ok(Some(ServerMsg::Notice { text })) if text == "é"));
+    }
+}

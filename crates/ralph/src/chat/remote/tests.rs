@@ -9,6 +9,8 @@ use ralph_core::stream::blocks::{
     OutputBlock, ToolInvocationBlock, ToolInvocationVariant, ToolResultBlock, ToolResultVariant,
 };
 use ralph_core::worker::{BlockedContent, PermissionOption, Report as WorkerReport, ReportStatus};
+use ralph_server::chat::serve_proto::decode_frame;
+use std::io::{BufRead, BufReader};
 
 fn event() -> TurnEvent {
     TurnEvent::Warning("hi".into())
@@ -341,7 +343,7 @@ fn a_closed_read_is_unanswered() {
     let (session, server) = pair_session(Duration::from_millis(20));
     drop(server);
     let error = session
-        .read_frame_with(&mut String::new(), None, || false)
+        .read_frame_with(None, || false)
         .map(|_| ())
         .unwrap_err();
     assert_eq!(loss_of(error), Some(Loss::Unanswered));
@@ -457,7 +459,7 @@ pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
     client.set_read_timeout(Some(timeout)).unwrap();
     let session = RemoteSession {
         socket: PathBuf::from("/nonexistent/serve.sock"),
-        stream: RefCell::new(BufReader::new(client)),
+        stream: Arc::new(Mutex::new(Wire::new(client))),
         next_id: Cell::new(1),
         turns: Cell::new(0),
         attached: RefCell::new(None),
@@ -485,7 +487,7 @@ fn read_frame_with_returns_none_when_terminated_without_reading() {
     cancel.cancel();
     let mut sent = false;
     let frame = session
-        .read_frame_with(&mut String::new(), Some((&cancel, &mut sent)), || true)
+        .read_frame_with(Some((&cancel, &mut sent)), || true)
         .unwrap();
     assert!(frame.is_none());
     assert!(!sent);
@@ -498,7 +500,7 @@ fn read_frame_with_exits_after_poll_timeout_when_terminated_flips() {
     let cancel = CancelToken::default();
     let mut sent = false;
     let frame = session
-        .read_frame_with(&mut String::new(), Some((&cancel, &mut sent)), || {
+        .read_frame_with(Some((&cancel, &mut sent)), || {
             let n = checks.get() + 1;
             checks.set(n);
             n >= 2
