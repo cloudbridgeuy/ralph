@@ -26,7 +26,7 @@ The command is optional: bare `ralph` runs `ralph chat`.
 | `chat` | Chat with a persistent, compressed memory; default when no command is given ([details](guide/ralph-chat.md)) |
 | `thread` | List, log, pull, merge, park, revive or drop chat threads ([guide](guide/threads.md), [details](guide/ralph-chat.md#threads)) |
 | `wire` | Record harness-to-provider traffic through a local proxy ([details](context/ralph-wire.md)) |
-| `web` | Serve a local HTTP API on 127.0.0.1 behind a per-run token ([details](context/ralph-web.md)) |
+| `web` | Serve a local HTTP API on 127.0.0.1 behind a per-run token ([details](guide/ralph-web.md)) |
 | `inbox` | Post a report from an outside program to a chat inbox ([details](guide/ralph-chat.md#external-reports)) |
 | `config` | `check` finds errors and unknown keys in `config.toml`; `show` prints the merged config with the source of each value ([details](#ralph-config)) |
 | `worker` | Verify an installed worker agent against ralph's local spec ([details](guide/headless-workers.md#verify-an-agent-version)) |
@@ -179,7 +179,7 @@ ralph wire sessions [--dir PATH] [--json]
 
 ## ralph web
 
-Serve a local HTTP API on 127.0.0.1, and on the Tailscale IP with `--tailscale`. It runs in the foreground until Ctrl-C. Details: [ralph web](context/ralph-web.md).
+Serve a local HTTP API on 127.0.0.1, and on the Tailscale IP with `--tailscale`. It runs in the foreground until Ctrl-C. Details: [ralph web](guide/ralph-web.md).
 
 ```bash
 ralph web [--store DIR] [--port N] [--tailscale]
@@ -193,7 +193,7 @@ ralph web [--store DIR] [--port N] [--tailscale]
 
 If the port is in use, the command exits with 1 and names the port and its source.
 
-The command prints `ralph web listening on http://127.0.0.1:<port>/?token=<token>`. Open the URL in a browser. Every request needs the token. The command serves the embedded shell and its assets, `GET /api/health` and `GET /tokens.css`. See [ralph web](context/ralph-web.md) for the routes, the token and the cookie.
+The command prints `ralph web listening on http://127.0.0.1:<port>/?token=<token>`. Open the URL in a browser. Every request needs the token. The command serves the embedded shell and its assets, `GET /api/health` and `GET /tokens.css`. See [ralph web](guide/ralph-web.md) for the routes, the token and the cookie.
 
 ---
 

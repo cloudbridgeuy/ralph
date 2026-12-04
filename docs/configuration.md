@@ -572,7 +572,7 @@ Unknown keys are an error. Speed and geography factors from the recorded usage s
 
 ### `[web]` - `ralph web` fonts and ANSI colours
 
-`ralph web` builds `/tokens.css` from `[theme]` and `[web]`. See [ralph web](context/ralph-web.md#tokenscss).
+`ralph web` builds `/tokens.css` from `[theme]` and `[web]`. See [ralph web](guide/ralph-web.md#tokenscss).
 
 ```toml
 [web]

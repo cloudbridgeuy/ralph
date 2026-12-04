@@ -750,7 +750,7 @@ Local shorthand: a message that starts with `!!` (after the same trim) runs ever
 - Benchmark: `cargo xtask bench-memory [--sizes 1000,10000,100000] [--runs 9]` builds a store per size in a temp dir and prints, per case, the median latency, bytes read and allocations of the whole-file path and the indexed path. It fails when the two answers differ. It calls the `ralph_core` functions with its own file reader, not `Store`.
 
 The web API reads the same memory with no lock and no write: `GET /api/memory`, `/api/memory/entries` and `/api/memory/threads`.
-See [ralph web](../context/ralph-web.md#memory-routes).
+See [ralph web](ralph-web.md#memory-routes).
 
 ### Recent history
 
