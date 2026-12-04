@@ -117,9 +117,14 @@ impl NoReply {
             Self::NoText {
                 unreadable_lines: 0,
             } => "chat turn failed: no reply text".to_string(),
-            Self::NoText { unreadable_lines } => format!(
-                "chat turn failed: no reply text ({unreadable_lines} unreadable output lines)"
-            ),
+            Self::NoText { unreadable_lines } => {
+                let noun = if *unreadable_lines == 1 {
+                    "line"
+                } else {
+                    "lines"
+                };
+                format!("chat turn failed: no reply text ({unreadable_lines} unreadable output {noun})")
+            }
         }
     }
 

@@ -397,3 +397,11 @@ fn only_a_full_context_resets_for_tokens() {
         ResetReason::Restart
     );
 }
+
+#[test]
+fn one_unreadable_line_is_named_in_the_singular() {
+    assert_eq!(
+        no_reply_message(1).as_deref(),
+        Some("chat turn failed: no reply text (1 unreadable output line)")
+    );
+}

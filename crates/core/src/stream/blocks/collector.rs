@@ -422,6 +422,13 @@ mod tests {
     }
 
     #[test]
+    fn an_assistant_line_that_fails_to_parse_is_an_unreadable_line() {
+        let lines =
+            [r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"x"}]}}"#];
+        assert_eq!(unreadable_lines(&lines), 1);
+    }
+
+    #[test]
     fn markdown_image_line_carries_the_file_bytes() {
         let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
         let files = FakeFiles(HashMap::from([("pic.png", "PNG")]));
