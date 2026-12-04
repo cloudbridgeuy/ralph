@@ -98,7 +98,7 @@ regex = "1.10"
 # NO async runtime, NO I/O libraries
 ```
 
-**CLI crate** (`crates/myapp/Cargo.toml`):
+**CLI crate** (`crates/<app>/Cargo.toml`):
 
 ```toml
 [package]
