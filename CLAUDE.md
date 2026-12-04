@@ -26,7 +26,7 @@ ralph wraps `claude -p` with rich terminal rendering. Commands:
 - `ralph web [--store <DIR>] [--port <N>] [--tailscale]` - local HTTP API on 127.0.0.1 (`--tailscale` adds a dual bind to the tailnet IP; `[web] port` fixes the port) behind a per-run token; serves the embedded shell, `/tokens.css`, `GET /catalogue`, `GET /api/health` and the read-only `GET /api/workers`, `/api/schedules` and `/api/watches` (metadata rows only) ([details](docs/context/ralph-web.md))
 - `cargo xtask shots <list|diff|compare|approve|seed|run|check>` - local-only screenshot check of the `ralph web` shell against baselines outside the repo; not in CI ([details](docs/context/ralph-web.md#screenshot-check-shots))
 - `ralph config <check|show> [--store <DIR>]` - check `config.toml` for errors, or print the merged config with each value's source ([CLI reference](docs/cli-reference.md#ralph-config))
-- `ralph worker verify <agy|cursor|codex|claude|opencode|claude-tmux> [--live]` - check an installed worker agent against the local spec ([details](docs/context/headless-workers.md#verify-an-agent-version))
+- `ralph worker verify <agy|cursor|codex|claude|opencode|claude-tmux> [--live]` - check an installed worker agent against the local spec ([details](docs/guide/headless-workers.md#verify-an-agent-version))
 - `ralph upgrade [--check] [--force]` - install the latest GitHub release over the running binary ([details](docs/context/release-process.md#upgrade-an-install))
 - `ralph view <FILE> [--store <DIR>]` - show a markdown file with chat rendering, in a pager ([CLI reference](docs/cli-reference.md#ralph-view))
 - `ralph themes` - list syntax highlighting themes ([CLI reference](docs/cli-reference.md))

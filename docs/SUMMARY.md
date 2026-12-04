@@ -11,7 +11,7 @@
   - [Threads](guide/threads.md)
 - [ralph ask](guide/ralph-ask.md)
 - [ralph wire](context/ralph-wire.md)
-- [Headless workers](context/headless-workers.md)
+- [Headless workers](guide/headless-workers.md)
 - [Release process](context/release-process.md)
 - [Configuration](configuration.md)
 - [Output Blocks](output-blocks.md)

@@ -29,7 +29,7 @@ The command is optional: bare `ralph` runs `ralph chat`.
 | `web` | Serve a local HTTP API on 127.0.0.1 behind a per-run token ([details](context/ralph-web.md)) |
 | `inbox` | Post a report from an outside program to a chat inbox ([details](guide/ralph-chat.md#external-reports)) |
 | `config` | `check` finds errors and unknown keys in `config.toml`; `show` prints the merged config with the source of each value ([details](#ralph-config)) |
-| `worker` | Verify an installed worker agent against ralph's local spec ([details](context/headless-workers.md#verify-an-agent-version)) |
+| `worker` | Verify an installed worker agent against ralph's local spec ([details](guide/headless-workers.md#verify-an-agent-version)) |
 | `usage` | Cost reports from the usage ledger, as text or a PNG chart ([details](#ralph-usage)) |
 | `upgrade` | Install the latest GitHub release over the running binary ([details](context/release-process.md#upgrade-an-install)) |
 
@@ -259,7 +259,7 @@ Runs the installed worker agent in a fresh temporary directory and prints `PASS`
 
 For agy, the free check uses Flash-low for settings readback and sends no prompt. An explicit `--live` sends Flash-low prompts, checks an actual worker MCP report and its matching usage tokens, then checks that `session/cancel` stops a running prompt, and can incur charges. `--yolo` (agy only, requires `--live`) starts agy with its yolo process flag, opens sessions in yolo mode, sends one shell prompt that writes the time to a file, and requires 0 permission requests and that file within the turn. Authorize a live check before running it.
 
-Without `--live` no prompt is sent and no model is called. For the other agents, `--live` adds the agent-specific reply, permission or cancel checks, which use model calls. For `claude` it also adds the interactive session start, because starting claude makes a model call. A failed or unknown cancel is printed but never fails the spec. See [Headless workers](context/headless-workers.md#verify-an-agent-version) for the checks.
+Without `--live` no prompt is sent and no model is called. For the other agents, `--live` adds the agent-specific reply, permission or cancel checks, which use model calls. For `claude` it also adds the interactive session start, because starting claude makes a model call. A failed or unknown cancel is printed but never fails the spec. See [Headless workers](guide/headless-workers.md#verify-an-agent-version) for the checks.
 
 ---
 

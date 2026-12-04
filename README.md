@@ -128,7 +128,7 @@ See [Configuration](docs/configuration.md) for complete documentation.
 - [send-it](docs/guide/send-it.md) - Propose, approve and run an unattended plan
 - [ralph ask](docs/guide/ralph-ask.md) - Single-shot prompts, prompt sources, permission modes
 - [ralph wire](docs/context/ralph-wire.md) - Record and inspect harness-to-provider traffic
-- [Headless workers](docs/context/headless-workers.md) - Worker harnesses and `ralph worker verify`
+- [Headless workers](docs/guide/headless-workers.md) - Worker harnesses and `ralph worker verify`
 - [Release process](docs/context/release-process.md) - Releases and `ralph upgrade`
 - [Configuration](docs/configuration.md) - Config file format and options, including `[chat]` and `[theme.status]`
 - [Development Guide](docs/development.md) - Building and contributing
