@@ -672,14 +672,7 @@ impl RemoteSession {
 
     fn write(&self, msg: &ClientMsg) -> Result<(), Box<dyn Error>> {
         let id = self.next_id.replace(self.next_id.get() + 1);
-        lock(&self.stream)
-            .reader
-            .get_mut()
-            .write_all(encode_frame(id, msg).as_bytes())
-            .map_err(|e| match e.kind() {
-                io::ErrorKind::BrokenPipe | io::ErrorKind::NotConnected => Loss::Unsent.into(),
-                _ => e.into(),
-            })
+        lock(&self.stream).send(&encode_frame(id, msg))
     }
 
     fn read_frame(

@@ -1,9 +1,14 @@
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
 use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub(super) type Writer = Arc<Mutex<dyn Write + Send>>;
+
+pub(super) fn client_writer(stream: UnixStream) -> Writer {
+    Arc::new(Mutex::new(stream))
+}
 
 pub(super) fn write_frame(writer: &Writer, id: u64, msg: &ServerMsg) -> std::io::Result<()> {
     writer

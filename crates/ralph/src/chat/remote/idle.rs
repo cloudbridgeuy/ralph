@@ -3,7 +3,7 @@ use ralph_core::inbox_alert::AlertConfig;
 use ralph_server::chat::serve_proto::{decode_frame, encode_frame, ServerMsg};
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -29,6 +29,16 @@ impl Wire {
             partial: Vec::new(),
             listening: Listening::Open,
         }
+    }
+
+    pub(super) fn send(&mut self, frame: &str) -> Result<(), Box<dyn Error>> {
+        self.reader
+            .get_mut()
+            .write_all(frame.as_bytes())
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::BrokenPipe | io::ErrorKind::NotConnected => Loss::Unsent.into(),
+                _ => e.into(),
+            })
     }
 
     fn drain_idle(&mut self) -> Vec<IdleStep> {
