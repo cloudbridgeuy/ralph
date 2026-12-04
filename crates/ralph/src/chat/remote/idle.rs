@@ -32,6 +32,9 @@ impl Wire {
     }
 
     pub(super) fn send(&mut self, frame: &str) -> Result<(), Box<dyn Error>> {
+        if self.listening == Listening::Ended {
+            return Err(Loss::Unsent.into());
+        }
         self.reader
             .get_mut()
             .write_all(frame.as_bytes())
