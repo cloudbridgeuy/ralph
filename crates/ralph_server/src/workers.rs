@@ -3,6 +3,7 @@ use crate::cursor_owner::{
     caller_owns, owned_agy_ids, owned_claude_ids, owned_codex_ids, owned_cursor_ids, sweep_owner,
     write_file,
 };
+use crate::git_probe::branch_exists;
 use crate::opencode_worker::{entry_ids, running_opencode_sessions};
 use crate::outcome_log;
 use crate::subprocess::probe_agent;
@@ -48,6 +49,8 @@ pub(crate) use target::{locate_repo, resolve_spawn_target};
 mod verify;
 pub use spawn::SpawnArgs;
 pub(crate) use verify::verify;
+mod wt_remove;
+use wt_remove::remove_worktree;
 
 #[derive(Clone)]
 pub struct Workers {
@@ -330,7 +333,7 @@ impl Workers {
         repo: &Path,
         worktree: &Path,
         id: &str,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<String>> {
         let git = || {
             let mut git = tool_command("git");
             git.arg("-C").arg(repo);
@@ -376,16 +379,13 @@ impl Workers {
                 }
                 killed?;
             }
-            CloseStep::RemoveWorktree { force } => {
-                let mut remove = git();
-                remove.args(["worktree", "remove"]);
-                if *force {
-                    remove.arg("--force");
-                }
-                run(remove.arg(worktree))?;
+            CloseStep::RemoveWorktree { force, abandon } => {
+                return remove_worktree(repo, worktree, *force, *abandon);
             }
             CloseStep::DeleteBranch => {
-                run(git().args(["branch", "-D", &branch_name(id)]))?;
+                if branch_exists(repo, &branch_name(id))? {
+                    run(git().args(["branch", "-D", &branch_name(id)]))?;
+                }
             }
             CloseStep::PruneWorktrees => {
                 run(git().args(["worktree", "prune"]))?;
@@ -402,7 +402,7 @@ impl Workers {
                 }
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     pub fn awaits_permission(&self, id: &str) -> bool {

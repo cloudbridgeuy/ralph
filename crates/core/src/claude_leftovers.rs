@@ -262,7 +262,10 @@ mod tests {
 
     #[test]
     fn claude_tmux_worker_removing_its_worktree_is_cleaned() {
-        let steps = [CloseStep::RemoveWorktree { force: false }];
+        let steps = [CloseStep::RemoveWorktree {
+            force: false,
+            abandon: false,
+        }];
         assert!(cleans_claude_leftovers(
             &state(HarnessId::ClaudeTmux),
             &steps
@@ -271,14 +274,20 @@ mod tests {
 
     #[test]
     fn claude_worker_removing_its_worktree_is_cleaned() {
-        let steps = [CloseStep::RemoveWorktree { force: false }];
+        let steps = [CloseStep::RemoveWorktree {
+            force: false,
+            abandon: false,
+        }];
         let state = state(HarnessId::Claude);
         assert!(cleans_claude_leftovers(&state, &steps));
     }
 
     #[test]
     fn cursor_worker_is_not_cleaned() {
-        let steps = [CloseStep::RemoveWorktree { force: false }];
+        let steps = [CloseStep::RemoveWorktree {
+            force: false,
+            abandon: false,
+        }];
         assert!(!cleans_claude_leftovers(&state(HarnessId::Cursor), &steps));
         assert!(!cleans_claude_leftovers(
             &state(HarnessId::Opencode),

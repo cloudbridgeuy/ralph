@@ -129,10 +129,11 @@ impl Workers {
             .as_ref()
             .and_then(|changes| changes.turns().ok())
             .and_then(|ids| turn_count(logged_kind, &ids));
+        let mut notes = Vec::new();
         for step in &steps {
-            self.close_step(step, &repo, &worktree, id).map_err(|e| {
+            notes.extend(self.close_step(step, &repo, &worktree, id).map_err(|e| {
                 io::Error::other(format!("closing worker {id} stopped at {step:?}: {e}"))
-            })?;
+            })?);
         }
         if steps != [CloseStep::ClearMarkers] {
             outcome_log::record(&self.store_dir, id, |key| {
@@ -205,8 +206,9 @@ impl Workers {
         } else {
             Vec::new()
         };
-        Ok(unset_warning
+        Ok(notes
             .into_iter()
+            .chain(unset_warning)
             .chain(leftovers)
             .fold(with_warning(close_summary(id, &steps)), |text, warning| {
                 format!("{text} {warning}")

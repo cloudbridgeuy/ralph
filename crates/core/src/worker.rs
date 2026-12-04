@@ -58,6 +58,7 @@ mod value;
 mod verify;
 mod version_gate;
 mod worktree;
+mod wt_remove;
 pub use acp::*;
 pub use agent_pid::*;
 pub use claude::*;
@@ -114,6 +115,7 @@ pub use value::*;
 pub use verify::*;
 pub use version_gate::*;
 pub use worktree::*;
+pub use wt_remove::*;
 
 pub const SERVER_NAME: &str = "ralph-worker";
 pub const INBOX_DIR: &str = "inbox";

@@ -109,7 +109,10 @@ mod tests {
 
     #[test]
     fn cursor_worker_removing_its_worktree_is_cleaned() {
-        let steps = [CloseStep::RemoveWorktree { force: false }];
+        let steps = [CloseStep::RemoveWorktree {
+            force: false,
+            abandon: false,
+        }];
         assert!(cleans_cursor_leftovers(&state(HarnessId::Cursor), &steps));
         assert!(!cleans_cursor_leftovers(
             &state(HarnessId::Opencode),
