@@ -835,3 +835,13 @@ fn ctrl_d_still_only_detaches() {
         PromptStep::Exit(Departure::UserQuit)
     );
 }
+
+#[test]
+fn a_fallback_to_main_survives_a_retried_reconnect() {
+    let mut fell_back = false;
+    across_attempts(&mut fell_back, Reattach::FellBackToMain);
+    assert_eq!(
+        across_attempts(&mut fell_back, Reattach::Restored),
+        Reattach::FellBackToMain
+    );
+}

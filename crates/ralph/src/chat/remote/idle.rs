@@ -1,6 +1,6 @@
 use super::{read_push, show, Loss, Push};
 use ralph_core::inbox_alert::AlertConfig;
-use ralph_server::chat::serve_proto::{decode_frame, encode_frame, ServerMsg};
+use ralph_server::chat::serve_proto::{decode_frame, encode_frame, BlockedMap, ServerMsg};
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
@@ -14,6 +14,7 @@ pub(super) struct Wire {
     pub(super) reader: BufReader<UnixStream>,
     pub(super) partial: Vec<u8>,
     listening: Listening,
+    heard: BlockedMap,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,7 +29,42 @@ impl Wire {
             reader: BufReader::new(stream),
             partial: Vec::new(),
             listening: Listening::Open,
+            heard: BlockedMap::new(),
         }
+    }
+
+    pub(super) fn heard(&self) -> &BlockedMap {
+        &self.heard
+    }
+
+    pub(super) fn hear(&mut self, msg: &ServerMsg) {
+        let ServerMsg::Blocked {
+            thread,
+            worker,
+            content,
+            ..
+        } = msg
+        else {
+            return;
+        };
+        let key = (thread.clone(), worker.clone());
+        match content {
+            Some(content) => self.heard.insert(key, content.clone()),
+            None => self.heard.remove(&key),
+        };
+    }
+
+    pub(super) fn replace(&mut self, next: Wire) {
+        let heard = std::mem::take(&mut self.heard);
+        *self = Wire { heard, ..next };
+    }
+
+    pub(super) fn next(&mut self) -> Result<Option<ServerMsg>, Box<dyn Error>> {
+        let read = next_frame(&mut self.reader, &mut self.partial)?;
+        if let Some(msg) = &read {
+            self.hear(msg);
+        }
+        Ok(read)
     }
 
     pub(super) fn send(&mut self, frame: &str) -> Result<(), Box<dyn Error>> {
@@ -48,15 +84,12 @@ impl Wire {
         if self.listening == Listening::Ended {
             return Vec::new();
         }
-        let Self {
-            reader, partial, ..
-        } = self;
-        let steps = match reader.get_ref().set_nonblocking(true) {
-            Ok(()) => drain(|| idle_step(next_frame(reader, partial)), IDLE_BATCH),
+        let steps = match self.reader.get_ref().set_nonblocking(true) {
+            Ok(()) => drain(|| idle_step(self.next()), IDLE_BATCH),
             Err(error) => vec![idle_step(Err(error.into()))],
         };
         warn_if_err(
-            reader.get_ref().set_nonblocking(false),
+            self.reader.get_ref().set_nonblocking(false),
             "Failed to restore the connection",
         );
         if matches!(steps.last(), Some(IdleStep::End(_))) {
@@ -230,6 +263,38 @@ mod tests {
             }],
             pending: Vec::new(),
         }
+    }
+
+    fn heard_at_idle(frames: &[ServerMsg]) -> (Wire, UnixStream) {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let mut wire = Wire::new(client);
+        for frame in frames {
+            server.write_all(encode_frame(0, frame).as_bytes()).unwrap();
+        }
+        wire.drain_idle();
+        (wire, server)
+    }
+
+    fn only(worker: &str) -> BlockedMap {
+        BlockedMap::from([((None, worker.to_string()), bash_ask())])
+    }
+
+    #[test]
+    fn a_blocked_frame_read_at_idle_is_heard() {
+        let (wire, _server) = heard_at_idle(&[
+            blocked("w1", Some(bash_ask())),
+            blocked("w2", Some(bash_ask())),
+            blocked("w1", None),
+        ]);
+        assert_eq!(wire.heard(), &only("w2"));
+    }
+
+    #[test]
+    fn a_new_wire_keeps_what_the_old_one_heard() {
+        let (mut wire, _server) = heard_at_idle(&[blocked("w1", Some(bash_ask()))]);
+        let (client, _next) = UnixStream::pair().unwrap();
+        wire.replace(Wire::new(client));
+        assert_eq!(wire.heard(), &only("w1"));
     }
 
     #[test]
