@@ -39,35 +39,6 @@ cargo mutants --shard 1/10 -p ralph_core -j 2 --build-timeout 300
 
 `.cargo/mutants.toml` is an allow-list. New files stay out until someone adds them, so shell code is never mutated by accident.
 
-Examined:
-
-- `crates/core/src/shell_format.rs`
-- `crates/core/src/status_segments/**/*.rs`
-- `crates/core/src/chat_status.rs`
-- `crates/core/src/chat_hold.rs`
-- `crates/core/src/chat_view.rs`
-- `crates/core/src/mermaid_fit.rs`
-- `crates/core/src/chat_keepalive.rs`
-- `crates/core/src/chat_memory/usage.rs`
-- `crates/core/src/chat_cell.rs`
-- `crates/core/src/kitty.rs`
-- `crates/core/src/code_frame.rs`
-- `crates/core/src/chat_suggestion.rs`
-- `crates/core/src/worker_check.rs`
-- `crates/core/src/chat_memory/tree.rs`
-- `crates/core/src/stream/**/*.rs`
-- `crates/core/src/chunk/**/*.rs`
-- `crates/core/src/wire/**/*.rs`
-- `crates/core/src/worker.rs`, `worker/tools.rs`, `worker/status.rs`, `worker/worktree.rs`, `worker/rollback.rs`, `worker/startup.rs`, `worker/scheduled.rs`, `worker/guard.rs`, `worker/ticket.rs`, `worker/verify.rs`
-- `crates/core/src/workers_view/remote.rs`
-- `crates/core/src/schedule.rs`, `crates/core/src/schedule_request.rs`, `crates/core/src/schedule_command.rs`, `crates/core/src/schedule_worker.rs`
-- `crates/core/src/watch.rs`, `crates/core/src/watch_store.rs` (time is passed in, not read)
-- `crates/ralph/src/stream_processor/{types,output_block,block_builders,utils}.rs`
-- `crates/ralph/src/render/{wrap,utils}.rs`
-- `crates/ralph/src/{markdown,ansi,frame,formatting,status_theme,input_theme,diff_theme,tool_theme,ui_theme}.rs`
-
-Excluded: `.worktrees/**`, `.claude/worktrees/**`, `vendor/**`, `target/**`, `xtask/**`, `**/tests/**`, `**/tests.rs`. Test files are not mutated but still run. `exclude_re` holds five line-pinned equivalents and two name-pinned global-state patterns, all listed in the [Ledger](#ledger).
-
 `render/wrap.rs` is pure except `cap_wrap_width` and `wrap_width`, which read and write a global `OnceLock`. Their three mutants are excluded by name. `render/text.rs`, `diff_highlight.rs` and the rest of the stream processor stay out because they read the terminal, spawn tools or touch the filesystem.
 
 `wire/**` is not in the design's list. It was added in GUZ-617 because a grep found no filesystem, process, environment or clock calls in it.
@@ -77,11 +48,6 @@ Open: the `worker.rs` children `kind`, `markers`, `ownership` and `files` have n
 `additional_cargo_test_args = ["--all-targets"]` runs library and binary unit tests and skips doctests; normal test CI still runs doctests. `ralph_core` does not depend on the patched `vendor/reedline`; `ralph` does. `vendor/**` is only kept out of mutation, so scratch builds still contain it and build.
 
 ## Timeouts and baseline
-
-Local runs always run the baseline (unmutated build and tests) first. The config sets no fixed seconds:
-
-- Test limit: `max(30 s, 5 × baseline test time)` (`minimum_test_timeout = 30.0`, `timeout_multiplier = 5.0`).
-- Build limit: 300 s, passed as `--build-timeout 300`.
 
 A hung baseline test is not covered by these limits; interrupt it by hand. Never combine `--baseline skip` with the multiplier, since the multiplier then has no baseline to scale.
 

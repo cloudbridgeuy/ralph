@@ -17,11 +17,9 @@ User manual: [docs/guide/ralph-serve.md](../guide/ralph-serve.md).
 - Each turn gets a fresh cancel token. A `cancel` ends one turn only.
 - The chat's own permission asks (an elevated `mcptools` call that grants do not cover) go to the client that sent the running turn, as a `blocked` frame with `worker` `"@chat"`, the envelope id of that `send` and `content` holding the request token as `request_id`. The ask is held until it is answered, the turn is interrupted or `serve` stops; there is no timeout. With no bound client, or when the write fails, serve denies at once. The client answers with `answer` and `worker` `"@chat"`, `request` the token and `option` one of `allow_once`, `deny`, `allow_always`, on a second connection, since the first is blocked by the turn. A stale token gets `error` `No matching main chat permission request.`. The `worker` of an `answer` is `@chat` or a dashed worker id; anything else gets `error` `Worker id '<text>' may only use letters, digits and dashes.` and the connection stays open. A client killed without answering leaves the ask held until a `cancel` or a stop.
 - `status` is computed on request. `report` is the prompt-phase program status. `blocked` is the sorted ids of workers waiting on a permission.
-- A `turn` frame over `MAX_FRAME_BYTES` is cut by `turn_frame()` before it is written: the text of every tool result is halved, largest first, until the whole encoded frame fits, and each cut ends in `…` and sets `truncated` when the result has that field. A frame that already fits is never cut. Protocol version 2 added this; a version 1 client is refused at `hello`.
+- A `turn` frame over `MAX_FRAME_BYTES` is cut by `turn_frame()` before it is written: the text of every tool result is halved, largest first, until the whole encoded frame fits, and each cut ends in `…` and sets `truncated` when the result has that field. A frame that already fits is never cut.
 - A turn streams on the connection that sent it. Other connections do not see its events.
 - Each open session runs the headless worker hosts for its own store (main, and each open thread). About once per second `serve` reads the `blocked/` markers of the open stores and pushes a `blocked` frame to every client that sent `hello`, with envelope id `0`: `{thread, label, worker, content}`. `thread` is the thread id and `label` is its label; main omits `label`, and an older version 4 server omits it too. `content` is the front permission request (`request_id`, `tool`, `summary`, `options`) when it is new or changed, and `null` when the request settled. Empty or unparsable markers are skipped. Replies, turn events and pushes share one write lock per connection, so lines never interleave. A client with no read loop sees pushes at its next request. `ralph chat --connect` prints each push as one line.
-- Protocol version 4 added `close`, `settle` and `stage` (client) and `close_ask` (server). A version 3 client is refused at `hello`.
-- Protocol version 3 added `send_it` and `reply` (client) and `notice`, `ask`, `alert`, `screen` and `prefill` (server). A version 2 client is refused at `hello`.
 - `notice`: a line of session text, sent to the connection that holds the bound sink. A block event goes to every client.
 - `ask`: a question the server needs answered. `{"kind":"line","prompt":"..."}` is a y/n or text line. `{"kind":"edit","path":"..."}` asks the client to open that server path in an editor. The client answers with `reply`. A `reply` with no open question is ignored, with no frame back. Another frame while a question is open gets `error` for its id and the server keeps waiting.
 - `alert`: `{thread, notice}`, where `thread` is the thread label (`null` for main), pushed with id `0` to every client, the one that runs the turn included, when a worker blocks.
@@ -57,7 +55,7 @@ Limits:
 - A `held_item` block at the end of a run shows as a notice.
 - A `prefill` is skipped when the prompt buffer is not empty.
 
-### Close and settle
+## Close and settle
 
 `/thread close [--merge|--drop]` over `--connect` takes two frames, so no wait holds the supervisor lock. The thread moves through three states (`Closing` in `crates/core/src/serve_close.rs`):
 
