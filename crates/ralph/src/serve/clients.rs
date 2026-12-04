@@ -301,8 +301,9 @@ mod tests {
         let (server, _peer) = UnixStream::pair().unwrap();
         server.set_write_timeout(Some(WRITE_TIMEOUT)).unwrap();
         let mut outlet = Outlet::Open(server);
+        let frame = vec![b'x'; 8 << 20];
         let began = Instant::now();
-        assert!(outlet.write_all(&[b'x'; 20 * 1024]).is_err());
+        assert!(outlet.write_all(&frame).is_err());
         let waited = began.elapsed();
         let limit = WRITE_TIMEOUT + Duration::from_secs(1);
         assert!(waited < limit, "waited {waited:?}");
