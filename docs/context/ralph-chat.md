@@ -45,7 +45,7 @@ With `[chat] emphasis` on and colour on (a terminal, `NO_COLOR` unset), chat app
 - Failure: a process failure or a nap that is killed before its commit writes nothing for that node (a timeout writes the raw fallback, see above). The node stays in `pending` and the next nap retries it. Nodes committed before the failure stay.
 - Tests: pure unit tests in `nap.rs` cover `nap_step`, `commit_decision`, a race of two naps on one node, and uncommitted work staying pending. The shell test `nap_curator_runs_without_the_store_lock` checks that `LOCK` is free during curator calls.
 
-### Write and spend approval
+## Write and spend approval
 
 `[chat] permissions = "ask"|"yolo"` (default `"ask"`; a wrong value warns `[chat] permissions must be "ask" or "yolo"; using "ask"` and uses `ask`) decides what the main chat does with an mcptools `execute` or `call_tool` call whose input sets `allowWrites` or `allowSpend` to true. It is read from the global config with a per-store override ([configuration](../configuration.md#configuration-precedence)). Reads (both flags absent or false) always run; malformed flags (a non-boolean value) are always denied.
 
@@ -78,7 +78,7 @@ Worker tools run inside `ralph chat`, not in `chat-mcp`. At start the chat creat
 
 Invalid ids, ids beyond the log, bad regexes, bad `search` dates, roles, limits or cursors (a cursor from another query or filter: `cursor does not match this query`; after the log grew: `stale cursor; the log changed`), and store read errors return a tool result with `isError: true`.
 
-### Repo and lane
+## Repo and lane
 
 `spawn_worker` takes optional `repo` and `lane`. The pure `worker::resolve_target` (`crates/core/src/worker/target.rs`) turns them and the shell's facts into a `SpawnTarget`; `workers/target.rs` gathers the facts (`git rev-parse --show-toplevel` on the path, `git worktree list --porcelain`) and canonicalizes absolute paths first, so a path through a symlink such as macOS `/tmp` matches.
 
