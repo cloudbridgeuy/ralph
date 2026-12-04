@@ -96,7 +96,7 @@ When stdout is a terminal, `serve` reports `ralph serve --store <store>` with OS
 
 - Main and each open thread have their own attachments directory and maintenance host. The host runs queued watches, armed schedules, inbox checks, and configured idle keepalive. Main runs the daily drift check. A successful reply starts the usual memory nap.
 - Each fresh report stays unread. Serve sends one `inbox` frame with envelope id `0` to every greeted client, regardless of the client's attached session. The body carries `thread` (null for main), `report` (`WireReport`: worker, status, timestamp `at`, and text, all strings), and the session's total `unread` count. Reports that fit the frame travel in full. If a frame would exceed 1 MiB, serve caps the report's worker, `at` and text at 32 KiB each for transport. The inbox retains the original report.
-- `ralph chat --connect` opts in. At its next socket read it displays the session, worker, status, unread count, and report text on one line of up to 240 characters. A push can arrive between replies or during a turn. A `blocked` or `question` report also raises the inbox alert. Any other status, one the client does not know included, prints the line only.
+- `ralph chat --connect` opts in. It displays the session, worker, status, unread count, and report text on one line of up to 240 characters. A push can arrive between replies, during a turn, or at the idle prompt. At the idle prompt the client reads the socket every 100 ms and prints the line above the prompt; what you typed stays. `blocked`, `alert` and `notice` frames print there too. A `blocked` or `question` report also raises the inbox alert. Any other status, one the client does not know included, prints the line only.
 
 ## Client (`ralph chat --connect <SOCK>`, hidden)
 
@@ -125,7 +125,7 @@ Errors:
 
 Reconnect:
 
-A drop shows at the next line you send. There is no idle poll. The client waits as for the first dial, sends `hello`, and for a thread sends `switch` and `status`. If the thread is not open, it sends `main`, stays on main and says that `/thread open <T>` opens it. It never opens a thread itself. Ctrl-C while it waits quits and clears the resume record. SIGTERM / SIGHUP quits and keeps it.
+At the idle prompt a drop shows at once: the client prints `ralph serve closed the connection. The next command reconnects.` one time. It does not reconnect before you send a line that needs serve. Then the client waits as for the first dial, sends `hello`, and for a thread sends `switch` and `status`. If the thread is not open, it sends `main`, stays on main and says that `/thread open <T>` opens it. It never opens a thread itself. Ctrl-C while it waits quits and clears the resume record. SIGTERM / SIGHUP quits and keeps it.
 
 | Drop | Attachment | The line | Printed |
 |---|---|---|---|

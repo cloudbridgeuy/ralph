@@ -459,7 +459,7 @@ pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
     client.set_read_timeout(Some(timeout)).unwrap();
     let session = RemoteSession {
         socket: PathBuf::from("/nonexistent/serve.sock"),
-        stream: RefCell::new(Wire::new(client)),
+        stream: Arc::new(Mutex::new(Wire::new(client))),
         next_id: Cell::new(1),
         turns: Cell::new(0),
         attached: RefCell::new(None),

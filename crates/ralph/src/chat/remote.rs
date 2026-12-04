@@ -8,8 +8,9 @@ use crate::highlight::ThemeConfig;
 use crate::inbox_alert;
 use crate::signal;
 use crate::turn_sink::TerminalSink;
+use crate::warn::print_above_prompt;
 use chrono::DateTime;
-use idle::{next_frame, Wire};
+use idle::{lock, next_frame, Wire};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
 use ralph_core::chat_memory::Trigger;
@@ -33,7 +34,7 @@ use ralph_server::chat::serve_proto::{
 };
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::warn::{notice, warn_if_err};
-use reedline::{DefaultPrompt, Reedline, Signal};
+use reedline::{DefaultPrompt, ExternalPrinter, Reedline, Signal};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -43,7 +44,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_millis(100);
@@ -447,7 +448,7 @@ fn dial<T>(
 
 struct RemoteSession {
     socket: PathBuf,
-    stream: RefCell<Wire>,
+    stream: Arc<Mutex<Wire>>,
     next_id: Cell<u64>,
     turns: Cell<u64>,
     attached: RefCell<Option<ThreadRef>>,
@@ -456,6 +457,17 @@ struct RemoteSession {
     alert: AlertConfig,
     editor: Vec<String>,
     prefill: RefCell<Option<String>>,
+}
+
+fn show(alert: &AlertConfig, push: Push) {
+    notice(push.line);
+    let Some(report) = push.needs_user.filter(|_| alert.enabled()) else {
+        return;
+    };
+    let focus = inbox_alert::focus();
+    if let Some(alert) = inbox_alert(&[&report], focus, State::Idle, alert, &ThreadLabel::of) {
+        inbox_alert::deliver(&alert);
+    }
 }
 
 impl RemoteSession {
@@ -468,7 +480,7 @@ impl RemoteSession {
     ) -> Self {
         Self {
             socket: socket.to_path_buf(),
-            stream: RefCell::new(wire),
+            stream: Arc::new(Mutex::new(wire)),
             next_id: Cell::new(2),
             turns: Cell::new(0),
             attached: RefCell::new(None),
@@ -499,7 +511,7 @@ impl RemoteSession {
                 return Ok(None);
             };
             if let Some(push) = read_push(&msg) {
-                self.show(push);
+                show(&self.alert, push);
             } else {
                 return Ok(Some(msg));
             }
@@ -533,23 +545,6 @@ impl RemoteSession {
         self.attached.take();
         println!("thread {name} is not open, now on main. /thread open {name} opens it");
         Ok(Some(Reattach::FellBackToMain))
-    }
-
-    fn show(&self, push: Push) {
-        notice(push.line);
-        let Some(report) = push.needs_user.filter(|_| self.alert.enabled()) else {
-            return;
-        };
-        let focus = inbox_alert::focus();
-        if let Some(alert) = inbox_alert(
-            &[&report],
-            focus,
-            State::Idle,
-            &self.alert,
-            &ThreadLabel::of,
-        ) {
-            inbox_alert::deliver(&alert);
-        }
     }
 
     fn status_line(&self) -> Result<Option<String>, Box<dyn Error>> {
@@ -628,7 +623,7 @@ impl RemoteSession {
                 Step::Screen(screen) => return Ok(Some(Some(screen))),
                 Step::Prefill(line) => *self.prefill.borrow_mut() = Some(line),
                 Step::Failed(message) => return Err(Refused(message).into()),
-                Step::Push(push) => self.show(push),
+                Step::Push(push) => show(&self.alert, push),
                 Step::ChatAsk(content) => {
                     let tripped_before = cancel.is_cancelled();
                     self.answer_chat_ask(&content);
@@ -677,8 +672,7 @@ impl RemoteSession {
 
     fn write(&self, msg: &ClientMsg) -> Result<(), Box<dyn Error>> {
         let id = self.next_id.replace(self.next_id.get() + 1);
-        self.stream
-            .borrow_mut()
+        lock(&self.stream)
             .reader
             .get_mut()
             .write_all(encode_frame(id, msg).as_bytes())
@@ -706,7 +700,7 @@ impl RemoteSession {
                 return Ok(None);
             }
             let read = {
-                let wire = &mut *self.stream.borrow_mut();
+                let wire = &mut *lock(&self.stream);
                 next_frame(&mut wire.reader, &mut wire.partial)?
             };
             if let Some(msg) = read {
@@ -776,12 +770,7 @@ impl SessionPort for RemoteSession {
     }
 
     fn end_session(&self) {
-        let closed = self
-            .stream
-            .borrow()
-            .reader
-            .get_ref()
-            .shutdown(Shutdown::Both);
+        let closed = lock(&self.stream).reader.get_ref().shutdown(Shutdown::Both);
         warn_if_err(
             closed.or_else(|e| match e.kind() {
                 io::ErrorKind::NotConnected => Ok(()),
@@ -881,7 +870,7 @@ fn reconnect(remote: &RemoteSession) -> Result<Dialed<Reattach>, Box<dyn Error>>
         let Some(wire) = greet(&remote.socket, stop)? else {
             return Ok(None);
         };
-        *remote.stream.borrow_mut() = wire;
+        *lock(&remote.stream) = wire;
         remote.reattach(stop)
     })
 }
@@ -938,13 +927,22 @@ pub(super) fn run(
     }
     let break_flag = Arc::new(AtomicBool::new(false));
     let _term_break = signal::arm_terminate(&break_flag);
-    let mut editor = Reedline::create().with_break_signal(Arc::clone(&break_flag));
+    let printer = ExternalPrinter::new(super::PROMPT_ROWS);
+    let prompt_sink = printer.sender();
+    let wire = Arc::clone(&remote.stream);
+    let mut editor = Reedline::create()
+        .with_break_signal(Arc::clone(&break_flag))
+        .with_external_printer(printer)
+        .with_idle_callback(Box::new(move || idle::listen(&wire, &alert)));
     let prompt = DefaultPrompt::default();
     let mut departure = Departure::Restart;
     while let Some(sig) = read_prompt_until(
         || {
             fill_prompt(&mut editor, remote.prefill.take().as_deref());
-            editor.read_line(&prompt)
+            print_above_prompt(Some(prompt_sink.clone()));
+            let read = editor.read_line(&prompt);
+            print_above_prompt(None);
+            read
         },
         signal::is_terminated,
     )? {

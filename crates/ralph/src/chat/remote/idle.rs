@@ -1,17 +1,25 @@
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no caller until the idle callback")
-)]
-
-use super::{Loss, Push};
-use ralph_server::chat::serve_proto::{decode_frame, ServerMsg};
+use super::{read_push, show, Loss, Push};
+use ralph_core::inbox_alert::AlertConfig;
+use ralph_server::chat::serve_proto::{decode_frame, encode_frame, ServerMsg};
+use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
 use std::io::{self, BufRead, BufReader};
 use std::os::unix::net::UnixStream;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+const IDLE_BATCH: usize = 16;
+const SERVE_CLOSED: &str = "ralph serve closed the connection. The next command reconnects.";
 
 pub(super) struct Wire {
     pub(super) reader: BufReader<UnixStream>,
     pub(super) partial: Vec<u8>,
+    listening: Listening,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Listening {
+    Open,
+    Ended,
 }
 
 impl Wire {
@@ -19,6 +27,50 @@ impl Wire {
         Self {
             reader: BufReader::new(stream),
             partial: Vec::new(),
+            listening: Listening::Open,
+        }
+    }
+
+    fn drain_idle(&mut self) -> Vec<IdleStep> {
+        if self.listening == Listening::Ended {
+            return Vec::new();
+        }
+        let Self {
+            reader, partial, ..
+        } = self;
+        let steps = match reader.get_ref().set_nonblocking(true) {
+            Ok(()) => drain(|| idle_step(next_frame(reader, partial)), IDLE_BATCH),
+            Err(error) => vec![idle_step(Err(error.into()))],
+        };
+        warn_if_err(
+            reader.get_ref().set_nonblocking(false),
+            "Failed to restore the connection",
+        );
+        if matches!(steps.last(), Some(IdleStep::End(_))) {
+            self.listening = Listening::Ended;
+        }
+        steps
+    }
+}
+
+pub(super) fn lock(wire: &Mutex<Wire>) -> MutexGuard<'_, Wire> {
+    wire.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) fn listen(wire: &Mutex<Wire>, alert: &AlertConfig) {
+    let steps = lock(wire).drain_idle();
+    for step in steps {
+        match step {
+            IdleStep::Show(push) => show(alert, push),
+            IdleStep::Stray(msg) => warn(format!(
+                "Unexpected frame at the idle prompt: {}",
+                encode_frame(0, &msg).trim_end()
+            )),
+            IdleStep::Quiet => {}
+            IdleStep::End(Ended::ServeClosed) => notice(SERVE_CLOSED),
+            IdleStep::End(Ended::Failed(reason)) => warn(format!(
+                "Stopped reading ralph serve at the idle prompt: {reason}"
+            )),
         }
     }
 }
@@ -61,12 +113,32 @@ pub(super) fn next_frame(
     }
 }
 
-fn idle_step(_read: Result<Option<ServerMsg>, Box<dyn Error>>) -> IdleStep {
-    IdleStep::Quiet
+fn idle_step(read: Result<Option<ServerMsg>, Box<dyn Error>>) -> IdleStep {
+    match read {
+        Ok(Some(msg)) => match read_push(&msg) {
+            Some(push) => IdleStep::Show(push),
+            None => IdleStep::Stray(msg),
+        },
+        Ok(None) => IdleStep::Quiet,
+        Err(error) if error.is::<Loss>() => IdleStep::End(Ended::ServeClosed),
+        Err(error) => IdleStep::End(Ended::Failed(error.to_string())),
+    }
 }
 
-fn drain(_next: impl FnMut() -> IdleStep, _batch: usize) -> Vec<IdleStep> {
-    Vec::new()
+fn drain(mut next: impl FnMut() -> IdleStep, batch: usize) -> Vec<IdleStep> {
+    let mut steps = Vec::new();
+    while steps.len() < batch {
+        let step = next();
+        if matches!(step, IdleStep::Quiet) {
+            break;
+        }
+        let ended = matches!(step, IdleStep::End(_));
+        steps.push(step);
+        if ended {
+            break;
+        }
+    }
+    steps
 }
 
 #[cfg(test)]
