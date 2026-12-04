@@ -110,20 +110,13 @@ impl VerboseToolsConfig {
     }
 }
 
-/// Result of processing a complete stream.
 #[derive(Debug, Default)]
 pub struct StreamProcessorResult {
-    /// Parsed chunks from assistant output (prose, code, diff).
     pub chunks: Vec<ParsedChunk>,
-    /// Metadata extracted from system init event.
     pub metadata: IterationMetadata,
-    /// Costs extracted from result event.
     pub costs: IterationCosts,
-    /// Accumulated output blocks.
-    ///
-    /// Each block captures the data needed to re-render a piece of output.
-    /// Blocks are ordered as they appeared during live execution.
     pub output_blocks: Vec<OutputBlock>,
+    pub unreadable_lines: usize,
 }
 
 /// Result of extracting a key argument from a tool invocation.
