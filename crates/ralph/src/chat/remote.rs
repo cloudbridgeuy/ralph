@@ -9,6 +9,7 @@ use crate::inbox_alert;
 use crate::signal;
 use crate::turn_sink::TerminalSink;
 use chrono::DateTime;
+use idle::{next_frame, Wire};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
 use ralph_core::chat_memory::Trigger;
@@ -27,8 +28,8 @@ use ralph_server::backoff::wait_unless;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::serve_proto::{
-    decode_frame, encode_frame, AskKind, AskReply, ClientMsg, ServerMsg, ThreadCmd, WireReport,
-    WireScreen, VERSION,
+    encode_frame, AskKind, AskReply, ClientMsg, ServerMsg, ThreadCmd, WireReport, WireScreen,
+    VERSION,
 };
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::warn::{notice, warn_if_err};
@@ -37,7 +38,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
-use std::io::{self, BufRead, BufReader, IsTerminal, Write};
+use std::io::{self, IsTerminal, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -381,43 +382,14 @@ fn after_reconnect(loss: Loss, reattach: Reattach) -> AfterReconnect {
     }
 }
 
-fn try_read(
-    reader: &mut BufReader<UnixStream>,
-    line: &mut String,
-) -> Result<Option<ServerMsg>, Box<dyn Error>> {
-    match reader.read_line(line) {
-        Ok(0) => Err(Loss::Unanswered.into()),
-        Ok(_) if line.ends_with('\n') => {
-            let frame = decode_frame::<ServerMsg>(line.trim_end())?;
-            line.clear();
-            Ok(Some(frame.body))
-        }
-        Ok(_) => Ok(None),
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
-            ) =>
-        {
-            Ok(None)
-        }
-        Err(e) if e.kind() == io::ErrorKind::ConnectionReset => Err(Loss::Unanswered.into()),
-        Err(e) => Err(e.into()),
-    }
-}
-
-fn greet(
-    socket: &Path,
-    stop: impl Fn() -> bool,
-) -> Result<Option<BufReader<UnixStream>>, Box<dyn Error>> {
+fn greet(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Wire>, Box<dyn Error>> {
     let mut stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(POLL))?;
     stream.write_all(encode_frame(1, &ClientMsg::Hello { proto: VERSION }).as_bytes())?;
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
+    let mut wire = Wire::new(stream);
     while !stop() {
-        match try_read(&mut reader, &mut line)? {
-            Some(ServerMsg::Hello { .. }) => return Ok(Some(reader)),
+        match next_frame(&mut wire.reader, &mut wire.partial)? {
+            Some(ServerMsg::Hello { .. }) => return Ok(Some(wire)),
             Some(ServerMsg::Error { message }) => return Err(message.into()),
             Some(_) => return Err("ralph serve did not answer the hello".into()),
             None => {}
@@ -475,7 +447,7 @@ fn dial<T>(
 
 struct RemoteSession {
     socket: PathBuf,
-    stream: RefCell<BufReader<UnixStream>>,
+    stream: RefCell<Wire>,
     next_id: Cell<u64>,
     turns: Cell<u64>,
     attached: RefCell<Option<ThreadRef>>,
@@ -489,14 +461,14 @@ struct RemoteSession {
 impl RemoteSession {
     fn greeted(
         socket: &Path,
-        reader: BufReader<UnixStream>,
+        wire: Wire,
         sink: Box<dyn TurnSink>,
         alert: AlertConfig,
         editor: Vec<String>,
     ) -> Self {
         Self {
             socket: socket.to_path_buf(),
-            stream: RefCell::new(reader),
+            stream: RefCell::new(wire),
             next_id: Cell::new(2),
             turns: Cell::new(0),
             attached: RefCell::new(None),
@@ -523,7 +495,7 @@ impl RemoteSession {
 
     fn read_reply(&self, stop: impl Fn() -> bool) -> Result<Option<ServerMsg>, Box<dyn Error>> {
         loop {
-            let Some(msg) = self.read_frame_with(&mut String::new(), None, &stop)? else {
+            let Some(msg) = self.read_frame_with(None, &stop)? else {
                 return Ok(None);
             };
             if let Some(push) = read_push(&msg) {
@@ -642,10 +614,9 @@ impl RemoteSession {
         cancel: &CancelToken,
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
         self.write(request)?;
-        let mut line = String::new();
         let mut sent = false;
         loop {
-            let Some(msg) = self.read_frame(&mut line, Some((cancel, &mut sent)))? else {
+            let Some(msg) = self.read_frame(Some((cancel, &mut sent)))? else {
                 return Ok(None);
             };
             match on_frame(msg) {
@@ -708,6 +679,7 @@ impl RemoteSession {
         let id = self.next_id.replace(self.next_id.get() + 1);
         self.stream
             .borrow_mut()
+            .reader
             .get_mut()
             .write_all(encode_frame(id, msg).as_bytes())
             .map_err(|e| match e.kind() {
@@ -718,15 +690,13 @@ impl RemoteSession {
 
     fn read_frame(
         &self,
-        line: &mut String,
         cancel: Option<(&CancelToken, &mut bool)>,
     ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
-        self.read_frame_with(line, cancel, signal::is_terminated)
+        self.read_frame_with(cancel, signal::is_terminated)
     }
 
     fn read_frame_with(
         &self,
-        line: &mut String,
         cancel: Option<(&CancelToken, &mut bool)>,
         terminated: impl Fn() -> bool,
     ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
@@ -735,7 +705,11 @@ impl RemoteSession {
             if terminated() {
                 return Ok(None);
             }
-            if let Some(msg) = try_read(&mut self.stream.borrow_mut(), line)? {
+            let read = {
+                let wire = &mut *self.stream.borrow_mut();
+                next_frame(&mut wire.reader, &mut wire.partial)?
+            };
+            if let Some(msg) = read {
                 return Ok(Some(msg));
             }
             let (cancelled, sent) = match cancel.as_ref() {
@@ -802,7 +776,12 @@ impl SessionPort for RemoteSession {
     }
 
     fn end_session(&self) {
-        let closed = self.stream.borrow().get_ref().shutdown(Shutdown::Both);
+        let closed = self
+            .stream
+            .borrow()
+            .reader
+            .get_ref()
+            .shutdown(Shutdown::Both);
         warn_if_err(
             closed.or_else(|e| match e.kind() {
                 io::ErrorKind::NotConnected => Ok(()),
@@ -899,10 +878,10 @@ fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
 
 fn reconnect(remote: &RemoteSession) -> Result<Dialed<Reattach>, Box<dyn Error>> {
     dial(&remote.socket, |stop| {
-        let Some(reader) = greet(&remote.socket, stop)? else {
+        let Some(wire) = greet(&remote.socket, stop)? else {
             return Ok(None);
         };
-        *remote.stream.borrow_mut() = reader;
+        *remote.stream.borrow_mut() = wire;
         remote.reattach(stop)
     })
 }
@@ -947,12 +926,12 @@ pub(super) fn run(
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     let theme = ThemeConfig::from_config_and_env();
     let sink = TerminalSink::new(None, &theme, screen_columns)?;
-    let reader = match dial(socket, |stop| greet(socket, stop))? {
-        Dialed::Up(reader) => reader,
+    let wire = match dial(socket, |stop| greet(socket, stop))? {
+        Dialed::Up(wire) => wire,
         Dialed::UserQuit => return Ok(Departure::UserQuit),
         Dialed::Terminated => return Ok(Departure::Restart),
     };
-    let remote = RemoteSession::greeted(socket, reader, Box::new(sink), alert, editor);
+    let remote = RemoteSession::greeted(socket, wire, Box::new(sink), alert, editor);
     if settle(remote.status_line().map(print_or_exit))? == Flow::Exit {
         remote.end_session();
         return Ok(Departure::Restart);

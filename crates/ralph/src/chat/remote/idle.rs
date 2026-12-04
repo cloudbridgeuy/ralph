@@ -3,10 +3,25 @@
     expect(dead_code, reason = "no caller until the idle callback")
 )]
 
-use super::Push;
-use ralph_server::chat::serve_proto::ServerMsg;
+use super::{Loss, Push};
+use ralph_server::chat::serve_proto::{decode_frame, ServerMsg};
 use std::error::Error;
-use std::io::BufRead;
+use std::io::{self, BufRead, BufReader};
+use std::os::unix::net::UnixStream;
+
+pub(super) struct Wire {
+    pub(super) reader: BufReader<UnixStream>,
+    pub(super) partial: Vec<u8>,
+}
+
+impl Wire {
+    pub(super) fn new(stream: UnixStream) -> Self {
+        Self {
+            reader: BufReader::new(stream),
+            partial: Vec::new(),
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 enum Ended {
@@ -21,11 +36,29 @@ enum IdleStep {
     End(Ended),
 }
 
-fn next_frame(
-    _reader: &mut impl BufRead,
-    _partial: &mut Vec<u8>,
+pub(super) fn next_frame(
+    reader: &mut impl BufRead,
+    partial: &mut Vec<u8>,
 ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
-    Ok(None)
+    match reader.read_until(b'\n', partial) {
+        Ok(0) => Err(Loss::Unanswered.into()),
+        Ok(_) if partial.ends_with(b"\n") => {
+            let frame = decode_frame::<ServerMsg>(std::str::from_utf8(partial)?.trim_end())?;
+            partial.clear();
+            Ok(Some(frame.body))
+        }
+        Ok(_) => Ok(None),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(e) if e.kind() == io::ErrorKind::ConnectionReset => Err(Loss::Unanswered.into()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn idle_step(_read: Result<Option<ServerMsg>, Box<dyn Error>>) -> IdleStep {
