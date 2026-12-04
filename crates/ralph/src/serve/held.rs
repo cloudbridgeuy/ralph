@@ -69,6 +69,12 @@ pub(super) fn reshow(
     Ok(())
 }
 
+pub(super) fn reply_then(written: std::io::Result<()>, then: impl FnOnce()) -> std::io::Result<()> {
+    written?;
+    then();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +141,18 @@ mod tests {
         ] {
             assert_eq!(reach_of(action), HeldReach::Nobody);
         }
+    }
+
+    #[test]
+    fn the_after_turn_effects_run_when_the_reply_cannot_be_written() {
+        let mut ran = false;
+        let gone = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        let ended = reply_then(Err(gone), || ran = true);
+        assert!(ran);
+        assert_eq!(
+            ended.map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::BrokenPipe)
+        );
     }
 
     #[test]
