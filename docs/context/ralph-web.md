@@ -36,7 +36,7 @@ Known limits: the allow-list hides shape, not meaning.
 
 The rule is `crates/ralph_server/src/config/redact.rs`, with the field rules in `redact_shapes.rs`, `redact_shapes/charset.rs` and `redact_shapes/formats.rs`. The handler is `crates/ralph_api/src/config_api.rs`.
 
-The config sources depart from DESIGN.md 4.6. The `default` source is `--r-muted` and the sources `global`, `store` and `env` are `--r-ink`. The design uses `--r-faint` for `default`, but faint text fails 4.5:1 (see the tokens.css section).
+The config sources depart from DESIGN.md 4.6. The `default` source is `--r-muted` and the sources `global`, `store` and `env` are `--r-ink`. The design uses `--r-faint` for `default`, but faint text fails 4.5:1.
 
 ## Embedded assets
 

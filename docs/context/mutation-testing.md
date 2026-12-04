@@ -210,4 +210,4 @@ Unviable mutants (152 core, 31 ralph) do not compile. They are counted only.
 
 **Phase 1** is done only after a full local core run with a healthy baseline, real counts and timing in [Results](#results), classified survivors and timeouts, linked follow-ups, and unit tests for the prioritised real gaps. GUZ-618 met these criteria; the remaining gaps were killed in [GUZ-811](https://linear.app/guzmonne/issue/GUZ-811).
 
-**Phase 2** adds the `crates/ralph/src` files listed in [Scope](#scope) and excludes the global-state `cap_wrap_width` and `wrap_width` with list-verified regexes. It has the same completion standard. GUZ-619 met it: a full local run with a healthy baseline, all 74 survivors killed by unit tests, and the 7 timeouts classified.
+**Phase 2** adds the `crates/ralph/src` files listed in `.cargo/mutants.toml` and excludes the global-state `cap_wrap_width` and `wrap_width` with list-verified regexes. It has the same completion standard. GUZ-619 met it: a full local run with a healthy baseline, all 74 survivors killed by unit tests, and the 7 timeouts classified.
