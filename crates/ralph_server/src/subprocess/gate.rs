@@ -241,6 +241,10 @@ impl OutputGate {
         }
     }
 
+    pub fn held(&self) -> Vec<BlockedContent> {
+        Vec::new()
+    }
+
     pub fn answer_oldest(&self, choice: Choice) -> Option<Outcome> {
         let state = &mut *self.lock();
         let index = state
@@ -410,6 +414,22 @@ mod tests {
     fn a_pushing_gate_holds_an_ask_instead_of_denying() {
         let (gate, _) = pushing_gate(true);
         assert_eq!(control(&gate, "r"), Ok(None));
+    }
+
+    #[test]
+    fn a_held_ask_is_listed_with_the_token_the_answer_must_quote() {
+        let (gate, seen) = pushing_gate(true);
+        control(&gate, "r").unwrap();
+        assert_eq!(gate.held(), *seen.lock().unwrap());
+    }
+
+    #[test]
+    fn an_answered_ask_is_not_listed_as_held() {
+        let (gate, seen) = pushing_gate(true);
+        control(&gate, "r").unwrap();
+        let token = seen.lock().unwrap()[0].request_id.clone();
+        assert!(answered(gate.answer_permission(&token, "allow_once")));
+        assert_eq!(gate.held(), []);
     }
 
     #[test]

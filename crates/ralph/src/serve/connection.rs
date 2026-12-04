@@ -2,6 +2,7 @@ use super::answer::{answer_permission, Answer};
 use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::clients::{write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
+use super::held::{held_reach, reshow};
 use super::open::OpenSession;
 use super::send_it::{run, Shown};
 use super::{drive, step, Host, POISONED};
@@ -36,7 +37,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, PartialEq, Eq)]
-enum Action {
+pub(super) enum Action {
     Hello(u32),
     Send {
         thread: Option<ThreadRef>,
@@ -105,6 +106,9 @@ fn converse(
         let action = classify(greeted, frame.map(|envelope| envelope.body));
         let closes = closes_on_error(&action);
         let mut after = Vec::new();
+        let reach = held_reach(&action, |thread| {
+            resolve_session(&host.store_dir, thread, &attached).ok()
+        });
         let reply = match action {
             Action::Shutdown => {
                 host.stop.store(true, Ordering::SeqCst);
@@ -213,6 +217,7 @@ fn converse(
         if matches!(reply, ServerMsg::Hello { .. }) && client.is_none() {
             *client = Some(host.clients.greet(writer, id, &reply)?);
         } else {
+            reshow(&host.sessions, writer, reach, &reply)?;
             write_frame(writer, id, &reply)?;
         }
         if let Err(e) = drive(host, after) {

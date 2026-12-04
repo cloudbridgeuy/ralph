@@ -373,12 +373,12 @@ impl Sessions {
     }
 }
 
-struct ChatAsk {
-    thread: Option<ThreadId>,
-    label: Option<ThreadLabel>,
+pub(super) struct ChatAsk {
+    pub(super) thread: Option<ThreadId>,
+    pub(super) label: Option<ThreadLabel>,
 }
 
-fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
+pub(super) fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
     match key {
         SessionKey::Main => ChatAsk {
             thread: None,
