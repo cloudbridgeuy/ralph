@@ -10,7 +10,7 @@
   - [send-it](guide/send-it.md)
   - [Threads](guide/threads.md)
 - [ralph ask](guide/ralph-ask.md)
-- [ralph wire](context/ralph-wire.md)
+- [ralph wire](guide/ralph-wire.md)
 - [Headless workers](guide/headless-workers.md)
 - [Release process](context/release-process.md)
 - [Configuration](configuration.md)

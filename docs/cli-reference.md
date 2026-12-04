@@ -25,7 +25,7 @@ The command is optional: bare `ralph` runs `ralph chat`.
 | `ask` | Send a single-shot prompt to the LLM ([details](guide/ralph-ask.md)) |
 | `chat` | Chat with a persistent, compressed memory; default when no command is given ([details](guide/ralph-chat.md)) |
 | `thread` | List, log, pull, merge, park, revive or drop chat threads ([guide](guide/threads.md), [details](guide/ralph-chat.md#threads)) |
-| `wire` | Record harness-to-provider traffic through a local proxy ([details](context/ralph-wire.md)) |
+| `wire` | Record harness-to-provider traffic through a local proxy ([details](guide/ralph-wire.md)) |
 | `web` | Serve a local HTTP API on 127.0.0.1 behind a per-run token ([details](guide/ralph-web.md)) |
 | `inbox` | Post a report from an outside program to a chat inbox ([details](guide/ralph-chat.md#external-reports)) |
 | `config` | `check` finds errors and unknown keys in `config.toml`; `show` prints the merged config with the source of each value ([details](#ralph-config)) |
@@ -145,7 +145,7 @@ RALPH_THEME="Monokai Extended" ralph ask 'your prompt'
 
 ## ralph wire
 
-Run a local recording proxy, or inspect recorded sessions with `ls`, `show`, `diff`, and `sessions`. Details: [ralph wire](context/ralph-wire.md).
+Run a local recording proxy, or inspect recorded sessions with `ls`, `show`, `diff`, and `sessions`. Details: [ralph wire](guide/ralph-wire.md).
 
 ```bash
 ralph wire [--provider anthropic|openai] [--port N] [--upstream URL] [--dir PATH] [--responses]
