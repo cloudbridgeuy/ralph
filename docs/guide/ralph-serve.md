@@ -112,6 +112,7 @@ Served:
 - Inbox alerts: the sound and the notification of [Inbox alerts](../guide/ralph-chat.md#worker-inbox), with the same focus check and the idle terminal state. The client reads the `[chat] inbox_alert_*` keys from its own config and obeys `--no-inbox-sound` and `--no-inbox-notification`. If the config does not load, it warns and uses the defaults. The Edit ask opens `[chat] editor` from that config, then `$VISUAL`, `$EDITOR`, then `vi`.
 - Dial: while the socket is missing, refuses connections or closes before the `hello` reply, the client tries again, from 250 ms doubling to 5 s. It prints one waiting notice. Ctrl-C quits and clears the resume record. SIGTERM / SIGHUP quits and keeps it. Any other dial error, an `error` reply to `hello` included, ends the client.
 - Attach: the client sends `status` and prints `<key>: <state>, <n> unread[, blocked: <ids>]`. The terminal status line (OSC) is not sent.
+- Held `@chat` asks: if the client that got an ask is gone, the ask waits with no timeout. A new client prints one `@chat blocked:` line with the token when it attaches. Answer with `/answer @chat <token> allow_once` (or `deny`, `allow_always`). Or type any message: the `Allow?` prompt shows, then `main is busy`. A client that was already attached, a reconnect to main included, sees the ask at its next message. For a thread ask, run `/thread switch <name>` first.
 
 - `/send-it ...`: one `send_it` frame, see [/send-it](../context/ralph-serve.md#send-it). A question is answered at the prompt. Ctrl-C during a run cancels it.
 

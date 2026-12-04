@@ -1,6 +1,7 @@
 use super::clients::{write_frame, Writer};
 use super::connection::Action;
 use super::open::{chat_ask, ChatAsk, Sessions};
+use ralph_core::chat_answer::CHAT_TARGET;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::worker::BlockedContent;
@@ -28,18 +29,24 @@ pub(super) fn held_reach(
 }
 
 fn reached(
-    _reach: HeldReach,
-    _reply: &ServerMsg,
-    _open: Vec<(SessionKey, PathBuf)>,
+    reach: HeldReach,
+    reply: &ServerMsg,
+    open: Vec<(SessionKey, PathBuf)>,
 ) -> Vec<(SessionKey, PathBuf)> {
-    Vec::new()
+    match (reach, reply) {
+        (HeldReach::EverySession, _) => open,
+        (HeldReach::RefusedSend(sent), ServerMsg::Error { .. }) => {
+            open.into_iter().filter(|(key, _)| *key == sent).collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
-fn chat_frame(_ask: &ChatAsk, content: BlockedContent) -> ServerMsg {
+pub(super) fn chat_frame(ask: &ChatAsk, content: BlockedContent) -> ServerMsg {
     ServerMsg::Blocked {
-        thread: None,
-        label: None,
-        worker: String::new(),
+        thread: ask.thread.clone(),
+        label: ask.label.clone(),
+        worker: CHAT_TARGET.to_string(),
         content: Some(content),
     }
 }

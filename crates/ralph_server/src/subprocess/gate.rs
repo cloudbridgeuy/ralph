@@ -69,7 +69,7 @@ struct GateState {
 
 #[derive(Debug)]
 struct PendingPermission {
-    token: String,
+    shown: BlockedContent,
     ask: ClaudePermission,
     missing: Classes,
     answer: Option<String>,
@@ -203,7 +203,7 @@ impl OutputGate {
             answer_hint(&token, missing)
         );
         state.permissions.push(PendingPermission {
-            token: token.clone(),
+            shown: content.clone(),
             ask,
             missing,
             answer: None,
@@ -221,7 +221,9 @@ impl OutputGate {
                 drop(state);
                 let sent = push(&content);
                 if !sent {
-                    self.lock().permissions.retain(|p| p.token != token);
+                    self.lock()
+                        .permissions
+                        .retain(|p| p.shown.request_id != token);
                 }
                 sent
             }
@@ -233,7 +235,7 @@ impl OutputGate {
         let index = state
             .permissions
             .iter()
-            .position(|p| state.listening && p.token == token && p.answer.is_none());
+            .position(|p| state.listening && p.shown.request_id == token && p.answer.is_none());
         match (index, Choice::from_option(option)) {
             (None, _) => Outcome::Refused(NO_MATCH.into()),
             (Some(_), None) => Outcome::Refused(INVALID_OPTION.into()),
@@ -242,7 +244,14 @@ impl OutputGate {
     }
 
     pub fn held(&self) -> Vec<BlockedContent> {
-        Vec::new()
+        let state = self.lock();
+        let pushing = state.listening && matches!(state.notify, Notify::Push(_));
+        state
+            .permissions
+            .iter()
+            .filter(|p| pushing && p.answer.is_none())
+            .map(|p| p.shown.clone())
+            .collect()
     }
 
     pub fn answer_oldest(&self, choice: Choice) -> Option<Outcome> {
@@ -486,8 +495,8 @@ mod tests {
         let (first, second, notice) = {
             let state = gate.lock();
             (
-                state.permissions[0].token.clone(),
-                state.permissions[1].token.clone(),
+                state.permissions[0].shown.request_id.clone(),
+                state.permissions[1].shown.request_id.clone(),
                 state.held.chunks[0].text.clone(),
             )
         };
@@ -504,7 +513,7 @@ mod tests {
             ask("same", serde_json::json!({"allowSpend":true})),
             Classes::default()
         ));
-        let retry = gate.lock().permissions[0].token.clone();
+        let retry = gate.lock().permissions[0].shown.request_id.clone();
         assert_ne!(first, retry);
         assert!(refused(gate.answer_permission(&first, "allow_once")));
         assert!(gate.retire_duplicate("same"));
@@ -513,7 +522,7 @@ mod tests {
             ask("same", serde_json::json!({"allowSpend":true})),
             Classes::default()
         ));
-        let retry = gate.lock().permissions[0].token.clone();
+        let retry = gate.lock().permissions[0].shown.request_id.clone();
         gate.answer_permission(&retry, "allow_once");
         gate.listen(false);
         let reply: serde_json::Value =
@@ -529,7 +538,7 @@ mod tests {
         let input = serde_json::json!({"allowWrites":true});
         assert!(gate.request_permission(ask("r", input.clone()), Classes::default()));
         assert!(gate.take_answer(false).is_none());
-        let token = gate.lock().permissions[0].token.clone();
+        let token = gate.lock().permissions[0].shown.request_id.clone();
         gate.answer_permission(&token, "allow_once");
         let (taken, choice) = gate.take_answer(false).unwrap();
         assert_eq!(choice, Choice::AllowOnce);
@@ -546,7 +555,7 @@ mod tests {
             ask("r", serde_json::json!({"allowWrites":true})),
             Classes::default()
         ));
-        let token = gate.lock().permissions[0].token.clone();
+        let token = gate.lock().permissions[0].shown.request_id.clone();
         gate.answer_permission(&token, "allow_once");
         let reply: serde_json::Value =
             serde_json::from_str(&gate.permission_reply(true).unwrap()).unwrap();
@@ -640,7 +649,7 @@ mod tests {
             GateCall::Prompt(WRITES)
         );
         assert!(gate.request_permission(first, WRITES));
-        let token = gate.lock().permissions[0].token.clone();
+        let token = gate.lock().permissions[0].shown.request_id.clone();
         assert!(matches!(
             gate.answer_permission(&token, "allow_always"),
             Outcome::Answered {
@@ -705,7 +714,7 @@ mod tests {
         let gate = OutputGate::new();
         gate.listen(true);
         assert!(gate.request_permission(ask("r", serde_json::json!({"allowWrites":true})), WRITES));
-        let token = gate.lock().permissions[0].token.clone();
+        let token = gate.lock().permissions[0].shown.request_id.clone();
         let Outcome::Refused(message) = gate.answer_permission(&token, "once") else {
             panic!()
         };
