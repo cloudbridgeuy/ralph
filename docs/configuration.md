@@ -307,7 +307,7 @@ ralph ask --no-background 'your prompt'
 |-------|------|---------|-------------|
 | `permissions` | `"ask"` or `"yolo"` | `"yolo"` | `"yolo"` runs `ralph ask` with claude mode `bypassPermissions`, `"ask"` with `dontAsk`. A wrong value warns and uses `"ask"` |
 
-Precedence: `ask --permission-mode`, then `RALPH_ASK_PERMISSION_MODE`, then `[ask.claude] permission_mode`, then `permissions`. `[chat]` keys do not apply to ask. See [ralph ask](context/ralph-ask.md#permission-modes).
+Precedence: `ask --permission-mode`, then `RALPH_ASK_PERMISSION_MODE`, then `[ask.claude] permission_mode`, then `permissions`. `[chat]` keys do not apply to ask. See [ralph ask](guide/ralph-ask.md#permission-modes).
 
 ### `[chat.claude]` and `[ask.claude]` - Claude Permission Mode
 
@@ -361,7 +361,7 @@ An unknown value, from this key, the flag or the environment variable, stops the
 | `terminal_title` | bool | `true` | Set the terminal title to `ralph · <name>` while the chat runs and restore the old title on exit. Sent only when stdout is a terminal; `NO_COLOR` does not affect it. tmux needs `set-titles on`. See [ralph chat](context/ralph-chat.md#terminal-title) |
 | `program_resume` | bool | `true` | Report the command that resumes this `ralph chat` to the terminal with OSC 7577 (Program Resume Protocol). Sent only when stdout is a terminal and `OSC7577_TOKEN` holds a valid token. See [ralph chat](context/ralph-chat.md#program-resume) |
 | `editor` | list of strings | unset | Ctrl-G editor argv, draft path appended, e.g. `["nvim", "-c", "normal! Go", "-c", "startinsert"]`; unset uses `$VISUAL`, `$EDITOR`, then `vi`; empty or wrong type warns and falls back |
-| `send_it_verify` | `"off"`, `"observe"` or `"enforce"` | `"observe"` | How a `/send-it` run treats the optional `verify` command of a `worker_done` step: `"off"` ignores it, `"observe"` runs it and logs a `would block` line on failure, `"enforce"` stops the run on failure. The command runs in the worktree of the worker. The mode is never stored in `run.toml`. Another value is an error in `ralph config check` and uses `"observe"`. See [send-it](context/send-it.md) |
+| `send_it_verify` | `"off"`, `"observe"` or `"enforce"` | `"observe"` | How a `/send-it` run treats the optional `verify` command of a `worker_done` step: `"off"` ignores it, `"observe"` runs it and logs a `would block` line on failure, `"enforce"` stops the run on failure. The command runs in the worktree of the worker. The mode is never stored in `run.toml`. Another value is an error in `ralph config check` and uses `"observe"`. See [send-it](guide/send-it.md) |
 | `edit_mode` | `"emacs"` or `"vi"` | `"emacs"` | Key bindings of the chat prompt; another value prints a warning and uses `"emacs"`. See [ralph chat](context/ralph-chat.md) |
 | `empty_submit` | `"inbox"`, `"inbox-first"` or `"phrase"` | `"inbox"` | What Enter on an empty prompt does. `inbox`: open the inbox when reports are unread, else nothing. `inbox-first`: open the inbox when reports are unread, else send `empty_prompt`. `phrase`: always send `empty_prompt`, even with unread reports; use `/inbox` to read them. An unknown value warns and uses `inbox` |
 | `empty_prompt` | string | unset | Phrase sent by `inbox-first` and `phrase`, e.g. `"continue"`. Unset, empty or whitespace-only warns and the mode behaves like `inbox` |

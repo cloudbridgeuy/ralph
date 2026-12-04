@@ -427,7 +427,7 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 - Keys: Up and Down move the selection, Home and End go to the first and last thread, Enter selects the focused row and opens its memory (with no focused row, it opens the selected thread), Space selects the focused row, and `r` retries after an error, also while focus is on the Retry button. The other keys are ignored in `input`, `button`, `select`, `textarea` and editable fields, on links, and with Ctrl, Meta or Alt.
 - States: loading (`r-spinner` after 200 ms), a whole-screen `r-error` "The threads screen did not load." with the status code, the reason and a Retry button (the retry runs the load again and focus moves to the new Retry button; a 503 says that the server is busy), an unknown `thread` (a 404 `r-error` in the detail pane, the table stays and no row is selected, with up to three links to threads that exist), and no threads (an `r-empty` row with `ralph chat --thread <name>`).
 - The server `svg` of each row goes through `setRendered` in `app.js`, the one `innerHTML` sink of the scripts. All other text uses `textContent`.
-- The screen is read-only and makes one request, `GET /api/threads`, for each load. See [Threads route](#threads-route). The command guide is [threads.md](threads.md).
+- The screen is read-only and makes one request, `GET /api/threads`, for each load. See [Threads route](#threads-route). The command guide is [threads.md](../guide/threads.md).
 
 ## r-tree markup
 
@@ -564,4 +564,4 @@ Never approve with `--all` before you read the report.
 - Baselines are valid on the machine that made them. Fonts and anti-aliasing differ between machines and cause noise above the threshold. Rebuild the baseline on a new machine.
 - The nav wraps. At the 500 px minimum window, pages are 485 to 500 px wide. There is no mobile layout. The memory tab strip clips the merge pill. Config values wrap after a comma, so a hex list no longer breaks inside a token.
 - The tool needs a built ralph and an installed Firefox Developer Edition. It does not check the version of either.
-- The audit recheck of the shots against the Vercel guidelines is in [ralph web audit](ralph-web-audit.md#shot-recheck).
+- The audit recheck of the shots against the Vercel guidelines is in [ralph web audit](../guide/ralph-web-audit.md#shot-recheck).

@@ -1,6 +1,6 @@
 # ralph web audit
 
-Audit of the `ralph web` shell against the Vercel web interface guidelines. It lists the rule map, the measured causes, and the fixed, deferred and not-applicable findings. For the shell itself, read [ralph web](ralph-web.md).
+Audit of the `ralph web` shell against the Vercel web interface guidelines. It lists the rule map, the measured causes, and the fixed, deferred and not-applicable findings. For the shell itself, read [ralph web](../context/ralph-web.md).
 
 ## Source and method
 
