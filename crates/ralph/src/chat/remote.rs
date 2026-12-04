@@ -988,6 +988,7 @@ pub(super) fn run(
 }
 
 mod close;
+mod idle;
 mod permission;
 mod stage;
 #[cfg(test)]
