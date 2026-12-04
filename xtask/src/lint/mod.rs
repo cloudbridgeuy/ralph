@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 mod colour;
 mod deps;
+mod docs;
 pub mod error;
 mod hooks;
 mod install;
@@ -33,6 +34,9 @@ Rust checks:
 9. Web colour check - Ensures web assets use only var(--r-*) colours and primitive elements
 10. Workspace deps check - Ensures no workspace crate pulls serial_test
 11. core_is_pure - Ensures ralph_core pulls no tokio or reqwest and uses no std::fs, std::process or std::env (split_paths excepted)
+12. doc_index_complete - Ensures CLAUDE.md links every docs/context/*.md
+13. docs_paths_exist - Ensures backticked crates/, xtask/ and docs/ paths in agent docs exist
+14. docs_symbols_exist - Ensures backticked fn() and CONST names in agent docs appear in crates/ or xtask/
 
 When used with --install-hooks, this command also manages git pre-commit hooks that
 run these same checks automatically before each commit.
@@ -165,6 +169,10 @@ async fn run_lint_checks(command: &LintCommand, global: &crate::Global) -> Resul
     }
 
     if !purity::run_core_is_pure_check(global).await? {
+        all_passed = false;
+    }
+
+    if !docs::run_doc_checks(global).await? {
         all_passed = false;
     }
 
