@@ -1,6 +1,6 @@
 # Worker leftovers
 
-A running list of things workers and smoke tests leave behind outside the repo. Workers append what they leave. Nobody deletes entries by hand.
+User manual: [docs/guide/worker-leftovers.md](../guide/worker-leftovers.md).
 
 ## Cleanup by worker kind
 
@@ -15,13 +15,3 @@ A running list of things workers and smoke tests leave behind outside the repo. 
 See [ralph chat](../guide/ralph-chat.md#mcp-tools) for close steps and safety checks, and [Headless workers](headless-workers.md) for hosting kinds, compatibility and chat-owned host shutdown.
 
 Ralph reads these transcripts only to write worker usage rows (GUZ-1258, `worker_usage::record_session`), never to clean up: a `ClaudeTmux` worker reads the `transcript_path` its Stop hook reports (`worker_mcp::run_stop_hook`), and a `Claude` worker reads `<claude dir>/projects/<mangled path>/<session_id>.jsonl` at each turn end, at claude exit and at close, before close removes the folder (see [Headless workers](headless-workers.md)).
-
-## Kinds
-
-1. Trust entries in `~/.claude.json` for paths that no longer exist.
-2. Transcript folders in `~/.claude/projects/<path>`, where every character of the path that is not an ASCII letter or digit becomes `-`.
-
-## Known items
-
-- 14 `/tmp` trust entries and 81 transcript folders from earlier closed workers and smoke tests (not itemized).
-- From the GUZ-508 smoke test: trust entry `/private/tmp/guz508smoke.VvrX/repo` and folder `~/.claude/projects/-private-tmp-guz508smoke-VvrX-repo/`.
