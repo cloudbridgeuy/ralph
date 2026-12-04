@@ -27,11 +27,11 @@ Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md).
 
 ## Protocol
 
-One JSON frame per line: `{"v":4,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
+One JSON frame per line: `{"v":5,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
 
 | Client body | Reply |
 |---|---|
-| `{"type":"hello","proto":4}` (must be first) | `{"type":"hello","proto":4}` |
+| `{"type":"hello","proto":5}` (must be first) | `{"type":"hello","proto":5}` |
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"thread","op":"pull\|park\|revive\|drop","name":"n"}` | `{"type":"done","message":"..."}` |
 | `{"type":"thread","op":"merge","name":"n","view":false}` | `done` |

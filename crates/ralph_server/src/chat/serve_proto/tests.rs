@@ -91,6 +91,11 @@ fn server_messages() -> Vec<ServerMsg> {
             worker: "w1".into(),
             content: None,
         },
+        ServerMsg::Standing(standing(
+            &[None, Some("side")],
+            &[(Some("side"), "w1", content("r1", "Bash"))],
+            &[(None, content("r2", "tool"))],
+        )),
     ]
 }
 
@@ -144,7 +149,7 @@ fn blocked_frames_carry_the_label_and_keep_the_id() {
 #[test]
 fn a_blocked_frame_without_a_label_still_parses() {
     let line =
-        r#"{"v":4,"id":0,"body":{"type":"blocked","thread":"t4","worker":"w1","content":null}}"#;
+        r#"{"v":5,"id":0,"body":{"type":"blocked","thread":"t4","worker":"w1","content":null}}"#;
     let frame = decode_frame::<ServerMsg>(line).unwrap();
     assert!(matches!(
         frame.body,
@@ -177,6 +182,121 @@ fn blocked_pushes_report_new_changed_and_settled_requests() {
         pushes(&side, &none),
         vec![blocked(Some("side"), "w1", None)]
     );
+}
+
+fn thread_id(thread: Option<&str>) -> Option<ThreadId> {
+    thread.map(|s| ThreadId::parse(s).unwrap())
+}
+
+fn standing(
+    covered: &[Option<&str>],
+    blocks: &[(Option<&str>, &str, BlockedContent)],
+    asks: &[(Option<&str>, BlockedContent)],
+) -> Standing {
+    Standing {
+        covered: covered
+            .iter()
+            .map(|thread| Covered {
+                thread: thread_id(*thread),
+                label: thread.map(|s| ThreadLabel::parse(s).unwrap()),
+            })
+            .collect(),
+        blocked: blocks
+            .iter()
+            .map(|(thread, worker, content)| StandingBlock {
+                thread: thread_id(*thread),
+                worker: WorkerId::parse(worker).unwrap(),
+                content: content.clone(),
+            })
+            .collect(),
+        asks: asks
+            .iter()
+            .map(|(thread, content)| StandingAsk {
+                thread: thread_id(*thread),
+                content: content.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn caught_up(heard: &BlockedMap, standing: &Standing) -> Vec<Value> {
+    catch_up(heard, standing)
+        .iter()
+        .map(|msg| serde_json::to_value(msg).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_block_raised_while_away_is_reported() {
+    let raised = content("r1", "Bash");
+    let held = content("r2", "tool");
+    let now = standing(
+        &[None, Some("side")],
+        &[(None, "w1", raised.clone())],
+        &[(Some("side"), held.clone())],
+    );
+    assert_eq!(
+        caught_up(&BlockedMap::new(), &now),
+        vec![
+            blocked(None, "w1", Some(raised)),
+            blocked(Some("side"), "@chat", Some(held)),
+        ]
+    );
+}
+
+#[test]
+fn a_changed_request_is_reported_again() {
+    let heard = BlockedMap::from([
+        (key(None, "w1"), content("r1", "Bash")),
+        (key(None, "@chat"), content("r2", "tool")),
+    ]);
+    let worker = content("r3", "Bash");
+    let ask = content("r4", "tool");
+    let now = standing(
+        &[None],
+        &[(None, "w1", worker.clone())],
+        &[(None, ask.clone())],
+    );
+    assert_eq!(
+        caught_up(&heard, &now),
+        vec![
+            blocked(None, "w1", Some(worker)),
+            blocked(None, "@chat", Some(ask)),
+        ]
+    );
+}
+
+#[test]
+fn a_worker_block_settled_while_away_is_reported() {
+    let heard = BlockedMap::from([(key(Some("side"), "w1"), content("r1", "Bash"))]);
+    assert_eq!(
+        caught_up(&heard, &standing(&[Some("side")], &[], &[])),
+        vec![blocked(Some("side"), "w1", None)]
+    );
+}
+
+#[test]
+fn a_block_already_heard_is_not_repeated() {
+    let worker = content("r1", "Bash");
+    let ask = content("r2", "tool");
+    let heard = BlockedMap::from([
+        (key(None, "w1"), worker.clone()),
+        (key(None, "@chat"), ask.clone()),
+    ]);
+    let now = standing(&[None], &[(None, "w1", worker)], &[(None, ask)]);
+    assert!(caught_up(&heard, &now).is_empty());
+}
+
+#[test]
+fn an_uncovered_session_is_never_reported_settled() {
+    let heard = BlockedMap::from([(key(Some("side"), "w1"), content("r1", "Bash"))]);
+    assert!(caught_up(&heard, &standing(&[None], &[], &[])).is_empty());
+}
+
+#[test]
+fn a_gone_chat_ask_is_dropped_without_a_line() {
+    let heard = BlockedMap::from([(key(None, "@chat"), content("r1", "tool"))]);
+    assert!(caught_up(&heard, &standing(&[None], &[], &[])).is_empty());
 }
 
 fn tref(s: &str) -> ThreadRef {
@@ -255,7 +375,7 @@ fn status_frame_reports_sorted_blocked_workers_and_unread() {
     let line = encode_frame(5, &status_frame(&status, 3));
     assert_eq!(
         line.trim_end(),
-        r#"{"v":4,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0}}"#
+        r#"{"v":5,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0}}"#
     );
 }
 
@@ -280,13 +400,13 @@ fn a_cancel_travels_under_the_cancel_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":4,"id":4,"body":{"type":"cancel","thread":"side"}}"#
+        r#"{"v":5,"id":4,"body":{"type":"cancel","thread":"side"}}"#
     );
 }
 
 #[test]
 fn a_question_and_its_reply_survive_the_wire() {
-    let ask = r#"{"v":4,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
+    let ask = r#"{"v":5,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
     let decoded = decode_frame::<ServerMsg>(ask).unwrap();
     let ServerMsg::Ask {
         ask: AskKind::Line { prompt },
@@ -307,7 +427,7 @@ fn a_question_and_its_reply_survive_the_wire() {
         );
         assert_eq!(
             line.trim_end(),
-            format!(r#"{{"v":4,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
+            format!(r#"{{"v":5,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
         );
         let back = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
         assert_eq!(back.body, ClientMsg::Reply { answer: reply });
@@ -320,7 +440,7 @@ fn a_question_and_its_reply_survive_the_wire() {
     );
     assert_eq!(
         notice.trim_end(),
-        r#"{"v":4,"id":5,"body":{"type":"notice","text":"armed"}}"#
+        r#"{"v":5,"id":5,"body":{"type":"notice","text":"armed"}}"#
     );
 }
 
@@ -334,16 +454,16 @@ fn a_turn_event_travels_under_the_turn_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":4,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
+        r#"{"v":5,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
     );
 }
 
 #[test]
 fn a_close_ask_survives_the_wire() {
-    let ask = r#"{"v":4,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
+    let ask = r#"{"v":5,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
     let decoded = decode_frame::<ServerMsg>(ask).unwrap();
     assert_eq!(encode_frame(8, &decoded.body).trim_end(), ask);
-    let settle = r#"{"v":4,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
+    let settle = r#"{"v":5,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
     let ClientMsg::Thread(cmd) = decode_frame::<ClientMsg>(settle).unwrap().body else {
         panic!("not a thread frame");
     };
@@ -374,7 +494,7 @@ fn a_thread_command_travels_under_the_thread_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":4,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
+        r#"{"v":5,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
     );
 }
 
@@ -440,9 +560,9 @@ fn hello_with_another_version_is_an_error_naming_both() {
 
 #[test]
 fn another_version_is_refused_even_with_an_unknown_body() {
-    let line = r#"{"v":5,"id":1,"body":{"type":"from_the_future"}}"#;
+    let line = r#"{"v":6,"id":1,"body":{"type":"from_the_future"}}"#;
     let error = decode_frame::<ClientMsg>(line).unwrap_err();
-    assert!(error.contains('4'), "{error}");
+    assert!(error.contains('5'), "{error}");
 }
 
 #[test]
@@ -491,7 +611,7 @@ fn a_wire_report_keeps_every_field_and_writes_the_status_string() {
 
 #[test]
 fn an_inbox_frame_with_an_unknown_status_decodes() {
-    let line = r#"{"v":4,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
+    let line = r#"{"v":5,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
     let body = decode_frame::<ServerMsg>(line).unwrap().body;
     assert!(matches!(
         body,

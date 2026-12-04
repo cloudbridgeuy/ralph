@@ -683,8 +683,8 @@ mod tests {
     #[test]
     fn answer_maps_hello_and_refusals() {
         assert!(matches!(
-            answer(&[Effect::Answer { proto: 4 }]),
-            ServerMsg::Hello { proto: 4 }
+            answer(&[Effect::Answer { proto: 5 }]),
+            ServerMsg::Hello { proto: 5 }
         ));
         assert!(matches!(
             answer(&[Effect::Answer { proto: 1 }]),
