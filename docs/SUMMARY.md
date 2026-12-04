@@ -5,7 +5,7 @@
 # User Guide
 
 - [CLI Reference](cli-reference.md)
-- [ralph chat](context/ralph-chat.md)
+- [ralph chat](guide/ralph-chat.md)
   - [Worker leftovers](context/worker-leftovers.md)
   - [send-it](guide/send-it.md)
   - [Threads](guide/threads.md)

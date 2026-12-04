@@ -43,9 +43,9 @@
 - **Inbox and watches** - Worker reports and finished `watch` commands land in the chat inbox. Read them with `/inbox`.
 - **Threads** - `ralph chat --thread <name>` or `/thread open <name>` opens a side chat forked from main, optionally on its own `--model`; `ralph thread` lists, pulls, merges, parks, revives and drops threads ([guide](docs/guide/threads.md)).
 - **send-it** - `/send-it <instructions>` turns a request into a plan of steps with exit criteria; after you approve it with `/send-it go`, the chat runs it with no input ([guide](docs/guide/send-it.md)).
-- **Watch, schedule, hold** - `/watch` runs a command and reports when it ends, `/schedule` lists tasks the model armed, and `/hold` waits with no prompt for a matching report ([details](docs/context/ralph-chat.md#watches)).
-- **Markdown and diagrams** - `/view <file.md>` renders a local file, in the chat, in a Rex pane (`[chat] view = "rex-pane"`) or in a floating Rex panel (`"rex-float"`), `/view --inline <file.md>` always renders in the chat, `ralph view <file.md>` shows one in a pager, and `/rerender [N]` reprints a stored reply at the current width; images and mermaid diagrams draw inline where the terminal shows images ([details](docs/context/ralph-chat.md#view)).
-- **Usage and costs** - Every chat turn, nap, worker session and `ralph ask` call that reports usage writes a usage row; `/workers costs` totals them ([details](docs/context/ralph-chat.md#usage)).
+- **Watch, schedule, hold** - `/watch` runs a command and reports when it ends, `/schedule` lists tasks the model armed, and `/hold` waits with no prompt for a matching report ([details](docs/guide/ralph-chat.md#watches)).
+- **Markdown and diagrams** - `/view <file.md>` renders a local file, in the chat, in a Rex pane (`[chat] view = "rex-pane"`) or in a floating Rex panel (`"rex-float"`), `/view --inline <file.md>` always renders in the chat, `ralph view <file.md>` shows one in a pager, and `/rerender [N]` reprints a stored reply at the current width; images and mermaid diagrams draw inline where the terminal shows images ([details](docs/guide/ralph-chat.md#view)).
+- **Usage and costs** - Every chat turn, nap, worker session and `ralph ask` call that reports usage writes a usage row; `/workers costs` totals them ([details](docs/guide/ralph-chat.md#usage)).
 - **Wire recording** - `ralph wire` is a local proxy that records harness-to-provider traffic; `ralph wire ls`, `show` and `diff` explain cost and cache misses ([details](docs/context/ralph-wire.md)).
 - **Status line** - Shows the chat mode (`HOLD`, `NAP`, `INBOX`, `WORK`, `IDLE`); colors are set under `[theme.status]`.
 - **Chat input** - Multi-line editor with history, `$EDITOR` drafts, clipboard images, `!` shell cells, skills, and an opt-in vi mode (`[chat] edit_mode = "vi"`).
@@ -122,7 +122,7 @@ See [Configuration](docs/configuration.md) for complete documentation.
 ## Documentation
 
 - [CLI Reference](docs/cli-reference.md) - All commands, flags, and options
-- [ralph chat](docs/context/ralph-chat.md) - Persistent chat, memory tree and nap, workers, inbox, watches, chat-mcp tools
+- [ralph chat](docs/guide/ralph-chat.md) - Persistent chat, memory tree and nap, workers, inbox, watches, chat-mcp tools
 - [Worker leftovers](docs/context/worker-leftovers.md) - Things workers and smoke tests leave behind outside the repo
 - [Threads](docs/guide/threads.md) - Open, pull, merge, park, revive and drop side chats
 - [send-it](docs/guide/send-it.md) - Propose, approve and run an unattended plan
