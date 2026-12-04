@@ -12,29 +12,43 @@ pub enum WtRemoval {
     TimedOut,
 }
 
-pub fn wt_remove_args(
-    _repo: &Path,
-    _worktree: &Path,
-    _force: bool,
-    _abandon: bool,
-) -> Vec<OsString> {
-    Vec::new()
+pub fn wt_remove_args(repo: &Path, worktree: &Path, force: bool, abandon: bool) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["-C".into(), repo.into()];
+    args.extend(["remove", "--foreground", "--yes"].map(OsString::from));
+    if force {
+        args.push("--force".into());
+    }
+    if abandon {
+        args.push("-D".into());
+    }
+    args.push(worktree.into());
+    args
 }
 
 pub fn wt_fallback_reason(
-    _outcome: &WtRemoval,
-    _still_there: bool,
-    _worktree: &Path,
+    outcome: &WtRemoval,
+    still_there: bool,
+    worktree: &Path,
 ) -> Option<String> {
-    None
+    match outcome {
+        WtRemoval::Removed => {
+            still_there.then(|| format!("wt remove left {} in place", worktree.display()))
+        }
+        WtRemoval::NotStarted(error) => Some(format!("wt remove could not start: {error}")),
+        WtRemoval::Failed => Some("wt remove exited with an error".to_string()),
+        WtRemoval::TimedOut => Some(format!(
+            "wt remove did not finish in {} s and was stopped",
+            WT_REMOVE_LIMIT.as_secs()
+        )),
+    }
 }
 
-pub fn wt_fallback_note(_reason: &str) -> String {
-    String::new()
+pub fn wt_fallback_note(reason: &str) -> String {
+    format!("{reason}; removed the worktree with git worktree remove instead, so worktrunk remove hooks may not have run.")
 }
 
-pub fn wt_and_git_failed(_reason: &str, _git_error: &str) -> String {
-    String::new()
+pub fn wt_and_git_failed(reason: &str, git_error: &str) -> String {
+    format!("{reason}; git worktree remove also failed: {git_error}")
 }
 
 #[cfg(test)]

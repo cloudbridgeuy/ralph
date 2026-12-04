@@ -1,23 +1,66 @@
+use super::run;
+use crate::subprocess::{timed_output, TimedOutput};
+use crate::tool_path::tool_command;
+use ralph_core::worker::{
+    wt_and_git_failed, wt_fallback_note, wt_fallback_reason, wt_remove_args, WtRemoval,
+    WT_REMOVE_LIMIT,
+};
 use std::io;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-fn remove_worktree_with(
-    _wt: Command,
-    _repo: &Path,
-    _worktree: &Path,
-    _force: bool,
-    _limit: Duration,
+pub(super) fn remove_worktree(
+    repo: &Path,
+    worktree: &Path,
+    force: bool,
+    abandon: bool,
 ) -> io::Result<Option<String>> {
-    Ok(None)
+    let mut wt = tool_command("wt");
+    wt.args(wt_remove_args(repo, worktree, force, abandon));
+    remove_worktree_with(wt, repo, worktree, force, WT_REMOVE_LIMIT)
+}
+
+fn remove_worktree_with(
+    mut wt: Command,
+    repo: &Path,
+    worktree: &Path,
+    force: bool,
+    limit: Duration,
+) -> io::Result<Option<String>> {
+    let outcome = wt_removal(timed_output(&mut wt, limit));
+    let Some(reason) = wt_fallback_reason(&outcome, worktree.exists(), worktree) else {
+        return Ok(None);
+    };
+    git_worktree_remove(repo, worktree, force)
+        .map_err(|e| io::Error::other(wt_and_git_failed(&reason, &e.to_string())))?;
+    Ok(Some(wt_fallback_note(&reason)))
+}
+
+fn git_worktree_remove(repo: &Path, worktree: &Path, force: bool) -> io::Result<()> {
+    let mut remove = tool_command("git");
+    remove.arg("-C").arg(repo).args(["worktree", "remove"]);
+    if force {
+        remove.arg("--force");
+    }
+    run(remove.arg(worktree))?;
+    Ok(())
+}
+
+fn wt_removal(output: TimedOutput) -> WtRemoval {
+    match output {
+        TimedOutput::Finished { success: true, .. } => WtRemoval::Removed,
+        TimedOutput::Finished { success: false, .. } => WtRemoval::Failed,
+        TimedOutput::TimedOut => WtRemoval::TimedOut,
+        TimedOutput::Failed(error) => WtRemoval::NotStarted(error),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::tests::workers_in;
     use super::*;
-    use ralph_core::worker::{CloseStep, WT_REMOVE_LIMIT};
+    use ralph_core::worker::CloseStep;
     use std::path::PathBuf;
     use std::time::Instant;
     use tempfile::TempDir;

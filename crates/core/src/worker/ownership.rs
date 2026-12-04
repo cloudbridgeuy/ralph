@@ -255,7 +255,7 @@ pub fn close_plan(
     if let Some(dirty) = state.dirty_worktree {
         steps.push(CloseStep::RemoveWorktree {
             force: dirty,
-            abandon: false,
+            abandon,
         });
     }
     if state.unmerged_commits.is_some() {
