@@ -49,6 +49,11 @@ Open: the `worker.rs` children `kind`, `markers`, `ownership` and `files` have n
 
 ## Timeouts and baseline
 
+Local runs always run the baseline (unmutated build and tests) first. The config sets no fixed seconds:
+
+- Test limit: `max(30 s, 5 × baseline test time)` (`minimum_test_timeout = 30.0`, `timeout_multiplier = 5.0`).
+- Build limit: 300 s, passed as `--build-timeout 300`.
+
 A hung baseline test is not covered by these limits; interrupt it by hand. Never combine `--baseline skip` with the multiplier, since the multiplier then has no baseline to scale.
 
 ## CI status
