@@ -1,3 +1,4 @@
+use super::purity::CORE_BANNED_CRATES;
 use crate::prelude::*;
 
 pub const BANNED: &[&str] = &[
@@ -53,6 +54,20 @@ pub async fn run_workspace_deps_check(global: &crate::Global) -> super::error::R
             edges: "normal,build,dev",
             banned: WORKSPACE_BANNED,
             kind: "banned crates",
+        },
+    )
+    .await
+}
+
+pub async fn run_core_deps_check(global: &crate::Global) -> super::error::Result<bool> {
+    run_tree_check(
+        global,
+        &TreeCheck {
+            subject: "ralph_core",
+            scope: &["-p", "ralph_core", "--target", "all"],
+            edges: "normal",
+            banned: CORE_BANNED_CRATES,
+            kind: "I/O crates",
         },
     )
     .await

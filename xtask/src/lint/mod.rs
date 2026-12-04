@@ -9,6 +9,7 @@ mod deps;
 pub mod error;
 mod hooks;
 mod install;
+mod purity;
 mod web_colour;
 mod web_colour_names;
 mod web_colour_scan;
@@ -31,6 +32,7 @@ Rust checks:
 8. Server deps check - Ensures ralph_server pulls no terminal crates
 9. Web colour check - Ensures web assets use only var(--r-*) colours and primitive elements
 10. Workspace deps check - Ensures no workspace crate pulls serial_test
+11. core_is_pure - Ensures ralph_core pulls no tokio or reqwest and uses no std::fs, std::process or std::env (split_paths excepted)
 
 When used with --install-hooks, this command also manages git pre-commit hooks that
 run these same checks automatically before each commit.
@@ -159,6 +161,10 @@ async fn run_lint_checks(command: &LintCommand, global: &crate::Global) -> Resul
     }
 
     if !deps::run_workspace_deps_check(global).await? {
+        all_passed = false;
+    }
+
+    if !purity::run_core_is_pure_check(global).await? {
         all_passed = false;
     }
 
