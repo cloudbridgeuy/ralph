@@ -49,6 +49,5 @@ All render functions:
 
 ## Pattern Reference
 
-This module follows the "Splitting Large Modules" pattern documented in
-`docs/context/rust-cli-project-structure.md`. The structure mirrors
+The structure mirrors
 `stream_processor/tool_results/`.

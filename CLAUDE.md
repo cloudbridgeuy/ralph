@@ -27,12 +27,6 @@ ralph wraps `claude -p` with rich terminal rendering. Commands: [user guide](doc
 - [Stream processor](docs/context/stream-processor-architecture.md) - adding a tool, code frames, turn events, pills
 - [Release process](docs/context/release-process.md) - runner pin, asset contract
 - [Mutation testing](docs/context/mutation-testing.md) - local runs, survivor ledger
-- [Git workflow](docs/context/git-workflow.md) - semantic commits, two-phase workflow
-- [Error handling](docs/context/rust-cli-error-handling.md) - thiserror enums
-- [Serde](docs/context/rust-cli-serde.md) - API and output type separation
-- [I/O](docs/context/rust-cli-io.md) - stdout and stderr
-- [Env config](docs/context/rust-cli-env-config.md) - precedence, variable names
-- [Project structure](docs/context/rust-cli-project-structure.md) - vendored crates, splitting modules
 
 ## Glossary
 
