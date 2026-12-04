@@ -69,6 +69,6 @@ A reopen or a named op on the thread withdraws the offer; the mark stays, so the
 ## Limits
 
 - `NOTICE_SINK` is process-wide. All sessions share it.
-- A write to a client that fails, or finds no room for 2 s, closes the sending side of that connection for good. The client reads what was buffered, then end of file; `serve` still reads what it sends, such as the answer to an open `ask`. Accepted: `serve` waits about 2 s once for each stuck client, and a reader that takes a few bytes at a time can hold writes for longer.
+- A write to a client that fails, or a frame that the client does not take within 2 s, closes the sending side of that connection for good. The client reads what was buffered, then end of file; `serve` still reads what it sends, such as the answer to an open `ask`. Accepted: `serve` waits about 2 s once for each stuck client, whatever the frame size, and a reader that takes a few bytes at a time can hold writes for longer.
 - Worker ownership is per open session. Each open gets the instance `pid@start#n` for its store, and the owner records of its workers carry it. When a thread or main closes and opens again in the same process, the new session reclaims the owner records the closed session left: it stops their agent groups and drops their queued prompts. Records of other processes follow the pid rules as before.
 - There is no live end-to-end test. Unit tests cover the supervisor, the frames and the routing.

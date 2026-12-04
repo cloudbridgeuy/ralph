@@ -1,3 +1,4 @@
+use super::connection::WRITE_TIMEOUT;
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
 use ralph_server::warn::warn_if_err;
 use std::io::{self, Write};
@@ -5,6 +6,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub(super) type Writer = Arc<Mutex<dyn Write + Send>>;
 
@@ -12,11 +14,20 @@ pub(super) fn client_writer(stream: UnixStream) -> Writer {
     Arc::new(Mutex::new(Outlet::Open(stream)))
 }
 
-trait HalfClose {
+trait SendSide {
+    fn limit_write(&self, left: Duration) -> io::Result<()>;
     fn close_write(&self) -> io::Result<()>;
 }
 
-impl HalfClose for UnixStream {
+impl SendSide for UnixStream {
+    fn limit_write(&self, left: Duration) -> io::Result<()> {
+        self.set_write_timeout(Some(left))
+            .or_else(|error| match error.kind() {
+                io::ErrorKind::InvalidInput => Ok(()),
+                _ => Err(error),
+            })
+    }
+
     fn close_write(&self) -> io::Result<()> {
         self.shutdown(Shutdown::Write)
             .or_else(|error| match error.kind() {
@@ -26,12 +37,32 @@ impl HalfClose for UnixStream {
     }
 }
 
+struct Deadline<'a, S> {
+    sink: &'a mut S,
+    end: Instant,
+}
+
+impl<S: Write + SendSide> Write for Deadline<'_, S> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.sink.limit_write(left)?;
+        self.sink.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.sink.flush()
+    }
+}
+
 enum Outlet<S> {
     Open(S),
     Cut,
 }
 
-impl<S: Write + HalfClose> Outlet<S> {
+impl<S: Write + SendSide> Outlet<S> {
     fn open(&mut self) -> io::Result<&mut S> {
         match self {
             Self::Open(sink) => Ok(sink),
@@ -40,14 +71,15 @@ impl<S: Write + HalfClose> Outlet<S> {
     }
 }
 
-impl<S: Write + HalfClose> Write for Outlet<S> {
+impl<S: Write + SendSide> Write for Outlet<S> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.open()?.write(buf)
     }
 
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
         let sink = self.open()?;
-        let written = sink.write_all(buf);
+        let end = Instant::now() + WRITE_TIMEOUT;
+        let written = Deadline { sink, end }.write_all(buf);
         if written.is_err() {
             warn_if_err(
                 sink.close_write(),
@@ -139,13 +171,11 @@ mod tests {
     use std::collections::VecDeque;
     use std::io::{BufRead, BufReader, ErrorKind, Read};
     use std::rc::Rc;
-    use std::time::Duration;
 
     const GIVE_UP: Duration = Duration::from_millis(20);
 
     fn deaf_pair() -> (Writer, UnixStream, UnixStream) {
         let (server, peer) = UnixStream::pair().unwrap();
-        server.set_write_timeout(Some(GIVE_UP)).unwrap();
         peer.set_read_timeout(Some(GIVE_UP)).unwrap();
         let reader = server.try_clone().unwrap();
         (client_writer(server), reader, peer)
@@ -226,7 +256,11 @@ mod tests {
         }
     }
 
-    impl HalfClose for Script {
+    impl SendSide for Script {
+        fn limit_write(&self, _: Duration) -> io::Result<()> {
+            Ok(())
+        }
+
         fn close_write(&self) -> io::Result<()> {
             self.closes.set(self.closes.get() + 1);
             Ok(())
@@ -260,6 +294,19 @@ mod tests {
             [Err(ErrorKind::WouldBlock), Err(ErrorKind::BrokenPipe)]
         );
         assert_eq!((writes.get(), closes.get()), (1, 1));
+    }
+
+    #[test]
+    fn a_large_frame_to_a_deaf_client_waits_one_deadline() {
+        let (server, _peer) = UnixStream::pair().unwrap();
+        server.set_write_timeout(Some(WRITE_TIMEOUT)).unwrap();
+        let mut outlet = Outlet::Open(server);
+        let began = Instant::now();
+        assert!(outlet.write_all(&[b'x'; 20 * 1024]).is_err());
+        let waited = began.elapsed();
+        let limit = WRITE_TIMEOUT + Duration::from_secs(1);
+        assert!(waited < limit, "waited {waited:?}");
+        assert!(matches!(outlet, Outlet::Cut));
     }
 
     #[test]
