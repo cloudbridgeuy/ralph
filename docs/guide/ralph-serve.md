@@ -43,6 +43,7 @@ One JSON frame per line: `{"v":5,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYT
 | `{"type":"cancel","thread":null\|"name"}` | `{"type":"done","message":"cancelled <key>"}` |
 | `{"type":"answer","thread":null\|"name","worker":"id","request":"per_1","option":"once"}` | `{"type":"done","message":"Answered the permission request of worker <id>."}` or `error` with the host refusal |
 | `{"type":"status","thread":null\|"name"}` | `{"type":"status","report":{"state":"Idle","msg":null},"unread":0,"blocked":["id"],"turns":0}` |
+| `{"type":"standing"}` | `{"type":"standing","covered":[{"thread","label"}],"blocked":[{"thread","worker","content"}],"asks":[{"thread","content"}]}` or `error` |
 | `{"type":"send_it","thread":null\|"name","command":{...},"width":80}` | `screen`, or a run: `notice`, `ask`, `alert` and `turn` frames, then one `screen` |
 | `{"type":"reply","answer":{"line":"y"\|null}\|{"edited":{"Ok":null}\|{"Err":"msg"}}}` | none; answers the open `ask` |
 | `{"type":"shutdown"}` after hello | none; `serve` stops |
@@ -56,7 +57,7 @@ Every reply carries the request `id`. A failure replies `{"type":"error","messag
 | Error | Connection |
 |---|---|
 | frame before `hello`, bad frame, wrong `v`, `hello` with another `proto` | closed |
-| session busy, session not open, session not running a turn (`cancel`), draining, invalid thread name, a failed thread op, a refused answer | stays open |
+| session busy, session not open, session not running a turn (`cancel`), draining, invalid thread name, a failed thread op, a refused answer, an oversize `standing` reply | stays open |
 
 ## Schedule question
 

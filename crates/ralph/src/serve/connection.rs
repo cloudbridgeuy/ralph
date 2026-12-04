@@ -1,5 +1,6 @@
 use super::answer::{answer_permission, Answer};
 use super::ask::{ask_proposed, asking, asks_after, Wire};
+use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::held::{held_reach, reply_then, reshow};
@@ -45,6 +46,7 @@ pub(super) enum Action {
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
+    Standing,
     Stage {
         thread: Option<ThreadRef>,
         form: StageForm,
@@ -172,6 +174,7 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::Standing => standing_reply(&host.sessions, &host.store_dir, writer),
             Action::Stage { thread, form } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                     Ok(key) => stage(host, &key, form),
@@ -503,6 +506,7 @@ fn closes_on_error(action: &Action) -> bool {
         Action::Send { .. }
             | Action::Cancel(_)
             | Action::Status(_)
+            | Action::Standing
             | Action::Stage { .. }
             | Action::SendIt { .. }
             | Action::Thread(_)
@@ -593,6 +597,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
         Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
+        Ok(ClientMsg::Standing) => Action::Standing,
         Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
         Ok(ClientMsg::SendIt {
             thread,

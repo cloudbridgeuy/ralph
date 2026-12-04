@@ -143,6 +143,7 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         form: StageForm,
     },
+    Standing,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,15 +1,27 @@
+use super::clients::{write_frame, Writer};
+use super::open::Sessions;
+use crate::chat::thread::{label_in, thread_dir};
 use ralph_core::chat_process::SessionKey;
-use ralph_core::worker::{BlockedContent, BLOCKED_DIR};
-use ralph_server::chat::serve_proto::BlockedMap;
-use std::path::PathBuf;
+use ralph_core::chat_socket::MAX_FRAME_BYTES;
+use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
+use ralph_core::worker::{BlockedContent, WorkerId, BLOCKED_DIR};
+use ralph_server::chat::serve_proto::{
+    encode_frame, BlockedMap, Covered, ServerMsg, Standing, StandingAsk, StandingBlock,
+};
+use ralph_server::warn::{warn, warn_if_err};
+use std::path::{Path, PathBuf};
+
+fn thread_of(key: &SessionKey) -> Option<ThreadId> {
+    match key {
+        SessionKey::Main => None,
+        SessionKey::Thread(name) => Some(name.clone()),
+    }
+}
 
 pub(super) fn read_blocked(stores: &[(SessionKey, PathBuf)]) -> BlockedMap {
     let mut blocked = BlockedMap::new();
     for (key, store) in stores {
-        let thread = match key {
-            SessionKey::Main => None,
-            SessionKey::Thread(name) => Some(name.clone()),
-        };
+        let thread = thread_of(key);
         let Ok(entries) = std::fs::read_dir(store.join(BLOCKED_DIR)) else {
             continue;
         };
@@ -24,4 +36,172 @@ pub(super) fn read_blocked(stores: &[(SessionKey, PathBuf)]) -> BlockedMap {
         }
     }
     blocked
+}
+
+fn standing(
+    stores: &[(SessionKey, PathBuf)],
+    label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
+    held: &dyn Fn(&SessionKey) -> Vec<BlockedContent>,
+) -> (Standing, Vec<String>) {
+    let mut standing = Standing::default();
+    for (key, _) in stores {
+        let thread = thread_of(key);
+        let asks = held(key).into_iter().map(|content| StandingAsk {
+            thread: thread.clone(),
+            content,
+        });
+        standing.asks.extend(asks);
+        standing.covered.push(Covered {
+            label: thread.as_ref().map(label_of),
+            thread,
+        });
+    }
+    let mut unlisted = Vec::new();
+    for ((thread, name), content) in read_blocked(stores) {
+        match WorkerId::parse(&name) {
+            Ok(worker) => standing.blocked.push(StandingBlock {
+                thread,
+                worker,
+                content,
+            }),
+            Err(error) => {
+                let session = thread.as_ref().map_or("main", ThreadId::as_str);
+                unlisted.push(format!(
+                    "blocked marker {name} in {session} is not listed: {error}"
+                ));
+            }
+        }
+    }
+    (standing, unlisted)
+}
+
+fn fitted(standing: Standing) -> ServerMsg {
+    let reply = ServerMsg::Standing(standing);
+    let length = encode_frame(u64::MAX, &reply).len();
+    if length <= MAX_FRAME_BYTES {
+        return reply;
+    }
+    ServerMsg::Error {
+        message: format!(
+            "{length} byte standing reply is over the {MAX_FRAME_BYTES} byte frame limit"
+        ),
+    }
+}
+
+pub(super) fn standing_reply(sessions: &Sessions, store_dir: &Path, writer: &Writer) -> ServerMsg {
+    let root = config_root(store_dir);
+    let (standing, unlisted) = standing(
+        &sessions.stores(),
+        &|id| label_in(&thread_dir(&root, id), id),
+        &|key| {
+            sessions
+                .get(key)
+                .map(|open| open.gate.held())
+                .unwrap_or_default()
+        },
+    );
+    for text in unlisted {
+        warn(format!("ralph serve: {text}"));
+        warn_if_err(
+            write_frame(writer, 0, &ServerMsg::Notice { text }),
+            "ralph serve: notice not sent",
+        );
+    }
+    fitted(standing)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn content(request_id: &str) -> BlockedContent {
+        BlockedContent {
+            request_id: request_id.into(),
+            tool: "Bash".into(),
+            summary: "ls".into(),
+            options: Vec::new(),
+            pending: Vec::new(),
+        }
+    }
+
+    fn mark(store: &Path, name: &str, content: &BlockedContent) {
+        let dir = store.join(BLOCKED_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), serde_json::to_string(content).unwrap()).unwrap();
+    }
+
+    fn side() -> ThreadId {
+        ThreadId::parse("side").unwrap()
+    }
+
+    #[test]
+    fn standing_holds_markers_and_held_asks_of_open_sessions() {
+        let root = tempfile::tempdir().unwrap();
+        let (main, thread) = (root.path().join("main"), root.path().join("side"));
+        mark(&thread, "w1", &content("r1"));
+        let stores = [
+            (SessionKey::Main, main),
+            (SessionKey::Thread(side()), thread),
+        ];
+        let held = |key: &SessionKey| match key {
+            SessionKey::Main => vec![content("a1")],
+            SessionKey::Thread(_) => Vec::new(),
+        };
+        let expected = Standing {
+            covered: vec![
+                Covered {
+                    thread: None,
+                    label: None,
+                },
+                Covered {
+                    thread: Some(side()),
+                    label: Some(ThreadLabel::of(&side())),
+                },
+            ],
+            blocked: vec![StandingBlock {
+                thread: Some(side()),
+                worker: WorkerId::parse("w1").unwrap(),
+                content: content("r1"),
+            }],
+            asks: vec![StandingAsk {
+                thread: None,
+                content: content("a1"),
+            }],
+        };
+        assert_eq!(
+            standing(&stores, &ThreadLabel::of, &held),
+            (expected, Vec::new())
+        );
+    }
+
+    #[test]
+    fn a_marker_with_a_bad_worker_name_is_reported() {
+        let root = tempfile::tempdir().unwrap();
+        let store = root.path().to_path_buf();
+        mark(&store, "not_a_worker", &content("r1"));
+        let stores = [(SessionKey::Main, store)];
+        let (standing, unlisted) = standing(&stores, &ThreadLabel::of, &|_| Vec::new());
+        assert_eq!(
+            (standing.blocked, unlisted),
+            (
+                Vec::new(),
+                vec![
+                    "blocked marker not_a_worker in main is not listed: Worker id \'not_a_worker\' may only use letters, digits and dashes."
+                        .to_string()
+                ]
+            )
+        );
+    }
+
+    #[test]
+    fn a_standing_reply_over_the_frame_limit_is_an_error() {
+        let huge = Standing {
+            asks: vec![StandingAsk {
+                thread: None,
+                content: content(&"x".repeat(MAX_FRAME_BYTES)),
+            }],
+            ..Standing::default()
+        };
+        assert!(matches!(fitted(huge), ServerMsg::Error { .. }));
+    }
 }

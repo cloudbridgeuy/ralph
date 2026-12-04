@@ -324,6 +324,7 @@ fn client_messages() -> Vec<ClientMsg> {
         },
         ClientMsg::Status { thread: None },
         ClientMsg::Shutdown,
+        ClientMsg::Standing,
     ]
 }
 
