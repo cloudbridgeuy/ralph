@@ -1,6 +1,6 @@
 use super::answer::{answer_permission, Answer};
 use super::ask::{ask_proposed, asking, asks_after, Wire};
-use super::clients::{write_frame, Writer};
+use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::held::{held_reach, reply_then, reshow};
 use super::open::OpenSession;
@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Action {
@@ -81,7 +81,7 @@ pub(super) fn handle(stream: UnixStream, peer: PeerUid, host: &Host) -> std::io:
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let reader = BufReader::new(stream.try_clone()?);
-    let writer: Writer = Arc::new(Mutex::new(stream));
+    let writer = client_writer(stream);
     let mut client = None;
     let result = converse(reader, &writer, host, &mut client, peer);
     if let Some(client) = client {

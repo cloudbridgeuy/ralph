@@ -3,7 +3,7 @@ use ralph_core::inbox_alert::AlertConfig;
 use ralph_server::chat::serve_proto::{decode_frame, encode_frame, ServerMsg};
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -29,6 +29,19 @@ impl Wire {
             partial: Vec::new(),
             listening: Listening::Open,
         }
+    }
+
+    pub(super) fn send(&mut self, frame: &str) -> Result<(), Box<dyn Error>> {
+        if self.listening == Listening::Ended {
+            return Err(Loss::Unsent.into());
+        }
+        self.reader
+            .get_mut()
+            .write_all(frame.as_bytes())
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::BrokenPipe | io::ErrorKind::NotConnected => Loss::Unsent.into(),
+                _ => e.into(),
+            })
     }
 
     fn drain_idle(&mut self) -> Vec<IdleStep> {
@@ -148,7 +161,35 @@ mod tests {
     use ralph_core::worker::{BlockedContent, PermissionOption};
     use ralph_server::chat::serve_proto::{encode_frame, WireReport};
     use std::collections::VecDeque;
-    use std::io::{self, BufReader, Read};
+    use std::io::{self, BufRead, BufReader, Read};
+    use std::net::Shutdown;
+    use std::os::unix::net::UnixStream;
+
+    fn loss_of(sent: Result<(), Box<dyn Error>>) -> Option<Loss> {
+        sent.err()
+            .and_then(|error| error.downcast_ref::<Loss>().copied())
+    }
+
+    #[test]
+    fn a_send_after_the_idle_eof_is_unsent() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let mut wire = Wire::new(client);
+        server.shutdown(Shutdown::Write).unwrap();
+        assert!(matches!(
+            wire.drain_idle()[..],
+            [IdleStep::End(Ended::ServeClosed)]
+        ));
+        assert_eq!(loss_of(wire.send("late\n")), Some(Loss::Unsent));
+    }
+
+    #[test]
+    fn a_send_on_an_open_wire_goes_out() {
+        let (client, server) = UnixStream::pair().unwrap();
+        Wire::new(client).send("now\n").unwrap();
+        let mut sent = String::new();
+        BufReader::new(server).read_line(&mut sent).unwrap();
+        assert_eq!(sent, "now\n");
+    }
 
     fn shown(step: IdleStep) -> Option<Push> {
         match step {

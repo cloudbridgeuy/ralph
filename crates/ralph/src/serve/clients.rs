@@ -1,9 +1,99 @@
+use super::connection::WRITE_TIMEOUT;
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
-use std::io::Write;
+use ralph_server::warn::warn_if_err;
+use std::io::{self, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub(super) type Writer = Arc<Mutex<dyn Write + Send>>;
+
+pub(super) fn client_writer(stream: UnixStream) -> Writer {
+    Arc::new(Mutex::new(Outlet::Open(stream)))
+}
+
+trait SendSide {
+    fn limit_write(&self, left: Duration) -> io::Result<()>;
+    fn close_write(&self) -> io::Result<()>;
+}
+
+impl SendSide for UnixStream {
+    fn limit_write(&self, left: Duration) -> io::Result<()> {
+        self.set_write_timeout(Some(left))
+            .or_else(|error| match error.kind() {
+                io::ErrorKind::InvalidInput => Ok(()),
+                _ => Err(error),
+            })
+    }
+
+    fn close_write(&self) -> io::Result<()> {
+        self.shutdown(Shutdown::Write)
+            .or_else(|error| match error.kind() {
+                io::ErrorKind::NotConnected => Ok(()),
+                _ => Err(error),
+            })
+    }
+}
+
+struct Deadline<'a, S> {
+    sink: &'a mut S,
+    end: Instant,
+}
+
+impl<S: Write + SendSide> Write for Deadline<'_, S> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.sink.limit_write(left)?;
+        self.sink.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.sink.flush()
+    }
+}
+
+enum Outlet<S> {
+    Open(S),
+    Cut,
+}
+
+impl<S: Write + SendSide> Outlet<S> {
+    fn open(&mut self) -> io::Result<&mut S> {
+        match self {
+            Self::Open(sink) => Ok(sink),
+            Self::Cut => Err(io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+}
+
+impl<S: Write + SendSide> Write for Outlet<S> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.open()?.write(buf)
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        let sink = self.open()?;
+        let end = Instant::now() + WRITE_TIMEOUT;
+        let written = Deadline { sink, end }.write_all(buf);
+        if written.is_err() {
+            warn_if_err(
+                sink.close_write(),
+                "Failed to close the stream of a stuck client",
+            );
+            *self = Self::Cut;
+        }
+        written
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.open()?.flush()
+    }
+}
 
 pub(super) fn write_frame(writer: &Writer, id: u64, msg: &ServerMsg) -> std::io::Result<()> {
     writer
@@ -77,6 +167,147 @@ mod tests {
     use ralph_core::chat_process::SessionKey;
     use ralph_core::worker::Report;
     use ralph_server::chat::serve_proto::{decode_frame, hello_reply, inbox_frame, VERSION};
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+    use std::io::{BufRead, BufReader, ErrorKind, Read};
+    use std::rc::Rc;
+
+    const GIVE_UP: Duration = Duration::from_millis(20);
+
+    fn deaf_pair() -> (Writer, UnixStream, UnixStream) {
+        let (server, peer) = UnixStream::pair().unwrap();
+        peer.set_read_timeout(Some(GIVE_UP)).unwrap();
+        let reader = server.try_clone().unwrap();
+        (client_writer(server), reader, peer)
+    }
+
+    fn notice(text: &str) -> ServerMsg {
+        ServerMsg::Notice { text: text.into() }
+    }
+
+    fn oversized() -> ServerMsg {
+        notice(&"x".repeat(1 << 20))
+    }
+
+    fn drain(peer: &mut UnixStream) -> Result<(), ErrorKind> {
+        peer.read_to_end(&mut Vec::new())
+            .map(drop)
+            .map_err(|error| error.kind())
+    }
+
+    #[test]
+    fn a_client_whose_push_times_out_reads_eof() {
+        let (writer, _reader, mut peer) = deaf_pair();
+        let clients = Clients::default();
+        clients.greet(&writer, 1, &hello_reply(VERSION)).unwrap();
+        clients.push(&oversized());
+        assert_eq!(drain(&mut peer), Ok(()));
+    }
+
+    #[test]
+    fn nothing_is_written_after_a_torn_frame() {
+        let (writer, _reader, mut peer) = deaf_pair();
+        assert!(write_frame(&writer, 1, &oversized()).is_err());
+        let _ = drain(&mut peer);
+        let later = write_frame(&writer, 2, &notice("later"));
+        assert_eq!(
+            later.map_err(|error| error.kind()),
+            Err(ErrorKind::BrokenPipe)
+        );
+    }
+
+    #[test]
+    fn other_clients_still_get_the_push() {
+        let (deaf, _reader, _peer) = deaf_pair();
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let other: Writer = buffer.clone();
+        let clients = Clients::default();
+        clients.greet(&deaf, 1, &hello_reply(VERSION)).unwrap();
+        clients.greet(&other, 1, &hello_reply(VERSION)).unwrap();
+        clients.push(&oversized());
+        let received = buffer.lock().unwrap();
+        assert!(received.ends_with(encode_frame(0, &oversized()).as_bytes()));
+    }
+
+    #[test]
+    fn a_cut_client_can_still_send_its_answer() {
+        let (writer, reader, mut peer) = deaf_pair();
+        assert!(write_frame(&writer, 1, &oversized()).is_err());
+        peer.write_all(b"answer\n").unwrap();
+        let mut answer = String::new();
+        BufReader::new(reader).read_line(&mut answer).unwrap();
+        assert_eq!(answer, "answer\n");
+    }
+
+    struct Script {
+        answers: VecDeque<io::Result<usize>>,
+        writes: Rc<Cell<usize>>,
+        closes: Rc<Cell<usize>>,
+    }
+
+    impl Write for Script {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.writes.set(self.writes.get() + 1);
+            self.answers.pop_front().unwrap_or(Ok(buf.len()))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl SendSide for Script {
+        fn limit_write(&self, _: Duration) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn close_write(&self) -> io::Result<()> {
+            self.closes.set(self.closes.get() + 1);
+            Ok(())
+        }
+    }
+
+    fn scripted(first: ErrorKind) -> (Outlet<Script>, Rc<Cell<usize>>, Rc<Cell<usize>>) {
+        let writes = Rc::new(Cell::new(0));
+        let closes = Rc::new(Cell::new(0));
+        let script = Script {
+            answers: VecDeque::from([Err(first.into())]),
+            writes: Rc::clone(&writes),
+            closes: Rc::clone(&closes),
+        };
+        (Outlet::Open(script), writes, closes)
+    }
+
+    #[test]
+    fn an_interrupted_write_does_not_cut_the_client() {
+        let (mut outlet, writes, closes) = scripted(ErrorKind::Interrupted);
+        assert!(outlet.write_all(b"frame").is_ok());
+        assert_eq!((writes.get(), closes.get()), (2, 0));
+    }
+
+    #[test]
+    fn a_failed_write_cuts_the_client_once() {
+        let (mut outlet, writes, closes) = scripted(ErrorKind::WouldBlock);
+        let kinds = [(); 2].map(|()| outlet.write_all(b"frame").map_err(|error| error.kind()));
+        assert_eq!(
+            kinds,
+            [Err(ErrorKind::WouldBlock), Err(ErrorKind::BrokenPipe)]
+        );
+        assert_eq!((writes.get(), closes.get()), (1, 1));
+    }
+
+    #[test]
+    fn a_large_frame_to_a_deaf_client_waits_one_deadline() {
+        let (server, _peer) = UnixStream::pair().unwrap();
+        server.set_write_timeout(Some(WRITE_TIMEOUT)).unwrap();
+        let mut outlet = Outlet::Open(server);
+        let began = Instant::now();
+        assert!(outlet.write_all(&[b'x'; 20 * 1024]).is_err());
+        let waited = began.elapsed();
+        let limit = WRITE_TIMEOUT + Duration::from_secs(1);
+        assert!(waited < limit, "waited {waited:?}");
+        assert!(matches!(outlet, Outlet::Cut));
+    }
 
     #[test]
     fn every_greeted_client_receives_inbox_reports() {
