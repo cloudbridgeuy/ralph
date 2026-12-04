@@ -59,8 +59,7 @@ feat(cli,ask): add --verbose-tools flag for full tool output
 1. **Describe the "why"**, not just the "what"
 2. **Keep the first line under 72 characters**
 3. **Use imperative mood**: "add feature" not "added feature"
-4. **No Claude attribution** in commit messages
-5. **Scope is optional** but helps with filtering history
+4. **Scope is optional** but helps with filtering history
 
 ## Using Git History for Context
 
@@ -118,7 +117,6 @@ project/
 ├── CLAUDE.md                    # Layer 1: Overview + links
 └── docs/
     └── context/
-        ├── rust-cli-clap.md     # Layer 2: CLI patterns
         ├── rust-cli-error-handling.md
         ├── rust-cli-serde.md
         ├── stream-processor-architecture.md
@@ -171,7 +169,7 @@ Work follows a two-phase workflow.
    - Does this change project conventions? → Update CLAUDE.md
    - Does this add detailed context? → Create/update docs/context/*.md
    - Link new docs from CLAUDE.md
-2. Make a semantic commit without Claude attribution
+2. Make a semantic commit
 
 ### Why Two Phases?
 
@@ -179,11 +177,3 @@ Separating work from documentation ensures:
 - Documentation reflects what was actually implemented (not the plan)
 - Commits are atomic and well-described
 - Documentation stays up-to-date with the code
-
-## Summary
-
-1. **Use semantic commits** - Format: `type(scope): description`
-2. **Check git history** - `git log --oneline -10` before starting work
-3. **Follow Progressive Disclosure** - CLAUDE.md → docs/context/*.md
-4. **Separate work from documentation** - Two-phase workflow
-5. **Keep docs/context/ for AI** - Structured, scannable content
