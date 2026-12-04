@@ -61,7 +61,7 @@ cargo install --locked --path crates/ralph --root ~/.local --force  # Install to
 cargo install --locked --path crates/ralph --root /usr/local --force  # Custom prefix (binary in /usr/local/bin)
 ```
 
-`ralph upgrade` replaces an installed binary with the latest GitHub release ([details](docs/context/release-process.md#upgrade-an-install)). A source install is a dev build, so it needs `ralph upgrade --force`.
+`ralph upgrade` replaces an installed binary with the latest GitHub release ([details](docs/guide/release-process.md#upgrade-an-install)). A source install is a dev build, so it needs `ralph upgrade --force`.
 
 ### Requirements
 
@@ -129,7 +129,7 @@ See [Configuration](docs/configuration.md) for complete documentation.
 - [ralph ask](docs/guide/ralph-ask.md) - Single-shot prompts, prompt sources, permission modes
 - [ralph wire](docs/guide/ralph-wire.md) - Record and inspect harness-to-provider traffic
 - [Headless workers](docs/guide/headless-workers.md) - Worker harnesses and `ralph worker verify`
-- [Release process](docs/context/release-process.md) - Releases and `ralph upgrade`
+- [Release process](docs/guide/release-process.md) - Releases and `ralph upgrade`
 - [Configuration](docs/configuration.md) - Config file format and options, including `[chat]` and `[theme.status]`
 - [Development Guide](docs/development.md) - Building and contributing
 - [Documentation site](https://cloudbridgeuy.github.io/ralph/) - These docs as a book

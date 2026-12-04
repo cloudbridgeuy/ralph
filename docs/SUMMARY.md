@@ -12,7 +12,7 @@
 - [ralph ask](guide/ralph-ask.md)
 - [ralph wire](guide/ralph-wire.md)
 - [Headless workers](guide/headless-workers.md)
-- [Release process](context/release-process.md)
+- [Release process](guide/release-process.md)
 - [Configuration](configuration.md)
 - [Output Blocks](output-blocks.md)
 

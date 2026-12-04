@@ -12,7 +12,7 @@ The command is optional: bare `ralph` runs `ralph chat`.
 
 | Option | Description |
 |--------|-------------|
-| `-V`, `--version` | Print version information (see [version scheme](context/release-process.md#version-scheme)) |
+| `-V`, `--version` | Print version information (see [version scheme](guide/release-process.md#version-scheme)) |
 | `-h`, `--help` | Print help (`-h` shows a summary) |
 
 ## Commands
@@ -31,7 +31,7 @@ The command is optional: bare `ralph` runs `ralph chat`.
 | `config` | `check` finds errors and unknown keys in `config.toml`; `show` prints the merged config with the source of each value ([details](#ralph-config)) |
 | `worker` | Verify an installed worker agent against ralph's local spec ([details](guide/headless-workers.md#verify-an-agent-version)) |
 | `usage` | Cost reports from the usage ledger, as text or a PNG chart ([details](#ralph-usage)) |
-| `upgrade` | Install the latest GitHub release over the running binary ([details](context/release-process.md#upgrade-an-install)) |
+| `upgrade` | Install the latest GitHub release over the running binary ([details](guide/release-process.md#upgrade-an-install)) |
 
 `ralph chat --name <NAME>` sets the chat session name shown in the status bar and the terminal title. It overrides `[chat] name`; without both, the name is the git root or cwd folder name. The name is only a label: chats that share a store still share memory and workers, so use `--store` to separate them ([details](guide/ralph-chat.md#session-name)).
 
@@ -294,7 +294,7 @@ Installs the latest published GitHub release of ralph over the running binary. I
 | `--check` | Print the installed and latest versions and what `ralph upgrade` would do; download nothing |
 | `--force` | Replace a dev build (`-dev` in `ralph --version`), even with an older release |
 
-Exit code is 1 when GitHub is unreachable, the directory of the binary is not writable, the checksum does not match, or a dev build is refused. Already on the latest release exits 0. See [Upgrade an install](context/release-process.md#upgrade-an-install) for the steps.
+Exit code is 1 when GitHub is unreachable, the directory of the binary is not writable, the checksum does not match, or a dev build is refused. Already on the latest release exits 0. See [Upgrade an install](guide/release-process.md#upgrade-an-install) for the steps.
 
 ---
 
