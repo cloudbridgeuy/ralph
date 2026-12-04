@@ -162,7 +162,7 @@ pub enum CloseStep {
     TerminateCursor,
     TerminateCodex,
     TerminateClaude,
-    RemoveWorktree { force: bool },
+    RemoveWorktree { force: bool, abandon: bool },
     DeleteBranch,
     PruneWorktrees,
     ClearMarkers,
@@ -253,7 +253,10 @@ pub fn close_plan(
     }
     steps.extend(stop_step(state.kind, &state.owner));
     if let Some(dirty) = state.dirty_worktree {
-        steps.push(CloseStep::RemoveWorktree { force: dirty });
+        steps.push(CloseStep::RemoveWorktree {
+            force: dirty,
+            abandon: false,
+        });
     }
     if state.unmerged_commits.is_some() {
         steps.push(CloseStep::DeleteBranch);
@@ -419,7 +422,10 @@ mod tests {
             Ok(vec![
                 CloseStep::RemoveOpencodeSession,
                 CloseStep::KillSession("ralph-p-A".into()),
-                CloseStep::RemoveWorktree { force: false },
+                CloseStep::RemoveWorktree {
+                    force: false,
+                    abandon: false
+                },
                 CloseStep::DeleteBranch,
                 CloseStep::PruneWorktrees,
                 CloseStep::ClearMarkers,
@@ -497,7 +503,10 @@ mod tests {
     fn close_summary_names_the_killed_session() {
         let steps = [
             CloseStep::KillSession("ralph-p-A".into()),
-            CloseStep::RemoveWorktree { force: false },
+            CloseStep::RemoveWorktree {
+                force: false,
+                abandon: false,
+            },
             CloseStep::DeleteBranch,
             CloseStep::PruneWorktrees,
             CloseStep::ClearMarkers,
@@ -512,7 +521,10 @@ mod tests {
     fn close_summary_omits_sessions_when_no_kill_step_ran() {
         let steps = [
             CloseStep::TerminateClaude,
-            CloseStep::RemoveWorktree { force: true },
+            CloseStep::RemoveWorktree {
+                force: true,
+                abandon: false,
+            },
             CloseStep::PruneWorktrees,
             CloseStep::ClearMarkers,
         ];
@@ -545,7 +557,10 @@ mod tests {
                 close_plan(&state, false, false),
                 Ok(vec![
                     CloseStep::RemoveOpencodeSession,
-                    CloseStep::RemoveWorktree { force: false },
+                    CloseStep::RemoveWorktree {
+                        force: false,
+                        abandon: false
+                    },
                     CloseStep::DeleteBranch,
                     CloseStep::PruneWorktrees,
                     CloseStep::ClearMarkers,
@@ -563,7 +578,10 @@ mod tests {
             close_plan(&state, false, false),
             Ok(vec![
                 CloseStep::RemoveOpencodeSession,
-                CloseStep::RemoveWorktree { force: false },
+                CloseStep::RemoveWorktree {
+                    force: false,
+                    abandon: false
+                },
                 CloseStep::DeleteBranch,
                 CloseStep::PruneWorktrees,
                 CloseStep::ClearMarkers,
@@ -581,7 +599,10 @@ mod tests {
             Ok(vec![
                 CloseStep::RemoveOpencodeSession,
                 CloseStep::TerminateCursor,
-                CloseStep::RemoveWorktree { force: false },
+                CloseStep::RemoveWorktree {
+                    force: false,
+                    abandon: false
+                },
                 CloseStep::DeleteBranch,
                 CloseStep::PruneWorktrees,
                 CloseStep::ClearMarkers,
@@ -662,7 +683,10 @@ mod tests {
             close_plan(&state, false, true).unwrap(),
             vec![
                 CloseStep::KillSession("ralph-p-A".into()),
-                CloseStep::RemoveWorktree { force: false },
+                CloseStep::RemoveWorktree {
+                    force: false,
+                    abandon: false
+                },
                 CloseStep::DeleteBranch,
                 CloseStep::PruneWorktrees,
                 CloseStep::ClearMarkers,
@@ -705,7 +729,10 @@ mod tests {
             .contains("uncommitted changes"));
         assert!(close_plan(&dirty, true, false)
             .unwrap()
-            .contains(&CloseStep::RemoveWorktree { force: true }));
+            .contains(&CloseStep::RemoveWorktree {
+                force: true,
+                abandon: true
+            }));
     }
 
     fn branch(configured: Option<&str>, origin_head: Option<&str>) -> String {
@@ -846,5 +873,28 @@ mod tests {
             step,
             CloseStep::RemoveWorktree { .. } | CloseStep::DeleteBranch
         )));
+    }
+
+    #[test]
+    fn close_plan_marks_an_abandoned_removal() {
+        let mut state = close_state(Owner::Missing);
+        state.dirty_worktree = Some(true);
+        assert!(close_plan(&state, true, false)
+            .unwrap()
+            .contains(&CloseStep::RemoveWorktree {
+                force: true,
+                abandon: true
+            }));
+    }
+
+    #[test]
+    fn close_plan_keeps_the_branch_flag_off_without_abandon() {
+        let state = close_state(Owner::Missing);
+        assert!(close_plan(&state, false, false)
+            .unwrap()
+            .contains(&CloseStep::RemoveWorktree {
+                force: false,
+                abandon: false
+            }));
     }
 }

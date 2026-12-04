@@ -48,6 +48,7 @@ pub(crate) use target::{locate_repo, resolve_spawn_target};
 mod verify;
 pub use spawn::SpawnArgs;
 pub(crate) use verify::verify;
+mod wt_remove;
 
 #[derive(Clone)]
 pub struct Workers {
@@ -376,7 +377,7 @@ impl Workers {
                 }
                 killed?;
             }
-            CloseStep::RemoveWorktree { force } => {
+            CloseStep::RemoveWorktree { force, .. } => {
                 let mut remove = git();
                 remove.args(["worktree", "remove"]);
                 if *force {
