@@ -1,4 +1,5 @@
 use super::clients::Clients;
+use super::held::chat_frame;
 use super::send_it::RunControl;
 use super::sink::{inbox_sink, session_events, SocketSink};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
@@ -8,7 +9,6 @@ use crate::chat::thread::label_in;
 use crate::chat::thread_cmd::append_row;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat::ReplyImages;
-use ralph_core::chat_answer::CHAT_TARGET;
 use ralph_core::chat_local::CommandRecord;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
@@ -373,12 +373,12 @@ impl Sessions {
     }
 }
 
-struct ChatAsk {
-    thread: Option<ThreadId>,
-    label: Option<ThreadLabel>,
+pub(super) struct ChatAsk {
+    pub(super) thread: Option<ThreadId>,
+    pub(super) label: Option<ThreadLabel>,
 }
 
-fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
+pub(super) fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
     match key {
         SessionKey::Main => ChatAsk {
             thread: None,
@@ -393,14 +393,7 @@ fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
 
 fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) -> TurnOutput {
     let wire = Arc::clone(&sink);
-    let push: AskPush = Arc::new(move |content| {
-        wire.send(&ServerMsg::Blocked {
-            thread: ask.thread.clone(),
-            label: ask.label.clone(),
-            worker: CHAT_TARGET.to_string(),
-            content: Some(content.clone()),
-        })
-    });
+    let push: AskPush = Arc::new(move |content| wire.send(&chat_frame(&ask, content.clone())));
     TurnOutput {
         gate: Arc::new(OutputGate::pushing(grants, push)),
         sink,

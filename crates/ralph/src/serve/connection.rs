@@ -2,6 +2,7 @@ use super::answer::{answer_permission, Answer};
 use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::clients::{write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
+use super::held::{held_reach, reply_then, reshow};
 use super::open::OpenSession;
 use super::send_it::{run, Shown};
 use super::{drive, step, Host, POISONED};
@@ -36,7 +37,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, PartialEq, Eq)]
-enum Action {
+pub(super) enum Action {
     Hello(u32),
     Send {
         thread: Option<ThreadRef>,
@@ -105,6 +106,9 @@ fn converse(
         let action = classify(greeted, frame.map(|envelope| envelope.body));
         let closes = closes_on_error(&action);
         let mut after = Vec::new();
+        let reach = held_reach(&action, |thread| {
+            resolve_session(&host.store_dir, thread, &attached).ok()
+        });
         let reply = match action {
             Action::Shutdown => {
                 host.stop.store(true, Ordering::SeqCst);
@@ -210,14 +214,18 @@ fn converse(
                 Err(message) => ServerMsg::Error { message },
             },
         };
-        if matches!(reply, ServerMsg::Hello { .. }) && client.is_none() {
-            *client = Some(host.clients.greet(writer, id, &reply)?);
+        let written = if matches!(reply, ServerMsg::Hello { .. }) && client.is_none() {
+            let joined = host.clients.greet(writer, id, &reply);
+            joined.map(|joined| *client = Some(joined))
         } else {
-            write_frame(writer, id, &reply)?;
-        }
-        if let Err(e) = drive(host, after) {
-            warn(format!("ralph serve: close after a turn failed: {e}"));
-        }
+            reshow(&host.sessions, writer, reach, &reply)
+                .and_then(|()| write_frame(writer, id, &reply))
+        };
+        reply_then(written, || {
+            if let Err(e) = drive(host, after) {
+                warn(format!("ralph serve: close after a turn failed: {e}"));
+            }
+        })?;
         if closes && matches!(reply, ServerMsg::Error { .. }) {
             return Ok(());
         }
