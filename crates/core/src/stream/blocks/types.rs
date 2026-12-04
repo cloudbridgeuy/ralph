@@ -124,6 +124,8 @@ pub struct StreamProcessorResult {
     /// Each block captures the data needed to re-render a piece of output.
     /// Blocks are ordered as they appeared during live execution.
     pub output_blocks: Vec<OutputBlock>,
+    /// Count of output lines that should have parsed into an event and did not.
+    pub unreadable_lines: usize,
 }
 
 /// Result of extracting a key argument from a tool invocation.

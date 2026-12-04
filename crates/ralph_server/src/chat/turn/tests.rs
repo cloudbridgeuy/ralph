@@ -326,3 +326,82 @@ fn rule_follows_shown_output_only() {
         })
     ]));
 }
+
+fn no_reply_message(unreadable_lines: usize) -> Option<String> {
+    let mut result = finished(None, None);
+    result.stream_result.unreadable_lines = unreadable_lines;
+    turn_reply(&result).err().map(|none| none.message())
+}
+
+#[test]
+fn a_turn_with_no_reply_text_does_not_report_exit_0() {
+    assert_eq!(
+        no_reply_message(0).as_deref(),
+        Some("chat turn failed: no reply text")
+    );
+}
+
+#[test]
+fn a_turn_with_no_reply_text_names_the_unreadable_lines() {
+    assert_eq!(
+        no_reply_message(2).as_deref(),
+        Some("chat turn failed: no reply text (2 unreadable output lines)")
+    );
+}
+
+fn replying(exit_code: i32, terminal_reason: Option<&str>) -> StreamingSubprocessResult {
+    let mut result = finished(None, None);
+    result.exit_code = exit_code;
+    result.stream_result.costs.terminal_reason = terminal_reason.map(str::to_string);
+    result.stream_result.output_blocks = vec![OutputBlock::text(ParsedChunk {
+        chunk_type: ChunkType::Prose,
+        content: "hello".to_string(),
+    })];
+    result
+}
+
+#[test]
+fn a_successful_turn_with_text_returns_the_reply() {
+    assert_eq!(turn_reply(&replying(0, None)), Ok("hello".to_string()));
+}
+
+#[test]
+fn a_failed_result_with_text_keeps_its_exit_code() {
+    assert_eq!(
+        turn_reply(&replying(7, None)).map_err(|none| none.message()),
+        Err("chat turn failed (exit 7)".to_string())
+    );
+}
+
+#[test]
+fn a_full_context_wins_over_a_failed_result() {
+    assert_eq!(
+        turn_reply(&replying(1, Some("blocking_limit"))),
+        Err(NoReply::ContextFull)
+    );
+}
+
+#[test]
+fn only_a_full_context_resets_for_tokens() {
+    let failed = NonZeroI32::new(1).map(|exit_code| NoReply::ErrorExit { exit_code });
+    assert_eq!(NoReply::ContextFull.reset_reason(), ResetReason::Tokens);
+    assert_eq!(
+        failed.map(|none| none.reset_reason()),
+        Some(ResetReason::Restart)
+    );
+    assert_eq!(
+        NoReply::NoText {
+            unreadable_lines: 0
+        }
+        .reset_reason(),
+        ResetReason::Restart
+    );
+}
+
+#[test]
+fn one_unreadable_line_is_named_in_the_singular() {
+    assert_eq!(
+        no_reply_message(1).as_deref(),
+        Some("chat turn failed: no reply text (1 unreadable output line)")
+    );
+}

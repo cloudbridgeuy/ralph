@@ -55,6 +55,12 @@ fn capture_snapshot(invocation: &ToolInvocation, files: &dyn Files) -> Option<Sn
     }
 }
 
+fn is_unreadable(line: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line)
+        .ok()
+        .is_none_or(|value| value["type"] == "assistant")
+}
+
 impl StreamCollector {
     pub fn new(show_tool_invocations: bool, verbose_tools_config: VerboseToolsConfig) -> Self {
         Self {
@@ -95,6 +101,11 @@ impl StreamCollector {
             metadata: extract_metadata_from_events_or_default(&self.events),
             costs: extract_costs_from_events_or_default(&self.events),
             output_blocks: self.output_blocks,
+            unreadable_lines: self
+                .parse_errors
+                .iter()
+                .filter(|(line, _)| is_unreadable(line))
+                .count(),
         };
         (flushed, result)
     }
@@ -384,6 +395,37 @@ mod tests {
             agy_result.costs.terminal_reason,
             claude_result.costs.terminal_reason
         );
+    }
+
+    fn unreadable_lines(lines: &[&str]) -> usize {
+        let files = FakeFiles(HashMap::new());
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        for line in lines {
+            feed(&mut collector, &files, line);
+        }
+        collector.finish(&files).1.unreadable_lines
+    }
+
+    #[test]
+    fn an_assistant_line_split_by_a_newline_counts_two_unreadable_lines() {
+        let halves = [
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"stub reply"#,
+            r#""}]}}"#,
+        ];
+        assert_eq!(unreadable_lines(&halves), 2);
+    }
+
+    #[test]
+    fn an_unknown_event_type_is_not_an_unreadable_line() {
+        let lines = [r#"{"type":"rate_limit_event"}"#];
+        assert_eq!(unreadable_lines(&lines), 0);
+    }
+
+    #[test]
+    fn an_assistant_line_that_fails_to_parse_is_an_unreadable_line() {
+        let lines =
+            [r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"x"}]}}"#];
+        assert_eq!(unreadable_lines(&lines), 1);
     }
 
     #[test]

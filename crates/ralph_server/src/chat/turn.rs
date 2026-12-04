@@ -38,6 +38,7 @@ use ralph_core::turn_event::{TurnEvent, TurnSink, Wait};
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io::{self};
+use std::num::NonZeroI32;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -99,6 +100,52 @@ fn turn_ok(outcome: &Result<TurnOutcome, Box<dyn std::error::Error>>) -> bool {
 
 pub fn draft_after(outcome: TurnOutcome, message: String) -> Option<String> {
     (outcome == TurnOutcome::Unanswered).then_some(message)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum NoReply {
+    ContextFull,
+    ErrorExit { exit_code: NonZeroI32 },
+    NoText { unreadable_lines: usize },
+}
+
+impl NoReply {
+    fn message(&self) -> String {
+        match self {
+            Self::ContextFull => "chat context is full (blocking_limit); restarting claude from the memory store on the next turn".to_string(),
+            Self::ErrorExit { exit_code } => format!("chat turn failed (exit {exit_code})"),
+            Self::NoText {
+                unreadable_lines: 0,
+            } => "chat turn failed: no reply text".to_string(),
+            Self::NoText { unreadable_lines } => {
+                let noun = if *unreadable_lines == 1 {
+                    "line"
+                } else {
+                    "lines"
+                };
+                format!("chat turn failed: no reply text ({unreadable_lines} unreadable output {noun})")
+            }
+        }
+    }
+
+    fn reset_reason(&self) -> ResetReason {
+        match self {
+            Self::ContextFull => ResetReason::Tokens,
+            Self::ErrorExit { .. } | Self::NoText { .. } => ResetReason::Restart,
+        }
+    }
+}
+
+fn turn_reply(result: &StreamingSubprocessResult) -> Result<String, NoReply> {
+    if hit_blocking_limit(&result.stream_result.costs) {
+        return Err(NoReply::ContextFull);
+    }
+    if let Some(exit_code) = NonZeroI32::new(result.exit_code) {
+        return Err(NoReply::ErrorExit { exit_code });
+    }
+    extract_response_text(&result.stream_result.output_blocks).ok_or(NoReply::NoText {
+        unreadable_lines: result.stream_result.unreadable_lines,
+    })
 }
 
 /// Clears the in-flight turn marker on every exit path (reply, cancel, error).
@@ -465,9 +512,8 @@ impl Turn {
         };
         self.print_rule();
         let costs = &result.stream_result.costs;
-        let blocked = hit_blocking_limit(costs);
-        match extract_response_text(&result.stream_result.output_blocks) {
-            Some(reply) if result.exit_code == 0 && !blocked => {
+        match turn_reply(&result) {
+            Ok(reply) => {
                 if !logged_before_reply(trigger) {
                     self.append_logged(trigger, &texts.logged)?;
                 }
@@ -503,17 +549,9 @@ impl Turn {
                 }
                 Ok(TurnOutcome::Replied)
             }
-            _ => {
-                self.drop_session(if blocked {
-                    ResetReason::Tokens
-                } else {
-                    ResetReason::Restart
-                });
-                if blocked {
-                    self.warn("chat context is full (blocking_limit); restarting claude from the memory store on the next turn");
-                } else {
-                    self.warn(format!("chat turn failed (exit {})", result.exit_code));
-                }
+            Err(none) => {
+                self.drop_session(none.reset_reason());
+                self.warn(none.message());
                 Ok(TurnOutcome::Unanswered)
             }
         }
