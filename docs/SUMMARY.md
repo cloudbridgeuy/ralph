@@ -5,14 +5,14 @@
 # User Guide
 
 - [CLI Reference](cli-reference.md)
-- [ralph chat](context/ralph-chat.md)
+- [ralph chat](guide/ralph-chat.md)
   - [Worker leftovers](context/worker-leftovers.md)
-  - [send-it](context/send-it.md)
-  - [Threads](context/threads.md)
-- [ralph ask](context/ralph-ask.md)
-- [ralph wire](context/ralph-wire.md)
-- [Headless workers](context/headless-workers.md)
-- [Release process](context/release-process.md)
+  - [send-it](guide/send-it.md)
+  - [Threads](guide/threads.md)
+- [ralph ask](guide/ralph-ask.md)
+- [ralph wire](guide/ralph-wire.md)
+- [Headless workers](guide/headless-workers.md)
+- [Release process](guide/release-process.md)
 - [Configuration](configuration.md)
 - [Output Blocks](output-blocks.md)
 

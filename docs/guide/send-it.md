@@ -145,7 +145,7 @@ The signing key does not survive a quit. After you start the chat again, the pla
 
 ## Over --connect
 
-`ralph chat --connect` runs every `/send-it` command on the served session: propose, edit, go, status, off, save and templates. Over `--connect`, any process that runs as your uid can connect and approve a plan with `go`. This is intended. Take-over is Ctrl-C only, `edit` opens the plan on the server host, and detaching does not stop a run. Frames, gates and limits: [ralph serve](ralph-serve.md#send-it).
+`ralph chat --connect` runs every `/send-it` command on the served session: propose, edit, go, status, off, save and templates. Over `--connect`, any process that runs as your uid can connect and approve a plan with `go`. This is intended. Take-over is Ctrl-C only, `edit` opens the plan on the server host, and detaching does not stop a run. Frames, gates and limits: [ralph serve](../context/ralph-serve.md#send-it).
 
 ## Templates
 

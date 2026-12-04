@@ -14,20 +14,20 @@ cargo install --locked --path crates/ralph --root /usr/local --force  # Custom p
 ralph wraps `claude -p` with rich terminal rendering. Commands:
 
 - `ralph` / `ralph chat` - persistent chat with a compressed memory tree ([details](docs/context/ralph-chat.md))
-- `ralph chat history <read|zoom|recall|search|stats|decay> …` - print the chat memory as the model's tools see it, report how they were used, or test whether compression hides old decisions; no model, no turn ([details](docs/context/ralph-chat.md#history-commands), [decay](docs/context/chat-decay.md))
-- `ralph chat --thread <name> [--new] [--model <m>]` / `ralph thread <ls|log|drop|merge [--view]|park|revive|pull>` - named side chats forked from main, with stable `t<n>` ids and free-form reusable names; in a chat, `/thread <ls|open <name> [--new] [--auto-merge|--auto-drop] [--model <m>] (new Rex block)|switch <name>|main|merge <name> [--view]|park <name>|revive <name>|drop <name>|pull <name>|close [--merge|--drop]>` mirrors the CLI (`close` has no shell command; it runs inside a thread, quits ralph and has main ask to merge or drop it); `log` prints main and its threads as a unicode graph with no model and no cost ([details](docs/context/ralph-chat.md#threads), [log](docs/context/threads.md#thread-log))
-- `/send-it <instructions>` / `/send-it <status|edit|go|off|save|templates>` - in a chat, run an approved plan of steps with exit criteria and no input ([details](docs/context/send-it.md))
-- `/stage` / `/stage <raw|add|done|edit> …` - in a chat, print or change the stage: open items sent with the user turn, plus worker, watch, schedule and inbox facts; no model turn ([details](docs/context/ralph-chat.md#stage))
-- `@<id> <text>` - in a chat, send `<text>` to worker `<id>` as written, with no model turn and no cost ([details](docs/context/ralph-chat.md#id-text))
-- `ralph inbox post --store <DIR> --from <SOURCE> <FILE|->` - deliver a text report from an outside program to a chat inbox ([details](docs/context/ralph-chat.md#external-reports))
-- `ralph ask` - single-shot prompt; stores only a usage row ([details](docs/context/ralph-ask.md))
-- `ralph usage [daily|by <DIM>|cache]` - read-only cost reports from the usage ledger, as text or a PNG chart ([details](docs/context/ralph-chat.md#ralph-usage))
+- `ralph chat history <read|zoom|recall|search|stats|decay> …` - print the chat memory as the model's tools see it, report how they were used, or test whether compression hides old decisions; no model, no turn ([details](docs/guide/ralph-chat.md#history-commands), [decay](docs/guide/chat-decay.md))
+- `ralph chat --thread <name> [--new] [--model <m>]` / `ralph thread <ls|log|drop|merge [--view]|park|revive|pull>` - named side chats forked from main, with stable `t<n>` ids and free-form reusable names; in a chat, `/thread <ls|open <name> [--new] [--auto-merge|--auto-drop] [--model <m>] (new Rex block)|switch <name>|main|merge <name> [--view]|park <name>|revive <name>|drop <name>|pull <name>|close [--merge|--drop]>` mirrors the CLI (`close` has no shell command; it runs inside a thread, quits ralph and has main ask to merge or drop it); `log` prints main and its threads as a unicode graph with no model and no cost ([details](docs/guide/ralph-chat.md#threads), [log](docs/guide/threads.md#thread-log))
+- `/send-it <instructions>` / `/send-it <status|edit|go|off|save|templates>` - in a chat, run an approved plan of steps with exit criteria and no input ([details](docs/guide/send-it.md))
+- `/stage` / `/stage <raw|add|done|edit> …` - in a chat, print or change the stage: open items sent with the user turn, plus worker, watch, schedule and inbox facts; no model turn ([details](docs/guide/ralph-chat.md#stage))
+- `@<id> <text>` - in a chat, send `<text>` to worker `<id>` as written, with no model turn and no cost ([details](docs/guide/ralph-chat.md#id-text))
+- `ralph inbox post --store <DIR> --from <SOURCE> <FILE|->` - deliver a text report from an outside program to a chat inbox ([details](docs/guide/ralph-chat.md#external-reports))
+- `ralph ask` - single-shot prompt; stores only a usage row ([details](docs/guide/ralph-ask.md))
+- `ralph usage [daily|by <DIM>|cache]` - read-only cost reports from the usage ledger, as text or a PNG chart ([details](docs/guide/ralph-chat.md#ralph-usage))
 - `ralph wire` - local proxy that records harness-to-provider traffic; `wire ls`/`wire show`/`wire diff`/`wire sessions` inspect it ([details](docs/context/ralph-wire.md))
 - `ralph web [--store <DIR>] [--port <N>] [--tailscale]` - local HTTP API on 127.0.0.1 (`--tailscale` adds a dual bind to the tailnet IP; `[web] port` fixes the port) behind a per-run token; serves the embedded shell, `/tokens.css`, `GET /catalogue`, `GET /api/health` and the read-only `GET /api/workers`, `/api/schedules` and `/api/watches` (metadata rows only) ([details](docs/context/ralph-web.md))
-- `cargo xtask shots <list|diff|compare|approve|seed|run|check>` - local-only screenshot check of the `ralph web` shell against baselines outside the repo; not in CI ([details](docs/context/ralph-web.md#screenshot-check-shots))
+- `cargo xtask shots <list|diff|compare|approve|seed|run|check>` - local-only screenshot check of the `ralph web` shell against baselines outside the repo; not in CI ([details](docs/guide/ralph-web.md#screenshot-check-shots))
 - `ralph config <check|show> [--store <DIR>]` - check `config.toml` for errors, or print the merged config with each value's source ([CLI reference](docs/cli-reference.md#ralph-config))
-- `ralph worker verify <agy|cursor|codex|claude|opencode|claude-tmux> [--live]` - check an installed worker agent against the local spec ([details](docs/context/headless-workers.md#verify-an-agent-version))
-- `ralph upgrade [--check] [--force]` - install the latest GitHub release over the running binary ([details](docs/context/release-process.md#upgrade-an-install))
+- `ralph worker verify <agy|cursor|codex|claude|opencode|claude-tmux> [--live]` - check an installed worker agent against the local spec ([details](docs/guide/headless-workers.md#verify-an-agent-version), [hosting](docs/context/headless-workers.md))
+- `ralph upgrade [--check] [--force]` - install the latest GitHub release over the running binary ([details](docs/guide/release-process.md#upgrade-an-install))
 - `ralph view <FILE> [--store <DIR>]` - show a markdown file with chat rendering, in a pager ([CLI reference](docs/cli-reference.md#ralph-view))
 - `ralph themes` - list syntax highlighting themes ([CLI reference](docs/cli-reference.md))
 - `ralph licenses` - print the licence notices of the bundled syntax grammars and fonts ([CLI reference](docs/cli-reference.md#ralph-licenses))
@@ -175,15 +175,10 @@ Detailed documentation is kept in dedicated files. Consult these when working on
 - [Project Structure](docs/context/rust-cli-project-structure.md) - Workspace setup, xtask, module organization
 - [Stream Processor Architecture](docs/context/stream-processor-architecture.md) - core StreamCollector, BlockRenderer, output blocks, block-buffered prose, table enhancement
 - [Git Workflow](docs/context/git-workflow.md) - Semantic commits, git history usage, Progressive Disclosure pattern
-- [ralph ask Command](docs/context/ralph-ask.md) - Single-shot prompts, prompt sources, permission modes
 - [ralph chat Command](docs/context/ralph-chat.md) - Bare `ralph` default, turn loop, compressed memory tree, nap, chat-mcp tools, backends and capabilities, and storage
-- [Chat Decay Check](docs/context/chat-decay.md) - `ralph chat history decay`: anchors, token survival by summary depth, search and recall reach, pointers, approximate era split
-- [Threads Guide](docs/context/threads.md) - Task-first how-to: open, pull, merge, park, revive and drop threads, and the refusals
-- [send-it Guide](docs/context/send-it.md) - Task-first how-to: propose, review and approve a run plan, exit criteria, caps, allowed actions, stops and templates
 - [ralph wire Command](docs/context/ralph-wire.md) - Recording proxy, storage layout, live rows, `ls`/`sessions`, chat usage
 - [ralph serve Command](docs/context/ralph-serve.md) - Hidden experimental serve: store gate, CHAT lease, private socket, sessions, turns and thread ops over frames, stop
 - [ralph web Command](docs/context/ralph-web.md) - Local HTTP API: per-run token, loopback-only bind policy, Host check, routes, store, shutdown
-- [ralph web audit](docs/context/ralph-web-audit.md) - Vercel web interface guidelines audit of ralph web: rule map, measured causes, fixed, deferred and not-applicable findings
 - [Release Process](docs/context/release-process.md) - `cargo xtask release`, release workflow, asset contract, `ralph upgrade`, version scheme
 - [Mutation Testing](docs/context/mutation-testing.md) - cargo-mutants setup, pure scope, local runs, survivor ledger, CI status
 
@@ -196,4 +191,4 @@ Terms that only make sense in the context of the project should be defined in th
 | **ralph** | Main binary crate - the main cli application |
 | **nap** | Background summary pass that compresses the chat memory tree |
 | **harness** | The agent CLI a chat or worker runs on: claude, agy, ... |
-| **slot** | One harness's `ChatBackend` impl that plugs into the shared chat seam ([details](docs/context/ralph-chat.md#harness-slots)) |
+| **slot** | One harness's `ChatBackend` impl that plugs into the shared chat seam ([details](docs/guide/ralph-chat.md#harness-slots)) |

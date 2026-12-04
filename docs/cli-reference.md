@@ -12,7 +12,7 @@ The command is optional: bare `ralph` runs `ralph chat`.
 
 | Option | Description |
 |--------|-------------|
-| `-V`, `--version` | Print version information (see [version scheme](context/release-process.md#version-scheme)) |
+| `-V`, `--version` | Print version information (see [version scheme](guide/release-process.md#version-scheme)) |
 | `-h`, `--help` | Print help (`-h` shows a summary) |
 
 ## Commands
@@ -22,24 +22,24 @@ The command is optional: bare `ralph` runs `ralph chat`.
 | `themes` | List available syntax highlighting themes |
 | `licenses` | Print the licence notices of the bundled syntax grammars ([details](#ralph-licenses)) |
 | `view` | Show a markdown file with chat rendering, in a pager ([details](#ralph-view)) |
-| `ask` | Send a single-shot prompt to the LLM ([details](context/ralph-ask.md)) |
-| `chat` | Chat with a persistent, compressed memory; default when no command is given ([details](context/ralph-chat.md)) |
-| `thread` | List, log, pull, merge, park, revive or drop chat threads ([guide](context/threads.md), [details](context/ralph-chat.md#threads)) |
-| `wire` | Record harness-to-provider traffic through a local proxy ([details](context/ralph-wire.md)) |
-| `web` | Serve a local HTTP API on 127.0.0.1 behind a per-run token ([details](context/ralph-web.md)) |
-| `inbox` | Post a report from an outside program to a chat inbox ([details](context/ralph-chat.md#external-reports)) |
+| `ask` | Send a single-shot prompt to the LLM ([details](guide/ralph-ask.md)) |
+| `chat` | Chat with a persistent, compressed memory; default when no command is given ([details](guide/ralph-chat.md)) |
+| `thread` | List, log, pull, merge, park, revive or drop chat threads ([guide](guide/threads.md), [details](guide/ralph-chat.md#threads)) |
+| `wire` | Record harness-to-provider traffic through a local proxy ([details](guide/ralph-wire.md)) |
+| `web` | Serve a local HTTP API on 127.0.0.1 behind a per-run token ([details](guide/ralph-web.md)) |
+| `inbox` | Post a report from an outside program to a chat inbox ([details](guide/ralph-chat.md#external-reports)) |
 | `config` | `check` finds errors and unknown keys in `config.toml`; `show` prints the merged config with the source of each value ([details](#ralph-config)) |
-| `worker` | Verify an installed worker agent against ralph's local spec ([details](context/headless-workers.md#verify-an-agent-version)) |
+| `worker` | Verify an installed worker agent against ralph's local spec ([details](guide/headless-workers.md#verify-an-agent-version)) |
 | `usage` | Cost reports from the usage ledger, as text or a PNG chart ([details](#ralph-usage)) |
-| `upgrade` | Install the latest GitHub release over the running binary ([details](context/release-process.md#upgrade-an-install)) |
+| `upgrade` | Install the latest GitHub release over the running binary ([details](guide/release-process.md#upgrade-an-install)) |
 
-`ralph chat --name <NAME>` sets the chat session name shown in the status bar and the terminal title. It overrides `[chat] name`; without both, the name is the git root or cwd folder name. The name is only a label: chats that share a store still share memory and workers, so use `--store` to separate them ([details](context/ralph-chat.md#session-name)).
+`ralph chat --name <NAME>` sets the chat session name shown in the status bar and the terminal title. It overrides `[chat] name`; without both, the name is the git root or cwd folder name. The name is only a label: chats that share a store still share memory and workers, so use `--store` to separate them ([details](guide/ralph-chat.md#session-name)).
 
-`ralph chat --thread <NAME>` creates or opens a thread: a side chat forked from the main chat, stored under `<store>/threads/<id>` (`t1`, `t2`, …; legacy folders keep their slug as both id and name). Names are free-form (1 to 80 characters, spaces and unicode allowed, `main` reserved) and reusable once a thread is merged or dropped; `--new` (needs `--thread`) creates a new thread even when an open thread already has that name. Commands take either an id or a name; an exact id wins, and an ambiguous name is refused with the matching ids listed. `--model <MODEL>` (needs `--thread`; `sonnet`, `opus`, `haiku` or `claude-*`) stores the model its chat runs on. `ralph thread ls` lists threads as a table with their id, name, state, fork point, activity, message count, running workers and unread reports (`/thread ls` does the same inside a chat), `ralph thread log` draws main and its threads as a unicode graph with fork points, merge landings and each thread's state, with no model call ([guide](context/threads.md#thread-log)), `ralph thread drop <NAME>` (`/thread drop <NAME>` in main's chat, after a y/n) deletes one, and `ralph thread merge <NAME>` (`/thread merge <NAME>` in main's chat, after a y/n) squashes one into a digest in main's log (one row the model sees on its next turn; no inbox report, no alert) and makes it read-only (`--view` posts its 100-line labelled memory view instead, with no model call; `/thread merge <NAME> --view` does it in main's chat; `--rebase` still works as an alias), and `ralph thread park <NAME>` (`/thread park <NAME>` in main's chat) / `revive <NAME>` (`/thread revive <NAME>`) stop and allow opening it, and `ralph thread pull <NAME>` (`/thread pull <NAME>` in main's chat) moves its fork point to main's end. Drop refuses while the thread lists any worker, exited ones included. Merge and park refuse while the thread has running workers, and merge also refuses its saved watches and schedules. `/thread open <NAME> [--new]` opens the thread in a new Rex block (from a thread's chat it forks a sibling from main), or prints the command to run outside Rex; quote names with spaces in `/thread` commands ([guide](context/threads.md), [details](context/ralph-chat.md#threads)).
+`ralph chat --thread <NAME>` creates or opens a thread: a side chat forked from the main chat, stored under `<store>/threads/<id>` (`t1`, `t2`, …; legacy folders keep their slug as both id and name). Names are free-form (1 to 80 characters, spaces and unicode allowed, `main` reserved) and reusable once a thread is merged or dropped; `--new` (needs `--thread`) creates a new thread even when an open thread already has that name. Commands take either an id or a name; an exact id wins, and an ambiguous name is refused with the matching ids listed. `--model <MODEL>` (needs `--thread`; `sonnet`, `opus`, `haiku` or `claude-*`) stores the model its chat runs on. `ralph thread ls` lists threads as a table with their id, name, state, fork point, activity, message count, running workers and unread reports (`/thread ls` does the same inside a chat), `ralph thread log` draws main and its threads as a unicode graph with fork points, merge landings and each thread's state, with no model call ([guide](guide/threads.md#thread-log)), `ralph thread drop <NAME>` (`/thread drop <NAME>` in main's chat, after a y/n) deletes one, and `ralph thread merge <NAME>` (`/thread merge <NAME>` in main's chat, after a y/n) squashes one into a digest in main's log (one row the model sees on its next turn; no inbox report, no alert) and makes it read-only (`--view` posts its 100-line labelled memory view instead, with no model call; `/thread merge <NAME> --view` does it in main's chat; `--rebase` still works as an alias), and `ralph thread park <NAME>` (`/thread park <NAME>` in main's chat) / `revive <NAME>` (`/thread revive <NAME>`) stop and allow opening it, and `ralph thread pull <NAME>` (`/thread pull <NAME>` in main's chat) moves its fork point to main's end. Drop refuses while the thread lists any worker, exited ones included. Merge and park refuse while the thread has running workers, and merge also refuses its saved watches and schedules. `/thread open <NAME> [--new]` opens the thread in a new Rex block (from a thread's chat it forks a sibling from main), or prints the command to run outside Rex; quote names with spaces in `/thread` commands ([guide](guide/threads.md), [details](guide/ralph-chat.md#threads)).
 
-`ralph chat history <read|zoom|recall|search> <WORDS>... [--cursor <C>] [--in <THREAD>]` prints the chat memory as the model's tools see it, with no model and no turn; tagged leaf entries show a mark such as `[rule]` after the role ([marks](context/ralph-chat.md#tagging)); it works while a chat runs on the store ([details](context/ralph-chat.md#history-commands)). `ralph chat history stats [--gap <SECS>] [--few-hits <N>]` reports how the model used these tools, with no model and no cost ([details](context/ralph-chat.md#history-stats)). `ralph chat history decay [--max-anchors <N>]` tests whether compression makes old decisions harder to find ([details](context/chat-decay.md)).
+`ralph chat history <read|zoom|recall|search> <WORDS>... [--cursor <C>] [--in <THREAD>]` prints the chat memory as the model's tools see it, with no model and no turn; tagged leaf entries show a mark such as `[rule]` after the role ([marks](guide/ralph-chat.md#tagging)); it works while a chat runs on the store ([details](guide/ralph-chat.md#history-commands)). `ralph chat history stats [--gap <SECS>] [--few-hits <N>]` reports how the model used these tools, with no model and no cost ([details](guide/ralph-chat.md#history-stats)). `ralph chat history decay [--max-anchors <N>]` tests whether compression makes old decisions harder to find ([details](guide/chat-decay.md)).
 
-`ralph chat --skip-summary` skips the startup recap of the previous session for one run; `[chat] resume_summary = false` turns it off for good ([details](context/ralph-chat.md#startup-recap)).
+`ralph chat --skip-summary` skips the startup recap of the previous session for one run; `[chat] resume_summary = false` turns it off for good ([details](guide/ralph-chat.md#startup-recap)).
 
 ---
 
@@ -145,7 +145,7 @@ RALPH_THEME="Monokai Extended" ralph ask 'your prompt'
 
 ## ralph wire
 
-Run a local recording proxy, or inspect recorded sessions with `ls`, `show`, `diff`, and `sessions`. Details: [ralph wire](context/ralph-wire.md).
+Run a local recording proxy, or inspect recorded sessions with `ls`, `show`, `diff`, and `sessions`. Details: [ralph wire](guide/ralph-wire.md).
 
 ```bash
 ralph wire [--provider anthropic|openai] [--port N] [--upstream URL] [--dir PATH] [--responses]
@@ -179,7 +179,7 @@ ralph wire sessions [--dir PATH] [--json]
 
 ## ralph web
 
-Serve a local HTTP API on 127.0.0.1, and on the Tailscale IP with `--tailscale`. It runs in the foreground until Ctrl-C. Details: [ralph web](context/ralph-web.md).
+Serve a local HTTP API on 127.0.0.1, and on the Tailscale IP with `--tailscale`. It runs in the foreground until Ctrl-C. Details: [ralph web](guide/ralph-web.md).
 
 ```bash
 ralph web [--store DIR] [--port N] [--tailscale]
@@ -193,7 +193,7 @@ ralph web [--store DIR] [--port N] [--tailscale]
 
 If the port is in use, the command exits with 1 and names the port and its source.
 
-The command prints `ralph web listening on http://127.0.0.1:<port>/?token=<token>`. Open the URL in a browser. Every request needs the token. The command serves the embedded shell and its assets, `GET /api/health` and `GET /tokens.css`. See [ralph web](context/ralph-web.md) for the routes, the token and the cookie.
+The command prints `ralph web listening on http://127.0.0.1:<port>/?token=<token>`. Open the URL in a browser. Every request needs the token. The command serves the embedded shell and its assets, `GET /api/health` and `GET /tokens.css`. See [ralph web](guide/ralph-web.md) for the routes, the token and the cookie.
 
 ---
 
@@ -208,7 +208,7 @@ Parses the config file and reports every problem on stderr. Without `--path` it 
 
 With `--store DIR` it also checks `DIR/config.toml` on its own, then the merged result of both files for errors only the combination causes. Each line from a file is prefixed with that file's path. A missing store file is fine.
 
-`config show` prints the merged config, one `key = value  [source]` line per value, where source is `default`, `global` or `store`. A store value that hides a global one adds it, as `key = value  [store; global = file value]`. When an environment variable for that key is set and not empty, the line shows its value instead, then every file value it hides, as `key = "value"  [env NAME; store = file value, global = file value]`, and such a key with no file value gets its own `[env NAME]` line. Flags do not apply to `config show`; in a chat, `/config` also shows the start flags and every source path (see [ralph chat](context/ralph-chat.md#config)).
+`config show` prints the merged config, one `key = value  [source]` line per value, where source is `default`, `global` or `store`. A store value that hides a global one adds it, as `key = value  [store; global = file value]`. When an environment variable for that key is set and not empty, the line shows its value instead, then every file value it hides, as `key = "value"  [env NAME; store = file value, global = file value]`, and such a key with no file value gets its own `[env NAME]` line. Flags do not apply to `config show`; in a chat, `/config` also shows the start flags and every source path (see [ralph chat](guide/ralph-chat.md#config)).
 
 | Line | Meaning |
 |------|---------|
@@ -231,7 +231,7 @@ ralph usage by <kind|store|harness|model|ticket|run> [FILTERS] [--text | --png P
 ralph usage cache [FILTERS] [--text]
 ```
 
-Prints cost reports from the usage ledger (`<config dir>/usage.jsonl`, or the file `[usage] ledger` names). It only reads, calls no model and costs $0. Reported dollars and `est.` dollars are separate. `+ no price` and `$X*` mark a lower bound; `excluded` (old codex rows without the `per_thread_usage` marker), `no data` (cursor) and `(model missing)` are states, not `$0`. See [ralph usage](context/ralph-chat.md#ralph-usage) for the rules.
+Prints cost reports from the usage ledger (`<config dir>/usage.jsonl`, or the file `[usage] ledger` names). It only reads, calls no model and costs $0. Reported dollars and `est.` dollars are separate. `+ no price` and `$X*` mark a lower bound; `excluded` (old codex rows without the `per_thread_usage` marker), `no data` (cursor) and `(model missing)` are states, not `$0`. See [ralph usage](guide/ralph-chat.md#ralph-usage) for the rules.
 
 | Option | Meaning |
 |--------|---------|
@@ -245,7 +245,7 @@ Prints cost reports from the usage ledger (`<config dir>/usage.jsonl`, or the fi
 | `--text` | Print text even on a terminal that can draw images. Conflicts with `--png` |
 | `--png PATH` | Write the chart to a PNG file and print `Wrote PATH`. Conflicts with `--text` |
 
-With neither `--text` nor `--png`, a terminal that can draw images shows the chart inline; otherwise (piped output, no image support) the command prints text. `ralph usage cache` prints the per-model hit table, then sections for cost per claude process, keepalive idle periods, the first turn after a reset, cache misses by cause and a labelled saving estimate (see [ralph usage](context/ralph-chat.md#ralph-usage)). `ralph usage cache --png` exits 1 with `the cache view has no chart` and writes no file. A missing ledger prints `No usage ledger at <path>.` and exits 0.
+With neither `--text` nor `--png`, a terminal that can draw images shows the chart inline; otherwise (piped output, no image support) the command prints text. `ralph usage cache` prints the per-model hit table, then sections for cost per claude process, keepalive idle periods, the first turn after a reset, cache misses by cause and a labelled saving estimate (see [ralph usage](guide/ralph-chat.md#ralph-usage)). `ralph usage cache --png` exits 1 with `the cache view has no chart` and writes no file. A missing ledger prints `No usage ledger at <path>.` and exits 0.
 
 ---
 
@@ -259,7 +259,7 @@ Runs the installed worker agent in a fresh temporary directory and prints `PASS`
 
 For agy, the free check uses Flash-low for settings readback and sends no prompt. An explicit `--live` sends Flash-low prompts, checks an actual worker MCP report and its matching usage tokens, then checks that `session/cancel` stops a running prompt, and can incur charges. `--yolo` (agy only, requires `--live`) starts agy with its yolo process flag, opens sessions in yolo mode, sends one shell prompt that writes the time to a file, and requires 0 permission requests and that file within the turn. Authorize a live check before running it.
 
-Without `--live` no prompt is sent and no model is called. For the other agents, `--live` adds the agent-specific reply, permission or cancel checks, which use model calls. For `claude` it also adds the interactive session start, because starting claude makes a model call. A failed or unknown cancel is printed but never fails the spec. See [Headless workers](context/headless-workers.md#verify-an-agent-version) for the checks.
+Without `--live` no prompt is sent and no model is called. For the other agents, `--live` adds the agent-specific reply, permission or cancel checks, which use model calls. For `claude` it also adds the interactive session start, because starting claude makes a model call. A failed or unknown cancel is printed but never fails the spec. See [Headless workers](guide/headless-workers.md#verify-an-agent-version) for the checks.
 
 ---
 
@@ -277,7 +277,7 @@ Delivers a text report to a chat inbox, so a script or CI job can reach the pers
 | `--from <SOURCE>` | Required. 1 to 32 lowercase letters, digits or dashes, not starting with a dash. ralph adds `external:`; a value with `:` is refused |
 | `<FILE\|->` | The report text: a file path, or `-` for stdin |
 
-The text must be UTF-8, not empty (blank text counts as empty) and at most 65536 bytes. ralph turns `\r\n` into `\n`. ralph strips one leading byte order mark (U+FEFF); a U+FEFF anywhere else is refused. ralph refuses text that still has a refused character. The refused characters are the C0 controls except newline and tab, so a lone `\r` or ESC. They are also DEL, the C1 controls, and the line separators U+2028 and U+2029. They are also the Unicode format characters, including U+00AD, the bidi controls such as U+202E and U+2066 to U+2069, and U+200B. The tag characters U+E0020 to U+E007F are refused too, so subdivision flag emoji are refused. U+200C and U+200D, the joiners, are allowed. The error names the first refused character, for example `The report contains the refused character U+001B.` Larger input is refused, never truncated. ralph reads at most 65537 bytes. On success it prints `Posted a report from external:<SOURCE> to <store>`. Exit code is 2 when clap refuses the arguments: a missing `--store`, `--from` or input, or a bad `--from` value. Exit code is 1 for a bad store, unreadable, non-UTF-8, empty, oversized or refused-character input, or a failed write; ralph prints `Error: <message>` for these. See [External reports](context/ralph-chat.md#external-reports).
+The text must be UTF-8, not empty (blank text counts as empty) and at most 65536 bytes. ralph turns `\r\n` into `\n`. ralph strips one leading byte order mark (U+FEFF); a U+FEFF anywhere else is refused. ralph refuses text that still has a refused character. The refused characters are the C0 controls except newline and tab, so a lone `\r` or ESC. They are also DEL, the C1 controls, and the line separators U+2028 and U+2029. They are also the Unicode format characters, including U+00AD, the bidi controls such as U+202E and U+2066 to U+2069, and U+200B. The tag characters U+E0020 to U+E007F are refused too, so subdivision flag emoji are refused. U+200C and U+200D, the joiners, are allowed. The error names the first refused character, for example `The report contains the refused character U+001B.` Larger input is refused, never truncated. ralph reads at most 65537 bytes. On success it prints `Posted a report from external:<SOURCE> to <store>`. Exit code is 2 when clap refuses the arguments: a missing `--store`, `--from` or input, or a bad `--from` value. Exit code is 1 for a bad store, unreadable, non-UTF-8, empty, oversized or refused-character input, or a failed write; ralph prints `Error: <message>` for these. See [External reports](guide/ralph-chat.md#external-reports).
 
 ---
 
@@ -294,7 +294,7 @@ Installs the latest published GitHub release of ralph over the running binary. I
 | `--check` | Print the installed and latest versions and what `ralph upgrade` would do; download nothing |
 | `--force` | Replace a dev build (`-dev` in `ralph --version`), even with an older release |
 
-Exit code is 1 when GitHub is unreachable, the directory of the binary is not writable, the checksum does not match, or a dev build is refused. Already on the latest release exits 0. See [Upgrade an install](context/release-process.md#upgrade-an-install) for the steps.
+Exit code is 1 when GitHub is unreachable, the directory of the binary is not writable, the checksum does not match, or a dev build is refused. Already on the latest release exits 0. See [Upgrade an install](guide/release-process.md#upgrade-an-install) for the steps.
 
 ---
 
