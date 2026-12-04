@@ -70,9 +70,8 @@ pub(super) fn reshow(
 }
 
 pub(super) fn reply_then(written: std::io::Result<()>, then: impl FnOnce()) -> std::io::Result<()> {
-    written?;
     then();
-    Ok(())
+    written
 }
 
 #[cfg(test)]
