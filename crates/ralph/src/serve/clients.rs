@@ -1,5 +1,7 @@
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
-use std::io::Write;
+use ralph_server::warn::warn_if_err;
+use std::io::{self, Write};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -7,7 +9,58 @@ use std::sync::{Arc, Mutex};
 pub(super) type Writer = Arc<Mutex<dyn Write + Send>>;
 
 pub(super) fn client_writer(stream: UnixStream) -> Writer {
-    Arc::new(Mutex::new(stream))
+    Arc::new(Mutex::new(Outlet::Open(stream)))
+}
+
+trait HalfClose {
+    fn close_write(&self) -> io::Result<()>;
+}
+
+impl HalfClose for UnixStream {
+    fn close_write(&self) -> io::Result<()> {
+        self.shutdown(Shutdown::Write)
+            .or_else(|error| match error.kind() {
+                io::ErrorKind::NotConnected => Ok(()),
+                _ => Err(error),
+            })
+    }
+}
+
+enum Outlet<S> {
+    Open(S),
+    Cut,
+}
+
+impl<S: Write + HalfClose> Outlet<S> {
+    fn open(&mut self) -> io::Result<&mut S> {
+        match self {
+            Self::Open(sink) => Ok(sink),
+            Self::Cut => Err(io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+}
+
+impl<S: Write + HalfClose> Write for Outlet<S> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.open()?.write(buf)
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        let sink = self.open()?;
+        let written = sink.write_all(buf);
+        if written.is_err() {
+            warn_if_err(
+                sink.close_write(),
+                "Failed to close the stream of a stuck client",
+            );
+            *self = Self::Cut;
+        }
+        written
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.open()?.flush()
+    }
 }
 
 pub(super) fn write_frame(writer: &Writer, id: u64, msg: &ServerMsg) -> std::io::Result<()> {
@@ -82,7 +135,10 @@ mod tests {
     use ralph_core::chat_process::SessionKey;
     use ralph_core::worker::Report;
     use ralph_server::chat::serve_proto::{decode_frame, hello_reply, inbox_frame, VERSION};
+    use std::cell::Cell;
+    use std::collections::VecDeque;
     use std::io::{BufRead, BufReader, ErrorKind, Read};
+    use std::rc::Rc;
     use std::time::Duration;
 
     const GIVE_UP: Duration = Duration::from_millis(20);
@@ -151,6 +207,59 @@ mod tests {
         let mut answer = String::new();
         BufReader::new(reader).read_line(&mut answer).unwrap();
         assert_eq!(answer, "answer\n");
+    }
+
+    struct Script {
+        answers: VecDeque<io::Result<usize>>,
+        writes: Rc<Cell<usize>>,
+        closes: Rc<Cell<usize>>,
+    }
+
+    impl Write for Script {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.writes.set(self.writes.get() + 1);
+            self.answers.pop_front().unwrap_or(Ok(buf.len()))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl HalfClose for Script {
+        fn close_write(&self) -> io::Result<()> {
+            self.closes.set(self.closes.get() + 1);
+            Ok(())
+        }
+    }
+
+    fn scripted(first: ErrorKind) -> (Outlet<Script>, Rc<Cell<usize>>, Rc<Cell<usize>>) {
+        let writes = Rc::new(Cell::new(0));
+        let closes = Rc::new(Cell::new(0));
+        let script = Script {
+            answers: VecDeque::from([Err(first.into())]),
+            writes: Rc::clone(&writes),
+            closes: Rc::clone(&closes),
+        };
+        (Outlet::Open(script), writes, closes)
+    }
+
+    #[test]
+    fn an_interrupted_write_does_not_cut_the_client() {
+        let (mut outlet, writes, closes) = scripted(ErrorKind::Interrupted);
+        assert!(outlet.write_all(b"frame").is_ok());
+        assert_eq!((writes.get(), closes.get()), (2, 0));
+    }
+
+    #[test]
+    fn a_failed_write_cuts_the_client_once() {
+        let (mut outlet, writes, closes) = scripted(ErrorKind::WouldBlock);
+        let kinds = [(); 2].map(|()| outlet.write_all(b"frame").map_err(|error| error.kind()));
+        assert_eq!(
+            kinds,
+            [Err(ErrorKind::WouldBlock), Err(ErrorKind::BrokenPipe)]
+        );
+        assert_eq!((writes.get(), closes.get()), (1, 1));
     }
 
     #[test]
