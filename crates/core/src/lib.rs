@@ -5,7 +5,6 @@
 //! here are pure transformations without I/O side effects.
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
-#![cfg_attr(not(test), deny(clippy::expect_used))]
 #![cfg_attr(not(test), deny(clippy::too_many_arguments))]
 
 pub mod ansi;

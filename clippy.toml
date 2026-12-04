@@ -6,3 +6,10 @@
 # Functions with more than 5 arguments should use config/options structs.
 too-many-arguments-threshold = 5
 allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+    { path = "std::env::set_var", reason = "tests must not mutate global state; pass the value as an argument" },
+    { path = "std::env::remove_var", reason = "tests must not mutate global state; pass the value as an argument" },
+    { path = "std::env::set_current_dir", reason = "tests must not mutate global state; pass the directory as an argument" },
+]

@@ -1,3 +1,4 @@
+use super::purity::CORE_BANNED_CRATES;
 use crate::prelude::*;
 
 pub const BANNED: &[&str] = &[
@@ -8,6 +9,8 @@ pub const BANNED: &[&str] = &[
     "reedline",
     "signal-hook",
 ];
+
+pub const WORKSPACE_BANNED: &[&str] = &["serial_test"];
 
 pub fn banned_in(tree: &str, banned: &[&str]) -> Vec<String> {
     banned
@@ -20,45 +23,93 @@ pub fn banned_in(tree: &str, banned: &[&str]) -> Vec<String> {
         .collect()
 }
 
+struct TreeCheck {
+    subject: &'static str,
+    scope: &'static [&'static str],
+    edges: &'static str,
+    banned: &'static [&'static str],
+    kind: &'static str,
+}
+
 pub async fn run_server_deps_check(global: &crate::Global) -> super::error::Result<bool> {
+    run_tree_check(
+        global,
+        &TreeCheck {
+            subject: "ralph_server",
+            scope: &["-p", "ralph_server"],
+            edges: "normal",
+            banned: BANNED,
+            kind: "terminal crates",
+        },
+    )
+    .await
+}
+
+pub async fn run_workspace_deps_check(global: &crate::Global) -> super::error::Result<bool> {
+    run_tree_check(
+        global,
+        &TreeCheck {
+            subject: "workspace",
+            scope: &["--workspace", "--target", "all"],
+            edges: "normal,build,dev",
+            banned: WORKSPACE_BANNED,
+            kind: "banned crates",
+        },
+    )
+    .await
+}
+
+pub async fn run_core_deps_check(global: &crate::Global) -> super::error::Result<bool> {
+    run_tree_check(
+        global,
+        &TreeCheck {
+            subject: "ralph_core",
+            scope: &["-p", "ralph_core", "--target", "all"],
+            edges: "normal",
+            banned: CORE_BANNED_CRATES,
+            kind: "I/O crates",
+        },
+    )
+    .await
+}
+
+async fn run_tree_check(global: &crate::Global, check: &TreeCheck) -> super::error::Result<bool> {
+    let TreeCheck {
+        subject,
+        scope,
+        edges,
+        banned,
+        kind,
+    } = check;
+
     if !global.is_silent() {
         aprintln!(
             "{} {}",
             p_b("🔧"),
-            p_b("Checking ralph_server for terminal crates...")
+            p_b(&format!("Checking {subject} for {kind}..."))
         );
     }
 
     let output = tokio::process::Command::new("cargo")
-        .args([
-            "tree",
-            "-p",
-            "ralph_server",
-            "-e",
-            "normal",
-            "--prefix",
-            "none",
-        ])
+        .arg("tree")
+        .args(*scope)
+        .args(["-e", edges, "--prefix", "none"])
         .output()
         .await?;
 
     if !output.status.success() {
-        aprintln!("{} Failed to run cargo tree for ralph_server", p_r("❌"));
+        aprintln!("{} Failed to run cargo tree for {subject}", p_r("❌"));
         return Ok(false);
     }
 
-    let found = banned_in(&String::from_utf8_lossy(&output.stdout), BANNED);
+    let found = banned_in(&String::from_utf8_lossy(&output.stdout), banned);
     if found.is_empty() {
         if !global.is_silent() {
-            aprintln!("{} {}", p_g("✅"), "ralph_server pulls no terminal crates");
+            aprintln!("{} {subject} pulls no {kind}", p_g("✅"));
         }
         Ok(true)
     } else {
-        aprintln!(
-            "{} ralph_server pulls terminal crates: {}",
-            p_r("❌"),
-            found.join(", ")
-        );
+        aprintln!("{} {subject} pulls {kind}: {}", p_r("❌"), found.join(", "));
         Ok(false)
     }
 }
@@ -78,6 +129,12 @@ mod tests {
     fn names_each_banned_crate_once() {
         let tree = format!("{TREE}│   ├── crossterm v0.28.1\n└── crossterm v0.28.1 (*)\n    └── signal-hook v0.3.17\n");
         assert_eq!(banned_in(&tree, BANNED), vec!["crossterm", "signal-hook"]);
+    }
+
+    #[test]
+    fn rejects_serial_test_anywhere_in_the_workspace() {
+        let tree = "xtask v0.4.0\n└── serial_test v3.2.0\n    └── serial_test_derive v3.2.0\n";
+        assert_eq!(banned_in(tree, WORKSPACE_BANNED), vec!["serial_test"]);
     }
 
     #[test]
