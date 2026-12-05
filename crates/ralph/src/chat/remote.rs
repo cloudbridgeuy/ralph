@@ -934,6 +934,7 @@ pub(super) fn run(
         remote.end_session();
         return Ok(Departure::Restart);
     }
+    remote.report(&remote.first_catch_up(signal::is_terminated));
     let break_flag = Arc::new(AtomicBool::new(false));
     let _term_break = signal::arm_terminate(&break_flag);
     let printer = ExternalPrinter::new(super::PROMPT_ROWS);
