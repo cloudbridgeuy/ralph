@@ -835,3 +835,29 @@ fn ctrl_d_still_only_detaches() {
         PromptStep::Exit(Departure::UserQuit)
     );
 }
+
+#[test]
+fn read_prompt_until_detaches_on_a_read_error_after_hangup() {
+    let mut calls = 0;
+    let hung_up = std::cell::Cell::new(false);
+    let stopped = read_prompt_until(
+        || {
+            calls += 1;
+            hung_up.set(true);
+            Err::<(), _>(io::Error::from(io::ErrorKind::UnexpectedEof))
+        },
+        || hung_up.get(),
+    );
+    assert!(matches!(stopped, Ok(None)), "{stopped:?}");
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn read_prompt_until_keeps_a_read_error_without_hangup() {
+    let error = read_prompt_until(
+        || Err::<(), _>(io::Error::from(io::ErrorKind::UnexpectedEof)),
+        || false,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+}

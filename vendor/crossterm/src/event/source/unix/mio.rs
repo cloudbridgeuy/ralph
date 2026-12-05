@@ -227,3 +227,51 @@ impl Iterator for Parser {
         self.internal_events.pop_front()
     }
 }
+
+#[cfg(all(test, not(feature = "libc")))]
+mod tests {
+    use std::{
+        io::{self, Write},
+        net::{TcpListener, TcpStream},
+        os::{fd::OwnedFd, unix::net::UnixStream},
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
+
+    use super::UnixInternalEventSource;
+    use crate::event::source::EventSource;
+    use crate::terminal::sys::file_descriptor::FileDesc;
+
+    fn try_read_error(input: OwnedFd) -> io::ErrorKind {
+        let mut source =
+            UnixInternalEventSource::from_file_descriptor(FileDesc::Owned(input)).unwrap();
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let outcome = source.try_read(Some(Duration::from_millis(100)));
+            sender.send(outcome.map(|_| ()).map_err(|e| e.kind()))
+        });
+        receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("try_read did not return")
+            .expect_err("try_read succeeded")
+    }
+
+    #[test]
+    fn a_dead_tty_read_ends_try_read_with_an_error() {
+        let (input, peer) = UnixStream::pair().unwrap();
+        drop(peer);
+        assert_eq!(try_read_error(input.into()), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn a_failed_tty_read_ends_try_read_with_that_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut input = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        input.write_all(b"x").unwrap();
+        peer.peek(&mut [0]).unwrap();
+        drop(peer);
+        assert_eq!(try_read_error(input.into()), io::ErrorKind::ConnectionReset);
+    }
+}
