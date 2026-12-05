@@ -1,6 +1,6 @@
 [workspace]
 members = ["xtask/", "crates/*"]
-exclude = ["vendor/reedline", "vendor/tiny_http"]
+exclude = ["vendor/crossterm", "vendor/reedline", "vendor/tiny_http"]
 resolver = "2"
 
 [workspace.lints.clippy]
@@ -155,5 +155,6 @@ toml = "1.1.8"
 # UUID generation
 
 [patch.crates-io]
+crossterm = { path = "vendor/crossterm" }
 reedline = { path = "vendor/reedline" }
 tiny_http = { path = "vendor/tiny_http" }
