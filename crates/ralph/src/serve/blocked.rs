@@ -6,10 +6,12 @@ use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
 use ralph_core::worker::{BlockedContent, WorkerId, BLOCKED_DIR};
 use ralph_server::chat::serve_proto::{
-    encode_frame, BlockedMap, Covered, ServerMsg, Standing, StandingAsk, StandingBlock,
+    blocked_pushes, encode_frame, BlockedMap, Covered, ServerMsg, Standing, StandingAsk,
+    StandingBlock,
 };
 use ralph_server::warn::{warn, warn_if_err};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 fn thread_of(key: &SessionKey) -> Option<ThreadId> {
     match key {
@@ -18,7 +20,22 @@ fn thread_of(key: &SessionKey) -> Option<ThreadId> {
     }
 }
 
-pub(super) fn read_blocked(stores: &[(SessionKey, PathBuf)]) -> BlockedMap {
+pub(super) fn poll_blocked(
+    seen: &mut BlockedMap,
+    draining_since: Option<Instant>,
+    stores: &[(SessionKey, PathBuf)],
+    label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
+) -> Vec<ServerMsg> {
+    if draining_since.is_some() {
+        return Vec::new();
+    }
+    let now = read_blocked(stores);
+    let pushes = blocked_pushes(seen, &now, label_of);
+    *seen = now;
+    pushes
+}
+
+fn read_blocked(stores: &[(SessionKey, PathBuf)]) -> BlockedMap {
     let mut blocked = BlockedMap::new();
     for (key, store) in stores {
         let thread = thread_of(key);
@@ -191,6 +208,24 @@ mod tests {
                 ]
             )
         );
+    }
+
+    #[test]
+    fn a_draining_serve_pushes_no_settled_frame_for_markers_still_on_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let store = root.path().to_path_buf();
+        mark(&store, "w1", &content("r1"));
+        let open = [(SessionKey::Main, store.clone())];
+        let mut seen = BlockedMap::new();
+        let serving = poll_blocked(&mut seen, None, &open, &ThreadLabel::of);
+        assert_eq!(serving.len(), 1);
+        let draining = poll_blocked(&mut seen, Some(Instant::now()), &[], &ThreadLabel::of);
+        let frames: Vec<_> = draining
+            .iter()
+            .map(|frame| serde_json::to_value(frame).unwrap())
+            .collect();
+        assert!(store.join(BLOCKED_DIR).join("w1").exists());
+        assert_eq!(frames, Vec::<serde_json::Value>::new());
     }
 
     #[test]

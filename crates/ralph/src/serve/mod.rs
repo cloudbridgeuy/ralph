@@ -15,7 +15,7 @@ use crate::chat::STORE_ENV;
 use crate::cli::ServeArgs;
 use crate::program_resume::Resumer;
 use crate::signal;
-use blocked::read_blocked;
+use blocked::poll_blocked;
 use clients::Clients;
 use open::{open_session, Sessions};
 use ralph_core::chat_process::SessionKey;
@@ -26,7 +26,7 @@ use ralph_core::serve::{serve_refusal, serve_store_gate};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::memory::Store;
-use ralph_server::chat::serve_proto::{blocked_pushes, BlockedMap};
+use ralph_server::chat::serve_proto::BlockedMap;
 use ralph_server::chat::serve_socket::ServeSocket;
 use ralph_server::chat::session::PeerUid;
 use ralph_server::config::{AppConfig, ChatSection};
@@ -94,13 +94,11 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     loop {
         if polled.elapsed() >= BLOCKED_POLL {
             polled = Instant::now();
-            let now = read_blocked(&host.sessions.stores());
-            blocked_pushes(&seen, &now, &|id| {
+            poll_blocked(&mut seen, draining_since, &host.sessions.stores(), &|id| {
                 label_in(&thread_dir(&config_root(&host.store_dir), id), id)
             })
             .iter()
             .for_each(|push| host.clients.push(push));
-            seen = now;
         }
         if signal::is_terminated() || host.stop.load(Ordering::SeqCst) {
             let since = draining_since.get_or_insert_with(Instant::now);
