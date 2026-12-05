@@ -371,10 +371,18 @@ enum Reattach {
     FellBackToMain,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AfterReconnect {
     Resend,
     NotResent,
+}
+
+fn across_attempts(fell_back: &mut bool, reattach: Reattach) -> Reattach {
+    *fell_back |= reattach == Reattach::FellBackToMain;
+    match fell_back {
+        true => Reattach::FellBackToMain,
+        false => reattach,
+    }
 }
 
 fn after_reconnect(loss: Loss, reattach: Reattach) -> AfterReconnect {
@@ -693,10 +701,7 @@ impl RemoteSession {
             if terminated() {
                 return Ok(None);
             }
-            let read = {
-                let wire = &mut *lock(&self.stream);
-                next_frame(&mut wire.reader, &mut wire.partial)?
-            };
+            let read = lock(&self.stream).next()?;
             if let Some(msg) = read {
                 return Ok(Some(msg));
             }
@@ -859,13 +864,20 @@ fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
     }
 }
 
-fn reconnect(remote: &RemoteSession) -> Result<Dialed<Reattach>, Box<dyn Error>> {
+type Reconnected = (Reattach, Vec<ServerMsg>);
+
+fn reconnect(remote: &RemoteSession) -> Result<Dialed<Reconnected>, Box<dyn Error>> {
+    let mut fell_back = false;
     dial(&remote.socket, |stop| {
         let Some(wire) = greet(&remote.socket, stop)? else {
             return Ok(None);
         };
-        *lock(&remote.stream) = wire;
-        remote.reattach(stop)
+        lock(&remote.stream).replace(wire);
+        let Some(reattach) = remote.reattach(stop)? else {
+            return Ok(None);
+        };
+        let reattach = across_attempts(&mut fell_back, reattach);
+        Ok(remote.missed(stop)?.map(|missed| (reattach, missed)))
     })
 }
 
@@ -880,23 +892,26 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
         let Some(&seen) = error.downcast_ref::<Loss>() else {
             return Err(error);
         };
-        let reattach = match reconnect(remote)? {
-            Dialed::Up(reattach) => reattach,
+        let (reattach, missed) = match reconnect(remote)? {
+            Dialed::Up(up) => up,
             Dialed::UserQuit => return Ok(Some(Departure::UserQuit)),
             Dialed::Terminated => return Ok(Some(Departure::Restart)),
         };
         let loss = if resent { Loss::Unanswered } else { seen };
-        if after_reconnect(loss, reattach) == AfterReconnect::NotResent {
-            println!(
-                "{}",
-                match loss {
-                    Loss::Unsent => "reconnected, thread not open, not sent",
-                    Loss::Unanswered => "reply lost, not sent again",
-                }
-            );
+        let after = after_reconnect(loss, reattach);
+        println!(
+            "{}",
+            match (after, loss) {
+                (AfterReconnect::Resend, _) => "reconnected",
+                (AfterReconnect::NotResent, Loss::Unsent) =>
+                    "reconnected, thread not open, not sent",
+                (AfterReconnect::NotResent, Loss::Unanswered) => "reply lost, not sent again",
+            }
+        );
+        remote.report(&missed);
+        if after == AfterReconnect::NotResent {
             return Ok(None);
         }
-        println!("reconnected");
         resent = true;
     }
 }
@@ -958,6 +973,7 @@ pub(super) fn run(
     Ok(departure)
 }
 
+mod catch_up;
 mod close;
 mod idle;
 mod permission;

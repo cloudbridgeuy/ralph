@@ -27,11 +27,11 @@ Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md).
 
 ## Protocol
 
-One JSON frame per line: `{"v":4,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
+One JSON frame per line: `{"v":5,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
 
 | Client body | Reply |
 |---|---|
-| `{"type":"hello","proto":4}` (must be first) | `{"type":"hello","proto":4}` |
+| `{"type":"hello","proto":5}` (must be first) | `{"type":"hello","proto":5}` |
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"thread","op":"pull\|park\|revive\|drop","name":"n"}` | `{"type":"done","message":"..."}` |
 | `{"type":"thread","op":"merge","name":"n","view":false}` | `done` |
@@ -43,6 +43,7 @@ One JSON frame per line: `{"v":4,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYT
 | `{"type":"cancel","thread":null\|"name"}` | `{"type":"done","message":"cancelled <key>"}` |
 | `{"type":"answer","thread":null\|"name","worker":"id","request":"per_1","option":"once"}` | `{"type":"done","message":"Answered the permission request of worker <id>."}` or `error` with the host refusal |
 | `{"type":"status","thread":null\|"name"}` | `{"type":"status","report":{"state":"Idle","msg":null},"unread":0,"blocked":["id"],"turns":0}` |
+| `{"type":"standing"}` | `{"type":"standing","covered":[{"thread","label"}],"blocked":[{"thread","worker","content"}],"asks":[{"thread","content"}]}` or `error` |
 | `{"type":"send_it","thread":null\|"name","command":{...},"width":80}` | `screen`, or a run: `notice`, `ask`, `alert` and `turn` frames, then one `screen` |
 | `{"type":"reply","answer":{"line":"y"\|null}\|{"edited":{"Ok":null}\|{"Err":"msg"}}}` | none; answers the open `ask` |
 | `{"type":"shutdown"}` after hello | none; `serve` stops |
@@ -56,7 +57,7 @@ Every reply carries the request `id`. A failure replies `{"type":"error","messag
 | Error | Connection |
 |---|---|
 | frame before `hello`, bad frame, wrong `v`, `hello` with another `proto` | closed |
-| session busy, session not open, session not running a turn (`cancel`), draining, invalid thread name, a failed thread op, a refused answer | stays open |
+| session busy, session not open, session not running a turn (`cancel`), draining, invalid thread name, a failed thread op, a refused answer, an oversize `standing` reply | stays open |
 
 ## Schedule question
 
@@ -112,7 +113,7 @@ Served:
 - Inbox alerts: the sound and the notification of [Inbox alerts](../guide/ralph-chat.md#worker-inbox), with the same focus check and the idle terminal state. The client reads the `[chat] inbox_alert_*` keys from its own config and obeys `--no-inbox-sound` and `--no-inbox-notification`. If the config does not load, it warns and uses the defaults. The Edit ask opens `[chat] editor` from that config, then `$VISUAL`, `$EDITOR`, then `vi`.
 - Dial: while the socket is missing, refuses connections or closes before the `hello` reply, the client tries again, from 250 ms doubling to 5 s. It prints one waiting notice. Ctrl-C quits and clears the resume record. SIGTERM / SIGHUP quits and keeps it. Any other dial error, an `error` reply to `hello` included, ends the client.
 - Attach: the client sends `status` and prints `<key>: <state>, <n> unread[, blocked: <ids>]`. The terminal status line (OSC) is not sent.
-- Held `@chat` asks: if the client that got an ask is gone, the ask waits with no timeout. A new client prints one `@chat blocked:` line with the token when it attaches. Answer with `/answer @chat <token> allow_once` (or `deny`, `allow_always`). Or type any message: the `Allow?` prompt shows, then `main is busy`. A client that was already attached, a reconnect to main included, sees the ask at its next message. For a thread ask, run `/thread switch <name>` first.
+- Held `@chat` asks: if the client that got an ask is gone, the ask waits with no timeout. A new client prints one `@chat blocked:` line with the token when it attaches. Answer with `/answer @chat <token> allow_once` (or `deny`, `allow_always`). Or type any message: the `Allow?` prompt shows, then `main is busy`. A client that was already attached sees the ask at its next message, and after a reconnect if it had not read it. For a thread ask, run `/thread switch <name>` first.
 
 - `/send-it ...`: one `send_it` frame, see [/send-it](../context/ralph-serve.md#send-it). A question is answered at the prompt. Ctrl-C during a run cancels it.
 
@@ -125,7 +126,7 @@ Errors:
 
 Reconnect:
 
-At the idle prompt a drop shows at once: the client prints `ralph serve closed the connection. The next command reconnects.` one time. It does not reconnect before you send a line that needs serve. Then the client waits as for the first dial, sends `hello`, and for a thread sends `switch` and `status`. If the thread is not open, it sends `main`, stays on main and says that `/thread open <T>` opens it. It never opens a thread itself. Ctrl-C while it waits quits and clears the resume record. SIGTERM / SIGHUP quits and keeps it.
+At the idle prompt a drop shows at once: the client prints `ralph serve closed the connection. The next command reconnects.` one time. It does not reconnect before you send a line that needs serve. Then the client waits as for the first dial, sends `hello`, and for a thread sends `switch` and `status`. If the thread is not open, it sends `main`, stays on main and says that `/thread open <T>` opens it. It never opens a thread itself. Last it sends `standing` and, after the line from the table below, prints what it missed: each worker block or held `@chat` ask that is new or changed since the last one it read, and `permission settled` for a worker block that is gone from an open session. It does not repeat a block it already read, gives no line for a `@chat` ask that is gone, and says nothing about a thread that is not open. A held ask of your own session can print twice, here and at the prompt of a refused send. If the list does not fit in one frame, it prints `Could not list missed blocks: ...`. Ctrl-C while it waits quits and clears the resume record. SIGTERM / SIGHUP quits and keeps it.
 
 | Drop | Attachment | The line | Printed |
 |---|---|---|---|

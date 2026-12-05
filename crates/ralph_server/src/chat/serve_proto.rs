@@ -1,4 +1,5 @@
 use crate::chat::send_it::Screen;
+use ralph_core::chat_answer::CHAT_TARGET;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::{decode_line, encode_line, MAX_FRAME_BYTES};
@@ -10,7 +11,7 @@ use ralph_core::program_status::{report_for, Phase, Report};
 use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::stream::blocks::{OutputBlock, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
-use ralph_core::worker::{BlockedContent, Report as InboxReport};
+use ralph_core::worker::{BlockedContent, Report as InboxReport, WorkerId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,7 +22,7 @@ mod stage;
 
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -142,6 +143,33 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         form: StageForm,
     },
+    Standing,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Standing {
+    pub covered: Vec<Covered>,
+    pub blocked: Vec<StandingBlock>,
+    pub asks: Vec<StandingAsk>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Covered {
+    pub thread: Option<ThreadId>,
+    pub label: Option<ThreadLabel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingBlock {
+    pub thread: Option<ThreadId>,
+    pub worker: WorkerId,
+    pub content: BlockedContent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingAsk {
+    pub thread: Option<ThreadId>,
+    pub content: BlockedContent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +290,7 @@ pub enum ServerMsg {
     Stage {
         reply: StageReply,
     },
+    Standing(Standing),
 }
 
 pub fn inbox_frame(key: &SessionKey, report: InboxReport, unread: usize) -> ServerMsg {
@@ -425,6 +454,51 @@ pub fn blocked_pushes(
         .filter(|key| !now.contains_key(*key))
         .map(|key| push(key, None));
     raised.chain(settled).collect()
+}
+
+pub fn catch_up(heard: &BlockedMap, standing: &Standing) -> Vec<ServerMsg> {
+    let label_of = |id: &ThreadId| {
+        standing
+            .covered
+            .iter()
+            .find(|session| session.thread.as_ref() == Some(id))
+            .and_then(|session| session.label.clone())
+            .unwrap_or_else(|| ThreadLabel::of(id))
+    };
+    let covered = |thread: &Option<ThreadId>| {
+        standing
+            .covered
+            .iter()
+            .any(|session| session.thread == *thread)
+    };
+    let prev: BlockedMap = heard
+        .iter()
+        .filter(|((thread, worker), _)| worker != CHAT_TARGET && covered(thread))
+        .map(|(key, content)| (key.clone(), content.clone()))
+        .collect();
+    let now: BlockedMap = standing
+        .blocked
+        .iter()
+        .map(|block| {
+            let key = (block.thread.clone(), block.worker.to_string());
+            (key, block.content.clone())
+        })
+        .collect();
+    let asks = standing
+        .asks
+        .iter()
+        .filter(|ask| {
+            heard.get(&(ask.thread.clone(), CHAT_TARGET.to_string())) != Some(&ask.content)
+        })
+        .map(|ask| ServerMsg::Blocked {
+            thread: ask.thread.clone(),
+            label: ask.thread.as_ref().map(label_of),
+            worker: CHAT_TARGET.to_string(),
+            content: Some(ask.content.clone()),
+        });
+    let mut frames = blocked_pushes(&prev, &now, &label_of);
+    frames.extend(asks);
+    frames
 }
 
 pub fn status_frame(status: &Status, turns: u64) -> ServerMsg {

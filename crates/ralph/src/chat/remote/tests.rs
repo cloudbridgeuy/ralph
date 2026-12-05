@@ -861,3 +861,13 @@ fn read_prompt_until_keeps_a_read_error_without_hangup() {
     .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
 }
+
+#[test]
+fn a_fallback_to_main_survives_a_retried_reconnect() {
+    let mut fell_back = false;
+    across_attempts(&mut fell_back, Reattach::FellBackToMain);
+    assert_eq!(
+        across_attempts(&mut fell_back, Reattach::Restored),
+        Reattach::FellBackToMain
+    );
+}
