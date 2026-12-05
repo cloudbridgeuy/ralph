@@ -23,8 +23,13 @@ impl RemoteSession {
         }
     }
 
-    pub(super) fn first_catch_up(&self, _stop: impl Fn() -> bool) -> Vec<ServerMsg> {
-        Vec::new()
+    pub(super) fn first_catch_up(&self, stop: impl Fn() -> bool) -> Vec<ServerMsg> {
+        match self.missed(stop) {
+            Ok(missed) => missed.unwrap_or_default(),
+            Err(error) => vec![ServerMsg::Notice {
+                text: format!("Could not list missed blocks: {error}"),
+            }],
+        }
     }
 
     pub(super) fn report(&self, missed: &[ServerMsg]) {
