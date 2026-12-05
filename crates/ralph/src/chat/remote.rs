@@ -324,6 +324,7 @@ fn read_prompt_until<T>(
         }
         match read() {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) if terminated() => return Ok(None),
             outcome => return outcome.map(Some),
         }
     }
