@@ -12,7 +12,6 @@ use ralph_core::worker::{
     activity_path, blocked_path, branch_name, decode_spawn_record, decode_status, decode_statuses,
     pending_requests, sent_path, spawn_record_path, status_path, unreported_path, waiting_path,
     workers_log_path, worktree_for_branch, ActivityMark, HarnessId, Report, StatusLine, Ticket,
-    TicketKeys,
 };
 use ralph_core::worker_costs::args::CostsArgs;
 use ralph_core::worker_costs::views::{costs_by_view, Inputs};
@@ -30,7 +29,7 @@ use ralph_server::snapshot::{base_with, stdout_of, ORIGIN_HEAD_ARGS};
 use ralph_server::tool_path::tool_command;
 use ralph_server::workers::{exit_scope, running_workers};
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::Stdio;
 use termimad::crossterm::style::Attribute;
@@ -364,7 +363,7 @@ pub(super) fn shown(view: &View, display: &Display) -> String {
     }
 }
 
-pub(super) fn costs(ctx: &LocalRoute, args: CostsArgs, out: &mut dyn Write) {
+pub(super) fn costs(ctx: &LocalRoute, args: CostsArgs, out: &mut dyn Write) -> io::Result<()> {
     let (display, prices, tickets, store) = (ctx.display, ctx.prices, ctx.tickets, ctx.store);
     let provider = provider(ProviderId::Anthropic);
     let pricing = Pricing {
@@ -376,7 +375,8 @@ pub(super) fn costs(ctx: &LocalRoute, args: CostsArgs, out: &mut dyn Write) {
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let since = window_start(&chrono::Local::now(), args.window);
     match (usage, workers) {
-        (Ok(usage), Ok(workers)) => print!(
+        (Ok(usage), Ok(workers)) => write!(
+            out,
             "{}",
             render_markdown(
                 &display.ctx,
@@ -393,12 +393,12 @@ pub(super) fn costs(ctx: &LocalRoute, args: CostsArgs, out: &mut dyn Write) {
                 &table_theme(display.theme)
             )
         ),
-        (Err(error), _) => println!("Could not read the usage record: {error}"),
-        (_, Err(error)) => println!("Could not read the workers record: {error}"),
+        (Err(error), _) => writeln!(out, "Could not read the usage record: {error}"),
+        (_, Err(error)) => writeln!(out, "Could not read the workers record: {error}"),
     }
 }
 
-pub(super) fn run(ctx: &LocalRoute, id: Option<&str>, out: &mut dyn Write) {
+pub(super) fn run(ctx: &LocalRoute, id: Option<&str>, out: &mut dyn Write) -> io::Result<()> {
     let (monitor, display, remote) = (ctx.monitor, ctx.display, ctx.remote);
     let running = running_workers(&monitor.store_dir);
     let facts = facts(monitor);
@@ -409,24 +409,22 @@ pub(super) fn run(ctx: &LocalRoute, id: Option<&str>, out: &mut dyn Write) {
             .iter()
             .map(|entry| listed_row(monitor, entry, &facts, remote))
             .collect();
-        print!(
+        return write!(
+            out,
             "{}",
             shown(
                 &workers_view(&rows, now, width, facts.workers.view, display.color),
                 display
             )
         );
-        return;
     };
     let Some(entry) = running.iter().find(|entry| entry.id() == id) else {
-        println!("{}", not_live(id));
-        return;
+        return writeln!(out, "{}", not_live(id));
     };
     let Some(worker) = entry.worker() else {
         let rows = [listed_row(monitor, entry, &facts, remote)];
         let view = workers_view(&rows, now, width, facts.workers.view, display.color);
-        print!("{}", shown(&view, display));
-        return;
+        return write!(out, "{}", shown(&view, display));
     };
     let history = status_history(&monitor.store_dir, id);
     let ticket = spawn_ticket(&monitor.store_dir, id);
@@ -447,7 +445,7 @@ pub(super) fn run(ctx: &LocalRoute, id: Option<&str>, out: &mut dyn Write) {
             .and_then(|mut reports| reports.remove(id))
             .unwrap_or_default(),
     };
-    println!("{}", detail_view(&detail, now, width));
+    writeln!(out, "{}", detail_view(&detail, now, width))
 }
 
 #[cfg(test)]

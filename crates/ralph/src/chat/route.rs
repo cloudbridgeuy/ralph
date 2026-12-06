@@ -173,9 +173,9 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         ),
         Route::Diff(DiffArgs::Usage(usage)) => writeln!(out, "{usage}")?,
         Route::Diff(DiffArgs::UnclosedQuote) => writeln!(out, "{UNCLOSED_DIFF_QUOTE}")?,
-        Route::Workers(id) => workers::run(ctx, id.as_deref(), out),
-        Route::Direct(direct) => direct::run(direct, ctx, out),
-        Route::WorkerCosts(args) => workers::costs(ctx, args, out),
+        Route::Workers(id) => workers::run(ctx, id.as_deref(), out)?,
+        Route::Direct(direct) => direct::run(direct, ctx, out)?,
+        Route::WorkerCosts(args) => workers::costs(ctx, args, out)?,
         Route::Answer(answer) => {
             let message = answer.and_then(|answer| {
                 let target = AnswerTarget::parse(&answer.worker).map_err(|e| e.to_string())?;
@@ -197,7 +197,7 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
             writeln!(out, "{}", message.unwrap_or_else(|error| error))?;
         }
         Route::Help => write!(out, "{}", help_with_store((ctx.columns)(), ctx.store))?,
-        Route::Config => config::print(ctx.config, out),
+        Route::Config => config::print(ctx.config, out)?,
         Route::View(args) => view::run(&args, ctx.display, ctx.view_host),
         Route::Rerender(n) => rerender::run(&n, ctx.store, ctx.reply_display, ctx.resize),
         Route::History(call) => {
@@ -377,7 +377,6 @@ mod tests {
 
     #[test]
     fn local_answer_routes_to_the_worker_handoff() {
-        use ralph_core::chat_status::{route_input, EmptySubmit};
         let dir = tempfile::tempdir().unwrap();
         with_ctx(dir.path(), |ctx| local_answer(ctx, dir.path()));
     }

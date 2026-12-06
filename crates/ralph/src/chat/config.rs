@@ -4,7 +4,7 @@ use crate::config::{config_view, effective_now, env_settings, ConfigSnapshot, Or
 use ralph_core::chat_draft::editor_argv;
 use ralph_server::config::ChatSection;
 use ralph_server::paths::RALPH_CONFIG_DIR_ENV;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
 use toml::Value;
 
@@ -106,10 +106,10 @@ pub(super) fn chat_env() -> Vec<Setting> {
     env_settings(&CHAT_ENV, |name| std::env::var(name).ok())
 }
 
-pub(super) fn print(snapshot: &ConfigSnapshot, out: &mut dyn Write) {
+pub(super) fn print(snapshot: &ConfigSnapshot, out: &mut dyn Write) -> io::Result<()> {
     let now = effective_now(&snapshot.global.path, &snapshot.store_file.path);
     let changed = now != snapshot.effective;
-    print!("{}", config_view(&snapshot.rechecked(), changed));
+    write!(out, "{}", config_view(&snapshot.rechecked(), changed))
 }
 
 #[cfg(test)]
