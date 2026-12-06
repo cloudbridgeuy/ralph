@@ -135,6 +135,16 @@ pub fn ignored_extras(config: &AppConfig, harness: MemoryHarness) -> Vec<String>
     .collect()
 }
 
+impl AppConfig {
+    pub fn nap_harness(&self) -> &str {
+        &self.nap.harness
+    }
+
+    pub fn tag_harness(&self) -> &str {
+        &self.tag.harness
+    }
+}
+
 pub fn memory_pass_notes(config: &AppConfig) -> Vec<String> {
     [
         ("nap", &config.nap.harness, "nap"),
@@ -298,5 +308,48 @@ mod tests {
     #[test]
     fn an_agy_tag_with_the_inherited_model_uses_the_agy_default() {
         assert!(parse("[tag]\nharness = 'agy'").is_ok());
+    }
+
+    const AGY_ONLY: &str = "[chat]\nharness = 'agy'";
+
+    #[test]
+    fn an_unset_nap_and_tag_harness_follow_an_agy_chat() {
+        let config = parse(AGY_ONLY).unwrap();
+        assert_eq!((config.nap_harness(), config.tag_harness()), ("agy", "agy"));
+    }
+
+    #[test]
+    fn an_explicit_claude_tag_harness_wins_over_an_agy_chat() {
+        let config = parse(&format!("{AGY_ONLY}\n[tag]\nharness = 'claude'")).unwrap();
+        assert_eq!(
+            (config.nap_harness(), config.tag_harness()),
+            ("agy", "claude")
+        );
+    }
+
+    #[test]
+    fn a_claude_chat_keeps_haiku_for_nap_and_tag() {
+        let config = AppConfig::new();
+        assert_eq!(
+            (config.nap_harness(), config.tag_harness()),
+            ("claude", "claude")
+        );
+        assert_eq!(
+            (&*config.nap.model, &*config.tag.model),
+            ("haiku", ralph_core::chat_memory::TAG_MODEL)
+        );
+    }
+
+    #[test]
+    fn a_pass_that_follows_an_agy_chat_gets_one_note() {
+        let notes = memory_pass_notes(&parse(AGY_ONLY).unwrap());
+        assert_eq!(
+            notes,
+            ["nap and tag follow chat.harness agy; set harness = \"claude\" in [nap] or [tag] to keep claude"]
+        );
+        let tag_only = parse(&format!("{AGY_ONLY}\n[nap]\nharness = 'claude'")).unwrap();
+        assert_eq!(memory_pass_notes(&tag_only).len(), 1);
+        let pinned = format!("{AGY_ONLY}\n[nap]\nharness = 'claude'\n[tag]\nharness = 'claude'");
+        assert!(memory_pass_notes(&parse(&pinned).unwrap()).is_empty());
     }
 }

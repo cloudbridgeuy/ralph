@@ -846,11 +846,11 @@ fn chat_pill_style_keys_default_off_and_can_be_enabled() {
 fn memory_defaults_and_validation() {
     let config = AppConfig::new();
     assert_eq!(
-        (&*config.nap.harness, &*config.nap.model),
+        (config.nap_harness(), &*config.nap.model),
         ("claude", "haiku")
     );
     assert_eq!(
-        (&*config.tag.harness, &*config.tag.model),
+        (config.tag_harness(), &*config.tag.model),
         ("claude", ralph_core::chat_memory::TAG_MODEL)
     );
     for text in [
