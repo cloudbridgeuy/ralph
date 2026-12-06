@@ -1,6 +1,6 @@
 use crate::cli::{ChatNapArgs, ChatTagArgs};
 use crate::{chat, highlight, signal, stream_processor, turn_sink};
-use ralph_core::chat_backend::CLAUDE;
+use ralph_core::chat_backend::{MemoryHarness, CLAUDE};
 use ralph_server::backoff;
 use ralph_server::invoke;
 use ralph_server::subprocess;
@@ -92,7 +92,7 @@ fn tag_call(
         MemoryLaunch::OneShot(invocation) => {
             let run =
                 run_memory_command(command, invocation, batch, curator).map_err(|e| e.message)?;
-            memory_tag_reply(&run, command.codex_model.is_some(), signal::is_terminated())
+            memory_tag_reply(&run, command.is_codex(), signal::is_terminated())
         }
         MemoryLaunch::Session(session) => {
             run_agy_pass(&command.prompt(batch), curator, session, |shot| {
@@ -136,7 +136,8 @@ struct CuratorRows {
     run: Option<String>,
     store: String,
     at: String,
-    codex_model: Option<String>,
+    harness: MemoryHarness,
+    model: Option<String>,
 }
 
 fn curator_rows(
@@ -145,8 +146,11 @@ fn curator_rows(
 ) -> Vec<ralph_core::chat_memory::LedgerRow> {
     let costs = &done.stream_result.costs;
     let mut metadata = done.stream_result.metadata.clone();
-    let caps = if let Some(model) = &rows.codex_model {
-        metadata.model.get_or_insert_with(|| model.clone());
+    let codex = rows.harness == MemoryHarness::Codex;
+    let caps = if codex {
+        if let Some(model) = &rows.model {
+            metadata.model.get_or_insert_with(|| model.clone());
+        }
         ralph_core::chat_backend::Caps {
             harness: "codex",
             cost: ralph_core::worker::Support::None,
@@ -163,7 +167,7 @@ fn curator_rows(
         &caps,
     )
     .map(|row| {
-        if rows.codex_model.is_some() {
+        if codex {
             row.with_per_thread_usage()
         } else {
             row
@@ -189,7 +193,8 @@ pub(crate) fn run_curator(prompt: &str, curator: &Curator) -> Result<String, Str
 
 struct MemoryCommand {
     launch: MemoryLaunch,
-    codex_model: Option<String>,
+    harness: MemoryHarness,
+    model: Option<String>,
     instructions: Option<String>,
     _workdir: Option<tempfile::TempDir>,
 }
@@ -200,11 +205,15 @@ enum MemoryLaunch {
 }
 
 struct AgySession {
-    model: String,
+    model: Option<String>,
     workdir: tempfile::TempDir,
 }
 
 impl MemoryCommand {
+    fn is_codex(&self) -> bool {
+        self.harness == MemoryHarness::Codex
+    }
+
     fn prompt(&self, prompt: &str) -> String {
         match &self.instructions {
             Some(instructions) => format!("{instructions}\n\n{prompt}"),
@@ -219,30 +228,30 @@ fn memory_command(
     instructions: &str,
     claude: impl FnOnce() -> subprocess::Invocation,
 ) -> Result<MemoryCommand, Box<dyn std::error::Error>> {
-    use ralph_core::chat_backend::MemoryHarness;
     let harness = MemoryHarness::parse(harness)
         .ok_or_else(|| format!("unknown memory harness {harness:?}: use claude, codex or agy"))?;
     let instructions = (harness.inlines_instructions() && !instructions.is_empty())
         .then(|| instructions.to_string());
-    let (launch, codex_model, workdir) = match harness {
-        MemoryHarness::Claude => (MemoryLaunch::OneShot(claude()), None, None),
+    let model = ralph_core::chat_backend::harness_model(harness, model).map(str::to_string);
+    let (launch, workdir) = match harness {
+        MemoryHarness::Claude => (MemoryLaunch::OneShot(claude()), None),
         MemoryHarness::Codex => {
             let dir = tempfile::tempdir()?;
-            let invocation = invoke::build_codex_memory_command(model, dir.path());
-            let launch = MemoryLaunch::OneShot(invocation);
-            (launch, Some(model.to_string()), Some(dir))
+            let invocation = invoke::build_codex_memory_command(model.as_deref(), dir.path());
+            (MemoryLaunch::OneShot(invocation), Some(dir))
         }
         MemoryHarness::Agy => {
             let session = AgySession {
-                model: model.to_string(),
+                model: model.clone(),
                 workdir: tempfile::tempdir()?,
             };
-            (MemoryLaunch::Session(session), None, None)
+            (MemoryLaunch::Session(session), None)
         }
     };
     Ok(MemoryCommand {
         launch,
-        codex_model,
+        harness,
+        model,
         instructions,
         _workdir: workdir,
     })
@@ -380,7 +389,7 @@ fn run_agy_curator<T>(
     let shot = ralph_server::run_agy_one_shot(&ralph_server::OneShotRequest {
         cwd: session.workdir.path(),
         prompt,
-        model: Some(&session.model),
+        model: session.model.as_deref(),
         effort: None,
         timeout: std::time::Duration::from_secs(curator.timeout),
     })
@@ -391,7 +400,8 @@ fn run_agy_curator<T>(
             run: curator.run.clone(),
             store: ralph_server::workers::usage_store(curator.store),
             at: chrono::Utc::now().to_rfc3339(),
-            codex_model: None,
+            harness: MemoryHarness::Agy,
+            model: session.model.clone(),
         };
         match agy_curator_rows(&rows, &shot.model, raw) {
             Ok(rows) => warn_if_err(
@@ -437,7 +447,7 @@ fn run_memory_command(
                                 interrupt: None,
                                 stdin: Some(stdin.clone()),
                             },
-                            command.codex_model.is_some(),
+                            command.is_codex(),
                         )
                     }),
             )
@@ -450,7 +460,8 @@ fn run_memory_command(
             run: curator.run.clone(),
             store: ralph_server::workers::usage_store(curator.store),
             at: chrono::Utc::now().to_rfc3339(),
-            codex_model: command.codex_model.clone(),
+            harness: command.harness,
+            model: command.model.clone(),
         };
         warn_if_err(
             ralph_server::ledger::record_all(
@@ -466,7 +477,7 @@ fn run_memory_command(
         exit: e.partial_result().map(|partial| partial.exit_code),
         message: e.to_string(),
     })?;
-    if command.codex_model.is_some() && result.exit_code != 0 {
+    if command.is_codex() && result.exit_code != 0 {
         return Err(ralph_core::chat_memory::CuratorError {
             message: if result.stderr.is_empty() {
                 format!("codex exited with status {}", result.exit_code)

@@ -41,7 +41,8 @@ fn curator_row_values(
         run: Some("run-1".into()),
         store: "/store".into(),
         at: "t".into(),
-        codex_model: None,
+        harness: MemoryHarness::Claude,
+        model: None,
     };
     subprocess::recorded(outcome)
         .map(|done| curator_rows(&curator, done))
@@ -100,7 +101,8 @@ fn codex_curator_rows_preserve_model_and_do_not_invent_cost() {
             run: None,
             store: "/store".into(),
             at: "t".into(),
-            codex_model: Some(model.into()),
+            harness: MemoryHarness::Codex,
+            model: Some(model.into()),
         };
         let value = serde_json::to_value(&curator_rows(&rows, done)[0]).unwrap();
         assert_eq!(value["harness"], "codex");
@@ -174,7 +176,8 @@ fn curator_rows_agy_has_harness_agy_and_no_cost() {
         run: Some("run-1".into()),
         store: "/store".into(),
         at: "t".into(),
-        codex_model: None,
+        harness: MemoryHarness::Agy,
+        model: None,
     };
     let raw = ralph_core::worker::AgyUsage {
         total: 120,
@@ -200,7 +203,8 @@ fn agy_curator_rows_skip_empty_usage() {
         run: None,
         store: "/store".into(),
         at: "t".into(),
-        codex_model: None,
+        harness: MemoryHarness::Agy,
+        model: None,
     };
     let raw = ralph_core::worker::AgyUsage {
         total: 0,

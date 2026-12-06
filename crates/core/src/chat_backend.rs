@@ -40,8 +40,9 @@ pub enum MemorySlot {
     Unknown,
 }
 
-pub fn harness_model(_harness: MemoryHarness, model: &str) -> Option<&str> {
-    Some(model)
+pub fn harness_model(harness: MemoryHarness, model: &str) -> Option<&str> {
+    let claude_name = crate::chat_thread_model::validate_thread_model(model).is_ok();
+    (harness == MemoryHarness::Claude || !claude_name).then_some(model)
 }
 
 pub fn memory_slot(name: &str) -> MemorySlot {
@@ -77,10 +78,6 @@ impl MemoryHarness {
     }
 
     pub fn inlines_instructions(self) -> bool {
-        matches!(self, Self::Codex | Self::Agy)
-    }
-
-    pub fn needs_explicit_model(self) -> bool {
         matches!(self, Self::Codex | Self::Agy)
     }
 }
@@ -153,12 +150,11 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_keeps_instructions_out_of_the_prompt_and_default_model() {
+    fn only_claude_keeps_instructions_out_of_the_prompt() {
         for harness in [MemoryHarness::Codex, MemoryHarness::Agy] {
-            assert!(harness.inlines_instructions() && harness.needs_explicit_model());
+            assert!(harness.inlines_instructions());
         }
-        let claude = MemoryHarness::Claude;
-        assert!(!claude.inlines_instructions() && !claude.needs_explicit_model());
+        assert!(!MemoryHarness::Claude.inlines_instructions());
     }
 
     #[test]

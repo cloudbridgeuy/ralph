@@ -110,7 +110,7 @@ pub fn prompt_stdin(prompt: &str) -> String {
     strip_controls(prompt).into_owned()
 }
 
-pub fn build_codex_memory_command(model: &str, workdir: &Path) -> Invocation {
+pub fn build_codex_memory_command(model: Option<&str>, workdir: &Path) -> Invocation {
     let mut args: Vec<OsString> = [
         "exec",
         "--json",
@@ -124,10 +124,11 @@ pub fn build_codex_memory_command(model: &str, workdir: &Path) -> Invocation {
     .map(OsString::from)
     .into();
     args.push(workdir.into());
+    if let Some(model) = model {
+        args.extend(["--model", model].map(OsString::from));
+    }
     args.extend(
         [
-            "--model",
-            model,
             "--disable",
             "shell_tool",
             "--disable",
@@ -312,7 +313,10 @@ mod tests {
 
     #[test]
     fn codex_memory_command_is_isolated() {
-        let cmd = line(build_codex_memory_command("model-x", Path::new("/tmp/a b")));
+        let cmd = line(build_codex_memory_command(
+            Some("model-x"),
+            Path::new("/tmp/a b"),
+        ));
         assert_eq!(
             cmd,
             r#"codex exec --json --sandbox read-only --ephemeral --ignore-user-config --skip-git-repo-check -C /tmp/a b --model model-x --disable shell_tool --disable apps --disable multi_agent -c web_search="disabled" -"#
@@ -328,7 +332,7 @@ mod tests {
             (build_memory_command(hostile, home, None), "claude"),
             (build_tag_command(hostile, hostile, home, None), "claude"),
             (
-                build_codex_memory_command(hostile, Path::new(hostile)),
+                build_codex_memory_command(Some(hostile), Path::new(hostile)),
                 "codex",
             ),
         ] {

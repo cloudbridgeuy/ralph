@@ -50,21 +50,19 @@ pub fn harness_error(chat: &ChatSection) -> Option<String> {
     if claude.is_some() || harness == MemoryHarness::Claude {
         return claude;
     }
-    let Some(model) = chat.agy.model.as_deref() else {
-        return Some("chat.agy.model must be set when chat.harness is agy".to_string());
-    };
-    model_error("chat.agy.model", model)
-        .or_else(|| {
+    let agy_model = chat.agy.model.as_deref().and_then(|model| {
+        model_error("chat.agy.model", model).or_else(|| {
             matches!(model, "haiku" | "claude-haiku-5-5")
                 .then(|| "chat.agy.model must be set to a Gemini model".to_string())
         })
-        .or_else(|| {
-            chat.agy
-                .effort
-                .as_deref()
-                .filter(|effort| effort.is_empty() || effort.chars().any(char::is_whitespace))
-                .map(|_| "chat.agy.effort must be non-empty with no whitespace".to_string())
-        })
+    });
+    agy_model.or_else(|| {
+        chat.agy
+            .effort
+            .as_deref()
+            .filter(|effort| effort.is_empty() || effort.chars().any(char::is_whitespace))
+            .map(|_| "chat.agy.effort must be non-empty with no whitespace".to_string())
+    })
 }
 
 pub fn claude_model_args(chat: &ChatSection, model_args: Vec<String>) -> Vec<String> {
@@ -79,7 +77,7 @@ pub fn claude_model_args(chat: &ChatSection, model_args: Vec<String>) -> Vec<Str
 pub enum ChatModel {
     Claude(Vec<String>),
     Agy {
-        model: String,
+        model: Option<String>,
         effort: Option<String>,
     },
 }
@@ -104,12 +102,8 @@ pub fn resolve_chat_model(
                 "--model {model} is a claude model; chat.harness is agy, so use a Gemini model"
             ))
         }
-        Some(model) => model.to_string(),
-        None => chat
-            .agy
-            .model
-            .clone()
-            .ok_or_else(|| "chat.agy.model must be set when chat.harness is agy".to_string())?,
+        Some(model) => Some(model.to_string()),
+        None => chat.agy.model.clone(),
     };
     Ok(ChatModel::Agy {
         model,
@@ -240,7 +234,7 @@ mod tests {
     fn agy_harness_takes_the_cli_model_before_the_configured_one() {
         let config = parse(AGY_CHAT).unwrap();
         let agy = |model: &str| ChatModel::Agy {
-            model: model.to_string(),
+            model: Some(model.to_string()),
             effort: Some("high".to_string()),
         };
         assert_eq!(

@@ -731,15 +731,6 @@ impl AppConfig {
                 Some(format!(
                     "{name}.model must be nonempty and must not start with an option"
                 ))
-            } else if parsed.is_some_and(MemoryHarness::needs_explicit_model)
-                && matches!(model.as_str(), "haiku" | "claude-haiku-5-5")
-            {
-                let kind = if parsed == Some(MemoryHarness::Agy) {
-                    "Gemini"
-                } else {
-                    "Codex"
-                };
-                Some(format!("{name}.model must be set to a {kind} model"))
             } else {
                 None
             };
