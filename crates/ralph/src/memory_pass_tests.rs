@@ -320,3 +320,22 @@ fn a_cursor_curator_row_names_cursor_and_the_pass() {
         assert_eq!(value["run"], "run-1");
     }
 }
+
+#[test]
+fn a_cursor_pass_that_hangs_reports_a_timeout() {
+    let store = tempfile::tempdir().unwrap();
+    let curator = Curator {
+        kind: ralph_core::chat_memory::CallSite::Nap,
+        store: store.path(),
+        run: None,
+        timeout: 1,
+    };
+    let mut command = memory_command("cursor", "haiku", "", claude_invocation).unwrap();
+    command.launch = MemoryLaunch::OneShot(subprocess::Invocation {
+        program: "sleep",
+        args: vec!["30".into()],
+        env: Vec::new(),
+    });
+    let error = run_curator_with_command("p", &curator, &command).unwrap_err();
+    assert!(error.timed_out, "{}", error.message);
+}

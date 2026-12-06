@@ -2,6 +2,7 @@ use super::transcript_usage::ModelUsage;
 use super::verify::CheckResult;
 use super::{Action, ThreadSignal, TurnEnd, REPORT_REMINDER, SERVER_NAME};
 use crate::chat_memory::{worker_usage_record, CallReply, CallSite, LedgerRow};
+use crate::stream::blocks::StreamProcessorResult;
 use crate::stream::result_is_error;
 use crate::wire::usage::{CacheTier, CacheWrite, Usage};
 use crate::worker_costs::long_prompt_call;
@@ -237,6 +238,29 @@ pub fn print_shot(lines: &[String], model: &str) -> PrintShot {
         }
     }
     shot
+}
+
+pub struct PrintStream {
+    model: String,
+    lines: Vec<String>,
+}
+
+impl PrintStream {
+    pub fn new(model: &str) -> Self {
+        Self {
+            model: model.to_string(),
+            lines: Vec::new(),
+        }
+    }
+
+    pub fn observe(&mut self, line: &str) {
+        self.lines.push(line.to_string());
+    }
+
+    pub fn finish(self) -> (StreamProcessorResult, Option<String>) {
+        let _ = self.model;
+        (StreamProcessorResult::default(), None)
+    }
 }
 
 pub fn memory_print_args(workspace: &Path, model: &str) -> Vec<String> {

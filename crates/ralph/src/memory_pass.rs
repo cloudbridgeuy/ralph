@@ -226,6 +226,17 @@ impl MemoryCommand {
         self.harness == MemoryHarness::Codex
     }
 
+    fn stream(&self) -> Option<ralph_core::worker::OneShotStream> {
+        use ralph_core::worker::{print_model, ExecStream, OneShotStream, PrintStream};
+        match self.harness {
+            MemoryHarness::Codex => Some(OneShotStream::Codex(ExecStream::default())),
+            MemoryHarness::Cursor => Some(OneShotStream::Cursor(PrintStream::new(print_model(
+                self.model.as_deref(),
+            )))),
+            MemoryHarness::Claude | MemoryHarness::Agy => None,
+        }
+    }
+
     fn prompt(&self, prompt: &str) -> String {
         match &self.instructions {
             Some(instructions) => format!("{instructions}\n\n{prompt}"),
@@ -545,7 +556,7 @@ fn run_memory_command(
                                 interrupt: None,
                                 stdin: Some(stdin.clone()),
                             },
-                            command.is_codex(),
+                            command.stream(),
                         )
                     }),
             )

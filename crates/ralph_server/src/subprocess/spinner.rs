@@ -11,6 +11,7 @@ use ralph_core::stream::blocks::StreamCollector;
 use ralph_core::stream::blocks::{OutputBlock, VerboseToolsConfig};
 use ralph_core::stream::{is_main_assistant_line, result_is_error, ContentBlock, StreamEvent};
 use ralph_core::turn_event::{TurnEvent, TurnSink, Wait};
+use ralph_core::worker::OneShotStream;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Stdio};
@@ -45,14 +46,14 @@ fn drain_stderr(readers: &Readers, captured: &mut String, sink: Option<&dyn Turn
 pub fn invoke_subprocess_with_spinner_config(
     config: &SpinnerSubprocessConfig,
 ) -> Result<StreamingSubprocessResult, SubprocessError> {
-    run_subprocess_with_spinner(config, Display::Shown, false)
+    run_subprocess_with_spinner(config, Display::Shown, None)
 }
 
 pub fn invoke_subprocess_silent(
     config: &SpinnerSubprocessConfig,
-    codex: bool,
+    stream: Option<OneShotStream>,
 ) -> Result<StreamingSubprocessResult, SubprocessError> {
-    run_subprocess_with_spinner(config, Display::Silent, codex)
+    run_subprocess_with_spinner(config, Display::Silent, stream)
 }
 
 pub(super) fn spawn_piped(invocation: &Invocation, stdin: Stdio) -> io::Result<Child> {
@@ -162,7 +163,7 @@ impl Drop for Shown {
 pub struct Pump {
     shown: Option<Shown>,
     collector: StreamCollector,
-    codex: Option<ralph_core::worker::ExecStream>,
+    stream: Option<OneShotStream>,
     last_output_time: Instant,
     pending_tool_count: usize,
     stderr: String,
@@ -184,7 +185,7 @@ impl Pump {
         Pump {
             shown,
             collector,
-            codex: None,
+            stream: None,
             last_output_time: Instant::now(),
             pending_tool_count: 0,
             stderr: String::new(),
@@ -267,8 +268,8 @@ impl Pump {
         }
         match readers.line_rx.recv_timeout(Duration::from_millis(100)) {
             Ok(Ok(line)) => {
-                if let Some(codex) = self.codex.as_mut() {
-                    codex.observe(&line);
+                if let Some(stream) = self.stream.as_mut() {
+                    stream.observe(&line);
                     return Ok(Step::Pending);
                 }
                 if let control @ (ralph_core::worker::ClaudeLine::Permission(_)
@@ -295,8 +296,8 @@ impl Pump {
                 Ok(Step::Pending)
             }
             Ok(Err(e)) => {
-                if let Some(codex) = self.codex.as_mut() {
-                    codex.observe("invalid stdout frame");
+                if let Some(stream) = self.stream.as_mut() {
+                    stream.observe("invalid stdout frame");
                     return Ok(Step::Pending);
                 }
                 self.stop_spinner();
@@ -329,9 +330,9 @@ impl Pump {
         show_stderr: bool,
     ) -> StreamingSubprocessResult {
         self.stop_spinner();
-        if let Some(codex) = self.codex.as_mut() {
+        if let Some(stream) = self.stream.as_mut() {
             for line in readers.line_rx.try_iter() {
-                codex.observe(line.as_deref().unwrap_or("invalid stdout frame"));
+                stream.observe(line.as_deref().unwrap_or("invalid stdout frame"));
             }
         }
         for line in readers.take_queued() {
@@ -346,8 +347,8 @@ impl Pump {
         if let (false, Some(shown)) = (flushed.is_empty(), self.shown.as_mut()) {
             shown.show(flushed);
         }
-        let (stream_result, diagnostic) = match self.codex.take() {
-            Some(codex) => codex.finish(),
+        let (stream_result, diagnostic) = match self.stream.take() {
+            Some(stream) => stream.finish(),
             None => (stream_result, None),
         };
         if let Some(message) = diagnostic.as_ref() {
@@ -395,7 +396,7 @@ fn report_prompt_write(writer: Option<thread::JoinHandle<io::Result<()>>>) {
 fn run_subprocess_with_spinner(
     config: &SpinnerSubprocessConfig,
     display: Display,
-    codex: bool,
+    stream: Option<OneShotStream>,
 ) -> Result<StreamingSubprocessResult, SubprocessError> {
     let stdin = match config.stdin {
         Some(_) => Stdio::piped(),
@@ -410,7 +411,7 @@ fn run_subprocess_with_spinner(
     };
     let mut readers = Readers::start(&mut child)?;
     let mut pump = Pump::start(config, display);
-    pump.codex = codex.then(Default::default);
+    pump.stream = stream;
     let start = Instant::now();
 
     loop {
@@ -548,6 +549,64 @@ mod tests {
             response["response"]["response"]["updatedInput"],
             serde_json::json!({"code":"read"})
         );
+    }
+
+    const CURSOR_OK: &str = r#"{"type":"result","is_error":false,"result":"ok"}"#;
+    const CURSOR_OUTAGE: &str =
+        r#"{"type":"result","is_error":true,"result":"API Error: 529 overloaded"}"#;
+
+    fn cursor_run(
+        script: &str,
+        timeout_secs: u64,
+    ) -> Result<StreamingSubprocessResult, SubprocessError> {
+        let mut config = config(&Arc::new(Recording::default()));
+        config.command.program = "sh";
+        config.command.args = vec!["-c".into(), script.into()];
+        config.timeout_secs = Some(timeout_secs);
+        let stream = ralph_core::worker::PrintStream::new("auto");
+        invoke_subprocess_silent(&config, Some(OneShotStream::Cursor(stream)))
+    }
+
+    #[test]
+    fn a_cursor_outage_result_is_retried_as_an_outage() {
+        let runs = std::cell::Cell::new(0);
+        let last = crate::backoff::retry_on_outage(
+            "test",
+            || {
+                runs.set(runs.get() + 1);
+                let script = if runs.get() == 1 {
+                    format!("echo '{CURSOR_OUTAGE}'")
+                } else {
+                    format!("echo '{CURSOR_OK}'")
+                };
+                crate::backoff::attempt_from(cursor_run(&script, 20))
+            },
+            |_| true,
+        );
+        assert_eq!(runs.get(), 2);
+        let shot = last.unwrap().stream_result.print.unwrap();
+        assert_eq!(shot.text.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn a_cursor_run_that_hangs_times_out() {
+        assert!(matches!(
+            cursor_run("exec sleep 30", 1),
+            Err(SubprocessError::Timeout { .. })
+        ));
+    }
+
+    #[test]
+    fn a_cursor_result_ends_the_run_when_the_output_stays_open() {
+        for script in [
+            format!("echo '{CURSOR_OK}'; sleep 12"),
+            format!("echo '{CURSOR_OK}'; sleep 12 & exit 0"),
+        ] {
+            let start = Instant::now();
+            let done = cursor_run(&script, 20).unwrap();
+            assert_eq!(done.exit_code, 0);
+            assert!(start.elapsed() < Duration::from_secs(8), "{script}");
+        }
     }
 
     #[test]

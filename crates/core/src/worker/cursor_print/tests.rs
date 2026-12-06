@@ -579,3 +579,33 @@ fn a_cursor_reply_after_a_tool_call_or_failure_is_not_ok() {
         .unwrap_err()
         .contains("interrupted"));
 }
+
+fn streamed(lines: &[String]) -> (Option<PrintShot>, Option<String>) {
+    let mut stream = PrintStream::new("auto");
+    for line in lines {
+        stream.observe(line);
+    }
+    let (result, diagnostic) = stream.finish();
+    (result.print, diagnostic)
+}
+
+#[test]
+fn a_finished_print_stream_has_the_shot_and_no_diagnostic() {
+    let tool = r#"{"type":"tool_call","subtype":"started","call_id":"c"}"#;
+    let (shot, diagnostic) = streamed(&memory_lines(&[tool]));
+    assert_eq!(shot, Some(print_shot(&memory_lines(&[tool]), "auto")));
+    assert_eq!(diagnostic, None);
+}
+
+#[test]
+fn a_failed_or_missing_print_result_is_a_diagnostic() {
+    let failed = r#"{"type":"result","is_error":true,"result":"API Error: 529 overloaded"}"#;
+    let (_, diagnostic) = streamed(&[failed.to_string()]);
+    assert_eq!(diagnostic.as_deref(), Some("API Error: 529 overloaded"));
+    let (shot, diagnostic) = streamed(&[]);
+    assert_eq!(shot, Some(PrintShot::default()));
+    assert_eq!(
+        diagnostic.as_deref(),
+        Some("the cursor agent sent no result")
+    );
+}

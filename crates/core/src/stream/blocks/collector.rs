@@ -106,6 +106,7 @@ impl StreamCollector {
                 .iter()
                 .filter(|(line, _)| is_unreadable(line))
                 .count(),
+            print: None,
         };
         (flushed, result)
     }
