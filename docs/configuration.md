@@ -85,7 +85,7 @@ name = "Solarized (dark)"
 
 ### `[nap]` and `[tag]` - Memory models
 
-`[nap]` controls nap summaries and thread merge digests. `[tag]` controls entry tagging. `[nap]` and `[tag]` accept `harness` `"claude"`, `"codex"` or `"agy"` (Google Gemini through `agy acp`, tools blocked). Both default to `"claude"`. Each accepts `model` (default `"haiku"` for nap and `"claude-haiku-5-5"` for tag). Model names must be nonempty and cannot start with an option. Codex and agy require an explicit valid model; inherited Haiku defaults are rejected. Models do not need an entry in the price table. Settings merge per key between global and invoking store config. Invalid config prevents model calls.
+`[nap]` controls nap summaries and thread merge digests. `[tag]` controls entry tagging. `[nap]` and `[tag]` accept `harness` `"claude"`, `"codex"` or `"agy"` (Google Gemini through `agy acp`, tools blocked). Both default to `"claude"`. A worker harness with no one-shot pass (`"cursor"`, `"opencode"`, `"claude-tmux"`) turns that pass off: `ralph config check` and chat start print one note, and untagged entries wait for a supported harness. Any other name is an error. Each accepts `model` (default `"haiku"` for nap and `"claude-haiku-5-5"` for tag). Model names must be nonempty and cannot start with an option. Codex and agy require an explicit valid model; inherited Haiku defaults are rejected. Models do not need an entry in the price table. Settings merge per key between global and invoking store config. Invalid config prevents model calls.
 
 ### `[theme]` - Syntax Highlighting
 

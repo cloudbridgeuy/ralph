@@ -434,7 +434,9 @@ fn execute_chat_nap(args: ChatNapArgs) -> Result<(), Box<dyn std::error::Error>>
         run: args.run.clone(),
         timeout: args.timeout,
     };
-    let command = curator_command(&curator)?;
+    let Some(command) = curator_command(&curator)? else {
+        return Ok(());
+    };
     let store = ralph_server::chat::memory::Store::new(args.store.clone());
     store.nap(args.run.as_deref(), |prompt| {
         run_curator_with_command(prompt, &curator, &command)
@@ -598,7 +600,9 @@ fn curator_rows(
 }
 
 pub(crate) fn run_curator(prompt: &str, curator: &Curator) -> Result<String, String> {
-    let command = curator_command(curator).map_err(|e| e.to_string())?;
+    let command = curator_command(curator)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "nap.harness has no one-shot pass; use claude, codex or agy".to_string())?;
     run_curator_with_command(prompt, curator, &command).map_err(|e| e.message)
 }
 
@@ -663,12 +667,16 @@ fn memory_command(
     })
 }
 
-fn curator_command(curator: &Curator) -> Result<MemoryCommand, Box<dyn std::error::Error>> {
+fn curator_command(curator: &Curator) -> Result<Option<MemoryCommand>, Box<dyn std::error::Error>> {
     let config_file = ralph_core::chat_thread::config_root(curator.store).join("config.toml");
     let config = ralph_server::config::AppConfig::load_layers(
         &ralph_server::config::config_path(),
         Some(&config_file),
     )?;
+    let slot = ralph_core::chat_backend::memory_slot(&config.nap.harness);
+    if slot == ralph_core::chat_backend::MemorySlot::NoSlot {
+        return Ok(None);
+    }
     let home = dirs::home_dir();
     let nap = matches!(curator.kind, ralph_core::chat_memory::CallSite::Nap);
     memory_command(
@@ -695,6 +703,7 @@ fn curator_command(curator: &Curator) -> Result<MemoryCommand, Box<dyn std::erro
             }
         },
     )
+    .map(Some)
 }
 
 fn run_curator_with_command(
