@@ -240,9 +240,12 @@ impl RemoteSession {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::refused_hello;
+    use super::super::tests::{pair_session, refused_hello};
+    use super::super::{handle, Flow};
     use super::*;
-    use std::io;
+    use ralph_core::program_status::{Report, State};
+    use ralph_server::chat::serve_proto::decode_frame;
+    use std::io::{self, BufRead, BufReader, Write};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -322,6 +325,98 @@ mod tests {
         assert_eq!(failed(&Loss::Unanswered), Failed::Retry);
         let far = Instant::now() + Duration::from_secs(3600);
         assert_eq!(next_step(&Redial::GaveUp, far), RedialStep::Wait);
+    }
+
+    fn typed_after_an_idle_redial(refusal: Option<&str>, lines: &[&str]) -> Vec<ClientMsg> {
+        let (session, server) = pair_session(Duration::from_millis(20));
+        *session.attached.borrow_mut() = ThreadRef::parse("side").ok();
+        lock(&session.stream).thread_unsure = true;
+        let refusal = refusal.map(str::to_string);
+        let done = || ServerMsg::Done {
+            message: "attached".into(),
+        };
+        let switched = move || match &refusal {
+            Some(message) => ServerMsg::Error {
+                message: message.clone(),
+            },
+            None => done(),
+        };
+        let serve = thread::spawn(move || {
+            let mut writer = &server;
+            let mut asked = Vec::new();
+            for line in BufReader::new(&server).lines() {
+                let frame = decode_frame::<ClientMsg>(&line.unwrap()).unwrap();
+                let reply = match &frame.body {
+                    ClientMsg::Thread(ThreadCmd::Switch { .. }) => switched(),
+                    ClientMsg::Status { .. } => ServerMsg::Status {
+                        report: Report {
+                            state: State::Idle,
+                            msg: None,
+                        },
+                        unread: 0,
+                        blocked: Vec::new(),
+                        turns: 1,
+                        stage: 0,
+                    },
+                    ClientMsg::Send { .. } => ServerMsg::TurnDone,
+                    _ => done(),
+                };
+                writer
+                    .write_all(encode_frame(frame.id, &reply).as_bytes())
+                    .unwrap();
+                asked.push(frame.body);
+            }
+            asked
+        });
+        for line in lines {
+            assert_eq!(handle(&session, line).unwrap(), Flow::Continue);
+        }
+        drop(session);
+        serve.join().unwrap()
+    }
+
+    fn switch_to_side() -> ClientMsg {
+        ClientMsg::Thread(ThreadCmd::Switch {
+            name: ThreadRef::parse("side").unwrap(),
+        })
+    }
+
+    fn sent(text: &str) -> ClientMsg {
+        ClientMsg::Send {
+            thread: None,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_line_typed_for_a_lost_thread_does_not_run_on_main() {
+        assert_eq!(
+            typed_after_an_idle_redial(Some("no thread side"), &["for side", "for main"]),
+            [
+                switch_to_side(),
+                ClientMsg::Thread(ThreadCmd::Main),
+                sent("for main"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_command_typed_for_a_lost_thread_does_not_run_on_main() {
+        assert_eq!(
+            typed_after_an_idle_redial(Some("no thread side"), &["/thread park other"]),
+            [switch_to_side(), ClientMsg::Thread(ThreadCmd::Main)]
+        );
+    }
+
+    #[test]
+    fn a_line_typed_after_a_restored_thread_is_sent_once() {
+        let status = ClientMsg::Status {
+            thread: ThreadRef::parse("side").ok(),
+        };
+        assert_eq!(
+            typed_after_an_idle_redial(None, &["for side"]),
+            [switch_to_side(), status, sent("for side")]
+        );
     }
 
     mod socket {
