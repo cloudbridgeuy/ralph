@@ -115,9 +115,99 @@ fn strip_escapes(text: &str) -> String {
     plain
 }
 
+struct Reaped(Child);
+
+impl Reaped {
+    fn stop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        let pid = self.0.id().to_string();
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid])
+            .stderr(Stdio::null())
+            .status();
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && matches!(self.0.try_wait(), Ok(None)) {
+            sleep(POLL);
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn listening_path(serve_err: &str) -> Option<PathBuf> {
+    serve_err
+        .split_inclusive('\n')
+        .filter(|line| line.ends_with('\n'))
+        .find_map(|line| line.trim_end().split("listening on ").nth(1))
+        .map(PathBuf::from)
+}
+
+fn removable_socket_dir(socket: &Path) -> Option<PathBuf> {
+    let dir = socket.parent()?;
+    let name = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    let run = dir.parent()?;
+    let dot_ralph = run.parent()?;
+    (name(dir)?.starts_with("serve-") && name(run)? == "run" && name(dot_ralph)? == ".ralph")
+        .then(|| dir.to_path_buf())
+}
+
+fn command(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ralph"));
+    command
+        .args(args)
+        .env_clear()
+        .env("HOME", root.join("home"))
+        .env("RALPH_CONFIG_DIR", root.join("config"))
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", root.join("bin").display()),
+        )
+        .env("TERM", "dumb")
+        .env("LANG", "en_US.UTF-8")
+        .current_dir(root.join("repo"));
+    command
+}
+
+fn read(root: &Path, name: &str) -> String {
+    fs::read_to_string(root.join(name)).unwrap_or_default()
+}
+
+fn dump(root: &Path) -> String {
+    ["serve.out", "serve.err", "calls.log", "turns.log"]
+        .iter()
+        .map(|name| format!("--- {name}\n{}", read(root, name)))
+        .collect()
+}
+
+fn wait_until<T>(what: &str, root: &Path, check: impl Fn() -> Option<T>) -> T {
+    let end = Instant::now() + DEADLINE;
+    loop {
+        if let Some(found) = check() {
+            return found;
+        }
+        assert!(
+            Instant::now() < end,
+            "timed out waiting for {what}\n{}",
+            dump(root)
+        );
+        sleep(POLL);
+    }
+}
+
 struct Fixture {
     dir: tempfile::TempDir,
-    serve: Child,
+    serve: Reaped,
     socket: PathBuf,
 }
 
@@ -135,25 +225,7 @@ impl Fixture {
     }
 
     fn read(&self, name: &str) -> String {
-        fs::read_to_string(self.root().join(name)).unwrap_or_default()
-    }
-
-    fn command(&self, args: &[&str]) -> Command {
-        let root = self.root();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ralph"));
-        command
-            .args(args)
-            .env_clear()
-            .env("HOME", root.join("home"))
-            .env("RALPH_CONFIG_DIR", root.join("config"))
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", root.join("bin").display()),
-            )
-            .env("TERM", "dumb")
-            .env("LANG", "en_US.UTF-8")
-            .current_dir(root.join("repo"));
-        command
+        read(self.root(), name)
     }
 
     fn start() -> Self {
@@ -165,61 +237,36 @@ impl Fixture {
         let stub = root.join("bin/claude");
         fs::write(&stub, STUB).expect("stub");
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("stub mode");
-        let mut fixture = Self {
-            dir,
-            serve: Command::new("true").spawn().expect("placeholder"),
-            socket: PathBuf::new(),
-        };
-        let log = |name: &str| File::create(fixture.root().join(name)).expect("log file");
-        let (out, err) = (log("serve.out"), log("serve.err"));
-        fixture.serve = fixture
-            .command(&["serve", "--store", &fixture.store().to_string_lossy()])
-            .stdout(out)
-            .stderr(err)
-            .spawn()
-            .expect("spawn serve");
-        let listening = fixture.wait_for("serve to listen", |f| {
-            f.read("serve.err")
-                .lines()
-                .find_map(|line| line.split("listening on ").nth(1).map(str::to_string))
+        let store = root.join("store");
+        let serve = Reaped(
+            command(root, &["serve", "--store", &store.to_string_lossy()])
+                .stdout(File::create(root.join("serve.out")).expect("serve.out"))
+                .stderr(File::create(root.join("serve.err")).expect("serve.err"))
+                .spawn()
+                .expect("spawn serve"),
+        );
+        let socket = wait_until("serve to listen", root, || {
+            listening_path(&read(root, "serve.err"))
         });
-        fixture.socket = PathBuf::from(listening);
-        fixture
+        Self { dir, serve, socket }
     }
 
     fn wait_for<T>(&self, what: &str, check: impl Fn(&Self) -> Option<T>) -> T {
-        let end = Instant::now() + DEADLINE;
-        loop {
-            if let Some(found) = check(self) {
-                return found;
-            }
-            assert!(
-                Instant::now() < end,
-                "timed out waiting for {what}\n{}",
-                self.dump()
-            );
-            sleep(POLL);
-        }
-    }
-
-    fn dump(&self) -> String {
-        ["serve.out", "serve.err", "calls.log", "turns.log"]
-            .iter()
-            .map(|name| format!("--- {name}\n{}", self.read(name)))
-            .collect()
+        wait_until(what, self.root(), || check(self))
     }
 
     fn client(&mut self, steps: &[(&str, &str)]) -> String {
         let socket = self.socket.to_string_lossy().into_owned();
         let pty = Pty::open();
         let output = pty.output.clone();
-        let mut child = self
-            .command(&["chat", "--connect", &socket])
-            .stdin(pty.slave())
-            .stdout(pty.slave())
-            .stderr(pty.slave())
-            .spawn()
-            .expect("spawn client");
+        let mut child = Reaped(
+            command(self.root(), &["chat", "--connect", &socket])
+                .stdin(pty.slave())
+                .stdout(pty.slave())
+                .stderr(pty.slave())
+                .spawn()
+                .expect("spawn client"),
+        );
         let mut keys = pty.keys();
         self.wait_for("the client prompt", |f| {
             f.screen(&output).contains("main: idle").then_some(())
@@ -234,11 +281,10 @@ impl Fixture {
         }
         keys.write_all(&[4]).expect("end of input");
         let end = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < end && matches!(child.try_wait(), Ok(None)) {
+        while Instant::now() < end && matches!(child.0.try_wait(), Ok(None)) {
             sleep(POLL);
         }
-        let _ = child.kill();
-        let _ = child.wait();
+        child.stop();
         self.screen(&output)
     }
 
@@ -249,21 +295,6 @@ impl Fixture {
     fn screen_from(&self, output: &Output, from: usize) -> String {
         let bytes = output.lock().map(|bytes| bytes.clone()).unwrap_or_default();
         strip_escapes(&String::from_utf8_lossy(&bytes[from.min(bytes.len())..]))
-    }
-
-    fn stop_serve(&mut self) {
-        let pid = self.serve.id().to_string();
-        let _ = Command::new("kill")
-            .args(["-TERM", &pid])
-            .stderr(Stdio::null())
-            .status();
-        let end = Instant::now() + DEADLINE;
-        while Instant::now() < end {
-            if matches!(self.serve.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            sleep(POLL);
-        }
     }
 
     fn leftovers(&self) -> Vec<String> {
@@ -283,17 +314,15 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        self.stop_serve();
-        let _ = self.serve.kill();
-        let _ = self.serve.wait();
+        self.serve.stop();
         for pid in self.leftovers() {
             let _ = Command::new("kill")
                 .args(["-KILL", &pid])
                 .stderr(Stdio::null())
                 .status();
         }
-        if self.socket != Path::new("") {
-            let _ = fs::remove_dir_all(self.socket_dir());
+        if let Some(dir) = removable_socket_dir(&self.socket) {
+            let _ = fs::remove_dir_all(dir);
         }
     }
 }
@@ -309,35 +338,72 @@ fn threads(fixture: &Fixture) -> Vec<String> {
 }
 
 #[test]
+fn only_a_serve_directory_inside_dot_ralph_run_may_be_removed() {
+    let home = Path::new("/home/u");
+    let socket = |path: &str| home.join(path);
+    assert_eq!(
+        removable_socket_dir(&socket(".ralph/run/serve-0a1b2c3d4e5f/serve.sock")),
+        Some(socket(".ralph/run/serve-0a1b2c3d4e5f"))
+    );
+    for refused in [
+        "",
+        ".ralph/run/serve.sock",
+        ".ralph/serve.sock",
+        ".ralph/run/serve-0a1b2c3d4e5f",
+        ".ralph/ru",
+        "run/serve-0a1b2c3d4e5f/serve.sock",
+        ".ralph/other/serve-0a1b2c3d4e5f/serve.sock",
+        ".ralph/run/other-0a1b2c3d4e5f/serve.sock",
+    ] {
+        assert_eq!(removable_socket_dir(&socket(refused)), None, "{refused}");
+    }
+    assert_eq!(removable_socket_dir(Path::new("")), None);
+}
+
+#[test]
+fn an_unfinished_listening_line_is_not_a_socket_path() {
+    assert_eq!(
+        listening_path("ralph serve: listening on /a/b/serve.so"),
+        None
+    );
+    assert_eq!(
+        listening_path("warn\nralph serve: listening on /a/b/serve.sock\n"),
+        Some(PathBuf::from("/a/b/serve.sock"))
+    );
+}
+
+#[test]
 fn a_message_typed_over_connect_prints_the_stub_reply() {
     let mut fixture = Fixture::start();
     let output = fixture.client(&[("hello over the wire", REPLY)]);
-    assert!(output.contains(REPLY), "{}", fixture.dump());
+    assert!(output.contains(REPLY), "{}", dump(fixture.root()));
     assert!(fixture.read("turns.log").contains("hello over the wire"));
 }
 
 #[test]
 fn a_drop_answered_no_leaves_the_thread() {
     let mut fixture = Fixture::start();
-    fixture.client(&[("/thread open auth --new", "auth")]);
+    fixture.client(&[("/thread open auth --new", "thread auth is open")]);
     let before = threads(&fixture);
-    assert!(!before.is_empty(), "{}", fixture.dump());
-    let turns = fixture.read("turns.log");
+    assert!(!before.is_empty(), "{}", dump(fixture.root()));
     let output = fixture.client(&[
         ("/thread drop auth", "[y/n]"),
         ("n", "cancelled, nothing sent"),
+        ("sync after the drop", REPLY),
     ]);
     assert!(output.contains("Drop thread"), "{output}");
-    assert_eq!(threads(&fixture), before);
-    assert_eq!(fixture.read("turns.log"), turns);
+    assert_eq!(threads(&fixture), before, "{}", dump(fixture.root()));
+    let turns = fixture.read("turns.log");
+    assert_eq!(turns.lines().count(), 1, "{turns}");
+    assert!(turns.contains("sync after the drop"), "{turns}");
 }
 
 #[test]
 fn serve_removes_its_socket_directory_on_shutdown() {
     let mut fixture = Fixture::start();
     let dir = fixture.socket_dir().to_path_buf();
-    assert!(dir.exists(), "{}", fixture.dump());
-    fixture.stop_serve();
+    assert!(dir.exists(), "{}", dump(fixture.root()));
+    fixture.serve.stop();
     fixture.wait_for("the socket directory to go", |_| {
         (!dir.exists()).then_some(())
     });
