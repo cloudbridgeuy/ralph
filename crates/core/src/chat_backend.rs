@@ -33,7 +33,20 @@ pub enum MemoryHarness {
     Agy,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemorySlot {
+    Ready(MemoryHarness),
+    NoSlot,
+    Unknown,
+}
+
+pub fn memory_slot(_name: &str) -> MemorySlot {
+    MemorySlot::Unknown
+}
+
 impl MemoryHarness {
+    pub const NAMES: &'static str = "claude, codex or agy";
+
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "claude" => Some(Self::Claude),
@@ -138,5 +151,26 @@ mod tests {
         }
         let claude = MemoryHarness::Claude;
         assert!(!claude.inlines_instructions() && !claude.needs_explicit_model());
+    }
+
+    #[test]
+    fn memory_slot_sorts_cursor_opencode_and_tmux_as_no_slot() {
+        for name in ["cursor", "opencode", "claude-tmux"] {
+            assert_eq!(memory_slot(name), MemorySlot::NoSlot, "{name}");
+        }
+        for (name, harness) in [
+            ("claude", MemoryHarness::Claude),
+            ("codex", MemoryHarness::Codex),
+            ("agy", MemoryHarness::Agy),
+        ] {
+            assert_eq!(memory_slot(name), MemorySlot::Ready(harness), "{name}");
+        }
+    }
+
+    #[test]
+    fn memory_slot_calls_a_typo_unknown() {
+        for name in ["agyy", "", "Claude"] {
+            assert_eq!(memory_slot(name), MemorySlot::Unknown, "{name:?}");
+        }
     }
 }

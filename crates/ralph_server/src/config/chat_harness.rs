@@ -141,6 +141,10 @@ pub fn ignored_extras(config: &AppConfig, harness: MemoryHarness) -> Vec<String>
     .collect()
 }
 
+pub fn memory_pass_notes(_config: &AppConfig) -> Vec<String> {
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +262,41 @@ mod tests {
         assert!(agy[1].starts_with("chat.user_settings"));
         let bare = ignored_extras(&AppConfig::new(), MemoryHarness::Agy);
         assert_eq!(bare.len(), 2);
+    }
+
+    #[test]
+    fn a_harness_without_a_memory_slot_is_a_note_not_an_error() {
+        let config = parse("[nap]\nharness = 'opencode'\n[tag]\nharness = 'cursor'").unwrap();
+        assert_eq!(
+            memory_pass_notes(&config),
+            [
+                "nap.harness opencode has no one-shot pass; nap is off",
+                "tag.harness cursor has no one-shot pass; tagging is off",
+            ]
+        );
+        assert!(memory_pass_notes(&AppConfig::new()).is_empty());
+    }
+
+    #[test]
+    fn an_unknown_memory_harness_lists_claude_codex_and_agy() {
+        for (text, key) in [
+            ("[nap]\nharness = 'agyy'", "nap.harness"),
+            ("[tag]\nharness = 'agyy'", "tag.harness"),
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(
+                error.contains(&format!("{key} must be claude, codex or agy")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn agy_tag_rejects_haiku_default() {
+        let error = parse("[tag]\nharness = 'agy'").unwrap_err();
+        assert!(
+            error.contains("tag.model must be set to a Gemini model"),
+            "{error}"
+        );
     }
 }

@@ -45,8 +45,8 @@ mod workers;
 pub use agy::AgySection;
 pub use changes::ChangesSection;
 pub use chat_harness::{
-    claude_model_args, ignored_extras, resolve_chat_model, ChatAgySection, ChatClaudeSection,
-    ChatModel,
+    claude_model_args, ignored_extras, memory_pass_notes, resolve_chat_model, ChatAgySection,
+    ChatClaudeSection, ChatModel,
 };
 pub use chat_settings::PromptFiles;
 pub use claude::ClaudeSection;

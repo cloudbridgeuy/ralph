@@ -913,14 +913,13 @@ fn nap_accepts_agy() {
 }
 
 #[test]
-fn tag_rejects_agy() {
-    let error = AppConfig::parse_reporting_unknown(
+fn tag_accepts_agy() {
+    let (config, _) = AppConfig::parse_reporting_unknown(
         "[tag]\nharness = 'agy'\nmodel = 'gemini-3-flash'",
         "test",
     )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("tag.harness"), "{error}");
+    .unwrap();
+    assert_eq!(config.tag.harness, "agy");
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! `tags.jsonl` rows. The shell appends the rows and runs the model.
 
 use super::{Entry, Role};
+use crate::chat_backend::MemorySlot;
 use crate::chat_local::is_local_record;
 use crate::retry::{classify, FailureInput, FailureKind};
 use serde_json::{json, Value};
@@ -240,7 +241,11 @@ pub enum TagPlan {
 /// back to the global config, whose value may differ from the store's).
 /// A setting that cannot be read is no consent to paid calls: the turn does
 /// nothing, and the store is not touched.
-pub fn tag_plan<E>(tag_entries: Result<bool, E>, store_layer_failed: bool) -> TagPlan {
+pub fn tag_plan<E>(
+    tag_entries: Result<bool, E>,
+    store_layer_failed: bool,
+    _slot: MemorySlot,
+) -> TagPlan {
     match tag_entries {
         _ if store_layer_failed => TagPlan::Skip,
         Ok(true) => TagPlan::Run,
@@ -423,6 +428,14 @@ pub fn tag_reply(
         String::new()
     };
     Ok(CallReply { text, exited_ok })
+}
+
+pub fn agy_tag_reply(
+    _text: &str,
+    _tool_calls: &[String],
+    _terminated: bool,
+) -> Result<CallReply, String> {
+    Err("agy tagging is not built yet".to_string())
 }
 
 /// Keeps each asked entry's first complete row; anything else is missing.

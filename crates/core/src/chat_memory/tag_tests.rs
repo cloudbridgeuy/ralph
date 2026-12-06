@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat_backend::MemorySlot;
 use crate::chat_memory::fixtures::texted;
 use crate::chat_memory::{Entry, Role};
 use crate::retry::FailureKind;
@@ -476,7 +477,8 @@ fn a_local_command_record_never_keeps_the_decision_flag() {
 
 #[test]
 fn a_config_layer_that_cannot_be_read_skips_the_pass_without_touching_the_store() {
-    let plan = |setting: Result<bool, &str>, store_failed| tag_plan(setting, store_failed);
+    let ready = MemorySlot::Ready(crate::chat_backend::MemoryHarness::Claude);
+    let plan = |setting: Result<bool, &str>, store_failed| tag_plan(setting, store_failed, ready);
     assert_eq!(plan(Err("bad toml"), false), TagPlan::Skip);
     assert_eq!(plan(Err("bad toml"), true), TagPlan::Skip);
     assert_eq!(plan(Ok(true), true), TagPlan::Skip);
@@ -495,4 +497,53 @@ fn an_entry_with_a_failed_row_and_a_later_tag_is_not_excluded_from_context() {
     ]
     .concat();
     assert_eq!(context_exclusions(&state(&text)), BTreeSet::from([3, 4]));
+}
+
+#[test]
+fn tag_plan_skips_a_harness_without_a_memory_slot() {
+    for slot in [MemorySlot::NoSlot, MemorySlot::Unknown] {
+        assert_eq!(tag_plan(Ok::<_, &str>(true), false, slot), TagPlan::Skip);
+        assert_eq!(
+            tag_plan(Ok::<_, &str>(false), false, slot),
+            TagPlan::SkipAhead
+        );
+    }
+}
+
+#[test]
+fn agy_tag_reply_passes_a_json_array_through() {
+    let text = "\n[{\"n\":2,\"rule\":false,\"decision\":true,\"approval\":false}]\n";
+    assert_eq!(
+        agy_tag_reply(text, &[], false),
+        Ok(CallReply {
+            text: text.trim().to_string(),
+            exited_ok: true
+        })
+    );
+}
+
+#[test]
+fn agy_tag_reply_treats_a_tool_call_as_a_failed_call() {
+    assert_eq!(
+        agy_tag_reply("[]", &["run_command".to_string()], false),
+        Ok(CallReply {
+            text: String::new(),
+            exited_ok: false
+        })
+    );
+}
+
+#[test]
+fn agy_tag_reply_stops_the_pass_on_a_quota_notice() {
+    let text = "\n⚠ Individual quota reached. Resets in 3h0m45s.\n";
+    let error = agy_tag_reply(text, &[], false).unwrap_err();
+    assert!(error.contains("3h0m45s"), "{error}");
+}
+
+#[test]
+fn agy_tag_reply_stops_when_terminated() {
+    assert_eq!(
+        agy_tag_reply("[]", &[], true),
+        Err("tagging was interrupted".to_string())
+    );
 }

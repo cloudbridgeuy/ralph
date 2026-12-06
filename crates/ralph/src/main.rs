@@ -453,6 +453,11 @@ fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::error::Error>>
     match ralph_core::chat_memory::tag_plan(
         loaded.as_ref().map(|c| c.chat.tag_entries),
         store_failed,
+        loaded
+            .as_ref()
+            .map_or(ralph_core::chat_backend::MemorySlot::Unknown, |c| {
+                ralph_core::chat_backend::memory_slot(&c.tag.harness)
+            }),
     ) {
         ralph_core::chat_memory::TagPlan::Run => {}
         ralph_core::chat_memory::TagPlan::SkipAhead => {
