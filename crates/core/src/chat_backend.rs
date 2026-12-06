@@ -31,6 +31,7 @@ pub enum MemoryHarness {
     Claude,
     Codex,
     Agy,
+    Cursor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +62,7 @@ impl MemoryHarness {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
             "agy" => Some(Self::Agy),
+            "cursor" => Some(Self::Cursor),
             _ => None,
         }
     }
@@ -74,11 +76,16 @@ impl MemoryHarness {
                 ..CLAUDE
             },
             Self::Agy => AGY,
+            Self::Cursor => Caps {
+                harness: "cursor",
+                cost: Support::None,
+                ..CLAUDE
+            },
         }
     }
 
     pub fn inlines_instructions(self) -> bool {
-        matches!(self, Self::Codex | Self::Agy)
+        matches!(self, Self::Codex | Self::Agy | Self::Cursor)
     }
 }
 

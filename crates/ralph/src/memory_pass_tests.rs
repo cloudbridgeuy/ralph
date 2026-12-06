@@ -309,7 +309,7 @@ fn a_cursor_curator_row_names_cursor_and_the_pass() {
             run: Some("run-1".into()),
             store: "/store".into(),
             at: "t".into(),
-            harness: MemoryHarness::parse("cursor").unwrap(),
+            harness: MemoryHarness::Cursor,
             model: None,
         };
         let value = serde_json::to_value(&cursor_curator_rows(&rows, &shot)[0]).unwrap();

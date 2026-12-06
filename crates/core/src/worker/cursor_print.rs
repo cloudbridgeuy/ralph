@@ -221,20 +221,72 @@ pub struct PrintShot {
     pub usage: Option<ModelUsage>,
 }
 
-pub fn print_shot(_lines: &[String], _model: &str) -> PrintShot {
-    PrintShot::default()
+pub fn print_shot(lines: &[String], model: &str) -> PrintShot {
+    let mut shot = PrintShot::default();
+    for line in lines {
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        shot.tool_calls |= value["type"] == "tool_call";
+        if let PrintEvent::Result { end, usage } = decode_print_line(line, model) {
+            match end {
+                TurnEnd::Failed { message, .. } => shot.failed = Some(message),
+                _ => shot.text = value["result"].as_str().map(str::to_string),
+            }
+            shot.usage = usage;
+        }
+    }
+    shot
 }
 
-pub fn memory_print_args(_workspace: &Path, _model: &str) -> Vec<String> {
-    Vec::new()
+pub fn memory_print_args(workspace: &Path, model: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--trust",
+        "--workspace",
+    ]
+    .map(String::from)
+    .into();
+    args.push(workspace.display().to_string());
+    args.extend(["--model".to_string(), model.to_string()]);
+    args
 }
 
-pub fn cursor_tag_reply(_shot: &PrintShot, _terminated: bool) -> Result<CallReply, String> {
-    Err(String::new())
+pub fn cursor_tag_reply(shot: &PrintShot, terminated: bool) -> Result<CallReply, String> {
+    if terminated {
+        return Err("tagging was interrupted".to_string());
+    }
+    let text = cursor_reply_text(shot)?;
+    Ok(if shot.tool_calls {
+        CallReply {
+            text: String::new(),
+            exited_ok: false,
+        }
+    } else {
+        CallReply {
+            text,
+            exited_ok: true,
+        }
+    })
 }
 
-pub fn cursor_nap_reply(_shot: &PrintShot) -> Result<String, String> {
-    Err(String::new())
+pub fn cursor_nap_reply(shot: &PrintShot) -> Result<String, String> {
+    if shot.tool_calls {
+        return Err("the cursor agent called a tool during the memory pass".to_string());
+    }
+    cursor_reply_text(shot)
+}
+
+fn cursor_reply_text(shot: &PrintShot) -> Result<String, String> {
+    if let Some(message) = &shot.failed {
+        return Err(message.clone());
+    }
+    shot.text
+        .as_deref()
+        .map(|text| text.trim().to_string())
+        .ok_or_else(|| "the cursor agent sent no result".to_string())
 }
 
 pub fn print_model(model: Option<&str>) -> &str {

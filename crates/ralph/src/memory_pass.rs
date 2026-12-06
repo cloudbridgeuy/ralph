@@ -89,6 +89,12 @@ fn tag_call(
     curator: &Curator,
 ) -> Result<ralph_core::chat_memory::CallReply, String> {
     match &command.launch {
+        MemoryLaunch::OneShot(invocation) if command.harness == MemoryHarness::Cursor => {
+            run_cursor_pass(command, invocation, batch, curator, |shot| {
+                ralph_core::worker::cursor_tag_reply(shot, signal::is_terminated())
+            })
+            .map_err(|e| e.message)
+        }
         MemoryLaunch::OneShot(invocation) => {
             let run =
                 run_memory_command(command, invocation, batch, curator).map_err(|e| e.message)?;
@@ -247,6 +253,19 @@ fn memory_command(
             };
             (MemoryLaunch::Session(session), None)
         }
+        MemoryHarness::Cursor => {
+            let dir = tempfile::tempdir()?;
+            let model = ralph_core::worker::print_model(model.as_deref());
+            let invocation = subprocess::Invocation {
+                program: ralph_core::worker::CURSOR_AGENT.command,
+                args: ralph_core::worker::memory_print_args(dir.path(), model)
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                env: Vec::new(),
+            };
+            (MemoryLaunch::OneShot(invocation), Some(dir))
+        }
     };
     Ok(MemoryCommand {
         launch,
@@ -302,6 +321,15 @@ fn run_curator_with_command(
     command: &MemoryCommand,
 ) -> Result<String, ralph_core::chat_memory::CuratorError> {
     let invocation = match &command.launch {
+        MemoryLaunch::OneShot(invocation) if command.harness == MemoryHarness::Cursor => {
+            return run_cursor_pass(
+                command,
+                invocation,
+                prompt,
+                curator,
+                ralph_core::worker::cursor_nap_reply,
+            );
+        }
         MemoryLaunch::OneShot(invocation) => invocation,
         MemoryLaunch::Session(session) => {
             return run_agy_pass(&command.prompt(prompt), curator, session, |shot| {
@@ -320,11 +348,59 @@ fn run_curator_with_command(
     })
 }
 
+fn run_cursor_pass<T>(
+    command: &MemoryCommand,
+    invocation: &subprocess::Invocation,
+    prompt: &str,
+    curator: &Curator,
+    reply: impl Fn(&ralph_core::worker::PrintShot) -> Result<T, String>,
+) -> Result<T, ralph_core::chat_memory::CuratorError> {
+    let failed = |message: String| ralph_core::chat_memory::CuratorError {
+        message,
+        timed_out: false,
+        exit: None,
+    };
+    let model = ralph_core::worker::print_model(command.model.as_deref());
+    let mut process = std::process::Command::new(invocation.program);
+    process.args(&invocation.args);
+    let lines = ralph_server::run_cursor_print(
+        process,
+        &invoke::prompt_stdin(&command.prompt(prompt)),
+        model,
+        std::time::Duration::from_secs(curator.timeout),
+    )
+    .map_err(failed)?;
+    let shot = ralph_core::worker::print_shot(&lines, model);
+    let rows = CuratorRows {
+        kind: curator.kind.clone(),
+        run: curator.run.clone(),
+        store: ralph_server::workers::usage_store(curator.store),
+        at: chrono::Utc::now().to_rfc3339(),
+        harness: MemoryHarness::Cursor,
+        model: Some(model.to_string()),
+    };
+    warn_if_err(
+        ralph_server::ledger::record_all(
+            &ralph_server::chat::memory::usage_path(),
+            cursor_curator_rows(&rows, &shot),
+        ),
+        "Failed to record chat usage",
+    );
+    reply(&shot).map_err(failed)
+}
+
 fn cursor_curator_rows(
-    _rows: &CuratorRows,
-    _shot: &ralph_core::worker::PrintShot,
+    rows: &CuratorRows,
+    shot: &ralph_core::worker::PrintShot,
 ) -> Vec<ralph_core::chat_memory::LedgerRow> {
-    Vec::new()
+    shot.usage
+        .iter()
+        .map(|usage| {
+            ralph_core::worker::print_usage_record(rows.kind.clone(), rows.at.clone(), None, usage)
+                .with_run(rows.run.clone())
+                .with_store(Some(rows.store.clone()))
+        })
+        .collect()
 }
 
 fn agy_curator_rows(

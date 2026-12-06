@@ -229,10 +229,19 @@ fn print_lines(dir: &Path, model: &str) -> Result<Vec<String>, String> {
     });
     let mut command = Command::new(CURSOR_AGENT.command);
     command.args(args).current_dir(dir);
+    run_print(command, REPLY_PROMPT, model, PRINT_DEADLINE)
+}
+
+pub fn run_print(
+    command: Command,
+    prompt: &str,
+    model: &str,
+    timeout: Duration,
+) -> Result<Vec<String>, String> {
     let (mut child, mut stdin, stdout, stderr) = spawn_piped(command, ChildSession::Group)
         .map_err(|error| format!("could not start `{} -p`: {error}", CURSOR_AGENT.command))?;
-    drain_stderr(stderr, CappedLog::new(None, "verify"));
-    if let Err(error) = stdin.write_all(REPLY_PROMPT.as_bytes()) {
+    drain_stderr(stderr, CappedLog::new(None, "print"));
+    if let Err(error) = stdin.write_all(prompt.as_bytes()) {
         stop_child(&mut child);
         return Err(format!("could not write the prompt: {error}"));
     }
@@ -245,7 +254,7 @@ fn print_lines(dir: &Path, model: &str) -> Result<Vec<String>, String> {
             }
         }
     });
-    let deadline = Instant::now() + PRINT_DEADLINE;
+    let deadline = Instant::now() + timeout;
     let mut lines = Vec::new();
     while let Ok(line) = incoming.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         let ended = matches!(decode_print_line(&line, model), PrintEvent::Result { .. });

@@ -68,7 +68,7 @@ pub(crate) mod recovery;
 mod resume;
 pub(crate) mod transport;
 mod turns;
-mod verify;
+pub(crate) mod verify;
 
 use crate::permission_queue::{host_process_token, PermissionQueue};
 pub(crate) use agy_verify::{verify as verify_agy, LiveRun};
