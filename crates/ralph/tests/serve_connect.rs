@@ -3,7 +3,9 @@
     reason = "helpers outside #[test] fns fail the test by panicking"
 )]
 
+use ralph_core::worker::{Report, INBOX_DIR};
 use ralph_server::chat::serve_proto::VERSION;
+use ralph_server::worker_mcp::Inbox;
 use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -292,6 +294,10 @@ impl Fixture {
     }
 
     fn frame(&self, body: Value) -> Value {
+        self.frames(&[body]).remove(0)
+    }
+
+    fn frames(&self, bodies: &[Value]) -> Vec<Value> {
         let stream = UnixStream::connect(&self.socket).expect("connect");
         stream.set_read_timeout(Some(DEADLINE)).expect("timeout");
         let mut replies = BufReader::new(stream.try_clone().expect("stream"));
@@ -308,7 +314,10 @@ impl Fixture {
             }
         };
         reply(1, &json!({"type": "hello", "proto": VERSION}));
-        reply(2, &body)
+        (2..)
+            .zip(bodies)
+            .map(|(id, body)| reply(id, body))
+            .collect()
     }
 
     fn talk_in_a_thread(&mut self) {
@@ -317,6 +326,16 @@ impl Fixture {
             ("/thread switch auth", "attached to"),
             ("talk about auth", REPLY),
         ]);
+    }
+
+    fn report(&self, store: &Path, worker: &str, text: &str) {
+        let report: Report = serde_json::from_value(json!({
+            "worker": worker, "at": "2026-01-01T00:00:00Z", "status": "done", "text": text
+        }))
+        .expect("report");
+        Inbox::new(store.join(INBOX_DIR))
+            .post(&report, 1)
+            .expect("post report");
     }
 
     fn merged(&self) -> bool {
@@ -498,4 +517,94 @@ fn a_merge_answered_yes_merges_the_thread() {
     fixture.talk_in_a_thread();
     fixture.client(&[("/thread merge auth", "[y/n]"), ("y", "in main's log")]);
     assert!(fixture.merged(), "{}", dump(fixture.root()));
+}
+
+fn typed(thread: Option<&str>, line: &str) -> Value {
+    json!({"type": "command", "thread": thread, "line": line, "width": 80})
+}
+
+#[test]
+fn inbox_list_over_connect_shows_the_attached_sessions_reports() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("/thread open auth --new", "thread auth is open")]);
+    let id = threads(&fixture).remove(0);
+    fixture.report(&fixture.store(), "main-worker", "for main");
+    let side = fixture.store().join("threads").join(id);
+    fixture.report(&side, "side-worker", "for auth");
+    for (thread, own, other) in [
+        (None, "main-worker", "side-worker"),
+        (Some("auth"), "side-worker", "main-worker"),
+    ] {
+        let reply = fixture.frame(typed(thread, "/inbox list"));
+        let text = reply["text"].as_str().unwrap_or_default();
+        assert!(text.contains(own), "{thread:?} {reply}");
+        assert!(!text.contains(other), "{thread:?} {reply}");
+    }
+    let listed = fixture.frame(typed(None, "/thread ls"));
+    let text = listed["text"].as_str().unwrap_or_default();
+    assert!(text.contains("auth"), "{listed}");
+}
+
+#[test]
+fn stage_add_over_connect_is_written_to_memory() {
+    let mut fixture = Fixture::start();
+    let before = fixture.read("turns.log");
+    fixture.frame(typed(None, "/stage add owed call the bank"));
+    let memory = walk(&fixture.store());
+    assert!(
+        memory.contains("/stage add owed call the bank\\nResult: "),
+        "{memory}"
+    );
+    let output = fixture.client(&[
+        ("/stage add owed pay the rent", "s2 added"),
+        ("/stage", "pay the rent"),
+    ]);
+    assert!(output.contains("call the bank"), "{output}");
+    assert_eq!(fixture.read("turns.log"), before);
+}
+
+fn walk(dir: &Path) -> String {
+    fs::read_dir(dir)
+        .map(|rows| {
+            rows.filter_map(Result::ok)
+                .map(|row| match row.path().is_dir() {
+                    true => walk(&row.path()),
+                    false => fs::read_to_string(row.path()).unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_command_that_needs_the_terminal_is_refused_by_serve() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("/thread open auth --new", "thread auth is open")]);
+    for line in [
+        "/config",
+        "/view x.md",
+        "/nudge w1",
+        "hello",
+        "/thread drop auth",
+    ] {
+        let reply = fixture.frame(typed(None, line));
+        let refusal = format!("{line} is not served over --connect");
+        assert_eq!(
+            reply,
+            json!({"type": "error", "message": refusal}),
+            "{line}"
+        );
+    }
+    assert_eq!(threads(&fixture).len(), 1);
+    assert_eq!(fixture.read("turns.log"), "");
+}
+
+#[test]
+fn an_oversize_command_reply_is_an_error_and_keeps_the_connection() {
+    let fixture = Fixture::start();
+    fixture.report(&fixture.store(), "big-worker", &"word ".repeat(300_000));
+    let peek = typed(None, "/inbox peek 1");
+    let replies = fixture.frames(&[peek, typed(None, "/inbox list")]);
+    assert_eq!(replies[0]["type"], "error", "{}", replies[0]);
+    assert_eq!(replies[1]["type"], "screen", "{}", replies[1]);
 }

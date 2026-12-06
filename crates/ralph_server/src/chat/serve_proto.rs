@@ -152,6 +152,11 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         form: StageForm,
     },
+    Command {
+        thread: Option<ThreadRef>,
+        line: String,
+        width: u16,
+    },
     Standing,
 }
 

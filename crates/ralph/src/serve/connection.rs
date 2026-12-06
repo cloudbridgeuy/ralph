@@ -55,6 +55,11 @@ pub(super) enum Action {
         command: SendItCommand,
         width: usize,
     },
+    Command {
+        thread: Option<ThreadRef>,
+        line: String,
+        width: u16,
+    },
     Thread(ThreadOp, Consent),
     Close {
         name: ThreadRef,
@@ -180,6 +185,9 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::Command { .. } => ServerMsg::Error {
+                message: "a command is not built yet".to_string(),
+            },
             Action::Thread(op, consent) => thread(host, op, consent),
             Action::Close { name, auto } => match resolve_thread(&host.store_dir, &name) {
                 Ok(name) => {
@@ -494,6 +502,7 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Standing
             | Action::Stage { .. }
             | Action::SendIt { .. }
+            | Action::Command { .. }
             | Action::Thread(..)
             | Action::Close { .. }
             | Action::Settle { .. }
@@ -591,6 +600,15 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         }) => Action::SendIt {
             thread,
             command,
+            width,
+        },
+        Ok(ClientMsg::Command {
+            thread,
+            line,
+            width,
+        }) => Action::Command {
+            thread,
+            line,
             width,
         },
         Ok(ClientMsg::Thread(cmd)) => match cmd.into_request() {
