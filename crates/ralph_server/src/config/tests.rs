@@ -846,11 +846,11 @@ fn chat_pill_style_keys_default_off_and_can_be_enabled() {
 fn memory_defaults_and_validation() {
     let config = AppConfig::new();
     assert_eq!(
-        (&*config.nap.harness, &*config.nap.model),
+        (config.nap_harness(), &*config.nap.model),
         ("claude", "haiku")
     );
     assert_eq!(
-        (&*config.tag.harness, &*config.tag.model),
+        (config.tag_harness(), &*config.tag.model),
         ("claude", ralph_core::chat_memory::TAG_MODEL)
     );
     for text in [
@@ -878,7 +878,7 @@ fn memory_defaults_and_validation() {
 }
 
 #[test]
-fn memory_codex_models_are_validated() {
+fn memory_codex_models_fall_back_to_the_codex_default() {
     for section in ["nap", "tag"] {
         for model in ["gpt-5-codex", "custom-model"] {
             let text = format!("[{section}]\nharness = 'codex'\nmodel = '{model}'");
@@ -889,16 +889,16 @@ fn memory_codex_models_are_validated() {
         }
         for model in ["haiku", "claude-haiku-5-5"] {
             let text = format!("[{section}]\nharness = 'codex'\nmodel = '{model}'");
-            let error = AppConfig::parse_reporting_unknown(&text, "test")
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains("Codex model"), "{error}");
+            assert!(
+                AppConfig::parse_reporting_unknown(&text, "test").is_ok(),
+                "{text}"
+            );
         }
         let text = format!("[{section}]\nharness = 'codex'");
-        let error = AppConfig::parse_reporting_unknown(&text, "test")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("Codex model"), "{error}");
+        assert!(
+            AppConfig::parse_reporting_unknown(&text, "test").is_ok(),
+            "{text}"
+        );
     }
 }
 
@@ -909,26 +909,22 @@ fn nap_accepts_agy() {
         "test",
     )
     .unwrap();
-    assert_eq!(config.nap.harness, "agy");
+    assert_eq!(config.nap_harness(), "agy");
 }
 
 #[test]
-fn tag_rejects_agy() {
-    let error = AppConfig::parse_reporting_unknown(
+fn tag_accepts_agy() {
+    let (config, _) = AppConfig::parse_reporting_unknown(
         "[tag]\nharness = 'agy'\nmodel = 'gemini-3-flash'",
         "test",
     )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("tag.harness"), "{error}");
+    .unwrap();
+    assert_eq!(config.tag_harness(), "agy");
 }
 
 #[test]
-fn agy_nap_rejects_haiku_default() {
-    let error = AppConfig::parse_reporting_unknown("[nap]\nharness = 'agy'", "test")
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("Gemini model"), "{error}");
+fn an_agy_nap_with_the_inherited_haiku_uses_the_agy_default() {
+    assert!(AppConfig::parse_reporting_unknown("[nap]\nharness = 'agy'", "test").is_ok());
 }
 
 #[test]

@@ -295,6 +295,14 @@ pub fn cursor_verify_leftovers(home: &Path, workspace: &Path, real: &Path) -> Ve
     leftovers
 }
 
+pub fn cursor_pass_projects(home: &Path, workspace: &Path, real: &Path) -> Vec<PathBuf> {
+    let projects = home.join(".cursor/projects");
+    let mut owned = vec![cursor_verify_project(home, workspace)];
+    owned.extend(cursor_verify_leftovers(home, workspace, real));
+    owned.retain(|dir| dir.parent() == Some(projects.as_path()));
+    owned
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionSetup {
     pub label: String,
@@ -661,6 +669,25 @@ mod tests {
         assert_eq!(
             project("/var/folders/g9/x/T/.tmpiqjUi0"),
             Path::new("/h/.cursor/projects/var-folders-g9-x-T-tmpiqjUi0")
+        );
+    }
+
+    #[test]
+    fn a_cursor_pass_owns_only_the_projects_of_its_workspace() {
+        let home = Path::new("/h");
+        let dir = Path::new("/var/T/.tmpA1");
+        let real = Path::new("/private/var/T/.tmpA1");
+        assert_eq!(
+            cursor_pass_projects(home, dir, real),
+            [
+                PathBuf::from("/h/.cursor/projects/var-T-tmpA1"),
+                PathBuf::from("/h/.cursor/projects/private-var-T-tmpA1"),
+            ]
+        );
+        let root = Path::new("/");
+        assert_eq!(
+            cursor_pass_projects(home, root, root),
+            Vec::<PathBuf>::new()
         );
     }
 

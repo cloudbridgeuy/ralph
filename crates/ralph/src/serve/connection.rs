@@ -4,10 +4,9 @@ use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::held::{held_reach, reply_then, reshow};
-use super::open::OpenSession;
+use super::open::{attach, open_thread, OpenSession};
 use super::send_it::{run, Shown};
 use super::{drive, step, Host, POISONED};
-use crate::chat::thread::open::prepare_open;
 use crate::chat::thread::{label_in, thread_dir, thread_workers};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
 use ralph_core::chat_answer::AnswerTarget;
@@ -207,7 +206,9 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::Attach(req) => match resolve_attach(&host.store_dir, req) {
+            Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
+                .and_then(|key| attach(host, &key, &req).map(|()| key))
+            {
                 Ok(key) => {
                     attached = key;
                     ServerMsg::Done {
@@ -367,7 +368,7 @@ fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -
 
 fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
     let result = match op {
-        ThreadOp::Open(opts) => open(host, &opts),
+        ThreadOp::Open(opts) => open_thread(host, &opts),
         op => resolve_op(&host.store_dir, &op)
             .and_then(|resolved| {
                 step(
@@ -386,40 +387,6 @@ fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
     match result {
         Ok(message) => ServerMsg::Done { message },
         Err(message) => ServerMsg::Error { message },
-    }
-}
-
-fn open(host: &Host, opts: &OpenOpts) -> Result<String, String> {
-    let (_, id) = prepare_open(&host.store_dir, opts)?;
-    let key = SessionKey::Thread(id.clone());
-    let label = label_in(&thread_dir(&config_root(&host.store_dir), &id), &id);
-    let resolved_opts = OpenOpts {
-        name: id,
-        new: opts.new,
-        auto: opts.auto,
-        model: opts.model.clone(),
-    };
-    permit_open(&step(
-        &host.supervisor,
-        &config_root(&host.store_dir),
-        Input::Thread(ThreadOp::Open(resolved_opts)),
-    )?)?;
-    let effects = step(
-        &host.supervisor,
-        &config_root(&host.store_dir),
-        Input::Open(key.clone()),
-    )?;
-    permit_open(&effects)?;
-    match drive(host, effects).map_err(|e| e.to_string()) {
-        Ok(()) => Ok(format!("thread {label} is open")),
-        Err(message) => {
-            step(
-                &host.supervisor,
-                &config_root(&host.store_dir),
-                Input::Closed(key),
-            )?;
-            Err(message)
-        }
     }
 }
 

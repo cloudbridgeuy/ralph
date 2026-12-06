@@ -106,6 +106,7 @@ impl StreamCollector {
                 .iter()
                 .filter(|(line, _)| is_unreadable(line))
                 .count(),
+            print: None,
         };
         (flushed, result)
     }
@@ -580,5 +581,27 @@ mod tests {
     #[test]
     fn agy_chunks_read_the_same_as_one_chunk() {
         assert_eq!(agy_reply(&["a\nb", "\n\nc"]), agy_reply(&["a\nb\n\nc"]));
+    }
+
+    #[test]
+    fn an_agy_turn_row_records_the_live_model() {
+        use crate::worker::{AgyEvent, AgyStream, StopReason};
+        use serde_json::json;
+
+        let files = FakeFiles(HashMap::new());
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        let mut stream = AgyStream::for_model("gemini-4-neon-high");
+        let chunk = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hi\n"}});
+        let done = AgyEvent::Done {
+            stop_reason: StopReason::EndTurn,
+            usage: None,
+        };
+        for event in [AgyEvent::Update(&chunk), done] {
+            for stream_event in stream.events(&event) {
+                collector.process_event(stream_event, &files);
+            }
+        }
+        let (_, result) = collector.finish(&files);
+        assert_eq!(result.metadata.model.as_deref(), Some("gemini-4-neon-high"));
     }
 }

@@ -24,7 +24,7 @@ const CANCEL_GRACE: Duration = Duration::from_secs(3);
 
 pub struct AgySlot {
     pub cwd: PathBuf,
-    pub model: String,
+    pub model: Option<String>,
     pub effort: Option<String>,
     pub servers: Vec<McpServer>,
     pub policy: ToolPolicy,
@@ -126,7 +126,7 @@ impl ChatBackend for AgySlot {
         let live = AcpLive::open(AcpOpen {
             cwd: &self.cwd,
             servers: self.servers.clone(),
-            model: Some(&self.model),
+            model: self.model.as_deref(),
             effort: self.effort.as_deref(),
             policy: PermissionPolicy::Chat(self.policy.clone()),
         })
@@ -181,7 +181,7 @@ impl AgySession {
         let gate = self.config.gate.clone();
         let mut pending: Vec<(String, AnswerSender)> = Vec::new();
         let mut cancel_sent: Option<Instant> = None;
-        let mut stream = AgyStream::default();
+        let mut stream = AgyStream::for_model(live.model());
         loop {
             let requested = cancel.is_cancelled() || (self.config.terminated)();
             match cancel_step(requested, cancel_sent.map(|at| at.elapsed())) {

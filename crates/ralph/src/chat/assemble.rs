@@ -24,7 +24,7 @@ use ralph_server::chat::snapshots::TurnSnapshots;
 use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::chat::turn::Turn;
-use ralph_server::config::{ignored_extras, resolve_chat_model, ChatModel};
+use ralph_server::config::{ignored_extras, memory_pass_notes, resolve_chat_model, ChatModel};
 use ralph_server::invoke::Isolation;
 use ralph_server::paths::{absolute_from, config_path};
 use ralph_server::subprocess::OutputGate;
@@ -198,6 +198,7 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
             config,
             chat_config.harness_kind(),
         )))
+        .chain(memory_pass_notes(config))
         .collect();
     let send_it = SendIt::new(store_dir, send_it_limits, options.events)?;
     let close = monitor.watches.close_guard();

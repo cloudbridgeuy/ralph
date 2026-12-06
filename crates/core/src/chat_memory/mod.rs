@@ -59,11 +59,11 @@ pub use nap::{
 pub use range::{read_range, Mode, RangeRequest, Read};
 pub use search::{parse_search_args, search_found, SearchRequest};
 pub use tag::{
-    after_call, batches, build_batch, context_exclusions, decode_rows, encode_row, encode_start,
-    failure_kind, ids_with, isolated, mark_of, next_size, parse_reply, restrict_decision, retake,
-    role_label, tag_failure_kind, tag_plan, tag_reply, take_confirmed, untagged, CallReply, Flags,
-    Label, Marks, PassHealth, RowKind, TagPlan, TagRow, TagState, Verdict, BATCH_LADDER,
-    MAX_PER_PASS, PROMPT_VERSION, TAGS_FILE, TAG_MODEL, TAG_PROMPT,
+    after_call, agy_tag_reply, batches, build_batch, context_exclusions, decode_rows, encode_row,
+    encode_start, failure_kind, ids_with, isolated, mark_of, next_size, parse_reply,
+    restrict_decision, retake, role_label, tag_failure_kind, tag_plan, tag_reply, take_confirmed,
+    untagged, CallReply, Flags, Label, Marks, PassHealth, RowKind, TagPlan, TagRow, TagState,
+    Verdict, BATCH_LADDER, MAX_PER_PASS, PROMPT_VERSION, TAGS_FILE, TAG_MODEL, TAG_PROMPT,
 };
 pub use timing::{
     call_facts, encode_timing, nap_call_row, nap_row, timing_path, turn_row, CallOutcome,

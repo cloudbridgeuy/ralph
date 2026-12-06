@@ -1,5 +1,7 @@
 use super::close::close_consent;
-use super::{print_or_exit, send_it_request, stage, thread_request, Flow, RemoteSession};
+use super::{
+    print_or_exit, send_it_request, stage, thread_request, Flow, Reattach, RemoteSession, NOT_SENT,
+};
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
 use crate::chat::schedule::Keyboard;
@@ -84,7 +86,14 @@ fn handle_line(
     line: &str,
     ask: &mut dyn Ask,
 ) -> Result<Flow, Box<dyn Error>> {
-    remote.settle_redial()?;
+    match remote.settle_redial()? {
+        Some(Reattach::Restored) => {}
+        Some(Reattach::FellBackToMain) => {
+            println!("{NOT_SENT}");
+            return Ok(Flow::Continue);
+        }
+        None => return Ok(Flow::Exit),
+    }
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
     match gate(&route, line) {
         Gate::Open => {}
