@@ -28,7 +28,6 @@ pub(crate) fn execute_chat_nap(args: ChatNapArgs) -> Result<(), Box<dyn std::err
 pub(crate) fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::error::Error>> {
     ralph_server::config::set_store_layer(&args.store);
     let store = chat::tag_store::TagStore::new(args.store.clone());
-    let now = || chrono::Utc::now().to_rfc3339();
     let (loaded, notices) = ralph_server::config::AppConfig::load_with_notices();
     let store_failed = notices
         .iter()
@@ -44,7 +43,7 @@ pub(crate) fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::err
     ) {
         ralph_core::chat_memory::TagPlan::Run => {}
         ralph_core::chat_memory::TagPlan::SkipAhead => {
-            store.skip_ahead(&now)?;
+            store.skip_ahead(&timestamp)?;
             return Ok(());
         }
         ralph_core::chat_memory::TagPlan::Skip => return Ok(()),
@@ -69,9 +68,7 @@ pub(crate) fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::err
             )
         },
     )?;
-    let pass = store.run_pass(&config.tag.model, &now, &mut |batch| {
-        tag_call(&command, batch, &curator)
-    })?;
+    let pass = run_tag_pass(&store, &command, &curator)?;
     if let chat::tag_store::Pass::Done(report) = pass {
         if report.failed > 0 {
             ralph_server::warn::warn(format!(
@@ -81,6 +78,22 @@ pub(crate) fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::err
         }
     }
     Ok(())
+}
+
+fn timestamp() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+fn run_tag_pass(
+    store: &chat::tag_store::TagStore,
+    command: &MemoryCommand,
+    curator: &Curator,
+) -> std::io::Result<chat::tag_store::Pass> {
+    store.run_pass(
+        ralph_core::chat_memory::TAG_MODEL,
+        &timestamp,
+        &mut |batch| tag_call(command, batch, curator),
+    )
 }
 
 fn tag_call(

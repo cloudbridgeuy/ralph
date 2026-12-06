@@ -339,3 +339,69 @@ fn a_cursor_pass_that_hangs_reports_a_timeout() {
     let error = run_curator_with_command("p", &curator, &command).unwrap_err();
     assert!(error.timed_out, "{}", error.message);
 }
+
+fn tagged_model(harness: &str, model: &str, lines: &[&str]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = r#"{"role":"user","at":"2026-12-06T00:00:00Z","text":"hello"}"#;
+    std::fs::write(dir.path().join("log.jsonl"), format!("{entry}\n")).unwrap();
+    let tags = dir.path().join("tags.jsonl");
+    std::fs::write(&tags, "{\"v\":1,\"start\":0,\"at\":\"t\"}\n").unwrap();
+    let curator = Curator {
+        kind: ralph_core::chat_memory::CallSite::Tag,
+        store: dir.path(),
+        run: None,
+        timeout: 30,
+    };
+    let mut command = memory_command(harness, model, "", claude_invocation).unwrap();
+    command.launch = MemoryLaunch::OneShot(subprocess::Invocation {
+        program: "printf",
+        args: std::iter::once("%s\\n")
+            .chain(lines.iter().copied())
+            .map(Into::into)
+            .collect(),
+        env: Vec::new(),
+    });
+    let store = chat::tag_store::TagStore::new(dir.path().to_path_buf());
+    while run_tag_pass(&store, &command, &curator).unwrap() == chat::tag_store::Pass::Busy {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let text = std::fs::read_to_string(&tags).unwrap();
+    let row: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(row["rule"], true, "{text}");
+    row["model"].as_str().unwrap().to_string()
+}
+
+const CURSOR_TAGS: &str = r#"{"type":"result","is_error":false,"result":"[{\"n\":0,\"rule\":true,\"decision\":false,\"approval\":false}]"}"#;
+
+#[test]
+fn a_cursor_tag_names_the_model_of_the_init_line() {
+    let init = r#"{"type":"system","subtype":"init","session_id":"s1","model":"ran-model"}"#;
+    assert_eq!(
+        tagged_model("cursor", "asked", &[init, CURSOR_TAGS]),
+        "ran-model"
+    );
+}
+
+#[test]
+fn a_cursor_tag_with_no_reported_model_names_the_requested_one() {
+    assert_eq!(tagged_model("cursor", "asked", &[CURSOR_TAGS]), "asked");
+}
+
+#[test]
+fn a_cursor_tag_never_names_the_inherited_claude_model() {
+    assert_eq!(
+        tagged_model("cursor", "claude-haiku-5-5", &[CURSOR_TAGS]),
+        "cursor default"
+    );
+}
+
+#[test]
+fn a_claude_tag_names_the_model_of_the_init_line() {
+    let init = r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-ran"}"#;
+    let reply = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"[{\"n\":0,\"rule\":true,\"decision\":false,\"approval\":false}]"}]}}"#;
+    assert_eq!(
+        tagged_model("claude", "haiku", &[init, reply]),
+        "claude-ran"
+    );
+    assert_eq!(tagged_model("claude", "haiku", &[reply]), "haiku");
+}

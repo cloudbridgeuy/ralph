@@ -84,6 +84,10 @@ impl MemoryHarness {
         }
     }
 
+    pub fn ran_model(self, _reported: Option<&str>, _requested: Option<&str>) -> String {
+        crate::chat_memory::TAG_MODEL.to_string()
+    }
+
     pub fn inlines_instructions(self) -> bool {
         matches!(self, Self::Codex | Self::Agy | Self::Cursor)
     }
@@ -182,6 +186,39 @@ mod tests {
     fn memory_slot_calls_a_typo_unknown() {
         for name in ["agyy", "", "Claude"] {
             assert_eq!(memory_slot(name), MemorySlot::Unknown, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn the_model_that_ran_is_the_reported_one() {
+        for harness in [
+            MemoryHarness::Claude,
+            MemoryHarness::Codex,
+            MemoryHarness::Agy,
+            MemoryHarness::Cursor,
+        ] {
+            assert_eq!(harness.ran_model(Some("ran"), Some("asked")), "ran");
+            assert_eq!(harness.ran_model(Some("ran"), None), "ran");
+            assert_eq!(harness.ran_model(Some(" "), Some("asked")), "asked");
+        }
+    }
+
+    #[test]
+    fn a_model_nobody_reported_is_the_requested_one() {
+        assert_eq!(
+            MemoryHarness::Codex.ran_model(None, Some("gpt-5.4")),
+            "gpt-5.4"
+        );
+    }
+
+    #[test]
+    fn a_model_nobody_named_is_the_harness_default() {
+        for (harness, name) in [
+            (MemoryHarness::Codex, "codex default"),
+            (MemoryHarness::Agy, "agy default"),
+            (MemoryHarness::Cursor, "cursor default"),
+        ] {
+            assert_eq!(harness.ran_model(None, None), name);
         }
     }
 
