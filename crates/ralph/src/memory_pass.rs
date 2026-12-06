@@ -89,29 +89,39 @@ fn run_tag_pass(
     command: &MemoryCommand,
     curator: &Curator,
 ) -> std::io::Result<chat::tag_store::Pass> {
+    let reported = std::cell::RefCell::new(None);
     store.run_pass(
-        ralph_core::chat_memory::TAG_MODEL,
+        &|| {
+            command
+                .harness
+                .ran_model(reported.borrow().as_deref(), command.model.as_deref())
+        },
         &timestamp,
-        &mut |batch| tag_call(command, batch, curator),
+        &mut |batch| {
+            let (reply, model) = tag_call(command, batch, curator)?;
+            reported.replace(model);
+            Ok(reply)
+        },
     )
 }
 
-fn tag_call(
-    command: &MemoryCommand,
-    batch: &str,
-    curator: &Curator,
-) -> Result<ralph_core::chat_memory::CallReply, String> {
+type ModelReply = (ralph_core::chat_memory::CallReply, Option<String>);
+
+fn tag_call(command: &MemoryCommand, batch: &str, curator: &Curator) -> Result<ModelReply, String> {
     match &command.launch {
         MemoryLaunch::OneShot(invocation) if command.harness == MemoryHarness::Cursor => {
             run_cursor_pass(command, invocation, batch, curator, |shot| {
                 ralph_core::worker::cursor_tag_reply(shot, signal::is_terminated())
+                    .map(|reply| (reply, shot.model.clone()))
             })
             .map_err(|e| e.message)
         }
         MemoryLaunch::OneShot(invocation) => {
-            let run =
-                run_memory_command(command, invocation, batch, curator).map_err(|e| e.message)?;
+            let (done, failure) =
+                run_one_shot(command, invocation, batch, curator).map_err(|e| e.message)?;
+            let run = memory_run(&done, failure);
             memory_tag_reply(&run, command.is_codex(), signal::is_terminated())
+                .map(|reply| (reply, done.stream_result.metadata.model))
         }
         MemoryLaunch::Session(session) => {
             run_agy_pass(&command.prompt(batch), curator, session, |shot| {
@@ -120,6 +130,7 @@ fn tag_call(
                     &shot.tool_calls,
                     signal::is_terminated(),
                 )
+                .map(|reply| (reply, Some(shot.model.clone())))
             })
             .map_err(|e| e.message)
         }
@@ -380,7 +391,8 @@ fn run_curator_with_command(
             });
         }
     };
-    let run = run_memory_command(command, invocation, prompt, curator)?;
+    let (done, failure) = run_one_shot(command, invocation, prompt, curator)?;
+    let run = memory_run(&done, failure);
     ralph_core::chat_memory::nap_summary(run.code, run.text.as_deref()).map_err(|message| {
         ralph_core::chat_memory::CuratorError {
             message,
@@ -521,18 +533,15 @@ struct MemoryRun {
     failure: Option<ralph_core::retry::FailureKind>,
 }
 
-fn run_memory_command(
-    command: &MemoryCommand,
-    invocation: &subprocess::Invocation,
-    prompt: &str,
-    curator: &Curator,
-) -> Result<MemoryRun, ralph_core::chat_memory::CuratorError> {
-    let (done, failure) = run_one_shot(command, invocation, prompt, curator)?;
-    Ok(MemoryRun {
+fn memory_run(
+    done: &subprocess::StreamingSubprocessResult,
+    failure: Option<ralph_core::retry::FailureKind>,
+) -> MemoryRun {
+    MemoryRun {
         code: done.exit_code,
         text: stream_processor::extract_response_text(&done.stream_result.output_blocks),
         failure,
-    })
+    }
 }
 
 type OneShotRun = (

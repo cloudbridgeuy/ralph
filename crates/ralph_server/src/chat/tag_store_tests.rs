@@ -78,7 +78,7 @@ fn now() -> String {
 /// `TAG` lock until it execs, so a pass may report `Busy` for a moment.
 fn pass(store: &TagStore, ask: &mut Ask) -> io::Result<Report> {
     for _ in 0..500 {
-        if let Pass::Done(report) = store.run_pass(TAG_MODEL, &now, ask)? {
+        if let Pass::Done(report) = store.run_pass(&|| TAG_MODEL.to_string(), &now, ask)? {
             return Ok(report);
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -217,7 +217,7 @@ fn a_held_tag_lock_makes_the_pass_exit_busy_without_a_call() {
     lock.lock().unwrap();
     let mut never = |_: &str| -> Result<CallReply, String> { panic!("no call expected") };
     assert!(matches!(
-        store.run_pass(TAG_MODEL, &now, &mut never),
+        store.run_pass(&|| TAG_MODEL.to_string(), &now, &mut never),
         Ok(Pass::Busy)
     ));
     assert!(!dir.path().join(TAGS_FILE).exists());
@@ -508,7 +508,7 @@ fn configured_model_is_stamped_on_rows() {
     let state = TagState::default();
     let round = Round {
         store: &store,
-        model: "custom-model",
+        model: &|| "custom-model".to_string(),
         entries: &[],
         state: &state,
         now: &|| "now".to_string(),

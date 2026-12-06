@@ -84,8 +84,14 @@ impl MemoryHarness {
         }
     }
 
-    pub fn ran_model(self, _reported: Option<&str>, _requested: Option<&str>) -> String {
-        crate::chat_memory::TAG_MODEL.to_string()
+    pub fn ran_model(self, reported: Option<&str>, requested: Option<&str>) -> String {
+        reported
+            .filter(|model| !model.trim().is_empty())
+            .or(requested)
+            .map_or_else(
+                || format!("{} default", self.caps().harness),
+                str::to_string,
+            )
     }
 
     pub fn inlines_instructions(self) -> bool {

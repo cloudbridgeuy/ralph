@@ -220,6 +220,7 @@ pub struct PrintShot {
     pub failed: Option<String>,
     pub tool_calls: bool,
     pub usage: Option<ModelUsage>,
+    pub model: Option<String>,
 }
 
 pub fn print_shot(lines: &[String], model: &str) -> PrintShot {
@@ -231,6 +232,7 @@ pub fn print_shot(lines: &[String], model: &str) -> PrintShot {
         };
         if let Some(name) = init_model(&value) {
             model = name.to_string();
+            shot.model = Some(model.clone());
         }
         shot.tool_calls |= value["type"] == "tool_call";
         if let PrintEvent::Result { end, usage } = decode_print_line(line, &model) {
