@@ -127,7 +127,7 @@ pub(super) enum Ended {
     Failed(String),
 }
 
-enum IdleStep {
+pub(super) enum IdleStep {
     Show(Push),
     Stray(ServerMsg),
     Quiet,
