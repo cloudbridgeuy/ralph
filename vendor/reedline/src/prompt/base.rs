@@ -321,6 +321,10 @@ pub trait Prompt: Send {
     fn render_prompt_footer(&self) -> Cow<'_, str> {
         Cow::Borrowed("")
     }
+
+    fn render_prompt_footer_for_mode(&self, _mode: &PromptEditMode) -> Cow<'_, str> {
+        self.render_prompt_footer()
+    }
 }
 
 #[cfg(test)]

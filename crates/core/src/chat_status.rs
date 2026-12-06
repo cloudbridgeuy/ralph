@@ -1,6 +1,7 @@
 use crate::chat_answer::{parse_answer_args, AnswerArgs};
 use crate::chat_cell::{bang, Bang};
 use crate::chat_direct::{parse_direct, Direct, DirectLine};
+use crate::chat_edit_mode::PromptMode;
 use crate::chat_help::Command;
 use crate::chat_hold::HoldFilter;
 use crate::chat_memory::{history_tool, HistoryTool, Label, MemoryCall};
@@ -743,7 +744,25 @@ pub(crate) fn truncate_to_width(line: &str, width: usize) -> String {
         .collect()
 }
 
-pub fn footer(unread: usize, width: usize) -> String {
+pub fn mode_label(mode: PromptMode) -> &'static str {
+    match mode {
+        PromptMode::Emacs => "",
+        PromptMode::ViInsert => "INSERT",
+        PromptMode::ViNormal => "NORMAL",
+    }
+}
+
+pub fn priority_footer(text: &str, width: usize, mode: PromptMode) -> String {
+    let label = mode_label(mode);
+    let combined = format!("{label}{SEPARATOR}{text}");
+    if !label.is_empty() && combined.width() <= width {
+        combined
+    } else {
+        text.to_string()
+    }
+}
+
+pub fn footer(unread: usize, width: usize, mode: PromptMode) -> String {
     let base = |inbox: Option<String>, full: bool| {
         let mut items = vec!["Enter send".to_string()];
         if full {
@@ -770,6 +789,16 @@ pub fn footer(unread: usize, width: usize) -> String {
         base(hint(format!("{inbox} {unread}")), false),
         "Enter send".to_string(),
     ];
+    let label = mode_label(mode);
+    let candidates = if label.is_empty() {
+        candidates
+    } else {
+        candidates
+            .into_iter()
+            .map(|line| format!("{label}{SEPARATOR}{line}"))
+            .chain(std::iter::once(label.to_string()))
+            .collect()
+    };
     format!("{}\n", fit(candidates, width))
 }
 

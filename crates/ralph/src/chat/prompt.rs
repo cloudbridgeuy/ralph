@@ -15,7 +15,9 @@ use crate::turn_sink::TerminalSink;
 use ralph_core::chat_close::{idle_step, IdleSignal, IdleStep};
 use ralph_core::chat_edit_mode::{prompt_indicator, PromptMode};
 use ralph_core::chat_hold::hold_targets;
-use ralph_core::chat_status::{footer, route_input, EmptySubmit, Route};
+use ralph_core::chat_status::{
+    footer, mode_label, priority_footer, route_input, EmptySubmit, Route,
+};
 use ralph_core::chat_thread_auto::close_footer;
 use ralph_core::status_queue::QueueCell;
 use ralph_core::turn_event::TurnSink;
@@ -96,13 +98,16 @@ impl ChatPrompt {
     }
 }
 
-fn indicator_for(edit_mode: PromptEditMode) -> &'static str {
-    let mode = match edit_mode {
+fn mode_for(edit_mode: &PromptEditMode) -> PromptMode {
+    match edit_mode {
         PromptEditMode::Vi(PromptViMode::Insert) => PromptMode::ViInsert,
         PromptEditMode::Vi(PromptViMode::Normal) => PromptMode::ViNormal,
         _ => PromptMode::Emacs,
-    };
-    prompt_indicator(mode)
+    }
+}
+
+fn indicator_for(edit_mode: PromptEditMode) -> &'static str {
+    prompt_indicator(mode_for(&edit_mode))
 }
 
 pub(super) fn sent_echo(
@@ -133,6 +138,10 @@ pub(super) struct QueuePrompt<'a> {
 }
 
 impl Prompt for QueuePrompt<'_> {
+    fn render_prompt_footer_for_mode(&self, mode: &PromptEditMode) -> Cow<'_, str> {
+        Cow::Borrowed(mode_label(mode_for(mode)))
+    }
+
     fn render_prompt_left(&self) -> Cow<'_, str> {
         let mut status = self.monitor.status();
         status.queue = Some(QueueCell {
@@ -164,19 +173,24 @@ impl Prompt for QueuePrompt<'_> {
 }
 
 impl Prompt for ChatPrompt {
+    fn render_prompt_footer(&self) -> Cow<'_, str> {
+        self.render_prompt_footer_for_mode(&PromptEditMode::Emacs)
+    }
+
     fn render_prompt_left(&self) -> Cow<'_, str> {
         Cow::Owned(self.bar.line(&self.monitor.status(), screen_columns()))
     }
 
-    fn render_prompt_footer(&self) -> Cow<'_, str> {
+    fn render_prompt_footer_for_mode(&self, edit_mode: &PromptEditMode) -> Cow<'_, str> {
+        let mode = mode_for(edit_mode);
         if let Some(notice) = self.notice.borrow().as_deref() {
-            return Cow::Owned(self.dim(notice));
+            return Cow::Owned(self.dim(&priority_footer(notice, screen_columns(), mode)));
         }
         let status = self.monitor.status();
         if let Some(closed) = close_footer(&status.closes, screen_columns()) {
-            return Cow::Owned(self.dim(&closed));
+            return Cow::Owned(self.dim(&priority_footer(&closed, screen_columns(), mode)));
         }
-        let hints = footer(status.unread, screen_columns());
+        let hints = footer(status.unread, screen_columns(), mode);
         Cow::Owned(self.dim(hints.trim_end_matches('\n')))
     }
 
@@ -302,6 +316,93 @@ pub(super) fn retry_interrupted<T>(mut read: impl FnMut() -> io::Result<T>) -> i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_bar() -> StatusBar {
+        StatusBar::new(
+            &Default::default(),
+            &Default::default(),
+            false,
+            &crate::chat::statusbar::BarContext {
+                name: "test",
+                thread: None,
+                model_args: &[],
+                identity: Arc::default(),
+            },
+        )
+    }
+
+    #[test]
+    fn escape_and_i_update_the_vi_footer() {
+        let dir = tempfile::tempdir().unwrap();
+        let prompt = ChatPrompt {
+            monitor: Arc::new(crate::chat::send_it::tests::held::monitor(dir.path())),
+            color: false,
+            bar: test_bar(),
+            notice: RefCell::new(None),
+            editor: vec![],
+            empty_submit: EmptySubmit::default(),
+            sent_style: SentStyle::new(None),
+        };
+        use crossterm::event::{Event, KeyEvent};
+        use reedline::{EditMode, KeyCode, KeyModifiers, ReedlineRawEvent};
+        let mut mode = crate::chat::editor::edit_mode(ralph_core::chat_edit_mode::EditMode::Vi);
+        for (key, expected) in [(KeyCode::Esc, "NORMAL"), (KeyCode::Char('i'), "INSERT")] {
+            let event =
+                ReedlineRawEvent::try_from(Event::Key(KeyEvent::new(key, KeyModifiers::NONE)))
+                    .unwrap();
+            mode.parse_event(event);
+            assert!(prompt
+                .render_prompt_footer_for_mode(&mode.edit_mode())
+                .contains(expected));
+        }
+        assert!(!prompt
+            .render_prompt_footer_for_mode(&PromptEditMode::Emacs)
+            .contains("INSERT"));
+        prompt.monitor.status.lock().unwrap().closes.push(
+            ralph_core::chat_thread_auto::PendingClose {
+                name: ralph_core::chat_thread::ThreadId::parse("auth").unwrap(),
+                label: ralph_core::chat_thread_id::ThreadLabel::parse("auth").unwrap(),
+                auto: ralph_core::chat_thread::AutoMode::Merge,
+            },
+        );
+        let closed =
+            prompt.render_prompt_footer_for_mode(&PromptEditMode::Vi(PromptViMode::Normal));
+        assert!(closed.contains("auth closed"));
+        assert!(closed.contains("NORMAL"));
+        *prompt.notice.borrow_mut() = Some("notice".into());
+        let notice =
+            prompt.render_prompt_footer_for_mode(&PromptEditMode::Vi(PromptViMode::Normal));
+        assert!(notice.contains("notice"));
+        assert!(!notice.contains("auth closed"));
+        assert!(notice.contains("NORMAL"));
+    }
+
+    #[test]
+    fn the_queue_shows_the_current_vi_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let monitor = crate::chat::send_it::tests::held::monitor(dir.path());
+        let bar = test_bar();
+        let done = AtomicBool::new(false);
+        let prompt = QueuePrompt {
+            monitor: &monitor,
+            bar: &bar,
+            queued: 0,
+            held: false,
+            done: &done,
+        };
+        assert_eq!(
+            prompt.render_prompt_footer_for_mode(&PromptEditMode::Vi(PromptViMode::Normal)),
+            "NORMAL"
+        );
+        assert_eq!(
+            prompt.render_prompt_footer_for_mode(&PromptEditMode::Vi(PromptViMode::Insert)),
+            "INSERT"
+        );
+        assert_eq!(
+            prompt.render_prompt_footer_for_mode(&PromptEditMode::Emacs),
+            ""
+        );
+    }
 
     #[test]
     fn sent_command_echo_styles_only_the_leading_name() {

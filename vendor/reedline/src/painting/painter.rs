@@ -803,7 +803,7 @@ impl Painter {
         let screen_height = self.screen_height();
         let remaining_lines = self.remaining_lines();
         let base_required_lines = lines.required_lines(screen_width, false, menu);
-        let footer = self.footer_lines(prompt, base_required_lines);
+        let footer = self.footer_lines(prompt, base_required_lines, &prompt_mode);
         let required_lines = base_required_lines + footer.len() as u16;
 
         // Marking the painter state as larger buffer to avoid animations
@@ -1158,8 +1158,13 @@ impl Painter {
     /// Empty on a dumb terminal, or when the footer and the `required_lines`
     /// above it would not leave the last row free: the buffer and the menu
     /// have priority over the footer.
-    fn footer_lines(&self, prompt: &dyn Prompt, required_lines: u16) -> Vec<String> {
-        let text = prompt.render_prompt_footer();
+    fn footer_lines(
+        &self,
+        prompt: &dyn Prompt,
+        required_lines: u16,
+        mode: &PromptEditMode,
+    ) -> Vec<String> {
+        let text = prompt.render_prompt_footer_for_mode(mode);
         if self.term_is_dumb || text.is_empty() {
             return Vec::new();
         }
@@ -3640,6 +3645,61 @@ mod tests {
 
         fn render_prompt_footer(&self) -> Cow<'_, str> {
             self.0.into()
+        }
+    }
+
+    struct ModeFooterPrompt;
+
+    impl Prompt for ModeFooterPrompt {
+        fn render_prompt_left(&self) -> Cow<'_, str> {
+            TestPrompt.render_prompt_left()
+        }
+        fn render_prompt_right(&self) -> Cow<'_, str> {
+            TestPrompt.render_prompt_right()
+        }
+        fn render_prompt_indicator(&self, mode: PromptEditMode) -> Cow<'_, str> {
+            TestPrompt.render_prompt_indicator(mode)
+        }
+        fn render_prompt_multiline_indicator(&self) -> Cow<'_, str> {
+            TestPrompt.render_prompt_multiline_indicator()
+        }
+        fn render_prompt_history_search_indicator(
+            &self,
+            search: PromptHistorySearch,
+        ) -> Cow<'_, str> {
+            TestPrompt.render_prompt_history_search_indicator(search)
+        }
+        fn render_prompt_footer_for_mode(&self, mode: &PromptEditMode) -> Cow<'_, str> {
+            match mode {
+                PromptEditMode::Vi(PromptViMode::Normal) => "NORMAL".into(),
+                PromptEditMode::Vi(PromptViMode::Insert) => "INSERT".into(),
+                _ => "".into(),
+            }
+        }
+    }
+
+    #[test]
+    fn repaint_passes_the_current_mode_to_the_footer() {
+        let mut painter = Painter::new(W::capture());
+        painter.terminal_size = (20, 10);
+        painter.term_is_dumb = false;
+        painter.prompt_start_row.mark_verified(0);
+        let lines = make_lines("> ", "", "", "hi", "");
+        for (mode, expected) in [
+            (PromptViMode::Normal, "NORMAL"),
+            (PromptViMode::Insert, "INSERT"),
+        ] {
+            painter
+                .repaint_buffer(
+                    &ModeFooterPrompt,
+                    &lines,
+                    PromptEditMode::Vi(mode),
+                    None,
+                    false,
+                    &None,
+                )
+                .unwrap();
+            assert_eq!(painter.footer, vec![expected]);
         }
     }
 

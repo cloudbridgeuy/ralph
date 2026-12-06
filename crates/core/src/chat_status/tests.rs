@@ -339,13 +339,26 @@ fn a_single_unknown_hold_token_still_arms_a_source() {
 
 #[test]
 fn footer_shows_inbox_hint_only_with_mail() {
-    assert!(!footer(0, 200).contains("/inbox"));
+    assert!(!footer(0, 200, PromptMode::Emacs).contains("/inbox"));
     assert_eq!(
-        footer(2, 200),
+        footer(2, 200, PromptMode::Emacs),
         "Enter send · Ctrl+J newline · /inbox or Enter on empty prompt reads 2 reports · Ctrl+G editor · Ctrl+D quit\n"
     );
-    assert!(footer(2, 90).contains("/inbox read 2 reports"));
-    assert!((0..120).all(|w| footer(2, w).trim_end().width() <= w));
+    assert!(footer(2, 90, PromptMode::Emacs).contains("/inbox read 2 reports"));
+    assert!((0..120).all(|w| footer(2, w, PromptMode::Emacs).trim_end().width() <= w));
+}
+
+#[test]
+fn vi_footer_fits_mode_and_prioritizes_notices() {
+    assert_eq!(footer(0, 6, PromptMode::ViNormal), "NORMAL\n");
+    assert!(footer(0, 80, PromptMode::ViInsert).starts_with("INSERT · Enter send"));
+    assert_eq!(
+        priority_footer("notice", 20, PromptMode::ViNormal),
+        "NORMAL · notice"
+    );
+    assert_eq!(priority_footer("notice", 6, PromptMode::ViNormal), "notice");
+    assert_eq!(priority_footer("notice", 20, PromptMode::Emacs), "notice");
+    assert!((0..120).all(|w| footer(2, w, PromptMode::ViInsert).trim_end().width() <= w));
 }
 
 #[test]
