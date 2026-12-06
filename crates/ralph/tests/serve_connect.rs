@@ -1,0 +1,410 @@
+#![allow(
+    clippy::expect_used,
+    reason = "helpers outside #[test] fns fail the test by panicking"
+)]
+
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+const REPLY: &str = "STUBREPLY-ZK9Q";
+const DEADLINE: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(25);
+
+const STUB: &str = r#"#!/bin/sh
+D="$(dirname "$0")/.."
+printf '%s\n' "$*" >> "$D/calls.log"
+case " $* " in *" --version "*) printf '%s\n' "2.1.0 (Claude Code)"; exit 0;; esac
+case " $* " in
+  *"--input-format stream-json"*) ;;
+  *) cat >/dev/null; printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0}'; exit 0;;
+esac
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"user"'*)
+      printf '%s\n' "$line" >> "$D/turns.log"
+      printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q"}]}}'
+      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}';;
+  esac
+done
+"#;
+
+type Output = Arc<Mutex<Vec<u8>>>;
+
+struct Pty {
+    master: OwnedFd,
+    slave: OwnedFd,
+    output: Output,
+}
+
+impl Pty {
+    fn open() -> Self {
+        let (mut master, mut slave) = (0, 0);
+        let size = libc::winsize {
+            ws_row: 40,
+            ws_col: 160,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let rc = unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &size as *const _ as *mut _,
+            )
+        };
+        assert_eq!(rc, 0, "openpty failed");
+        let (master, slave) =
+            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        let output = Output::default();
+        let pump = (
+            File::from(master.try_clone().expect("master")),
+            File::from(master.try_clone().expect("master")),
+        );
+        let seen = output.clone();
+        std::thread::spawn(move || {
+            let (mut reader, mut writer) = pump;
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 {
+                    return;
+                }
+                if chunk[..n].windows(4).any(|w| w == b"\x1b[6n") {
+                    let _ = writer.write_all(b"\x1b[40;1R");
+                }
+                if let Ok(mut bytes) = seen.lock() {
+                    bytes.extend_from_slice(&chunk[..n]);
+                }
+            }
+        });
+        Self {
+            master,
+            slave,
+            output,
+        }
+    }
+
+    fn slave(&self) -> Stdio {
+        Stdio::from(self.slave.try_clone().expect("slave"))
+    }
+
+    fn keys(&self) -> File {
+        File::from(self.master.try_clone().expect("master"))
+    }
+}
+
+fn strip_escapes(text: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            plain.push(c);
+        } else if chars.next_if_eq(&'[').is_some() {
+            while chars.next_if(|c| !c.is_ascii_alphabetic()).is_some() {}
+            chars.next();
+        }
+    }
+    plain
+}
+
+struct Reaped(Child);
+
+impl Reaped {
+    fn stop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        let pid = self.0.id().to_string();
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid])
+            .stderr(Stdio::null())
+            .status();
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && matches!(self.0.try_wait(), Ok(None)) {
+            sleep(POLL);
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn listening_path(serve_err: &str) -> Option<PathBuf> {
+    serve_err
+        .split_inclusive('\n')
+        .filter(|line| line.ends_with('\n'))
+        .find_map(|line| line.trim_end().split("listening on ").nth(1))
+        .map(PathBuf::from)
+}
+
+fn removable_socket_dir(socket: &Path) -> Option<PathBuf> {
+    let dir = socket.parent()?;
+    let name = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    let run = dir.parent()?;
+    let dot_ralph = run.parent()?;
+    (name(dir)?.starts_with("serve-") && name(run)? == "run" && name(dot_ralph)? == ".ralph")
+        .then(|| dir.to_path_buf())
+}
+
+fn command(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ralph"));
+    command
+        .args(args)
+        .env_clear()
+        .env("HOME", root.join("home"))
+        .env("RALPH_CONFIG_DIR", root.join("config"))
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", root.join("bin").display()),
+        )
+        .env("TERM", "dumb")
+        .env("LANG", "en_US.UTF-8")
+        .current_dir(root.join("repo"));
+    command
+}
+
+fn read(root: &Path, name: &str) -> String {
+    fs::read_to_string(root.join(name)).unwrap_or_default()
+}
+
+fn dump(root: &Path) -> String {
+    ["serve.out", "serve.err", "calls.log", "turns.log"]
+        .iter()
+        .map(|name| format!("--- {name}\n{}", read(root, name)))
+        .collect()
+}
+
+fn wait_until<T>(what: &str, root: &Path, check: impl Fn() -> Option<T>) -> T {
+    let end = Instant::now() + DEADLINE;
+    loop {
+        if let Some(found) = check() {
+            return found;
+        }
+        assert!(
+            Instant::now() < end,
+            "timed out waiting for {what}\n{}",
+            dump(root)
+        );
+        sleep(POLL);
+    }
+}
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    serve: Reaped,
+    socket: PathBuf,
+}
+
+impl Fixture {
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn store(&self) -> PathBuf {
+        self.root().join("store")
+    }
+
+    fn socket_dir(&self) -> &Path {
+        self.socket.parent().unwrap_or(&self.socket)
+    }
+
+    fn read(&self, name: &str) -> String {
+        read(self.root(), name)
+    }
+
+    fn start() -> Self {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        for sub in ["bin", "home", "config", "repo", "store"] {
+            fs::create_dir(root.join(sub)).expect("fixture dir");
+        }
+        let stub = root.join("bin/claude");
+        fs::write(&stub, STUB).expect("stub");
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("stub mode");
+        let store = root.join("store");
+        let serve = Reaped(
+            command(root, &["serve", "--store", &store.to_string_lossy()])
+                .stdout(File::create(root.join("serve.out")).expect("serve.out"))
+                .stderr(File::create(root.join("serve.err")).expect("serve.err"))
+                .spawn()
+                .expect("spawn serve"),
+        );
+        let socket = wait_until("serve to listen", root, || {
+            listening_path(&read(root, "serve.err"))
+        });
+        Self { dir, serve, socket }
+    }
+
+    fn wait_for<T>(&self, what: &str, check: impl Fn(&Self) -> Option<T>) -> T {
+        wait_until(what, self.root(), || check(self))
+    }
+
+    fn client(&mut self, steps: &[(&str, &str)]) -> String {
+        let socket = self.socket.to_string_lossy().into_owned();
+        let pty = Pty::open();
+        let output = pty.output.clone();
+        let mut child = Reaped(
+            command(self.root(), &["chat", "--connect", &socket])
+                .stdin(pty.slave())
+                .stdout(pty.slave())
+                .stderr(pty.slave())
+                .spawn()
+                .expect("spawn client"),
+        );
+        let mut keys = pty.keys();
+        self.wait_for("the client prompt", |f| {
+            f.screen(&output).contains("main: idle").then_some(())
+        });
+        for (line, expect) in steps {
+            let from = output.lock().map(|bytes| bytes.len()).unwrap_or_default();
+            keys.write_all(format!("{line}\r").as_bytes())
+                .expect("type line");
+            self.wait_for(&format!("client output {expect:?} after {line:?}"), |f| {
+                f.screen_from(&output, from).contains(expect).then_some(())
+            });
+        }
+        keys.write_all(&[4]).expect("end of input");
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && matches!(child.0.try_wait(), Ok(None)) {
+            sleep(POLL);
+        }
+        child.stop();
+        self.screen(&output)
+    }
+
+    fn screen(&self, output: &Output) -> String {
+        self.screen_from(output, 0)
+    }
+
+    fn screen_from(&self, output: &Output, from: usize) -> String {
+        let bytes = output.lock().map(|bytes| bytes.clone()).unwrap_or_default();
+        strip_escapes(&String::from_utf8_lossy(&bytes[from.min(bytes.len())..]))
+    }
+
+    fn leftovers(&self) -> Vec<String> {
+        let table = Command::new("/bin/ps")
+            .args(["-axo", "pid=,command="])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_default();
+        let root = self.root().to_string_lossy().into_owned();
+        table
+            .lines()
+            .filter(|line| line.contains(&root))
+            .filter_map(|line| line.split_whitespace().next().map(str::to_string))
+            .collect()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.serve.stop();
+        for pid in self.leftovers() {
+            let _ = Command::new("kill")
+                .args(["-KILL", &pid])
+                .stderr(Stdio::null())
+                .status();
+        }
+        if let Some(dir) = removable_socket_dir(&self.socket) {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+fn threads(fixture: &Fixture) -> Vec<String> {
+    fs::read_dir(fixture.store().join("threads"))
+        .map(|rows| {
+            rows.filter_map(Result::ok)
+                .map(|row| row.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn only_a_serve_directory_inside_dot_ralph_run_may_be_removed() {
+    let home = Path::new("/home/u");
+    let socket = |path: &str| home.join(path);
+    assert_eq!(
+        removable_socket_dir(&socket(".ralph/run/serve-0a1b2c3d4e5f/serve.sock")),
+        Some(socket(".ralph/run/serve-0a1b2c3d4e5f"))
+    );
+    for refused in [
+        "",
+        ".ralph/run/serve.sock",
+        ".ralph/serve.sock",
+        ".ralph/run/serve-0a1b2c3d4e5f",
+        ".ralph/ru",
+        "run/serve-0a1b2c3d4e5f/serve.sock",
+        ".ralph/other/serve-0a1b2c3d4e5f/serve.sock",
+        ".ralph/run/other-0a1b2c3d4e5f/serve.sock",
+    ] {
+        assert_eq!(removable_socket_dir(&socket(refused)), None, "{refused}");
+    }
+    assert_eq!(removable_socket_dir(Path::new("")), None);
+}
+
+#[test]
+fn an_unfinished_listening_line_is_not_a_socket_path() {
+    assert_eq!(
+        listening_path("ralph serve: listening on /a/b/serve.so"),
+        None
+    );
+    assert_eq!(
+        listening_path("warn\nralph serve: listening on /a/b/serve.sock\n"),
+        Some(PathBuf::from("/a/b/serve.sock"))
+    );
+}
+
+#[test]
+fn a_message_typed_over_connect_prints_the_stub_reply() {
+    let mut fixture = Fixture::start();
+    let output = fixture.client(&[("hello over the wire", REPLY)]);
+    assert!(output.contains(REPLY), "{}", dump(fixture.root()));
+    assert!(fixture.read("turns.log").contains("hello over the wire"));
+}
+
+#[test]
+fn a_drop_answered_no_leaves_the_thread() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("/thread open auth --new", "thread auth is open")]);
+    let before = threads(&fixture);
+    assert!(!before.is_empty(), "{}", dump(fixture.root()));
+    let output = fixture.client(&[
+        ("/thread drop auth", "[y/n]"),
+        ("n", "cancelled, nothing sent"),
+        ("sync after the drop", REPLY),
+    ]);
+    assert!(output.contains("Drop thread"), "{output}");
+    assert_eq!(threads(&fixture), before, "{}", dump(fixture.root()));
+    let turns = fixture.read("turns.log");
+    assert_eq!(turns.lines().count(), 1, "{turns}");
+    assert!(turns.contains("sync after the drop"), "{turns}");
+}
+
+#[test]
+fn serve_removes_its_socket_directory_on_shutdown() {
+    let mut fixture = Fixture::start();
+    let dir = fixture.socket_dir().to_path_buf();
+    assert!(dir.exists(), "{}", dump(fixture.root()));
+    fixture.serve.stop();
+    fixture.wait_for("the socket directory to go", |_| {
+        (!dir.exists()).then_some(())
+    });
+}
