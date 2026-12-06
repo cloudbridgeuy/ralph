@@ -500,10 +500,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let owner = ralph_core::worker::HandoffFiles::opencode(dir.path(), "GUZ-1").owner;
         ralph_server::cursor_owner::write_file(&owner, "").unwrap();
+        let status = ralph_core::worker::status_path(dir.path(), "GUZ-1");
+        std::fs::create_dir_all(status.parent().unwrap()).unwrap();
+        let words = "reading the tests and the fixtures before the change ".repeat(4);
+        std::fs::write(status, format!("2026-01-01T00:55:00Z\n{words}\n")).unwrap();
         let listed_at = |columns: Columns| {
             let mut out = Vec::new();
             with_ctx(dir.path(), columns, |ctx| {
-                let route = route_input("/workers", 0, &EmptySubmit::Inbox, &Default::default());
+                let route = route_input(
+                    "/workers GUZ-1",
+                    0,
+                    &EmptySubmit::Inbox,
+                    &Default::default(),
+                );
                 run_local(route, ctx, &mut out, || {}).unwrap();
             });
             String::from_utf8(out).unwrap()
