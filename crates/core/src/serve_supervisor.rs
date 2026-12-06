@@ -155,7 +155,12 @@ impl Supervisor {
             {
                 refused(SessionKey::Thread(name), SessionRefusal::Closing)
             }
-            (Phase::Running, Input::Attach(key, _)) => {
+            (Phase::Running, Input::Attach(_, CloseMark::Set(name))) => {
+                vec![Effect::Refuse(format!(
+                    "thread {name} is closed, /thread open {name} reopens it"
+                ))]
+            }
+            (Phase::Running, Input::Attach(key, CloseMark::Clear)) => {
                 self.open.push(key.clone());
                 vec![Effect::Open(key)]
             }
