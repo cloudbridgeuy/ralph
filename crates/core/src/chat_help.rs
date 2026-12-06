@@ -412,7 +412,7 @@ pub const PROMPT_KEYS: &[KeyHelp] = &[
 pub const VI_KEYS: &[KeyHelp] = &[
     KeyHelp {
         keys: "Esc",
-        effect: "leave insert mode; the prompt changes from >>> to :::",
+        effect: "leave insert mode; the footer shows NORMAL",
     },
     KeyHelp {
         keys: "Ctrl-U",

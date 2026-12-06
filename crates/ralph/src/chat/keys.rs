@@ -47,6 +47,7 @@ pub(super) struct Keys<'a> {
     pub(super) bar: &'a StatusBar,
     pub(super) edit_mode: EditModeConfig,
     pub(super) sent_style: SentStyle,
+    pub(super) prompt_prefixes: bool,
     pub(super) local: &'a LocalRoute<'a>,
     pub(super) empty_submit: &'a EmptySubmit,
     pub(super) store: &'a Path,
@@ -286,6 +287,7 @@ impl Keys<'_> {
             queued: queue.entries.len(),
             held: queue.held,
             done: &watch.done,
+            prompt_prefixes: self.prompt_prefixes,
         };
         let exit = self.read_exit(&mut editor, &prompt);
         locked(&watch.repaint).take();
