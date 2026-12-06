@@ -21,6 +21,7 @@ pub enum Input {
     TurnDone(SessionKey),
     Thread(ThreadOp<ThreadId>),
     Open(SessionKey),
+    Attach(SessionKey),
     Closed(SessionKey),
     CloseThread(ThreadId),
     CloseFailed(ThreadId),
@@ -136,6 +137,7 @@ impl Supervisor {
                 vec![Effect::Open(key)]
             }
             (_, Input::Open(_)) => vec![Effect::Refuse("ralph serve is shutting down".to_string())],
+            (_, Input::Attach(_)) => Vec::new(),
             (Phase::Running, Input::Thread(op))
                 if named(&op).is_some_and(|name| self.closes.withdraw(name).is_err()) =>
             {
@@ -639,6 +641,59 @@ mod tests {
         let offer = offered(sup);
         sup.step(consent(&offer, Consent::Yes));
         offer
+    }
+
+    #[test]
+    fn attach_reopens_an_open_thread_that_is_not_live() {
+        let (mut sup, _) = Supervisor::start();
+        let key = SessionKey::Thread(side());
+        assert_eq!(
+            sup.step(Input::Attach(key.clone())),
+            vec![Effect::Open(key)]
+        );
+    }
+
+    #[test]
+    fn a_reopened_thread_then_sends() {
+        let (mut sup, _) = Supervisor::start();
+        let key = SessionKey::Thread(side());
+        sup.step(Input::Attach(key.clone()));
+        assert_eq!(sup.step(Input::Send(key.clone())), vec![Effect::Run(key)]);
+    }
+
+    #[test]
+    fn attach_to_a_live_thread_opens_nothing() {
+        let (mut sup, _) = Supervisor::start();
+        let key = SessionKey::Thread(side());
+        sup.step(Input::Open(key.clone()));
+        assert_eq!(sup.step(Input::Attach(key)), Vec::new());
+    }
+
+    #[test]
+    fn attach_to_main_opens_nothing() {
+        let (mut sup, _) = Supervisor::start();
+        assert_eq!(sup.step(Input::Attach(SessionKey::Main)), Vec::new());
+    }
+
+    #[test]
+    fn attach_to_a_closing_thread_is_refused() {
+        let (mut sup, _) = Supervisor::start();
+        offered(&mut sup);
+        let key = SessionKey::Thread(side());
+        assert_eq!(
+            sup.step(Input::Attach(key.clone())),
+            refused(key, SessionRefusal::Closing)
+        );
+    }
+
+    #[test]
+    fn attach_while_draining_is_refused() {
+        let (mut sup, _) = Supervisor::start();
+        sup.step(Input::Stop);
+        assert_eq!(
+            sup.step(Input::Attach(SessionKey::Thread(side()))),
+            vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+        );
     }
 
     #[test]
