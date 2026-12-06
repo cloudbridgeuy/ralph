@@ -1,11 +1,13 @@
 use super::{print_or_exit, send_it_request, stage, thread_request, Flow, RemoteSession};
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
+use crate::chat::schedule::Keyboard;
 use crate::chat::term_loop::run_turn;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
+use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::TurnCall;
 use ralph_server::chat::turn::TurnOutcome;
 use std::collections::BTreeSet;
@@ -31,6 +33,14 @@ fn send(remote: &RemoteSession, text: &str) -> Result<Flow, Box<dyn Error>> {
 }
 
 pub(super) fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
+    handle_line(remote, line, &mut Keyboard { editor: &[] })
+}
+
+fn handle_line(
+    remote: &RemoteSession,
+    line: &str,
+    _ask: &mut dyn Ask,
+) -> Result<Flow, Box<dyn Error>> {
     remote.settle_redial()?;
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
     if let Route::Send(text) = &route {
@@ -69,3 +79,6 @@ pub(super) fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
