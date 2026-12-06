@@ -176,7 +176,10 @@ pub(super) fn tick(wire: &mut Wire, socket: &Path, now: Instant) -> Vec<IdleStep
 
 fn fell_back_line(name: &ThreadRef, refused: Option<&str>) -> String {
     match refused {
-        Some(reason) => format!("thread {name} is gone: {reason}"),
+        Some(reason) => {
+            let reason = reason.strip_suffix('.').unwrap_or(reason);
+            format!("cannot return to thread {name}: {reason}. Now on main.")
+        }
         None => format!("thread {name} is not open, now on main. /thread open {name} opens it"),
     }
 }
