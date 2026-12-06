@@ -7,6 +7,7 @@ use unicode_linebreak::linebreaks;
 use unicode_width::UnicodeWidthChar;
 
 use super::marker::{is_closing_marker, is_marker};
+use super::table_records::fit_table;
 
 static WRAP_CAP: OnceLock<usize> = OnceLock::new();
 
@@ -44,12 +45,6 @@ fn pieces(lines: Vec<FmtLine<'_>>) -> Vec<Piece<'_>> {
 }
 
 pub fn render_prose(skin: &MadSkin, src: &str, width: usize) -> String {
-    let mut fitted_tables = pieces(skin.text(src, Some(width)).lines)
-        .into_iter()
-        .filter_map(|piece| match piece {
-            Piece::Table(run) => Some(run),
-            Piece::Text(_) => None,
-        });
     let lines = pieces(skin.text(src, None).lines)
         .into_iter()
         .flat_map(|piece| match piece {
@@ -57,7 +52,7 @@ pub fn render_prose(skin: &MadSkin, src: &str, width: usize) -> String {
                 .into_iter()
                 .map(FmtLine::Normal)
                 .collect(),
-            Piece::Table(run) => fitted_tables.next().unwrap_or(run),
+            Piece::Table(run) => fit_table(run, width, skin),
         })
         .collect();
     FmtText {
@@ -68,7 +63,7 @@ pub fn render_prose(skin: &MadSkin, src: &str, width: usize) -> String {
     .to_string()
 }
 
-fn wrap_composite<'s>(
+pub(super) fn wrap_composite<'s>(
     composite: FmtComposite<'s>,
     width: usize,
     skin: &MadSkin,
@@ -112,7 +107,10 @@ fn follow_up_kind(kind: CompositeKind) -> CompositeKind {
     }
 }
 
-fn slice_compounds<'s>(compounds: &[Compound<'s>], range: &Range<usize>) -> Vec<Compound<'s>> {
+pub(super) fn slice_compounds<'s>(
+    compounds: &[Compound<'s>],
+    range: &Range<usize>,
+) -> Vec<Compound<'s>> {
     let mut offset = 0;
     compounds
         .iter()
@@ -201,7 +199,7 @@ fn trim_breaking_end(text: &str) -> &str {
     text.trim_end_matches(|ch: char| ch.is_whitespace() && ch != '\u{A0}')
 }
 
-fn columns(text: &str) -> usize {
+pub(super) fn columns(text: &str) -> usize {
     text.chars().map(marker_free_width).sum()
 }
 
@@ -501,9 +499,9 @@ mod tests {
     fn prose_keeps_tables_fitted_to_width() {
         let skin = markdown_skin(&Palette::default());
         let src = "|a|b|\n|-|-|\n|one two three four|five six seven eight|\n";
-        let rendered = strip_ansi(&render_prose(&skin, src, 24));
+        let rendered = strip_ansi(&render_prose(&skin, src, 40));
         assert!(
-            rendered.lines().all(|line| columns(line) <= 24),
+            rendered.lines().all(|line| columns(line) <= 40),
             "{rendered}"
         );
         assert!(rendered.contains('│'));

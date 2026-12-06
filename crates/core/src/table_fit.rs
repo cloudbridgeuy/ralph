@@ -11,11 +11,37 @@ pub enum Layout {
 }
 
 pub fn grid_width(columns: &[usize]) -> usize {
-    todo!("{columns:?}")
+    columns.iter().map(|w| (*w).max(MIN_COLUMN)).sum::<usize>() + columns.len() + 1
 }
 
 pub fn table_layout(natural: &[usize], width: usize) -> Layout {
-    todo!("{natural:?} {width}")
+    let natural: Vec<usize> = natural.iter().map(|w| (*w).max(MIN_COLUMN)).collect();
+    if width == 0 || grid_width(&natural) <= width {
+        return Layout::Grid(natural);
+    }
+    let floors: Vec<usize> = natural.iter().map(|w| (*w).min(READABLE_COLUMN)).collect();
+    let Some(spare) = width.checked_sub(grid_width(&floors)) else {
+        return Layout::Records;
+    };
+    Layout::Grid(share(&floors, &natural, spare))
+}
+
+fn share(floors: &[usize], natural: &[usize], spare: usize) -> Vec<usize> {
+    let wants: Vec<usize> = natural.iter().zip(floors).map(|(n, f)| n - f).collect();
+    let wanted: usize = wants.iter().sum();
+    let mut widths: Vec<usize> = floors
+        .iter()
+        .zip(&wants)
+        .map(|(floor, want)| floor + want * spare / wanted)
+        .collect();
+    let mut left = spare - (widths.iter().sum::<usize>() - floors.iter().sum::<usize>());
+    for (width, cap) in widths.iter_mut().zip(natural) {
+        if left > 0 && *width < *cap {
+            *width += 1;
+            left -= 1;
+        }
+    }
+    widths
 }
 
 #[cfg(test)]

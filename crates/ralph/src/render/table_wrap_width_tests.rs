@@ -77,8 +77,10 @@ fn table_cells_stay_unwrapped_when_the_render_width_is_160() {
 }
 
 #[test]
-fn table_cells_wrap_when_the_render_width_is_80() {
+fn a_table_too_narrow_for_readable_columns_becomes_records_at_80() {
     let lines = lines_at(80);
-    let wrapped = CELLS.iter().flatten().any(|cell| !intact(&lines, cell));
-    assert!(wrapped, "no cell wrapped at 80\n{lines:#?}");
+    assert!(lines.iter().all(|line| !line.contains('│')), "{lines:#?}");
+    for cell in CELLS.iter().flatten() {
+        assert!(intact(&lines, cell), "{cell} wrapped at 80\n{lines:#?}");
+    }
 }

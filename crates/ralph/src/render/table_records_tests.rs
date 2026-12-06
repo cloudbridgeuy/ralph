@@ -171,12 +171,12 @@ fn a_header_with_inline_code_or_a_link_renders_in_both_layouts() {
     let narrow = markdown_at(src, 30);
     assert!(!is_grid(&narrow), "{narrow:#?}");
     assert_eq!(count_starting(&narrow, "• id: r1"), 1, "{narrow:#?}");
-    assert!(
-        narrow
-            .iter()
-            .any(|line| line.starts_with("• ") && line.contains("docs") && line.ends_with(": yes")),
-        "{narrow:#?}"
-    );
+    let docs = narrow
+        .iter()
+        .position(|line| line.starts_with("• docs"))
+        .unwrap_or_else(|| panic!("{narrow:#?}"));
+    let joined = format!("{} {}", narrow[docs], narrow[docs + 1].trim());
+    assert!(joined.contains(": yes"), "{narrow:#?}");
 }
 
 #[test]
