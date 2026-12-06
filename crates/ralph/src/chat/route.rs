@@ -173,11 +173,9 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         ),
         Route::Diff(DiffArgs::Usage(usage)) => writeln!(out, "{usage}")?,
         Route::Diff(DiffArgs::UnclosedQuote) => writeln!(out, "{UNCLOSED_DIFF_QUOTE}")?,
-        Route::Workers(id) => workers::run(ctx.monitor, id.as_deref(), ctx.display, ctx.remote),
-        Route::Direct(direct) => direct::run(direct, ctx),
-        Route::WorkerCosts(args) => {
-            workers::costs(ctx.display, ctx.prices, ctx.tickets, ctx.store, args)
-        }
+        Route::Workers(id) => workers::run(ctx, id.as_deref(), out)?,
+        Route::Direct(direct) => direct::run(direct, ctx, out)?,
+        Route::WorkerCosts(args) => workers::costs(ctx, args, out)?,
         Route::Answer(answer) => {
             let message = answer.and_then(|answer| {
                 let target = AnswerTarget::parse(&answer.worker).map_err(|e| e.to_string())?;
@@ -199,7 +197,7 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
             writeln!(out, "{}", message.unwrap_or_else(|error| error))?;
         }
         Route::Help => write!(out, "{}", help_with_store((ctx.columns)(), ctx.store))?,
-        Route::Config => config::print(ctx.config),
+        Route::Config => config::print(ctx.config, out)?,
         Route::View(args) => view::run(&args, ctx.display, ctx.view_host),
         Route::Rerender(n) => rerender::run(&n, ctx.store, ctx.reply_display, ctx.resize),
         Route::History(call) => {
@@ -304,34 +302,26 @@ mod tests {
         assert_eq!(shown_with(None, 80, true), "Stage: empty");
     }
 
-    #[test]
-    fn local_answer_routes_to_the_worker_handoff() {
+    fn with_ctx<R>(dir: &Path, columns: Columns, run: impl FnOnce(&LocalRoute) -> R) -> R {
         use crate::config::FileState;
         use crate::highlight::Highlighter;
         use crate::markdown::MarkdownTheme;
         use crate::render::RenderContext;
         use crate::ui_theme::UiColors;
-        use ralph_core::chat_status::{route_input, EmptySubmit};
         use ralph_server::chat::keepalive::Stamp;
         use ralph_server::chat::session::{open_core, tuning, CoreParts};
         use ralph_server::config::AppConfig;
         use ralph_server::workers::Workers;
         use std::sync::{atomic::AtomicBool, Arc};
 
-        let dir = tempfile::tempdir().unwrap();
         let config = AppConfig::default();
         let tuning = tuning(&config.chat, None).unwrap();
         let monitor = open_core(CoreParts {
-            store_dir: dir.path(),
-            store_root: dir.path().to_path_buf(),
+            store_dir: dir,
+            store_root: dir.to_path_buf(),
             chat: &config.chat,
             tuning: &tuning,
-            workers: Workers::new(
-                dir.path().to_path_buf(),
-                "ralph".into(),
-                ClaudeMode::Auto,
-                None,
-            ),
+            workers: Workers::new(dir.to_path_buf(), "ralph".into(), ClaudeMode::Auto, None),
             live: Arc::new(AtomicBool::new(false)),
             last_ping: Stamp::default(),
             run: String::new(),
@@ -345,12 +335,12 @@ mod tests {
             color: false,
             ui: UiColors::default(),
         };
-        let file = FileState::of(dir.path().to_path_buf());
+        let file = FileState::of(dir.to_path_buf());
         let snapshot = ConfigSnapshot {
             warnings: vec![],
             global: file.clone(),
             store_file: file.clone(),
-            store_dir: dir.path().to_path_buf(),
+            store_dir: dir.to_path_buf(),
             usage: file,
             claude_dir: None,
             prompt_file: None,
@@ -373,15 +363,26 @@ mod tests {
             changes: &config.changes,
             prices: &config.wire.prices,
             tickets: &config.tickets,
-            store: dir.path(),
+            store: dir,
             thread: None,
             monitor: &monitor,
             remote: &remote,
             config: &snapshot,
-            columns: || 80,
+            columns,
             resize: &Resize::default(),
             view_host: None,
         };
+        run(&ctx)
+    }
+
+    #[test]
+    fn local_answer_routes_to_the_worker_handoff() {
+        let dir = tempfile::tempdir().unwrap();
+        with_ctx(dir.path(), || 80, |ctx| local_answer(ctx, dir.path()));
+    }
+
+    fn local_answer(ctx: &LocalRoute, dir: &Path) {
+        use ralph_core::chat_status::{route_input, EmptySubmit};
         let mut out = Vec::new();
         let route = route_input(
             "/answer missing req once",
@@ -389,7 +390,7 @@ mod tests {
             &EmptySubmit::Inbox,
             &Default::default(),
         );
-        run_local(route, &ctx, &mut out, || {}).unwrap();
+        run_local(route, ctx, &mut out, || {}).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "worker missing is not a running Cursor, Codex, claude or opencode worker\n"
@@ -401,7 +402,7 @@ mod tests {
             &EmptySubmit::Inbox,
             &Default::default(),
         );
-        run_local(route, &ctx, &mut out, || {}).unwrap();
+        run_local(route, ctx, &mut out, || {}).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "Usage: /answer <worker> <request> <option>\n"
@@ -414,13 +415,13 @@ mod tests {
             &EmptySubmit::Inbox,
             &Default::default(),
         );
-        run_local(route, &ctx, &mut out, || {}).unwrap();
+        run_local(route, ctx, &mut out, || {}).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "No matching main chat permission request.\n"
         );
 
-        let files = ralph_core::worker::HandoffFiles::opencode(dir.path(), "A");
+        let files = ralph_core::worker::HandoffFiles::opencode(dir, "A");
         ralph_server::cursor_owner::write_file(&files.owner, "").unwrap();
         let host = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -440,7 +441,7 @@ mod tests {
             &EmptySubmit::Inbox,
             &Default::default(),
         );
-        run_local(route, &ctx, &mut out, || {}).unwrap();
+        run_local(route, ctx, &mut out, || {}).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "Answered the permission request of worker A.\n"
@@ -450,6 +451,86 @@ mod tests {
             (answer.request_id.as_str(), answer.option_id.as_str()),
             ("req", "once")
         );
+    }
+
+    fn written(line: &str) -> String {
+        use ralph_core::chat_status::{route_input, EmptySubmit};
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = Vec::new();
+        with_ctx(
+            dir.path(),
+            || 80,
+            |ctx| {
+                let route = route_input(line, 0, &EmptySubmit::Inbox, &Default::default());
+                run_local(route, ctx, &mut out, || {}).unwrap();
+            },
+        );
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn the_worker_list_goes_to_the_writer_it_is_given() {
+        assert!(written("/workers").contains("No live workers."));
+    }
+
+    #[test]
+    fn the_cost_table_goes_to_the_writer_it_is_given() {
+        use ralph_core::worker_costs::args::CostsArgs;
+        let dir = tempfile::tempdir().unwrap();
+        let usage = dir.path().join("usage.jsonl");
+        let row = json!({
+            "kind": "nap", "harness": "claude", "model": "hermetic-model-7",
+            "cost_usd": 0.5, "input_tokens": 1, "output_tokens": 2,
+            "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+            "at": chrono::Utc::now().to_rfc3339(),
+        });
+        std::fs::write(&usage, format!("{row}\n")).unwrap();
+        let mut out = Vec::new();
+        with_ctx(
+            dir.path(),
+            || 80,
+            |ctx| workers::costs_from(ctx, &usage, CostsArgs::default(), &mut out).unwrap(),
+        );
+        assert!(String::from_utf8(out).unwrap().contains("hermetic-model-7"));
+    }
+
+    #[test]
+    fn the_worker_list_is_laid_out_for_the_width_of_the_given_columns() {
+        use ralph_core::chat_status::{route_input, EmptySubmit};
+        let dir = tempfile::tempdir().unwrap();
+        let owner = ralph_core::worker::HandoffFiles::opencode(dir.path(), "GUZ-1").owner;
+        ralph_server::cursor_owner::write_file(&owner, "").unwrap();
+        let status = ralph_core::worker::status_path(dir.path(), "GUZ-1");
+        std::fs::create_dir_all(status.parent().unwrap()).unwrap();
+        let words = "reading the tests and the fixtures before the change ".repeat(4);
+        std::fs::write(status, format!("2026-01-01T00:55:00Z\n{words}\n")).unwrap();
+        let listed_at = |columns: Columns| {
+            let mut out = Vec::new();
+            with_ctx(dir.path(), columns, |ctx| {
+                let route = route_input(
+                    "/workers GUZ-1",
+                    0,
+                    &EmptySubmit::Inbox,
+                    &Default::default(),
+                );
+                run_local(route, ctx, &mut out, || {}).unwrap();
+            });
+            String::from_utf8(out).unwrap()
+        };
+        let narrow = listed_at(|| 30);
+        let wide = listed_at(|| 240);
+        assert!(narrow.contains("GUZ-1") && wide.contains("GUZ-1"));
+        assert_ne!(narrow, wide);
+    }
+
+    #[test]
+    fn a_direct_message_to_an_unknown_worker_goes_to_the_writer_it_is_given() {
+        assert!(written("@GUZ-1 run tests").contains("no workers running"));
+    }
+
+    #[test]
+    fn the_config_view_goes_to_the_writer_it_is_given() {
+        assert!(written("/config").contains("Merged config"));
     }
 
     fn recall() -> MemoryCall {
