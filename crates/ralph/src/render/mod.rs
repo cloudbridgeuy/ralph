@@ -29,6 +29,8 @@ mod pill_render_tests;
 pub(crate) mod pill_style;
 pub mod svg_picture;
 #[cfg(test)]
+mod table_records_tests;
+#[cfg(test)]
 mod table_wrap_width_tests;
 pub mod text;
 pub mod tool_renderers;
