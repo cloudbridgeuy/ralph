@@ -302,7 +302,7 @@ mod tests {
         assert_eq!(shown_with(None, 80, true), "Stage: empty");
     }
 
-    fn with_ctx<R>(dir: &Path, run: impl FnOnce(&LocalRoute) -> R) -> R {
+    fn with_ctx<R>(dir: &Path, columns: Columns, run: impl FnOnce(&LocalRoute) -> R) -> R {
         use crate::config::FileState;
         use crate::highlight::Highlighter;
         use crate::markdown::MarkdownTheme;
@@ -368,7 +368,7 @@ mod tests {
             monitor: &monitor,
             remote: &remote,
             config: &snapshot,
-            columns: || 80,
+            columns,
             resize: &Resize::default(),
             view_host: None,
         };
@@ -378,7 +378,7 @@ mod tests {
     #[test]
     fn local_answer_routes_to_the_worker_handoff() {
         let dir = tempfile::tempdir().unwrap();
-        with_ctx(dir.path(), |ctx| local_answer(ctx, dir.path()));
+        with_ctx(dir.path(), || 80, |ctx| local_answer(ctx, dir.path()));
     }
 
     fn local_answer(ctx: &LocalRoute, dir: &Path) {
@@ -457,10 +457,14 @@ mod tests {
         use ralph_core::chat_status::{route_input, EmptySubmit};
         let dir = tempfile::tempdir().unwrap();
         let mut out = Vec::new();
-        with_ctx(dir.path(), |ctx| {
-            let route = route_input(line, 0, &EmptySubmit::Inbox, &Default::default());
-            run_local(route, ctx, &mut out, || {}).unwrap();
-        });
+        with_ctx(
+            dir.path(),
+            || 80,
+            |ctx| {
+                let route = route_input(line, 0, &EmptySubmit::Inbox, &Default::default());
+                run_local(route, ctx, &mut out, || {}).unwrap();
+            },
+        );
         String::from_utf8(out).unwrap()
     }
 
@@ -471,7 +475,43 @@ mod tests {
 
     #[test]
     fn the_cost_table_goes_to_the_writer_it_is_given() {
-        assert!(!written("/workers costs").is_empty());
+        use ralph_core::worker_costs::args::CostsArgs;
+        let dir = tempfile::tempdir().unwrap();
+        let usage = dir.path().join("usage.jsonl");
+        let row = json!({
+            "kind": "nap", "harness": "claude", "model": "hermetic-model-7",
+            "cost_usd": 0.5, "input_tokens": 1, "output_tokens": 2,
+            "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+            "at": chrono::Utc::now().to_rfc3339(),
+        });
+        std::fs::write(&usage, format!("{row}\n")).unwrap();
+        let mut out = Vec::new();
+        with_ctx(
+            dir.path(),
+            || 80,
+            |ctx| workers::costs_from(ctx, &usage, CostsArgs::default(), &mut out).unwrap(),
+        );
+        assert!(String::from_utf8(out).unwrap().contains("hermetic-model-7"));
+    }
+
+    #[test]
+    fn the_worker_list_is_laid_out_for_the_width_of_the_given_columns() {
+        use ralph_core::chat_status::{route_input, EmptySubmit};
+        let dir = tempfile::tempdir().unwrap();
+        let owner = ralph_core::worker::HandoffFiles::opencode(dir.path(), "GUZ-1").owner;
+        ralph_server::cursor_owner::write_file(&owner, "").unwrap();
+        let listed_at = |columns: Columns| {
+            let mut out = Vec::new();
+            with_ctx(dir.path(), columns, |ctx| {
+                let route = route_input("/workers", 0, &EmptySubmit::Inbox, &Default::default());
+                run_local(route, ctx, &mut out, || {}).unwrap();
+            });
+            String::from_utf8(out).unwrap()
+        };
+        let narrow = listed_at(|| 30);
+        let wide = listed_at(|| 240);
+        assert!(narrow.contains("GUZ-1") && wide.contains("GUZ-1"));
+        assert_ne!(narrow, wide);
     }
 
     #[test]

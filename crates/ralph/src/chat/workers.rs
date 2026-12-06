@@ -364,6 +364,15 @@ pub(super) fn shown(view: &View, display: &Display) -> String {
 }
 
 pub(super) fn costs(ctx: &LocalRoute, args: CostsArgs, out: &mut dyn Write) -> io::Result<()> {
+    costs_from(ctx, &usage_path(), args, out)
+}
+
+pub(super) fn costs_from(
+    ctx: &LocalRoute,
+    usage_file: &Path,
+    args: CostsArgs,
+    out: &mut dyn Write,
+) -> io::Result<()> {
     let (display, prices, tickets, store) = (ctx.display, ctx.prices, ctx.tickets, ctx.store);
     let provider = provider(ProviderId::Anthropic);
     let pricing = Pricing {
