@@ -305,14 +305,14 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_memory_harness_lists_claude_codex_and_agy() {
+    fn an_unknown_memory_harness_lists_every_memory_harness() {
         for (text, key) in [
             ("[nap]\nharness = 'agyy'", "nap.harness"),
             ("[tag]\nharness = 'agyy'", "tag.harness"),
         ] {
             let error = parse(text).unwrap_err();
             assert!(
-                error.contains(&format!("{key} must be claude, codex or agy")),
+                error.contains(&format!("{key} must be claude, codex, agy or cursor")),
                 "{error}"
             );
         }
