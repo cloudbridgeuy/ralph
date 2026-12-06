@@ -97,6 +97,7 @@ impl Drop for CursorPassProjects {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ralph_core::cursor_leftovers::chats_dir;
     use std::fs;
 
     #[test]
@@ -116,5 +117,97 @@ mod tests {
         drop(claimed);
         assert!(!owned.iter().any(|dir| dir.exists()));
         assert!(other.exists());
+    }
+
+    #[test]
+    fn a_cursor_pass_removes_its_own_chats_and_no_other() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let real = workspace.path().canonicalize().unwrap();
+        let chats = home.path().join(".cursor/chats");
+        let mine = chats_dir(&chats, &real.to_string_lossy());
+        let other = chats_dir(&chats, "/p/other");
+        let claimed = CursorPassProjects::claim(home.path(), workspace.path()).unwrap();
+        for dir in [&mine, &other] {
+            fs::create_dir_all(dir.join("chat")).unwrap();
+        }
+        drop(CursorPassProjects::claim(home.path(), workspace.path()).unwrap());
+        assert!(mine.exists());
+        drop(claimed);
+        assert!(!mine.exists());
+        assert!(other.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    mod servers {
+        use super::*;
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixListener;
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        use std::process::Child;
+
+        const TERM: i32 = 15;
+        const KILL: i32 = 9;
+
+        fn start_server(socket_dir: &Path) -> Child {
+            fs::create_dir_all(socket_dir).unwrap();
+            let listener = UnixListener::bind(socket_dir.join("worker.sock")).unwrap();
+            Command::new("/bin/sh")
+                .arg0("/u/cursor-agent/versions/1/node")
+                .args(["-c", "sleep 10; :", "worker-server"])
+                .stdin(Stdio::from(OwnedFd::from(listener)))
+                .process_group(0)
+                .spawn()
+                .unwrap()
+        }
+
+        fn signal_that_ended(
+            workspace: &Path,
+            spelled: &Path,
+            before_drop: impl FnOnce(&Path),
+        ) -> Option<i32> {
+            let home = tempfile::tempdir_in("/tmp").unwrap();
+            let base = home.path().join(".cursor/projects");
+            let claimed = CursorPassProjects::claim(home.path(), workspace).unwrap();
+            let socket_dir = socket_project_dir(&base, &spelled.to_string_lossy()).unwrap();
+            let mut server = start_server(&socket_dir);
+            before_drop(&socket_dir);
+            let group = server.id();
+            let ended = thread::spawn(move || server.wait().unwrap().signal());
+            drop(claimed);
+            if spelled != workspace {
+                signal_group(group, "KILL");
+            }
+            ended.join().unwrap()
+        }
+
+        #[test]
+        fn a_cursor_pass_stops_the_server_named_after_the_workspace_as_given() {
+            let dir = tempfile::tempdir().unwrap();
+            assert_ne!(dir.path(), dir.path().canonicalize().unwrap());
+            assert_eq!(
+                signal_that_ended(dir.path(), dir.path(), |_| {}),
+                Some(TERM)
+            );
+        }
+
+        #[test]
+        fn a_cursor_pass_stops_its_server_when_its_folder_is_already_gone() {
+            let dir = tempfile::tempdir().unwrap();
+            let ended = signal_that_ended(dir.path(), dir.path(), |socket_dir| {
+                fs::remove_dir_all(socket_dir).unwrap();
+            });
+            assert_eq!(ended, Some(TERM));
+        }
+
+        #[test]
+        fn a_cursor_pass_leaves_the_server_of_another_workspace() {
+            let dir = tempfile::tempdir().unwrap();
+            let other = tempfile::tempdir().unwrap();
+            assert_eq!(
+                signal_that_ended(dir.path(), other.path(), |_| {}),
+                Some(KILL)
+            );
+        }
     }
 }
