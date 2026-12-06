@@ -261,11 +261,23 @@ impl IntoDiscriminant for PromptEditMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputPrefixDisplay {
+    #[default]
+    Visible,
+    HideIndicators,
+    HideLeftAndIndicators,
+}
+
 /// API to provide a custom prompt.
 ///
 /// Implementors have to provide [`str`]-based content which will be
 /// displayed before the `LineBuffer` is drawn.
 pub trait Prompt: Send {
+    fn input_prefix_display(&self) -> InputPrefixDisplay {
+        InputPrefixDisplay::Visible
+    }
+
     /// Provide content of the left full prompt
     fn render_prompt_left(&self) -> Cow<'_, str>;
     /// Provide content of the right full prompt

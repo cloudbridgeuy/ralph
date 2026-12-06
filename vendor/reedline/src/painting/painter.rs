@@ -530,7 +530,7 @@ impl Painter {
             0
         } else {
             let prompt_line = format!("{}{}", lines.prompt_str_left, lines.prompt_indicator);
-            let last_prompt_line = prompt_line.lines().last().unwrap_or_default();
+            let last_prompt_line = prompt_line.split('\n').next_back().unwrap_or_default();
             let width = line_width(last_prompt_line);
             if width > u16::MAX as usize {
                 u16::MAX
@@ -2448,6 +2448,18 @@ mod tests {
         p
     }
 
+    #[test]
+    fn empty_indicator_keeps_menu_and_tall_draft_at_visible_columns() {
+        let menu = ReedlineMenu::EngineCompleter(Box::new(TestMenu::new("item")));
+        let lines = make_lines("status\n", "", "", "draft\nmore\nlast", "");
+        for large in [false, true] {
+            let painter = make_painter(20, 10, large);
+            let layout = painter.compute_layout(&lines, Some(&menu));
+            assert_eq!(layout.first_buffer_col, 0);
+            assert_eq!(layout.menu_start_row, Some(4));
+        }
+    }
+
     fn make_lines<'a>(
         left: &'a str,
         indicator: &'a str,
@@ -2456,6 +2468,7 @@ mod tests {
         after: &'a str,
     ) -> PromptLines<'a> {
         PromptLines {
+            prefixes: Default::default(),
             prompt_str_left: Cow::Borrowed(left),
             prompt_str_right: Cow::Borrowed(right),
             prompt_indicator: Cow::Borrowed(indicator),
