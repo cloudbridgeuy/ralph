@@ -486,13 +486,8 @@ fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::error::Error>>
             )
         },
     )?;
-    let MemoryLaunch::OneShot(invocation) = &command.launch else {
-        return Err("tag.harness must be claude or codex".into());
-    };
     let pass = store.run_pass(&config.tag.model, &now, &mut |batch| {
-        let run =
-            run_memory_command(&command, invocation, batch, &curator).map_err(|e| e.message)?;
-        memory_tag_reply(&run, command.codex_model.is_some(), signal::is_terminated())
+        tag_call(&command, batch, &curator)
     })?;
     if let chat::tag_store::Pass::Done(report) = pass {
         if report.failed > 0 {
@@ -503,6 +498,30 @@ fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::error::Error>>
         }
     }
     Ok(())
+}
+
+fn tag_call(
+    command: &MemoryCommand,
+    batch: &str,
+    curator: &Curator,
+) -> Result<ralph_core::chat_memory::CallReply, String> {
+    match &command.launch {
+        MemoryLaunch::OneShot(invocation) => {
+            let run =
+                run_memory_command(command, invocation, batch, curator).map_err(|e| e.message)?;
+            memory_tag_reply(&run, command.codex_model.is_some(), signal::is_terminated())
+        }
+        MemoryLaunch::Session(session) => {
+            run_agy_pass(&command.prompt(batch), curator, session, |shot| {
+                ralph_core::chat_memory::agy_tag_reply(
+                    &shot.text,
+                    &shot.tool_calls,
+                    signal::is_terminated(),
+                )
+            })
+            .map_err(|e| e.message)
+        }
+    }
 }
 
 fn memory_tag_reply(
@@ -686,22 +705,10 @@ fn run_curator_with_command(
     let invocation = match &command.launch {
         MemoryLaunch::OneShot(invocation) => invocation,
         MemoryLaunch::Session(session) => {
-            let prompt = command.prompt(prompt);
-            return backoff::retry_on_outage(
-                "chat memory curator",
-                || match run_agy_curator(&prompt, curator, session) {
-                    Ok(summary) => backoff::Attempt::Done(Ok(summary)),
-                    Err(error) => {
-                        let failure = backoff::FailureText {
-                            timed_out: false,
-                            exit_code: 1,
-                            text: error.message.clone(),
-                        };
-                        backoff::Attempt::Failed(Err(error), failure)
-                    }
-                },
-                |delay| backoff::wait_unless(signal::is_terminated, delay),
-            );
+            return run_agy_pass(&command.prompt(prompt), curator, session, |shot| {
+                ralph_core::chat_memory::agy_nap_reply(&shot.text, &shot.tool_calls)
+                    .map_err(|error| error.to_string())
+            });
         }
     };
     let run = run_memory_command(command, invocation, prompt, curator)?;
@@ -746,11 +753,35 @@ fn curator_error(error: ralph_server::OneShotError) -> ralph_core::chat_memory::
     }
 }
 
-fn run_agy_curator(
+fn run_agy_pass<T>(
     prompt: &str,
     curator: &Curator,
     session: &AgySession,
-) -> Result<String, ralph_core::chat_memory::CuratorError> {
+    reply: impl Fn(&ralph_server::AcpOneShot) -> Result<T, String>,
+) -> Result<T, ralph_core::chat_memory::CuratorError> {
+    backoff::retry_on_outage(
+        "chat memory curator",
+        || match run_agy_curator(prompt, curator, session, &reply) {
+            Ok(value) => backoff::Attempt::Done(Ok(value)),
+            Err(error) => {
+                let failure = backoff::FailureText {
+                    timed_out: false,
+                    exit_code: 1,
+                    text: error.message.clone(),
+                };
+                backoff::Attempt::Failed(Err(error), failure)
+            }
+        },
+        |delay| backoff::wait_unless(signal::is_terminated, delay),
+    )
+}
+
+fn run_agy_curator<T>(
+    prompt: &str,
+    curator: &Curator,
+    session: &AgySession,
+    reply: &impl Fn(&ralph_server::AcpOneShot) -> Result<T, String>,
+) -> Result<T, ralph_core::chat_memory::CuratorError> {
     let failed = |message: String| ralph_core::chat_memory::CuratorError {
         message,
         timed_out: false,
@@ -780,8 +811,7 @@ fn run_agy_curator(
             Err(error) => ralph_server::warn::warn(format!("Failed to record chat usage: {error}")),
         }
     }
-    ralph_core::chat_memory::agy_nap_reply(&shot.text, &shot.tool_calls)
-        .map_err(|error| failed(error.to_string()))
+    reply(&shot).map_err(failed)
 }
 
 struct MemoryRun {

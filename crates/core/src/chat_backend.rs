@@ -1,5 +1,5 @@
 use crate::chat_process::CACHE_TTL_SECS;
-use crate::worker::Support;
+use crate::worker::{HarnessId, Support};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Caps {
@@ -40,8 +40,12 @@ pub enum MemorySlot {
     Unknown,
 }
 
-pub fn memory_slot(_name: &str) -> MemorySlot {
-    MemorySlot::Unknown
+pub fn memory_slot(name: &str) -> MemorySlot {
+    match MemoryHarness::parse(name) {
+        Some(harness) => MemorySlot::Ready(harness),
+        None if HarnessId::ALL.iter().any(|id| id.as_str() == name) => MemorySlot::NoSlot,
+        None => MemorySlot::Unknown,
+    }
 }
 
 impl MemoryHarness {

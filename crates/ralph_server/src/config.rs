@@ -2,7 +2,7 @@ use crate::invoke::{ASK_PERMISSION_MODE_ENV, CHAT_PERMISSION_MODE_ENV};
 use crate::paths;
 use crate::warn::warn_once;
 use ralph_core::chat::WORKER_QUIET_SECS;
-use ralph_core::chat_backend::MemoryHarness;
+use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
 use ralph_core::chat_thread::config_root;
 use ralph_core::inbox_alert::UnknownFocus;
 use ralph_core::worker::{ClaudeMode, PermissionMode, TicketKeys};
@@ -717,14 +717,13 @@ impl AppConfig {
             ("nap", &self.nap.harness, &self.nap.model),
             ("tag", &self.tag.harness, &self.tag.model),
         ] {
-            let parsed = MemoryHarness::parse(harness)
-                .filter(|parsed| name == "nap" || *parsed != MemoryHarness::Agy);
+            let parsed = match memory_slot(harness) {
+                MemorySlot::Ready(parsed) => Some(parsed),
+                MemorySlot::NoSlot => continue,
+                MemorySlot::Unknown => None,
+            };
             let message = if parsed.is_none() {
-                Some(if name == "nap" {
-                    format!("{name}.harness must be claude, codex or agy")
-                } else {
-                    format!("{name}.harness must be claude or codex")
-                })
+                Some(format!("{name}.harness must be {}", MemoryHarness::NAMES))
             } else if model.trim().is_empty()
                 || model.trim_start().starts_with('-')
                 || model.chars().any(char::is_control)

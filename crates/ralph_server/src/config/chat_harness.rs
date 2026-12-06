@@ -1,5 +1,5 @@
 use super::{AppConfig, ChatSection};
-use ralph_core::chat_backend::MemoryHarness;
+use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
 use ralph_core::chat_thread_model::{build_model_args, validate_thread_model};
 use serde::{Deserialize, Serialize};
 
@@ -141,8 +141,17 @@ pub fn ignored_extras(config: &AppConfig, harness: MemoryHarness) -> Vec<String>
     .collect()
 }
 
-pub fn memory_pass_notes(_config: &AppConfig) -> Vec<String> {
-    Vec::new()
+pub fn memory_pass_notes(config: &AppConfig) -> Vec<String> {
+    [
+        ("nap", &config.nap.harness, "nap"),
+        ("tag", &config.tag.harness, "tagging"),
+    ]
+    .into_iter()
+    .filter(|(_, harness, _)| memory_slot(harness) == MemorySlot::NoSlot)
+    .map(|(name, harness, pass)| {
+        format!("{name}.harness {harness} has no one-shot pass; {pass} is off")
+    })
+    .collect()
 }
 
 #[cfg(test)]
