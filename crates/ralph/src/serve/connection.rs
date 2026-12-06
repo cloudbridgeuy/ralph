@@ -206,8 +206,8 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::Attach(req) => match resolve_attach(&host.store_dir, req)
-                .and_then(|key| attach(host, &key).map(|()| key))
+            Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
+                .and_then(|key| attach(host, &key, &req).map(|()| key))
             {
                 Ok(key) => {
                     attached = key;

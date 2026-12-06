@@ -1,5 +1,5 @@
 use crate::chat_process::SessionKey;
-use crate::chat_thread::{AutoMode, ThreadId};
+use crate::chat_thread::{AutoMode, ThreadId, ThreadRef};
 use crate::chat_thread_cmd::ThreadOp;
 use crate::serve_close::{CloseId, Closes, Consent, Offer, SessionRefusal};
 
@@ -13,6 +13,12 @@ enum Phase {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CloseMark {
+    Clear,
+    Set(ThreadRef),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
     Hello {
         proto: u32,
@@ -23,7 +29,7 @@ pub enum Input {
     TurnDone(SessionKey),
     Thread(ThreadOp<ThreadId>),
     Open(SessionKey),
-    Attach(SessionKey),
+    Attach(SessionKey, CloseMark),
     Closed(SessionKey),
     CloseThread(ThreadId),
     CloseFailed(ThreadId),
@@ -139,21 +145,21 @@ impl Supervisor {
                 vec![Effect::Open(key)]
             }
             (_, Input::Open(_)) => vec![Effect::Refuse(SHUTTING_DOWN.to_string())],
-            (Phase::Running, Input::Attach(key))
+            (Phase::Running, Input::Attach(key, _))
                 if key == SessionKey::Main || self.open.contains(&key) =>
             {
                 Vec::new()
             }
-            (Phase::Running, Input::Attach(SessionKey::Thread(name)))
+            (Phase::Running, Input::Attach(SessionKey::Thread(name), _))
                 if self.closes.closing(&name) =>
             {
                 refused(SessionKey::Thread(name), SessionRefusal::Closing)
             }
-            (Phase::Running, Input::Attach(key)) => {
+            (Phase::Running, Input::Attach(key, _)) => {
                 self.open.push(key.clone());
                 vec![Effect::Open(key)]
             }
-            (_, Input::Attach(_)) => vec![Effect::Refuse(SHUTTING_DOWN.to_string())],
+            (_, Input::Attach(..)) => vec![Effect::Refuse(SHUTTING_DOWN.to_string())],
             (Phase::Running, Input::Thread(op))
                 if named(&op).is_some_and(|name| self.closes.withdraw(name).is_err()) =>
             {
@@ -664,7 +670,7 @@ mod tests {
         let (mut sup, _) = Supervisor::start();
         let key = SessionKey::Thread(side());
         assert_eq!(
-            sup.step(Input::Attach(key.clone())),
+            sup.step(Input::Attach(key.clone(), CloseMark::Clear)),
             vec![Effect::Open(key)]
         );
     }
@@ -673,7 +679,7 @@ mod tests {
     fn a_reopened_thread_then_sends() {
         let (mut sup, _) = Supervisor::start();
         let key = SessionKey::Thread(side());
-        sup.step(Input::Attach(key.clone()));
+        sup.step(Input::Attach(key.clone(), CloseMark::Clear));
         assert_eq!(sup.step(Input::Send(key.clone())), vec![Effect::Run(key)]);
     }
 
@@ -682,13 +688,16 @@ mod tests {
         let (mut sup, _) = Supervisor::start();
         let key = SessionKey::Thread(side());
         sup.step(Input::Open(key.clone()));
-        assert_eq!(sup.step(Input::Attach(key)), Vec::new());
+        assert_eq!(sup.step(Input::Attach(key, CloseMark::Clear)), Vec::new());
     }
 
     #[test]
     fn attach_to_main_opens_nothing() {
         let (mut sup, _) = Supervisor::start();
-        assert_eq!(sup.step(Input::Attach(SessionKey::Main)), Vec::new());
+        assert_eq!(
+            sup.step(Input::Attach(SessionKey::Main, CloseMark::Clear)),
+            Vec::new()
+        );
     }
 
     #[test]
@@ -697,7 +706,7 @@ mod tests {
         offered(&mut sup);
         let key = SessionKey::Thread(side());
         assert_eq!(
-            sup.step(Input::Attach(key.clone())),
+            sup.step(Input::Attach(key.clone(), CloseMark::Clear)),
             refused(key, SessionRefusal::Closing)
         );
     }
@@ -707,9 +716,41 @@ mod tests {
         let (mut sup, _) = Supervisor::start();
         sup.step(Input::Stop);
         assert_eq!(
-            sup.step(Input::Attach(SessionKey::Thread(side()))),
+            sup.step(Input::Attach(SessionKey::Thread(side()), CloseMark::Clear)),
             vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
         );
+    }
+
+    fn closed_mark() -> CloseMark {
+        CloseMark::Set(ThreadRef::parse("auth work").unwrap())
+    }
+
+    #[test]
+    fn attach_to_a_closed_thread_that_is_not_live_is_refused() {
+        let (mut sup, _) = Supervisor::start();
+        let key = SessionKey::Thread(side());
+        assert_eq!(
+            sup.step(Input::Attach(key, closed_mark())),
+            vec![Effect::Refuse(
+                "thread auth work is closed, /thread open auth work reopens it".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn open_still_reopens_a_closed_thread_after_a_refused_attach() {
+        let (mut sup, _) = Supervisor::start();
+        let key = SessionKey::Thread(side());
+        sup.step(Input::Attach(key.clone(), closed_mark()));
+        assert_eq!(sup.step(Input::Open(key.clone())), vec![Effect::Open(key)]);
+    }
+
+    #[test]
+    fn attach_to_a_live_thread_ignores_the_closed_mark() {
+        let (mut sup, _) = Supervisor::start();
+        let key = SessionKey::Thread(side());
+        sup.step(Input::Open(key.clone()));
+        assert_eq!(sup.step(Input::Attach(key, closed_mark())), Vec::new());
     }
 
     #[test]
