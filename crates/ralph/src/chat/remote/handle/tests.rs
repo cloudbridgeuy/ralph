@@ -1,0 +1,203 @@
+use super::super::idle::lock;
+use super::super::tests::pair_session;
+use super::*;
+use ralph_core::chat_thread::ThreadRef;
+use ralph_server::chat::serve_proto::{
+    decode_frame, encode_frame, ClientMsg, ServerMsg, ThreadCmd,
+};
+use std::io::{self, Read, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+struct Person {
+    says: Option<&'static str>,
+    asked: Vec<String>,
+}
+
+impl Ask for Person {
+    fn answer(&mut self, prompt: &str) -> Option<String> {
+        self.asked.push(prompt.to_string());
+        self.says.map(str::to_string)
+    }
+
+    fn edit(&mut self, _path: &Path) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Typed {
+    asked: Vec<String>,
+    sent: Vec<ClientMsg>,
+}
+
+fn done() -> ServerMsg {
+    ServerMsg::Done {
+        message: "done".into(),
+    }
+}
+
+fn typed(line: &str, says: Option<&'static str>) -> Typed {
+    typed_on(
+        pair_session(Duration::from_secs(5)),
+        &[done(), ServerMsg::TurnDone],
+        line,
+        says,
+    )
+}
+
+fn typed_after_a_fallback(line: &str) -> Typed {
+    let (session, server) = pair_session(Duration::from_secs(5));
+    *session.attached.borrow_mut() = ThreadRef::parse("side").ok();
+    lock(&session.stream).thread_unsure = true;
+    let refused = ServerMsg::Error {
+        message: "no thread side".into(),
+    };
+    typed_on(
+        (session, server),
+        &[refused, done(), done()],
+        line,
+        Some("y"),
+    )
+}
+
+fn typed_on(
+    (session, mut server): (RemoteSession, UnixStream),
+    replies: &[ServerMsg],
+    line: &str,
+    says: Option<&'static str>,
+) -> Typed {
+    for msg in replies {
+        server.write_all(encode_frame(1, msg).as_bytes()).unwrap();
+    }
+    server.shutdown(Shutdown::Write).unwrap();
+    let mut person = Person {
+        says,
+        asked: Vec::new(),
+    };
+    let _ = handle_line(&session, line, &mut person);
+    drop(session);
+    let mut frames = String::new();
+    server.read_to_string(&mut frames).unwrap();
+    Typed {
+        asked: person.asked,
+        sent: frames
+            .lines()
+            .map(|frame| decode_frame::<ClientMsg>(frame).unwrap().body)
+            .collect(),
+    }
+}
+
+fn lines_that_send<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    lines
+        .iter()
+        .copied()
+        .filter(|line| !typed(line, None).sent.is_empty())
+        .collect()
+}
+
+fn fix() -> ThreadRef {
+    ThreadRef::parse("fix").unwrap()
+}
+
+const NOT_YES: [Option<&str>; 5] = [Some("n"), Some(""), Some("maybe"), Some("yy"), None];
+
+fn sends_only_on_yes(line: &str, cmd: ThreadCmd) {
+    for says in NOT_YES {
+        let typed = typed(line, says);
+        assert_eq!(typed.sent, [], "{line} answered {says:?}");
+        assert_eq!(typed.asked.len(), 1, "{line} answered {says:?}");
+    }
+    let yes = typed(line, Some("y"));
+    assert_eq!(yes.sent, [ClientMsg::Thread(cmd)]);
+    assert_eq!(yes.asked.len(), 1);
+}
+
+#[test]
+fn drop_over_connect_sends_nothing_until_the_person_says_yes() {
+    for line in ["/thread drop fix", "  /thread  drop  \"fix\" "] {
+        sends_only_on_yes(line, ThreadCmd::Drop { name: fix() });
+    }
+}
+
+#[test]
+fn merge_over_connect_sends_nothing_until_the_person_says_yes() {
+    let merge = ThreadCmd::Merge {
+        name: fix(),
+        view: false,
+    };
+    sends_only_on_yes("/thread merge fix", merge);
+}
+
+#[test]
+fn drop_and_merge_after_a_fallback_to_main_ask_nothing_and_are_not_sent() {
+    let side = ThreadRef::parse("side").unwrap();
+    for line in ["/thread drop side", "/thread merge side"] {
+        let typed = typed_after_a_fallback(line);
+        assert_eq!(typed.asked, Vec::<String>::new(), "{line}");
+        assert_eq!(
+            typed.sent,
+            [
+                ClientMsg::Thread(ThreadCmd::Switch { name: side.clone() }),
+                ClientMsg::Thread(ThreadCmd::Main),
+            ],
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_merge_preview_asks_nothing() {
+    for line in ["/thread merge fix --view", "/thread merge fix --rebase"] {
+        let typed = typed(line, None);
+        let preview = ThreadCmd::Merge {
+            name: fix(),
+            view: true,
+        };
+        assert_eq!(typed.asked, Vec::<String>::new(), "{line}");
+        assert_eq!(typed.sent, [ClientMsg::Thread(preview)], "{line}");
+    }
+}
+
+#[test]
+fn a_shell_cell_over_connect_is_refused_not_sent_to_the_model() {
+    let lines = [
+        "!ls",
+        " ! ls",
+        "!!ls",
+        "```!sh\nls\n```",
+        "look at this\n```!shell\nls\n```\nthanks",
+    ];
+    assert_eq!(lines_that_send(&lines), Vec::<&str>::new());
+}
+
+#[test]
+fn a_hold_on_two_workers_over_connect_is_not_sent_to_the_model() {
+    let lines = ["/hold a b", " /hold  a  b  c", "/hold a", "/hold"];
+    assert_eq!(lines_that_send(&lines), Vec::<&str>::new());
+}
+
+#[test]
+fn a_message_that_holds_no_cell_and_no_hold_is_still_sent() {
+    let lines = ["hello", "!", "wow!", "```sh\nls\n```", "/holding a b"];
+    assert_eq!(lines_that_send(&lines), lines);
+}
+
+#[test]
+fn the_question_says_what_a_yes_does() {
+    let asked = |line| typed(line, Some("n")).asked;
+    assert_eq!(
+        asked("/thread drop fix"),
+        ["Drop thread fix? This deletes its folder and cannot be undone. [y/n] "]
+    );
+    assert_eq!(
+        asked("/thread merge fix"),
+        [merge_question(&fix().to_label())]
+    );
+}
+
+#[test]
+fn a_refused_line_is_named_in_the_refusal() {
+    assert_eq!(not_served(" !ls\n"), "!ls is not served over --connect");
+}

@@ -85,7 +85,7 @@ name = "Solarized (dark)"
 
 ### `[nap]` and `[tag]` - Memory models
 
-`[nap]` controls nap summaries and thread merge digests. `[tag]` controls entry tagging. `[nap]` accepts `harness` `"claude"`, `"codex"` or `"agy"` (Google Gemini through `agy acp`, tools blocked); `[tag]` accepts `"claude"` or `"codex"`. Both default to `"claude"`. Each accepts `model` (default `"haiku"` for nap and `"claude-haiku-5-5"` for tag). Model names must be nonempty and cannot start with an option. Codex and agy require an explicit valid model; inherited Haiku defaults are rejected. Models do not need an entry in the price table. Settings merge per key between global and invoking store config. Invalid config prevents model calls.
+`[nap]` controls nap summaries and thread merge digests. `[tag]` controls entry tagging. `[nap]` and `[tag]` accept `harness` `"claude"`, `"codex"`, `"agy"` (Google Gemini through `agy acp`, tools blocked) or `"cursor"` (`agent -p` in an empty temporary workspace, read-only `--mode ask`, without `--force`; a tool call fails the pass, and the workspace's own `~/.cursor/projects` entry is removed after it). Unset, both follow `chat.harness`, and chat start prints one note when that is not claude; set `harness = "claude"` to keep claude. A worker harness with no one-shot pass (`"opencode"`, `"claude-tmux"`) turns that pass off: `ralph config check` and chat start print one note, and untagged entries wait for a supported harness. Any other name is an error. Each accepts `model` (default `"haiku"` for nap and `"claude-haiku-5-5"` for tag). Model names must be nonempty and cannot start with an option. On codex, agy and cursor, an unset or claude model (such as the inherited Haiku default) uses that harness's own default model. Models do not need an entry in the price table. Settings merge per key between global and invoking store config. Invalid config prevents model calls.
 
 ### `[theme]` - Syntax Highlighting
 
@@ -378,10 +378,10 @@ An unknown value, from this key, the flag or the environment variable, stops the
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `[chat.claude] model` | string | unset | Model for claude chat when `--model` is not given. Must be nonempty and must not start with an option |
-| `[chat.agy] model` | string | unset | Gemini model for agy chat. Required when `harness = "agy"`; `--model` overrides it |
+| `[chat.agy] model` | string | unset | Gemini model for agy chat. Unset uses agy's own default; `--model` overrides it |
 | `[chat.agy] effort` | string | unset | Effort level sent to agy with the model |
 
-On agy, a claude model (an alias such as `haiku`, or a claude model ID) is refused, from `--model` or from the key. `ralph config check` reports a missing agy model.
+On agy, a claude model (an alias such as `haiku`, or a claude model ID) is refused, from `--model` or from the key.
 
 ### `[agy]` - Google Antigravity workers
 

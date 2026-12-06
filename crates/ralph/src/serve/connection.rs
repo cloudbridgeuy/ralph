@@ -4,10 +4,9 @@ use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::held::{held_reach, reply_then, reshow};
-use super::open::OpenSession;
+use super::open::{attach, open_thread, OpenSession};
 use super::send_it::{run, Shown};
 use super::{drive, step, Host, POISONED};
-use crate::chat::thread::open::prepare_open;
 use crate::chat::thread::{label_in, thread_dir, thread_workers};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
 use ralph_core::chat_answer::AnswerTarget;
@@ -207,7 +206,9 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::Attach(req) => match resolve_attach(&host.store_dir, req) {
+            Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
+                .and_then(|key| attach(host, &key, &req).map(|()| key))
+            {
                 Ok(key) => {
                     attached = key;
                     ServerMsg::Done {
@@ -367,7 +368,7 @@ fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -
 
 fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
     let result = match op {
-        ThreadOp::Open(opts) => open(host, &opts),
+        ThreadOp::Open(opts) => open_thread(host, &opts),
         op => resolve_op(&host.store_dir, &op)
             .and_then(|resolved| {
                 step(
@@ -386,40 +387,6 @@ fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
     match result {
         Ok(message) => ServerMsg::Done { message },
         Err(message) => ServerMsg::Error { message },
-    }
-}
-
-fn open(host: &Host, opts: &OpenOpts) -> Result<String, String> {
-    let (_, id) = prepare_open(&host.store_dir, opts)?;
-    let key = SessionKey::Thread(id.clone());
-    let label = label_in(&thread_dir(&config_root(&host.store_dir), &id), &id);
-    let resolved_opts = OpenOpts {
-        name: id,
-        new: opts.new,
-        auto: opts.auto,
-        model: opts.model.clone(),
-    };
-    permit_open(&step(
-        &host.supervisor,
-        &config_root(&host.store_dir),
-        Input::Thread(ThreadOp::Open(resolved_opts)),
-    )?)?;
-    let effects = step(
-        &host.supervisor,
-        &config_root(&host.store_dir),
-        Input::Open(key.clone()),
-    )?;
-    permit_open(&effects)?;
-    match drive(host, effects).map_err(|e| e.to_string()) {
-        Ok(()) => Ok(format!("thread {label} is open")),
-        Err(message) => {
-            step(
-                &host.supervisor,
-                &config_root(&host.store_dir),
-                Input::Closed(key),
-            )?;
-            Err(message)
-        }
     }
 }
 
@@ -681,314 +648,4 @@ fn answer(effects: &[Effect]) -> ServerMsg {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ralph_server::chat::serve_proto::ThreadCmd;
-
-    #[test]
-    fn answer_maps_hello_and_refusals() {
-        assert!(matches!(
-            answer(&[Effect::Answer { proto: 5 }]),
-            ServerMsg::Hello { proto: 5 }
-        ));
-        assert!(matches!(
-            answer(&[Effect::Answer { proto: 1 }]),
-            ServerMsg::Error { .. }
-        ));
-        let ServerMsg::Error { message } = answer(&[Effect::Refuse("down".into())]) else {
-            panic!("expected error");
-        };
-        assert_eq!(message, "down");
-    }
-
-    #[test]
-    fn the_read_timeout_changes_only_when_a_connection_is_greeted() {
-        assert_eq!(timeout_change(false, true), Some(None));
-        assert_eq!(timeout_change(true, true), None);
-        assert_eq!(timeout_change(false, false), None);
-    }
-
-    fn side() -> ThreadId {
-        ThreadId::parse("side").unwrap()
-    }
-
-    fn done() -> ServerMsg {
-        ServerMsg::Done {
-            message: String::new(),
-        }
-    }
-
-    #[test]
-    fn the_closing_connection_returns_to_main_and_resolves_there() {
-        let attached = after_close(SessionKey::Thread(side()), &side(), &done());
-        assert_eq!(attached, SessionKey::Main);
-        let key = resolve_session(Path::new("/nonexistent"), None, &attached).unwrap();
-        assert_eq!(key, SessionKey::Main);
-    }
-
-    #[test]
-    fn a_refused_close_keeps_the_attached_thread() {
-        let refused = ServerMsg::Error {
-            message: "no".into(),
-        };
-        let attached = SessionKey::Thread(side());
-        assert_eq!(after_close(attached.clone(), &side(), &refused), attached);
-    }
-
-    #[test]
-    fn a_close_of_another_thread_keeps_the_attachment() {
-        let attached = SessionKey::Thread(ThreadId::parse("other").unwrap());
-        assert_eq!(after_close(attached.clone(), &side(), &done()), attached);
-        assert_eq!(
-            after_close(SessionKey::Main, &side(), &done()),
-            SessionKey::Main
-        );
-    }
-
-    fn tref(s: &str) -> ThreadRef {
-        ThreadRef::parse(s).unwrap()
-    }
-
-    #[test]
-    fn classify_routes_a_send_to_a_session_key() {
-        let send = |thread: Option<&str>| {
-            classify(
-                true,
-                Ok(ClientMsg::Send {
-                    thread: thread.map(tref),
-                    text: "hi".into(),
-                }),
-            )
-        };
-        assert_eq!(
-            send(None),
-            Action::Send {
-                thread: None,
-                text: "hi".into()
-            }
-        );
-        assert_eq!(
-            send(Some("side")),
-            Action::Send {
-                thread: Some(tref("side")),
-                text: "hi".into()
-            }
-        );
-        assert_eq!(
-            classify(
-                false,
-                Ok(ClientMsg::Send {
-                    thread: None,
-                    text: "hi".into()
-                })
-            ),
-            Action::Refuse("unexpected message before hello".into())
-        );
-    }
-
-    #[test]
-    fn classify_routes_cancel_and_status_to_a_session_key() {
-        assert_eq!(
-            classify(true, Ok(ClientMsg::Cancel { thread: None })),
-            Action::Cancel(None)
-        );
-        assert_eq!(
-            classify(true, Ok(ClientMsg::Status { thread: None })),
-            Action::Status(None)
-        );
-        assert!(!closes_on_error(&Action::Cancel(None)));
-        assert!(!closes_on_error(&Action::Status(None)));
-    }
-
-    #[test]
-    fn classify_routes_an_answer_to_a_session_key() {
-        let answer = |thread: Option<&str>| {
-            classify(
-                true,
-                Ok(ClientMsg::Answer {
-                    thread: thread.map(tref),
-                    worker: "w1".into(),
-                    request: "per_1".into(),
-                    option: "once".into(),
-                }),
-            )
-        };
-        let expected = |thread| {
-            Action::Answer(Answer {
-                thread,
-                target: AnswerTarget::parse("w1").unwrap(),
-                request: "per_1".into(),
-                option: "once".into(),
-            })
-        };
-        assert_eq!(answer(None), expected(None));
-        assert_eq!(answer(Some("side")), expected(Some(tref("side"))));
-        assert!(!closes_on_error(&expected(None)));
-    }
-
-    #[test]
-    fn classify_refuses_an_answer_whose_worker_is_not_a_dashed_id() {
-        assert_eq!(
-            classify_answer_worker("bad id"),
-            Action::Refuse("Worker id 'bad id' may only use letters, digits and dashes.".into())
-        );
-    }
-
-    #[test]
-    fn classify_refuses_an_answer_with_an_empty_worker() {
-        assert_eq!(
-            classify_answer_worker(""),
-            Action::Refuse("Worker id is empty.".into())
-        );
-    }
-
-    #[test]
-    fn classify_refuses_an_at_sign_worker_that_is_not_chat() {
-        assert_eq!(
-            classify_answer_worker("@w1"),
-            Action::Refuse("Worker id '@w1' may only use letters, digits and dashes.".into())
-        );
-    }
-
-    fn classify_answer_worker(worker: &str) -> Action {
-        classify(
-            true,
-            Ok(ClientMsg::Answer {
-                thread: None,
-                worker: worker.into(),
-                request: "per_1".into(),
-                option: "once".into(),
-            }),
-        )
-    }
-
-    #[test]
-    fn switch_changes_the_send_key() {
-        let switch = classify(
-            true,
-            Ok(ClientMsg::Thread(ThreadCmd::Switch { name: tref("side") })),
-        );
-        assert_eq!(switch, Action::Attach(SwitchRequest::Thread(tref("side"))));
-    }
-
-    #[test]
-    fn refusal_keeps_the_connection_open() {
-        let send = Action::Send {
-            thread: None,
-            text: "hi".into(),
-        };
-        assert!(!closes_on_error(&send));
-        assert!(!closes_on_error(&Action::Thread(ThreadOp::Ls)));
-        assert!(closes_on_error(&Action::Hello(1)));
-        assert!(closes_on_error(&Action::Refuse("bad".into())));
-    }
-
-    #[test]
-    fn permit_maps_run_and_refusals() {
-        assert_eq!(
-            permit(&[Effect::Run(SessionKey::Main)]),
-            Ok(SessionKey::Main)
-        );
-        assert_eq!(
-            permit(&[Effect::Refuse("down".into())]),
-            Err("down".to_string())
-        );
-    }
-
-    #[test]
-    fn propose_and_edit_are_refused_while_the_session_is_busy() {
-        let (supervisor, _) = Supervisor::start();
-        let supervisor = Mutex::new(supervisor);
-        let propose = SendItCommand::Propose("ship it".into());
-        assert!(takes_slot(&propose));
-        assert!(takes_slot(&SendItCommand::Edit));
-        assert!(!takes_slot(&SendItCommand::Status));
-        assert_eq!(
-            claim(&supervisor, Path::new("chat"), &SessionKey::Main),
-            Ok(SessionKey::Main)
-        );
-        assert_eq!(
-            claim(&supervisor, Path::new("chat"), &SessionKey::Main),
-            Err("main is busy".to_string())
-        );
-    }
-
-    #[test]
-    fn a_go_is_accepted_while_another_session_runs_a_turn() {
-        let (supervisor, _) = Supervisor::start();
-        let supervisor = Mutex::new(supervisor);
-        let side = SessionKey::Thread(ThreadId::parse("side").unwrap());
-        step(&supervisor, Path::new("chat"), Input::Open(side.clone())).unwrap();
-        assert!(takes_slot(&SendItCommand::Go));
-        assert_eq!(
-            claim(&supervisor, Path::new("chat"), &side),
-            Ok(side.clone())
-        );
-        assert_eq!(
-            claim(&supervisor, Path::new("chat"), &SessionKey::Main),
-            Ok(SessionKey::Main)
-        );
-        assert_eq!(
-            claim(&supervisor, Path::new("chat"), &SessionKey::Main),
-            Err("main is busy".to_string())
-        );
-    }
-
-    #[test]
-    fn a_reply_with_no_open_question_gets_no_frame() {
-        let reply = || {
-            Ok(ClientMsg::Reply {
-                answer: ralph_server::chat::serve_proto::AskReply::Line(None),
-            })
-        };
-        assert_eq!(classify(true, reply()), Action::Ignore);
-        assert_eq!(
-            classify(false, reply()),
-            Action::Refuse("unexpected message before hello".into())
-        );
-    }
-
-    #[test]
-    fn classify_gates_on_hello() {
-        assert_eq!(
-            classify(false, Ok(ClientMsg::Hello { proto: 1 })),
-            Action::Hello(1)
-        );
-        assert_eq!(
-            classify(false, Ok(ClientMsg::Shutdown)),
-            Action::Refuse("unexpected message before hello".into())
-        );
-        assert_eq!(classify(true, Ok(ClientMsg::Shutdown)), Action::Shutdown);
-        assert_eq!(
-            classify(true, Err("bad".into())),
-            Action::Refuse("bad".into())
-        );
-    }
-
-    #[test]
-    fn serve_switch_by_label_attaches_the_id() {
-        let root = tempfile::tempdir().unwrap();
-        let main = root.path().join("chat");
-        let name = tref("auth fix");
-        let id = crate::chat::thread::alloc::open_or_create(&main, &name, false).unwrap();
-        let attached = resolve_attach(&main, SwitchRequest::Thread(name)).unwrap();
-        assert_eq!(attached, SessionKey::Thread(id));
-    }
-
-    #[test]
-    fn serve_open_duplicate_label_replies_ambiguous() {
-        let root = tempfile::tempdir().unwrap();
-        let main = root.path().join("chat");
-        let name = tref("auth fix");
-        crate::chat::thread::alloc::open_or_create(&main, &name, false).unwrap();
-        crate::chat::thread::alloc::open_or_create(&main, &name, true).unwrap();
-        let opts = OpenOpts {
-            name,
-            new: false,
-            auto: None,
-            model: None,
-        };
-        let err = prepare_open(&main, &opts).unwrap_err();
-        assert_eq!(err, "2 threads are named 'auth fix': t1, t2. Use the id.");
-    }
-}
+mod tests;

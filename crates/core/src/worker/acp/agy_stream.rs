@@ -1,6 +1,6 @@
 use crate::stream::{
-    AssistantEvent, AssistantMessage, ContentBlock, ResultEvent, StreamEvent, ToolResult, Usage,
-    UserEvent, UserMessage,
+    AssistantEvent, AssistantMessage, ContentBlock, ResultEvent, StreamEvent, SystemEvent,
+    ToolResult, Usage, UserEvent, UserMessage,
 };
 use crate::worker::{agy_turn_usage, AgyUsage};
 use serde_json::{json, Value};
@@ -69,10 +69,37 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
 #[derive(Default)]
 pub struct AgyStream {
     held: String,
+    init: Option<String>,
+}
+
+pub fn acp_init_event(model: &str) -> StreamEvent {
+    StreamEvent::System(SystemEvent {
+        subtype: Some("init".into()),
+        session_id: None,
+        model: Some(model.to_string()),
+    })
 }
 
 impl AgyStream {
+    pub fn for_model(model: &str) -> Self {
+        Self {
+            held: String::new(),
+            init: Some(model.to_string()),
+        }
+    }
+
     pub fn events(&mut self, event: &AgyEvent) -> Vec<StreamEvent> {
+        let mut events: Vec<StreamEvent> = self
+            .init
+            .take()
+            .map(|model| acp_init_event(&model))
+            .into_iter()
+            .collect();
+        events.extend(self.turn_events(event));
+        events
+    }
+
+    fn turn_events(&mut self, event: &AgyEvent) -> Vec<StreamEvent> {
         if let AgyEvent::Update(update) = event {
             if update["sessionUpdate"].as_str() == Some("agent_message_chunk") {
                 return self.hold(update["content"]["text"].as_str().unwrap_or_default());
@@ -439,5 +466,39 @@ mod stream_tests {
         assert!(text_of(events).is_empty());
         let ready = stream.events(&AgyEvent::Update(&chunk("rupt\n")));
         assert_eq!(text_of(ready), ["interrupt\n"]);
+    }
+
+    fn models(events: &[StreamEvent]) -> Vec<Option<String>> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                StreamEvent::System(system) if system.is_init() => Some(system.model.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn acp_init_event_names_the_live_model() {
+        let event = acp_init_event("gemini-4-neon-high");
+        assert_eq!(models(&[event]), [Some("gemini-4-neon-high".to_string())]);
+    }
+
+    #[test]
+    fn the_init_event_comes_once_per_turn_before_the_first_text() {
+        let mut stream = AgyStream::for_model("gemini-4-neon-high");
+        let first = stream.events(&AgyEvent::Update(&chunk("one\n")));
+        assert_eq!(models(&first), [Some("gemini-4-neon-high".to_string())]);
+        assert!(matches!(first[0], StreamEvent::System(_)), "{first:?}");
+        assert_eq!(text_of(first[1..].to_vec()), ["one\n"]);
+        let second = stream.events(&AgyEvent::Update(&chunk("two\n")));
+        assert!(models(&second).is_empty(), "{second:?}");
+    }
+
+    #[test]
+    fn a_default_stream_sends_no_init_event() {
+        let mut stream = AgyStream::default();
+        let events = stream.events(&AgyEvent::Update(&chunk("one\n")));
+        assert!(models(&events).is_empty(), "{events:?}");
     }
 }

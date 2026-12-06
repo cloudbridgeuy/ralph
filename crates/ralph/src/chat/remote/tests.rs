@@ -1,5 +1,6 @@
 use super::*;
 use ralph_core::chat_send_it::SendItCommand;
+use ralph_core::chat_status::{route_input, EmptySubmit};
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
 use ralph_core::inbox_alert::UnknownFocus;
@@ -10,7 +11,10 @@ use ralph_core::stream::blocks::{
 };
 use ralph_core::worker::{BlockedContent, PermissionOption, Report as WorkerReport, ReportStatus};
 use ralph_server::chat::serve_proto::decode_frame;
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixListener;
+use std::time::Instant;
 
 fn event() -> TurnEvent {
     TurnEvent::Warning("hi".into())
@@ -871,5 +875,89 @@ fn a_fallback_to_main_survives_a_retried_reconnect() {
     assert_eq!(
         across_attempts(&mut fell_back, Reattach::Restored),
         Reattach::FellBackToMain
+    );
+}
+
+fn refuse(message: &str) -> ServerMsg {
+    ServerMsg::Error {
+        message: message.into(),
+    }
+}
+
+fn on_side_with_replies(replies: [ServerMsg; 3]) -> (RemoteSession, UnixStream) {
+    let (session, mut server) = pair_session(Duration::from_millis(20));
+    *session.attached.borrow_mut() = ThreadRef::parse("side").ok();
+    for (id, reply) in replies.iter().enumerate() {
+        let frame = encode_frame(id as u64, reply);
+        server.write_all(frame.as_bytes()).unwrap();
+    }
+    (session, server)
+}
+
+fn attached_to_main() -> ServerMsg {
+    ServerMsg::Done {
+        message: "attached to main".into(),
+    }
+}
+
+#[test]
+fn a_refused_switch_falls_back_to_main_without_status() {
+    let gone = || refuse("no thread side");
+    let (session, server) = on_side_with_replies([gone(), gone(), attached_to_main()]);
+    let reattach = session.reattach(|| false).unwrap();
+    assert_eq!(reattach, Some(Reattach::FellBackToMain));
+    assert_eq!(*session.attached.borrow(), None);
+    let sent: Vec<ClientMsg> = BufReader::new(server)
+        .lines()
+        .take(2)
+        .map(|line| decode_frame(&line.unwrap()).unwrap().body)
+        .collect();
+    let name = ThreadRef::parse("side").unwrap();
+    assert_eq!(
+        sent,
+        [
+            ClientMsg::Thread(ThreadCmd::Switch { name }),
+            ClientMsg::Thread(ThreadCmd::Main),
+        ]
+    );
+}
+
+#[test]
+fn a_switch_refused_while_serve_shuts_down_keeps_the_thread() {
+    let down = || refuse(SHUTTING_DOWN);
+    let (session, _server) = on_side_with_replies([down(), down(), attached_to_main()]);
+    let reattach = session.reattach(|| false);
+    assert_eq!(
+        *session.attached.borrow(),
+        ThreadRef::parse("side").ok(),
+        "{reattach:?}"
+    );
+    let error = reattach.unwrap_err();
+    assert_eq!(error.downcast_ref::<Loss>(), Some(&Loss::Unsent));
+}
+
+pub(super) fn refused_hello() -> Box<dyn Error> {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("serve.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let serve = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let frame = encode_frame(1, &refuse(SHUTTING_DOWN));
+        stream.write_all(frame.as_bytes()).unwrap();
+        stream
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let greeted = greet(&socket, || Instant::now() >= deadline);
+    drop(serve.join().unwrap());
+    greeted.err().unwrap()
+}
+
+#[test]
+fn a_hello_refused_while_serve_shuts_down_is_retried() {
+    let error = refused_hello();
+    assert_eq!(error.to_string(), SHUTTING_DOWN);
+    assert_eq!(
+        error_kind(&*error).map(|kind| dial_step(kind, 0)),
+        Some(DialStep::Retry(DIAL_FIRST_DELAY))
     );
 }

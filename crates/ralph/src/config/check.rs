@@ -4,7 +4,7 @@ use ralph_core::chat_cell::resolve_cell_limits;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_view::{resolve_view_pager, resolve_view_target};
 use ralph_core::claude_leftovers::configured_dir;
-use ralph_server::config::{ignored_extras, AppConfig, ConfigError};
+use ralph_server::config::{ignored_extras, memory_pass_notes, AppConfig, ConfigError};
 use std::path::Path;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -77,6 +77,7 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
                     .into_iter()
                     .map(|extra| format!("chat.harness agy ignores {extra}")),
             )
+            .chain(memory_pass_notes(&config))
             .collect(),
     })
 }
@@ -252,8 +253,18 @@ mod tests {
         let agy = "[chat]\nharness = 'agy'\n[chat.agy]\nmodel = 'gemini-3-flash'\n";
         let report = check(agy, "c").unwrap();
         assert!(report.errors.is_empty());
-        assert_eq!(report.notes.len(), 2);
+        assert_eq!(report.notes.len(), 3);
         assert!(check("", "c").unwrap().notes.is_empty());
+    }
+
+    #[test]
+    fn a_memory_harness_without_a_slot_is_a_config_check_note() {
+        let report = check("[tag]\nharness = 'claude-tmux'\n", "c").unwrap();
+        assert!(report.errors.is_empty());
+        assert_eq!(
+            report.notes,
+            ["tag.harness claude-tmux has no one-shot pass; tagging is off"]
+        );
     }
 
     #[test]

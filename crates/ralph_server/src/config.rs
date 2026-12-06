@@ -2,7 +2,7 @@ use crate::invoke::{ASK_PERMISSION_MODE_ENV, CHAT_PERMISSION_MODE_ENV};
 use crate::paths;
 use crate::warn::warn_once;
 use ralph_core::chat::WORKER_QUIET_SECS;
-use ralph_core::chat_backend::MemoryHarness;
+use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
 use ralph_core::chat_thread::config_root;
 use ralph_core::inbox_alert::UnknownFocus;
 use ralph_core::worker::{ClaudeMode, PermissionMode, TicketKeys};
@@ -45,8 +45,8 @@ mod workers;
 pub use agy::AgySection;
 pub use changes::ChangesSection;
 pub use chat_harness::{
-    claude_model_args, ignored_extras, resolve_chat_model, ChatAgySection, ChatClaudeSection,
-    ChatModel,
+    claude_model_args, ignored_extras, memory_pass_notes, resolve_chat_model, ChatAgySection,
+    ChatClaudeSection, ChatModel,
 };
 pub use chat_settings::PromptFiles;
 pub use claude::ClaudeSection;
@@ -218,23 +218,20 @@ pub struct AppConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NapSection {
-    #[serde(default = "default_memory_harness")]
-    pub harness: String,
+    #[serde(default)]
+    pub harness: Option<String>,
     #[serde(default = "default_nap_model")]
     pub model: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TagSection {
-    #[serde(default = "default_memory_harness")]
-    pub harness: String,
+    #[serde(default)]
+    pub harness: Option<String>,
     #[serde(default = "default_tag_model")]
     pub model: String,
 }
 
-fn default_memory_harness() -> String {
-    "claude".to_string()
-}
 fn default_nap_model() -> String {
     "haiku".to_string()
 }
@@ -245,7 +242,7 @@ fn default_tag_model() -> String {
 impl Default for NapSection {
     fn default() -> Self {
         Self {
-            harness: default_memory_harness(),
+            harness: None,
             model: default_nap_model(),
         }
     }
@@ -254,7 +251,7 @@ impl Default for NapSection {
 impl Default for TagSection {
     fn default() -> Self {
         Self {
-            harness: default_memory_harness(),
+            harness: None,
             model: default_tag_model(),
         }
     }
@@ -717,17 +714,16 @@ impl AppConfig {
             });
         }
         for (name, harness, model) in [
-            ("nap", &self.nap.harness, &self.nap.model),
-            ("tag", &self.tag.harness, &self.tag.model),
+            ("nap", self.nap_harness(), &self.nap.model),
+            ("tag", self.tag_harness(), &self.tag.model),
         ] {
-            let parsed = MemoryHarness::parse(harness)
-                .filter(|parsed| name == "nap" || *parsed != MemoryHarness::Agy);
+            let parsed = match memory_slot(harness) {
+                MemorySlot::Ready(parsed) => Some(parsed),
+                MemorySlot::NoSlot => continue,
+                MemorySlot::Unknown => None,
+            };
             let message = if parsed.is_none() {
-                Some(if name == "nap" {
-                    format!("{name}.harness must be claude, codex or agy")
-                } else {
-                    format!("{name}.harness must be claude or codex")
-                })
+                Some(format!("{name}.harness must be {}", MemoryHarness::NAMES))
             } else if model.trim().is_empty()
                 || model.trim_start().starts_with('-')
                 || model.chars().any(char::is_control)
@@ -735,15 +731,6 @@ impl AppConfig {
                 Some(format!(
                     "{name}.model must be nonempty and must not start with an option"
                 ))
-            } else if parsed.is_some_and(MemoryHarness::needs_explicit_model)
-                && matches!(model.as_str(), "haiku" | "claude-haiku-5-5")
-            {
-                let kind = if parsed == Some(MemoryHarness::Agy) {
-                    "Gemini"
-                } else {
-                    "Codex"
-                };
-                Some(format!("{name}.model must be set to a {kind} model"))
             } else {
                 None
             };

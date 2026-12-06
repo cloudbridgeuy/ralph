@@ -1,5 +1,5 @@
 use crate::chat_process::CACHE_TTL_SECS;
-use crate::worker::Support;
+use crate::worker::{HarnessId, Support};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Caps {
@@ -31,14 +31,38 @@ pub enum MemoryHarness {
     Claude,
     Codex,
     Agy,
+    Cursor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemorySlot {
+    Ready(MemoryHarness),
+    NoSlot,
+    Unknown,
+}
+
+pub fn harness_model(harness: MemoryHarness, model: &str) -> Option<&str> {
+    let claude_name = crate::chat_thread_model::validate_thread_model(model).is_ok();
+    (harness == MemoryHarness::Claude || !claude_name).then_some(model)
+}
+
+pub fn memory_slot(name: &str) -> MemorySlot {
+    match MemoryHarness::parse(name) {
+        Some(harness) => MemorySlot::Ready(harness),
+        None if HarnessId::ALL.iter().any(|id| id.as_str() == name) => MemorySlot::NoSlot,
+        None => MemorySlot::Unknown,
+    }
 }
 
 impl MemoryHarness {
+    pub const NAMES: &'static str = "claude, codex, agy or cursor";
+
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
             "agy" => Some(Self::Agy),
+            "cursor" => Some(Self::Cursor),
             _ => None,
         }
     }
@@ -52,15 +76,26 @@ impl MemoryHarness {
                 ..CLAUDE
             },
             Self::Agy => AGY,
+            Self::Cursor => Caps {
+                harness: "cursor",
+                cost: Support::None,
+                ..CLAUDE
+            },
         }
     }
 
-    pub fn inlines_instructions(self) -> bool {
-        matches!(self, Self::Codex | Self::Agy)
+    pub fn ran_model(self, reported: Option<&str>, requested: Option<&str>) -> String {
+        reported
+            .filter(|model| !model.trim().is_empty())
+            .or(requested)
+            .map_or_else(
+                || format!("{} default", self.caps().harness),
+                str::to_string,
+            )
     }
 
-    pub fn needs_explicit_model(self) -> bool {
-        matches!(self, Self::Codex | Self::Agy)
+    pub fn inlines_instructions(self) -> bool {
+        matches!(self, Self::Codex | Self::Agy | Self::Cursor)
     }
 }
 
@@ -132,11 +167,97 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_keeps_instructions_out_of_the_prompt_and_default_model() {
+    fn only_claude_keeps_instructions_out_of_the_prompt() {
         for harness in [MemoryHarness::Codex, MemoryHarness::Agy] {
-            assert!(harness.inlines_instructions() && harness.needs_explicit_model());
+            assert!(harness.inlines_instructions());
         }
-        let claude = MemoryHarness::Claude;
-        assert!(!claude.inlines_instructions() && !claude.needs_explicit_model());
+        assert!(!MemoryHarness::Claude.inlines_instructions());
+    }
+
+    #[test]
+    fn memory_slot_sorts_opencode_and_tmux_as_no_slot() {
+        for name in ["opencode", "claude-tmux"] {
+            assert_eq!(memory_slot(name), MemorySlot::NoSlot, "{name}");
+        }
+        for (name, harness) in [
+            ("claude", MemoryHarness::Claude),
+            ("codex", MemoryHarness::Codex),
+            ("agy", MemoryHarness::Agy),
+        ] {
+            assert_eq!(memory_slot(name), MemorySlot::Ready(harness), "{name}");
+        }
+    }
+
+    #[test]
+    fn memory_slot_calls_a_typo_unknown() {
+        for name in ["agyy", "", "Claude"] {
+            assert_eq!(memory_slot(name), MemorySlot::Unknown, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn the_model_that_ran_is_the_reported_one() {
+        for harness in [
+            MemoryHarness::Claude,
+            MemoryHarness::Codex,
+            MemoryHarness::Agy,
+            MemoryHarness::Cursor,
+        ] {
+            assert_eq!(harness.ran_model(Some("ran"), Some("asked")), "ran");
+            assert_eq!(harness.ran_model(Some("ran"), None), "ran");
+            assert_eq!(harness.ran_model(Some(" "), Some("asked")), "asked");
+        }
+    }
+
+    #[test]
+    fn a_model_nobody_reported_is_the_requested_one() {
+        assert_eq!(
+            MemoryHarness::Codex.ran_model(None, Some("gpt-5.4")),
+            "gpt-5.4"
+        );
+    }
+
+    #[test]
+    fn a_model_nobody_named_is_the_harness_default() {
+        for (harness, name) in [
+            (MemoryHarness::Codex, "codex default"),
+            (MemoryHarness::Agy, "agy default"),
+            (MemoryHarness::Cursor, "cursor default"),
+        ] {
+            assert_eq!(harness.ran_model(None, None), name);
+        }
+    }
+
+    #[test]
+    fn harness_model_maps_claude_names_to_the_harness_default() {
+        let cursor = MemoryHarness::parse("cursor");
+        for harness in [MemoryHarness::Codex, MemoryHarness::Agy]
+            .into_iter()
+            .chain(cursor)
+        {
+            for model in ["haiku", "claude-haiku-5-5", "sonnet"] {
+                assert_eq!(harness_model(harness, model), None, "{harness:?} {model}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_explicit_harness_model_is_kept() {
+        assert_eq!(
+            harness_model(MemoryHarness::Agy, "gemini-3-flash"),
+            Some("gemini-3-flash")
+        );
+        assert_eq!(
+            harness_model(MemoryHarness::Codex, "gpt-5-codex"),
+            Some("gpt-5-codex")
+        );
+        assert_eq!(harness_model(MemoryHarness::Claude, "haiku"), Some("haiku"));
+    }
+
+    #[test]
+    fn memory_slot_makes_cursor_ready() {
+        assert!(
+            matches!(memory_slot("cursor"), MemorySlot::Ready(harness) if harness.caps().harness == "cursor")
+        );
     }
 }

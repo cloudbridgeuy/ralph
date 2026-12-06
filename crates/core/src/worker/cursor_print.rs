@@ -1,7 +1,8 @@
 use super::transcript_usage::ModelUsage;
 use super::verify::CheckResult;
 use super::{Action, ThreadSignal, TurnEnd, REPORT_REMINDER, SERVER_NAME};
-use crate::chat_memory::{worker_usage_record, CallSite, LedgerRow};
+use crate::chat_memory::{worker_usage_record, CallReply, CallSite, LedgerRow};
+use crate::stream::blocks::StreamProcessorResult;
 use crate::stream::result_is_error;
 use crate::wire::usage::{CacheTier, CacheWrite, Usage};
 use crate::worker_costs::long_prompt_call;
@@ -211,6 +212,135 @@ pub fn next_chat(current: Option<&str>, event: &PrintEvent) -> Option<String> {
         (_, PrintEvent::Init(chat)) => Some(chat.clone()),
         (current, _) => current.map(str::to_string),
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrintShot {
+    pub text: Option<String>,
+    pub failed: Option<String>,
+    pub tool_calls: bool,
+    pub usage: Option<ModelUsage>,
+    pub model: Option<String>,
+}
+
+pub fn print_shot(lines: &[String], model: &str) -> PrintShot {
+    let mut shot = PrintShot::default();
+    let mut model = model.to_string();
+    for line in lines {
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        if let Some(name) = init_model(&value) {
+            model = name.to_string();
+            shot.model = Some(model.clone());
+        }
+        shot.tool_calls |= value["type"] == "tool_call";
+        if let PrintEvent::Result { end, usage } = decode_print_line(line, &model) {
+            match end {
+                TurnEnd::Failed { message, .. } => shot.failed = Some(message),
+                _ => shot.text = value["result"].as_str().map(str::to_string),
+            }
+            shot.usage = usage;
+        }
+    }
+    shot
+}
+
+fn init_model(value: &Value) -> Option<&str> {
+    (value["type"] == "system" && value["subtype"] == "init")
+        .then(|| value["model"].as_str().map(str::trim))
+        .flatten()
+        .filter(|name| !name.is_empty())
+}
+
+pub struct PrintStream {
+    model: String,
+    lines: Vec<String>,
+    ended: bool,
+}
+
+impl PrintStream {
+    pub fn new(model: &str) -> Self {
+        Self {
+            model: model.to_string(),
+            lines: Vec::new(),
+            ended: false,
+        }
+    }
+
+    pub fn observe(&mut self, line: &str) {
+        self.ended |= matches!(
+            decode_print_line(line, &self.model),
+            PrintEvent::Result { .. }
+        );
+        self.lines.push(line.to_string());
+    }
+
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
+    pub fn finish(self) -> (StreamProcessorResult, Option<String>) {
+        let shot = print_shot(&self.lines, &self.model);
+        let diagnostic = cursor_reply_text(&shot).err();
+        let result = StreamProcessorResult {
+            print: Some(shot),
+            ..Default::default()
+        };
+        (result, diagnostic)
+    }
+}
+
+pub fn memory_print_args(workspace: &Path, model: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--trust",
+        "--mode",
+        "ask",
+        "--workspace",
+    ]
+    .map(String::from)
+    .into();
+    args.push(workspace.display().to_string());
+    args.extend(["--model".to_string(), model.to_string()]);
+    args
+}
+
+pub fn cursor_tag_reply(shot: &PrintShot, terminated: bool) -> Result<CallReply, String> {
+    if terminated {
+        return Err("tagging was interrupted".to_string());
+    }
+    let text = cursor_reply_text(shot)?;
+    Ok(if shot.tool_calls {
+        CallReply {
+            text: String::new(),
+            exited_ok: false,
+        }
+    } else {
+        CallReply {
+            text,
+            exited_ok: true,
+        }
+    })
+}
+
+pub fn cursor_nap_reply(shot: &PrintShot) -> Result<String, String> {
+    if shot.tool_calls {
+        return Err("the cursor agent called a tool during the memory pass".to_string());
+    }
+    cursor_reply_text(shot)
+}
+
+fn cursor_reply_text(shot: &PrintShot) -> Result<String, String> {
+    if let Some(message) = &shot.failed {
+        return Err(message.clone());
+    }
+    shot.text
+        .as_deref()
+        .map(|text| text.trim().to_string())
+        .ok_or_else(|| "the cursor agent sent no result".to_string())
 }
 
 pub fn print_model(model: Option<&str>) -> &str {

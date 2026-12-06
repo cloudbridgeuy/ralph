@@ -135,7 +135,7 @@ impl TagStore {
 
     pub fn run_pass(
         &self,
-        model: &str,
+        model: &dyn Fn() -> String,
         now: &dyn Fn() -> String,
         ask: &mut Ask,
     ) -> io::Result<Pass> {
@@ -154,7 +154,7 @@ impl TagStore {
 
     fn locked_pass(
         &self,
-        model: &str,
+        model: &dyn Fn() -> String,
         now: &dyn Fn() -> String,
         ask: &mut Ask,
         progress: &mut Progress,
@@ -200,7 +200,7 @@ impl TagStore {
 
 struct Round<'a> {
     store: &'a TagStore,
-    model: &'a str,
+    model: &'a dyn Fn() -> String,
     entries: &'a [Entry],
     state: &'a TagState,
     now: &'a dyn Fn() -> String,
@@ -211,7 +211,7 @@ impl Round<'_> {
         TagRow {
             n,
             kind,
-            model: self.model.to_string(),
+            model: (self.model)(),
             prompt: PROMPT_VERSION.to_string(),
             at: (self.now)(),
         }

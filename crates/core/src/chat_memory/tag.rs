@@ -1,9 +1,12 @@
 //! Pure side of entry tagging: the prompt, batches, reply parsing and the
 //! `tags.jsonl` rows. The shell appends the rows and runs the model.
 
+use super::nap::AgyNapError;
 use super::{Entry, Role};
+use crate::chat_backend::MemorySlot;
 use crate::chat_local::is_local_record;
 use crate::retry::{classify, FailureInput, FailureKind};
+use crate::worker::agy_notice;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -235,15 +238,15 @@ pub enum TagPlan {
     Skip,
 }
 
-/// What a tag turn does, from the result of loading the `tag_entries` setting
-/// and whether the store's `config.toml` failed to load (the load then falls
-/// back to the global config, whose value may differ from the store's).
-/// A setting that cannot be read is no consent to paid calls: the turn does
-/// nothing, and the store is not touched.
-pub fn tag_plan<E>(tag_entries: Result<bool, E>, store_layer_failed: bool) -> TagPlan {
+pub fn tag_plan<E>(
+    tag_entries: Result<bool, E>,
+    store_layer_failed: bool,
+    slot: MemorySlot,
+) -> TagPlan {
     match tag_entries {
         _ if store_layer_failed => TagPlan::Skip,
-        Ok(true) => TagPlan::Run,
+        Ok(true) if matches!(slot, MemorySlot::Ready(_)) => TagPlan::Run,
+        Ok(true) => TagPlan::Skip,
         Ok(false) => TagPlan::SkipAhead,
         Err(_) => TagPlan::Skip,
     }
@@ -419,6 +422,26 @@ pub fn tag_reply(
     let exited_ok = exit_code == 0;
     let text = if exited_ok {
         reply_text(response)
+    } else {
+        String::new()
+    };
+    Ok(CallReply { text, exited_ok })
+}
+
+pub fn agy_tag_reply(
+    text: &str,
+    tool_calls: &[String],
+    terminated: bool,
+) -> Result<CallReply, String> {
+    if terminated {
+        return Err("tagging was interrupted".to_string());
+    }
+    if let Some(notice) = agy_notice(text) {
+        return Err(AgyNapError::Notice(notice).to_string());
+    }
+    let exited_ok = tool_calls.is_empty();
+    let text = if exited_ok {
+        reply_text(Some(text))
     } else {
         String::new()
     };

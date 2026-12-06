@@ -1,3 +1,4 @@
+use super::handle::not_served;
 use super::RemoteSession;
 use crate::chat::prompt::screen_columns;
 use crate::chat::route::stage_shown;
@@ -58,12 +59,7 @@ impl RemoteSession {
         let form = match stage_ask(command) {
             StageAsk::Frame(form) => form,
             StageAsk::Usage => return Ok(Some(STAGE_USAGE.to_string())),
-            StageAsk::NotServed => {
-                return Ok(Some(format!(
-                    "{} is not served over --connect",
-                    line.trim()
-                )))
-            }
+            StageAsk::NotServed => return Ok(Some(not_served(line))),
         };
         let thread = self.attached.borrow().clone();
         let Some(reply) = self.ask(&ClientMsg::Stage { thread, form })? else {
