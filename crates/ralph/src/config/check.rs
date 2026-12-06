@@ -225,7 +225,7 @@ mod tests {
         let agy = "[chat]\nharness = 'agy'\n[chat.agy]\nmodel = 'gemini-3-flash'\n";
         let report = check(agy, "c").unwrap();
         assert!(report.errors.is_empty());
-        assert_eq!(report.notes.len(), 2);
+        assert_eq!(report.notes.len(), 3);
         assert!(check("", "c").unwrap().notes.is_empty());
     }
 

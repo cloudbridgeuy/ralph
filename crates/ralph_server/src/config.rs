@@ -218,23 +218,20 @@ pub struct AppConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NapSection {
-    #[serde(default = "default_memory_harness")]
-    pub harness: String,
+    #[serde(default)]
+    pub harness: Option<String>,
     #[serde(default = "default_nap_model")]
     pub model: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TagSection {
-    #[serde(default = "default_memory_harness")]
-    pub harness: String,
+    #[serde(default)]
+    pub harness: Option<String>,
     #[serde(default = "default_tag_model")]
     pub model: String,
 }
 
-fn default_memory_harness() -> String {
-    "claude".to_string()
-}
 fn default_nap_model() -> String {
     "haiku".to_string()
 }
@@ -245,7 +242,7 @@ fn default_tag_model() -> String {
 impl Default for NapSection {
     fn default() -> Self {
         Self {
-            harness: default_memory_harness(),
+            harness: None,
             model: default_nap_model(),
         }
     }
@@ -254,7 +251,7 @@ impl Default for NapSection {
 impl Default for TagSection {
     fn default() -> Self {
         Self {
-            harness: default_memory_harness(),
+            harness: None,
             model: default_tag_model(),
         }
     }
@@ -714,8 +711,8 @@ impl AppConfig {
             });
         }
         for (name, harness, model) in [
-            ("nap", &self.nap.harness, &self.nap.model),
-            ("tag", &self.tag.harness, &self.tag.model),
+            ("nap", self.nap_harness(), &self.nap.model),
+            ("tag", self.tag_harness(), &self.tag.model),
         ] {
             let parsed = match memory_slot(harness) {
                 MemorySlot::Ready(parsed) => Some(parsed),

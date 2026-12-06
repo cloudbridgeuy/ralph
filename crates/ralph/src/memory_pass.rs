@@ -39,7 +39,7 @@ pub(crate) fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::err
         loaded
             .as_ref()
             .map_or(ralph_core::chat_backend::MemorySlot::Unknown, |c| {
-                ralph_core::chat_backend::memory_slot(&c.tag.harness)
+                ralph_core::chat_backend::memory_slot(c.tag_harness())
             }),
     ) {
         ralph_core::chat_memory::TagPlan::Run => {}
@@ -57,7 +57,7 @@ pub(crate) fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::err
         timeout: args.timeout,
     };
     let command = memory_command(
-        &config.tag.harness,
+        config.tag_harness(),
         &config.tag.model,
         ralph_core::chat_memory::TAG_PROMPT,
         || {
@@ -263,14 +263,14 @@ fn curator_command(curator: &Curator) -> Result<Option<MemoryCommand>, Box<dyn s
         &ralph_server::config::config_path(),
         Some(&config_file),
     )?;
-    let slot = ralph_core::chat_backend::memory_slot(&config.nap.harness);
+    let slot = ralph_core::chat_backend::memory_slot(config.nap_harness());
     if slot == ralph_core::chat_backend::MemorySlot::NoSlot {
         return Ok(None);
     }
     let home = dirs::home_dir();
     let nap = matches!(curator.kind, ralph_core::chat_memory::CallSite::Nap);
     memory_command(
-        &config.nap.harness,
+        config.nap_harness(),
         &config.nap.model,
         &if nap {
             ralph_core::chat_memory::nap_system()

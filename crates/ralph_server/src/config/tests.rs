@@ -909,7 +909,7 @@ fn nap_accepts_agy() {
         "test",
     )
     .unwrap();
-    assert_eq!(config.nap.harness, "agy");
+    assert_eq!(config.nap_harness(), "agy");
 }
 
 #[test]
@@ -919,7 +919,7 @@ fn tag_accepts_agy() {
         "test",
     )
     .unwrap();
-    assert_eq!(config.tag.harness, "agy");
+    assert_eq!(config.tag_harness(), "agy");
 }
 
 #[test]

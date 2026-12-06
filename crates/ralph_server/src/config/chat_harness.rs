@@ -137,24 +137,37 @@ pub fn ignored_extras(config: &AppConfig, harness: MemoryHarness) -> Vec<String>
 
 impl AppConfig {
     pub fn nap_harness(&self) -> &str {
-        &self.nap.harness
+        self.nap.harness.as_deref().unwrap_or(&self.chat.harness)
     }
 
     pub fn tag_harness(&self) -> &str {
-        &self.tag.harness
+        self.tag.harness.as_deref().unwrap_or(&self.chat.harness)
     }
 }
 
 pub fn memory_pass_notes(config: &AppConfig) -> Vec<String> {
+    let followers = [("nap", &config.nap.harness), ("tag", &config.tag.harness)]
+        .into_iter()
+        .filter(|(_, harness)| harness.is_none())
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let chat = &config.chat.harness;
+    let follow_note = (!followers.is_empty() && config.chat.harness_kind() != MemoryHarness::Claude).then(|| {
+        format!(
+            "{followers} follow chat.harness {chat}; set harness = \"claude\" in [nap] or [tag] to keep claude"
+        )
+    });
     [
-        ("nap", &config.nap.harness, "nap"),
-        ("tag", &config.tag.harness, "tagging"),
+        ("nap", config.nap_harness(), "nap"),
+        ("tag", config.tag_harness(), "tagging"),
     ]
     .into_iter()
     .filter(|(_, harness, _)| memory_slot(harness) == MemorySlot::NoSlot)
     .map(|(name, harness, pass)| {
         format!("{name}.harness {harness} has no one-shot pass; {pass} is off")
     })
+    .chain(follow_note)
     .collect()
 }
 
