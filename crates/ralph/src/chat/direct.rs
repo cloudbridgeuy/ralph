@@ -29,9 +29,10 @@ fn record_then_print(
     store: &Path,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    writeln!(out, "{result}")?;
     let entry = memory_line(direct, result);
-    if let Err(error) = Store::new(store.to_path_buf()).append(Role::User, &entry) {
+    let recorded = Store::new(store.to_path_buf()).append(Role::User, &entry);
+    writeln!(out, "{result}")?;
+    if let Err(error) = recorded {
         writeln!(
             out,
             "{}",

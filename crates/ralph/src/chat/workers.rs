@@ -1,6 +1,5 @@
 use crate::ansi::{fg, BOLD, DIM, RESET};
 use crate::chat::inbox::Display;
-use crate::chat::prompt::screen_columns;
 use crate::chat::route::LocalRoute;
 use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::pill_style::PillStyle;
@@ -379,7 +378,7 @@ pub(super) fn costs_from(
         provider: provider.as_ref(),
         overrides: prices,
     };
-    let usage = load_usage(&usage_path());
+    let usage = load_usage(usage_file);
     let workers = read_optional(&workers_log_path(store))
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let since = window_start(&chrono::Local::now(), args.window);
@@ -412,7 +411,7 @@ pub(super) fn run(ctx: &LocalRoute, id: Option<&str>, out: &mut dyn Write) -> io
     let running = running_workers(&monitor.store_dir);
     let facts = facts(monitor);
     let now = chrono::Utc::now();
-    let width = screen_columns();
+    let width = (ctx.columns)();
     let Some(id) = id else {
         let rows: Vec<WorkerRow> = running
             .iter()
