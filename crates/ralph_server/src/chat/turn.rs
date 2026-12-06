@@ -160,6 +160,7 @@ fn turn_reply(result: &StreamingSubprocessResult) -> Result<String, NoReply> {
     })
 }
 
+/// Clears the in-flight turn marker on every exit path (reply, cancel, error).
 struct PendingTurn<'a>(&'a Store);
 
 impl Drop for PendingTurn<'_> {

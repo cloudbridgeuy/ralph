@@ -339,6 +339,7 @@ impl Store {
     }
 
     pub fn clear_pending_turn(&self) {
+        // Best effort: a missing marker already means no turn is in flight.
         let _ = fs::remove_file(self.dir.join(PENDING_TURN_FILE));
         let _ = fs::remove_file(self.dir.join(CUT_TURN_FILE));
     }
