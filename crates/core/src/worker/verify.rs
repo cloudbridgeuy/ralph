@@ -295,8 +295,12 @@ pub fn cursor_verify_leftovers(home: &Path, workspace: &Path, real: &Path) -> Ve
     leftovers
 }
 
-pub fn cursor_pass_projects(_home: &Path, _workspace: &Path, _real: &Path) -> Vec<PathBuf> {
-    Vec::new()
+pub fn cursor_pass_projects(home: &Path, workspace: &Path, real: &Path) -> Vec<PathBuf> {
+    let projects = home.join(".cursor/projects");
+    let mut owned = vec![cursor_verify_project(home, workspace)];
+    owned.extend(cursor_verify_leftovers(home, workspace, real));
+    owned.retain(|dir| dir.parent() == Some(projects.as_path()));
+    owned
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

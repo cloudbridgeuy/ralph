@@ -55,7 +55,7 @@ pub fn memory_slot(name: &str) -> MemorySlot {
 }
 
 impl MemoryHarness {
-    pub const NAMES: &'static str = "claude, codex or agy";
+    pub const NAMES: &'static str = "claude, codex, agy or cursor";
 
     pub fn parse(name: &str) -> Option<Self> {
         match name {

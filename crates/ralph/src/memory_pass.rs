@@ -193,7 +193,12 @@ fn curator_rows(
 pub(crate) fn run_curator(prompt: &str, curator: &Curator) -> Result<String, String> {
     let command = curator_command(curator)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "nap.harness has no one-shot pass; use claude, codex or agy".to_string())?;
+        .ok_or_else(|| {
+            format!(
+                "nap.harness has no one-shot pass; use {}",
+                MemoryHarness::NAMES
+            )
+        })?;
     run_curator_with_command(prompt, curator, &command).map_err(|e| e.message)
 }
 
@@ -202,6 +207,7 @@ struct MemoryCommand {
     harness: MemoryHarness,
     model: Option<String>,
     instructions: Option<String>,
+    _cursor_projects: Option<ralph_server::CursorPassProjects>,
     _workdir: Option<tempfile::TempDir>,
 }
 
@@ -234,11 +240,16 @@ fn memory_command(
     instructions: &str,
     claude: impl FnOnce() -> subprocess::Invocation,
 ) -> Result<MemoryCommand, Box<dyn std::error::Error>> {
-    let harness = MemoryHarness::parse(harness)
-        .ok_or_else(|| format!("unknown memory harness {harness:?}: use claude, codex or agy"))?;
+    let harness = MemoryHarness::parse(harness).ok_or_else(|| {
+        format!(
+            "unknown memory harness {harness:?}: use {}",
+            MemoryHarness::NAMES
+        )
+    })?;
     let instructions = (harness.inlines_instructions() && !instructions.is_empty())
         .then(|| instructions.to_string());
     let model = ralph_core::chat_backend::harness_model(harness, model).map(str::to_string);
+    let mut cursor_projects = None;
     let (launch, workdir) = match harness {
         MemoryHarness::Claude => (MemoryLaunch::OneShot(claude()), None),
         MemoryHarness::Codex => {
@@ -255,6 +266,9 @@ fn memory_command(
         }
         MemoryHarness::Cursor => {
             let dir = tempfile::tempdir()?;
+            cursor_projects = dirs::home_dir()
+                .map(|home| ralph_server::CursorPassProjects::claim(&home, dir.path()))
+                .transpose()?;
             let model = ralph_core::worker::print_model(model.as_deref());
             let invocation = subprocess::Invocation {
                 program: ralph_core::worker::CURSOR_AGENT.command,
@@ -272,6 +286,7 @@ fn memory_command(
         harness,
         model,
         instructions,
+        _cursor_projects: cursor_projects,
         _workdir: workdir,
     })
 }

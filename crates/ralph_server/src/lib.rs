@@ -17,6 +17,7 @@ pub(crate) mod cursor_cleanup;
 pub(crate) mod cursor_mcp_auth;
 pub mod cursor_owner;
 pub(crate) mod cursor_sweep;
+pub use cursor_sweep::CursorPassProjects;
 pub(crate) mod cursor_usage;
 pub mod disk_files;
 pub mod git_probe;
