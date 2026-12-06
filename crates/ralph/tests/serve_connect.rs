@@ -3,10 +3,13 @@
     reason = "helpers outside #[test] fns fail the test by panicking"
 )]
 
+use ralph_server::chat::serve_proto::VERSION;
+use serde_json::{json, Value};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -23,7 +26,7 @@ printf '%s\n' "$*" >> "$D/calls.log"
 case " $* " in *" --version "*) printf '%s\n' "2.1.0 (Claude Code)"; exit 0;; esac
 case " $* " in
   *"--input-format stream-json"*) ;;
-  *) cat >/dev/null; printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0}'; exit 0;;
+  *) cat >/dev/null; printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"ok #t1:0"}]}}' '{"type":"result","subtype":"success","is_error":false,"result":"ok #t1:0","total_cost_usd":0}'; exit 0;;
 esac
 while IFS= read -r line; do
   case "$line" in
@@ -288,6 +291,42 @@ impl Fixture {
         self.screen(&output)
     }
 
+    fn frame(&self, body: Value) -> Value {
+        let stream = UnixStream::connect(&self.socket).expect("connect");
+        stream.set_read_timeout(Some(DEADLINE)).expect("timeout");
+        let mut replies = BufReader::new(stream.try_clone().expect("stream"));
+        let mut reply = |id: u64, body: &Value| {
+            let frame = json!({"v": VERSION, "id": id, "body": body});
+            writeln!(&stream, "{frame}").expect("write frame");
+            loop {
+                let mut line = String::new();
+                replies.read_line(&mut line).expect("read frame");
+                let got: Value = serde_json::from_str(&line).expect("frame");
+                if got["id"] == id {
+                    return got["body"].clone();
+                }
+            }
+        };
+        reply(1, &json!({"type": "hello", "proto": VERSION}));
+        reply(2, &body)
+    }
+
+    fn talk_in_a_thread(&mut self) {
+        self.client(&[
+            ("/thread open auth --new", "thread auth is open"),
+            ("/thread switch auth", "attached to"),
+            ("talk about auth", REPLY),
+        ]);
+    }
+
+    fn merged(&self) -> bool {
+        let meta = threads(self)
+            .iter()
+            .map(|id| self.read(&format!("store/threads/{id}/thread.json")))
+            .collect::<String>();
+        meta.contains("\"merged\":{") || meta.contains("\"merged\": {")
+    }
+
     fn screen(&self, output: &Output) -> String {
         self.screen_from(output, 0)
     }
@@ -331,6 +370,7 @@ fn threads(fixture: &Fixture) -> Vec<String> {
     fs::read_dir(fixture.store().join("threads"))
         .map(|rows| {
             rows.filter_map(Result::ok)
+                .filter(|row| row.path().is_dir())
                 .map(|row| row.file_name().to_string_lossy().into_owned())
                 .collect()
         })
@@ -407,4 +447,55 @@ fn serve_removes_its_socket_directory_on_shutdown() {
     fixture.wait_for("the socket directory to go", |_| {
         (!dir.exists()).then_some(())
     });
+}
+
+#[test]
+fn a_drop_request_without_the_persons_yes_is_refused_by_serve() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("/thread open auth --new", "thread auth is open")]);
+    let before = threads(&fixture);
+    let reply = fixture.frame(json!({
+        "type": "thread", "op": "drop", "name": "auth", "consent": "No"
+    }));
+    assert_eq!(reply["type"], "error", "{reply}");
+    assert_eq!(threads(&fixture), before);
+    assert_eq!(before.len(), 1);
+}
+
+#[test]
+fn a_merge_request_without_the_persons_yes_is_refused_by_serve() {
+    let mut fixture = Fixture::start();
+    fixture.talk_in_a_thread();
+    let reply = fixture.frame(json!({
+        "type": "thread", "op": "merge", "name": "auth", "view": false, "consent": "No"
+    }));
+    assert_eq!(reply["type"], "error", "{reply}");
+    assert!(!fixture.merged());
+}
+
+#[test]
+fn a_merge_preview_needs_no_yes() {
+    let mut fixture = Fixture::start();
+    fixture.talk_in_a_thread();
+    let reply = fixture.frame(json!({
+        "type": "thread", "op": "merge", "name": "auth", "view": true, "consent": "No"
+    }));
+    assert_eq!(reply["type"], "done", "{reply}");
+}
+
+#[test]
+fn a_drop_answered_yes_removes_the_thread() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("/thread open auth --new", "thread auth is open")]);
+    assert_eq!(threads(&fixture).len(), 1, "{}", dump(fixture.root()));
+    fixture.client(&[("/thread drop auth", "[y/n]"), ("y", "dropped")]);
+    assert_eq!(threads(&fixture), Vec::<String>::new());
+}
+
+#[test]
+fn a_merge_answered_yes_merges_the_thread() {
+    let mut fixture = Fixture::start();
+    fixture.talk_in_a_thread();
+    fixture.client(&[("/thread merge auth", "[y/n]"), ("y", "in main's log")]);
+    assert!(fixture.merged(), "{}", dump(fixture.root()));
 }
