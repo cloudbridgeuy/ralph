@@ -1,0 +1,407 @@
+use super::*;
+
+const CURATOR_RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.002,"duration_ms":900,"session_id":"s1","usage":{"input_tokens":3,"output_tokens":41},"modelUsage":{"claude-sonnet-5-5":{"inputTokens":2,"outputTokens":9,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.001,"thinkingTokens":0}}}"#;
+
+fn curator_outcome(
+    line: Option<&str>,
+    wrap: fn(Box<subprocess::StreamingSubprocessResult>) -> subprocess::SubprocessError,
+) -> Result<subprocess::StreamingSubprocessResult, subprocess::SubprocessError> {
+    let mut processor = stream_processor::StreamProcessor::new();
+    if let Some(line) = line {
+        processor.process_line(line);
+    }
+    Err(wrap(Box::new(subprocess::StreamingSubprocessResult {
+        exit_code: -1,
+        stderr: String::new(),
+        stream_result: processor.finish(),
+        request_at: None,
+        cost_before: None,
+        logged_before: None,
+    })))
+}
+
+fn timed_out(partial: Box<subprocess::StreamingSubprocessResult>) -> subprocess::SubprocessError {
+    subprocess::SubprocessError::Timeout {
+        timeout_secs: 1,
+        partial_result: partial,
+    }
+}
+
+fn interrupted(partial: Box<subprocess::StreamingSubprocessResult>) -> subprocess::SubprocessError {
+    subprocess::SubprocessError::Interrupted {
+        partial_result: partial,
+    }
+}
+
+fn curator_row_values(
+    outcome: &Result<subprocess::StreamingSubprocessResult, subprocess::SubprocessError>,
+) -> Vec<serde_json::Value> {
+    let curator = CuratorRows {
+        kind: ralph_core::chat_memory::CallSite::Nap,
+        run: Some("run-1".into()),
+        store: "/store".into(),
+        at: "t".into(),
+        harness: MemoryHarness::Claude,
+        model: None,
+    };
+    subprocess::recorded(outcome)
+        .map(|done| curator_rows(&curator, done))
+        .unwrap_or_default()
+        .iter()
+        .map(|row| serde_json::to_value(row).unwrap())
+        .collect()
+}
+
+fn curator_row_kinds(
+    outcome: &Result<subprocess::StreamingSubprocessResult, subprocess::SubprocessError>,
+) -> Vec<String> {
+    curator_row_values(outcome)
+        .iter()
+        .map(|row| row["kind"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_timed_out_curator_call_with_a_result_gives_a_nap_and_a_subagent_row() {
+    let outcome = curator_outcome(Some(CURATOR_RESULT), timed_out);
+    assert_eq!(curator_row_kinds(&outcome), vec!["nap", "subagent"]);
+}
+
+#[test]
+fn an_interrupted_curator_call_with_a_result_gives_a_nap_and_a_subagent_row() {
+    let outcome = curator_outcome(Some(CURATOR_RESULT), interrupted);
+    assert_eq!(curator_row_kinds(&outcome), vec!["nap", "subagent"]);
+}
+
+#[test]
+fn a_stopped_curator_call_without_a_result_gives_no_row() {
+    let outcome = curator_outcome(None, timed_out);
+    assert!(curator_row_kinds(&outcome).is_empty());
+}
+
+#[test]
+fn every_curator_row_carries_the_run_and_the_store() {
+    let outcome = curator_outcome(Some(CURATOR_RESULT), timed_out);
+    let rows = curator_row_values(&outcome);
+    assert_eq!(rows.len(), 2);
+    rows.iter().for_each(|row| {
+        assert_eq!(row["run"], "run-1");
+        assert_eq!(row["store"], "/store");
+    });
+    assert_eq!(rows[1]["model"], "claude-sonnet-5-5");
+}
+
+#[test]
+fn codex_curator_rows_preserve_model_and_do_not_invent_cost() {
+    let outcome = curator_outcome(Some(CURATOR_RESULT), timed_out);
+    let done = subprocess::recorded(&outcome).unwrap();
+    for model in ["gpt-5.4", "unknown-model"] {
+        let rows = CuratorRows {
+            kind: ralph_core::chat_memory::CallSite::Nap,
+            run: None,
+            store: "/store".into(),
+            at: "t".into(),
+            harness: MemoryHarness::Codex,
+            model: Some(model.into()),
+        };
+        let value = serde_json::to_value(&curator_rows(&rows, done)[0]).unwrap();
+        assert_eq!(value["harness"], "codex");
+        assert_eq!(value["model"], model);
+        assert!(value["cost_usd"].is_null());
+        assert_eq!(value["per_thread_usage"], true);
+    }
+}
+
+fn codex_final_text(text: &str) -> String {
+    let mut stream = ralph_core::worker::ExecStream::default();
+    stream.observe(
+        &serde_json::json!({"type":"item.completed","item":{"type":"agent_message","text":text}})
+            .to_string(),
+    );
+    stream.observe(r#"{"type":"turn.completed","usage":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":0}}"#);
+    let (result, error) = stream.finish();
+    assert!(error.is_none());
+    stream_processor::extract_response_text(&result.output_blocks).unwrap()
+}
+
+#[test]
+fn codex_final_text_reaches_nap_merge_and_tag_parsers() {
+    let nap = codex_final_text("```markdown\nA useful summary\n```");
+    assert_eq!(
+        ralph_core::chat_memory::nap_summary(0, Some(&nap)).unwrap(),
+        "A useful summary"
+    );
+    let merge = codex_final_text("A merged summary #auth:1");
+    let merged = ralph_core::chat_memory::nap_summary(0, Some(&merge)).unwrap();
+    assert_eq!(
+        ralph_core::chat_thread::check_digest(
+            &merged,
+            &ralph_core::chat_thread::ThreadId::parse("auth").unwrap()
+        )
+        .unwrap(),
+        "A merged summary #auth:1"
+    );
+    let text = codex_final_text(r#"[{"n":1,"rule":true,"decision":false,"approval":false}]"#);
+    let run = MemoryRun {
+        code: 0,
+        text: Some(text),
+        failure: None,
+    };
+    let reply = memory_tag_reply(&run, true, false).unwrap();
+    assert_eq!(
+        ralph_core::chat_memory::parse_reply(&reply.text, &[1])
+            .tagged
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn malformed_codex_tag_payload_aborts_before_entry_failures() {
+    for text in ["not json", "{}", "[broken"] {
+        let run = MemoryRun {
+            code: 0,
+            text: Some(codex_final_text(text)),
+            failure: None,
+        };
+        assert!(memory_tag_reply(&run, true, false).is_err());
+        assert!(memory_tag_reply(&run, false, false).is_ok());
+    }
+}
+
+#[test]
+fn curator_rows_agy_has_harness_agy_and_no_cost() {
+    let rows = CuratorRows {
+        kind: ralph_core::chat_memory::CallSite::Nap,
+        run: Some("run-1".into()),
+        store: "/store".into(),
+        at: "t".into(),
+        harness: MemoryHarness::Agy,
+        model: None,
+    };
+    let raw = ralph_core::worker::AgyUsage {
+        total: 120,
+        input: 100,
+        output: 20,
+        read: None,
+        write: None,
+        thought: None,
+    };
+    let built = agy_curator_rows(&rows, "gemini-3-flash", &raw).unwrap();
+    let value = serde_json::to_value(&built[0]).unwrap();
+    assert_eq!(value["harness"], "agy");
+    assert_eq!(value["model"], "gemini-3-flash");
+    assert_eq!(value["input_tokens"], 100);
+    assert_eq!(value["run"], "run-1");
+    assert!(value["cost_usd"].is_null());
+}
+
+#[test]
+fn agy_curator_rows_skip_empty_usage() {
+    let rows = CuratorRows {
+        kind: ralph_core::chat_memory::CallSite::Nap,
+        run: None,
+        store: "/store".into(),
+        at: "t".into(),
+        harness: MemoryHarness::Agy,
+        model: None,
+    };
+    let raw = ralph_core::worker::AgyUsage {
+        total: 0,
+        input: 0,
+        output: 0,
+        read: None,
+        write: None,
+        thought: None,
+    };
+    assert!(agy_curator_rows(&rows, "m", &raw).unwrap().is_empty());
+}
+
+#[test]
+fn curator_error_marks_only_a_timeout_as_timed_out() {
+    let timeout = std::time::Duration::from_secs(9);
+    let timed_out = curator_error(ralph_server::OneShotError::TimedOut(timeout));
+    assert!(timed_out.timed_out);
+    assert_eq!(timed_out.message, "agy timed out after 9s");
+    let failed = curator_error(ralph_server::OneShotError::Failed("boom".into()));
+    assert!(!failed.timed_out);
+    assert_eq!(failed.message, "boom");
+}
+
+fn claude_invocation() -> subprocess::Invocation {
+    subprocess::Invocation {
+        program: "claude",
+        args: Vec::new(),
+        env: Vec::new(),
+    }
+}
+
+#[test]
+fn each_memory_harness_gets_its_launch_kind() {
+    for (harness, program) in [
+        ("claude", Some("claude")),
+        ("codex", Some("codex")),
+        ("agy", None),
+    ] {
+        let command = memory_command(harness, "m", "rules", claude_invocation).unwrap();
+        let launched = match &command.launch {
+            MemoryLaunch::OneShot(invocation) => Some(invocation.program),
+            MemoryLaunch::Session(_) => None,
+        };
+        assert_eq!(launched, program, "{harness}");
+        assert_eq!(command.prompt("p") == "p", harness == "claude", "{harness}");
+    }
+}
+
+#[test]
+fn an_unknown_memory_harness_is_refused() {
+    let Err(error) = memory_command("gemini", "m", "rules", claude_invocation) else {
+        panic!("gemini was accepted")
+    };
+    assert_eq!(
+        error.to_string(),
+        "unknown memory harness \"gemini\": use claude, codex, agy or cursor"
+    );
+}
+
+#[test]
+fn an_inherited_claude_model_launches_codex_without_a_model_flag() {
+    let command = memory_command("codex", "haiku", "rules", claude_invocation).unwrap();
+    let MemoryLaunch::OneShot(invocation) = &command.launch else {
+        panic!("codex is a one-shot launch")
+    };
+    assert!(
+        !invocation.args.iter().any(|arg| arg == "--model"),
+        "{:?}",
+        invocation.args
+    );
+}
+
+#[test]
+fn a_cursor_pass_builds_a_print_one_shot_on_the_default_model() {
+    let command = memory_command("cursor", "haiku", "rules", claude_invocation).unwrap();
+    let MemoryLaunch::OneShot(invocation) = &command.launch else {
+        panic!("cursor is a one-shot launch")
+    };
+    assert_eq!(invocation.program, "agent");
+    let args: Vec<_> = invocation
+        .args
+        .iter()
+        .map(|arg| arg.to_string_lossy())
+        .collect();
+    assert!(
+        args.windows(2).any(|pair| pair == ["--model", "auto"]),
+        "{args:?}"
+    );
+    assert_eq!(command.prompt("batch"), "rules\n\nbatch");
+}
+
+#[test]
+fn a_cursor_curator_row_names_cursor_and_the_pass() {
+    let line = r#"{"type":"result","is_error":false,"result":"ok","usage":{"inputTokens":10,"outputTokens":2,"cacheReadTokens":0,"cacheWriteTokens":0}}"#;
+    let shot = ralph_core::worker::print_shot(&[line.to_string()], "auto");
+    for (kind, name) in [
+        (ralph_core::chat_memory::CallSite::Nap, "nap"),
+        (ralph_core::chat_memory::CallSite::Tag, "tag"),
+    ] {
+        let rows = CuratorRows {
+            kind,
+            run: Some("run-1".into()),
+            store: "/store".into(),
+            at: "t".into(),
+            harness: MemoryHarness::Cursor,
+            model: None,
+        };
+        let value = serde_json::to_value(&cursor_curator_rows(&rows, &shot)[0]).unwrap();
+        assert_eq!(
+            (&value["harness"], &value["kind"]),
+            (&"cursor".into(), &name.into())
+        );
+        assert_eq!(value["run"], "run-1");
+    }
+}
+
+#[test]
+fn a_cursor_pass_that_hangs_reports_a_timeout() {
+    let store = tempfile::tempdir().unwrap();
+    let curator = Curator {
+        kind: ralph_core::chat_memory::CallSite::Nap,
+        store: store.path(),
+        run: None,
+        timeout: 1,
+    };
+    let mut command = memory_command("cursor", "haiku", "", claude_invocation).unwrap();
+    command.launch = MemoryLaunch::OneShot(subprocess::Invocation {
+        program: "sleep",
+        args: vec!["30".into()],
+        env: Vec::new(),
+    });
+    let error = run_curator_with_command("p", &curator, &command).unwrap_err();
+    assert!(error.timed_out, "{}", error.message);
+}
+
+fn tagged_model(harness: &str, model: &str, lines: &[&str]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = r#"{"role":"user","at":"2026-12-06T00:00:00Z","text":"hello"}"#;
+    std::fs::write(dir.path().join("log.jsonl"), format!("{entry}\n")).unwrap();
+    let tags = dir.path().join("tags.jsonl");
+    std::fs::write(&tags, "{\"v\":1,\"start\":0,\"at\":\"t\"}\n").unwrap();
+    let curator = Curator {
+        kind: ralph_core::chat_memory::CallSite::Tag,
+        store: dir.path(),
+        run: None,
+        timeout: 30,
+    };
+    let mut command = memory_command(harness, model, "", claude_invocation).unwrap();
+    command.launch = MemoryLaunch::OneShot(subprocess::Invocation {
+        program: "printf",
+        args: std::iter::once("%s\\n")
+            .chain(lines.iter().copied())
+            .map(Into::into)
+            .collect(),
+        env: Vec::new(),
+    });
+    let store = chat::tag_store::TagStore::new(dir.path().to_path_buf());
+    while run_tag_pass(&store, &command, &curator).unwrap() == chat::tag_store::Pass::Busy {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let text = std::fs::read_to_string(&tags).unwrap();
+    let row: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(row["rule"], true, "{text}");
+    row["model"].as_str().unwrap().to_string()
+}
+
+const CURSOR_TAGS: &str = r#"{"type":"result","is_error":false,"result":"[{\"n\":0,\"rule\":true,\"decision\":false,\"approval\":false}]"}"#;
+
+#[test]
+fn a_cursor_tag_names_the_model_of_the_init_line() {
+    let init = r#"{"type":"system","subtype":"init","session_id":"s1","model":"ran-model"}"#;
+    assert_eq!(
+        tagged_model("cursor", "asked", &[init, CURSOR_TAGS]),
+        "ran-model"
+    );
+}
+
+#[test]
+fn a_cursor_tag_with_no_reported_model_names_the_requested_one() {
+    assert_eq!(tagged_model("cursor", "asked", &[CURSOR_TAGS]), "asked");
+}
+
+#[test]
+fn a_cursor_tag_never_names_the_inherited_claude_model() {
+    assert_eq!(
+        tagged_model("cursor", "claude-haiku-5-5", &[CURSOR_TAGS]),
+        "cursor default"
+    );
+}
+
+#[test]
+fn a_claude_tag_names_the_model_of_the_init_line() {
+    let init = r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-ran"}"#;
+    let reply = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"[{\"n\":0,\"rule\":true,\"decision\":false,\"approval\":false}]"}]}}"#;
+    assert_eq!(
+        tagged_model("claude", "haiku", &[init, reply]),
+        "claude-ran"
+    );
+    assert_eq!(tagged_model("claude", "haiku", &[reply]), "haiku");
+}

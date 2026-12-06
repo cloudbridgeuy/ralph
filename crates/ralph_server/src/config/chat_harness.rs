@@ -1,5 +1,5 @@
 use super::{AppConfig, ChatSection};
-use ralph_core::chat_backend::MemoryHarness;
+use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
 use ralph_core::chat_thread_model::{build_model_args, validate_thread_model};
 use serde::{Deserialize, Serialize};
 
@@ -50,21 +50,19 @@ pub fn harness_error(chat: &ChatSection) -> Option<String> {
     if claude.is_some() || harness == MemoryHarness::Claude {
         return claude;
     }
-    let Some(model) = chat.agy.model.as_deref() else {
-        return Some("chat.agy.model must be set when chat.harness is agy".to_string());
-    };
-    model_error("chat.agy.model", model)
-        .or_else(|| {
+    let agy_model = chat.agy.model.as_deref().and_then(|model| {
+        model_error("chat.agy.model", model).or_else(|| {
             matches!(model, "haiku" | "claude-haiku-5-5")
                 .then(|| "chat.agy.model must be set to a Gemini model".to_string())
         })
-        .or_else(|| {
-            chat.agy
-                .effort
-                .as_deref()
-                .filter(|effort| effort.is_empty() || effort.chars().any(char::is_whitespace))
-                .map(|_| "chat.agy.effort must be non-empty with no whitespace".to_string())
-        })
+    });
+    agy_model.or_else(|| {
+        chat.agy
+            .effort
+            .as_deref()
+            .filter(|effort| effort.is_empty() || effort.chars().any(char::is_whitespace))
+            .map(|_| "chat.agy.effort must be non-empty with no whitespace".to_string())
+    })
 }
 
 pub fn claude_model_args(chat: &ChatSection, model_args: Vec<String>) -> Vec<String> {
@@ -79,7 +77,7 @@ pub fn claude_model_args(chat: &ChatSection, model_args: Vec<String>) -> Vec<Str
 pub enum ChatModel {
     Claude(Vec<String>),
     Agy {
-        model: String,
+        model: Option<String>,
         effort: Option<String>,
     },
 }
@@ -104,12 +102,8 @@ pub fn resolve_chat_model(
                 "--model {model} is a claude model; chat.harness is agy, so use a Gemini model"
             ))
         }
-        Some(model) => model.to_string(),
-        None => chat
-            .agy
-            .model
-            .clone()
-            .ok_or_else(|| "chat.agy.model must be set when chat.harness is agy".to_string())?,
+        Some(model) => Some(model.to_string()),
+        None => chat.agy.model.clone(),
     };
     Ok(ChatModel::Agy {
         model,
@@ -141,6 +135,42 @@ pub fn ignored_extras(config: &AppConfig, harness: MemoryHarness) -> Vec<String>
     .collect()
 }
 
+impl AppConfig {
+    pub fn nap_harness(&self) -> &str {
+        self.nap.harness.as_deref().unwrap_or(&self.chat.harness)
+    }
+
+    pub fn tag_harness(&self) -> &str {
+        self.tag.harness.as_deref().unwrap_or(&self.chat.harness)
+    }
+}
+
+pub fn memory_pass_notes(config: &AppConfig) -> Vec<String> {
+    let followers = [("nap", &config.nap.harness), ("tag", &config.tag.harness)]
+        .into_iter()
+        .filter(|(_, harness)| harness.is_none())
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let chat = &config.chat.harness;
+    let follow_note = (!followers.is_empty() && config.chat.harness_kind() != MemoryHarness::Claude).then(|| {
+        format!(
+            "{followers} follow chat.harness {chat}; set harness = \"claude\" in [nap] or [tag] to keep claude"
+        )
+    });
+    [
+        ("nap", config.nap_harness(), "nap"),
+        ("tag", config.tag_harness(), "tagging"),
+    ]
+    .into_iter()
+    .filter(|(_, harness, _)| memory_slot(harness) == MemorySlot::NoSlot)
+    .map(|(name, harness, pass)| {
+        format!("{name}.harness {harness} has no one-shot pass; {pass} is off")
+    })
+    .chain(follow_note)
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,8 +198,9 @@ mod tests {
     }
 
     #[test]
-    fn agy_chat_needs_a_model() {
-        assert!(refused("[chat]\nharness = 'agy'").contains("chat.agy.model"));
+    fn an_agy_chat_needs_no_model() {
+        let config = parse("[chat]\nharness = 'agy'").unwrap();
+        assert!(resolve_chat_model(&config.chat, Vec::new()).is_ok());
     }
 
     #[test]
@@ -226,7 +257,7 @@ mod tests {
     fn agy_harness_takes_the_cli_model_before_the_configured_one() {
         let config = parse(AGY_CHAT).unwrap();
         let agy = |model: &str| ChatModel::Agy {
-            model: model.to_string(),
+            model: Some(model.to_string()),
             effort: Some("high".to_string()),
         };
         assert_eq!(
@@ -258,5 +289,86 @@ mod tests {
         assert!(agy[1].starts_with("chat.user_settings"));
         let bare = ignored_extras(&AppConfig::new(), MemoryHarness::Agy);
         assert_eq!(bare.len(), 2);
+    }
+
+    #[test]
+    fn a_harness_without_a_memory_slot_is_a_note_not_an_error() {
+        let config = parse("[nap]\nharness = 'opencode'\n[tag]\nharness = 'claude-tmux'").unwrap();
+        assert_eq!(
+            memory_pass_notes(&config),
+            [
+                "nap.harness opencode has no one-shot pass; nap is off",
+                "tag.harness claude-tmux has no one-shot pass; tagging is off",
+            ]
+        );
+        assert!(memory_pass_notes(&AppConfig::new()).is_empty());
+    }
+
+    #[test]
+    fn an_unknown_memory_harness_lists_every_memory_harness() {
+        for (text, key) in [
+            ("[nap]\nharness = 'agyy'", "nap.harness"),
+            ("[tag]\nharness = 'agyy'", "tag.harness"),
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(
+                error.contains(&format!("{key} must be claude, codex, agy or cursor")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agy_tag_with_the_inherited_model_uses_the_agy_default() {
+        assert!(parse("[tag]\nharness = 'agy'").is_ok());
+    }
+
+    const AGY_ONLY: &str = "[chat]\nharness = 'agy'";
+
+    #[test]
+    fn an_unset_nap_and_tag_harness_follow_an_agy_chat() {
+        let config = parse(AGY_ONLY).unwrap();
+        assert_eq!((config.nap_harness(), config.tag_harness()), ("agy", "agy"));
+    }
+
+    #[test]
+    fn an_explicit_claude_tag_harness_wins_over_an_agy_chat() {
+        let config = parse(&format!("{AGY_ONLY}\n[tag]\nharness = 'claude'")).unwrap();
+        assert_eq!(
+            (config.nap_harness(), config.tag_harness()),
+            ("agy", "claude")
+        );
+    }
+
+    #[test]
+    fn a_claude_chat_keeps_haiku_for_nap_and_tag() {
+        let config = AppConfig::new();
+        assert_eq!(
+            (config.nap_harness(), config.tag_harness()),
+            ("claude", "claude")
+        );
+        assert_eq!(
+            (&*config.nap.model, &*config.tag.model),
+            ("haiku", ralph_core::chat_memory::TAG_MODEL)
+        );
+    }
+
+    #[test]
+    fn a_pass_that_follows_an_agy_chat_gets_one_note() {
+        let notes = memory_pass_notes(&parse(AGY_ONLY).unwrap());
+        assert_eq!(
+            notes,
+            ["nap and tag follow chat.harness agy; set harness = \"claude\" in [nap] or [tag] to keep claude"]
+        );
+        let tag_only = parse(&format!("{AGY_ONLY}\n[nap]\nharness = 'claude'")).unwrap();
+        assert_eq!(memory_pass_notes(&tag_only).len(), 1);
+        let pinned = format!("{AGY_ONLY}\n[nap]\nharness = 'claude'\n[tag]\nharness = 'claude'");
+        assert!(memory_pass_notes(&parse(&pinned).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn cursor_runs_nap_and_tag_with_no_note() {
+        let config = parse("[nap]\nharness = 'cursor'\n[tag]\nharness = 'cursor'").unwrap();
+        assert!(memory_pass_notes(&config).is_empty());
     }
 }
