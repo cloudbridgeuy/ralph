@@ -1,6 +1,7 @@
 use crate::chat_memory::{Entry, Role};
 use crate::chat_status::WorkerActivity;
 use crate::inbox::age;
+use crate::table_fit::grid_width;
 use crate::worker::{
     branch_name, ActivityMark, Attention, Report, ReportKind, ReportStatus, StatusLine, Ticket,
 };
@@ -27,7 +28,6 @@ pub use web::{worker_state_rows, WebTone, WorkerFacts, WorkerWebRow};
 pub const REPORT_LIMIT: usize = 5;
 pub const NO_WORKERS: &str = "No live workers.";
 const MIN_SUBJECT: usize = 20;
-const MIN_COLUMN: usize = 3;
 const COLUMNS: usize = 9;
 const HEADERS: [&str; COLUMNS] = [
     "ID", "HARNESS", "STATE", "REPORT", "HEAD", "+/-", "BEHIND", "TICKET", "PR",
@@ -507,17 +507,17 @@ fn table_cells(row: &WorkerRow, now: DateTime<Utc>, subject_limit: usize) -> [Ve
 }
 
 pub(crate) fn table_width<R: AsRef<[Vec<Span>]>>(headers: &[&str], cells: &[R]) -> usize {
-    let columns: usize = (0..headers.len())
+    let columns: Vec<usize> = (0..headers.len())
         .map(|i| {
             cells
                 .iter()
                 .map(|row| spans_text(&row.as_ref()[i]).width())
-                .chain([headers[i].width(), MIN_COLUMN])
+                .chain([headers[i].width()])
                 .max()
                 .unwrap_or(0)
         })
-        .sum();
-    columns + headers.len() + 1
+        .collect();
+    grid_width(&columns)
 }
 
 fn toned(start: char, text: &str) -> String {

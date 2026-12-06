@@ -1,20 +1,18 @@
 use super::send_it::fill_prompt;
 use crate::chat::editor::open_in_editor;
 use crate::chat::prompt::screen_columns;
-use crate::chat::queue::Queue;
 use crate::chat::schedule::Keyboard;
-use crate::chat::term_loop::run_turn;
 use crate::highlight::ThemeConfig;
 use crate::inbox_alert;
 use crate::signal;
 use crate::turn_sink::TerminalSink;
 use crate::warn::print_above_prompt;
 use chrono::DateTime;
+use handle::handle;
 use idle::{lock, next_frame, Wire};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
-use ralph_core::chat_memory::Trigger;
-use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
+use ralph_core::chat_status::{Route, Status};
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{ThreadId, ThreadLabel, ThreadRef};
 use ralph_core::chat_thread_cmd::ThreadOp;
@@ -37,7 +35,6 @@ use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::warn::{notice, warn_if_err};
 use reedline::{DefaultPrompt, ExternalPrinter, Reedline, Signal};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 use std::io::{self, IsTerminal, Write};
@@ -759,25 +756,6 @@ enum Flow {
     Exit,
 }
 
-fn send(remote: &RemoteSession, text: &str) -> Result<Flow, Box<dyn Error>> {
-    let call = TurnCall {
-        trigger: Trigger::User,
-        logged: &[],
-        sent: text,
-    };
-    let (outcome, _) = run_turn(remote, &call, |run| {
-        let cancel = CancelToken::default();
-        let _armed = signal::arm(&cancel);
-        run(&cancel);
-        Queue::default()
-    })?;
-    Ok(if outcome == TurnOutcome::Exit {
-        Flow::Exit
-    } else {
-        Flow::Continue
-    })
-}
-
 fn settle(result: Result<Flow, Box<dyn Error>>) -> Result<Flow, Box<dyn Error>> {
     match result {
         Err(err) if keeps_chat_open(&*err) => {
@@ -795,53 +773,6 @@ fn print_or_exit(reply: Option<String>) -> Flow {
             Flow::Continue
         }
         None => Flow::Exit,
-    }
-}
-
-fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
-    match remote.settle_redial()? {
-        Some(Reattach::Restored) => {}
-        Some(Reattach::FellBackToMain) => {
-            println!("{NOT_SENT}");
-            return Ok(Flow::Continue);
-        }
-        None => return Ok(Flow::Exit),
-    }
-    let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
-    if let Route::Send(text) = &route {
-        return send(remote, text);
-    }
-    if let Route::Answer(parsed) = route {
-        return match parsed {
-            Ok(args) => Ok(print_or_exit(remote.answer(args)?)),
-            Err(usage) => {
-                println!("{usage}");
-                Ok(Flow::Continue)
-            }
-        };
-    }
-    if let Some(request) =
-        send_it_request(&route, remote.attached.borrow().clone(), screen_columns())
-    {
-        return Ok(print_or_exit(remote.send_it_screen(request)?));
-    }
-    if let Route::Stage(command) = &route {
-        return Ok(print_or_exit(stage::run(remote, command, line)?));
-    }
-    if let Route::CloseThread { parsed, .. } = route {
-        return Ok(print_or_exit(remote.close(parsed)?));
-    }
-    match thread_request(&route) {
-        Some(Ok(cmd)) => Ok(print_or_exit(remote.thread(cmd)?)),
-        Some(Err(message)) => {
-            println!("{message}");
-            Ok(Flow::Continue)
-        }
-        None if matches!(route, Route::Ignore) || line.trim().is_empty() => Ok(Flow::Continue),
-        None => {
-            println!("{} is not served over --connect", line.trim());
-            Ok(Flow::Continue)
-        }
     }
 }
 
@@ -957,6 +888,7 @@ pub(super) fn run(
 
 mod catch_up;
 mod close;
+mod handle;
 mod idle;
 mod permission;
 mod redial;
