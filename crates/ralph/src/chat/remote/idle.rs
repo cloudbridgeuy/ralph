@@ -1,3 +1,4 @@
+use super::redial::{tick, Redial};
 use super::{read_push, show, Loss, Push};
 use ralph_core::inbox_alert::AlertConfig;
 use ralph_server::chat::serve_proto::{decode_frame, encode_frame, BlockedMap, ServerMsg};
@@ -5,16 +6,20 @@ use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 const IDLE_BATCH: usize = 16;
-const SERVE_CLOSED: &str = "ralph serve closed the connection. The next command reconnects.";
+const SERVE_CLOSED: &str = "ralph serve closed the connection. Reconnecting.";
 
 pub(super) struct Wire {
     pub(super) reader: BufReader<UnixStream>,
     pub(super) partial: Vec<u8>,
     listening: Listening,
     heard: BlockedMap,
+    pub(super) redial: Redial,
+    pub(super) thread_unsure: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -30,6 +35,8 @@ impl Wire {
             partial: Vec::new(),
             listening: Listening::Open,
             heard: BlockedMap::new(),
+            redial: Redial::Off,
+            thread_unsure: false,
         }
     }
 
@@ -80,7 +87,7 @@ impl Wire {
             })
     }
 
-    fn drain_idle(&mut self) -> Vec<IdleStep> {
+    pub(super) fn drain_idle(&mut self) -> Vec<IdleStep> {
         if self.listening == Listening::Ended {
             return Vec::new();
         }
@@ -103,8 +110,8 @@ pub(super) fn lock(wire: &Mutex<Wire>) -> MutexGuard<'_, Wire> {
     wire.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(super) fn listen(wire: &Mutex<Wire>, alert: &AlertConfig) {
-    let steps = lock(wire).drain_idle();
+pub(super) fn listen(wire: &Mutex<Wire>, socket: &Path, alert: &AlertConfig) {
+    let steps = tick(&mut lock(wire), socket, Instant::now());
     for step in steps {
         match step {
             IdleStep::Show(push) => show(alert, push),
@@ -116,6 +123,10 @@ pub(super) fn listen(wire: &Mutex<Wire>, alert: &AlertConfig) {
             IdleStep::End(Ended::ServeClosed) => notice(SERVE_CLOSED),
             IdleStep::End(Ended::Failed(reason)) => warn(format!(
                 "Stopped reading ralph serve at the idle prompt: {reason}"
+            )),
+            IdleStep::Reconnected => notice("reconnected"),
+            IdleStep::GaveUp(reason) => warn(format!(
+                "Could not reconnect to ralph serve: {reason}. The next command reconnects."
             )),
         }
     }
@@ -132,6 +143,8 @@ pub(super) enum IdleStep {
     Stray(ServerMsg),
     Quiet,
     End(Ended),
+    Reconnected,
+    GaveUp(String),
 }
 
 pub(super) fn next_frame(
@@ -159,7 +172,7 @@ pub(super) fn next_frame(
     }
 }
 
-fn idle_step(read: Result<Option<ServerMsg>, Box<dyn Error>>) -> IdleStep {
+pub(super) fn idle_step(read: Result<Option<ServerMsg>, Box<dyn Error>>) -> IdleStep {
     match read {
         Ok(Some(msg)) => match read_push(&msg) {
             Some(push) => IdleStep::Show(push),

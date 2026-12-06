@@ -342,11 +342,7 @@ fn dial_step(kind: io::ErrorKind, failures: u32) -> DialStep {
     };
     match kind {
         NotFound | ConnectionRefused | UnexpectedEof | ConnectionReset | BrokenPipe
-        | NotConnected => DialStep::Retry(
-            DIAL_FIRST_DELAY
-                .saturating_mul(2u32.saturating_pow(failures))
-                .min(DIAL_DELAY_CAP),
-        ),
+        | NotConnected => DialStep::Retry(redial::dial_delay(failures)),
         _ => DialStep::Fail,
     }
 }
@@ -826,6 +822,7 @@ fn print_or_exit(reply: Option<String>) -> Flow {
 }
 
 fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
+    remote.settle_redial()?;
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
     if let Route::Send(text) = &route {
         return send(remote, text);
@@ -940,10 +937,11 @@ pub(super) fn run(
     let printer = ExternalPrinter::new(super::PROMPT_ROWS);
     let prompt_sink = printer.sender();
     let wire = Arc::clone(&remote.stream);
+    let idle_socket = socket.to_path_buf();
     let mut editor = Reedline::create()
         .with_break_signal(Arc::clone(&break_flag))
         .with_external_printer(printer)
-        .with_idle_callback(Box::new(move || idle::listen(&wire, &alert)));
+        .with_idle_callback(Box::new(move || idle::listen(&wire, &idle_socket, &alert)));
     let prompt = DefaultPrompt::default();
     let mut departure = Departure::Restart;
     while let Some(sig) = read_prompt_until(

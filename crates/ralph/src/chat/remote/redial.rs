@@ -1,14 +1,19 @@
-#![cfg_attr(not(test), expect(dead_code, reason = "wired in C3 (GUZ-1999)"))]
-
-use super::idle::{Ended, IdleStep, Wire};
-use super::RemoteSession;
-use ralph_server::chat::serve_proto::{ServerMsg, Standing};
+use super::idle::{idle_step, lock, Ended, IdleStep, Wire};
+use super::{
+    dial_step, error_kind, greet, DialStep, RemoteSession, DIAL_DELAY_CAP, DIAL_FIRST_DELAY,
+};
+use crate::signal;
+use ralph_server::chat::serve_proto::{catch_up, encode_frame, ClientMsg, ServerMsg, Standing};
 use std::error::Error;
-use std::path::Path;
-use std::sync::mpsc::Receiver;
-use std::time::Instant;
+use std::iter::once;
+use std::mem::{replace, take};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
+use std::time::{Duration, Instant};
 
-#[cfg_attr(test, expect(dead_code, reason = "wired in C3 (GUZ-1999)"))]
+const DIAL_LIMIT: Duration = Duration::from_secs(5);
+
 pub(super) enum Redial {
     Off,
     Due {
@@ -22,7 +27,6 @@ pub(super) enum Redial {
     GaveUp,
 }
 
-#[cfg_attr(test, expect(dead_code, reason = "wired in C3 (GUZ-1999)"))]
 pub(super) struct Dialed {
     pub(super) wire: Wire,
     pub(super) before: Vec<ServerMsg>,
@@ -43,28 +47,135 @@ pub(super) enum RedialStep {
     Spawn,
 }
 
-pub(super) fn after_end(_ended: &Ended, _now: Instant) -> Redial {
-    Redial::GaveUp
+pub(super) fn dial_delay(failures: u32) -> Duration {
+    DIAL_FIRST_DELAY
+        .saturating_mul(2u32.saturating_pow(failures))
+        .min(DIAL_DELAY_CAP)
 }
 
-pub(super) fn next_step(_redial: &Redial, _now: Instant) -> RedialStep {
-    RedialStep::Wait
+pub(super) fn after_end(ended: &Ended, now: Instant) -> Redial {
+    match ended {
+        Ended::ServeClosed => Redial::Due {
+            at: now,
+            failures: 0,
+        },
+        Ended::Failed(_) => Redial::GaveUp,
+    }
 }
 
-pub(super) fn retry_after(_failures: u32, _now: Instant) -> Redial {
-    Redial::GaveUp
+pub(super) fn next_step(redial: &Redial, now: Instant) -> RedialStep {
+    match redial {
+        Redial::Due { at, .. } if now >= *at => RedialStep::Spawn,
+        _ => RedialStep::Wait,
+    }
 }
 
-pub(super) fn failed(_error: &(dyn Error + 'static)) -> Failed {
-    Failed::Retry
+pub(super) fn retry_after(failures: u32, now: Instant) -> Redial {
+    Redial::Due {
+        at: now + dial_delay(failures),
+        failures: failures.saturating_add(1),
+    }
 }
 
-pub(super) fn tick(_wire: &mut Wire, _socket: &Path, _now: Instant) -> Vec<IdleStep> {
-    Vec::new()
+pub(super) fn failed(error: &(dyn Error + 'static)) -> Failed {
+    match error_kind(error).map(|kind| dial_step(kind, 0)) {
+        Some(DialStep::Retry(_)) => Failed::Retry,
+        _ => Failed::Stop(error.to_string()),
+    }
+}
+
+fn dial_once(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Dialed>, Box<dyn Error>> {
+    let Some(mut wire) = greet(socket, &stop)? else {
+        return Ok(None);
+    };
+    wire.send(&encode_frame(2, &ClientMsg::Standing))?;
+    let mut before = Vec::new();
+    while !stop() {
+        match wire.next()? {
+            Some(ServerMsg::Standing(standing)) => {
+                return Ok(Some(Dialed {
+                    wire,
+                    before,
+                    standing,
+                }))
+            }
+            Some(ServerMsg::Error { message }) => return Err(message.into()),
+            Some(msg) => before.push(msg),
+            None => {}
+        }
+    }
+    Ok(None)
+}
+
+fn dial_in_background(socket: PathBuf) -> Receiver<Landed> {
+    let (sender, landed) = mpsc::channel();
+    thread::spawn(move || {
+        let deadline = Instant::now() + DIAL_LIMIT;
+        let result = match dial_once(&socket, || Instant::now() >= deadline) {
+            Ok(Some(dialed)) => Ok(dialed),
+            Ok(None) => Err(Failed::Retry),
+            Err(error) => Err(failed(&*error)),
+        };
+        let _ = sender.send(result);
+    });
+    landed
+}
+
+fn land(wire: &mut Wire, dialed: Dialed) -> Vec<IdleStep> {
+    wire.replace(dialed.wire);
+    wire.thread_unsure = true;
+    for msg in &dialed.before {
+        wire.hear(msg);
+    }
+    let missed = catch_up(wire.heard(), &dialed.standing);
+    for msg in &missed {
+        wire.hear(msg);
+    }
+    once(IdleStep::Reconnected)
+        .chain(
+            dialed
+                .before
+                .into_iter()
+                .chain(missed)
+                .map(|msg| idle_step(Ok(Some(msg)))),
+        )
+        .collect()
+}
+
+pub(super) fn tick(wire: &mut Wire, socket: &Path, now: Instant) -> Vec<IdleStep> {
+    let mut steps = wire.drain_idle();
+    if let Some(IdleStep::End(ended)) = steps.last() {
+        wire.redial = after_end(ended, now);
+    }
+    let current = replace(&mut wire.redial, Redial::Off);
+    wire.redial = match (next_step(&current, now), current) {
+        (_, Redial::InFlight { failures, landed }) => match landed.try_recv() {
+            Err(TryRecvError::Empty) => Redial::InFlight { failures, landed },
+            Ok(Ok(dialed)) => {
+                steps.extend(land(wire, dialed));
+                Redial::Off
+            }
+            Ok(Err(Failed::Stop(reason))) => {
+                steps.push(IdleStep::GaveUp(reason));
+                Redial::GaveUp
+            }
+            Ok(Err(Failed::Retry)) | Err(TryRecvError::Disconnected) => retry_after(failures, now),
+        },
+        (RedialStep::Spawn, Redial::Due { failures, .. }) => Redial::InFlight {
+            failures,
+            landed: dial_in_background(socket.to_path_buf()),
+        },
+        (_, other) => other,
+    };
+    steps
 }
 
 impl RemoteSession {
     pub(super) fn settle_redial(&self) -> Result<(), Box<dyn Error>> {
+        let unsure = take(&mut lock(&self.stream).thread_unsure);
+        if unsure {
+            self.reattach(signal::is_terminated)?;
+        }
         Ok(())
     }
 }
