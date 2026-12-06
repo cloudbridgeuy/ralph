@@ -224,12 +224,16 @@ pub struct PrintShot {
 
 pub fn print_shot(lines: &[String], model: &str) -> PrintShot {
     let mut shot = PrintShot::default();
+    let mut model = model.to_string();
     for line in lines {
         let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
             continue;
         };
+        if let Some(name) = init_model(&value) {
+            model = name.to_string();
+        }
         shot.tool_calls |= value["type"] == "tool_call";
-        if let PrintEvent::Result { end, usage } = decode_print_line(line, model) {
+        if let PrintEvent::Result { end, usage } = decode_print_line(line, &model) {
             match end {
                 TurnEnd::Failed { message, .. } => shot.failed = Some(message),
                 _ => shot.text = value["result"].as_str().map(str::to_string),
@@ -238,6 +242,13 @@ pub fn print_shot(lines: &[String], model: &str) -> PrintShot {
         }
     }
     shot
+}
+
+fn init_model(value: &Value) -> Option<&str> {
+    (value["type"] == "system" && value["subtype"] == "init")
+        .then(|| value["model"].as_str().map(str::trim))
+        .flatten()
+        .filter(|name| !name.is_empty())
 }
 
 pub struct PrintStream {
@@ -284,6 +295,8 @@ pub fn memory_print_args(workspace: &Path, model: &str) -> Vec<String> {
         "--output-format",
         "stream-json",
         "--trust",
+        "--mode",
+        "ask",
         "--workspace",
     ]
     .map(String::from)
