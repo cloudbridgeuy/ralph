@@ -1,6 +1,5 @@
 use super::*;
-use crate::chat_local::notice_record;
-use crate::chat_memory::trigger_entries;
+use crate::worker::pending_turn_marker;
 
 const TRIGGERS: [Trigger; 3] = [Trigger::User, Trigger::SendIt, Trigger::Worker];
 
@@ -79,5 +78,21 @@ fn a_second_settle_adds_nothing() {
     for left in known.into_iter().chain([Leftover::MarkerOnly]) {
         let logged = log(&[(Role::User, "hi".to_string()), note()]);
         assert_eq!(cut_off_rows(&left, &logged), []);
+    }
+}
+
+#[test]
+fn a_stored_turn_reads_back_with_the_trigger_of_its_marker() {
+    for trigger in TRIGGERS {
+        let turn = CutTurn {
+            trigger,
+            lines: vec!["two\nlines".to_string()],
+            log_len: 7,
+        };
+        let stored = encode_cut_turn(&turn).unwrap();
+        let left = parse_leftover(pending_turn_marker(trigger), stored.as_bytes());
+        assert_eq!(left, Leftover::Known(turn));
+        assert_eq!(parse_leftover("", stored.as_bytes()), Leftover::None);
+        assert_eq!(parse_leftover("junk", stored.as_bytes()), Leftover::None);
     }
 }

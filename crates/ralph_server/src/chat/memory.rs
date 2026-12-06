@@ -4,6 +4,7 @@ use crate::chat::index_files::{
 };
 use crate::private_file::check_path;
 use crate::warn::warn;
+use ralph_core::chat_cut_off::CUT_TURN_FILE;
 use ralph_core::chat_memory::{
     commit_decision, encode_entry, encode_record, log_tail, parse_log, parse_tree, Archive, Commit,
     Entry, LogTail, NewEntry, Node, NodeSlot, Role, Tree, Trigger,
@@ -338,8 +339,8 @@ impl Store {
     }
 
     pub fn clear_pending_turn(&self) {
-        // Best effort: a missing marker already means no turn is in flight.
         let _ = fs::remove_file(self.dir.join(PENDING_TURN_FILE));
+        let _ = fs::remove_file(self.dir.join(CUT_TURN_FILE));
     }
 
     pub fn pending_turn(&self) -> io::Result<Option<Trigger>> {

@@ -35,6 +35,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+const STOPPED_MID_TURN: &str = "ralph serve stopped during this turn. Not sent again.";
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -476,7 +477,11 @@ fn turn_reply(
     outcome: Result<TurnOutcome, Box<dyn Error>>,
     ended: impl FnOnce() -> ServerMsg,
 ) -> Result<ServerMsg, String> {
-    outcome.map(|_| ended()).map_err(|e| e.to_string())
+    match outcome {
+        Ok(TurnOutcome::Exit) => Err(STOPPED_MID_TURN.to_string()),
+        Ok(TurnOutcome::Replied | TurnOutcome::Unanswered) => Ok(ended()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn closes_on_error(action: &Action) -> bool {

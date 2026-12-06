@@ -1,5 +1,7 @@
+use crate::chat::cut_off;
 use crate::cursor_owner::own_instance;
 use crate::private_file::check_path;
+use crate::warn::warn_if_err;
 use ralph_core::chat_memory::{holder_pid, next_lease};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -33,6 +35,7 @@ pub(super) fn claim_chat(dir: &Path) -> io::Result<Result<ChatClaim, Option<u32>
     file.seek(SeekFrom::Start(0))?;
     write!(file, "{}", next_lease(&previous, pid, holder).render())?;
     crate::history_log::clear_turn(dir);
+    warn_if_err(cut_off::settle(dir), "Failed to record a cut-off chat turn");
     Ok(Ok(ChatClaim(file)))
 }
 

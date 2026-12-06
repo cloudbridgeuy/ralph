@@ -1,5 +1,6 @@
 use crate::backoff::{attempt_from, retry_on_outage, wait_unless, Attempt};
 use crate::chat::backend::{ChatBackend, ChatLaunch, ChatSession, TurnIo};
+use crate::chat::cut_off;
 use crate::chat::fork::{fork_view, Fork};
 use crate::chat::memory::{usage_path, NapWait, Store, NAP_WAIT_LIMIT};
 use crate::chat::skills::{ensure_runtime_files, RuntimeFiles};
@@ -99,11 +100,14 @@ fn turn_ok(outcome: &Result<TurnOutcome, Box<dyn std::error::Error>>) -> bool {
     matches!(outcome, Ok(TurnOutcome::Replied))
 }
 
-pub fn left_behind(
-    _outcome: &Result<TurnOutcome, Box<dyn std::error::Error>>,
-    _cut: CutTurn,
+fn left_behind(
+    outcome: &Result<TurnOutcome, Box<dyn std::error::Error>>,
+    cut: CutTurn,
 ) -> Leftover {
-    Leftover::None
+    match outcome {
+        Ok(TurnOutcome::Exit) => Leftover::Known(cut),
+        Ok(TurnOutcome::Replied | TurnOutcome::Unanswered) | Err(_) => Leftover::None,
+    }
 }
 
 pub fn draft_after(outcome: TurnOutcome, message: String) -> Option<String> {
@@ -156,7 +160,6 @@ fn turn_reply(result: &StreamingSubprocessResult) -> Result<String, NoReply> {
     })
 }
 
-/// Clears the in-flight turn marker on every exit path (reply, cancel, error).
 struct PendingTurn<'a>(&'a Store);
 
 impl Drop for PendingTurn<'_> {
@@ -336,14 +339,32 @@ impl Turn {
         request: &TurnRequest,
         view: &mut Vec<String>,
     ) -> Result<TurnOutcome, Box<dyn std::error::Error>> {
+        let cut = CutTurn {
+            trigger: request.trigger,
+            lines: request.logged.to_vec(),
+            log_len: self.store.log_len()?,
+        };
+        cut_off::begin(&self.store, &cut)?;
+        let _pending = PendingTurn(&self.store);
+        let outcome = self.take_turn(request, view);
+        self.warn_if_err(
+            cut_off::record(&self.store, &left_behind(&outcome, cut)),
+            "Failed to record the cut-off turn",
+        );
+        outcome
+    }
+
+    fn take_turn(
+        &self,
+        request: &TurnRequest,
+        view: &mut Vec<String>,
+    ) -> Result<TurnOutcome, Box<dyn std::error::Error>> {
         let TurnRequest {
             trigger,
             logged,
             message,
             cancel,
         } = *request;
-        self.store.set_pending_turn(trigger)?;
-        let _pending = PendingTurn(&self.store);
         self.warn_if_err(
             stage::expire_due(&self.store, &self.store_dir),
             "Failed to expire stage items",
