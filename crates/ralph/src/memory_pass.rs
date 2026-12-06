@@ -320,6 +320,13 @@ fn run_curator_with_command(
     })
 }
 
+fn cursor_curator_rows(
+    _rows: &CuratorRows,
+    _shot: &ralph_core::worker::PrintShot,
+) -> Vec<ralph_core::chat_memory::LedgerRow> {
+    Vec::new()
+}
+
 fn agy_curator_rows(
     rows: &CuratorRows,
     model: &str,

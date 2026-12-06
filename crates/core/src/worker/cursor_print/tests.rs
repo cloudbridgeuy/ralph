@@ -520,3 +520,62 @@ fn a_stream_without_a_result_fails_the_print_prompt() {
     let lines = [json!({"type":"assistant"}).to_string()];
     assert_eq!(print_verify(&lines, VARIANT).prompt.verdict, Verdict::Fail);
 }
+
+fn memory_lines(extra: &[&str]) -> Vec<String> {
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"  [1]\n ","usage":{"inputTokens":10,"outputTokens":2,"cacheReadTokens":0,"cacheWriteTokens":0}}"#;
+    extra
+        .iter()
+        .copied()
+        .chain([result])
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn memory_print_args_run_read_only_on_the_default_model() {
+    let args = memory_print_args(Path::new("/w"), print_model(None));
+    assert!(
+        args.windows(2).any(|pair| pair == ["--model", "auto"]),
+        "{args:?}"
+    );
+    assert!(
+        args.windows(2).any(|pair| pair == ["--workspace", "/w"]),
+        "{args:?}"
+    );
+    assert!(args.iter().any(|arg| arg == "-p"));
+    assert!(!args
+        .iter()
+        .any(|arg| arg == "--force" || arg == "--approve-mcps"));
+}
+
+#[test]
+fn print_shot_reads_the_result_text_and_usage() {
+    let shot = print_shot(&memory_lines(&[]), "auto");
+    assert_eq!(shot.text.as_deref(), Some("  [1]\n "));
+    assert_eq!(shot.usage.map(|usage| usage.usage.output), Some(2));
+    assert!(!shot.tool_calls && shot.failed.is_none());
+}
+
+#[test]
+fn a_cursor_tag_reply_takes_the_trimmed_result() {
+    let shot = print_shot(&memory_lines(&[]), "auto");
+    let reply = cursor_tag_reply(&shot, false).unwrap();
+    assert_eq!((reply.text.as_str(), reply.exited_ok), ("[1]", true));
+    assert_eq!(cursor_nap_reply(&shot).unwrap(), "[1]");
+}
+
+#[test]
+fn a_cursor_reply_after_a_tool_call_or_failure_is_not_ok() {
+    let tool = r#"{"type":"tool_call","subtype":"started","call_id":"c"}"#;
+    let shot = print_shot(&memory_lines(&[tool]), "auto");
+    let reply = cursor_tag_reply(&shot, false).unwrap();
+    assert_eq!((reply.text.as_str(), reply.exited_ok), ("", false));
+    assert!(cursor_nap_reply(&shot).is_err());
+    let failed = r#"{"type":"result","subtype":"error","is_error":true,"result":"boom"}"#;
+    let shot = print_shot(&[failed.to_string()], "auto");
+    assert_eq!(cursor_tag_reply(&shot, false).unwrap_err(), "boom");
+    assert_eq!(print_shot(&[], "auto"), PrintShot::default());
+    assert!(cursor_tag_reply(&PrintShot::default(), true)
+        .unwrap_err()
+        .contains("interrupted"));
+}

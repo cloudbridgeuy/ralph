@@ -1,7 +1,7 @@
 use super::transcript_usage::ModelUsage;
 use super::verify::CheckResult;
 use super::{Action, ThreadSignal, TurnEnd, REPORT_REMINDER, SERVER_NAME};
-use crate::chat_memory::{worker_usage_record, CallSite, LedgerRow};
+use crate::chat_memory::{worker_usage_record, CallReply, CallSite, LedgerRow};
 use crate::stream::result_is_error;
 use crate::wire::usage::{CacheTier, CacheWrite, Usage};
 use crate::worker_costs::long_prompt_call;
@@ -211,6 +211,30 @@ pub fn next_chat(current: Option<&str>, event: &PrintEvent) -> Option<String> {
         (_, PrintEvent::Init(chat)) => Some(chat.clone()),
         (current, _) => current.map(str::to_string),
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrintShot {
+    pub text: Option<String>,
+    pub failed: Option<String>,
+    pub tool_calls: bool,
+    pub usage: Option<ModelUsage>,
+}
+
+pub fn print_shot(_lines: &[String], _model: &str) -> PrintShot {
+    PrintShot::default()
+}
+
+pub fn memory_print_args(_workspace: &Path, _model: &str) -> Vec<String> {
+    Vec::new()
+}
+
+pub fn cursor_tag_reply(_shot: &PrintShot, _terminated: bool) -> Result<CallReply, String> {
+    Err(String::new())
+}
+
+pub fn cursor_nap_reply(_shot: &PrintShot) -> Result<String, String> {
+    Err(String::new())
 }
 
 pub fn print_model(model: Option<&str>) -> &str {

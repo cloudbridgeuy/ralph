@@ -293,12 +293,12 @@ mod tests {
 
     #[test]
     fn a_harness_without_a_memory_slot_is_a_note_not_an_error() {
-        let config = parse("[nap]\nharness = 'opencode'\n[tag]\nharness = 'cursor'").unwrap();
+        let config = parse("[nap]\nharness = 'opencode'\n[tag]\nharness = 'claude-tmux'").unwrap();
         assert_eq!(
             memory_pass_notes(&config),
             [
                 "nap.harness opencode has no one-shot pass; nap is off",
-                "tag.harness cursor has no one-shot pass; tagging is off",
+                "tag.harness claude-tmux has no one-shot pass; tagging is off",
             ]
         );
         assert!(memory_pass_notes(&AppConfig::new()).is_empty());
@@ -364,5 +364,11 @@ mod tests {
         assert_eq!(memory_pass_notes(&tag_only).len(), 1);
         let pinned = format!("{AGY_ONLY}\n[nap]\nharness = 'claude'\n[tag]\nharness = 'claude'");
         assert!(memory_pass_notes(&parse(&pinned).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn cursor_runs_nap_and_tag_with_no_note() {
+        let config = parse("[nap]\nharness = 'cursor'\n[tag]\nharness = 'cursor'").unwrap();
+        assert!(memory_pass_notes(&config).is_empty());
     }
 }

@@ -158,8 +158,8 @@ mod tests {
     }
 
     #[test]
-    fn memory_slot_sorts_cursor_opencode_and_tmux_as_no_slot() {
-        for name in ["cursor", "opencode", "claude-tmux"] {
+    fn memory_slot_sorts_opencode_and_tmux_as_no_slot() {
+        for name in ["opencode", "claude-tmux"] {
             assert_eq!(memory_slot(name), MemorySlot::NoSlot, "{name}");
         }
         for (name, harness) in [
@@ -180,7 +180,11 @@ mod tests {
 
     #[test]
     fn harness_model_maps_claude_names_to_the_harness_default() {
-        for harness in [MemoryHarness::Codex, MemoryHarness::Agy] {
+        let cursor = MemoryHarness::parse("cursor");
+        for harness in [MemoryHarness::Codex, MemoryHarness::Agy]
+            .into_iter()
+            .chain(cursor)
+        {
             for model in ["haiku", "claude-haiku-5-5", "sonnet"] {
                 assert_eq!(harness_model(harness, model), None, "{harness:?} {model}");
             }
@@ -198,5 +202,12 @@ mod tests {
             Some("gpt-5-codex")
         );
         assert_eq!(harness_model(MemoryHarness::Claude, "haiku"), Some("haiku"));
+    }
+
+    #[test]
+    fn memory_slot_makes_cursor_ready() {
+        assert!(
+            matches!(memory_slot("cursor"), MemorySlot::Ready(harness) if harness.caps().harness == "cursor")
+        );
     }
 }

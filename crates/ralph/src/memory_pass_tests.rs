@@ -276,3 +276,47 @@ fn an_inherited_claude_model_launches_codex_without_a_model_flag() {
         invocation.args
     );
 }
+
+#[test]
+fn a_cursor_pass_builds_a_print_one_shot_on_the_default_model() {
+    let command = memory_command("cursor", "haiku", "rules", claude_invocation).unwrap();
+    let MemoryLaunch::OneShot(invocation) = &command.launch else {
+        panic!("cursor is a one-shot launch")
+    };
+    assert_eq!(invocation.program, "agent");
+    let args: Vec<_> = invocation
+        .args
+        .iter()
+        .map(|arg| arg.to_string_lossy())
+        .collect();
+    assert!(
+        args.windows(2).any(|pair| pair == ["--model", "auto"]),
+        "{args:?}"
+    );
+    assert_eq!(command.prompt("batch"), "rules\n\nbatch");
+}
+
+#[test]
+fn a_cursor_curator_row_names_cursor_and_the_pass() {
+    let line = r#"{"type":"result","is_error":false,"result":"ok","usage":{"inputTokens":10,"outputTokens":2,"cacheReadTokens":0,"cacheWriteTokens":0}}"#;
+    let shot = ralph_core::worker::print_shot(&[line.to_string()], "auto");
+    for (kind, name) in [
+        (ralph_core::chat_memory::CallSite::Nap, "nap"),
+        (ralph_core::chat_memory::CallSite::Tag, "tag"),
+    ] {
+        let rows = CuratorRows {
+            kind,
+            run: Some("run-1".into()),
+            store: "/store".into(),
+            at: "t".into(),
+            harness: MemoryHarness::parse("cursor").unwrap(),
+            model: None,
+        };
+        let value = serde_json::to_value(&cursor_curator_rows(&rows, &shot)[0]).unwrap();
+        assert_eq!(
+            (&value["harness"], &value["kind"]),
+            (&"cursor".into(), &name.into())
+        );
+        assert_eq!(value["run"], "run-1");
+    }
+}
