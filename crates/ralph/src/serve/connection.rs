@@ -55,7 +55,7 @@ pub(super) enum Action {
         command: SendItCommand,
         width: usize,
     },
-    Thread(ThreadOp),
+    Thread(ThreadOp, Consent),
     Close {
         name: ThreadRef,
         auto: Option<AutoMode>,
@@ -180,7 +180,7 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::Thread(op) => thread(host, op),
+            Action::Thread(op, consent) => thread(host, op, consent),
             Action::Close { name, auto } => match resolve_thread(&host.store_dir, &name) {
                 Ok(name) => {
                     let (reply, effects) = close_thread(host, &name, auto);
@@ -366,7 +366,12 @@ fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -
     ServerMsg::Screen(Screen::text(ended).into())
 }
 
-fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
+fn thread(host: &Host, op: ThreadOp, consent: Consent) -> ServerMsg {
+    if needs_consent(&op) && consent == Consent::No {
+        return ServerMsg::Error {
+            message: "not confirmed: answer y at the question first".to_string(),
+        };
+    }
     let result = match op {
         ThreadOp::Open(opts) => open_thread(host, &opts),
         op => resolve_op(&host.store_dir, &op)
@@ -382,7 +387,7 @@ fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
                 drive(host, effects).map_err(|e| e.to_string())?;
                 Ok(op)
             })
-            .and_then(|op| run_thread_op(host, &op)),
+            .and_then(|op| run_thread_op(host, &op, consent)),
     };
     match result {
         Ok(message) => ServerMsg::Done { message },
@@ -390,7 +395,19 @@ fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
     }
 }
 
-fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>) -> Result<String, String> {
+fn needs_consent(op: &ThreadOp) -> bool {
+    match op {
+        ThreadOp::Drop(_) | ThreadOp::Merge { view: false, .. } => true,
+        ThreadOp::Merge { view: true, .. }
+        | ThreadOp::Ls
+        | ThreadOp::Open(_)
+        | ThreadOp::Pull(_)
+        | ThreadOp::Park(_)
+        | ThreadOp::Revive(_) => false,
+    }
+}
+
+fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>, consent: Consent) -> Result<String, String> {
     let main = config_root(&host.store_dir);
     let notices = RefCell::new(Vec::new());
     let env = ThreadEnv {
@@ -409,7 +426,8 @@ fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>) -> Result<String, String>
         }
         _ => None,
     };
-    let message = run_thread(&ref_op, &env, &mut |_| Some(true), &|name| {
+    let mut confirmed = |_: &str| Some(consent == Consent::Yes);
+    let message = run_thread(&ref_op, &env, &mut confirmed, &|name| {
         thread_workers(&main, name)
     })?;
     if let Some((name, view, label)) = merge {
@@ -476,7 +494,7 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Standing
             | Action::Stage { .. }
             | Action::SendIt { .. }
-            | Action::Thread(_)
+            | Action::Thread(..)
             | Action::Close { .. }
             | Action::Settle { .. }
             | Action::Answer(_)
@@ -576,7 +594,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             width,
         },
         Ok(ClientMsg::Thread(cmd)) => match cmd.into_request() {
-            ThreadRequest::Op(op) => Action::Thread(op),
+            ThreadRequest::Op(op, consent) => Action::Thread(op, consent),
             ThreadRequest::Attach(req) => Action::Attach(req),
             ThreadRequest::Close(name, auto) => Action::Close { name, auto },
             ThreadRequest::Settle(name, id, consent) => Action::Settle { name, id, consent },

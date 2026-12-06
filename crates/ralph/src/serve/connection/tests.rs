@@ -5,8 +5,8 @@ use ralph_server::chat::serve_proto::ThreadCmd;
 #[test]
 fn answer_maps_hello_and_refusals() {
     assert!(matches!(
-        answer(&[Effect::Answer { proto: 5 }]),
-        ServerMsg::Hello { proto: 5 }
+        answer(&[Effect::Answer { proto: 6 }]),
+        ServerMsg::Hello { proto: 6 }
     ));
     assert!(matches!(
         answer(&[Effect::Answer { proto: 1 }]),
@@ -195,7 +195,7 @@ fn refusal_keeps_the_connection_open() {
         text: "hi".into(),
     };
     assert!(!closes_on_error(&send));
-    assert!(!closes_on_error(&Action::Thread(ThreadOp::Ls)));
+    assert!(!closes_on_error(&Action::Thread(ThreadOp::Ls, Consent::No)));
     assert!(closes_on_error(&Action::Hello(1)));
     assert!(closes_on_error(&Action::Refuse("bad".into())));
 }

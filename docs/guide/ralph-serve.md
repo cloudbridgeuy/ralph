@@ -28,14 +28,15 @@ Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md).
 
 ## Protocol
 
-One JSON frame per line: `{"v":5,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
+One JSON frame per line: `{"v":6,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
 
 | Client body | Reply |
 |---|---|
-| `{"type":"hello","proto":5}` (must be first) | `{"type":"hello","proto":5}` |
+| `{"type":"hello","proto":6}` (must be first) | `{"type":"hello","proto":6}` |
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
-| `{"type":"thread","op":"pull\|park\|revive\|drop","name":"n"}` | `{"type":"done","message":"..."}` |
-| `{"type":"thread","op":"merge","name":"n","view":false}` | `done` |
+| `{"type":"thread","op":"pull\|park\|revive","name":"n"}` | `{"type":"done","message":"..."}` |
+| `{"type":"thread","op":"drop","name":"n","consent":"Yes"\|"No"}` | `done`, or `error` without `Yes` |
+| `{"type":"thread","op":"merge","name":"n","view":false,"consent":"Yes"\|"No"}` | `done`, or `error` without `Yes` when `view` is false |
 | `{"type":"thread","op":"open","name":"n","model":null\|"m","auto":null\|"merge"\|"drop"}` | `done` |
 | `{"type":"thread","op":"switch","name":"n"}` and `{"type":"thread","op":"main"}` | `done` with `attached to <key>` |
 | `{"type":"thread","op":"close","name":"<label or id>","auto":null\|"merge"\|"drop"}` | `close_ask` `{name, thread, auto, id}` (`name` is the label, `thread` the id), or `error` |
@@ -81,7 +82,7 @@ The same question runs when a turn proposes a schedule during a `/send-it` run; 
 - `open` accepts `auto`: a `--auto-merge` or `--auto-drop` thread is served, and the choice is stored in `thread.json`.
 - `pull`, `park`, `drop` and `merge` need the thread claim. If the thread is open, `serve` closes its session first, then runs the operation. A failed or refused operation leaves the thread closed. Reopen it with `open`. `revive` does not close.
 - These operations are refused with `<key> is busy` while the thread runs a turn.
-- `drop`, and `merge` without `view`, are confirmed by the client before it sends the frame. `serve` does not ask: any other client must ask for itself. The merge notice is part of the `done` message. The merge is recorded in main as the CLI does.
+- `drop`, and `merge` without `view`, are confirmed by the client, which sends the answer as `consent`. `serve` does not ask. It refuses the frame with `not confirmed: answer y at the question first` unless `consent` is `Yes`, before it closes the thread's session. The merge notice is part of the `done` message. The merge is recorded in main as the CLI does.
 - `ls` is not served.
 
 ## Stop

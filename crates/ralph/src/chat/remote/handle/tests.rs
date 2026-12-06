@@ -117,7 +117,13 @@ fn sends_only_on_yes(line: &str, cmd: ThreadCmd) {
 #[test]
 fn drop_over_connect_sends_nothing_until_the_person_says_yes() {
     for line in ["/thread drop fix", "  /thread  drop  \"fix\" "] {
-        sends_only_on_yes(line, ThreadCmd::Drop { name: fix() });
+        sends_only_on_yes(
+            line,
+            ThreadCmd::Drop {
+                name: fix(),
+                consent: Consent::Yes,
+            },
+        );
     }
 }
 
@@ -126,6 +132,7 @@ fn merge_over_connect_sends_nothing_until_the_person_says_yes() {
     let merge = ThreadCmd::Merge {
         name: fix(),
         view: false,
+        consent: Consent::Yes,
     };
     sends_only_on_yes("/thread merge fix", merge);
 }
@@ -154,6 +161,7 @@ fn a_merge_preview_asks_nothing() {
         let preview = ThreadCmd::Merge {
             name: fix(),
             view: true,
+            consent: Consent::No,
         };
         assert_eq!(typed.asked, Vec::<String>::new(), "{line}");
         assert_eq!(typed.sent, [ClientMsg::Thread(preview)], "{line}");

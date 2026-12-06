@@ -95,9 +95,9 @@ fn handle_line(
         None => return Ok(Flow::Exit),
     }
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
-    match gate(&route, line) {
-        Gate::Open => {}
-        Gate::Ask(question) if consents(ask, &question) => {}
+    let consent = match gate(&route, line) {
+        Gate::Open => Consent::No,
+        Gate::Ask(question) if consents(ask, &question) => Consent::Yes,
         Gate::Ask(_) => {
             println!("cancelled, nothing sent");
             return Ok(Flow::Continue);
@@ -106,7 +106,7 @@ fn handle_line(
             println!("{}", not_served(line));
             return Ok(Flow::Continue);
         }
-    }
+    };
     if let Route::Send(text) = &route {
         return send(remote, text);
     }
@@ -130,7 +130,7 @@ fn handle_line(
     if let Route::CloseThread { parsed, .. } = route {
         return Ok(print_or_exit(remote.close(parsed)?));
     }
-    match thread_request(&route) {
+    match thread_request(&route, consent) {
         Some(Ok(cmd)) => Ok(print_or_exit(remote.thread(cmd)?)),
         Some(Err(message)) => {
             println!("{message}");

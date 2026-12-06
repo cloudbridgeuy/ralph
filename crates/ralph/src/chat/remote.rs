@@ -20,6 +20,7 @@ use ralph_core::inbox_alert::{inbox_alert, AlertConfig};
 use ralph_core::program_resume::Departure;
 use ralph_core::program_status::{Phase, State};
 use ralph_core::sanitize::strip_controls;
+use ralph_core::serve_close::Consent;
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::stream::blocks::{truncate_string, OutputBlock};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
@@ -231,7 +232,7 @@ fn send_it_request(route: &Route, thread: Option<ThreadRef>, width: usize) -> Op
     }
 }
 
-fn thread_request(route: &Route) -> Option<Result<ThreadCmd, String>> {
+fn thread_request(route: &Route, consent: Consent) -> Option<Result<ThreadCmd, String>> {
     let cmd = |cmd| Some(Ok(cmd));
     match route {
         Route::Switch { parsed, .. } => match parsed {
@@ -250,10 +251,14 @@ fn thread_request(route: &Route) -> Option<Result<ThreadCmd, String>> {
             Ok(ThreadOp::Pull(name)) => cmd(ThreadCmd::Pull { name: name.clone() }),
             Ok(ThreadOp::Park(name)) => cmd(ThreadCmd::Park { name: name.clone() }),
             Ok(ThreadOp::Revive(name)) => cmd(ThreadCmd::Revive { name: name.clone() }),
-            Ok(ThreadOp::Drop(name)) => cmd(ThreadCmd::Drop { name: name.clone() }),
+            Ok(ThreadOp::Drop(name)) => cmd(ThreadCmd::Drop {
+                name: name.clone(),
+                consent,
+            }),
             Ok(ThreadOp::Merge { name, view }) => cmd(ThreadCmd::Merge {
                 name: name.clone(),
                 view: *view,
+                consent,
             }),
             Err(usage) => Some(Err(usage.clone())),
         },

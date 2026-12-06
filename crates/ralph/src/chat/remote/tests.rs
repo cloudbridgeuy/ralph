@@ -522,7 +522,7 @@ fn route(line: &str) -> Route {
 }
 
 fn request(line: &str) -> Option<Result<ThreadCmd, String>> {
-    thread_request(&route(line))
+    thread_request(&route(line), Consent::No)
 }
 
 #[test]
@@ -553,12 +553,19 @@ fn thread_lines_map_to_frames() {
             "/thread revive fix",
             ThreadCmd::Revive { name: name("fix") },
         ),
-        ("/thread drop fix", ThreadCmd::Drop { name: name("fix") }),
+        (
+            "/thread drop fix",
+            ThreadCmd::Drop {
+                name: name("fix"),
+                consent: Consent::No,
+            },
+        ),
         (
             "/thread merge fix --view",
             ThreadCmd::Merge {
                 name: name("fix"),
                 view: true,
+                consent: Consent::No,
             },
         ),
         (
