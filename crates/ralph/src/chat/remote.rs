@@ -348,6 +348,8 @@ fn dial_step(kind: io::ErrorKind, failures: u32) -> DialStep {
     }
 }
 
+const NOT_SENT: &str = "reconnected, thread not open, not sent";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Loss {
     Unsent,
@@ -797,7 +799,14 @@ fn print_or_exit(reply: Option<String>) -> Flow {
 }
 
 fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
-    remote.settle_redial()?;
+    match remote.settle_redial()? {
+        Some(Reattach::Restored) => {}
+        Some(Reattach::FellBackToMain) => {
+            println!("{NOT_SENT}");
+            return Ok(Flow::Continue);
+        }
+        None => return Ok(Flow::Exit),
+    }
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
     if let Route::Send(text) = &route {
         return send(remote, text);
@@ -875,8 +884,7 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
             "{}",
             match (after, loss) {
                 (AfterReconnect::Resend, _) => "reconnected",
-                (AfterReconnect::NotResent, Loss::Unsent) =>
-                    "reconnected, thread not open, not sent",
+                (AfterReconnect::NotResent, Loss::Unsent) => NOT_SENT,
                 (AfterReconnect::NotResent, Loss::Unanswered) => "reply lost, not sent again",
             }
         );

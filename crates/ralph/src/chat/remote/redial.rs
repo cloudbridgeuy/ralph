@@ -229,12 +229,12 @@ impl RemoteSession {
         Ok(Some(Reattach::FellBackToMain))
     }
 
-    pub(super) fn settle_redial(&self) -> Result<(), Box<dyn Error>> {
+    pub(super) fn settle_redial(&self) -> Result<Option<Reattach>, Box<dyn Error>> {
         let unsure = take(&mut lock(&self.stream).thread_unsure);
-        if unsure {
-            self.reattach(signal::is_terminated)?;
+        match unsure {
+            true => self.reattach(signal::is_terminated),
+            false => Ok(Some(Reattach::Restored)),
         }
-        Ok(())
     }
 }
 
