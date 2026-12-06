@@ -487,6 +487,7 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
         editor: editor_cmd,
         empty_submit,
         sent_style,
+        prompt_prefixes: chat_config.prompt_prefixes,
     };
     let diagrams_dir = store_dir.join(DIAGRAMS_DIR);
     let inbox_display = |color| Display {
@@ -534,6 +535,7 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
         bar: &prompt.bar,
         edit_mode,
         sent_style,
+        prompt_prefixes: chat_config.prompt_prefixes,
         local: &local_route,
         empty_submit: &prompt.empty_submit,
         store: &store_dir,

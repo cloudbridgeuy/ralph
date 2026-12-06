@@ -349,6 +349,7 @@ An unknown value, from this key, the flag or the environment variable, stops the
 | `inbox_alert_sound` | bool | `true` | Play a sound when a worker report arrives and the chat is not focused. Skipped, with the notification, when Rex shows the report as a question through `terminal_status` |
 | `inbox_alert_notification` | bool | `false` | Also send a system notification (`<id> <status>`) |
 | `inbox_alert_unknown_focus` | `"alert"` or `"silent"` | `"alert"` | What to do when focus cannot be detected (outside tmux, no attached client, tmux query failed) |
+| `prompt_prefixes` | bool | `false` | Show the first and continuation markers in local and queued chat input and queued echoes |
 | `status_powerline` | bool | `false` | Use powerline glyphs (`\ue0b0`, `\ue0b2`) between status line segments; needs a patched font. Off draws plain colour blocks |
 | `auto_hold` | bool | `true` | When a turn ends with a suggested reply of exactly `/hold <target>` for a listed worker, watch, or schedule, enter that hold at once instead of pre-filling the prompt; `false` always pre-fills |
 | `auto_continue` | bool | `true` | When a worker's turn ends on an API error (activity marker `failed`) and it has not reported since the last go-ahead, send it one continue message; if it is idle again with no report after that, post one `check` item. Runs on the worker check tick, so `worker_check_secs = 0` turns it off. See [ralph chat](guide/ralph-chat.md#auto-continue) |

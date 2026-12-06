@@ -90,6 +90,34 @@ mod tests {
     }
 
     #[test]
+    fn prompt_prefixes_default_to_false_and_accept_a_store_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let global = dir.path().join("global.toml");
+        let store = dir.path().join("store.toml");
+        std::fs::write(&global, "[chat]\nprompt_prefixes = false\n").unwrap();
+        std::fs::write(&store, "[chat]\nprompt_prefixes = true\n").unwrap();
+        let default = toml::Value::try_from(AppConfig::new()).unwrap();
+        assert_eq!(
+            default["chat"].get("prompt_prefixes"),
+            Some(&toml::Value::Boolean(false))
+        );
+        let merged =
+            toml::Value::try_from(AppConfig::load_layers(&global, Some(&store)).unwrap()).unwrap();
+        assert_eq!(
+            merged["chat"].get("prompt_prefixes"),
+            Some(&toml::Value::Boolean(true))
+        );
+    }
+
+    #[test]
+    fn a_string_is_an_invalid_prefix_setting() {
+        let error = check("[chat]\nprompt_prefixes = \"true\"\n", "c")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("boolean"), "{error}");
+    }
+
+    #[test]
     fn valid_file_has_no_errors() {
         assert_eq!(
             check("[chat]\nedit_mode = \"vi\"\n", "c").unwrap(),

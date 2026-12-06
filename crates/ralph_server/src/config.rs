@@ -397,6 +397,8 @@ pub struct ChatSection {
     pub inbox_alert_unknown_focus: UnknownFocus,
     #[serde(default)]
     pub status_powerline: bool,
+    #[serde(default)]
+    pub prompt_prefixes: bool,
     #[serde(default = "default_true")]
     pub terminal_status: bool,
     #[serde(default = "default_true")]
@@ -490,6 +492,7 @@ impl Default for ChatSection {
             inbox_alert_notification: false,
             inbox_alert_unknown_focus: UnknownFocus::Alert,
             status_powerline: false,
+            prompt_prefixes: false,
             terminal_status: true,
             terminal_title: true,
             program_resume: true,

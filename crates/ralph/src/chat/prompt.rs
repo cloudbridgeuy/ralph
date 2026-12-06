@@ -25,8 +25,8 @@ use ralph_core::worker::{Choice, Grants, ATTACHMENTS_DIR};
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::subprocess::OutputGate;
 use reedline::{
-    EditCommand, Prompt, PromptEditMode, PromptHistorySearch, PromptHistorySearchStatus,
-    PromptViMode, Reedline, Signal, DEFAULT_MULTILINE_INDICATOR,
+    EditCommand, InputPrefixDisplay, Prompt, PromptEditMode, PromptHistorySearch,
+    PromptHistorySearchStatus, PromptViMode, Reedline, Signal, DEFAULT_MULTILINE_INDICATOR,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -44,6 +44,7 @@ pub(super) struct ChatPrompt {
     pub(super) editor: Vec<String>,
     pub(super) empty_submit: EmptySubmit,
     pub(super) sent_style: SentStyle,
+    pub(super) prompt_prefixes: bool,
 }
 
 impl ChatPrompt {
@@ -90,8 +91,16 @@ impl ChatPrompt {
     pub(super) fn echo(&self, text: &str) -> String {
         sent_echo(
             &self.bar.line(&self.monitor.status(), screen_columns()),
-            indicator_for(PromptEditMode::Default),
-            DEFAULT_MULTILINE_INDICATOR,
+            if self.prompt_prefixes {
+                indicator_for(PromptEditMode::Default)
+            } else {
+                ""
+            },
+            if self.prompt_prefixes {
+                DEFAULT_MULTILINE_INDICATOR
+            } else {
+                ""
+            },
             text,
             self.sent_style,
         )
@@ -135,9 +144,18 @@ pub(super) struct QueuePrompt<'a> {
     pub(super) queued: usize,
     pub(super) held: bool,
     pub(super) done: &'a AtomicBool,
+    pub(super) prompt_prefixes: bool,
 }
 
 impl Prompt for QueuePrompt<'_> {
+    fn input_prefix_display(&self) -> InputPrefixDisplay {
+        if self.prompt_prefixes {
+            InputPrefixDisplay::Visible
+        } else {
+            InputPrefixDisplay::HideIndicators
+        }
+    }
+
     fn render_prompt_footer_for_mode(&self, mode: &PromptEditMode) -> Cow<'_, str> {
         Cow::Borrowed(mode_label(mode_for(mode)))
     }
@@ -173,6 +191,14 @@ impl Prompt for QueuePrompt<'_> {
 }
 
 impl Prompt for ChatPrompt {
+    fn input_prefix_display(&self) -> InputPrefixDisplay {
+        if self.prompt_prefixes {
+            InputPrefixDisplay::Visible
+        } else {
+            InputPrefixDisplay::HideIndicators
+        }
+    }
+
     fn render_prompt_footer(&self) -> Cow<'_, str> {
         self.render_prompt_footer_for_mode(&PromptEditMode::Emacs)
     }
@@ -332,6 +358,89 @@ mod tests {
     }
 
     #[test]
+    fn queued_echo_preserves_blank_lines_and_literal_prefixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prompt = ChatPrompt {
+            monitor: Arc::new(crate::chat::send_it::tests::held::monitor(dir.path())),
+            color: false,
+            bar: test_bar(),
+            notice: RefCell::new(None),
+            editor: vec![],
+            empty_submit: EmptySubmit::default(),
+            sent_style: SentStyle::new(None),
+            prompt_prefixes: false,
+        };
+        let bar = prompt.bar.line(&prompt.monitor.status(), screen_columns());
+        let text = ">>> first\n\n::: last";
+        assert_eq!(prompt.echo(text), format!("{bar}{text}\n"));
+        use reedline::{History, HistoryItem, SearchDirection, SearchQuery};
+        let path = dir.path().join("history.txt");
+        let history = reedline::FileBackedHistory::with_file(10, path.clone()).unwrap();
+        let mut editor = Reedline::create().with_history(Box::new(history));
+        let submitted = crate::chat::session::route_queued(text.to_string(), &mut editor, &prompt);
+        assert_eq!(submitted.line, text);
+        let normal = "normal\n\n::: literal";
+        editor
+            .history_mut()
+            .save(HistoryItem::from_command_line(normal))
+            .unwrap();
+        editor.history_mut().sync().unwrap();
+        let history = reedline::FileBackedHistory::with_file(10, path).unwrap();
+        let items = history
+            .search(SearchQuery::everything(SearchDirection::Forward, None))
+            .unwrap();
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.command_line.as_str())
+                .collect::<Vec<_>>(),
+            [text, normal]
+        );
+        prompt.prompt_prefixes = true;
+        assert_eq!(
+            prompt.echo(text),
+            format!("{bar}>>> >>> first\n::: \n::: ::: last\n")
+        );
+    }
+
+    #[test]
+    fn both_local_prompts_hide_their_prefixes_by_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let monitor = Arc::new(crate::chat::send_it::tests::held::monitor(dir.path()));
+        let mut prompt = ChatPrompt {
+            monitor: Arc::clone(&monitor),
+            color: false,
+            bar: test_bar(),
+            notice: RefCell::new(None),
+            editor: vec![],
+            empty_submit: EmptySubmit::default(),
+            sent_style: SentStyle::new(None),
+            prompt_prefixes: false,
+        };
+        let done = AtomicBool::new(false);
+        let mut queue = QueuePrompt {
+            monitor: &monitor,
+            bar: &prompt.bar,
+            queued: 0,
+            held: false,
+            done: &done,
+            prompt_prefixes: false,
+        };
+        assert_eq!(
+            prompt.input_prefix_display(),
+            reedline::InputPrefixDisplay::HideIndicators
+        );
+        assert_eq!(
+            queue.input_prefix_display(),
+            reedline::InputPrefixDisplay::HideIndicators
+        );
+        queue.prompt_prefixes = true;
+        assert_eq!(queue.input_prefix_display(), InputPrefixDisplay::Visible);
+        prompt.prompt_prefixes = true;
+        assert_eq!(prompt.input_prefix_display(), InputPrefixDisplay::Visible);
+    }
+
+    #[test]
     fn escape_and_i_update_the_vi_footer() {
         let dir = tempfile::tempdir().unwrap();
         let prompt = ChatPrompt {
@@ -342,6 +451,7 @@ mod tests {
             editor: vec![],
             empty_submit: EmptySubmit::default(),
             sent_style: SentStyle::new(None),
+            prompt_prefixes: false,
         };
         use crossterm::event::{Event, KeyEvent};
         use reedline::{EditMode, KeyCode, KeyModifiers, ReedlineRawEvent};
@@ -389,6 +499,7 @@ mod tests {
             queued: 0,
             held: false,
             done: &done,
+            prompt_prefixes: false,
         };
         assert_eq!(
             prompt.render_prompt_footer_for_mode(&PromptEditMode::Vi(PromptViMode::Normal)),
