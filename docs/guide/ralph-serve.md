@@ -101,6 +101,8 @@ When stdout is a terminal, `serve` reports `ralph serve --store <store>` with OS
 
 ## Client (`ralph chat --connect <SOCK>`, hidden)
 
+Input starts at column zero by default. Set `[chat] prompt_prefixes = true` in the client's global config to restore the working directory, `> ` and hard/soft continuation markers (`::: `). The served store's setting does not affect this client. Both settings keep the same wrap breaks and submitted text; the stock clock and history search remain.
+
 Served:
 
 - Plain text: a `send` to the attached session.

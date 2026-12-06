@@ -276,7 +276,7 @@ impl<'prompt> PromptLines<'prompt> {
             }
 
             // A single line
-            if required_lines == 1 {
+            if required_lines.max(1) == 1 {
                 estimate += line_width(&self.prompt_indicator);
 
                 if let Some(prompt_lines_first) = prompt_lines_first {

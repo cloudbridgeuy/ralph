@@ -11,6 +11,7 @@ use crate::turn_sink::TerminalSink;
 use crate::warn::print_above_prompt;
 use chrono::DateTime;
 use idle::{lock, next_frame, Wire};
+use prompt::ConnectPrompt;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
 use ralph_core::chat_memory::Trigger;
@@ -34,7 +35,7 @@ use ralph_server::chat::serve_proto::{
 };
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::warn::{notice, warn_if_err};
-use reedline::{DefaultPrompt, ExternalPrinter, Reedline, Signal};
+use reedline::{ExternalPrinter, Reedline, Signal};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -920,6 +921,7 @@ pub(super) fn run(
     socket: &Path,
     alert: AlertConfig,
     editor: Vec<String>,
+    prompt_prefixes: bool,
 ) -> Result<Departure, Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     let theme = ThemeConfig::from_config_and_env();
@@ -944,7 +946,7 @@ pub(super) fn run(
         .with_break_signal(Arc::clone(&break_flag))
         .with_external_printer(printer)
         .with_idle_callback(Box::new(move || idle::listen(&wire, &alert)));
-    let prompt = DefaultPrompt::default();
+    let prompt = ConnectPrompt::new(prompt_prefixes);
     let mut departure = Departure::Restart;
     while let Some(sig) = read_prompt_until(
         || {
@@ -978,6 +980,7 @@ mod catch_up;
 mod close;
 mod idle;
 mod permission;
+mod prompt;
 mod stage;
 #[cfg(test)]
 mod tests;

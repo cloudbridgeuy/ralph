@@ -570,6 +570,9 @@ impl Painter {
 
         let screen_width = self.screen_width();
         let prompt_length_right = line_width(&lines.prompt_str_right);
+        if prompt_length_right > usize::from(screen_width) {
+            return None;
+        }
         let start_position = screen_width.saturating_sub(prompt_length_right as u16);
         let input_width = lines.estimate_right_prompt_line_width(screen_width);
 
@@ -3313,6 +3316,29 @@ mod tests {
         let layout = painter.compute_layout(&lines, None);
 
         assert!(layout.right_prompt.is_none());
+    }
+
+    #[test]
+    fn empty_left_hides_overwide_clock() {
+        let lines = make_lines("", "", "CLOCK-CLOCK-CLOCK-123", "draft", "");
+        let (out, _) = capture_repaint_ansi(&TestPrompt, &lines, false);
+        assert!(!out.contains("CLOCK-CLOCK-CLOCK-123"));
+    }
+
+    #[test]
+    fn empty_left_hides_clock_overlapping_draft() {
+        let lines = make_lines("", "", "CLOCK-CLOCK-CLOCK", "draft", "");
+        let (out, _) = capture_repaint_ansi(&TestPrompt, &lines, false);
+        assert!(!out.contains("CLOCK-CLOCK-CLOCK"));
+    }
+
+    #[test]
+    fn empty_left_paints_clock_when_it_fits() {
+        for right in ["CLOCK", "CLOCK-CLOCK-123"] {
+            let lines = make_lines("", "", right, "draft", "");
+            let (out, _) = capture_repaint_ansi(&TestPrompt, &lines, false);
+            assert!(out.contains(right), "{right:?}: {out:?}");
+        }
     }
 
     #[test]

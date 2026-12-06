@@ -204,6 +204,7 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
         socket,
         alert_config(args, &chat, None),
         editor,
+        chat.prompt_prefixes,
     )?);
     Ok(ChatExit::Quit)
 }
