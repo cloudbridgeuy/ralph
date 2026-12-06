@@ -5,9 +5,9 @@ use ralph_core::schedule_worker::reply_refusal;
 use ralph_core::worker::blocked_path;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::monitor::Monitor;
-use std::io;
+use std::io::{self, Write};
 
-pub fn run(direct: Direct, ctx: &LocalRoute) {
+pub fn run(direct: Direct, ctx: &LocalRoute, out: &mut dyn Write) {
     let monitor = ctx.monitor;
     let workers = monitor.status().workers;
     let blocked = |id: &str| blocked_path(&monitor.store_dir, id).exists();

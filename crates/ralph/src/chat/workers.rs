@@ -1,11 +1,11 @@
 use crate::ansi::{fg, BOLD, DIM, RESET};
 use crate::chat::inbox::Display;
 use crate::chat::prompt::screen_columns;
+use crate::chat::route::LocalRoute;
 use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::pill_style::PillStyle;
 use crate::render::{render_markdown, COLOR_OFF};
 use ralph_core::chat_status::{reported_state, shown_state, Listed, RunningWorker, WorkerState};
-use ralph_core::wire::price::PriceOverride;
 use ralph_core::wire::provider::{provider, ProviderId};
 use ralph_core::wire::view::Pricing;
 use ralph_core::worker::{
@@ -29,7 +29,8 @@ use ralph_server::config::{AppConfig, WorkersSection};
 use ralph_server::snapshot::{base_with, stdout_of, ORIGIN_HEAD_ARGS};
 use ralph_server::tool_path::tool_command;
 use ralph_server::workers::{exit_scope, running_workers};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
+use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 use termimad::crossterm::style::Attribute;
@@ -363,13 +364,8 @@ pub(super) fn shown(view: &View, display: &Display) -> String {
     }
 }
 
-pub(super) fn costs(
-    display: &Display,
-    prices: &BTreeMap<String, PriceOverride>,
-    tickets: &TicketKeys,
-    store: &Path,
-    args: CostsArgs,
-) {
+pub(super) fn costs(ctx: &LocalRoute, args: CostsArgs, out: &mut dyn Write) {
+    let (display, prices, tickets, store) = (ctx.display, ctx.prices, ctx.tickets, ctx.store);
     let provider = provider(ProviderId::Anthropic);
     let pricing = Pricing {
         provider: provider.as_ref(),
@@ -402,7 +398,8 @@ pub(super) fn costs(
     }
 }
 
-pub(super) fn run(monitor: &Monitor, id: Option<&str>, display: &Display, remote: &RemoteStatus) {
+pub(super) fn run(ctx: &LocalRoute, id: Option<&str>, out: &mut dyn Write) {
+    let (monitor, display, remote) = (ctx.monitor, ctx.display, ctx.remote);
     let running = running_workers(&monitor.store_dir);
     let facts = facts(monitor);
     let now = chrono::Utc::now();
