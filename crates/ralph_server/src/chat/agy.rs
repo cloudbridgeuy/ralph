@@ -181,7 +181,7 @@ impl AgySession {
         let gate = self.config.gate.clone();
         let mut pending: Vec<(String, AnswerSender)> = Vec::new();
         let mut cancel_sent: Option<Instant> = None;
-        let mut stream = AgyStream::default();
+        let mut stream = AgyStream::for_model(live.model());
         loop {
             let requested = cancel.is_cancelled() || (self.config.terminated)();
             match cancel_step(requested, cancel_sent.map(|at| at.elapsed())) {

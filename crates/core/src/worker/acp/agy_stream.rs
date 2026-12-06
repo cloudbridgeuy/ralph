@@ -69,22 +69,37 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
 #[derive(Default)]
 pub struct AgyStream {
     held: String,
+    init: Option<String>,
 }
 
-pub fn acp_init_event(_model: &str) -> StreamEvent {
+pub fn acp_init_event(model: &str) -> StreamEvent {
     StreamEvent::System(SystemEvent {
         subtype: Some("init".into()),
         session_id: None,
-        model: None,
+        model: Some(model.to_string()),
     })
 }
 
 impl AgyStream {
-    pub fn for_model(_model: &str) -> Self {
-        Self::default()
+    pub fn for_model(model: &str) -> Self {
+        Self {
+            held: String::new(),
+            init: Some(model.to_string()),
+        }
     }
 
     pub fn events(&mut self, event: &AgyEvent) -> Vec<StreamEvent> {
+        let mut events: Vec<StreamEvent> = self
+            .init
+            .take()
+            .map(|model| acp_init_event(&model))
+            .into_iter()
+            .collect();
+        events.extend(self.turn_events(event));
+        events
+    }
+
+    fn turn_events(&mut self, event: &AgyEvent) -> Vec<StreamEvent> {
         if let AgyEvent::Update(update) = event {
             if update["sessionUpdate"].as_str() == Some("agent_message_chunk") {
                 return self.hold(update["content"]["text"].as_str().unwrap_or_default());
