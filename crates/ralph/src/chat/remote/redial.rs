@@ -1,10 +1,13 @@
 use super::idle::{idle_step, lock, Ended, IdleStep, Wire};
 use super::{
-    dial_step, error_kind, greet, DialStep, RemoteSession, DIAL_DELAY_CAP, DIAL_FIRST_DELAY,
+    dial_step, error_kind, greet, DialStep, Loss, Reattach, RemoteSession, DIAL_DELAY_CAP,
+    DIAL_FIRST_DELAY, SHUTTING_DOWN,
 };
 use crate::signal;
 use ralph_core::chat_thread::ThreadRef;
-use ralph_server::chat::serve_proto::{catch_up, encode_frame, ClientMsg, ServerMsg, Standing};
+use ralph_server::chat::serve_proto::{
+    catch_up, encode_frame, ClientMsg, ServerMsg, Standing, ThreadCmd,
+};
 use std::error::Error;
 use std::iter::once;
 use std::mem::{replace, take};
@@ -171,11 +174,61 @@ pub(super) fn tick(wire: &mut Wire, socket: &Path, now: Instant) -> Vec<IdleStep
     steps
 }
 
-pub(super) fn fell_back_line(name: &ThreadRef, _refused: Option<&str>) -> String {
-    format!("thread {name} is not open, now on main. /thread open {name} opens it")
+fn fell_back_line(name: &ThreadRef, refused: Option<&str>) -> String {
+    match refused {
+        Some(reason) => format!("thread {name} is gone: {reason}"),
+        None => format!("thread {name} is not open, now on main. /thread open {name} opens it"),
+    }
 }
 
 impl RemoteSession {
+    pub(super) fn reattach(
+        &self,
+        stop: impl Fn() -> bool,
+    ) -> Result<Option<Reattach>, Box<dyn Error>> {
+        let Some(name) = self.attached.borrow().clone() else {
+            return Ok(Some(Reattach::Restored));
+        };
+        let switch = ClientMsg::Thread(ThreadCmd::Switch { name: name.clone() });
+        match self.ask_until(&switch, &stop)? {
+            None => return Ok(None),
+            Some(ServerMsg::Error { message }) if message == SHUTTING_DOWN => {
+                return Err(Loss::Unsent.into());
+            }
+            Some(ServerMsg::Error { message }) => {
+                return self.fall_back(&name, Some(&message), stop);
+            }
+            Some(_) => {}
+        }
+        let status = ClientMsg::Status {
+            thread: Some(name.clone()),
+        };
+        match self.ask_until(&status, &stop)? {
+            None => Ok(None),
+            Some(ServerMsg::Status { turns, .. }) => {
+                self.turns.set(turns);
+                Ok(Some(Reattach::Restored))
+            }
+            Some(ServerMsg::Error { .. }) => self.fall_back(&name, None, stop),
+            Some(_) => Err("ralph serve did not answer the status request".into()),
+        }
+    }
+
+    fn fall_back(
+        &self,
+        name: &ThreadRef,
+        refused: Option<&str>,
+        stop: impl Fn() -> bool,
+    ) -> Result<Option<Reattach>, Box<dyn Error>> {
+        let main = ClientMsg::Thread(ThreadCmd::Main);
+        if self.ask_until(&main, &stop)?.is_none() {
+            return Ok(None);
+        }
+        self.attached.take();
+        println!("{}", fell_back_line(name, refused));
+        Ok(Some(Reattach::FellBackToMain))
+    }
+
     pub(super) fn settle_redial(&self) -> Result<(), Box<dyn Error>> {
         let unsure = take(&mut lock(&self.stream).thread_unsure);
         if unsure {
@@ -188,7 +241,6 @@ impl RemoteSession {
 #[cfg(test)]
 mod tests {
     use super::super::tests::refused_hello;
-    use super::super::Loss;
     use super::*;
     use std::io;
     use std::sync::mpsc;

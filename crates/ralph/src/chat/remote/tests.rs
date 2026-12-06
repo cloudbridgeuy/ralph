@@ -5,7 +5,6 @@ use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
 use ralph_core::inbox_alert::UnknownFocus;
 use ralph_core::program_status::{Report, State};
 use ralph_core::serve_close::{CloseId, Consent};
-use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::stream::blocks::{
     OutputBlock, ToolInvocationBlock, ToolInvocationVariant, ToolResultBlock, ToolResultVariant,
 };
