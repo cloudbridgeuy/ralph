@@ -65,7 +65,7 @@ ralph thread <ls|drop <NAME>|merge <NAME> [--view]|park <NAME>|revive <NAME>|pul
 - `crates/ralph_server/src/chat/mcp.rs`: `chat-mcp` stdio loop; answers `zoom`, `recall`, `search`, `read`, `changes` and `help`, forwards socket tools to the chat socket.
 - `crates/ralph_server/src/chat/socket.rs` and `socket/serve.rs`: chat socket files, bind, sweep, server and `forward` client.
 - `crates/core/src/retry.rs`: pure retry rules: `classify`, `FailureKind`, `OUTAGE_MARKERS`, `OUTAGE_BACKOFF_SECS`, `backoff`, `retry_delay`.
-- `crates/ralph_server/src/backoff.rs`: shell loop `retry_on_outage` with an injectable wait, `attempt_from`, `wait_unless` and `final_tag_failure_kind`; used by `turn.rs`, the nap in `main.rs` and the tag pass in `main.rs`.
+- `crates/ralph_server/src/backoff.rs`: shell loop `retry_on_outage` with an injectable wait, `attempt_from`, `wait_unless` and `final_tag_failure_kind`; used by `turn.rs`, and by the nap and the tag pass in `memory_pass.rs`.
 - `crates/core/src/chat_socket.rs`: socket request/response lines, owner record, `socket_fate`, `orphan_sidecar_fate` and `stale_root_sockets` (the root sweep: every `<key>-<pid>.sock` whose pid is dead goes, whatever the store; GUZ-1831).
 - `crates/ralph_server/src/invoke.rs`: `build_chat_command`, `build_memory_command`, `build_nap_command`.
 - `crates/ralph/src/cli/mod.rs` and `main.rs`: arguments, default dispatch, `chat-mcp` and `chat-nap` handlers.
