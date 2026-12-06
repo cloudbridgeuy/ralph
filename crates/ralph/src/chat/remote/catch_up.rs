@@ -44,7 +44,7 @@ impl RemoteSession {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::pair_session;
+    use super::super::tests::{pair_session, BIGGER_THAN_ANY_SOCKET_BUFFER};
     use super::*;
     use ralph_core::chat_answer::CHAT_TARGET;
     use ralph_core::worker::{BlockedContent, PermissionOption, WorkerId};
@@ -55,8 +55,6 @@ mod tests {
     use std::os::unix::net::UnixStream;
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
-
-    const BIGGER_THAN_ANY_SOCKET_BUFFER: usize = 300 * 1024;
 
     fn ask(request_id: &str, summary: &str) -> BlockedContent {
         BlockedContent {
