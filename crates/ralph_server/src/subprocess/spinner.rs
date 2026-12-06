@@ -11,7 +11,7 @@ use ralph_core::stream::blocks::StreamCollector;
 use ralph_core::stream::blocks::{OutputBlock, VerboseToolsConfig};
 use ralph_core::stream::{is_main_assistant_line, result_is_error, ContentBlock, StreamEvent};
 use ralph_core::turn_event::{TurnEvent, TurnSink, Wait};
-use ralph_core::worker::OneShotStream;
+use ralph_core::worker::{OneShotStream, PrintStream};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Stdio};
@@ -19,6 +19,9 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+const PRINT_GRACE: Duration = Duration::from_millis(1500);
+const GRACE_POLL: Duration = Duration::from_millis(10);
 
 #[derive(Clone)]
 pub struct SpinnerSubprocessConfig {
@@ -110,9 +113,17 @@ impl Readers {
         self.line_rx.try_iter().filter_map(Result::ok).collect()
     }
 
-    fn join(&mut self) {
+    fn join(&mut self, grace: Option<Duration>) {
+        let deadline = grace.map(|grace| Instant::now() + grace);
         self.threads.drain(..).for_each(|handle| {
-            let _ = handle.join();
+            while deadline.is_some_and(|deadline| Instant::now() < deadline)
+                && !handle.is_finished()
+            {
+                thread::sleep(GRACE_POLL);
+            }
+            if deadline.is_none() || handle.is_finished() {
+                let _ = handle.join();
+            }
         });
     }
 }
@@ -248,6 +259,13 @@ impl Pump {
             request_at: self.request_at,
             cost_before: None,
             logged_before: None,
+        }
+    }
+
+    fn print_stream(&self) -> Option<&PrintStream> {
+        match &self.stream {
+            Some(OneShotStream::Cursor(stream)) => Some(stream),
+            _ => None,
         }
     }
 
@@ -412,12 +430,14 @@ fn run_subprocess_with_spinner(
     let mut readers = Readers::start(&mut child)?;
     let mut pump = Pump::start(config, display);
     pump.stream = stream;
+    let grace = pump.print_stream().map(|_| PRINT_GRACE);
     let start = Instant::now();
+    let mut ended_at: Option<Instant> = None;
 
     loop {
         if let Some(status) = try_wait_child(&mut child)? {
             let exit_code = status.code().ok_or(SubprocessError::Signaled)?;
-            readers.join();
+            readers.join(grace);
             report_prompt_write(writer);
             return Ok(pump.finish(&readers, exit_code, true));
         }
@@ -428,7 +448,7 @@ fn run_subprocess_with_spinner(
         {
             pump.stop_spinner();
             kill_process_group(&mut child);
-            readers.join();
+            readers.join(grace);
             return Err(SubprocessError::Timeout {
                 timeout_secs,
                 partial_result: Box::new(pump.finish(&readers, EXIT_CODE_KILLED, false)),
@@ -443,10 +463,18 @@ fn run_subprocess_with_spinner(
         if interrupted {
             pump.stop_spinner();
             kill_process_group(&mut child);
-            readers.join();
+            readers.join(grace);
             return Err(SubprocessError::Interrupted {
                 partial_result: Box::new(pump.finish(&readers, EXIT_CODE_INTERRUPTED, false)),
             });
+        }
+
+        if pump.print_stream().is_some_and(PrintStream::ended)
+            && ended_at.get_or_insert_with(Instant::now).elapsed() >= PRINT_GRACE
+        {
+            kill_process_group(&mut child);
+            readers.join(grace);
+            return Ok(pump.finish(&readers, 0, true));
         }
 
         pump.step(&readers, pump.gate_paused())?;
@@ -563,7 +591,7 @@ mod tests {
         config.command.program = "sh";
         config.command.args = vec!["-c".into(), script.into()];
         config.timeout_secs = Some(timeout_secs);
-        let stream = ralph_core::worker::PrintStream::new("auto");
+        let stream = PrintStream::new("auto");
         invoke_subprocess_silent(&config, Some(OneShotStream::Cursor(stream)))
     }
 

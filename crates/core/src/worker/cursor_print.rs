@@ -243,6 +243,7 @@ pub fn print_shot(lines: &[String], model: &str) -> PrintShot {
 pub struct PrintStream {
     model: String,
     lines: Vec<String>,
+    ended: bool,
 }
 
 impl PrintStream {
@@ -250,16 +251,30 @@ impl PrintStream {
         Self {
             model: model.to_string(),
             lines: Vec::new(),
+            ended: false,
         }
     }
 
     pub fn observe(&mut self, line: &str) {
+        self.ended |= matches!(
+            decode_print_line(line, &self.model),
+            PrintEvent::Result { .. }
+        );
         self.lines.push(line.to_string());
     }
 
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
     pub fn finish(self) -> (StreamProcessorResult, Option<String>) {
-        let _ = self.model;
-        (StreamProcessorResult::default(), None)
+        let shot = print_shot(&self.lines, &self.model);
+        let diagnostic = cursor_reply_text(&shot).err();
+        let result = StreamProcessorResult {
+            print: Some(shot),
+            ..Default::default()
+        };
+        (result, diagnostic)
     }
 }
 

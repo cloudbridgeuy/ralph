@@ -2,7 +2,7 @@ use super::{ExecStream, PrintStream};
 use crate::stream::blocks::StreamProcessorResult;
 
 pub enum OneShotStream {
-    Codex(ExecStream),
+    Codex(Box<ExecStream>),
     Cursor(PrintStream),
 }
 

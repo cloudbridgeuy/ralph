@@ -150,6 +150,9 @@ fn curator_rows(
     rows: &CuratorRows,
     done: &subprocess::StreamingSubprocessResult,
 ) -> Vec<ralph_core::chat_memory::LedgerRow> {
+    if let Some(shot) = &done.stream_result.print {
+        return cursor_curator_rows(rows, shot);
+    }
     let costs = &done.stream_result.costs;
     let mut metadata = done.stream_result.metadata.clone();
     let codex = rows.harness == MemoryHarness::Codex;
@@ -229,7 +232,7 @@ impl MemoryCommand {
     fn stream(&self) -> Option<ralph_core::worker::OneShotStream> {
         use ralph_core::worker::{print_model, ExecStream, OneShotStream, PrintStream};
         match self.harness {
-            MemoryHarness::Codex => Some(OneShotStream::Codex(ExecStream::default())),
+            MemoryHarness::Codex => Some(OneShotStream::Codex(Box::<ExecStream>::default())),
             MemoryHarness::Cursor => Some(OneShotStream::Cursor(PrintStream::new(print_model(
                 self.model.as_deref(),
             )))),
@@ -386,32 +389,8 @@ fn run_cursor_pass<T>(
         timed_out: false,
         exit: None,
     };
-    let model = ralph_core::worker::print_model(command.model.as_deref());
-    let mut process = std::process::Command::new(invocation.program);
-    process.args(&invocation.args);
-    let lines = ralph_server::run_cursor_print(
-        process,
-        &invoke::prompt_stdin(&command.prompt(prompt)),
-        model,
-        std::time::Duration::from_secs(curator.timeout),
-    )
-    .map_err(failed)?;
-    let shot = ralph_core::worker::print_shot(&lines, model);
-    let rows = CuratorRows {
-        kind: curator.kind.clone(),
-        run: curator.run.clone(),
-        store: ralph_server::workers::usage_store(curator.store),
-        at: chrono::Utc::now().to_rfc3339(),
-        harness: MemoryHarness::Cursor,
-        model: Some(model.to_string()),
-    };
-    warn_if_err(
-        ralph_server::ledger::record_all(
-            &ralph_server::chat::memory::usage_path(),
-            cursor_curator_rows(&rows, &shot),
-        ),
-        "Failed to record chat usage",
-    );
+    let (done, _) = run_one_shot(command, invocation, prompt, curator)?;
+    let shot = done.stream_result.print.unwrap_or_default();
     reply(&shot).map_err(failed)
 }
 
@@ -535,6 +514,25 @@ fn run_memory_command(
     prompt: &str,
     curator: &Curator,
 ) -> Result<MemoryRun, ralph_core::chat_memory::CuratorError> {
+    let (done, failure) = run_one_shot(command, invocation, prompt, curator)?;
+    Ok(MemoryRun {
+        code: done.exit_code,
+        text: stream_processor::extract_response_text(&done.stream_result.output_blocks),
+        failure,
+    })
+}
+
+type OneShotRun = (
+    subprocess::StreamingSubprocessResult,
+    Option<ralph_core::retry::FailureKind>,
+);
+
+fn run_one_shot(
+    command: &MemoryCommand,
+    invocation: &subprocess::Invocation,
+    prompt: &str,
+    curator: &Curator,
+) -> Result<OneShotRun, ralph_core::chat_memory::CuratorError> {
     let theme_config = highlight::ThemeConfig::from_config_and_env().without_emphasis();
     let stdin = invoke::prompt_stdin(&command.prompt(prompt));
     let outcome = backoff::retry_on_outage(
@@ -586,10 +584,14 @@ fn run_memory_command(
         exit: e.partial_result().map(|partial| partial.exit_code),
         message: e.to_string(),
     })?;
-    if command.is_codex() && result.exit_code != 0 {
+    if command.harness != MemoryHarness::Claude && result.exit_code != 0 {
         return Err(ralph_core::chat_memory::CuratorError {
             message: if result.stderr.is_empty() {
-                format!("codex exited with status {}", result.exit_code)
+                format!(
+                    "{} exited with status {}",
+                    command.harness.caps().harness,
+                    result.exit_code
+                )
             } else {
                 result.stderr.clone()
             },
@@ -597,12 +599,7 @@ fn run_memory_command(
             exit: Some(result.exit_code),
         });
     }
-    let response = stream_processor::extract_response_text(&result.stream_result.output_blocks);
-    Ok(MemoryRun {
-        code: result.exit_code,
-        text: response,
-        failure,
-    })
+    Ok((result, failure))
 }
 
 #[cfg(test)]
