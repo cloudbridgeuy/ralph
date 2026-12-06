@@ -548,7 +548,7 @@ impl RemoteSession {
             return Ok(None);
         }
         self.attached.take();
-        println!("thread {name} is not open, now on main. /thread open {name} opens it");
+        println!("{}", redial::fell_back_line(&name, None));
         Ok(Some(Reattach::FellBackToMain))
     }
 

@@ -3,6 +3,7 @@ use super::{
     dial_step, error_kind, greet, DialStep, RemoteSession, DIAL_DELAY_CAP, DIAL_FIRST_DELAY,
 };
 use crate::signal;
+use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{catch_up, encode_frame, ClientMsg, ServerMsg, Standing};
 use std::error::Error;
 use std::iter::once;
@@ -170,6 +171,10 @@ pub(super) fn tick(wire: &mut Wire, socket: &Path, now: Instant) -> Vec<IdleStep
     steps
 }
 
+pub(super) fn fell_back_line(name: &ThreadRef, _refused: Option<&str>) -> String {
+    format!("thread {name} is not open, now on main. /thread open {name} opens it")
+}
+
 impl RemoteSession {
     pub(super) fn settle_redial(&self) -> Result<(), Box<dyn Error>> {
         let unsure = take(&mut lock(&self.stream).thread_unsure);
@@ -182,6 +187,7 @@ impl RemoteSession {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::refused_hello;
     use super::super::Loss;
     use super::*;
     use std::io;
@@ -195,6 +201,29 @@ mod tests {
         assert_eq!(next_step(&redial, now), RedialStep::Spawn);
         let broken = after_end(&Ended::Failed("bad frame".into()), now);
         assert_eq!(next_step(&broken, now), RedialStep::Wait);
+    }
+
+    #[test]
+    fn a_gone_thread_line_gives_the_reason_and_no_open_hint() {
+        let name = ThreadRef::parse("t1").unwrap();
+        assert_eq!(
+            fell_back_line(&name, Some("no thread t1")),
+            "thread t1 is gone: no thread t1"
+        );
+    }
+
+    #[test]
+    fn a_not_live_thread_line_is_unchanged() {
+        let name = ThreadRef::parse("t1").unwrap();
+        assert_eq!(
+            fell_back_line(&name, None),
+            "thread t1 is not open, now on main. /thread open t1 opens it"
+        );
+    }
+
+    #[test]
+    fn a_draining_hello_in_the_idle_redial_retries() {
+        assert_eq!(failed(&*refused_hello()), Failed::Retry);
     }
 
     #[test]
