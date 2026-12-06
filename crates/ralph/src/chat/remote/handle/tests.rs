@@ -1,3 +1,4 @@
+use super::super::idle::lock;
 use super::super::tests::pair_session;
 use super::*;
 use ralph_core::chat_thread::ThreadRef;
@@ -6,6 +7,7 @@ use ralph_server::chat::serve_proto::{
 };
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
@@ -30,13 +32,44 @@ struct Typed {
     sent: Vec<ClientMsg>,
 }
 
-fn typed(line: &str, says: Option<&'static str>) -> Typed {
-    let (session, mut server) = pair_session(Duration::from_secs(5));
-    let reply = ServerMsg::Done {
+fn done() -> ServerMsg {
+    ServerMsg::Done {
         message: "done".into(),
+    }
+}
+
+fn typed(line: &str, says: Option<&'static str>) -> Typed {
+    typed_on(
+        pair_session(Duration::from_secs(5)),
+        &[done(), ServerMsg::TurnDone],
+        line,
+        says,
+    )
+}
+
+fn typed_after_a_fallback(line: &str) -> Typed {
+    let (session, server) = pair_session(Duration::from_secs(5));
+    *session.attached.borrow_mut() = ThreadRef::parse("side").ok();
+    lock(&session.stream).thread_unsure = true;
+    let refused = ServerMsg::Error {
+        message: "no thread side".into(),
     };
-    for msg in [reply, ServerMsg::TurnDone] {
-        server.write_all(encode_frame(1, &msg).as_bytes()).unwrap();
+    typed_on(
+        (session, server),
+        &[refused, done(), done()],
+        line,
+        Some("y"),
+    )
+}
+
+fn typed_on(
+    (session, mut server): (RemoteSession, UnixStream),
+    replies: &[ServerMsg],
+    line: &str,
+    says: Option<&'static str>,
+) -> Typed {
+    for msg in replies {
+        server.write_all(encode_frame(1, msg).as_bytes()).unwrap();
     }
     server.shutdown(Shutdown::Write).unwrap();
     let mut person = Person {
@@ -95,6 +128,23 @@ fn merge_over_connect_sends_nothing_until_the_person_says_yes() {
         view: false,
     };
     sends_only_on_yes("/thread merge fix", merge);
+}
+
+#[test]
+fn drop_and_merge_after_a_fallback_to_main_ask_nothing_and_are_not_sent() {
+    let side = ThreadRef::parse("side").unwrap();
+    for line in ["/thread drop side", "/thread merge side"] {
+        let typed = typed_after_a_fallback(line);
+        assert_eq!(typed.asked, Vec::<String>::new(), "{line}");
+        assert_eq!(
+            typed.sent,
+            [
+                ClientMsg::Thread(ThreadCmd::Switch { name: side.clone() }),
+                ClientMsg::Thread(ThreadCmd::Main),
+            ],
+            "{line}"
+        );
+    }
 }
 
 #[test]

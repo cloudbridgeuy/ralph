@@ -1,11 +1,14 @@
 use super::clients::Clients;
+use super::connection::permit_open;
 use super::held::chat_frame;
 use super::send_it::RunControl;
 use super::sink::{inbox_sink, session_events, SocketSink};
+use super::{drive, step, Host};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless;
 use crate::chat::session::load_custom_prompt;
-use crate::chat::thread::label_in;
+use crate::chat::thread::open::prepare_open;
+use crate::chat::thread::{label_in, thread_dir};
 use crate::chat::thread_cmd::append_row;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat::ReplyImages;
@@ -14,7 +17,10 @@ use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::Route;
-use ralph_core::chat_thread::{ThreadId, ThreadLabel};
+use ralph_core::chat_switch::SwitchRequest;
+use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
+use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::serve_supervisor::{CloseMark, Effect, Input};
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::claim::ChatClaim;
@@ -402,11 +408,121 @@ fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) -> TurnOutp
     }
 }
 
+pub(super) fn open_thread(host: &Host, opts: &OpenOpts) -> Result<String, String> {
+    let (_, id) = prepare_open(&host.store_dir, opts)?;
+    let main = config_root(&host.store_dir);
+    let key = SessionKey::Thread(id.clone());
+    let label = label_in(&thread_dir(&main, &id), &id);
+    let resolved_opts = OpenOpts {
+        name: id,
+        new: opts.new,
+        auto: opts.auto,
+        model: opts.model.clone(),
+    };
+    permit_open(&step(
+        &host.supervisor,
+        &main,
+        Input::Thread(ThreadOp::Open(resolved_opts)),
+    )?)?;
+    let effects = step(&host.supervisor, &main, Input::Open(key.clone()))?;
+    start(host, key, effects).map(|()| format!("thread {label} is open"))
+}
+
+pub(super) fn attach(host: &Host, key: &SessionKey, req: &SwitchRequest) -> Result<(), String> {
+    let main = config_root(&host.store_dir);
+    let mark = close_mark(&main, key, req)?;
+    let effects = step(&host.supervisor, &main, Input::Attach(key.clone(), mark))?;
+    start(host, key.clone(), effects)
+}
+
+fn close_mark(main: &Path, key: &SessionKey, req: &SwitchRequest) -> Result<CloseMark, String> {
+    match (key, req) {
+        (SessionKey::Thread(id), SwitchRequest::Thread(typed)) => {
+            let meta = read_meta(&thread_dir(main, id)).map_err(|e| e.to_string())?;
+            Ok(match meta.closed {
+                true => CloseMark::Set(typed.clone()),
+                false => CloseMark::Clear,
+            })
+        }
+        _ => Ok(CloseMark::Clear),
+    }
+}
+
+fn start(host: &Host, key: SessionKey, effects: Vec<Effect>) -> Result<(), String> {
+    permit_open(&effects)?;
+    drive(host, effects)
+        .map_err(|e| e.to_string())
+        .or_else(|message| {
+            let main = config_root(&host.store_dir);
+            step(&host.supervisor, &main, Input::Closed(key))?;
+            Err(message)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::chat_thread::ThreadId;
+    use crate::chat::thread::open::model_args;
+    use crate::chat::thread::{claim_closed, ensure, write_meta};
+    use ralph_core::chat_thread::{ThreadId, ThreadMeta, ThreadRef};
+    use ralph_core::serve_supervisor::Supervisor;
     use std::cell::RefCell;
+
+    fn side() -> ThreadId {
+        ThreadId::parse("side").unwrap()
+    }
+
+    fn closed_side() -> (tempfile::TempDir, Host) {
+        let root = tempfile::tempdir().unwrap();
+        let main = config_root(root.path());
+        let meta = ThreadMeta {
+            closed: true,
+            ..ensure(&main, &side()).unwrap()
+        };
+        write_meta(&thread_dir(&main, &side()), &meta).unwrap();
+        let host = Host {
+            supervisor: Mutex::new(Supervisor::start().0),
+            sessions: Sessions::default(),
+            clients: Arc::default(),
+            store_dir: root.path().to_path_buf(),
+            claim: Mutex::new(None),
+            stop: AtomicBool::new(false),
+            exited: AtomicBool::new(false),
+        };
+        (root, host)
+    }
+
+    fn switch_while_the_claim_is_held(host: &Host) -> Result<(), String> {
+        let dir = thread_dir(&config_root(&host.store_dir), &side());
+        let _claim = claim_closed(&dir, &side()).unwrap();
+        let req = SwitchRequest::Thread(ThreadRef::parse("side").unwrap());
+        attach(host, &SessionKey::Thread(side()), &req)
+    }
+
+    #[test]
+    fn a_switch_to_a_closed_thread_names_thread_open() {
+        let (_root, host) = closed_side();
+        assert_eq!(
+            switch_while_the_claim_is_held(&host),
+            Err("thread side is closed, /thread open side reopens it".to_string())
+        );
+    }
+
+    #[test]
+    fn a_switch_to_a_closed_thread_keeps_the_mark_on_disk() {
+        let (_root, host) = closed_side();
+        switch_while_the_claim_is_held(&host).unwrap_err();
+        let dir = thread_dir(&config_root(&host.store_dir), &side());
+        assert!(read_meta(&dir).unwrap().closed);
+    }
+
+    #[test]
+    fn the_open_path_still_clears_the_mark_of_a_closed_thread() {
+        let (_root, host) = closed_side();
+        model_args(&host.store_dir, Some(&side()), None).unwrap();
+        let dir = thread_dir(&config_root(&host.store_dir), &side());
+        assert!(!read_meta(&dir).unwrap().closed);
+    }
 
     #[test]
     fn save_and_off_notes_reach_the_chat_memory() {

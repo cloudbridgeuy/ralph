@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::thread::open::prepare_open;
 use ralph_server::chat::serve_proto::ThreadCmd;
 
 #[test]

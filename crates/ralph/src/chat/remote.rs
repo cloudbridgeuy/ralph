@@ -20,6 +20,7 @@ use ralph_core::inbox_alert::{inbox_alert, AlertConfig};
 use ralph_core::program_resume::Departure;
 use ralph_core::program_status::{Phase, State};
 use ralph_core::sanitize::strip_controls;
+use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::stream::blocks::{truncate_string, OutputBlock};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_core::worker::{blocked_notice, Attention, BlockedContent, Report, ReportKind, Sender};
@@ -344,6 +345,8 @@ fn dial_step(kind: io::ErrorKind, failures: u32) -> DialStep {
     }
 }
 
+const NOT_SENT: &str = "reconnected, thread not open, not sent";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Loss {
     Unsent,
@@ -393,6 +396,9 @@ fn greet(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Wire>, Box<dyn
     while !stop() {
         match next_frame(&mut wire.reader, &mut wire.partial)? {
             Some(ServerMsg::Hello { .. }) => return Ok(Some(wire)),
+            Some(ServerMsg::Error { message }) if message == SHUTTING_DOWN => {
+                return Err(io::Error::new(io::ErrorKind::ConnectionRefused, message).into());
+            }
             Some(ServerMsg::Error { message }) => return Err(message.into()),
             Some(_) => return Err("ralph serve did not answer the hello".into()),
             None => {}
@@ -518,35 +524,6 @@ impl RemoteSession {
                 return Ok(Some(msg));
             }
         }
-    }
-
-    fn reattach(&self, stop: impl Fn() -> bool) -> Result<Option<Reattach>, Box<dyn Error>> {
-        let Some(name) = self.attached.borrow().clone() else {
-            return Ok(Some(Reattach::Restored));
-        };
-        let switch = ClientMsg::Thread(ThreadCmd::Switch { name: name.clone() });
-        if self.ask_until(&switch, &stop)?.is_none() {
-            return Ok(None);
-        }
-        let status = ClientMsg::Status {
-            thread: Some(name.clone()),
-        };
-        match self.ask_until(&status, &stop)? {
-            None => return Ok(None),
-            Some(ServerMsg::Status { turns, .. }) => {
-                self.turns.set(turns);
-                return Ok(Some(Reattach::Restored));
-            }
-            Some(ServerMsg::Error { .. }) => {}
-            Some(_) => return Err("ralph serve did not answer the status request".into()),
-        }
-        let main = ClientMsg::Thread(ThreadCmd::Main);
-        if self.ask_until(&main, &stop)?.is_none() {
-            return Ok(None);
-        }
-        self.attached.take();
-        println!("thread {name} is not open, now on main. /thread open {name} opens it");
-        Ok(Some(Reattach::FellBackToMain))
     }
 
     fn status_line(&self) -> Result<Option<String>, Box<dyn Error>> {
@@ -838,8 +815,7 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
             "{}",
             match (after, loss) {
                 (AfterReconnect::Resend, _) => "reconnected",
-                (AfterReconnect::NotResent, Loss::Unsent) =>
-                    "reconnected, thread not open, not sent",
+                (AfterReconnect::NotResent, Loss::Unsent) => NOT_SENT,
                 (AfterReconnect::NotResent, Loss::Unanswered) => "reply lost, not sent again",
             }
         );
