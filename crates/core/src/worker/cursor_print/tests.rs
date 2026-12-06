@@ -609,3 +609,27 @@ fn a_failed_or_missing_print_result_is_a_diagnostic() {
         Some("the cursor agent sent no result")
     );
 }
+
+#[test]
+fn a_print_shot_names_the_model_that_ran() {
+    let model = |init: Value| {
+        let shot = print_shot(&memory_lines(&[&init.to_string()]), "auto");
+        shot.usage.map(|usage| usage.model)
+    };
+    let init = |model| json!({"type":"system","subtype":"init","session_id":"s","model":model});
+    assert_eq!(model(init("Composer 2")).as_deref(), Some("Composer 2"));
+    assert_eq!(model(init("  ")).as_deref(), Some("auto"));
+    let unnamed = json!({"type":"system","subtype":"init","session_id":"s"});
+    assert_eq!(model(unnamed).as_deref(), Some("auto"));
+    let other = json!({"type":"assistant","model":"x"});
+    assert_eq!(model(other).as_deref(), Some("auto"));
+}
+
+#[test]
+fn memory_print_args_ask_for_the_read_only_mode() {
+    let args = memory_print_args(Path::new("/w"), "auto");
+    assert!(
+        args.windows(2).any(|pair| pair == ["--mode", "ask"]),
+        "{args:?}"
+    );
+}
