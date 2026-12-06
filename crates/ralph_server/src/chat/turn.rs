@@ -19,6 +19,7 @@ use ralph_core::chat::{
     build_nap_args, build_tag_args, hit_blocking_limit, reset_reason, turn_prompt,
     turn_system_prompt, CustomPrompt, ReplyImages, ResetLimits, VIEW_LINES,
 };
+use ralph_core::chat_cut_off::{CutTurn, Leftover};
 use ralph_core::chat_input::{turn_end, TurnEnd, TurnSignals};
 use ralph_core::chat_local::{turn_texts, unseen_lines};
 use ralph_core::chat_memory::{
@@ -96,6 +97,13 @@ fn logged_before_reply(trigger: Trigger) -> bool {
 
 fn turn_ok(outcome: &Result<TurnOutcome, Box<dyn std::error::Error>>) -> bool {
     matches!(outcome, Ok(TurnOutcome::Replied))
+}
+
+pub fn left_behind(
+    _outcome: &Result<TurnOutcome, Box<dyn std::error::Error>>,
+    _cut: CutTurn,
+) -> Leftover {
+    Leftover::None
 }
 
 pub fn draft_after(outcome: TurnOutcome, message: String) -> Option<String> {

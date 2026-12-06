@@ -45,6 +45,77 @@ impl Drop for ChatClaim {
 #[cfg(test)]
 mod tests {
     use crate::chat::memory::Store;
+    use ralph_core::chat_cut_off::NOTE;
+    use ralph_core::chat_local::notice_record;
+    use ralph_core::chat_memory::{Role, Trigger};
+    use std::fs;
+
+    fn claimed_log(prepare: impl FnOnce(&Store)) -> Vec<(Role, String)> {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf());
+        prepare(&store);
+        drop(store.claim_chat().unwrap().unwrap());
+        let (entries, _) = store.load_log_quiet().unwrap();
+        entries.into_iter().map(|e| (e.role, e.text)).collect()
+    }
+
+    #[test]
+    fn a_claim_after_an_old_marker_logs_only_the_note() {
+        for trigger in [Trigger::User, Trigger::SendIt, Trigger::Worker] {
+            let log = claimed_log(|store| store.set_pending_turn(trigger).unwrap());
+            assert_eq!(log, [(Role::User, notice_record(NOTE))], "{trigger:?}");
+        }
+    }
+
+    #[test]
+    fn a_claim_after_a_torn_turn_file_logs_only_the_note() {
+        let log = claimed_log(|store| {
+            store.set_pending_turn(Trigger::User).unwrap();
+            fs::write(store.dir().join("turn.json"), r#"{"lines":["h"#).unwrap();
+        });
+        assert_eq!(log, [(Role::User, notice_record(NOTE))]);
+    }
+
+    #[test]
+    fn a_claim_after_a_crash_logs_the_line() {
+        let log = claimed_log(|store| {
+            store.set_pending_turn(Trigger::User).unwrap();
+            fs::write(
+                store.dir().join("turn.json"),
+                r#"{"lines":["hi"],"log_len":0}"#,
+            )
+            .unwrap();
+        });
+        assert_eq!(
+            log,
+            [
+                (Role::User, "hi".to_string()),
+                (Role::User, notice_record(NOTE))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_claim_removes_a_leftover_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf());
+        store.set_pending_turn(Trigger::User).unwrap();
+        fs::write(dir.path().join("turn.json"), "{}").unwrap();
+        drop(store.claim_chat().unwrap().unwrap());
+        assert_eq!(store.pending_turn().unwrap(), None);
+        assert!(!dir.path().join("turn.json").exists());
+    }
+
+    #[test]
+    fn a_refused_claim_leaves_the_running_turn_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf());
+        let _held = store.claim_chat().unwrap().unwrap();
+        store.set_pending_turn(Trigger::User).unwrap();
+        assert!(store.claim_chat().unwrap().is_err());
+        assert_eq!(store.pending_turn().unwrap(), Some(Trigger::User));
+        assert_eq!(store.log_len().unwrap(), 0);
+    }
 
     #[test]
     fn a_claim_releases_even_while_a_spawned_child_holds_its_fd() {

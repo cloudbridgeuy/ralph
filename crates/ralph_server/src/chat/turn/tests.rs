@@ -1,6 +1,9 @@
 use super::*;
 use crate::disk_files::DiskFiles;
 use ralph_core::chat_backend::CLAUDE;
+use ralph_core::chat_cut_off::{cut_off_rows, NOTE};
+use ralph_core::chat_local::notice_record;
+use ralph_core::chat_memory::Role;
 use ralph_core::chunk::{ChunkType, ParsedChunk};
 use ralph_core::stream::blocks::{StreamCollector, StreamProcessorResult, VerboseToolsConfig};
 use std::time::Duration;
@@ -17,6 +20,39 @@ fn background_runs_use_the_executable_the_client_gave() {
 fn background_runs_fail_without_an_executable() {
     let store = std::env::temp_dir();
     assert!(background_command(None, Vec::new(), &store).is_err());
+}
+
+fn cut() -> CutTurn {
+    CutTurn {
+        trigger: Trigger::User,
+        lines: vec!["hi".to_string()],
+        log_len: 0,
+    }
+}
+
+#[test]
+fn an_exit_leaves_the_line_and_the_note_to_record() {
+    let left = left_behind(&Ok(TurnOutcome::Exit), cut());
+    assert_eq!(left, Leftover::Known(cut()));
+    let roles_and_texts = cut_off_rows(&left, &[]);
+    assert_eq!(
+        roles_and_texts,
+        [
+            (Role::User, "hi".to_string()),
+            (Role::User, notice_record(NOTE))
+        ]
+    );
+}
+
+#[test]
+fn a_cancelled_failed_or_answered_turn_leaves_nothing_to_record() {
+    for outcome in [
+        Ok(TurnOutcome::Unanswered),
+        Ok(TurnOutcome::Replied),
+        Err("chat turn failed".into()),
+    ] {
+        assert_eq!(left_behind(&outcome, cut()), Leftover::None, "{outcome:?}");
+    }
 }
 
 fn finished(session_id: Option<&str>, model: Option<&str>) -> StreamingSubprocessResult {

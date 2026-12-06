@@ -308,3 +308,35 @@ fn serve_open_duplicate_label_replies_ambiguous() {
     let err = prepare_open(&main, &opts).unwrap_err();
     assert_eq!(err, "2 threads are named 'auth fix': t1, t2. Use the id.");
 }
+
+fn screen() -> ServerMsg {
+    ServerMsg::Prefill {
+        line: "proposed".into(),
+    }
+}
+
+#[test]
+fn a_serve_stop_mid_turn_is_an_error_for_a_send_and_for_a_proposal() {
+    for ended in [|| ServerMsg::TurnDone, screen] {
+        assert_eq!(
+            turn_reply(Ok(TurnOutcome::Exit), ended).err().as_deref(),
+            Some("ralph serve stopped during this turn. Not sent again.")
+        );
+    }
+}
+
+#[test]
+fn a_turn_that_did_not_exit_keeps_its_own_end() {
+    for outcome in [TurnOutcome::Replied, TurnOutcome::Unanswered] {
+        assert!(matches!(
+            turn_reply(Ok(outcome), || ServerMsg::TurnDone),
+            Ok(ServerMsg::TurnDone)
+        ));
+        assert!(matches!(
+            turn_reply(Ok(outcome), screen),
+            Ok(ServerMsg::Prefill { .. })
+        ));
+    }
+    let failed = turn_reply(Err("boom".into()), || ServerMsg::TurnDone);
+    assert_eq!(failed.err().as_deref(), Some("boom"));
+}
