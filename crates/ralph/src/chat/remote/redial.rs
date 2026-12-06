@@ -259,11 +259,20 @@ mod tests {
     }
 
     #[test]
-    fn a_gone_thread_line_gives_the_reason_and_no_open_hint() {
+    fn a_refused_thread_line_gives_the_reason_and_says_now_on_main() {
         let name = ThreadRef::parse("t1").unwrap();
         assert_eq!(
-            fell_back_line(&name, Some("no thread t1")),
-            "thread t1 is gone: no thread t1"
+            fell_back_line(&name, Some("thread t1 is closing")),
+            "cannot return to thread t1: thread t1 is closing. Now on main."
+        );
+    }
+
+    #[test]
+    fn a_reason_that_ends_with_a_period_gets_no_second_one() {
+        let name = ThreadRef::parse("t1").unwrap();
+        assert_eq!(
+            fell_back_line(&name, Some("no thread t1; `ralph thread ls` lists them.")),
+            "cannot return to thread t1: no thread t1; `ralph thread ls` lists them. Now on main."
         );
     }
 
