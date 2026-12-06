@@ -3,6 +3,8 @@ use crate::chat_thread::{AutoMode, ThreadId};
 use crate::chat_thread_cmd::ThreadOp;
 use crate::serve_close::{CloseId, Closes, Consent, Offer, SessionRefusal};
 
+pub const SHUTTING_DOWN: &str = "ralph serve is shutting down";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Running,
@@ -113,7 +115,7 @@ impl Supervisor {
                 vec![Effect::Run(key)]
             }
             (Phase::Running, Input::Send(key)) => refused(key, SessionRefusal::NotOpen),
-            (_, Input::Send(_)) => vec![Effect::Refuse("ralph serve is shutting down".to_string())],
+            (_, Input::Send(_)) => vec![Effect::Refuse(SHUTTING_DOWN.to_string())],
             (Phase::Running, Input::Cancel(key)) if self.busy.contains(&key) => {
                 vec![Effect::Cancel(key)]
             }
@@ -122,7 +124,7 @@ impl Supervisor {
             }
             (Phase::Running, Input::Cancel(key)) => refused(key, SessionRefusal::NotOpen),
             (_, Input::Cancel(_)) => {
-                vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+                vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
             }
             (Phase::Running, Input::Open(SessionKey::Thread(name)))
                 if self.closes.withdraw(&name).is_err() =>
@@ -136,8 +138,22 @@ impl Supervisor {
                 self.open.push(key.clone());
                 vec![Effect::Open(key)]
             }
-            (_, Input::Open(_)) => vec![Effect::Refuse("ralph serve is shutting down".to_string())],
-            (_, Input::Attach(_)) => Vec::new(),
+            (_, Input::Open(_)) => vec![Effect::Refuse(SHUTTING_DOWN.to_string())],
+            (Phase::Running, Input::Attach(key))
+                if key == SessionKey::Main || self.open.contains(&key) =>
+            {
+                Vec::new()
+            }
+            (Phase::Running, Input::Attach(SessionKey::Thread(name)))
+                if self.closes.closing(&name) =>
+            {
+                refused(SessionKey::Thread(name), SessionRefusal::Closing)
+            }
+            (Phase::Running, Input::Attach(key)) => {
+                self.open.push(key.clone());
+                vec![Effect::Open(key)]
+            }
+            (_, Input::Attach(_)) => vec![Effect::Refuse(SHUTTING_DOWN.to_string())],
             (Phase::Running, Input::Thread(op))
                 if named(&op).is_some_and(|name| self.closes.withdraw(name).is_err()) =>
             {
@@ -153,10 +169,10 @@ impl Supervisor {
                 _ => vec![Effect::RunThread(op)],
             },
             (_, Input::Thread(_)) => {
-                vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+                vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
             }
             (_, Input::Hello { .. }) => {
-                vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+                vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
             }
             (Phase::Running, Input::Stop) if self.open.is_empty() && !self.settling() => {
                 self.phase = Phase::Done;
@@ -196,7 +212,7 @@ impl Supervisor {
                 }
             }
             (_, Input::CloseThread(_)) => {
-                vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+                vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
             }
             (_, Input::CloseFailed(name) | Input::Settled(name)) => {
                 self.closes.release(&name);
@@ -219,7 +235,7 @@ impl Supervisor {
                 }
             }
             (_, Input::Consent { .. }) => {
-                vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+                vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
             }
             (phase, Input::Closed(key)) => {
                 let before = self.open.len();
@@ -300,7 +316,7 @@ mod tests {
         sup.step(Input::Stop);
         assert_eq!(
             sup.step(Input::Hello { proto: 1 }),
-            vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+            vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
         );
     }
 
@@ -329,7 +345,7 @@ mod tests {
         sup.step(Input::Stop);
         assert_eq!(
             sup.step(Input::Send(SessionKey::Main)),
-            vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+            vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
         );
     }
 
@@ -466,7 +482,7 @@ mod tests {
         sup.step(Input::Stop);
         assert_eq!(
             sup.step(Input::Thread(ThreadOp::Pull(side()))),
-            vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+            vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
         );
     }
 
@@ -500,7 +516,7 @@ mod tests {
         sup.step(Input::Stop);
         assert_eq!(
             sup.step(Input::Cancel(SessionKey::Main)),
-            vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+            vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
         );
     }
 
@@ -692,7 +708,7 @@ mod tests {
         sup.step(Input::Stop);
         assert_eq!(
             sup.step(Input::Attach(SessionKey::Thread(side()))),
-            vec![Effect::Refuse("ralph serve is shutting down".to_string())]
+            vec![Effect::Refuse(SHUTTING_DOWN.to_string())]
         );
     }
 

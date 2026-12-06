@@ -1,11 +1,14 @@
 use super::clients::Clients;
+use super::connection::permit_open;
 use super::held::chat_frame;
 use super::send_it::RunControl;
 use super::sink::{inbox_sink, session_events, SocketSink};
+use super::{drive, step, Host};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless;
 use crate::chat::session::load_custom_prompt;
-use crate::chat::thread::label_in;
+use crate::chat::thread::open::prepare_open;
+use crate::chat::thread::{label_in, thread_dir};
 use crate::chat::thread_cmd::append_row;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat::ReplyImages;
@@ -14,7 +17,9 @@ use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::Route;
-use ralph_core::chat_thread::{ThreadId, ThreadLabel};
+use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
+use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::serve_supervisor::{Effect, Input};
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::claim::ChatClaim;
@@ -400,6 +405,43 @@ fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) -> TurnOutp
         reply_images: ReplyImages::Text,
         show_tools: true,
     }
+}
+
+pub(super) fn open_thread(host: &Host, opts: &OpenOpts) -> Result<String, String> {
+    let (_, id) = prepare_open(&host.store_dir, opts)?;
+    let main = config_root(&host.store_dir);
+    let key = SessionKey::Thread(id.clone());
+    let label = label_in(&thread_dir(&main, &id), &id);
+    let resolved_opts = OpenOpts {
+        name: id,
+        new: opts.new,
+        auto: opts.auto,
+        model: opts.model.clone(),
+    };
+    permit_open(&step(
+        &host.supervisor,
+        &main,
+        Input::Thread(ThreadOp::Open(resolved_opts)),
+    )?)?;
+    let effects = step(&host.supervisor, &main, Input::Open(key.clone()))?;
+    start(host, key, effects).map(|()| format!("thread {label} is open"))
+}
+
+pub(super) fn attach(host: &Host, key: &SessionKey) -> Result<(), String> {
+    let main = config_root(&host.store_dir);
+    let effects = step(&host.supervisor, &main, Input::Attach(key.clone()))?;
+    start(host, key.clone(), effects)
+}
+
+fn start(host: &Host, key: SessionKey, effects: Vec<Effect>) -> Result<(), String> {
+    permit_open(&effects)?;
+    drive(host, effects)
+        .map_err(|e| e.to_string())
+        .or_else(|message| {
+            let main = config_root(&host.store_dir);
+            step(&host.supervisor, &main, Input::Closed(key))?;
+            Err(message)
+        })
 }
 
 #[cfg(test)]
