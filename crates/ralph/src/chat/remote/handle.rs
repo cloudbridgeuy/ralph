@@ -1,3 +1,4 @@
+use super::close::close_consent;
 use super::{print_or_exit, send_it_request, stage, thread_request, Flow, RemoteSession};
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
@@ -5,8 +6,12 @@ use crate::chat::schedule::Keyboard;
 use crate::chat::term_loop::run_turn;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
+use ralph_core::chat_cell::{bang, parse_cells, Bang};
+use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
+use ralph_core::chat_thread_cmd::{drop_question, merge_question, ThreadOp};
+use ralph_core::serve_close::Consent;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::TurnCall;
 use ralph_server::chat::turn::TurnOutcome;
@@ -32,6 +37,44 @@ fn send(remote: &RemoteSession, text: &str) -> Result<Flow, Box<dyn Error>> {
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Gate {
+    Open,
+    Ask(String),
+    NotServed,
+}
+
+fn has_shell_cell(text: &str) -> bool {
+    !matches!(bang(text), Bang::Plain) || !parse_cells(text).is_empty()
+}
+
+fn holds_several(line: &str) -> bool {
+    Command::Hold
+        .args(line.trim())
+        .is_some_and(|args| args.split_whitespace().nth(1).is_some())
+}
+
+fn gate(route: &Route, line: &str) -> Gate {
+    match route {
+        Route::Send(text) if has_shell_cell(text) || holds_several(line) => Gate::NotServed,
+        Route::ThreadOp { op: Ok(op), .. } => match op {
+            ThreadOp::Drop(name) => Gate::Ask(drop_question(&name.to_label())),
+            ThreadOp::Merge { name, view: false } => Gate::Ask(merge_question(&name.to_label())),
+            _ => Gate::Open,
+        },
+        _ => Gate::Open,
+    }
+}
+
+pub(super) fn not_served(line: &str) -> String {
+    format!("{} is not served over --connect", line.trim())
+}
+
+fn consents(ask: &mut dyn Ask, question: &str) -> bool {
+    let answer = ask.answer(question);
+    close_consent(answer.as_deref(), signal::is_terminated()) == Some(Consent::Yes)
+}
+
 pub(super) fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
     handle_line(remote, line, &mut Keyboard { editor: &[] })
 }
@@ -39,10 +82,22 @@ pub(super) fn handle(remote: &RemoteSession, line: &str) -> Result<Flow, Box<dyn
 fn handle_line(
     remote: &RemoteSession,
     line: &str,
-    _ask: &mut dyn Ask,
+    ask: &mut dyn Ask,
 ) -> Result<Flow, Box<dyn Error>> {
     remote.settle_redial()?;
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+    match gate(&route, line) {
+        Gate::Open => {}
+        Gate::Ask(question) if consents(ask, &question) => {}
+        Gate::Ask(_) => {
+            println!("cancelled, nothing sent");
+            return Ok(Flow::Continue);
+        }
+        Gate::NotServed => {
+            println!("{}", not_served(line));
+            return Ok(Flow::Continue);
+        }
+    }
     if let Route::Send(text) = &route {
         return send(remote, text);
     }
@@ -74,7 +129,7 @@ fn handle_line(
         }
         None if matches!(route, Route::Ignore) || line.trim().is_empty() => Ok(Flow::Continue),
         None => {
-            println!("{} is not served over --connect", line.trim());
+            println!("{}", not_served(line));
             Ok(Flow::Continue)
         }
     }

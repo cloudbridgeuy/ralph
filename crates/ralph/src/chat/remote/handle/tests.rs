@@ -133,3 +133,21 @@ fn a_message_that_holds_no_cell_and_no_hold_is_still_sent() {
     let lines = ["hello", "!", "wow!", "```sh\nls\n```", "/holding a b"];
     assert_eq!(lines_that_send(&lines), lines);
 }
+
+#[test]
+fn the_question_says_what_a_yes_does() {
+    let asked = |line| typed(line, Some("n")).asked;
+    assert_eq!(
+        asked("/thread drop fix"),
+        ["Drop thread fix? This deletes its folder and cannot be undone. [y/n] "]
+    );
+    assert_eq!(
+        asked("/thread merge fix"),
+        [merge_question(&fix().to_label())]
+    );
+}
+
+#[test]
+fn a_refused_line_is_named_in_the_refusal() {
+    assert_eq!(not_served(" !ls\n"), "!ls is not served over --connect");
+}

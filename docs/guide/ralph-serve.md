@@ -17,6 +17,7 @@ Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md).
 | Socket | `crates/ralph_server/src/chat/serve_socket.rs` | `ServeSocket::bind()`, `accept()` with the peer uid check |
 | CLI arg | `crates/ralph/src/cli/mod.rs` | hidden `ralph chat --connect <SOCK>` |
 | Client | `crates/ralph/src/chat/remote.rs` | `RemoteSession` (`SessionPort` over the socket), `run()`, `thread_request()`, `status_summary()` |
+| Client line | `crates/ralph/src/chat/remote/handle.rs` | `handle()`, `gate()` (ask, refuse or send) |
 | Frames | `crates/ralph_server/src/chat/serve_proto.rs` | `Envelope`, `ClientMsg`, `ThreadCmd`, `ServerMsg`, `hello_reply()`, `turn_frame()` |
 
 ## Store
@@ -80,7 +81,7 @@ The same question runs when a turn proposes a schedule during a `/send-it` run; 
 - `open` accepts `auto`: a `--auto-merge` or `--auto-drop` thread is served, and the choice is stored in `thread.json`.
 - `pull`, `park`, `drop` and `merge` need the thread claim. If the thread is open, `serve` closes its session first, then runs the operation. A failed or refused operation leaves the thread closed. Reopen it with `open`. `revive` does not close.
 - These operations are refused with `<key> is busy` while the thread runs a turn.
-- `merge` without `view` is confirmed by the client: `serve` answers yes. The merge notice is part of the `done` message. The merge is recorded in main as the CLI does.
+- `drop`, and `merge` without `view`, are confirmed by the client before it sends the frame. `serve` does not ask: any other client must ask for itself. The merge notice is part of the `done` message. The merge is recorded in main as the CLI does.
 - `ls` is not served.
 
 ## Stop
@@ -105,7 +106,7 @@ Served:
 
 - Plain text: a `send` to the attached session.
 - `/answer <worker> <request> <option>`: one `answer` frame for the attached key. All three words are required, else the usage line prints. The frame takes the same answer-file path as the `reply` tool, so a stale or unknown request is refused by the host. The connection thread waits up to the 30 s handoff timeout. An `error` leaves the chat open. The terminal chat prints `/answer is only served over --connect`.
-- `/thread switch|main|open [--model]|pull|park|revive|drop|merge [--view]`: one `thread` frame. The reply text is printed. The attached thread changes only after a `done` reply.
+- `/thread switch|main|open [--model]|pull|park|revive|drop|merge [--view]`: one `thread` frame. The reply text is printed. The attached thread changes only after a `done` reply. `drop`, and `merge` without `--view`, ask `[y/n]` first. Any answer but `y` or `yes`, Ctrl-C included, prints `cancelled, nothing sent` and sends no frame. If the connection is lost before the frame is written, the resent line asks again.
 - Ctrl-C: `cancel` for the attached key, sent on a second connection.
 - Ctrl-D: detach. The client closes its connection. `shutdown` is never sent. This is a user quit: it clears the resume record.
 - SIGTERM / SIGHUP: detach and exit 0 at the prompt or mid-request; neither `cancel` nor `shutdown` is sent.
@@ -117,7 +118,7 @@ Served:
 
 - `/send-it ...`: one `send_it` frame, see [/send-it](../context/ralph-serve.md#send-it). A question is answered at the prompt. Ctrl-C during a run cancels it.
 
-Not served (prints `<line> is not served over --connect`): `/thread ls`, `/stage add`, `/stage done`, `/stage edit`, inbox, hold, shell, cost. `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
+Not served (prints `<line> is not served over --connect`): `/thread ls`, `/stage add`, `/stage done`, `/stage edit`, inbox, `/hold` (with any number of names), shell (`!cmd`, `!!cmd` and a message with a `!` fence), cost. A `/hold` or shell line never goes to the model. `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
 
 Errors:
 
