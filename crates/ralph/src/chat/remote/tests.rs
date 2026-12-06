@@ -448,6 +448,8 @@ fn read_prompt_until_stops_on_interrupted_when_terminated() {
     assert_eq!(skipped_calls, 0);
 }
 
+pub(super) const BIGGER_THAN_ANY_SOCKET_BUFFER: usize = 300 * 1024;
+
 pub(super) struct NoopSink;
 
 impl TurnSink for NoopSink {
