@@ -88,7 +88,7 @@ ralph bundles syntax grammars curated by the [bat](https://github.com/sharkdp/ba
 
 ## ralph view
 
-Show a markdown file with the rendering of the chat `/view` command: highlighted code, tables, links and, in a terminal that draws them, images and mermaid pictures.
+Show a markdown file with the rendering of the chat `/view` command: highlighted code, tables (one `• Header: value` block per row when the columns cannot stay readable at the width, see [ralph chat](guide/ralph-chat.md)), links and, in a terminal that draws them, images and mermaid pictures.
 
 ### Usage
 
