@@ -259,3 +259,16 @@ fn an_unknown_memory_harness_is_refused() {
         "unknown memory harness \"gemini\": use claude, codex or agy"
     );
 }
+
+#[test]
+fn an_inherited_claude_model_launches_codex_without_a_model_flag() {
+    let command = memory_command("codex", "haiku", "rules", claude_invocation).unwrap();
+    let MemoryLaunch::OneShot(invocation) = &command.launch else {
+        panic!("codex is a one-shot launch")
+    };
+    assert!(
+        !invocation.args.iter().any(|arg| arg == "--model"),
+        "{:?}",
+        invocation.args
+    );
+}

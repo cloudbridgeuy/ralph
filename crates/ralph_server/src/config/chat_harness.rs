@@ -181,8 +181,9 @@ mod tests {
     }
 
     #[test]
-    fn agy_chat_needs_a_model() {
-        assert!(refused("[chat]\nharness = 'agy'").contains("chat.agy.model"));
+    fn an_agy_chat_needs_no_model() {
+        let config = parse("[chat]\nharness = 'agy'").unwrap();
+        assert!(resolve_chat_model(&config.chat, Vec::new()).is_ok());
     }
 
     #[test]
@@ -301,11 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn agy_tag_rejects_haiku_default() {
-        let error = parse("[tag]\nharness = 'agy'").unwrap_err();
-        assert!(
-            error.contains("tag.model must be set to a Gemini model"),
-            "{error}"
-        );
+    fn an_agy_tag_with_the_inherited_model_uses_the_agy_default() {
+        assert!(parse("[tag]\nharness = 'agy'").is_ok());
     }
 }

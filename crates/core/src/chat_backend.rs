@@ -40,6 +40,10 @@ pub enum MemorySlot {
     Unknown,
 }
 
+pub fn harness_model(_harness: MemoryHarness, model: &str) -> Option<&str> {
+    Some(model)
+}
+
 pub fn memory_slot(name: &str) -> MemorySlot {
     match MemoryHarness::parse(name) {
         Some(harness) => MemorySlot::Ready(harness),
@@ -176,5 +180,27 @@ mod tests {
         for name in ["agyy", "", "Claude"] {
             assert_eq!(memory_slot(name), MemorySlot::Unknown, "{name:?}");
         }
+    }
+
+    #[test]
+    fn harness_model_maps_claude_names_to_the_harness_default() {
+        for harness in [MemoryHarness::Codex, MemoryHarness::Agy] {
+            for model in ["haiku", "claude-haiku-5-5", "sonnet"] {
+                assert_eq!(harness_model(harness, model), None, "{harness:?} {model}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_explicit_harness_model_is_kept() {
+        assert_eq!(
+            harness_model(MemoryHarness::Agy, "gemini-3-flash"),
+            Some("gemini-3-flash")
+        );
+        assert_eq!(
+            harness_model(MemoryHarness::Codex, "gpt-5-codex"),
+            Some("gpt-5-codex")
+        );
+        assert_eq!(harness_model(MemoryHarness::Claude, "haiku"), Some("haiku"));
     }
 }
