@@ -234,7 +234,7 @@ struct MemoryCommand {
     harness: MemoryHarness,
     model: Option<String>,
     instructions: Option<String>,
-    _cursor_projects: Option<ralph_server::CursorPassProjects>,
+    _cursor_leftovers: Option<ralph_server::CursorPassLeftovers>,
     _workdir: Option<tempfile::TempDir>,
 }
 
@@ -287,7 +287,7 @@ fn memory_command(
     let instructions = (harness.inlines_instructions() && !instructions.is_empty())
         .then(|| instructions.to_string());
     let model = ralph_core::chat_backend::harness_model(harness, model).map(str::to_string);
-    let mut cursor_projects = None;
+    let mut cursor_leftovers = None;
     let (launch, workdir) = match harness {
         MemoryHarness::Claude => (MemoryLaunch::OneShot(claude()), None),
         MemoryHarness::Codex => {
@@ -304,9 +304,15 @@ fn memory_command(
         }
         MemoryHarness::Cursor => {
             let dir = tempfile::tempdir()?;
-            cursor_projects = dirs::home_dir()
-                .map(|home| ralph_server::CursorPassProjects::claim(&home, dir.path()))
-                .transpose()?;
+            cursor_leftovers = dirs::home_dir().and_then(|home| {
+                ralph_server::CursorPassLeftovers::claim(&home, dir.path())
+                    .inspect_err(|error| {
+                        ralph_server::warn::warn(format!(
+                            "Cannot clean up after this cursor pass: {error}"
+                        ));
+                    })
+                    .ok()
+            });
             let model = ralph_core::worker::print_model(model.as_deref());
             let invocation = subprocess::Invocation {
                 program: ralph_core::worker::CURSOR_AGENT.command,
@@ -324,7 +330,7 @@ fn memory_command(
         harness,
         model,
         instructions,
-        _cursor_projects: cursor_projects,
+        _cursor_leftovers: cursor_leftovers,
         _workdir: workdir,
     })
 }

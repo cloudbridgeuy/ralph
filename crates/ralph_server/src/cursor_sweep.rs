@@ -1,7 +1,7 @@
 use crate::cursor_owner::{signal_group, TERM_GRACE, TERM_POLL};
 use crate::process_tree::group_table;
-use crate::warn::warn_if_err;
-use ralph_core::cursor_leftovers::socket_project_dir;
+use crate::warn::{warn, warn_if_err};
+use ralph_core::cursor_leftovers::{chats_dir, socket_project_dir};
 use ralph_core::worker::{
     cursor_pass_projects, is_worker_server, lsof_socket_paths, worker_server_groups, ServerRow,
 };
@@ -16,6 +16,11 @@ fn held_sockets(pid: u32) -> Vec<String> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
+        .inspect_err(|error| {
+            warn(format!(
+                "Failed to list the sockets of process {pid}: {error}"
+            ))
+        })
         .map(|output| lsof_socket_paths(&String::from_utf8_lossy(&output.stdout)))
         .unwrap_or_default()
 }
@@ -24,22 +29,30 @@ fn group_running(group: u32) -> bool {
     group_table().iter().any(|row| row.pgid == group)
 }
 
-fn stop_group(group: u32) {
-    signal_group(group, "TERM");
+fn signal_stops(group: u32, signal: &str) -> bool {
+    signal_group(group, signal);
     let deadline = Instant::now() + TERM_GRACE;
     while Instant::now() < deadline && group_running(group) {
         thread::sleep(TERM_POLL);
     }
-    if group_running(group) {
-        signal_group(group, "KILL");
+    !group_running(group)
+}
+
+fn stop_group(group: u32) {
+    if !signal_stops(group, "TERM") && !signal_stops(group, "KILL") {
+        warn(format!(
+            "Failed to stop the cursor worker-server group {group}"
+        ));
     }
 }
 
 pub(crate) fn sweep_worker_server(projects_base: &Path, real_worktree: &Path) -> Vec<u32> {
-    let Some(socket_dir) = socket_project_dir(projects_base, &real_worktree.to_string_lossy())
-    else {
-        return Vec::new();
-    };
+    socket_project_dir(projects_base, &real_worktree.to_string_lossy())
+        .map(|socket_dir| stop_servers(&[socket_dir]))
+        .unwrap_or_default()
+}
+
+fn stop_servers(socket_dirs: &[PathBuf]) -> Vec<u32> {
     let table = group_table();
     let rows: Vec<ServerRow> = table
         .iter()
@@ -51,41 +64,44 @@ pub(crate) fn sweep_worker_server(projects_base: &Path, real_worktree: &Path) ->
             sockets: held_sockets(row.pid),
         })
         .collect();
-    let groups = worker_server_groups(&rows, &table, &socket_dir);
+    let groups: Vec<u32> = socket_dirs
+        .iter()
+        .flat_map(|socket_dir| worker_server_groups(&rows, &table, socket_dir))
+        .collect();
     for group in &groups {
         stop_group(*group);
     }
     groups
 }
 
-pub struct CursorPassProjects {
-    base: PathBuf,
-    real: PathBuf,
-    owned: Vec<PathBuf>,
+pub struct CursorPassLeftovers {
+    projects: Vec<PathBuf>,
+    chats: Option<PathBuf>,
 }
 
-impl CursorPassProjects {
+impl CursorPassLeftovers {
     pub fn claim(home: &Path, workspace: &Path) -> std::io::Result<Self> {
         let real = workspace.canonicalize()?;
-        let owned = cursor_pass_projects(home, workspace, &real)
-            .into_iter()
-            .filter(|dir| !dir.exists())
-            .collect();
+        let chats = chats_dir(&home.join(".cursor/chats"), &real.to_string_lossy());
         Ok(Self {
-            base: home.join(".cursor/projects"),
-            real,
-            owned,
+            projects: cursor_pass_projects(home, workspace, &real)
+                .into_iter()
+                .filter(|dir| !dir.exists())
+                .collect(),
+            chats: Some(chats).filter(|dir| !dir.exists()),
         })
     }
 }
 
-impl Drop for CursorPassProjects {
+impl Drop for CursorPassLeftovers {
     fn drop(&mut self) {
-        if !self.owned.iter().any(|dir| dir.exists()) {
-            return;
-        }
-        sweep_worker_server(&self.base, &self.real);
-        for dir in self.owned.iter().filter(|dir| dir.exists()) {
+        stop_servers(&self.projects);
+        for dir in self
+            .projects
+            .iter()
+            .chain(&self.chats)
+            .filter(|dir| dir.exists())
+        {
             warn_if_err(
                 std::fs::remove_dir_all(dir),
                 "Failed to remove the cursor pass folder",
@@ -97,7 +113,6 @@ impl Drop for CursorPassProjects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::cursor_leftovers::chats_dir;
     use std::fs;
 
     #[test]
@@ -105,13 +120,13 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let workspace = tempfile::tempdir().unwrap();
         let real = workspace.path().canonicalize().unwrap();
-        let claimed = CursorPassProjects::claim(home.path(), workspace.path()).unwrap();
+        let claimed = CursorPassLeftovers::claim(home.path(), workspace.path()).unwrap();
         let owned = cursor_pass_projects(home.path(), workspace.path(), &real);
         let other = home.path().join(".cursor/projects/other");
         for dir in owned.iter().chain([&other]) {
             fs::create_dir_all(dir).unwrap();
         }
-        let late = CursorPassProjects::claim(home.path(), workspace.path()).unwrap();
+        let late = CursorPassLeftovers::claim(home.path(), workspace.path()).unwrap();
         drop(late);
         assert!(owned.iter().all(|dir| dir.exists()));
         drop(claimed);
@@ -127,11 +142,11 @@ mod tests {
         let chats = home.path().join(".cursor/chats");
         let mine = chats_dir(&chats, &real.to_string_lossy());
         let other = chats_dir(&chats, "/p/other");
-        let claimed = CursorPassProjects::claim(home.path(), workspace.path()).unwrap();
+        let claimed = CursorPassLeftovers::claim(home.path(), workspace.path()).unwrap();
         for dir in [&mine, &other] {
             fs::create_dir_all(dir.join("chat")).unwrap();
         }
-        drop(CursorPassProjects::claim(home.path(), workspace.path()).unwrap());
+        drop(CursorPassLeftovers::claim(home.path(), workspace.path()).unwrap());
         assert!(mine.exists());
         drop(claimed);
         assert!(!mine.exists());
@@ -168,7 +183,7 @@ mod tests {
         ) -> Option<i32> {
             let home = tempfile::tempdir_in("/tmp").unwrap();
             let base = home.path().join(".cursor/projects");
-            let claimed = CursorPassProjects::claim(home.path(), workspace).unwrap();
+            let claimed = CursorPassLeftovers::claim(home.path(), workspace).unwrap();
             let socket_dir = socket_project_dir(&base, &spelled.to_string_lossy()).unwrap();
             let mut server = start_server(&socket_dir);
             before_drop(&socket_dir);
