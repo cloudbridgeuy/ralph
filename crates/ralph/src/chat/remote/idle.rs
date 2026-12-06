@@ -122,7 +122,7 @@ pub(super) fn listen(wire: &Mutex<Wire>, alert: &AlertConfig) {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Ended {
+pub(super) enum Ended {
     ServeClosed,
     Failed(String),
 }

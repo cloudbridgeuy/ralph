@@ -978,6 +978,7 @@ mod catch_up;
 mod close;
 mod idle;
 mod permission;
+mod redial;
 mod stage;
 #[cfg(test)]
 mod tests;
