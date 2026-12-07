@@ -16,7 +16,7 @@ use ralph_core::chat_local::CommandRecord;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
-use ralph_core::chat_status::Route;
+use ralph_core::chat_status::{EmptySubmit, Route};
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
@@ -52,6 +52,7 @@ pub(super) struct OpenSession {
     idle: Arc<AtomicBool>,
     pub(super) session: Session,
     pub(super) store: PathBuf,
+    pub(super) empty: EmptySubmit,
     pub(super) sink: Arc<SocketSink>,
     pub(super) gate: Arc<OutputGate>,
     cancel: Mutex<CancelToken>,
@@ -283,7 +284,8 @@ pub(super) fn open_session(
         .chat
         .prompt_files(dirs::home_dir().as_deref());
     let (custom_prompt, warnings) = load_custom_prompt(&files);
-    warnings.iter().for_each(warn);
+    let (empty, warning) = settings.loaded.config.chat.empty_submit_setting();
+    warnings.iter().chain(&warning).for_each(warn);
     let sink = Arc::new(SocketSink::default());
     let emit = session_events(
         key.clone(),
@@ -334,6 +336,7 @@ pub(super) fn open_session(
         idle,
         session,
         store: store_dir.to_path_buf(),
+        empty,
         sink,
         gate,
         cancel: Mutex::new(CancelToken::default()),

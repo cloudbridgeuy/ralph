@@ -918,6 +918,7 @@ mod close;
 mod command;
 mod handle;
 mod idle;
+mod inbox;
 mod local;
 mod permission;
 mod prompt;

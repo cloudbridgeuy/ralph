@@ -5,6 +5,7 @@ use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::command::{command, Caller};
 use super::held::{held_reach, reply_then, reshow};
+use super::inbox::read_inbox;
 use super::open::{attach, open_thread, OpenSession};
 use super::send_it::{run, Shown};
 use super::{drive, step, Host, POISONED};
@@ -47,6 +48,10 @@ pub(super) enum Action {
     Send {
         thread: Option<ThreadRef>,
         text: String,
+    },
+    Inbox {
+        thread: Option<ThreadRef>,
+        line: String,
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
@@ -146,6 +151,22 @@ fn converse(
                             writer,
                         };
                         let (reply, effects) = send(host, &key, &text, &mut wire);
+                        after = effects;
+                        reply
+                    }
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
+            Action::Inbox { thread, line } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => {
+                        let mut wire = Wire {
+                            id,
+                            reader: &mut reader,
+                            writer,
+                        };
+                        let (reply, effects) =
+                            slot(host, &key, |key| read_inbox(host, key, &line, &mut wire));
                         after = effects;
                         reply
                     }
@@ -514,7 +535,7 @@ fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMs
     slot(host, key, |key| run_turn(host, key, text, wire))
 }
 
-fn run_turn(
+pub(super) fn run_turn(
     host: &Host,
     key: &SessionKey,
     text: &str,
@@ -533,7 +554,7 @@ fn run_turn(
     turn_reply(outcome, || ServerMsg::TurnDone)
 }
 
-fn turn_reply(
+pub(super) fn turn_reply(
     outcome: Result<TurnOutcome, Box<dyn Error>>,
     ended: impl FnOnce() -> ServerMsg,
 ) -> Result<ServerMsg, String> {
@@ -548,6 +569,7 @@ fn closes_on_error(action: &Action) -> bool {
     !matches!(
         action,
         Action::Send { .. }
+            | Action::Inbox { .. }
             | Action::Cancel(_)
             | Action::Status(_)
             | Action::Store(_)
@@ -684,7 +706,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             }),
             Err(e) => Action::Refuse(e.to_string()),
         },
-        Ok(ClientMsg::Inbox { .. }) => Action::Refuse("the inbox is not served".to_string()),
+        Ok(ClientMsg::Inbox { thread, line }) => Action::Inbox { thread, line },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }

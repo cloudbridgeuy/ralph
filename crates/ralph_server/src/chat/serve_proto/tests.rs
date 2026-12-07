@@ -577,9 +577,9 @@ fn hello_with_another_version_is_an_error_naming_both() {
 
 #[test]
 fn another_version_is_refused_even_with_an_unknown_body() {
-    let line = r#"{"v":8,"id":1,"body":{"type":"from_the_future"}}"#;
+    let line = r#"{"v":9,"id":1,"body":{"type":"from_the_future"}}"#;
     let error = decode_frame::<ClientMsg>(line).unwrap_err();
-    assert!(error.contains('7'), "{error}");
+    assert!(error.contains('8'), "{error}");
 }
 
 #[test]

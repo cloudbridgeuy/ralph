@@ -71,7 +71,7 @@ pub fn runs(route: &Route) -> Runs {
             | SendItCommand::Templates => Runs::OwnFrame,
             SendItCommand::Propose(_) | SendItCommand::Edit | SendItCommand::Go => Runs::Turn,
         },
-        Route::Send(_) => Runs::Turn,
+        Route::Send(_) | Route::ReadInbox(_) => Runs::Turn,
         Route::Switch { parsed: Err(_), .. }
         | Route::CloseThread { parsed: Err(_), .. }
         | Route::Answer(Err(_))
@@ -81,7 +81,7 @@ pub fn runs(route: &Route) -> Runs {
         | Route::Rerender(_)
         | Route::Help
         | Route::Ignore => Runs::Client,
-        Route::ReadInbox(_) | Route::Hold(_) | Route::Nudge(_) => Runs::Refused,
+        Route::Hold(_) | Route::Nudge(_) => Runs::Refused,
     }
 }
 
