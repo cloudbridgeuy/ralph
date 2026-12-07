@@ -11,6 +11,20 @@ pub(super) struct Recording {
     sent: String,
     log: Mutex<TurnLog<Arc<ServerMsg>>>,
     grown: Condvar,
+    watchers: Mutex<Vec<(u64, Writer)>>,
+}
+
+struct Watcher<'a> {
+    recording: &'a Recording,
+    writer: &'a Writer,
+}
+
+impl Drop for Watcher<'_> {
+    fn drop(&mut self) {
+        self.recording
+            .watchers()
+            .retain(|(_, writer)| !Arc::ptr_eq(writer, self.writer));
+    }
 }
 
 impl Recording {
@@ -19,6 +33,7 @@ impl Recording {
             sent: sent.to_string(),
             log: Mutex::new(TurnLog::new(request)),
             grown: Condvar::new(),
+            watchers: Mutex::new(Vec::new()),
         }
     }
 
@@ -26,6 +41,29 @@ impl Recording {
         self.log
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn watchers(&self) -> MutexGuard<'_, Vec<(u64, Writer)>> {
+        self.watchers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn join<'a>(&'a self, id: u64, writer: &'a Writer) -> Watcher<'a> {
+        self.watchers().push((id, Arc::clone(writer)));
+        Watcher {
+            recording: self,
+            writer,
+        }
+    }
+
+    pub(super) fn ask(&self, frame: &ServerMsg) -> bool {
+        let watchers = self.watchers().clone();
+        watchers
+            .iter()
+            .filter(|(id, writer)| write_frame(writer, *id, frame).is_ok())
+            .count()
+            > 0
     }
 
     pub(super) fn plays_for(&self, wanted: Option<u64>) -> bool {
@@ -54,12 +92,18 @@ impl Recording {
             .page(cursor)
     }
 
-    fn play(&self, id: u64, writer: &Writer) -> io::Result<ServerMsg> {
+    fn play(
+        &self,
+        id: u64,
+        writer: &Writer,
+        held: impl FnOnce() -> Vec<ServerMsg>,
+    ) -> io::Result<ServerMsg> {
+        let _watcher = self.join(id, writer);
         let sent = self.sent.clone();
         write_frame(writer, id, &ServerMsg::Watching { sent })?;
-        let mut cursor = 0;
+        let mut page = self.log().page(0);
+        let mut held = Some(held);
         loop {
-            let page = self.next_page(cursor);
             if page.cut {
                 let text = CUT.to_string();
                 write_frame(writer, id, &ServerMsg::Notice { text })?;
@@ -67,11 +111,14 @@ impl Recording {
             for frame in &page.frames {
                 write_frame(writer, id, frame)?;
             }
+            for ask in held.take().map(|held| held()).unwrap_or_default() {
+                write_frame(writer, id, &ask)?;
+            }
             if let Some(end) = page.end {
                 self.log().mark_played();
                 return Ok(ServerMsg::clone(&end));
             }
-            cursor = page.next;
+            page = self.next_page(page.next);
         }
     }
 }
@@ -81,10 +128,10 @@ pub(super) fn watch(
     wanted: Option<u64>,
     id: u64,
     writer: &Writer,
-    _held: impl FnOnce() -> Vec<ServerMsg>,
+    held: impl FnOnce() -> Vec<ServerMsg>,
 ) -> io::Result<ServerMsg> {
     match sink.playing(wanted) {
-        Some(recording) => recording.play(id, writer),
+        Some(recording) => recording.play(id, writer, held),
         None => Ok(ServerMsg::Done {
             message: String::new(),
         }),

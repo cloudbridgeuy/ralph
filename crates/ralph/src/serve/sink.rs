@@ -109,7 +109,11 @@ impl SocketSink {
     }
 
     pub(super) fn ask(&self, frame: &ServerMsg) -> bool {
-        self.send(frame)
+        let sent = self.send(frame);
+        let watched = self
+            .recording()
+            .is_some_and(|recording| recording.ask(frame));
+        sent || watched
     }
 
     pub(super) fn send(&self, msg: &ServerMsg) -> bool {
