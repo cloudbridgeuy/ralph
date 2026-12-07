@@ -886,5 +886,7 @@ fn an_inbox_request_runs_only_an_inbox_line() {
     assert_eq!(fixture.read("turns.log"), "");
 }
 
+#[path = "serve_connect/editing.rs"]
+mod editing;
 #[path = "serve_connect/hold.rs"]
 mod hold;
