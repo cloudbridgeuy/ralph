@@ -327,7 +327,11 @@ fn a_serve_stop_mid_turn_is_an_error_for_a_send_and_for_a_proposal() {
 
 #[test]
 fn a_turn_that_did_not_exit_keeps_its_own_end() {
-    for outcome in [TurnOutcome::Replied, TurnOutcome::Unanswered] {
+    for outcome in [
+        TurnOutcome::Replied,
+        TurnOutcome::Denied,
+        TurnOutcome::Unanswered,
+    ] {
         assert!(matches!(
             turn_reply(Ok(outcome), || ServerMsg::TurnDone),
             Ok(ServerMsg::TurnDone)

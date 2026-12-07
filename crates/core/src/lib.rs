@@ -20,6 +20,7 @@ pub mod chat_cell_stream;
 pub mod chat_close;
 pub mod chat_command;
 pub mod chat_cut_off;
+pub mod chat_denied;
 pub mod chat_direct;
 pub mod chat_draft;
 pub mod chat_edit_mode;

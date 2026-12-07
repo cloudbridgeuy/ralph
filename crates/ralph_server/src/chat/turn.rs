@@ -21,11 +21,12 @@ use ralph_core::chat::{
     turn_system_prompt, CustomPrompt, ReplyImages, ResetLimits, VIEW_LINES,
 };
 use ralph_core::chat_cut_off::{CutTurn, Leftover};
+use ralph_core::chat_denied::{Denials, Denied};
 use ralph_core::chat_input::{turn_end, TurnEnd, TurnSignals};
 use ralph_core::chat_local::{turn_texts, unseen_lines};
 use ralph_core::chat_memory::{
     carry_metadata, reply_entries, resolve_scope, scope_label, split_view, subagent_records,
-    trigger_entries, turn_row, usage_record, view_line_ids, view_stats, CallSite, Trigger,
+    trigger_entries, turn_row, usage_record, view_line_ids, view_stats, CallSite, Role, Trigger,
     TurnTiming, ViewSplit,
 };
 use ralph_core::chat_process::{turn_cost, ResetReason};
@@ -88,6 +89,7 @@ fn spawn_tag(exe: Option<&Path>, store: &Path, run: &str) -> io::Result<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnOutcome {
     Replied,
+    Denied,
     Unanswered,
     Exit,
 }
@@ -106,7 +108,9 @@ fn left_behind(
 ) -> Leftover {
     match outcome {
         Ok(TurnOutcome::Exit) => Leftover::Known(cut),
-        Ok(TurnOutcome::Replied | TurnOutcome::Unanswered) | Err(_) => Leftover::None,
+        Ok(TurnOutcome::Replied | TurnOutcome::Denied | TurnOutcome::Unanswered) | Err(_) => {
+            Leftover::None
+        }
     }
 }
 
@@ -158,6 +162,25 @@ fn turn_reply(result: &StreamingSubprocessResult) -> Result<String, NoReply> {
     extract_response_text(&result.stream_result.output_blocks).ok_or(NoReply::NoText {
         unreadable_lines: result.stream_result.unreadable_lines,
     })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Reply {
+    Text(String),
+    Denied(Denials),
+}
+
+impl Reply {
+    fn rows(&self) -> Vec<(Role, String)> {
+        match self {
+            Self::Text(text) => reply_entries(text),
+            Self::Denied(_) => Vec::new(),
+        }
+    }
+}
+
+fn settled_reply(reply: Result<String, NoReply>, _denied: Vec<Denied>) -> Result<Reply, NoReply> {
+    reply.map(Reply::Text)
 }
 
 /// Clears the in-flight turn marker on every exit path (reply, cancel, error).

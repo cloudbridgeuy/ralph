@@ -413,6 +413,17 @@ mod tests {
     }
 
     #[test]
+    fn a_denied_turn_sends_the_queue() {
+        assert_eq!(
+            decide(TurnOutcome::Denied, queue(&["a", "b"])),
+            Decision::Send {
+                text: "a\n\nb".to_string(),
+                rest: Vec::new()
+            }
+        );
+    }
+
+    #[test]
     fn replied_turn_sends_merged_entries() {
         assert_eq!(
             decide(TurnOutcome::Replied, queue(&["a", "b"])),

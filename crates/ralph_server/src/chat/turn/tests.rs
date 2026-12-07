@@ -385,6 +385,87 @@ fn a_turn_with_no_reply_text_names_the_unreadable_lines() {
     );
 }
 
+fn denied() -> Vec<Denied> {
+    vec![Denied {
+        tool: "\"write_file\"".to_string(),
+        summary: "\"File no.txt\"".to_string(),
+    }]
+}
+
+fn after_a_deny(result: &StreamingSubprocessResult) -> Result<Reply, NoReply> {
+    settled_reply(turn_reply(result), denied())
+}
+
+#[test]
+fn a_denied_turn_with_no_text_is_not_a_failure() {
+    for stop_reason in ["end_turn", "cancelled", "refusal"] {
+        let mut result = finished(None, None);
+        result.stream_result.costs.terminal_reason = Some(stop_reason.to_string());
+        assert!(
+            matches!(after_a_deny(&result), Ok(Reply::Denied(_))),
+            "{stop_reason}"
+        );
+    }
+}
+
+#[test]
+fn a_denied_turn_is_timed_ok() {
+    assert!(turn_ok(&Ok(TurnOutcome::Denied)));
+}
+
+#[test]
+fn a_denied_turn_logs_a_notice_and_no_reply() {
+    let rows = Denials::new(denied()).map(|denials| Reply::Denied(denials).rows());
+    assert_eq!(
+        rows,
+        Some(vec![(
+            Role::User,
+            "[ralph] Denied by the person: \"write_file\" \"File no.txt\". The turn ended with no reply."
+                .to_string()
+        )])
+    );
+}
+
+#[test]
+fn an_empty_reply_without_a_deny_still_fails() {
+    assert_eq!(
+        settled_reply(turn_reply(&finished(None, None)), Vec::new()),
+        Err(NoReply::NoText {
+            unreadable_lines: 0
+        })
+    );
+}
+
+#[test]
+fn a_deny_does_not_hide_a_failed_exit_or_full_context() {
+    let mut failed = finished(None, None);
+    failed.exit_code = 7;
+    assert_eq!(
+        after_a_deny(&failed).map_err(|none| none.message()),
+        Err("chat turn failed (exit 7)".to_string())
+    );
+    let mut full = finished(None, None);
+    full.stream_result.costs.terminal_reason = Some("blocking_limit".to_string());
+    assert_eq!(after_a_deny(&full), Err(NoReply::ContextFull));
+}
+
+#[test]
+fn a_deny_with_unreadable_lines_still_fails() {
+    let mut result = finished(None, None);
+    result.stream_result.unreadable_lines = 2;
+    assert_eq!(
+        after_a_deny(&result),
+        Err(NoReply::NoText {
+            unreadable_lines: 2
+        })
+    );
+}
+
+#[test]
+fn a_denied_turn_restores_no_draft() {
+    assert_eq!(draft_after(TurnOutcome::Denied, "hi".into()), None);
+}
+
 fn replying(exit_code: i32, terminal_reason: Option<&str>) -> StreamingSubprocessResult {
     let mut result = finished(None, None);
     result.exit_code = exit_code;

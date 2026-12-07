@@ -1,4 +1,5 @@
 use crate::config::confirm_answer;
+use ralph_core::chat_denied::Denied;
 use ralph_core::worker::{
     answer_hint, blocked_notice, permission_response, BlockedContent, Choice, Classes,
     ClaudePermission, Grants, ALLOW_ONCE,
@@ -63,6 +64,7 @@ struct GateState {
     held: Held,
     listening: bool,
     permissions: Vec<PendingPermission>,
+    denied: Vec<Denied>,
     grants: Grants,
     notify: Notify,
 }
@@ -261,6 +263,10 @@ impl OutputGate {
             .iter()
             .position(|p| state.listening && p.answer.is_none())?;
         Some(apply(state, index, choice))
+    }
+
+    pub fn take_denied(&self) -> Vec<Denied> {
+        std::mem::take(&mut self.lock().denied)
     }
 
     pub(crate) fn take_answer(&self, deny: bool) -> Option<(ClaudePermission, Choice)> {
@@ -528,6 +534,57 @@ mod tests {
         let reply: serde_json::Value =
             serde_json::from_str(&gate.permission_reply(false).unwrap()).unwrap();
         assert_eq!(reply["response"]["response"]["behavior"], "deny");
+    }
+
+    fn asking_gate(summary: &str) -> OutputGate {
+        let gate = OutputGate::new();
+        gate.listen(true);
+        gate.pause();
+        let mut ask = ask("r", serde_json::json!({"allowWrites":true}));
+        ask.content.summary = summary.to_string();
+        assert!(gate.request_permission(ask, Classes::default()));
+        gate
+    }
+
+    fn denied(summary: &str) -> Denied {
+        Denied {
+            tool: "\"mcp__mcptools__execute\"".to_string(),
+            summary: summary.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_persons_deny_is_remembered_once() {
+        let gate = asking_gate("one");
+        assert!(gate.answer_oldest(Choice::Deny).is_some());
+        assert_eq!(gate.take_denied(), [denied("\"one\"")]);
+        assert_eq!(gate.take_denied(), []);
+    }
+
+    #[test]
+    fn a_deny_by_token_is_remembered() {
+        let gate = asking_gate("a\nb");
+        let token = gate.lock().permissions[0].shown.request_id.clone();
+        assert!(answered(gate.answer_permission(&token, "deny")));
+        assert_eq!(gate.take_denied(), [denied("\"a\\nb\"")]);
+    }
+
+    #[test]
+    fn an_auto_deny_is_not_remembered() {
+        let left = asking_gate("one");
+        left.listen(false);
+        assert!(left
+            .take_answer(false)
+            .is_some_and(|(_, choice)| choice == Choice::Deny));
+        assert_eq!(left.take_denied(), []);
+        let cancelled = asking_gate("one");
+        assert!(cancelled
+            .take_answer(true)
+            .is_some_and(|(_, choice)| choice == Choice::Deny));
+        assert_eq!(cancelled.take_denied(), []);
+        let allowed = asking_gate("one");
+        assert!(allowed.answer_oldest(Choice::AllowOnce).is_some());
+        assert_eq!(allowed.take_denied(), []);
     }
 
     #[test]
