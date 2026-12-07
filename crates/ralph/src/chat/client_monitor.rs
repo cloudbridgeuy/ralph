@@ -39,12 +39,10 @@ pub(super) fn client_sink(
             }
             let terminal = monitor.terminal_report(unread).state;
             let fresh: Vec<&Report> = fresh.iter().collect();
-            if let Some(alert) =
-                inbox_alert(&fresh, inbox_alert::focus(), terminal, &alert, &|id| {
-                    let main = config_root(&monitor.store_dir);
-                    label_in(&thread_dir(&main, id), id)
-                })
-            {
+            if let Some(alert) = inbox_alert(&fresh, terminal, &alert, &|id| {
+                let main = config_root(&monitor.store_dir);
+                label_in(&thread_dir(&main, id), id)
+            }) {
                 inbox_alert::deliver(&alert);
             }
         }
