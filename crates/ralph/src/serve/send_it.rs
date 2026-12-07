@@ -1,13 +1,14 @@
 use super::ask::{ask_proposed, asks_after, Wire};
+use super::hold::wait_for;
 use super::inbox::{take_reports, Taken};
 use super::open::OpenSession;
-use crate::chat::hold::{check_inbox, Held};
+use crate::chat::hold::Held;
 use crate::chat::send_it::{
     brief_unread, dispatch_at, held_item, off_at, tick, took_over_at, worker_exited_at, Active,
     Driven, Show,
 };
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat_hold::{HoldCheck, HoldFilter};
+use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::{Ended, Ticked, Trust};
@@ -20,16 +21,11 @@ use ralph_server::chat::send_it::{Screen, SendIt};
 use ralph_server::chat::serve_proto::ServerMsg;
 use ralph_server::chat::session::{At, PeerUid, Reply};
 use ralph_server::chat::turn::TurnOutcome;
-use ralph_server::warn::warn;
 use std::collections::HashSet;
-use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
 
 const RUN_ENDED: &str = "The send-it run ended.";
-const HOLD_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Default)]
 pub(super) struct RunControl {
@@ -58,23 +54,6 @@ fn off_stop(
     control
         .is_off()
         .then(|| off_at(send_it, monitor, active, show))
-}
-
-fn wait_held(
-    control: &RunControl,
-    mut check: impl FnMut() -> io::Result<HoldCheck>,
-    mut pause: impl FnMut(),
-) -> io::Result<Held> {
-    loop {
-        if control.cancel.is_cancelled() {
-            return Ok(Held::Left);
-        }
-        match check()? {
-            HoldCheck::Item(id) => return Ok(Held::Item(id)),
-            HoldCheck::Ended => return Ok(Held::Ended),
-            HoldCheck::Wait => pause(),
-        }
-    }
 }
 
 fn leave_hold(
@@ -286,24 +265,7 @@ impl RunHost for Live<'_, '_> {
     fn hold(&mut self, active: Active, filter: HoldFilter) -> Driven {
         let open = self.open;
         let monitor = &open.session.core;
-        monitor.set_hold(Some(filter.clone()));
-        open.set_idle(true);
-        let waited = wait_held(
-            &self.control,
-            || {
-                monitor.refresh(false);
-                let mut status = monitor.status();
-                status.hold = Some(filter.clone());
-                check_inbox(monitor, &filter, &status)
-            },
-            || thread::sleep(HOLD_POLL),
-        );
-        open.set_idle(false);
-        monitor.set_hold(None);
-        let held = waited.unwrap_or_else(|error| {
-            warn(format!("/hold cannot read the inbox ledger: {error}"));
-            Held::Left
-        });
+        let held = wait_for(open, &filter, || self.control.cancel.is_cancelled());
         let send_it = &open.session.send_it;
         if let Some(driven) = off_stop(send_it, monitor, &self.control, &active, self.show) {
             return driven;
@@ -341,9 +303,9 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::hold::Held;
     use crate::chat::send_it::tests::held::monitor;
     use crate::chat::send_it::tests::shared;
+    use crate::serve::hold::wait_held;
     use crate::serve::open::typed_call;
     use crate::serve::sink::SocketSink;
     use ralph_core::chat_hold::HoldCheck;
@@ -672,7 +634,8 @@ mod tests {
         let active = running(&send_it);
         let control = RunControl::default();
         control.cancel.cancel();
-        let held = wait_held(&control, || Ok(HoldCheck::Wait), || {}).unwrap();
+        let stop = || control.cancel.is_cancelled();
+        let held = wait_held(stop, || Ok(HoldCheck::Wait), || {}).unwrap();
         assert_eq!(held, Held::Left);
         let driven = leave_hold(
             &send_it,
@@ -687,11 +650,10 @@ mod tests {
 
     #[test]
     fn a_hold_waits_until_the_inbox_has_an_item() {
-        let control = RunControl::default();
         let checks = RefCell::new(vec![HoldCheck::Item(InboxId::FIRST), HoldCheck::Wait]);
         let pauses = Cell::new(0);
         let held = wait_held(
-            &control,
+            || false,
             || Ok(checks.borrow_mut().pop().unwrap()),
             || pauses.set(pauses.get() + 1),
         )

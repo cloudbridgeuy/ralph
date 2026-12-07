@@ -1,7 +1,9 @@
-use super::ask::{ask_proposed, asks_after, Wire};
-use super::connection::{run_turn, turn_reply};
+use super::ask::Wire;
+use super::connection::run_turn;
 use super::open::OpenSession;
+use super::turn_end::finish;
 use super::Host;
+use ralph_core::cancel::CancelToken;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_runs::not_served;
@@ -55,7 +57,7 @@ pub(super) fn read_inbox(
     match route_input(line, unread, &open.empty, &BTreeSet::new()) {
         Route::ReadInbox(selection) => {
             open.sink.bind(wire.id, Arc::clone(wire.writer));
-            let reply = read_selection(&open, selection, wire);
+            let reply = read_selection(&open, selection, &open.begin_ask(), wire);
             open.sink.unbind();
             reply
         }
@@ -65,9 +67,10 @@ pub(super) fn read_inbox(
     }
 }
 
-fn read_selection(
+pub(super) fn read_selection(
     open: &OpenSession,
     selection: Selection,
+    cancel: &CancelToken,
     wire: &mut Wire,
 ) -> Result<ServerMsg, String> {
     let taken = take_reports(&open.session, selection).map_err(|e| e.to_string())?;
@@ -81,9 +84,5 @@ fn read_selection(
         logged: &unread.logged,
         sent: &unread.message,
     };
-    let outcome = open.turn_call(&call, &open.begin_ask());
-    if asks_after(&outcome) {
-        ask_proposed(open, wire);
-    }
-    turn_reply(outcome, || ServerMsg::TurnDone)
+    finish(open, open.turn_call(&call, cancel), wire)
 }

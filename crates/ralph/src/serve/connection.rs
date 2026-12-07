@@ -5,9 +5,11 @@ use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::command::{command, Caller};
 use super::held::{held_reach, reply_then, reshow};
+use super::hold::hold;
 use super::inbox::read_inbox;
 use super::open::{attach, open_thread, OpenSession};
 use super::send_it::{run, Shown};
+use super::turn_end::finish;
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::{label_in, thread_dir, thread_workers};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
@@ -52,6 +54,7 @@ pub(super) enum Action {
     Inbox {
         thread: Option<ThreadRef>,
         line: String,
+        holds: bool,
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
@@ -157,7 +160,12 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::Inbox { thread, line } => {
+            Action::Inbox {
+                thread,
+                line,
+                holds,
+            } => {
+                let read = if holds { hold } else { read_inbox };
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                     Ok(key) => {
                         let mut wire = Wire {
@@ -166,7 +174,7 @@ fn converse(
                             writer,
                         };
                         let (reply, effects) =
-                            slot(host, &key, |key| read_inbox(host, key, &line, &mut wire));
+                            slot(host, &key, |key| read(host, key, &line, &mut wire));
                         after = effects;
                         reply
                     }
@@ -546,12 +554,9 @@ pub(super) fn run_turn(
         .get(key)
         .ok_or_else(|| format!("{key} is not open"))?;
     open.sink.bind(wire.id, Arc::clone(wire.writer));
-    let outcome = open.turn(text);
-    if asks_after(&outcome) {
-        ask_proposed(&open, wire);
-    }
+    let reply = finish(&open, open.turn(text), wire);
     open.sink.unbind();
-    turn_reply(outcome, || ServerMsg::TurnDone)
+    reply
 }
 
 pub(super) fn turn_reply(
@@ -706,7 +711,16 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             }),
             Err(e) => Action::Refuse(e.to_string()),
         },
-        Ok(ClientMsg::Inbox { thread, line }) => Action::Inbox { thread, line },
+        Ok(ClientMsg::Inbox { thread, line }) => Action::Inbox {
+            thread,
+            line,
+            holds: false,
+        },
+        Ok(ClientMsg::Hold { thread, line }) => Action::Inbox {
+            thread,
+            line,
+            holds: true,
+        },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }

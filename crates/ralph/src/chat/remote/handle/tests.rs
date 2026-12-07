@@ -1,3 +1,4 @@
+use super::super::hold::converse;
 use super::super::idle::{lock, Wire};
 use super::super::tests::pair_session;
 use super::super::Loss;
@@ -256,10 +257,72 @@ fn the_commands_of_the_client_ask_serve_only_for_the_store() {
     }
 }
 
+const HOLD: [&str; 4] = ["/hold", " /hold a", "/hold a b", "/hold on, check it"];
+
 #[test]
-fn a_hold_on_two_workers_over_connect_is_not_sent_to_the_model() {
-    let lines = ["/hold a b", " /hold  a  b  c", "/hold a", "/hold"];
-    assert_eq!(lines_that_send(&lines), Vec::<&str>::new());
+fn a_hold_line_is_never_sent_as_a_message() {
+    for line in HOLD {
+        let (session, server) = pair_session(Duration::from_secs(5));
+        *session.attached.borrow_mut() = Some(fix());
+        let request = ClientMsg::Hold {
+            thread: Some(fix()),
+            line: line.into(),
+        };
+        let typed = typed_on((session, server), &[ServerMsg::TurnDone], line, None);
+        assert_eq!(typed.sent, [request], "{line:?}");
+    }
+}
+
+fn conversed(mut replies: Vec<ServerMsg>, line: &str) -> (Option<String>, Vec<ClientMsg>) {
+    let (session, mut server) = pair_session(Duration::from_secs(5));
+    replies.push(ServerMsg::TurnDone);
+    for msg in &replies {
+        server.write_all(encode_frame(1, msg).as_bytes()).unwrap();
+    }
+    assert!(converse(&session, line.to_string()).is_ok());
+    let draft = session.prefill.take();
+    drop(session);
+    let mut frames = String::new();
+    server.read_to_string(&mut frames).unwrap();
+    let sent = frames
+        .lines()
+        .map(|frame| decode_frame::<ClientMsg>(frame).unwrap().body)
+        .collect();
+    (draft, sent)
+}
+
+#[test]
+fn a_suggested_hold_starts_by_itself_only_when_serve_asks_for_it() {
+    let line = "/hold w1".to_string();
+    let auto = ServerMsg::Hold { line: line.clone() };
+    let hold = ClientMsg::Hold {
+        thread: None,
+        line: line.clone(),
+    };
+    let (_, sent) = conversed(vec![auto, ServerMsg::TurnDone], "hello");
+    assert_eq!(sent[1..], [hold]);
+    let (filled, sent) = conversed(vec![ServerMsg::Prefill { line: line.clone() }], "hello");
+    assert_eq!((filled, sent.len()), (Some(line), 1));
+}
+
+#[test]
+fn a_cancelled_message_comes_back_as_the_draft() {
+    let (draft, _) = conversed(vec![ServerMsg::Unanswered], "fix the bug");
+    assert_eq!(draft.as_deref(), Some("fix the bug"));
+    assert_eq!(conversed(vec![], "fix the bug").0, None);
+    assert_eq!(conversed(vec![ServerMsg::Unanswered], "/inbox").0, None);
+}
+
+#[test]
+fn a_suggested_hold_is_dropped_with_the_connection() {
+    let (session, mut server) = pair_session(Duration::from_secs(5));
+    let auto = ServerMsg::Hold {
+        line: "/hold w1".into(),
+    };
+    server.write_all(encode_frame(1, &auto).as_bytes()).unwrap();
+    server.shutdown(Shutdown::Write).unwrap();
+    assert!(unattended(&session, "hello").is_err());
+    assert_eq!(session.auto_hold.take(), None);
 }
 
 #[test]
@@ -429,8 +492,8 @@ fn an_inbox_line_is_sent_as_typed_for_the_attached_thread() {
 }
 
 #[test]
-fn an_inbox_request_is_never_sent_again_after_a_lost_connection() {
-    for line in INBOX {
+fn an_inbox_request_or_a_hold_is_never_sent_again_after_a_lost_connection() {
+    for line in INBOX.into_iter().chain(HOLD) {
         let returning = ended_session();
         *returning.attached.borrow_mut() = Some(fix());
         lock(&returning.stream).thread_unsure = true;
@@ -456,9 +519,9 @@ fn an_inbox_request_is_never_sent_again_after_a_lost_connection() {
 }
 
 #[test]
-fn an_inbox_request_for_a_lost_thread_does_not_read_mains_inbox() {
+fn an_inbox_request_or_a_hold_for_a_lost_thread_does_not_reach_main() {
     let side = ThreadRef::parse("side").unwrap();
-    for line in INBOX {
+    for line in INBOX.into_iter().chain(HOLD) {
         assert_eq!(
             typed_after_a_fallback(line).sent,
             [

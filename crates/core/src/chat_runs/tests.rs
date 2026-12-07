@@ -89,7 +89,7 @@ fn every_route_says_where_it_runs() {
         "/rerender",
         "/help",
     ];
-    let refused = ["/hold", "/nudge", "/nudge w1"];
+    let refused = ["/nudge", "/nudge w1"];
     assert_eq!(misplaced(&command, Runs::Command), []);
     assert_eq!(misplaced(&own_frame, Runs::OwnFrame), []);
     assert_eq!(misplaced(&turn, Runs::Turn), []);
@@ -97,6 +97,6 @@ fn every_route_says_where_it_runs() {
     assert_eq!(misplaced(&refused, Runs::Refused), []);
     assert_eq!(
         runs(&Route::Hold(HoldFilter::Source("w1".into()))),
-        Runs::Refused
+        Runs::Turn
     );
 }

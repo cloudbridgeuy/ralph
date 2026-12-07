@@ -17,12 +17,13 @@ use ralph_core::chat_thread_cmd::{drop_question, merge_question, ThreadOp};
 use ralph_core::serve_close::Consent;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::TurnCall;
-use ralph_server::chat::turn::TurnOutcome;
+use ralph_server::chat::serve_proto::ClientMsg;
+use ralph_server::chat::turn::{draft_after, TurnOutcome};
 use std::collections::BTreeSet;
 use std::error::Error;
 
-fn send(remote: &RemoteSession, text: &str) -> Result<Flow, Box<dyn Error>> {
-    let text = match remote.prepare(text) {
+fn send(remote: &RemoteSession, typed: &str) -> Result<Flow, Box<dyn Error>> {
+    let text = match remote.prepare(typed) {
         Ok(text) => text,
         Err(stopped) => return Ok(stopped),
     };
@@ -37,6 +38,9 @@ fn send(remote: &RemoteSession, text: &str) -> Result<Flow, Box<dyn Error>> {
         run(&cancel);
         Queue::default()
     })?;
+    if let Some(draft) = draft_after(outcome, typed.to_string()) {
+        remote.prefill.replace(Some(draft));
+    }
     Ok(if outcome == TurnOutcome::Exit {
         Flow::Exit
     } else {
@@ -48,18 +52,10 @@ fn send(remote: &RemoteSession, text: &str) -> Result<Flow, Box<dyn Error>> {
 enum Gate {
     Open,
     Ask(String),
-    NotServed,
 }
 
-fn holds_several(line: &str) -> bool {
-    Command::Hold
-        .args(line.trim())
-        .is_some_and(|args| args.split_whitespace().nth(1).is_some())
-}
-
-fn gate(route: &Route, line: &str) -> Gate {
+fn gate(route: &Route) -> Gate {
     match route {
-        Route::Send(_) if holds_several(line) => Gate::NotServed,
         Route::ThreadOp { op: Ok(op), .. } => match op {
             ThreadOp::Drop(name) => Gate::Ask(drop_question(&name.to_label())),
             ThreadOp::Merge { name, view: false } => Gate::Ask(merge_question(&name.to_label())),
@@ -84,7 +80,8 @@ fn handle_line(
     ask: &mut dyn Ask,
 ) -> Result<Flow, Box<dyn Error>> {
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
-    let reads_inbox = matches!(route, Route::ReadInbox(_) | Route::Ignore);
+    let holds = Command::Hold.args(line.trim()).is_some();
+    let reads_inbox = holds || matches!(route, Route::ReadInbox(_) | Route::Ignore);
     let settled = remote.settle_redial().map_err(|error| match reads_inbox {
         true => unanswered(error),
         false => error,
@@ -98,21 +95,21 @@ fn handle_line(
         None => return Ok(Flow::Exit),
     }
     if reads_inbox {
-        return remote.read_inbox(line);
+        let (thread, line) = (remote.attached.borrow().clone(), line.to_string());
+        return remote.report_turn(match holds {
+            true => ClientMsg::Hold { thread, line },
+            false => ClientMsg::Inbox { thread, line },
+        });
     }
     if let Some(usage) = malformed(&route) {
         println!("{usage}");
         return Ok(Flow::Continue);
     }
-    let consent = match gate(&route, line) {
+    let consent = match gate(&route) {
         Gate::Open => Consent::No,
         Gate::Ask(question) if consents(ask, &question) => Consent::Yes,
         Gate::Ask(_) => {
             println!("cancelled, nothing sent");
-            return Ok(Flow::Continue);
-        }
-        Gate::NotServed => {
-            println!("{}", not_served(line));
             return Ok(Flow::Continue);
         }
     };

@@ -66,6 +66,10 @@ fn server_messages() -> Vec<ServerMsg> {
             event: TurnEvent::Idle,
         },
         ServerMsg::TurnDone,
+        ServerMsg::Unanswered,
+        ServerMsg::Hold {
+            line: "/hold w1".into(),
+        },
         ServerMsg::Done {
             message: "ok".into(),
         },
@@ -149,7 +153,7 @@ fn blocked_frames_carry_the_label_and_keep_the_id() {
 #[test]
 fn a_blocked_frame_without_a_label_still_parses() {
     let line =
-        r#"{"v":8,"id":0,"body":{"type":"blocked","thread":"t4","worker":"w1","content":null}}"#;
+        r#"{"v":9,"id":0,"body":{"type":"blocked","thread":"t4","worker":"w1","content":null}}"#;
     let frame = decode_frame::<ServerMsg>(line).unwrap();
     assert!(matches!(
         frame.body,
@@ -328,6 +332,10 @@ fn client_messages() -> Vec<ClientMsg> {
             thread: Some(tref("side")),
             line: "/inbox 2".into(),
         },
+        ClientMsg::Hold {
+            thread: None,
+            line: "/hold w1".into(),
+        },
         ClientMsg::Shutdown,
         ClientMsg::Standing,
     ]
@@ -381,7 +389,7 @@ fn status_frame_reports_sorted_blocked_workers_and_unread() {
     let line = encode_frame(5, &status_frame(&status, 3));
     assert_eq!(
         line.trim_end(),
-        r#"{"v":8,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0}}"#
+        r#"{"v":9,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0}}"#
     );
 }
 
@@ -406,13 +414,13 @@ fn a_cancel_travels_under_the_cancel_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":8,"id":4,"body":{"type":"cancel","thread":"side"}}"#
+        r#"{"v":9,"id":4,"body":{"type":"cancel","thread":"side"}}"#
     );
 }
 
 #[test]
 fn a_question_and_its_reply_survive_the_wire() {
-    let ask = r#"{"v":8,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
+    let ask = r#"{"v":9,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
     let decoded = decode_frame::<ServerMsg>(ask).unwrap();
     let ServerMsg::Ask {
         ask: AskKind::Line { prompt },
@@ -433,7 +441,7 @@ fn a_question_and_its_reply_survive_the_wire() {
         );
         assert_eq!(
             line.trim_end(),
-            format!(r#"{{"v":8,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
+            format!(r#"{{"v":9,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
         );
         let back = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
         assert_eq!(back.body, ClientMsg::Reply { answer: reply });
@@ -446,7 +454,7 @@ fn a_question_and_its_reply_survive_the_wire() {
     );
     assert_eq!(
         notice.trim_end(),
-        r#"{"v":8,"id":5,"body":{"type":"notice","text":"armed"}}"#
+        r#"{"v":9,"id":5,"body":{"type":"notice","text":"armed"}}"#
     );
 }
 
@@ -460,16 +468,16 @@ fn a_turn_event_travels_under_the_turn_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":8,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
+        r#"{"v":9,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
     );
 }
 
 #[test]
 fn a_close_ask_survives_the_wire() {
-    let ask = r#"{"v":8,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
+    let ask = r#"{"v":9,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
     let decoded = decode_frame::<ServerMsg>(ask).unwrap();
     assert_eq!(encode_frame(8, &decoded.body).trim_end(), ask);
-    let settle = r#"{"v":8,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
+    let settle = r#"{"v":9,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
     let ClientMsg::Thread(cmd) = decode_frame::<ClientMsg>(settle).unwrap().body else {
         panic!("not a thread frame");
     };
@@ -500,7 +508,7 @@ fn a_thread_command_travels_under_the_thread_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":8,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
+        r#"{"v":9,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
     );
 }
 
@@ -577,9 +585,9 @@ fn hello_with_another_version_is_an_error_naming_both() {
 
 #[test]
 fn another_version_is_refused_even_with_an_unknown_body() {
-    let line = r#"{"v":9,"id":1,"body":{"type":"from_the_future"}}"#;
+    let line = r#"{"v":10,"id":1,"body":{"type":"from_the_future"}}"#;
     let error = decode_frame::<ClientMsg>(line).unwrap_err();
-    assert!(error.contains('8'), "{error}");
+    assert!(error.contains("10"), "{error}");
 }
 
 #[test]
@@ -628,7 +636,7 @@ fn a_wire_report_keeps_every_field_and_writes_the_status_string() {
 
 #[test]
 fn an_inbox_frame_with_an_unknown_status_decodes() {
-    let line = r#"{"v":8,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
+    let line = r#"{"v":9,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
     let body = decode_frame::<ServerMsg>(line).unwrap().body;
     assert!(matches!(
         body,

@@ -9,7 +9,7 @@ use ralph_server::worker_mcp::Inbox;
 use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,8 @@ while IFS= read -r line; do
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$D/turns.log"
       case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
-      printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q"}]}}'
+      next=; case "$line" in *SUGGEST*) next='\nNext: /hold schedule:w1';; esac
+      printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q'"$next"'"}]}}'
       printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}';;
   esac
 done
@@ -96,6 +97,12 @@ impl Pty {
             slave,
             output,
         }
+    }
+
+    fn prompts(&self) -> bool {
+        let mut modes = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::tcgetattr(self.slave.as_raw_fd(), &mut modes) };
+        rc == 0 && modes.c_lflag & libc::ICANON == 0
     }
 
     fn slave(&self) -> Stdio {
@@ -266,11 +273,11 @@ impl Fixture {
         wait_until(what, self.root(), || check(self))
     }
 
-    fn client(&mut self, steps: &[(&str, &str)]) -> String {
+    fn attach(&self) -> (Reaped, Pty) {
         let socket = self.socket.to_string_lossy().into_owned();
         let pty = Pty::open();
         let output = pty.output.clone();
-        let mut child = Reaped(
+        let child = Reaped(
             command(self.root(), &["chat", "--connect", &socket])
                 .stdin(pty.slave())
                 .stdout(pty.slave())
@@ -278,25 +285,37 @@ impl Fixture {
                 .spawn()
                 .expect("spawn client"),
         );
-        let mut keys = pty.keys();
         self.wait_for("the client prompt", |f| {
-            f.screen(&output).contains("main: idle").then_some(())
+            f.screen(&output).contains("main: ").then_some(())
         });
+        (child, pty)
+    }
+
+    fn enter(&self, pty: &Pty, line: &str, expect: &str) {
+        let ready = || matches!(line, "y" | "n") || pty.prompts();
+        self.wait_for("the prompt", |_| ready().then_some(()));
+        let output = &pty.output;
+        let from = output.lock().map(|bytes| bytes.len()).unwrap_or_default();
+        pty.keys()
+            .write_all(format!("{line}\r").as_bytes())
+            .expect("type line");
+        self.wait_for(&format!("client output {expect:?} after {line:?}"), |f| {
+            f.screen_from(output, from).contains(expect).then_some(())
+        });
+    }
+
+    fn client(&mut self, steps: &[(&str, &str)]) -> String {
+        let (mut child, pty) = self.attach();
         for (line, expect) in steps {
-            let from = output.lock().map(|bytes| bytes.len()).unwrap_or_default();
-            keys.write_all(format!("{line}\r").as_bytes())
-                .expect("type line");
-            self.wait_for(&format!("client output {expect:?} after {line:?}"), |f| {
-                f.screen_from(&output, from).contains(expect).then_some(())
-            });
+            self.enter(&pty, line, expect);
         }
-        keys.write_all(&[4]).expect("end of input");
+        pty.keys().write_all(&[4]).expect("end of input");
         let end = Instant::now() + Duration::from_secs(5);
         while Instant::now() < end && matches!(child.0.try_wait(), Ok(None)) {
             sleep(POLL);
         }
         child.stop();
-        self.screen(&output)
+        self.screen(&pty.output)
     }
 
     fn frame(&self, body: Value) -> Value {
@@ -820,7 +839,7 @@ fn an_empty_line_with_unread_reports_reads_the_inbox_once() {
     assert_eq!(fixture.frame(inbox("")), shows(""));
     assert_eq!(fixture.turns(), [[true, true]]);
     fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
-    let screen = fixture.client(&[("", REPLY), ("", ""), ("/inbox", "No unread reports.")]);
+    let screen = fixture.client(&[("", REPLY), ("", "\n"), ("/inbox", "No unread reports.")]);
     assert_eq!(screen.matches(REPLY).count(), 1, "{screen}");
     assert_eq!(fixture.turns(), [[true, true], [true, false]]);
 }
@@ -866,3 +885,6 @@ fn an_inbox_request_runs_only_an_inbox_line() {
     }
     assert_eq!(fixture.read("turns.log"), "");
 }
+
+#[path = "serve_connect/hold.rs"]
+mod hold;
