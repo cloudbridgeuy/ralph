@@ -22,6 +22,7 @@
 
 mod context;
 mod invocations;
+mod memory;
 mod results;
 mod types;
 
@@ -40,6 +41,8 @@ pub use invocations::{
     render_grep_invocation, render_read_invocation, render_script_invocation,
     render_todowrite_invocation,
 };
+
+pub use memory::{render_memory_invocation, render_memory_result};
 
 // Re-export result renderers
 pub use results::{

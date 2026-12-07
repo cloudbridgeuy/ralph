@@ -10,6 +10,7 @@ use crate::stream::{
 };
 
 use super::block_builders::build_tool_invocation_block;
+use super::memory_view::MemoryCall;
 use super::output_block::{ImageFile, OutputBlock, TextBlock};
 use super::result_handlers::{build_result_block, Snapshot};
 use super::snapshot_capture::{
@@ -200,13 +201,16 @@ impl StreamCollector {
                             continue;
                         }
 
-                        let block = build_result_block(
+                        let mut block = build_result_block(
                             &self.verbose_tools_config,
                             result,
                             invocation.as_ref(),
                             snapshot,
                             files,
                         );
+                        if let Some(invocation) = &invocation {
+                            self.name_memory_call(&mut block, invocation);
+                        }
                         out.push(self.emit(block));
                     }
                 }
@@ -216,6 +220,18 @@ impl StreamCollector {
 
         self.events.push(event);
         out
+    }
+
+    fn name_memory_call(&self, block: &mut OutputBlock, invocation: &ToolInvocation) {
+        let (OutputBlock::ToolResult(result), Some(mut call)) =
+            (block, MemoryCall::from_invocation(invocation))
+        else {
+            return;
+        };
+        let shown = build_tool_invocation_block(invocation, &self.verbose_tools_config);
+        call.apart =
+            !self.pending_invocations.is_empty() || self.output_blocks.last() != Some(&shown);
+        result.tool_name = call.result_name(&invocation.name);
     }
 
     fn emit(&mut self, block: OutputBlock) -> OutputBlock {
@@ -444,6 +460,35 @@ mod tests {
         );
         assert_eq!(joined, blocks(r#""one\n[image]\ntwo""#));
         assert_eq!(joined.len(), 1);
+    }
+
+    #[test]
+    fn agy_memory_calls_make_the_same_blocks_as_claude() {
+        use crate::worker::{agy_stream_events, AgyEvent};
+        use serde_json::json;
+
+        let updates = [
+            json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "mcp_ralph-chat_recall", "rawInput": {"pattern": "redial"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "rawOutput": {"output": "no hits for redial"}}),
+        ];
+        let files = FakeFiles(HashMap::new());
+        let mut agy = StreamCollector::new(true, VerboseToolsConfig::default());
+        let mut agy_blocks = Vec::new();
+        for event in updates
+            .iter()
+            .flat_map(|update| agy_stream_events(&AgyEvent::Update(update)))
+        {
+            agy_blocks.extend(agy.process_event(event, &files));
+        }
+        let mut claude = StreamCollector::new(true, VerboseToolsConfig::default());
+        let mut claude_blocks = Vec::new();
+        for line in [
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__ralph-chat__recall","input":{"pattern":"redial"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"no hits for redial"}]}]}}"#,
+        ] {
+            claude_blocks.extend(feed(&mut claude, &files, line));
+        }
+        assert_eq!(agy_blocks, claude_blocks);
     }
 
     #[test]

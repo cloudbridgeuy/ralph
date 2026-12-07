@@ -233,6 +233,19 @@ fn execute_calls_and_results_render_the_same_from_their_blocks() {
 }
 
 #[test]
+fn memory_calls_and_results_render_the_same_from_their_blocks() {
+    let hits = "#1 · user · 2026-12-06 · redial\n(zoom <id> for the full text)";
+    assert_parity_everywhere(&[
+        call("m1", "mcp__ralph-chat__recall", json!({"pattern":"redial"})),
+        reply("m1", Some(hits), false),
+        call("m2", "mcp__ralph-chat__zoom", json!({"id":"t7:0"})),
+        call("m3", "mcp__ralph-chat__read", json!({})),
+        reply("m3", None, false),
+        reply("m2", Some("odd"), true),
+    ]);
+}
+
+#[test]
 fn execute_code_shows_as_one_plain_line_per_code_line() {
     let mut processor =
         StreamProcessor::with_options_and_verbose(false, true, VerboseToolsConfig::new());
