@@ -1,6 +1,7 @@
 use super::hold::held_start;
 use super::*;
 
+const SETTLE: Duration = Duration::from_millis(400);
 const ESC: &str = "\x1b";
 const CTRL_G: &str = "\x07";
 const CTRL_O: &str = "\x0f";
@@ -11,6 +12,7 @@ const UP: &str = "\x1b[A";
 impl Fixture {
     fn press(&self, pty: &Pty, keys: &str) {
         self.wait_for("the prompt", |_| pty.prompts().then_some(()));
+        sleep(SETTLE);
         pty.keys().write_all(keys.as_bytes()).expect("press keys");
     }
 
@@ -54,9 +56,9 @@ fn the_history_follows_the_attached_thread() {
 #[test]
 fn the_connect_prompt_obeys_the_configured_edit_mode() {
     let fixture = Fixture::start_with("[chat]\nedit_mode = \"vi\"\n");
-    let (_child, pty) = fixture.attach();
-    fixture.press(&pty, "XQUACK");
+    let (_child, pty) = fixture.attach_as("xterm-256color");
     fixture.shows(&pty, "INSERT");
+    fixture.press(&pty, "XQUACK");
     fixture.press(&pty, ESC);
     fixture.shows(&pty, "NORMAL");
     fixture.enter(&pty, "0x", REPLY);
@@ -70,7 +72,7 @@ fn esc_esc_clears_the_connect_prompt() {
     let (_child, pty) = fixture.attach();
     for keys in ["junk", ESC, ESC] {
         fixture.press(&pty, keys);
-        sleep(Duration::from_millis(400));
+        sleep(SETTLE);
     }
     fixture.enter(&pty, "clean", REPLY);
     assert!(!fixture.turn_holds("junk"), "{}", fixture.read("turns.log"));
@@ -78,7 +80,7 @@ fn esc_esc_clears_the_connect_prompt() {
 
 #[test]
 fn ctrl_g_opens_the_draft_in_the_clients_editor() {
-    let fixture = Fixture::start_with("[chat]\neditor = \"edit-draft\"\n");
+    let fixture = Fixture::start_with("[chat]\neditor = [\"edit-draft\"]\n");
     fixture.script("edit-draft", "printf EDITED-BY-STUB >> \"$1\"");
     let (_child, pty) = fixture.attach();
     fixture.press(&pty, &format!("draft {CTRL_G}"));
@@ -107,12 +109,15 @@ fn ctrl_q_stashes_the_draft_until_the_next_line_is_sent() {
     let fixture = Fixture::start();
     let (mut child, pty) = fixture.attach();
     fixture.press(&pty, &format!("stashed-zq{CTRL_Q}"));
+    sleep(SETTLE);
     fixture.enter(&pty, "urgent", REPLY);
     assert!(fixture.turn_holds("urgent"));
     assert!(!fixture.turn_holds("stashed-zq"));
     fixture.enter(&pty, "", REPLY);
     assert!(fixture.turn_holds("stashed-zq"));
-    fixture.press(&pty, &format!("kept-zq{CTRL_Q}\x04"));
+    fixture.press(&pty, &format!("kept-zq{CTRL_Q}"));
+    sleep(SETTLE);
+    fixture.press(&pty, "\x04");
     assert!(child.0.wait().expect("client").success());
     let history = fixture.read("store/history.txt");
     assert!(history.ends_with("kept-zq\n"), "{history}");
@@ -140,11 +145,11 @@ fn tab_completes_a_hold_target_from_the_store() {
 #[test]
 fn a_sent_command_wears_the_sent_style() {
     let fixture = Fixture::start();
-    let (_child, pty) = fixture.attach();
+    let (_child, pty) = fixture.attach_as("xterm-256color");
     fixture.enter(&pty, "/help", "print this help");
     let raw = pty.output.lock().expect("output").clone();
     let raw = String::from_utf8_lossy(&raw).into_owned();
-    assert!(raw.contains("\x1b[1;"), "{raw:?}");
+    assert!(raw.contains("\x1b[1;35m/help"), "{raw:?}");
 }
 
 #[test]
@@ -185,7 +190,11 @@ fn an_idle_alert_keeps_a_half_typed_draft() {
     let (_child, pty) = fixture.attach();
     fixture.press(&pty, "half-");
     fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
-    fixture.shows(&pty, "FIRST-REPORT");
+    fixture.wait_for("the draft below the alert", |f| {
+        let screen = f.screen(&pty.output);
+        let (_, after) = screen.split_once("FIRST-REPORT")?;
+        after.contains("half-").then_some(())
+    });
     fixture.enter(&pty, "typed", REPLY);
     assert!(fixture.turn_holds("half-typed"));
 }
@@ -228,7 +237,7 @@ fn ctrl_c_clears_the_draft_and_stays_attached() {
     let (_child, pty) = fixture.attach();
     for _ in 0..2 {
         fixture.press(&pty, "junk\x03");
-        sleep(Duration::from_millis(400));
+        sleep(SETTLE);
     }
     fixture.enter(&pty, "clean", REPLY);
     assert!(!fixture.turn_holds("junk"));

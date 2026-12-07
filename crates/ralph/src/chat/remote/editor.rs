@@ -1,0 +1,192 @@
+use super::hold::fill_prompt;
+use super::local::{colored, served_store};
+use super::prompt::ConnectPrompt;
+use super::{idle, RemoteSession};
+use crate::chat::editor::{
+    build_editor, connect_edit_mode, edit_draft, history, ChatCompleter, OPEN_EDITOR, STASH_DRAFT,
+};
+use crate::chat::sent::SentStyle;
+use crate::chat::suggestion::SuggestionHighlighter;
+use crate::chat::PROMPT_ROWS;
+use crate::clipboard::{paste_image, PASTE_IMAGE};
+use crate::highlight::ThemeConfig;
+use crate::input_theme::{suggestion_color, to_reedline};
+use crate::theme_slots::ResolveColors;
+use crate::warn::print_above_prompt;
+use ralph_core::chat_edit_mode::resolve_edit_mode;
+use ralph_core::chat_status::{schedule_states, watch_states, worker_states, Status};
+use ralph_core::chat_thread::ThreadRef;
+use ralph_core::watch_store::WATCHES_DIR;
+use ralph_core::worker::ATTACHMENTS_DIR;
+use ralph_server::chat::suggestion::SuggestionCell;
+use ralph_server::schedule_store::scheduled_tasks;
+use ralph_server::warn::{notice, warn, warn_if_err, warn_once};
+use ralph_server::watch_store::WatchStore;
+use ralph_server::workers::running_workers;
+use reedline::{ExternalPrinter, FileBackedHistory, Reedline, Signal};
+use std::collections::{HashMap, HashSet};
+use std::error::Error;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::SyncSender;
+use std::sync::Arc;
+
+pub(in crate::chat) struct PromptSetup {
+    pub(in crate::chat) prefixes: bool,
+    pub(in crate::chat) wrap_cap: Option<usize>,
+}
+
+pub(super) struct PromptEditor<'a> {
+    remote: &'a RemoteSession,
+    line: Reedline,
+    prompt: ConnectPrompt,
+    above: SyncSender<String>,
+    thread: Option<ThreadRef>,
+    store: Option<PathBuf>,
+    saves_history: bool,
+    submitted: bool,
+}
+
+fn completion_status(store: &Path) -> Status {
+    let now = chrono::Utc::now();
+    Status {
+        workers: worker_states(
+            &running_workers(store),
+            &HashMap::new(),
+            &HashSet::new(),
+            None,
+            &HashSet::new(),
+        ),
+        watches: watch_states(&WatchStore::new(store.join(WATCHES_DIR)).load_all(), now),
+        schedule: schedule_states(&scheduled_tasks(store), now, *chrono::Local::now().offset()),
+        ..Status::default()
+    }
+}
+
+fn completer(store: Option<PathBuf>) -> ChatCompleter {
+    let facts = store.clone();
+    ChatCompleter {
+        status: Box::new(move || facts.as_deref().map(completion_status).unwrap_or_default()),
+        store,
+    }
+}
+
+fn store_dir(remote: &RemoteSession) -> Result<PathBuf, Box<dyn Error>> {
+    let store = served_store(remote)?.ok_or("the client is stopping")?;
+    if !store.is_dir() {
+        return Err(format!("{} is not a directory", store.display()).into());
+    }
+    Ok(store)
+}
+
+impl<'a> PromptEditor<'a> {
+    pub(super) fn new(
+        remote: &'a RemoteSession,
+        setup: &PromptSetup,
+        break_flag: &Arc<AtomicBool>,
+    ) -> Self {
+        let config = &remote.config;
+        let (mode, mode_warning) = resolve_edit_mode(config.chat.edit_mode.as_deref());
+        mode_warning.iter().for_each(warn);
+        let color = colored(remote.stdout_is_tty);
+        let theme = ThemeConfig::from_config_and_env();
+        let sent = SentStyle::new(color.then(|| to_reedline(theme.ui().ask_header)));
+        let highlighter = suggestion_color(&config.theme.input.resolve().0, color)
+            .map(|shade| SuggestionHighlighter::new(SuggestionCell::default(), shade, sent));
+        let printer = ExternalPrinter::new(PROMPT_ROWS);
+        let above = printer.sender();
+        let wire = Arc::clone(&remote.stream);
+        let (socket, alert) = (remote.socket.clone(), remote.alert);
+        let line = build_editor(
+            FileBackedHistory::default(),
+            connect_edit_mode(mode),
+            highlighter,
+            completer(None),
+        )
+        .with_submit_highlighter(Box::new(sent))
+        .with_wrap_width(
+            setup
+                .wrap_cap
+                .map(|cap| u16::try_from(cap).unwrap_or(u16::MAX)),
+        )
+        .with_break_signal(Arc::clone(break_flag))
+        .with_external_printer(printer)
+        .with_idle_callback(Box::new(move || idle::listen(&wire, &socket, &alert)));
+        let mut prompt = Self {
+            remote,
+            line,
+            prompt: ConnectPrompt::new(setup.prefixes),
+            above,
+            thread: None,
+            store: None,
+            saves_history: false,
+            submitted: false,
+        };
+        prompt.open_store();
+        prompt
+    }
+
+    fn open_store(&mut self) {
+        self.thread = self.remote.attached.borrow().clone();
+        let store = store_dir(self.remote);
+        self.store = store.as_ref().ok().cloned();
+        let opened = store.and_then(|store| history(&store));
+        self.saves_history = opened.is_ok();
+        let saved = opened.unwrap_or_else(|error| {
+            let text = format!("Using a prompt without saved history: {error}");
+            warn_once("connect-history", text);
+            FileBackedHistory::default()
+        });
+        let line = std::mem::replace(&mut self.line, Reedline::create());
+        self.line = line
+            .with_history(Box::new(saved))
+            .with_completer(Box::new(completer(self.store.clone())));
+    }
+
+    pub(super) fn read(&mut self) -> io::Result<Signal> {
+        if *self.remote.attached.borrow() != self.thread {
+            self.open_store();
+        }
+        fill_prompt(&mut self.line, self.remote.prefill.take().as_deref());
+        if std::mem::take(&mut self.submitted) {
+            self.remote.stash.restore(&mut self.line);
+        }
+        warn_if_err(self.line.sync_history(), "Failed to save chat history");
+        print_above_prompt(Some(self.above.clone()));
+        let read = loop {
+            match self.line.read_line(&self.prompt) {
+                Ok(Signal::HostCommand(command)) => self.run_key(&command),
+                read => break read,
+            }
+        };
+        print_above_prompt(None);
+        self.submitted = matches!(read, Ok(Signal::Success(_)));
+        read
+    }
+
+    fn run_key(&mut self, command: &str) {
+        let Some(store) = &self.store else {
+            return notice("This key needs the store of ralph serve.");
+        };
+        let refusal = match command {
+            STASH_DRAFT if !self.saves_history => Some("Ctrl-Q needs saved history.".to_string()),
+            STASH_DRAFT => {
+                self.remote.stash.push(&mut self.line);
+                None
+            }
+            PASTE_IMAGE => paste_image(&mut self.line, &store.join(ATTACHMENTS_DIR)),
+            OPEN_EDITOR => edit_draft(&mut self.line, store, &self.remote.editor)
+                .err()
+                .map(|error| format!("Editor failed: {error}")),
+            _ => None,
+        };
+        refusal.iter().for_each(notice);
+    }
+
+    pub(super) fn save_stash(&mut self) {
+        if let Some(saved) = self.remote.stash.save(self.line.history_mut()) {
+            notice(saved);
+        }
+    }
+}

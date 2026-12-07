@@ -2,16 +2,16 @@ use crate::chat::cell::ShellState;
 use crate::chat::editor::open_in_editor;
 use crate::chat::prompt::screen_columns;
 use crate::chat::schedule::Keyboard;
+use crate::chat::stash::DraftStash;
 use crate::highlight::ThemeConfig;
 use crate::inbox_alert;
 use crate::signal;
 use crate::turn_sink::TerminalSink;
-use crate::warn::print_above_prompt;
 use chrono::DateTime;
+use editor::PromptEditor;
+pub(super) use editor::PromptSetup;
 use handle::handle;
-use hold::fill_prompt;
 use idle::{lock, next_frame, Wire};
-use prompt::ConnectPrompt;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
 use ralph_core::chat_status::{Route, Status};
@@ -37,7 +37,7 @@ use ralph_server::chat::serve_proto::{
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::AppConfig;
 use ralph_server::warn::{notice, warn_if_err};
-use reedline::{ExternalPrinter, Reedline, Signal};
+use reedline::Signal;
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::fmt;
@@ -477,6 +477,7 @@ struct RemoteSession {
     alert: AlertConfig,
     editor: Vec<String>,
     prefill: RefCell<Option<String>>,
+    stash: DraftStash,
     auto_hold: RefCell<Option<String>>,
     unanswered: Cell<bool>,
     config: AppConfig,
@@ -512,6 +513,7 @@ impl RemoteSession {
             stdout_is_tty: io::stdout().is_terminal(),
             alert,
             prefill: RefCell::new(None),
+            stash: DraftStash::default(),
             auto_hold: RefCell::default(),
             unanswered: Cell::default(),
             config: AppConfig::load().unwrap_or_default(),
@@ -634,7 +636,9 @@ impl RemoteSession {
                     return Ok(Some(None));
                 }
                 Step::Screen(screen) => return Ok(Some(Some(screen))),
-                Step::Prefill(line) => *self.prefill.borrow_mut() = Some(line),
+                Step::Prefill(line) => {
+                    *self.prefill.borrow_mut() = self.stash.displace(Some(line));
+                }
                 Step::Hold(line) => *self.auto_hold.borrow_mut() = Some(line),
                 Step::Unanswered => self.unanswered.set(true),
                 Step::Failed(message) => return Err(Refused(message).into()),
@@ -869,7 +873,7 @@ pub(super) fn run(
     socket: &Path,
     alert: AlertConfig,
     editor: Vec<String>,
-    prompt_prefixes: bool,
+    setup: PromptSetup,
 ) -> Result<Departure, Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
@@ -888,48 +892,37 @@ pub(super) fn run(
     remote.report(&remote.first_catch_up(signal::is_terminated));
     let break_flag = Arc::new(AtomicBool::new(false));
     let _term_break = signal::arm_terminate(&break_flag);
-    let printer = ExternalPrinter::new(super::PROMPT_ROWS);
-    let prompt_sink = printer.sender();
-    let wire = Arc::clone(&remote.stream);
-    let idle_socket = socket.to_path_buf();
-    let mut editor = Reedline::create()
-        .with_break_signal(Arc::clone(&break_flag))
-        .with_external_printer(printer)
-        .with_idle_callback(Box::new(move || idle::listen(&wire, &idle_socket, &alert)));
-    let prompt = ConnectPrompt::new(prompt_prefixes);
-    let mut departure = Departure::Restart;
-    while let Some(sig) = read_prompt_until(
-        || {
-            fill_prompt(&mut editor, remote.prefill.take().as_deref());
-            print_above_prompt(Some(prompt_sink.clone()));
-            let read = editor.read_line(&prompt);
-            print_above_prompt(None);
-            read
-        },
-        signal::is_terminated,
-    )? {
+    let mut prompt = PromptEditor::new(&remote, &setup, &break_flag);
+    let departure = converse_until_exit(&remote, &mut prompt);
+    prompt.save_stash();
+    let departure = departure?;
+    remote.end_session();
+    Ok(departure)
+}
+
+fn converse_until_exit(
+    remote: &RemoteSession,
+    prompt: &mut PromptEditor,
+) -> Result<Departure, Box<dyn Error>> {
+    while let Some(sig) = read_prompt_until(|| prompt.read(), signal::is_terminated)? {
         match prompt_step(sig, signal::is_terminated()) {
             PromptStep::Send(line) => {
-                if let Some(how) = hold::converse(&remote, line)? {
-                    departure = how;
-                    break;
+                if let Some(how) = hold::converse(remote, line)? {
+                    return Ok(how);
                 }
             }
             PromptStep::Continue => {}
-            PromptStep::Exit(how) => {
-                departure = how;
-                break;
-            }
+            PromptStep::Exit(how) => return Ok(how),
         }
     }
-    remote.end_session();
-    Ok(departure)
+    Ok(Departure::Restart)
 }
 
 mod catch_up;
 mod cell;
 mod close;
 mod command;
+mod editor;
 mod handle;
 mod hold;
 mod idle;
