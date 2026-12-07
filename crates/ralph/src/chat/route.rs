@@ -374,7 +374,6 @@ mod tests {
     use ralph_core::chat_stage::view::{stage_view, StageInput, StageView};
     use ralph_core::chat_stage::{Item, Kind};
     use ralph_core::chat_status::Status;
-    use ralph_core::worker::ClaudeMode;
     use serde_json::{json, Value};
 
     fn owed_view() -> StageView {
@@ -449,7 +448,7 @@ mod tests {
             store_root: dir.to_path_buf(),
             chat: &config.chat,
             tuning: &tuning,
-            workers: Workers::new(dir.to_path_buf(), "ralph".into(), ClaudeMode::Auto, None),
+            workers: Workers::new(dir.to_path_buf(), "ralph".into(), None),
             live: Arc::new(AtomicBool::new(false)),
             last_ping: Stamp::default(),
             run: String::new(),

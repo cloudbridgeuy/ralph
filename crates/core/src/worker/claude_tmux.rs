@@ -79,12 +79,6 @@ pub fn worker_launch(args: &ClaudeWorkerArgs) -> Vec<String> {
     command
 }
 
-pub fn worker_command(args: &ClaudeWorkerArgs) -> Vec<String> {
-    let mut command = worker_launch(args);
-    command.push(task_pointer(args.task_dir));
-    command
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,17 +107,8 @@ mod tests {
     }
 
     #[test]
-    fn worker_command_ends_with_the_pointer_to_the_task_file() {
-        let args = worker_command(&claude_args(None));
-        assert_eq!(
-            args.last().unwrap(),
-            "Read your task from /s/workers/A.task/task.md"
-        );
-    }
-
-    #[test]
-    fn worker_command_adds_the_task_dir_once_beside_attachments() {
-        let args = worker_command(&claude_args(None));
+    fn worker_launch_adds_the_task_dir_once_beside_attachments() {
+        let args = worker_launch(&claude_args(None));
         let dirs: Vec<&String> = args
             .windows(2)
             .filter(|pair| pair[0] == "--add-dir")
@@ -133,33 +118,26 @@ mod tests {
     }
 
     #[test]
-    fn worker_command_puts_model_before_the_task() {
-        let args = worker_command(&claude_args(Some("opus")));
-        assert_eq!(
-            args[args.len() - 3..],
-            [
-                "--model",
-                "opus",
-                "Read your task from /s/workers/A.task/task.md"
-            ]
-        );
+    fn worker_launch_ends_with_the_model() {
+        let args = worker_launch(&claude_args(Some("opus")));
+        assert_eq!(args[args.len() - 2..], ["--model", "opus"]);
     }
 
     #[test]
-    fn worker_command_omits_model_flag_when_unset() {
-        let args = worker_command(&claude_args(None));
+    fn worker_launch_omits_model_flag_when_unset() {
+        let args = worker_launch(&claude_args(None));
         assert!(!args.iter().any(|arg| arg == "--model"));
     }
 
     #[test]
-    fn worker_command_sets_inbox_after_the_login_shell() {
-        let args = worker_command(&claude_args(None));
+    fn worker_launch_sets_inbox_after_the_login_shell() {
+        let args = worker_launch(&claude_args(None));
         assert_eq!(&args[3..6], ["env", "RALPH_INBOX=/s/inbox", "claude"]);
     }
 
     #[test]
     fn worker_inbox_assignment_is_one_argument_after_the_login_shell() {
-        let args = worker_command(&ClaudeWorkerArgs {
+        let args = worker_launch(&ClaudeWorkerArgs {
             store: Path::new("/chat's store"),
             ..claude_args(None)
         });
@@ -171,8 +149,8 @@ mod tests {
     }
 
     #[test]
-    fn worker_command_runs_claude_through_zsh_and_ends_with_the_task() {
-        let args = worker_command(&claude_args(None));
+    fn worker_launch_runs_claude_through_zsh() {
+        let args = worker_launch(&claude_args(None));
         assert_eq!(args[..2], ["zsh", "-lic"]);
         assert_eq!(
             args[5..17],
@@ -191,15 +169,11 @@ mod tests {
                 "/s/attachments"
             ]
         );
-        assert_eq!(
-            args.last().unwrap(),
-            "Read your task from /s/workers/A.task/task.md"
-        );
     }
 
     #[test]
-    fn worker_command_output_is_exactly_the_tmux_launch_vector() {
-        let args = worker_command(&claude_args(None));
+    fn worker_launch_output_is_exactly_the_tmux_launch_vector() {
+        let args = worker_launch(&claude_args(None));
         assert_eq!(
             args,
             vec![
@@ -224,15 +198,14 @@ mod tests {
                 "/s/workers/A.task".to_string(),
                 "--append-system-prompt".to_string(),
                 WORKER_PROMPT.to_string(),
-                "Read your task from /s/workers/A.task/task.md".to_string(),
             ]
         );
     }
 
     #[test]
-    fn worker_command_allows_each_copied_server_before_a_flag() {
+    fn worker_launch_allows_each_copied_server_before_a_flag() {
         let copied = ["mcptools".to_string(), "docs".to_string()];
-        let args = worker_command(&ClaudeWorkerArgs {
+        let args = worker_launch(&ClaudeWorkerArgs {
             copied: &copied,
             ..claude_args(None)
         });
@@ -260,7 +233,7 @@ mod tests {
     #[test]
     fn a_scheduled_worker_denies_the_mcptools_runners() {
         let copied = ["mcptools".to_string()];
-        let args = worker_command(&ClaudeWorkerArgs {
+        let args = worker_launch(&ClaudeWorkerArgs {
             scheduled: true,
             copied: &copied,
             ..claude_args(None)
@@ -279,13 +252,13 @@ mod tests {
 
     #[test]
     fn a_scheduled_worker_without_mcptools_denies_only_the_git_tools() {
-        let args = worker_command(&ClaudeWorkerArgs {
+        let args = worker_launch(&ClaudeWorkerArgs {
             scheduled: true,
             ..claude_args(None)
         });
         assert_eq!(disallowed(&args).len(), 3);
         let copied = ["mcptools".to_string()];
-        let interactive = worker_command(&ClaudeWorkerArgs {
+        let interactive = worker_launch(&ClaudeWorkerArgs {
             copied: &copied,
             ..claude_args(None)
         });
@@ -293,18 +266,10 @@ mod tests {
     }
 
     #[test]
-    fn worker_command_is_strict_right_after_the_mcp_config() {
-        let args = worker_command(&claude_args(None));
+    fn worker_launch_is_strict_right_after_the_mcp_config() {
+        let args = worker_launch(&claude_args(None));
         let at = args.iter().position(|arg| arg == "--mcp-config").unwrap();
         assert_eq!(args[at + 1], "/s/workers/A.json");
         assert_eq!(args[at + 2], "--strict-mcp-config");
-    }
-
-    #[test]
-    fn worker_command_never_puts_the_allowed_tools_before_the_task_pointer() {
-        let args = worker_command(&claude_args(Some("opus")));
-        let at = args.iter().position(|arg| arg == "--allowedTools").unwrap();
-        assert!(args[at + 2..].iter().any(|arg| arg.starts_with("--")));
-        assert!(!args.last().unwrap().starts_with("mcp__"));
     }
 }

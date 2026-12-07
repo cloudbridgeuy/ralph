@@ -1,11 +1,11 @@
 use super::*;
+use ralph_core::chat_local::notice_record;
 use ralph_core::chat_memory::{Role, Trigger};
 use ralph_core::chat_send_it::{
     plan_hash, write_run, Action, Awaiting, Limits, Refusal, Seen, StepResult, Trust, VerifyMode,
 };
 use ralph_core::chat_socket::SocketRequest;
 use ralph_core::watch::WatchOutcome;
-use ralph_core::{chat_local::notice_record, worker::ClaudeMode};
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::send_it::{Screen, NOT_PROPOSED, NO_RUN};
 use ralph_server::chat::session::{At, Emit, Event, PeerUid};
@@ -402,7 +402,7 @@ fn the_next_tick_takes_the_recorded_step_result_once() {
 pub(crate) fn shared(dir: &Path, send_it: SendIt) -> Shared {
     Shared {
         store: Store::new(dir.to_path_buf()),
-        workers: Workers::new("/s".into(), "/bin/ralph".into(), ClaudeMode::Auto, None),
+        workers: Workers::new("/s".into(), "/bin/ralph".into(), None),
         send_it,
         watches: watches(dir),
         inbox: Arc::new(Inbox::new(dir.join("inbox"))),

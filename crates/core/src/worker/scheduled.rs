@@ -231,7 +231,7 @@ pub fn fetch_timeout_text() -> String {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        worker_command, worktree_add_args, wt_switch_args, ClaudeSession, ClaudeShell,
+        worker_launch, worktree_add_args, wt_switch_args, ClaudeSession, ClaudeShell,
         ClaudeWorkerArgs,
     };
     use super::*;
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn an_unset_config_dir_keeps_the_worker_argv() {
         assert_eq!(
-            worker_command(&claude_args()),
+            worker_launch(&claude_args()),
             [
                 "zsh",
                 "-lic",
@@ -280,14 +280,13 @@ mod tests {
                 "/s/workers/A.task",
                 "--append-system-prompt",
                 worker_prompt(false),
-                "Read your task from /s/workers/A.task/task.md",
             ]
         );
     }
 
     #[test]
     fn a_config_dir_puts_env_before_claude() {
-        let args = worker_command(&ClaudeWorkerArgs {
+        let args = worker_launch(&ClaudeWorkerArgs {
             config_dir: Some(Path::new("/c/alt dir")),
             ..claude_args()
         });
@@ -376,7 +375,7 @@ mod tests {
 
     #[test]
     fn a_scheduled_worker_command_blocks_push_tools_before_a_flag() {
-        let args = worker_command(&ClaudeWorkerArgs {
+        let args = worker_launch(&ClaudeWorkerArgs {
             scheduled: true,
             shell: ClaudeShell::Zsh,
             ..claude_args()
@@ -391,10 +390,6 @@ mod tests {
                 "Bash(gh api:*)",
                 "--append-system-prompt"
             ]
-        );
-        assert_eq!(
-            args.last().unwrap(),
-            "Read your task from /s/workers/A.task/task.md"
         );
     }
 
@@ -414,7 +409,7 @@ mod tests {
             shell: ClaudeShell::Zsh,
             ..chat
         };
-        assert_eq!(mode_after_flag(&worker_command(&scheduled)), "auto");
+        assert_eq!(mode_after_flag(&worker_launch(&scheduled)), "auto");
     }
 
     #[test]
@@ -475,19 +470,19 @@ mod tests {
             permission_mode: ClaudeMode::AcceptEdits,
             ..claude_args()
         };
-        assert_eq!(mode_after_flag(&worker_command(&chat)), "acceptEdits");
+        assert_eq!(mode_after_flag(&worker_launch(&chat)), "acceptEdits");
     }
 
     #[test]
     fn an_unscheduled_worker_command_blocks_nothing() {
-        assert!(!worker_command(&claude_args())
+        assert!(!worker_launch(&claude_args())
             .iter()
             .any(|a| a == "--disallowedTools"));
     }
 
     #[test]
     fn a_scheduled_worker_command_carries_the_scheduled_prompt() {
-        let args = worker_command(&ClaudeWorkerArgs {
+        let args = worker_launch(&ClaudeWorkerArgs {
             scheduled: true,
             shell: ClaudeShell::Zsh,
             ..claude_args()

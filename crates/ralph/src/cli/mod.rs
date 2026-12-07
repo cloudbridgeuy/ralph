@@ -28,7 +28,7 @@ pub const TAG_TIMEOUT_SECS: u64 = 600;
 
 Bare `ralph` runs `ralph chat`: one long-running chat whose memory is a compressed tree of \
 summaries, kept small by a background nap pass. From chat, Claude can start workers (claude, \
-claude-tmux, cursor, codex or opencode), each in its own git worktree, and watch \
+cursor, codex or opencode), each in its own git worktree, and watch \
 long-running commands. Their reports land in the chat inbox.
 
 `ralph ask` sends one prompt and stores only a usage row. `ralph thread` manages side chats, `ralph wire` \
@@ -598,7 +598,7 @@ pub struct ChatArgs {
     #[arg(
         long,
         value_name = "MODE",
-        help = "claude permission mode for turns and claude workers (default: auto)"
+        help = "claude permission mode for turns (default: auto)"
     )]
     pub permission_mode: Option<String>,
 
