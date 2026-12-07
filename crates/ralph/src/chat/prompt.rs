@@ -111,7 +111,7 @@ impl ChatPrompt {
     }
 }
 
-fn mode_for(edit_mode: &PromptEditMode) -> PromptMode {
+pub(super) fn mode_for(edit_mode: &PromptEditMode) -> PromptMode {
     match edit_mode {
         PromptEditMode::Vi(PromptViMode::Insert) => PromptMode::ViInsert,
         PromptEditMode::Vi(PromptViMode::Normal) => PromptMode::ViNormal,

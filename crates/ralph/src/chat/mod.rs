@@ -42,7 +42,7 @@ mod workers;
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::{client_events, client_sink, watch_headless, watch_input};
 use crate::chat::config::editor_command;
-use crate::chat::editor::build_editor;
+use crate::chat::editor::{build_editor, edit_mode as local_edit_mode, history, ChatCompleter};
 pub(crate) use crate::chat::inbox::Display;
 use crate::chat::keys::Keys;
 use crate::chat::prompt::ChatPrompt;
@@ -200,11 +200,21 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
         std::env::var("EDITOR").ok().as_deref(),
     );
     editor_warnings.iter().for_each(warn);
+    let wrap_cap = resolve_wrap_width(
+        args.wrap_width,
+        std::env::var(WRAP_WIDTH_ENV).ok().as_deref(),
+        chat.wrap_width,
+    )?;
+    cap_wrap_width(wrap_cap);
+    let setup = remote::PromptSetup {
+        prefixes: chat.prompt_prefixes,
+        wrap_cap,
+    };
     resumer.leave(remote::run(
         socket,
         alert_config(args, &chat, None),
         editor,
-        chat.prompt_prefixes,
+        setup,
     )?);
     Ok(ChatExit::Quit)
 }
@@ -412,10 +422,22 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
     let printer = ExternalPrinter::new(PROMPT_ROWS);
     let prompt_sink = printer.sender();
     let resize_sink = printer.sender();
-    let mut editor = build_editor(&store_dir, edit_mode, highlighter, Arc::clone(&monitor))?
-        .with_submit_highlighter(Box::new(sent_style))
-        .with_wrap_width(wrap_cap.map(|cap| u16::try_from(cap).unwrap_or(u16::MAX)))
-        .with_external_printer(printer);
+    let completer = ChatCompleter {
+        status: Box::new({
+            let monitor = Arc::clone(&monitor);
+            move || monitor.status()
+        }),
+        store: Some(store_dir.clone()),
+    };
+    let mut editor = build_editor(
+        history(&store_dir)?,
+        local_edit_mode(edit_mode),
+        highlighter,
+        completer,
+    )
+    .with_submit_highlighter(Box::new(sent_style))
+    .with_wrap_width(wrap_cap.map(|cap| u16::try_from(cap).unwrap_or(u16::MAX)))
+    .with_external_printer(printer);
     let repaint = editor.repaint_signal();
     let _host = spawn_session_host(
         &session,

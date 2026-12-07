@@ -1,3 +1,5 @@
+use crate::chat::prompt::mode_for;
+use ralph_core::chat_status::mode_label;
 use reedline::{DefaultPrompt, InputPrefixDisplay, Prompt, PromptEditMode, PromptHistorySearch};
 use std::borrow::Cow;
 
@@ -22,6 +24,10 @@ impl Prompt for ConnectPrompt {
         } else {
             InputPrefixDisplay::HideLeftAndIndicators
         }
+    }
+
+    fn render_prompt_footer_for_mode(&self, mode: &PromptEditMode) -> Cow<'_, str> {
+        Cow::Borrowed(mode_label(mode_for(mode)))
     }
 
     fn render_prompt_left(&self) -> Cow<'_, str> {

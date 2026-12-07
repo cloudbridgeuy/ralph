@@ -15,7 +15,6 @@ use ralph_core::chat_spec::{
 use ralph_core::chat_status::Status;
 use ralph_core::chat_view::{view_path_completion, view_path_query, DirEntry};
 use ralph_server::chat::memory::Store;
-use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::disk_files::resolve;
 use reedline::{
@@ -30,7 +29,6 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 
 pub(super) const OPEN_EDITOR: &str = "open-editor";
 pub(super) const BACK_OUT: &str = "back-out-queue";
@@ -42,14 +40,14 @@ const EDITOR_FILE: &str = "editor.md";
 const HISTORY_CAPACITY: usize = 1000;
 const COMPLETION_MENU: &str = "completion_menu";
 
-struct HoldCompleter {
-    monitor: Arc<Monitor>,
-    store: PathBuf,
+pub(super) struct ChatCompleter {
+    pub(super) status: Box<dyn Fn() -> Status + Send>,
+    pub(super) store: Option<PathBuf>,
 }
 
-impl Completer for HoldCompleter {
+impl Completer for ChatCompleter {
     fn complete(&mut self, line: &str, pos: usize) -> CompletionResult {
-        let status = self.monitor.status();
+        let status = (self.status)();
         let suggestions: Vec<Suggestion> = hold_completions(line, pos, &status)
             .or_else(|| nudge_completions(line, pos, &status))
             .or_else(|| direct_completions(line, pos, &status))
@@ -75,19 +73,21 @@ impl Completer for HoldCompleter {
     }
 }
 
-impl HoldCompleter {
+impl ChatCompleter {
     fn keyword_completions(
         &self,
         line: &str,
         pos: usize,
         status: &Status,
     ) -> Option<SpecCompletion> {
-        let (main, current) = match fork_of(&self.store) {
-            Some((main, name)) => (main, Some(name)),
+        let (main, current) = match self.store.as_deref().and_then(fork_of) {
+            Some((main, name)) => (Some(main), Some(name)),
             None => (self.store.clone(), None),
         };
-        let threads =
-            thread_completion_names(&ralph_server::chat::thread::rows(&main), current.as_ref());
+        let rows = main
+            .map(|main| ralph_server::chat::thread::rows(&main))
+            .unwrap_or_default();
+        let threads = thread_completion_names(&rows, current.as_ref());
         let facts = CompletionFacts {
             current: current.as_ref(),
             threads: &threads,
@@ -273,6 +273,10 @@ pub(super) fn edit_mode(mode: EditModeConfig) -> ChatEditMode {
     edit_mode_with(mode, idle_bindings, idle_typing_bindings)
 }
 
+pub(super) fn connect_edit_mode(mode: EditModeConfig) -> ChatEditMode {
+    edit_mode_with(mode, |_| {}, idle_typing_bindings)
+}
+
 pub(super) fn queue_bindings(keybindings: &mut Keybindings) {
     keybindings.remove_binding(KeyModifiers::CONTROL, KeyCode::Char('v'));
     keybindings.add_binding(
@@ -338,26 +342,23 @@ pub(super) fn history(store_dir: &Path) -> Result<FileBackedHistory, Box<dyn std
 }
 
 pub(super) fn build_editor(
-    store_dir: &Path,
-    mode: EditModeConfig,
+    history: FileBackedHistory,
+    mode: ChatEditMode,
     highlighter: Option<SuggestionHighlighter>,
-    monitor: Arc<Monitor>,
-) -> Result<Reedline, Box<dyn std::error::Error>> {
+    completer: ChatCompleter,
+) -> Reedline {
     let editor = Reedline::create()
-        .with_history(Box::new(history(store_dir)?))
-        .with_edit_mode(Box::new(edit_mode(mode)))
-        .with_completer(Box::new(HoldCompleter {
-            monitor,
-            store: store_dir.to_path_buf(),
-        }))
+        .with_history(Box::new(history))
+        .with_edit_mode(Box::new(mode))
+        .with_completer(Box::new(completer))
         .with_menu(ReedlineMenu::EngineCompleter(Box::new(
             ColumnarMenu::default().with_name(COMPLETION_MENU),
         )))
         .use_bracketed_paste(true);
-    Ok(match highlighter {
+    match highlighter {
         Some(highlighter) => editor.with_highlighter(Box::new(highlighter)),
         None => editor,
-    })
+    }
 }
 
 pub(super) fn build_queue_editor(mode: EditModeConfig, sent_style: SentStyle) -> Reedline {
