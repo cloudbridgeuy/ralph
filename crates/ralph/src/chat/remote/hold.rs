@@ -9,9 +9,8 @@ pub(super) fn converse(
 ) -> Result<Option<Departure>, Box<dyn Error>> {
     let mut next = Some(line);
     while let Some(line) = next {
-        let departure = deliver(remote, &line)?;
-        if departure.is_some() {
-            return Ok(departure);
+        if let Some(departure) = deliver(remote, &line)? {
+            return Ok(Some(departure));
         }
         next = remote.auto_hold.take();
         if let Some(line) = &next {

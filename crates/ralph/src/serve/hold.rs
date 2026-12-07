@@ -63,15 +63,9 @@ pub(super) fn wait_for(open: &OpenSession, filter: &HoldFilter, stop: impl Fn() 
 }
 
 fn left_or_speaks(reader: &BufReader<UnixStream>) -> bool {
-    let mut byte = [0_u8];
-    let peeked = unsafe {
-        libc::recv(
-            reader.get_ref().as_raw_fd(),
-            byte.as_mut_ptr().cast(),
-            byte.len(),
-            libc::MSG_PEEK | libc::MSG_DONTWAIT,
-        )
-    };
+    let (mut byte, fd) = ([0_u8], reader.get_ref().as_raw_fd());
+    let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
+    let peeked = unsafe { libc::recv(fd, byte.as_mut_ptr().cast(), 1, flags) };
     let quiet = peeked < 0
         && matches!(
             io::Error::last_os_error().kind(),

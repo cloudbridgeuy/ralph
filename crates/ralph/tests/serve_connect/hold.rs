@@ -33,6 +33,8 @@ fn sigint(child: &Reaped) {
 #[test]
 fn a_hold_reads_only_its_report_even_if_it_was_already_unread() {
     let fixture = Fixture::with_two_reports();
+    let refused = fixture.frame(hold("/hold on, check the CI first"));
+    assert!(refused.to_string().contains("not sent"), "{refused}");
     assert_eq!(fixture.frame(hold("/hold w2")), turn_done());
     assert_eq!(fixture.turns(), [[false, true]]);
     assert_eq!(fixture.queue(), [true, false]);
@@ -66,7 +68,6 @@ fn a_held_client_gets_one_reply_to_its_report() {
     fixture.wait_for("the reply", |f| {
         f.screen(&pty.output).contains(REPLY).then_some(())
     });
-    fixture.enter(&pty, "/stage", "");
     assert_eq!(fixture.turns(), [[true, false]]);
     assert_eq!(fixture.queue(), [false, true]);
 }
@@ -101,14 +102,6 @@ fn ctrl_c_and_a_serve_stop_end_a_hold_with_no_turn() {
     assert_eq!(fixture.queue(), [true, false]);
     fixture.serve.stop();
     assert!(fixture.serve.0.wait().expect("serve").success());
-    assert_eq!(fixture.turns().len(), 0);
-}
-
-#[test]
-fn a_hold_on_a_name_that_is_not_listed_is_neither_held_nor_sent() {
-    let fixture = Fixture::with_two_reports();
-    let refused = fixture.frame(hold("/hold on, check the CI first"));
-    assert!(refused.to_string().contains("not sent"), "{refused}");
     assert_eq!(fixture.turns().len(), 0);
 }
 

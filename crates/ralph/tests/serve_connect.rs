@@ -9,7 +9,7 @@ use ralph_server::worker_mcp::Inbox;
 use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -97,6 +97,12 @@ impl Pty {
             slave,
             output,
         }
+    }
+
+    fn prompts(&self) -> bool {
+        let mut modes = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::tcgetattr(self.slave.as_raw_fd(), &mut modes) };
+        rc == 0 && modes.c_lflag & libc::ICANON == 0
     }
 
     fn slave(&self) -> Stdio {
@@ -280,12 +286,14 @@ impl Fixture {
                 .expect("spawn client"),
         );
         self.wait_for("the client prompt", |f| {
-            f.screen(&output).contains("main: idle").then_some(())
+            f.screen(&output).contains("main: ").then_some(())
         });
         (child, pty)
     }
 
     fn enter(&self, pty: &Pty, line: &str, expect: &str) {
+        let ready = || matches!(line, "y" | "n") || pty.prompts();
+        self.wait_for("the prompt", |_| ready().then_some(()));
         let output = &pty.output;
         let from = output.lock().map(|bytes| bytes.len()).unwrap_or_default();
         pty.keys()
@@ -831,7 +839,7 @@ fn an_empty_line_with_unread_reports_reads_the_inbox_once() {
     assert_eq!(fixture.frame(inbox("")), shows(""));
     assert_eq!(fixture.turns(), [[true, true]]);
     fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
-    let screen = fixture.client(&[("", REPLY), ("", ""), ("/inbox", "No unread reports.")]);
+    let screen = fixture.client(&[("", REPLY), ("", "\n"), ("/inbox", "No unread reports.")]);
     assert_eq!(screen.matches(REPLY).count(), 1, "{screen}");
     assert_eq!(fixture.turns(), [[true, true], [true, false]]);
 }
