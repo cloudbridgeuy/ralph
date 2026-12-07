@@ -453,13 +453,19 @@ fn close_mark(main: &Path, key: &SessionKey, req: &SwitchRequest) -> Result<Clos
 
 fn start(host: &Host, key: SessionKey, effects: Vec<Effect>) -> Result<(), String> {
     permit_open(&effects)?;
-    drive(host, effects)
-        .map_err(|e| e.to_string())
-        .or_else(|message| {
-            let main = config_root(&host.store_dir);
-            step(&host.supervisor, &main, Input::Closed(key))?;
-            Err(message)
-        })
+    settle(host, key, drive(host, effects))
+}
+
+pub(super) fn settle(
+    host: &Host,
+    key: SessionKey,
+    opened: Result<(), Box<dyn std::error::Error>>,
+) -> Result<(), String> {
+    opened.map_err(|e| e.to_string()).or_else(|message| {
+        let main = config_root(&host.store_dir);
+        step(&host.supervisor, &main, Input::Closed(key))?;
+        Err(message)
+    })
 }
 
 #[cfg(test)]
@@ -483,15 +489,7 @@ mod tests {
             ..ensure(&main, &side()).unwrap()
         };
         write_meta(&thread_dir(&main, &side()), &meta).unwrap();
-        let host = Host {
-            supervisor: Mutex::new(Supervisor::start().0),
-            sessions: Sessions::default(),
-            clients: Arc::default(),
-            store_dir: root.path().to_path_buf(),
-            claim: Mutex::new(None),
-            stop: AtomicBool::new(false),
-            exited: AtomicBool::new(false),
-        };
+        let host = Host::over(root.path().to_path_buf(), Supervisor::start().0);
         (root, host)
     }
 

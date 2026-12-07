@@ -56,6 +56,20 @@ struct Host {
     exited: AtomicBool,
 }
 
+impl Host {
+    fn over(store_dir: PathBuf, supervisor: Supervisor) -> Self {
+        Self {
+            supervisor: Mutex::new(supervisor),
+            sessions: Sessions::default(),
+            clients: Arc::default(),
+            store_dir,
+            claim: Mutex::new(None),
+            stop: AtomicBool::new(false),
+            exited: AtomicBool::new(false),
+        }
+    }
+}
+
 pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     serve_store_gate(std::env::var(STORE_ENV).ok().as_deref())?;
     signal::init_serve()?;
@@ -66,15 +80,7 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let store_dir = canonical_store(requested);
     ralph_server::config::set_store_layer(&store_dir);
     let (supervisor, effects) = Supervisor::start();
-    let host = Arc::new(Host {
-        supervisor: Mutex::new(supervisor),
-        sessions: Sessions::default(),
-        clients: Arc::default(),
-        store_dir: store_dir.clone(),
-        claim: Mutex::new(None),
-        stop: AtomicBool::new(false),
-        exited: AtomicBool::new(false),
-    });
+    let host = Arc::new(Host::over(store_dir.clone(), supervisor));
     drive(&host, effects)?;
     let root = default_runtime_root()?;
     let path = serve_socket_path(&root, &StoreKey::of(&store_dir));
@@ -227,6 +233,16 @@ fn open_thread_session(host: &Host, name: &ThreadId) -> Result<(), Box<dyn std::
     let dir = thread_dir(&config_root(&host.store_dir), name);
     let model_args = model_args(&host.store_dir, Some(name), None)?;
     let claim = claim_closed(&dir, name)?;
+    open_claimed(host, name, model_args, claim)
+}
+
+fn open_claimed(
+    host: &Host,
+    name: &ThreadId,
+    model_args: Vec<String>,
+    claim: ChatClaim,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = thread_dir(&config_root(&host.store_dir), name);
     let key = SessionKey::Thread(name.clone());
     let session = open_session(&key, &dir, model_args, Arc::clone(&host.clients))?.holding(claim);
     host.sessions.insert(key, session);
