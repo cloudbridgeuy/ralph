@@ -150,6 +150,7 @@ pub struct Reedline {
     // State of the painter after a `ReedlineEvent::ExecuteHostCommand` was requested, used after
     // execution to decide if we can re-use the previous prompt or paint a new one.
     suspended_state: Option<PainterSuspendedState>,
+    suspend_on_submit: bool,
     last_render_snapshot: Option<RenderSnapshot>,
 
     // Validator
@@ -450,6 +451,7 @@ impl Reedline {
             history_save_error: None,
             input_mode: InputMode::Regular,
             suspended_state: None,
+            suspend_on_submit: false,
             last_render_snapshot: None,
             painter,
             transient_prompt: None,
@@ -880,6 +882,15 @@ impl Reedline {
     #[must_use]
     pub fn with_transient_prompt(mut self, transient_prompt: Box<dyn Prompt>) -> Self {
         self.transient_prompt = Some(transient_prompt);
+        self
+    }
+
+    /// Leaves a submitted prompt suspended when `suspend` is true, so the host
+    /// decides what stays on screen: call [`Self::leave_suspended_prompt`] to
+    /// keep it, or [`Self::erase_suspended_prompt`] to remove it.
+    #[must_use]
+    pub fn with_suspend_on_submit(mut self, suspend: bool) -> Self {
+        self.suspend_on_submit = suspend;
         self
     }
 
@@ -2312,6 +2323,18 @@ impl Reedline {
         Ok(())
     }
 
+    /// Erases a suspended prompt and its buffer, if any, and moves the cursor to
+    /// the first erased row. Rows already scrolled off the screen stay.
+    pub fn erase_suspended_prompt(&mut self) -> Result<()> {
+        if self.painter.term_is_dumb() {
+            return self.leave_suspended_prompt();
+        }
+        if self.suspended_state.take().is_some() {
+            self.painter.erase_prompt()?;
+        }
+        Ok(())
+    }
+
     fn run_edit_commands_with_status(&mut self, commands: &[EditCommand]) -> EditCommandStatus {
         let status = self.apply_edit_commands(commands);
         if status == EditCommandStatus::Applied && self.input_mode == InputMode::HistoryTraversal {
@@ -3187,6 +3210,9 @@ impl Reedline {
         } else {
             self.buffer_paint(prompt, true)?;
         }
+        if self.suspend_on_submit {
+            self.suspended_state = Some(self.painter.state_at_submit());
+        }
         if !buffer.is_empty() {
             let mut entry = HistoryItem::from_command_line(&buffer);
             entry.session_id = self.get_history_session_id();
@@ -3251,6 +3277,18 @@ mod tests {
     };
     use rstest::rstest;
     use std::path::Path;
+
+    #[rstest]
+    #[case::by_default(false)]
+    #[case::opted_in(true)]
+    fn a_submitted_prompt_is_suspended_only_on_request(#[case] suspend: bool) {
+        let mut rl = seam_engine(Box::<crate::Emacs>::default()).with_suspend_on_submit(suspend);
+        let signal = drive_until_signal(&mut rl, &[ch('x'), key(KeyCode::Enter)]);
+        assert!(matches!(signal, Some(Signal::Success(line)) if line == "x"));
+        assert_eq!(rl.suspended_state.is_some(), suspend);
+        rl.erase_suspended_prompt().unwrap();
+        assert!(rl.suspended_state.is_none());
+    }
 
     #[rstest]
     #[case::normal(false)]

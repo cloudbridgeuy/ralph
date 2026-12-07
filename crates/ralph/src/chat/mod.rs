@@ -536,6 +536,7 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
         bar: &prompt.bar,
         edit_mode,
         sent_style,
+        color: prompt.color,
         prompt_prefixes: chat_config.prompt_prefixes,
         local: &local_route,
         empty_submit: &prompt.empty_submit,

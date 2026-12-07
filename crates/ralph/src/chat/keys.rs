@@ -1,9 +1,9 @@
 use crate::chat::editor::{
     build_queue_editor, edit_queue_draft, BACK_OUT, OPEN_EDITOR, QUEUE_CTRL_C,
 };
-use crate::chat::prompt::{retry_interrupted, QueuePrompt};
+use crate::chat::prompt::{dim_line, retry_interrupted, QueuePrompt};
 use crate::chat::queue::{
-    at_once, on_exit, switch_verdict, take_notes, Action, EditorExit, MidTurn, Queue,
+    at_once, on_exit, queued_marker, switch_verdict, take_notes, Action, EditorExit, MidTurn, Queue,
 };
 use crate::chat::route::{run_local, LocalRoute};
 use crate::chat::sent::SentStyle;
@@ -40,6 +40,7 @@ const SETTLE_LIMIT: Duration = Duration::from_millis(300);
 const SETTLE_STEP: Duration = Duration::from_millis(10);
 const JOIN_POLL_MS: libc::c_int = 10;
 const JOIN_TRIES: usize = 2;
+const DRAFT_ROWS_FAILED: &str = "Failed to update the queued draft on screen";
 
 pub(super) struct Keys<'a> {
     pub(super) gate: &'a OutputGate,
@@ -47,6 +48,7 @@ pub(super) struct Keys<'a> {
     pub(super) bar: &'a StatusBar,
     pub(super) edit_mode: EditModeConfig,
     pub(super) sent_style: SentStyle,
+    pub(super) color: bool,
     pub(super) prompt_prefixes: bool,
     pub(super) local: &'a LocalRoute<'a>,
     pub(super) empty_submit: &'a EmptySubmit,
@@ -304,13 +306,17 @@ impl Keys<'_> {
             }),
             _ => None,
         };
+        let submitted = matches!(exit, EditorExit::Submitted(_));
+        let waiting = queue.entries.len();
+        let mut notice = None;
         let exit = match (answered, exit) {
             (Some(message), _) => {
-                println!("{message}");
+                notice = Some(message);
                 EditorExit::Submitted(String::new())
             }
             (None, EditorExit::Submitted(text)) => match at_once(self.routed(&text)) {
                 MidTurn::Run(route) => {
+                    warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
                     let record = mid_turn_record(&route, &text);
                     let ran = run_local(*route, self.local, &mut std::io::stdout(), || {
                         self.monitor.refresh(true);
@@ -331,7 +337,7 @@ impl Keys<'_> {
                         monitor: self.monitor,
                     };
                     let verdict = switch_verdict(switch::check(&leave, &target).map(|_| ()));
-                    println!("{}", verdict.notice());
+                    notice = Some(verdict.notice().to_string());
                     match verdict.keeps_line() {
                         true => EditorExit::Submitted(text),
                         false => EditorExit::Submitted(String::new()),
@@ -342,6 +348,18 @@ impl Keys<'_> {
             (None, other) => other,
         };
         let (queue, action) = on_exit(queue, exit);
+        if submitted {
+            match queued_marker(waiting, &queue) {
+                Some(marker) => {
+                    warn_if_err(editor.erase_suspended_prompt(), DRAFT_ROWS_FAILED);
+                    print!("{}", dim_line(&marker, self.color));
+                }
+                None => warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED),
+            }
+        }
+        if let Some(notice) = notice {
+            println!("{notice}");
+        }
         self.gate.resume();
         if action == Action::Cancel {
             watch.cancel.cancel();

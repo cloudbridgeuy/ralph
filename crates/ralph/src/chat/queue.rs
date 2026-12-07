@@ -100,6 +100,11 @@ pub(super) fn on_exit(mut queue: Queue, exit: EditorExit) -> (Queue, Action) {
     }
 }
 
+pub(super) fn queued_marker(waiting: usize, queue: &Queue) -> Option<String> {
+    let count = queue.entries.len();
+    (count > waiting).then(|| format!("queued {count}"))
+}
+
 pub(super) fn merged(entries: &[String]) -> Option<String> {
     (!entries.is_empty()).then(|| entries.join(JOIN))
 }
@@ -272,6 +277,29 @@ mod tests {
             refusal_action(false, "/thread merge x", &entries(&["a"]), "typed"),
             Refusal::Restore
         );
+    }
+
+    #[test]
+    fn each_queued_message_leaves_a_marker_and_stays_verbatim_in_order() {
+        let texts = ["one", "a\n\n::: b", "/hold GUZ-1", "@w1 go\n@w2 stop"];
+        let mut queue = Queue::default();
+        let mut markers = Vec::new();
+        for text in texts {
+            let waiting = queue.entries.len();
+            queue = on_exit(queue, EditorExit::Submitted(text.into())).0;
+            markers.push(queued_marker(waiting, &queue));
+        }
+        assert_eq!(queue.entries, entries(&texts));
+        assert_eq!(
+            markers,
+            ["queued 1", "queued 2", "queued 3", "queued 4"].map(|marker| Some(marker.to_string()))
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_not_queued_leaves_no_marker() {
+        let (queue, _) = on_exit(queue(&["a"]), EditorExit::Submitted(String::new()));
+        assert_eq!(queued_marker(1, &queue), None);
     }
 
     #[test]
