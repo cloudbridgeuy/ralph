@@ -37,3 +37,41 @@ fn test_cli_chat_connect_excludes_thread_and_store() {
         assert!(Cli::try_parse_from(args).is_err(), "{flag:?}");
     }
 }
+
+fn connect_error(flags: &[&str]) -> Option<String> {
+    let args = ["ralph", "chat", "--connect", "/tmp/s.sock"];
+    Cli::try_parse_from(args.iter().chain(flags))
+        .err()
+        .map(|error| error.to_string())
+}
+
+#[test]
+fn a_chat_flag_that_connect_ignores_is_a_usage_error() {
+    for flags in [
+        &["--name", "x"][..],
+        &["--new"],
+        &["--model", "haiku"],
+        &["--recent-history-tokens", "9"],
+        &["--skill", "/tmp/x"],
+        &["--permission-mode", "plan"],
+        &["--worktree-dir", "/tmp/x"],
+    ] {
+        let error = connect_error(flags).unwrap_or_default();
+        assert!(
+            error.contains(&format!("'{}", flags[0])),
+            "{flags:?}: {error}"
+        );
+        assert!(error.contains("cannot be used with"), "{flags:?}: {error}");
+    }
+}
+
+#[test]
+fn a_chat_flag_that_connect_honours_is_accepted() {
+    for flags in [
+        &["--wrap-width", "80"][..],
+        &["--no-inbox-sound", "--no-inbox-notification"],
+        &["--skip-summary"],
+    ] {
+        assert_eq!(connect_error(flags), None, "{flags:?}");
+    }
+}

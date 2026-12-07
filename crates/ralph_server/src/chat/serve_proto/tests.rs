@@ -1,9 +1,11 @@
 use super::*;
+use ralph_core::chat_process::{Cache, Ctx, ProcessCell, SessionCost};
 use ralph_core::chat_status::{WorkerActivity, WorkerState};
 use ralph_core::program_status::{Kind, State};
 use ralph_core::turn_event::Wait;
 use ralph_core::worker::ReportKind;
 use ralph_core::workers_view::RowState;
+use serde_json::json;
 
 fn bash_result(content: String) -> OutputBlock {
     OutputBlock::tool_result(
@@ -705,5 +707,31 @@ fn thread_cmd_json_is_unchanged() {
     assert_eq!(
         back,
         serde_json::json!({"type": "thread", "op": "pull", "name": "auth fix"})
+    );
+}
+
+#[test]
+fn the_status_frame_carries_the_session_cost() {
+    let status = Status {
+        process: Some(ProcessCell {
+            turn: 1,
+            max_turns: 9,
+            ctx: Ctx::Percent(40),
+            cache: Cache::Cold,
+            reset: None,
+            shift: None,
+            cost: Some(SessionCost {
+                total: 1.5,
+                delta: Some(0.25),
+                missing: false,
+            }),
+        }),
+        ..Status::default()
+    };
+    let line = encode_frame(1, &status_frame(&status, 0));
+    let frame: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        frame["body"]["bar"]["process"]["cost"],
+        json!([1.5, 0.25, false])
     );
 }
