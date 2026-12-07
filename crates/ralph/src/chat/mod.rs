@@ -208,6 +208,7 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
     cap_wrap_width(wrap_cap);
     let setup = remote::PromptSetup {
         prefixes: chat.prompt_prefixes,
+        recap: chat.resume_summary && !args.skip_summary,
         wrap_cap,
     };
     resumer.leave(remote::run(

@@ -75,3 +75,15 @@ fn a_flag_value_only_from_the_environment_is_accepted() {
     let (_child, pty) = fixture.attach_with(Pty::open(), &[], &names.map(|name| (name, "60")));
     fixture.enter(&pty, "hello", REPLY);
 }
+
+#[test]
+fn the_start_recap_prints_once_unless_skipped() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("recap-zq", REPLY)]);
+    let screen = fixture.client(&[("next", REPLY)]);
+    assert_eq!(screen.matches("  you: recap-zq").count(), 1, "{screen}");
+    let (_child, pty) = fixture.attach_with(Pty::open(), &["--skip-summary"], &[("TERM", XTERM)]);
+    let screen = fixture.screen(&pty.output);
+    assert!(!screen.contains("  you: "), "{screen}");
+    assert_eq!(fixture.read("turns.log").lines().count(), 2);
+}

@@ -539,7 +539,7 @@ pub struct ChatArgs {
         value_name = "SOCK",
         conflicts_with_all = [
             "thread", "store", "name", "new_thread", "model", "recent_history_tokens",
-            "skills", "permission_mode", "worktree_dir", "skip_summary",
+            "skills", "permission_mode", "worktree_dir",
         ],
         help = "Attach to a running ralph serve on the Unix socket SOCK"
     )]

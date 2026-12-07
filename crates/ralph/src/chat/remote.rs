@@ -899,6 +899,9 @@ pub(super) fn run(
         remote.end_session();
         return Ok(Departure::Restart);
     }
+    if setup.recap {
+        warn_if_err(editor::recap(&remote), "Skipped the recap");
+    }
     remote.report(&remote.first_catch_up(signal::is_terminated));
     let break_flag = Arc::new(AtomicBool::new(false));
     let _term_break = signal::arm_terminate(&break_flag);
