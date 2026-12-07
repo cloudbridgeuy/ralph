@@ -50,6 +50,7 @@ pub(super) enum Action {
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
+    Store(Option<ThreadRef>),
     Standing,
     Stage {
         thread: Option<ThreadRef>,
@@ -184,6 +185,12 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::Store(thread) => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => store(host, &key),
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
             Action::Standing => standing_reply(&host.sessions, &host.store_dir, writer),
             Action::Stage { thread, form } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
@@ -291,6 +298,17 @@ fn status(host: &Host, key: &SessionKey) -> ServerMsg {
         .unwrap_or_else(|| ServerMsg::Error {
             message: format!("{key} is not open"),
         })
+}
+
+fn store(host: &Host, key: &SessionKey) -> ServerMsg {
+    match host.sessions.get(key) {
+        Some(open) => ServerMsg::Store {
+            path: open.store.clone(),
+        },
+        None => ServerMsg::Error {
+            message: format!("{key} is not open"),
+        },
+    }
 }
 
 fn stage(host: &Host, key: &SessionKey, form: StageForm) -> ServerMsg {
@@ -532,6 +550,7 @@ fn closes_on_error(action: &Action) -> bool {
         Action::Send { .. }
             | Action::Cancel(_)
             | Action::Status(_)
+            | Action::Store(_)
             | Action::Standing
             | Action::Stage { .. }
             | Action::SendIt { .. }
@@ -624,7 +643,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
         Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
-        Ok(ClientMsg::Store { .. }) => Action::Ignore,
+        Ok(ClientMsg::Store { thread }) => Action::Store(thread),
         Ok(ClientMsg::Standing) => Action::Standing,
         Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
         Ok(ClientMsg::SendIt {

@@ -204,8 +204,7 @@ fn a_shell_cell_runs_on_the_client_and_its_output_goes_in_the_message() {
 fn a_shell_cell_is_not_run_again_when_the_message_is_resent() {
     let dir = tempfile::tempdir().unwrap();
     let line = counting_cell(&dir.path().join("ran"));
-    let (session, dead) = pair_session(Duration::from_millis(20));
-    dead.shutdown(Shutdown::Both).unwrap();
+    let session = ended_session();
     let loss = unattended(&session, &line)
         .err()
         .and_then(|error| error.downcast_ref::<Loss>().copied());
@@ -363,10 +362,15 @@ fn unattended(session: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error
     handle_line(session, line, &mut person)
 }
 
-fn before_the_write(line: &str) -> Result<Flow, Box<dyn Error>> {
+fn ended_session() -> RemoteSession {
     let (session, server) = pair_session(Duration::from_millis(20));
-    server.shutdown(Shutdown::Both).unwrap();
-    unattended(&session, line)
+    server.shutdown(Shutdown::Write).unwrap();
+    lock(&session.stream).drain_idle();
+    session
+}
+
+fn before_the_write(line: &str) -> Result<Flow, Box<dyn Error>> {
+    unattended(&ended_session(), line)
 }
 
 fn during_the_write(line: &str) -> Result<Flow, Box<dyn Error>> {

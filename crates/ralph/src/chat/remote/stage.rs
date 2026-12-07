@@ -1,3 +1,4 @@
+use super::local::colored;
 use super::RemoteSession;
 use crate::chat::prompt::screen_columns;
 use crate::chat::route::stage_shown;
@@ -28,7 +29,7 @@ impl Paint {
         let theme = ThemeConfig::from_config_and_env();
         Self {
             palette: MarkdownTheme::from_config(Some(&theme)).palette,
-            color: stdout_is_tty && std::env::var_os("NO_COLOR").is_none(),
+            color: colored(stdout_is_tty),
         }
     }
 }

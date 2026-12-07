@@ -717,7 +717,8 @@ fn the_screen_commands_over_connect_run_on_the_client() {
         ("hello", REPLY),
         ("/rerender", REPLY),
     ]);
-    let store = format!("Store: {}", fixture.store().display());
+    let store = fixture.store().canonicalize().expect("store path");
+    let store = format!("Store: {}", store.display());
     assert!(screen.contains(&store), "{store}\n{screen}");
     assert_eq!(fixture.read("turns.log").lines().count(), 1);
 }

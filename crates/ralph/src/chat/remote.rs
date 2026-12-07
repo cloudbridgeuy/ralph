@@ -1,4 +1,5 @@
 use super::send_it::fill_prompt;
+use crate::chat::cell::ShellState;
 use crate::chat::editor::open_in_editor;
 use crate::chat::prompt::screen_columns;
 use crate::chat::schedule::Keyboard;
@@ -34,6 +35,7 @@ use ralph_server::chat::serve_proto::{
     VERSION,
 };
 use ralph_server::chat::turn::TurnOutcome;
+use ralph_server::config::AppConfig;
 use ralph_server::warn::{notice, warn_if_err};
 use reedline::{ExternalPrinter, Reedline, Signal};
 use std::cell::{Cell, RefCell};
@@ -471,6 +473,9 @@ struct RemoteSession {
     alert: AlertConfig,
     editor: Vec<String>,
     prefill: RefCell<Option<String>>,
+    config: AppConfig,
+    shell: RefCell<ShellState>,
+    prepared: RefCell<Option<String>>,
 }
 
 fn show(alert: &AlertConfig, push: Push) {
@@ -502,6 +507,9 @@ impl RemoteSession {
             stdout_is_tty: io::stdout().is_terminal(),
             alert,
             prefill: RefCell::new(None),
+            config: AppConfig::load().unwrap_or_default(),
+            shell: RefCell::default(),
+            prepared: RefCell::default(),
             editor,
         }
     }
@@ -810,6 +818,7 @@ fn reconnect(remote: &RemoteSession) -> Result<Dialed<Reconnected>, Box<dyn Erro
 
 fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<dyn Error>> {
     let mut resent = false;
+    remote.prepared.take();
     loop {
         let error = match settle(handle(remote, line)) {
             Ok(Flow::Continue) => return Ok(None),
@@ -849,6 +858,7 @@ pub(super) fn run(
     prompt_prefixes: bool,
 ) -> Result<Departure, Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
+    signal::ignore_sigttou();
     let theme = ThemeConfig::from_config_and_env();
     let sink = TerminalSink::new(None, &theme, screen_columns)?;
     let wire = match dial(socket, |stop| greet(socket, stop))? {
@@ -903,10 +913,12 @@ pub(super) fn run(
 }
 
 mod catch_up;
+mod cell;
 mod close;
 mod command;
 mod handle;
 mod idle;
+mod local;
 mod permission;
 mod prompt;
 mod redial;

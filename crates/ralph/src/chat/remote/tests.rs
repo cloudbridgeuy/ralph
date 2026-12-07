@@ -479,6 +479,9 @@ pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
         },
         editor: Vec::new(),
         prefill: RefCell::new(None),
+        config: AppConfig::default(),
+        shell: RefCell::default(),
+        prepared: RefCell::default(),
     };
     (session, server)
 }

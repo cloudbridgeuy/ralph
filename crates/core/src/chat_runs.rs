@@ -75,15 +75,13 @@ pub fn runs(route: &Route) -> Runs {
         Route::Switch { parsed: Err(_), .. }
         | Route::CloseThread { parsed: Err(_), .. }
         | Route::Answer(Err(_))
-        | Route::Ignore => Runs::Client,
-        Route::Shell(_)
-        | Route::ReadInbox(_)
+        | Route::Shell(_)
         | Route::Diff(_)
-        | Route::Hold(_)
-        | Route::Nudge(_)
         | Route::View(_)
         | Route::Rerender(_)
-        | Route::Help => Runs::Refused,
+        | Route::Help
+        | Route::Ignore => Runs::Client,
+        Route::ReadInbox(_) | Route::Hold(_) | Route::Nudge(_) => Runs::Refused,
     }
 }
 

@@ -1,6 +1,7 @@
 use super::close::close_consent;
 use super::{
-    print_or_exit, send_it_request, stage, thread_request, Flow, Reattach, RemoteSession, NOT_SENT,
+    local, print_or_exit, send_it_request, stage, thread_request, Flow, Reattach, RemoteSession,
+    NOT_SENT,
 };
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
@@ -8,7 +9,6 @@ use crate::chat::schedule::Keyboard;
 use crate::chat::term_loop::run_turn;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat_cell::{bang, parse_cells, Bang};
 use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_runs::{malformed, not_served, runs, Runs};
@@ -22,10 +22,14 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 fn send(remote: &RemoteSession, text: &str) -> Result<Flow, Box<dyn Error>> {
+    let text = match remote.prepare(text) {
+        Ok(text) => text,
+        Err(stopped) => return Ok(stopped),
+    };
     let call = TurnCall {
         trigger: Trigger::User,
         logged: &[],
-        sent: text,
+        sent: &text,
     };
     let (outcome, _) = run_turn(remote, &call, |run| {
         let cancel = CancelToken::default();
@@ -47,10 +51,6 @@ enum Gate {
     NotServed,
 }
 
-fn has_shell_cell(text: &str) -> bool {
-    !matches!(bang(text), Bang::Plain) || !parse_cells(text).is_empty()
-}
-
 fn holds_several(line: &str) -> bool {
     Command::Hold
         .args(line.trim())
@@ -59,7 +59,7 @@ fn holds_several(line: &str) -> bool {
 
 fn gate(route: &Route, line: &str) -> Gate {
     match route {
-        Route::Send(text) if has_shell_cell(text) || holds_several(line) => Gate::NotServed,
+        Route::Send(_) if holds_several(line) => Gate::NotServed,
         Route::ThreadOp { op: Ok(op), .. } => match op {
             ThreadOp::Drop(name) => Gate::Ask(drop_question(&name.to_label())),
             ThreadOp::Merge { name, view: false } => Gate::Ask(merge_question(&name.to_label())),
@@ -138,6 +138,12 @@ fn handle_line(
     }
     if let Route::CloseThread { parsed, .. } = route {
         return Ok(print_or_exit(remote.close(parsed)?));
+    }
+    if let Route::Shell(line) = &route {
+        return Ok(remote.run_shell(line));
+    }
+    if let Route::Help | Route::View(_) | Route::Rerender(_) | Route::Diff(_) = &route {
+        return local::run(remote, route);
     }
     match thread_request(&route, consent) {
         Some(Ok(cmd)) => Ok(print_or_exit(remote.thread(cmd)?)),
