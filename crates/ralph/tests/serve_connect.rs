@@ -35,7 +35,8 @@ while IFS= read -r line; do
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$D/turns.log"
       case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
-      printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q"}]}}'
+      next=; case "$line" in *SUGGEST*) next='\nNext: /hold schedule:w1';; esac
+      printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q'"$next"'"}]}}'
       printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}';;
   esac
 done
@@ -266,11 +267,11 @@ impl Fixture {
         wait_until(what, self.root(), || check(self))
     }
 
-    fn client(&mut self, steps: &[(&str, &str)]) -> String {
+    fn attach(&self) -> (Reaped, Pty) {
         let socket = self.socket.to_string_lossy().into_owned();
         let pty = Pty::open();
         let output = pty.output.clone();
-        let mut child = Reaped(
+        let child = Reaped(
             command(self.root(), &["chat", "--connect", &socket])
                 .stdin(pty.slave())
                 .stdout(pty.slave())
@@ -278,25 +279,35 @@ impl Fixture {
                 .spawn()
                 .expect("spawn client"),
         );
-        let mut keys = pty.keys();
         self.wait_for("the client prompt", |f| {
             f.screen(&output).contains("main: idle").then_some(())
         });
+        (child, pty)
+    }
+
+    fn enter(&self, pty: &Pty, line: &str, expect: &str) {
+        let output = &pty.output;
+        let from = output.lock().map(|bytes| bytes.len()).unwrap_or_default();
+        pty.keys()
+            .write_all(format!("{line}\r").as_bytes())
+            .expect("type line");
+        self.wait_for(&format!("client output {expect:?} after {line:?}"), |f| {
+            f.screen_from(output, from).contains(expect).then_some(())
+        });
+    }
+
+    fn client(&mut self, steps: &[(&str, &str)]) -> String {
+        let (mut child, pty) = self.attach();
         for (line, expect) in steps {
-            let from = output.lock().map(|bytes| bytes.len()).unwrap_or_default();
-            keys.write_all(format!("{line}\r").as_bytes())
-                .expect("type line");
-            self.wait_for(&format!("client output {expect:?} after {line:?}"), |f| {
-                f.screen_from(&output, from).contains(expect).then_some(())
-            });
+            self.enter(&pty, line, expect);
         }
-        keys.write_all(&[4]).expect("end of input");
+        pty.keys().write_all(&[4]).expect("end of input");
         let end = Instant::now() + Duration::from_secs(5);
         while Instant::now() < end && matches!(child.0.try_wait(), Ok(None)) {
             sleep(POLL);
         }
         child.stop();
-        self.screen(&output)
+        self.screen(&pty.output)
     }
 
     fn frame(&self, body: Value) -> Value {
@@ -866,3 +877,6 @@ fn an_inbox_request_runs_only_an_inbox_line() {
     }
     assert_eq!(fixture.read("turns.log"), "");
 }
+
+#[path = "serve_connect/hold.rs"]
+mod hold;

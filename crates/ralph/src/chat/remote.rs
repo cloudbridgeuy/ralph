@@ -473,6 +473,8 @@ struct RemoteSession {
     alert: AlertConfig,
     editor: Vec<String>,
     prefill: RefCell<Option<String>>,
+    auto_hold: RefCell<Option<String>>,
+    unanswered: Cell<bool>,
     config: AppConfig,
     shell: RefCell<ShellState>,
     prepared: RefCell<Option<String>>,
@@ -507,6 +509,8 @@ impl RemoteSession {
             stdout_is_tty: io::stdout().is_terminal(),
             alert,
             prefill: RefCell::new(None),
+            auto_hold: RefCell::default(),
+            unanswered: Cell::default(),
             config: AppConfig::load().unwrap_or_default(),
             shell: RefCell::default(),
             prepared: RefCell::default(),
@@ -896,7 +900,7 @@ pub(super) fn run(
     )? {
         match prompt_step(sig, signal::is_terminated()) {
             PromptStep::Send(line) => {
-                if let Some(how) = deliver(&remote, &line)? {
+                if let Some(how) = hold::converse(&remote, line)? {
                     departure = how;
                     break;
                 }
@@ -917,6 +921,7 @@ mod cell;
 mod close;
 mod command;
 mod handle;
+mod hold;
 mod idle;
 mod inbox;
 mod local;

@@ -707,6 +707,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             Err(e) => Action::Refuse(e.to_string()),
         },
         Ok(ClientMsg::Inbox { thread, line }) => Action::Inbox { thread, line },
+        Ok(ClientMsg::Hold { line, .. }) => Action::Refuse(line),
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }

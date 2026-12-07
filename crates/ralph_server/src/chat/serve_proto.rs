@@ -161,6 +161,10 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         line: String,
     },
+    Hold {
+        thread: Option<ThreadRef>,
+        line: String,
+    },
     Store {
         thread: Option<ThreadRef>,
     },
@@ -279,6 +283,10 @@ pub enum ServerMsg {
     Prefill {
         line: String,
     },
+    Hold {
+        line: String,
+    },
+    Unanswered,
     Done {
         message: String,
     },
