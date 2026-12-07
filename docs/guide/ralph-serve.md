@@ -47,10 +47,11 @@ One JSON frame per line: `{"v":6,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYT
 | `{"type":"status","thread":null\|"name"}` | `{"type":"status","report":{"state":"Idle","msg":null},"unread":0,"blocked":["id"],"turns":0}` |
 | `{"type":"standing"}` | `{"type":"standing","covered":[{"thread","label"}],"blocked":[{"thread","worker","content"}],"asks":[{"thread","content"}]}` or `error` |
 | `{"type":"send_it","thread":null\|"name","command":{...},"width":80}` | `screen`, or a run: `notice`, `ask`, `alert` and `turn` frames, then one `screen` |
+| `{"type":"command","thread":null\|"name","line":"<as typed>","width":80}` | `screen`, or `error` |
 | `{"type":"reply","answer":{"line":"y"\|null}\|{"edited":{"Ok":null}\|{"Err":"msg"}}}` | none; answers the open `ask` |
 | `{"type":"shutdown"}` after hello | none; `serve` stops |
 
-`send`, `cancel` and `status` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only.
+`send`, `command`, `cancel` and `status` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only.
 
 Every reply carries the request `id`. A failure replies `{"type":"error","message":"..."}`.
 
@@ -59,7 +60,7 @@ Every reply carries the request `id`. A failure replies `{"type":"error","messag
 | Error | Connection |
 |---|---|
 | frame before `hello`, bad frame, wrong `v`, `hello` with another `proto` | closed |
-| session busy, session not open, session not running a turn (`cancel`), draining, invalid thread name, a failed thread op, a refused answer, an oversize `standing` reply | stays open |
+| session busy, session not open, session not running a turn (`cancel`), draining, invalid thread name, a failed thread op, a refused answer, an oversize `standing` or `command` reply, a command that is not served | stays open |
 
 ## Schedule question
 
@@ -83,7 +84,7 @@ The same question runs when a turn proposes a schedule during a `/send-it` run; 
 - `pull`, `park`, `drop` and `merge` need the thread claim. If the thread is open, `serve` closes its session first, then runs the operation. A failed or refused operation leaves the thread closed. Reopen it with `open`. `revive` does not close.
 - These operations are refused with `<key> is busy` while the thread runs a turn.
 - `drop`, and `merge` without `view`, are confirmed by the client, which sends the answer as `consent`. `serve` does not ask. It refuses the frame with `not confirmed: answer y at the question first` unless `consent` is `Yes`, before it closes the thread's session. The merge notice is part of the `done` message. The merge is recorded in main as the CLI does.
-- `ls` is not served.
+- `ls` is a `command` frame, not a `thread` op.
 
 ## Stop
 
@@ -121,7 +122,16 @@ Served:
 
 - `/send-it ...`: one `send_it` frame, see [/send-it](../context/ralph-serve.md#send-it). A question is answered at the prompt. Ctrl-C during a run cancels it.
 
-Not served (prints `<line> is not served over --connect`): `/thread ls`, `/stage add`, `/stage done`, `/stage edit`, inbox, `/hold` (with any number of names), shell (`!cmd`, `!!cmd` and a message with a `!` fence), cost. A `/hold` or shell line never goes to the model. `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
+- Commands, each one `command` frame that `serve` parses and runs for the attached session, with the output and the memory row of the local chat:
+  - `/thread ls`
+  - `/stage add`, `/stage done`, `/stage edit`
+  - `/inbox list`, `/inbox peek <n>`, `/inbox drop <n>`
+  - `/watch` and `/schedule`, with all their forms
+  - `/read`, `/zoom`, `/recall`, `/search`, `/rules`
+
+  A malformed one prints its usage or error and never goes to the model. `serve` checks the line itself and refuses any other. During a turn of that session, `/inbox drop`, `/watch start`, `/watch stop`, `/schedule cancel` and the three `/stage` commands get `<key> is busy` and do not run. If the connection is lost, the client prints `connection lost, <line> may or may not have run` and never sends the command again: look before you retype it.
+
+Not served (prints `<line> is not served over --connect`): `/nudge` in every form (it can start a paid worker turn), `/inbox`, `/inbox next` and `/inbox <n>`, `/hold` (with any number of names), shell (`!cmd`, `!!cmd` and a message with a `!` fence), cost. A `/hold` or shell line never goes to the model. `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
 
 Errors:
 
@@ -134,7 +144,7 @@ At the idle prompt a drop shows at once: the client prints `ralph serve closed t
 
 | Drop | Attachment | The line | Printed |
 |---|---|---|---|
-| the write failed | restored | sent once more | `reconnected` |
+| the write failed | restored | sent once more, but never a command | `reconnected`; for a command `reply lost, not sent again` |
 | the write failed | fell back to main | not sent | `reconnected, thread not open, not sent` |
 | closed or reset after the write | any | not sent | `reply lost, not sent again` |
 | second drop of the same line | any | not sent | `reply lost, not sent again` |
