@@ -181,6 +181,73 @@ fn a_thread_in_use_is_a_warning() {
 }
 
 #[test]
+fn a_thread_parked_or_merged_before_the_claim_is_skipped() {
+    for shut in [park, merge] {
+        let served = Served::new().open("t1");
+        let door = FakeDoor::new(|dir: &Path| rewrite(dir, shut));
+        assert_eq!(served.reopen(&door), NONE);
+        assert_eq!(door.opened(), NONE);
+        assert!(served.key_is_free("t1"));
+    }
+}
+
+#[test]
+fn a_model_set_before_the_claim_is_used() {
+    let served = Served::new().open("t1");
+    let door = FakeDoor::new(|dir: &Path| rewrite(dir, |meta| meta.model = Some("opus".into())));
+    assert_eq!(served.reopen(&door), NONE);
+    assert_eq!(*door.opened.borrow(), [opened_on("t1", "opus")]);
+}
+
+#[test]
+fn a_file_half_written_before_the_claim_is_read_again_under_it() {
+    let served = Served::new().open("t1");
+    let file = served.dir("t1").join(THREAD_FILE);
+    let whole = fs::read(&file).unwrap();
+    fs::write(&file, "").unwrap();
+    let door = FakeDoor::new(|_: &Path| fs::write(&file, &whole).unwrap());
+    assert_eq!(served.reopen(&door), NONE);
+    assert_eq!(door.opened(), ["t1"]);
+}
+
+#[test]
+fn a_thread_dropped_before_the_claim_leaves_no_directory() {
+    let served = Served::new().open("t1");
+    let door = FakeDoor::new(|dir: &Path| fs::remove_dir_all(dir).unwrap());
+    assert_eq!(served.reopen(&door), NONE);
+    assert_eq!(door.opened(), NONE);
+    assert!(!served.dir("t1").exists());
+    assert!(served.key_is_free("t1"));
+}
+
+#[test]
+fn a_thread_caught_in_mid_drop_leaves_no_directory() {
+    let served = Served::new().open("t1");
+    let door = FakeDoor::new(|dir: &Path| fs::remove_file(dir.join(THREAD_FILE)).unwrap());
+    assert_eq!(served.reopen(&door), NONE);
+    assert_eq!(door.opened(), NONE);
+    assert!(!served.dir("t1").exists());
+}
+
+#[test]
+fn a_thread_parked_by_the_claim_holder_is_no_warning() {
+    let served = Served::new().open("t1");
+    let _held = claim_closed(&served.dir("t1"), &thread("t1")).unwrap();
+    let door = FakeDoor::new(|dir: &Path| rewrite(dir, park));
+    assert_eq!(served.reopen(&door), NONE);
+}
+
+#[test]
+fn a_serve_on_a_thread_store_reopens_nothing() {
+    let served = Served::new().open("t1").open("t2");
+    ensure(&served.dir("t1"), &thread("t3")).unwrap();
+    let nested = Host::over(served.dir("t1"), Supervisor::start().0);
+    let door = FakeDoor::new(quiet);
+    assert_eq!(reopen_threads(&nested, || false, &door), NONE);
+    assert_eq!(door.opened(), NONE);
+}
+
+#[test]
 fn a_stop_signal_ends_the_reopen() {
     let served = Served::new().open("t1");
     let door = FakeDoor::new(quiet);
