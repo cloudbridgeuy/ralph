@@ -10,6 +10,7 @@ use crate::warn::print_above_prompt;
 use chrono::DateTime;
 use handle::handle;
 use idle::{lock, next_frame, Wire};
+use prompt::ConnectPrompt;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
 use ralph_core::chat_status::{Route, Status};
@@ -34,7 +35,7 @@ use ralph_server::chat::serve_proto::{
 };
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::warn::{notice, warn_if_err};
-use reedline::{DefaultPrompt, ExternalPrinter, Reedline, Signal};
+use reedline::{ExternalPrinter, Reedline, Signal};
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::fmt;
@@ -592,6 +593,15 @@ impl RemoteSession {
         request: &ClientMsg,
         cancel: &CancelToken,
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
+        self.exchange_frames(request, cancel)
+            .inspect_err(|_| self.sink.emit(TurnEvent::Idle))
+    }
+
+    fn exchange_frames(
+        &self,
+        request: &ClientMsg,
+        cancel: &CancelToken,
+    ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
         self.write(request)?;
         let mut sent = false;
         loop {
@@ -836,6 +846,7 @@ pub(super) fn run(
     socket: &Path,
     alert: AlertConfig,
     editor: Vec<String>,
+    prompt_prefixes: bool,
 ) -> Result<Departure, Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     let theme = ThemeConfig::from_config_and_env();
@@ -861,7 +872,7 @@ pub(super) fn run(
         .with_break_signal(Arc::clone(&break_flag))
         .with_external_printer(printer)
         .with_idle_callback(Box::new(move || idle::listen(&wire, &idle_socket, &alert)));
-    let prompt = DefaultPrompt::default();
+    let prompt = ConnectPrompt::new(prompt_prefixes);
     let mut departure = Departure::Restart;
     while let Some(sig) = read_prompt_until(
         || {
@@ -897,6 +908,7 @@ mod command;
 mod handle;
 mod idle;
 mod permission;
+mod prompt;
 mod redial;
 mod stage;
 #[cfg(test)]

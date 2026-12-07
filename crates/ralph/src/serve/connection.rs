@@ -25,8 +25,10 @@ use ralph_server::chat::serve_proto::{
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
+use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::warn::{warn, warn_if_err};
 use std::cell::RefCell;
+use std::error::Error;
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -34,6 +36,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+const STOPPED_MID_TURN: &str = "ralph serve stopped during this turn. Not sent again.";
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -354,9 +357,9 @@ fn run_send_it(
             if asks_after(&outcome) {
                 ask_proposed(&open, wire);
             }
-            outcome
-                .map(|_| shown.screen(key, open.proposed(proposal, width)))
-                .map_err(|e| e.to_string())
+            turn_reply(outcome, || {
+                shown.screen(key, open.proposed(proposal, width))
+            })
         }
     });
     open.sink.unbind();
@@ -484,12 +487,15 @@ pub(super) fn slot(
 }
 
 fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {
-    slot(host, key, |key| {
-        run_turn(host, key, text, wire).map(|()| ServerMsg::TurnDone)
-    })
+    slot(host, key, |key| run_turn(host, key, text, wire))
 }
 
-fn run_turn(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> Result<(), String> {
+fn run_turn(
+    host: &Host,
+    key: &SessionKey,
+    text: &str,
+    wire: &mut Wire,
+) -> Result<ServerMsg, String> {
     let open = host
         .sessions
         .get(key)
@@ -500,7 +506,18 @@ fn run_turn(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> Resul
         ask_proposed(&open, wire);
     }
     open.sink.unbind();
-    outcome.map(|_| ()).map_err(|e| e.to_string())
+    turn_reply(outcome, || ServerMsg::TurnDone)
+}
+
+fn turn_reply(
+    outcome: Result<TurnOutcome, Box<dyn Error>>,
+    ended: impl FnOnce() -> ServerMsg,
+) -> Result<ServerMsg, String> {
+    match outcome {
+        Ok(TurnOutcome::Exit) => Err(STOPPED_MID_TURN.to_string()),
+        Ok(TurnOutcome::Replied | TurnOutcome::Unanswered) => Ok(ended()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn closes_on_error(action: &Action) -> bool {

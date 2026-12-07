@@ -530,7 +530,7 @@ impl Painter {
             0
         } else {
             let prompt_line = format!("{}{}", lines.prompt_str_left, lines.prompt_indicator);
-            let last_prompt_line = prompt_line.lines().last().unwrap_or_default();
+            let last_prompt_line = prompt_line.split('\n').next_back().unwrap_or_default();
             let width = line_width(last_prompt_line);
             if width > u16::MAX as usize {
                 u16::MAX
@@ -570,6 +570,9 @@ impl Painter {
 
         let screen_width = self.screen_width();
         let prompt_length_right = line_width(&lines.prompt_str_right);
+        if prompt_length_right > usize::from(screen_width) {
+            return None;
+        }
         let start_position = screen_width.saturating_sub(prompt_length_right as u16);
         let input_width = lines.estimate_right_prompt_line_width(screen_width);
 
@@ -803,7 +806,7 @@ impl Painter {
         let screen_height = self.screen_height();
         let remaining_lines = self.remaining_lines();
         let base_required_lines = lines.required_lines(screen_width, false, menu);
-        let footer = self.footer_lines(prompt, base_required_lines);
+        let footer = self.footer_lines(prompt, base_required_lines, &prompt_mode);
         let required_lines = base_required_lines + footer.len() as u16;
 
         // Marking the painter state as larger buffer to avoid animations
@@ -1158,8 +1161,13 @@ impl Painter {
     /// Empty on a dumb terminal, or when the footer and the `required_lines`
     /// above it would not leave the last row free: the buffer and the menu
     /// have priority over the footer.
-    fn footer_lines(&self, prompt: &dyn Prompt, required_lines: u16) -> Vec<String> {
-        let text = prompt.render_prompt_footer();
+    fn footer_lines(
+        &self,
+        prompt: &dyn Prompt,
+        required_lines: u16,
+        mode: &PromptEditMode,
+    ) -> Vec<String> {
+        let text = prompt.render_prompt_footer_for_mode(mode);
         if self.term_is_dumb || text.is_empty() {
             return Vec::new();
         }
@@ -2448,6 +2456,18 @@ mod tests {
         p
     }
 
+    #[test]
+    fn empty_indicator_keeps_menu_and_tall_draft_at_visible_columns() {
+        let menu = ReedlineMenu::EngineCompleter(Box::new(TestMenu::new("item")));
+        let lines = make_lines("status\n", "", "", "draft\nmore\nlast", "");
+        for large in [false, true] {
+            let painter = make_painter(20, 10, large);
+            let layout = painter.compute_layout(&lines, Some(&menu));
+            assert_eq!(layout.first_buffer_col, 0);
+            assert_eq!(layout.menu_start_row, Some(4));
+        }
+    }
+
     fn make_lines<'a>(
         left: &'a str,
         indicator: &'a str,
@@ -2456,6 +2476,7 @@ mod tests {
         after: &'a str,
     ) -> PromptLines<'a> {
         PromptLines {
+            prefixes: Default::default(),
             prompt_str_left: Cow::Borrowed(left),
             prompt_str_right: Cow::Borrowed(right),
             prompt_indicator: Cow::Borrowed(indicator),
@@ -3298,6 +3319,29 @@ mod tests {
     }
 
     #[test]
+    fn empty_left_hides_overwide_clock() {
+        let lines = make_lines("", "", "CLOCK-CLOCK-CLOCK-123", "draft", "");
+        let (out, _) = capture_repaint_ansi(&TestPrompt, &lines, false);
+        assert!(!out.contains("CLOCK-CLOCK-CLOCK-123"));
+    }
+
+    #[test]
+    fn empty_left_hides_clock_overlapping_draft() {
+        let lines = make_lines("", "", "CLOCK-CLOCK-CLOCK", "draft", "");
+        let (out, _) = capture_repaint_ansi(&TestPrompt, &lines, false);
+        assert!(!out.contains("CLOCK-CLOCK-CLOCK"));
+    }
+
+    #[test]
+    fn empty_left_paints_clock_when_it_fits() {
+        for right in ["CLOCK", "CLOCK-CLOCK-123"] {
+            let lines = make_lines("", "", right, "draft", "");
+            let (out, _) = capture_repaint_ansi(&TestPrompt, &lines, false);
+            assert!(out.contains(right), "{right:?}: {out:?}");
+        }
+    }
+
+    #[test]
     fn test_layout_large_buffer_extra_rows() {
         // Screen is 5 lines tall, buffer content exceeds it.
         // prompt_height(TEST_PROMPT) - 1 = 0
@@ -3627,6 +3671,61 @@ mod tests {
 
         fn render_prompt_footer(&self) -> Cow<'_, str> {
             self.0.into()
+        }
+    }
+
+    struct ModeFooterPrompt;
+
+    impl Prompt for ModeFooterPrompt {
+        fn render_prompt_left(&self) -> Cow<'_, str> {
+            TestPrompt.render_prompt_left()
+        }
+        fn render_prompt_right(&self) -> Cow<'_, str> {
+            TestPrompt.render_prompt_right()
+        }
+        fn render_prompt_indicator(&self, mode: PromptEditMode) -> Cow<'_, str> {
+            TestPrompt.render_prompt_indicator(mode)
+        }
+        fn render_prompt_multiline_indicator(&self) -> Cow<'_, str> {
+            TestPrompt.render_prompt_multiline_indicator()
+        }
+        fn render_prompt_history_search_indicator(
+            &self,
+            search: PromptHistorySearch,
+        ) -> Cow<'_, str> {
+            TestPrompt.render_prompt_history_search_indicator(search)
+        }
+        fn render_prompt_footer_for_mode(&self, mode: &PromptEditMode) -> Cow<'_, str> {
+            match mode {
+                PromptEditMode::Vi(PromptViMode::Normal) => "NORMAL".into(),
+                PromptEditMode::Vi(PromptViMode::Insert) => "INSERT".into(),
+                _ => "".into(),
+            }
+        }
+    }
+
+    #[test]
+    fn repaint_passes_the_current_mode_to_the_footer() {
+        let mut painter = Painter::new(W::capture());
+        painter.terminal_size = (20, 10);
+        painter.term_is_dumb = false;
+        painter.prompt_start_row.mark_verified(0);
+        let lines = make_lines("> ", "", "", "hi", "");
+        for (mode, expected) in [
+            (PromptViMode::Normal, "NORMAL"),
+            (PromptViMode::Insert, "INSERT"),
+        ] {
+            painter
+                .repaint_buffer(
+                    &ModeFooterPrompt,
+                    &lines,
+                    PromptEditMode::Vi(mode),
+                    None,
+                    false,
+                    &None,
+                )
+                .unwrap();
+            assert_eq!(painter.footer, vec![expected]);
         }
     }
 

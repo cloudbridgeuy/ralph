@@ -284,11 +284,23 @@ fn continuation_break(prefix: &str, restore: &str) -> String {
     format!("\r\n{prefix}{restore}")
 }
 
+#[cfg(test)]
 pub(crate) fn soft_wrap<const N: usize>(
     parts: [&str; N],
     fixed: usize,
     columns: u16,
     prefix: &str,
+) -> [String; N] {
+    soft_wrap_with_hidden(parts, fixed, columns, prefix, &[], false)
+}
+
+pub(crate) fn soft_wrap_with_hidden<const N: usize>(
+    parts: [&str; N],
+    fixed: usize,
+    columns: u16,
+    prefix: &str,
+    hidden: &[std::ops::Range<usize>],
+    hide_continuation: bool,
 ) -> [String; N] {
     let prefix = if line_width(prefix) < usize::from(columns) {
         prefix
@@ -296,6 +308,7 @@ pub(crate) fn soft_wrap<const N: usize>(
         ""
     };
     let prefix_width = line_width(prefix) as u16;
+    let emitted_prefix = if hide_continuation { "" } else { prefix };
     let resets = prefix_resets(prefix);
     let plain_prefix = visible_text(prefix);
     let visible: String = parts.iter().map(|part| visible_text(part)).collect();
@@ -311,8 +324,9 @@ pub(crate) fn soft_wrap<const N: usize>(
     let mut offset = 0;
     let mut row_start = fixed_end;
     let mut col = 0;
+    let mut emitted_row_has_content = false;
     let mut active = ActiveSgr::default();
-    let mut last_break: Option<(usize, usize, u16, usize, String)> = None;
+    let mut last_break: Option<(usize, usize, u16, usize, String, bool)> = None;
     for (part, text) in parts.iter().enumerate() {
         let part_start = offset;
         for (is_escape, segment) in ansi_segments(text) {
@@ -333,7 +347,14 @@ pub(crate) fn soft_wrap<const N: usize>(
                     } else {
                         String::new()
                     };
-                    last_break = Some((slot.0, slot.1, col, offset, restore));
+                    last_break = Some((
+                        slot.0,
+                        slot.1,
+                        col,
+                        offset,
+                        restore,
+                        emitted_row_has_content,
+                    ));
                 }
                 let step = if grapheme == "\r\n" { "\n" } else { grapheme };
                 let mut placed = advance_grapheme((0, col), step, columns);
@@ -348,13 +369,21 @@ pub(crate) fn soft_wrap<const N: usize>(
                         };
                     row_start = content.max(fixed_end);
                 } else if placed.0 .0 > 0 {
-                    if let Some((at_part, at, break_col, break_offset, restore)) = last_break.take()
+                    if let Some((
+                        at_part,
+                        at,
+                        break_col,
+                        break_offset,
+                        restore,
+                        break_has_content,
+                    )) = last_break.take()
                     {
-                        let inserted = continuation_break(prefix, &restore);
+                        let inserted = if break_has_content || !hide_continuation {
+                            continuation_break(emitted_prefix, &restore)
+                        } else {
+                            String::new()
+                        };
                         out[at_part].insert_str(at, &inserted);
-                        // `slot` was taken before this insert. The current
-                        // grapheme has not been pushed, so an earlier insert
-                        // in the same part moves the index it will occupy.
                         if slot.0 == at_part && slot.1 > at {
                             slot.1 += inserted.len();
                         }
@@ -368,14 +397,24 @@ pub(crate) fn soft_wrap<const N: usize>(
                         } else {
                             String::new()
                         };
-                        out[slot.0].insert_str(slot.1, &continuation_break(prefix, &restore));
+                        if emitted_row_has_content || !hide_continuation {
+                            out[slot.0]
+                                .insert_str(slot.1, &continuation_break(emitted_prefix, &restore));
+                        }
                         col = prefix_width;
                         row_start = offset;
                         placed = advance_grapheme((0, col), step, columns);
                     }
                 }
                 let ((_, at), width) = placed;
-                out[part].push_str(grapheme);
+                let range = hidden.partition_point(|range| range.end <= offset);
+                if !hidden
+                    .get(range)
+                    .is_some_and(|range| range.contains(&offset))
+                {
+                    out[part].push_str(grapheme);
+                    emitted_row_has_content = step != "\n";
+                }
                 col = at.saturating_add(width);
                 offset += grapheme.len();
             }
@@ -384,7 +423,7 @@ pub(crate) fn soft_wrap<const N: usize>(
     out
 }
 
-fn visible_text(text: &str) -> String {
+pub(crate) fn visible_text(text: &str) -> String {
     ansi_segments(text)
         .into_iter()
         .filter(|(is_escape, _)| !is_escape)

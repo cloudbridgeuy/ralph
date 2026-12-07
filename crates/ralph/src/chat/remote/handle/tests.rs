@@ -2,7 +2,9 @@ use super::super::idle::lock;
 use super::super::tests::pair_session;
 use super::super::Loss;
 use super::*;
+use ralph_core::cancel::CancelToken;
 use ralph_core::chat_thread::ThreadRef;
+use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, ClientMsg, ServerMsg, ThreadCmd,
 };
@@ -10,6 +12,7 @@ use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 struct Person {
@@ -288,4 +291,27 @@ fn a_command_whose_connection_drops_is_never_sent_again() {
             .and_then(|error| error.downcast_ref::<Loss>().copied());
         assert!(matches!(loss, Some(Loss::Unanswered)), "{loss:?}");
     }
+}
+
+#[derive(Clone, Default)]
+struct Recording(Arc<Mutex<Vec<TurnEvent>>>);
+
+impl TurnSink for Recording {
+    fn emit(&self, event: TurnEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+#[test]
+fn a_lost_connection_stops_the_spinner() {
+    let (mut session, server) = pair_session(Duration::from_secs(5));
+    let seen = Recording::default();
+    session.sink = Box::new(seen.clone());
+    server.shutdown(Shutdown::Write).unwrap();
+    let lost = session.exchange(&ClientMsg::Standing, &CancelToken::default());
+    assert!(lost.is_err());
+    assert!(
+        matches!(seen.0.lock().unwrap().as_slice(), [TurnEvent::Idle]),
+        "the sink got no idle event"
+    );
 }

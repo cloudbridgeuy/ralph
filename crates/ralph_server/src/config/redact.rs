@@ -49,6 +49,7 @@ const SAFE_KEYS: &[&str] = &[
     "chat.send_it_max_turns",
     "chat.send_it_max_usd",
     "chat.status_powerline",
+    "chat.prompt_prefixes",
     "chat.tag_entries",
     "chat.terminal_status",
     "chat.terminal_title",

@@ -1,16 +1,18 @@
 use super::utils::{
-    coerce_crlf, estimate_required_lines, line_width, resolve_wrap, soft_wrap, wrap_position,
+    coerce_crlf, estimate_required_lines, line_width, resolve_wrap, soft_wrap_with_hidden,
+    visible_text, wrap_position,
 };
 use crate::{
     menu::{Menu, ReedlineMenu},
     prompt::PromptEditMode,
-    Prompt, PromptHistorySearch,
+    InputPrefixDisplay, Prompt, PromptHistorySearch,
 };
 use std::borrow::Cow;
 
 /// Aggregate of prompt and input string used by `Painter`
 #[derive(Debug)]
 pub(crate) struct PromptLines<'prompt> {
+    pub(crate) prefixes: Prefixes,
     pub(crate) prompt_str_left: Cow<'prompt, str>,
     pub(crate) prompt_str_right: Cow<'prompt, str>,
     pub(crate) prompt_indicator: Cow<'prompt, str>,
@@ -23,6 +25,41 @@ pub(crate) struct PromptLines<'prompt> {
     /// closers leaves `after_cursor` empty, but the closers are still in the
     /// buffer.
     pub(crate) exit_after_cursor: Option<Cow<'prompt, str>>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Prefixes {
+    display: InputPrefixDisplay,
+    search: bool,
+    multiline: Option<String>,
+}
+
+impl Prefixes {
+    fn hidden(&self, parts: [&str; 4]) -> Vec<std::ops::Range<usize>> {
+        if self.display == InputPrefixDisplay::Visible {
+            return Vec::new();
+        }
+        let mut hidden = Vec::new();
+        let mut offset = 0;
+        for (part, text) in parts.into_iter().enumerate() {
+            let text = visible_text(text);
+            if part == 0 && self.display == InputPrefixDisplay::HideLeftAndIndicators
+                || part == 1 && !self.search && self.display != InputPrefixDisplay::Visible
+            {
+                hidden.push(offset..offset + text.len());
+            }
+            if part >= 2 && self.display != InputPrefixDisplay::Visible {
+                if let Some(prefix) = &self.multiline {
+                    hidden.extend(
+                        text.match_indices('\n')
+                            .map(|(at, _)| offset + at + 1..offset + at + 1 + prefix.len()),
+                    );
+                }
+            }
+            offset += text.len();
+        }
+        hidden
+    }
 }
 
 impl<'prompt> PromptLines<'prompt> {
@@ -39,6 +76,11 @@ impl<'prompt> PromptLines<'prompt> {
     ) -> Self {
         let prompt_str_left = prompt.render_prompt_left();
         let prompt_str_right = prompt.render_prompt_right();
+        let prefixes = Prefixes {
+            display: prompt.input_prefix_display(),
+            search: history_indicator.is_some(),
+            multiline: None,
+        };
 
         let prompt_indicator = match history_indicator {
             Some(prompt_search) => prompt.render_prompt_history_search_indicator(prompt_search),
@@ -51,6 +93,7 @@ impl<'prompt> PromptLines<'prompt> {
         let right_prompt_on_last_line = prompt.right_prompt_on_last_line();
 
         Self {
+            prefixes,
             prompt_str_left,
             prompt_str_right,
             prompt_indicator,
@@ -69,20 +112,36 @@ impl<'prompt> PromptLines<'prompt> {
         self
     }
 
+    pub(crate) fn with_generated_multiline_prefixes(mut self, prefix: &str) -> Self {
+        self.prefixes.multiline = Some(visible_text(prefix));
+        self
+    }
+
     pub(crate) fn soft_wrapped(&self, columns: u16, prefix: &str) -> Self {
-        let [prompt_str_left, prompt_indicator, before_cursor, after_cursor, hint] = soft_wrap(
-            [
-                &self.prompt_str_left,
-                &self.prompt_indicator,
-                &self.before_cursor,
-                &self.after_cursor,
-                &self.hint,
-            ],
-            2,
-            columns,
-            prefix,
-        );
+        let hidden = self.prefixes.hidden([
+            &self.prompt_str_left,
+            &self.prompt_indicator,
+            &self.before_cursor,
+            &self.after_cursor,
+        ]);
+        let hide_continuation = self.prefixes.display != InputPrefixDisplay::Visible;
+        let [prompt_str_left, prompt_indicator, before_cursor, after_cursor, hint] =
+            soft_wrap_with_hidden(
+                [
+                    &self.prompt_str_left,
+                    &self.prompt_indicator,
+                    &self.before_cursor,
+                    &self.after_cursor,
+                    &self.hint,
+                ],
+                2,
+                columns,
+                prefix,
+                &hidden,
+                hide_continuation,
+            );
         Self {
+            prefixes: Prefixes::default(),
             prompt_str_left: Cow::Owned(prompt_str_left),
             prompt_str_right: self.prompt_str_right.clone(),
             prompt_indicator: Cow::Owned(prompt_indicator),
@@ -91,7 +150,13 @@ impl<'prompt> PromptLines<'prompt> {
             hint: Cow::Owned(hint),
             right_prompt_on_last_line: self.right_prompt_on_last_line,
             exit_after_cursor: self.exit_after_cursor.as_ref().map(|text| {
-                let [_, _, _, exit_after_cursor] = soft_wrap(
+                let hidden = self.prefixes.hidden([
+                    &self.prompt_str_left,
+                    &self.prompt_indicator,
+                    &self.before_cursor,
+                    text,
+                ]);
+                let [_, _, _, exit_after_cursor] = soft_wrap_with_hidden(
                     [
                         &self.prompt_str_left,
                         &self.prompt_indicator,
@@ -101,6 +166,8 @@ impl<'prompt> PromptLines<'prompt> {
                     2,
                     columns,
                     prefix,
+                    &hidden,
+                    hide_continuation,
                 );
                 Cow::Owned(exit_after_cursor)
             }),
@@ -165,7 +232,7 @@ impl<'prompt> PromptLines<'prompt> {
         // If we have a multiline prompt (e.g starship), we expect the cursor to be on the last line
         let prompt_str = format!("{}{}", self.prompt_str_left, self.prompt_indicator);
         // The Cursor position will be relative to this
-        let last_prompt_str = prompt_str.lines().last().unwrap_or_default();
+        let last_prompt_str = prompt_str.split('\n').next_back().unwrap_or_default();
 
         let Some(end) = wrap_position([last_prompt_str, &self.before_cursor], terminal_columns)
         else {
@@ -185,7 +252,7 @@ impl<'prompt> PromptLines<'prompt> {
     /// Estimated width of the line where right prompt will be rendered
     pub(crate) fn estimate_right_prompt_line_width(&self, terminal_columns: u16) -> u16 {
         let first_line_left_prompt = self.prompt_str_left.lines().next();
-        let last_line_left_prompt = self.prompt_str_left.lines().last();
+        let last_line_left_prompt = self.prompt_str_left.split('\n').next_back();
 
         let prompt_lines_total = self.before_cursor.to_string() + &self.after_cursor + &self.hint;
         let prompt_lines_first = prompt_lines_total.lines().next();
@@ -209,7 +276,7 @@ impl<'prompt> PromptLines<'prompt> {
             }
 
             // A single line
-            if required_lines == 1 {
+            if required_lines.max(1) == 1 {
                 estimate += line_width(&self.prompt_indicator);
 
                 if let Some(prompt_lines_first) = prompt_lines_first {
@@ -231,6 +298,186 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
     use rstest::rstest;
+
+    #[test]
+    fn an_empty_indicator_leaves_the_cursor_under_the_bar_at_column_zero() {
+        let lines = PromptLines {
+            prefixes: Default::default(),
+            prompt_str_left: Cow::Borrowed("status bar\n"),
+            prompt_str_right: Cow::Borrowed(""),
+            prompt_indicator: Cow::Borrowed(""),
+            before_cursor: Cow::Borrowed(""),
+            after_cursor: Cow::Borrowed(""),
+            hint: Cow::Borrowed(""),
+            right_prompt_on_last_line: false,
+            exit_after_cursor: None,
+        };
+        assert_eq!(lines.cursor_pos(80), (0, 0));
+    }
+
+    #[test]
+    fn hidden_prefixes_keep_the_same_draft_split_offsets() {
+        for width in [12, 20] {
+            let prompt = PrefixPrompt(InputPrefixDisplay::HideIndicators);
+            let lines = PromptLines::new(
+                &prompt,
+                PromptEditMode::Emacs,
+                None,
+                "abcdefghijklmnop",
+                "",
+                "",
+            )
+            .soft_wrapped(width, "::: ");
+            assert_eq!(lines.prompt_indicator, "");
+            let expected = if width == 12 {
+                "abcdefgh\r\nijklmnop"
+            } else {
+                "abcdefghijklmnop"
+            };
+            assert_eq!(lines.before_cursor, expected);
+        }
+    }
+
+    struct PrefixPrompt(InputPrefixDisplay);
+
+    #[test]
+    fn hidden_styled_prefixes_preserve_literal_markers_unicode_and_cursor_splits() {
+        let hidden_prompt = PrefixPrompt(InputPrefixDisplay::HideIndicators);
+        let visible_prompt = PrefixPrompt(InputPrefixDisplay::Visible);
+        for text in [
+            "::: literal\n\n>>> literal\n日本語 e\u{301} abcdefghijklmnop",
+            "abcdefgh ijklmnop",
+        ] {
+            for cursor in text.char_indices().map(|(at, _)| at).chain([text.len()]) {
+                let mut styled = crate::StyledText::new();
+                styled.push((nu_ansi_term::Color::Red.normal(), text.to_owned()));
+                let (before, after) =
+                    styled.render_around_insertion_point(cursor, &hidden_prompt, true, None);
+                for width in [12, 18, 24] {
+                    let make = |prompt| {
+                        PromptLines::new(prompt, PromptEditMode::Emacs, None, &before, &after, "")
+                            .with_generated_multiline_prefixes("::: ")
+                            .soft_wrapped(width, "::: ")
+                    };
+                    let hidden = make(&hidden_prompt);
+                    let visible = make(&visible_prompt);
+                    let legacy = visible_text(&format!(
+                        "{}{}{}",
+                        visible.prompt_indicator, visible.before_cursor, visible.after_cursor
+                    ));
+                    let expected = legacy
+                        .split('\n')
+                        .map(|row| {
+                            row.strip_prefix(">>> ")
+                                .or_else(|| row.strip_prefix("::: "))
+                                .unwrap_or(row)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    assert_eq!(
+                        visible_text(&format!(
+                            "{}{}{}",
+                            hidden.prompt_indicator, hidden.before_cursor, hidden.after_cursor
+                        )),
+                        expected,
+                        "{text:?} {cursor} {width}"
+                    );
+                    assert!(
+                        hidden.required_lines(width, false, None)
+                            > hidden.distance_from_prompt(width)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_geometry_uses_visible_cells_for_cursor_clock_and_exit_tail() {
+        let prompt = PrefixPrompt(InputPrefixDisplay::HideIndicators);
+        let lines = PromptLines::new(&prompt, PromptEditMode::Emacs, None, "abcdefgh", "", "hint")
+            .with_exit_after_cursor("::: )")
+            .soft_wrapped(12, "::: ");
+        assert_eq!(lines.cursor_pos(12), (8, 0));
+        assert_eq!(lines.distance_from_prompt(12), 1);
+        assert_eq!(lines.required_lines(12, false, None), 3);
+        assert_eq!(lines.exit_after_cursor.as_deref(), Some("::: )"));
+        assert_eq!(lines.prompt_str_left, "status\n");
+        let empty = PromptLines::new(&prompt, PromptEditMode::Emacs, None, "", "", "")
+            .soft_wrapped(80, "::: ");
+        assert_eq!(empty.estimate_right_prompt_line_width(80), 6);
+        assert_eq!(empty.prompt_height(80), 1);
+    }
+
+    #[test]
+    fn hidden_connected_left_and_search_keep_their_own_visibility() {
+        let prompt = PrefixPrompt(InputPrefixDisplay::HideLeftAndIndicators);
+        let lines = PromptLines::new(&prompt, PromptEditMode::Emacs, None, "draft", "", "")
+            .soft_wrapped(80, "::: ");
+        assert_eq!(lines.prompt_str_left, "");
+        assert_eq!(lines.cursor_pos(80), (5, 0));
+        let search = PromptLines::new(
+            &prompt,
+            PromptEditMode::Emacs,
+            Some(PromptHistorySearch::new(
+                crate::PromptHistorySearchStatus::Passing,
+                "key".to_owned(),
+            )),
+            "draft",
+            "",
+            "",
+        )
+        .soft_wrapped(80, "::: ");
+        assert_eq!(search.prompt_indicator, "search: ");
+        assert_eq!(search.prompt_str_right, "clock");
+    }
+
+    #[test]
+    fn hidden_prefixes_at_narrow_widths_keep_every_draft_grapheme() {
+        let prompt = PrefixPrompt(InputPrefixDisplay::HideIndicators);
+        for width in 1..=5 {
+            let lines = PromptLines::new(
+                &prompt,
+                PromptEditMode::Emacs,
+                None,
+                "abc日本e\u{301}",
+                "",
+                "",
+            )
+            .soft_wrapped(width, "::: ");
+            assert_eq!(
+                format!("{}{}", lines.prompt_indicator, lines.before_cursor)
+                    .replace(['\r', '\n'], ""),
+                "abc日本e\u{301}"
+            );
+            assert!(lines.cursor_pos(width).0 < width);
+            assert!(
+                lines.prompt_indicator.is_empty(),
+                "width {width}, indicator {:?}",
+                lines.prompt_indicator
+            );
+        }
+    }
+
+    impl Prompt for PrefixPrompt {
+        fn input_prefix_display(&self) -> InputPrefixDisplay {
+            self.0
+        }
+        fn render_prompt_left(&self) -> Cow<'_, str> {
+            Cow::Borrowed("status\n")
+        }
+        fn render_prompt_right(&self) -> Cow<'_, str> {
+            Cow::Borrowed("clock")
+        }
+        fn render_prompt_indicator(&self, _: PromptEditMode) -> Cow<'_, str> {
+            Cow::Borrowed(">>> ")
+        }
+        fn render_prompt_multiline_indicator(&self) -> Cow<'_, str> {
+            Cow::Borrowed("::: ")
+        }
+        fn render_prompt_history_search_indicator(&self, _: PromptHistorySearch) -> Cow<'_, str> {
+            Cow::Borrowed("search: ")
+        }
+    }
 
     #[rstest]
     #[case(
@@ -357,6 +604,7 @@ mod tests {
         #[case] expected: (u16, u16),
     ) {
         let prompt_lines = PromptLines {
+            prefixes: Default::default(),
             prompt_str_left: Cow::Borrowed(prompt_str_left),
             prompt_str_right: Cow::Borrowed(""),
             prompt_indicator: Cow::Borrowed(prompt_indicator),
@@ -393,6 +641,7 @@ mod tests {
         #[case] expected: u16,
     ) {
         let prompt_lines = PromptLines {
+            prefixes: Default::default(),
             prompt_str_left: Cow::Borrowed(""),
             prompt_str_right: Cow::Borrowed(""),
             prompt_indicator: Cow::Borrowed(prompt_indicator),
@@ -437,6 +686,7 @@ mod tests {
         #[case] expected: u16,
     ) {
         let prompt_lines = PromptLines {
+            prefixes: Default::default(),
             prompt_str_left: Cow::Borrowed(prompt_str_left),
             prompt_str_right: Cow::Borrowed(""),
             prompt_indicator: Cow::Borrowed(prompt_indicator),
@@ -464,6 +714,7 @@ mod tests {
         #[case] expected: u16,
     ) {
         let prompt_lines = PromptLines {
+            prefixes: Default::default(),
             prompt_str_left: Cow::Borrowed(prompt_str_left),
             prompt_str_right: Cow::Borrowed(""),
             prompt_indicator: Cow::Borrowed(prompt_indicator),

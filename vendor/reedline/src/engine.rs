@@ -2974,7 +2974,7 @@ impl Reedline {
         // Needs to add return carriage to newlines because when not in raw mode
         // some OS don't fully return the carriage
 
-        let mut lines = if hint_replaces_closers {
+        let lines = if hint_replaces_closers {
             // The exit path reprints what follows the cursor, which is still
             // the closers, not the hint drawn over them.
             PromptLines::new(
@@ -2997,7 +2997,9 @@ impl Reedline {
             )
         };
 
-        // Updating the working details of the active menu
+        let mut lines =
+            lines.with_generated_multiline_prefixes(&prompt.render_prompt_multiline_indicator());
+
         for menu in self.menus.iter_mut() {
             if menu.is_active() {
                 // A menu still waiting on its first answer stays off screen, so a Tab
@@ -3005,8 +3007,10 @@ impl Reedline {
                 if menu.is_visible() {
                     lines.prompt_indicator = menu.indicator().to_owned().into();
                 }
-                // If the menu requires the cursor position, update it (ide menu)
-                let cursor_pos = lines.cursor_pos(self.painter.screen_width());
+                let width = self.painter.screen_width();
+                let cursor_pos = lines
+                    .soft_wrapped(width, &prompt.render_prompt_multiline_indicator())
+                    .cursor_pos(width);
                 menu.set_cursor_pos(cursor_pos);
 
                 menu.update_working_details(
