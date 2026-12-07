@@ -130,6 +130,7 @@ pub(crate) fn run_typed(
     run_shared(route, &shared, out, refresh, |other, out| {
         run_read(other, &shared, out)
     })
+    .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", typed.line.trim())))
 }
 
 pub fn run_local(
@@ -258,7 +259,7 @@ fn run_read(route: Route, ctx: &Shared, out: &mut dyn Write) -> io::Result<()> {
             history_log::record_refusal(ctx.store, tool, &message, CallSource::Slash);
             writeln!(out, "{message}")
         }
-        _ => Ok(()),
+        _ => Err(io::Error::other("ralph serve has no code to run it")),
     }
 }
 
