@@ -57,6 +57,7 @@ fn run_command(
             SessionKey::Thread(id) => Some(id),
         },
         width,
+        line,
     };
     let mut out = Vec::new();
     let output = run_typed(route, &typed, &mut out, || {

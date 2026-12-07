@@ -94,6 +94,7 @@ pub(crate) struct TypedCommand<'a> {
     pub(crate) store: &'a Path,
     pub(crate) thread: Option<&'a ThreadId>,
     pub(crate) width: u16,
+    pub(crate) line: &'a str,
 }
 
 pub(crate) fn run_typed(
@@ -626,6 +627,30 @@ mod tests {
     #[test]
     fn the_config_view_goes_to_the_writer_it_is_given() {
         assert!(written("/config").contains("Merged config"));
+    }
+
+    #[test]
+    fn a_served_command_with_no_code_to_run_it_is_an_error_that_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = Vec::new();
+        let ran = with_ctx(
+            dir.path(),
+            || 80,
+            |ctx| {
+                let typed = TypedCommand {
+                    monitor: ctx.monitor,
+                    store: ctx.store,
+                    thread: None,
+                    width: 80,
+                    line: "/help",
+                };
+                run_typed(Route::Help, &typed, &mut out, || {})
+            },
+        );
+        assert_eq!(
+            ran.map_err(|error| error.to_string()),
+            Err("/help: ralph serve has no code to run it".to_string())
+        );
     }
 
     fn recall() -> MemoryCall {
