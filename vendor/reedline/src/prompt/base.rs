@@ -261,11 +261,15 @@ impl IntoDiscriminant for PromptEditMode {
     }
 }
 
+/// Controls the visibility of input prompt prefixes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum InputPrefixDisplay {
+    /// Show the left prompt and indicators.
     #[default]
     Visible,
+    /// Hide input indicators while keeping the left prompt and history search indicator.
     HideIndicators,
+    /// Hide the left prompt and input indicators, but keep the history search indicator.
     HideLeftAndIndicators,
 }
 
@@ -274,6 +278,7 @@ pub enum InputPrefixDisplay {
 /// Implementors have to provide [`str`]-based content which will be
 /// displayed before the `LineBuffer` is drawn.
 pub trait Prompt: Send {
+    /// Select which input prompt prefixes are visible.
     fn input_prefix_display(&self) -> InputPrefixDisplay {
         InputPrefixDisplay::Visible
     }
@@ -322,6 +327,7 @@ pub trait Prompt: Send {
         Cow::Borrowed("")
     }
 
+    /// Render the footer for the current edit mode.
     fn render_prompt_footer_for_mode(&self, _mode: &PromptEditMode) -> Cow<'_, str> {
         self.render_prompt_footer()
     }
