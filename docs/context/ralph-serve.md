@@ -67,7 +67,7 @@ Limits:
 - Settling: the guarded merge or drop runs, as local main does. A refusal keeps the thread and stores the reason (see [Threads](../guide/threads.md#close-from-inside-the-thread)).
 
 A reopen or a named op on the thread withdraws the offer; the mark stays, so the next local main asks. While a close is gating or settling, `open`, `send` and thread ops get `thread <id> is closing`. A client lost after `settle` does not stop the settlement. A serve close only marks the thread: it posts no `thread-closed` inbox report.
-- `stage` returns the stage of the attached session as `StageReply` (`crates/ralph_server/src/chat/serve_proto/stage.rs`): `form` `view` carries the typed `StageView`, `raw` carries the model text. The client paints the view with its own width and colour. `/stage add`, `done` and `edit` are not served.
+- `stage` returns the stage of the attached session as `StageReply` (`crates/ralph_server/src/chat/serve_proto/stage.rs`): `form` `view` carries the typed `StageView`, `raw` carries the model text. The client paints the view with its own width and colour. `/stage add`, `done` and `edit` run through the `command` frame.
 
 ## Limits
 
