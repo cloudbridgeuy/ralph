@@ -79,7 +79,7 @@ mod tests {
 
     fn paint(prefixes: bool) -> Result<String, Box<dyn std::error::Error>> {
         let (mut master, mut slave) = (-1, -1);
-        let mut size = libc::winsize {
+        let size = libc::winsize {
             ws_row: 24,
             ws_col: 12,
             ws_xpixel: 0,
@@ -91,7 +91,7 @@ mod tests {
                 &mut slave,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &mut size,
+                &size as *const _ as *mut _,
             )
         } != 0
         {
@@ -114,7 +114,7 @@ mod tests {
             .stderr(Stdio::from(slave));
         unsafe {
             command.pre_exec(|| {
-                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY.into(), 0) < 0 {
+                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                     return Err(io::Error::last_os_error());
                 }
                 Ok(())

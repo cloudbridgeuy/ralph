@@ -81,6 +81,7 @@ fn typed_on(
         asked: Vec::new(),
     };
     let _ = handle_line(&session, line, &mut person);
+    while let Ok(Some(_)) = session.read_frame_with(None, || false) {}
     drop(session);
     let mut frames = String::new();
     server.read_to_string(&mut frames).unwrap();
