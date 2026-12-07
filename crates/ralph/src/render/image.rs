@@ -1,9 +1,7 @@
-use ralph_server::tool_path::tool_command;
-use std::io::{IsTerminal, Read, Write};
-use std::process::Stdio;
+use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ralph_core::attachment::attachment_paths;
 use ralph_core::file_link::path_line;
@@ -22,9 +20,6 @@ use super::{RenderContext, Viewport};
 use crate::chat::terminal::{poll_input, read_input, Input, PartialMode};
 use crate::markdown::MarkdownTheme;
 use ralph_server::disk_files::DiskFiles;
-
-const TMUX_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
-const TMUX_PROBE_POLL: Duration = Duration::from_millis(10);
 
 static NEXT_IMAGE_ID: AtomicU8 = AtomicU8::new(1);
 
@@ -81,46 +76,12 @@ fn query_graphics(placement: Placement) -> Option<GraphicsReply> {
     }
 }
 
-fn tmux_passthrough() -> Option<String> {
-    let pane = std::env::var("TMUX_PANE").ok()?;
-    let mut child = tool_command("tmux")
-        .args(["display", "-p", "-t", &pane, "#{allow-passthrough}"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < TMUX_PROBE_TIMEOUT => {
-                std::thread::sleep(TMUX_PROBE_POLL);
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
-    status.success().then(|| out.trim().to_string())
-}
-
 pub fn detect(color: bool) -> Option<ImageSettings> {
-    let stdin_tty = std::io::stdin().is_terminal();
-    let stdout_tty = std::io::stdout().is_terminal();
-    let tmux = std::env::var_os("TMUX").is_some();
     let snapshot = TerminalSnapshot {
-        stdin_tty,
-        stdout_tty,
+        stdin_tty: std::io::stdin().is_terminal(),
+        stdout_tty: std::io::stdout().is_terminal(),
         color,
-        tmux,
-        passthrough: (stdin_tty && stdout_tty && tmux)
-            .then(tmux_passthrough)
-            .flatten(),
+        tmux: std::env::var_os("TMUX").is_some(),
     };
     let placement = graphics_probe(&snapshot)?;
     (query_graphics(placement)? == GraphicsReply::Supported).then(|| ImageSettings {

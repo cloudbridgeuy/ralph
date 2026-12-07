@@ -337,7 +337,6 @@ pub struct TerminalSnapshot {
     pub stdout_tty: bool,
     pub color: bool,
     pub tmux: bool,
-    pub passthrough: Option<String>,
 }
 
 #[derive(Default)]
@@ -661,14 +660,11 @@ pub fn graphics_probe(snapshot: &TerminalSnapshot) -> Option<Placement> {
     if !(snapshot.stdin_tty && snapshot.stdout_tty && snapshot.color) {
         return None;
     }
-    if !snapshot.tmux {
-        return Some(Placement::Direct);
-    }
-    matches!(
-        snapshot.passthrough.as_deref().map(str::trim),
-        Some("on" | "all")
-    )
-    .then_some(Placement::Tmux)
+    Some(if snapshot.tmux {
+        Placement::Tmux
+    } else {
+        Placement::Direct
+    })
 }
 
 #[cfg(test)]
@@ -871,37 +867,21 @@ mod tests {
 
     #[test]
     fn graphics_probe_decision_table() {
-        let snap = |stdin_tty, stdout_tty, tmux, passthrough: Option<&str>| TerminalSnapshot {
+        let snap = |stdin_tty, stdout_tty, color, tmux| TerminalSnapshot {
             stdin_tty,
             stdout_tty,
-            color: true,
+            color,
             tmux,
-            passthrough: passthrough.map(str::to_string),
         };
         let cases = [
-            (snap(true, true, false, None), Some(Placement::Direct)),
-            (snap(false, true, false, None), None),
-            (snap(true, false, false, None), None),
-            (snap(true, true, true, Some("on\n")), Some(Placement::Tmux)),
-            (snap(true, true, true, Some("all")), Some(Placement::Tmux)),
-            (snap(true, true, true, Some("off")), None),
-            (snap(true, true, true, Some("")), None),
-            (snap(true, true, true, None), None),
-            (snap(false, true, true, Some("on")), None),
-            (
-                TerminalSnapshot {
-                    color: false,
-                    ..snap(true, true, false, None)
-                },
-                None,
-            ),
-            (
-                TerminalSnapshot {
-                    color: false,
-                    ..snap(true, true, true, Some("on"))
-                },
-                None,
-            ),
+            (snap(true, true, true, false), Some(Placement::Direct)),
+            (snap(false, true, true, false), None),
+            (snap(true, false, true, false), None),
+            (snap(true, true, false, false), None),
+            (snap(true, true, true, true), Some(Placement::Tmux)),
+            (snap(false, true, true, true), None),
+            (snap(true, false, true, true), None),
+            (snap(true, true, false, true), None),
         ];
         for (snapshot, expected) in cases {
             assert_eq!(graphics_probe(&snapshot), expected, "{snapshot:?}");
