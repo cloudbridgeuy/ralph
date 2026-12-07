@@ -27,12 +27,7 @@ pub(crate) fn monitor(dir: &Path) -> Monitor {
         worker_quiet_secs: 0,
         auto_continue: false,
         hold_progress: false,
-        workers: Workers::new(
-            dir.to_path_buf(),
-            PathBuf::from("ralph"),
-            ClaudeMode::Auto,
-            None,
-        ),
+        workers: Workers::new(dir.to_path_buf(), PathBuf::from("ralph"), None),
         check: Mutex::new(CheckState::seeded(&store)),
         store,
         known: Mutex::new(Vec::new()),

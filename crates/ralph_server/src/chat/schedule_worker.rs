@@ -268,7 +268,7 @@ pub(in crate::chat) mod tests {
     use ralph_core::program_status::Phase;
     use ralph_core::schedule::TaskKind;
     use ralph_core::schedule_resume::LostTurn;
-    use ralph_core::worker::{gone_path, ClaudeMode, SessionRef};
+    use ralph_core::worker::{gone_path, SessionRef};
     use std::collections::{HashMap, HashSet};
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
@@ -289,12 +289,7 @@ pub(in crate::chat) mod tests {
             worker_quiet_secs: 0,
             auto_continue: false,
             hold_progress: false,
-            workers: Workers::new(
-                dir.to_path_buf(),
-                PathBuf::from("ralph"),
-                ClaudeMode::Auto,
-                None,
-            ),
+            workers: Workers::new(dir.to_path_buf(), PathBuf::from("ralph"), None),
             check: Mutex::new(CheckState::seeded(&store)),
             store,
             known: Mutex::new(Vec::new()),

@@ -2,43 +2,33 @@ use super::{
     check, clear_marker, exclude, git_value, guard, locate_worktree, resolve_base_branch,
     resolve_spawn_target, run, Workers,
 };
-use crate::chat::memory::usage_path;
-use crate::chat::skills::read_claude_config;
 use crate::config::AppConfig;
 use crate::cursor_owner::{now_secs, write_file};
 use crate::git_probe::branch_exists;
 use crate::opencode_worker::{drop_orphan_owner, owner_record_step};
 use crate::outcome_log;
-use crate::paths::absolute_from;
-use crate::private_file::{check_path, write_private, write_worker_config};
 use crate::subprocess::kill_process_group;
 use crate::tool_path::tool_command;
 use crate::warn::warn_if_err;
 use crate::worker_changes::WorkerChanges;
-use ralph_core::claude_leftovers::configured_dir;
 use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
 use ralph_core::worker::{
-    branch_name, claude_worker_settings_with_config, close_clear_paths, encode_spawn_record,
-    exclude_lines, fetch_env, fetch_origin_args, fetch_ssh_command, fetch_timeout_text,
-    import_servers, opencode_config, resolve_claude_model, resolve_codex_warning,
-    resolve_cursor_model, resolve_opencode_model, resolve_ticket, rollback_plan, rollback_report,
-    session_name, spawn_base_sha, spawn_event, spawn_handoff, spawn_handoff_timeout,
-    spawn_record_path, startup_state, task_dir_path, task_file_path, trust_key, with_mcptools_asks,
-    with_start_warning, worker_command, worker_config_path, worker_mcp_args, worker_mcp_config,
-    worker_settings_path, worktree_add_args, wt_switch_args, ClaudeShell, ClaudeWorkerArgs,
-    Handoff, HandoffFiles, HarnessId, OpencodeSpawn, Owner, Rollback, SpawnFacts, SpawnFootprint,
-    SpawnRecord, SpawnRequest, SpawnTarget, Startup, TargetRequest, Ticket, TicketKeys, UsageSink,
-    WorkPhase, WorkerId, WorkerImport, WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia,
-    AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS,
-    FETCH_TIMEOUT_SECS, HANDOFF_POLL, ID_OPTION, INBOX_DIR, OPENCODE_CONFIG_FILE, STORE_OPTION,
-    WORKERS_DIR,
+    branch_name, close_clear_paths, encode_spawn_record, exclude_lines, fetch_env,
+    fetch_origin_args, fetch_ssh_command, fetch_timeout_text, opencode_config,
+    resolve_claude_model, resolve_codex_warning, resolve_cursor_model, resolve_opencode_model,
+    resolve_ticket, rollback_plan, rollback_report, spawn_base_sha, spawn_event, spawn_handoff,
+    spawn_handoff_timeout, spawn_record_path, startup_state, trust_key, with_start_warning,
+    worker_config_path, worker_mcp_args, worktree_add_args, wt_switch_args, Handoff, HandoffFiles,
+    HarnessId, OpencodeSpawn, Owner, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord,
+    SpawnRequest, SpawnTarget, Startup, TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId,
+    WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR,
+    CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS,
+    HANDOFF_POLL, INBOX_DIR, OPENCODE_CONFIG_FILE,
 };
-use serde_json::{Map, Value};
 use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -47,29 +37,6 @@ use std::time::{Duration, Instant};
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 const STARTUP_POLL: Duration = Duration::from_millis(250);
 const FETCH_POLL: Duration = Duration::from_millis(100);
-
-struct ImportSource {
-    config_dir: Option<PathBuf>,
-    names: Vec<String>,
-}
-
-fn import_source<E>(harness: HarnessId, config: Result<&AppConfig, E>) -> Option<ImportSource> {
-    if harness != HarnessId::ClaudeTmux {
-        return None;
-    }
-    let fallback;
-    let config = match config {
-        Ok(config) => config,
-        Err(_) => {
-            fallback = AppConfig::default();
-            &fallback
-        }
-    };
-    Some(ImportSource {
-        config_dir: config.claude.config_dir.clone(),
-        names: config.chat.mcp_servers.clone(),
-    })
-}
 
 impl Workers {
     pub fn spawn(&self, args: &SpawnArgs) -> io::Result<String> {
@@ -119,9 +86,7 @@ impl Workers {
         } else {
             None
         };
-        let shell = ClaudeShell::default();
         self.preflight(id, harness)?;
-        let session = session_name(&project, id);
         let (worktree, worktree_dir) = match target.lane() {
             Some((lane, _)) => (
                 lane.to_path_buf(),
@@ -208,33 +173,11 @@ impl Workers {
                 .map(|config| &config.tickets)
                 .unwrap_or(&TicketKeys::default()),
         );
-        let imported = match import_source(harness, config.as_ref()) {
-            Some(source) => import_servers(
-                &read_claude_config(source.config_dir.as_deref()),
-                &source.names,
-            ),
-            None => WorkerImport {
-                servers: Map::new(),
-                warnings: Vec::new(),
-            },
-        };
-        let mut warnings = vec![
+        let warnings = [
             worktree_dir.warning.as_deref(),
             model_warning.as_deref(),
             version_warning.as_deref(),
         ];
-        warnings.extend(
-            imported
-                .warnings
-                .iter()
-                .map(|warning| Some(warning.as_str())),
-        );
-        let config_dir = config.as_ref().ok().and_then(|config| {
-            configured_dir(
-                config.claude.config_dir.as_deref(),
-                dirs::home_dir().as_deref(),
-            )
-        });
         let launch = Launch {
             id,
             task,
@@ -242,11 +185,7 @@ impl Workers {
             model: model.as_deref(),
             worktree: &worktree,
             scheduled,
-            shell,
-            config_dir,
-            servers: imported.servers,
             site: site.as_ref(),
-            session: &session,
             ticket,
             base_sha: created_at.clone(),
             phase,
@@ -285,10 +224,6 @@ impl Workers {
                 "Failed to clear worker spawn record",
             );
             warn_if_err(
-                clear_marker(&task_dir_path(&self.store_dir, id)),
-                "Failed to clear worker task dir",
-            );
-            warn_if_err(
                 clear_marker(&worker_config_path(&self.store_dir, id)),
                 "Failed to clear worker MCP config",
             );
@@ -319,56 +254,32 @@ impl Workers {
     fn launch(&self, launch: &Launch) -> io::Result<String> {
         let Launch {
             id,
-            task,
             harness,
             model,
-            scheduled,
-            shell,
-            config_dir,
-            servers,
             worktree,
             site,
-            session,
             started,
             ..
         } = launch;
         let inbox = self.store_dir.join(INBOX_DIR);
         let attachments = self.store_dir.join(ATTACHMENTS_DIR);
         fs::create_dir_all(&attachments)?;
-        let markers = WorkerMarkers::new(&self.store_dir, id);
         for marker in close_clear_paths(&self.store_dir, id) {
             clear_marker(&marker)?;
         }
         let worker = WorkerId::parse(id).map_err(io::Error::other)?;
         drop_orphan_owner(&self.store_dir, &worker)?;
         self.write_spawn_record(launch)?;
-        let command = match harness {
+        match harness {
             HarnessId::Agy => {
                 let warning =
                     self.spawn_headless(launch, HandoffFiles::agy(&self.store_dir, id))?;
-                return Ok(with_start_warning(
+                Ok(with_start_warning(
                     format!("{started} It runs headless inside ralph chat (no tmux session)."),
                     warning.as_deref(),
-                ));
+                ))
             }
-            HarnessId::ClaudeTmux => {
-                let copied: Vec<String> = servers.keys().cloned().collect();
-                let settings = self.write_settings(id, &markers, *site)?;
-                let task_dir = self.write_task(id, task)?;
-                worker_command(&ClaudeWorkerArgs {
-                    store: &fs::canonicalize(&self.store_dir)?,
-                    mcp_config: &self.write_config(id, *site, servers)?,
-                    settings: &settings,
-                    permission_mode: self.permission_mode,
-                    attachments: &attachments,
-                    task_dir: &task_dir,
-                    model: *model,
-                    scheduled: *scheduled,
-                    shell: *shell,
-                    config_dir: config_dir.as_deref(),
-                    copied: &copied,
-                })
-            }
+            HarnessId::ClaudeTmux => Err(claude_tmux_refusal()),
             HarnessId::Opencode => {
                 let model =
                     model.ok_or_else(|| io::Error::other("opencode model was not resolved"))?;
@@ -377,54 +288,35 @@ impl Workers {
                 let config = opencode_config(model, &self.exe, &mcp_args, &attachments);
                 fs::write(worktree.join(OPENCODE_CONFIG_FILE), config.to_string())?;
                 self.spawn_opencode(launch, model)?;
-                return Ok(format!(
+                Ok(format!(
                     "{started} It runs headless on the shared opencode server inside ralph chat (no tmux session)."
-                ));
+                ))
             }
             HarnessId::Cursor => {
                 let warning =
                     self.spawn_headless(launch, HandoffFiles::cursor(&self.store_dir, id))?;
-                return Ok(with_start_warning(
+                Ok(with_start_warning(
                     format!("{started} It runs headless inside ralph chat (no tmux session)."),
                     warning.as_deref(),
-                ));
+                ))
             }
             HarnessId::Codex => {
                 let warning =
                     self.spawn_headless(launch, HandoffFiles::codex(&self.store_dir, id))?;
-                return Ok(with_start_warning(
+                Ok(with_start_warning(
                     format!("{started} It runs headless inside ralph chat (no tmux session)."),
                     warning.as_deref(),
-                ));
+                ))
             }
             HarnessId::Claude => {
                 let files = HandoffFiles::claude(&self.store_dir, id);
                 let warning = self.spawn_headless(launch, files)?;
-                return Ok(with_start_warning(
+                Ok(with_start_warning(
                     format!("{started} It runs headless inside ralph chat (no tmux session)."),
                     warning.as_deref(),
-                ));
+                ))
             }
-        };
-        run(tool_command("tmux")
-            .args(["new-session", "-d", "-s", session])
-            .arg("-c")
-            .arg(worktree)
-            .args(command))?;
-        let target = format!("={session}:");
-        run(tool_command("tmux")
-            .args(["set-option", "-t", &target, STORE_OPTION])
-            .arg(&self.store_dir))?;
-        run(tool_command("tmux").args(["set-option", "-t", &target, ID_OPTION, id]))?;
-        let confirmed = await_startup(session, &markers.ready)?;
-        Ok(if confirmed {
-            format!("{started} Watch it with: tmux attach -t {session}")
-        } else {
-            format!(
-                "{started} Its ready signal is not confirmed yet after {}s; check it with: tmux attach -t {session}",
-                STARTUP_TIMEOUT.as_secs()
-            )
-        })
+        }
     }
 
     fn write_spawn_record(&self, launch: &Launch) -> io::Result<()> {
@@ -447,7 +339,7 @@ impl Workers {
     fn harness_running(&self, launch: &Launch) -> bool {
         match launch.harness {
             HarnessId::Agy => HandoffFiles::agy(&self.store_dir, launch.id).owner.exists(),
-            HarnessId::ClaudeTmux => session_exists(launch.session).unwrap_or(true),
+            HarnessId::ClaudeTmux => false,
             HarnessId::Opencode => HandoffFiles::opencode(&self.store_dir, launch.id)
                 .owner
                 .exists(),
@@ -584,64 +476,6 @@ impl Workers {
             worktree: worktree.to_path_buf(),
         }
     }
-
-    fn write_settings(
-        &self,
-        id: &str,
-        markers: &WorkerMarkers,
-        site: Option<&WorkerSite>,
-    ) -> io::Result<PathBuf> {
-        fs::create_dir_all(self.store_dir.join(WORKERS_DIR))?;
-        let usage = absolute_from(&usage_path(), &std::env::current_dir()?);
-        let path = worker_settings_path(&self.store_dir, id);
-        fs::write(
-            &path,
-            with_mcptools_asks(claude_worker_settings_with_config(
-                &self.exe,
-                markers,
-                site,
-                &UsageSink {
-                    store: &self.store_dir,
-                    worker: id,
-                    usage: &usage,
-                    verify: false,
-                },
-                Some(&self.written_store),
-            ))
-            .to_string(),
-        )?;
-        Ok(path)
-    }
-
-    fn write_task(&self, id: &str, task: &str) -> io::Result<PathBuf> {
-        let dir = task_dir_path(&self.store_dir, id);
-        if let Some(parent) = dir.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        check_path(&dir)?;
-        match fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-            _ => {}
-        }
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
-        write_private(task_file_path(&dir), task.as_bytes())?;
-        Ok(dir)
-    }
-
-    fn write_config(
-        &self,
-        id: &str,
-        site: Option<&WorkerSite>,
-        servers: &Map<String, Value>,
-    ) -> io::Result<PathBuf> {
-        let own = worker_mcp_config(
-            &self.exe,
-            id,
-            &self.store_dir.join(INBOX_DIR),
-            site.map(|site| site.worktree.as_path()),
-        );
-        write_worker_config(&self.store_dir, id, servers, &own)
-    }
 }
 
 struct Launch<'a> {
@@ -650,12 +484,8 @@ struct Launch<'a> {
     harness: HarnessId,
     model: Option<&'a str>,
     scheduled: bool,
-    shell: ClaudeShell,
-    config_dir: Option<PathBuf>,
-    servers: Map<String, Value>,
     worktree: &'a Path,
     site: Option<&'a WorkerSite>,
-    session: &'a str,
     ticket: Option<Ticket>,
     base_sha: Option<String>,
     phase: Option<WorkPhase>,
@@ -877,7 +707,6 @@ fn ensure_worktree(
 mod tests {
     use super::*;
     use crate::workers::tests::workers_in;
-    use ralph_core::worker::ClaudeMode;
 
     #[test]
     fn a_reused_lane_names_its_own_branch() {
@@ -903,64 +732,5 @@ mod tests {
             refused,
             Err("claude-tmux workers can no longer be started".to_string())
         );
-    }
-
-    #[test]
-    fn a_failed_config_load_falls_back_to_the_default_allow_list() {
-        let source = import_source(HarnessId::ClaudeTmux, Err("bad toml")).unwrap();
-        assert_eq!(source.names, ["mcptools"]);
-        assert_eq!(source.config_dir, None);
-    }
-
-    #[test]
-    fn a_loaded_config_supplies_its_allow_list_and_config_dir() {
-        let config = AppConfig::parse_reporting_unknown(
-            "[chat]\nmcp_servers = [\"docs\"]\n[claude]\nconfig_dir = \"/alt\"\n",
-            "c",
-        )
-        .unwrap()
-        .0;
-        let source = import_source(HarnessId::ClaudeTmux, Ok::<_, String>(&config)).unwrap();
-        assert_eq!(source.names, ["docs"]);
-        assert_eq!(source.config_dir, Some(PathBuf::from("/alt")));
-    }
-
-    #[test]
-    fn settings_pass_the_written_store_path_as_config_store() {
-        let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("real");
-        fs::create_dir(&real).unwrap();
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        let workers = Workers::new(link.clone(), "/bin/ralph".into(), ClaudeMode::Auto, None);
-        let markers = WorkerMarkers::new(&workers.store_dir, "A");
-        let site = WorkerSite {
-            store: workers.store_dir.clone(),
-            id: "A".into(),
-            worktree: dir.path().join("w"),
-        };
-        let path = workers.write_settings("A", &markers, Some(&site)).unwrap();
-        let settings: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-        let command = settings["hooks"]["Stop"][0]["hooks"][0]["command"]
-            .as_str()
-            .unwrap();
-        assert!(command.contains(&format!("--config-store '{}'", link.display())));
-        assert_eq!(
-            settings["permissions"]["ask"],
-            serde_json::json!([
-                "mcp__mcptools__execute",
-                "mcp__mcptools__call_tool",
-                "Bash(mcptools:*)"
-            ])
-        );
-    }
-
-    #[test]
-    fn other_harnesses_import_nothing() {
-        let config = AppConfig::new();
-        for harness in [HarnessId::Claude, HarnessId::Codex, HarnessId::Cursor] {
-            assert!(import_source(harness, Ok::<_, String>(&config)).is_none());
-        }
-        assert!(import_source(HarnessId::Opencode, Err("x")).is_none());
     }
 }
