@@ -1,9 +1,16 @@
+use super::assemble::Settings;
 use super::STORE_ENV;
 use crate::cli::ChatArgs;
-use crate::config::{config_view, effective_now, env_settings, ConfigSnapshot, Origin, Setting};
+use crate::config::{
+    config_view, effective_now, env_settings, ConfigSnapshot, FileState, Origin, Setting,
+};
 use ralph_core::chat_draft::editor_argv;
+use ralph_core::chat_skills::{resolve_skills, SkillSources};
+use ralph_core::claude_leftovers::claude_dir;
+use ralph_server::chat::memory::usage_path;
+use ralph_server::chat::skills::env_skills;
 use ralph_server::config::ChatSection;
-use ralph_server::paths::RALPH_CONFIG_DIR_ENV;
+use ralph_server::paths::{absolute_from, RALPH_CONFIG_DIR_ENV};
 use std::io::{self, Write};
 use std::path::Path;
 use toml::Value;
@@ -104,6 +111,38 @@ pub(super) fn flag_settings(args: &ChatArgs) -> Vec<Setting> {
 
 pub(super) fn chat_env() -> Vec<Setting> {
     env_settings(&CHAT_ENV, |name| std::env::var(name).ok())
+}
+
+pub(super) fn served(settings: Settings, store: &Path) -> ConfigSnapshot {
+    let config = &settings.loaded.config;
+    let home = dirs::home_dir();
+    let prompts = config.chat.prompt_files(home.as_deref());
+    let sources = SkillSources {
+        cli: &[],
+        env: &env_skills(),
+        config: &config.chat.skills,
+    };
+    let file = |path: &Path| FileState::of(absolute_from(path, &settings.cwd));
+    ConfigSnapshot {
+        usage: file(&usage_path()),
+        claude_dir: home
+            .as_deref()
+            .map(|home| claude_dir(config.claude.config_dir.as_deref(), home)),
+        prompt_file: prompts.behaviour.map(FileState::of),
+        append_prompts: prompts.appends.into_iter().map(FileState::of).collect(),
+        skills: resolve_skills(&sources, home.as_deref())
+            .iter()
+            .map(|dir| file(dir))
+            .collect(),
+        warnings: settings.loaded.warnings,
+        global: FileState::of(settings.global_config),
+        store_file: FileState::of(settings.store_config),
+        store_dir: store.to_path_buf(),
+        env: chat_env(),
+        flags: Vec::new(),
+        rows: settings.loaded.rows,
+        effective: settings.loaded.effective,
+    }
 }
 
 pub(super) fn print(snapshot: &ConfigSnapshot, out: &mut dyn Write) -> io::Result<()> {

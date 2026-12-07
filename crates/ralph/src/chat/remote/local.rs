@@ -1,0 +1,92 @@
+use super::{Flow, RemoteSession};
+use crate::chat::diff::{self, DiffContext};
+use crate::chat::inbox::Display;
+use crate::chat::prompt::screen_columns;
+use crate::chat::resize::Resize;
+use crate::chat::{agent_style, reply_style, rerender, rex_block, view};
+use crate::highlight::ThemeConfig;
+use crate::render::RenderContext;
+use ralph_core::chat_help::help_with_store;
+use ralph_core::chat_status::Route;
+use ralph_core::chat_view::{resolve_view_target, view_host, ViewHost};
+use ralph_core::diff_command::{DiffArgs, UNCLOSED_DIFF_QUOTE};
+use ralph_core::mermaid_file::DIAGRAMS_DIR;
+use ralph_core::program_status::Stdout;
+use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg};
+use std::error::Error;
+use std::path::Path;
+
+pub(super) enum Role {
+    Agent,
+    Reply,
+}
+
+pub(super) fn colored(stdout_is_tty: bool) -> bool {
+    stdout_is_tty && std::env::var_os("NO_COLOR").is_none()
+}
+
+pub(super) fn paint(
+    remote: &RemoteSession,
+    role: Role,
+    store: Option<&Path>,
+    draw: impl FnOnce(&Display),
+) {
+    let theme = ThemeConfig::from_config_and_env();
+    let (highlighter, markdown) = match role {
+        Role::Agent => agent_style(&theme, &remote.config.theme),
+        Role::Reply => reply_style(&theme),
+    };
+    let color = colored(remote.stdout_is_tty);
+    let ui = *theme.ui();
+    let diagrams = store.map(|store| store.join(DIAGRAMS_DIR));
+    let ctx = RenderContext::new(&highlighter, color)
+        .with_diff(*theme.diff())
+        .with_tools(*theme.tools());
+    draw(&Display {
+        ctx: match &diagrams {
+            Some(dir) => ctx.with_diagrams(dir, ui),
+            None => ctx,
+        },
+        theme: &markdown,
+        color,
+        ui,
+    });
+}
+
+fn host(remote: &RemoteSession, store: &Path) -> Option<ViewHost> {
+    let (target, _) = resolve_view_target(remote.config.chat.view.as_deref());
+    view_host(
+        target,
+        Stdout::from_is_terminal(remote.stdout_is_tty),
+        view::rex_host(rex_block(|name| std::env::var(name).ok()), store),
+    )
+}
+
+pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn Error>> {
+    let thread = remote.attached.borrow().clone();
+    let store = match remote.ask(&ClientMsg::Store { thread })? {
+        None => return Ok(Flow::Exit),
+        Some(ServerMsg::Store { path }) => path,
+        Some(ServerMsg::Error { message }) => {
+            println!("{message}");
+            return Ok(Flow::Continue);
+        }
+        Some(_) => return Err("ralph serve did not answer the store request".into()),
+    };
+    let changes = &remote.config.changes;
+    let store = store.as_path();
+    match route {
+        Route::Help => print!("{}", help_with_store(screen_columns(), store)),
+        Route::View(args) => paint(remote, Role::Agent, Some(store), |display| {
+            view::run(&args, display, host(remote, store).as_ref());
+        }),
+        Route::Rerender(n) => paint(remote, Role::Reply, Some(store), |display| {
+            rerender::run(&n, store, display, &Resize::default());
+        }),
+        Route::Diff(DiffArgs::Target(target)) => diff::run(&DiffContext { changes, store }, target),
+        Route::Diff(DiffArgs::Usage(usage)) => println!("{usage}"),
+        Route::Diff(DiffArgs::UnclosedQuote) => println!("{UNCLOSED_DIFF_QUOTE}"),
+        _ => {}
+    }
+    Ok(Flow::Continue)
+}

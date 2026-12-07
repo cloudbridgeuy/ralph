@@ -28,11 +28,11 @@ Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md).
 
 ## Protocol
 
-One JSON frame per line: `{"v":6,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
+One JSON frame per line: `{"v":7,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
 
 | Client body | Reply |
 |---|---|
-| `{"type":"hello","proto":6}` (must be first) | `{"type":"hello","proto":6}` |
+| `{"type":"hello","proto":7}` (must be first) | `{"type":"hello","proto":7}` |
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"thread","op":"pull\|park\|revive","name":"n"}` | `{"type":"done","message":"..."}` |
 | `{"type":"thread","op":"drop","name":"n","consent":"Yes"\|"No"}` | `done`, or `error` without `Yes` |
@@ -45,13 +45,14 @@ One JSON frame per line: `{"v":6,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYT
 | `{"type":"cancel","thread":null\|"name"}` | `{"type":"done","message":"cancelled <key>"}` |
 | `{"type":"answer","thread":null\|"name","worker":"id","request":"per_1","option":"once"}` | `{"type":"done","message":"Answered the permission request of worker <id>."}` or `error` with the host refusal |
 | `{"type":"status","thread":null\|"name"}` | `{"type":"status","report":{"state":"Idle","msg":null},"unread":0,"blocked":["id"],"turns":0}` |
+| `{"type":"store","thread":null\|"name"}` | `{"type":"store","path":"<store directory of the session>"}` |
 | `{"type":"standing"}` | `{"type":"standing","covered":[{"thread","label"}],"blocked":[{"thread","worker","content"}],"asks":[{"thread","content"}]}` or `error` |
 | `{"type":"send_it","thread":null\|"name","command":{...},"width":80}` | `screen`, or a run: `notice`, `ask`, `alert` and `turn` frames, then one `screen` |
 | `{"type":"command","thread":null\|"name","line":"<as typed>","width":80}` | `screen`, or `error` |
 | `{"type":"reply","answer":{"line":"y"\|null}\|{"edited":{"Ok":null}\|{"Err":"msg"}}}` | none; answers the open `ask` |
 | `{"type":"shutdown"}` after hello | none; `serve` stops |
 
-`send`, `command`, `cancel` and `status` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only.
+`send`, `command`, `store`, `cancel` and `status` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only.
 
 Every reply carries the request `id`. A failure replies `{"type":"error","message":"..."}`.
 
@@ -128,10 +129,17 @@ Served:
   - `/inbox list`, `/inbox peek <n>`, `/inbox drop <n>`
   - `/watch` and `/schedule`, with all their forms
   - `/read`, `/zoom`, `/recall`, `/search`, `/rules`
+  - `/workers`, `/workers <id>` and `/workers costs`
+  - `@<worker> <message>`
+  - `/config`: the config that `serve` reads from its files at that moment, with the environment of `serve`
 
-  A malformed one prints its usage or error and never goes to the model. `serve` checks the line itself and refuses any other. During a turn of that session, `/inbox drop`, `/watch start`, `/watch stop`, `/schedule cancel` and the three `/stage` commands get `<key> is busy` and do not run. If the connection is lost, the client prints `connection lost, <line> may or may not have run` and never sends the command again: look before you retype it.
+  A malformed one prints its usage or error and never goes to the model. `serve` checks the line itself and refuses any other. During a turn of that session, `/inbox drop`, `/watch start`, `/watch stop`, `/schedule cancel`, `@<worker>` and the three `/stage` commands get `<key> is busy` and do not run. If the connection is lost, the client prints `connection lost, <line> may or may not have run` and never sends the command again: look before you retype it.
 
-Not served (prints `<line> is not served over --connect`): `/nudge` in every form (it can start a paid worker turn), `/inbox`, `/inbox next` and `/inbox <n>`, `/hold` (with any number of names), shell (`!cmd`, `!!cmd` and a message with a `!` fence), cost. A `/hold` or shell line never goes to the model. `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
+- On the client, with its own config, terminal and current directory:
+  - `/help`, `/view`, `/rerender` and `/diff`. The client first asks `serve` for the store path with a `store` frame, so both must be on the same host. `/diff` diffs the directory the client was started in.
+  - Shell cells: `!cmd` and a message with a `!` fence run the cell, then send the message with its output. `!!cmd` sends nothing. A cell that is cancelled or cannot run sends nothing and puts the line back at the prompt. If the message is sent again after a lost connection, it carries the output of the first run. A cell typed for a thread that is gone does not run.
+
+Not served (prints `<line> is not served over --connect`): `/nudge` in every form (it can start a paid worker turn), `/inbox`, `/inbox next`, `/inbox <n>` and `/hold` (with any number of names). A `/hold` line never goes to the model. `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
 
 Errors:
 

@@ -3,7 +3,7 @@ use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
-use super::command::command;
+use super::command::{command, Caller};
 use super::held::{held_reach, reply_then, reshow};
 use super::open::{attach, open_thread, OpenSession};
 use super::send_it::{run, Shown};
@@ -26,6 +26,7 @@ use ralph_server::chat::serve_proto::{
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
 use ralph_server::chat::turn::TurnOutcome;
+use ralph_server::chat::workers_remote::RemoteStatus;
 use ralph_server::warn::{warn, warn_if_err};
 use std::cell::RefCell;
 use std::error::Error;
@@ -49,6 +50,7 @@ pub(super) enum Action {
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
+    Store(Option<ThreadRef>),
     Standing,
     Stage {
         thread: Option<ThreadRef>,
@@ -109,6 +111,7 @@ fn converse(
 ) -> std::io::Result<()> {
     let mut greeted = false;
     let mut shown = Shown::default();
+    let remote = RemoteStatus::default();
     let mut attached = SessionKey::Main;
     while let Some(line) = read_frame(&mut reader)? {
         let frame = decode_frame::<ClientMsg>(line.trim_end());
@@ -182,6 +185,12 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::Store(thread) => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => store(host, &key),
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
             Action::Standing => standing_reply(&host.sessions, &host.store_dir, writer),
             Action::Stage { thread, form } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
@@ -195,7 +204,11 @@ fn converse(
                 width,
             } => match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                 Ok(key) => {
-                    let (reply, effects) = command(host, &key, &line, width);
+                    let caller = Caller {
+                        width,
+                        remote: &remote,
+                    };
+                    let (reply, effects) = command(host, &key, &line, &caller);
                     after = effects;
                     reply
                 }
@@ -285,6 +298,17 @@ fn status(host: &Host, key: &SessionKey) -> ServerMsg {
         .unwrap_or_else(|| ServerMsg::Error {
             message: format!("{key} is not open"),
         })
+}
+
+fn store(host: &Host, key: &SessionKey) -> ServerMsg {
+    match host.sessions.get(key) {
+        Some(open) => ServerMsg::Store {
+            path: open.store.clone(),
+        },
+        None => ServerMsg::Error {
+            message: format!("{key} is not open"),
+        },
+    }
 }
 
 fn stage(host: &Host, key: &SessionKey, form: StageForm) -> ServerMsg {
@@ -526,6 +550,7 @@ fn closes_on_error(action: &Action) -> bool {
         Action::Send { .. }
             | Action::Cancel(_)
             | Action::Status(_)
+            | Action::Store(_)
             | Action::Standing
             | Action::Stage { .. }
             | Action::SendIt { .. }
@@ -618,6 +643,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
         Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
+        Ok(ClientMsg::Store { thread }) => Action::Store(thread),
         Ok(ClientMsg::Standing) => Action::Standing,
         Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
         Ok(ClientMsg::SendIt {

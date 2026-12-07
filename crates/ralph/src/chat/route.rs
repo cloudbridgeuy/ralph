@@ -1,3 +1,4 @@
+use crate::chat::assemble::{load_settings, Settings};
 use crate::chat::config;
 use crate::chat::diff::{self, DiffContext};
 use crate::chat::direct;
@@ -9,7 +10,7 @@ use crate::chat::resize::Resize;
 use crate::chat::thread::{self, Memory};
 use crate::chat::thread_cmd::{self, ThreadEnv};
 use crate::chat::view;
-use crate::chat::workers;
+use crate::chat::workers::{self, Ledger};
 use crate::config::ConfigSnapshot;
 use crate::highlight::{Highlighter, ThemeConfig};
 use crate::markdown::{MarkdownTheme, Palette};
@@ -26,7 +27,7 @@ use ralph_core::chat_view::ViewHost;
 use ralph_core::diff_command::{DiffArgs, UNCLOSED_DIFF_QUOTE};
 use ralph_core::wire::price::PriceOverride;
 use ralph_core::worker::{TicketKeys, HANDOFF_TIMEOUT};
-use ralph_server::chat::memory::{Answer, Store};
+use ralph_server::chat::memory::{usage_path, Answer, Store};
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::schedule;
 use ralph_server::chat::stage;
@@ -63,15 +64,16 @@ pub struct LocalRoute<'a> {
     pub view_host: Option<&'a ViewHost>,
 }
 
-struct Shared<'a> {
+pub(super) struct Shared<'a> {
     inbox: &'a Inbox,
     watches: &'a Watches,
     schedule: &'a ScheduleStore,
-    display: &'a Display<'a>,
-    store: &'a Path,
+    pub(super) display: &'a Display<'a>,
+    pub(super) store: &'a Path,
     thread: Option<&'a ThreadId>,
-    monitor: &'a Monitor,
-    width: usize,
+    pub(super) monitor: &'a Monitor,
+    pub(super) remote: &'a RemoteStatus,
+    pub(super) width: usize,
 }
 
 impl<'a> LocalRoute<'a> {
@@ -84,6 +86,7 @@ impl<'a> LocalRoute<'a> {
             store: self.store,
             thread: self.thread,
             monitor: self.monitor,
+            remote: self.remote,
             width: (self.columns)(),
         }
     }
@@ -91,6 +94,7 @@ impl<'a> LocalRoute<'a> {
 
 pub(crate) struct TypedCommand<'a> {
     pub(crate) monitor: &'a Monitor,
+    pub(crate) remote: &'a RemoteStatus,
     pub(crate) store: &'a Path,
     pub(crate) thread: Option<&'a ThreadId>,
     pub(crate) width: u16,
@@ -104,8 +108,8 @@ pub(crate) fn run_typed(
     refresh: impl Fn(),
 ) -> io::Result<Option<String>> {
     let highlighter = Highlighter::new();
-    let config = ThemeConfig::from_config_and_env();
-    let theme = MarkdownTheme::from_config(Some(&config));
+    let colors = ThemeConfig::from_config_and_env();
+    let theme = MarkdownTheme::from_config(Some(&colors));
     let render = RenderContext::new(&highlighter, true)
         .with_viewport(Viewport::fixed(typed.width, UNUSED_ROWS));
     let display = Display {
@@ -115,7 +119,7 @@ pub(crate) fn run_typed(
         },
         theme: &theme,
         color: true,
-        ui: *config.ui(),
+        ui: *colors.ui(),
     };
     let shared = Shared {
         inbox: &typed.monitor.inbox,
@@ -125,12 +129,30 @@ pub(crate) fn run_typed(
         store: typed.store,
         thread: typed.thread,
         monitor: typed.monitor,
+        remote: typed.remote,
         width: usize::from(typed.width),
     };
-    run_shared(route, &shared, out, refresh, |other, out| {
-        run_read(other, &shared, out)
+    run_shared(route, &shared, out, refresh, |other, out| match other {
+        Route::WorkerCosts(args) => {
+            let config = served_settings(typed.store)?.loaded.config;
+            let ledger = Ledger {
+                usage: &usage_path(),
+                prices: &config.wire.prices,
+                tickets: &config.tickets,
+            };
+            workers::costs(&shared, &ledger, args, out)
+        }
+        Route::Config => {
+            let settings = served_settings(typed.store)?;
+            config::print(&config::served(settings, typed.store), out)
+        }
+        other => run_read(other, &shared, out),
     })
     .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", typed.line.trim())))
+}
+
+fn served_settings(store: &Path) -> io::Result<Settings> {
+    load_settings(store, None, None).map_err(|error| io::Error::other(error.to_string()))
 }
 
 pub fn run_local(
@@ -259,6 +281,8 @@ fn run_read(route: Route, ctx: &Shared, out: &mut dyn Write) -> io::Result<()> {
             history_log::record_refusal(ctx.store, tool, &message, CallSource::Slash);
             writeln!(out, "{message}")
         }
+        Route::Workers(id) => workers::run(ctx, id.as_deref(), out),
+        Route::Direct(direct) => direct::run(direct, ctx, out),
         _ => Err(io::Error::other("ralph serve has no code to run it")),
     }
 }
@@ -269,7 +293,9 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         | Route::PeekInbox(_)
         | Route::InboxUsage
         | Route::History(_)
-        | Route::HistoryRefused { .. }) => run_read(read, &ctx.shared(), out)?,
+        | Route::HistoryRefused { .. }
+        | Route::Workers(_)
+        | Route::Direct(_)) => run_read(read, &ctx.shared(), out)?,
         Route::Diff(DiffArgs::Target(target)) => diff::run(
             &DiffContext {
                 changes: ctx.changes,
@@ -279,9 +305,14 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         ),
         Route::Diff(DiffArgs::Usage(usage)) => writeln!(out, "{usage}")?,
         Route::Diff(DiffArgs::UnclosedQuote) => writeln!(out, "{UNCLOSED_DIFF_QUOTE}")?,
-        Route::Workers(id) => workers::run(ctx, id.as_deref(), out)?,
-        Route::Direct(direct) => direct::run(direct, ctx, out)?,
-        Route::WorkerCosts(args) => workers::costs(ctx, args, out)?,
+        Route::WorkerCosts(args) => {
+            let ledger = Ledger {
+                usage: &usage_path(),
+                prices: ctx.prices,
+                tickets: ctx.tickets,
+            };
+            workers::costs(&ctx.shared(), &ledger, args, out)?;
+        }
         Route::Answer(answer) => {
             let message = answer.and_then(|answer| {
                 let target = AnswerTarget::parse(&answer.worker).map_err(|e| e.to_string())?;
@@ -586,21 +617,32 @@ mod tests {
         with_ctx(
             dir.path(),
             || 80,
-            |ctx| workers::costs_from(ctx, &usage, CostsArgs::default(), &mut out).unwrap(),
+            |ctx| {
+                let ledger = Ledger {
+                    usage: &usage,
+                    prices: ctx.prices,
+                    tickets: ctx.tickets,
+                };
+                workers::costs(&ctx.shared(), &ledger, CostsArgs::default(), &mut out).unwrap();
+            },
         );
         assert!(String::from_utf8(out).unwrap().contains("hermetic-model-7"));
+    }
+
+    fn worker_with_a_long_status(dir: &Path) {
+        let owner = ralph_core::worker::HandoffFiles::opencode(dir, "GUZ-1").owner;
+        ralph_server::cursor_owner::write_file(&owner, "").unwrap();
+        let status = ralph_core::worker::status_path(dir, "GUZ-1");
+        std::fs::create_dir_all(status.parent().unwrap()).unwrap();
+        let words = "reading the tests and the fixtures before the change ".repeat(4);
+        std::fs::write(status, format!("2026-01-01T00:55:00Z\n{words}\n")).unwrap();
     }
 
     #[test]
     fn the_worker_list_is_laid_out_for_the_width_of_the_given_columns() {
         use ralph_core::chat_status::{route_input, EmptySubmit};
         let dir = tempfile::tempdir().unwrap();
-        let owner = ralph_core::worker::HandoffFiles::opencode(dir.path(), "GUZ-1").owner;
-        ralph_server::cursor_owner::write_file(&owner, "").unwrap();
-        let status = ralph_core::worker::status_path(dir.path(), "GUZ-1");
-        std::fs::create_dir_all(status.parent().unwrap()).unwrap();
-        let words = "reading the tests and the fixtures before the change ".repeat(4);
-        std::fs::write(status, format!("2026-01-01T00:55:00Z\n{words}\n")).unwrap();
+        worker_with_a_long_status(dir.path());
         let listed_at = |columns: Columns| {
             let mut out = Vec::new();
             with_ctx(dir.path(), columns, |ctx| {
@@ -618,6 +660,68 @@ mod tests {
         let wide = listed_at(|| 240);
         assert!(narrow.contains("GUZ-1") && wide.contains("GUZ-1"));
         assert_ne!(narrow, wide);
+    }
+
+    fn served(dir: &Path, width: u16, line: &str) -> Result<String, String> {
+        use ralph_core::chat_status::{route_input, EmptySubmit};
+        let mut out = Vec::new();
+        with_ctx(
+            dir,
+            || 80,
+            |ctx| {
+                ctx.monitor.refresh(false);
+                let typed = TypedCommand {
+                    monitor: ctx.monitor,
+                    remote: ctx.remote,
+                    store: ctx.store,
+                    thread: None,
+                    width,
+                    line,
+                };
+                let route = route_input(line, 0, &EmptySubmit::Inbox, &Default::default());
+                run_typed(route, &typed, &mut out, || {}).map_err(|error| error.to_string())
+            },
+        )?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    #[test]
+    fn a_served_worker_list_is_laid_out_for_the_clients_width() {
+        let dir = tempfile::tempdir().unwrap();
+        worker_with_a_long_status(dir.path());
+        for line in ["/workers", "/workers GUZ-1"] {
+            let widest = |width| {
+                served(dir.path(), width, line).map(|text| {
+                    crate::frame::strip_ansi(&text)
+                        .lines()
+                        .map(|line| line.chars().count())
+                        .max()
+                })
+            };
+            let (narrow, wide) = (widest(60), widest(240));
+            assert!(matches!(narrow, Ok(Some(1..=60))), "{line} {narrow:?}");
+            assert!(matches!(wide, Ok(Some(61..=240))), "{line} {wide:?}");
+        }
+    }
+
+    #[test]
+    fn a_served_direct_message_is_delivered_once_and_recorded_once() {
+        use ralph_core::chat_local::CommandRecord;
+        use ralph_core::chat_status::{route_input, EmptySubmit};
+        let dir = tempfile::tempdir().unwrap();
+        let files = ralph_core::worker::HandoffFiles::opencode(dir.path(), "GUZ-1");
+        ralph_server::cursor_owner::write_file(&files.owner, "").unwrap();
+        let busy = ralph_core::worker::activity_path(dir.path(), "GUZ-1");
+        ralph_server::cursor_owner::write_file(&busy, "1 running").unwrap();
+        let line = "@GUZ-1 run tests";
+        let printed = served(dir.path(), 80, line);
+        assert_eq!(printed, Ok("Sent to worker GUZ-1; busy.\n".to_string()));
+        let queued = std::fs::read_dir(&files.prompt).unwrap().count();
+        let (entries, _) = Store::new(dir.path().to_path_buf()).load().unwrap();
+        let route = route_input(line, 0, &EmptySubmit::Inbox, &Default::default());
+        let row = CommandRecord::for_route(&route, line).row("sent");
+        assert_eq!((queued, entries.len(), row.is_some()), (1, 1, false));
+        assert!(entries[0].text.contains("run tests"));
     }
 
     #[test]
@@ -640,6 +744,7 @@ mod tests {
             |ctx| {
                 let typed = TypedCommand {
                     monitor: ctx.monitor,
+                    remote: ctx.remote,
                     store: ctx.store,
                     thread: None,
                     width: 80,

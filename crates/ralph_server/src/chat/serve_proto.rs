@@ -22,7 +22,7 @@ mod stage;
 
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -156,6 +156,9 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         line: String,
         width: u16,
+    },
+    Store {
+        thread: Option<ThreadRef>,
     },
     Standing,
 }
@@ -303,6 +306,9 @@ pub enum ServerMsg {
     },
     Stage {
         reply: StageReply,
+    },
+    Store {
+        path: PathBuf,
     },
     Standing(Standing),
 }
