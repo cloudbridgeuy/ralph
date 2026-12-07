@@ -1,9 +1,9 @@
 use super::acp::REPORT_TOOL;
 use super::{
     agy_auto_allow_option, claude_args, control_response, disallowed_tool_args, mcptools_decision,
-    permission_response, BlockedContent, ClaudeArgs, ClaudeMode, ClaudePermission,
-    McptoolsDecision, PermissionMode, PermissionOption, Report, SandboxMode, WorkerId, ALLOW_ONCE,
-    SERVER_NAME, WORKER_PROMPT,
+    permission_response, BlockedContent, ClaudeArgs, ClaudePermission, McptoolsDecision,
+    PermissionMode, PermissionOption, Report, SandboxMode, WorkerId, ALLOW_ONCE, SERVER_NAME,
+    WORKER_PROMPT,
 };
 use crate::chat::MCPTOOLS_SERVER;
 use crate::chat_tools::{mcptools_ask_rules, ToolRule};
@@ -31,8 +31,6 @@ pub fn worker_prompt(scheduled: bool) -> &'static str {
         WORKER_PROMPT
     }
 }
-
-pub const SCHEDULED_PERMISSION_MODE: ClaudeMode = ClaudeMode::Auto;
 
 const WORKER_TOOLS: [&str; 2] = [REPORT_TOOL, "set_status"];
 
