@@ -300,8 +300,7 @@ fn a_suggested_hold_starts_by_itself_only_when_serve_asks_for_it() {
         line: line.clone(),
     };
     let (_, sent) = conversed(vec![auto, ServerMsg::TurnDone], "hello");
-    assert_eq!(sent.len(), 2, "{sent:?}");
-    assert_eq!(sent[1], hold);
+    assert_eq!(sent[1..], [hold]);
     let (filled, sent) = conversed(vec![ServerMsg::Prefill { line: line.clone() }], "hello");
     assert_eq!((filled, sent.len()), (Some(line), 1));
 }

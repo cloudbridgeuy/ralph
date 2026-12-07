@@ -22,7 +22,7 @@ mod stage;
 
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {

@@ -6,11 +6,13 @@ mod close;
 mod command;
 mod connection;
 mod held;
+mod hold;
 mod inbox;
 mod open;
 mod reopen;
 mod send_it;
 mod sink;
+mod turn_end;
 
 use crate::chat::thread::open::model_args;
 use crate::chat::thread::{claim_closed, config_root, label_in, thread_dir};

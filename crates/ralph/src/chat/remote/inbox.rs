@@ -6,11 +6,7 @@ use ralph_server::chat::serve_proto::ClientMsg;
 use std::error::Error;
 
 impl RemoteSession {
-    pub(super) fn read_inbox(&self, line: &str) -> Result<Flow, Box<dyn Error>> {
-        let request = ClientMsg::Inbox {
-            thread: self.attached.borrow().clone(),
-            line: line.to_string(),
-        };
+    pub(super) fn report_turn(&self, request: ClientMsg) -> Result<Flow, Box<dyn Error>> {
         let cancel = CancelToken::default();
         let _armed = signal::arm(&cancel);
         let Some(reply) = self.exchange(&request, &cancel).map_err(unanswered)? else {

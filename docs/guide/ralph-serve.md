@@ -29,13 +29,14 @@ Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md).
 
 ## Protocol
 
-One JSON frame per line: `{"v":8,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
+One JSON frame per line: `{"v":9,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
 
 | Client body | Reply |
 |---|---|
-| `{"type":"hello","proto":8}` (must be first) | `{"type":"hello","proto":8}` |
+| `{"type":"hello","proto":9}` (must be first) | `{"type":"hello","proto":9}` |
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"inbox","thread":null\|"name","line":"<as typed>"}` | `notice` and `turn` frames, then `turn_done`; or `screen` (empty text: nothing to do) when no turn runs; or `error` |
+| `{"type":"hold","thread":null\|"name","line":"<as typed>"}` | one `notice` when the wait starts, then as `inbox`; `screen` when the hold ends with no turn |
 | `{"type":"thread","op":"pull\|park\|revive","name":"n"}` | `{"type":"done","message":"..."}` |
 | `{"type":"thread","op":"drop","name":"n","consent":"Yes"\|"No"}` | `done`, or `error` without `Yes` |
 | `{"type":"thread","op":"merge","name":"n","view":false,"consent":"Yes"\|"No"}` | `done`, or `error` without `Yes` when `view` is false |
@@ -54,7 +55,9 @@ One JSON frame per line: `{"v":8,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYT
 | `{"type":"reply","answer":{"line":"y"\|null}\|{"edited":{"Ok":null}\|{"Err":"msg"}}}` | none; answers the open `ask` |
 | `{"type":"shutdown"}` after hello | none; `serve` stops |
 
-`send`, `inbox`, `command`, `store`, `cancel` and `status` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only.
+A `send`, `inbox` or `hold` turn can also give one frame before its end: `prefill`, `hold` or `unanswered`, see [Turns](../context/ralph-serve.md#turns).
+
+`send`, `inbox`, `hold`, `command`, `store`, `cancel` and `status` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only.
 
 Every reply carries the request `id`. A failure replies `{"type":"error","message":"..."}`.
 
@@ -63,7 +66,7 @@ Every reply carries the request `id`. A failure replies `{"type":"error","messag
 | Error | Connection |
 |---|---|
 | frame before `hello`, bad frame, wrong `v`, `hello` with another `proto` | closed |
-| session busy, session not open, session not running a turn (`cancel`), draining, invalid thread name, a failed thread op, a refused answer, an oversize `standing` or `command` reply, a command or inbox line that is not served | stays open |
+| session busy, session not open, session not running a turn (`cancel`), draining, invalid thread name, a failed thread op, a refused answer, an oversize `standing` or `command` reply, a command or inbox line that is not served, a hold on names that are not listed | stays open |
 
 ## Schedule question
 
@@ -115,6 +118,8 @@ Served:
 
 - Plain text: a `send` to the attached session.
 - `/inbox`, `/inbox next`, `/inbox <n>` and Enter on an empty line: one `inbox` frame for the attached session. `serve` picks the reports from its own queue at that moment, takes them off it and runs one turn. With nothing to read there is no turn: `/inbox` prints the message of the local chat, an empty line prints nothing. `[chat] empty_submit` and `empty_prompt` come from the config of `serve`, read when the session opens; the client's are not used. A busy session gets `<key> is busy` and its reports stay unread. If the connection is lost, the client prints `reply lost, not sent again` and never sends the request again.
+- `/hold [<target> ...]`: one `hold` frame for the attached session. It waits for the first matching report, whichever target it is from, then runs one turn on that report. Ctrl-C ends the hold with no turn. If the client is gone, the hold ends with no turn and the reports stay unread; a reconnect does not resume it. The session is busy while it is held; `status`, `standing` and `/answer` from another client still work. `serve` knows the listed targets, so it reads the names. Several words that are not all listed, such as `/hold on, check the CI first`, get an error and never go to the model.
+- After a turn, the reply that the model suggests comes to the prompt. A suggested `/hold` starts by itself when `[chat] auto_hold` is on in the config of `serve`, read when the session opens. A message whose turn is cancelled comes back as the draft.
 - `/answer <worker> <request> <option>`: one `answer` frame for the attached key. All three words are required, else the usage line prints. The frame takes the same answer-file path as the `reply` tool, so a stale or unknown request is refused by the host. The connection thread waits up to the 30 s handoff timeout. An `error` leaves the chat open. The terminal chat prints `/answer is only served over --connect`.
 - `/thread switch|main|open [--model]|pull|park|revive|drop|merge [--view]`: one `thread` frame. The reply text is printed. The attached thread changes only after a `done` reply. `switch` to an open thread with no live session, as when it could not open at startup, opens the session first. `switch` to a closed thread that waits for its merge or drop answer, with no live session, is refused with `thread <T> is closed, /thread open <T> reopens it`; the `closed` mark stays. `drop`, and `merge` without `--view`, ask `[y/n]` first. Any answer but `y` or `yes`, Ctrl-C included, prints `cancelled, nothing sent` and sends no frame. If the connection is lost before the frame is written, the resent line asks again.
 - Ctrl-C: `cancel` for the attached key, sent on a second connection.
@@ -144,7 +149,7 @@ Served:
   - `/help`, `/view`, `/rerender` and `/diff`. The client first asks `serve` for the store path with a `store` frame, so both must be on the same host. `/diff` diffs the directory the client was started in.
   - Shell cells: `!cmd` and a message with a `!` fence run the cell, then send the message with its output. `!!cmd` sends nothing. A cell that is cancelled or cannot run sends nothing and puts the line back at the prompt. If the message is sent again after a lost connection, it carries the output of the first run. A cell typed for a thread that is gone does not run.
 
-Not served (prints `<line> is not served over --connect`): `/nudge` in every form (it can start a paid worker turn) and `/hold` (with any number of names). A `/hold` line never goes to the model. `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
+Not served (prints `<line> is not served over --connect`): `/nudge` in every form (it can start a paid worker turn). `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
 
 Errors:
 
@@ -157,7 +162,7 @@ At the idle prompt a drop shows at once: the client prints `ralph serve closed t
 
 | Drop | Attachment | The line | Printed |
 |---|---|---|---|
-| the write failed | restored | sent once more, but never a command or an inbox request | `reconnected`; for those `reply lost, not sent again` |
+| the write failed | restored | sent once more, but never a command, an inbox request or a hold | `reconnected`; for those `reply lost, not sent again` |
 | the write failed | fell back to main | not sent | `reconnected, thread not open, not sent` |
 | closed or reset after the write | any | not sent | `reply lost, not sent again` |
 | second drop of the same line | any | not sent | `reply lost, not sent again` |

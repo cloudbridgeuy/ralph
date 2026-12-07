@@ -1,4 +1,3 @@
-use super::send_it::fill_prompt;
 use crate::chat::cell::ShellState;
 use crate::chat::editor::open_in_editor;
 use crate::chat::prompt::screen_columns;
@@ -10,6 +9,7 @@ use crate::turn_sink::TerminalSink;
 use crate::warn::print_above_prompt;
 use chrono::DateTime;
 use handle::handle;
+use hold::fill_prompt;
 use idle::{lock, next_frame, Wire};
 use prompt::ConnectPrompt;
 use ralph_core::cancel::CancelToken;
@@ -59,6 +59,8 @@ enum Step {
     Finished,
     Screen(WireScreen),
     Prefill(String),
+    Hold(String),
+    Unanswered,
     Failed(String),
     Push(Push),
     ChatAsk(BlockedContent),
@@ -86,6 +88,8 @@ fn on_frame(msg: ServerMsg) -> Step {
         } => Step::Edit(path),
         ServerMsg::Screen(screen) => Step::Screen(screen),
         ServerMsg::Prefill { line } => Step::Prefill(line),
+        ServerMsg::Hold { line } => Step::Hold(line),
+        ServerMsg::Unanswered => Step::Unanswered,
         ServerMsg::Blocked {
             worker,
             content: Some(content),
@@ -605,8 +609,12 @@ impl RemoteSession {
         request: &ClientMsg,
         cancel: &CancelToken,
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
-        self.exchange_frames(request, cancel)
-            .inspect_err(|_| self.sink.emit(TurnEvent::Idle))
+        self.auto_hold.take();
+        self.unanswered.take();
+        self.exchange_frames(request, cancel).inspect_err(|_| {
+            self.auto_hold.take();
+            self.sink.emit(TurnEvent::Idle);
+        })
     }
 
     fn exchange_frames(
@@ -628,6 +636,8 @@ impl RemoteSession {
                 }
                 Step::Screen(screen) => return Ok(Some(Some(screen))),
                 Step::Prefill(line) => *self.prefill.borrow_mut() = Some(line),
+                Step::Hold(line) => *self.auto_hold.borrow_mut() = Some(line),
+                Step::Unanswered => self.unanswered.set(true),
                 Step::Failed(message) => return Err(Refused(message).into()),
                 Step::Push(push) => show(&self.alert, push),
                 Step::ChatAsk(content) => {
@@ -739,6 +749,7 @@ impl SessionPort for RemoteSession {
         };
         Ok(match self.exchange(&request, cancel)? {
             None => TurnOutcome::Exit,
+            Some(_) if self.unanswered.take() => TurnOutcome::Unanswered,
             Some(_) => TurnOutcome::Replied,
         })
     }

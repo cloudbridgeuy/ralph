@@ -59,10 +59,8 @@ fn a_held_client_gets_one_reply_to_its_report() {
     let (_child, pty) = fixture.attach();
     fixture.enter(&pty, "/hold w1", "holding for w1");
     assert_eq!(fixture.frame(send("hi"))["message"], "main is busy");
-    assert_eq!(
-        fixture.frame(json!({"type": "status", "thread": null}))["type"],
-        "status"
-    );
+    let status = json!({"type": "status", "thread": null});
+    assert_eq!(fixture.frame(status)["type"], "status");
     fixture.report(&fixture.store(), "w2", "SECOND-REPORT");
     fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
     fixture.wait_for("the reply", |f| {
@@ -110,10 +108,7 @@ fn ctrl_c_and_a_serve_stop_end_a_hold_with_no_turn() {
 fn a_hold_on_a_name_that_is_not_listed_is_neither_held_nor_sent() {
     let fixture = Fixture::with_two_reports();
     let refused = fixture.frame(hold("/hold on, check the CI first"));
-    assert!(
-        refused["message"].to_string().contains("not sent"),
-        "{refused}"
-    );
+    assert!(refused.to_string().contains("not sent"), "{refused}");
     assert_eq!(fixture.turns().len(), 0);
 }
 
