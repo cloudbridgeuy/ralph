@@ -313,7 +313,7 @@ Precedence: `ask --permission-mode`, then `RALPH_ASK_PERMISSION_MODE`, then `[as
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `permission_mode` | `acceptEdits`, `auto`, `bypassPermissions`, `default`, `dontAsk`, `manual` or `plan` | unset | `claude --permission-mode`. `[chat.claude]` is for chat turns and claude-tmux workers (unset: `auto`). `[ask.claude]` is for `ralph ask` (unset: from `[ask] permissions`) |
+| `permission_mode` | `acceptEdits`, `auto`, `bypassPermissions`, `default`, `dontAsk`, `manual` or `plan` | unset | `claude --permission-mode`. `[chat.claude]` is for chat turns (unset: `auto`). `[ask.claude]` is for `ralph ask` (unset: from `[ask] permissions`) |
 
 An unknown value, from this key, the flag or the environment variable, stops the command before claude starts. The old `[chat] permission_mode` and `[ask] permission_mode` keys are removed: a file that has one does not load.
 
@@ -321,7 +321,7 @@ An unknown value, from this key, the flag or the environment variable, stops the
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `mcp_servers` | list of strings | `["mcptools"]` | Servers from `~/.claude.json` to load in chat turns and in claude and claude-tmux workers |
+| `mcp_servers` | list of strings | `["mcptools"]` | Servers from `~/.claude.json` to load in chat turns and in claude workers |
 | `permissions` | `"ask"` or `"yolo"` | `"ask"` | Approval of mcptools `execute` and `call_tool` calls with `allowWrites` or `allowSpend` true. `"ask"` waits for `y`, `n`, `a` or `/answer @chat <token> allow_once\|deny\|allow_always`; `"yolo"` runs them with no prompt. Reads are unchanged. Both values use claude mode `auto` unless `[chat.claude] permission_mode`, the flag or the environment sets one. `a` saves the grant to `mcptools-grants.json` in the main store. `--connect` and serve deny elevated calls in `ask`. A wrong value warns and uses `"ask"` ([details](context/ralph-chat.md#write-and-spend-approval)) |
 | `harness` | `"claude"` or `"agy"` | `"claude"` | Agent CLI chat runs on. `"agy"` needs `[chat.agy] model`. A wrong value is a config error. Change it and restart chat; the memory store carries over and no harness session is resumed ([Backends and capabilities](guide/ralph-chat.md#backends-and-capabilities)) |
 | `skills` | list of paths | `[]` | Skill directories exposed to chat |
@@ -430,9 +430,9 @@ Codex setup and limits:
 |-------|------|---------|-------------|
 | `model` | string | unset (claude's own default) | Model name or alias passed as `--model` to Claude workers that `spawn_worker` starts without a `model` |
 | `config_dir` | path | unset (claude uses `~/.claude`) | Folder ralph passes as `CLAUDE_CONFIG_DIR` to every `claude` it starts: chat turns, the memory nap, `ralph ask` and Claude workers. Relative paths are read from the config file's folder; `~` expands to the home directory. A store config can set it per store; `ralph ask` has no `--store`, so only the global key applies to it. `ralph config check` notes a folder that does not exist |
-| `permissions` | `"ask"` or `"yolo"` | `"ask"` | `claude` workers only; `claude-tmux` workers use the chat's mode (see `[chat.claude]`). `"ask"` spawns claude with `--permission-mode default`, `"yolo"` with `auto`; the worker's own `report` and `set_status` tools never ask. `"yolo"` allows every `can_use_tool` request at once, for that request only (no `updatedPermissions`), including mcptools calls with `allowWrites` or `allowSpend`; `"ask"` waits for the person, but allow rules in the project or user `.claude/settings.json` (under `config_dir` when set) still skip the prompt, because claude sends no `can_use_tool` for them. Read when a worker spawns; a resumed worker keeps the mode it spawned with; a wrong value warns and uses `"ask"` |
+| `permissions` | `"ask"` or `"yolo"` | `"ask"` | `claude` workers only. `"ask"` spawns claude with `--permission-mode default`, `"yolo"` with `auto`; the worker's own `report` and `set_status` tools never ask. `"yolo"` allows every `can_use_tool` request at once, for that request only (no `updatedPermissions`), including mcptools calls with `allowWrites` or `allowSpend`; `"ask"` waits for the person, but allow rules in the project or user `.claude/settings.json` (under `config_dir` when set) still skip the prompt, because claude sends no `can_use_tool` for them. Read when a worker spawns; a resumed worker keeps the mode it spawned with; a wrong value warns and uses `"ask"` |
 
-`config_dir` picks which Claude login and subscription ralph's `claude` processes use. It also moves the files ralph touches in that folder: the `CLAUDE.md` chat excludes, the `projects/` transcripts and `.claude.json` trust entry that closing a worker removes, and the `.claude.json` that `[chat] mcp_servers` imports from, for chat and for claude and claude-tmux workers. With `config_dir` unset, a `CLAUDE_CONFIG_DIR` in ralph's own environment reaches the `claude` it starts, so claude usage rows and worker close follow that folder instead of `~/.claude` (see [Worker leftovers](context/worker-leftovers.md#cleanup-by-worker-kind)). claude does not resolve the value or expand `~`, so ralph reads a relative value from the worktree, claude's cwd. An empty value puts the transcripts in the worktree and keeps `~/.claude.json`. Changing the key in the middle of a chat means `--resume` cannot find the old session. Cursor, codex and opencode workers are not affected.
+`config_dir` picks which Claude login and subscription ralph's `claude` processes use. It also moves the files ralph touches in that folder: the `CLAUDE.md` chat excludes, the `projects/` transcripts and `.claude.json` trust entry that closing a worker removes, and the `.claude.json` that `[chat] mcp_servers` imports from, for chat and for claude workers. With `config_dir` unset, a `CLAUDE_CONFIG_DIR` in ralph's own environment reaches the `claude` it starts, so claude usage rows and worker close follow that folder instead of `~/.claude` (see [Worker leftovers](context/worker-leftovers.md#cleanup-by-worker-kind)). claude does not resolve the value or expand `~`, so ralph reads a relative value from the worktree, claude's cwd. An empty value puts the transcripts in the worktree and keeps `~/.claude.json`. Changing the key in the middle of a chat means `--resume` cannot find the old session. Cursor, codex and opencode workers are not affected.
 
 A `model` passed to `spawn_worker` wins over this key. A value that is empty or has whitespace warns in the spawn result and uses claude's default. A config that fails to load warns and uses claude's default. The key is read at each spawn.
 
@@ -654,7 +654,7 @@ Without `--verbose-tools`, tool output is shown in a compact format:
 | `RALPH_THEME` | Set syntax highlighting theme | `Solarized (dark)` |
 | `RALPH_NO_BACKGROUND` | Disable theme backgrounds | `1` |
 | `RALPH_ASK_PERMISSION_MODE` | Permission mode for `ralph ask` | `acceptEdits` |
-| `RALPH_CHAT_PERMISSION_MODE` | Permission mode for chat turns and claude-tmux workers | `auto` |
+| `RALPH_CHAT_PERMISSION_MODE` | Permission mode for chat turns | `auto` |
 | `RALPH_WORKTREE_DIR` | Directory for worker worktrees; `~` expands, relative paths resolve against the repo root | `.worktrees` |
 | `RALPH_CHAT_STORE` | Chat store directory; relative paths resolve against the cwd | `~/chats/a` |
 | `RALPH_CHAT_SKILLS` | `:`-separated skill directories for chat | `~/skills/a:~/skills/b` |

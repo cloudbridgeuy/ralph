@@ -11,7 +11,6 @@ use crate::opencode_worker::{drop_orphan_owner, owner_record_step};
 use crate::outcome_log;
 use crate::paths::absolute_from;
 use crate::private_file::{check_path, write_private, write_worker_config};
-use crate::subprocess::detach_from_terminal;
 use crate::subprocess::kill_process_group;
 use crate::tool_path::tool_command;
 use crate::warn::warn_if_err;
@@ -121,7 +120,7 @@ impl Workers {
             None
         };
         let shell = ClaudeShell::default();
-        self.preflight(id, harness, shell)?;
+        self.preflight(id, harness)?;
         let session = session_name(&project, id);
         let (worktree, worktree_dir) = match target.lane() {
             Some((lane, _)) => (
@@ -306,29 +305,10 @@ impl Workers {
         })
     }
 
-    fn preflight(&self, id: &str, harness: HarnessId, shell: ClaudeShell) -> io::Result<()> {
+    fn preflight(&self, id: &str, harness: HarnessId) -> io::Result<()> {
         match harness {
             HarnessId::Agy => require_on_path(AGY_AGENT.command),
-            HarnessId::ClaudeTmux => {
-                require_on_path("tmux")?;
-                require_on_path(shell.program())?;
-                let mut check = Command::new(shell.program());
-                check
-                    .args([shell.login_flags(), "command -v claude"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                detach_from_terminal(&mut check);
-                let found = check.status()?.success();
-                if found {
-                    Ok(())
-                } else {
-                    Err(io::Error::other(format!(
-                        "claude not found on PATH (checked in a {} login shell)",
-                        shell.program()
-                    )))
-                }
-            }
+            HarnessId::ClaudeTmux => Err(claude_tmux_refusal()),
             HarnessId::Opencode => self.preflight_opencode(id),
             HarnessId::Cursor => require_on_path(CURSOR_AGENT.command),
             HarnessId::Codex => require_on_path(CODEX_COMMAND),
@@ -695,6 +675,10 @@ pub struct SpawnArgs<'a> {
     pub target: TargetRequest<'a>,
 }
 
+fn claude_tmux_refusal() -> io::Error {
+    io::Error::other("claude-tmux workers can no longer be started")
+}
+
 fn require_on_path(program: &str) -> io::Result<()> {
     let found = std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()));
@@ -892,6 +876,7 @@ fn ensure_worktree(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workers::tests::workers_in;
     use ralph_core::worker::ClaudeMode;
 
     #[test]
@@ -905,6 +890,18 @@ mod tests {
                 &[]
             ),
             "Worker A started in /p/r/.worktrees/feat on branch feat. Reused its existing worktree."
+        );
+    }
+
+    #[test]
+    fn preflight_refuses_claude_tmux() {
+        let dir = tempfile::tempdir().unwrap();
+        let refused = workers_in(dir.path())
+            .preflight("A", HarnessId::ClaudeTmux)
+            .map_err(|error| error.to_string());
+        assert_eq!(
+            refused,
+            Err("claude-tmux workers can no longer be started".to_string())
         );
     }
 
