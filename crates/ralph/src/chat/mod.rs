@@ -21,7 +21,7 @@ mod remote;
 mod rerender;
 mod resize;
 mod rex;
-mod route;
+pub(crate) mod route;
 mod schedule;
 pub(crate) use ralph_server::chat::tag_store;
 pub(crate) mod send_it;

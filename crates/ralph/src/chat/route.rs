@@ -14,7 +14,6 @@ use crate::config::ConfigSnapshot;
 use crate::highlight::{Highlighter, ThemeConfig};
 use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::{RenderContext, Viewport};
-use crate::serve::command::TypedCommand;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_help::help_with_store;
 use ralph_core::chat_memory::{history_tool_of, CallSource, MemoryCall};
@@ -60,7 +59,7 @@ pub struct LocalRoute<'a> {
     pub remote: &'a RemoteStatus,
     pub config: &'a ConfigSnapshot,
     pub columns: Columns,
-    pub resize: &'a Resize,
+    pub(super) resize: &'a Resize,
     pub view_host: Option<&'a ViewHost>,
 }
 
@@ -90,41 +89,46 @@ impl<'a> LocalRoute<'a> {
     }
 }
 
-impl TypedCommand<'_> {
-    pub(crate) fn run(
-        &self,
-        route: Route,
-        out: &mut dyn Write,
-        refresh: impl Fn(),
-    ) -> io::Result<Option<String>> {
-        let highlighter = Highlighter::new();
-        let config = ThemeConfig::from_config_and_env();
-        let theme = MarkdownTheme::from_config(Some(&config));
-        let render = RenderContext::new(&highlighter, true)
-            .with_viewport(Viewport::fixed(self.width, UNUSED_ROWS));
-        let display = Display {
-            ctx: RenderContext {
-                images: None,
-                ..render
-            },
-            theme: &theme,
-            color: true,
-            ui: *config.ui(),
-        };
-        let shared = Shared {
-            inbox: &self.monitor.inbox,
-            watches: &self.monitor.watches,
-            schedule: &self.monitor.schedule,
-            display: &display,
-            store: self.store,
-            thread: self.thread,
-            monitor: self.monitor,
-            width: usize::from(self.width),
-        };
-        run_shared(route, &shared, out, refresh, |other, out| {
-            run_read(other, &shared, out)
-        })
-    }
+pub(crate) struct TypedCommand<'a> {
+    pub(crate) monitor: &'a Monitor,
+    pub(crate) store: &'a Path,
+    pub(crate) thread: Option<&'a ThreadId>,
+    pub(crate) width: u16,
+}
+
+pub(crate) fn run_typed(
+    route: Route,
+    typed: &TypedCommand,
+    out: &mut dyn Write,
+    refresh: impl Fn(),
+) -> io::Result<Option<String>> {
+    let highlighter = Highlighter::new();
+    let config = ThemeConfig::from_config_and_env();
+    let theme = MarkdownTheme::from_config(Some(&config));
+    let render = RenderContext::new(&highlighter, true)
+        .with_viewport(Viewport::fixed(typed.width, UNUSED_ROWS));
+    let display = Display {
+        ctx: RenderContext {
+            images: None,
+            ..render
+        },
+        theme: &theme,
+        color: true,
+        ui: *config.ui(),
+    };
+    let shared = Shared {
+        inbox: &typed.monitor.inbox,
+        watches: &typed.monitor.watches,
+        schedule: &typed.monitor.schedule,
+        display: &display,
+        store: typed.store,
+        thread: typed.thread,
+        monitor: typed.monitor,
+        width: usize::from(typed.width),
+    };
+    run_shared(route, &shared, out, refresh, |other, out| {
+        run_read(other, &shared, out)
+    })
 }
 
 pub fn run_local(

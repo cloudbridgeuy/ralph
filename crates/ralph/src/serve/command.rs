@@ -1,6 +1,7 @@
 use super::connection::slot;
 use super::open::OpenSession;
 use super::Host;
+use crate::chat::route::{run_typed, TypedCommand};
 use crate::chat::thread_cmd::append_row;
 use crate::frame::strip_ansi;
 use ralph_core::chat_local::CommandRecord;
@@ -8,21 +9,11 @@ use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_runs::{not_served, runs, Runs};
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
-use ralph_core::chat_thread::ThreadId;
 use ralph_core::serve_supervisor::Effect;
 use ralph_server::chat::memory::Store;
-use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg, WireScreen};
 use std::collections::BTreeSet;
-use std::path::Path;
-
-pub(crate) struct TypedCommand<'a> {
-    pub(crate) monitor: &'a Monitor,
-    pub(crate) store: &'a Path,
-    pub(crate) thread: Option<&'a ThreadId>,
-    pub(crate) width: u16,
-}
 
 pub(super) fn command(
     host: &Host,
@@ -68,11 +59,10 @@ fn run_command(
         width,
     };
     let mut out = Vec::new();
-    let output = typed
-        .run(route, &mut out, || {
-            open.session.refresh();
-        })
-        .map_err(|error| error.to_string())?;
+    let output = run_typed(route, &typed, &mut out, || {
+        open.session.refresh();
+    })
+    .map_err(|error| error.to_string())?;
     if let Some(row) = output.and_then(|output| record.row(&output)) {
         append_row(&Store::new(open.store.clone()), &row);
     }
