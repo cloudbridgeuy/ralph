@@ -227,6 +227,10 @@ impl Store {
         crate::chat::claim::claim_chat(&self.dir)
     }
 
+    pub fn claim_existing_chat(&self) -> io::Result<Result<ChatClaim, Option<u32>>> {
+        crate::chat::claim::claim_existing_chat(&self.dir)
+    }
+
     fn lock(&self) -> io::Result<File> {
         let lock = self.open_lock()?;
         lock.lock()?;
