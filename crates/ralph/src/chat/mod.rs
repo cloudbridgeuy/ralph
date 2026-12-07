@@ -28,7 +28,7 @@ pub(crate) mod send_it;
 mod sent;
 pub(crate) mod session;
 mod stash;
-mod statusbar;
+pub(crate) mod statusbar;
 mod suggestion;
 mod switch;
 mod term_loop;

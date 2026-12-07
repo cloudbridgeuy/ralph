@@ -1,7 +1,11 @@
 use super::close::unanswered;
+use super::local::{paint, Role};
 use super::{Flow, RemoteSession};
+use crate::chat::inbox::render_report;
+use crate::chat::prompt::screen_columns;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
+use ralph_core::worker::Report;
 use ralph_server::chat::serve_proto::ClientMsg;
 use std::error::Error;
 
@@ -17,4 +21,10 @@ impl RemoteSession {
         }
         Ok(Flow::Continue)
     }
+}
+
+pub(super) fn show(remote: &RemoteSession, report: &Report) {
+    paint(remote, Role::Agent, None, |display| {
+        println!("{}", render_report(report, display, screen_columns()));
+    });
 }

@@ -1,7 +1,8 @@
+use super::bar::Live;
 use super::redial::{tick, Redial};
 use super::{read_push, show, Loss, Push};
 use ralph_core::inbox_alert::AlertConfig;
-use ralph_server::chat::serve_proto::{decode_frame, encode_frame, BlockedMap, ServerMsg};
+use ralph_server::chat::serve_proto::{decode_frame, encode_frame, Bar, BlockedMap, ServerMsg};
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
@@ -20,6 +21,7 @@ pub(super) struct Wire {
     heard: BlockedMap,
     pub(super) redial: Redial,
     pub(super) thread_unsure: bool,
+    pub(super) live: Live,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -37,6 +39,7 @@ impl Wire {
             heard: BlockedMap::new(),
             redial: Redial::Off,
             thread_unsure: false,
+            live: Live::default(),
         }
     }
 
@@ -63,15 +66,38 @@ impl Wire {
 
     pub(super) fn replace(&mut self, next: Wire) {
         let heard = std::mem::take(&mut self.heard);
-        *self = Wire { heard, ..next };
+        let live = std::mem::take(&mut self.live).over_a_new_wire();
+        *self = Wire {
+            heard,
+            live,
+            ..next
+        };
+    }
+
+    pub(super) fn bar(&self) -> Option<&Bar> {
+        self.live
+            .facts()
+            .filter(|_| self.listening == Listening::Open)
+    }
+
+    fn poll_bar(&mut self, now: Instant) {
+        if self.listening == Listening::Ended {
+            return;
+        }
+        if let Some(frame) = self.live.request(now) {
+            let _ = self.send(&frame);
+        }
     }
 
     pub(super) fn next(&mut self) -> Result<Option<ServerMsg>, Box<dyn Error>> {
-        let read = next_frame(&mut self.reader, &mut self.partial)?;
-        if let Some(msg) = &read {
-            self.hear(msg);
+        let Some((id, msg)) = next_envelope(&mut self.reader, &mut self.partial)? else {
+            return Ok(None);
+        };
+        if self.live.takes(id, &msg) {
+            return Ok(None);
         }
-        Ok(read)
+        self.hear(&msg);
+        Ok(Some(msg))
     }
 
     pub(super) fn send(&mut self, frame: &str) -> Result<(), Box<dyn Error>> {
@@ -111,7 +137,12 @@ pub(super) fn lock(wire: &Mutex<Wire>) -> MutexGuard<'_, Wire> {
 }
 
 pub(super) fn listen(wire: &Mutex<Wire>, socket: &Path, alert: &AlertConfig) {
-    let steps = tick(&mut lock(wire), socket, Instant::now());
+    let steps = {
+        let (mut wire, now) = (lock(wire), Instant::now());
+        let steps = tick(&mut wire, socket, now);
+        wire.poll_bar(now);
+        steps
+    };
     for step in steps {
         match step {
             IdleStep::Show(push) => show(alert, push),
@@ -151,12 +182,19 @@ pub(super) fn next_frame(
     reader: &mut impl BufRead,
     partial: &mut Vec<u8>,
 ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
+    Ok(next_envelope(reader, partial)?.map(|(_, msg)| msg))
+}
+
+fn next_envelope(
+    reader: &mut impl BufRead,
+    partial: &mut Vec<u8>,
+) -> Result<Option<(u64, ServerMsg)>, Box<dyn Error>> {
     match reader.read_until(b'\n', partial) {
         Ok(0) => Err(Loss::Unanswered.into()),
         Ok(_) if partial.ends_with(b"\n") => {
             let frame = decode_frame::<ServerMsg>(std::str::from_utf8(partial)?.trim_end())?;
             partial.clear();
-            Ok(Some(frame.body))
+            Ok(Some((frame.id, frame.body)))
         }
         Ok(_) => Ok(None),
         Err(e)

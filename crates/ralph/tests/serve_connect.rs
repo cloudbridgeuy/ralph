@@ -36,8 +36,7 @@ while IFS= read -r line; do
       printf '%s\n' "$line" >> "$D/turns.log"
       case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
       next=; case "$line" in *SUGGEST*) next='\nNext: /hold schedule:w1';; esac
-      cost=0; case "$line" in *COSTLY*) cost=0.25;; esac
-      case "$line" in *PICTURE*) next='\n\n![pic]('"$D"'/pic.png)\n';; esac
+      cost=0; case "$line" in *COSTLY*) cost='0.25,"usage":{"input_tokens":1,"output_tokens":1}';; esac
       printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q'"$next"'"}]}}'
       printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":'"$cost"'}';;
   esac
@@ -344,7 +343,8 @@ impl Fixture {
                 let mut line = String::new();
                 replies.read_line(&mut line).expect("read frame");
                 let got: Value = serde_json::from_str(&line).expect("frame");
-                let streamed = got["body"]["type"] == "turn" || got["body"]["type"] == "notice";
+                let kind = got["body"]["type"].as_str();
+                let streamed = matches!(kind, Some("turn" | "notice" | "report"));
                 if got["id"] == id && !streamed {
                     return got["body"].clone();
                 }

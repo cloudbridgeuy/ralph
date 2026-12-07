@@ -55,6 +55,7 @@ fn a_chat_flag_that_connect_ignores_is_a_usage_error() {
         &["--skill", "/tmp/x"],
         &["--permission-mode", "plan"],
         &["--worktree-dir", "/tmp/x"],
+        &["--skip-summary"],
     ] {
         let error = connect_error(flags).unwrap_or_default();
         assert!(
@@ -70,7 +71,6 @@ fn a_chat_flag_that_connect_honours_is_accepted() {
     for flags in [
         &["--wrap-width", "80"][..],
         &["--no-inbox-sound", "--no-inbox-notification"],
-        &["--skip-summary"],
     ] {
         assert_eq!(connect_error(flags), None, "{flags:?}");
     }

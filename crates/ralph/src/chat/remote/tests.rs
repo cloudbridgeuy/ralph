@@ -158,6 +158,7 @@ fn frames_that_do_not_belong_mid_turn_are_ignored() {
         blocked: Vec::new(),
         turns: 0,
         stage: 0,
+        bar: None,
     };
     for msg in [
         ServerMsg::Hello { proto: 1 },

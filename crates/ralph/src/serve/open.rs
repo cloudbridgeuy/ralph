@@ -7,6 +7,7 @@ use super::{drive, step, Host};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless;
 use crate::chat::session::load_custom_prompt;
+use crate::chat::statusbar::model_alias;
 use crate::chat::thread::open::prepare_open;
 use crate::chat::thread::{label_in, thread_dir};
 use crate::chat::thread_cmd::append_row;
@@ -28,10 +29,11 @@ use ralph_server::chat::fork::open_fork;
 use ralph_server::chat::fork::read_meta;
 use ralph_server::chat::host::{spawn_session_host, HostGuard};
 use ralph_server::chat::memory::Store;
+use ralph_server::chat::name;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::schedule::approve_proposed as approve;
 use ralph_server::chat::send_it::Screen;
-use ralph_server::chat::serve_proto::{status_frame, ServerMsg, StageForm};
+use ralph_server::chat::serve_proto::{status_frame, BarLabel, ServerMsg, StageForm};
 use ralph_server::chat::session::{At, Emit, Proposal, Reply, Session};
 use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::stage::reply;
@@ -39,7 +41,7 @@ use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::effective_grants;
 use ralph_server::subprocess::{AskPush, OutputGate};
 use ralph_server::warn::warn;
-use ralph_server::watches::CloseGuard;
+use ralph_server::watches::{locked, CloseGuard};
 use ralph_server::workers::headless::HeadlessShutdown;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -60,6 +62,7 @@ pub(super) struct OpenSession {
     run: Mutex<Option<RunControl>>,
     emit: Emit,
     watch_timeout: Duration,
+    label: BarLabel,
     _claim: Option<ChatClaim>,
     _guard: SocketGuard,
     _close: CloseGuard,
@@ -150,7 +153,14 @@ impl OpenSession {
     }
 
     pub(super) fn status(&self) -> ServerMsg {
-        status_frame(&self.session.status(), self.session.turns())
+        let mut frame = status_frame(&self.session.status(), self.session.turns());
+        if let ServerMsg::Status { bar: Some(bar), .. } = &mut frame {
+            bar.label = BarLabel {
+                resolved: locked(&self.session.turn.identity).model.clone(),
+                ..self.label.clone()
+            };
+        }
+        frame
     }
 
     pub(super) fn stage(&self, thread: Option<&ThreadId>, form: StageForm) -> ServerMsg {
@@ -304,6 +314,7 @@ pub(super) fn open_session(
         session,
         guard,
         close,
+        model_args,
         ..
     } = assemble(AssembleOptions {
         store_dir,
@@ -332,7 +343,21 @@ pub(super) fn open_session(
             )
         },
     );
+    let label = BarLabel {
+        name: name::session_name(
+            None,
+            settings.loaded.config.chat.name.as_deref(),
+            &settings.cwd,
+            name::resolved_home().as_deref(),
+        ),
+        thread: chat_ask(key, store_dir)
+            .label
+            .map(|label| label.to_string()),
+        alias: model_alias(&model_args),
+        resolved: None,
+    };
     Ok(OpenSession {
+        label,
         maintenance: Mutex::new(Some(maintenance)),
         idle,
         session,

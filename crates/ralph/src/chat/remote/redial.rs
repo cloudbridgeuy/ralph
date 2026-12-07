@@ -369,6 +369,7 @@ mod tests {
                         blocked: Vec::new(),
                         turns: 1,
                         stage: 0,
+                        bar: None,
                     },
                     ClientMsg::Send { .. } => ServerMsg::TurnDone,
                     _ => done(),

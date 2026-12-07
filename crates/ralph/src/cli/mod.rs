@@ -537,7 +537,10 @@ pub struct ChatArgs {
         long,
         hide = true,
         value_name = "SOCK",
-        conflicts_with_all = ["thread", "store"],
+        conflicts_with_all = [
+            "thread", "store", "name", "new_thread", "model", "recent_history_tokens",
+            "skills", "permission_mode", "worktree_dir", "skip_summary",
+        ],
         help = "Attach to a running ralph serve on the Unix socket SOCK"
     )]
     pub connect: Option<PathBuf>,

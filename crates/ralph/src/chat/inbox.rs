@@ -72,7 +72,7 @@ pub fn usage(out: &mut dyn Write) -> io::Result<()> {
     writeln!(out, "{INBOX_USAGE}")
 }
 
-fn render_report(report: &Report, display: &Display, width: usize) -> String {
+pub(super) fn render_report(report: &Report, display: &Display, width: usize) -> String {
     format!(
         "{}\n{}",
         worker_header(

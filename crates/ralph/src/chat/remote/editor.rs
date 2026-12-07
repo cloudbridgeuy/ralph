@@ -1,7 +1,9 @@
+use super::bar::RemoteBar;
 use super::hold::fill_prompt;
+use super::idle::{self, lock};
 use super::local::{colored, served_store};
 use super::prompt::ConnectPrompt;
-use super::{idle, RemoteSession};
+use super::RemoteSession;
 use crate::chat::editor::{
     build_editor, connect_edit_mode, edit_draft, history, ChatCompleter, OPEN_EDITOR, STASH_DRAFT,
 };
@@ -31,6 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
+use std::time::Instant;
 
 pub(in crate::chat) struct PromptSetup {
     pub(in crate::chat) prefixes: bool,
@@ -98,7 +101,7 @@ impl<'a> PromptEditor<'a> {
         let above = printer.sender();
         let wire = Arc::clone(&remote.stream);
         let (socket, alert) = (remote.socket.clone(), remote.alert);
-        let line = build_editor(
+        let mut line = build_editor(
             FileBackedHistory::default(),
             connect_edit_mode(mode),
             highlighter,
@@ -111,12 +114,19 @@ impl<'a> PromptEditor<'a> {
                 .map(|cap| u16::try_from(cap).unwrap_or(u16::MAX)),
         )
         .with_break_signal(Arc::clone(break_flag))
-        .with_external_printer(printer)
-        .with_idle_callback(Box::new(move || idle::listen(&wire, &socket, &alert)));
+        .with_external_printer(printer);
+        let repaint = line.repaint_signal();
+        let line = line.with_idle_callback(Box::new(move || {
+            let before = lock(&wire).bar().cloned();
+            idle::listen(&wire, &socket, &alert);
+            if lock(&wire).bar() != before.as_ref() {
+                repaint.request_repaint();
+            }
+        }));
         let mut prompt = Self {
             remote,
             line,
-            prompt: ConnectPrompt::new(setup.prefixes),
+            prompt: ConnectPrompt::new(setup.prefixes).with_bar(RemoteBar::new(remote)),
             above,
             thread: None,
             store: None,
@@ -148,6 +158,9 @@ impl<'a> PromptEditor<'a> {
         if *self.remote.attached.borrow() != self.thread {
             self.open_store();
         }
+        lock(&self.remote.stream)
+            .live
+            .watch(self.thread.clone(), Instant::now());
         fill_prompt(&mut self.line, self.remote.prefill.take().as_deref());
         if std::mem::take(&mut self.submitted) {
             self.remote.stash.restore(&mut self.line);
