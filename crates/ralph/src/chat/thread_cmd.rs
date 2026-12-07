@@ -180,7 +180,7 @@ mod tests {
     use crate::highlight::Highlighter;
     use crate::markdown::MarkdownTheme;
     use crate::render::text::render_prose;
-    use crate::render::RenderContext;
+    use crate::render::{RenderContext, Viewport};
     use crate::ui_theme::UiColors;
     use ralph_core::chat_thread::ThreadLabel;
     use ralph_core::chat_thread::ThreadMeta;
@@ -617,7 +617,7 @@ mod tests {
         let highlighter = Highlighter::new();
         let theme = MarkdownTheme::default();
         let display = Display {
-            ctx: RenderContext::new(&highlighter, true),
+            ctx: RenderContext::new(&highlighter, true).with_viewport(Viewport::fixed(200, 40)),
             theme: &theme,
             color: true,
             ui: UiColors::default(),
@@ -632,7 +632,6 @@ mod tests {
             curate: &|_, _| Err("no curator in this test".to_string()),
         };
         let text = run(&ThreadOp::Ls, &env, &mut |_: &str| None, &idle).unwrap();
-        // The in-chat prose wraps to the terminal's own width, so check only the border.
         assert!(text.contains('│'), "{text}");
         assert!(!text.contains("| NAME |"), "{text}");
         // Paint the same table at a fixed width, as the /workers painted test does.
