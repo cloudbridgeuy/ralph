@@ -105,6 +105,12 @@ fn apply(state: &mut GateState, index: usize, choice: Choice) -> Outcome {
         other => other.option_id(),
     };
     pending.answer = Some(sent.to_string());
+    if choice == Choice::Deny {
+        state.denied.push(Denied {
+            tool: pending.shown.tool.clone(),
+            summary: pending.shown.summary.clone(),
+        });
+    }
     if choice == Choice::AllowAlways {
         state.grants = state.grants.union(classes.into());
     }

@@ -1,3 +1,7 @@
+use crate::stream::blocks::truncate_string;
+
+const SUMMARY_CHARS: usize = 200;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Denied {
     pub tool: String,
@@ -20,7 +24,15 @@ impl Denials {
     }
 
     pub fn note(&self) -> String {
-        String::new()
+        let asks = std::iter::once(&self.first)
+            .chain(&self.rest)
+            .map(|denied| {
+                let summary = truncate_string(&denied.summary, SUMMARY_CHARS);
+                format!("{} {summary}", denied.tool)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("Denied by the person: {asks}. The turn ended with no reply.")
     }
 }
 
