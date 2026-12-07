@@ -272,14 +272,17 @@ impl Live<'_, '_> {
     }
 }
 
+fn step_call(line: &String) -> TurnCall<'_> {
+    TurnCall {
+        trigger: Trigger::SendIt,
+        logged: std::slice::from_ref(line),
+        sent: line,
+    }
+}
+
 impl RunHost for Live<'_, '_> {
     fn turn(&mut self, active: Active, line: String) -> Driven {
-        let call = TurnCall {
-            trigger: Trigger::User,
-            logged: std::slice::from_ref(&line),
-            sent: &line,
-        };
-        self.converse(active, &call, Vec::new())
+        self.converse(active, &step_call(&line), Vec::new())
     }
 
     fn hold(&mut self, active: Active, filter: HoldFilter) -> Driven {
@@ -342,14 +345,18 @@ mod tests {
     use super::*;
     use crate::chat::hold::Held;
     use crate::chat::send_it::tests::held::monitor;
+    use crate::chat::send_it::tests::shared;
+    use crate::serve::open::typed_call;
     use crate::serve::sink::SocketSink;
     use ralph_core::chat_hold::HoldCheck;
     use ralph_core::chat_send_it::{Limits, Next, Seen, StopReason, VerifyMode};
+    use ralph_core::chat_socket::{SocketRequest, SocketResponse};
     use ralph_core::inbox::InboxId;
     use ralph_core::turn_event::{TurnEvent, TurnSink};
     use ralph_server::chat::send_it::SendIt;
     use ralph_server::chat::session::PeerUid;
-    use serde_json::json;
+    use ralph_server::chat::socket::serve::respond;
+    use serde_json::{json, Value};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::io::{self, Write};
@@ -427,6 +434,126 @@ mod tests {
             driving: ticked.driving,
             watched: None,
         }
+    }
+
+    fn proposed_to_watch(dir: &Path) -> SendIt {
+        let send_it = SendIt::new(dir, LIMITS, Arc::new(|_| {})).unwrap();
+        send_it
+            .propose(&json!({
+                "goal": "ship GUZ-1",
+                "steps": [{"do": "fix it", "criterion": {"kind": "judge", "question": "fixed?"}}],
+                "allowed": [{"kind": "watch"}]
+            }))
+            .unwrap();
+        send_it
+    }
+
+    fn tool_in(
+        call: TurnCall,
+        send_it: &SendIt,
+        dir: &Path,
+        tool: &str,
+        args: Value,
+    ) -> SocketResponse {
+        let shared = shared(dir, send_it.clone());
+        shared.store.set_pending_turn(call.trigger).unwrap();
+        let tool = tool.to_string();
+        respond(&shared, &SocketRequest { tool, args })
+    }
+
+    fn watch_args() -> Value {
+        json!({"id": "ci", "command": "true", "follow_up": "f"})
+    }
+
+    fn replied() -> Turned {
+        Turned {
+            replied: true,
+            asked: false,
+            cost_usd: 0.0,
+            unread: Vec::new(),
+            drained: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_served_step_is_refused_a_command_its_plan_does_not_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let send_it = proposed(dir.path());
+        let active = running(&send_it);
+        let line = "step".to_string();
+        let got = tool_in(
+            step_call(&line),
+            &send_it,
+            dir.path(),
+            "watch",
+            watch_args(),
+        );
+        assert_eq!(
+            got.text,
+            "The approved run does not allow `watch`. The run stops; ralph tells the person."
+        );
+        assert_eq!(
+            tick_after(&send_it, &active, &replied()).next,
+            Next::Stop(StopReason::Refused {
+                tool: "watch".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn a_served_judge_turn_records_its_step_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let send_it = proposed_to_watch(dir.path());
+        running(&send_it);
+        let line = "judge".to_string();
+        let args = json!({"met": true, "evidence": "fixed"});
+        let got = tool_in(step_call(&line), &send_it, dir.path(), "step_result", args);
+        assert!(!got.is_error, "{}", got.text);
+    }
+
+    #[test]
+    fn go_forgets_a_refusal_an_earlier_run_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let send_it = proposed(dir.path());
+        running(&send_it);
+        send_it.refuse("watch".to_string());
+        let active = running(&send_it);
+        assert_eq!(
+            tick_after(&send_it, &active, &replied()).next,
+            Next::Check("cargo xtask lint".to_string())
+        );
+    }
+
+    #[test]
+    fn a_served_step_may_use_a_command_its_plan_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let send_it = proposed_to_watch(dir.path());
+        running(&send_it);
+        let line = "step".to_string();
+        let got = tool_in(
+            step_call(&line),
+            &send_it,
+            dir.path(),
+            "watch",
+            watch_args(),
+        );
+        assert!(!got.is_error, "{}", got.text);
+    }
+
+    #[test]
+    fn a_typed_line_keeps_the_persons_authority() {
+        let dir = tempfile::tempdir().unwrap();
+        let send_it = proposed(dir.path());
+        running(&send_it);
+        let line = "please watch".to_string();
+        let got = tool_in(
+            typed_call(&line),
+            &send_it,
+            dir.path(),
+            "watch",
+            watch_args(),
+        );
+        assert!(!got.is_error, "{}", got.text);
     }
 
     #[test]

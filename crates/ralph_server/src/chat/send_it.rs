@@ -263,6 +263,7 @@ impl SendIt {
             Err(text) => return (text, None),
         };
         locked(&self.answered).clear();
+        locked(&self.refused).take();
         let refused = self
             .gate(|trust| approval_refusal(&file, trust))
             .map_or_else(String::new, |refusal| {

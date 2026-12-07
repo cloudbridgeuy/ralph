@@ -399,7 +399,7 @@ fn the_next_tick_takes_the_recorded_step_result_once() {
     assert!(line.contains("judge: not met: "), "{line}");
 }
 
-fn shared(dir: &Path, send_it: SendIt) -> Shared {
+pub(crate) fn shared(dir: &Path, send_it: SendIt) -> Shared {
     Shared {
         store: Store::new(dir.to_path_buf()),
         workers: Workers::new("/s".into(), "/bin/ralph".into(), ClaudeMode::Auto, None),

@@ -75,7 +75,7 @@ After a plain turn that proposed a schedule, the connection that sent the turn g
 | turn was interrupted | still asks, with a new cancel token |
 | turn returned an error or exit | no question; the next turn asks |
 
-The same question runs when a turn proposes a schedule during a `/send-it` run; the run then stops, as local.
+A `/send-it` run cannot propose a schedule: ralph refuses the tool and the run stops. If an earlier turn left a proposal, the same question runs after the next run turn; the run then stops, as local.
 
 ## Threads
 

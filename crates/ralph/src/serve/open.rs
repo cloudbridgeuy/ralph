@@ -64,15 +64,18 @@ pub(super) struct OpenSession {
     _headless: HeadlessShutdown,
 }
 
+pub(super) fn typed_call(line: &String) -> TurnCall<'_> {
+    TurnCall {
+        trigger: Trigger::User,
+        logged: std::slice::from_ref(line),
+        sent: line,
+    }
+}
+
 impl OpenSession {
     pub(super) fn turn(&self, text: &str) -> Result<TurnOutcome, Box<dyn Error>> {
-        let logged = [text.to_owned()];
-        let call = TurnCall {
-            trigger: Trigger::User,
-            logged: &logged,
-            sent: text,
-        };
-        self.turn_call(&call, &renew(&self.cancel))
+        let line = text.to_owned();
+        self.turn_call(&typed_call(&line), &renew(&self.cancel))
     }
 
     pub(super) fn turn_call(
