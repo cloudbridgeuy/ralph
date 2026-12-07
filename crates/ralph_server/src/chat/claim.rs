@@ -7,12 +7,18 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+const CHAT_FILE: &str = "CHAT";
+
 #[derive(Debug)]
 pub struct ChatClaim(pub(super) File);
 
 pub(super) fn claim_chat(dir: &Path) -> io::Result<Result<ChatClaim, Option<u32>>> {
     fs::create_dir_all(dir)?;
-    let path = dir.join("CHAT");
+    claim_existing_chat(dir)
+}
+
+pub(super) fn claim_existing_chat(dir: &Path) -> io::Result<Result<ChatClaim, Option<u32>>> {
+    let path = dir.join(CHAT_FILE);
     check_path(&path)?;
     let mut file = OpenOptions::new()
         .create(true)
@@ -37,6 +43,13 @@ pub(super) fn claim_chat(dir: &Path) -> io::Result<Result<ChatClaim, Option<u32>
     crate::history_log::clear_turn(dir);
     warn_if_err(cut_off::settle(dir), "Failed to record a cut-off chat turn");
     Ok(Ok(ChatClaim(file)))
+}
+
+impl ChatClaim {
+    pub fn discard(self, dir: &Path) {
+        let _ = fs::remove_file(dir.join(CHAT_FILE));
+        let _ = fs::remove_dir(dir);
+    }
 }
 
 impl Drop for ChatClaim {
@@ -118,6 +131,32 @@ mod tests {
         assert!(store.claim_chat().unwrap().is_err());
         assert_eq!(store.pending_turn().unwrap(), Some(Trigger::User));
         assert_eq!(store.log_len().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_claim_of_an_existing_chat_creates_no_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("gone");
+        let error = Store::new(dir.clone()).claim_existing_chat().map(|_| ());
+        assert_eq!(
+            error.map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::NotFound)
+        );
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_discarded_claim_removes_only_an_empty_directory() {
+        let root = tempfile::tempdir().unwrap();
+        for (name, kept) in [("empty", false), ("full", true)] {
+            let dir = root.path().join(name);
+            let claim = Store::new(dir.clone()).claim_chat().unwrap().unwrap();
+            if kept {
+                fs::write(dir.join("log.jsonl"), "").unwrap();
+            }
+            claim.discard(&dir);
+            assert_eq!(dir.exists(), kept, "{name}");
+        }
     }
 
     #[test]
