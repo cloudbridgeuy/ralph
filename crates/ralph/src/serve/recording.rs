@@ -81,6 +81,7 @@ pub(super) fn watch(
     wanted: Option<u64>,
     id: u64,
     writer: &Writer,
+    _held: impl FnOnce() -> Vec<ServerMsg>,
 ) -> io::Result<ServerMsg> {
     match sink.playing(wanted) {
         Some(recording) => recording.play(id, writer),

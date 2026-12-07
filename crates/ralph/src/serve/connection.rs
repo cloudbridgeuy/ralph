@@ -4,10 +4,10 @@ use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::command::{command, Caller};
-use super::held::{held_reach, reply_then, reshow};
+use super::held::{held_asks, held_reach, reply_then, reshow};
 use super::hold::hold;
 use super::inbox::read_inbox;
-use super::open::{attach, open_thread, OpenSession};
+use super::open::{attach, chat_ask, open_thread, OpenSession};
 use super::recording::{end_turn, watch};
 use super::send_it::{run, Shown};
 use super::sink::SocketSink;
@@ -277,12 +277,7 @@ fn converse(
             }
             Action::Watch { thread, request } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => match session_sink(host, &key) {
-                        Some(sink) => watch(&sink, request, id, writer)?,
-                        None => ServerMsg::Error {
-                            message: format!("{key} is not open"),
-                        },
-                    },
+                    Ok(key) => watch_turn(host, &key, request, id, writer)?,
                     Err(message) => ServerMsg::Error { message },
                 }
             }
@@ -565,6 +560,23 @@ pub(super) fn slot(
 
 fn session_sink(host: &Host, key: &SessionKey) -> Option<Arc<SocketSink>> {
     host.sessions.get(key).map(|open| Arc::clone(&open.sink))
+}
+
+fn watch_turn(
+    host: &Host,
+    key: &SessionKey,
+    request: Option<u64>,
+    id: u64,
+    writer: &Writer,
+) -> std::io::Result<ServerMsg> {
+    let Some(open) = host.sessions.get(key) else {
+        let message = format!("{key} is not open");
+        return Ok(ServerMsg::Error { message });
+    };
+    let (sink, gate) = (Arc::clone(&open.sink), Arc::clone(&open.gate));
+    let ask = chat_ask(key, &open.store);
+    drop(open);
+    watch(&sink, request, id, writer, || held_asks(&gate, &ask))
 }
 
 fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {

@@ -1,8 +1,14 @@
 use super::*;
+use crate::serve::held::held_asks;
+use crate::serve::open::{chat_ask, serve_output, ChatAsk};
+use ralph_core::chat_process::SessionKey;
 use ralph_core::turn_event::{TurnEvent, TurnSink};
+use ralph_core::worker::{decode_line, Classes, ClaudeLine, Grants};
 use ralph_server::chat::serve_proto::decode_frame;
+use ralph_server::subprocess::{Outcome, OutputGate};
 use serde_json::{json, Value};
 use std::io::Write;
+use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -46,7 +52,7 @@ fn watching(sent: &str) -> Value {
 
 fn played(sink: &SocketSink, wanted: Option<u64>) -> Vec<Value> {
     let (writer, seen) = client();
-    let reply = watch(sink, wanted, 5, &writer).unwrap();
+    let reply = watch(sink, wanted, 5, &writer, Vec::new).unwrap();
     drop(writer);
     seen.iter()
         .chain([serde_json::to_value(reply).unwrap()])
@@ -92,7 +98,7 @@ fn a_watcher_gets_the_start_then_the_live_frames_then_the_end() {
     let (writer, seen) = client();
     let frames = thread::scope(|scope| {
         let sink = &sink;
-        let watcher = scope.spawn(move || watch(sink, None, 5, &writer).unwrap());
+        let watcher = scope.spawn(move || watch(sink, None, 5, &writer, Vec::new).unwrap());
         let mut frames: Vec<Value> = seen.iter().take(2).collect();
         sink.emit(said("after"));
         end(sink);
@@ -136,7 +142,7 @@ fn a_late_end_does_not_close_the_next_turn() {
     let (writer, seen) = client();
     let reply = thread::scope(|scope| {
         let sink = &sink;
-        let watcher = scope.spawn(move || watch(sink, Some(7), 5, &writer).unwrap());
+        let watcher = scope.spawn(move || watch(sink, Some(7), 5, &writer, Vec::new).unwrap());
         seen.iter().take(1).for_each(drop);
         let next = || {
             sink.start(8, "next");
@@ -163,4 +169,127 @@ fn the_slot_is_free_before_the_watcher_sees_the_end() {
         (running_when_freed, sink.playing(None).is_some()),
         (true, false)
     );
+}
+
+fn main_ask() -> ChatAsk {
+    chat_ask(&SessionKey::Main, Path::new(""))
+}
+
+fn asking_turn(sender: Writer) -> (Arc<SocketSink>, Arc<OutputGate>) {
+    let sink = Arc::new(SocketSink::default());
+    let output = serve_output(Arc::clone(&sink), Grants::default(), main_ask());
+    sink.start(7, "go");
+    sink.bind(7, sender);
+    (sink, output.gate)
+}
+
+fn raise(gate: &OutputGate) -> bool {
+    let line = json!({"type": "control_request", "request_id": "r", "request": {
+        "subtype": "can_use_tool",
+        "tool_name": "mcp__mcptools__execute",
+        "input": {"allowWrites": true},
+    }});
+    let ClaudeLine::Permission(ask) = decode_line(&line.to_string()) else {
+        panic!("not a permission request");
+    };
+    gate.request_permission(ask, Classes::default())
+}
+
+fn asks(frames: impl IntoIterator<Item = Value>) -> usize {
+    frames
+        .into_iter()
+        .filter(|frame| frame["type"] == "blocked")
+        .count()
+}
+
+fn raise_before(watchers: usize, sink: &SocketSink, gate: &OutputGate) -> (bool, Vec<usize>) {
+    thread::scope(|scope| {
+        let watching: Vec<_> = (0..watchers)
+            .map(|_| {
+                let (writer, seen) = client();
+                let watcher = scope.spawn(move || watch(sink, None, 5, &writer, Vec::new));
+                seen.iter().take(1).for_each(drop);
+                (watcher, seen)
+            })
+            .collect();
+        let raised = raise(gate);
+        end(sink);
+        let seen = watching.into_iter().map(|(watcher, seen)| {
+            watcher.join().unwrap().unwrap();
+            asks(seen)
+        });
+        (raised, seen.collect())
+    })
+}
+
+#[test]
+fn an_ask_goes_to_the_watcher_when_the_sender_is_gone() {
+    let (sink, gate) = asking_turn(sender_that_left());
+    assert_eq!(raise_before(1, &sink, &gate), (true, vec![1]));
+}
+
+#[test]
+fn an_ask_goes_to_every_watcher() {
+    let (sink, gate) = asking_turn(sender_that_left());
+    assert_eq!(raise_before(2, &sink, &gate).1, [1, 1]);
+}
+
+#[test]
+fn an_ask_with_a_live_sender_also_reaches_the_watcher() {
+    let (sender, seen) = client();
+    let (sink, gate) = asking_turn(sender);
+    let (_, watched) = raise_before(1, &sink, &gate);
+    assert_eq!((asks(seen.try_iter()), watched), (1, vec![1]));
+}
+
+#[test]
+fn a_watcher_that_leaves_keeps_the_ask_held() {
+    let (sink, gate) = asking_turn(sender_that_left());
+    let (writer, seen) = client();
+    let left = thread::scope(|scope| {
+        let watcher = scope.spawn(|| watch(&sink, None, 5, &writer, Vec::new));
+        seen.iter().take(1).for_each(drop);
+        raise(&gate);
+        drop(seen);
+        sink.emit(said("more"));
+        watcher.join().unwrap().is_err()
+    });
+    assert_eq!((left, gate.held().len()), (true, 1));
+}
+
+#[test]
+fn a_new_watcher_gets_the_held_asks() {
+    let (sender, _seen) = client();
+    let (sink, gate) = asking_turn(sender);
+    raise(&gate);
+    end(&sink);
+    let (writer, seen) = client();
+    watch(&sink, Some(7), 5, &writer, || held_asks(&gate, &main_ask())).unwrap();
+    assert_eq!(asks(seen.try_iter()), 1);
+}
+
+#[test]
+fn an_ask_nobody_gets_is_denied() {
+    let (_sink, gate) = asking_turn(sender_that_left());
+    assert_eq!((raise(&gate), gate.held().len()), (false, 0));
+}
+
+#[test]
+fn the_second_answer_is_refused() {
+    let (sender, _seen) = client();
+    let (_sink, gate) = asking_turn(sender);
+    raise(&gate);
+    let token = gate.held()[0].request_id.clone();
+    gate.answer_permission(&token, "allow_once");
+    let second = gate.answer_permission(&token, "allow_once");
+    assert!(matches!(second, Outcome::Refused(_)));
+}
+
+#[test]
+fn an_ask_is_not_recorded() {
+    let (sender, _seen) = client();
+    let (sink, gate) = asking_turn(sender);
+    raise(&gate);
+    end(&sink);
+    assert_eq!(asks(played(&sink, Some(7))), 0);
 }

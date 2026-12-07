@@ -411,9 +411,9 @@ pub(super) fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
     }
 }
 
-fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) -> TurnOutput {
+pub(super) fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) -> TurnOutput {
     let wire = Arc::clone(&sink);
-    let push: AskPush = Arc::new(move |content| wire.send(&chat_frame(&ask, content.clone())));
+    let push: AskPush = Arc::new(move |content| wire.ask(&chat_frame(&ask, content.clone())));
     TurnOutput {
         gate: Arc::new(OutputGate::pushing(grants, push)),
         sink,

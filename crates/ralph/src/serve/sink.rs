@@ -108,6 +108,10 @@ impl SocketSink {
         }
     }
 
+    pub(super) fn ask(&self, frame: &ServerMsg) -> bool {
+        self.send(frame)
+    }
+
     pub(super) fn send(&self, msg: &ServerMsg) -> bool {
         let bound = self.lock().clone();
         bound.is_some_and(|(id, writer)| write_frame(&writer, id, msg).is_ok())
