@@ -16,7 +16,7 @@ pub use block_builders::input_str;
 pub use collector::StreamCollector;
 pub use diff::edit_diff;
 pub use files::Files;
-pub use memory_view::{call_line, Ink, MemoryCall, MemoryTool, Span};
+pub use memory_view::{call_line, result_lines, Ink, MemoryCall, MemoryTool, Span};
 pub use output_block::{
     extract_response_text, GrepInvocationBuilder, ImageFile, OutputBlock, ToolInvocationBlock,
     ToolInvocationVariant, ToolResultBlock, ToolResultVariant,

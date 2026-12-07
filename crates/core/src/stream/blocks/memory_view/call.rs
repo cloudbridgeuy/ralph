@@ -1,5 +1,7 @@
+use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 
+use super::rows::is_range;
 use super::{span, Ink, Span};
 use crate::chat_memory::SERVER_NAME;
 use crate::stream::ToolInvocation;
@@ -69,6 +71,31 @@ impl MemoryCall {
     pub fn result_name(&self, tool_name: &str) -> String {
         let gap = if self.apart { APART } else { TOGETHER };
         format!("{tool_name}{gap}{}", self.query)
+    }
+
+    pub(super) fn zooms_on_one_message(&self) -> bool {
+        self.tool == MemoryTool::Zoom && !is_range(&self.query)
+    }
+
+    pub(super) fn matcher(&self) -> Option<Regex> {
+        let inside = |mark: char| {
+            let rest = self.query.strip_prefix(mark)?;
+            rest.rfind(mark).map(|end| &rest[..end])
+        };
+        let pattern = match self.tool {
+            MemoryTool::Recall => inside('/')?.to_string(),
+            MemoryTool::Search => inside('"')?
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(regex::escape)
+                .collect::<Vec<_>>()
+                .join("|"),
+            MemoryTool::Zoom | MemoryTool::Read => return None,
+        };
+        RegexBuilder::new(&pattern)
+            .case_insensitive(true)
+            .build()
+            .ok()
     }
 
     pub(super) fn query_spans(&self) -> Vec<Span> {
