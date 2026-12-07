@@ -2,10 +2,8 @@ use super::*;
 use crate::chat::remote::tests::{pair_session, read_client};
 use ralph_core::chat_stage::threads::{MergeState, MergeThread};
 use ralph_core::chat_stage::view::{Fact, StageView};
-use ralph_core::chat_status::{route_input, EmptySubmit, Route};
 use ralph_core::chat_thread::{ThreadLabel, ThreadRef};
 use ralph_server::chat::serve_proto::encode_frame;
-use std::collections::BTreeSet;
 use std::io::Write;
 use std::time::Duration;
 
@@ -42,20 +40,14 @@ fn ask_with(
             .unwrap();
         sent
     });
-    let shown = session.stage(&command, "/stage", 80, &plain()).unwrap();
+    let shown = session.stage(&command, 80, &plain()).unwrap();
     (peer.join().unwrap(), shown)
 }
 
 #[test]
 fn stage_and_stage_raw_ask_the_server() {
-    assert_eq!(
-        stage_ask(&StageCommand::Show),
-        StageAsk::Frame(StageForm::View)
-    );
-    assert_eq!(
-        stage_ask(&StageCommand::Raw),
-        StageAsk::Frame(StageForm::Raw)
-    );
+    assert_eq!(stage_ask(&StageCommand::Show), Some(StageForm::View));
+    assert_eq!(stage_ask(&StageCommand::Raw), Some(StageForm::Raw));
     let raw = ServerMsg::Stage {
         reply: StageReply::Raw {
             turn_text: "Stage: empty".to_string(),
@@ -85,28 +77,11 @@ fn stage_and_stage_raw_ask_the_server() {
 }
 
 #[test]
-fn stage_add_done_and_edit_are_not_served() {
-    let (session, server) = pair_session(Duration::from_millis(20));
-    drop(server);
-    for line in ["/stage add owed x", "/stage done s1", "/stage edit s1 y"] {
-        let Route::Stage(command) = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new())
-        else {
-            panic!("not a stage route: {line}");
-        };
-        assert_eq!(stage_ask(&command), StageAsk::NotServed);
-        let shown = session.stage(&command, line, 80, &plain()).unwrap();
-        assert_eq!(shown, Some(format!("{line} is not served over --connect")));
-    }
-}
-
-#[test]
 fn a_stage_usage_error_needs_no_frame() {
-    assert_eq!(stage_ask(&StageCommand::Usage), StageAsk::Usage);
+    assert_eq!(stage_ask(&StageCommand::Usage), None);
     let (session, server) = pair_session(Duration::from_millis(20));
     drop(server);
-    let shown = session
-        .stage(&StageCommand::Usage, "/stage bogus", 80, &plain())
-        .unwrap();
+    let shown = session.stage(&StageCommand::Usage, 80, &plain()).unwrap();
     assert_eq!(shown, Some(STAGE_USAGE.to_string()));
 }
 

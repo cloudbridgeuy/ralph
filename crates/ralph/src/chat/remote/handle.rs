@@ -11,6 +11,7 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::chat_cell::{bang, parse_cells, Bang};
 use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
+use ralph_core::chat_runs::{not_served, runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
 use ralph_core::chat_thread_cmd::{drop_question, merge_question, ThreadOp};
 use ralph_core::serve_close::Consent;
@@ -68,10 +69,6 @@ fn gate(route: &Route, line: &str) -> Gate {
     }
 }
 
-pub(super) fn not_served(line: &str) -> String {
-    format!("{} is not served over --connect", line.trim())
-}
-
 fn consents(ask: &mut dyn Ask, question: &str) -> bool {
     let answer = ask.answer(question);
     close_consent(answer.as_deref(), signal::is_terminated()) == Some(Consent::Yes)
@@ -107,6 +104,14 @@ fn handle_line(
             return Ok(Flow::Continue);
         }
     };
+    match runs(&route) {
+        Runs::Command => return Ok(print_or_exit(remote.command(line, screen_columns())?)),
+        Runs::Refused => {
+            println!("{}", not_served(line));
+            return Ok(Flow::Continue);
+        }
+        Runs::OwnFrame | Runs::Turn | Runs::Client => {}
+    }
     if let Route::Send(text) = &route {
         return send(remote, text);
     }
@@ -125,7 +130,7 @@ fn handle_line(
         return Ok(print_or_exit(remote.send_it_screen(request)?));
     }
     if let Route::Stage(command) = &route {
-        return Ok(print_or_exit(stage::run(remote, command, line)?));
+        return Ok(print_or_exit(stage::run(remote, command)?));
     }
     if let Route::CloseThread { parsed, .. } = route {
         return Ok(print_or_exit(remote.close(parsed)?));
@@ -136,11 +141,7 @@ fn handle_line(
             println!("{message}");
             Ok(Flow::Continue)
         }
-        None if matches!(route, Route::Ignore) || line.trim().is_empty() => Ok(Flow::Continue),
-        None => {
-            println!("{}", not_served(line));
-            Ok(Flow::Continue)
-        }
+        None => Ok(Flow::Continue),
     }
 }
 

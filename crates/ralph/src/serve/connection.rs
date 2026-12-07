@@ -3,6 +3,7 @@ use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
+use super::command::command;
 use super::held::{held_reach, reply_then, reshow};
 use super::open::{attach, open_thread, OpenSession};
 use super::send_it::{run, Shown};
@@ -185,8 +186,17 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::Command { .. } => ServerMsg::Error {
-                message: "a command is not built yet".to_string(),
+            Action::Command {
+                thread,
+                line,
+                width,
+            } => match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                Ok(key) => {
+                    let (reply, effects) = command(host, &key, &line, width);
+                    after = effects;
+                    reply
+                }
+                Err(message) => ServerMsg::Error { message },
             },
             Action::Thread(op, consent) => thread(host, op, consent),
             Action::Close { name, auto } => match resolve_thread(&host.store_dir, &name) {
@@ -454,7 +464,7 @@ fn claim(
     step(supervisor, main, Input::Send(key.clone())).and_then(|effects| permit(&effects))
 }
 
-fn slot(
+pub(super) fn slot(
     host: &Host,
     key: &SessionKey,
     run: impl FnOnce(&SessionKey) -> Result<ServerMsg, String>,

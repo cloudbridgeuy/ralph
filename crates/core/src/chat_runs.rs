@@ -12,6 +12,10 @@ pub enum Runs {
     Refused,
 }
 
+pub fn not_served(line: &str) -> String {
+    format!("{} is not served over --connect", line.trim())
+}
+
 pub fn runs(route: &Route) -> Runs {
     match route {
         Route::ListInbox

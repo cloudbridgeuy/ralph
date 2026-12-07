@@ -33,7 +33,7 @@ pub(super) fn close_consent(answer: Option<&str>, terminated: bool) -> Option<Co
     })
 }
 
-fn unanswered(error: Box<dyn Error>) -> Box<dyn Error> {
+pub(super) fn unanswered(error: Box<dyn Error>) -> Box<dyn Error> {
     if error.is::<Loss>() {
         Loss::Unanswered.into()
     } else {
