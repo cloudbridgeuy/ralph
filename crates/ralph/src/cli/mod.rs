@@ -102,7 +102,7 @@ creates or opens it under <store>/threads/<NAME>; add `--model <MODEL>` to run i
 
     #[command(
         about = "Check a worker agent against ralph's local spec.",
-        long_about = "Subcommands exercise the installed worker agent (cursor, codex, claude, opencode or claude-tmux) without starting a chat."
+        long_about = "Subcommands exercise the installed worker agent (agy, cursor, codex, claude or opencode) without starting a chat."
     )]
     Worker(WorkerArgs),
 
@@ -184,7 +184,6 @@ pub enum VerifyAgent {
     Codex,
     Claude,
     Opencode,
-    ClaudeTmux,
 }
 
 #[derive(Subcommand, Debug)]
@@ -194,7 +193,7 @@ pub enum WorkerCommand {
         long_about = "Runs the agent in a fresh temporary directory and prints PASS or FAIL per \
 check. Exits non-zero when any blocking check fails. The free spec checks the version, handshake (or spawn), \
 login and session setup without sending a prompt. --live adds one prompt, one permission \
-round-trip and one cancel, which use model calls, and for the tmux claude worker the interactive session start; a failed or unknown cancel never fails the \
+round-trip and one cancel, which use model calls; a failed or unknown cancel never fails the \
 spec. A full pass records the version in verified-agents.json, which silences the version \
 warning for that version."
     )]

@@ -152,7 +152,6 @@ fn execute_worker(args: WorkerArgs) -> Result<(), Box<dyn std::error::Error>> {
                 VerifyAgent::Codex => HarnessId::Codex,
                 VerifyAgent::Claude => HarnessId::Claude,
                 VerifyAgent::Opencode => HarnessId::Opencode,
-                VerifyAgent::ClaudeTmux => HarnessId::ClaudeTmux,
             },
             live,
             yolo,

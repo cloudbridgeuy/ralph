@@ -3,14 +3,14 @@ use crate::config::AppConfig;
 use crate::subprocess::TimedOutput;
 use crate::version_drift::{record_manual, DriftRun};
 use crate::watches::locked;
-use crate::{acp_worker, claude_worker, codex_worker, opencode_worker, verified_agents, workers};
+use crate::{acp_worker, claude_worker, codex_worker, opencode_worker, verified_agents};
 use ralph_core::worker::{
-    check_agent_version, claude_required_checks, cursor_required_checks, finish_plan,
-    finished_probe, limit_failure, probed_version, render_check, render_summary, required_failure,
-    resolve_claude_model, resolve_opencode_model, spec_passed, verified_entry, verify_limit,
-    CheckResult, HarnessId, PermissionMode, Verdict, VerifiedAgent, VersionProbe, AGY_AGENT,
-    AGY_GATE, AGY_REQUIRED_CHECKS, CLAUDE_REQUIRED_CHECKS, CODEX_REQUIRED_CHECKS,
-    DEFAULT_OPENCODE_MODEL, OPENCODE_REQUIRED_CHECKS,
+    check_agent_version, cursor_required_checks, finish_plan, finished_probe, limit_failure,
+    probed_version, render_check, render_summary, required_failure, resolve_claude_model,
+    resolve_opencode_model, spec_passed, verified_entry, verify_limit, CheckResult, HarnessId,
+    PermissionMode, Verdict, VerifiedAgent, VersionProbe, AGY_AGENT, AGY_GATE, AGY_REQUIRED_CHECKS,
+    CLAUDE_REQUIRED_CHECKS, CODEX_REQUIRED_CHECKS, DEFAULT_OPENCODE_MODEL,
+    OPENCODE_REQUIRED_CHECKS,
 };
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -107,8 +107,10 @@ fn resolved_model(
     config: &Result<AppConfig, String>,
 ) -> (Option<String>, Option<String>) {
     match agent {
-        HarnessId::Agy | HarnessId::Cursor | HarnessId::Codex => (None, None),
-        HarnessId::ClaudeTmux | HarnessId::Claude => resolve_claude_model(
+        HarnessId::Agy | HarnessId::ClaudeTmux | HarnessId::Cursor | HarnessId::Codex => {
+            (None, None)
+        }
+        HarnessId::Claude => resolve_claude_model(
             None,
             config
                 .as_ref()
@@ -130,10 +132,8 @@ fn resolved_model(
 
 fn model_label(agent: HarnessId, model: Option<&str>) -> Option<String> {
     match agent {
-        HarnessId::Agy | HarnessId::Cursor | HarnessId::Codex => None,
-        HarnessId::ClaudeTmux | HarnessId::Claude => {
-            Some(model.unwrap_or("claude's default model").to_string())
-        }
+        HarnessId::Agy | HarnessId::ClaudeTmux | HarnessId::Cursor | HarnessId::Codex => None,
+        HarnessId::Claude => Some(model.unwrap_or("claude's default model").to_string()),
         HarnessId::Opencode => model.map(str::to_string),
     }
 }
@@ -308,16 +308,9 @@ pub fn run(
             ),
             OPENCODE_REQUIRED_CHECKS,
         ),
-        HarnessId::ClaudeTmux => (
-            workers::verify(
-                live.then_some(ledger),
-                dir.path(),
-                &checks,
-                &config,
-                model.as_deref(),
-            ),
-            claude_required_checks(live),
-        ),
+        HarnessId::ClaudeTmux => {
+            return Err("claude-tmux workers can no longer be verified".into());
+        }
     };
     if let Some(failure) = required_failure(&checks.results(), required) {
         checks.add(failure);
