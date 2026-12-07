@@ -1,7 +1,7 @@
 use super::{
-    claude_worker_settings, decode_claude_version, task_dir_path, worker_launch, ActivityMark,
-    ActivityState, CheckResult, ClaudeMode, ClaudeShell, ClaudeWorkerArgs, UsageSink, VersionProbe,
-    WorkerMarkers, ATTACHMENTS_DIR, CLAUDE_PERMISSION_PROMPT, VERSION_PROBE_LIMIT,
+    claude_worker_settings, decode_claude_version, probe_text, task_dir_path, worker_launch,
+    ActivityMark, ActivityState, CheckResult, ClaudeMode, ClaudeShell, ClaudeWorkerArgs, UsageSink,
+    VersionProbe, WorkerMarkers, ATTACHMENTS_DIR, CLAUDE_PERMISSION_PROMPT,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -99,19 +99,6 @@ impl VerifyPaths {
             ["--setting-sources", "project,local"].map(str::to_string),
         );
         command
-    }
-}
-
-pub fn probe_text(command: &str, probe: &VersionProbe) -> Result<String, String> {
-    match probe {
-        VersionProbe::Exited(text) => Ok(text.clone()),
-        VersionProbe::ExitedWithError(_) => Err(format!("`{command}` exited with an error status")),
-        VersionProbe::Unreadable(_) => Err(format!("`{command}` printed output that is not UTF-8")),
-        VersionProbe::TimedOut => Err(format!(
-            "`{command}` did not answer within {}s",
-            VERSION_PROBE_LIMIT.as_secs()
-        )),
-        VersionProbe::Failed(error) => Err(format!("could not run `{command}`: {error}")),
     }
 }
 
