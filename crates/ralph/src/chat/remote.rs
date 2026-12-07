@@ -588,6 +588,15 @@ impl RemoteSession {
         request: &ClientMsg,
         cancel: &CancelToken,
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
+        self.exchange_frames(request, cancel)
+            .inspect_err(|_| self.sink.emit(TurnEvent::Idle))
+    }
+
+    fn exchange_frames(
+        &self,
+        request: &ClientMsg,
+        cancel: &CancelToken,
+    ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
         self.write(request)?;
         let mut sent = false;
         loop {
