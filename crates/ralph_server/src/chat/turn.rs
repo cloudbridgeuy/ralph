@@ -21,11 +21,12 @@ use ralph_core::chat::{
     turn_system_prompt, CustomPrompt, ReplyImages, ResetLimits, VIEW_LINES,
 };
 use ralph_core::chat_cut_off::{CutTurn, Leftover};
+use ralph_core::chat_denied::{Denials, Denied};
 use ralph_core::chat_input::{turn_end, TurnEnd, TurnSignals};
-use ralph_core::chat_local::{turn_texts, unseen_lines};
+use ralph_core::chat_local::{notice_record, turn_texts, unseen_lines};
 use ralph_core::chat_memory::{
     carry_metadata, reply_entries, resolve_scope, scope_label, split_view, subagent_records,
-    trigger_entries, turn_row, usage_record, view_line_ids, view_stats, CallSite, Trigger,
+    trigger_entries, turn_row, usage_record, view_line_ids, view_stats, CallSite, Role, Trigger,
     TurnTiming, ViewSplit,
 };
 use ralph_core::chat_process::{turn_cost, ResetReason};
@@ -88,6 +89,7 @@ fn spawn_tag(exe: Option<&Path>, store: &Path, run: &str) -> io::Result<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnOutcome {
     Replied,
+    Denied,
     Unanswered,
     Exit,
 }
@@ -97,7 +99,7 @@ fn logged_before_reply(trigger: Trigger) -> bool {
 }
 
 fn turn_ok(outcome: &Result<TurnOutcome, Box<dyn std::error::Error>>) -> bool {
-    matches!(outcome, Ok(TurnOutcome::Replied))
+    matches!(outcome, Ok(TurnOutcome::Replied | TurnOutcome::Denied))
 }
 
 fn left_behind(
@@ -106,7 +108,9 @@ fn left_behind(
 ) -> Leftover {
     match outcome {
         Ok(TurnOutcome::Exit) => Leftover::Known(cut),
-        Ok(TurnOutcome::Replied | TurnOutcome::Unanswered) | Err(_) => Leftover::None,
+        Ok(TurnOutcome::Replied | TurnOutcome::Denied | TurnOutcome::Unanswered) | Err(_) => {
+            Leftover::None
+        }
     }
 }
 
@@ -158,6 +162,42 @@ fn turn_reply(result: &StreamingSubprocessResult) -> Result<String, NoReply> {
     extract_response_text(&result.stream_result.output_blocks).ok_or(NoReply::NoText {
         unreadable_lines: result.stream_result.unreadable_lines,
     })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Reply {
+    Text(String),
+    Denied(Denials),
+}
+
+impl Reply {
+    fn rows(&self) -> Vec<(Role, String)> {
+        match self {
+            Self::Text(text) => reply_entries(text),
+            Self::Denied(denials) => vec![(Role::User, notice_record(&denials.note()))],
+        }
+    }
+
+    fn outcome(&self) -> TurnOutcome {
+        match self {
+            Self::Text(_) => TurnOutcome::Replied,
+            Self::Denied(_) => TurnOutcome::Denied,
+        }
+    }
+}
+
+fn settled_reply(reply: Result<String, NoReply>, denied: Vec<Denied>) -> Result<Reply, NoReply> {
+    match reply {
+        Ok(text) => Ok(Reply::Text(text)),
+        Err(NoReply::NoText {
+            unreadable_lines: 0,
+        }) => Denials::new(denied)
+            .map(Reply::Denied)
+            .ok_or(NoReply::NoText {
+                unreadable_lines: 0,
+            }),
+        Err(none) => Err(none),
+    }
 }
 
 /// Clears the in-flight turn marker on every exit path (reply, cancel, error).
@@ -418,6 +458,7 @@ impl Turn {
             || {
                 launch = None;
                 self.suggestions.clear();
+                self.gate.take_denied();
                 let (live, result, ran) =
                     self.attempt(session.take(), pre_log_len, &input, &mut launch);
                 session = live;
@@ -542,22 +583,27 @@ impl Turn {
         };
         self.print_rule();
         let costs = &result.stream_result.costs;
-        match turn_reply(&result) {
+        match settled_reply(turn_reply(&result), self.gate.take_denied()) {
             Ok(reply) => {
                 if !logged_before_reply(trigger) {
                     self.append_logged(trigger, &texts.logged)?;
                 }
-                reply_entries(&reply)
+                reply
+                    .rows()
                     .iter()
                     .try_for_each(|(role, text)| self.store.append(*role, text))?;
                 *locked(&self.seen_len) = self.store.log_len().ok();
-                let next = from_reply(&reply);
-                let (suggestion, notice) =
-                    stage::check_next_step(&self.store, &(self.status)(), next.clone())
-                        .unwrap_or_else(|e| {
-                            self.warn(format!("Failed to check the Next step: {e}"));
-                            (next.map(Suggestion::Open), None)
-                        });
+                let (suggestion, notice) = match &reply {
+                    Reply::Text(text) => {
+                        let next = from_reply(text);
+                        stage::check_next_step(&self.store, &(self.status)(), next.clone())
+                            .unwrap_or_else(|e| {
+                                self.warn(format!("Failed to check the Next step: {e}"));
+                                (next.map(Suggestion::Open), None)
+                            })
+                    }
+                    Reply::Denied(_) => (None, None),
+                };
                 if let Some(notice) = notice {
                     self.warn(notice);
                 }
@@ -577,7 +623,7 @@ impl Turn {
                         *locked(&self.reset) = Some(reason);
                     }
                 }
-                Ok(TurnOutcome::Replied)
+                Ok(reply.outcome())
             }
             Err(none) => {
                 self.drop_session(none.reset_reason());

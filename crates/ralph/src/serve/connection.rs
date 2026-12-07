@@ -515,7 +515,7 @@ fn turn_reply(
 ) -> Result<ServerMsg, String> {
     match outcome {
         Ok(TurnOutcome::Exit) => Err(STOPPED_MID_TURN.to_string()),
-        Ok(TurnOutcome::Replied | TurnOutcome::Unanswered) => Ok(ended()),
+        Ok(TurnOutcome::Replied | TurnOutcome::Denied | TurnOutcome::Unanswered) => Ok(ended()),
         Err(e) => Err(e.to_string()),
     }
 }

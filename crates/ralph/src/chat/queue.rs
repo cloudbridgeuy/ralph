@@ -191,7 +191,8 @@ pub(super) fn next_batch(mut entries: Vec<String>) -> Option<(String, Vec<String
 }
 
 pub(super) fn decide(outcome: TurnOutcome, queue: Queue) -> Decision {
-    if outcome != TurnOutcome::Replied || queue.held {
+    let settled = matches!(outcome, TurnOutcome::Replied | TurnOutcome::Denied);
+    if !settled || queue.held {
         return Decision::Keep(queue.entries);
     }
     match next_batch(queue.entries) {
@@ -409,6 +410,17 @@ mod tests {
         assert_eq!(
             draft_with_typed(Some("a".into()), "xyz"),
             Some("a\n\nxyz".to_string())
+        );
+    }
+
+    #[test]
+    fn a_denied_turn_sends_the_queue() {
+        assert_eq!(
+            decide(TurnOutcome::Denied, queue(&["a", "b"])),
+            Decision::Send {
+                text: "a\n\nb".to_string(),
+                rest: Vec::new()
+            }
         );
     }
 
