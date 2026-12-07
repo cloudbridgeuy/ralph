@@ -272,14 +272,17 @@ impl Live<'_, '_> {
     }
 }
 
+fn step_call(line: &String) -> TurnCall<'_> {
+    TurnCall {
+        trigger: Trigger::User,
+        logged: std::slice::from_ref(line),
+        sent: line,
+    }
+}
+
 impl RunHost for Live<'_, '_> {
     fn turn(&mut self, active: Active, line: String) -> Driven {
-        let call = TurnCall {
-            trigger: Trigger::User,
-            logged: std::slice::from_ref(&line),
-            sent: &line,
-        };
-        self.converse(active, &call, Vec::new())
+        self.converse(active, &step_call(&line), Vec::new())
     }
 
     fn hold(&mut self, active: Active, filter: HoldFilter) -> Driven {
