@@ -34,6 +34,7 @@ while IFS= read -r line; do
   case "$line" in
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$D/turns.log"
+      case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
       printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q"}]}}'
       printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}';;
   esac
@@ -607,4 +608,29 @@ fn an_oversize_command_reply_is_an_error_and_keeps_the_connection() {
     let replies = fixture.frames(&[peek, typed(None, "/inbox list")]);
     assert_eq!(replies[0]["type"], "error", "{}", replies[0]);
     assert_eq!(replies[1]["type"], "screen", "{}", replies[1]);
+}
+
+#[test]
+fn a_command_that_needs_the_busy_slot_does_not_run_during_a_turn() {
+    let fixture = Fixture::start();
+    let add = typed(None, "/stage add owed call the bank");
+    let (refused, memory) = std::thread::scope(|scope| {
+        let turn = json!({"type": "send", "thread": null, "text": "HOLDTURN"});
+        let turn = scope.spawn(|| fixture.frame(turn));
+        fixture.wait_for("the turn to start", |f| {
+            f.read("turns.log").contains("HOLDTURN").then_some(())
+        });
+        let seen = (fixture.frame(add.clone()), walk(&fixture.store()));
+        fs::write(fixture.root().join("release"), "").expect("release");
+        turn.join().expect("turn");
+        seen
+    });
+    assert!(!memory.contains("call the bank"), "{memory}");
+    assert_eq!(refused, json!({"type": "error", "message": "main is busy"}));
+    let added = fixture.wait_for("the turn to end", |f| {
+        let reply = f.frame(add.clone());
+        (reply["type"] == "screen").then_some(reply)
+    });
+    let text = added["text"].as_str().unwrap_or_default();
+    assert!(text.contains("s1 added"), "{added}");
 }

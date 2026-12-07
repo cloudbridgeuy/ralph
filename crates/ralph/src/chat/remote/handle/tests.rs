@@ -247,12 +247,16 @@ fn a_command_over_connect_is_sent_as_typed_for_the_attached_thread() {
 
 #[test]
 fn a_command_typed_for_a_lost_thread_is_not_sent() {
+    let side = ThreadRef::parse("side").unwrap();
     for line in COMMANDS {
-        let sent = typed_after_a_fallback(line).sent;
-        let commands = sent
-            .iter()
-            .filter(|msg| matches!(msg, ClientMsg::Command { .. }));
-        assert_eq!(commands.count(), 0, "{line}");
+        assert_eq!(
+            typed_after_a_fallback(line).sent,
+            [
+                ClientMsg::Thread(ThreadCmd::Switch { name: side.clone() }),
+                ClientMsg::Thread(ThreadCmd::Main),
+            ],
+            "{line}"
+        );
     }
 }
 
