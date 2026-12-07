@@ -336,8 +336,8 @@ fn loss_of(error: Box<dyn Error>) -> Option<Loss> {
 
 #[test]
 fn a_failed_write_is_unsent() {
-    let (session, server) = pair_session(Duration::from_millis(20));
-    drop(server);
+    let (session, _server) = pair_session(Duration::from_millis(20));
+    session.end_session();
     let error = session.write(&ClientMsg::Shutdown).unwrap_err();
     assert_eq!(loss_of(error), Some(Loss::Unsent));
 }
@@ -345,7 +345,7 @@ fn a_failed_write_is_unsent() {
 #[test]
 fn a_closed_read_is_unanswered() {
     let (session, server) = pair_session(Duration::from_millis(20));
-    drop(server);
+    server.shutdown(Shutdown::Write).unwrap();
     let error = session
         .read_frame_with(None, || false)
         .map(|_| ())
@@ -828,8 +828,8 @@ fn a_signal_at_the_question_sends_no_consent() {
 
 #[test]
 fn a_lost_settle_reply_never_resends_the_line() {
-    let (session, server) = pair_session(Duration::from_secs(5));
-    drop(server);
+    let (session, _server) = pair_session(Duration::from_secs(5));
+    session.end_session();
     let name = ThreadId::parse("side").unwrap();
     let error = session
         .send_settle(&name, close_id(), Consent::Yes)
