@@ -20,6 +20,7 @@ use ralph_core::chat_status::{EmptySubmit, Route};
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::program_status::Phase;
 use ralph_core::serve_supervisor::{CloseMark, Effect, Input};
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
@@ -150,7 +151,7 @@ impl OpenSession {
     }
 
     pub(super) fn status(&self) -> ServerMsg {
-        status_frame(&self.session.status(), self.session.turns())
+        status_frame(&self.session.status(), self.session.turns(), Phase::Prompt)
     }
 
     pub(super) fn stage(&self, thread: Option<&ThreadId>, form: StageForm) -> ServerMsg {

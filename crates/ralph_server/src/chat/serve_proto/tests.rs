@@ -386,11 +386,29 @@ fn status_frame_reports_sorted_blocked_workers_and_unread() {
         ],
         ..Status::default()
     };
-    let line = encode_frame(5, &status_frame(&status, 3));
+    let line = encode_frame(5, &status_frame(&status, 3, Phase::Prompt));
     assert_eq!(
         line.trim_end(),
         r#"{"v":9,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0}}"#
     );
+}
+
+#[test]
+fn the_status_of_a_running_turn_is_working() {
+    let frame = status_frame(&Status::default(), 0, Phase::Turn);
+    let ServerMsg::Status { report, .. } = frame else {
+        panic!("not a status frame");
+    };
+    assert_eq!(report.state, State::Working);
+}
+
+#[test]
+fn a_watch_frame_decodes() {
+    let body = serde_json::json!({"type": "watch", "thread": "side", "request": 7});
+    let line = serde_json::json!({"v": VERSION, "id": 1, "body": body}).to_string();
+    let decoded = decode_frame::<ClientMsg>(&line)
+        .map(|frame| serde_json::to_value(frame.body).unwrap_or_default());
+    assert_eq!(decoded, Ok(body));
 }
 
 #[test]
@@ -399,7 +417,7 @@ fn the_stage_count_survives_a_status_round_trip() {
         stage: 3,
         ..Status::default()
     };
-    let line = encode_frame(1, &status_frame(&status, 0));
+    let line = encode_frame(1, &status_frame(&status, 0, Phase::Prompt));
     let decoded = decode_frame::<ServerMsg>(&line).unwrap();
     assert!(matches!(decoded.body, ServerMsg::Status { stage: 3, .. }));
 }

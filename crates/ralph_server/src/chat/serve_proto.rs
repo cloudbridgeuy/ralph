@@ -533,7 +533,7 @@ pub fn catch_up(heard: &BlockedMap, standing: &Standing) -> Vec<ServerMsg> {
     frames
 }
 
-pub fn status_frame(status: &Status, turns: u64) -> ServerMsg {
+pub fn status_frame(status: &Status, turns: u64, _phase: Phase) -> ServerMsg {
     let mut blocked: Vec<String> = status
         .workers
         .iter()

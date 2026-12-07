@@ -1,4 +1,5 @@
 use super::clients::{write_frame, Clients, Writer};
+use super::recording::Recording;
 use crate::chat::thread::label_in;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::turn_event::{TurnEvent, TurnSink};
@@ -73,6 +74,20 @@ impl SocketSink {
 
     pub(super) fn unbind(&self) {
         self.lock().take();
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "serve calls it in the commit that records turns")
+    )]
+    pub(super) fn start(&self, _request: u64, _sent: &str) {}
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "serve calls it in the commit that records turns")
+    )]
+    pub(super) fn playing(&self, _wanted: Option<u64>) -> Option<Arc<Recording>> {
+        None
     }
 
     pub(super) fn send(&self, msg: &ServerMsg) -> bool {
