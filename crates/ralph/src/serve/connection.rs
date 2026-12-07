@@ -624,6 +624,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
         Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
+        Ok(ClientMsg::Store { .. }) => Action::Ignore,
         Ok(ClientMsg::Standing) => Action::Standing,
         Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
         Ok(ClientMsg::SendIt {

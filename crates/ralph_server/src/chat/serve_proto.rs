@@ -157,6 +157,9 @@ pub enum ClientMsg {
         line: String,
         width: u16,
     },
+    Store {
+        thread: Option<ThreadRef>,
+    },
     Standing,
 }
 
@@ -303,6 +306,9 @@ pub enum ServerMsg {
     },
     Stage {
         reply: StageReply,
+    },
+    Store {
+        path: PathBuf,
     },
     Standing(Standing),
 }

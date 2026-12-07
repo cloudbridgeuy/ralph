@@ -689,3 +689,35 @@ fn a_malformed_workers_command_over_connect_starts_no_turn() {
     let turns = fixture.read("turns.log");
     assert_eq!(turns.lines().count(), 1, "{turns}");
 }
+
+#[test]
+fn shell_cells_over_connect_run_on_the_client() {
+    let mut fixture = Fixture::start();
+    let screen = fixture.client(&[
+        ("!!echo LOCAL$((40+2))", "LOCAL42"),
+        ("!echo SENT$((40+3))", REPLY),
+        ("!echo SENT$((40+4))", REPLY),
+    ]);
+    let turns = fixture.read("turns.log");
+    let has = ["LOCAL42", "SENT43", "SENT44"].map(|text| turns.matches(text).count() > 0);
+    assert_eq!(
+        (turns.lines().count(), has),
+        (2, [false, true, true]),
+        "{turns}\n{screen}"
+    );
+}
+
+#[test]
+fn the_screen_commands_over_connect_run_on_the_client() {
+    let mut fixture = Fixture::start();
+    fs::write(fixture.root().join("repo/note.md"), "VIEWED-TEXT").expect("note");
+    let screen = fixture.client(&[
+        ("/help", "print this help; starts no turn"),
+        ("/view note.md", "VIEWED-TEXT"),
+        ("hello", REPLY),
+        ("/rerender", REPLY),
+    ]);
+    let store = format!("Store: {}", fixture.store().display());
+    assert!(screen.contains(&store), "{store}\n{screen}");
+    assert_eq!(fixture.read("turns.log").lines().count(), 1);
+}

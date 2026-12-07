@@ -1,4 +1,4 @@
-use super::super::idle::lock;
+use super::super::idle::{lock, Wire};
 use super::super::tests::pair_session;
 use super::super::Loss;
 use super::*;
@@ -172,16 +172,88 @@ fn a_merge_preview_asks_nothing() {
     }
 }
 
+fn texts(typed: &Typed) -> Vec<&str> {
+    typed
+        .sent
+        .iter()
+        .filter_map(|msg| match msg {
+            ClientMsg::Send { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn counting_cell(ran: &Path) -> String {
+    format!(
+        "look\n```!sh\necho x >> '{0}'\nprintf 'run%s' $(wc -l < '{0}')\n```",
+        ran.display()
+    )
+}
+
 #[test]
-fn a_shell_cell_over_connect_is_refused_not_sent_to_the_model() {
-    let lines = [
-        "!ls",
-        " ! ls",
-        "!!ls",
-        "```!sh\nls\n```",
-        "look at this\n```!shell\nls\n```\nthanks",
-    ];
-    assert_eq!(lines_that_send(&lines), Vec::<&str>::new());
+fn a_shell_cell_runs_on_the_client_and_its_output_goes_in_the_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let typed = typed(&counting_cell(&dir.path().join("ran")), None);
+    let [text] = texts(&typed)[..] else {
+        panic!("sent: {:?}", typed.sent);
+    };
+    assert!(text.contains("look") && text.contains("run1"), "{text}");
+}
+
+#[test]
+fn a_shell_cell_is_not_run_again_when_the_message_is_resent() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = counting_cell(&dir.path().join("ran"));
+    let (session, dead) = pair_session(Duration::from_millis(20));
+    dead.shutdown(Shutdown::Both).unwrap();
+    let loss = unattended(&session, &line)
+        .err()
+        .and_then(|error| error.downcast_ref::<Loss>().copied());
+    let (client, server) = UnixStream::pair().unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    lock(&session.stream).replace(Wire::new(client));
+    let typed = typed_on((session, server), &[ServerMsg::TurnDone], &line, None);
+    let sent = texts(&typed);
+    assert_eq!(sent.len(), 1, "after {loss:?} sent: {sent:?}");
+    assert!(matches!(loss, Some(Loss::Unsent)), "{loss:?}");
+    assert!(sent[0].contains("run1"), "{sent:?}");
+}
+
+#[test]
+fn a_shell_cell_typed_for_a_lost_thread_neither_runs_nor_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let typed = typed_after_a_fallback(&counting_cell(&ran));
+    assert_eq!((texts(&typed), ran.exists()), (Vec::new(), false));
+}
+
+#[test]
+fn a_cell_that_cannot_run_is_put_back_on_the_prompt_and_not_sent() {
+    let line = "```!no-such-runtime\nx\n```";
+    let (session, server) = pair_session(Duration::from_secs(5));
+    let ended = unattended(&session, line).ok();
+    assert_eq!(session.prefill.take().as_deref(), Some(line), "{ended:?}");
+    drop(session);
+    let mut server = server;
+    let mut frames = String::new();
+    server.read_to_string(&mut frames).unwrap();
+    assert_eq!(frames, "");
+}
+
+#[test]
+fn the_commands_of_the_client_ask_serve_only_for_the_store() {
+    let store = ThreadRef::parse("side").ok();
+    for line in ["/help", "/view no-such-file", "/rerender", "/diff"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        let (session, server) = pair_session(Duration::from_secs(5));
+        *session.attached.borrow_mut() = store.clone();
+        let typed = typed_on((session, server), &[ServerMsg::Store { path }], line, None);
+        let thread = store.clone();
+        assert_eq!(typed.sent, [ClientMsg::Store { thread }], "{line}");
+    }
 }
 
 #[test]

@@ -75,20 +75,14 @@ fn every_route_says_where_it_runs() {
         "/thread switch",
         "/thread close bogus words",
         "/answer w1",
-    ];
-    let refused = [
         "!!ls",
-        "/inbox",
-        "/inbox next",
         "/diff",
         "/diff main",
-        "/hold",
-        "/nudge",
-        "/nudge w1",
         "/view x.md",
         "/rerender",
         "/help",
     ];
+    let refused = ["/inbox", "/inbox next", "/hold", "/nudge", "/nudge w1"];
     assert_eq!(misplaced(&command, Runs::Command), []);
     assert_eq!(misplaced(&own_frame, Runs::OwnFrame), []);
     assert_eq!(misplaced(&turn, Runs::Turn), []);
