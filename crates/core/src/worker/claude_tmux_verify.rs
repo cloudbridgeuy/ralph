@@ -357,8 +357,8 @@ mod tests {
             config_dir: None,
             copied: &[],
         };
-        for command in [worker_launch(&args), super::super::worker_command(&args)] {
-            assert!(command.iter().all(|word| word != "--setting-sources"));
-        }
+        assert!(worker_launch(&args)
+            .iter()
+            .all(|word| word != "--setting-sources"));
     }
 }

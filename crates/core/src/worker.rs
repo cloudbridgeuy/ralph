@@ -142,8 +142,6 @@ pub const GONE_DIR: &str = "gone";
 pub const DEFAULT_OPENCODE_MODEL: &str = "openai/gpt-6.1-sol";
 pub const OPENCODE_HARNESS: &str = "opencode";
 pub const CODEX_HARNESS: &str = "codex";
-pub const STORE_OPTION: &str = "@ralph_store";
-pub const ID_OPTION: &str = "@ralph_id";
 pub const SESSION_FORMAT: &str = "#{session_name}\t#{@ralph_store}\t#{@ralph_id}";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -451,17 +449,6 @@ pub fn worker_mcp_args(id: &str, inbox: &Path, worktree: Option<&Path>) -> Vec<S
         args.push(worktree.to_string_lossy().into_owned());
     }
     args
-}
-
-pub fn worker_mcp_config(exe: &Path, id: &str, inbox: &Path, worktree: Option<&Path>) -> Value {
-    json!({
-        "mcpServers": {
-            SERVER_NAME: {
-                "command": exe.to_string_lossy(),
-                "args": worker_mcp_args(id, inbox, worktree)
-            }
-        }
-    })
 }
 
 pub fn opencode_config(model: &str, exe: &Path, mcp_args: &[String], attachments: &Path) -> Value {
@@ -814,37 +801,6 @@ mod tests {
         assert_eq!(
             WorktreeVia::Existing.note(),
             "Reused its existing worktree."
-        );
-    }
-
-    #[test]
-    fn worker_mcp_config_points_at_inbox() {
-        let config = worker_mcp_config(
-            Path::new("/bin/ralph"),
-            "A",
-            Path::new("/s/inbox"),
-            Some(Path::new("/w")),
-        );
-        assert_eq!(
-            config["mcpServers"][SERVER_NAME]["args"],
-            json!([
-                "worker-mcp",
-                "--id",
-                "A",
-                "--inbox",
-                "/s/inbox",
-                "--worktree",
-                "/w"
-            ])
-        );
-    }
-
-    #[test]
-    fn worker_mcp_config_omits_the_worktree_without_one() {
-        let config = worker_mcp_config(Path::new("/bin/ralph"), "A", Path::new("/s/inbox"), None);
-        assert_eq!(
-            config["mcpServers"][SERVER_NAME]["args"],
-            json!(["worker-mcp", "--id", "A", "--inbox", "/s/inbox"])
         );
     }
 
