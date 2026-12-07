@@ -1,40 +1,12 @@
-use ralph_core::inbox_alert::{
-    osc9, parse_pane, tmux_focus, Alert, Focus, CLIENT_FORMAT, NOTIFICATION_TITLE, PANE_FORMAT,
-};
+use ralph_core::inbox_alert::{osc9, Alert, NOTIFICATION_TITLE};
 use ralph_server::subprocess::spawn_detached;
-use ralph_server::tool_path::tool_command;
 use ralph_server::warn::warn_if_err;
 use std::io::{self, Write};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 pub(crate) const TMUX_PANE_ENV: &str = "TMUX_PANE";
 const SOUND_FILE: &str = "/System/Library/Sounds/Glass.aiff";
 const BELL: &str = "\x07";
-
-fn tmux_output(args: &[&str]) -> Option<String> {
-    let output = tool_command("tmux")
-        .args(args)
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-pub fn focus() -> Focus {
-    let Some(pane_id) = std::env::var_os(TMUX_PANE_ENV) else {
-        return Focus::Unknown;
-    };
-    let pane_id = pane_id.to_string_lossy();
-    let pane = tmux_output(&["display", "-p", "-t", &pane_id, PANE_FORMAT])
-        .and_then(|line| parse_pane(&line));
-    let clients = pane
-        .as_ref()
-        .and_then(|pane| tmux_output(&["list-clients", "-t", &pane.session, "-F", CLIENT_FORMAT]));
-    tmux_focus(pane.as_ref(), clients.as_deref())
-}
 
 pub(crate) fn write_terminal(text: &str) -> io::Result<()> {
     let mut stdout = io::stdout();

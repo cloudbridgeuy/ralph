@@ -3,17 +3,7 @@ use crate::program_status::{tmux_wrap, Kind, RexPane, State};
 use crate::worker::{Report, Sender};
 use serde::{Deserialize, Serialize};
 
-pub const PANE_FORMAT: &str = "#{pane_active} #{window_active} #{session_id}";
-pub const CLIENT_FORMAT: &str = "#{client_flags}";
 pub const NOTIFICATION_TITLE: &str = "ralph chat";
-const FOCUSED_FLAG: &str = "focused";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Focus {
-    Visible,
-    Hidden,
-    Unknown,
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,12 +33,6 @@ pub struct Alert {
     pub notification: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PaneState {
-    pub visible: bool,
-    pub session: String,
-}
-
 pub fn fresh_reports<'a>(known: &[Report], pending: &'a [Report]) -> Vec<&'a Report> {
     pending
         .iter()
@@ -56,50 +40,16 @@ pub fn fresh_reports<'a>(known: &[Report], pending: &'a [Report]) -> Vec<&'a Rep
         .collect()
 }
 
-pub fn parse_pane(line: &str) -> Option<PaneState> {
-    let mut fields = line.split_whitespace();
-    let pane_active = fields.next()?;
-    let window_active = fields.next()?;
-    let session = fields.next()?;
-    Some(PaneState {
-        visible: pane_active == "1" && window_active == "1",
-        session: session.to_string(),
-    })
-}
-
-pub fn tmux_focus(pane: Option<&PaneState>, clients: Option<&str>) -> Focus {
-    let (Some(pane), Some(clients)) = (pane, clients) else {
-        return Focus::Unknown;
-    };
-    let flags: Vec<&str> = clients.lines().filter(|line| !line.is_empty()).collect();
-    if flags.is_empty() {
-        return Focus::Unknown;
-    }
-    let focused = flags
-        .iter()
-        .any(|line| line.split(',').any(|flag| flag == FOCUSED_FLAG));
-    if pane.visible && focused {
-        Focus::Visible
-    } else {
-        Focus::Hidden
-    }
-}
-
 pub fn inbox_alert(
     fresh: &[&Report],
-    focus: Focus,
     terminal: State,
     config: &AlertConfig,
     label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
 ) -> Option<Alert> {
-    let alert = match focus {
-        Focus::Visible => false,
-        Focus::Hidden => true,
-        Focus::Unknown => config.unknown_focus == UnknownFocus::Alert,
-    };
     let terminal_owns =
         config.terminal_status.is_some() && terminal == State::Blocked(Kind::Question);
-    (alert && !terminal_owns && !fresh.is_empty() && config.enabled()).then(|| Alert {
+    let wanted = config.unknown_focus == UnknownFocus::Alert;
+    (wanted && !terminal_owns && !fresh.is_empty() && config.enabled()).then(|| Alert {
         sound: config.sound,
         notification: config
             .notification
@@ -163,13 +113,6 @@ mod tests {
         }
     }
 
-    fn visible_pane() -> PaneState {
-        PaneState {
-            visible: true,
-            session: "$3".into(),
-        }
-    }
-
     #[test]
     fn fresh_reports_skips_known() {
         let known = vec![report("a", "done")];
@@ -179,89 +122,13 @@ mod tests {
     }
 
     #[test]
-    fn parse_pane_reads_flags_and_session() {
-        assert_eq!(parse_pane("1 1 $3\n"), Some(visible_pane()));
-        assert_eq!(
-            parse_pane("0 1 $3"),
-            Some(PaneState {
-                visible: false,
-                session: "$3".into()
-            })
-        );
-        assert_eq!(parse_pane("1 0 $3").map(|pane| pane.visible), Some(false));
-        assert_eq!(parse_pane("1 1"), None);
-        assert_eq!(parse_pane(""), None);
-    }
-
-    #[test]
-    fn tmux_focus_visible_needs_active_pane_window_and_focused_client() {
-        let pane = visible_pane();
-        assert_eq!(
-            tmux_focus(Some(&pane), Some("attached,focused,UTF-8\n")),
-            Focus::Visible
-        );
-        assert_eq!(
-            tmux_focus(
-                Some(&pane),
-                Some("attached,UTF-8\nattached,focused,UTF-8\n")
-            ),
-            Focus::Visible
-        );
-        assert_eq!(
-            tmux_focus(Some(&pane), Some("attached,UTF-8\n")),
-            Focus::Hidden
-        );
-        let hidden = PaneState {
-            visible: false,
-            ..visible_pane()
-        };
-        assert_eq!(
-            tmux_focus(Some(&hidden), Some("attached,focused,UTF-8\n")),
-            Focus::Hidden
-        );
-    }
-
-    #[test]
-    fn tmux_focus_unknown_without_query_or_client() {
-        let pane = visible_pane();
-        assert_eq!(tmux_focus(None, Some("attached,focused")), Focus::Unknown);
-        assert_eq!(tmux_focus(Some(&pane), None), Focus::Unknown);
-        assert_eq!(tmux_focus(Some(&pane), Some("")), Focus::Unknown);
-        assert_eq!(tmux_focus(None, None), Focus::Unknown);
-    }
-
-    #[test]
-    fn focused_flag_matches_whole_word() {
-        assert_eq!(
-            tmux_focus(Some(&visible_pane()), Some("attached,unfocused")),
-            Focus::Hidden
-        );
-    }
-
-    #[test]
-    fn visible_chat_gets_no_alert() {
-        let reports = [report("a", "done")];
-        let fresh: Vec<&Report> = reports.iter().collect();
-        assert_eq!(
-            inbox_alert(
-                &fresh,
-                Focus::Visible,
-                State::Idle,
-                &config(UnknownFocus::Alert),
-                &ThreadLabel::of
-            ),
-            None
-        );
-    }
-
-    #[test]
     fn a_thread_notification_names_the_label() {
         let id = ThreadId::parse("t4").unwrap();
         let at = "2026-10-12T00:00:00Z".parse().unwrap();
         let reports = [Report::thread_closed(&id, at, "closed".into())];
         let fresh: Vec<&Report> = reports.iter().collect();
-        let config = config(UnknownFocus::Silent);
-        let alert = inbox_alert(&fresh, Focus::Hidden, State::Idle, &config, &|_| {
+        let config = config(UnknownFocus::Alert);
+        let alert = inbox_alert(&fresh, State::Idle, &config, &|_| {
             ThreadLabel::parse("Auth work").unwrap()
         });
         assert_eq!(
@@ -271,15 +138,14 @@ mod tests {
     }
 
     #[test]
-    fn hidden_chat_gets_sound_and_notification() {
+    fn a_report_gets_sound_and_notification() {
         let reports = [report("GUZ-422", "done"), report("GUZ-423", "question")];
         let fresh: Vec<&Report> = reports.iter().collect();
         assert_eq!(
             inbox_alert(
                 &fresh,
-                Focus::Hidden,
                 State::Idle,
-                &config(UnknownFocus::Silent),
+                &config(UnknownFocus::Alert),
                 &ThreadLabel::of
             ),
             Some(Alert {
@@ -290,27 +156,13 @@ mod tests {
     }
 
     #[test]
-    fn unknown_focus_follows_setting() {
+    fn inbox_alert_follows_unknown_focus() {
         let reports = [report("a", "blocked")];
         let fresh: Vec<&Report> = reports.iter().collect();
-        assert!(inbox_alert(
-            &fresh,
-            Focus::Unknown,
-            State::Idle,
-            &config(UnknownFocus::Alert),
-            &ThreadLabel::of
-        )
-        .is_some());
-        assert_eq!(
-            inbox_alert(
-                &fresh,
-                Focus::Unknown,
-                State::Idle,
-                &config(UnknownFocus::Silent),
-                &ThreadLabel::of
-            ),
-            None
-        );
+        let alerts = [UnknownFocus::Alert, UnknownFocus::Silent].map(|setting| {
+            inbox_alert(&fresh, State::Idle, &config(setting), &ThreadLabel::of).is_some()
+        });
+        assert_eq!(alerts, [true, false]);
     }
 
     #[test]
@@ -322,13 +174,7 @@ mod tests {
             ..config(UnknownFocus::Alert)
         };
         assert_eq!(
-            inbox_alert(
-                &fresh,
-                Focus::Hidden,
-                State::Idle,
-                &sound_only,
-                &ThreadLabel::of
-            ),
+            inbox_alert(&fresh, State::Idle, &sound_only, &ThreadLabel::of),
             Some(Alert {
                 sound: true,
                 notification: None
@@ -339,13 +185,7 @@ mod tests {
             ..config(UnknownFocus::Alert)
         };
         assert_eq!(
-            inbox_alert(
-                &fresh,
-                Focus::Hidden,
-                State::Idle,
-                &notification_only,
-                &ThreadLabel::of
-            ),
+            inbox_alert(&fresh, State::Idle, &notification_only, &ThreadLabel::of),
             Some(Alert {
                 sound: false,
                 notification: Some("a done".into())
@@ -357,7 +197,7 @@ mod tests {
             ..config(UnknownFocus::Alert)
         };
         assert_eq!(
-            inbox_alert(&fresh, Focus::Hidden, State::Idle, &off, &ThreadLabel::of),
+            inbox_alert(&fresh, State::Idle, &off, &ThreadLabel::of),
             None
         );
     }
@@ -367,7 +207,6 @@ mod tests {
         assert_eq!(
             inbox_alert(
                 &[],
-                Focus::Hidden,
                 State::Idle,
                 &config(UnknownFocus::Alert),
                 &ThreadLabel::of
@@ -387,17 +226,6 @@ mod tests {
         assert_eq!(
             inbox_alert(
                 &fresh,
-                Focus::Hidden,
-                State::Blocked(Kind::Question),
-                &rex,
-                &ThreadLabel::of
-            ),
-            None
-        );
-        assert_eq!(
-            inbox_alert(
-                &fresh,
-                Focus::Unknown,
                 State::Blocked(Kind::Question),
                 &rex,
                 &ThreadLabel::of
@@ -415,7 +243,7 @@ mod tests {
             ..config(UnknownFocus::Alert)
         };
         for terminal in [State::Working, State::Idle, State::Done] {
-            assert!(inbox_alert(&fresh, Focus::Hidden, terminal, &rex, &ThreadLabel::of).is_some());
+            assert!(inbox_alert(&fresh, terminal, &rex, &ThreadLabel::of).is_some());
         }
     }
 
@@ -425,7 +253,6 @@ mod tests {
         let fresh: Vec<&Report> = reports.iter().collect();
         assert!(inbox_alert(
             &fresh,
-            Focus::Hidden,
             State::Blocked(Kind::Question),
             &config(UnknownFocus::Alert),
             &ThreadLabel::of

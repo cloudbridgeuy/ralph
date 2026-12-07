@@ -483,8 +483,7 @@ fn show(alert: &AlertConfig, push: Push) {
     let Some(report) = push.needs_user.filter(|_| alert.enabled()) else {
         return;
     };
-    let focus = inbox_alert::focus();
-    if let Some(alert) = inbox_alert(&[&report], focus, State::Idle, alert, &ThreadLabel::of) {
+    if let Some(alert) = inbox_alert(&[&report], State::Idle, alert, &ThreadLabel::of) {
         inbox_alert::deliver(&alert);
     }
 }

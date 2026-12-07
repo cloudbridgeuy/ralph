@@ -346,9 +346,9 @@ An unknown value, from this key, the flag or the environment variable, stops the
 | `cell_output_bytes` | integer | `65536` | Bytes of cell output sent to Claude, per stream (stdout, stderr): head and tail kept; `0` sends all |
 | `worker_base` | string | unset | Base branch that `close_worker` checks for unmerged commits |
 | `worktree_dir` | string | `.worktrees` | Directory that holds worker worktrees; a leading `~` expands to home, relative paths resolve against the repo root |
-| `inbox_alert_sound` | bool | `true` | Play a sound when a worker report arrives and the chat is not focused. Skipped, with the notification, when Rex shows the report as a question through `terminal_status` |
+| `inbox_alert_sound` | bool | `true` | Play a sound when a worker report arrives. Skipped, with the notification, when Rex shows the report as a question through `terminal_status` |
 | `inbox_alert_notification` | bool | `false` | Also send a system notification (`<id> <status>`) |
-| `inbox_alert_unknown_focus` | `"alert"` or `"silent"` | `"alert"` | What to do when focus cannot be detected (outside tmux, no attached client, tmux query failed) |
+| `inbox_alert_unknown_focus` | `"alert"` or `"silent"` | `"alert"` | ralph never detects focus, so this key decides for every worker report: `"alert"` alerts, `"silent"` plays no sound and sends no notification |
 | `prompt_prefixes` | bool | `false` | Show the first and continuation markers in local, queued and connected chat input and queued echoes |
 | `status_powerline` | bool | `false` | Use powerline glyphs (`\ue0b0`, `\ue0b2`) between status line segments; needs a patched font. Off draws plain colour blocks |
 | `auto_hold` | bool | `true` | When a turn ends with a suggested reply of exactly `/hold <target>` for a listed worker, watch, or schedule, enter that hold at once instead of pre-filling the prompt; `false` always pre-fills |
