@@ -412,6 +412,64 @@ fn a_command_whose_connection_drops_is_never_sent_again() {
     }
 }
 
+const INBOX: [&str; 5] = ["/inbox", "/inbox next", " /inbox 2", "", "  "];
+
+#[test]
+fn an_inbox_line_is_sent_as_typed_for_the_attached_thread() {
+    for line in INBOX {
+        let (session, server) = pair_session(Duration::from_secs(5));
+        *session.attached.borrow_mut() = Some(fix());
+        let request = ClientMsg::Inbox {
+            thread: Some(fix()),
+            line: line.into(),
+        };
+        let typed = typed_on((session, server), &[ServerMsg::TurnDone], line, None);
+        assert_eq!(typed.sent, [request], "{line:?}");
+    }
+}
+
+#[test]
+fn an_inbox_request_is_never_sent_again_after_a_lost_connection() {
+    for line in INBOX {
+        let returning = ended_session();
+        *returning.attached.borrow_mut() = Some(fix());
+        lock(&returning.stream).thread_unsure = true;
+        let long = format!("{line}{}", " ".repeat(1 << 20));
+        for (when, ended) in [
+            ("before", before_the_write(line)),
+            (
+                "on the way back to the thread",
+                unattended(&returning, line),
+            ),
+            ("during", during_the_write(&long)),
+            ("after", after_the_write(line)),
+        ] {
+            let loss = ended
+                .err()
+                .and_then(|error| error.downcast_ref::<Loss>().copied());
+            assert!(
+                matches!(loss, Some(Loss::Unanswered)),
+                "{line:?} {when} {loss:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_inbox_request_for_a_lost_thread_does_not_read_mains_inbox() {
+    let side = ThreadRef::parse("side").unwrap();
+    for line in INBOX {
+        assert_eq!(
+            typed_after_a_fallback(line).sent,
+            [
+                ClientMsg::Thread(ThreadCmd::Switch { name: side.clone() }),
+                ClientMsg::Thread(ThreadCmd::Main),
+            ],
+            "{line:?}"
+        );
+    }
+}
+
 #[derive(Clone, Default)]
 struct Recording(Arc<Mutex<Vec<TurnEvent>>>);
 

@@ -1,7 +1,6 @@
 use super::*;
 use crate::chat_hold::HoldFilter;
 use crate::chat_status::{route_input, EmptySubmit};
-use crate::inbox::Selection;
 use std::collections::BTreeSet;
 
 fn typed(line: &str) -> Route {
@@ -66,7 +65,15 @@ fn every_route_says_where_it_runs() {
         "/send-it templates",
         "/send-it save n",
     ];
-    let turn = ["hello", "/send-it ship it", "/send-it edit", "/send-it go"];
+    let turn = [
+        "hello",
+        "/inbox",
+        "/inbox next",
+        "/inbox 2",
+        "/send-it ship it",
+        "/send-it edit",
+        "/send-it go",
+    ];
     let client = [
         "",
         "/stage bogus",
@@ -82,7 +89,7 @@ fn every_route_says_where_it_runs() {
         "/rerender",
         "/help",
     ];
-    let refused = ["/inbox", "/inbox next", "/hold", "/nudge", "/nudge w1"];
+    let refused = ["/hold", "/nudge", "/nudge w1"];
     assert_eq!(misplaced(&command, Runs::Command), []);
     assert_eq!(misplaced(&own_frame, Runs::OwnFrame), []);
     assert_eq!(misplaced(&turn, Runs::Turn), []);
@@ -92,5 +99,4 @@ fn every_route_says_where_it_runs() {
         runs(&Route::Hold(HoldFilter::Source("w1".into()))),
         Runs::Refused
     );
-    assert_eq!(runs(&Route::ReadInbox(Selection::All)), Runs::Refused);
 }

@@ -1,0 +1,89 @@
+use super::ask::{ask_proposed, asks_after, Wire};
+use super::connection::{run_turn, turn_reply};
+use super::open::OpenSession;
+use super::Host;
+use ralph_core::chat_memory::Trigger;
+use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_runs::not_served;
+use ralph_core::chat_socket::MAX_FRAME_BYTES;
+use ralph_core::chat_status::{route_input, Route};
+use ralph_core::inbox::{unread_turn, Selection, UnreadTurn};
+use ralph_core::worker::Report;
+use ralph_server::chat::port::{SessionPort, TurnCall};
+use ralph_server::chat::send_it::Screen;
+use ralph_server::chat::serve_proto::ServerMsg;
+use ralph_server::chat::session::Session;
+use std::collections::BTreeSet;
+use std::io;
+use std::sync::Arc;
+
+const SHOWN_CHARS: usize = MAX_FRAME_BYTES / 32;
+
+pub(super) struct Taken {
+    pub(super) reports: Vec<Report>,
+    pub(super) unread: UnreadTurn,
+}
+
+pub(super) fn take_reports(
+    session: &Session,
+    selection: Selection,
+) -> io::Result<Result<Taken, String>> {
+    let reports = session.core.drain(selection)?;
+    Ok(unread_turn(selection, &reports).map(|unread| {
+        for report in &reports {
+            let line = format!("{}: {}", report.from, report.text);
+            session
+                .send_it
+                .show(line.chars().take(SHOWN_CHARS).collect::<String>());
+        }
+        Taken { reports, unread }
+    }))
+}
+
+pub(super) fn read_inbox(
+    host: &Host,
+    key: &SessionKey,
+    line: &str,
+    wire: &mut Wire,
+) -> Result<ServerMsg, String> {
+    let open = host
+        .sessions
+        .get(key)
+        .ok_or_else(|| format!("{key} is not open"))?;
+    open.session.refresh();
+    let unread = open.session.status().unread;
+    match route_input(line, unread, &open.empty, &BTreeSet::new()) {
+        Route::ReadInbox(selection) => {
+            open.sink.bind(wire.id, Arc::clone(wire.writer));
+            let reply = read_selection(&open, selection, wire);
+            open.sink.unbind();
+            reply
+        }
+        Route::Send(phrase) if line.trim().is_empty() => run_turn(host, key, &phrase, wire),
+        Route::Ignore => Ok(ServerMsg::Screen(Screen::text("").into())),
+        _ => Err(not_served(line)),
+    }
+}
+
+fn read_selection(
+    open: &OpenSession,
+    selection: Selection,
+    wire: &mut Wire,
+) -> Result<ServerMsg, String> {
+    let taken = take_reports(&open.session, selection).map_err(|e| e.to_string())?;
+    open.session.refresh();
+    let unread = match taken {
+        Ok(taken) => taken.unread,
+        Err(message) => return Ok(ServerMsg::Screen(Screen::text(message).into())),
+    };
+    let call = TurnCall {
+        trigger: Trigger::Worker,
+        logged: &unread.logged,
+        sent: &unread.message,
+    };
+    let outcome = open.turn_call(&call, &open.begin_ask());
+    if asks_after(&outcome) {
+        ask_proposed(open, wire);
+    }
+    turn_reply(outcome, || ServerMsg::TurnDone)
+}

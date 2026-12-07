@@ -1,4 +1,5 @@
 use super::ask::{ask_proposed, asks_after, Wire};
+use super::inbox::{take_reports, Taken};
 use super::open::OpenSession;
 use crate::chat::hold::{check_inbox, Held};
 use crate::chat::send_it::{
@@ -11,7 +12,7 @@ use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::{Ended, Ticked, Trust};
 use ralph_core::chat_status::Route;
-use ralph_core::inbox::{unread_turn, InboxId, Selection};
+use ralph_core::inbox::{InboxId, Selection};
 use ralph_core::worker::Report;
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::port::{SessionPort, TurnCall};
@@ -238,15 +239,15 @@ impl Live<'_, '_> {
     fn read_inbox(&mut self, active: Active, selection: Selection, filter: HoldFilter) -> Driven {
         let session = &self.open.session;
         let send_it = &session.send_it;
-        let drained = match session.core.drain(selection) {
-            Ok(drained) => drained,
+        let taken = match take_reports(session, selection) {
+            Ok(taken) => taken,
             Err(error) => {
                 send_it.show(error);
                 return took_over_at(send_it, &session.core, &active, self.show);
             }
         };
-        let unread = match unread_turn(selection, &drained) {
-            Ok(unread) => unread,
+        let Taken { reports, unread } = match taken {
+            Ok(taken) => taken,
             Err(message) => {
                 send_it.show(message);
                 return Driven {
@@ -256,9 +257,6 @@ impl Live<'_, '_> {
                 };
             }
         };
-        for report in &drained {
-            send_it.show(format!("{}: {}", report.from, report.text));
-        }
         let mut sending = Some(active);
         let sent = brief_unread(send_it, &mut sending, unread.message);
         let call = TurnCall {
@@ -267,7 +265,7 @@ impl Live<'_, '_> {
             sent: &sent,
         };
         sending.map_or_else(Driven::default, |active| {
-            self.converse(active, &call, drained)
+            self.converse(active, &call, reports)
         })
     }
 }

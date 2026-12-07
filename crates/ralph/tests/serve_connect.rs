@@ -235,11 +235,16 @@ impl Fixture {
     }
 
     fn start() -> Self {
+        Self::start_with("")
+    }
+
+    fn start_with(config: &str) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         let root = dir.path();
         for sub in ["bin", "home", "config", "repo", "store"] {
             fs::create_dir(root.join(sub)).expect("fixture dir");
         }
+        fs::write(root.join("config/config.toml"), config).expect("config");
         let stub = root.join("bin/claude");
         fs::write(&stub, STUB).expect("stub");
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("stub mode");
@@ -309,7 +314,8 @@ impl Fixture {
                 let mut line = String::new();
                 replies.read_line(&mut line).expect("read frame");
                 let got: Value = serde_json::from_str(&line).expect("frame");
-                if got["id"] == id {
+                let streamed = got["body"]["type"] == "turn" || got["body"]["type"] == "notice";
+                if got["id"] == id && !streamed {
                     return got["body"].clone();
                 }
             }
@@ -721,4 +727,142 @@ fn the_screen_commands_over_connect_run_on_the_client() {
     let store = format!("Store: {}", store.display());
     assert!(screen.contains(&store), "{store}\n{screen}");
     assert_eq!(fixture.read("turns.log").lines().count(), 1);
+}
+
+fn inbox(line: &str) -> Value {
+    json!({"type": "inbox", "thread": null, "line": line})
+}
+
+fn shows(text: &str) -> Value {
+    json!({"type": "screen", "text": text, "styled": text})
+}
+
+fn turn_done() -> Value {
+    json!({"type": "turn_done"})
+}
+
+impl Fixture {
+    fn with_two_reports() -> Self {
+        let fixture = Self::start();
+        fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
+        fixture.report(&fixture.store(), "w2", "SECOND-REPORT");
+        fixture
+    }
+
+    fn queue(&self) -> [bool; 2] {
+        let listed = self.frame(typed(None, "/inbox list")).to_string();
+        ["w1", "w2"].map(|worker| listed.contains(worker))
+    }
+
+    fn turns(&self) -> Vec<[bool; 2]> {
+        self.read("turns.log")
+            .lines()
+            .map(|turn| ["FIRST-REPORT", "SECOND-REPORT"].map(|text| turn.contains(text)))
+            .collect()
+    }
+}
+
+#[test]
+fn reading_the_inbox_runs_one_turn_and_marks_the_reports_read() {
+    let fixture = Fixture::with_two_reports();
+    assert_eq!(fixture.frame(inbox("/inbox")), turn_done());
+    assert_eq!(fixture.turns(), [[true, true]]);
+    assert_eq!(fixture.queue(), [false, false]);
+    let empty = fixture.frame(inbox("/inbox"));
+    assert_eq!(empty, shows("No unread reports."));
+    assert_eq!(fixture.turns().len(), 1);
+}
+
+#[test]
+fn inbox_next_reads_the_oldest_report() {
+    let fixture = Fixture::with_two_reports();
+    assert_eq!(fixture.frame(inbox("/inbox next")), turn_done());
+    assert_eq!(fixture.turns(), [[true, false]]);
+    assert_eq!(fixture.queue(), [false, true]);
+}
+
+#[test]
+fn inbox_n_reads_only_that_report() {
+    let fixture = Fixture::with_two_reports();
+    let unknown = fixture.frame(inbox("/inbox 9"));
+    assert_eq!(unknown, shows("No report 9. /inbox list shows the queue."));
+    assert_eq!(fixture.turns().len(), 0);
+    assert_eq!(fixture.queue(), [true, true]);
+    assert_eq!(fixture.frame(inbox("/inbox 2")), turn_done());
+    assert_eq!(fixture.turns(), [[false, true]]);
+    assert_eq!(fixture.queue(), [true, false]);
+}
+
+#[test]
+fn reading_the_inbox_of_a_busy_session_is_refused() {
+    let fixture = Fixture::with_two_reports();
+    let busy = json!({"type": "error", "message": "main is busy"});
+    std::thread::scope(|scope| {
+        let turn = json!({"type": "send", "thread": null, "text": "HOLDTURN"});
+        let turn = scope.spawn(|| fixture.frame(turn));
+        fixture.wait_for("the turn to start", |f| {
+            f.read("turns.log").contains("HOLDTURN").then_some(())
+        });
+        let refused = ["/inbox", ""].map(|line| fixture.frame(inbox(line)));
+        let queue = fixture.queue();
+        fs::write(fixture.root().join("release"), "").expect("release");
+        turn.join().expect("turn");
+        assert_eq!(refused, [busy.clone(), busy]);
+        assert_eq!(queue, [true, true]);
+    });
+    assert_eq!(fixture.turns().len(), 1);
+}
+
+#[test]
+fn an_empty_line_with_unread_reports_reads_the_inbox_once() {
+    let mut fixture = Fixture::with_two_reports();
+    assert_eq!(fixture.frame(inbox("")), turn_done());
+    assert_eq!(fixture.frame(inbox("")), shows(""));
+    assert_eq!(fixture.turns(), [[true, true]]);
+    fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
+    let screen = fixture.client(&[("", REPLY), ("", ""), ("/inbox", "No unread reports.")]);
+    assert_eq!(screen.matches(REPLY).count(), 1, "{screen}");
+    assert_eq!(fixture.turns(), [[true, true], [true, false]]);
+}
+
+#[test]
+fn an_empty_line_with_nothing_unread_starts_no_turn() {
+    let fixture = Fixture::start();
+    assert_eq!(fixture.frame(inbox(" ")), shows(""));
+    assert_eq!(fixture.read("turns.log"), "");
+}
+
+#[test]
+fn an_empty_line_sends_the_phrase_that_the_config_of_serve_sets() {
+    let config = "[chat]\nempty_submit = \"inbox-first\"\nempty_prompt = \"GO-ON\"\n";
+    let fixture = Fixture::start_with(config);
+    fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
+    assert_eq!(fixture.frame(inbox("")), turn_done());
+    assert_eq!(fixture.frame(inbox("")), turn_done());
+    assert_eq!(fixture.turns(), [[true, false], [false, false]]);
+    assert_eq!(fixture.read("turns.log").matches("GO-ON").count(), 1);
+}
+
+#[test]
+fn an_inbox_request_for_an_unknown_thread_leaves_mains_reports() {
+    let fixture = Fixture::with_two_reports();
+    let to_gone = |mut body: Value| {
+        body["thread"] = json!("gone");
+        fixture.frame(body)
+    };
+    let refused = to_gone(json!({"type": "send", "text": "hi"}));
+    assert_eq!(to_gone(inbox("/inbox")), refused);
+    assert_eq!(fixture.queue(), [true, true]);
+    assert_eq!(fixture.turns().len(), 0);
+}
+
+#[test]
+fn an_inbox_request_runs_only_an_inbox_line() {
+    let fixture = Fixture::start();
+    for line in ["hello", "/stage add owed x", "/hold"] {
+        let message = format!("{line} is not served over --connect");
+        let refusal = json!({"type": "error", "message": message});
+        assert_eq!(fixture.frame(inbox(line)), refusal);
+    }
+    assert_eq!(fixture.read("turns.log"), "");
 }

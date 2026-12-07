@@ -6,6 +6,7 @@ mod close;
 mod command;
 mod connection;
 mod held;
+mod inbox;
 mod open;
 mod send_it;
 mod sink;

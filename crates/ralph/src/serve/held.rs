@@ -21,7 +21,7 @@ pub(super) fn held_reach(
 ) -> HeldReach {
     match action {
         Action::Status(_) => HeldReach::EverySession,
-        Action::Send { thread, .. } => {
+        Action::Send { thread, .. } | Action::Inbox { thread, .. } => {
             resolve(thread.as_ref()).map_or(HeldReach::Nobody, HeldReach::RefusedSend)
         }
         _ => HeldReach::Nobody,

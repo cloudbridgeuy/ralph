@@ -1,4 +1,4 @@
-use super::close::close_consent;
+use super::close::{close_consent, unanswered};
 use super::{
     local, print_or_exit, send_it_request, stage, thread_request, Flow, Reattach, RemoteSession,
     NOT_SENT,
@@ -83,7 +83,13 @@ fn handle_line(
     line: &str,
     ask: &mut dyn Ask,
 ) -> Result<Flow, Box<dyn Error>> {
-    match remote.settle_redial()? {
+    let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+    let reads_inbox = matches!(route, Route::ReadInbox(_) | Route::Ignore);
+    let settled = remote.settle_redial().map_err(|error| match reads_inbox {
+        true => unanswered(error),
+        false => error,
+    })?;
+    match settled {
         Some(Reattach::Restored) => {}
         Some(Reattach::FellBackToMain) => {
             println!("{NOT_SENT}");
@@ -91,7 +97,9 @@ fn handle_line(
         }
         None => return Ok(Flow::Exit),
     }
-    let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+    if reads_inbox {
+        return remote.read_inbox(line);
+    }
     if let Some(usage) = malformed(&route) {
         println!("{usage}");
         return Ok(Flow::Continue);
