@@ -317,11 +317,11 @@ fn after_the_write(line: &str) -> Result<Flow, Box<dyn Error>> {
 
 #[test]
 fn a_command_whose_connection_drops_is_never_sent_again() {
-    let long = format!("@w1 {}", "x".repeat(1 << 20));
-    for line in ["/stage add owed x", "@w1 hi", &long] {
+    for line in ["/stage add owed x", "@w1 hi"] {
+        let long = format!("{line} {}", "x".repeat(1 << 20));
         for (when, ended) in [
             ("before", before_the_write(line)),
-            ("during", during_the_write(line)),
+            ("during", during_the_write(&long)),
             ("after", after_the_write(line)),
         ] {
             let loss = ended
@@ -329,8 +329,7 @@ fn a_command_whose_connection_drops_is_never_sent_again() {
                 .and_then(|error| error.downcast_ref::<Loss>().copied());
             assert!(
                 matches!(loss, Some(Loss::Unanswered)),
-                "{:.20} {when} {loss:?}",
-                line
+                "{line} {when} {loss:?}"
             );
         }
     }

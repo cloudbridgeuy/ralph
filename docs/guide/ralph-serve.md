@@ -128,10 +128,13 @@ Served:
   - `/inbox list`, `/inbox peek <n>`, `/inbox drop <n>`
   - `/watch` and `/schedule`, with all their forms
   - `/read`, `/zoom`, `/recall`, `/search`, `/rules`
+  - `/workers`, `/workers <id>` and `/workers costs`
+  - `@<worker> <message>`
+  - `/config`: the config that `serve` reads from its files at that moment, with the environment of `serve`
 
-  A malformed one prints its usage or error and never goes to the model. `serve` checks the line itself and refuses any other. During a turn of that session, `/inbox drop`, `/watch start`, `/watch stop`, `/schedule cancel` and the three `/stage` commands get `<key> is busy` and do not run. If the connection is lost, the client prints `connection lost, <line> may or may not have run` and never sends the command again: look before you retype it.
+  A malformed one prints its usage or error and never goes to the model. `serve` checks the line itself and refuses any other. During a turn of that session, `/inbox drop`, `/watch start`, `/watch stop`, `/schedule cancel`, `@<worker>` and the three `/stage` commands get `<key> is busy` and do not run. If the connection is lost, the client prints `connection lost, <line> may or may not have run` and never sends the command again: look before you retype it.
 
-Not served (prints `<line> is not served over --connect`): `/nudge` in every form (it can start a paid worker turn), `/inbox`, `/inbox next` and `/inbox <n>`, `/hold` (with any number of names), shell (`!cmd`, `!!cmd` and a message with a `!` fence), cost. A `/hold` or shell line never goes to the model. `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
+Not served (prints `<line> is not served over --connect`): `/nudge` in every form (it can start a paid worker turn), `/inbox`, `/inbox next` and `/inbox <n>`, `/hold` (with any number of names), shell (`!cmd`, `!!cmd` and a message with a `!` fence). A `/hold` or shell line never goes to the model. `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
 
 Errors:
 

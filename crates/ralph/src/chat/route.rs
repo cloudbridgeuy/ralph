@@ -1,3 +1,4 @@
+use crate::chat::assemble::{load_settings, Settings};
 use crate::chat::config;
 use crate::chat::diff::{self, DiffContext};
 use crate::chat::direct;
@@ -107,8 +108,8 @@ pub(crate) fn run_typed(
     refresh: impl Fn(),
 ) -> io::Result<Option<String>> {
     let highlighter = Highlighter::new();
-    let config = ThemeConfig::from_config_and_env();
-    let theme = MarkdownTheme::from_config(Some(&config));
+    let colors = ThemeConfig::from_config_and_env();
+    let theme = MarkdownTheme::from_config(Some(&colors));
     let render = RenderContext::new(&highlighter, true)
         .with_viewport(Viewport::fixed(typed.width, UNUSED_ROWS));
     let display = Display {
@@ -118,7 +119,7 @@ pub(crate) fn run_typed(
         },
         theme: &theme,
         color: true,
-        ui: *config.ui(),
+        ui: *colors.ui(),
     };
     let shared = Shared {
         inbox: &typed.monitor.inbox,
@@ -131,10 +132,27 @@ pub(crate) fn run_typed(
         remote: typed.remote,
         width: usize::from(typed.width),
     };
-    run_shared(route, &shared, out, refresh, |other, out| {
-        run_read(other, &shared, out)
+    run_shared(route, &shared, out, refresh, |other, out| match other {
+        Route::WorkerCosts(args) => {
+            let config = served_settings(typed.store)?.loaded.config;
+            let ledger = Ledger {
+                usage: &usage_path(),
+                prices: &config.wire.prices,
+                tickets: &config.tickets,
+            };
+            workers::costs(&shared, &ledger, args, out)
+        }
+        Route::Config => {
+            let settings = served_settings(typed.store)?;
+            config::print(&config::served(settings, typed.store), out)
+        }
+        other => run_read(other, &shared, out),
     })
     .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", typed.line.trim())))
+}
+
+fn served_settings(store: &Path) -> io::Result<Settings> {
+    load_settings(store, None, None).map_err(|error| io::Error::other(error.to_string()))
 }
 
 pub fn run_local(
@@ -263,6 +281,8 @@ fn run_read(route: Route, ctx: &Shared, out: &mut dyn Write) -> io::Result<()> {
             history_log::record_refusal(ctx.store, tool, &message, CallSource::Slash);
             writeln!(out, "{message}")
         }
+        Route::Workers(id) => workers::run(ctx, id.as_deref(), out),
+        Route::Direct(direct) => direct::run(direct, ctx, out),
         _ => Err(io::Error::other("ralph serve has no code to run it")),
     }
 }
@@ -273,7 +293,9 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         | Route::PeekInbox(_)
         | Route::InboxUsage
         | Route::History(_)
-        | Route::HistoryRefused { .. }) => run_read(read, &ctx.shared(), out)?,
+        | Route::HistoryRefused { .. }
+        | Route::Workers(_)
+        | Route::Direct(_)) => run_read(read, &ctx.shared(), out)?,
         Route::Diff(DiffArgs::Target(target)) => diff::run(
             &DiffContext {
                 changes: ctx.changes,
@@ -283,8 +305,6 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         ),
         Route::Diff(DiffArgs::Usage(usage)) => writeln!(out, "{usage}")?,
         Route::Diff(DiffArgs::UnclosedQuote) => writeln!(out, "{UNCLOSED_DIFF_QUOTE}")?,
-        Route::Workers(id) => workers::run(&ctx.shared(), id.as_deref(), out)?,
-        Route::Direct(direct) => direct::run(direct, &ctx.shared(), out)?,
         Route::WorkerCosts(args) => {
             let ledger = Ledger {
                 usage: &usage_path(),

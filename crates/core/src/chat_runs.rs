@@ -1,3 +1,4 @@
+use crate::chat_help::Command;
 use crate::chat_send_it::SendItCommand;
 use crate::chat_stage::StageCommand;
 use crate::chat_status::Route;
@@ -16,6 +17,16 @@ pub fn not_served(line: &str) -> String {
     format!("{} is not served over --connect", line.trim())
 }
 
+const WORKERS_USAGE: &str =
+    "Usage: /workers [<id>] or /workers costs [harness|model|role|ticket] [today|7d|all]";
+
+pub fn malformed(route: &Route) -> Option<&'static str> {
+    match route {
+        Route::Send(text) if Command::Workers.args(text.trim()).is_some() => Some(WORKERS_USAGE),
+        _ => None,
+    }
+}
+
 pub fn runs(route: &Route) -> Runs {
     match route {
         Route::ListInbox
@@ -25,7 +36,11 @@ pub fn runs(route: &Route) -> Runs {
         | Route::Watch(_)
         | Route::Schedule(_)
         | Route::History(_)
-        | Route::HistoryRefused { .. } => Runs::Command,
+        | Route::HistoryRefused { .. }
+        | Route::Workers(_)
+        | Route::WorkerCosts(_)
+        | Route::Direct(_)
+        | Route::Config => Runs::Command,
         Route::Stage(command) => match command {
             StageCommand::Add(_) | StageCommand::Done(_) | StageCommand::Edit { .. } => {
                 Runs::Command
@@ -64,15 +79,11 @@ pub fn runs(route: &Route) -> Runs {
         Route::Shell(_)
         | Route::ReadInbox(_)
         | Route::Diff(_)
-        | Route::Workers(_)
-        | Route::WorkerCosts(_)
         | Route::Hold(_)
         | Route::Nudge(_)
-        | Route::Direct(_)
         | Route::View(_)
         | Route::Rerender(_)
-        | Route::Help
-        | Route::Config => Runs::Refused,
+        | Route::Help => Runs::Refused,
     }
 }
 

@@ -11,7 +11,7 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::chat_cell::{bang, parse_cells, Bang};
 use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
-use ralph_core::chat_runs::{not_served, runs, Runs};
+use ralph_core::chat_runs::{malformed, not_served, runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
 use ralph_core::chat_thread_cmd::{drop_question, merge_question, ThreadOp};
 use ralph_core::serve_close::Consent;
@@ -92,6 +92,10 @@ fn handle_line(
         None => return Ok(Flow::Exit),
     }
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+    if let Some(usage) = malformed(&route) {
+        println!("{usage}");
+        return Ok(Flow::Continue);
+    }
     let consent = match gate(&route, line) {
         Gate::Open => Consent::No,
         Gate::Ask(question) if consents(ask, &question) => Consent::Yes,
