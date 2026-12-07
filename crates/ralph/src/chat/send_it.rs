@@ -3,7 +3,7 @@ use crate::chat::inbox::{self, Display};
 use crate::chat::keys::Keys;
 use crate::chat::prompt::{screen_columns, Submitted};
 use crate::chat::queue::Queue;
-use crate::chat::term_loop::run_turn;
+use crate::chat::term_loop::try_turn;
 use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_send_it::{
@@ -367,7 +367,7 @@ pub(super) struct InboxTurn<'a> {
 }
 
 pub(super) struct Read {
-    pub(super) outcome: TurnOutcome,
+    pub(super) outcome: Result<TurnOutcome, Box<dyn std::error::Error>>,
     pub(super) queue: Queue,
     pub(super) drained: Vec<Report>,
 }
@@ -400,7 +400,7 @@ impl InboxTurn<'_> {
             logged: &unread.logged,
             sent: &message,
         };
-        let (outcome, queue) = run_turn(self.port, &call, |run| self.keys.during(run).1)?;
+        let (outcome, queue) = try_turn(self.port, &call, |run| self.keys.during(run).1);
         Ok(Some(Read {
             outcome,
             queue,

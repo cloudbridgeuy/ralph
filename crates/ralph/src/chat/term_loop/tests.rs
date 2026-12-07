@@ -1,5 +1,6 @@
-use super::run_turn;
-use crate::chat::queue::Queue;
+use super::{run_turn, save_now, try_turn};
+use crate::chat::editor::history;
+use crate::chat::queue::{unsent, Queue};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_status::Status;
@@ -12,14 +13,14 @@ use std::error::Error;
 
 struct FakePort {
     log: RefCell<Vec<String>>,
-    outcome: TurnOutcome,
+    outcome: Option<TurnOutcome>,
 }
 
 impl FakePort {
-    fn new(outcome: TurnOutcome) -> Self {
+    fn new(outcome: impl Into<Option<TurnOutcome>>) -> Self {
         Self {
             log: RefCell::new(Vec::new()),
-            outcome,
+            outcome: outcome.into(),
         }
     }
 
@@ -40,7 +41,7 @@ impl SessionPort for FakePort {
             "turn {:?} {:?} {}",
             call.trigger, call.logged, call.sent
         ));
-        Ok(self.outcome)
+        self.outcome.ok_or_else(|| "store is read-only".into())
     }
 
     fn set_phase(&self, _phase: Phase) {}
@@ -102,4 +103,26 @@ fn run_turn_fails_when_the_keys_never_run_the_turn() {
     let error = run_turn(&port, &call("hi"), |_run| Queue::default()).unwrap_err();
     assert_eq!(error.to_string(), "keyboard did not run the turn");
     assert_eq!(*port.log.borrow(), ["snapshot start", "snapshot end"]);
+}
+
+#[test]
+fn a_failed_turn_keeps_its_error_and_the_queue_for_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.txt");
+    let (outcome, queue) = try_turn(&FakePort::new(None), &call("hi"), |run| {
+        run(&CancelToken::default());
+        Queue {
+            entries: vec!["one\ntwo".to_owned()],
+            typed: "half".to_owned(),
+            ..Queue::default()
+        }
+    });
+    assert_eq!(outcome.unwrap_err().to_string(), "store is read-only");
+    assert!(save_now(&mut history(dir.path()).unwrap(), &unsent(&queue)));
+    let saved = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(saved, "one<\\n>two\nhalf\n");
+    let mut unwritable = history(dir.path()).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(!save_now(&mut unwritable, &["lost".to_owned()]));
 }

@@ -45,7 +45,7 @@ use ralph_server::chat::turn::{draft_after, TurnOutcome};
 use ralph_server::warn::warn_if_err;
 use ralph_server::wire::store::current_uid;
 use ralph_server::workers::running_workers;
-use reedline::{EditCommand, Reedline};
+use reedline::{EditCommand, History, Reedline};
 use std::collections::HashSet;
 use std::error::Error;
 use std::io;
@@ -95,6 +95,15 @@ pub(super) fn run_turn(
     call: &TurnCall,
     during: impl FnOnce(&mut dyn FnMut(&CancelToken)) -> Queue,
 ) -> Result<(TurnOutcome, Queue), Box<dyn Error>> {
+    let (outcome, queue) = try_turn(port, call, during);
+    Ok((outcome?, queue))
+}
+
+pub(super) fn try_turn(
+    port: &dyn SessionPort,
+    call: &TurnCall,
+    during: impl FnOnce(&mut dyn FnMut(&CancelToken)) -> Queue,
+) -> (Result<TurnOutcome, Box<dyn Error>>, Queue) {
     let mut during = Some(during);
     let mut ran = None;
     let mut queue = Queue::default();
@@ -103,8 +112,14 @@ pub(super) fn run_turn(
             queue = during(&mut |cancel| ran = Some(port.turn(call, cancel)));
         }
     });
-    let outcome = ran.ok_or("keyboard did not run the turn")??;
-    Ok((outcome, queue))
+    (
+        ran.unwrap_or_else(|| Err("keyboard did not run the turn".into())),
+        queue,
+    )
+}
+
+fn save_now(history: &mut dyn History, lost: &[String]) -> bool {
+    save_unsent(history, lost) & history.sync().is_ok()
 }
 
 pub(super) struct Ending {
@@ -213,7 +228,7 @@ impl TerminalLoop<'_> {
                         continue;
                     };
                     Ending {
-                        outcome: read.outcome,
+                        outcome: self.or_save_unsent(read.outcome, &read.queue)?,
                         draft: None,
                         queue: read.queue,
                         drained: read.drained,
@@ -282,8 +297,19 @@ impl TerminalLoop<'_> {
         }
     }
 
+    fn or_save_unsent(
+        &mut self,
+        outcome: Result<TurnOutcome, Box<dyn Error>>,
+        queue: &Queue,
+    ) -> Result<TurnOutcome, Box<dyn Error>> {
+        outcome.inspect_err(|_| {
+            let lost = [self.carried.clone(), unsent(queue)].concat();
+            print_exit_notice(lost.len(), save_now(self.editor.history_mut(), &lost));
+        })
+    }
+
     fn run_turn(
-        &self,
+        &mut self,
         trigger: Trigger,
         sent: &str,
     ) -> Result<(TurnOutcome, Queue), Box<dyn Error>> {
@@ -293,7 +319,8 @@ impl TerminalLoop<'_> {
             logged: &logged,
             sent,
         };
-        run_turn(self.session, &call, |run| self.keys.during(run).1)
+        let (outcome, queue) = try_turn(self.session, &call, |run| self.keys.during(run).1);
+        Ok((self.or_save_unsent(outcome, &queue)?, queue))
     }
 
     pub(super) fn send(&mut self, message: String) -> Result<Ending, Box<dyn Error>> {
