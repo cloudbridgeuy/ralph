@@ -3,6 +3,7 @@ mod ask;
 mod blocked;
 mod clients;
 mod close;
+mod command;
 mod connection;
 mod held;
 mod open;

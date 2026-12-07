@@ -11,7 +11,9 @@ use crate::chat::thread_cmd::{self, ThreadEnv};
 use crate::chat::view;
 use crate::chat::workers;
 use crate::config::ConfigSnapshot;
-use crate::markdown::Palette;
+use crate::highlight::{Highlighter, ThemeConfig};
+use crate::markdown::{MarkdownTheme, Palette};
+use crate::render::{RenderContext, Viewport};
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_help::help_with_store;
 use ralph_core::chat_memory::{history_tool_of, CallSource, MemoryCall};
@@ -39,6 +41,8 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::Path;
 
+const UNUSED_ROWS: u16 = 24;
+
 pub struct LocalRoute<'a> {
     pub gate: &'a ralph_server::subprocess::OutputGate,
     pub inbox: &'a Inbox,
@@ -55,8 +59,78 @@ pub struct LocalRoute<'a> {
     pub remote: &'a RemoteStatus,
     pub config: &'a ConfigSnapshot,
     pub columns: Columns,
-    pub resize: &'a Resize,
+    pub(super) resize: &'a Resize,
     pub view_host: Option<&'a ViewHost>,
+}
+
+struct Shared<'a> {
+    inbox: &'a Inbox,
+    watches: &'a Watches,
+    schedule: &'a ScheduleStore,
+    display: &'a Display<'a>,
+    store: &'a Path,
+    thread: Option<&'a ThreadId>,
+    monitor: &'a Monitor,
+    width: usize,
+}
+
+impl<'a> LocalRoute<'a> {
+    fn shared(&self) -> Shared<'a> {
+        Shared {
+            inbox: self.inbox,
+            watches: self.watches,
+            schedule: self.schedule,
+            display: self.display,
+            store: self.store,
+            thread: self.thread,
+            monitor: self.monitor,
+            width: (self.columns)(),
+        }
+    }
+}
+
+pub(crate) struct TypedCommand<'a> {
+    pub(crate) monitor: &'a Monitor,
+    pub(crate) store: &'a Path,
+    pub(crate) thread: Option<&'a ThreadId>,
+    pub(crate) width: u16,
+    pub(crate) line: &'a str,
+}
+
+pub(crate) fn run_typed(
+    route: Route,
+    typed: &TypedCommand,
+    out: &mut dyn Write,
+    refresh: impl Fn(),
+) -> io::Result<Option<String>> {
+    let highlighter = Highlighter::new();
+    let config = ThemeConfig::from_config_and_env();
+    let theme = MarkdownTheme::from_config(Some(&config));
+    let render = RenderContext::new(&highlighter, true)
+        .with_viewport(Viewport::fixed(typed.width, UNUSED_ROWS));
+    let display = Display {
+        ctx: RenderContext {
+            images: None,
+            ..render
+        },
+        theme: &theme,
+        color: true,
+        ui: *config.ui(),
+    };
+    let shared = Shared {
+        inbox: &typed.monitor.inbox,
+        watches: &typed.monitor.watches,
+        schedule: &typed.monitor.schedule,
+        display: &display,
+        store: typed.store,
+        thread: typed.thread,
+        monitor: typed.monitor,
+        width: usize::from(typed.width),
+    };
+    run_shared(route, &shared, out, refresh, |other, out| {
+        run_read(other, &shared, out)
+    })
+    .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", typed.line.trim())))
 }
 
 pub fn run_local(
@@ -64,6 +138,18 @@ pub fn run_local(
     ctx: &LocalRoute,
     out: &mut dyn Write,
     refresh: impl Fn(),
+) -> io::Result<Option<String>> {
+    run_shared(route, &ctx.shared(), out, refresh, |other, out| {
+        run_shown(other, ctx, out)
+    })
+}
+
+fn run_shared(
+    route: Route,
+    ctx: &Shared,
+    out: &mut dyn Write,
+    refresh: impl Fn(),
+    shown: impl FnOnce(Route, &mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Option<String>> {
     let output = match route {
         Route::DropInbox(id) => inbox::drop_report(&ctx.monitor.scheduled_reports, ctx.inbox, id)?,
@@ -75,7 +161,7 @@ pub fn run_local(
         Route::ThreadOp { op, .. } => run_thread(op, ctx),
         Route::Stage(command) => run_stage(command, ctx),
         other => {
-            run_shown(other, ctx, out)?;
+            shown(other, out)?;
             return Ok(None);
         }
     };
@@ -84,7 +170,7 @@ pub fn run_local(
     Ok(Some(output))
 }
 
-fn run_stage(command: StageCommand, ctx: &LocalRoute) -> String {
+fn run_stage(command: StageCommand, ctx: &Shared) -> String {
     let store = Store::new(ctx.store.to_path_buf());
     let label = ctx.thread.map(|id| {
         ralph_server::chat::fork::read_meta(ctx.store)
@@ -99,7 +185,7 @@ fn run_stage(command: StageCommand, ctx: &LocalRoute) -> String {
             stage::view(&store, &ctx.monitor.status(), label.as_ref()).map(|view| {
                 stage_shown(
                     view,
-                    (ctx.columns)(),
+                    ctx.width,
                     &ctx.display.theme.palette,
                     ctx.display.color,
                 )
@@ -128,13 +214,13 @@ pub(super) fn stage_shown(
     )
 }
 
-fn run_thread(op: Result<ThreadOp, String>, ctx: &LocalRoute) -> String {
+fn run_thread(op: Result<ThreadOp, String>, ctx: &Shared) -> String {
     let main = thread::config_root(ctx.store);
     let env = ThreadEnv {
         store_dir: ctx.store,
         in_thread: ctx.thread.is_some(),
         mid_turn: true,
-        width: (ctx.columns)(),
+        width: ctx.width,
         display: Some(ctx.display),
         notice: &|_| {},
         curate: &|prompt, curator| crate::run_curator(prompt, curator),
@@ -159,11 +245,31 @@ pub(super) fn history_call(
         .call(call, source)
 }
 
+fn run_read(route: Route, ctx: &Shared, out: &mut dyn Write) -> io::Result<()> {
+    match route {
+        Route::ListInbox => inbox::list(ctx.inbox, out),
+        Route::PeekInbox(id) => inbox::peek(ctx.inbox, id, ctx.display, ctx.width, out),
+        Route::InboxUsage => inbox::usage(out),
+        Route::History(call) => {
+            let text = history_call(ctx.store, &call, CallSource::Slash)
+                .map_or_else(|e| e, |answer| answer.text);
+            writeln!(out, "{text}")
+        }
+        Route::HistoryRefused { tool, message } => {
+            history_log::record_refusal(ctx.store, tool, &message, CallSource::Slash);
+            writeln!(out, "{message}")
+        }
+        _ => Err(io::Error::other("ralph serve has no code to run it")),
+    }
+}
+
 fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<()> {
     match route {
-        Route::ListInbox => inbox::list(ctx.inbox, out)?,
-        Route::PeekInbox(id) => inbox::peek(ctx.inbox, id, ctx.display, (ctx.columns)(), out)?,
-        Route::InboxUsage => inbox::usage(out)?,
+        read @ (Route::ListInbox
+        | Route::PeekInbox(_)
+        | Route::InboxUsage
+        | Route::History(_)
+        | Route::HistoryRefused { .. }) => run_read(read, &ctx.shared(), out)?,
         Route::Diff(DiffArgs::Target(target)) => diff::run(
             &DiffContext {
                 changes: ctx.changes,
@@ -200,15 +306,6 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         Route::Config => config::print(ctx.config, out)?,
         Route::View(args) => view::run(&args, ctx.display, ctx.view_host),
         Route::Rerender(n) => rerender::run(&n, ctx.store, ctx.reply_display, ctx.resize),
-        Route::History(call) => {
-            let text = history_call(ctx.store, &call, CallSource::Slash)
-                .map_or_else(|e| e, |answer| answer.text);
-            writeln!(out, "{text}")?
-        }
-        Route::HistoryRefused { tool, message } => {
-            history_log::record_refusal(ctx.store, tool, &message, CallSource::Slash);
-            writeln!(out, "{message}")?
-        }
         Route::Switch {
             parsed: Err(usage), ..
         }
@@ -531,6 +628,30 @@ mod tests {
     #[test]
     fn the_config_view_goes_to_the_writer_it_is_given() {
         assert!(written("/config").contains("Merged config"));
+    }
+
+    #[test]
+    fn a_served_command_with_no_code_to_run_it_is_an_error_that_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = Vec::new();
+        let ran = with_ctx(
+            dir.path(),
+            || 80,
+            |ctx| {
+                let typed = TypedCommand {
+                    monitor: ctx.monitor,
+                    store: ctx.store,
+                    thread: None,
+                    width: 80,
+                    line: "/help",
+                };
+                run_typed(Route::Help, &typed, &mut out, || {})
+            },
+        );
+        assert_eq!(
+            ran.map_err(|error| error.to_string()),
+            Err("/help: ralph serve has no code to run it".to_string())
+        );
     }
 
     fn recall() -> MemoryCall {

@@ -3,10 +3,15 @@
     reason = "helpers outside #[test] fns fail the test by panicking"
 )]
 
+use ralph_core::worker::{Report, INBOX_DIR};
+use ralph_server::chat::serve_proto::VERSION;
+use ralph_server::worker_mcp::Inbox;
+use serde_json::{json, Value};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -23,12 +28,13 @@ printf '%s\n' "$*" >> "$D/calls.log"
 case " $* " in *" --version "*) printf '%s\n' "2.1.0 (Claude Code)"; exit 0;; esac
 case " $* " in
   *"--input-format stream-json"*) ;;
-  *) cat >/dev/null; printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0}'; exit 0;;
+  *) cat >/dev/null; printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"ok #t1:0"}]}}' '{"type":"result","subtype":"success","is_error":false,"result":"ok #t1:0","total_cost_usd":0}'; exit 0;;
 esac
 while IFS= read -r line; do
   case "$line" in
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$D/turns.log"
+      case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
       printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q"}]}}'
       printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}';;
   esac
@@ -288,6 +294,59 @@ impl Fixture {
         self.screen(&output)
     }
 
+    fn frame(&self, body: Value) -> Value {
+        self.frames(&[body]).remove(0)
+    }
+
+    fn frames(&self, bodies: &[Value]) -> Vec<Value> {
+        let stream = UnixStream::connect(&self.socket).expect("connect");
+        stream.set_read_timeout(Some(DEADLINE)).expect("timeout");
+        let mut replies = BufReader::new(stream.try_clone().expect("stream"));
+        let mut reply = |id: u64, body: &Value| {
+            let frame = json!({"v": VERSION, "id": id, "body": body});
+            writeln!(&stream, "{frame}").expect("write frame");
+            loop {
+                let mut line = String::new();
+                replies.read_line(&mut line).expect("read frame");
+                let got: Value = serde_json::from_str(&line).expect("frame");
+                if got["id"] == id {
+                    return got["body"].clone();
+                }
+            }
+        };
+        reply(1, &json!({"type": "hello", "proto": VERSION}));
+        (2..)
+            .zip(bodies)
+            .map(|(id, body)| reply(id, body))
+            .collect()
+    }
+
+    fn talk_in_a_thread(&mut self) {
+        self.client(&[
+            ("/thread open auth --new", "thread auth is open"),
+            ("/thread switch auth", "attached to"),
+            ("talk about auth", REPLY),
+        ]);
+    }
+
+    fn report(&self, store: &Path, worker: &str, text: &str) {
+        let report: Report = serde_json::from_value(json!({
+            "worker": worker, "at": "2026-01-01T00:00:00Z", "status": "done", "text": text
+        }))
+        .expect("report");
+        Inbox::new(store.join(INBOX_DIR))
+            .post(&report, 1)
+            .expect("post report");
+    }
+
+    fn merged(&self) -> bool {
+        let meta = threads(self)
+            .iter()
+            .map(|id| self.read(&format!("store/threads/{id}/thread.json")))
+            .collect::<String>();
+        meta.contains("\"merged\":{") || meta.contains("\"merged\": {")
+    }
+
     fn screen(&self, output: &Output) -> String {
         self.screen_from(output, 0)
     }
@@ -331,6 +390,7 @@ fn threads(fixture: &Fixture) -> Vec<String> {
     fs::read_dir(fixture.store().join("threads"))
         .map(|rows| {
             rows.filter_map(Result::ok)
+                .filter(|row| row.path().is_dir())
                 .map(|row| row.file_name().to_string_lossy().into_owned())
                 .collect()
         })
@@ -407,4 +467,170 @@ fn serve_removes_its_socket_directory_on_shutdown() {
     fixture.wait_for("the socket directory to go", |_| {
         (!dir.exists()).then_some(())
     });
+}
+
+#[test]
+fn a_drop_request_without_the_persons_yes_is_refused_by_serve() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("/thread open auth --new", "thread auth is open")]);
+    let before = threads(&fixture);
+    let reply = fixture.frame(json!({
+        "type": "thread", "op": "drop", "name": "auth", "consent": "No"
+    }));
+    assert_eq!(reply["type"], "error", "{reply}");
+    assert_eq!(threads(&fixture), before);
+    assert_eq!(before.len(), 1);
+}
+
+#[test]
+fn a_merge_request_without_the_persons_yes_is_refused_by_serve() {
+    let mut fixture = Fixture::start();
+    fixture.talk_in_a_thread();
+    let reply = fixture.frame(json!({
+        "type": "thread", "op": "merge", "name": "auth", "view": false, "consent": "No"
+    }));
+    assert_eq!(reply["type"], "error", "{reply}");
+    assert!(!fixture.merged());
+}
+
+#[test]
+fn a_merge_preview_needs_no_yes() {
+    let mut fixture = Fixture::start();
+    fixture.talk_in_a_thread();
+    let reply = fixture.frame(json!({
+        "type": "thread", "op": "merge", "name": "auth", "view": true, "consent": "No"
+    }));
+    assert_eq!(reply["type"], "done", "{reply}");
+}
+
+#[test]
+fn a_drop_answered_yes_removes_the_thread() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("/thread open auth --new", "thread auth is open")]);
+    assert_eq!(threads(&fixture).len(), 1, "{}", dump(fixture.root()));
+    fixture.client(&[("/thread drop auth", "[y/n]"), ("y", "dropped")]);
+    assert_eq!(threads(&fixture), Vec::<String>::new());
+}
+
+#[test]
+fn a_merge_answered_yes_merges_the_thread() {
+    let mut fixture = Fixture::start();
+    fixture.talk_in_a_thread();
+    fixture.client(&[("/thread merge auth", "[y/n]"), ("y", "in main's log")]);
+    assert!(fixture.merged(), "{}", dump(fixture.root()));
+}
+
+fn typed(thread: Option<&str>, line: &str) -> Value {
+    json!({"type": "command", "thread": thread, "line": line, "width": 80})
+}
+
+#[test]
+fn inbox_list_over_connect_shows_the_attached_sessions_reports() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("/thread open auth --new", "thread auth is open")]);
+    let id = threads(&fixture).remove(0);
+    fixture.report(&fixture.store(), "main-worker", "for main");
+    let side = fixture.store().join("threads").join(id);
+    fixture.report(&side, "side-worker", "for auth");
+    for (thread, own, other) in [
+        (None, "main-worker", "side-worker"),
+        (Some("auth"), "side-worker", "main-worker"),
+    ] {
+        let reply = fixture.frame(typed(thread, "/inbox list"));
+        let text = reply["text"].as_str().unwrap_or_default();
+        assert!(text.contains(own), "{thread:?} {reply}");
+        assert!(!text.contains(other), "{thread:?} {reply}");
+    }
+    let listed = fixture.frame(typed(None, "/thread ls"));
+    let text = listed["text"].as_str().unwrap_or_default();
+    assert!(text.contains("auth"), "{listed}");
+}
+
+#[test]
+fn stage_add_over_connect_is_written_to_memory() {
+    let mut fixture = Fixture::start();
+    let before = fixture.read("turns.log");
+    fixture.frame(typed(None, "/stage add owed call the bank"));
+    let memory = walk(&fixture.store());
+    assert!(
+        memory.contains("/stage add owed call the bank\\nResult: "),
+        "{memory}"
+    );
+    let output = fixture.client(&[
+        ("/stage add owed pay the rent", "s2 added"),
+        ("/stage", "pay the rent"),
+    ]);
+    assert!(output.contains("call the bank"), "{output}");
+    assert_eq!(fixture.read("turns.log"), before);
+}
+
+fn walk(dir: &Path) -> String {
+    fs::read_dir(dir)
+        .map(|rows| {
+            rows.filter_map(Result::ok)
+                .map(|row| match row.path().is_dir() {
+                    true => walk(&row.path()),
+                    false => fs::read_to_string(row.path()).unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_command_that_needs_the_terminal_is_refused_by_serve() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("/thread open auth --new", "thread auth is open")]);
+    for line in [
+        "/config",
+        "/view x.md",
+        "/nudge w1",
+        "hello",
+        "/thread drop auth",
+    ] {
+        let reply = fixture.frame(typed(None, line));
+        let refusal = format!("{line} is not served over --connect");
+        assert_eq!(
+            reply,
+            json!({"type": "error", "message": refusal}),
+            "{line}"
+        );
+    }
+    assert_eq!(threads(&fixture).len(), 1);
+    assert_eq!(fixture.read("turns.log"), "");
+}
+
+#[test]
+fn an_oversize_command_reply_is_an_error_and_keeps_the_connection() {
+    let fixture = Fixture::start();
+    fixture.report(&fixture.store(), "big-worker", &"word ".repeat(300_000));
+    let peek = typed(None, "/inbox peek 1");
+    let replies = fixture.frames(&[peek, typed(None, "/inbox list")]);
+    assert_eq!(replies[0]["type"], "error", "{}", replies[0]);
+    assert_eq!(replies[1]["type"], "screen", "{}", replies[1]);
+}
+
+#[test]
+fn a_command_that_needs_the_busy_slot_does_not_run_during_a_turn() {
+    let fixture = Fixture::start();
+    let add = typed(None, "/stage add owed call the bank");
+    let (refused, memory) = std::thread::scope(|scope| {
+        let turn = json!({"type": "send", "thread": null, "text": "HOLDTURN"});
+        let turn = scope.spawn(|| fixture.frame(turn));
+        fixture.wait_for("the turn to start", |f| {
+            f.read("turns.log").contains("HOLDTURN").then_some(())
+        });
+        let seen = (fixture.frame(add.clone()), walk(&fixture.store()));
+        fs::write(fixture.root().join("release"), "").expect("release");
+        turn.join().expect("turn");
+        seen
+    });
+    assert!(!memory.contains("call the bank"), "{memory}");
+    assert_eq!(refused, json!({"type": "error", "message": "main is busy"}));
+    let added = fixture.wait_for("the turn to end", |f| {
+        let reply = f.frame(add.clone());
+        (reply["type"] == "screen").then_some(reply)
+    });
+    let text = added["text"].as_str().unwrap_or_default();
+    assert!(text.contains("s1 added"), "{added}");
 }

@@ -1,0 +1,80 @@
+use crate::chat_send_it::SendItCommand;
+use crate::chat_stage::StageCommand;
+use crate::chat_status::Route;
+use crate::chat_thread_cmd::ThreadOp;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runs {
+    Command,
+    OwnFrame,
+    Turn,
+    Client,
+    Refused,
+}
+
+pub fn not_served(line: &str) -> String {
+    format!("{} is not served over --connect", line.trim())
+}
+
+pub fn runs(route: &Route) -> Runs {
+    match route {
+        Route::ListInbox
+        | Route::PeekInbox(_)
+        | Route::DropInbox(_)
+        | Route::InboxUsage
+        | Route::Watch(_)
+        | Route::Schedule(_)
+        | Route::History(_)
+        | Route::HistoryRefused { .. } => Runs::Command,
+        Route::Stage(command) => match command {
+            StageCommand::Add(_) | StageCommand::Done(_) | StageCommand::Edit { .. } => {
+                Runs::Command
+            }
+            StageCommand::Show | StageCommand::Raw => Runs::OwnFrame,
+            StageCommand::Usage => Runs::Client,
+        },
+        Route::ThreadOp { op, .. } => match op {
+            Ok(ThreadOp::Ls) => Runs::Command,
+            Ok(
+                ThreadOp::Open(_)
+                | ThreadOp::Pull(_)
+                | ThreadOp::Park(_)
+                | ThreadOp::Revive(_)
+                | ThreadOp::Drop(_)
+                | ThreadOp::Merge { .. },
+            ) => Runs::OwnFrame,
+            Err(_) => Runs::Client,
+        },
+        Route::Switch { parsed: Ok(_), .. }
+        | Route::CloseThread { parsed: Ok(_), .. }
+        | Route::Answer(Ok(_)) => Runs::OwnFrame,
+        Route::SendIt(command) => match command {
+            SendItCommand::Usage
+            | SendItCommand::Status
+            | SendItCommand::Off
+            | SendItCommand::Save { .. }
+            | SendItCommand::Templates => Runs::OwnFrame,
+            SendItCommand::Propose(_) | SendItCommand::Edit | SendItCommand::Go => Runs::Turn,
+        },
+        Route::Send(_) => Runs::Turn,
+        Route::Switch { parsed: Err(_), .. }
+        | Route::CloseThread { parsed: Err(_), .. }
+        | Route::Answer(Err(_))
+        | Route::Ignore => Runs::Client,
+        Route::Shell(_)
+        | Route::ReadInbox(_)
+        | Route::Diff(_)
+        | Route::Workers(_)
+        | Route::WorkerCosts(_)
+        | Route::Hold(_)
+        | Route::Nudge(_)
+        | Route::Direct(_)
+        | Route::View(_)
+        | Route::Rerender(_)
+        | Route::Help
+        | Route::Config => Runs::Refused,
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,5 +1,6 @@
 use super::super::idle::lock;
 use super::super::tests::pair_session;
+use super::super::Loss;
 use super::*;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_thread::ThreadRef;
@@ -120,7 +121,13 @@ fn sends_only_on_yes(line: &str, cmd: ThreadCmd) {
 #[test]
 fn drop_over_connect_sends_nothing_until_the_person_says_yes() {
     for line in ["/thread drop fix", "  /thread  drop  \"fix\" "] {
-        sends_only_on_yes(line, ThreadCmd::Drop { name: fix() });
+        sends_only_on_yes(
+            line,
+            ThreadCmd::Drop {
+                name: fix(),
+                consent: Consent::Yes,
+            },
+        );
     }
 }
 
@@ -129,6 +136,7 @@ fn merge_over_connect_sends_nothing_until_the_person_says_yes() {
     let merge = ThreadCmd::Merge {
         name: fix(),
         view: false,
+        consent: Consent::Yes,
     };
     sends_only_on_yes("/thread merge fix", merge);
 }
@@ -157,6 +165,7 @@ fn a_merge_preview_asks_nothing() {
         let preview = ThreadCmd::Merge {
             name: fix(),
             view: true,
+            consent: Consent::No,
         };
         assert_eq!(typed.asked, Vec::<String>::new(), "{line}");
         assert_eq!(typed.sent, [ClientMsg::Thread(preview)], "{line}");
@@ -203,6 +212,89 @@ fn the_question_says_what_a_yes_does() {
 #[test]
 fn a_refused_line_is_named_in_the_refusal() {
     assert_eq!(not_served(" !ls\n"), "!ls is not served over --connect");
+}
+
+const COMMANDS: [&str; 12] = [
+    "/thread ls",
+    "/stage add owed x",
+    "/stage done s1",
+    "/stage edit s1 y",
+    "/inbox list",
+    "/inbox drop 1",
+    "/inbox bogus words",
+    "/watch stop w1",
+    "/schedule cancel t1",
+    "/read #1",
+    "/rules",
+    "/rules bogus",
+];
+
+#[test]
+fn a_command_over_connect_is_sent_as_typed_for_the_attached_thread() {
+    for line in COMMANDS {
+        let (session, server) = pair_session(Duration::from_millis(20));
+        *session.attached.borrow_mut() = Some(fix());
+        let typed = typed_on((session, server), &[], line, None);
+        let [ClientMsg::Command {
+            thread, line: sent, ..
+        }] = &typed.sent[..]
+        else {
+            panic!("{line} sent {:?}", typed.sent);
+        };
+        assert_eq!((thread, sent.as_str()), (&Some(fix()), line));
+    }
+}
+
+#[test]
+fn a_command_typed_for_a_lost_thread_is_not_sent() {
+    let side = ThreadRef::parse("side").unwrap();
+    for line in COMMANDS {
+        assert_eq!(
+            typed_after_a_fallback(line).sent,
+            [
+                ClientMsg::Thread(ThreadCmd::Switch { name: side.clone() }),
+                ClientMsg::Thread(ThreadCmd::Main),
+            ],
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_command_whose_connection_drops_is_never_sent_again() {
+    let before_the_write = |line| {
+        let (session, server) = pair_session(Duration::from_millis(20));
+        drop(server);
+        handle_line(
+            &session,
+            line,
+            &mut Person {
+                says: None,
+                asked: Vec::new(),
+            },
+        )
+    };
+    let after_the_write = |line| {
+        let (session, server) = pair_session(Duration::from_millis(20));
+        server.shutdown(Shutdown::Write).unwrap();
+        handle_line(
+            &session,
+            line,
+            &mut Person {
+                says: None,
+                asked: Vec::new(),
+            },
+        )
+    };
+    for ended in [
+        before_the_write("/stage add owed x"),
+        after_the_write("/stage add owed x"),
+    ] {
+        let loss = ended
+            .err()
+            .and_then(|error| error.downcast_ref::<Loss>().copied());
+        assert!(matches!(loss, Some(Loss::Unanswered)), "{loss:?}");
+    }
 }
 
 #[derive(Clone, Default)]

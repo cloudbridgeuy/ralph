@@ -1,4 +1,3 @@
-use super::handle::not_served;
 use super::RemoteSession;
 use crate::chat::prompt::screen_columns;
 use crate::chat::route::stage_shown;
@@ -8,21 +7,14 @@ use ralph_core::chat_stage::{StageCommand, STAGE_USAGE};
 use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, StageForm, StageReply};
 use std::error::Error;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum StageAsk {
-    Frame(StageForm),
-    Usage,
-    NotServed,
-}
-
-pub(super) fn stage_ask(command: &StageCommand) -> StageAsk {
+pub(super) fn stage_ask(command: &StageCommand) -> Option<StageForm> {
     match command {
-        StageCommand::Show => StageAsk::Frame(StageForm::View),
-        StageCommand::Raw => StageAsk::Frame(StageForm::Raw),
-        StageCommand::Usage => StageAsk::Usage,
-        StageCommand::Add(_) | StageCommand::Done(_) | StageCommand::Edit { .. } => {
-            StageAsk::NotServed
-        }
+        StageCommand::Show => Some(StageForm::View),
+        StageCommand::Raw => Some(StageForm::Raw),
+        StageCommand::Usage
+        | StageCommand::Add(_)
+        | StageCommand::Done(_)
+        | StageCommand::Edit { .. } => None,
     }
 }
 
@@ -52,14 +44,11 @@ impl RemoteSession {
     pub(super) fn stage(
         &self,
         command: &StageCommand,
-        line: &str,
         width: usize,
         paint: &Paint,
     ) -> Result<Option<String>, Box<dyn Error>> {
-        let form = match stage_ask(command) {
-            StageAsk::Frame(form) => form,
-            StageAsk::Usage => return Ok(Some(STAGE_USAGE.to_string())),
-            StageAsk::NotServed => return Ok(Some(not_served(line))),
+        let Some(form) = stage_ask(command) else {
+            return Ok(Some(STAGE_USAGE.to_string()));
         };
         let thread = self.attached.borrow().clone();
         let Some(reply) = self.ask(&ClientMsg::Stage { thread, form })? else {
@@ -76,10 +65,9 @@ impl RemoteSession {
 pub(super) fn run(
     remote: &RemoteSession,
     command: &StageCommand,
-    line: &str,
 ) -> Result<Option<String>, Box<dyn Error>> {
     let paint = Paint::detect(remote.stdout_is_tty);
-    remote.stage(command, line, screen_columns(), &paint)
+    remote.stage(command, screen_columns(), &paint)
 }
 
 #[cfg(test)]

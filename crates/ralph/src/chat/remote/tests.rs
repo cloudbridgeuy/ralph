@@ -522,7 +522,7 @@ fn route(line: &str) -> Route {
 }
 
 fn request(line: &str) -> Option<Result<ThreadCmd, String>> {
-    thread_request(&route(line))
+    thread_request(&route(line), Consent::No)
 }
 
 #[test]
@@ -553,12 +553,19 @@ fn thread_lines_map_to_frames() {
             "/thread revive fix",
             ThreadCmd::Revive { name: name("fix") },
         ),
-        ("/thread drop fix", ThreadCmd::Drop { name: name("fix") }),
+        (
+            "/thread drop fix",
+            ThreadCmd::Drop {
+                name: name("fix"),
+                consent: Consent::No,
+            },
+        ),
         (
             "/thread merge fix --view",
             ThreadCmd::Merge {
                 name: name("fix"),
                 view: true,
+                consent: Consent::No,
             },
         ),
         (
@@ -577,8 +584,8 @@ fn thread_lines_map_to_frames() {
 }
 
 #[test]
-fn ls_and_bad_thread_lines_are_refused_and_other_lines_are_not_threads() {
-    assert!(matches!(request("/thread ls"), Some(Err(_))));
+fn bad_thread_lines_are_refused_and_ls_and_other_lines_have_no_thread_frame() {
+    assert_eq!(request("/thread ls"), None);
     assert!(matches!(request("/thread switch"), Some(Err(_))));
     assert_eq!(request("hello"), None);
 }

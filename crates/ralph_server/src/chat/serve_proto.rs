@@ -22,7 +22,7 @@ mod stage;
 
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -45,10 +45,12 @@ pub enum ThreadCmd {
     },
     Drop {
         name: ThreadRef,
+        consent: Consent,
     },
     Merge {
         name: ThreadRef,
         view: bool,
+        consent: Consent,
     },
     Open {
         name: ThreadRef,
@@ -74,7 +76,7 @@ pub enum ThreadCmd {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadRequest {
-    Op(ThreadOp),
+    Op(ThreadOp, Consent),
     Attach(SwitchRequest),
     Close(ThreadRef, Option<AutoMode>),
     Settle(ThreadRef, CloseId, Consent),
@@ -83,22 +85,29 @@ pub enum ThreadRequest {
 impl ThreadCmd {
     pub fn into_request(self) -> ThreadRequest {
         match self {
-            ThreadCmd::Pull { name } => ThreadRequest::Op(ThreadOp::Pull(name)),
-            ThreadCmd::Park { name } => ThreadRequest::Op(ThreadOp::Park(name)),
-            ThreadCmd::Revive { name } => ThreadRequest::Op(ThreadOp::Revive(name)),
-            ThreadCmd::Drop { name } => ThreadRequest::Op(ThreadOp::Drop(name)),
-            ThreadCmd::Merge { name, view } => ThreadRequest::Op(ThreadOp::Merge { name, view }),
+            ThreadCmd::Pull { name } => ThreadRequest::Op(ThreadOp::Pull(name), Consent::No),
+            ThreadCmd::Park { name } => ThreadRequest::Op(ThreadOp::Park(name), Consent::No),
+            ThreadCmd::Revive { name } => ThreadRequest::Op(ThreadOp::Revive(name), Consent::No),
+            ThreadCmd::Drop { name, consent } => ThreadRequest::Op(ThreadOp::Drop(name), consent),
+            ThreadCmd::Merge {
+                name,
+                view,
+                consent,
+            } => ThreadRequest::Op(ThreadOp::Merge { name, view }, consent),
             ThreadCmd::Open {
                 name,
                 new,
                 model,
                 auto,
-            } => ThreadRequest::Op(ThreadOp::Open(OpenOpts {
-                name,
-                new,
-                auto,
-                model,
-            })),
+            } => ThreadRequest::Op(
+                ThreadOp::Open(OpenOpts {
+                    name,
+                    new,
+                    auto,
+                    model,
+                }),
+                Consent::No,
+            ),
             ThreadCmd::Switch { name } => ThreadRequest::Attach(SwitchRequest::Thread(name)),
             ThreadCmd::Main => ThreadRequest::Attach(SwitchRequest::Main),
             ThreadCmd::Close { name, auto } => ThreadRequest::Close(name, auto),
@@ -142,6 +151,11 @@ pub enum ClientMsg {
     Stage {
         thread: Option<ThreadRef>,
         form: StageForm,
+    },
+    Command {
+        thread: Option<ThreadRef>,
+        line: String,
+        width: u16,
     },
     Standing,
 }

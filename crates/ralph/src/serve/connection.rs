@@ -3,6 +3,7 @@ use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
+use super::command::command;
 use super::held::{held_reach, reply_then, reshow};
 use super::open::{attach, open_thread, OpenSession};
 use super::send_it::{run, Shown};
@@ -58,7 +59,12 @@ pub(super) enum Action {
         command: SendItCommand,
         width: usize,
     },
-    Thread(ThreadOp),
+    Command {
+        thread: Option<ThreadRef>,
+        line: String,
+        width: u16,
+    },
+    Thread(ThreadOp, Consent),
     Close {
         name: ThreadRef,
         auto: Option<AutoMode>,
@@ -183,7 +189,19 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::Thread(op) => thread(host, op),
+            Action::Command {
+                thread,
+                line,
+                width,
+            } => match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                Ok(key) => {
+                    let (reply, effects) = command(host, &key, &line, width);
+                    after = effects;
+                    reply
+                }
+                Err(message) => ServerMsg::Error { message },
+            },
+            Action::Thread(op, consent) => thread(host, op, consent),
             Action::Close { name, auto } => match resolve_thread(&host.store_dir, &name) {
                 Ok(name) => {
                     let (reply, effects) = close_thread(host, &name, auto);
@@ -369,7 +387,12 @@ fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -
     ServerMsg::Screen(Screen::text(ended).into())
 }
 
-fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
+fn thread(host: &Host, op: ThreadOp, consent: Consent) -> ServerMsg {
+    if needs_consent(&op) && consent == Consent::No {
+        return ServerMsg::Error {
+            message: "not confirmed: answer y at the question first".to_string(),
+        };
+    }
     let result = match op {
         ThreadOp::Open(opts) => open_thread(host, &opts),
         op => resolve_op(&host.store_dir, &op)
@@ -385,7 +408,7 @@ fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
                 drive(host, effects).map_err(|e| e.to_string())?;
                 Ok(op)
             })
-            .and_then(|op| run_thread_op(host, &op)),
+            .and_then(|op| run_thread_op(host, &op, consent)),
     };
     match result {
         Ok(message) => ServerMsg::Done { message },
@@ -393,7 +416,19 @@ fn thread(host: &Host, op: ThreadOp) -> ServerMsg {
     }
 }
 
-fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>) -> Result<String, String> {
+fn needs_consent(op: &ThreadOp) -> bool {
+    match op {
+        ThreadOp::Drop(_) | ThreadOp::Merge { view: false, .. } => true,
+        ThreadOp::Merge { view: true, .. }
+        | ThreadOp::Ls
+        | ThreadOp::Open(_)
+        | ThreadOp::Pull(_)
+        | ThreadOp::Park(_)
+        | ThreadOp::Revive(_) => false,
+    }
+}
+
+fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>, consent: Consent) -> Result<String, String> {
     let main = config_root(&host.store_dir);
     let notices = RefCell::new(Vec::new());
     let env = ThreadEnv {
@@ -412,7 +447,8 @@ fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>) -> Result<String, String>
         }
         _ => None,
     };
-    let message = run_thread(&ref_op, &env, &mut |_| Some(true), &|name| {
+    let mut confirmed = |_: &str| Some(consent == Consent::Yes);
+    let message = run_thread(&ref_op, &env, &mut confirmed, &|name| {
         thread_workers(&main, name)
     })?;
     if let Some((name, view, label)) = merge {
@@ -431,7 +467,7 @@ fn claim(
     step(supervisor, main, Input::Send(key.clone())).and_then(|effects| permit(&effects))
 }
 
-fn slot(
+pub(super) fn slot(
     host: &Host,
     key: &SessionKey,
     run: impl FnOnce(&SessionKey) -> Result<ServerMsg, String>,
@@ -493,7 +529,8 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Standing
             | Action::Stage { .. }
             | Action::SendIt { .. }
-            | Action::Thread(_)
+            | Action::Command { .. }
+            | Action::Thread(..)
             | Action::Close { .. }
             | Action::Settle { .. }
             | Action::Answer(_)
@@ -592,8 +629,17 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             command,
             width,
         },
+        Ok(ClientMsg::Command {
+            thread,
+            line,
+            width,
+        }) => Action::Command {
+            thread,
+            line,
+            width,
+        },
         Ok(ClientMsg::Thread(cmd)) => match cmd.into_request() {
-            ThreadRequest::Op(op) => Action::Thread(op),
+            ThreadRequest::Op(op, consent) => Action::Thread(op, consent),
             ThreadRequest::Attach(req) => Action::Attach(req),
             ThreadRequest::Close(name, auto) => Action::Close { name, auto },
             ThreadRequest::Settle(name, id, consent) => Action::Settle { name, id, consent },
