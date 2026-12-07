@@ -596,6 +596,17 @@ impl Painter {
     ///
     /// This state will be used to re-initialize the painter to re-use last prompt if possible.
     pub fn state_before_suspension(&self) -> PainterSuspendedState {
+        PainterSuspendedState {
+            // One DSR round-trip per suspension is cheap next to whatever the host
+            // is about to run, and it turns "might have scrolled" into a fact.
+            cursor: cursor_position_for_term(&self.stdout, self.term_is_dumb)
+                .ok()
+                .flatten(),
+            ..self.state_at_submit()
+        }
+    }
+
+    pub(crate) fn state_at_submit(&self) -> PainterSuspendedState {
         let start_row = self.prompt_start_row.last_known_row();
         let final_row = start_row + self.last_required_lines;
         PainterSuspendedState {
@@ -603,11 +614,7 @@ impl Painter {
             // `final_row` can overshoot the last visible row for a prompt at the very
             // bottom, so this is `>=` rather than an equality.
             was_flush_at_bottom: final_row >= self.screen_height().saturating_sub(1),
-            // One DSR round-trip per suspension is cheap next to whatever the host
-            // is about to run, and it turns "might have scrolled" into a fact.
-            cursor: cursor_position_for_term(&self.stdout, self.term_is_dumb)
-                .ok()
-                .flatten(),
+            cursor: None,
         }
     }
 
@@ -1531,6 +1538,12 @@ impl Painter {
                 .queue(RestorePosition)?;
         }
         self.print_crlf()
+    }
+
+    pub(crate) fn erase_prompt(&mut self) -> Result<()> {
+        self.footer.clear();
+        self.clear_from_anchor(self.prompt_start_row.last_known_row())?;
+        self.stdout.flush()
     }
 
     /// Prints an external message
@@ -2588,6 +2601,34 @@ mod tests {
             out.contains(&expected),
             "right prompt lost its color: {out:?}"
         );
+    }
+
+    #[rstest]
+    #[case::mid_screen(4, "abc\r\ndef", "\x1b[5;1H\x1b[J")]
+    #[case::pushed_up_by_the_draft(8, "a\r\nb\r\nc\r\nd", "\x1b[7;1H\x1b[J")]
+    #[case::taller_than_the_screen(4, &"a\r\n".repeat(30), "\x1b[1;2H\x1b[J\x1b[1;1H")]
+    fn erasing_the_prompt_clears_from_its_first_row(
+        #[case] row: u16,
+        #[case] draft: &str,
+        #[case] expected: &str,
+    ) {
+        let mut painter = Painter::new(W::capture());
+        painter.terminal_size = (20, 10);
+        painter.term_is_dumb = false;
+        painter.prompt_start_row.mark_verified(row);
+        painter
+            .repaint_buffer(
+                &TestPrompt,
+                &make_lines("> ", "", "", draft, ""),
+                PromptEditMode::Default,
+                None,
+                false,
+                &None,
+            )
+            .expect("repaint_buffer failed");
+        painter.stdout = W::capture();
+        painter.erase_prompt().unwrap();
+        assert_eq!(String::from_utf8_lossy(painter.stdout.captured()), expected);
     }
 
     // The stored right prompt is what the exit reprints, so a paint that stops

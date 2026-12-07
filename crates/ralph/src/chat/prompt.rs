@@ -49,11 +49,15 @@ pub(super) struct ChatPrompt {
 
 impl ChatPrompt {
     pub(super) fn dim(&self, line: &str) -> String {
-        if self.color {
-            format!("{DIM}{line}{RESET}\n")
-        } else {
-            format!("{line}\n")
-        }
+        dim_line(line, self.color)
+    }
+}
+
+pub(super) fn dim_line(line: &str, color: bool) -> String {
+    if color {
+        format!("{DIM}{line}{RESET}\n")
+    } else {
+        format!("{line}\n")
     }
 }
 

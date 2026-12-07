@@ -369,6 +369,7 @@ pub(super) fn build_queue_editor(mode: EditModeConfig, sent_style: SentStyle) ->
             sent_style,
         )))
         .with_submit_highlighter(Box::new(sent_style))
+        .with_suspend_on_submit(true)
         .use_bracketed_paste(true)
 }
 
