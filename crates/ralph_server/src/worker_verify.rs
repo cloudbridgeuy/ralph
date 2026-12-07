@@ -476,18 +476,16 @@ mod tests {
     }
 
     #[test]
-    fn claude_kinds_resolve_the_configured_model_like_spawn() {
-        for agent in [HarnessId::ClaudeTmux, HarnessId::Claude] {
-            let config = config_with(Some("claude-haiku-5-5"), None);
-            assert_eq!(
-                resolved_model(agent, &config),
-                (Some("claude-haiku-5-5".to_string()), None)
-            );
-            assert_eq!(
-                resolved_model(agent, &config_with(None, None)),
-                (None, None)
-            );
-        }
+    fn claude_resolves_the_configured_model_like_spawn() {
+        let config = config_with(Some("claude-haiku-5-5"), None);
+        assert_eq!(
+            resolved_model(HarnessId::Claude, &config),
+            (Some("claude-haiku-5-5".to_string()), None)
+        );
+        assert_eq!(
+            resolved_model(HarnessId::Claude, &config_with(None, None)),
+            (None, None)
+        );
     }
 
     #[test]
@@ -508,7 +506,7 @@ mod tests {
     #[test]
     fn a_bad_configured_model_warns_and_falls_back() {
         let (model, warning) =
-            resolved_model(HarnessId::ClaudeTmux, &config_with(Some("two words"), None));
+            resolved_model(HarnessId::Claude, &config_with(Some("two words"), None));
         assert_eq!(model, None);
         assert!(warning.is_some());
     }
@@ -526,7 +524,7 @@ mod tests {
         assert_eq!(model_label(HarnessId::Cursor, None), None);
         assert_eq!(model_label(HarnessId::Codex, Some("x")), None);
         assert_eq!(
-            model_label(HarnessId::ClaudeTmux, None).as_deref(),
+            model_label(HarnessId::Claude, None).as_deref(),
             Some("claude's default model")
         );
         assert_eq!(
