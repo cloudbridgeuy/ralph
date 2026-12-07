@@ -555,3 +555,29 @@ fn a_lost_connection_stops_the_spinner() {
         "the sink got no idle event"
     );
 }
+
+fn switch_to_fix() -> ClientMsg {
+    ClientMsg::Thread(ThreadCmd::Switch { name: fix() })
+}
+
+#[test]
+fn a_switch_asks_to_watch_the_thread() {
+    let watch = ClientMsg::Watch {
+        thread: None,
+        request: None,
+    };
+    assert_eq!(
+        typed("/thread switch fix", None).sent,
+        [switch_to_fix(), watch]
+    );
+}
+
+#[test]
+fn a_refused_switch_does_not_watch() {
+    let refused = ServerMsg::Error {
+        message: "no thread fix".into(),
+    };
+    let session = pair_session(Duration::from_secs(5));
+    let typed = typed_on(session, &[refused], "/thread switch fix", None);
+    assert_eq!(typed.sent, [switch_to_fix()]);
+}

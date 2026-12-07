@@ -470,6 +470,11 @@ struct RemoteSession {
     socket: PathBuf,
     stream: Arc<Mutex<Wire>>,
     next_id: Cell<u64>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read in the commit that watches turns")
+    )]
+    lost: Cell<Option<u64>>,
     turns: Cell<u64>,
     attached: RefCell<Option<ThreadRef>>,
     sink: Box<dyn TurnSink>,
@@ -505,7 +510,8 @@ impl RemoteSession {
         Self {
             socket: socket.to_path_buf(),
             stream: Arc::new(Mutex::new(wire)),
-            next_id: Cell::new(2),
+            next_id: Cell::new(watch::first_id()),
+            lost: Cell::default(),
             turns: Cell::new(0),
             attached: RefCell::new(None),
             sink,
@@ -865,6 +871,14 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
     }
 }
 
+fn arrive(remote: &RemoteSession) -> Result<Flow, Box<dyn Error>> {
+    let flow = settle(remote.status_line().map(print_or_exit))?;
+    if flow == Flow::Continue {
+        remote.report(&remote.first_catch_up(signal::is_terminated));
+    }
+    Ok(flow)
+}
+
 pub(super) fn run(
     socket: &Path,
     alert: AlertConfig,
@@ -881,11 +895,10 @@ pub(super) fn run(
         Dialed::Terminated => return Ok(Departure::Restart),
     };
     let remote = RemoteSession::greeted(socket, wire, Box::new(sink), alert, editor);
-    if settle(remote.status_line().map(print_or_exit))? == Flow::Exit {
+    if arrive(&remote)? == Flow::Exit {
         remote.end_session();
         return Ok(Departure::Restart);
     }
-    remote.report(&remote.first_catch_up(signal::is_terminated));
     let break_flag = Arc::new(AtomicBool::new(false));
     let _term_break = signal::arm_terminate(&break_flag);
     let printer = ExternalPrinter::new(super::PROMPT_ROWS);
@@ -941,3 +954,4 @@ mod redial;
 mod stage;
 #[cfg(test)]
 mod tests;
+mod watch;
