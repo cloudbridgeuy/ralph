@@ -7,6 +7,7 @@ mod command;
 mod connection;
 mod held;
 mod open;
+mod reopen;
 mod send_it;
 mod sink;
 
@@ -34,6 +35,7 @@ use ralph_server::config::{AppConfig, ChatSection};
 use ralph_server::warn::warn;
 use ralph_server::wire::store::default_runtime_root;
 use ralph_server::workers::canonical_store;
+use reopen::{reopen_threads, SessionDoor};
 use std::collections::VecDeque;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -82,6 +84,9 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let (supervisor, effects) = Supervisor::start();
     let host = Arc::new(Host::over(store_dir.clone(), supervisor));
     drive(&host, effects)?;
+    reopen_threads(&host, signal::is_terminated, &SessionDoor)
+        .iter()
+        .for_each(warn);
     let root = default_runtime_root()?;
     let path = serve_socket_path(&root, &StoreKey::of(&store_dir));
     let socket = ServeSocket::bind(&root, &path)?;
