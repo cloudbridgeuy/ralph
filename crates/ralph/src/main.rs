@@ -48,7 +48,7 @@ use ask::InvocationConfig;
 use clap::Parser;
 use cli::{
     AskArgs, ChatArgs, ChatMcpArgs, Cli, Commands, MermaidArgs, VerifyAgent, WorkerArgs,
-    WorkerCommand, WorkerMcpArgs, WorkerStopHookArgs,
+    WorkerCommand, WorkerMcpArgs,
 };
 use memory_pass::{execute_chat_nap, execute_chat_tag};
 pub(crate) use memory_pass::{run_curator, Curator};
@@ -104,7 +104,6 @@ fn main() -> ExitCode {
         Commands::ChatTag(args) => execute_chat_tag(args),
         Commands::Mermaid(args) => execute_mermaid(args),
         Commands::WorkerMcp(args) => execute_worker_mcp(args),
-        Commands::WorkerStopHook(args) => execute_worker_stop_hook(args),
         Commands::HookBridge(args) => hook_bridge::execute_hook_bridge(args),
     };
 
@@ -383,46 +382,6 @@ fn execute_worker_mcp(args: WorkerMcpArgs) -> Result<(), Box<dyn std::error::Err
         changes.as_ref(),
         stdin.lock(),
         stdout.lock(),
-    )?;
-    Ok(())
-}
-
-fn execute_worker_stop_hook(args: WorkerStopHookArgs) -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(store) = args.layer_store() {
-        ralph_server::config::set_store_layer(store);
-    }
-    let store = args.store.clone();
-    let usage_file = args.usage;
-    let usage = args.worker.zip(args.usage_seen).map(|(worker, seen)| {
-        ralph_server::worker_usage::UsageTarget {
-            worker,
-            seen,
-            store,
-            usage: usage_file.unwrap_or_else(ralph_server::chat::memory::usage_path),
-        }
-    });
-    let changes = args
-        .store
-        .zip(args.id)
-        .zip(args.worktree)
-        .map(|((store, id), worktree)| ralph_core::snapshot::WorkerSite {
-            store,
-            id,
-            worktree,
-        })
-        .as_ref()
-        .and_then(ralph_server::worker_changes::WorkerChanges::open);
-    ralph_server::worker_mcp::run_stop_hook(
-        &ralph_server::worker_mcp::StopHook {
-            reported: &args.reported,
-            unreported: &args.unreported,
-            activity: args.activity.as_deref(),
-            changes: changes.as_ref(),
-            usage: usage.as_ref(),
-            verify: args.verify_usage,
-        },
-        std::io::stdin().lock(),
-        std::io::stdout().lock(),
     )?;
     Ok(())
 }

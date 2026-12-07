@@ -146,9 +146,6 @@ from source) unless --force. Running chats and workers keep the old build until 
     WorkerMcp(WorkerMcpArgs),
 
     #[command(hide = true)]
-    WorkerStopHook(WorkerStopHookArgs),
-
-    #[command(hide = true)]
     HookBridge(HookBridgeArgs),
 }
 
@@ -765,53 +762,6 @@ pub struct WorkerMcpArgs {
 pub struct HookBridgeArgs {
     #[arg(long, value_name = "PATH")]
     pub socket: std::path::PathBuf,
-}
-
-#[derive(clap::Args, Debug)]
-pub struct WorkerStopHookArgs {
-    #[arg(long, value_name = "PATH")]
-    pub reported: std::path::PathBuf,
-
-    #[arg(long, value_name = "PATH")]
-    pub unreported: std::path::PathBuf,
-
-    #[arg(long, value_name = "PATH")]
-    pub activity: Option<std::path::PathBuf>,
-
-    #[arg(long, value_name = "WORKER", requires = "usage_seen")]
-    pub worker: Option<String>,
-
-    #[arg(long, value_name = "PATH", requires = "worker")]
-    pub usage_seen: Option<std::path::PathBuf>,
-
-    #[arg(
-        long,
-        value_name = "PATH",
-        requires = "usage_seen",
-        help = "Chat usage.jsonl the hook appends worker rows to"
-    )]
-    pub usage: Option<std::path::PathBuf>,
-
-    #[arg(long, requires = "usage_seen")]
-    pub verify_usage: bool,
-
-    #[arg(long, value_name = "DIR", requires_all = ["id", "worktree"])]
-    pub store: Option<std::path::PathBuf>,
-
-    #[arg(long, value_name = "DIR", requires = "store")]
-    pub config_store: Option<std::path::PathBuf>,
-
-    #[arg(long, value_name = "WORKER")]
-    pub id: Option<String>,
-
-    #[arg(long, value_name = "DIR")]
-    pub worktree: Option<std::path::PathBuf>,
-}
-
-impl WorkerStopHookArgs {
-    pub fn layer_store(&self) -> Option<&std::path::Path> {
-        self.config_store.as_deref().or(self.store.as_deref())
-    }
 }
 
 #[derive(clap::Args, Debug)]
