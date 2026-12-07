@@ -512,6 +512,19 @@ mod tests {
     }
 
     #[test]
+    fn go_forgets_a_refusal_an_earlier_run_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let send_it = proposed(dir.path());
+        running(&send_it);
+        send_it.refuse("watch".to_string());
+        let active = running(&send_it);
+        assert_eq!(
+            tick_after(&send_it, &active, &replied()).next,
+            Next::Check("cargo xtask lint".to_string())
+        );
+    }
+
+    #[test]
     fn a_served_step_may_use_a_command_its_plan_lists() {
         let dir = tempfile::tempdir().unwrap();
         let send_it = proposed_to_watch(dir.path());
