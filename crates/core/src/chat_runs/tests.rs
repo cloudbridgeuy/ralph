@@ -41,6 +41,11 @@ fn every_route_says_where_it_runs() {
         "/search x",
         "/rules",
         "/rules bogus",
+        "/workers",
+        "/workers w1",
+        "/workers costs",
+        "@w1 hi",
+        "/config",
     ];
     let own_frame = [
         "/stage",
@@ -77,17 +82,12 @@ fn every_route_says_where_it_runs() {
         "/inbox next",
         "/diff",
         "/diff main",
-        "/workers",
-        "/workers w1",
-        "/workers costs",
         "/hold",
         "/nudge",
         "/nudge w1",
-        "@w1 hi",
         "/view x.md",
         "/rerender",
         "/help",
-        "/config",
     ];
     assert_eq!(misplaced(&command, Runs::Command), []);
     assert_eq!(misplaced(&own_frame, Runs::OwnFrame), []);

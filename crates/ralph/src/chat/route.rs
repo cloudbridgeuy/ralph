@@ -609,16 +609,20 @@ mod tests {
         assert!(String::from_utf8(out).unwrap().contains("hermetic-model-7"));
     }
 
+    fn worker_with_a_long_status(dir: &Path) {
+        let owner = ralph_core::worker::HandoffFiles::opencode(dir, "GUZ-1").owner;
+        ralph_server::cursor_owner::write_file(&owner, "").unwrap();
+        let status = ralph_core::worker::status_path(dir, "GUZ-1");
+        std::fs::create_dir_all(status.parent().unwrap()).unwrap();
+        let words = "reading the tests and the fixtures before the change ".repeat(4);
+        std::fs::write(status, format!("2026-01-01T00:55:00Z\n{words}\n")).unwrap();
+    }
+
     #[test]
     fn the_worker_list_is_laid_out_for_the_width_of_the_given_columns() {
         use ralph_core::chat_status::{route_input, EmptySubmit};
         let dir = tempfile::tempdir().unwrap();
-        let owner = ralph_core::worker::HandoffFiles::opencode(dir.path(), "GUZ-1").owner;
-        ralph_server::cursor_owner::write_file(&owner, "").unwrap();
-        let status = ralph_core::worker::status_path(dir.path(), "GUZ-1");
-        std::fs::create_dir_all(status.parent().unwrap()).unwrap();
-        let words = "reading the tests and the fixtures before the change ".repeat(4);
-        std::fs::write(status, format!("2026-01-01T00:55:00Z\n{words}\n")).unwrap();
+        worker_with_a_long_status(dir.path());
         let listed_at = |columns: Columns| {
             let mut out = Vec::new();
             with_ctx(dir.path(), columns, |ctx| {
@@ -636,6 +640,68 @@ mod tests {
         let wide = listed_at(|| 240);
         assert!(narrow.contains("GUZ-1") && wide.contains("GUZ-1"));
         assert_ne!(narrow, wide);
+    }
+
+    fn served(dir: &Path, width: u16, line: &str) -> Result<String, String> {
+        use ralph_core::chat_status::{route_input, EmptySubmit};
+        let mut out = Vec::new();
+        with_ctx(
+            dir,
+            || 80,
+            |ctx| {
+                ctx.monitor.refresh(false);
+                let typed = TypedCommand {
+                    monitor: ctx.monitor,
+                    remote: ctx.remote,
+                    store: ctx.store,
+                    thread: None,
+                    width,
+                    line,
+                };
+                let route = route_input(line, 0, &EmptySubmit::Inbox, &Default::default());
+                run_typed(route, &typed, &mut out, || {}).map_err(|error| error.to_string())
+            },
+        )?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    #[test]
+    fn a_served_worker_list_is_laid_out_for_the_clients_width() {
+        let dir = tempfile::tempdir().unwrap();
+        worker_with_a_long_status(dir.path());
+        for line in ["/workers", "/workers GUZ-1"] {
+            let widest = |width| {
+                served(dir.path(), width, line).map(|text| {
+                    crate::frame::strip_ansi(&text)
+                        .lines()
+                        .map(|line| line.chars().count())
+                        .max()
+                })
+            };
+            let (narrow, wide) = (widest(60), widest(240));
+            assert!(matches!(narrow, Ok(Some(1..=60))), "{line} {narrow:?}");
+            assert!(matches!(wide, Ok(Some(61..=240))), "{line} {wide:?}");
+        }
+    }
+
+    #[test]
+    fn a_served_direct_message_is_delivered_once_and_recorded_once() {
+        use ralph_core::chat_local::CommandRecord;
+        use ralph_core::chat_status::{route_input, EmptySubmit};
+        let dir = tempfile::tempdir().unwrap();
+        let files = ralph_core::worker::HandoffFiles::opencode(dir.path(), "GUZ-1");
+        ralph_server::cursor_owner::write_file(&files.owner, "").unwrap();
+        let busy = ralph_core::worker::activity_path(dir.path(), "GUZ-1");
+        ralph_server::cursor_owner::write_file(&busy, "1 running").unwrap();
+        let line = "@GUZ-1 run tests";
+        let printed = served(dir.path(), 80, line);
+        assert_eq!(printed, Ok("Sent to worker GUZ-1; busy.\n".to_string()));
+        let queued = std::fs::read_dir(&files.prompt).unwrap().count();
+        let (entries, _) = Store::new(dir.path().to_path_buf()).load().unwrap();
+        let route = route_input(line, 0, &EmptySubmit::Inbox, &Default::default());
+        let row = CommandRecord::for_route(&route, line).row("sent");
+        assert_eq!((queued, entries.len(), row.is_some()), (1, 1, false));
+        assert!(entries[0].text.contains("run tests"));
     }
 
     #[test]

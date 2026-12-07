@@ -191,8 +191,26 @@ fn a_hold_on_two_workers_over_connect_is_not_sent_to_the_model() {
 }
 
 #[test]
+fn a_malformed_workers_command_over_connect_is_not_sent_to_the_model() {
+    let lines = [
+        "/workers a b",
+        " /workers  a  b ",
+        "/workers costs bogus",
+        "/workers costs model today more",
+    ];
+    assert_eq!(lines_that_send(&lines), Vec::<&str>::new());
+}
+
+#[test]
 fn a_message_that_holds_no_cell_and_no_hold_is_still_sent() {
-    let lines = ["hello", "!", "wow!", "```sh\nls\n```", "/holding a b"];
+    let lines = [
+        "hello",
+        "!",
+        "wow!",
+        "```sh\nls\n```",
+        "/holding a b",
+        "/workersx a b",
+    ];
     assert_eq!(lines_that_send(&lines), lines);
 }
 
@@ -214,7 +232,7 @@ fn a_refused_line_is_named_in_the_refusal() {
     assert_eq!(not_served(" !ls\n"), "!ls is not served over --connect");
 }
 
-const COMMANDS: [&str; 12] = [
+const COMMANDS: [&str; 17] = [
     "/thread ls",
     "/stage add owed x",
     "/stage done s1",
@@ -227,6 +245,11 @@ const COMMANDS: [&str; 12] = [
     "/read #1",
     "/rules",
     "/rules bogus",
+    "/workers",
+    "/workers w1",
+    "/workers costs model today",
+    "/config",
+    "@w1 hi",
 ];
 
 #[test]
@@ -260,40 +283,56 @@ fn a_command_typed_for_a_lost_thread_is_not_sent() {
     }
 }
 
+fn unattended(session: &RemoteSession, line: &str) -> Result<Flow, Box<dyn Error>> {
+    let mut person = Person {
+        says: None,
+        asked: Vec::new(),
+    };
+    handle_line(session, line, &mut person)
+}
+
+fn before_the_write(line: &str) -> Result<Flow, Box<dyn Error>> {
+    let (session, server) = pair_session(Duration::from_millis(20));
+    server.shutdown(Shutdown::Both).unwrap();
+    unattended(&session, line)
+}
+
+fn during_the_write(line: &str) -> Result<Flow, Box<dyn Error>> {
+    let (session, mut server) = pair_session(Duration::from_secs(5));
+    let reader = std::thread::spawn(move || {
+        let _ = server.read_exact(&mut [0; 8]);
+        let _ = server.shutdown(Shutdown::Both);
+    });
+    let ended = unattended(&session, line);
+    drop(session);
+    reader.join().unwrap();
+    ended
+}
+
+fn after_the_write(line: &str) -> Result<Flow, Box<dyn Error>> {
+    let (session, server) = pair_session(Duration::from_millis(20));
+    server.shutdown(Shutdown::Write).unwrap();
+    unattended(&session, line)
+}
+
 #[test]
 fn a_command_whose_connection_drops_is_never_sent_again() {
-    let before_the_write = |line| {
-        let (session, server) = pair_session(Duration::from_millis(20));
-        drop(server);
-        handle_line(
-            &session,
-            line,
-            &mut Person {
-                says: None,
-                asked: Vec::new(),
-            },
-        )
-    };
-    let after_the_write = |line| {
-        let (session, server) = pair_session(Duration::from_millis(20));
-        server.shutdown(Shutdown::Write).unwrap();
-        handle_line(
-            &session,
-            line,
-            &mut Person {
-                says: None,
-                asked: Vec::new(),
-            },
-        )
-    };
-    for ended in [
-        before_the_write("/stage add owed x"),
-        after_the_write("/stage add owed x"),
-    ] {
-        let loss = ended
-            .err()
-            .and_then(|error| error.downcast_ref::<Loss>().copied());
-        assert!(matches!(loss, Some(Loss::Unanswered)), "{loss:?}");
+    let long = format!("@w1 {}", "x".repeat(1 << 20));
+    for line in ["/stage add owed x", "@w1 hi", &long] {
+        for (when, ended) in [
+            ("before", before_the_write(line)),
+            ("during", during_the_write(line)),
+            ("after", after_the_write(line)),
+        ] {
+            let loss = ended
+                .err()
+                .and_then(|error| error.downcast_ref::<Loss>().copied());
+            assert!(
+                matches!(loss, Some(Loss::Unanswered)),
+                "{:.20} {when} {loss:?}",
+                line
+            );
+        }
     }
 }
 

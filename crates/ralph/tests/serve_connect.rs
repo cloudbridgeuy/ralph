@@ -582,7 +582,7 @@ fn a_command_that_needs_the_terminal_is_refused_by_serve() {
     let mut fixture = Fixture::start();
     fixture.client(&[("/thread open auth --new", "thread auth is open")]);
     for line in [
-        "/config",
+        "/help",
         "/view x.md",
         "/nudge w1",
         "hello",
@@ -633,4 +633,59 @@ fn a_command_that_needs_the_busy_slot_does_not_run_during_a_turn() {
     });
     let text = added["text"].as_str().unwrap_or_default();
     assert!(text.contains("s1 added"), "{added}");
+}
+
+#[test]
+fn workers_costs_over_connect_prints_the_cost_table() {
+    let mut fixture = Fixture::start();
+    let row = json!({
+        "kind": "nap", "harness": "claude", "model": "hermetic-model-7", "cost_usd": 0.5,
+        "input_tokens": 1, "output_tokens": 2, "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0, "at": "2026-01-01T00:00:00Z"
+    });
+    let ledger = fixture.root().join("config/usage.jsonl");
+    fs::write(ledger, format!("{row}\n")).expect("ledger");
+    let reply = fixture.frame(typed(None, "/workers costs"));
+    let text = reply["text"].as_str().unwrap_or_default();
+    assert!(text.contains("hermetic-model-7"), "{reply}");
+    fixture.client(&[
+        ("/workers", "No live workers."),
+        ("/workers costs", "hermetic-model-7"),
+    ]);
+    assert_eq!(fixture.read("turns.log"), "");
+}
+
+#[test]
+fn config_over_connect_prints_the_config_of_serve() {
+    let fixture = Fixture::start();
+    let config = fixture.root().join("config/config.toml");
+    fs::write(&config, "[chat]\nname = \"served-name\"\n").expect("config");
+    let reply = fixture.frame(typed(None, "/config"));
+    let text = reply["text"].as_str().unwrap_or_default();
+    assert!(text.contains("served-name"), "{reply}");
+    assert!(
+        text.contains(&*fixture.store().to_string_lossy()),
+        "{reply}"
+    );
+}
+
+#[test]
+fn a_direct_message_to_an_unknown_worker_is_answered_by_serve() {
+    let fixture = Fixture::start();
+    let reply = fixture.frame(typed(None, "@w1 hi"));
+    let text = reply["text"].as_str().unwrap_or_default();
+    assert!(text.contains("no workers running"), "{reply}");
+    assert_eq!(fixture.read("turns.log"), "");
+}
+
+#[test]
+fn a_malformed_workers_command_over_connect_starts_no_turn() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[
+        ("/workers a b", "Usage: /workers"),
+        ("/workers costs bogus", "Usage: /workers"),
+        ("sync after the usage", REPLY),
+    ]);
+    let turns = fixture.read("turns.log");
+    assert_eq!(turns.lines().count(), 1, "{turns}");
 }
