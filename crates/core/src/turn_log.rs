@@ -1,8 +1,16 @@
-use std::marker::PhantomData;
+use std::collections::VecDeque;
 
 pub const TURN_LOG_BYTES: usize = 4 * 1024 * 1024;
 
-pub struct TurnLog<F>(PhantomData<F>);
+pub struct TurnLog<F> {
+    request: u64,
+    frames: VecDeque<(usize, F)>,
+    first: usize,
+    bytes: usize,
+    missed: bool,
+    played: bool,
+    end: Option<F>,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Page<F> {
@@ -13,27 +21,62 @@ pub struct Page<F> {
 }
 
 impl<F: Clone> TurnLog<F> {
-    pub fn new(_request: u64) -> Self {
-        Self(PhantomData)
-    }
-
-    pub fn push(&mut self, _bytes: usize, _frame: F, _delivered: bool) {}
-
-    pub fn finish(&mut self, _end: F) {}
-
-    pub fn mark_played(&mut self) {}
-
-    pub fn page(&self, cursor: usize) -> Page<F> {
-        Page {
-            cut: false,
-            frames: Vec::new(),
-            next: cursor,
+    pub fn new(request: u64) -> Self {
+        Self {
+            request,
+            frames: VecDeque::new(),
+            first: 0,
+            bytes: 0,
+            missed: false,
+            played: false,
             end: None,
         }
     }
 
-    pub fn plays_for(&self, _wanted: Option<u64>) -> bool {
-        false
+    pub fn push(&mut self, bytes: usize, frame: F, delivered: bool) {
+        if self.end.is_some() {
+            return;
+        }
+        self.missed |= !delivered;
+        self.bytes += bytes;
+        self.frames.push_back((bytes, frame));
+        while self.bytes > TURN_LOG_BYTES {
+            let Some((dropped, _)) = self.frames.pop_front() else {
+                break;
+            };
+            self.bytes -= dropped;
+            self.first += 1;
+        }
+    }
+
+    pub fn finish(&mut self, end: F) {
+        self.end.get_or_insert(end);
+    }
+
+    pub fn mark_played(&mut self) {
+        self.played = true;
+    }
+
+    pub fn page(&self, cursor: usize) -> Page<F> {
+        let skip = cursor.saturating_sub(self.first);
+        Page {
+            cut: cursor < self.first,
+            frames: self
+                .frames
+                .iter()
+                .skip(skip)
+                .map(|(_, frame)| frame.clone())
+                .collect(),
+            next: self.first + self.frames.len(),
+            end: self.end.clone(),
+        }
+    }
+
+    pub fn plays_for(&self, wanted: Option<u64>) -> bool {
+        match wanted {
+            Some(request) => self.request == request,
+            None => self.end.is_none() || (self.missed && !self.played),
+        }
     }
 }
 

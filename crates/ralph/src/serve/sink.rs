@@ -7,7 +7,7 @@ use ralph_server::chat::host::HostEvent;
 use ralph_server::chat::serve_proto::{inbox_frame, turn_frame, ServerMsg};
 use ralph_server::chat::session::{Emit, Event};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Audience {
@@ -39,9 +39,7 @@ pub(super) fn session_events(
 ) -> Emit {
     let dir = dir.to_path_buf();
     Arc::new(move |event| match event_route(&key, &dir, event) {
-        (Audience::Bound, msg) => {
-            sink.send(&msg);
-        }
+        (Audience::Bound, msg) => sink.notify(msg),
         (Audience::All, msg) => clients.push(&msg),
     })
 }
@@ -59,10 +57,11 @@ pub(super) fn inbox_sink(key: SessionKey, deliver: impl Fn(ServerMsg)) -> impl F
 #[derive(Default)]
 pub(super) struct SocketSink {
     bound: Mutex<Option<(u64, Writer)>>,
+    recording: Mutex<Option<Arc<Recording>>>,
 }
 
 impl SocketSink {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<(u64, Writer)>> {
+    fn lock(&self) -> MutexGuard<'_, Option<(u64, Writer)>> {
         self.bound
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -76,18 +75,37 @@ impl SocketSink {
         self.lock().take();
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "serve calls it in the commit that records turns")
-    )]
-    pub(super) fn start(&self, _request: u64, _sent: &str) {}
+    pub(super) fn start(&self, request: u64, sent: &str) {
+        *self.recorded() = Some(Arc::new(Recording::new(request, sent)));
+    }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "serve calls it in the commit that records turns")
-    )]
-    pub(super) fn playing(&self, _wanted: Option<u64>) -> Option<Arc<Recording>> {
-        None
+    fn recorded(&self) -> MutexGuard<'_, Option<Arc<Recording>>> {
+        self.recording
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(super) fn recording(&self) -> Option<Arc<Recording>> {
+        self.recorded().clone()
+    }
+
+    pub(super) fn playing(&self, wanted: Option<u64>) -> Option<Arc<Recording>> {
+        self.recording()
+            .filter(|recording| recording.plays_for(wanted))
+    }
+
+    fn record(&self, msg: ServerMsg) {
+        let delivered = self.send(&msg);
+        if let Some(recording) = self.recording() {
+            recording.push(msg, delivered);
+        }
+    }
+
+    fn notify(&self, msg: ServerMsg) {
+        let bound = self.lock().is_some();
+        if bound {
+            self.record(msg);
+        }
     }
 
     pub(super) fn send(&self, msg: &ServerMsg) -> bool {
@@ -98,7 +116,7 @@ impl SocketSink {
 
 impl TurnSink for SocketSink {
     fn emit(&self, event: TurnEvent) {
-        self.send(&turn_frame(event));
+        self.record(turn_frame(event));
     }
 }
 

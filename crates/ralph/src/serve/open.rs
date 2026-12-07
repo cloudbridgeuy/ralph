@@ -151,7 +151,12 @@ impl OpenSession {
     }
 
     pub(super) fn status(&self) -> ServerMsg {
-        status_frame(&self.session.status(), self.session.turns(), Phase::Prompt)
+        let phase = if self.idle.load(Ordering::SeqCst) {
+            Phase::Prompt
+        } else {
+            Phase::Turn
+        };
+        status_frame(&self.session.status(), self.session.turns(), phase)
     }
 
     pub(super) fn stage(&self, thread: Option<&ThreadId>, form: StageForm) -> ServerMsg {
