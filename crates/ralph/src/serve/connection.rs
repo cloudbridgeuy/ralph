@@ -684,6 +684,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             }),
             Err(e) => Action::Refuse(e.to_string()),
         },
+        Ok(ClientMsg::Inbox { .. }) => Action::Refuse("the inbox is not served".to_string()),
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }
