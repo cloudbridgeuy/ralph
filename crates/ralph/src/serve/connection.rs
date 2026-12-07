@@ -3,7 +3,7 @@ use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
-use super::command::command;
+use super::command::{command, Caller};
 use super::held::{held_reach, reply_then, reshow};
 use super::open::{attach, open_thread, OpenSession};
 use super::send_it::{run, Shown};
@@ -26,6 +26,7 @@ use ralph_server::chat::serve_proto::{
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
 use ralph_server::chat::turn::TurnOutcome;
+use ralph_server::chat::workers_remote::RemoteStatus;
 use ralph_server::warn::{warn, warn_if_err};
 use std::cell::RefCell;
 use std::error::Error;
@@ -109,6 +110,7 @@ fn converse(
 ) -> std::io::Result<()> {
     let mut greeted = false;
     let mut shown = Shown::default();
+    let remote = RemoteStatus::default();
     let mut attached = SessionKey::Main;
     while let Some(line) = read_frame(&mut reader)? {
         let frame = decode_frame::<ClientMsg>(line.trim_end());
@@ -195,7 +197,11 @@ fn converse(
                 width,
             } => match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                 Ok(key) => {
-                    let (reply, effects) = command(host, &key, &line, width);
+                    let caller = Caller {
+                        width,
+                        remote: &remote,
+                    };
+                    let (reply, effects) = command(host, &key, &line, &caller);
                     after = effects;
                     reply
                 }

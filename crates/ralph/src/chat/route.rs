@@ -9,7 +9,7 @@ use crate::chat::resize::Resize;
 use crate::chat::thread::{self, Memory};
 use crate::chat::thread_cmd::{self, ThreadEnv};
 use crate::chat::view;
-use crate::chat::workers;
+use crate::chat::workers::{self, Ledger};
 use crate::config::ConfigSnapshot;
 use crate::highlight::{Highlighter, ThemeConfig};
 use crate::markdown::{MarkdownTheme, Palette};
@@ -26,7 +26,7 @@ use ralph_core::chat_view::ViewHost;
 use ralph_core::diff_command::{DiffArgs, UNCLOSED_DIFF_QUOTE};
 use ralph_core::wire::price::PriceOverride;
 use ralph_core::worker::{TicketKeys, HANDOFF_TIMEOUT};
-use ralph_server::chat::memory::{Answer, Store};
+use ralph_server::chat::memory::{usage_path, Answer, Store};
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::schedule;
 use ralph_server::chat::stage;
@@ -63,15 +63,16 @@ pub struct LocalRoute<'a> {
     pub view_host: Option<&'a ViewHost>,
 }
 
-struct Shared<'a> {
+pub(super) struct Shared<'a> {
     inbox: &'a Inbox,
     watches: &'a Watches,
     schedule: &'a ScheduleStore,
-    display: &'a Display<'a>,
-    store: &'a Path,
+    pub(super) display: &'a Display<'a>,
+    pub(super) store: &'a Path,
     thread: Option<&'a ThreadId>,
-    monitor: &'a Monitor,
-    width: usize,
+    pub(super) monitor: &'a Monitor,
+    pub(super) remote: &'a RemoteStatus,
+    pub(super) width: usize,
 }
 
 impl<'a> LocalRoute<'a> {
@@ -84,6 +85,7 @@ impl<'a> LocalRoute<'a> {
             store: self.store,
             thread: self.thread,
             monitor: self.monitor,
+            remote: self.remote,
             width: (self.columns)(),
         }
     }
@@ -91,6 +93,7 @@ impl<'a> LocalRoute<'a> {
 
 pub(crate) struct TypedCommand<'a> {
     pub(crate) monitor: &'a Monitor,
+    pub(crate) remote: &'a RemoteStatus,
     pub(crate) store: &'a Path,
     pub(crate) thread: Option<&'a ThreadId>,
     pub(crate) width: u16,
@@ -125,6 +128,7 @@ pub(crate) fn run_typed(
         store: typed.store,
         thread: typed.thread,
         monitor: typed.monitor,
+        remote: typed.remote,
         width: usize::from(typed.width),
     };
     run_shared(route, &shared, out, refresh, |other, out| {
@@ -279,9 +283,16 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         ),
         Route::Diff(DiffArgs::Usage(usage)) => writeln!(out, "{usage}")?,
         Route::Diff(DiffArgs::UnclosedQuote) => writeln!(out, "{UNCLOSED_DIFF_QUOTE}")?,
-        Route::Workers(id) => workers::run(ctx, id.as_deref(), out)?,
-        Route::Direct(direct) => direct::run(direct, ctx, out)?,
-        Route::WorkerCosts(args) => workers::costs(ctx, args, out)?,
+        Route::Workers(id) => workers::run(&ctx.shared(), id.as_deref(), out)?,
+        Route::Direct(direct) => direct::run(direct, &ctx.shared(), out)?,
+        Route::WorkerCosts(args) => {
+            let ledger = Ledger {
+                usage: &usage_path(),
+                prices: ctx.prices,
+                tickets: ctx.tickets,
+            };
+            workers::costs(&ctx.shared(), &ledger, args, out)?;
+        }
         Route::Answer(answer) => {
             let message = answer.and_then(|answer| {
                 let target = AnswerTarget::parse(&answer.worker).map_err(|e| e.to_string())?;
@@ -586,7 +597,14 @@ mod tests {
         with_ctx(
             dir.path(),
             || 80,
-            |ctx| workers::costs_from(ctx, &usage, CostsArgs::default(), &mut out).unwrap(),
+            |ctx| {
+                let ledger = Ledger {
+                    usage: &usage,
+                    prices: ctx.prices,
+                    tickets: ctx.tickets,
+                };
+                workers::costs(&ctx.shared(), &ledger, CostsArgs::default(), &mut out).unwrap();
+            },
         );
         assert!(String::from_utf8(out).unwrap().contains("hermetic-model-7"));
     }
@@ -640,6 +658,7 @@ mod tests {
             |ctx| {
                 let typed = TypedCommand {
                     monitor: ctx.monitor,
+                    remote: ctx.remote,
                     store: ctx.store,
                     thread: None,
                     width: 80,

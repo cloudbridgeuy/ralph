@@ -13,13 +13,19 @@ use ralph_core::serve_supervisor::Effect;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg, WireScreen};
+use ralph_server::chat::workers_remote::RemoteStatus;
 use std::collections::BTreeSet;
+
+pub(super) struct Caller<'a> {
+    pub(super) width: u16,
+    pub(super) remote: &'a RemoteStatus,
+}
 
 pub(super) fn command(
     host: &Host,
     key: &SessionKey,
     line: &str,
-    width: u16,
+    caller: &Caller,
 ) -> (ServerMsg, Vec<Effect>) {
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
     if runs(&route) != Runs::Command {
@@ -32,7 +38,7 @@ pub(super) fn command(
             .sessions
             .get(key)
             .ok_or_else(|| format!("{key} is not open"))?;
-        run_command(&open, key, route, line, width)
+        run_command(&open, key, route, line, caller)
     };
     if mid_turn {
         let reply = run(key).unwrap_or_else(|message| ServerMsg::Error { message });
@@ -46,17 +52,18 @@ fn run_command(
     key: &SessionKey,
     route: Route,
     line: &str,
-    width: u16,
+    caller: &Caller,
 ) -> Result<ServerMsg, String> {
     let record = CommandRecord::for_route(&route, line);
     let typed = TypedCommand {
         monitor: &open.session.core,
+        remote: caller.remote,
         store: &open.store,
         thread: match key {
             SessionKey::Main => None,
             SessionKey::Thread(id) => Some(id),
         },
-        width,
+        width: caller.width,
         line,
     };
     let mut out = Vec::new();

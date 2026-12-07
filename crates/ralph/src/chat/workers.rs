@@ -1,16 +1,18 @@
 use crate::ansi::{fg, BOLD, DIM, RESET};
 use crate::chat::inbox::Display;
-use crate::chat::route::LocalRoute;
+use crate::chat::route::Shared;
 use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::pill_style::PillStyle;
 use crate::render::{render_markdown, COLOR_OFF};
 use ralph_core::chat_status::{reported_state, shown_state, Listed, RunningWorker, WorkerState};
+use ralph_core::wire::price::PriceOverride;
 use ralph_core::wire::provider::{provider, ProviderId};
 use ralph_core::wire::view::Pricing;
 use ralph_core::worker::{
     activity_path, blocked_path, branch_name, decode_spawn_record, decode_status, decode_statuses,
     pending_requests, sent_path, spawn_record_path, status_path, unreported_path, waiting_path,
     workers_log_path, worktree_for_branch, ActivityMark, HarnessId, Report, StatusLine, Ticket,
+    TicketKeys,
 };
 use ralph_core::worker_costs::args::CostsArgs;
 use ralph_core::worker_costs::views::{costs_by_view, Inputs};
@@ -20,14 +22,14 @@ use ralph_core::workers_view::{
     workers_text, workers_view, Diff, Lookup, Remote, ReportLine, RowState, Span, Tone, View,
     WorkerDetail, WorkerRow, TONE_ACTIVE, TONE_BLOCKED, TONE_DONE, TONE_END, TONE_WAITING,
 };
-use ralph_server::chat::memory::{load_usage, read_optional, usage_path, Store};
+use ralph_server::chat::memory::{load_usage, read_optional, Store};
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::workers_remote::RemoteStatus;
 use ralph_server::config::{AppConfig, WorkersSection};
 use ralph_server::snapshot::{base_with, stdout_of, ORIGIN_HEAD_ARGS};
 use ralph_server::tool_path::tool_command;
 use ralph_server::workers::{exit_scope, running_workers};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::Stdio;
@@ -362,23 +364,25 @@ pub(super) fn shown(view: &View, display: &Display) -> String {
     }
 }
 
-pub(super) fn costs(ctx: &LocalRoute, args: CostsArgs, out: &mut dyn Write) -> io::Result<()> {
-    costs_from(ctx, &usage_path(), args, out)
+pub(super) struct Ledger<'a> {
+    pub usage: &'a Path,
+    pub prices: &'a BTreeMap<String, PriceOverride>,
+    pub tickets: &'a TicketKeys,
 }
 
-pub(super) fn costs_from(
-    ctx: &LocalRoute,
-    usage_file: &Path,
+pub(super) fn costs(
+    ctx: &Shared,
+    ledger: &Ledger,
     args: CostsArgs,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    let (display, prices, tickets, store) = (ctx.display, ctx.prices, ctx.tickets, ctx.store);
+    let (display, store) = (ctx.display, ctx.store);
     let provider = provider(ProviderId::Anthropic);
     let pricing = Pricing {
         provider: provider.as_ref(),
-        overrides: prices,
+        overrides: ledger.prices,
     };
-    let usage = load_usage(usage_file);
+    let usage = load_usage(ledger.usage);
     let workers = read_optional(&workers_log_path(store))
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let since = window_start(&chrono::Local::now(), args.window);
@@ -394,7 +398,7 @@ pub(super) fn costs_from(
                     &Inputs {
                         usage: &usage,
                         workers: &workers,
-                        tickets,
+                        tickets: ledger.tickets,
                     },
                     &pricing,
                 ),
@@ -406,12 +410,12 @@ pub(super) fn costs_from(
     }
 }
 
-pub(super) fn run(ctx: &LocalRoute, id: Option<&str>, out: &mut dyn Write) -> io::Result<()> {
+pub(super) fn run(ctx: &Shared, id: Option<&str>, out: &mut dyn Write) -> io::Result<()> {
     let (monitor, display, remote) = (ctx.monitor, ctx.display, ctx.remote);
     let running = running_workers(&monitor.store_dir);
     let facts = facts(monitor);
     let now = chrono::Utc::now();
-    let width = (ctx.columns)();
+    let width = ctx.width;
     let Some(id) = id else {
         let rows: Vec<WorkerRow> = running
             .iter()

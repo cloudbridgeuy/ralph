@@ -1,4 +1,4 @@
-use crate::chat::route::LocalRoute;
+use crate::chat::route::Shared;
 use ralph_core::chat_direct::{failure_line, memory_line, resolve_direct, Direct};
 use ralph_core::chat_memory::Role;
 use ralph_core::schedule_worker::reply_refusal;
@@ -8,7 +8,7 @@ use ralph_server::chat::monitor::Monitor;
 use std::io::{self, Write};
 use std::path::Path;
 
-pub fn run(direct: Direct, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<()> {
+pub fn run(direct: Direct, ctx: &Shared, out: &mut dyn Write) -> io::Result<()> {
     let monitor = ctx.monitor;
     let workers = monitor.status().workers;
     let blocked = |id: &str| blocked_path(&monitor.store_dir, id).exists();
