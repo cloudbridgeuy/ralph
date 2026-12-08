@@ -1,12 +1,10 @@
 use crate::chat::bounded::stdout_within;
 use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_hold_progress::{
-    hold_state, last_hint, lines, rebase_progress, redraw, HoldProgress, HoldState,
+    hold_state, lines, rebase_progress, redraw, HoldProgress, HoldState,
 };
 use ralph_core::chat_status::{parsed_workers, RunningWorker};
-use ralph_core::worker::{
-    activity_path, branch_name, worktree_for_branch, ActivityMark, HarnessId,
-};
+use ralph_core::worker::{activity_path, branch_name, worktree_for_branch, ActivityMark};
 use ralph_server::config::AppConfig;
 use ralph_server::snapshot::{base_with, ORIGIN_HEAD_ARGS};
 use ralph_server::tool_path::tool_command;
@@ -110,12 +108,6 @@ pub(super) fn git_out(dir: Option<&Path>, args: &[&str]) -> Option<String> {
     stdout_within(command.args(args), COMMAND_LIMIT)
 }
 
-fn pane_of(session: &str) -> Option<String> {
-    let mut command = tool_command("tmux");
-    command.args(["capture-pane", "-p", "-t", &format!("={session}:")]);
-    stdout_within(&mut command, COMMAND_LIMIT)
-}
-
 fn gather_loop(
     store_dir: &Path,
     filter: &HoldFilter,
@@ -172,10 +164,6 @@ fn progress_of(
             .map(|mark| mark.state),
         rebase: tree.and_then(rebase_of),
         commits: tree.and_then(|tree| commits_since(tree, base)),
-        hint: (worker.kind == HarnessId::ClaudeTmux)
-            .then(|| pane_of(&worker.session))
-            .flatten()
-            .and_then(|pane| last_hint(&pane)),
     }
 }
 
@@ -217,7 +205,6 @@ mod tests {
             activity: None,
             rebase: None,
             commits: Some(2),
-            hint: None,
         }];
         let mut out = Vec::new();
         panel.paint("bar", 60, 80, &mut out);

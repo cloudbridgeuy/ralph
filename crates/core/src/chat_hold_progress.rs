@@ -16,7 +16,6 @@ pub struct HoldProgress {
     pub activity: Option<ActivityState>,
     pub rebase: Option<(u32, u32)>,
     pub commits: Option<u32>,
-    pub hint: Option<String>,
 }
 
 fn elapsed_label(secs: u64) -> String {
@@ -76,22 +75,12 @@ fn ellipsize(text: &str, width: usize) -> Option<String> {
 }
 
 fn plain_line(progress: &HoldProgress, width: usize) -> String {
-    let fixed = fixed_segments(progress);
     let mut parts = vec![progress.id.clone()];
-    parts.extend(fixed.iter().cloned());
+    parts.extend(fixed_segments(progress));
     while parts.len() > 1 {
         let joined = parts.join(SEPARATOR);
         if joined.width() <= width {
-            return match &progress.hint {
-                Some(hint) if parts.len() == fixed.len() + 1 => {
-                    let room = width.saturating_sub(joined.width() + SEPARATOR.width());
-                    match ellipsize(hint, room) {
-                        Some(shown) => format!("{joined}{SEPARATOR}{shown}"),
-                        None => joined,
-                    }
-                }
-                _ => joined,
-            };
+            return joined;
         }
         parts.pop();
     }
@@ -114,14 +103,6 @@ pub fn rebase_progress(msgnum: &str, end: &str) -> Option<(u32, u32)> {
     let done = msgnum.trim().parse().ok()?;
     let total = end.trim().parse().ok().filter(|total| *total > 0)?;
     Some((done, total))
-}
-
-pub fn last_hint(pane: &str) -> Option<String> {
-    pane.lines()
-        .rev()
-        .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
-        .map(|line| line.trim().to_string())
-        .find(|line| !line.is_empty())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
