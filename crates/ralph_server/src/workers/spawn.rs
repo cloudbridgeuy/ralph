@@ -575,14 +575,6 @@ fn started_text(
         .fold(started, |text, warning| format!("{text} {warning}"))
 }
 
-pub(super) fn session_exists(session: &str) -> io::Result<bool> {
-    Ok(tool_command("tmux")
-        .args(["has-session", "-t", &format!("={session}")])
-        .stderr(Stdio::null())
-        .status()?
-        .success())
-}
-
 fn fetch_origin(repo: &Path) -> io::Result<()> {
     let _setup = guard::lock_setup();
     let ssh_command = fetch_ssh_command(

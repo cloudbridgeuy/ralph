@@ -14,16 +14,16 @@ use ralph_core::worker::{
     activity_path, base_branch, base_config_key, blocked_path, branch_name, capabilities,
     close_clear_paths, close_handoff, close_remove_paths, delivery_line, describe, gone_path,
     interrupt_reply, legacy_base_unset_warning, lost_marker_name, opencode_close_handoff,
-    parse_interrupt_result, prompt_entry_name, ready_path, reply_event, resolve_worktree_dir,
-    sent_path, session_name, session_owner, session_survived_kill, stop_step, tagged_sessions,
-    uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base, CloseStep,
-    ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner, Probe,
-    ReplyFacts, Scope, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT,
-    OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
+    parse_interrupt_result, prompt_entry_name, reply_event, resolve_worktree_dir, sent_path,
+    session_name, session_owner, stop_step, tagged_sessions, uptake, via_permission,
+    worktree_for_branch, worktree_path, ActivityMark, Base, CloseStep, ExitMark, Feature, Handoff,
+    HandoffFiles, HarnessId, InterruptOutcome, Owner, Probe, ReplyFacts, Scope, Support, Sweep,
+    TaggedSession, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT, OPENCODE_OWNER_DIR, REPLY_CONFIRM,
+    SESSION_FORMAT, WORKTREE_DIR_ENV,
 };
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output, Stdio};
 use std::thread;
@@ -91,7 +91,7 @@ impl Workers {
     }
 
     pub fn send_reply(&self, id: &str, text: &str) -> io::Result<String> {
-        let delivered = self.deliver(id, text, false);
+        let delivered = self.deliver(id, text, false, "Sent to");
         let sent = self.mark_sent(id, delivered)?;
         Ok(self.finish_reply(id, sent))
     }
@@ -108,7 +108,7 @@ impl Workers {
             Some(request_id) => self
                 .answer_permission(id, request_id, text)
                 .map(Sent::plain),
-            None => self.deliver(id, text, interrupt),
+            None => self.deliver(id, text, interrupt, "Sent to"),
         };
         let sent = self.mark_sent(id, delivered)?;
         let harness = self
@@ -159,34 +159,8 @@ impl Workers {
         }
     }
 
-    fn deliver(&self, id: &str, text: &str, interrupt: bool) -> io::Result<Sent> {
-        if let Some(sent) = self.deliver_headless(id, text, interrupt, "Sent to") {
-            return sent;
-        }
-        if interrupt {
-            return Err(io::Error::other(
-                "interrupt needs a Cursor, Codex or opencode worker",
-            ));
-        }
-        let session = match self.owner(&locate_repo(self.spawn_record(id).as_ref())?.1, id) {
-            Owner::Mine(session) => session.name,
-            Owner::Missing => return Err(io::Error::other(format!("worker {id} is not running"))),
-            Owner::Foreign(session) => {
-                return Err(io::Error::other(format!(
-                    "worker {id} belongs to another chat (store {})",
-                    session.store
-                )))
-            }
-        };
-        send_to_pane(&session, text)?;
-        Ok(Sent::plain(format!("Sent to worker {id}.")))
-    }
-
     pub fn nudge(&self, id: &str, text: &str) -> io::Result<String> {
-        if let Some(queued) = self.deliver_headless(id, text, false, "Nudged") {
-            return self.mark_sent(id, queued).map(|sent| sent.line);
-        }
-        let sent = self.mark_sent(id, self.deliver(id, text, false))?;
+        let sent = self.mark_sent(id, self.deliver(id, text, false, "Nudged"))?;
         Ok(sent.line)
     }
 
@@ -207,38 +181,32 @@ impl Workers {
         headless_files(&self.store_dir, id)
     }
 
-    fn deliver_headless(
-        &self,
-        id: &str,
-        text: &str,
-        interrupt: bool,
-        verb: &str,
-    ) -> Option<io::Result<Sent>> {
-        let (kind, files) = self.headless_files(id)?;
+    fn deliver(&self, id: &str, text: &str, interrupt: bool, verb: &str) -> io::Result<Sent> {
+        let Some((kind, files)) = self.headless_files(id) else {
+            return Err(io::Error::other(format!("worker {id} is not running")));
+        };
         let caps = capabilities(kind);
-        Some(
-            if interrupt && caps.support(Feature::Interrupt) == Support::None {
-                Err(io::Error::other(describe(&caps, Feature::Interrupt)))
-            } else if interrupt {
-                let payload = if kind == HarnessId::Agy {
-                    crate::acp_worker::journal::encode_interrupt(&self.store_dir, id, text)
-                } else {
-                    text.to_string()
-                };
-                let suffix = if kind == HarnessId::Agy { "-agy1" } else { "" };
-                self.queue_entry_with_suffix(&files.interrupt, &payload, suffix)
-                    .map(|entry| {
-                        Sent::plain(interrupt_reply(
-                            id,
-                            self.await_interrupt_result(&files.interrupt_result, &entry),
-                        ))
-                    })
-            } else if self.awaits_permission(id) {
-                self.answer_permission(id, "", text).map(Sent::plain)
+        if interrupt && caps.support(Feature::Interrupt) == Support::None {
+            Err(io::Error::other(describe(&caps, Feature::Interrupt)))
+        } else if interrupt {
+            let payload = if kind == HarnessId::Agy {
+                crate::acp_worker::journal::encode_interrupt(&self.store_dir, id, text)
             } else {
-                self.queue_prompt(&files.prompt, id, text, verb)
-            },
-        )
+                text.to_string()
+            };
+            let suffix = if kind == HarnessId::Agy { "-agy1" } else { "" };
+            self.queue_entry_with_suffix(&files.interrupt, &payload, suffix)
+                .map(|entry| {
+                    Sent::plain(interrupt_reply(
+                        id,
+                        self.await_interrupt_result(&files.interrupt_result, &entry),
+                    ))
+                })
+        } else if self.awaits_permission(id) {
+            self.answer_permission(id, "", text).map(Sent::plain)
+        } else {
+            self.queue_prompt(&files.prompt, id, text, verb)
+        }
     }
 
     fn await_interrupt_result(&self, results: &Path, entry: &str) -> Option<InterruptOutcome> {
@@ -277,20 +245,13 @@ impl Workers {
     }
 
     pub fn stop_harness(&self, id: &str) -> io::Result<String> {
-        let (repo, project) = locate_repo(self.spawn_record(id).as_ref())?;
-        let owner = self.owner(&project, id);
-        if let Owner::Foreign(session) = &owner {
-            return Err(io::Error::other(format!(
-                "worker {id} belongs to another chat (store {})",
-                session.store
-            )));
-        }
-        let kind = self
+        let Some(step) = self
             .headless_files(id)
-            .map_or(HarnessId::ClaudeTmux, |(kind, _)| kind);
-        let Some(step) = stop_step(kind, &owner) else {
+            .and_then(|(kind, _)| stop_step(kind))
+        else {
             return Ok(format!("Worker {id} is not running."));
         };
+        let (repo, _) = locate_repo(self.spawn_record(id).as_ref())?;
         self.close_step(&step, &repo, &repo, id)?;
         Ok(format!(
             "Stopped worker {id}: kept its worktree and branch {}.",
@@ -335,20 +296,6 @@ impl Workers {
                     let files = HandoffFiles::claude(&self.store_dir, id);
                     self.terminate_headless(&files, "claude")?;
                 }
-            }
-            CloseStep::KillSession(session) => {
-                let ready = ready_path(&self.store_dir, id);
-                clear_marker(&ready)?;
-                let killed =
-                    run(tool_command("tmux").args(["kill-session", "-t", &format!("={session}")]));
-                if session_survived_kill(killed.is_ok(), spawn::session_exists(session).ok()) {
-                    write_file(&ready, "")?;
-                    killed?;
-                    return Err(io::Error::other(format!(
-                        "tmux session {session} is still alive after kill-session"
-                    )));
-                }
-                killed?;
             }
             CloseStep::RemoveWorktree { force, abandon } => {
                 return remove_worktree(repo, worktree, *force, *abandon);
@@ -702,21 +649,6 @@ pub fn exit_scope(store_dir: &Path, id: &str) -> Option<Scope> {
         .map(|text| ExitMark::parse(&text).scope)
 }
 
-fn send_to_pane(session: &str, text: &str) -> io::Result<()> {
-    let target = format!("={session}:");
-    let mut load = tool_command("tmux")
-        .args(["load-buffer", "-b", session, "-"])
-        .stdin(Stdio::piped())
-        .spawn()?;
-    if let Some(mut stdin) = load.stdin.take() {
-        stdin.write_all(text.as_bytes())?;
-    }
-    check(load.wait_with_output()?)?;
-    run(tool_command("tmux").args(["paste-buffer", "-p", "-d", "-b", session, "-t", &target]))?;
-    run(tool_command("tmux").args(["send-keys", "-t", &target, "Enter"]))?;
-    Ok(())
-}
-
 fn run(command: &mut Command) -> io::Result<Output> {
     check(command.stdin(Stdio::null()).output()?)
 }
@@ -914,6 +846,29 @@ mod tests {
         host.join().unwrap();
         assert_eq!(only(&files.interrupt).unwrap(), "stop");
         assert!(sent_path(dir.path(), "A").exists());
+    }
+
+    #[test]
+    fn an_interrupt_to_a_missing_worker_says_it_is_not_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let refusal = workers_in(dir.path()).reply("A", "stop", true, None);
+        assert_eq!(refusal.unwrap_err().to_string(), "worker A is not running");
+    }
+
+    #[test]
+    fn a_nudge_to_a_missing_worker_says_it_is_not_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let refusal = workers_in(dir.path()).nudge("A", "hello");
+        assert_eq!(refusal.unwrap_err().to_string(), "worker A is not running");
+    }
+
+    #[test]
+    fn stopping_a_missing_worker_says_it_is_not_running() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            workers_in(dir.path()).stop_harness("A").unwrap(),
+            "Worker A is not running."
+        );
     }
 
     #[test]

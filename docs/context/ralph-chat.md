@@ -98,11 +98,11 @@ The first close step is dispatched by `HarnessId`, not by a Cursor flag or a gen
 
 | Harness | Worker-specific close |
 | --- | --- |
-| `ClaudeTmux` | `KillSession`: `tmux kill-session` for the owned session, if present |
+| `ClaudeTmux` | none |
 | `Cursor` | `TerminateCursor`: hand off through `<store>/cursor-close/<id>` to terminate only that worker's ACP process group and remove its files |
 | `Opencode` | `RemoveOpencodeSession`: hand off through `<store>/opencode-close/<id>` to interrupt an in-flight turn, delete only that worker's session (`DELETE /api/session/<sid>`, normally `ses_ralph<id>`; HTTP 404 means already gone), evict its worktree location with `DELETE /api/debug/location?location[directory]=<worktree>`, and remove its opencode files and owner |
 
-The headless close handoffs wait up to 30 s for the owner file to vanish. The opencode handoff waits until both the owner file and the session record are gone, so session deletion finishes before worktree removal; on timeout or an error the close stops before removing the worktree. For a non-`Opencode` harness that still has opencode metadata, `close_plan` prepends `RemoveOpencodeSession` before the kind-specific step. An opencode close never kills a tmux session, calls `TerminateCursor`, or shuts down the shared `opencode serve`; other workers keep their sessions.
+The headless close handoffs wait up to 30 s for the owner file to vanish. The opencode handoff waits until both the owner file and the session record are gone, so session deletion finishes before worktree removal; on timeout or an error the close stops before removing the worktree. For a non-`Opencode` harness that still has opencode metadata, `close_plan` prepends `RemoveOpencodeSession` before the kind-specific step. An opencode close never calls `TerminateCursor` or shuts down the shared `opencode serve`; other workers keep their sessions.
 
 The common remaining steps, skipping absent resources, are `git worktree remove` (`--force` when dirty and abandoned), `git branch -D worker/<id>`, `git worktree prune`, then clearing the worker's markers (`worker::marker_paths`: `<store>/ready/<id>`, `reported/<id>`, `blocked/<id>`, `waiting/<id>`, `unreported/<id>`, `sent/<id>`, `activity/<id>`, `gone/<id>`) and its `agent-pid/<id>`, which spawn also clears first. A failed step stops the close and names the step; opencode location-eviction errors only warn. After successful worktree removal, home-directory cleanup runs only for the matching harness: Claude data for `Claude` and `ClaudeTmux`, Cursor data for `Cursor`, neither for `Opencode` (so it never scans `~/.cursor`). Cleanup failures only add warnings; the exact paths and ownership checks are documented in [Worker leftovers](worker-leftovers.md).
 

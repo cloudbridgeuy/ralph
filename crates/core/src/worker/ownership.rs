@@ -157,7 +157,6 @@ pub struct CloseState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseStep {
     RemoveOpencodeSession,
-    KillSession(String),
     TerminateAgy,
     TerminateCursor,
     TerminateCodex,
@@ -190,23 +189,14 @@ pub fn close_clear_paths(store: &Path, id: &str) -> Vec<PathBuf> {
     paths
 }
 
-pub fn session_survived_kill(kill_ok: bool, listed: Option<bool>) -> bool {
-    listed.unwrap_or(!kill_ok)
-}
-
-pub fn stop_step(kind: HarnessId, owner: &Owner) -> Option<CloseStep> {
+pub fn stop_step(kind: HarnessId) -> Option<CloseStep> {
     match kind {
         HarnessId::Agy => Some(CloseStep::TerminateAgy),
         HarnessId::Cursor => Some(CloseStep::TerminateCursor),
         HarnessId::Opencode => Some(CloseStep::RemoveOpencodeSession),
         HarnessId::Codex => Some(CloseStep::TerminateCodex),
         HarnessId::Claude => Some(CloseStep::TerminateClaude),
-        HarnessId::ClaudeTmux => match owner {
-            Owner::Mine(session) | Owner::Foreign(session) => {
-                Some(CloseStep::KillSession(session.name.clone()))
-            }
-            Owner::Missing => None,
-        },
+        HarnessId::ClaudeTmux => None,
     }
 }
 
@@ -251,7 +241,7 @@ pub fn close_plan(
     if state.opencode && state.kind != HarnessId::Opencode {
         steps.push(CloseStep::RemoveOpencodeSession);
     }
-    steps.extend(stop_step(state.kind, &state.owner));
+    steps.extend(stop_step(state.kind));
     if let Some(dirty) = state.dirty_worktree {
         steps.push(CloseStep::RemoveWorktree {
             force: dirty,
@@ -270,7 +260,6 @@ pub fn close_summary(id: &str, steps: &[CloseStep]) -> String {
     let done: Vec<String> = steps
         .iter()
         .filter_map(|step| match step {
-            CloseStep::KillSession(session) => Some(format!("killed tmux session {session}")),
             CloseStep::TerminateAgy => Some("stopped its agy process".into()),
             CloseStep::TerminateCursor => Some("stopped its cursor process".into()),
             CloseStep::TerminateCodex => Some("stopped its codex process".into()),
@@ -406,14 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn session_survival_trusts_the_listing_else_the_kill_result() {
-        assert!(session_survived_kill(true, Some(true)));
-        assert!(!session_survived_kill(false, Some(false)));
-        assert!(session_survived_kill(false, None));
-        assert!(!session_survived_kill(true, None));
-    }
-
-    #[test]
     fn close_plan_runs_every_step_in_order_for_a_merged_opencode_worker() {
         let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
         state.opencode = true;
@@ -421,7 +402,6 @@ mod tests {
             close_plan(&state, false, false),
             Ok(vec![
                 CloseStep::RemoveOpencodeSession,
-                CloseStep::KillSession("ralph-p-A".into()),
                 CloseStep::RemoveWorktree {
                     force: false,
                     abandon: false
@@ -445,64 +425,58 @@ mod tests {
     }
 
     #[test]
-    fn close_plan_terminates_a_cursor_worker_instead_of_killing_a_session() {
+    fn close_plan_terminates_a_cursor_worker() {
         let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
         state.kind = HarnessId::Cursor;
         let steps = close_plan(&state, false, false).unwrap();
         assert_eq!(steps[0], CloseStep::TerminateCursor);
-        assert!(!steps.iter().any(|s| matches!(s, CloseStep::KillSession(_))));
     }
 
     #[test]
-    fn close_plan_terminates_a_codex_worker_instead_of_killing_a_session() {
+    fn close_plan_terminates_a_codex_worker() {
         let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
         state.kind = HarnessId::Codex;
         let steps = close_plan(&state, false, false).unwrap();
         assert_eq!(steps[0], CloseStep::TerminateCodex);
-        assert!(!steps.iter().any(|s| matches!(s, CloseStep::KillSession(_))));
     }
 
     #[test]
-    fn close_plan_terminates_a_claude_worker_instead_of_killing_a_session() {
+    fn close_plan_terminates_a_claude_worker() {
         let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
         state.kind = HarnessId::Claude;
         let steps = close_plan(&state, false, false).unwrap();
         assert_eq!(steps[0], CloseStep::TerminateClaude);
-        assert!(!steps.iter().any(|s| matches!(s, CloseStep::KillSession(_))));
     }
 
     #[test]
     fn stopping_a_worker_ends_the_process_its_harness_runs_in() {
-        let owner = Owner::Mine(tagged("ralph-p-A", "/s"));
         for (kind, step) in [
             (HarnessId::Claude, CloseStep::TerminateClaude),
             (HarnessId::Codex, CloseStep::TerminateCodex),
             (HarnessId::Cursor, CloseStep::TerminateCursor),
             (HarnessId::Agy, CloseStep::TerminateAgy),
             (HarnessId::Opencode, CloseStep::RemoveOpencodeSession),
-            (
-                HarnessId::ClaudeTmux,
-                CloseStep::KillSession("ralph-p-A".into()),
-            ),
         ] {
-            assert_eq!(stop_step(kind, &owner), Some(step), "{kind:?}");
+            assert_eq!(stop_step(kind), Some(step), "{kind:?}");
         }
-        assert_eq!(stop_step(HarnessId::ClaudeTmux, &Owner::Missing), None);
     }
 
     #[test]
-    fn close_plan_kills_the_tmux_session_of_a_dead_claude_tmux_worker() {
-        let mut state = close_state(Owner::Mine(tagged("ralph-ralph-GUZ-1389", "/s")));
+    fn a_tmux_kind_has_no_stop_step() {
+        assert_eq!(stop_step(HarnessId::ClaudeTmux), None);
+    }
+
+    #[test]
+    fn closing_a_dead_worker_stops_no_process() {
+        let mut state = close_state(Owner::Missing);
         state.kind = close_kind(LiveHarness::default());
         let steps = close_plan(&state, false, false).unwrap();
-        assert!(steps.contains(&CloseStep::KillSession("ralph-ralph-GUZ-1389".into())));
-        assert!(!steps.contains(&CloseStep::TerminateClaude));
+        assert!(matches!(steps[0], CloseStep::RemoveWorktree { .. }));
     }
 
     #[test]
-    fn close_summary_names_the_killed_session() {
+    fn close_summary_names_the_worktree_and_branch() {
         let steps = [
-            CloseStep::KillSession("ralph-p-A".into()),
             CloseStep::RemoveWorktree {
                 force: false,
                 abandon: false,
@@ -513,12 +487,12 @@ mod tests {
         ];
         assert_eq!(
             close_summary("A", &steps),
-            "Closed worker A: killed tmux session ralph-p-A, removed its worktree, deleted branch worker/A."
+            "Closed worker A: removed its worktree, deleted branch worker/A."
         );
     }
 
     #[test]
-    fn close_summary_omits_sessions_when_no_kill_step_ran() {
+    fn close_summary_names_the_stopped_process() {
         let steps = [
             CloseStep::TerminateClaude,
             CloseStep::RemoveWorktree {
@@ -533,16 +507,14 @@ mod tests {
             summary,
             "Closed worker A: stopped its claude process, removed its worktree."
         );
-        assert!(!summary.contains("session"));
     }
 
     #[test]
-    fn closing_a_claude_record_runs_the_headless_shutdown_not_the_tmux_kill() {
+    fn closing_a_claude_record_runs_the_headless_shutdown() {
         let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
         state.kind = serde_json::from_str("\"claude\"").unwrap();
         let steps = close_plan(&state, false, false).unwrap();
         assert_eq!(steps[0], CloseStep::TerminateClaude);
-        assert!(!steps.iter().any(|s| matches!(s, CloseStep::KillSession(_))));
     }
 
     #[test]
@@ -677,12 +649,11 @@ mod tests {
     }
 
     #[test]
-    fn close_plan_with_force_kills_the_foreign_session_but_keeps_other_refusals() {
+    fn close_plan_with_force_closes_a_foreign_worker_but_keeps_other_refusals() {
         let mut state = close_state(Owner::Foreign(tagged("ralph-p-A", "/other")));
         assert_eq!(
             close_plan(&state, false, true).unwrap(),
             vec![
-                CloseStep::KillSession("ralph-p-A".into()),
                 CloseStep::RemoveWorktree {
                     force: false,
                     abandon: false
