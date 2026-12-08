@@ -1,4 +1,5 @@
 use super::bar::RemoteBar;
+use super::display::Redraw;
 use super::early::EarlyKeys;
 use super::hold::fill_prompt;
 use super::idle::{self, lock};
@@ -58,6 +59,7 @@ pub(super) struct PromptEditor<'a> {
     store: Option<PathBuf>,
     saves_history: bool,
     submitted: bool,
+    redraw: Option<Redraw>,
 }
 
 fn completion_status(store: &Path) -> Status {
@@ -161,6 +163,7 @@ impl<'a> PromptEditor<'a> {
             store: None,
             saves_history: false,
             submitted: false,
+            redraw: None,
         };
         prompt.open_store();
         prompt
@@ -170,6 +173,10 @@ impl<'a> PromptEditor<'a> {
         self.thread = self.remote.attached.borrow().clone();
         let store = store_dir(self.remote);
         self.store = store.as_ref().ok().cloned();
+        self.redraw = self.store.clone().map(|store| {
+            let color = colored(self.remote.stdout_is_tty);
+            self.remote.shown.redraw(store, color, self.above.clone())
+        });
         let opened = store.and_then(|store| history(&store));
         self.saves_history = opened.is_ok();
         let saved = opened.unwrap_or_else(|error| {
@@ -202,7 +209,8 @@ impl<'a> PromptEditor<'a> {
             .arm(was_empty && !self.line.current_buffer_contents().is_empty());
         warn_if_err(self.line.sync_history(), "Failed to save chat history");
         print_above_prompt(Some(self.above.clone()));
-        let read = loop {
+        let remote = self.remote;
+        let read = remote.shown.at_prompt(|| loop {
             match self.line.read_line(&self.prompt) {
                 Ok(Signal::HostCommand(command)) => self.run_key(&command),
                 Ok(Signal::ExternalBreak(draft)) if !signal::is_terminated() => {
@@ -213,7 +221,7 @@ impl<'a> PromptEditor<'a> {
                 }
                 read => break read,
             }
-        };
+        });
         print_above_prompt(None);
         self.submitted = matches!(read, Ok(Signal::Success(_)));
         read

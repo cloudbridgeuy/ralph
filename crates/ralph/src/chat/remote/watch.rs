@@ -2,6 +2,7 @@ use super::{
     inbox, on_frame, reconnect, remote_event, show, Dialed, Flow, Loss, RemoteSession, Step,
 };
 use crate::signal;
+use crate::turn_sink::ReplyWidth;
 use ralph_core::cancel::CancelToken;
 use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::truncate_string;
@@ -54,6 +55,9 @@ pub(super) fn watch(remote: &RemoteSession, lost: Option<u64>) -> Result<Flow, B
 fn watch_until_end(remote: &RemoteSession, lost: Option<u64>) -> Result<Watched, Box<dyn Error>> {
     let cancel = CancelToken::default();
     let _armed = signal::arm(&cancel);
+    if lost.is_none() {
+        remote.shown.resize.begin();
+    }
     let mut person = Person {
         cancel: &cancel,
         say: &mut |line| println!("{line}"),

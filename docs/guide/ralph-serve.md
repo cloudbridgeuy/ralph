@@ -120,6 +120,8 @@ The prompt edits like the prompt of the local chat, with the client's own config
 
 The status bar of the local chat shows above the input, with the theme and the bar settings of the client's config. Its values are those of the attached session: name, thread, model, unread mail, workers, watches, schedules, stage, process and session cost. The queue and hold segments of the local chat do not show. The client sends a `bar` frame once per second at the idle prompt. A value that `serve` does not know has no segment. Until the first answer, and while the client is disconnected, the stock prompt with the clock shows instead.
 
+After a terminal resize the client prints the last reply again at the new width, as the [local chat](ralph-chat.md) does, and keeps the draft. A resize during a turn does this at the next prompt. With no reply on screen since the attach or the last thread change, nothing is printed.
+
 A `ralph chat` flag that the client does not use is a usage error: `--name`, `--new`, `--model`, `--recent-history-tokens`, `--skill`, `--permission-mode`, `--worktree-dir`, `--thread` and `--store`. Values from the environment or a config file are not errors.
 
 - History is `history.txt` in the store of the attached session, the file of the local chat; a `/thread switch` changes it. The client gets the path with a `store` frame. If it cannot get the path or open the file, it warns once and keeps no saved history. Answers at a question are not saved.

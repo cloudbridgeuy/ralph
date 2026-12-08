@@ -2,9 +2,9 @@ use super::{Flow, Refused, RemoteSession};
 use crate::chat::diff::{self, DiffContext};
 use crate::chat::inbox::Display;
 use crate::chat::prompt::screen_columns;
-use crate::chat::resize::Resize;
 use crate::chat::{agent_style, reply_style, rerender, rex_block, view};
-use crate::highlight::ThemeConfig;
+use crate::highlight::{Highlighter, ThemeConfig};
+use crate::markdown::MarkdownTheme;
 use crate::render::RenderContext;
 use ralph_core::chat_help::help_with_store;
 use ralph_core::chat_status::Route;
@@ -32,11 +32,25 @@ pub(super) fn paint(
     draw: impl FnOnce(&Display),
 ) {
     let theme = ThemeConfig::from_config_and_env();
-    let (highlighter, markdown) = match role {
+    let style = match role {
         Role::Agent => agent_style(&theme, &remote.config.theme),
         Role::Reply => reply_style(&theme),
     };
-    let color = colored(remote.stdout_is_tty);
+    render(&theme, style, colored(remote.stdout_is_tty), store, draw);
+}
+
+pub(super) fn paint_reply(color: bool, store: &Path, draw: impl FnOnce(&Display)) {
+    let theme = ThemeConfig::from_config_and_env();
+    render(&theme, reply_style(&theme), color, Some(store), draw);
+}
+
+fn render(
+    theme: &ThemeConfig,
+    (highlighter, markdown): (Highlighter, MarkdownTheme),
+    color: bool,
+    store: Option<&Path>,
+    draw: impl FnOnce(&Display),
+) {
     let ui = *theme.ui();
     let diagrams = store.map(|store| store.join(DIAGRAMS_DIR));
     let ctx = RenderContext::new(&highlighter, color)
@@ -84,7 +98,7 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
             view::run(&args, display, host(remote, store).as_ref());
         }),
         Route::Rerender(n) => paint(remote, Role::Reply, Some(store), |display| {
-            rerender::run(&n, store, display, &Resize::default());
+            rerender::run(&n, store, display, &remote.shown.resize);
         }),
         Route::Diff(DiffArgs::Target(target)) => diff::run(&DiffContext { changes, store }, target),
         Route::Diff(DiffArgs::Usage(usage)) => println!("{usage}"),
