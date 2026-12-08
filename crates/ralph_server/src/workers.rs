@@ -708,13 +708,6 @@ pub fn exit_scope(store_dir: &Path, id: &str) -> Option<Scope> {
         .map(|text| ExitMark::parse(&text).scope)
 }
 
-pub fn capture_pane(session: &str) -> Option<String> {
-    let output =
-        run(tool_command("tmux").args(["capture-pane", "-p", "-t", &format!("={session}:")]))
-            .ok()?;
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
 fn send_to_pane(session: &str, text: &str) -> io::Result<()> {
     let target = format!("={session}:");
     let mut load = tool_command("tmux")

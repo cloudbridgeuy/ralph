@@ -1,5 +1,5 @@
 use crate::chat_memory::{Entry, Role};
-use crate::worker::{ActivityState, ChildState, HarnessId, Report, ReportKind, WorkerId};
+use crate::worker::{ChildState, HarnessId, Report, ReportKind, WorkerId};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
@@ -10,14 +10,9 @@ pub const NUDGE_TEXT: &str =
 pub struct WorkerObservation {
     pub id: WorkerId,
     pub kind: HarnessId,
-    pub ready: bool,
     pub blocked: bool,
     pub waiting: bool,
-    pub unreported: bool,
     pub reported_since_nudge: bool,
-    pub pane: Option<String>,
-    pub activity: Option<ActivityState>,
-    pub auto_continue: bool,
     pub child: ChildState,
 }
 
@@ -26,7 +21,6 @@ pub enum WorkerState {
     Working,
     Waiting,
     BlockedPermission,
-    Unknown,
     Reported,
 }
 
@@ -108,39 +102,6 @@ pub fn check_every_polls(secs: u64, poll: Duration) -> u64 {
     secs.saturating_mul(1000).div_ceil(poll_ms).max(1)
 }
 
-fn pane_footer(pane: &str) -> String {
-    let lines: Vec<&str> = pane.lines().collect();
-    match lines.iter().rposition(|l| l.starts_with('─')) {
-        Some(rule) => lines[rule + 1..].join("\n"),
-        None => lines
-            .iter()
-            .rfind(|l| !l.trim().is_empty())
-            .map(|l| (*l).to_string())
-            .unwrap_or_default(),
-    }
-}
-
-fn counts_running_agents(footer: &str) -> bool {
-    footer.split("← ").skip(1).any(|rest| {
-        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        let after = &rest[digits.len()..];
-        digits.parse::<u64>().is_ok_and(|n| n >= 1) && after.starts_with(" agent")
-    })
-}
-
-fn pane_busy(pane: &str) -> bool {
-    let footer = pane_footer(pane);
-    footer.contains("esc to interrupt") || counts_running_agents(&footer)
-}
-
-fn stall_owned(obs: &WorkerObservation) -> bool {
-    obs.auto_continue && obs.activity == Some(ActivityState::Failed)
-}
-
-fn is_busy(obs: &WorkerObservation) -> bool {
-    obs.activity.is_some_and(ActivityState::busy) || obs.pane.as_deref().is_some_and(pane_busy)
-}
-
 pub fn classify(obs: &WorkerObservation) -> WorkerState {
     if obs.blocked {
         return WorkerState::BlockedPermission;
@@ -149,13 +110,6 @@ pub fn classify(obs: &WorkerObservation) -> WorkerState {
         WorkerState::Waiting
     } else if obs.reported_since_nudge {
         WorkerState::Reported
-    } else if obs.ready
-        && !obs.unreported
-        && !is_busy(obs)
-        && !stall_owned(obs)
-        && obs.pane.is_some()
-    {
-        WorkerState::Unknown
     } else {
         WorkerState::Working
     }
@@ -204,9 +158,6 @@ pub fn plan(
 mod exited;
 
 #[cfg(test)]
-mod failed_turn;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::worker::ReportStatus;
@@ -216,15 +167,9 @@ mod tests {
         WorkerObservation {
             id: WorkerId::parse("w1").unwrap(),
             kind: HarnessId::Opencode,
-            ready: true,
             blocked: false,
             waiting: false,
-            unreported: false,
             reported_since_nudge: false,
-            pane: None,
-            activity: None,
-
-            auto_continue: false,
             child: ChildState::Alive,
         }
     }
@@ -234,89 +179,6 @@ mod tests {
             waiting: true,
             ..obs()
         }
-    }
-
-    const RULE: &str = "─────────────────────────";
-
-    fn pane_with_footer(above: &str, footer: &str) -> String {
-        format!("{above}\n\n{RULE}\n❯\u{a0}\n{RULE}\n{footer}\n")
-    }
-
-    const SPINNER_PANE: &str = "✽ Zigzagging… (43s · ↓ 2.9k tokens · thought for 1s)\n\n─────────────────────────\n❯\u{a0}\n─────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents\n";
-    const IDLE_DONE_PANE: &str = "⏺ I sent the report and I am waiting for your answer.\n\n✻ Crunched for 16m 50s · done 12:36 PM\n\n─────────────────────────\n❯\u{a0}\n─────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · PR #2772 · ← for agents\n";
-    const ONE_AGENT_FOOTER: &str = "  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent";
-    const TWO_AGENTS_FOOTER: &str = "  ⏵⏵ auto mode on (shift+tab to cycle) · ← 2 agents";
-    const IDLE_FOOTER: &str = "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents";
-    const TRANSCRIPT_MARKERS: &str = "esc to interrupt\n  ← 3 agents\n⏺ Done.\n✻ Crunched for 1m";
-
-    fn observed(pane: &str) -> WorkerObservation {
-        WorkerObservation {
-            pane: Some(pane.to_string()),
-            ..obs()
-        }
-    }
-
-    #[test]
-    fn pane_busy_on_spinner() {
-        assert!(pane_busy(SPINNER_PANE));
-    }
-
-    #[test]
-    fn pane_busy_on_background_agents() {
-        assert!(pane_busy(&pane_with_footer("⏺ ok", ONE_AGENT_FOOTER)));
-        assert!(pane_busy(&pane_with_footer("⏺ ok", TWO_AGENTS_FOOTER)));
-    }
-
-    #[test]
-    fn pane_not_busy_when_idle() {
-        assert!(!pane_busy(&pane_with_footer("", IDLE_FOOTER)));
-        assert!(!pane_busy(IDLE_DONE_PANE));
-        assert!(!pane_busy(&pane_with_footer(
-            "⏺ ok",
-            "  ⏵⏵ auto mode on · ← 0 agents"
-        )));
-    }
-
-    #[test]
-    fn pane_busy_ignores_transcript_above_the_rule() {
-        assert!(!pane_busy(&pane_with_footer(
-            TRANSCRIPT_MARKERS,
-            IDLE_FOOTER
-        )));
-    }
-
-    #[test]
-    fn pane_busy_without_rule_reads_last_non_blank_line() {
-        assert!(pane_busy("old\n  ← 2 agents\n\n"));
-        assert!(!pane_busy("esc to interrupt\nidle line\n\n"));
-        assert!(!pane_busy(""));
-    }
-
-    #[test]
-    fn classify_busy_panes_are_working() {
-        for pane in [
-            SPINNER_PANE.to_string(),
-            pane_with_footer("⏺ ok", ONE_AGENT_FOOTER),
-            pane_with_footer("⏺ ok", TWO_AGENTS_FOOTER),
-        ] {
-            assert_eq!(classify(&observed(&pane)), WorkerState::Working);
-        }
-    }
-
-    #[test]
-    fn classify_busy_activity_with_a_static_pane_is_working() {
-        for activity in [ActivityState::Running, ActivityState::Background] {
-            let observation = WorkerObservation {
-                activity: Some(activity),
-                ..observed(IDLE_DONE_PANE)
-            };
-            assert_eq!(classify(&observation), WorkerState::Working, "{activity:?}");
-        }
-    }
-
-    #[test]
-    fn classify_idle_pane_is_unknown() {
-        assert_eq!(classify(&observed(IDLE_DONE_PANE)), WorkerState::Unknown);
     }
 
     fn nudges(actions: &[CheckAction]) -> usize {
@@ -353,51 +215,12 @@ mod tests {
     }
 
     #[test]
-    fn classify_reported_beats_unknown() {
+    fn classify_reported_beats_working() {
         let o = WorkerObservation {
             reported_since_nudge: true,
-            pane: Some("x".to_string()),
             ..obs()
         };
         assert_eq!(classify(&o), WorkerState::Reported);
-    }
-
-    #[test]
-    fn classify_unknown_needs_a_ready_idle_pane() {
-        let idle = WorkerObservation {
-            pane: Some("x".to_string()),
-            ..obs()
-        };
-        assert_eq!(classify(&idle), WorkerState::Unknown);
-        for activity in [ActivityState::Idle, ActivityState::Failed] {
-            let marked = WorkerObservation {
-                activity: Some(activity),
-                ..idle.clone()
-            };
-            assert_eq!(classify(&marked), WorkerState::Unknown, "{activity:?}");
-        }
-        let no_pane = WorkerObservation {
-            pane: None,
-            ..obs()
-        };
-        assert_eq!(classify(&no_pane), WorkerState::Working);
-        let starting = WorkerObservation {
-            ready: false,
-            ..idle
-        };
-        assert_eq!(classify(&starting), WorkerState::Working);
-    }
-
-    #[test]
-    fn classify_pane_is_working_while_waiting_is_pending() {
-        let o = WorkerObservation {
-            unreported: true,
-            pane: Some("x".to_string()),
-            ..obs()
-        };
-        assert_eq!(classify(&o), WorkerState::Working);
-        let (actions, _) = plan(&CheckMemory::default(), &[o]);
-        assert!(actions.is_empty());
     }
 
     #[test]
@@ -520,20 +343,14 @@ mod tests {
     }
 
     #[test]
-    fn blocked_and_unknown_never_nudge() {
+    fn a_blocked_worker_is_not_nudged() {
         let blocked = WorkerObservation {
             blocked: true,
             ..obs()
         };
-        let unknown = WorkerObservation {
-            pane: Some("x".to_string()),
-            ..obs()
-        };
-        for (o, posts) in [(blocked, 1), (unknown, 0)] {
-            let (actions, _) = plan(&CheckMemory::default(), &[o]);
-            assert_eq!(nudges(&actions), 0);
-            assert_eq!(inboxes(&actions), posts);
-        }
+        let (actions, _) = plan(&CheckMemory::default(), &[blocked]);
+        assert_eq!(nudges(&actions), 0);
+        assert_eq!(inboxes(&actions), 1);
     }
 
     #[test]
@@ -708,7 +525,6 @@ mod tests {
         let reports = logged_reports(&[worker_entry("t1", "[worker w1 · done]\nfinished")]);
         let observation = WorkerObservation {
             reported_since_nudge: reported_since_nudge(reports.get("w1"), None),
-            pane: Some("idle".to_string()),
             ..obs()
         };
         assert_eq!(classify(&observation), WorkerState::Reported);
@@ -738,13 +554,9 @@ mod tests {
     }
 
     #[test]
-    fn headless_workers_without_a_pane_are_working_and_texts_skip_tmux() {
+    fn headless_workers_are_working_and_texts_skip_tmux() {
         for kind in [HarnessId::Cursor, HarnessId::Opencode] {
-            let headless = WorkerObservation {
-                kind,
-                pane: None,
-                ..obs()
-            };
+            let headless = WorkerObservation { kind, ..obs() };
             assert_eq!(classify(&headless), WorkerState::Working);
             for observation in [
                 WorkerObservation {
@@ -761,12 +573,6 @@ mod tests {
                 assert!(!text.contains("tmux"));
             }
         }
-    }
-
-    #[test]
-    fn pane_footer_is_everything_below_the_last_rule() {
-        let pane = pane_with_footer("work", "footer");
-        assert_eq!(pane_footer(&pane), "footer");
     }
 
     #[test]

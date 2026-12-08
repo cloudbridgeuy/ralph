@@ -10,7 +10,7 @@ use crate::schedule_store::ScheduleStore;
 use crate::warn::{warn, warn_if_err};
 use crate::watches::{locked, Watches};
 use crate::worker_mcp::Inbox;
-use crate::workers::{capture_pane, opencode_active, running_workers, Workers};
+use crate::workers::{opencode_active, running_workers, Workers};
 use ralph_core::chat::ResetLimits;
 use ralph_core::chat_backend::Caps;
 use ralph_core::chat_hold::HoldFilter;
@@ -27,10 +27,9 @@ use ralph_core::program_status::{self, report_for, Phase};
 use ralph_core::schedule_resume::LostTurn;
 use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
-    marker_state, posted_step, ready_path, rearm, reduce, restore_notice, sent_path,
-    unreported_path, waiting_path, ActivityMark, AlertPost, ChildState, ExitMark, ExitView,
-    HarnessId, MarkWrite, Notice, NoticeSender, ObservedAlert, Report, ReportKind, WorkerId,
-    READY_DIR,
+    marker_state, posted_step, rearm, reduce, restore_notice, sent_path, waiting_path, AlertPost,
+    ChildState, ExitMark, ExitView, HarnessId, MarkWrite, Notice, NoticeSender, ObservedAlert,
+    Report, ReportKind, WorkerId, READY_DIR,
 };
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, NUDGE_TEXT,
@@ -157,32 +156,18 @@ impl Monitor {
         Ok(reports)
     }
 
-    fn observe(&self, state: &mut CheckState, worker: &RunningWorker) -> WorkerObservation {
+    fn observe(&self, state: &CheckState, worker: &RunningWorker) -> WorkerObservation {
         let id = worker.id.as_str();
-        let ready = ready_path(&self.store_dir, id).exists();
         let blocked = blocked_path(&self.store_dir, id).exists();
         let waiting = waiting_path(&self.store_dir, id).exists();
-        let unreported = unreported_path(&self.store_dir, id).exists();
         let reported = !sent_path(&self.store_dir, id).exists()
             && reported_since_nudge(state.reports.get(id), state.nudges.get(id));
-        let pane = (matches!(worker.kind, HarnessId::ClaudeTmux)
-            && !(blocked || waiting || (ready && reported)))
-            .then(|| capture_pane(&worker.session))
-            .flatten();
-        let activity = std::fs::read_to_string(activity_path(&self.store_dir, id))
-            .ok()
-            .and_then(|text| ActivityMark::parse(&text));
         WorkerObservation {
             id: worker.id.clone(),
             kind: worker.kind,
-            ready,
             blocked,
             waiting,
-            unreported,
             reported_since_nudge: reported,
-            pane,
-            activity: activity.map(|mark| mark.state),
-            auto_continue: self.auto_continue,
             child: worker.child,
         }
     }
@@ -370,7 +355,7 @@ impl Monitor {
             let mut state = locked(&self.check);
             let observations: Vec<WorkerObservation> = running
                 .iter()
-                .map(|worker| self.observe(&mut state, worker))
+                .map(|worker| self.observe(&state, worker))
                 .collect();
             state
                 .nudges

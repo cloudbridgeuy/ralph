@@ -4,15 +4,9 @@ fn waiting(kind: HarnessId, child: ChildState) -> WorkerObservation {
     WorkerObservation {
         id: crate::worker::WorkerId::parse("w1").unwrap(),
         kind,
-        ready: true,
         blocked: false,
         waiting: true,
-        unreported: false,
         reported_since_nudge: false,
-        pane: None,
-        activity: None,
-
-        auto_continue: false,
         child,
     }
 }

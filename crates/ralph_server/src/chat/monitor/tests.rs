@@ -1,7 +1,6 @@
 use super::Monitor;
 use crate::chat::schedule_worker::tests::monitor;
 use crate::subprocess::probe_agent;
-use crate::watches::locked;
 use crate::workers::headless::Heartbeat;
 use crate::workers::observe_exit;
 use ralph_core::chat_status::{parsed_workers, Listed, RunningWorker};
@@ -324,11 +323,8 @@ fn an_ended_tmux_session_leaves_no_gone_mark() {
 #[test]
 fn a_quiet_tmux_worker_posts_the_quiet_alert() {
     let dir = tempfile::tempdir().unwrap();
-    write(&ready_path(dir.path(), "A"), "");
     write(&activity_path(dir.path(), "A"), "1 running");
     let monitor = monitor(dir.path());
-    let reported = ("A".to_string(), "t1".to_string());
-    locked(&monitor.check).reports.extend([reported]);
     monitor.check_workers(vec![tmux_worker()], Instant::now());
     let texts = posted(&monitor);
     assert_eq!(texts.len(), 1, "{texts:?}");
