@@ -171,7 +171,8 @@ Type during a turn: as in the local chat ([queued messages](ralph-chat.md#queued
 - `/help`, `/answer` and the read-only `command` lines above run at once on a second connection: `/workers`, `/inbox list`, `/inbox peek`, `/read`, `/zoom`, `/recall`, `/search`, the `/watch` and `/schedule` lists, `/config`, `/thread ls`. Other commands wait for the turn.
 - A question such as `Allow?` that comes while you type a line waits: a notice says so, and the question shows when you leave the line. Enter or Ctrl-Q queues the line first. Ctrl-C on an empty line cancels the turn and the question is not asked. Text typed in the line never answers a question: a `y` in the queue is text. A command entered while a question waits is queued.
 - The same is true for `Allow?` in a watched turn, such as after a reconnect, and for the question of `/thread drop`, `merge` or `close`: what you typed before the question opens as a line, and the question shows when you leave it. Ctrl-C on the empty line stops watching, or leaves the `/thread` question unasked. Lines entered before a watched question return to the prompt unsent.
-- No line opens during a hold, a `/send-it` run or a watched turn, except before a question in a watched turn. A detach saves unsent lines to history.
+- The same is true for a question in a hold or a `/send-it` run, and before `/send-it edit` opens the editor. Ctrl-C on the empty line cancels the hold's turn or the run, or leaves the editor closed. These lines return to the prompt unsent when the hold, the run or the edit ends.
+- No line opens during a hold, a `/send-it` run or a watched turn, except before a question. A detach saves unsent lines to history.
 
 Not served (prints `<line> is not served over --connect`): `/nudge` in every form (it can start a paid worker turn). `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
 

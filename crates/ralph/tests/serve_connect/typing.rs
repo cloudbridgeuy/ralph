@@ -492,7 +492,7 @@ impl Fixture {
         (child, pty)
     }
 
-    fn run_then_type(&self, step: &str, keys: &str) -> (Reaped, Pty) {
+    fn run_typing(&self, step: &str, keys: &str) -> (Reaped, Pty) {
         self.plan(step);
         let (child, pty) = self.attach();
         self.enter(&pty, "/send-it status", "to approve");
@@ -500,8 +500,13 @@ impl Fixture {
         self.turns_hold("HOLDTURN");
         self.type_keys(&pty, keys);
         sleep(SETTLE);
-        self.release();
         (child, pty)
+    }
+
+    fn run_then_type(&self, step: &str, keys: &str) -> (Reaped, Pty) {
+        let run = self.run_typing(step, keys);
+        self.release();
+        run
     }
 }
 
@@ -566,4 +571,74 @@ fn a_line_typed_before_a_queued_edit_does_not_reach_the_editor() {
     fixture.type_keys(&pty, "z\r");
     fixture.wait_for("the edit", |f| (f.read("edited") == "z").then_some(()));
     fixture.unsent_line(&pty, "y");
+}
+
+#[test]
+fn an_unfinished_line_typed_during_a_hold_waits_for_the_person() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.hold_then_type("use option ", "ASKTURN");
+    fixture.shows(&pty, WAITING);
+    assert!(!fixture.screen(&pty.output).contains(ALLOW));
+    fixture.queue_line(&pty, "a", "queued 1");
+    fixture.shows(&pty, ALLOW);
+    sleep(SETTLE);
+    assert_eq!(fixture.read("received.log"), "");
+    fixture.deny(&pty);
+    fixture.unsent_line(&pty, "use option a");
+}
+
+#[test]
+fn a_held_question_shows_at_once_when_nothing_is_typed() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.hold_then_type("", "ASKTURN");
+    fixture.shows(&pty, ALLOW);
+    assert!(!fixture.screen(&pty.output).contains(WAITING));
+    fixture.deny(&pty);
+    fixture.enter(&pty, "last-zq", REPLY);
+}
+
+#[test]
+fn ctrl_c_while_a_held_question_waits_leaves_it_unasked() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.hold_then_type("a\r", "ASKTURN");
+    fixture.shows(&pty, WAITING);
+    fixture.press(&pty, "\x03");
+    fixture.press(&pty, "\x03");
+    sleep(SETTLE);
+    fixture.press(&pty, "last-zq");
+    assert!(!fixture.screen(&pty.output).contains(ALLOW));
+    assert!(!fixture.read("received.log").contains("allow"));
+    fixture.type_keys(&pty, "\r");
+    fixture.turns_hold("last-zq");
+}
+
+#[test]
+fn ctrl_c_still_takes_over_a_run() {
+    let fixture = Fixture::start();
+    let (child, pty) = fixture.run_typing("HOLDTURN", "a\r");
+    sigint(&child);
+    fixture.shows(&pty, "send-it STOPPED");
+    fixture.release();
+    assert_eq!(fixture.turn_count(), 1);
+}
+
+#[test]
+fn a_client_stopped_while_a_queued_edit_waits_opens_no_editor() {
+    let (fixture, mut child, pty) = typed_before("/send-it edit");
+    fixture.shows(&pty, WAITING);
+    child.stop();
+    fixture.shows(&pty, "1 queued message not sent; saved to history.");
+    assert!(fixture.read("store/history.txt").ends_with("\ny\n"));
+    assert!(!fixture.root().join("editing").exists());
+}
+
+#[test]
+fn ctrl_c_while_a_queued_edit_waits_opens_no_editor() {
+    let (fixture, _child, pty) = typed_before("/send-it edit");
+    fixture.shows(&pty, WAITING);
+    fixture.press(&pty, "\x03");
+    fixture.press(&pty, "\x03");
+    sleep(SETTLE);
+    fixture.enter(&pty, "last-zq", REPLY);
+    assert!(!fixture.root().join("editing").exists());
 }
