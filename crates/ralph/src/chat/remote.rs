@@ -470,6 +470,7 @@ struct RemoteSession {
     socket: PathBuf,
     stream: Arc<Mutex<Wire>>,
     next_id: Cell<u64>,
+    lost: Cell<Option<u64>>,
     turns: Cell<u64>,
     attached: RefCell<Option<ThreadRef>>,
     sink: Box<dyn TurnSink>,
@@ -506,7 +507,8 @@ impl RemoteSession {
         Self {
             socket: socket.to_path_buf(),
             stream: Arc::new(Mutex::new(wire)),
-            next_id: Cell::new(2),
+            next_id: Cell::new(watch::first_id()),
+            lost: Cell::default(),
             turns: Cell::new(0),
             attached: RefCell::new(None),
             sink,
@@ -612,10 +614,14 @@ impl RemoteSession {
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
         self.auto_hold.take();
         self.unanswered.take();
-        self.exchange_frames(request, cancel).inspect_err(|_| {
+        let id = self.next_id.get();
+        let ended = self.exchange_frames(request, cancel).inspect_err(|_| {
             self.auto_hold.take();
             self.sink.emit(TurnEvent::Idle);
-        })
+        });
+        let lost = matches!(&ended, Err(error) if error.is::<Loss>());
+        self.lost.set(lost.then_some(id));
+        ended
     }
 
     fn exchange_frames(
@@ -690,7 +696,7 @@ impl RemoteSession {
     }
 
     fn write(&self, msg: &ClientMsg) -> Result<(), Box<dyn Error>> {
-        let id = self.next_id.replace(self.next_id.get() + 1);
+        let id = self.next_id.replace(self.next_id.get().wrapping_add(1));
         lock(&self.stream).send(&encode_frame(id, msg))
     }
 
@@ -795,6 +801,17 @@ impl SessionPort for RemoteSession {
 enum Flow {
     Continue,
     Exit,
+    Quit,
+}
+
+impl Flow {
+    fn departure(self) -> Option<Departure> {
+        match self {
+            Flow::Continue => None,
+            Flow::Exit => Some(Departure::Restart),
+            Flow::Quit => Some(Departure::UserQuit),
+        }
+    }
 }
 
 fn settle(result: Result<Flow, Box<dyn Error>>) -> Result<Flow, Box<dyn Error>> {
@@ -837,10 +854,10 @@ fn reconnect(remote: &RemoteSession) -> Result<Dialed<Reconnected>, Box<dyn Erro
 fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<dyn Error>> {
     let mut resent = false;
     remote.prepared.take();
+    remote.lost.take();
     loop {
         let error = match settle(handle(remote, line)) {
-            Ok(Flow::Continue) => return Ok(None),
-            Ok(Flow::Exit) => return Ok(Some(Departure::Restart)),
+            Ok(flow) => return Ok(flow.departure()),
             Err(error) => error,
         };
         let Some(&seen) = error.downcast_ref::<Loss>() else {
@@ -853,12 +870,17 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
         };
         let loss = if resent { Loss::Unanswered } else { seen };
         let after = after_reconnect(loss, reattach);
+        let lost = remote.lost.take().filter(|_| loss == Loss::Unanswered);
+        if let (Some(request), Reattach::Restored) = (lost, reattach) {
+            remote.report(&missed);
+            return Ok(watch::watch(remote, Some(request))?.departure());
+        }
         println!(
             "{}",
             match (after, loss) {
                 (AfterReconnect::Resend, _) => "reconnected",
                 (AfterReconnect::NotResent, Loss::Unsent) => NOT_SENT,
-                (AfterReconnect::NotResent, Loss::Unanswered) => "reply lost, not sent again",
+                (AfterReconnect::NotResent, Loss::Unanswered) => watch::REPLY_LOST,
             }
         );
         remote.report(&missed);
@@ -867,6 +889,15 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
         }
         resent = true;
     }
+}
+
+fn arrive(remote: &RemoteSession) -> Result<Flow, Box<dyn Error>> {
+    let flow = settle(remote.status_line().map(print_or_exit))?;
+    if flow != Flow::Continue {
+        return Ok(flow);
+    }
+    remote.report(&remote.first_catch_up(signal::is_terminated));
+    watch::watch(remote, None)
 }
 
 pub(super) fn run(
@@ -885,11 +916,10 @@ pub(super) fn run(
         Dialed::Terminated => return Ok(Departure::Restart),
     };
     let remote = RemoteSession::greeted(socket, wire, Box::new(sink), alert, editor);
-    if settle(remote.status_line().map(print_or_exit))? == Flow::Exit {
+    if let Some(departure) = arrive(&remote)?.departure() {
         remote.end_session();
-        return Ok(Departure::Restart);
+        return Ok(departure);
     }
-    remote.report(&remote.first_catch_up(signal::is_terminated));
     let break_flag = Arc::new(AtomicBool::new(false));
     let _term_break = signal::arm_terminate(&break_flag);
     let mut prompt = PromptEditor::new(&remote, &setup, &break_flag);
@@ -934,3 +964,4 @@ mod redial;
 mod stage;
 #[cfg(test)]
 mod tests;
+mod watch;

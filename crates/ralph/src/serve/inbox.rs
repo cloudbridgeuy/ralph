@@ -84,5 +84,6 @@ pub(super) fn read_selection(
         logged: &unread.logged,
         sent: &unread.message,
     };
+    open.sink.start(wire.id, &unread.message);
     finish(open, open.turn_call(&call, cancel), wire)
 }

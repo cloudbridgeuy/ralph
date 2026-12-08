@@ -1,12 +1,12 @@
 use super::*;
 use crate::chat::thread::open::prepare_open;
-use ralph_server::chat::serve_proto::ThreadCmd;
+use ralph_server::chat::serve_proto::{ThreadCmd, VERSION};
 
 #[test]
 fn answer_maps_hello_and_refusals() {
     assert!(matches!(
-        answer(&[Effect::Answer { proto: 9 }]),
-        ServerMsg::Hello { proto: 9 }
+        answer(&[Effect::Answer { proto: 10 }]),
+        ServerMsg::Hello { proto: 10 }
     ));
     assert!(matches!(
         answer(&[Effect::Answer { proto: 1 }]),
@@ -343,4 +343,12 @@ fn a_turn_that_did_not_exit_keeps_its_own_end() {
     }
     let failed = turn_reply(Err("boom".into()), || ServerMsg::TurnDone);
     assert_eq!(failed.err().as_deref(), Some("boom"));
+}
+
+#[test]
+fn a_watch_that_ends_in_an_error_keeps_the_connection() {
+    let body = serde_json::json!({"type": "watch", "thread": null, "request": null});
+    let line = serde_json::json!({"v": VERSION, "id": 1, "body": body}).to_string();
+    let frame = decode_frame::<ClientMsg>(&line).map(|frame| frame.body);
+    assert!(!closes_on_error(&classify(true, frame)));
 }

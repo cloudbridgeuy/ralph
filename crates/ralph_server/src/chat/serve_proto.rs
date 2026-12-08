@@ -22,7 +22,7 @@ mod stage;
 
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -169,6 +169,10 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
     },
     Standing,
+    Watch {
+        thread: Option<ThreadRef>,
+        request: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,7 +260,7 @@ impl WireScreen {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
     Notice {
@@ -323,6 +327,9 @@ pub enum ServerMsg {
         path: PathBuf,
     },
     Standing(Standing),
+    Watching {
+        sent: String,
+    },
 }
 
 pub fn inbox_frame(key: &SessionKey, report: InboxReport, unread: usize) -> ServerMsg {
@@ -533,7 +540,7 @@ pub fn catch_up(heard: &BlockedMap, standing: &Standing) -> Vec<ServerMsg> {
     frames
 }
 
-pub fn status_frame(status: &Status, turns: u64) -> ServerMsg {
+pub fn status_frame(status: &Status, turns: u64, phase: Phase) -> ServerMsg {
     let mut blocked: Vec<String> = status
         .workers
         .iter()
@@ -542,7 +549,7 @@ pub fn status_frame(status: &Status, turns: u64) -> ServerMsg {
         .collect();
     blocked.sort();
     ServerMsg::Status {
-        report: report_for(Phase::Prompt, status),
+        report: report_for(phase, status),
         unread: status.unread,
         blocked,
         turns,

@@ -469,6 +469,7 @@ pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
         socket: PathBuf::from("/nonexistent/serve.sock"),
         stream: Arc::new(Mutex::new(Wire::new(client))),
         next_id: Cell::new(1),
+        lost: Cell::default(),
         turns: Cell::new(0),
         attached: RefCell::new(None),
         sink: Box::new(NoopSink),

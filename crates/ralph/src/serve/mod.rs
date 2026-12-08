@@ -9,6 +9,7 @@ mod held;
 mod hold;
 mod inbox;
 mod open;
+mod recording;
 mod reopen;
 mod send_it;
 mod sink;

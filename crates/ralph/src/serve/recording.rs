@@ -1,0 +1,157 @@
+use super::clients::{write_frame, Writer};
+use super::sink::SocketSink;
+use ralph_core::turn_log::{Page, TurnLog};
+use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
+use std::io;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+
+const CUT: &str = "earlier output of this turn was not kept";
+
+pub(super) struct Recording {
+    sent: String,
+    log: Mutex<TurnLog<Arc<ServerMsg>>>,
+    grown: Condvar,
+    watchers: Mutex<Vec<(u64, Writer)>>,
+}
+
+struct Watcher<'a> {
+    recording: &'a Recording,
+    writer: &'a Writer,
+}
+
+impl Drop for Watcher<'_> {
+    fn drop(&mut self) {
+        self.recording
+            .watchers()
+            .retain(|(_, writer)| !Arc::ptr_eq(writer, self.writer));
+    }
+}
+
+impl Recording {
+    pub(super) fn new(request: u64, sent: &str) -> Self {
+        Self {
+            sent: sent.to_string(),
+            log: Mutex::new(TurnLog::new(request)),
+            grown: Condvar::new(),
+            watchers: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn log(&self) -> MutexGuard<'_, TurnLog<Arc<ServerMsg>>> {
+        self.log
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn watchers(&self) -> MutexGuard<'_, Vec<(u64, Writer)>> {
+        self.watchers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn join<'a>(&'a self, id: u64, writer: &'a Writer) -> Watcher<'a> {
+        self.watchers().push((id, Arc::clone(writer)));
+        Watcher {
+            recording: self,
+            writer,
+        }
+    }
+
+    pub(super) fn ask(&self, frame: &ServerMsg) -> bool {
+        let watchers = self.watchers().clone();
+        watchers
+            .iter()
+            .filter(|(id, writer)| write_frame(writer, *id, frame).is_ok())
+            .count()
+            > 0
+    }
+
+    pub(super) fn plays_for(&self, wanted: Option<u64>) -> bool {
+        self.log().plays_for(wanted)
+    }
+
+    pub(super) fn push(&self, frame: ServerMsg, delivered: bool) {
+        let bytes = encode_frame(0, &frame).len();
+        self.log().push(bytes, Arc::new(frame), delivered);
+        self.grown.notify_all();
+    }
+
+    fn finish(&self, end: ServerMsg) {
+        self.log().finish(Arc::new(end));
+        self.grown.notify_all();
+    }
+
+    fn next_page(&self, cursor: usize) -> Page<Arc<ServerMsg>> {
+        let waiting = |log: &mut TurnLog<Arc<ServerMsg>>| {
+            let page = log.page(cursor);
+            page.frames.is_empty() && page.end.is_none()
+        };
+        self.grown
+            .wait_while(self.log(), waiting)
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .page(cursor)
+    }
+
+    fn play(
+        &self,
+        id: u64,
+        writer: &Writer,
+        held: impl FnOnce() -> Vec<ServerMsg>,
+    ) -> io::Result<ServerMsg> {
+        let _watcher = self.join(id, writer);
+        let sent = self.sent.clone();
+        write_frame(writer, id, &ServerMsg::Watching { sent })?;
+        let mut page = self.log().page(0);
+        let mut held = Some(held);
+        loop {
+            if page.cut {
+                let text = CUT.to_string();
+                write_frame(writer, id, &ServerMsg::Notice { text })?;
+            }
+            for frame in &page.frames {
+                write_frame(writer, id, frame)?;
+            }
+            for ask in held.take().map(|held| held()).unwrap_or_default() {
+                write_frame(writer, id, &ask)?;
+            }
+            if let Some(end) = page.end {
+                self.log().mark_played();
+                return Ok(ServerMsg::clone(&end));
+            }
+            page = self.next_page(page.next);
+        }
+    }
+}
+
+pub(super) fn watch(
+    sink: &SocketSink,
+    wanted: Option<u64>,
+    id: u64,
+    writer: &Writer,
+    held: impl FnOnce() -> Vec<ServerMsg>,
+) -> io::Result<ServerMsg> {
+    match sink.playing(wanted) {
+        Some(recording) => recording.play(id, writer, held),
+        None => Ok(ServerMsg::Done {
+            message: String::new(),
+        }),
+    }
+}
+
+pub(super) fn end_turn(
+    sink: Option<&SocketSink>,
+    free: impl FnOnce() -> Result<(), String>,
+    outcome: Result<ServerMsg, String>,
+) -> ServerMsg {
+    let recording = sink.and_then(SocketSink::recording);
+    let reply = free()
+        .and(outcome)
+        .unwrap_or_else(|message| ServerMsg::Error { message });
+    if let Some(recording) = recording {
+        recording.finish(reply.clone());
+    }
+    reply
+}
+
+#[cfg(test)]
+mod tests;

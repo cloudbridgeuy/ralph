@@ -20,6 +20,7 @@ use ralph_core::chat_status::{EmptySubmit, Route};
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::program_status::Phase;
 use ralph_core::serve_supervisor::{CloseMark, Effect, Input};
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
@@ -150,7 +151,12 @@ impl OpenSession {
     }
 
     pub(super) fn status(&self) -> ServerMsg {
-        status_frame(&self.session.status(), self.session.turns())
+        let phase = if self.idle.load(Ordering::SeqCst) {
+            Phase::Prompt
+        } else {
+            Phase::Turn
+        };
+        status_frame(&self.session.status(), self.session.turns(), phase)
     }
 
     pub(super) fn stage(&self, thread: Option<&ThreadId>, form: StageForm) -> ServerMsg {
@@ -405,9 +411,9 @@ pub(super) fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
     }
 }
 
-fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) -> TurnOutput {
+pub(super) fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) -> TurnOutput {
     let wire = Arc::clone(&sink);
-    let push: AskPush = Arc::new(move |content| wire.send(&chat_frame(&ask, content.clone())));
+    let push: AskPush = Arc::new(move |content| wire.ask(&chat_frame(&ask, content.clone())));
     TurnOutput {
         gate: Arc::new(OutputGate::pushing(grants, push)),
         sink,
