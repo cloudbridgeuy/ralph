@@ -82,6 +82,10 @@ impl Term {
             .send(&report_for(phase, &Status::from(bar.clone())));
     }
 
+    pub(super) fn unanswered(&self) {
+        self.replied.store(false, Ordering::SeqCst);
+    }
+
     fn working(&self) {
         let report = Report {
             state: State::Working,

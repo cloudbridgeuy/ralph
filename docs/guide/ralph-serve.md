@@ -120,7 +120,7 @@ The prompt edits like the prompt of the local chat, with the client's own config
 
 The status bar of the local chat shows above the input, with the theme and the bar settings of the client's config. Its values are those of the attached session: name, thread, model, unread mail, workers, watches, schedules, stage, process and session cost. The queue and hold segments of the local chat do not show. The client sends a `bar` frame once per second at the idle prompt. A value that `serve` does not know has no segment. Until the first answer, and while the client is disconnected, the stock prompt with the clock shows instead.
 
-The terminal status (OSC) and title follow the attached session, with `terminal_status` and `terminal_title` of the client's config and the name that `serve` gives the session. Exit, SIGTERM and SIGHUP clear them. A worker block does not change the status.
+The terminal status (OSC) and title follow the attached session, with `terminal_status` and `terminal_title` of the client's config and the name that `serve` gives the session. Exit, SIGTERM and SIGHUP clear them. A finished reply shows `done`. A turn that this client cancels shows `idle`, even after some text. A worker block does not change the status.
 
 On a terminal that draws images, `![alt](/path)` in a reply draws inline from a file on the client's machine; a missing file prints `[image: alt (path)]`. `serve` still tells the model that images are off, so a reply has them only when you ask for the markdown.
 

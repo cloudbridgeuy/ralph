@@ -42,6 +42,9 @@ fn send(remote: &RemoteSession, typed: &str) -> Result<Flow, Box<dyn Error>> {
     if let Some(draft) = draft_after(outcome, typed.to_string()) {
         remote.prefill.replace(Some(draft));
     }
+    if outcome == TurnOutcome::Unanswered {
+        remote.shown.term.unanswered();
+    }
     Ok(if outcome == TurnOutcome::Exit {
         Flow::Exit
     } else {

@@ -16,6 +16,9 @@ impl RemoteSession {
         let Some(reply) = self.exchange(&request, &cancel).map_err(unanswered)? else {
             return Ok(Flow::Exit);
         };
+        if self.unanswered.take() {
+            self.shown.term.unanswered();
+        }
         if let Some(screen) = reply.filter(|screen| !screen.text.is_empty()) {
             println!("{}", screen.for_terminal(self.stdout_is_tty));
         }
