@@ -90,7 +90,7 @@ fn a_line_typed_during_a_run_comes_back_unsent() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.run_then_type("HOLDTURN", "early-zq\r");
     fixture.is_filled(&pty, STOPPED, EARLY);
-    fixture.sends(&pty, 4, "\"early-zq\"");
+    fixture.sends(&pty, 4, "\\nearly-zq\"");
 }
 
 #[test]

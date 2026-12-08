@@ -981,6 +981,7 @@ mod catch_up;
 mod cell;
 mod close;
 mod command;
+mod early;
 mod editor;
 mod handle;
 mod hold;
