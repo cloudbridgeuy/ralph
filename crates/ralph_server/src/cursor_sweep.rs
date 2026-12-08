@@ -160,12 +160,16 @@ mod tests {
         use std::os::unix::net::UnixListener;
         use std::os::unix::process::{CommandExt, ExitStatusExt};
         use std::process::Child;
+        use std::sync::{Mutex, PoisonError};
 
         const TERM: i32 = 15;
         const KILL: i32 = 9;
 
+        static START: Mutex<()> = Mutex::new(());
+
         fn start_server(socket_dir: &Path) -> Child {
             fs::create_dir_all(socket_dir).unwrap();
+            let _bind_to_spawn = START.lock().unwrap_or_else(PoisonError::into_inner);
             let listener = UnixListener::bind(socket_dir.join("worker.sock")).unwrap();
             Command::new("/bin/sh")
                 .arg0("/u/cursor-agent/versions/1/node")
