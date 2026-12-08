@@ -134,3 +134,31 @@ fn the_idle_bar_and_a_watched_turn_share_a_connection() {
     assert_eq!(screen.matches(REPLY).count(), 1, "{screen}");
     assert_eq!(fixture.read("turns.log").lines().count(), 1);
 }
+
+#[test]
+fn a_watching_client_shows_each_report_box_once_before_the_reply() {
+    let fixture = Fixture::start();
+    fixture.report(&fixture.store(), "w1", "HOLDTURN");
+    fixture.report(&fixture.store(), "w2", "second-zq");
+    let (_sender, sending) = fixture.attach_as(XTERM);
+    fixture.enter(&sending, "/inbox", "worker w2 · done");
+    fixture.wait_for("the turn to start", |f| {
+        f.read("turns.log").contains("HOLDTURN").then_some(())
+    });
+    let (_watcher, pty) = fixture.attach_as(XTERM);
+    fixture.shows(&pty, "watching main: ");
+    fs::write(fixture.root().join("release"), "").expect("release");
+    fixture.shows(&pty, REPLY);
+    fixture.shows(&sending, REPLY);
+    for screen in [&pty, &sending].map(|pty| fixture.screen(&pty.output)) {
+        let boxes = ["w1", "w2"].map(|worker| {
+            let header = format!("│ ● worker {worker} · done │");
+            assert_eq!(screen.matches(&header).count(), 1, "{screen}");
+            screen.find(&header)
+        });
+        assert!(
+            boxes[0] < boxes[1] && boxes[1] < screen.find(REPLY),
+            "{screen}"
+        );
+    }
+}
