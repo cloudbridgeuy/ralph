@@ -11,7 +11,7 @@ fn waiting(kind: HarnessId, child: ChildState) -> WorkerObservation {
         reported_since_nudge: false,
         pane: None,
         activity: None,
-        activity_age_secs: 0,
+
         auto_continue: false,
         child,
     }

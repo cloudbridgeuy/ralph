@@ -182,7 +182,6 @@ impl Monitor {
             reported_since_nudge: reported,
             pane,
             activity: activity.map(|mark| mark.state),
-            activity_age_secs: activity.map_or(0, |mark| now_secs().saturating_sub(mark.at)),
             auto_continue: self.auto_continue,
             child: worker.child,
         }
