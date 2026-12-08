@@ -19,7 +19,7 @@ use crate::wire::usage::THIRTY_MIN;
 pub const NO_USAGE: &str = "No usage recorded.";
 const UNKNOWN: &str = "unknown";
 const MISSING: &str = "–";
-const NO_PRICE: &str = "n/a";
+const NOT_RECORDED: &str = "n/a";
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Source {
     Main,
@@ -109,7 +109,6 @@ pub struct Usd {
     known: Option<f64>,
     missing: bool,
     estimate: bool,
-    reported: bool,
     no_price: bool,
 }
 
@@ -127,17 +126,6 @@ impl Usd {
             known: cost,
             missing: cost.is_none(),
             estimate: false,
-            reported: false,
-            no_price: false,
-        }
-    }
-
-    fn reported(cost: f64) -> Usd {
-        Usd {
-            known: Some(cost),
-            missing: false,
-            estimate: false,
-            reported: true,
             no_price: false,
         }
     }
@@ -152,7 +140,6 @@ impl Usd {
                 .or(other.known),
             missing: self.missing || other.missing,
             estimate: self.estimate || other.estimate,
-            reported: self.reported || other.reported,
             no_price: self.no_price || other.no_price,
         }
     }
@@ -170,15 +157,11 @@ impl Usd {
             );
         }
         let mark = if self.estimate { "~" } else { "" };
-        let source = if self.reported && !self.estimate {
-            " reported"
-        } else {
-            ""
-        };
         match (self.known, self.missing) {
-            (None, _) => NO_PRICE.to_string(),
-            (Some(usd), true) => format!("{mark}{usd:.2}+{source}"),
-            (Some(usd), false) => format!("{mark}{usd:.2}{source}"),
+            (None, _) if self.estimate => "no price".to_string(),
+            (None, _) => NOT_RECORDED.to_string(),
+            (Some(usd), true) => format!("{mark}{usd:.2}+"),
+            (Some(usd), false) => format!("{mark}{usd:.2}"),
         }
     }
 }
@@ -270,7 +253,6 @@ fn computed_usd(line: &UsageLine, pricing: &Pricing, table: &PriceTable) -> Usd 
         known: priced.map(|(usd, _)| usd),
         missing: priced.is_none_or(|(_, priced_tier)| untiered > 0 && !priced_tier),
         estimate: true,
-        reported: false,
         no_price: false,
     }
 }

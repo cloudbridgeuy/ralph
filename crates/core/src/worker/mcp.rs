@@ -30,7 +30,7 @@ pub fn command_definitions() -> [Value; 5] {
                     "repo": {"type": "string", "description": REPO_DESCRIPTION},
                     "lane": {"type": "string", "description": LANE_DESCRIPTION},
                     "phase": {"type": "string", "enum": WorkPhase::ALL.map(WorkPhase::as_str), "description": "What this worker does: plan, build, fix or live-check. Recorded in the lifecycle log. Omit when none fits."},
-                    "model": {"type": "string", "description": "claude: any model name or alias; default [claude] model in the ralph config, else claude's own default. opencode: provider/model; default [opencode] model in the ralph config, else openai/gpt-6.1-sol. cursor: any model name or alias; default [cursor] model in the ralph config, else cursor's own default. Cursor's ACP fixes the variant for each model. codex: any model name or alias; default [codex] model in the ralph config, else codex's own default. agy: an advertised model slug; default [agy] model in the ralph config, else agy's own default."}
+                    "model": {"type": "string", "description": "claude: any model name or alias; default [claude] model in the ralph config, else claude's own default. opencode: provider/model; default [opencode] model in the ralph config, else openai/gpt-6.1-sol. cursor: any model name or alias, passed to `agent -p --model`; default [cursor] model in the ralph config, else auto. codex: any model name or alias; default [codex] model in the ralph config, else codex's own default. agy: an advertised model slug; default [agy] model in the ralph config, else agy's own default."}
                 },
                 "required": ["id", "task"]
             }

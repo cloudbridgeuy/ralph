@@ -2,13 +2,14 @@ use super::cache_saving::saving_rates;
 use super::cache_text::sections;
 use super::chart::{bars_svg, daily_svg, pad_days, Heading};
 use super::{
-    admits, daily, group_by, parse, weekday, Dim, Entry, Filter, Group, Ledger, Report, Role,
-    NO_DATA,
+    admits, daily, group_by, parse, priced, weekday, Dim, Entry, Filter, Group, Ledger, Report,
+    Role, NO_DATA,
 };
+use crate::chat_process::UsageLine;
 use crate::wire::view::Pricing;
 use crate::worker::TicketKeys;
 use crate::worker_costs::tickets::{parse_windows, WorkerWindow};
-use crate::worker_costs::{builtin_prices, count, NO_USAGE};
+use crate::worker_costs::{builtin_prices, count, Usd, NO_USAGE};
 use chrono::TimeZone;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -33,7 +34,7 @@ pub struct Inputs<'a> {
 }
 
 fn dollars(group: &Group) -> f64 {
-    group.usd().known.unwrap_or(0.0)
+    group.est.known.unwrap_or(0.0)
 }
 
 pub fn sparkline(days: &[Group]) -> String {
@@ -188,7 +189,8 @@ fn cache_text(
         .collect();
     let prices = builtin_prices(pricing.provider);
     let mut body = table_body(report, cache);
-    body.extend(sections(&admitted, |model| {
+    let price = |line: &UsageLine| priced(line, pricing, &prices).unwrap_or_else(|| Usd::of(None));
+    body.extend(sections(&admitted, &price, |model| {
         saving_rates(model, pricing, &prices)
     }));
     page("usage cache by model".to_string(), body, report.malformed)

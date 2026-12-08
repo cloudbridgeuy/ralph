@@ -2,7 +2,6 @@ use super::{weekday, Group, EST, NO_DATA, NO_PRICE};
 use crate::worker_costs::NO_USAGE;
 use chrono::{Duration, NaiveDate};
 
-pub const REPORTED_FILL: &str = "#7aa2f7";
 pub const EST_FILL: &str = "#9ece6a";
 const BACKGROUND: &str = "#1e1f29";
 const TEXT: &str = "#e6e6e6";
@@ -78,16 +77,8 @@ fn tick_text(usd: f64, step: f64) -> String {
     grouped(usd, if step >= 1.0 { 0 } else { 2 })
 }
 
-fn reported(group: &Group) -> f64 {
-    group.reported.known.unwrap_or(0.0)
-}
-
-fn computed(group: &Group) -> f64 {
-    group.est.known.unwrap_or(0.0)
-}
-
 fn total(group: &Group) -> f64 {
-    reported(group) + computed(group)
+    group.est.known.unwrap_or(0.0)
 }
 
 fn open(height: f64, heading: &Heading) -> String {
@@ -154,16 +145,9 @@ fn nice_step(max: f64) -> f64 {
 }
 
 fn legend() -> String {
-    let entry = |x: f64, fill: &str, label: &str| {
-        format!(
-            "<circle cx=\"{x}\" cy=\"72\" r=\"5\" fill=\"{fill}\"/>{}",
-            text(x + 12.0, 76.0, Style(TEXT, 12, "start"), label)
-        )
-    };
     format!(
-        "{}{}",
-        entry(690.0, REPORTED_FILL, "reported"),
-        entry(790.0, EST_FILL, EST)
+        "<circle cx=\"790\" cy=\"72\" r=\"5\" fill=\"{EST_FILL}\"/>{}",
+        text(802.0, 76.0, Style(TEXT, 12, "start"), EST)
     )
 }
 
@@ -216,11 +200,10 @@ pub fn daily_svg(days: &[Group], heading: &Heading) -> String {
     for (index, day) in days.iter().enumerate() {
         let x = PLOT_LEFT + slot * index as f64 + (slot - width) / 2.0;
         let mut top = PLOT_BOTTOM;
-        for (usd, fill) in [(reported(day), REPORTED_FILL), (computed(day), EST_FILL)] {
-            if usd > 0.0 {
-                top -= height_of(usd);
-                svg += &bar(x, top, width, height_of(usd), fill);
-            }
+        let usd = total(day);
+        if usd > 0.0 {
+            top -= height_of(usd);
+            svg += &bar(x, top, width, height_of(usd), EST_FILL);
         }
         if let Some(label) = day_label(day) {
             svg += &text(
@@ -257,15 +240,7 @@ fn value_text(group: &Group, grand: f64) -> String {
     } else {
         0.0
     };
-    let amount = match (reported(group) > 0.0, computed(group) > 0.0) {
-        (true, true) => format!(
-            "{} + {} {EST}",
-            money(reported(group)),
-            money(computed(group))
-        ),
-        (false, true) => format!("{} {EST}", money(computed(group))),
-        _ => money(reported(group)),
-    };
+    let amount = format!("{} {EST}", money(total(group)));
     let amount = if group.partly_priced() {
         format!("{amount} + {NO_PRICE}")
     } else {
@@ -303,14 +278,10 @@ pub fn bars_svg(groups: &[Group], heading: &Heading) -> String {
         svg += &text(BAR_LABEL_X, baseline, Style(TEXT, 12, "end"), &group.key);
         let scale = if peak > 0.0 { bar_room / peak } else { 0.0 };
         let mut x = BAR_START_X;
-        for (usd, fill) in [
-            (reported(group), REPORTED_FILL),
-            (computed(group), EST_FILL),
-        ] {
-            if usd > 0.0 {
-                svg += &bar(x, y, usd * scale, BAR_THICKNESS, fill);
-                x += usd * scale;
-            }
+        let usd = total(group);
+        if usd > 0.0 {
+            svg += &bar(x, y, usd * scale, BAR_THICKNESS, EST_FILL);
+            x += usd * scale;
         }
         svg += &text(
             x + VALUE_GAP,

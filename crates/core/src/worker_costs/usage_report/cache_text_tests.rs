@@ -8,7 +8,7 @@ use crate::worker_costs::usage_report::cache_saving::SAVING_RULE;
 use crate::worker_costs::usage_report::cache_view::{ProcessStart, ProcessSummary};
 use crate::worker_costs::usage_report::text::{choose, render, Inputs, View};
 use crate::worker_costs::usage_report::Filter;
-use crate::worker_costs::NO_USAGE;
+use crate::worker_costs::{Usd, NO_USAGE};
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -168,10 +168,10 @@ fn the_cache_view_still_has_no_chart() {
     );
 }
 
-fn summary(by_start: Vec<(String, usize, f64)>) -> ProcessSummary {
+fn summary(by_start: Vec<(String, usize, Usd)>) -> ProcessSummary {
     ProcessSummary {
         processes: 3,
-        total: 3.0,
+        total: Usd::of(Some(3.0)),
         mean: Some(1.0),
         median: Some(0.5),
         median_turns: Some(4),
@@ -181,12 +181,15 @@ fn summary(by_start: Vec<(String, usize, f64)>) -> ProcessSummary {
 
 #[test]
 fn process_lines_list_totals_and_starts() {
-    let lines = process_lines(&summary(vec![("tokens".to_string(), 3, 3.0)]), 0);
+    let lines = process_lines(
+        &summary(vec![("tokens".to_string(), 3, Usd::of(Some(3.0)))]),
+        0,
+    );
     assert_eq!(
         lines[0],
-        "3 processes  total $3.00  mean $1.00  median $0.50  median turns 4"
+        "3 processes  total $3.00 est.  mean $1.00 est.  median $0.50 est.  median turns 4"
     );
-    assert_eq!(lines[1], "  tokens  3 processes  $3.00");
+    assert_eq!(lines[1], "  tokens  3 processes  $3.00 est.");
     assert_eq!(lines.len(), 2);
 }
 
@@ -208,7 +211,7 @@ fn process_lines_use_dashes_without_medians() {
     let lines = process_lines(&empty, 0);
     assert_eq!(
         lines[0],
-        "3 processes  total $3.00  mean -  median -  median turns -"
+        "3 processes  total $3.00 est.  mean -  median -  median turns -"
     );
 }
 
@@ -217,7 +220,7 @@ fn period_lines_show_counts_and_outcomes() {
     let counts = OutcomeCounts {
         periods: 3,
         pings: 7,
-        ping_cost: 0.07,
+        ping_cost: Usd::of(Some(0.07)),
         warm: 1,
         cold: 1,
         no_next: 1,
@@ -225,7 +228,7 @@ fn period_lines_show_counts_and_outcomes() {
     assert_eq!(
         period_lines(&counts),
         vec![
-            "3 periods  7 pings  $0.07 ping cost".to_string(),
+            "3 periods  7 pings  $0.07 est. ping cost".to_string(),
             "next turn warm 1  cold 1  no next turn 1".to_string()
         ]
     );
@@ -319,4 +322,70 @@ fn skipped_lines_pluralize_and_vanish_at_zero() {
         skipped_lines(2),
         vec!["2 main rows without a run skipped (no chat to join them to)".to_string()]
     );
+}
+
+fn reads(mut row: Value, run: &str, model: &str, cache_read: u64) -> Value {
+    row["run"] = json!(run);
+    row["model"] = json!(model);
+    row["input_tokens"] = json!(0);
+    row["output_tokens"] = json!(0);
+    row["cache_creation_input_tokens"] = json!(0);
+    row["cache_read_input_tokens"] = json!(cache_read);
+    row["long_prompt"] = json!(false);
+    row
+}
+
+fn run_of(run: &str, model: &str) -> [Value; 2] {
+    [
+        reads(turn(0, 1, (0, 0, 0)), run, model, 10_000_000),
+        reads(ping(30), run, model, 5_000_000),
+    ]
+}
+
+#[test]
+fn a_process_and_a_ping_show_the_list_price_not_the_harness_cost() {
+    let out = shown(
+        &text_of(&run_of("r", "claude-opus-5-5")),
+        &Filter::default(),
+    );
+    assert!(
+        out.contains("1 processes  total $3.00 est.  mean $3.00 est.  median $3.00 est."),
+        "{out}"
+    );
+    assert!(out.contains("  tokens  1 processes  $3.00 est."), "{out}");
+    assert!(
+        out.contains("1 periods  1 pings  $1.00 est. ping cost"),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_unpriced_process_reads_no_price_and_stays_out_of_the_median() {
+    let rows = [
+        run_of("a", "claude-opus-5-5"),
+        run_of("b", "stub-model"),
+        run_of("c", "stub-model"),
+    ]
+    .concat();
+    let out = shown(&text_of(&rows), &Filter::default());
+    assert!(
+        out.contains(
+            "3 processes  total $3.00 est. + no price  mean $3.00 est.  median $3.00 est."
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("3 periods  3 pings  $1.00 est. + no price ping cost"),
+        "{out}"
+    );
+    let alone = shown(&text_of(&run_of("b", "stub-model")), &Filter::default());
+    assert!(
+        alone.contains("1 processes  total no price  mean -  median -"),
+        "{alone}"
+    );
+    assert!(
+        alone.contains("1 periods  1 pings  no price ping cost"),
+        "{alone}"
+    );
+    assert!(!alone.contains("$0"), "{alone}");
 }

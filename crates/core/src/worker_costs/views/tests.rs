@@ -341,7 +341,7 @@ fn an_unpriced_model_shows_na_and_a_missing_tier_stays_unknown() {
     let view = view_of(View::Role, &[legacy], &[]);
     let worker = row(&view, "worker");
     assert_eq!(worker[5], "–");
-    assert_eq!(worker[8], "n/a");
+    assert_eq!(worker[8], "no price");
 }
 
 fn at(row: Value, when: &str) -> Value {
@@ -435,10 +435,11 @@ fn a_row_before_the_window_still_joins_its_ticket_window_for_later_rows() {
 }
 
 #[test]
-fn a_harness_reported_cost_is_marked_reported_and_not_estimated() {
+fn a_harness_cost_is_not_shown_in_place_of_the_estimate() {
     let view = view_of(View::Role, &[reported(nap("claude-haiku-5-5"))], &[]);
-    assert_eq!(row(&view, "nap")[8], "0.01 reported");
-    assert_eq!(row(&view, "total")[8], "0.01 reported");
+    let list = view_of(View::Role, &[nap("claude-haiku-5-5")], &[]);
+    assert_eq!(row(&view, "nap")[8], row(&list, "nap")[8]);
+    assert!(row(&view, "total")[8].starts_with('~'));
 }
 
 #[test]
@@ -449,46 +450,27 @@ fn a_cost_with_no_harness_source_is_an_estimate() {
 }
 
 #[test]
-fn reported_and_estimated_rows_in_one_group_show_the_estimate_mark() {
+fn a_priced_group_with_an_unknown_cursor_entry_ends_in_plus() {
     let view = view_of(
         View::Role,
-        &[
-            reported(nap("claude-haiku-5-5")),
-            worker("w1", "2026-11-01T10:00:00Z", "claude-opus-5-5"),
-            reported(with_kind("ask")),
-        ],
-        &[],
-    );
-    assert_eq!(row(&view, "ask")[8], "0.01 reported");
-    assert!(row(&view, "total")[8].starts_with('~'));
-}
-
-#[test]
-fn the_running_total_of_a_main_row_is_never_summed_as_reported() {
-    let view = view_of(View::Role, &[reported(turn())], &[]);
-    assert!(row(&view, "main")[8].starts_with('~'));
-}
-
-#[test]
-fn a_reported_group_with_an_unknown_cursor_entry_ends_in_plus() {
-    let mut worker_row = reported(worker("w1", "2026-11-01T10:30:00Z", "claude-opus-5-5"));
-    worker_row["cost_usd"] = json!(0.25);
-    let view = view_of(
-        View::Role,
-        &[worker_row],
+        &[reported(worker(
+            "w1",
+            "2026-11-01T10:30:00Z",
+            "claude-opus-5-5",
+        ))],
         &[spawn("w5", "2026-11-01T10:00:00Z", Some("GUZ-5"), "cursor")],
     );
-    assert_eq!(row(&view, "worker")[8], "0.25+ reported");
+    let usd = &row(&view, "worker")[8];
+    assert!(usd.starts_with('~') && usd.ends_with('+'), "{usd}");
 }
 
 #[test]
-fn an_unpriced_model_without_a_reported_cost_stays_na() {
-    let view = view_of(
-        View::Role,
-        &[worker("w1", "2026-11-01T10:30:00Z", "no-such-model")],
-        &[],
-    );
-    assert_eq!(row(&view, "worker")[8], "n/a");
+fn an_unpriced_model_reads_no_price_with_or_without_a_harness_cost() {
+    let unpriced = worker("w1", "2026-11-01T10:30:00Z", "no-such-model");
+    for line in [unpriced.clone(), reported(unpriced)] {
+        let view = view_of(View::Role, &[line], &[]);
+        assert_eq!(row(&view, "worker")[8], "no price");
+    }
 }
 
 fn main_turn(at_time: &str, process_turn: u64, cost: f64) -> Value {
@@ -608,7 +590,7 @@ const GOLDEN_COSTS: &str = r#"| HARNESS | MODEL | RUNS | INPUT | OUTPUT | CACHE 
 | ask | claude-haiku-5-5 | 1 | 500 | 50 | 0 | 0 | – | – | – | ~0.00 | 0.20 |
 | claude | claude-haiku-5-5 | 1 | 3 | 7 | 400 | 50 | 20 | 30 | – | ~0.00 | n/a |
 | claude | claude-sonnet-5-5 | 1 | 3 | 7 | 400 | 50 | 20 | 30 | – | ~0.00 | n/a |
-| opencode | kimi | 1 | 40 | 9 | 0 | 0 | – | – | – | n/a | 0.30 |
+| opencode | kimi | 1 | 40 | 9 | 0 | 0 | – | – | – | no price | 0.30 |
 | total |  |  | 1.5k | 286 | 3.3k | 200 | 40+ | 60+ | – | ~0.00+ | 1.35+ |
 
 | HARNESS | INPUT | OUTPUT | CACHE READ | CACHE WRITE | 5M | 1H | REASONING | USD |
@@ -618,30 +600,30 @@ const GOLDEN_COSTS: &str = r#"| HARNESS | MODEL | RUNS | INPUT | OUTPUT | CACHE 
 | ask | 500 | 50 | 0 | 0 | – | – | – | ~0.00 |
 | claude | 6 | 14 | 800 | 100 | 40 | 60 | – | ~0.00 |
 | cursor | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
-| opencode | 40 | 9 | 0 | 0 | – | – | – | 0.30 reported |
-| total | 1.5k+ | 286+ | 3.3k+ | 200+ | 40+ | 60+ | – | ~0.30+ |
+| opencode | 40 | 9 | 0 | 0 | – | – | – | no price |
+| total | 1.5k+ | 286+ | 3.3k+ | 200+ | 40+ | 60+ | – | ~0.00+ |
 
 | ROLE | INPUT | OUTPUT | CACHE READ | CACHE WRITE | 5M | 1H | REASONING | USD |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | main | 30 | 13 | 2.5k | 100 | – | – | – | ~0.00 |
 | nap | 1.0k | 200 | 0 | 0 | – | – | – | ~0.00 |
 | ask | 500 | 50 | 0 | 0 | – | – | – | ~0.00 |
-| worker | 46+ | 23+ | 800+ | 100+ | 40+ | 60+ | – | ~0.30+ |
-| total | 1.5k+ | 286+ | 3.3k+ | 200+ | 40+ | 60+ | – | ~0.30+ |
+| worker | 46+ | 23+ | 800+ | 100+ | 40+ | 60+ | – | ~0.00+ |
+| total | 1.5k+ | 286+ | 3.3k+ | 200+ | 40+ | 60+ | – | ~0.00+ |
 
 | TICKET | INPUT | OUTPUT | CACHE READ | CACHE WRITE | 5M | 1H | REASONING | USD |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | GUZ-1 | 3 | 7 | 400 | 50 | 20 | 30 | – | ~0.00 |
-| GUZ-2 | 43 | 16 | 400 | 50 | 20+ | 30+ | – | ~0.30 |
+| GUZ-2 | 43 | 16 | 400 | 50 | 20+ | 30+ | – | ~0.00+ |
 | GUZ-3 | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 | unknown | 1.5k | 263 | 2.5k | 100 | – | – | – | ~0.00 |
-| total | 1.5k+ | 286+ | 3.3k+ | 200+ | 40+ | 60+ | – | ~0.30+ |
+| total | 1.5k+ | 286+ | 3.3k+ | 200+ | 40+ | 60+ | – | ~0.00+ |
 
 | TICKET | INPUT | OUTPUT | CACHE READ | CACHE WRITE | 5M | 1H | REASONING | USD |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| GUZ-2 | 43 | 16 | 400 | 50 | 20+ | 30+ | – | ~0.30 |
+| GUZ-2 | 43 | 16 | 400 | 50 | 20+ | 30+ | – | ~0.00+ |
 | GUZ-3 | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
-| total | 43+ | 16+ | 400+ | 50+ | 20+ | 30+ | – | ~0.30+ |"#;
+| total | 43+ | 16+ | 400+ | 50+ | 20+ | 30+ | – | ~0.00+ |"#;
 
 #[test]
 fn codex_dollars_show_as_excluded_in_every_chat_view() {

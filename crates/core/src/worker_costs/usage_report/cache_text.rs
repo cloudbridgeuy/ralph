@@ -5,13 +5,19 @@ use super::cache_saving::{saving_estimate, saving_lines, SavingRates};
 use super::cache_view::{
     process_costs, runless_rows, summarize, ProcessStart, ProcessSummary, START_ORDER,
 };
-use super::{Entry, Role};
-use crate::worker_costs::count;
+use super::{dollars, Entry, Role, EST, NO_PRICE};
+use crate::chat_process::UsageLine;
+use crate::worker_costs::{count, Usd};
 
 const NONE: &str = "-";
 
 fn money(value: Option<f64>) -> String {
-    value.map_or_else(|| NONE.to_string(), |value| format!("${value:.2}"))
+    value.map_or_else(|| NONE.to_string(), |value| format!("${value:.2} {EST}"))
+}
+
+fn sum_text(usd: Usd) -> String {
+    let unknown = if usd.missing { NO_PRICE } else { NONE };
+    dollars(usd).unwrap_or_else(|| unknown.to_string())
 }
 
 fn start_label(start: ProcessStart) -> &'static str {
@@ -26,17 +32,15 @@ pub fn process_lines(summary: &ProcessSummary, cut: usize) -> Vec<String> {
         .median_turns
         .map_or_else(|| NONE.to_string(), |turns| turns.to_string());
     let mut lines = vec![format!(
-        "{} processes  total ${:.2}  mean {}  median {}  median turns {turns}",
+        "{} processes  total {}  mean {}  median {}  median turns {turns}",
         summary.processes,
-        summary.total,
+        sum_text(summary.total),
         money(summary.mean),
         money(summary.median)
     )];
-    lines.extend(
-        summary.by_start.iter().map(|(label, processes, cost)| {
-            format!("  {label}  {processes} processes  ${cost:.2}")
-        }),
-    );
+    lines.extend(summary.by_start.iter().map(|(label, processes, cost)| {
+        format!("  {label}  {processes} processes  {}", sum_text(*cost))
+    }));
     if cut > 0 {
         lines.push(format!(
             "{cut} process(es) cut by the window: cost counted, no turn stats"
@@ -48,8 +52,10 @@ pub fn process_lines(summary: &ProcessSummary, cut: usize) -> Vec<String> {
 pub fn period_lines(counts: &OutcomeCounts) -> Vec<String> {
     vec![
         format!(
-            "{} periods  {} pings  ${:.2} ping cost",
-            counts.periods, counts.pings, counts.ping_cost
+            "{} periods  {} pings  {} ping cost",
+            counts.periods,
+            counts.pings,
+            sum_text(counts.ping_cost)
         ),
         format!(
             "next turn warm {}  cold {}  no next turn {}",
@@ -98,16 +104,20 @@ fn section(heading: &str, body: Vec<String>) -> Vec<String> {
     lines
 }
 
-pub fn sections(entries: &[Entry], rates: impl Fn(&str) -> Option<SavingRates>) -> Vec<String> {
+pub fn sections(
+    entries: &[Entry],
+    price: &dyn Fn(&UsageLine) -> Usd,
+    rates: impl Fn(&str) -> Option<SavingRates>,
+) -> Vec<String> {
     if !entries.iter().any(|entry| entry.role == Role::Main) {
         return Vec::new();
     }
-    let costs = process_costs(entries);
+    let costs = process_costs(entries, price);
     let cut = costs
         .iter()
         .filter(|cost| cost.start == ProcessStart::Cut)
         .count();
-    let periods = idle_periods(entries);
+    let periods = idle_periods(entries, price);
     [
         section(
             "cost per claude process",

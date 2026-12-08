@@ -2,6 +2,7 @@ use super::cache_view::{ProcessStart, START_ORDER};
 use super::{Entry, Role};
 use crate::chat_process::{restart_write, UsageLine, CACHE_TTL_SECS};
 use crate::worker_costs::window::instant;
+use crate::worker_costs::Usd;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 
@@ -15,7 +16,7 @@ pub enum PeriodOutcome {
 #[derive(Debug, Clone, PartialEq)]
 pub struct IdlePeriod {
     pub pings: u64,
-    pub ping_cost: f64,
+    pub ping_cost: Usd,
     pub last_turn_at: Option<DateTime<Utc>>,
     pub last_ping_at: Option<DateTime<Utc>>,
     pub context_tokens: Option<u64>,
@@ -28,7 +29,7 @@ pub struct IdlePeriod {
 pub struct OutcomeCounts {
     pub periods: usize,
     pub pings: u64,
-    pub ping_cost: f64,
+    pub ping_cost: Usd,
     pub warm: usize,
     pub cold: usize,
     pub no_next: usize,
@@ -63,14 +64,14 @@ pub(super) fn main_runs(entries: &[Entry]) -> BTreeMap<Option<String>, Vec<Row<'
     runs
 }
 
-pub fn idle_periods(entries: &[Entry]) -> Vec<IdlePeriod> {
+pub fn idle_periods(entries: &[Entry], price: &dyn Fn(&UsageLine) -> Usd) -> Vec<IdlePeriod> {
     main_runs(entries)
         .values()
-        .flat_map(|rows| run_periods(rows))
+        .flat_map(|rows| run_periods(rows, price))
         .collect()
 }
 
-fn run_periods(rows: &[Row]) -> Vec<IdlePeriod> {
+fn run_periods(rows: &[Row], price: &dyn Fn(&UsageLine) -> Usd) -> Vec<IdlePeriod> {
     let mut periods = Vec::new();
     let mut last_turn: Option<&Row> = None;
     let mut pings: Vec<&Row> = Vec::new();
@@ -79,7 +80,7 @@ fn run_periods(rows: &[Row]) -> Vec<IdlePeriod> {
             "turn" => {
                 if let Some(turn) = last_turn {
                     if !pings.is_empty() {
-                        periods.push(period(turn, &pings, Some(row)));
+                        periods.push(period(turn, &pings, Some(row), price));
                     }
                 }
                 pings.clear();
@@ -91,19 +92,24 @@ fn run_periods(rows: &[Row]) -> Vec<IdlePeriod> {
     }
     if let Some(turn) = last_turn {
         if !pings.is_empty() {
-            periods.push(period(turn, &pings, None));
+            periods.push(period(turn, &pings, None, price));
         }
     }
     periods
 }
 
-fn period(turn: &Row, pings: &[&Row], next: Option<&Row>) -> IdlePeriod {
+fn period(
+    turn: &Row,
+    pings: &[&Row],
+    next: Option<&Row>,
+    price: &dyn Fn(&UsageLine) -> Usd,
+) -> IdlePeriod {
     IdlePeriod {
         pings: pings.len() as u64,
         ping_cost: pings
             .iter()
-            .map(|ping| ping.line.cost_usd.unwrap_or(0.0))
-            .sum(),
+            .map(|ping| price(ping.line))
+            .fold(Usd::default(), Usd::plus),
         last_turn_at: Some(turn.happened()),
         last_ping_at: pings.last().map(|ping| ping.happened()),
         context_tokens: turn.line.context_tokens,
@@ -137,7 +143,10 @@ pub fn outcome_counts(periods: &[IdlePeriod]) -> OutcomeCounts {
     OutcomeCounts {
         periods: periods.len(),
         pings: periods.iter().map(|period| period.pings).sum(),
-        ping_cost: periods.iter().map(|period| period.ping_cost).sum(),
+        ping_cost: periods
+            .iter()
+            .map(|period| period.ping_cost)
+            .fold(Usd::default(), Usd::plus),
         warm: count(PeriodOutcome::Warm),
         cold: count(PeriodOutcome::Cold),
         no_next: count(PeriodOutcome::NoNextTurn),

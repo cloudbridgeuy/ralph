@@ -56,11 +56,10 @@ fn shown_raw(view: View, usage: &str, workers: &[Value]) -> String {
     render(view, &inputs, &Filter::default(), &Utc, &pricing)
 }
 
-fn group(key: &str, reported: Option<f64>, computed: Option<f64>) -> Group {
+fn group(key: &str, computed: Option<f64>) -> Group {
     Group {
         key: key.to_string(),
         metered: 1,
-        reported: reported.map_or_else(Usd::default, Usd::reported),
         est: computed.map_or_else(Usd::default, |usd| Usd {
             known: Some(usd),
             estimate: true,
@@ -91,13 +90,8 @@ fn an_unpriced_group_line_reads_no_price_never_na_or_zero() {
 }
 
 #[test]
-fn a_group_line_carries_dollars_and_est_only_for_computed() {
-    assert_eq!(
-        group("a", Some(5.0), Some(2.0)).line(),
-        "a $5.00 + $2.00 est."
-    );
-    assert_eq!(group("a", Some(5.0), None).line(), "a $5.00");
-    assert_eq!(group("a", None, Some(2.0)).line(), "a $2.00 est.");
+fn a_group_line_marks_its_dollars_est() {
+    assert_eq!(group("a", Some(7.0)).line(), "a $7.00 est.");
 }
 
 #[test]
@@ -115,8 +109,8 @@ fn the_harness_table_labels_cursor_and_codex() {
     let text = shown(View::By(Dim::Harness), &rows, &workers);
     assert!(text.contains("cursor: no data"), "{text}");
     assert!(text.contains("codex: excluded"), "{text}");
-    assert!(text.contains("$2.50"), "{text}");
-    assert!(!text.contains("n/a") && !text.contains("$0"), "{text}");
+    assert!(text.contains("$0.00 est."), "{text}");
+    assert!(!text.contains("n/a") && !text.contains("$2.50"), "{text}");
 }
 
 #[test]
@@ -132,34 +126,15 @@ fn the_model_table_labels_a_missing_model_with_no_price() {
 }
 
 #[test]
-fn a_mixed_group_reads_reported_plus_est() {
-    let at = "2026-11-05T10:00:00Z";
-    let priced = with(
-        with(worker("w1", at), "cost_usd", Value::Null),
-        "cost_source",
-        Value::Null,
-    );
-    let rows = [worker("w1", at), priced];
-    let text = shown(
-        View::By(Dim::Ticket),
-        &rows,
-        &[spawn("w1", "GUZ-1", "claude")],
-    );
-    assert!(text.contains("GUZ-1"), "{text}");
-    assert!(text.contains("$2.50 + $"), "{text}");
-    assert!(text.contains(" est."), "{text}");
-}
-
-#[test]
 fn the_sparkline_scales_gaps_and_unpriced_days() {
     let days = [
-        group("2026-11-05", Some(1.0), None),
+        group("2026-11-05", Some(1.0)),
         Group {
             key: "2026-11-06".to_string(),
             ..Group::default()
         },
         unpriced("2026-11-07"),
-        group("2026-11-08", Some(4.0), None),
+        group("2026-11-08", Some(4.0)),
     ];
     assert_eq!(sparkline(&days), "▃ ?█");
 }
@@ -221,8 +196,8 @@ fn a_bound_is_a_local_day_or_an_instant() {
     assert!(parse_bound("yesterday", &zone).is_none());
 }
 
-fn partial(key: &str, reported: Option<f64>, computed: Option<f64>) -> Group {
-    let mut group = group(key, reported, computed);
+fn partial(key: &str, computed: Option<f64>) -> Group {
+    let mut group = group(key, computed);
     group.est.missing = true;
     group
 }
@@ -235,15 +210,7 @@ fn plus_after_a_digit(text: &str) -> bool {
 
 #[test]
 fn a_partial_price_reads_no_price_never_a_trailing_plus() {
-    assert_eq!(
-        partial("a", None, Some(5.0)).line(),
-        "a $5.00 est. + no price"
-    );
-    assert_eq!(
-        partial("a", Some(5.0), Some(2.0)).line(),
-        "a $5.00 + $2.00 est. + no price"
-    );
-    assert_eq!(partial("a", Some(5.0), None).line(), "a $5.00 + no price");
+    assert_eq!(partial("a", Some(5.0)).line(), "a $5.00 est. + no price");
 }
 
 #[test]

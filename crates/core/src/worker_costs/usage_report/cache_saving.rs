@@ -2,7 +2,8 @@ use super::cache_periods::{outcome_counts, IdlePeriod, PeriodOutcome};
 use crate::chat_process::{UsageLine, CACHE_TTL_SECS};
 use crate::wire::price::PriceTable;
 use crate::wire::view::Pricing;
-use crate::worker_costs::{computed_usd, MAIN_HARNESS};
+use crate::worker_costs::usage_report::dollars;
+use crate::worker_costs::{computed_usd, Usd, MAIN_HARNESS};
 use std::collections::BTreeMap;
 
 pub const SAVING_RULE: &str =
@@ -19,7 +20,7 @@ pub struct SavingEstimate {
     pub counted: usize,
     pub unpriced: usize,
     pub saved: Option<f64>,
-    pub ping_cost: f64,
+    pub ping_cost: Usd,
     pub rates_used: Vec<(String, SavingRates)>,
 }
 
@@ -110,17 +111,18 @@ pub fn saving_estimate(
     SavingEstimate {
         counted: count,
         unpriced,
-        saved: saved.map(|gross| gross - ping_cost),
+        saved: saved
+            .zip(ping_cost.known)
+            .map(|(gross, pings)| gross - pings),
         ping_cost,
         rates_used: used.into_iter().collect(),
     }
 }
 
 pub fn saving_lines(estimate: &SavingEstimate) -> Vec<String> {
-    let first = match estimate.saved {
-        Some(saved) => format!(
-            "saving estimate (est.): ${saved:.2} net of ${:.2} ping cost, over {} periods",
-            estimate.ping_cost,
+    let first = match estimate.saved.zip(dollars(estimate.ping_cost)) {
+        Some((saved, pings)) => format!(
+            "saving estimate (est.): ${saved:.2} net of {pings} ping cost, over {} periods",
             estimate.counted - estimate.unpriced
         ),
         None if estimate.counted == 0 => "saving estimate (est.): no qualifying period".to_string(),

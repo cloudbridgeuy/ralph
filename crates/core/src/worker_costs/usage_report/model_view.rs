@@ -55,7 +55,6 @@ fn main_runs(processes: &[MainProcess]) -> (usize, Usd) {
                     known: Some(cost.total.max(0.0)),
                     missing: cost.missing,
                     estimate: false,
-                    reported: false,
                     no_price: false,
                 },
             )

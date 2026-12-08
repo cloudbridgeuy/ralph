@@ -1,6 +1,7 @@
 use super::cache_periods::main_runs;
 use super::{Entry, Role};
 use crate::chat_process::{processes, ResetReason, UsageLine};
+use crate::worker_costs::Usd;
 use std::cmp::Ordering;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,7 +13,7 @@ pub enum ProcessStart {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessCost {
-    pub cost: f64,
+    pub cost: Usd,
     pub turns: u64,
     pub start: ProcessStart,
     pub complete: bool,
@@ -21,11 +22,11 @@ pub struct ProcessCost {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessSummary {
     pub processes: usize,
-    pub total: f64,
+    pub total: Usd,
     pub mean: Option<f64>,
     pub median: Option<f64>,
     pub median_turns: Option<u64>,
-    pub by_start: Vec<(String, usize, f64)>,
+    pub by_start: Vec<(String, usize, Usd)>,
 }
 
 pub fn runless_rows(entries: &[Entry]) -> usize {
@@ -37,20 +38,20 @@ pub fn runless_rows(entries: &[Entry]) -> usize {
         .count()
 }
 
-pub fn process_costs(entries: &[Entry]) -> Vec<ProcessCost> {
+pub fn process_costs(entries: &[Entry], price: &dyn Fn(&UsageLine) -> Usd) -> Vec<ProcessCost> {
     main_runs(entries)
         .values()
         .flat_map(|rows| {
             let lines: Vec<UsageLine> = rows.iter().map(|row| row.line.clone()).collect();
             processes(&lines)
                 .into_iter()
-                .map(process_cost)
+                .map(|rows| process_cost(rows, price))
                 .collect::<Vec<_>>()
         })
         .collect()
 }
 
-fn process_cost(rows: &[UsageLine]) -> ProcessCost {
+fn process_cost(rows: &[UsageLine], price: &dyn Fn(&UsageLine) -> Usd) -> ProcessCost {
     let start = match rows.first() {
         Some(first) if first.kind == "turn" && first.process_turn == Some(1) => first
             .reset
@@ -58,7 +59,7 @@ fn process_cost(rows: &[UsageLine]) -> ProcessCost {
         _ => ProcessStart::Cut,
     };
     ProcessCost {
-        cost: rows.iter().map(|row| row.cost_usd.unwrap_or(0.0)).sum(),
+        cost: rows.iter().map(price).fold(Usd::default(), Usd::plus),
         turns: rows.iter().filter(|row| row.kind == "turn").count() as u64,
         start,
         complete: start != ProcessStart::Cut,
@@ -85,15 +86,22 @@ fn median_lower(values: &[u64]) -> Option<u64> {
 }
 
 pub fn summarize(costs: &[ProcessCost]) -> ProcessSummary {
-    let total: f64 = costs.iter().map(|cost| cost.cost).sum();
-    let ordered = sorted(costs.iter().map(|cost| cost.cost));
+    let ordered = sorted(
+        costs
+            .iter()
+            .filter(|cost| !cost.cost.missing)
+            .filter_map(|cost| cost.cost.known),
+    );
     let complete: Vec<&ProcessCost> = costs.iter().filter(|cost| cost.complete).collect();
     let mut turns: Vec<u64> = complete.iter().map(|cost| cost.turns).collect();
     turns.sort_unstable();
     ProcessSummary {
         processes: costs.len(),
-        total,
-        mean: (!costs.is_empty()).then(|| total / costs.len() as f64),
+        total: costs
+            .iter()
+            .map(|cost| cost.cost)
+            .fold(Usd::default(), Usd::plus),
+        mean: (!ordered.is_empty()).then(|| ordered.iter().sum::<f64>() / ordered.len() as f64),
         median: median(&ordered),
         median_turns: median_lower(&turns),
         by_start: START_ORDER
@@ -107,7 +115,10 @@ pub fn summarize(costs: &[ProcessCost]) -> ProcessSummary {
                     (
                         label.to_string(),
                         group.len(),
-                        group.iter().map(|cost| cost.cost).sum(),
+                        group
+                            .iter()
+                            .map(|cost| cost.cost)
+                            .fold(Usd::default(), Usd::plus),
                     )
                 })
             })

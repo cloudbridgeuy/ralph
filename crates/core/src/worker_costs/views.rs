@@ -48,8 +48,8 @@ fn cells(group: &Group) -> Vec<String> {
     };
     let tokens = group.tokens;
     let usd = Usd {
-        missing: group.usd().missing || partial,
-        ..group.usd()
+        missing: group.est.missing || partial,
+        ..group.est
     };
     cells.extend(
         [

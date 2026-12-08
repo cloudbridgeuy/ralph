@@ -2,8 +2,8 @@ use super::{saving_estimate, saving_lines, saving_rates, SavingRates, SAVING_RUL
 use crate::wire::price::PriceOverride;
 use crate::wire::provider::{provider, ProviderId};
 use crate::wire::view::Pricing;
-use crate::worker_costs::builtin_prices;
 use crate::worker_costs::usage_report::cache_periods::{IdlePeriod, PeriodOutcome};
+use crate::worker_costs::{builtin_prices, Usd};
 use chrono::{DateTime, Duration, Utc};
 use std::collections::BTreeMap;
 
@@ -21,7 +21,7 @@ fn period(
 ) -> IdlePeriod {
     IdlePeriod {
         pings: 1,
-        ping_cost: 0.02,
+        ping_cost: Usd::of(Some(0.02)),
         last_turn_at: Some(base()),
         last_ping_at: Some(base() + Duration::minutes(ping_after)),
         context_tokens: Some(100_000),
@@ -97,17 +97,17 @@ fn saving_is_net_of_ping_cost_of_uncounted_periods() {
     let mut counted_period = period(2, 61, PeriodOutcome::Warm, Some("m"));
     counted_period.pings = 1;
     let mut cold = period(2, 61, PeriodOutcome::Cold, Some("m"));
-    cold.ping_cost = 0.5;
+    cold.ping_cost = Usd::of(Some(0.5));
     let estimate = saving_estimate(&[counted_period, cold], rates);
     close(estimate.saved.unwrap(), 0.9 - 0.02 - 0.5);
     assert_eq!(estimate.counted, 1);
-    close(estimate.ping_cost, 0.52);
+    close(estimate.ping_cost.known.unwrap_or(f64::NAN), 0.52);
 }
 
 #[test]
 fn lone_uncounted_ping_gives_no_figure() {
     let mut cold = period(2, 61, PeriodOutcome::Cold, Some("m"));
-    cold.ping_cost = 0.5;
+    cold.ping_cost = Usd::of(Some(0.5));
     assert_eq!(saving_estimate(&[cold], rates).saved, None);
 }
 
@@ -115,7 +115,7 @@ fn lone_uncounted_ping_gives_no_figure() {
 fn savings_sum_and_negative_terms_stay() {
     let mut small = period(2, 61, PeriodOutcome::Warm, Some("m"));
     small.context_tokens = Some(1_000);
-    small.ping_cost = 0.5;
+    small.ping_cost = Usd::of(Some(0.5));
     let big = period(2, 61, PeriodOutcome::Warm, Some("m"));
     let estimate = saving_estimate(&[big, small], rates);
     assert!((estimate.saved.unwrap() - (0.9 + 0.009 - 0.02 - 0.5)).abs() < 1e-9);
@@ -180,7 +180,7 @@ fn lines_show_total_rule_and_rates() {
     let lines = saving_lines(&estimate);
     assert_eq!(
         lines[0],
-        "saving estimate (est.): $0.88 net of $0.02 ping cost, over 1 periods"
+        "saving estimate (est.): $0.88 net of $0.02 est. ping cost, over 1 periods"
     );
     assert_eq!(lines[1], format!("rule: {SAVING_RULE}"));
     assert_eq!(

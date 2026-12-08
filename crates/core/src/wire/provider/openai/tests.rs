@@ -527,10 +527,29 @@ fn input_equivalent_prices_the_json_fixture() {
 }
 
 #[test]
+fn gpt_6_2_models_have_the_standard_list_prices() {
+    let table = OpenAi.prices();
+    let prices = |model: &str| {
+        table.lookup(model, 1).map(|price| {
+            let writes: Vec<f64> = price.cache_writes.iter().map(|w| w.usd_per_mtok).collect();
+            (price.input, price.cache_read, price.output, writes)
+        })
+    };
+    assert_eq!(
+        prices("gpt-6.2-sol"),
+        Some((2.0, 0.1, 10.0, vec![2.5, 5.0]))
+    );
+    assert_eq!(
+        prices("gpt-6.2-astra"),
+        Some((8.0, 0.4, 40.0, vec![10.0, 20.0]))
+    );
+}
+
+#[test]
 fn prices_and_factor_follow_the_moved_table() {
     let table = OpenAi.prices();
-    assert_eq!(table.as_of, "2026-10-28");
-    assert_eq!(table.entries.len(), 4);
+    assert_eq!(table.as_of, "2026-12-08");
+    assert_eq!(table.entries.len(), 6);
     let facts = tier_facts(None);
     assert_eq!(
         OpenAi.price_factor(&json!({}), &facts, "gpt-6.1-sol"),

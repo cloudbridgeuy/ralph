@@ -405,3 +405,91 @@ fn a_claude_tag_names_the_model_of_the_init_line() {
     );
     assert_eq!(tagged_model("claude", "haiku", &[reply]), "haiku");
 }
+
+const OUTAGE: &str = "API Error: 529 overloaded";
+
+fn test_rows(harness: MemoryHarness) -> CuratorRows {
+    CuratorRows {
+        kind: ralph_core::chat_memory::CallSite::Nap,
+        run: None,
+        store: "/store".into(),
+        at: "t".into(),
+        harness,
+        model: None,
+    }
+}
+
+fn curator_try(exit_code: i32, line: Option<&str>) -> backoff::SubprocessOutcome {
+    let mut processor = stream_processor::StreamProcessor::new();
+    if let Some(line) = line {
+        processor.process_line(line);
+    }
+    Ok(subprocess::StreamingSubprocessResult {
+        exit_code,
+        stderr: if exit_code == 0 { "" } else { OUTAGE }.into(),
+        stream_result: processor.finish(),
+        request_at: None,
+        cost_before: None,
+        logged_before: None,
+    })
+}
+
+fn retried_curator_rows(failed_line: Option<&str>) -> usize {
+    let good = r#"{"type":"result","usage":{"input_tokens":3,"output_tokens":41}}"#;
+    let mut tries = vec![curator_try(1, failed_line), curator_try(0, Some(good))].into_iter();
+    let mut rows = 0;
+    retry_curator(
+        || test_rows(MemoryHarness::Claude),
+        || tries.next().expect("scripted try"),
+        |written| rows += written.len(),
+        |_| true,
+    )
+    .expect("the retry succeeds");
+    rows
+}
+
+#[test]
+fn a_curator_try_that_failed_in_an_outage_keeps_its_row() {
+    let failed = r#"{"type":"result","usage":{"input_tokens":5,"output_tokens":1}}"#;
+    assert_eq!(retried_curator_rows(Some(failed)), 2);
+}
+
+#[test]
+fn a_failed_curator_try_without_usage_writes_no_row() {
+    assert_eq!(retried_curator_rows(None), 1);
+}
+
+#[test]
+fn a_retried_agy_pass_writes_one_row_per_try() {
+    let shot = |text: &str| {
+        Ok(ralph_server::AcpOneShot {
+            text: text.into(),
+            tool_calls: Vec::new(),
+            usage: Some(ralph_core::worker::AgyUsage {
+                total: 120,
+                input: 100,
+                output: 20,
+                read: None,
+                write: None,
+                thought: None,
+            }),
+            stop_reason: "end_turn".into(),
+            model: "gemini-3-flash".into(),
+        })
+    };
+    let mut shots = vec![shot(OUTAGE), shot("ok")].into_iter();
+    let mut rows = 0;
+    let reply = retry_agy_curator(
+        || test_rows(MemoryHarness::Agy),
+        || shots.next().expect("scripted shot"),
+        |shot| {
+            (shot.text == "ok")
+                .then(|| shot.text.clone())
+                .ok_or_else(|| shot.text.clone())
+        },
+        |written| rows += written.len(),
+        |_| true,
+    );
+    assert_eq!(reply.ok().as_deref(), Some("ok"));
+    assert_eq!(rows, 2);
+}

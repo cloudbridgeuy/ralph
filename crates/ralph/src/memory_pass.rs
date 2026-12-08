@@ -477,9 +477,49 @@ fn run_agy_pass<T>(
     session: &AgySession,
     reply: impl Fn(&ralph_server::AcpOneShot) -> Result<T, String>,
 ) -> Result<T, ralph_core::chat_memory::CuratorError> {
+    retry_agy_curator(
+        || curator_row_context(curator, MemoryHarness::Agy, session.model.clone()),
+        || {
+            ralph_server::run_agy_one_shot(&ralph_server::OneShotRequest {
+                cwd: session.workdir.path(),
+                prompt,
+                model: session.model.as_deref(),
+                effort: None,
+                timeout: std::time::Duration::from_secs(curator.timeout),
+            })
+        },
+        reply,
+        record_curator_rows,
+        |delay| backoff::wait_unless(signal::is_terminated, delay),
+    )
+}
+
+fn retry_agy_curator<T>(
+    context: impl Fn() -> CuratorRows,
+    mut shoot: impl FnMut() -> Result<ralph_server::AcpOneShot, ralph_server::OneShotError>,
+    reply: impl Fn(&ralph_server::AcpOneShot) -> Result<T, String>,
+    mut record: impl FnMut(Vec<ralph_core::chat_memory::LedgerRow>),
+    wait: impl FnMut(std::time::Duration) -> bool,
+) -> Result<T, ralph_core::chat_memory::CuratorError> {
+    let mut attempt = || {
+        let shot = shoot().map_err(curator_error)?;
+        if let Some(raw) = &shot.usage {
+            match agy_curator_rows(&context(), &shot.model, raw) {
+                Ok(rows) => record(rows),
+                Err(error) => {
+                    ralph_server::warn::warn(format!("Failed to record chat usage: {error}"));
+                }
+            }
+        }
+        reply(&shot).map_err(|message| ralph_core::chat_memory::CuratorError {
+            message,
+            timed_out: false,
+            exit: None,
+        })
+    };
     backoff::retry_on_outage(
         "chat memory curator",
-        || match run_agy_curator(prompt, curator, session, &reply) {
+        || match attempt() {
             Ok(value) => backoff::Attempt::Done(Ok(value)),
             Err(error) => {
                 let failure = backoff::FailureText {
@@ -490,47 +530,48 @@ fn run_agy_pass<T>(
                 backoff::Attempt::Failed(Err(error), failure)
             }
         },
-        |delay| backoff::wait_unless(signal::is_terminated, delay),
+        wait,
     )
 }
 
-fn run_agy_curator<T>(
-    prompt: &str,
+fn curator_row_context(
     curator: &Curator,
-    session: &AgySession,
-    reply: &impl Fn(&ralph_server::AcpOneShot) -> Result<T, String>,
-) -> Result<T, ralph_core::chat_memory::CuratorError> {
-    let failed = |message: String| ralph_core::chat_memory::CuratorError {
-        message,
-        timed_out: false,
-        exit: None,
-    };
-    let shot = ralph_server::run_agy_one_shot(&ralph_server::OneShotRequest {
-        cwd: session.workdir.path(),
-        prompt,
-        model: session.model.as_deref(),
-        effort: None,
-        timeout: std::time::Duration::from_secs(curator.timeout),
-    })
-    .map_err(curator_error)?;
-    if let Some(raw) = &shot.usage {
-        let rows = CuratorRows {
-            kind: curator.kind.clone(),
-            run: curator.run.clone(),
-            store: ralph_server::workers::usage_store(curator.store),
-            at: chrono::Utc::now().to_rfc3339(),
-            harness: MemoryHarness::Agy,
-            model: session.model.clone(),
-        };
-        match agy_curator_rows(&rows, &shot.model, raw) {
-            Ok(rows) => warn_if_err(
-                ralph_server::ledger::record_all(&ralph_server::chat::memory::usage_path(), rows),
-                "Failed to record chat usage",
-            ),
-            Err(error) => ralph_server::warn::warn(format!("Failed to record chat usage: {error}")),
-        }
+    harness: MemoryHarness,
+    model: Option<String>,
+) -> CuratorRows {
+    CuratorRows {
+        kind: curator.kind.clone(),
+        run: curator.run.clone(),
+        store: ralph_server::workers::usage_store(curator.store),
+        at: chrono::Utc::now().to_rfc3339(),
+        harness,
+        model,
     }
-    reply(&shot).map_err(failed)
+}
+
+fn record_curator_rows(rows: Vec<ralph_core::chat_memory::LedgerRow>) {
+    warn_if_err(
+        ralph_server::ledger::record_all(&ralph_server::chat::memory::usage_path(), rows),
+        "Failed to record chat usage",
+    );
+}
+
+fn retry_curator(
+    context: impl Fn() -> CuratorRows,
+    mut invoke: impl FnMut() -> backoff::SubprocessOutcome,
+    mut record: impl FnMut(Vec<ralph_core::chat_memory::LedgerRow>),
+    wait: impl FnMut(std::time::Duration) -> bool,
+) -> backoff::SubprocessOutcome {
+    backoff::retry_recording(
+        "chat memory curator",
+        || backoff::attempt_from(invoke()),
+        |outcome| {
+            if let Some(done) = subprocess::recorded(outcome) {
+                record(curator_rows(&context(), done));
+            }
+        },
+        wait,
+    )
 }
 
 struct MemoryRun {
@@ -563,49 +604,31 @@ fn run_one_shot(
 ) -> Result<OneShotRun, ralph_core::chat_memory::CuratorError> {
     let theme_config = highlight::ThemeConfig::from_config_and_env().without_emphasis();
     let stdin = invoke::prompt_stdin(&command.prompt(prompt));
-    let outcome = backoff::retry_on_outage(
-        "chat memory curator",
+    let outcome = retry_curator(
+        || curator_row_context(curator, command.harness, command.model.clone()),
         || {
-            backoff::attempt_from(
-                turn_sink::TerminalSink::plain(&theme_config)
-                    .map_err(|error| subprocess::SubprocessError::Theme(error.to_string()))
-                    .and_then(|sink| {
-                        subprocess::invoke_subprocess_silent(
-                            &subprocess::SpinnerSubprocessConfig {
-                                command: invocation.clone(),
-                                timeout_secs: Some(curator.timeout),
-                                verbose_tools: stream_processor::VerboseToolsConfig::new(),
-                                show_tools: std::io::stdout().is_terminal(),
-                                terminated: signal::is_terminated,
-                                sink: std::sync::Arc::new(sink),
-                                gate: None,
-                                interrupt: None,
-                                stdin: Some(stdin.clone()),
-                            },
-                            command.stream(),
-                        )
-                    }),
-            )
+            turn_sink::TerminalSink::plain(&theme_config)
+                .map_err(|error| subprocess::SubprocessError::Theme(error.to_string()))
+                .and_then(|sink| {
+                    subprocess::invoke_subprocess_silent(
+                        &subprocess::SpinnerSubprocessConfig {
+                            command: invocation.clone(),
+                            timeout_secs: Some(curator.timeout),
+                            verbose_tools: stream_processor::VerboseToolsConfig::new(),
+                            show_tools: std::io::stdout().is_terminal(),
+                            terminated: signal::is_terminated,
+                            sink: std::sync::Arc::new(sink),
+                            gate: None,
+                            interrupt: None,
+                            stdin: Some(stdin.clone()),
+                        },
+                        command.stream(),
+                    )
+                })
         },
+        record_curator_rows,
         |delay| backoff::wait_unless(signal::is_terminated, delay),
     );
-    if let Some(done) = subprocess::recorded(&outcome) {
-        let rows = CuratorRows {
-            kind: curator.kind.clone(),
-            run: curator.run.clone(),
-            store: ralph_server::workers::usage_store(curator.store),
-            at: chrono::Utc::now().to_rfc3339(),
-            harness: command.harness,
-            model: command.model.clone(),
-        };
-        warn_if_err(
-            ralph_server::ledger::record_all(
-                &ralph_server::chat::memory::usage_path(),
-                curator_rows(&rows, done),
-            ),
-            "Failed to record chat usage",
-        );
-    }
     let failure = backoff::final_tag_failure_kind(&outcome);
     let result = outcome.map_err(|e| ralph_core::chat_memory::CuratorError {
         timed_out: matches!(e, subprocess::SubprocessError::Timeout { .. }),
