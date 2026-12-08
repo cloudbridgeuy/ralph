@@ -304,3 +304,39 @@ fn a_reply_shows_a_local_image_inline() {
     fixture.enter(&pty, "PICTURE", "[image: gone (");
     fixture.raw_shows(&pty, "\x1b_Ga=T");
 }
+
+fn launched_system_prompts(fixture: &Fixture) -> Vec<String> {
+    let calls = fixture.read("calls.log");
+    calls
+        .split("--append-system-prompt-file ")
+        .skip(1)
+        .filter_map(|rest| rest.split_whitespace().next())
+        .map(|path| fs::read_to_string(path).expect("system prompt"))
+        .collect()
+}
+
+#[test]
+fn a_served_model_is_told_that_images_draw() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.attach();
+    fixture.enter(&pty, "hello", REPLY);
+    let prompts = launched_system_prompts(&fixture);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let images = prompts[0].lines().find(|line| line.starts_with("Images: "));
+    let images = images.expect("images paragraph");
+    assert!(images.contains("it draws inline"), "{images}");
+}
+
+#[test]
+fn a_second_client_does_not_change_the_system_prompt() {
+    let fixture = Fixture::start();
+    let (_plain, pty) = fixture.attach();
+    fixture.enter(&pty, "hello", REPLY);
+    let before = launched_system_prompts(&fixture);
+    assert_eq!(before.len(), 1, "{before:?}");
+    let drawing = Pty::open();
+    answer_the_graphics_probe(&drawing);
+    let (_drawing, pty) = fixture.attach_with(drawing, &[], &[("TERM", XTERM)]);
+    fixture.enter(&pty, "PICTURE", "[image: gone (");
+    assert_eq!(launched_system_prompts(&fixture), before);
+}

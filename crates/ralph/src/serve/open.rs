@@ -606,6 +606,16 @@ mod tests {
     }
 
     #[test]
+    fn serve_tells_the_model_that_images_draw() {
+        let output = serve_output(
+            Arc::new(SocketSink::default()),
+            Grants::default(),
+            chat_ask(&SessionKey::Main, Path::new("")),
+        );
+        assert_eq!(output.reply_images, ReplyImages::Inline);
+    }
+
+    #[test]
     fn serve_output_pushes_a_chat_blocked_frame_to_the_bound_client() {
         let sink = Arc::new(SocketSink::default());
         let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
