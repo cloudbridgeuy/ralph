@@ -314,7 +314,15 @@ fn a_queued_line_whose_write_failed_is_not_sent_again() {
     let mut session = pair_session(LIMIT).0;
     session.socket = dir.path().join("s.sock");
     let listener = UnixListener::bind(&session.socket).unwrap();
-    let server = thread::spawn(move || serve(listener.accept().unwrap().0, Vec::new()));
+    let server = thread::spawn(move || {
+        let sent = serve(listener.accept().unwrap().0, Vec::new());
+        if let Some((_, ClientMsg::Send { .. })) = sent.last() {
+            let refusal = encode_frame(1, &error("sent again"));
+            let mut again = listener.accept().unwrap().0;
+            again.write_all(refusal.as_bytes()).unwrap();
+        }
+        sent
+    });
     session.typing.queued.set(true);
     assert_eq!(deliver(&session, "go").unwrap(), None);
     assert_eq!(session.next_queued(false), None);
