@@ -224,7 +224,7 @@ fn harness_description() -> String {
         .collect::<Vec<_>>()
         .join(" | ");
     format!(
-        "Agent to run. Default claude. Headless harnesses run without a tmux session and take a reply as a new prompt between turns, or, with request, as the answer to a waiting permission request: {headless}."
+        "Agent to run. Default claude. A worker takes a reply as a new prompt between turns, or, with request, as the answer to a waiting permission request: {headless}."
     )
 }
 
@@ -321,6 +321,19 @@ fn harness(args: &Value) -> Result<ParsedSpawn, String> {
 mod tests {
     use super::*;
     use crate::watch_tools::StopTarget;
+
+    #[test]
+    fn the_harness_parameter_does_not_name_tmux() {
+        let definitions = command_definitions();
+        let description = definitions[0]["inputSchema"]["properties"]["harness"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(
+            description.contains("A worker takes a reply as a new prompt between turns"),
+            "{description}"
+        );
+        assert!(!description.contains("tmux"), "{description}");
+    }
 
     #[test]
     fn spawn_worker_model_description_names_the_codex_config_model() {

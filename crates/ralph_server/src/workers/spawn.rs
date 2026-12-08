@@ -273,7 +273,7 @@ impl Workers {
                 let warning =
                     self.spawn_headless(launch, HandoffFiles::agy(&self.store_dir, id))?;
                 Ok(with_start_warning(
-                    format!("{started} It runs headless inside ralph chat (no tmux session)."),
+                    format!("{started} It runs headless inside ralph chat."),
                     warning.as_deref(),
                 ))
             }
@@ -287,14 +287,14 @@ impl Workers {
                 fs::write(worktree.join(OPENCODE_CONFIG_FILE), config.to_string())?;
                 self.spawn_opencode(launch, model)?;
                 Ok(format!(
-                    "{started} It runs headless on the shared opencode server inside ralph chat (no tmux session)."
+                    "{started} It runs headless on the shared opencode server inside ralph chat."
                 ))
             }
             HarnessId::Cursor => {
                 let warning =
                     self.spawn_headless(launch, HandoffFiles::cursor(&self.store_dir, id))?;
                 Ok(with_start_warning(
-                    format!("{started} It runs headless inside ralph chat (no tmux session)."),
+                    format!("{started} It runs headless inside ralph chat."),
                     warning.as_deref(),
                 ))
             }
@@ -302,7 +302,7 @@ impl Workers {
                 let warning =
                     self.spawn_headless(launch, HandoffFiles::codex(&self.store_dir, id))?;
                 Ok(with_start_warning(
-                    format!("{started} It runs headless inside ralph chat (no tmux session)."),
+                    format!("{started} It runs headless inside ralph chat."),
                     warning.as_deref(),
                 ))
             }
@@ -310,7 +310,7 @@ impl Workers {
                 let files = HandoffFiles::claude(&self.store_dir, id);
                 let warning = self.spawn_headless(launch, files)?;
                 Ok(with_start_warning(
-                    format!("{started} It runs headless inside ralph chat (no tmux session)."),
+                    format!("{started} It runs headless inside ralph chat."),
                     warning.as_deref(),
                 ))
             }
