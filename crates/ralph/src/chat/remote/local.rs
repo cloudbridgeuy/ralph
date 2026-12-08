@@ -1,4 +1,4 @@
-use super::{Flow, RemoteSession};
+use super::{Flow, Refused, RemoteSession};
 use crate::chat::diff::{self, DiffContext};
 use crate::chat::inbox::Display;
 use crate::chat::prompt::screen_columns;
@@ -14,7 +14,7 @@ use ralph_core::mermaid_file::DIAGRAMS_DIR;
 use ralph_core::program_status::Stdout;
 use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg};
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(super) enum Role {
     Agent,
@@ -62,16 +62,19 @@ fn host(remote: &RemoteSession, store: &Path) -> Option<ViewHost> {
     )
 }
 
-pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn Error>> {
+pub(super) fn served_store(remote: &RemoteSession) -> Result<Option<PathBuf>, Box<dyn Error>> {
     let thread = remote.attached.borrow().clone();
-    let store = match remote.ask(&ClientMsg::Store { thread })? {
-        None => return Ok(Flow::Exit),
-        Some(ServerMsg::Store { path }) => path,
-        Some(ServerMsg::Error { message }) => {
-            println!("{message}");
-            return Ok(Flow::Continue);
-        }
-        Some(_) => return Err("ralph serve did not answer the store request".into()),
+    match remote.ask(&ClientMsg::Store { thread })? {
+        None => Ok(None),
+        Some(ServerMsg::Store { path }) => Ok(Some(path)),
+        Some(ServerMsg::Error { message }) => Err(Refused(message).into()),
+        Some(_) => Err("ralph serve did not answer the store request".into()),
+    }
+}
+
+pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn Error>> {
+    let Some(store) = served_store(remote)? else {
+        return Ok(Flow::Exit);
     };
     let changes = &remote.config.changes;
     let store = store.as_path();

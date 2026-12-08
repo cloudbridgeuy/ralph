@@ -104,14 +104,11 @@ mod tests {
         write_file(&files.owner, "unreadable")?;
         write_file(&files.prompt.join("1"), "pending")?;
         write_file(&files.interrupt_result.join("1"), "gone")?;
-        assert!(Workers::new(
-            dir.path().into(),
-            PathBuf::from("ralph"),
-            ClaudeMode::Auto,
-            None
-        )
-        .refuse_busy_headless("A", false)
-        .is_err());
+        assert!(
+            Workers::new(dir.path().into(), PathBuf::from("ralph"), None)
+                .refuse_busy_headless("A", false)
+                .is_err()
+        );
         assert!(
             files.owner.exists()
                 && files.prompt.join("1").exists()
@@ -123,13 +120,8 @@ mod tests {
     #[test]
     fn unrelated_preflight_does_not_create_agy_lock() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
-        Workers::new(
-            dir.path().into(),
-            PathBuf::from("ralph"),
-            ClaudeMode::Auto,
-            None,
-        )
-        .refuse_busy_headless("A", false)?;
+        Workers::new(dir.path().into(), PathBuf::from("ralph"), None)
+            .refuse_busy_headless("A", false)?;
         assert!(!dir.path().join("agy-lock").exists());
         Ok(())
     }
@@ -149,12 +141,7 @@ mod tests {
             scheduled: false,
         };
         write_file(&files.session, &record.render())?;
-        let workers = Workers::new(
-            dir.path().into(),
-            PathBuf::from("ralph"),
-            ClaudeMode::Auto,
-            None,
-        );
+        let workers = Workers::new(dir.path().into(), PathBuf::from("ralph"), None);
         assert_eq!(
             workers.headless_files("A").map(|(kind, _)| kind),
             Some(HarnessId::Agy)
@@ -168,14 +155,11 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let files = HandoffFiles::agy(dir.path(), "A");
         write_file(&files.session, "saved")?;
-        assert!(Workers::new(
-            dir.path().into(),
-            PathBuf::from("ralph"),
-            ClaudeMode::Auto,
-            None
-        )
-        .refuse_busy_headless("A", false)
-        .is_err());
+        assert!(
+            Workers::new(dir.path().into(), PathBuf::from("ralph"), None)
+                .refuse_busy_headless("A", false)
+                .is_err()
+        );
         assert!(files.session.exists());
         Ok(())
     }

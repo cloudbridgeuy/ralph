@@ -171,7 +171,6 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
         workers: Workers::new(
             store_dir.to_path_buf(),
             settings.exe.clone(),
-            settings.permission_mode,
             options.worktree_dir,
         ),
         live: Arc::clone(&live),

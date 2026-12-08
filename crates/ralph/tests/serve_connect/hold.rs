@@ -10,7 +10,7 @@ fn send(text: &str) -> Value {
     json!({"type": "send", "thread": null, "text": text})
 }
 
-fn held_start(config: &str) -> Fixture {
+pub(super) fn held_start(config: &str) -> Fixture {
     let fixture = Fixture::start_with(config);
     let store = ScheduleStore::new(fixture.store().join("schedule"));
     for id in ["w1", "w2"] {

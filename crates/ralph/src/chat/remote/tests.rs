@@ -1,3 +1,4 @@
+use super::hold::fill_prompt;
 use super::*;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::{route_input, EmptySubmit};
@@ -11,6 +12,7 @@ use ralph_core::stream::blocks::{
 };
 use ralph_core::worker::{BlockedContent, PermissionOption, Report as WorkerReport, ReportStatus};
 use ralph_server::chat::serve_proto::decode_frame;
+use reedline::Reedline;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixListener;
@@ -480,6 +482,7 @@ pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
         },
         editor: Vec::new(),
         prefill: RefCell::new(None),
+        stash: DraftStash::default(),
         auto_hold: RefCell::default(),
         unanswered: Cell::default(),
         config: AppConfig::default(),

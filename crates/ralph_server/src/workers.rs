@@ -16,8 +16,8 @@ use ralph_core::worker::{
     interrupt_reply, legacy_base_unset_warning, lost_marker_name, opencode_close_handoff,
     parse_interrupt_result, prompt_entry_name, ready_path, reply_event, resolve_worktree_dir,
     sent_path, session_name, session_owner, session_survived_kill, stop_step, tagged_sessions,
-    uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base, ClaudeMode,
-    CloseStep, ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner, Probe,
+    uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base, CloseStep,
+    ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Owner, Probe,
     ReplyFacts, Scope, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT,
     OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
 };
@@ -55,9 +55,7 @@ use wt_remove::remove_worktree;
 #[derive(Clone)]
 pub struct Workers {
     store_dir: PathBuf,
-    written_store: PathBuf,
     exe: PathBuf,
-    permission_mode: ClaudeMode,
     worktree_dir: Option<String>,
     handoff_timeout: Duration,
     confirm_timeout: Duration,
@@ -80,17 +78,10 @@ impl Sent {
 }
 
 impl Workers {
-    pub fn new(
-        store_dir: PathBuf,
-        exe: PathBuf,
-        permission_mode: ClaudeMode,
-        worktree_dir: Option<String>,
-    ) -> Self {
+    pub fn new(store_dir: PathBuf, exe: PathBuf, worktree_dir: Option<String>) -> Self {
         Self {
-            store_dir: canonical_store(store_dir.clone()),
-            written_store: std::path::absolute(&store_dir).unwrap_or(store_dir),
+            store_dir: canonical_store(store_dir),
             exe,
-            permission_mode,
             worktree_dir,
             handoff_timeout: HANDOFF_TIMEOUT,
             confirm_timeout: REPLY_CONFIRM,
@@ -842,18 +833,6 @@ mod tests {
     }
 
     #[test]
-    fn a_relative_store_is_written_as_an_absolute_path() {
-        let workers = Workers::new(
-            PathBuf::from("rel/store"),
-            "/bin/ralph".into(),
-            ClaudeMode::Auto,
-            None,
-        );
-        assert!(workers.written_store.is_absolute());
-        assert!(workers.written_store.ends_with("rel/store"));
-    }
-
-    #[test]
     fn usage_store_of_a_missing_dir_is_absolute() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing");
@@ -863,12 +842,7 @@ mod tests {
     pub(super) fn workers_in(dir: &Path) -> Workers {
         Workers {
             confirm_timeout: Duration::ZERO,
-            ..Workers::new(
-                dir.to_path_buf(),
-                "/bin/ralph".into(),
-                ClaudeMode::Auto,
-                None,
-            )
+            ..Workers::new(dir.to_path_buf(), "/bin/ralph".into(), None)
         }
     }
 

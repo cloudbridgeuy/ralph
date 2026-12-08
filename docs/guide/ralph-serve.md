@@ -115,6 +115,14 @@ When stdout is a terminal, `serve` reports `ralph serve --store <store>` with OS
 
 Input starts at column zero by default. Set `[chat] prompt_prefixes = true` in the client's global config to restore the working directory, `> ` and hard/soft continuation markers (`::: `). The served store's setting does not affect this client. Both settings keep the same wrap breaks and submitted text; the stock clock and history search remain.
 
+The prompt edits like the prompt of the local chat, with the client's own config: `[chat] edit_mode`, `editor`, `wrap_width` (also `--wrap-width` and its variable; replies wrap there too) and the theme. In vi mode the line below the prompt shows `INSERT` or `NORMAL`.
+
+- History is `history.txt` in the store of the attached session, the file of the local chat; a `/thread switch` changes it. The client gets the path with a `store` frame. If it cannot get the path or open the file, it warns once and keeps no saved history. Answers at a question are not saved.
+- Tab completes commands, paths, threads, and the workers, watches and schedules in that store.
+- Ctrl-G opens the draft in the editor. Ctrl-V pastes an image into the store. Esc Esc clears the draft in emacs mode.
+- Ctrl-Q stashes the draft until the next line is sent. A stash left at exit goes to the history. Without saved history Ctrl-Q is refused; without the store path, so are Ctrl-G and Ctrl-V.
+- Ctrl-C clears the draft and stays attached.
+
 Served:
 
 - Plain text: a `send` to the attached session.

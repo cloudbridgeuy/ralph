@@ -274,11 +274,16 @@ impl Fixture {
     }
 
     fn attach(&self) -> (Reaped, Pty) {
+        self.attach_as("dumb")
+    }
+
+    fn attach_as(&self, term: &str) -> (Reaped, Pty) {
         let socket = self.socket.to_string_lossy().into_owned();
         let pty = Pty::open();
         let output = pty.output.clone();
         let child = Reaped(
             command(self.root(), &["chat", "--connect", &socket])
+                .env("TERM", term)
                 .stdin(pty.slave())
                 .stdout(pty.slave())
                 .stderr(pty.slave())
@@ -886,5 +891,7 @@ fn an_inbox_request_runs_only_an_inbox_line() {
     assert_eq!(fixture.read("turns.log"), "");
 }
 
+#[path = "serve_connect/editing.rs"]
+mod editing;
 #[path = "serve_connect/hold.rs"]
 mod hold;

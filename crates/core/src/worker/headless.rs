@@ -77,7 +77,6 @@ impl Capabilities {
             (HarnessId::Agy, PermYolo) => Partial("process flag, not yet stub-verified"),
             (HarnessId::Agy, Report) => Partial("MCP delivery requires live verification"),
             (HarnessId::Agy, Heartbeat) => Partial("ACP traffic only"),
-            (HarnessId::ClaudeTmux, Model) => Full,
             (HarnessId::ClaudeTmux, _) => Support::None,
             (HarnessId::Cursor, Spawn | Prompt | PermAsk | Report | Model | Close) => Full,
             (HarnessId::Cursor, Interrupt) => Partial("outcome unknown after 30 s"),
@@ -494,7 +493,7 @@ mod tests {
     fn model_refusal_names_accepting_harnesses() {
         assert_eq!(
             model_refusal(HarnessId::Cursor),
-            "cursor does not accept a model; harnesses that do: agy, claude-tmux, opencode, cursor, codex, claude"
+            "cursor does not accept a model; harnesses that do: agy, opencode, cursor, codex, claude"
         );
     }
 

@@ -11,8 +11,8 @@ use ralph_core::worker::{
     finish_plan, known_fail_warning, last_check_time, last_verified_version, lock_claim,
     opencode_probed_version, probe_text, probed_version, record_after_post, store_inbox,
     tmux_claude_version, CheckResult, DriftAction, DriftEntry, DriftOutcome, FinishPlan, HarnessId,
-    LockClaim, LockError, VersionGate, VersionProbe, AGY_AGENT, CLAUDE_COMMAND, CLAUDE_TMUX_GATE,
-    CURSOR_AGENT, DAILY_CHECK_LIMIT, LOCK_CHECK, OPENCODE_COMMAND, OPENCODE_GATE, TIME_LIMIT_CHECK,
+    LockClaim, LockError, VersionGate, VersionProbe, AGY_AGENT, CLAUDE_COMMAND, CURSOR_AGENT,
+    DAILY_CHECK_LIMIT, LOCK_CHECK, OPENCODE_COMMAND, OPENCODE_GATE, TIME_LIMIT_CHECK,
     VERSION_PROBE_LIMIT,
 };
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -70,17 +70,16 @@ pub(crate) fn codex_gate(
 
 pub(crate) fn spawn_warning(harness: HarnessId, inbox: &Path) -> Option<String> {
     match harness {
-        HarnessId::ClaudeTmux => soft_warning(
-            &CLAUDE_TMUX_GATE,
-            tmux_claude_version(&probe(CLAUDE_COMMAND)),
-            inbox,
-        ),
         HarnessId::Opencode => soft_warning(
             &OPENCODE_GATE,
             opencode_probed_version(&probe(OPENCODE_COMMAND)),
             inbox,
         ),
-        HarnessId::Agy | HarnessId::Cursor | HarnessId::Codex | HarnessId::Claude => None,
+        HarnessId::Agy
+        | HarnessId::ClaudeTmux
+        | HarnessId::Cursor
+        | HarnessId::Codex
+        | HarnessId::Claude => None,
     }
 }
 
