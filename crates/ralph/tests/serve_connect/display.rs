@@ -4,6 +4,7 @@ use super::*;
 
 const NAMED: &str = "[chat]\nname = \"BARNAME\"\n";
 const XTERM: &str = "xterm-256color";
+const HALF: &str = "HALFREPLY-ZK9Q";
 
 fn bars(screen: &str) -> Vec<&str> {
     screen
@@ -233,6 +234,43 @@ fn the_terminal_status_and_title_follow_the_session_until_exit() {
         fixture.raw_shows(&pty, "\x1b]7501;state=clear");
         fixture.raw_shows(&pty, "\x1b[23;0t");
     }
+}
+
+fn status_after_cancel(line: &str, started: &str) -> String {
+    let fixture = Fixture::start_with(NAMED);
+    if line == "/inbox" {
+        fixture.report(&fixture.store(), "w1", "HALFWAY HOLDTURN");
+    }
+    let env = [("TERM", XTERM), ("REX_BLOCK", "block:test")];
+    let (child, pty) = fixture.attach_with(Pty::open(), &[], &env);
+    fixture.enter(&pty, line, started);
+    fixture.wait_for("the turn to start", |f| {
+        f.read("turns.log").contains("HOLDTURN").then_some(())
+    });
+    fixture.raw_shows(&pty, "\x1b]7501;state=working");
+    let from = pty.output.lock().expect("output").len();
+    sigint(&child);
+    fixture.wait_for("the terminal status after the cancel", |_| {
+        let output = pty.output.lock().expect("output");
+        let after = String::from_utf8_lossy(&output[from..]).into_owned();
+        let (_, status) = after.split_once("\x1b]7501;state=")?;
+        status.get(..4).map(str::to_string)
+    })
+}
+
+#[test]
+fn a_turn_cancelled_before_any_text_shows_the_idle_status() {
+    assert_eq!(status_after_cancel("HOLDTURN", "HOLDTURN"), "idle");
+}
+
+#[test]
+fn a_turn_cancelled_after_some_text_shows_the_idle_status() {
+    assert_eq!(status_after_cancel("HALFWAY HOLDTURN", HALF), "idle");
+}
+
+#[test]
+fn an_inbox_turn_cancelled_after_some_text_shows_the_idle_status() {
+    assert_eq!(status_after_cancel("/inbox", HALF), "idle");
 }
 
 const PNG: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\

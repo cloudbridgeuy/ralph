@@ -37,6 +37,7 @@ while IFS= read -r line; do
       printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}';;
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$D/turns.log"
+      case "$line" in *HALFWAY*) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"HALFREPLY-ZK9Q\n```\ncode\n```"}]}}';; esac
       case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
       case "$line" in *ASKTURN*) printf '%s\n' '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true}}}'; continue;; esac
       next=; case "$line" in *SUGGEST*) next='\nNext: /hold schedule:w1';; *NEXTSTEP*) next='\nNext step: push origin main';; *PICTURE*) next='\n\n![shot]('"$D"'/pic.png)\n\n![gone]('"$D"'/gone.png)';; esac
