@@ -442,7 +442,7 @@ pub(super) fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) 
     TurnOutput {
         gate: Arc::new(OutputGate::pushing(grants, push)),
         sink,
-        reply_images: ReplyImages::Text,
+        reply_images: ReplyImages::Inline,
         show_tools: true,
     }
 }

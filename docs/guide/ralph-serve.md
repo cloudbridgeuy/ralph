@@ -122,7 +122,7 @@ The status bar of the local chat shows above the input, with the theme and the b
 
 The terminal status (OSC) and title follow the attached session, with `terminal_status` and `terminal_title` of the client's config and the name that `serve` gives the session. Exit, SIGTERM and SIGHUP clear them. A finished reply shows `done`. A turn that this client cancels shows `idle`, even after some text. A worker block does not change the status.
 
-On a terminal that draws images, `![alt](/path)` in a reply draws inline from a file on the client's machine; a missing file prints `[image: alt (path)]`. `serve` still tells the model that images are off, so a reply has them only when you ask for the markdown.
+`serve` always tells the model that images draw, whatever clients are attached. On a terminal that draws images, `![alt](/path)` in a reply draws inline; a client that can't draw shows the raw `![alt](/path)`. Each client reads the file from its own disk: a client on another machine may print `[image: alt (path)]` for a missing file, or draw a different file at the same path.
 
 After a terminal resize the client prints the last reply again at the new width, as the [local chat](ralph-chat.md) does, and keeps the draft. A resize during a turn does this at the next prompt. With no reply on screen since the attach or the last thread change, nothing is printed.
 
