@@ -18,7 +18,10 @@ fn group(key: &str, reported: Option<f64>, computed: Option<f64>) -> Group {
     Group {
         key: key.to_string(),
         metered: 1,
-        reported: reported.map_or_else(Usd::default, Usd::reported),
+        reported: Usd {
+            known: reported,
+            ..Usd::default()
+        },
         est: computed.map_or_else(Usd::default, est),
         ..Group::default()
     }

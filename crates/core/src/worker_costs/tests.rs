@@ -231,7 +231,7 @@ fn worker_rows_are_priced_from_tokens() {
 #[test]
 fn unknown_model_shows_no_price() {
     let rows = rows_of(&jsonl(&[worker("GUZ-1", "s1", "gpt-9")]));
-    assert_eq!(find(&rows, "claude", "gpt-9").usd.text(), "n/a");
+    assert_eq!(find(&rows, "claude", "gpt-9").usd.text(), "no price");
 }
 
 #[test]
@@ -256,7 +256,7 @@ fn a_provider_prefixed_opencode_row_with_no_cost_shows_no_price() {
         find(&rows, "opencode", "github-copilot/gpt-6.1-sol")
             .usd
             .text(),
-        "n/a"
+        "no price"
     );
 }
 
@@ -672,7 +672,7 @@ fn a_cursor_row_with_an_unpriced_model_shows_unknown_cost_not_zero() {
         "grok-4.7[context=256k,reasoning_effort=high]",
     )
     .usd;
-    assert_eq!(usd.text(), "n/a");
+    assert_eq!(usd.text(), "no price");
     assert_eq!(usd.known, None);
 }
 
@@ -731,20 +731,20 @@ fn golden_model_view_stays_byte_for_byte() {
 
 const GOLDEN_MODEL_VIEW: &str = r#"| HARNESS | MODEL | RUNS | INPUT | OUTPUT | CACHE READ | CACHE WRITE | 5M | 1H | REASONING | USD | HARNESS USD |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| main | unknown | 2 | 40 | 20 | 4.0k | 400 | – | – | – | n/a | 1.65 |
+| main | unknown | 2 | 40 | 20 | 4.0k | 400 | – | – | – | no price | 1.65 |
 | nap | claude-haiku-5-5 | 2 | 2 | 4 | 0 | 0 | – | – | – | ~0.00 | 0.03 |
-| ask | unknown | 1 | 500 | 50 | 0 | 0 | – | – | – | n/a | 0.20 |
+| ask | unknown | 1 | 500 | 50 | 0 | 0 | – | – | – | no price | 0.20 |
 | claude | claude-sonnet-5-5 | 2 | 6 | 14 | 800 | 100 | 40 | 60 | – | ~0.00 | n/a |
-| opencode | kimi | 1 | 40 | 9 | 0 | 0 | – | – | 4 | n/a | 0.30 |
+| opencode | kimi | 1 | 40 | 9 | 0 | 0 | – | – | 4 | no price | 0.30 |
 | total |  |  | 588 | 97 | 4.8k | 500 | 40+ | 60+ | 4+ | ~0.00+ | 2.18+ |
 
 | HARNESS | MODEL | RUNS | INPUT | OUTPUT | CACHE READ | CACHE WRITE | 5M | 1H | REASONING | USD | HARNESS USD |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| main | unknown | 2 | 20 | 10 | 2.0k | 200 | – | – | – | n/a | 0.90 |
+| main | unknown | 2 | 20 | 10 | 2.0k | 200 | – | – | – | no price | 0.90 |
 | nap | claude-haiku-5-5 | 1 | 1 | 2 | 0 | 0 | – | – | – | ~0.00 | 0.02 |
-| ask | unknown | 1 | 500 | 50 | 0 | 0 | – | – | – | n/a | 0.20 |
+| ask | unknown | 1 | 500 | 50 | 0 | 0 | – | – | – | no price | 0.20 |
 | claude | claude-sonnet-5-5 | 1 | 3 | 7 | 400 | 50 | 20 | 30 | – | ~0.00 | n/a |
-| opencode | kimi | 1 | 40 | 9 | 0 | 0 | – | – | 4 | n/a | 0.30 |
+| opencode | kimi | 1 | 40 | 9 | 0 | 0 | – | – | 4 | no price | 0.30 |
 | total |  |  | 564 | 78 | 2.4k | 250 | 20+ | 30+ | 4+ | ~0.00+ | 1.42+ |"#;
 
 #[test]

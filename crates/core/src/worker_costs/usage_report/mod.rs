@@ -14,7 +14,6 @@ use crate::wire::price::{strip_openai_prefix, PriceTable};
 use crate::wire::view::Pricing;
 use crate::worker::{resolve_ticket, HarnessId, TicketKeys};
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Utc};
-use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 
 pub const MODEL_MISSING: &str = "(model missing)";
@@ -22,7 +21,6 @@ pub const EST: &str = "est.";
 pub const EXCLUDED: &str = "excluded";
 pub const NO_DATA: &str = "no data";
 pub const NO_PRICE: &str = "no price";
-const HARNESS_COST_SOURCE: &str = "harness";
 const TOTAL: &str = "total";
 
 type SortKey = (u8, String);
@@ -92,7 +90,6 @@ pub struct Entry {
     pub source: Source,
     pub role: Role,
     pub at: DateTime<Utc>,
-    pub reported: bool,
     pub window: Option<usize>,
     pub id_ticket: Option<String>,
 }
@@ -119,18 +116,6 @@ pub struct Report {
     pub groups: Vec<Group>,
     pub total: Group,
     pub malformed: usize,
-}
-
-#[derive(Clone, Copy)]
-enum Series {
-    Reported,
-    Est,
-    Excluded,
-}
-
-#[derive(Deserialize)]
-struct CostSourceTag {
-    cost_source: Option<String>,
 }
 
 pub fn parse_bound<Tz: TimeZone>(text: &str, zone: &Tz) -> Option<DateTime<Utc>> {
@@ -241,13 +226,12 @@ impl Group {
         }
     }
 
-    fn add(&mut self, entry: &Entry, series: Series, usd: Usd) {
+    fn add(&mut self, entry: &Entry, usd: Option<Usd>) {
         self.metered += 1;
         self.tokens = self.tokens.plus(Tokens::of(&entry.line));
-        match series {
-            Series::Reported => self.reported = self.reported.plus(usd),
-            Series::Est => self.est = self.est.plus(usd),
-            Series::Excluded => self.excluded += 1,
+        match usd {
+            Some(usd) => self.est = self.est.plus(usd),
+            None => self.excluded += 1,
         }
     }
 
@@ -280,9 +264,6 @@ fn parsed(text: &str, windows: &[WorkerWindow], keys: &TicketKeys) -> Parsed {
     let (Some(source), Some(role)) = (Source::of(&line), Role::of(&line.kind)) else {
         return Parsed::Skipped;
     };
-    let from_harness = serde_json::from_str::<CostSourceTag>(text)
-        .is_ok_and(|tag| tag.cost_source.as_deref() == Some(HARNESS_COST_SOURCE));
-    let reported = from_harness && line.cost_usd.is_some() && role != Role::Main;
     let window = (role == Role::Worker)
         .then(|| {
             window_position(
@@ -302,7 +283,6 @@ fn parsed(text: &str, windows: &[WorkerWindow], keys: &TicketKeys) -> Parsed {
         source,
         role,
         at,
-        reported,
         window,
         id_ticket,
     }))
@@ -443,17 +423,8 @@ fn unmetered_keys(
         .collect()
 }
 
-fn priced(entry: &Entry, pricing: &Pricing, table: &PriceTable) -> (Series, Usd) {
-    if is_excluded(&entry.line) {
-        return (Series::Excluded, Usd::default());
-    }
-    if let Some(usd) = Usd::agy(&entry.line) {
-        return (Series::Est, usd);
-    }
-    match (entry.reported, entry.line.cost_usd) {
-        (true, Some(cost)) => (Series::Reported, Usd::reported(cost)),
-        _ => (Series::Est, computed_usd(&entry.line, pricing, table)),
-    }
+fn priced(entry: &Entry, pricing: &Pricing, table: &PriceTable) -> Option<Usd> {
+    (!is_excluded(&entry.line)).then(|| computed_usd(&entry.line, pricing, table))
 }
 
 fn slot(groups: &mut BTreeMap<SortKey, Group>, key: SortKey) -> &mut Group {
@@ -480,8 +451,7 @@ fn report(
     for (key, entries) in partition(admitted, key) {
         let group = slot(&mut groups, key);
         for entry in entries {
-            let (series, usd) = priced(entry, pricing, &table);
-            group.add(entry, series, usd);
+            group.add(entry, priced(entry, pricing, &table));
         }
     }
     let groups: Vec<Group> = groups.into_values().collect();

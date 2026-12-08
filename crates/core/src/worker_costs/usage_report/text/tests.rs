@@ -60,7 +60,10 @@ fn group(key: &str, reported: Option<f64>, computed: Option<f64>) -> Group {
     Group {
         key: key.to_string(),
         metered: 1,
-        reported: reported.map_or_else(Usd::default, Usd::reported),
+        reported: Usd {
+            known: reported,
+            ..Usd::default()
+        },
         est: computed.map_or_else(Usd::default, |usd| Usd {
             known: Some(usd),
             estimate: true,
@@ -115,8 +118,8 @@ fn the_harness_table_labels_cursor_and_codex() {
     let text = shown(View::By(Dim::Harness), &rows, &workers);
     assert!(text.contains("cursor: no data"), "{text}");
     assert!(text.contains("codex: excluded"), "{text}");
-    assert!(text.contains("$2.50"), "{text}");
-    assert!(!text.contains("n/a") && !text.contains("$0"), "{text}");
+    assert!(text.contains("$0.00 est."), "{text}");
+    assert!(!text.contains("n/a") && !text.contains("$2.50"), "{text}");
 }
 
 #[test]
@@ -129,25 +132,6 @@ fn the_model_table_labels_a_missing_model_with_no_price() {
     let text = shown(View::By(Dim::Model), &rows, &[]);
     assert!(text.contains("(model missing): no price"), "{text}");
     assert!(!text.contains("n/a") && !text.contains("$0"), "{text}");
-}
-
-#[test]
-fn a_mixed_group_reads_reported_plus_est() {
-    let at = "2026-11-05T10:00:00Z";
-    let priced = with(
-        with(worker("w1", at), "cost_usd", Value::Null),
-        "cost_source",
-        Value::Null,
-    );
-    let rows = [worker("w1", at), priced];
-    let text = shown(
-        View::By(Dim::Ticket),
-        &rows,
-        &[spawn("w1", "GUZ-1", "claude")],
-    );
-    assert!(text.contains("GUZ-1"), "{text}");
-    assert!(text.contains("$2.50 + $"), "{text}");
-    assert!(text.contains(" est."), "{text}");
 }
 
 #[test]

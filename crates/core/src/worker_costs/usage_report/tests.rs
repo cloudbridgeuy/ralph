@@ -218,23 +218,75 @@ fn computed_cost_is_its_own_est_series() {
     );
     let group = &report.groups[0];
     assert!(known(group.est).is_some_and(|usd| usd > 0.0));
-    assert_eq!(known(group.reported), None);
     assert!(group.line().contains("est."), "{}", group.line());
 }
 
-#[test]
-fn harness_reported_cost_is_not_labelled_est() {
-    let reported = with(
-        with(worker("w1", "2026-11-05T10:00:00Z"), "cost_usd", json!(0.5)),
+fn with_harness_cost(value: Value) -> Value {
+    with(
+        with(value, "cost_usd", json!(0.5)),
         "cost_source",
         json!("harness"),
-    );
-    let report = grouped(Dim::Kind, &[reported], &[], &Filter::default());
-    let group = &report.groups[0];
-    assert_eq!(known(group.reported), Some(0.5));
-    assert_eq!(known(group.est), None);
-    assert!(!group.line().contains("est."), "{}", group.line());
-    assert!(group.line().contains("0.50"), "{}", group.line());
+    )
+}
+
+fn opencode(model: &str) -> Value {
+    with(
+        with(
+            worker("w1", "2026-11-05T10:00:00Z"),
+            "harness",
+            json!("opencode"),
+        ),
+        "model",
+        json!(model),
+    )
+}
+
+#[test]
+fn a_harness_cost_never_replaces_the_list_price() {
+    for priced in [
+        row("nap", "2026-11-05T10:00:00Z"),
+        row("ask", "2026-11-05T10:00:00Z"),
+        opencode("openai/gpt-6.1-sol"),
+    ] {
+        let list = grouped(
+            Dim::Model,
+            std::slice::from_ref(&priced),
+            &[],
+            &Filter::default(),
+        );
+        let report = grouped(
+            Dim::Model,
+            &[with_harness_cost(priced)],
+            &[],
+            &Filter::default(),
+        );
+        let group = &report.groups[0];
+        assert_eq!(known(group.est), known(list.groups[0].est));
+        assert!(group.cost_label().ends_with("est."), "{}", group.line());
+        assert!(!group.line().contains("0.50"), "{}", group.line());
+    }
+}
+
+#[test]
+fn a_harness_cost_without_a_list_price_reads_no_price() {
+    for unpriced in [
+        opencode("kimi"),
+        with(
+            row("nap", "2026-11-05T10:00:00Z"),
+            "model",
+            json!("no-such-model"),
+        ),
+    ] {
+        let model = unpriced["model"].as_str().unwrap_or_default().to_string();
+        let report = grouped(
+            Dim::Model,
+            &[with_harness_cost(unpriced)],
+            &[],
+            &Filter::default(),
+        );
+        assert_eq!(report.total.state(), Some(NO_PRICE));
+        assert_eq!(report.groups[0].line(), format!("{model}: no price"));
+    }
 }
 
 #[test]
@@ -263,7 +315,6 @@ fn an_openai_prefixed_opencode_row_is_an_estimate_never_reported() {
     let group = &report.groups[0];
     assert_eq!(group.key, "gpt-6.1-sol");
     assert!(known(group.est).is_some());
-    assert_eq!(known(group.reported), None);
     assert!(
         group.cost_label().ends_with("est."),
         "{}",
@@ -286,7 +337,6 @@ fn a_codex_gpt_6_1_sol_row_stays_excluded_from_dollars() {
     let group = &report.groups[0];
     assert_eq!(group.excluded, 1);
     assert_eq!(known(group.est), None);
-    assert_eq!(known(group.reported), None);
     assert_eq!(group.line(), "gpt-6.1-sol: excluded");
 }
 
