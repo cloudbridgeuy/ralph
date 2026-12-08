@@ -39,7 +39,7 @@ fn branch_diff(repo: &Path, range: &str) -> Option<Diff> {
 impl Workers {
     pub fn close(&self, id: &str, abandon: bool) -> io::Result<String> {
         let record = self.spawn_record(id);
-        let (repo, _) = locate_repo(record.as_ref())?;
+        let repo = locate_repo(record.as_ref())?;
         self.refuse_busy_headless(id, true)?;
         let running = self.headless_files(id).is_some();
         let config = AppConfig::load().map_err(|e| e.to_string());

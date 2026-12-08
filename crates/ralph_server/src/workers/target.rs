@@ -1,8 +1,8 @@
 use super::{git_value, repo_root, run, Workers};
 use crate::tool_path::tool_command;
 use ralph_core::worker::{
-    decode_spawn_record, parse_worktree_entries, project_slug, resolve_target, spawn_record_path,
-    SpawnRecord, SpawnTarget, TargetFacts, TargetRequest,
+    decode_spawn_record, parse_worktree_entries, resolve_target, spawn_record_path, SpawnRecord,
+    SpawnTarget, TargetFacts, TargetRequest,
 };
 use std::fs;
 use std::io;
@@ -65,13 +65,9 @@ impl Workers {
     }
 }
 
-pub(crate) fn locate_repo(record: Option<&SpawnRecord>) -> io::Result<(PathBuf, String)> {
+pub(crate) fn locate_repo(record: Option<&SpawnRecord>) -> io::Result<PathBuf> {
     match record.and_then(SpawnRecord::recorded_repo) {
-        Some(found) => Ok(found),
-        None => {
-            let repo = repo_root()?;
-            let project = project_slug(&repo);
-            Ok((repo, project))
-        }
+        Some(repo) => Ok(repo),
+        None => repo_root(),
     }
 }

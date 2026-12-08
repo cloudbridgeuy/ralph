@@ -250,7 +250,7 @@ impl Workers {
         else {
             return Ok(format!("Worker {id} is not running."));
         };
-        let (repo, _) = locate_repo(self.spawn_record(id).as_ref())?;
+        let repo = locate_repo(self.spawn_record(id).as_ref())?;
         self.close_step(&step, &repo, &repo, id)?;
         Ok(format!(
             "Stopped worker {id}: kept its worktree and branch {}.",

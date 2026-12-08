@@ -86,7 +86,6 @@ Invalid ids, ids beyond the log, bad regexes, bad `search` dates, roles, limits 
 
 - `repo` is a path, absolute or relative to the chat's start folder. It must be a git work tree inside that folder; anything outside is refused. Without `repo` and `lane` the chat folder is the repo, as before; if it is not a git repo the error says `pass repo=<path>`.
 - `lane` is the path or the branch name of an existing worktree of the repo. A branch name needs `repo`; an absolute path does not. An unknown lane lists the known ones. The bare worktree is never a lane.
-- A `repo` spawn names its project `<last folder>-<8 hex of the path hash>`, so two repos with the same folder name do not collide in tmux or ownership. The chat-folder case keeps the plain name.
 - A lane spawn reuses the worktree and its own branch: no `worker/<id>` branch is made, and close never removes that worktree or branch (`worker::lane_observations` hides both from the close plan). The spawn result names the branch.
 - The record `<store>/spawn/<id>` keeps `repo` and, for a lane, `lane`; `reply`, `stop` and `close` read it, so they work from any chat folder. A record without them falls back to the chat folder.
 
