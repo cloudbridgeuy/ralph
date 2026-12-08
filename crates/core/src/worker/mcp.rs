@@ -702,14 +702,6 @@ mod tests {
     }
 
     #[test]
-    fn spawn_worker_schema_never_names_claude_tmux() {
-        let [spawn, ..] = command_definitions();
-        let model = &spawn["inputSchema"]["properties"]["model"]["description"];
-        assert!(!model.to_string().contains("claude-tmux"), "{model}");
-        assert!(!spawn.to_string().contains("claude-tmux"), "{spawn}");
-    }
-
-    #[test]
     fn spawn_worker_refuses_claude_tmux() {
         let refusal = "Unknown harness 'claude-tmux'. Use agy, opencode, cursor, codex or claude.";
         for args in [

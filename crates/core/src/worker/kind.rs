@@ -157,10 +157,7 @@ mod tests {
     #[test]
     fn a_live_probe_wins_over_the_record() {
         assert_eq!(
-            close_harness(
-                Some(HarnessId::ClaudeTmux),
-                probes(false, true, false, false)
-            ),
+            close_harness(Some(HarnessId::Claude), probes(false, true, false, false)),
             HarnessId::Codex
         );
         assert_eq!(

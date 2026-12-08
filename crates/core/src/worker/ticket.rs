@@ -295,10 +295,10 @@ mod tests {
 
     #[test]
     fn a_record_without_a_ticket_has_none() {
-        let record = SpawnRecord::new(None, None, HarnessId::ClaudeTmux, 5);
+        let record = SpawnRecord::new(None, None, HarnessId::Claude, 5);
         assert_eq!(
             encode_spawn_record(&record).unwrap(),
-            r#"{"at":5,"harness":"claude-tmux"}"#
+            r#"{"at":5,"harness":"claude"}"#
         );
         assert_eq!(record.ticket(), None);
     }

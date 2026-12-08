@@ -685,7 +685,7 @@ mod tests {
         let repo = Path::new("/repo");
         let dir = repo.join(WORKTREE_DIR);
         assert_eq!(
-            exclude_lines(HarnessId::ClaudeTmux, repo, &dir),
+            exclude_lines(HarnessId::Claude, repo, &dir),
             ["/.worktrees/"]
         );
         assert_eq!(
@@ -702,12 +702,12 @@ mod tests {
     fn exclude_lines_cover_only_a_worktree_dir_inside_the_repo() {
         let repo = Path::new("/repo");
         assert_eq!(
-            exclude_lines(HarnessId::ClaudeTmux, repo, Path::new("/repo/tmp/wt")),
+            exclude_lines(HarnessId::Claude, repo, Path::new("/repo/tmp/wt")),
             ["/tmp/wt/"]
         );
-        assert!(exclude_lines(HarnessId::ClaudeTmux, repo, Path::new("/elsewhere/wt")).is_empty());
-        assert!(exclude_lines(HarnessId::ClaudeTmux, repo, Path::new("/repo/../wt")).is_empty());
-        assert!(exclude_lines(HarnessId::ClaudeTmux, repo, repo).is_empty());
+        assert!(exclude_lines(HarnessId::Claude, repo, Path::new("/elsewhere/wt")).is_empty());
+        assert!(exclude_lines(HarnessId::Claude, repo, Path::new("/repo/../wt")).is_empty());
+        assert!(exclude_lines(HarnessId::Claude, repo, repo).is_empty());
     }
 
     #[test]
