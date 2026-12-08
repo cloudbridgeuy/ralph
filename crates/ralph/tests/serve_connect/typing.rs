@@ -1,10 +1,63 @@
 use super::editing::SETTLE;
 use super::hold::sigint;
 use super::*;
+use std::net::Shutdown;
+use std::os::unix::net::UnixListener;
 
+const ALLOW: &str = "Allow? [y]es once";
+const CELL: &str = "!!touch ../began; until [ -e ../go ]; do sleep 0.05; done";
 const WAITING: &str = "A question is waiting. It shows when you leave this line.";
 
+type Links = Arc<Mutex<Vec<UnixStream>>>;
+
+fn link(from: &UnixStream, to: &UnixStream) {
+    let (mut from, mut to) = (from.try_clone().expect("from"), to.try_clone().expect("to"));
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut from, &mut to);
+        let _ = to.shutdown(Shutdown::Both);
+    });
+}
+
+fn relay(listener: UnixListener, serve: PathBuf) -> Links {
+    let links = Links::default();
+    let open = links.clone();
+    std::thread::spawn(move || {
+        for client in listener.incoming().map_while(Result::ok) {
+            let serve = UnixStream::connect(&serve).expect("serve");
+            link(&client, &serve);
+            link(&serve, &client);
+            open.lock().expect("links").push(client);
+        }
+    });
+    links
+}
+
 impl Fixture {
+    fn attach_by_relay(&mut self) -> (Reaped, Pty, Links) {
+        let relayed = self.root().join("relay.sock");
+        let listener = UnixListener::bind(&relayed).expect("relay");
+        let serve = std::mem::replace(&mut self.socket, relayed);
+        let links = relay(listener, serve.clone());
+        let (child, pty) = self.attach();
+        self.socket = serve;
+        (child, pty, links)
+    }
+
+    fn cut(&self, pty: &Pty, links: &Links) {
+        for link in links.lock().expect("links").drain(..) {
+            let _ = link.shutdown(Shutdown::Both);
+        }
+        self.shows(pty, "watching main");
+    }
+
+    fn asks(&self, pty: &Pty, question: &str) {
+        self.wait_for("the question or its notice", |f| {
+            let screen = f.screen(&pty.output);
+            (screen.contains(question) || screen.contains(WAITING)).then_some(())
+        });
+        sleep(SETTLE * 2);
+    }
+
     fn held_turn(&self, line: &str) -> (Reaped, Pty) {
         let (child, pty) = self.attach();
         self.press(&pty, &format!("{line}\r"));
@@ -67,6 +120,27 @@ impl Fixture {
         assert!(turns.contains("queued-zq-kept"), "{turns}");
         assert_eq!(turns.matches("queued-zq").count(), 1, "{turns}");
     }
+}
+
+fn typed_before(command: &str) -> (Fixture, Reaped, Pty) {
+    let mut fixture = Fixture::start();
+    fixture.talk_in_a_thread();
+    let (child, pty) = fixture.attach();
+    if command == "/thread close" {
+        fixture.enter(&pty, "/thread switch auth", "attached to");
+    }
+    fixture.press(&pty, "HOLDTURN\r");
+    fixture.turns_hold("HOLDTURN");
+    fixture.queue_line(&pty, CELL, "queued 1");
+    fixture.queue_line(&pty, command, "queued 2");
+    fixture.release();
+    fixture.wait_for("the cell", |f| {
+        f.root().join("began").exists().then_some(())
+    });
+    fixture.type_keys(&pty, "y\r");
+    sleep(SETTLE);
+    fs::write(fixture.root().join("go"), "").expect("end the cell");
+    (fixture, child, pty)
 }
 
 #[test]
@@ -213,6 +287,96 @@ fn a_connection_lost_while_a_question_waits_returns_the_line() {
     fixture.press(&pty, "-kept\r");
     fixture.turns_hold("queued-zq-kept");
     assert_eq!(fixture.turn_count(), 2);
+}
+
+#[test]
+fn a_line_typed_across_a_reconnect_does_not_answer_a_question() {
+    let mut fixture = Fixture::start();
+    let (_child, pty, links) = fixture.attach_by_relay();
+    fixture.press(&pty, "HOLDTURN ASKTURN\r");
+    fixture.turns_hold("ASKTURN");
+    fixture.draft(&pty, "use option ");
+    fixture.cut(&pty, &links);
+    fixture.type_keys(&pty, "a\r");
+    sleep(SETTLE);
+    fixture.release();
+    fixture.asks(&pty, ALLOW);
+    assert_eq!(fixture.read("received.log"), "");
+    fixture.type_keys(&pty, "\r");
+    fixture.shows(&pty, ALLOW);
+    sleep(SETTLE);
+    assert_eq!(fixture.read("received.log"), "");
+    fixture.deny(&pty);
+    fixture.press(&pty, "-kept");
+    sleep(SETTLE);
+    assert_eq!(fixture.turn_count(), 1);
+    fixture.enter(&pty, "", REPLY);
+    fixture.turns_hold("use option a");
+    assert_eq!(fixture.turn_count(), 2);
+}
+
+#[test]
+fn a_watched_question_shows_at_once_when_nothing_is_typed() {
+    let mut fixture = Fixture::start();
+    let (_child, pty, links) = fixture.attach_by_relay();
+    fixture.press(&pty, "HOLDTURN ASKTURN\r");
+    fixture.turns_hold("ASKTURN");
+    fixture.cut(&pty, &links);
+    fixture.release();
+    fixture.shows(&pty, ALLOW);
+    assert!(!fixture.screen(&pty.output).contains(WAITING));
+    fixture.deny(&pty);
+    fixture.enter(&pty, "last-zq", REPLY);
+}
+
+#[test]
+fn a_line_typed_before_a_queued_drop_does_not_answer_it() {
+    let (fixture, _child, pty) = typed_before("/thread drop auth");
+    fixture.asks(&pty, "Drop thread");
+    let screen = fixture.screen(&pty.output);
+    assert!(!screen.contains("dropped thread"), "{screen}");
+    fixture.type_keys(&pty, "\r");
+    fixture.shows(&pty, "Drop thread");
+    sleep(SETTLE);
+    fixture.type_keys(&pty, "n\r");
+    fixture.shows(&pty, "cancelled, nothing sent");
+    fixture.turns_hold("\"y\"");
+    assert_eq!(threads(&fixture).len(), 1);
+}
+
+#[test]
+fn a_line_typed_before_a_queued_merge_does_not_answer_it() {
+    let (fixture, _child, pty) = typed_before("/thread merge auth");
+    fixture.asks(&pty, "Merge thread");
+    assert!(!fixture.merged(), "{}", fixture.screen(&pty.output));
+}
+
+#[test]
+fn a_line_typed_before_a_queued_close_does_not_answer_it() {
+    let (fixture, _child, pty) = typed_before("/thread close");
+    fixture.asks(&pty, "merge auth? [y/n]");
+    assert!(!fixture.merged(), "{}", fixture.screen(&pty.output));
+}
+
+#[test]
+fn ctrl_c_while_a_queued_drop_waits_sends_nothing() {
+    let (fixture, _child, pty) = typed_before("/thread drop auth");
+    fixture.shows(&pty, WAITING);
+    fixture.press(&pty, "\x03");
+    fixture.press(&pty, "\x03");
+    fixture.shows(&pty, "cancelled, nothing sent");
+    assert!(!fixture.screen(&pty.output).contains("Drop thread"));
+    assert_eq!(threads(&fixture).len(), 1);
+}
+
+#[test]
+fn a_client_stopped_while_a_queued_drop_waits_saves_the_line() {
+    let (fixture, mut child, pty) = typed_before("/thread drop auth");
+    fixture.shows(&pty, WAITING);
+    child.stop();
+    fixture.shows(&pty, "1 queued message not sent; saved to history.");
+    assert!(fixture.read("store/history.txt").ends_with("\ny\n"));
+    assert_eq!(threads(&fixture).len(), 1);
 }
 
 #[test]
