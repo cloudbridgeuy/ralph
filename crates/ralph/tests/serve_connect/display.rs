@@ -234,3 +234,35 @@ fn the_terminal_status_and_title_follow_the_session_until_exit() {
         fixture.raw_shows(&pty, "\x1b[23;0t");
     }
 }
+
+const PNG: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\
+    \x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00:~\x9b\
+    U\x00\x00\x00\x0aIDATx\xdac`\x00\x00\x00\
+    \x02\x00\x01\xe5'\xde\xfc\x00\x00\x00\x00IEND\xae\
+    B`\x82";
+
+fn answer_the_graphics_probe(pty: &Pty) {
+    let (output, mut keys) = (pty.output.clone(), pty.keys());
+    std::thread::spawn(move || {
+        let end = Instant::now() + DEADLINE;
+        while Instant::now() < end {
+            let bytes = output.lock().expect("output").clone();
+            if bytes.windows(3).any(|w| w == b"\x1b[c") {
+                let _ = keys.write_all(b"\x1b_Gi=31;OK\x1b\\\x1b[?62c");
+                return;
+            }
+            sleep(POLL);
+        }
+    });
+}
+
+#[test]
+fn a_reply_shows_a_local_image_inline() {
+    let fixture = Fixture::start();
+    fs::write(fixture.root().join("pic.png"), PNG).expect("picture");
+    let pty = Pty::open();
+    answer_the_graphics_probe(&pty);
+    let (_child, pty) = fixture.attach_with(pty, &[], &[("TERM", XTERM)]);
+    fixture.enter(&pty, "PICTURE", "[image: gone (");
+    fixture.raw_shows(&pty, "\x1b_Ga=T");
+}
