@@ -12,6 +12,15 @@ pub enum Attempt<T> {
     Failed(T, FailureText),
 }
 
+impl<T> Attempt<T> {
+    pub fn map<U>(self, change: impl FnOnce(T) -> U) -> Attempt<U> {
+        match self {
+            Attempt::Done(value) => Attempt::Done(change(value)),
+            Attempt::Failed(value, failure) => Attempt::Failed(change(value), failure),
+        }
+    }
+}
+
 pub struct FailureText {
     pub timed_out: bool,
     pub exit_code: i32,
@@ -98,6 +107,24 @@ pub fn retry_on_outage<T>(
     }
 }
 
+pub fn retry_recording<T>(
+    what: &str,
+    mut attempt: impl FnMut() -> Attempt<T>,
+    mut record: impl FnMut(&T),
+    wait: impl FnMut(Duration) -> bool,
+) -> T {
+    retry_on_outage(
+        what,
+        || {
+            let tried = attempt();
+            let (Attempt::Done(value) | Attempt::Failed(value, _)) = &tried;
+            record(value);
+            tried
+        },
+        wait,
+    )
+}
+
 pub fn wait_unless(stop: impl Fn() -> bool, delay: Duration) -> bool {
     let start = Instant::now();
     while start.elapsed() < delay {
@@ -159,6 +186,25 @@ mod tests {
             },
         );
         (value, waits.into_inner())
+    }
+
+    #[test]
+    fn every_try_is_recorded_once_the_failed_ones_included() {
+        for (script, expected) in [
+            (vec![outage(1), outage(2), Attempt::Done(3)], vec![1, 2, 3]),
+            (vec![outage(1), outage(2), outage(3)], vec![1, 2, 3]),
+            (vec![refusal(1)], vec![1]),
+        ] {
+            let script = RefCell::new(script.into_iter());
+            let recorded = RefCell::new(Vec::new());
+            retry_recording(
+                "test",
+                || script.borrow_mut().next().expect("scripted attempt"),
+                |value| recorded.borrow_mut().push(*value),
+                |_| true,
+            );
+            assert_eq!(recorded.into_inner(), expected);
+        }
     }
 
     fn finished(exit_code: i32, stderr: &str) -> StreamingSubprocessResult {

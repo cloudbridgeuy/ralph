@@ -1,4 +1,4 @@
-use crate::backoff::{attempt_from, retry_on_outage, wait_unless, Attempt};
+use crate::backoff::{attempt_from, retry_recording, wait_unless, Attempt};
 use crate::chat::backend::{ChatBackend, ChatLaunch, ChatSession, TurnIo};
 use crate::chat::cut_off;
 use crate::chat::fork::{fork_view, Fork};
@@ -230,6 +230,12 @@ struct Launch {
     reset: Option<ResetReason>,
 }
 
+struct Tried {
+    result: Result<StreamingSubprocessResult, SubprocessError>,
+    launch: Option<Launch>,
+    ran: bool,
+}
+
 pub type Stamp = Arc<Mutex<Option<DateTime<Utc>>>>;
 
 pub struct Turn {
@@ -451,19 +457,16 @@ impl Turn {
             self.warn("Turn cancelled.");
             return Ok(TurnOutcome::Unanswered);
         }
-        let mut launch: Option<Launch> = None;
-        let mut ran_session = false;
-        let result = retry_on_outage(
+        let tried = retry_recording(
             "chat turn",
             || {
-                launch = None;
+                let mut launch = None;
                 self.suggestions.clear();
                 self.gate.take_denied();
                 let (live, result, ran) =
                     self.attempt(session.take(), pre_log_len, &input, &mut launch);
                 session = live;
-                ran_session = ran;
-                if stopped(cancel, self.terminated) {
+                let attempt = if stopped(cancel, self.terminated) {
                     Attempt::Done(result)
                 } else {
                     let attempt = attempt_from(result);
@@ -471,8 +474,14 @@ impl Turn {
                         self.note_reset(ResetReason::Restart);
                     }
                     attempt
-                }
+                };
+                attempt.map(|result| Tried {
+                    result,
+                    launch,
+                    ran,
+                })
             },
+            |tried| self.record_try(trigger, tried),
             |delay| {
                 let waited_from = Instant::now();
                 let keep_waiting = wait_unless(|| stopped(cancel, self.terminated), delay);
@@ -481,13 +490,13 @@ impl Turn {
             },
         );
         *locked(&self.session) = self.live_or_note(session);
-        let process_turns = next_process_turns(
-            ran_session,
-            launch.is_some(),
-            self.process_turns.load(Ordering::SeqCst),
-        );
-        self.process_turns.store(process_turns, Ordering::SeqCst);
-        if ran_session {
+        let Tried {
+            result,
+            launch,
+            ran,
+        } = tried;
+        let process_turns = self.process_turns.load(Ordering::SeqCst);
+        if ran {
             let mut mark = locked(&self.stage_mark);
             *mark = Some(next_mark(mark.as_ref(), launch.is_some(), due, &rendered));
         }
@@ -498,11 +507,6 @@ impl Turn {
         if !keeps_session(&end) {
             self.drop_session(ResetReason::Restart);
         }
-        let identity = {
-            let mut held = locked(&self.identity);
-            *held = carry_metadata(&held, launch.is_some(), &turn_metadata(&result));
-            held.clone()
-        };
         if let Some(spawned) = &launch {
             *view = view_line_ids(
                 &[
@@ -511,51 +515,6 @@ impl Turn {
                     spawned.split.tail.as_slice(),
                 ]
                 .concat(),
-            );
-        }
-        let at = chrono::Utc::now().to_rfc3339();
-        let caps = self.backend.capabilities();
-        if let Some((turn, mut record)) = recorded(&result).and_then(|turn| {
-            usage_record(
-                CallSite::Turn { trigger },
-                at.clone(),
-                &turn.stream_result.costs,
-                &identity,
-                &caps,
-            )
-            .map(|record| (turn, record))
-        }) {
-            if let Some(spawned) = &launch {
-                record = record.with_view(view_stats(
-                    &[
-                        spawned.split.older.as_slice(),
-                        spawned.split.middle.as_slice(),
-                        spawned.split.tail.as_slice(),
-                    ]
-                    .concat(),
-                ));
-            }
-            self.note_timing(|held| held.with_model_ms(turn.stream_result.costs.duration_ms));
-            let record = record
-                .with_turn_cost(turn.logged_before)
-                .with_process_turn(process_turns)
-                .with_request_at(turn.request_at.map(|at| at.to_rfc3339()))
-                .with_reset(launch.as_ref().and_then(|spawned| spawned.reset))
-                .with_run(Some(self.run.to_string()))
-                .with_store(Some(usage_store(&self.store_dir)));
-            self.warn_if_err(
-                ledger::record(&usage_path(), &record),
-                "Failed to record chat usage",
-            );
-            let subagents = subagent_records(&at, &turn.stream_result.costs, &identity, &caps)
-                .into_iter()
-                .map(|row| {
-                    row.with_run(Some(self.run.to_string()))
-                        .with_store(Some(usage_store(&self.store_dir)))
-                });
-            self.warn_if_err(
-                ledger::record_all(&usage_path(), subagents),
-                "Failed to record subagent usage",
             );
         }
         *locked(&self.last_cost_usd) = recorded(&result).and_then(|turn| {
@@ -635,6 +594,78 @@ impl Turn {
 
     fn ensure_runtime(&self) -> io::Result<()> {
         ensure_runtime_files(&self.runtime_files, &self.skills, Some(&self.socket))
+    }
+
+    fn record_try(&self, trigger: Trigger, tried: &Tried) {
+        let Tried {
+            result,
+            launch,
+            ran,
+        } = tried;
+        let process_turns = next_process_turns(
+            *ran,
+            launch.is_some(),
+            self.process_turns.load(Ordering::SeqCst),
+        );
+        self.process_turns.store(process_turns, Ordering::SeqCst);
+        let identity = {
+            let mut held = locked(&self.identity);
+            *held = carry_metadata(&held, launch.is_some(), &turn_metadata(result));
+            held.clone()
+        };
+        let at = chrono::Utc::now().to_rfc3339();
+        let caps = self.backend.capabilities();
+        let usage = recorded(result).and_then(|turn| {
+            usage_record(
+                CallSite::Turn { trigger },
+                at.clone(),
+                &turn.stream_result.costs,
+                &identity,
+                &caps,
+            )
+            .map(|record| (turn, record))
+        });
+        self.note_timing(|held| {
+            held.with_model_ms(
+                usage
+                    .as_ref()
+                    .and_then(|(turn, _)| turn.stream_result.costs.duration_ms),
+            )
+        });
+        let Some((turn, mut record)) = usage else {
+            return;
+        };
+        if let Some(spawned) = launch {
+            record = record.with_view(view_stats(
+                &[
+                    spawned.split.older.as_slice(),
+                    spawned.split.middle.as_slice(),
+                    spawned.split.tail.as_slice(),
+                ]
+                .concat(),
+            ));
+        }
+        let record = record
+            .with_turn_cost(turn.logged_before)
+            .with_process_turn(process_turns)
+            .with_request_at(turn.request_at.map(|at| at.to_rfc3339()))
+            .with_reset(launch.as_ref().and_then(|spawned| spawned.reset))
+            .with_run(Some(self.run.to_string()))
+            .with_store(Some(usage_store(&self.store_dir)));
+        self.warn_if_err(
+            ledger::record(&usage_path(), &record),
+            "Failed to record chat usage",
+        );
+        let subagents = subagent_records(&at, &turn.stream_result.costs, &identity, &caps)
+            .into_iter()
+            .map(|row| {
+                row.with_run(Some(self.run.to_string()))
+                    .with_store(Some(usage_store(&self.store_dir)))
+            });
+        self.warn_if_err(
+            ledger::record_all(&usage_path(), subagents),
+            "Failed to record subagent usage",
+        );
     }
 
     fn attempt(
