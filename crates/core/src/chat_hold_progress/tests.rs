@@ -10,14 +10,13 @@ fn full() -> HoldProgress {
         activity: Some(ActivityState::Running),
         rebase: Some((9, 15)),
         commits: Some(3),
-        hint: Some("cargo test".to_string()),
     }
 }
 
-const FULL_LINE: &str = "GUZ-1162 · held 14m · busy · rebase 9/15 · 3 commits · cargo test";
+const FULL_LINE: &str = "GUZ-1162 · held 14m · busy · rebase 9/15 · 3 commits";
 
 #[test]
-fn the_full_line_joins_every_segment() {
+fn the_line_ends_at_the_commits() {
     assert_eq!(line(&full(), 120, false), FULL_LINE);
 }
 
@@ -30,7 +29,6 @@ fn elapsed_uses_seconds_minutes_and_hours() {
                 activity: None,
                 rebase: None,
                 commits: None,
-                hint: None,
                 ..full()
             },
             80,
@@ -50,7 +48,6 @@ fn activity_words_map_and_none_is_omitted() {
                 activity,
                 rebase: None,
                 commits: None,
-                hint: None,
                 ..full()
             },
             80,
@@ -80,7 +77,6 @@ fn activity_words_map_and_none_is_omitted() {
 fn one_commit_is_singular() {
     let one = HoldProgress {
         commits: Some(1),
-        hint: None,
         rebase: None,
         ..full()
     };
@@ -92,20 +88,10 @@ fn one_commit_is_singular() {
 
 #[test]
 fn narrow_widths_drop_segments_right_to_left() {
-    let no_hint = "GUZ-1162 · held 14m · busy · rebase 9/15 · 3 commits";
     let no_commits = "GUZ-1162 · held 14m · busy · rebase 9/15";
     let cases = [
-        (65, FULL_LINE),
-        (
-            64,
-            "GUZ-1162 · held 14m · busy · rebase 9/15 · 3 commits · cargo te…",
-        ),
-        (
-            57,
-            "GUZ-1162 · held 14m · busy · rebase 9/15 · 3 commits · c…",
-        ),
-        (56, no_hint),
-        (52, no_hint),
+        (53, FULL_LINE),
+        (52, FULL_LINE),
         (51, no_commits),
         (40, no_commits),
         (39, "GUZ-1162 · held 14m · busy"),
@@ -153,17 +139,6 @@ fn rebase_progress_parses_trimmed_numbers() {
 }
 
 #[test]
-fn the_hint_is_the_last_non_blank_line_trimmed() {
-    assert_eq!(
-        last_hint("one\n  two words  \n\n   \n"),
-        Some("two words".to_string())
-    );
-    assert_eq!(last_hint("\n  \n"), None);
-    assert_eq!(last_hint(""), None);
-    assert_eq!(last_hint("ok\x1b[31m red"), Some("ok[31m red".to_string()));
-}
-
-#[test]
 fn lines_cap_at_three_then_count_the_rest() {
     let many: Vec<HoldProgress> = (0..5)
         .map(|n| HoldProgress {
@@ -171,7 +146,6 @@ fn lines_cap_at_three_then_count_the_rest() {
             activity: None,
             rebase: None,
             commits: None,
-            hint: None,
             ..full()
         })
         .collect();

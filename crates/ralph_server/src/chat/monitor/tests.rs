@@ -1,11 +1,12 @@
 use super::Monitor;
 use crate::chat::schedule_worker::tests::monitor;
 use crate::subprocess::probe_agent;
+use crate::workers::headless::Heartbeat;
 use crate::workers::observe_exit;
 use ralph_core::chat_status::{parsed_workers, Listed, RunningWorker};
 use ralph_core::worker::{
-    activity_path, agent_pid_path, gone_path, ChildState, HarnessId, WorkerId, CODEX_OWNER_DIR,
-    INBOX_DIR, UNMARKED_EXIT_GRACE,
+    activity_path, agent_pid_path, blocked_path, gone_path, ready_path, ChildState, ExitMark,
+    HarnessId, Notice, Scope, WorkerId, CODEX_OWNER_DIR, INBOX_DIR, UNMARKED_EXIT_GRACE,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -264,4 +265,68 @@ fn a_server_death_posts_one_notice_naming_every_worker() {
         posted(&monitor),
         ["opencode server pid 7 ended: gone; affected workers: o1, o2"]
     );
+}
+
+#[test]
+fn a_marked_headless_exit_posts_one_notice_and_keeps_its_mark() {
+    for harness in [
+        HarnessId::Agy,
+        HarnessId::Opencode,
+        HarnessId::Cursor,
+        HarnessId::Codex,
+        HarnessId::Claude,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = gone_path(dir.path(), "A");
+        let heartbeat = Heartbeat::new(activity_path(dir.path(), "A"), gone.clone());
+        heartbeat.gone(&Scope::Worker, "agent exited");
+        let running = vec![RunningWorker {
+            kind: harness,
+            ..worker(ChildState::Exited)
+        }];
+        let start = Instant::now();
+        for chat in [checking_monitor(dir.path()), checking_monitor(dir.path())] {
+            for graces in 0..3 {
+                let now = start + UNMARKED_EXIT_GRACE * graces;
+                chat.post_unmarked_exits(&running, now);
+                chat.check_workers(running.clone(), now);
+            }
+            assert_eq!(
+                posted(&chat),
+                ["worker agent connection ended: agent exited"],
+                "{harness:?}"
+            );
+        }
+        let mark = ExitMark::parse(&fs::read_to_string(gone).unwrap());
+        assert_eq!(mark.notice, Notice::Posted, "{harness:?}");
+    }
+}
+
+fn tmux_worker() -> RunningWorker {
+    RunningWorker {
+        kind: HarnessId::ClaudeTmux,
+        ..worker(ChildState::Alive)
+    }
+}
+
+#[test]
+fn an_ended_tmux_session_leaves_no_gone_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&ready_path(dir.path(), "A"), "");
+    write(&blocked_path(dir.path(), "A"), "");
+    let monitor = monitor(dir.path());
+    monitor.check_workers(vec![tmux_worker()], Instant::now());
+    monitor.check_workers(Vec::new(), Instant::now());
+    assert!(!gone_path(dir.path(), "A").exists());
+}
+
+#[test]
+fn a_quiet_tmux_worker_posts_the_quiet_alert() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&activity_path(dir.path(), "A"), "1 running");
+    let monitor = monitor(dir.path());
+    monitor.check_workers(vec![tmux_worker()], Instant::now());
+    let texts = posted(&monitor);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].starts_with("quiet "), "{texts:?}");
 }

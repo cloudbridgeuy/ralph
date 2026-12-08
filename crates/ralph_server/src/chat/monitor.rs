@@ -10,7 +10,7 @@ use crate::schedule_store::ScheduleStore;
 use crate::warn::{warn, warn_if_err};
 use crate::watches::{locked, Watches};
 use crate::worker_mcp::Inbox;
-use crate::workers::{capture_pane, opencode_active, running_workers, Workers};
+use crate::workers::{opencode_active, running_workers, Workers};
 use ralph_core::chat::ResetLimits;
 use ralph_core::chat_backend::Caps;
 use ralph_core::chat_hold::HoldFilter;
@@ -27,10 +27,9 @@ use ralph_core::program_status::{self, report_for, Phase};
 use ralph_core::schedule_resume::LostTurn;
 use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
-    marker_state, posted_step, ready_path, rearm, reduce, restore_notice, sent_path,
-    unreported_path, vanished_claude, waiting_path, ActivityMark, AlertPost, ChildState, ExitMark,
-    ExitView, HarnessId, MarkWrite, Notice, NoticeSender, ObservedAlert, Report, ReportKind, Scope,
-    WorkerId, READY_DIR,
+    marker_state, posted_step, rearm, reduce, restore_notice, sent_path, waiting_path, AlertPost,
+    ChildState, ExitMark, ExitView, HarnessId, MarkWrite, Notice, NoticeSender, ObservedAlert,
+    Report, ReportKind, WorkerId, READY_DIR,
 };
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, NUDGE_TEXT,
@@ -157,34 +156,18 @@ impl Monitor {
         Ok(reports)
     }
 
-    fn observe(&self, state: &mut CheckState, worker: &RunningWorker) -> WorkerObservation {
+    fn observe(&self, state: &CheckState, worker: &RunningWorker) -> WorkerObservation {
         let id = worker.id.as_str();
-        let ready = ready_path(&self.store_dir, id).exists();
         let blocked = blocked_path(&self.store_dir, id).exists();
         let waiting = waiting_path(&self.store_dir, id).exists();
-        let unreported = unreported_path(&self.store_dir, id).exists();
         let reported = !sent_path(&self.store_dir, id).exists()
             && reported_since_nudge(state.reports.get(id), state.nudges.get(id));
-        let pane = (matches!(worker.kind, HarnessId::ClaudeTmux)
-            && !(blocked || waiting || (ready && reported)))
-            .then(|| capture_pane(&worker.session))
-            .flatten();
-        let activity = std::fs::read_to_string(activity_path(&self.store_dir, id))
-            .ok()
-            .and_then(|text| ActivityMark::parse(&text));
         WorkerObservation {
             id: worker.id.clone(),
-            session: worker.session.clone(),
             kind: worker.kind,
-            ready,
             blocked,
             waiting,
-            unreported,
             reported_since_nudge: reported,
-            pane,
-            activity: activity.map(|mark| mark.state),
-            activity_age_secs: activity.map_or(0, |mark| now_secs().saturating_sub(mark.at)),
-            auto_continue: self.auto_continue,
             child: worker.child,
         }
     }
@@ -196,27 +179,15 @@ impl Monitor {
         now: Instant,
     ) -> Vec<AlertPost> {
         state
-            .claude_dead
-            .retain(|id| gone_path(&self.store_dir, id).exists());
-        state.heartbeats.retain(|id, _| {
-            state.claude_dead.contains(id) || running.iter().any(|worker| worker.id.as_str() == id)
-        });
+            .heartbeats
+            .retain(|id, _| running.iter().any(|worker| worker.id.as_str() == id));
         self.forget_unmarked(state, running);
-        let observed: Vec<(WorkerId, ChildState)> = running
+        let alerts = running
             .iter()
-            .filter(|w| w.kind != HarnessId::ClaudeTmux)
-            .map(|w| (w.id.clone(), w.child))
-            .chain(
-                state
-                    .claude_dead
-                    .iter()
-                    .filter_map(|id| WorkerId::parse(id).ok())
-                    .map(|id| (id, ChildState::NotSeen)),
-            )
-            .collect();
-        let alerts = observed
-            .into_iter()
-            .filter_map(|(worker, child)| self.heartbeat(state, self.sight(worker, child), now))
+            .filter_map(|worker| {
+                let sighting = self.sight(worker.id.clone(), worker.child);
+                self.heartbeat(state, sighting, now)
+            })
             .collect();
         group_alerts(alerts)
     }
@@ -363,7 +334,7 @@ impl Monitor {
             self.forget_unmarked(&mut state, running);
             running
                 .iter()
-                .filter(|worker| worker.kind != HarnessId::ClaudeTmux && !worker.is_live())
+                .filter(|worker| !worker.is_live())
                 .map(|worker| self.sight(worker.id.clone(), worker.child))
                 .filter(|sighting| sighting.gone.is_none())
                 .filter_map(|sighting| self.heartbeat(&mut state, sighting, now))
@@ -384,27 +355,11 @@ impl Monitor {
             let mut state = locked(&self.check);
             let observations: Vec<WorkerObservation> = running
                 .iter()
-                .map(|worker| self.observe(&mut state, worker))
+                .map(|worker| self.observe(&state, worker))
                 .collect();
             state
                 .nudges
                 .retain(|id, _| running.iter().any(|worker| worker.id.as_str() == id));
-            let alive: HashSet<String> = running
-                .iter()
-                .filter(|worker| matches!(worker.kind, HarnessId::ClaudeTmux))
-                .map(|worker| worker.id.to_string())
-                .collect();
-            for id in vanished_claude(&state.claude_alive, &alive, &ready_ids(&self.store_dir)) {
-                let ended = ExitMark {
-                    scope: Scope::Worker,
-                    reason: "tmux session ended".to_string(),
-                    notice: Notice::Pending,
-                };
-                let marked = write_file(&gone_path(&self.store_dir, &id), &ended.render());
-                warn_if_err(marked, format!("marking worker {id} gone"));
-                state.claude_dead.insert(id);
-            }
-            state.claude_alive = alive;
             let (actions, memory) = plan(&state.memory, &observations);
             state.memory = memory;
             let alerts = self.heartbeats(&mut state, &running, now);

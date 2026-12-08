@@ -46,9 +46,6 @@ pub fn detail_view(detail: &WorkerDetail, now: DateTime<Utc>, width: usize) -> S
         "base",
         cell_text(row.base.clone().unwrap_or_else(|| "-".to_string())),
     ));
-    if let Some(session) = &detail.tmux {
-        lines.push(("tmux", cell_text(session.clone())));
-    }
     if !detail.markers.is_empty() {
         lines.push(("markers", cell_text(detail.markers.join(", "))));
     }
@@ -131,7 +128,6 @@ mod tests {
             row: row("GUZ-1"),
             branch: "worker/GUZ-1".into(),
             worktree: Some("/w/GUZ-1".into()),
-            tmux: Some("ralph-x-GUZ-1".into()),
             markers: vec!["sent", "gone"],
             ticket: None,
             history: vec![],
@@ -145,7 +141,6 @@ mod tests {
         assert!(text.contains("  branch     worker/GUZ-1"), "{text}");
         assert!(text.contains("  worktree   /w/GUZ-1"));
         assert!(text.contains("  base       main"));
-        assert!(text.contains("  tmux       ralph-x-GUZ-1"));
         assert!(text.contains("  markers    sent, gone"));
         assert!(text.contains("  heartbeat  running 30s"));
         let tail: Vec<_> = text.lines().skip_while(|l| !l.is_empty()).skip(1).collect();
@@ -160,7 +155,6 @@ mod tests {
             row: row("GUZ-1"),
             branch: "worker/GUZ-1".into(),
             worktree: None,
-            tmux: None,
             markers: vec![],
             heartbeat: None,
             ticket: None,
@@ -215,7 +209,6 @@ mod tests {
             row: row("GUZ-1"),
             branch: "worker/GUZ-1".into(),
             worktree: None,
-            tmux: None,
             markers: vec![],
             heartbeat: None,
             ticket: None,
@@ -237,7 +230,6 @@ mod tests {
             row: row("GUZ-1"),
             branch: "worker/GUZ-1".into(),
             worktree: None,
-            tmux: None,
             markers: vec![],
             heartbeat: None,
             ticket: None,
@@ -256,7 +248,6 @@ mod tests {
             row: row("GUZ-1"),
             branch: "worker/GUZ-1".into(),
             worktree: None,
-            tmux: None,
             markers: vec![],
             heartbeat: None,
             ticket,

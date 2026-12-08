@@ -1,7 +1,7 @@
 use crate::chat::memory::Store;
 use ralph_core::worker::{HeadlessState, Notice, WorkerId};
 use ralph_core::worker_check::{logged_reports, CheckMemory};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy)]
@@ -16,8 +16,6 @@ pub struct CheckState {
     pub nudges: HashMap<String, Option<String>>,
     pub reports: HashMap<String, String>,
     pub heartbeats: HashMap<String, HeadlessState>,
-    pub claude_alive: HashSet<String>,
-    pub claude_dead: HashSet<String>,
     pub unmarked: BTreeMap<WorkerId, UnmarkedExit>,
 }
 

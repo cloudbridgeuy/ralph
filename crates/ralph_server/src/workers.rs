@@ -21,7 +21,6 @@ use ralph_core::worker::{
     ReplyFacts, Scope, Support, Sweep, TaggedSession, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT,
     OPENCODE_OWNER_DIR, REPLY_CONFIRM, SESSION_FORMAT, WORKTREE_DIR_ENV,
 };
-use ralph_core::worker_check::pane_busy;
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
@@ -59,19 +58,14 @@ pub struct Workers {
     confirm_timeout: Duration,
 }
 
-enum Watch {
-    Pane(String),
-    Entry(PathBuf),
-}
-
 struct Sent {
     line: String,
-    watch: Option<Watch>,
+    entry: Option<PathBuf>,
 }
 
 impl Sent {
     fn plain(line: String) -> Self {
-        Self { line, watch: None }
+        Self { line, entry: None }
     }
 }
 
@@ -133,16 +127,16 @@ impl Workers {
     }
 
     fn finish_reply(&self, id: &str, sent: Sent) -> String {
-        match sent.watch {
-            Some(watch) => self.confirm(id, &watch),
+        match sent.entry {
+            Some(entry) => self.confirm(id, &entry),
             None => sent.line,
         }
     }
 
-    fn confirm(&self, id: &str, watch: &Watch) -> String {
+    fn confirm(&self, id: &str, entry: &Path) -> String {
         let started = Instant::now();
         loop {
-            let found = uptake(&self.probe(id, watch));
+            let found = uptake(&self.probe(id, entry));
             let waited = started.elapsed();
             if found.settled() || waited >= self.confirm_timeout {
                 return delivery_line(id, found, waited);
@@ -151,19 +145,10 @@ impl Workers {
         }
     }
 
-    fn probe(&self, id: &str, watch: &Watch) -> Probe {
-        let (pane_busy, entry_pending) = match watch {
-            Watch::Pane(session) => (capture_pane(session).map(|pane| pane_busy(&pane)), None),
-            Watch::Entry(entry) => (None, Some(entry.exists())),
-        };
-        let lost = match watch {
-            Watch::Entry(entry) => {
-                lost_marker(entry).is_some_and(|marker| fs::remove_file(marker).is_ok())
-            }
-            Watch::Pane(_) => false,
-        };
+    fn probe(&self, id: &str, entry: &Path) -> Probe {
+        let entry_pending = entry.exists();
+        let lost = lost_marker(entry).is_some_and(|marker| fs::remove_file(marker).is_ok());
         Probe {
-            pane_busy,
             entry_pending,
             running: fs::read_to_string(activity_path(&self.store_dir, id))
                 .ok()
@@ -194,10 +179,7 @@ impl Workers {
             }
         };
         send_to_pane(&session, text)?;
-        Ok(Sent {
-            line: format!("Sent to worker {id}."),
-            watch: Some(Watch::Pane(session)),
-        })
+        Ok(Sent::plain(format!("Sent to worker {id}.")))
     }
 
     pub fn nudge(&self, id: &str, text: &str) -> io::Result<String> {
@@ -278,7 +260,7 @@ impl Workers {
         let entry = self.queue_entry(dir, text)?;
         Ok(Sent {
             line: format!("{verb} worker {id}."),
-            watch: Some(Watch::Entry(dir.join(entry))),
+            entry: Some(dir.join(entry)),
         })
     }
 
@@ -726,13 +708,6 @@ pub fn exit_scope(store_dir: &Path, id: &str) -> Option<Scope> {
         .map(|text| ExitMark::parse(&text).scope)
 }
 
-pub fn capture_pane(session: &str) -> Option<String> {
-    let output =
-        run(tool_command("tmux").args(["capture-pane", "-p", "-t", &format!("={session}:")]))
-            .ok()?;
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
 fn send_to_pane(session: &str, text: &str) -> io::Result<()> {
     let target = format!("={session}:");
     let mut load = tool_command("tmux")
@@ -853,7 +828,7 @@ mod tests {
             .path()
             .join(ralph_core::worker::lost_marker_name("0001"));
         write_file(&marker, "").unwrap();
-        let probe = workers.probe("A", &Watch::Entry(entry));
+        let probe = workers.probe("A", &entry);
         assert!(probe.lost);
         assert!(!marker.exists());
     }
