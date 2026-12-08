@@ -152,7 +152,7 @@ pub(super) fn exit_for(signal: Signal, buffer: &str) -> Step {
     }
 }
 
-fn read_whole_input() -> Vec<u8> {
+pub(super) fn read_whole_input() -> Vec<u8> {
     let mut bytes = read_input();
     for _ in 0..JOIN_TRIES {
         if !incomplete(&bytes) || poll_input(JOIN_POLL_MS) != Input::Ready {
@@ -163,7 +163,7 @@ fn read_whole_input() -> Vec<u8> {
     bytes
 }
 
-fn drain_input() -> String {
+pub(super) fn drain_input() -> String {
     let mut bytes = Vec::new();
     while poll_input(0) == Input::Ready {
         let chunk = read_input();
@@ -178,7 +178,7 @@ fn drain_input() -> String {
     }
 }
 
-fn wait_settled(gate: &OutputGate) {
+pub(super) fn wait_settled(gate: &OutputGate) {
     let started = Instant::now();
     while !gate.is_settled() && started.elapsed() < SETTLE_LIMIT {
         thread::sleep(SETTLE_STEP);

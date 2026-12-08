@@ -36,6 +36,7 @@ use ralph_server::chat::serve_proto::{
 };
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::AppConfig;
+use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::{notice, warn_if_err};
 use reedline::Signal;
 use std::cell::{Cell, RefCell};
@@ -492,6 +493,7 @@ struct RemoteSession {
     config: AppConfig,
     shell: RefCell<ShellState>,
     prepared: RefCell<Option<String>>,
+    typing: typing::Typing,
 }
 
 fn show(alert: &AlertConfig, push: Push) {
@@ -529,6 +531,7 @@ impl RemoteSession {
             config: AppConfig::load().unwrap_or_default(),
             shell: RefCell::default(),
             prepared: RefCell::default(),
+            typing: typing::Typing::default(),
             editor,
         }
     }
@@ -624,10 +627,15 @@ impl RemoteSession {
         self.auto_hold.take();
         self.unanswered.take();
         let id = self.next_id.get();
+        self.type_during(request, cancel);
         let ended = self.exchange_frames(request, cancel).inspect_err(|_| {
             self.auto_hold.take();
             self.sink.emit(TurnEvent::Idle);
         });
+        let replied =
+            matches!(ended, Ok(Some(_))) && !self.unanswered.get() && !cancel.is_cancelled();
+        self.typing.stopped.set(!replied);
+        self.typing.close(replied);
         let lost = matches!(&ended, Err(error) if error.is::<Loss>());
         self.lost.set(lost.then_some(id));
         ended
@@ -659,18 +667,15 @@ impl RemoteSession {
                 Step::Failed(message) => return Err(Refused(message).into()),
                 Step::Push(push) => show(&self.alert, push),
                 Step::Report(report) => inbox::show(self, &report),
-                Step::ChatAsk(content) => {
-                    let tripped_before = cancel.is_cancelled();
+                Step::ChatAsk(content) => self.asking((request, cancel), &mut sent, || {
                     self.answer_chat_ask(&content);
-                    sent = cancel_sent_after_question(sent, tripped_before, cancel.is_cancelled());
-                }
+                }),
                 Step::Question(prompt) => {
-                    let tripped_before = cancel.is_cancelled();
-                    let answer = Keyboard { editor: &[] }.answer(&prompt);
+                    let ask = || Keyboard { editor: &[] }.answer(&prompt);
+                    let answer = self.asking((request, cancel), &mut sent, ask);
                     if let Some(answer) = question_reply(answer, signal::is_terminated()) {
                         self.write(&ClientMsg::Reply { answer })?;
                     }
-                    sent = cancel_sent_after_question(sent, tripped_before, cancel.is_cancelled());
                 }
                 Step::Edit(path) => {
                     let tripped_before = cancel.is_cancelled();
@@ -727,6 +732,7 @@ impl RemoteSession {
             if terminated() {
                 return Ok(None);
             }
+            self.quiet_spinner();
             let read = lock(&self.stream).next()?;
             if let Some(msg) = read {
                 return Ok(Some(msg));
@@ -749,10 +755,8 @@ impl RemoteSession {
     }
 
     fn cancel_remote(&self) -> io::Result<()> {
-        self.side(&ClientMsg::Cancel {
-            thread: self.attached.borrow().clone(),
-        })
-        .map(|_| ())
+        let thread = self.attached.borrow().clone();
+        Self::side(&self.socket, &ClientMsg::Cancel { thread }).map(|_| ())
     }
 }
 
@@ -866,7 +870,7 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
     remote.prepared.take();
     remote.lost.take();
     loop {
-        let error = match settle(handle(remote, line)) {
+        let error = match settle(remote.typing.noted(handle(remote, line), line)) {
             Ok(flow) => return Ok(flow.departure()),
             Err(error) => error,
         };
@@ -879,7 +883,10 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
             Dialed::Terminated => return Ok(Some(Departure::Restart)),
         };
         let loss = if resent { Loss::Unanswered } else { seen };
-        let after = after_reconnect(loss, reattach);
+        let after = match remote.typing.queued.get() {
+            true => AfterReconnect::NotResent,
+            false => after_reconnect(loss, reattach),
+        };
         let lost = remote.lost.take().filter(|_| loss == Loss::Unanswered);
         if let (Some(request), Reattach::Restored) = (lost, reattach) {
             remote.report(&missed);
@@ -895,6 +902,9 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
         );
         remote.report(&missed);
         if after == AfterReconnect::NotResent {
+            if loss == Loss::Unsent {
+                remote.typing.give_back(line);
+            }
             return Ok(None);
         }
         resent = true;
@@ -922,13 +932,15 @@ pub(super) fn run(
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
     let theme = ThemeConfig::from_config_and_env();
-    let sink = TerminalSink::new(None, &theme, screen_columns)?;
+    let gate = Arc::new(OutputGate::new());
+    let sink = TerminalSink::new(Some(Arc::clone(&gate)), &theme, screen_columns)?;
     let wire = match dial(socket, |stop| greet(socket, stop))? {
         Dialed::Up(wire) => wire,
         Dialed::UserQuit => return Ok(Departure::UserQuit),
         Dialed::Terminated => return Ok(Departure::Restart),
     };
-    let remote = RemoteSession::greeted(socket, wire, Box::new(sink), alert, editor);
+    let mut remote = RemoteSession::greeted(socket, wire, Box::new(sink), alert, editor);
+    remote.typing.desk = Some(remote.desk(gate, setup.prefixes));
     if let Some(departure) = arrive(&remote, setup.recap)?.departure() {
         remote.end_session();
         return Ok(departure);
@@ -937,7 +949,7 @@ pub(super) fn run(
     let _term_break = signal::arm_terminate(&break_flag);
     let mut prompt = PromptEditor::new(&remote, &setup, &break_flag);
     let departure = converse_until_exit(&remote, &mut prompt);
-    prompt.save_stash();
+    prompt.save_unsent();
     let departure = departure?;
     remote.end_session();
     Ok(departure)
@@ -978,4 +990,5 @@ mod redial;
 mod stage;
 #[cfg(test)]
 mod tests;
+mod typing;
 mod watch;

@@ -164,6 +164,14 @@ Served:
   - `/help`, `/view`, `/rerender` and `/diff`. The client first asks `serve` for the store path with a `store` frame, so both must be on the same host. `/diff` diffs the directory the client was started in.
   - Shell cells: `!cmd` and a message with a `!` fence run the cell, then send the message with its output. `!!cmd` sends nothing. A cell that is cancelled or cannot run sends nothing and puts the line back at the prompt. If the message is sent again after a lost connection, it carries the output of the first run. A cell typed for a thread that is gone does not run.
 
+Type during a turn: as in the local chat ([queued messages](ralph-chat.md#queued-messages)), a line typed during a message or inbox turn waits in the client and is sent when the reply ends.
+
+- Lines join with a blank line into one turn. A line that starts with `/`, `@` or `!` runs alone, in typed order.
+- Ctrl-C, a failed turn, a lost connection, a busy session or a change of the attached session sends nothing: the lines return to the prompt. A queued line is never sent again by itself.
+- `/help`, `/answer` and the read-only `command` lines above run at once on a second connection: `/workers`, `/inbox list`, `/inbox peek`, `/read`, `/zoom`, `/recall`, `/search`, the `/watch` and `/schedule` lists, `/config`, `/thread ls`. Other commands wait for the turn.
+- A question such as `Allow?` closes the input line, reads its own answer and then opens the line again with the draft. A queued line never answers it: a `y` in the queue is text.
+- No typing during a hold, a `/send-it` run or a watched turn. A detach saves unsent lines to history.
+
 Not served (prints `<line> is not served over --connect`): `/nudge` in every form (it can start a paid worker turn). `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.
 
 Errors:
@@ -177,7 +185,7 @@ At the idle prompt a drop shows at once: the client prints `ralph serve closed t
 
 | Drop | Attachment | The line | Printed |
 |---|---|---|---|
-| the write failed | restored | sent once more, but never a command, an inbox request or a hold | `reconnected`; for those `reply lost, not sent again` |
+| the write failed | restored | sent once more, but never a queued line (it returns to the prompt), a command, an inbox request or a hold | `reconnected`; for those `reply lost, not sent again` |
 | the write failed | fell back to main | not sent | `reconnected, thread not open, not sent` |
 | closed or reset after the write, or second drop of the same line | restored | not sent; the client watches the turn of that line | `reconnected` and the turn from its start; if serve does not have it, `reply lost, not sent again` |
 | as above | fell back to main | not sent | `reply lost, not sent again` |

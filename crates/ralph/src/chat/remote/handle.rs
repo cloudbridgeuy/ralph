@@ -91,6 +91,7 @@ fn handle_line(
         Some(Reattach::Restored) => {}
         Some(Reattach::FellBackToMain) => {
             println!("{NOT_SENT}");
+            remote.typing.give_back(line);
             return Ok(Flow::Continue);
         }
         None => return Ok(Flow::Exit),

@@ -8,13 +8,21 @@ pub(super) fn converse(
     line: String,
 ) -> Result<Option<Departure>, Box<dyn Error>> {
     let mut next = Some(line);
+    let mut queued = false;
     while let Some(line) = next {
+        let thread = remote.attached.borrow().clone();
+        remote.typing.queued.set(queued);
+        remote.typing.stopped.set(false);
         if let Some(departure) = deliver(remote, &line)? {
             return Ok(Some(departure));
         }
-        next = remote.auto_hold.take();
-        if let Some(line) = &next {
-            println!("auto-hold: {line}");
+        next = remote.next_queued(*remote.attached.borrow() != thread);
+        queued = next.is_some();
+        if !queued {
+            next = remote.auto_hold.take();
+            if let Some(line) = &next {
+                println!("auto-hold: {line}");
+            }
         }
     }
     Ok(None)

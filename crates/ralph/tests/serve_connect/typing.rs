@@ -2,8 +2,6 @@ use super::editing::SETTLE;
 use super::hold::sigint;
 use super::*;
 
-const RECEIVED: &str = "received.log";
-
 impl Fixture {
     fn held_turn(&self, line: &str) -> (Reaped, Pty) {
         let (child, pty) = self.attach();
@@ -49,17 +47,6 @@ impl Fixture {
         let turns = self.read("turns.log");
         assert!(turns.contains("queued-zq-kept"), "{turns}");
         assert_eq!(turns.matches("queued-zq").count(), 1, "{turns}");
-    }
-
-    fn start_serve_again(&mut self) {
-        let store = self.store().to_string_lossy().into_owned();
-        self.serve = Reaped(
-            command(self.root(), &["serve", "--store", &store])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("spawn serve"),
-        );
     }
 }
 
@@ -108,6 +95,8 @@ fn ctrl_c_returns_the_queued_line_to_the_prompt() {
     let (child, pty) = fixture.held_turn("HOLDTURN");
     fixture.queue_line(&pty, "queued-zq", "queued 1");
     sigint(&child);
+    fixture.press(&pty, "");
+    fixture.release();
     fixture.line_is_at_the_prompt(&pty);
 }
 
@@ -119,11 +108,13 @@ fn a_connection_lost_during_the_turn_returns_the_queued_line() {
     fixture.serve.0.kill().expect("kill serve");
     fixture.serve.0.wait().expect("reap serve");
     fixture.release();
-    fixture.start_serve_again();
+    let store = fixture.store().to_string_lossy().into_owned();
+    let mut serve = command(fixture.root(), &["serve", "--store", &store]);
+    serve.stdout(Stdio::null()).stderr(Stdio::null());
+    fixture.serve = Reaped(serve.spawn().expect("spawn serve"));
     fixture.shows(&pty, "reply lost, not sent again");
     fixture.line_is_at_the_prompt(&pty);
-    let turns = fixture.read("turns.log");
-    assert_eq!(turns.matches("HOLDTURN").count(), 1, "{turns}");
+    assert_eq!(fixture.turn_count(), 2);
 }
 
 #[test]
@@ -147,10 +138,10 @@ fn queued_text_does_not_answer_a_permission_prompt() {
     fixture.release();
     fixture.shows(&pty, "Allow? [y]es once");
     sleep(SETTLE);
-    assert_eq!(fixture.read(RECEIVED), "");
+    assert_eq!(fixture.read("received.log"), "");
     fixture.type_keys(&pty, "n\r");
     fixture.wait_for("the answer", |f| {
-        f.read(RECEIVED).contains("deny").then_some(())
+        f.read("received.log").contains("deny").then_some(())
     });
     fixture.press(&pty, "\r");
     fixture.turns_hold("y\\n\\ndraft-zq");

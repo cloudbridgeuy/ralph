@@ -307,3 +307,19 @@ fn an_error_that_ends_a_watched_turn_keeps_the_chat_open() {
         )
     );
 }
+
+#[test]
+fn a_queued_line_whose_write_failed_is_not_sent_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = pair_session(LIMIT).0;
+    session.socket = dir.path().join("s.sock");
+    let listener = UnixListener::bind(&session.socket).unwrap();
+    let server = thread::spawn(move || serve(listener.accept().unwrap().0, Vec::new()));
+    session.typing.queued.set(true);
+    assert_eq!(deliver(&session, "go").unwrap(), None);
+    assert_eq!(session.next_queued(false), None);
+    assert_eq!(session.prefill.take().as_deref(), Some("go"));
+    drop(session);
+    let sent = format!("{:?}", server.join().unwrap());
+    assert!(!sent.contains("Send"), "{sent}");
+}
