@@ -913,5 +913,7 @@ mod early;
 mod editing;
 #[path = "serve_connect/hold.rs"]
 mod hold;
+#[path = "serve_connect/one_key.rs"]
+mod one_key;
 #[path = "serve_connect/typing.rs"]
 mod typing;

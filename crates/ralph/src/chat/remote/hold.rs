@@ -1,3 +1,4 @@
+use super::one_key;
 use super::{deliver, Departure, RemoteSession};
 use crate::chat::send_it::prefill_commands;
 use reedline::Reedline;
@@ -7,6 +8,9 @@ pub(super) fn converse(
     remote: &RemoteSession,
     line: String,
 ) -> Result<Option<Departure>, Box<dyn Error>> {
+    if one_key::takes(remote, &line) {
+        return Ok(None);
+    }
     let mut next = Some(line);
     let mut queued = false;
     while let Some(line) = next {
