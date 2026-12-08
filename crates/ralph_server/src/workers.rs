@@ -9,7 +9,7 @@ use crate::outcome_log;
 use crate::subprocess::probe_agent;
 use crate::tool_path::tool_command;
 use crate::warn::warn_if_err;
-use ralph_core::chat_status::{store_workers, Listed};
+use ralph_core::chat_status::Listed;
 use ralph_core::worker::{
     activity_path, base_branch, base_config_key, blocked_path, branch_name, capabilities,
     close_clear_paths, close_handoff, close_remove_paths, delivery_line, describe, gone_path,
@@ -675,11 +675,6 @@ fn exclude(repo: &Path, lines: &[String]) -> io::Result<()> {
 }
 
 pub fn running_workers(store_dir: &Path) -> Vec<Listed> {
-    running_workers_in(&tmux_listing(), store_dir)
-}
-
-pub fn running_workers_in(listing: &str, store_dir: &Path) -> Vec<Listed> {
-    let mut workers = store_workers(listing, &store_dir.to_string_lossy());
     let owned = [
         (owned_agy_ids(store_dir), HarnessId::Agy),
         (owned_cursor_ids(store_dir), HarnessId::Cursor),
@@ -690,11 +685,10 @@ pub fn running_workers_in(listing: &str, store_dir: &Path) -> Vec<Listed> {
             HarnessId::Opencode,
         ),
     ];
-    workers.extend(
-        owned
-            .into_iter()
-            .flat_map(|(ids, kind)| ids.into_iter().map(move |id| Listed::headless(&id, kind))),
-    );
+    let mut workers: Vec<Listed> = owned
+        .into_iter()
+        .flat_map(|(ids, kind)| ids.into_iter().map(move |id| Listed::headless(&id, kind)))
+        .collect();
     for entry in &mut workers {
         listing::observe_exit(store_dir, entry, probe_agent);
     }
@@ -872,7 +866,7 @@ mod tests {
         let listed: Vec<&str> = running.iter().map(Listed::id).collect();
         assert_eq!(listed, ["A", "bad_id"]);
         let worker = running[0].worker().unwrap();
-        assert!(worker.kind == HarnessId::Opencode && worker.session.is_empty());
+        assert_eq!(worker.kind, HarnessId::Opencode);
     }
 
     #[test]

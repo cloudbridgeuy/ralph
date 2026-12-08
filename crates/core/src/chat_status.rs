@@ -24,8 +24,7 @@ use crate::status_queue::QueueCell;
 use crate::watch_command::{format_left, parse_watch_args, time_left, WatchCommand};
 use crate::watch_store::SavedWatch;
 use crate::worker::{
-    opencode_session_id, same_store, tagged_sessions, Attention, ChildState, HarnessId, Report,
-    ReportKind, WorkerId,
+    opencode_session_id, Attention, ChildState, HarnessId, Report, ReportKind, WorkerId,
 };
 use crate::worker_costs::args::{parse_costs_args, CostsArgs};
 use crate::workers_view::RowState;
@@ -122,7 +121,6 @@ pub struct ScheduleState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningWorker {
     pub id: WorkerId,
-    pub session: String,
     #[serde(default)]
     pub kind: HarnessId,
     #[serde(default)]
@@ -133,7 +131,6 @@ impl RunningWorker {
     pub fn headless(id: WorkerId, kind: HarnessId) -> Self {
         Self {
             id,
-            session: String::new(),
             kind,
             child: ChildState::default(),
         }
@@ -161,12 +158,8 @@ pub enum Listed {
 
 impl Listed {
     pub fn headless(raw: &str, harness: HarnessId) -> Self {
-        Self::read(raw, harness, |id| RunningWorker::headless(id, harness))
-    }
-
-    fn read(raw: &str, harness: HarnessId, worker: impl FnOnce(WorkerId) -> RunningWorker) -> Self {
         match WorkerId::parse(raw) {
-            Ok(id) => Self::Worker(worker(id)),
+            Ok(id) => Self::Worker(RunningWorker::headless(id, harness)),
             Err(_) => Self::Unparsed {
                 raw: RawId(raw.to_string()),
                 harness,
@@ -598,23 +591,6 @@ fn schedule_time(task: &Task, today: chrono::NaiveDate, offset: chrono::FixedOff
     }
 }
 
-pub fn store_workers(tmux_sessions: &str, store: &str) -> Vec<Listed> {
-    let mut workers: Vec<Listed> = tagged_sessions(tmux_sessions)
-        .into_iter()
-        .filter(|session| same_store(&session.store, store) && !session.id.is_empty())
-        .map(|session| {
-            Listed::read(&session.id, HarnessId::ClaudeTmux, |id| RunningWorker {
-                id,
-                session: session.name,
-                kind: HarnessId::ClaudeTmux,
-                child: ChildState::Alive,
-            })
-        })
-        .collect();
-    workers.sort_by(|a, b| a.id().cmp(b.id()));
-    workers
-}
-
 pub fn orphan_hint(
     ready_ids: &[String],
     running: &[Listed],
@@ -629,7 +605,7 @@ pub fn orphan_hint(
     orphans.sort_unstable();
     (!orphans.is_empty()).then(|| {
         format!(
-            "Leftover workers with no tmux session: {}. Ask the chat to close_worker them; nothing was removed.",
+            "Leftover workers that are not running: {}. Ask the chat to close_worker them; nothing was removed.",
             orphans.join(", ")
         )
     })
