@@ -3,7 +3,7 @@ use crate::cursor_owner::{now_secs, write_file};
 use crate::warn::warn_if_err;
 use crate::watches::locked;
 use ralph_core::chat_status::RunningWorker;
-use ralph_core::worker::{activity_path, sent_path, ActivityMark, HarnessId, Report};
+use ralph_core::worker::{activity_path, sent_path, ActivityMark, Report};
 use ralph_core::worker::{NoticeSender, WorkerId};
 use ralph_core::worker_stall::{
     after_send, alert_text, auto_continue_log_path, auto_continued_path, gate_send, log_line,
@@ -168,10 +168,9 @@ impl Monitor {
 
     fn alert_stalled(&self, worker: &RunningWorker, record: Option<AutoContinue>) {
         let id = worker.id.as_str();
-        let tmux = (worker.kind == HarnessId::ClaudeTmux).then_some(worker.session.as_str());
         let report = WorkerId::parse(id).map(|worker| {
             let from = NoticeSender::Worker(worker);
-            Report::check(&from, chrono::Utc::now(), alert_text(id, tmux))
+            Report::check(&from, chrono::Utc::now(), alert_text(id))
         });
         warn_if_err(
             report

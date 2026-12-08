@@ -446,8 +446,6 @@ pub(super) fn run(ctx: &Shared, id: Option<&str>, out: &mut dyn Write) -> io::Re
         row,
         branch: branch_name(id),
         worktree,
-        tmux: (worker.kind == HarnessId::ClaudeTmux && !worker.session.is_empty())
-            .then(|| worker.session.clone()),
         markers: markers(&monitor.store_dir, id),
         heartbeat: heartbeat(&monitor.store_dir, id),
         ticket,

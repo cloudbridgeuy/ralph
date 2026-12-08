@@ -228,7 +228,6 @@ pub struct WorkerDetail {
     pub row: WorkerRow,
     pub branch: String,
     pub worktree: Option<String>,
-    pub tmux: Option<String>,
     pub markers: Vec<&'static str>,
     pub heartbeat: Option<ActivityMark>,
     pub ticket: Option<Ticket>,
