@@ -457,7 +457,6 @@ mod tests {
         let close = Command::Close {
             id: "A".into(),
             abandon: false,
-            force: false,
         };
         assert_eq!(close.spawn_target(), TargetRequest::default());
     }

@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn opencode_close_skips_cursor_and_claude_leftovers() {
         let state = state(HarnessId::Opencode);
-        let steps = crate::worker::close_plan(&state, false, false);
+        let steps = crate::worker::close_plan(&state, false);
         assert!(steps.is_ok_and(|steps| {
             !cleans_cursor_leftovers(&state, &steps)
                 && !crate::claude_leftovers::cleans_claude_leftovers(&state, &steps)

@@ -347,7 +347,6 @@ pub enum Command {
     Close {
         id: String,
         abandon: bool,
-        force: bool,
     },
     Watch(WatchRequest),
     Schedule(ScheduleRequest),
