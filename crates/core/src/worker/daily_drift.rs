@@ -13,7 +13,7 @@ pub fn daily_gate(harness: HarnessId) -> Option<&'static VersionGate> {
         HarnessId::Opencode => Some(&OPENCODE_GATE),
         HarnessId::Agy => Some(&AGY_GATE),
         HarnessId::Cursor => Some(&CURSOR_GATE),
-        HarnessId::Codex | HarnessId::ClaudeTmux => None,
+        HarnessId::Codex => None,
     }
 }
 
@@ -67,7 +67,7 @@ mod tests {
     }
 
     #[test]
-    fn the_daily_plan_checks_claude_and_not_claude_tmux() {
+    fn the_daily_plan_checks_every_harness_except_codex() {
         assert_eq!(
             daily_probe_plan(),
             vec![
@@ -78,7 +78,6 @@ mod tests {
             ]
         );
         assert!(daily_gate(HarnessId::Codex).is_none());
-        assert!(daily_gate(HarnessId::ClaudeTmux).is_none());
     }
 
     #[test]

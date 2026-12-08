@@ -38,7 +38,6 @@ fn workers_show_their_last_known_state() {
 #[test]
 fn running_worker_loads_explicit_kinds() {
     for (name, kind) in [
-        ("claude-tmux", HarnessId::ClaudeTmux),
         ("claude", HarnessId::Claude),
         ("cursor", HarnessId::Cursor),
         ("opencode", HarnessId::Opencode),
@@ -69,7 +68,7 @@ fn a_record_with_an_invalid_id_is_refused() {
 fn orphan_hint_lists_ready_ids_without_a_session() {
     let running = [Listed::Worker(RunningWorker {
         id: WorkerId::parse("A").unwrap(),
-        kind: HarnessId::ClaudeTmux,
+        kind: HarnessId::Claude,
         child: Default::default(),
     })];
     let ready = ["C".to_string(), "A".to_string(), "B".to_string()];
@@ -91,7 +90,7 @@ fn orphan_hint_skips_an_acp_alive_cursor_worker() {
     let running = [
         RunningWorker {
             id: WorkerId::parse("claude-up").unwrap(),
-            kind: HarnessId::ClaudeTmux,
+            kind: HarnessId::Claude,
             child: Default::default(),
         },
         RunningWorker::headless(WorkerId::parse("cursor-owned").unwrap(), HarnessId::Cursor),
@@ -162,7 +161,7 @@ fn opencode_workers_are_busy_while_their_session_is_active() {
         worker("idle", HarnessId::Opencode),
         worker("done", HarnessId::Opencode),
         worker("redo", HarnessId::Opencode),
-        worker("claude", HarnessId::ClaudeTmux),
+        worker("claude", HarnessId::Claude),
     ]
     .map(Listed::Worker);
     let seen = HashMap::from([
@@ -200,10 +199,10 @@ fn a_sent_message_drops_a_report_status_but_keeps_other_statuses() {
         child: Default::default(),
     };
     let workers = [
-        worker("redone", HarnessId::ClaudeTmux),
-        worker("quiet", HarnessId::ClaudeTmux),
-        worker("checked", HarnessId::ClaudeTmux),
-        worker("ask", HarnessId::ClaudeTmux),
+        worker("redone", HarnessId::Claude),
+        worker("quiet", HarnessId::Claude),
+        worker("checked", HarnessId::Claude),
+        worker("ask", HarnessId::Claude),
         worker("busy", HarnessId::Opencode),
     ]
     .map(Listed::Worker);

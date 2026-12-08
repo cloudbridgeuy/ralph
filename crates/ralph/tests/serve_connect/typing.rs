@@ -67,7 +67,7 @@ impl Fixture {
         (child, pty)
     }
 
-    fn turns_hold(&self, text: &str) {
+    pub(super) fn turns_hold(&self, text: &str) {
         self.wait_for(&format!("a turn with {text:?}"), |f| {
             f.read("turns.log").contains(text).then_some(())
         });
@@ -103,7 +103,7 @@ impl Fixture {
         self.serve = Reaped(serve.spawn().expect("spawn serve"));
     }
 
-    fn turn_count(&self) -> usize {
+    pub(super) fn turn_count(&self) -> usize {
         self.read("turns.log").lines().count()
     }
 
@@ -465,7 +465,7 @@ impl Fixture {
         store.save(&task).expect("save task");
     }
 
-    fn plan(&self, step: &str) {
+    pub(super) fn plan(&self, step: &str) {
         let dir = self.store().join("send-it");
         fs::create_dir(&dir).expect("plan dir");
         let criterion = "criterion = { kind = \"judge\", question = \"q\" }";
@@ -483,7 +483,7 @@ impl Fixture {
         assert_eq!(self.turn_count(), turns + 1);
     }
 
-    fn hold_then_type(&self, keys: &str, report: &str) -> (Reaped, Pty) {
+    pub(super) fn hold_then_type(&self, keys: &str, report: &str) -> (Reaped, Pty) {
         let (child, pty) = self.attach();
         self.enter(&pty, "/hold w1", "holding for w1");
         self.type_keys(&pty, keys);
@@ -503,7 +503,7 @@ impl Fixture {
         (child, pty)
     }
 
-    fn run_then_type(&self, step: &str, keys: &str) -> (Reaped, Pty) {
+    pub(super) fn run_then_type(&self, step: &str, keys: &str) -> (Reaped, Pty) {
         let run = self.run_typing(step, keys);
         self.release();
         run

@@ -504,14 +504,14 @@ mod tests {
 
     #[test]
     fn the_turn_count_is_the_highest_snapshot_id() {
-        assert_eq!(turn_count(HarnessId::ClaudeTmux, &[0]), Some(0));
-        assert_eq!(turn_count(HarnessId::ClaudeTmux, &[0, 1, 2, 3]), Some(3));
+        assert_eq!(turn_count(HarnessId::Cursor, &[0]), Some(0));
+        assert_eq!(turn_count(HarnessId::Cursor, &[0, 1, 2, 3]), Some(3));
         assert_eq!(turn_count(HarnessId::Codex, &[12, 13, 14]), Some(14));
     }
 
     #[test]
     fn the_turn_count_is_null_without_snapshots_or_for_claude() {
-        assert_eq!(turn_count(HarnessId::ClaudeTmux, &[]), None);
+        assert_eq!(turn_count(HarnessId::Cursor, &[]), None);
         assert_eq!(turn_count(HarnessId::Claude, &[0]), None);
         assert_eq!(turn_count(HarnessId::Claude, &[0, 1]), None);
     }

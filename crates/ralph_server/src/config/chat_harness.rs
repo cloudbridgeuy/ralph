@@ -292,13 +292,28 @@ mod tests {
     }
 
     #[test]
+    fn a_claude_tmux_memory_harness_is_a_config_error() {
+        for key in ["nap", "tag"] {
+            let parsed = parse(&format!("[{key}]\nharness = 'claude-tmux'"));
+            let expected = format!("{key}.harness must be claude, codex, agy or cursor");
+            assert!(
+                parsed
+                    .as_ref()
+                    .is_err_and(|error| error.contains(&expected)),
+                "{key}: accepted = {}",
+                parsed.is_ok()
+            );
+        }
+    }
+
+    #[test]
     fn a_harness_without_a_memory_slot_is_a_note_not_an_error() {
-        let config = parse("[nap]\nharness = 'opencode'\n[tag]\nharness = 'claude-tmux'").unwrap();
+        let config = parse("[nap]\nharness = 'opencode'\n[tag]\nharness = 'opencode'").unwrap();
         assert_eq!(
             memory_pass_notes(&config),
             [
                 "nap.harness opencode has no one-shot pass; nap is off",
-                "tag.harness claude-tmux has no one-shot pass; tagging is off",
+                "tag.harness opencode has no one-shot pass; tagging is off",
             ]
         );
         assert!(memory_pass_notes(&AppConfig::new()).is_empty());

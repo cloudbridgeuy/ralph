@@ -107,9 +107,7 @@ fn resolved_model(
     config: &Result<AppConfig, String>,
 ) -> (Option<String>, Option<String>) {
     match agent {
-        HarnessId::Agy | HarnessId::ClaudeTmux | HarnessId::Cursor | HarnessId::Codex => {
-            (None, None)
-        }
+        HarnessId::Agy | HarnessId::Cursor | HarnessId::Codex => (None, None),
         HarnessId::Claude => resolve_claude_model(
             None,
             config
@@ -132,7 +130,7 @@ fn resolved_model(
 
 fn model_label(agent: HarnessId, model: Option<&str>) -> Option<String> {
     match agent {
-        HarnessId::Agy | HarnessId::ClaudeTmux | HarnessId::Cursor | HarnessId::Codex => None,
+        HarnessId::Agy | HarnessId::Cursor | HarnessId::Codex => None,
         HarnessId::Claude => Some(model.unwrap_or("claude's default model").to_string()),
         HarnessId::Opencode => model.map(str::to_string),
     }
@@ -308,9 +306,6 @@ pub fn run(
             ),
             OPENCODE_REQUIRED_CHECKS,
         ),
-        HarnessId::ClaudeTmux => {
-            return Err("claude-tmux workers can no longer be verified".into());
-        }
     };
     if let Some(failure) = required_failure(&checks.results(), required) {
         checks.add(failure);

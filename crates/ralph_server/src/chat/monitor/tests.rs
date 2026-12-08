@@ -302,30 +302,30 @@ fn a_marked_headless_exit_posts_one_notice_and_keeps_its_mark() {
     }
 }
 
-fn tmux_worker() -> RunningWorker {
+fn claude_worker() -> RunningWorker {
     RunningWorker {
-        kind: HarnessId::ClaudeTmux,
+        kind: HarnessId::Claude,
         ..worker(ChildState::Alive)
     }
 }
 
 #[test]
-fn an_ended_tmux_session_leaves_no_gone_mark() {
+fn a_worker_that_leaves_the_list_leaves_no_gone_mark() {
     let dir = tempfile::tempdir().unwrap();
     write(&ready_path(dir.path(), "A"), "");
     write(&blocked_path(dir.path(), "A"), "");
     let monitor = monitor(dir.path());
-    monitor.check_workers(vec![tmux_worker()], Instant::now());
+    monitor.check_workers(vec![claude_worker()], Instant::now());
     monitor.check_workers(Vec::new(), Instant::now());
     assert!(!gone_path(dir.path(), "A").exists());
 }
 
 #[test]
-fn a_quiet_tmux_worker_posts_the_quiet_alert() {
+fn a_quiet_claude_worker_posts_the_quiet_alert() {
     let dir = tempfile::tempdir().unwrap();
     write(&activity_path(dir.path(), "A"), "1 running");
     let monitor = monitor(dir.path());
-    monitor.check_workers(vec![tmux_worker()], Instant::now());
+    monitor.check_workers(vec![claude_worker()], Instant::now());
     let texts = posted(&monitor);
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].starts_with("quiet "), "{texts:?}");

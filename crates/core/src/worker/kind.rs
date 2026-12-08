@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 pub enum HarnessId {
     #[default]
     Claude,
-    ClaudeTmux,
     Cursor,
     Opencode,
     Codex,
@@ -13,9 +12,8 @@ pub enum HarnessId {
 }
 
 impl HarnessId {
-    pub const ALL: [HarnessId; 6] = [
+    pub const ALL: [HarnessId; 5] = [
         Self::Agy,
-        Self::ClaudeTmux,
         Self::Opencode,
         Self::Cursor,
         Self::Codex,
@@ -25,7 +23,6 @@ impl HarnessId {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claude",
-            Self::ClaudeTmux => "claude-tmux",
             Self::Cursor => "cursor",
             Self::Opencode => "opencode",
             Self::Codex => "codex",
@@ -44,23 +41,23 @@ pub struct LiveHarness {
 }
 
 pub fn close_harness(recorded: Option<HarnessId>, live: LiveHarness) -> HarnessId {
-    if live.agy {
-        HarnessId::Agy
-    } else if live.cursor {
-        HarnessId::Cursor
-    } else if live.codex {
-        HarnessId::Codex
-    } else if live.claude {
-        HarnessId::Claude
-    } else if live.opencode {
-        HarnessId::Opencode
-    } else {
-        recorded.unwrap_or_default()
-    }
+    close_kind(live).or(recorded).unwrap_or_default()
 }
 
-pub fn close_kind(live: LiveHarness) -> HarnessId {
-    close_harness(Some(HarnessId::ClaudeTmux), live)
+pub fn close_kind(live: LiveHarness) -> Option<HarnessId> {
+    if live.agy {
+        Some(HarnessId::Agy)
+    } else if live.cursor {
+        Some(HarnessId::Cursor)
+    } else if live.codex {
+        Some(HarnessId::Codex)
+    } else if live.claude {
+        Some(HarnessId::Claude)
+    } else if live.opencode {
+        Some(HarnessId::Opencode)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -71,7 +68,6 @@ mod tests {
     #[test]
     fn kinds_round_trip_with_stable_names() {
         for (kind, name) in [
-            (HarnessId::ClaudeTmux, "claude-tmux"),
             (HarnessId::Cursor, "cursor"),
             (HarnessId::Opencode, "opencode"),
             (HarnessId::Codex, "codex"),
@@ -99,6 +95,7 @@ mod tests {
             "false",
             "\"tmux\"",
             "\"claude-headless\"",
+            "\"claude-tmux\"",
         ] {
             assert!(serde_json::from_str::<HarnessId>(json).is_err());
         }
@@ -146,24 +143,18 @@ mod tests {
     }
 
     #[test]
-    fn a_dead_worker_with_no_probe_closes_as_claude_tmux() {
-        assert_eq!(
-            close_kind(probes(false, false, false, false)),
-            HarnessId::ClaudeTmux
-        );
+    fn a_dead_worker_with_no_probe_has_no_harness_to_stop() {
+        assert_eq!(close_kind(probes(false, false, false, false)), None);
         assert_eq!(
             close_kind(probes(false, false, true, false)),
-            HarnessId::Claude
+            Some(HarnessId::Claude)
         );
     }
 
     #[test]
     fn a_live_probe_wins_over_the_record() {
         assert_eq!(
-            close_harness(
-                Some(HarnessId::ClaudeTmux),
-                probes(false, true, false, false)
-            ),
+            close_harness(Some(HarnessId::Claude), probes(false, true, false, false)),
             HarnessId::Codex
         );
         assert_eq!(

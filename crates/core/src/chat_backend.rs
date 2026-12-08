@@ -175,10 +175,9 @@ mod tests {
     }
 
     #[test]
-    fn memory_slot_sorts_opencode_and_tmux_as_no_slot() {
-        for name in ["opencode", "claude-tmux"] {
-            assert_eq!(memory_slot(name), MemorySlot::NoSlot, "{name}");
-        }
+    fn memory_slot_sorts_opencode_as_no_slot_and_claude_tmux_as_unknown() {
+        assert_eq!(memory_slot("opencode"), MemorySlot::NoSlot);
+        assert_eq!(memory_slot("claude-tmux"), MemorySlot::Unknown);
         for (name, harness) in [
             ("claude", MemoryHarness::Claude),
             ("codex", MemoryHarness::Codex),
