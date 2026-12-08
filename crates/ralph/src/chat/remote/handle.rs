@@ -66,8 +66,11 @@ fn gate(route: &Route) -> Gate {
     }
 }
 
-fn consents(ask: &mut dyn Ask, question: &str) -> bool {
-    let answer = ask.answer(question);
+fn consents(remote: &RemoteSession, ask: &mut dyn Ask, question: &str) -> bool {
+    let cancel = CancelToken::default();
+    let _armed = signal::arm(&cancel);
+    let answer = remote.asking_outside_a_turn(&cancel, || ask.answer(question));
+    let answer = answer.flatten();
     close_consent(answer.as_deref(), signal::is_terminated()) == Some(Consent::Yes)
 }
 
@@ -109,7 +112,8 @@ fn handle_line(
     }
     let consent = match gate(&route) {
         Gate::Open => Consent::No,
-        Gate::Ask(question) if consents(ask, &question) => Consent::Yes,
+        Gate::Ask(question) if consents(remote, ask, &question) => Consent::Yes,
+        Gate::Ask(_) if signal::is_terminated() => return Ok(Flow::Exit),
         Gate::Ask(_) => {
             println!("cancelled, nothing sent");
             return Ok(Flow::Continue);

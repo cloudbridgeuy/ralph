@@ -1,6 +1,7 @@
 use super::{Loss, RemoteSession};
 use crate::chat::schedule::Keyboard;
 use crate::signal;
+use ralph_core::cancel::CancelToken;
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
 use ralph_core::chat_thread_auto::{close_answer, close_question};
 use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
@@ -122,7 +123,10 @@ impl RemoteSession {
                 id,
             } => (name, thread, auto, id),
         };
-        let answer = Keyboard { editor: &[] }.answer(&close_question(&name, auto));
+        let cancel = CancelToken::default();
+        let _armed = signal::arm(&cancel);
+        let ask = || Keyboard { editor: &[] }.answer(&close_question(&name, auto));
+        let answer = self.asking_outside_a_turn(&cancel, ask).flatten();
         let terminated = signal::is_terminated();
         match close_consent(answer.as_deref(), terminated) {
             Some(consent) => self.send_settle(&thread, id, consent),
