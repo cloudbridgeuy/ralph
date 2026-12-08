@@ -134,6 +134,7 @@ pub struct ToolResult {
     #[serde(default)]
     pub tool_use_id: Option<String>,
 
+    /// The result content from the tool execution.
     #[serde(default, deserialize_with = "result_text")]
     pub content: Option<String>,
 
