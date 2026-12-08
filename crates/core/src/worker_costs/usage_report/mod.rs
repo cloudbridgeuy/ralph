@@ -106,7 +106,6 @@ pub struct Group {
     pub metered: usize,
     pub unmetered: usize,
     pub tokens: Tokens,
-    pub reported: Usd,
     pub est: Usd,
     pub excluded: usize,
 }
@@ -166,10 +165,6 @@ pub(crate) fn partition<'a, K: Ord>(
 }
 
 impl Group {
-    pub fn usd(&self) -> Usd {
-        self.reported.plus(self.est)
-    }
-
     pub fn cache_hit_rate(&self) -> Option<f64> {
         let tokens = self.tokens;
         let prompt = tokens.cache_read as f64 + tokens.cache_write as f64 + tokens.input as f64;
@@ -181,7 +176,7 @@ impl Group {
             Some(NO_DATA)
         } else if self.all_excluded() {
             Some(EXCLUDED)
-        } else if self.usd().known.is_none() {
+        } else if self.est.known.is_none() {
             Some(NO_PRICE)
         } else {
             None
@@ -208,17 +203,14 @@ impl Group {
     }
 
     pub fn partly_priced(&self) -> bool {
-        self.reported.missing || self.est.missing
+        self.est.missing
     }
 
     fn cost_text(&self) -> String {
-        let amount = |usd: Usd| usd.known.map(|known| format!("${known:.2}"));
-        let priced = match (amount(self.reported), amount(self.est)) {
-            (Some(reported), Some(est)) => format!("{reported} + {est} {EST}"),
-            (Some(reported), None) => reported,
-            (None, Some(est)) => format!("{est} {EST}"),
-            (None, None) => return String::new(),
+        let Some(known) = self.est.known else {
+            return String::new();
         };
+        let priced = format!("${known:.2} {EST}");
         if self.partly_priced() {
             format!("{priced} + {NO_PRICE}")
         } else {
@@ -241,7 +233,6 @@ impl Group {
             metered: self.metered + other.metered,
             unmetered: self.unmetered + other.unmetered,
             tokens: self.tokens.plus(other.tokens),
-            reported: self.reported.plus(other.reported),
             est: self.est.plus(other.est),
             excluded: self.excluded + other.excluded,
         }

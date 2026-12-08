@@ -33,7 +33,7 @@ pub struct Inputs<'a> {
 }
 
 fn dollars(group: &Group) -> f64 {
-    group.usd().known.unwrap_or(0.0)
+    group.est.known.unwrap_or(0.0)
 }
 
 pub fn sparkline(days: &[Group]) -> String {
