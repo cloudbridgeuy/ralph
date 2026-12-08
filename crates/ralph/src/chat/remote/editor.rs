@@ -80,7 +80,7 @@ fn completer(store: Option<PathBuf>) -> ChatCompleter {
     }
 }
 
-fn sent_style(theme: &ThemeConfig, color: bool) -> SentStyle {
+pub(super) fn sent_style(theme: &ThemeConfig, color: bool) -> SentStyle {
     SentStyle::new(color.then(|| to_reedline(theme.ui().ask_header)))
 }
 
@@ -176,6 +176,7 @@ impl<'a> PromptEditor<'a> {
     }
 
     pub(super) fn read(&mut self) -> io::Result<Signal> {
+        self.remote.typing.save_sent(self.line.history_mut());
         if *self.remote.attached.borrow() != self.thread {
             self.open_store();
         }
@@ -218,7 +219,8 @@ impl<'a> PromptEditor<'a> {
         refusal.iter().for_each(notice);
     }
 
-    pub(super) fn save_stash(&mut self) {
+    pub(super) fn save_unsent(&mut self) {
+        self.remote.typing.save_unsent(self.line.history_mut());
         if let Some(saved) = self.remote.stash.save(self.line.history_mut()) {
             notice(saved);
         }

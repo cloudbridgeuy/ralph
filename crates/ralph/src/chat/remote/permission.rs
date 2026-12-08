@@ -8,6 +8,7 @@ use ralph_server::chat::serve_proto::{decode_frame, encode_frame, ClientMsg, Ser
 use ralph_server::warn::{notice, warn};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::time::Duration;
 
 const PROMPT: &str = "Allow? [y]es once / [n]o / [a]lways: ";
@@ -31,12 +32,15 @@ impl RemoteSession {
         let Some(option) = chat_option(line.as_deref()) else {
             return;
         };
-        let reply = self.side(&ClientMsg::Answer {
-            thread: self.attached.borrow().clone(),
-            worker: AnswerTarget::Chat.to_string(),
-            request: content.request_id.clone(),
-            option: option.to_string(),
-        });
+        let reply = Self::side(
+            &self.socket,
+            &ClientMsg::Answer {
+                thread: self.attached.borrow().clone(),
+                worker: AnswerTarget::Chat.to_string(),
+                request: content.request_id.clone(),
+                option: option.to_string(),
+            },
+        );
         match reply {
             Ok(ServerMsg::Done { message }) => notice(message),
             Ok(ServerMsg::Error { message }) => warn(message),
@@ -45,8 +49,8 @@ impl RemoteSession {
         }
     }
 
-    pub(super) fn side(&self, msg: &ClientMsg) -> io::Result<ServerMsg> {
-        let mut stream = UnixStream::connect(&self.socket)?;
+    pub(super) fn side(socket: &Path, msg: &ClientMsg) -> io::Result<ServerMsg> {
+        let mut stream = UnixStream::connect(socket)?;
         stream.set_read_timeout(Some(SIDE_READ_TIMEOUT))?;
         for (id, frame) in [&ClientMsg::Hello { proto: VERSION }, msg]
             .into_iter()

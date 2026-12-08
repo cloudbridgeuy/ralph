@@ -1,0 +1,395 @@
+use super::editor::sent_style;
+use super::local::colored;
+use super::prompt::ConnectPrompt;
+use super::{cancel_sent_after_question, Refused, RemoteSession};
+use crate::chat::editor::{build_queue_editor, edit_queue_draft};
+use crate::chat::keys::{drain_input, exit_for, read_whole_input, wait_settled, Step};
+use crate::chat::prompt::{dim_line, retry_interrupted, screen_columns, sent_echo};
+use crate::chat::queue::{
+    draft_with_queue, draft_with_typed, next_batch, on_exit, queued_marker, unsent, Action,
+    EditorExit, Queue,
+};
+use crate::chat::sent::SentStyle;
+use crate::chat::session::{print_exit_notice, save_unsent};
+use crate::chat::terminal::{poll_input, Input, PartialMode, POLL_MS};
+use crate::chat::PROMPT_ROWS;
+use crate::highlight::ThemeConfig;
+use crate::signal;
+use crate::warn::print_above_prompt;
+use ralph_core::cancel::CancelToken;
+use ralph_core::chat_edit_mode::{resolve_edit_mode, EditMode};
+use ralph_core::chat_help::help_with_store;
+use ralph_core::chat_runs::{runs, Runs};
+use ralph_core::chat_status::{route_input, EmptySubmit, Route};
+use ralph_core::chat_thread::ThreadRef;
+use ralph_core::chat_typed::{typed, Typed};
+use ralph_core::serve_supervisor::SHUTTING_DOWN;
+use ralph_core::turn_event::TurnEvent;
+use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg};
+use ralph_server::subprocess::OutputGate;
+use ralph_server::warn::{notice, warn, warn_if_err};
+use reedline::{EditCommand, ExternalPrinter, History, Reedline, Signal};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+const DRAFT_ROWS_FAILED: &str = "Failed to update the queued draft on screen";
+const QUESTION: &str = "A question is waiting. It shows when you leave this line.";
+pub(super) const TURN_ENDED: &str = "The turn ended. Its reply shows when you leave this line.";
+
+#[derive(Clone)]
+pub(super) struct Desk {
+    gate: Arc<OutputGate>,
+    mode: EditMode,
+    sent: SentStyle,
+    tty: bool,
+    prefixes: bool,
+    editor: Vec<String>,
+    socket: PathBuf,
+}
+
+#[derive(Clone)]
+struct Watch {
+    done: Arc<AtomicBool>,
+    interrupt: Arc<AtomicBool>,
+    cancel: CancelToken,
+    thread: Option<ThreadRef>,
+}
+
+struct Listener {
+    watch: Watch,
+    queue: JoinHandle<Queue>,
+    _mode: PartialMode,
+}
+
+#[derive(Default)]
+pub(super) struct Typing {
+    pub(super) desk: Option<Desk>,
+    listener: RefCell<Option<Listener>>,
+    queue: RefCell<Queue>,
+    pub(super) queued: Cell<bool>,
+    pub(super) stopped: Cell<bool>,
+    sent: RefCell<Vec<String>>,
+}
+
+fn batch(mut entries: Vec<String>) -> Option<(String, Vec<String>)> {
+    let runs_alone = |entry: &String| entry.trim_start().starts_with(['/', '@']);
+    let size = match entries.iter().position(runs_alone) {
+        Some(0) => 1,
+        Some(first) => first,
+        None => entries.len(),
+    };
+    let commands = entries.split_off(size);
+    next_batch(entries).map(|(text, mut rest)| {
+        rest.extend(commands);
+        (text, rest)
+    })
+}
+
+fn no_slot(Refused(refusal): &Refused) -> bool {
+    refusal.ends_with(" is busy") || refusal == SHUTTING_DOWN
+}
+
+impl Desk {
+    fn print(&self, reply: std::io::Result<ServerMsg>) {
+        match reply {
+            Ok(ServerMsg::Screen(screen)) => println!("{}", screen.for_terminal(self.tty)),
+            Ok(ServerMsg::Done { message } | ServerMsg::Error { message }) => println!("{message}"),
+            Ok(ServerMsg::Store { path }) => print!("{}", help_with_store(screen_columns(), &path)),
+            Ok(_) => warn("ralph serve did not answer the command"),
+            Err(error) => warn(format!("Failed to run the command: {error}")),
+        }
+    }
+
+    fn at_once(&self, line: &str, thread: Option<ThreadRef>) -> Option<ClientMsg> {
+        match route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new()) {
+            Route::Help => Some(ClientMsg::Store { thread }),
+            Route::Answer(Ok(args)) => Some(ClientMsg::Answer {
+                thread,
+                worker: args.worker,
+                request: args.request,
+                option: args.option,
+            }),
+            route if route.runs_mid_turn() && runs(&route) == Runs::Command => {
+                Some(ClientMsg::Command {
+                    thread,
+                    line: line.to_string(),
+                    width: u16::try_from(screen_columns()).unwrap_or(u16::MAX),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn listen(&self, mut queue: Queue, watch: &Watch) -> Queue {
+        let kept = std::mem::take(&mut queue.typed);
+        let mut seed = (!kept.is_empty()).then_some(kept);
+        loop {
+            if let Some(seed) = seed.take_if(|_| !watch.interrupt.load(Ordering::SeqCst)) {
+                let (next, closed) = self.edit(queue, seed, watch);
+                queue = next;
+                if closed {
+                    break;
+                }
+                continue;
+            }
+            if watch.done.load(Ordering::SeqCst) {
+                break;
+            }
+            match poll_input(POLL_MS) {
+                Input::Idle => continue,
+                Input::Closed => break,
+                Input::Ready => {}
+            }
+            let bytes = read_whole_input();
+            if bytes.is_empty() {
+                break;
+            } else if let Typed::Open(text) = typed(&bytes) {
+                seed = Some(text);
+            }
+        }
+        queue.typed.push_str(&seed.unwrap_or_default());
+        queue
+    }
+
+    fn edit(&self, mut queue: Queue, seed: String, watch: &Watch) -> (Queue, bool) {
+        self.gate.pause();
+        wait_settled(&self.gate);
+        let printer = ExternalPrinter::new(PROMPT_ROWS);
+        print_above_prompt(Some(printer.sender()));
+        let mut editor = build_queue_editor(self.mode, self.sent)
+            .with_break_signal(Arc::clone(&watch.interrupt))
+            .with_external_printer(printer);
+        editor.run_edit_commands(&[EditCommand::InsertString(seed)]);
+        let exit = self.read_exit(&mut editor, watch);
+        print_above_prompt(None);
+        let Ok(exit) = exit.map_err(|draft| queue.typed = draft) else {
+            return (queue, true);
+        };
+        let request = match &exit {
+            EditorExit::Submitted(line) if !watch.done.load(Ordering::SeqCst) => {
+                self.at_once(line, watch.thread.clone())
+            }
+            _ => None,
+        };
+        let closed = exit == EditorExit::Closed;
+        let submitted = matches!(exit, EditorExit::Submitted(_));
+        let waiting = queue.entries.len();
+        let (queue, action) = match request {
+            Some(_) => (queue, Action::Resume),
+            None => on_exit(queue, exit),
+        };
+        if let Some(marker) = queued_marker(waiting, &queue).filter(|_| submitted) {
+            warn_if_err(editor.erase_suspended_prompt(), DRAFT_ROWS_FAILED);
+            print!("{}", dim_line(&marker, colored(self.tty)));
+        } else if submitted {
+            warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
+        }
+        if let Some(request) = request {
+            self.print(RemoteSession::side(&self.socket, &request));
+        }
+        self.gate.resume();
+        if action == Action::Cancel {
+            watch.cancel.cancel();
+        }
+        (queue, closed)
+    }
+
+    fn read_exit(&self, editor: &mut Reedline, watch: &Watch) -> Result<EditorExit, String> {
+        let prompt = ConnectPrompt::new(self.prefixes);
+        loop {
+            let signal = match retry_interrupted(|| editor.read_line(&prompt)) {
+                Ok(Signal::ExternalBreak(draft)) => return Err(draft),
+                Ok(signal) => signal,
+                Err(_) => return Ok(EditorExit::Closed),
+            };
+            match exit_for(signal, editor.current_buffer_contents()) {
+                Step::Exit(exit) => return Ok(exit),
+                Step::ClearDraft => editor.run_edit_commands(&[EditCommand::Clear]),
+                Step::OpenEditor => {
+                    let thread = watch.thread.clone();
+                    let store = RemoteSession::side(&self.socket, &ClientMsg::Store { thread });
+                    if let Ok(ServerMsg::Store { path }) = store {
+                        let edited = edit_queue_draft(editor, &path, &self.editor);
+                        warn_if_err(edited, "Editor failed");
+                    }
+                }
+                Step::Continue => {}
+            }
+        }
+    }
+}
+
+impl Typing {
+    fn open(&self, watch: Watch) {
+        let is_tty = std::io::stdin().is_terminal();
+        let mode = is_tty.then(PartialMode::enter).flatten();
+        let Some((desk, mode)) = self.desk.clone().zip(mode) else {
+            return;
+        };
+        let queue = self.queue.take();
+        let seen = watch.clone();
+        self.listener.replace(Some(Listener {
+            watch,
+            queue: thread::spawn(move || desk.listen(queue, &seen)),
+            _mode: mode,
+        }));
+    }
+
+    pub(super) fn close(&self, wait: Option<&str>, stop: impl Fn() -> bool) -> bool {
+        let Some(listener) = self.listener.take() else {
+            return false;
+        };
+        listener.watch.done.store(true, Ordering::SeqCst);
+        let mut unsaid = wait;
+        while !listener.queue.is_finished() {
+            if let Some(text) = unsaid.take_if(|_| self.is_open()) {
+                notice(text);
+            }
+            if wait.is_none() || stop() || signal::is_terminated() {
+                listener.watch.interrupt.store(true, Ordering::SeqCst);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let mut queue = listener.queue.join().unwrap_or_default();
+        queue.typed.push_str(&drain_input());
+        let typing = !queue.typed.is_empty();
+        self.queue.replace(queue);
+        if let Some(desk) = &self.desk {
+            desk.gate.resume();
+        }
+        typing
+    }
+
+    fn is_open(&self) -> bool {
+        self.desk.as_ref().is_some_and(|desk| desk.gate.is_paused())
+    }
+
+    pub(super) fn noted<T>(
+        &self,
+        result: Result<T, Box<dyn Error>>,
+        line: &str,
+    ) -> Result<T, Box<dyn Error>> {
+        result.inspect_err(|error| {
+            self.stopped.set(true);
+            if error.downcast_ref().is_some_and(no_slot) {
+                self.give_back(line);
+            }
+        })
+    }
+
+    pub(super) fn give_back(&self, line: &str) {
+        self.stopped.set(true);
+        if self.queued.get() {
+            self.queue.borrow_mut().entries.insert(0, line.to_string());
+        }
+    }
+
+    pub(super) fn save_sent(&self, history: &mut dyn History) {
+        save_unsent(history, &self.sent.take());
+    }
+
+    pub(super) fn save_unsent(&self, history: &mut dyn History) {
+        self.save_sent(history);
+        let lost = unsent(&self.queue.take());
+        let saved = save_unsent(history, &lost) & history.sync().is_ok();
+        print_exit_notice(lost.len(), saved);
+    }
+}
+
+impl RemoteSession {
+    pub(super) fn desk(&self, gate: Arc<OutputGate>, prefixes: bool) -> Desk {
+        let theme = ThemeConfig::from_config_and_env();
+        Desk {
+            gate,
+            mode: resolve_edit_mode(self.config.chat.edit_mode.as_deref()).0,
+            sent: sent_style(&theme, colored(self.stdout_is_tty)),
+            tty: self.stdout_is_tty,
+            prefixes,
+            editor: self.editor.clone(),
+            socket: self.socket.clone(),
+        }
+    }
+
+    pub(super) fn type_during(&self, request: &ClientMsg, cancel: &CancelToken) {
+        if matches!(request, ClientMsg::Send { .. } | ClientMsg::Inbox { .. }) {
+            self.typing.open(Watch {
+                done: Arc::default(),
+                interrupt: Arc::default(),
+                cancel: cancel.clone(),
+                thread: self.attached.borrow().clone(),
+            });
+        }
+    }
+
+    pub(super) fn asking<T>(
+        &self,
+        (request, cancel): (&ClientMsg, &CancelToken),
+        sent: &mut bool,
+        question: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let was_sent = *sent;
+        let dropped = || cancel.is_cancelled() && !was_sent;
+        let stop = || dropped() || signal::is_terminated();
+        while self.typing.close(Some(QUESTION), dropped) && !stop() {
+            self.type_during(request, cancel);
+        }
+        let tripped_before = cancel.is_cancelled();
+        let answered = (!dropped()).then(question);
+        *sent = cancel_sent_after_question(*sent, tripped_before, cancel.is_cancelled());
+        self.type_during(request, cancel);
+        answered
+    }
+
+    pub(super) fn quiet_spinner(&self) {
+        if self.typing.is_open() {
+            self.sink.emit(TurnEvent::Idle);
+        }
+    }
+
+    pub(super) fn next_queued(&self, moved: bool) -> Option<String> {
+        let queue = self.typing.queue.take();
+        if queue.entries.is_empty() && queue.typed.is_empty() {
+            return None;
+        }
+        self.auto_hold.take();
+        let stopped = self.typing.stopped.get();
+        let draft = self.prefill.take().filter(|_| stopped);
+        let ready = !(moved || queue.held || stopped);
+        let Some((text, entries)) = batch(queue.entries.clone()).filter(|_| ready) else {
+            let draft = draft_with_queue(draft, &queue.entries);
+            *self.prefill.borrow_mut() = draft_with_typed(draft, &queue.typed);
+            return None;
+        };
+        self.typing.queue.replace(Queue { entries, ..queue });
+        let style = self.typing.desk.as_ref().map(|desk| desk.sent);
+        let echo = sent_echo("", "", "", &text, style.unwrap_or_default());
+        print!("{echo}");
+        self.typing.sent.borrow_mut().push(text.clone());
+        Some(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_is_a_batch_of_its_own() {
+        let mut entries = ["a", "b", "/inbox", "@w1 c", "!ls", "d"]
+            .map(String::from)
+            .into();
+        let mut batches = Vec::new();
+        while let Some((text, rest)) = batch(entries) {
+            batches.push(text);
+            entries = rest;
+        }
+        assert_eq!(batches, ["a\n\nb", "/inbox", "@w1 c", "!ls", "d"]);
+    }
+}

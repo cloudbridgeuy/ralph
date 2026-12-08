@@ -32,6 +32,9 @@ case " $* " in
 esac
 while IFS= read -r line; do
   case "$line" in
+    *'"type":"control_response"'*)
+      printf '%s\n' "$line" >> "$D/received.log"
+      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}';;
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$D/turns.log"
       case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
@@ -104,7 +107,7 @@ impl Pty {
     fn prompts(&self) -> bool {
         let mut modes = unsafe { std::mem::zeroed() };
         let rc = unsafe { libc::tcgetattr(self.slave.as_raw_fd(), &mut modes) };
-        rc == 0 && modes.c_lflag & libc::ICANON == 0
+        rc == 0 && modes.c_lflag & (libc::ICANON | libc::ISIG) == 0
     }
 
     fn slave(&self) -> Stdio {
@@ -904,3 +907,5 @@ mod display;
 mod editing;
 #[path = "serve_connect/hold.rs"]
 mod hold;
+#[path = "serve_connect/typing.rs"]
+mod typing;

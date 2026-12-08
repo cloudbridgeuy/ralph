@@ -489,6 +489,7 @@ pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
         config: AppConfig::default(),
         shell: RefCell::default(),
         prepared: RefCell::default(),
+        typing: typing::Typing::default(),
     };
     (session, server)
 }
