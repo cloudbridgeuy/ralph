@@ -1,10 +1,8 @@
 use super::worktree::{BRANCH_PREFIX, WORKTREE_PREFIX};
-use super::{project_slug, Command};
+use super::Command;
 use std::path::{Component, Path, PathBuf};
 
 const BARE_LINE: &str = "bare";
-const FNV_OFFSET: u32 = 0x811c_9dc5;
-const FNV_PRIME: u32 = 0x0100_0193;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeEntry {
@@ -71,15 +69,6 @@ impl SpawnTarget {
             SpawnTarget::Cwd { .. } | SpawnTarget::Repo { .. } => None,
         }
     }
-
-    pub fn slug(&self) -> String {
-        match self {
-            SpawnTarget::Cwd { repo } => project_slug(repo),
-            SpawnTarget::Repo { repo } | SpawnTarget::Lane { repo, .. } => {
-                qualified_project_slug(repo)
-            }
-        }
-    }
 }
 
 pub fn parse_worktree_entries(porcelain: &str) -> Vec<WorktreeEntry> {
@@ -99,16 +88,6 @@ pub fn parse_worktree_entries(porcelain: &str) -> Vec<WorktreeEntry> {
             })
         })
         .collect()
-}
-
-pub fn qualified_project_slug(repo: &Path) -> String {
-    let hash = repo
-        .to_string_lossy()
-        .bytes()
-        .fold(FNV_OFFSET, |hash, byte| {
-            (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)
-        });
-    format!("{}-{hash:08x}", project_slug(repo))
 }
 
 pub fn resolve_target(request: &TargetRequest, facts: &TargetFacts) -> Result<SpawnTarget, String> {
@@ -402,16 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn qualified_slug_is_stable_and_distinct() {
-        let a = Path::new("/p/a/vntana-model-ops");
-        let b = Path::new("/p/b/vntana-model-ops");
-        assert_eq!(qualified_project_slug(a), "vntana-model-ops-0ca42700");
-        assert_ne!(qualified_project_slug(a), qualified_project_slug(b));
-        assert!(qualified_project_slug(b).starts_with(&project_slug(b)));
-    }
-
-    #[test]
-    fn a_cwd_target_keeps_the_plain_slug_and_the_others_are_qualified() {
+    fn only_a_lane_target_has_a_lane() {
         let cwd = SpawnTarget::Cwd {
             repo: PathBuf::from("/p/a/vntana-model-ops"),
         };
@@ -423,9 +393,6 @@ mod tests {
             worktree: PathBuf::from("/p/a/vntana-model-ops/.worktrees/x"),
             branch: None,
         };
-        assert_eq!(cwd.slug(), "vntana-model-ops");
-        assert_eq!(repo.slug(), "vntana-model-ops-0ca42700");
-        assert_eq!(lane.slug(), "vntana-model-ops-0ca42700");
         assert_eq!(lane.repo(), Path::new("/p/a/vntana-model-ops"));
         assert_eq!(
             lane.lane(),
@@ -457,7 +424,6 @@ mod tests {
         let close = Command::Close {
             id: "A".into(),
             abandon: false,
-            force: false,
         };
         assert_eq!(close.spawn_target(), TargetRequest::default());
     }

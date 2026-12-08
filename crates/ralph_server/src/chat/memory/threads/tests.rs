@@ -132,7 +132,7 @@ fn a_thread_row_does_not_count_an_exited_worker() {
     fs::write(store.join(OPENCODE_OWNER_DIR).join("A"), "").unwrap();
     fs::write(store.join(OPENCODE_OWNER_DIR).join("B"), "").unwrap();
     fs::write(exited, "left").unwrap();
-    let row = row_of(root.path(), "", &thread, &meta(2, "2026-01-02T00:00:00Z")).unwrap();
+    let row = row_of(root.path(), &thread, &meta(2, "2026-01-02T00:00:00Z")).unwrap();
     assert_eq!(row.workers, 1);
 }
 
@@ -143,27 +143,6 @@ fn a_store_with_no_threads_gives_an_empty_snapshot() {
     assert_eq!(snapshot.head_messages, 0);
     assert!(snapshot.rows.is_empty());
     assert!(snapshot.tombstones.is_empty());
-}
-
-#[test]
-fn running_workers_in_keeps_only_the_sessions_tagged_with_that_store() {
-    let mine = tempfile::tempdir().unwrap();
-    let other = tempfile::tempdir().unwrap();
-    let listing = format!(
-        "ralph-a\t{}\tA\nralph-b\t{}\tB\nralph-c\t{}\tC\n",
-        mine.path().display(),
-        other.path().display(),
-        mine.path().display(),
-    );
-    let ids = |dir: &Path| -> Vec<String> {
-        running_workers_in(&listing, dir)
-            .into_iter()
-            .map(|entry| entry.id().to_string())
-            .collect()
-    };
-    assert_eq!(ids(mine.path()), ["A", "C"]);
-    assert_eq!(ids(other.path()), ["B"]);
-    assert!(ids(tempfile::tempdir().unwrap().path()).is_empty());
 }
 
 #[test]

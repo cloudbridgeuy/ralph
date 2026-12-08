@@ -99,7 +99,7 @@ Usage rows of run turns have the trigger `send_it`.
 
 The plan lists the actions the run can do. Read this list before you approve. The plan view shows it as `Allowed:`, and shows every action kind not on the list as `Not allowed:`.
 
-- ralph enforces some actions: spawn a worker (only with the listed harness), reply to workers, close workers (not with abandon or force), and start watches. A run can never create a schedule.
+- ralph enforces some actions: spawn a worker (only with the listed harness), reply to workers, close workers (not with abandon), and start watches. A run can never create a schedule.
 - Other actions (merge, push, open PRs, write to Linear, paid runs) depend only on the instructions. ralph does not block them.
 
 If the model uses a tool that the plan does not allow, the tool is refused and the run stops. For the full list, see [ralph chat: /send-it](ralph-chat.md#send-it).

@@ -19,10 +19,10 @@ use ralph_core::worker::{
     resolve_ticket, rollback_plan, rollback_report, spawn_base_sha, spawn_event, spawn_handoff,
     spawn_handoff_timeout, spawn_record_path, with_start_warning, worker_config_path,
     worker_mcp_args, worktree_add_args, wt_switch_args, Handoff, HandoffFiles, HarnessId,
-    OpencodeSpawn, Owner, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord, SpawnRequest,
-    SpawnTarget, TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId, WorkerMarkers,
-    WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND,
-    CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS, HANDOFF_POLL, INBOX_DIR,
+    OpencodeSpawn, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord, SpawnRequest, SpawnTarget,
+    TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId, WorkerMarkers, WorktreeBase,
+    WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND, CODEX_COMMAND,
+    CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS, HANDOFF_POLL, INBOX_DIR,
     OPENCODE_CONFIG_FILE,
 };
 use std::fs;
@@ -42,6 +42,13 @@ impl Workers {
         self.mark_sent(args.id, started)
     }
 
+    fn refuse_running(&self, id: &str) -> io::Result<()> {
+        match self.headless_files(id) {
+            Some(_) => Err(io::Error::other(format!("worker {id} is already running"))),
+            None => Ok(()),
+        }
+    }
+
     fn start(&self, args: &SpawnArgs) -> io::Result<String> {
         let SpawnArgs {
             id,
@@ -55,22 +62,10 @@ impl Workers {
         } = *args;
         let target = resolve_spawn_target(&request)?;
         let repo = target.repo().to_path_buf();
-        let project = target.slug();
         let worker = WorkerId::parse(id).map_err(io::Error::other)?;
         owner_record_step(&self.store_dir, &worker)?;
         self.refuse_busy_headless(id, false)?;
-        match self.owner(&project, id) {
-            Owner::Missing => {}
-            Owner::Mine(_) => {
-                return Err(io::Error::other(format!("worker {id} is already running")))
-            }
-            Owner::Foreign(session) => {
-                return Err(io::Error::other(format!(
-                    "worker {id} is running for another chat (store {})",
-                    session.store
-                )))
-            }
-        }
+        self.refuse_running(id)?;
         let config = AppConfig::load().map_err(|e| e.to_string());
         let agy_model = if harness == HarnessId::Agy {
             let agy = &config
@@ -575,14 +570,6 @@ fn started_text(
         .fold(started, |text, warning| format!("{text} {warning}"))
 }
 
-pub(super) fn session_exists(session: &str) -> io::Result<bool> {
-    Ok(tool_command("tmux")
-        .args(["has-session", "-t", &format!("={session}")])
-        .stderr(Stdio::null())
-        .status()?
-        .success())
-}
-
 fn fetch_origin(repo: &Path) -> io::Result<()> {
     let _setup = guard::lock_setup();
     let ssh_command = fetch_ssh_command(
@@ -674,6 +661,24 @@ fn ensure_worktree(
 mod tests {
     use super::*;
     use crate::workers::tests::workers_in;
+
+    #[test]
+    fn files_of_each_headless_harness_put_its_id_in_use() {
+        for files in [
+            HandoffFiles::agy,
+            HandoffFiles::cursor,
+            HandoffFiles::codex,
+            HandoffFiles::claude,
+            HandoffFiles::opencode,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let workers = workers_in(dir.path());
+            assert!(workers.refuse_running("A").is_ok());
+            write_file(&files(dir.path(), "A").owner, "").unwrap();
+            let refusal = workers.refuse_running("A").unwrap_err();
+            assert_eq!(refusal.to_string(), "worker A is already running");
+        }
+    }
 
     #[test]
     fn a_reused_lane_names_its_own_branch() {

@@ -52,7 +52,7 @@ fn permits(action: &Action, command: &Command) -> bool {
     match (action, command) {
         (Action::Spawn { harness }, Command::Spawn { harness: asked, .. }) => harness == asked,
         (Action::Reply, Command::Reply { .. }) | (Action::Watch, Command::Watch(_)) => true,
-        (Action::Close, Command::Close { abandon, force, .. }) => !abandon && !force,
+        (Action::Close, Command::Close { abandon, .. }) => !abandon,
         _ => false,
     }
 }
@@ -61,15 +61,8 @@ pub fn refused_tool(command: &Command) -> String {
     match command {
         Command::Spawn { harness, .. } => format!("spawn_worker {}", harness.as_str()),
         Command::Reply { .. } => "reply".to_string(),
-        Command::Close { abandon, force, .. } => [
-            Some("close_worker"),
-            abandon.then_some("abandon"),
-            force.then_some("force"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" "),
+        Command::Close { abandon: true, .. } => "close_worker abandon".to_string(),
+        Command::Close { .. } => "close_worker".to_string(),
         Command::Watch(_) => "watch".to_string(),
         Command::Schedule(_) => "schedule".to_string(),
         Command::WatchStop(_) => "watch_stop".to_string(),
@@ -102,11 +95,11 @@ mod tests {
     use serde_json::json;
 
     fn close() -> Command {
-        close_with(false, false)
+        close_with(false)
     }
 
-    fn force_close() -> Command {
-        close_with(true, true)
+    fn abandon_close() -> Command {
+        close_with(true)
     }
 
     fn spawn() -> Command {
@@ -143,11 +136,10 @@ mod tests {
         )
     }
 
-    fn close_with(abandon: bool, force: bool) -> Command {
+    fn close_with(abandon: bool) -> Command {
         Command::Close {
             id: "A".into(),
             abandon,
-            force,
         }
     }
 
@@ -187,7 +179,7 @@ mod tests {
     fn every_command() -> [Command; 7] {
         [
             close(),
-            force_close(),
+            abandon_close(),
             spawn(),
             reply(),
             watch(),
@@ -209,7 +201,7 @@ mod tests {
     fn worker_turn_outside_a_run_allows_only_reply() {
         assert!(command_allowed(&reply(), Some(Trigger::Worker), None).is_ok());
         let every = every_action();
-        for command in [close(), force_close(), spawn(), watch(), schedule()] {
+        for command in [close(), abandon_close(), spawn(), watch(), schedule()] {
             for run in [None, Some(every.as_slice())] {
                 let refused = command_allowed(&command, Some(Trigger::Worker), run).unwrap_err();
                 assert!(!refused.stops_run, "{command:?} with {run:?}");
@@ -258,9 +250,8 @@ mod tests {
             (reply(), vec![], false),
             (close(), vec![Action::Close], true),
             (close(), vec![Action::Reply], false),
-            (close_with(true, false), vec![Action::Close], false),
-            (close_with(false, true), vec![Action::Close], false),
-            (force_close(), every_action(), false),
+            (abandon_close(), vec![Action::Close], false),
+            (abandon_close(), every_action(), false),
             (watch(), vec![Action::Watch], true),
             (watch(), vec![Action::Close], false),
             (schedule(), every_action(), false),
@@ -309,8 +300,7 @@ mod tests {
             (spawn_on(HarnessId::Claude), "spawn_worker claude"),
             (reply(), "reply"),
             (close(), "close_worker"),
-            (close_with(true, false), "close_worker abandon"),
-            (force_close(), "close_worker abandon force"),
+            (abandon_close(), "close_worker abandon"),
             (watch(), "watch"),
             (schedule(), "schedule"),
             (watch_stop(), "watch_stop"),

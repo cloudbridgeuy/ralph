@@ -92,12 +92,11 @@ pub fn slug_owner_conflict<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::Owner;
 
     fn state(kind: HarnessId) -> CloseState {
         CloseState {
             id: "A".into(),
-            owner: Owner::Missing,
+            running: false,
             dirty_worktree: Some(false),
             base: "main".into(),
             unmerged_commits: Some(0),
@@ -131,7 +130,7 @@ mod tests {
     #[test]
     fn opencode_close_skips_cursor_and_claude_leftovers() {
         let state = state(HarnessId::Opencode);
-        let steps = crate::worker::close_plan(&state, false, false);
+        let steps = crate::worker::close_plan(&state, false);
         assert!(steps.is_ok_and(|steps| {
             !cleans_cursor_leftovers(&state, &steps)
                 && !crate::claude_leftovers::cleans_claude_leftovers(&state, &steps)

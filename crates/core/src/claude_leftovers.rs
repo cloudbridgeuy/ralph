@@ -169,7 +169,6 @@ pub fn remove_project_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::Owner;
 
     #[test]
     fn unset_config_dir_keeps_the_home_paths() {
@@ -250,7 +249,7 @@ mod tests {
     fn state(kind: HarnessId) -> CloseState {
         CloseState {
             id: "A".into(),
-            owner: Owner::Missing,
+            running: false,
             dirty_worktree: Some(false),
             base: "main".into(),
             unmerged_commits: Some(0),

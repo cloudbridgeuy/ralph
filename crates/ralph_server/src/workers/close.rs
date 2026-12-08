@@ -19,8 +19,7 @@ use ralph_core::cursor_leftovers::cleans_cursor_leftovers;
 use ralph_core::worker::{
     branch_name, close_clear_paths, close_event, close_harness, close_kind, close_plan,
     close_remove_paths, close_summary, diff_range, lane_observations, turn_count, CloseFacts,
-    CloseState, CloseStep, HandoffFiles, HarnessId, LiveHarness, Owner, WorktreeDir,
-    OPENCODE_CONFIG_FILE,
+    CloseState, CloseStep, HandoffFiles, HarnessId, LiveHarness, WorktreeDir, OPENCODE_CONFIG_FILE,
 };
 use ralph_core::workers_view::{parse_numstat, Diff};
 use std::fs;
@@ -38,12 +37,11 @@ fn branch_diff(repo: &Path, range: &str) -> Option<Diff> {
 }
 
 impl Workers {
-    pub fn close(&self, id: &str, abandon: bool, force: bool) -> io::Result<String> {
+    pub fn close(&self, id: &str, abandon: bool) -> io::Result<String> {
         let record = self.spawn_record(id);
-        let (repo, project) = locate_repo(record.as_ref())?;
+        let repo = locate_repo(record.as_ref())?;
         self.refuse_busy_headless(id, true)?;
-        let owner = self.owner(&project, id);
-        let foreign_owner = matches!(owner, Owner::Foreign(_));
+        let running = self.headless_files(id).is_some();
         let config = AppConfig::load().map_err(|e| e.to_string());
         let lane = record.as_ref().and_then(|record| record.lane.as_deref());
         let (worktree, worktree_dir) = match lane {
@@ -97,7 +95,7 @@ impl Workers {
         let opencode = kind == HarnessId::Opencode || worktree.join(OPENCODE_CONFIG_FILE).exists();
         let state = CloseState {
             id: id.to_string(),
-            owner,
+            running,
             dirty_worktree,
             base: base.branch.clone(),
             unmerged_commits,
@@ -114,7 +112,7 @@ impl Workers {
                 .flatten()
                 .fold(text, |text, warning| format!("{text} {warning}"))
         };
-        let steps = close_plan(&state, abandon, force)
+        let steps = close_plan(&state, abandon)
             .map_err(|refusal| io::Error::other(with_warning(refusal)))?;
         let spawn_at = record.as_ref().map(|record| record.at);
         let diff = unmerged_commits
@@ -140,8 +138,6 @@ impl Workers {
                 close_event(&CloseFacts {
                     key,
                     abandon,
-                    force,
-                    foreign_owner,
                     commit_count: unmerged_commits.and_then(|count| u64::try_from(count).ok()),
                     dirty: dirty_worktree,
                     spawn_at,

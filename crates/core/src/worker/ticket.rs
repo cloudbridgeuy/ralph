@@ -1,5 +1,5 @@
 use super::kind::HarnessId;
-use super::target::{qualified_project_slug, SpawnTarget};
+use super::target::SpawnTarget;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -134,10 +134,8 @@ impl SpawnRecord {
         }
     }
 
-    pub fn recorded_repo(&self) -> Option<(PathBuf, String)> {
-        let repo = PathBuf::from(self.repo.as_deref()?);
-        let slug = qualified_project_slug(&repo);
-        Some((repo, slug))
+    pub fn recorded_repo(&self) -> Option<PathBuf> {
+        self.repo.as_deref().map(PathBuf::from)
     }
 
     pub fn is_lane(&self) -> bool {
@@ -400,17 +398,14 @@ mod tests {
     }
 
     #[test]
-    fn a_repo_target_records_the_repo_and_its_qualified_slug() {
+    fn a_repo_target_records_the_repo() {
         let record = plain_record().with_target(&SpawnTarget::Repo {
             repo: PathBuf::from("/p/a/vntana-model-ops"),
         });
         assert_eq!(record.repo.as_deref(), Some("/p/a/vntana-model-ops"));
         assert_eq!(
             record.recorded_repo(),
-            Some((
-                PathBuf::from("/p/a/vntana-model-ops"),
-                "vntana-model-ops-0ca42700".to_string()
-            ))
+            Some(PathBuf::from("/p/a/vntana-model-ops"))
         );
         assert!(!record.is_lane());
     }

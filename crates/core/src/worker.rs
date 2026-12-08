@@ -134,7 +134,6 @@ pub const GONE_DIR: &str = "gone";
 pub const DEFAULT_OPENCODE_MODEL: &str = "openai/gpt-6.1-sol";
 pub const OPENCODE_HARNESS: &str = "opencode";
 pub const CODEX_HARNESS: &str = "codex";
-pub const SESSION_FORMAT: &str = "#{session_name}\t#{@ralph_store}\t#{@ralph_id}";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChildState {
@@ -347,7 +346,6 @@ pub enum Command {
     Close {
         id: String,
         abandon: bool,
-        force: bool,
     },
     Watch(WatchRequest),
     Schedule(ScheduleRequest),

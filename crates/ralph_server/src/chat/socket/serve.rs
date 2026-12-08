@@ -323,16 +323,14 @@ fn run_command(shared: &Shared, request: &SocketRequest) -> Result<String, Strin
                     }
                 })
         }
-        Command::Close { id, abandon, force } => {
-            workers.close(id, *abandon, *force).inspect(|_| {
-                if *abandon {
-                    let dropped = WorkerId::parse(id)
-                        .map_err(io::Error::other)
-                        .and_then(|worker| scheduled_reports.drop_worker(inbox, &worker));
-                    warn_if_err(dropped, format!("dropping reports of {id}"));
-                }
-            })
-        }
+        Command::Close { id, abandon } => workers.close(id, *abandon).inspect(|_| {
+            if *abandon {
+                let dropped = WorkerId::parse(id)
+                    .map_err(io::Error::other)
+                    .and_then(|worker| scheduled_reports.drop_worker(inbox, &worker));
+                warn_if_err(dropped, format!("dropping reports of {id}"));
+            }
+        }),
         Command::Watch(request) => {
             watch_requests::queue(store.dir(), request).map(|()| queued_message(&request.id))
         }

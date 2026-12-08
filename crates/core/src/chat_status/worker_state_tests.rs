@@ -3,25 +3,8 @@ use crate::worker::{NoticeSender, WorkerId};
 use crate::workers_view::RowState;
 
 #[test]
-fn store_workers_keep_only_this_stores_sessions() {
-    let listing = "ralph-p-A\t/s\tA\nralph-p-B\t/other\tB\nralph-p-C\t\tC\nralph-D\t/s\nmain\t/s\n";
-    let ids = |store| -> Vec<String> {
-        store_workers(listing, store)
-            .into_iter()
-            .map(|worker| worker.id().to_string())
-            .collect()
-    };
-    assert_eq!(ids("/s"), vec!["A"]);
-    assert_eq!(ids("/other"), vec!["B"]);
-    assert!(store_workers("", "/s").is_empty());
-}
-
-#[test]
-fn workers_come_from_prefixed_sessions_with_last_known_state() {
-    let listing = "main\t/s\nralph-p-GUZ-2\t/s\tGUZ-2\nralph-p-GUZ-1\t/s\tGUZ-1\nralph-\t/s\t\n";
-    let workers = store_workers(listing, "/s");
-    let ids: Vec<&str> = workers.iter().map(Listed::id).collect();
-    assert_eq!(ids, vec!["GUZ-1", "GUZ-2"]);
+fn workers_show_their_last_known_state() {
+    let workers = ["GUZ-1", "GUZ-2"].map(|id| Listed::headless(id, HarnessId::Claude));
     let reports = [
         Report::from_worker(
             &WorkerId::parse("GUZ-2").unwrap(),
@@ -53,20 +36,6 @@ fn workers_come_from_prefixed_sessions_with_last_known_state() {
 }
 
 #[test]
-fn store_workers_take_the_bare_id_from_the_id_tag() {
-    let workers = store_workers("ralph-my-proj-GUZ-1\t/s\tGUZ-1\n", "/s");
-    assert_eq!(
-        workers,
-        vec![Listed::Worker(RunningWorker {
-            id: WorkerId::parse("GUZ-1").unwrap(),
-            session: "ralph-my-proj-GUZ-1".into(),
-            kind: HarnessId::ClaudeTmux,
-            child: ChildState::Alive,
-        })]
-    );
-}
-
-#[test]
 fn running_worker_loads_explicit_kinds() {
     for (name, kind) in [
         ("claude-tmux", HarnessId::ClaudeTmux),
@@ -75,7 +44,7 @@ fn running_worker_loads_explicit_kinds() {
         ("opencode", HarnessId::Opencode),
     ] {
         let record = serde_json::json!({
-            "id": "A", "session": "", "opencode": false, "kind": name
+            "id": "A", "opencode": false, "kind": name
         });
         let worker: RunningWorker = serde_json::from_value(record).unwrap();
         assert_eq!(worker.kind, kind);
@@ -86,14 +55,13 @@ fn running_worker_loads_explicit_kinds() {
 
 #[test]
 fn a_record_without_kind_reads_as_headless_claude() {
-    let worker: RunningWorker =
-        serde_json::from_str(r#"{"id":"A","session":"s","opencode":false}"#).unwrap();
+    let worker: RunningWorker = serde_json::from_str(r#"{"id":"A","opencode":false}"#).unwrap();
     assert_eq!(worker.kind, HarnessId::Claude);
 }
 
 #[test]
 fn a_record_with_an_invalid_id_is_refused() {
-    let record = r#"{"id":"bad_id","session":"s"}"#;
+    let record = r#"{"id":"bad_id"}"#;
     assert!(serde_json::from_str::<RunningWorker>(record).is_err());
 }
 
@@ -101,7 +69,6 @@ fn a_record_with_an_invalid_id_is_refused() {
 fn orphan_hint_lists_ready_ids_without_a_session() {
     let running = [Listed::Worker(RunningWorker {
         id: WorkerId::parse("A").unwrap(),
-        session: "ralph-p-A".into(),
         kind: HarnessId::ClaudeTmux,
         child: Default::default(),
     })];
@@ -114,11 +81,16 @@ fn orphan_hint_lists_ready_ids_without_a_session() {
 }
 
 #[test]
+fn the_leftover_hint_does_not_name_tmux() {
+    let hint = orphan_hint(&["A".to_string()], &[], &[], &[]).unwrap();
+    assert!(!hint.contains("tmux"), "{hint}");
+}
+
+#[test]
 fn orphan_hint_skips_an_acp_alive_cursor_worker() {
     let running = [
         RunningWorker {
             id: WorkerId::parse("claude-up").unwrap(),
-            session: "ralph-p-claude-up".into(),
             kind: HarnessId::ClaudeTmux,
             child: Default::default(),
         },
@@ -182,7 +154,6 @@ fn orphan_hint_lists_a_never_saved_cursor_worker() {
 fn opencode_workers_are_busy_while_their_session_is_active() {
     let worker = |id: &str, kind| RunningWorker {
         id: WorkerId::parse(id).unwrap(),
-        session: format!("ralph-p-{id}"),
         kind,
         child: Default::default(),
     };
@@ -225,7 +196,6 @@ fn opencode_workers_are_busy_while_their_session_is_active() {
 fn a_sent_message_drops_a_report_status_but_keeps_other_statuses() {
     let worker = |id: &str, kind| RunningWorker {
         id: WorkerId::parse(id).unwrap(),
-        session: format!("ralph-p-{id}"),
         kind,
         child: Default::default(),
     };
@@ -274,7 +244,6 @@ fn a_sent_message_drops_a_report_status_but_keeps_other_statuses() {
 fn a_pending_permission_overrides_a_report_and_counts_as_running() {
     let workers = [Listed::Worker(RunningWorker {
         id: WorkerId::parse("w").unwrap(),
-        session: "ralph-p-w".into(),
         kind: HarnessId::Cursor,
         child: Default::default(),
     })];

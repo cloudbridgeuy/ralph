@@ -52,14 +52,11 @@ impl WorkPhase {
 enum CloseOutcome {
     Landed,
     Abandoned,
-    Forced,
 }
 
-fn close_outcome(abandon: bool, force: bool, foreign_owner: bool) -> CloseOutcome {
+fn close_outcome(abandon: bool) -> CloseOutcome {
     if abandon {
         CloseOutcome::Abandoned
-    } else if force && foreign_owner {
-        CloseOutcome::Forced
     } else {
         CloseOutcome::Landed
     }
@@ -123,8 +120,6 @@ pub struct SpawnFacts<'a> {
 pub struct CloseFacts<'a> {
     pub key: LogKey<'a>,
     pub abandon: bool,
-    pub force: bool,
-    pub foreign_owner: bool,
     pub commit_count: Option<u64>,
     pub dirty: Option<bool>,
     pub spawn_at: Option<u64>,
@@ -227,7 +222,7 @@ pub fn close_event(facts: &CloseFacts) -> LifecycleEvent {
     event(
         &facts.key,
         LifecycleKind::Close {
-            outcome: close_outcome(facts.abandon, facts.force, facts.foreign_owner),
+            outcome: close_outcome(facts.abandon),
             commit_count: facts.commit_count,
             dirty: facts.dirty,
             duration_s: duration_secs(facts.spawn_at, closed_at),
@@ -316,8 +311,6 @@ mod tests {
         CloseFacts {
             key: key(1_700_000_100),
             abandon: false,
-            force: false,
-            foreign_owner: false,
             commit_count: Some(3),
             dirty: Some(false),
             spawn_at: Some(1_700_000_000),
@@ -524,28 +517,13 @@ mod tests {
     }
 
     #[test]
-    fn the_outcome_follows_abandon_then_force_on_a_foreign_worker() {
-        assert_eq!(close_outcome(false, false, false), CloseOutcome::Landed);
-        assert_eq!(close_outcome(true, false, false), CloseOutcome::Abandoned);
-        assert_eq!(close_outcome(true, true, true), CloseOutcome::Abandoned);
-        assert_eq!(close_outcome(false, true, true), CloseOutcome::Forced);
-        assert_eq!(close_outcome(false, true, false), CloseOutcome::Landed);
-        assert_eq!(close_outcome(false, false, true), CloseOutcome::Landed);
-    }
-
-    #[test]
     fn the_close_row_carries_the_derived_outcome() {
         let abandoned = CloseFacts {
             abandon: true,
             ..close()
         };
         assert_eq!(row(&close_event(&abandoned))["outcome"], "abandoned");
-        let forced = CloseFacts {
-            force: true,
-            foreign_owner: true,
-            ..close()
-        };
-        assert_eq!(row(&close_event(&forced))["outcome"], "forced");
+        assert_eq!(row(&close_event(&close()))["outcome"], "landed");
     }
 
     #[test]

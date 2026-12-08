@@ -183,7 +183,7 @@ fn end_task(monitor: &Monitor, task: &Task, end: &WorkerEnd, now: chrono::DateTi
 }
 
 fn settle_done(workers: &Workers, worker: &str) {
-    if workers.close(worker, false, false).is_err() {
+    if workers.close(worker, false).is_err() {
         warn_if_err(
             workers.stop_harness(worker),
             format!("stopping finished worker {worker}"),

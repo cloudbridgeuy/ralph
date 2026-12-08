@@ -40,10 +40,7 @@ pub(crate) fn observe_exit(
     entry: &mut Listed,
     probe: impl Fn(AgentPid, Option<ProcessStart>) -> AgentProcess,
 ) {
-    if let Some(worker) = entry
-        .worker_mut()
-        .filter(|worker| worker.kind != HarnessId::ClaudeTmux)
-    {
+    if let Some(worker) = entry.worker_mut() {
         let exit = exit_scope(store_dir, worker.id.as_str());
         let process = agent_process(store_dir, worker, probe);
         worker.child = ChildState::observed(Ownership::Held, exit.as_ref(), process);

@@ -51,13 +51,12 @@ pub fn command_definitions() -> [Value; 5] {
         }),
         json!({
             "name": "close_worker",
-            "description": "Close a worker of this chat: stop its tmux session and opencode session, remove its worktree and delete its worker/<id> branch. Refuses while the branch has commits not in main or the worktree has uncommitted changes, unless abandon is true, and refuses a worker of another chat unless force is true. Only when the person asked for it in their latest message.",
+            "description": "Close a worker of this chat: stop its process or opencode session, remove its worktree and delete its worker/<id> branch. Refuses while the branch has commits not in main or the worktree has uncommitted changes, unless abandon is true, and while another running chat owns the worker. Only when the person asked for it in their latest message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": {"type": "string", "description": "The worker id."},
-                    "abandon": {"type": "boolean", "description": "Drop unmerged commits and uncommitted changes. Only when the person said so. Default false."},
-                    "force": {"type": "boolean", "description": "Close even when the session is tagged with another chat's store or is untagged. Only when the person said so. Default false."}
+                    "abandon": {"type": "boolean", "description": "Drop unmerged commits and uncommitted changes. Only when the person said so. Default false."}
                 },
                 "required": ["id"]
             }
@@ -105,11 +104,9 @@ pub fn parse_command(name: &str, args: &Value) -> Option<Result<Command, String>
             })
         }),
         "close_worker" => worker_id(args).and_then(|id| {
-            let flag = |name: &str| bool_flag(args, name);
             Ok(Command::Close {
                 id,
-                abandon: flag("abandon")?,
-                force: flag("force")?,
+                abandon: bool_flag(args, "abandon")?,
             })
         }),
         "watch" => parse_watch_args(args).map(Command::Watch),
@@ -322,6 +319,29 @@ mod tests {
     use super::*;
     use crate::watch_tools::StopTarget;
 
+    fn close_worker_definition() -> Value {
+        command_definitions()
+            .into_iter()
+            .find(|tool| tool["name"] == "close_worker")
+            .unwrap()
+    }
+
+    #[test]
+    fn close_worker_takes_only_id_and_abandon() {
+        let tool = close_worker_definition();
+        let properties = tool["inputSchema"]["properties"].as_object().unwrap();
+        let mut names: Vec<&str> = properties.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["abandon", "id"]);
+    }
+
+    #[test]
+    fn the_close_tool_does_not_name_tmux() {
+        let tool = close_worker_definition();
+        let description = tool["description"].as_str().unwrap();
+        assert!(!description.contains("tmux"), "{description}");
+    }
+
     #[test]
     fn the_harness_parameter_does_not_name_tmux() {
         let definitions = command_definitions();
@@ -407,30 +427,16 @@ mod tests {
             parse_command("close_worker", &json!({"id": "GUZ-1"})),
             Some(Ok(Command::Close {
                 id: "GUZ-1".into(),
-                abandon: false,
-                force: false
+                abandon: false
             }))
         );
         assert_eq!(
             parse_command("close_worker", &json!({"id": "GUZ-1", "abandon": true})),
             Some(Ok(Command::Close {
                 id: "GUZ-1".into(),
-                abandon: true,
-                force: false
+                abandon: true
             }))
         );
-        assert_eq!(
-            parse_command("close_worker", &json!({"id": "GUZ-1", "force": true})),
-            Some(Ok(Command::Close {
-                id: "GUZ-1".into(),
-                abandon: false,
-                force: true
-            }))
-        );
-        assert!(matches!(
-            parse_command("close_worker", &json!({"id": "GUZ-1", "force": 1})),
-            Some(Err(_))
-        ));
         assert!(matches!(
             parse_command("close_worker", &json!({"id": "GUZ-1", "abandon": "yes"})),
             Some(Err(_))
