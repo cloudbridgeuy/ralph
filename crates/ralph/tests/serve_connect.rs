@@ -308,6 +308,9 @@ impl Fixture {
     fn enter(&self, pty: &Pty, line: &str, expect: &str) {
         let ready = || matches!(line, "y" | "n") || pty.prompts();
         self.wait_for("the prompt", |_| ready().then_some(()));
+        if line.is_empty() {
+            sleep(editing::SETTLE);
+        }
         let output = &pty.output;
         let from = output.lock().map(|bytes| bytes.len()).unwrap_or_default();
         pty.keys()
