@@ -218,7 +218,7 @@ impl Live<'_, '_> {
     fn read_inbox(&mut self, active: Active, selection: Selection, filter: HoldFilter) -> Driven {
         let session = &self.open.session;
         let send_it = &session.send_it;
-        let taken = match take_reports(session, selection) {
+        let taken = match take_reports(self.open, selection) {
             Ok(taken) => taken,
             Err(error) => {
                 send_it.show(error);

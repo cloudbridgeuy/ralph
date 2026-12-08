@@ -1,9 +1,11 @@
 use super::*;
+use ralph_core::chat_process::{Cache, Ctx, ProcessCell, SessionCost};
 use ralph_core::chat_status::{WorkerActivity, WorkerState};
 use ralph_core::program_status::{Kind, State};
 use ralph_core::turn_event::Wait;
 use ralph_core::worker::ReportKind;
 use ralph_core::workers_view::RowState;
+use serde_json::json;
 
 fn bash_result(content: String) -> OutputBlock {
     OutputBlock::tool_result(
@@ -82,6 +84,7 @@ fn server_messages() -> Vec<ServerMsg> {
             blocked: vec!["w1".into()],
             turns: 4,
             stage: 2,
+            bar: None,
         },
         ServerMsg::Blocked {
             thread: Some(ThreadId::parse("side").unwrap()),
@@ -153,7 +156,7 @@ fn blocked_frames_carry_the_label_and_keep_the_id() {
 #[test]
 fn a_blocked_frame_without_a_label_still_parses() {
     let line =
-        r#"{"v":10,"id":0,"body":{"type":"blocked","thread":"t4","worker":"w1","content":null}}"#;
+        r#"{"v":11,"id":0,"body":{"type":"blocked","thread":"t4","worker":"w1","content":null}}"#;
     let frame = decode_frame::<ServerMsg>(line).unwrap();
     assert!(matches!(
         frame.body,
@@ -328,6 +331,7 @@ fn client_messages() -> Vec<ClientMsg> {
             thread: Some(tref("side")),
         },
         ClientMsg::Status { thread: None },
+        ClientMsg::Bar { thread: None },
         ClientMsg::Inbox {
             thread: Some(tref("side")),
             line: "/inbox 2".into(),
@@ -389,7 +393,7 @@ fn status_frame_reports_sorted_blocked_workers_and_unread() {
     let line = encode_frame(5, &status_frame(&status, 3, Phase::Prompt));
     assert_eq!(
         line.trim_end(),
-        r#"{"v":10,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0}}"#
+        r#"{"v":11,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0,"bar":{"label":{"name":"","thread":null,"alias":null,"resolved":null},"unread":2,"stage":0,"napping":false,"workers":[{"id":"b","state":{"Live":"Permission"}},{"id":"c","state":{"Live":"Running"}},{"id":"a","state":{"Live":"Permission"}}],"watches":[],"schedule":[],"process":null}}}"#
     );
 }
 
@@ -432,13 +436,13 @@ fn a_cancel_travels_under_the_cancel_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":10,"id":4,"body":{"type":"cancel","thread":"side"}}"#
+        r#"{"v":11,"id":4,"body":{"type":"cancel","thread":"side"}}"#
     );
 }
 
 #[test]
 fn a_question_and_its_reply_survive_the_wire() {
-    let ask = r#"{"v":10,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
+    let ask = r#"{"v":11,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
     let decoded = decode_frame::<ServerMsg>(ask).unwrap();
     let ServerMsg::Ask {
         ask: AskKind::Line { prompt },
@@ -459,7 +463,7 @@ fn a_question_and_its_reply_survive_the_wire() {
         );
         assert_eq!(
             line.trim_end(),
-            format!(r#"{{"v":10,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
+            format!(r#"{{"v":11,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
         );
         let back = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
         assert_eq!(back.body, ClientMsg::Reply { answer: reply });
@@ -472,7 +476,7 @@ fn a_question_and_its_reply_survive_the_wire() {
     );
     assert_eq!(
         notice.trim_end(),
-        r#"{"v":10,"id":5,"body":{"type":"notice","text":"armed"}}"#
+        r#"{"v":11,"id":5,"body":{"type":"notice","text":"armed"}}"#
     );
 }
 
@@ -486,16 +490,16 @@ fn a_turn_event_travels_under_the_turn_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":10,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
+        r#"{"v":11,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
     );
 }
 
 #[test]
 fn a_close_ask_survives_the_wire() {
-    let ask = r#"{"v":10,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
+    let ask = r#"{"v":11,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
     let decoded = decode_frame::<ServerMsg>(ask).unwrap();
     assert_eq!(encode_frame(8, &decoded.body).trim_end(), ask);
-    let settle = r#"{"v":10,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
+    let settle = r#"{"v":11,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
     let ClientMsg::Thread(cmd) = decode_frame::<ClientMsg>(settle).unwrap().body else {
         panic!("not a thread frame");
     };
@@ -526,7 +530,7 @@ fn a_thread_command_travels_under_the_thread_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":10,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
+        r#"{"v":11,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
     );
 }
 
@@ -603,9 +607,9 @@ fn hello_with_another_version_is_an_error_naming_both() {
 
 #[test]
 fn another_version_is_refused_even_with_an_unknown_body() {
-    let line = r#"{"v":11,"id":1,"body":{"type":"from_the_future"}}"#;
+    let line = r#"{"v":12,"id":1,"body":{"type":"from_the_future"}}"#;
     let error = decode_frame::<ClientMsg>(line).unwrap_err();
-    assert!(error.contains("11"), "{error}");
+    assert!(error.contains("12"), "{error}");
 }
 
 #[test]
@@ -654,7 +658,7 @@ fn a_wire_report_keeps_every_field_and_writes_the_status_string() {
 
 #[test]
 fn an_inbox_frame_with_an_unknown_status_decodes() {
-    let line = r#"{"v":10,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
+    let line = r#"{"v":11,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
     let body = decode_frame::<ServerMsg>(line).unwrap().body;
     assert!(matches!(
         body,
@@ -723,5 +727,33 @@ fn thread_cmd_json_is_unchanged() {
     assert_eq!(
         back,
         serde_json::json!({"type": "thread", "op": "pull", "name": "auth fix"})
+    );
+}
+
+#[test]
+fn the_status_frame_carries_the_session_cost() {
+    let status = Status {
+        process: Some(ProcessCell {
+            turn: 1,
+            max_turns: 9,
+            ctx: Ctx::Percent(40),
+            cache: Cache::Cold,
+            reset: None,
+            shift: None,
+            cost: Some(SessionCost {
+                total: 1.5,
+                delta: Some(0.25),
+                missing: false,
+            }),
+        }),
+        ..Status::default()
+    };
+    let line = encode_frame(1, &status_frame(&status, 0, Phase::Prompt));
+    let frame: Value = serde_json::from_str(&line).unwrap();
+    let bar: Bar = serde_json::from_value(frame["body"]["bar"].clone()).unwrap();
+    assert_eq!(Status::from(bar), status);
+    assert_eq!(
+        frame["body"]["bar"]["process"]["cost"],
+        json!([1.5, 0.25, false])
     );
 }

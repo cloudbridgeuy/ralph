@@ -18,11 +18,13 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+mod bar;
 mod stage;
 
+pub use bar::{Bar, BarLabel};
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -130,6 +132,9 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
     },
     Status {
+        thread: Option<ThreadRef>,
+    },
+    Bar {
         thread: Option<ThreadRef>,
     },
     Thread(ThreadCmd),
@@ -301,6 +306,8 @@ pub enum ServerMsg {
         turns: u64,
         #[serde(default)]
         stage: usize,
+        #[serde(default)]
+        bar: Option<Box<Bar>>,
     },
     Blocked {
         thread: Option<ThreadId>,
@@ -313,6 +320,9 @@ pub enum ServerMsg {
         thread: Option<ThreadId>,
         report: WireReport,
         unread: usize,
+    },
+    Report {
+        report: WireReport,
     },
     CloseAsk {
         name: ThreadLabel,
@@ -554,6 +564,7 @@ pub fn status_frame(status: &Status, turns: u64, phase: Phase) -> ServerMsg {
         blocked,
         turns,
         stage: status.stage,
+        bar: Some(Box::new(Bar::from(status))),
     }
 }
 

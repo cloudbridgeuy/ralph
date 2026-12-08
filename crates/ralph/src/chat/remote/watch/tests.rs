@@ -133,6 +133,7 @@ fn serve(stream: UnixStream, mut watches: Vec<Vec<ServerMsg>>) -> Vec<(u64, Clie
                 blocked: Vec::new(),
                 turns: 0,
                 stage: 0,
+                bar: None,
             }],
             ClientMsg::Watch { .. } => watches.remove(0),
             _ => Vec::new(),
@@ -197,7 +198,7 @@ fn watches(sent: Vec<ClientMsg>) -> Vec<ClientMsg> {
 fn a_new_client_asks_to_watch_main() {
     let (session, server) = pair_session(LIMIT);
     let server = thread::spawn(|| serve(server, vec![vec![nothing()]]));
-    arrive(&session).unwrap();
+    arrive(&session, false).unwrap();
     drop(session);
     let last = server.join().unwrap().pop().map(|(_, msg)| msg);
     assert_eq!(last, Some(watch(None)));

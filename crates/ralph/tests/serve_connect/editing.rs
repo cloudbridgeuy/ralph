@@ -1,7 +1,7 @@
 use super::hold::held_start;
 use super::*;
 
-const SETTLE: Duration = Duration::from_millis(400);
+pub(super) const SETTLE: Duration = Duration::from_millis(400);
 const ESC: &str = "\x1b";
 const CTRL_G: &str = "\x07";
 const CTRL_O: &str = "\x0f";
@@ -10,13 +10,13 @@ const CTRL_V: &str = "\x16";
 const UP: &str = "\x1b[A";
 
 impl Fixture {
-    fn press(&self, pty: &Pty, keys: &str) {
+    pub(super) fn press(&self, pty: &Pty, keys: &str) {
         self.wait_for("the prompt", |_| pty.prompts().then_some(()));
         sleep(SETTLE);
         pty.keys().write_all(keys.as_bytes()).expect("press keys");
     }
 
-    fn shows(&self, pty: &Pty, text: &str) {
+    pub(super) fn shows(&self, pty: &Pty, text: &str) {
         self.wait_for(&format!("{text:?} on the screen"), |f| {
             f.screen(&pty.output).contains(text).then_some(())
         });

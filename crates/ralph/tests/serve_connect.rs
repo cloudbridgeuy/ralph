@@ -35,9 +35,11 @@ while IFS= read -r line; do
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$D/turns.log"
       case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
+      case "$line" in *ASKTURN*) printf '%s\n' '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true}}}'; continue;; esac
       next=; case "$line" in *SUGGEST*) next='\nNext: /hold schedule:w1';; esac
+      cost=0; case "$line" in *COSTLY*) cost='0.25,"usage":{"input_tokens":1,"output_tokens":1}';; esac
       printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q'"$next"'"}]}}'
-      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}';;
+      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":'"$cost"'}';;
   esac
 done
 "#;
@@ -278,12 +280,16 @@ impl Fixture {
     }
 
     fn attach_as(&self, term: &str) -> (Reaped, Pty) {
+        self.attach_with(Pty::open(), &[], &[("TERM", term)])
+    }
+
+    fn attach_with(&self, pty: Pty, args: &[&str], env: &[(&str, &str)]) -> (Reaped, Pty) {
         let socket = self.socket.to_string_lossy().into_owned();
-        let pty = Pty::open();
         let output = pty.output.clone();
         let child = Reaped(
             command(self.root(), &["chat", "--connect", &socket])
-                .env("TERM", term)
+                .args(args)
+                .envs(env.iter().copied())
                 .stdin(pty.slave())
                 .stdout(pty.slave())
                 .stderr(pty.slave())
@@ -338,7 +344,8 @@ impl Fixture {
                 let mut line = String::new();
                 replies.read_line(&mut line).expect("read frame");
                 let got: Value = serde_json::from_str(&line).expect("frame");
-                let streamed = got["body"]["type"] == "turn" || got["body"]["type"] == "notice";
+                let kind = got["body"]["type"].as_str();
+                let streamed = matches!(kind, Some("turn" | "notice" | "report"));
                 if got["id"] == id && !streamed {
                     return got["body"].clone();
                 }
@@ -891,6 +898,8 @@ fn an_inbox_request_runs_only_an_inbox_line() {
     assert_eq!(fixture.read("turns.log"), "");
 }
 
+#[path = "serve_connect/display.rs"]
+mod display;
 #[path = "serve_connect/editing.rs"]
 mod editing;
 #[path = "serve_connect/hold.rs"]

@@ -5,8 +5,8 @@ use ralph_server::chat::serve_proto::{ThreadCmd, VERSION};
 #[test]
 fn answer_maps_hello_and_refusals() {
     assert!(matches!(
-        answer(&[Effect::Answer { proto: 10 }]),
-        ServerMsg::Hello { proto: 10 }
+        answer(&[Effect::Answer { proto: 11 }]),
+        ServerMsg::Hello { proto: 11 }
     ));
     assert!(matches!(
         answer(&[Effect::Answer { proto: 1 }]),
@@ -115,6 +115,9 @@ fn classify_routes_cancel_and_status_to_a_session_key() {
     );
     assert!(!closes_on_error(&Action::Cancel(None)));
     assert!(!closes_on_error(&Action::Status(None)));
+    let bar = classify(true, Ok(ClientMsg::Bar { thread: None }));
+    assert_eq!(bar, Action::Bar(None));
+    assert!(!closes_on_error(&bar));
 }
 
 #[test]

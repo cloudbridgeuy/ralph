@@ -134,6 +134,7 @@ impl RemoteSession {
                 }
                 Step::Prefill(_)
                 | Step::Hold(_)
+                | Step::Report(_)
                 | Step::Unanswered
                 | Step::Question(_)
                 | Step::Edit(_)

@@ -1,3 +1,4 @@
+use super::bar::RemoteBar;
 use crate::chat::prompt::mode_for;
 use ralph_core::chat_status::mode_label;
 use reedline::{DefaultPrompt, InputPrefixDisplay, Prompt, PromptEditMode, PromptHistorySearch};
@@ -6,6 +7,7 @@ use std::borrow::Cow;
 pub(super) struct ConnectPrompt {
     stock: DefaultPrompt,
     prefixes: bool,
+    bar: Option<RemoteBar>,
 }
 
 impl ConnectPrompt {
@@ -13,7 +15,19 @@ impl ConnectPrompt {
         Self {
             stock: DefaultPrompt::default(),
             prefixes,
+            bar: None,
         }
+    }
+
+    pub(super) fn with_bar(self, bar: RemoteBar) -> Self {
+        Self {
+            bar: Some(bar),
+            ..self
+        }
+    }
+
+    fn bar_line(&self) -> Option<String> {
+        self.bar.as_ref().and_then(RemoteBar::line)
     }
 }
 
@@ -21,6 +35,8 @@ impl Prompt for ConnectPrompt {
     fn input_prefix_display(&self) -> InputPrefixDisplay {
         if self.prefixes {
             InputPrefixDisplay::Visible
+        } else if self.bar_line().is_some() {
+            InputPrefixDisplay::HideIndicators
         } else {
             InputPrefixDisplay::HideLeftAndIndicators
         }
@@ -31,11 +47,15 @@ impl Prompt for ConnectPrompt {
     }
 
     fn render_prompt_left(&self) -> Cow<'_, str> {
-        self.stock.render_prompt_left()
+        self.bar_line()
+            .map_or_else(|| self.stock.render_prompt_left(), Cow::Owned)
     }
 
     fn render_prompt_right(&self) -> Cow<'_, str> {
-        self.stock.render_prompt_right()
+        match self.bar_line() {
+            Some(_) => Cow::Borrowed(""),
+            None => self.stock.render_prompt_right(),
+        }
     }
 
     fn render_prompt_indicator(&self, mode: PromptEditMode) -> Cow<'_, str> {

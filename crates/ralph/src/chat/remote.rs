@@ -63,6 +63,7 @@ enum Step {
     Unanswered,
     Failed(String),
     Push(Push),
+    Report(Report),
     ChatAsk(BlockedContent),
     Question(String),
     Edit(PathBuf),
@@ -95,6 +96,13 @@ fn on_frame(msg: ServerMsg) -> Step {
             content: Some(content),
             ..
         } if worker == CHAT_TARGET => Step::ChatAsk(content),
+        ServerMsg::Report { report } => match local_report(&report) {
+            Some(report) => Step::Report(report),
+            None => Step::Push(Push {
+                line: strip_controls(&format!("{}: {}", report.worker, report.text)).to_string(),
+                needs_user: None,
+            }),
+        },
         _ => read_push(&msg).map_or(Step::Ignored, Step::Push),
     }
 }
@@ -119,17 +127,17 @@ fn remote_event(event: TurnEvent, stdout_is_tty: bool) -> TurnEvent {
     }
 }
 
+fn local_report(wire: &WireReport) -> Option<Report> {
+    Some(Report {
+        from: Sender::parse(&wire.worker).ok()?,
+        at: DateTime::parse_from_rfc3339(&wire.at).ok()?.to_utc(),
+        status: ReportKind::parse(&wire.status)?,
+        text: strip_controls(&wire.text).to_string(),
+    })
+}
+
 fn needing_user(wire: &WireReport) -> Option<Report> {
-    let status = ReportKind::parse(&wire.status)?;
-    match status.attention() {
-        Attention::NeedsUser => Some(Report {
-            from: Sender::parse(&wire.worker).ok()?,
-            at: DateTime::parse_from_rfc3339(&wire.at).ok()?.to_utc(),
-            status,
-            text: wire.text.clone(),
-        }),
-        Attention::Informs => None,
-    }
+    local_report(wire).filter(|report| report.status.attention() == Attention::NeedsUser)
 }
 
 fn read_push(msg: &ServerMsg) -> Option<Push> {
@@ -566,6 +574,7 @@ impl RemoteSession {
                 blocked,
                 turns,
                 stage,
+                ..
             } => {
                 self.turns.set(turns);
                 let label = attached.as_ref().map(ToString::to_string);
@@ -649,6 +658,7 @@ impl RemoteSession {
                 Step::Unanswered => self.unanswered.set(true),
                 Step::Failed(message) => return Err(Refused(message).into()),
                 Step::Push(push) => show(&self.alert, push),
+                Step::Report(report) => inbox::show(self, &report),
                 Step::ChatAsk(content) => {
                     let tripped_before = cancel.is_cancelled();
                     self.answer_chat_ask(&content);
@@ -891,10 +901,13 @@ fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<
     }
 }
 
-fn arrive(remote: &RemoteSession) -> Result<Flow, Box<dyn Error>> {
+fn arrive(remote: &RemoteSession, recap: bool) -> Result<Flow, Box<dyn Error>> {
     let flow = settle(remote.status_line().map(print_or_exit))?;
     if flow != Flow::Continue {
         return Ok(flow);
+    }
+    if recap {
+        warn_if_err(editor::recap(remote), "Skipped the recap");
     }
     remote.report(&remote.first_catch_up(signal::is_terminated));
     watch::watch(remote, None)
@@ -916,7 +929,7 @@ pub(super) fn run(
         Dialed::Terminated => return Ok(Departure::Restart),
     };
     let remote = RemoteSession::greeted(socket, wire, Box::new(sink), alert, editor);
-    if let Some(departure) = arrive(&remote)?.departure() {
+    if let Some(departure) = arrive(&remote, setup.recap)?.departure() {
         remote.end_session();
         return Ok(departure);
     }
@@ -948,6 +961,7 @@ fn converse_until_exit(
     Ok(Departure::Restart)
 }
 
+mod bar;
 mod catch_up;
 mod cell;
 mod close;

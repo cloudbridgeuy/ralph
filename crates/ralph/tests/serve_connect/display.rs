@@ -1,0 +1,136 @@
+use super::editing::SETTLE;
+use super::hold::sigint;
+use super::*;
+
+const NAMED: &str = "[chat]\nname = \"BARNAME\"\n";
+const XTERM: &str = "xterm-256color";
+
+fn bars(screen: &str) -> Vec<&str> {
+    screen
+        .lines()
+        .filter(|line| line.contains("BARNAME"))
+        .collect()
+}
+
+#[test]
+fn the_bar_shows_the_session_cost_after_a_turn() {
+    let fixture = Fixture::start_with(NAMED);
+    let (_child, pty) = fixture.attach_as(XTERM);
+    fixture.shows(&pty, "BARNAME");
+    sleep(SETTLE);
+    let screen = fixture.screen(&pty.output);
+    assert!(
+        bars(&screen).iter().all(|bar| !bar.contains('$')),
+        "{screen}"
+    );
+    fixture.enter(&pty, "COSTLY", "$0.25");
+}
+
+#[test]
+fn the_bar_follows_a_thread_switch() {
+    let fixture = Fixture::start_with(NAMED);
+    let (_child, pty) = fixture.attach_as(XTERM);
+    fixture.enter(&pty, "COSTLY", "$0.25");
+    fixture.enter(&pty, "/thread open side --new", "thread side is open");
+    fixture.enter(&pty, "/thread switch side", "attached to");
+    fixture.wait_for("the bar of the thread", |f| {
+        let screen = f.screen(&pty.output);
+        let bar = bars(&screen).pop()?;
+        (bar.contains("thread side") && !bar.contains("$0.25")).then_some(())
+    });
+    fixture.enter(&pty, "/thread main", "main");
+    fixture.wait_for("the bar of main", |f| {
+        let screen = f.screen(&pty.output);
+        let bar = bars(&screen).pop()?;
+        (bar.contains("$0.25") && !bar.contains("thread side")).then_some(())
+    });
+}
+
+#[test]
+fn a_bar_update_keeps_a_half_typed_draft() {
+    let fixture = Fixture::start_with(NAMED);
+    let (_child, pty) = fixture.attach_as(XTERM);
+    fixture.press(&pty, "half-");
+    fixture.frame(json!({"type": "send", "thread": null, "text": "COSTLY"}));
+    fixture.shows(&pty, "$0.25");
+    fixture.enter(&pty, "typed", REPLY);
+    assert!(fixture.read("turns.log").contains("half-typed"));
+}
+
+#[test]
+fn an_inbox_report_shows_its_header_and_markdown() {
+    let fixture = Fixture::start();
+    fixture.report(&fixture.store(), "w1", "see **bold-zq**");
+    let (_child, pty) = fixture.attach_as(XTERM);
+    let from = pty.output.lock().expect("output").len();
+    fixture.enter(&pty, "/inbox", REPLY);
+    let screen = fixture.screen_from(&pty.output, from);
+    assert!(screen.contains("see bold-zq"), "{screen}");
+    assert!(screen.contains("│ ● worker w1 · done │"), "{screen}");
+}
+
+#[test]
+fn a_flag_value_only_from_the_environment_is_accepted() {
+    let fixture = Fixture::start();
+    let names = ["RALPH_WRAP_WIDTH", "RALPH_CHAT_STORE", "RALPH_CHAT_SKILLS"];
+    let (_child, pty) = fixture.attach_with(Pty::open(), &[], &names.map(|name| (name, "60")));
+    fixture.enter(&pty, "hello", REPLY);
+}
+
+#[test]
+fn the_start_recap_prints_once_unless_skipped() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("recap-zq", REPLY)]);
+    let screen = fixture.client(&[("next", REPLY)]);
+    assert_eq!(screen.matches("  you: recap-zq").count(), 1, "{screen}");
+    let (_child, pty) = fixture.attach_with(Pty::open(), &["--skip-summary"], &[("TERM", XTERM)]);
+    let screen = fixture.screen(&pty.output);
+    assert!(!screen.contains("  you: "), "{screen}");
+    assert_eq!(fixture.read("turns.log").lines().count(), 2);
+}
+
+fn stop_watching(fixture: &Fixture, client: &Reaped, pty: &Pty) {
+    sigint(client);
+    fixture.shows(pty, "stopped watching, the turn goes on");
+}
+
+#[test]
+fn the_bar_polls_do_not_repeat_a_held_chat_ask() {
+    let fixture = Fixture::start();
+    let ask = fixture.frame(json!({"type": "send", "thread": null, "text": "ASKTURN"}));
+    assert_eq!(ask["worker"], "@chat", "{ask}");
+    let (child, pty) = fixture.attach_as(XTERM);
+    fixture.shows(&pty, "Allow?");
+    pty.keys().write_all(b"x\r").expect("no answer");
+    stop_watching(&fixture, &child, &pty);
+    for polled in 1..=3 {
+        fixture.report(&fixture.store(), &format!("w{polled}"), "done");
+        fixture.shows(&pty, &format!("📬 {polled} unread"));
+    }
+    let screen = fixture.screen(&pty.output);
+    assert_eq!(screen.matches("@chat blocked:").count(), 2, "{screen}");
+}
+
+#[test]
+fn the_idle_bar_and_a_watched_turn_share_a_connection() {
+    let fixture = Fixture::start();
+    let (_sender, sending) = fixture.attach_as(XTERM);
+    fixture.enter(&sending, "HOLDTURN", "HOLDTURN");
+    fixture.wait_for("the turn to start", |f| {
+        f.read("turns.log").contains("HOLDTURN").then_some(())
+    });
+    let (watcher, pty) = fixture.attach_as(XTERM);
+    fixture.shows(&pty, "watching main: HOLDTURN");
+    stop_watching(&fixture, &watcher, &pty);
+    fixture.report(&fixture.store(), "w1", "done");
+    fixture.shows(&pty, "📬 1 unread");
+    fixture.enter(&pty, "/thread main", "watching main: HOLDTURN");
+    fs::write(fixture.root().join("release"), "").expect("release");
+    fixture.shows(&pty, REPLY);
+    fixture.wait_for("the idle prompt", |_| pty.prompts().then_some(()));
+    fixture.report(&fixture.store(), "w2", "done");
+    fixture.shows(&pty, "📬 2 unread");
+    let screen = fixture.screen(&pty.output);
+    assert_eq!(screen.matches(REPLY).count(), 1, "{screen}");
+    assert_eq!(fixture.read("turns.log").lines().count(), 1);
+}

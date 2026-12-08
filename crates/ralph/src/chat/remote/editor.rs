@@ -1,10 +1,14 @@
+use super::bar::RemoteBar;
 use super::hold::fill_prompt;
+use super::idle::{self, lock};
 use super::local::{colored, served_store};
 use super::prompt::ConnectPrompt;
-use super::{idle, RemoteSession};
+use super::RemoteSession;
 use crate::chat::editor::{
     build_editor, connect_edit_mode, edit_draft, history, ChatCompleter, OPEN_EDITOR, STASH_DRAFT,
 };
+use crate::chat::prompt::screen_columns;
+use crate::chat::recap::print_recap;
 use crate::chat::sent::SentStyle;
 use crate::chat::suggestion::SuggestionHighlighter;
 use crate::chat::PROMPT_ROWS;
@@ -14,10 +18,12 @@ use crate::input_theme::{suggestion_color, to_reedline};
 use crate::theme_slots::ResolveColors;
 use crate::warn::print_above_prompt;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
+use ralph_core::chat_recap::live_count;
 use ralph_core::chat_status::{schedule_states, watch_states, worker_states, Status};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::watch_store::WATCHES_DIR;
 use ralph_core::worker::ATTACHMENTS_DIR;
+use ralph_server::chat::memory::Store;
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::schedule_store::scheduled_tasks;
 use ralph_server::warn::{notice, warn, warn_if_err, warn_once};
@@ -31,9 +37,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
+use std::time::Instant;
 
 pub(in crate::chat) struct PromptSetup {
     pub(in crate::chat) prefixes: bool,
+    pub(in crate::chat) recap: bool,
     pub(in crate::chat) wrap_cap: Option<usize>,
 }
 
@@ -72,6 +80,22 @@ fn completer(store: Option<PathBuf>) -> ChatCompleter {
     }
 }
 
+fn sent_style(theme: &ThemeConfig, color: bool) -> SentStyle {
+    SentStyle::new(color.then(|| to_reedline(theme.ui().ask_header)))
+}
+
+pub(super) fn recap(remote: &RemoteSession) -> Result<(), Box<dyn Error>> {
+    let theme = ThemeConfig::from_config_and_env();
+    let dir = store_dir(remote)?;
+    Ok(print_recap(
+        &Store::new(dir.clone()),
+        live_count(&running_workers(&dir)),
+        sent_style(&theme, colored(remote.stdout_is_tty)),
+        screen_columns(),
+        &mut io::stdout(),
+    )?)
+}
+
 fn store_dir(remote: &RemoteSession) -> Result<PathBuf, Box<dyn Error>> {
     let store = served_store(remote)?.ok_or("the client is stopping")?;
     if !store.is_dir() {
@@ -91,14 +115,14 @@ impl<'a> PromptEditor<'a> {
         mode_warning.iter().for_each(warn);
         let color = colored(remote.stdout_is_tty);
         let theme = ThemeConfig::from_config_and_env();
-        let sent = SentStyle::new(color.then(|| to_reedline(theme.ui().ask_header)));
+        let sent = sent_style(&theme, color);
         let highlighter = suggestion_color(&config.theme.input.resolve().0, color)
             .map(|shade| SuggestionHighlighter::new(SuggestionCell::default(), shade, sent));
         let printer = ExternalPrinter::new(PROMPT_ROWS);
         let above = printer.sender();
         let wire = Arc::clone(&remote.stream);
         let (socket, alert) = (remote.socket.clone(), remote.alert);
-        let line = build_editor(
+        let mut line = build_editor(
             FileBackedHistory::default(),
             connect_edit_mode(mode),
             highlighter,
@@ -111,12 +135,19 @@ impl<'a> PromptEditor<'a> {
                 .map(|cap| u16::try_from(cap).unwrap_or(u16::MAX)),
         )
         .with_break_signal(Arc::clone(break_flag))
-        .with_external_printer(printer)
-        .with_idle_callback(Box::new(move || idle::listen(&wire, &socket, &alert)));
+        .with_external_printer(printer);
+        let repaint = line.repaint_signal();
+        let line = line.with_idle_callback(Box::new(move || {
+            let before = lock(&wire).bar().cloned();
+            idle::listen(&wire, &socket, &alert);
+            if lock(&wire).bar() != before.as_ref() {
+                repaint.request_repaint();
+            }
+        }));
         let mut prompt = Self {
             remote,
             line,
-            prompt: ConnectPrompt::new(setup.prefixes),
+            prompt: ConnectPrompt::new(setup.prefixes).with_bar(RemoteBar::new(remote)),
             above,
             thread: None,
             store: None,
@@ -148,6 +179,9 @@ impl<'a> PromptEditor<'a> {
         if *self.remote.attached.borrow() != self.thread {
             self.open_store();
         }
+        lock(&self.remote.stream)
+            .live
+            .watch(self.thread.clone(), Instant::now());
         fill_prompt(&mut self.line, self.remote.prefill.take().as_deref());
         if std::mem::take(&mut self.submitted) {
             self.remote.stash.restore(&mut self.line);

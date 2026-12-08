@@ -51,7 +51,7 @@ pub struct BarContext<'a> {
     pub identity: Arc<Mutex<IterationMetadata>>,
 }
 
-fn model_alias(model_args: &[String]) -> Option<String> {
+pub(crate) fn model_alias(model_args: &[String]) -> Option<String> {
     model_args
         .windows(2)
         .find(|pair| pair[0] == "--model")
@@ -83,7 +83,11 @@ impl StatusBar {
             resolved: locked(&self.identity).model.clone(),
             ..self.context.clone()
         };
-        let spans = bar(status, &context, width, self.separator);
+        self.line_for(status, &context, width)
+    }
+
+    pub fn line_for(&self, status: &Status, context: &Context, width: usize) -> String {
+        let spans = bar(status, context, width, self.separator);
         format!("{}\n", render_spans(&self.colors, &spans, self.color))
     }
 }

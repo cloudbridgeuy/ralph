@@ -28,7 +28,7 @@ pub(crate) mod send_it;
 mod sent;
 pub(crate) mod session;
 mod stash;
-mod statusbar;
+pub(crate) mod statusbar;
 mod suggestion;
 mod switch;
 mod term_loop;
@@ -208,6 +208,7 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
     cap_wrap_width(wrap_cap);
     let setup = remote::PromptSetup {
         prefixes: chat.prompt_prefixes,
+        recap: chat.resume_summary && !args.skip_summary,
         wrap_cap,
     };
     resumer.leave(remote::run(

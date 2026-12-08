@@ -60,6 +60,7 @@ pub(super) enum Action {
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
+    Bar(Option<ThreadRef>),
     Store(Option<ThreadRef>),
     Standing,
     Stage {
@@ -214,7 +215,7 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::Status(thread) => {
+            Action::Status(thread) | Action::Bar(thread) => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                     Ok(key) => status(host, &key),
                     Err(message) => ServerMsg::Error { message },
@@ -618,6 +619,7 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Inbox { .. }
             | Action::Cancel(_)
             | Action::Status(_)
+            | Action::Bar(_)
             | Action::Store(_)
             | Action::Standing
             | Action::Stage { .. }
@@ -712,6 +714,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
         Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
+        Ok(ClientMsg::Bar { thread }) => Action::Bar(thread),
         Ok(ClientMsg::Store { thread }) => Action::Store(thread),
         Ok(ClientMsg::Standing) => Action::Standing,
         Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },

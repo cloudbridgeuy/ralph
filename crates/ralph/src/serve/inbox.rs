@@ -13,8 +13,7 @@ use ralph_core::inbox::{unread_turn, Selection, UnreadTurn};
 use ralph_core::worker::Report;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::send_it::Screen;
-use ralph_server::chat::serve_proto::ServerMsg;
-use ralph_server::chat::session::Session;
+use ralph_server::chat::serve_proto::{ServerMsg, WireReport};
 use std::collections::BTreeSet;
 use std::io;
 use std::sync::Arc;
@@ -27,16 +26,17 @@ pub(super) struct Taken {
 }
 
 pub(super) fn take_reports(
-    session: &Session,
+    open: &OpenSession,
     selection: Selection,
 ) -> io::Result<Result<Taken, String>> {
-    let reports = session.core.drain(selection)?;
+    let reports = open.session.core.drain(selection)?;
     Ok(unread_turn(selection, &reports).map(|unread| {
         for report in &reports {
-            let line = format!("{}: {}", report.from, report.text);
-            session
-                .send_it
-                .show(line.chars().take(SHOWN_CHARS).collect::<String>());
+            let report = WireReport {
+                text: report.text.chars().take(SHOWN_CHARS).collect(),
+                ..report.clone().into()
+            };
+            open.sink.send(&ServerMsg::Report { report });
         }
         Taken { reports, unread }
     }))
@@ -73,7 +73,7 @@ pub(super) fn read_selection(
     cancel: &CancelToken,
     wire: &mut Wire,
 ) -> Result<ServerMsg, String> {
-    let taken = take_reports(&open.session, selection).map_err(|e| e.to_string())?;
+    let taken = take_reports(open, selection).map_err(|e| e.to_string())?;
     open.session.refresh();
     let unread = match taken {
         Ok(taken) => taken.unread,
