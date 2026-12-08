@@ -92,12 +92,11 @@ pub fn slug_owner_conflict<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::Owner;
 
     fn state(kind: HarnessId) -> CloseState {
         CloseState {
             id: "A".into(),
-            owner: Owner::Missing,
+            running: false,
             dirty_worktree: Some(false),
             base: "main".into(),
             unmerged_commits: Some(0),

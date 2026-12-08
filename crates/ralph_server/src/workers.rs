@@ -15,11 +15,10 @@ use ralph_core::worker::{
     close_clear_paths, close_handoff, close_remove_paths, delivery_line, describe, gone_path,
     interrupt_reply, legacy_base_unset_warning, lost_marker_name, opencode_close_handoff,
     parse_interrupt_result, prompt_entry_name, reply_event, resolve_worktree_dir, sent_path,
-    session_name, session_owner, stop_step, tagged_sessions, uptake, via_permission,
-    worktree_for_branch, worktree_path, ActivityMark, Base, CloseStep, ExitMark, Feature, Handoff,
-    HandoffFiles, HarnessId, InterruptOutcome, Owner, Probe, ReplyFacts, Scope, Support, Sweep,
-    TaggedSession, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT, OPENCODE_OWNER_DIR, REPLY_CONFIRM,
-    SESSION_FORMAT, WORKTREE_DIR_ENV,
+    stop_step, uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base,
+    CloseStep, ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Probe,
+    ReplyFacts, Scope, Support, Sweep, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT,
+    OPENCODE_OWNER_DIR, REPLY_CONFIRM, WORKTREE_DIR_ENV,
 };
 use std::collections::HashSet;
 use std::fs;
@@ -418,28 +417,6 @@ impl Workers {
             }
         }
     }
-
-    fn owner(&self, project: &str, id: &str) -> Owner {
-        if self.headless_files(id).is_some() {
-            return Owner::Mine(TaggedSession {
-                name: session_name(project, id),
-                store: self.store_dir.to_string_lossy().into_owned(),
-                id: id.to_string(),
-            });
-        }
-        let sessions: Vec<TaggedSession> = tagged_sessions(&tmux_listing())
-            .into_iter()
-            .map(|mut session| {
-                if !session.store.is_empty() {
-                    session.store = canonical_store(PathBuf::from(&session.store))
-                        .to_string_lossy()
-                        .into_owned();
-                }
-                session
-            })
-            .collect();
-        session_owner(&sessions, &self.store_dir.to_string_lossy(), project, id)
-    }
 }
 
 pub fn canonical_store(path: PathBuf) -> PathBuf {
@@ -456,18 +433,6 @@ pub fn usage_store(store: &Path) -> String {
 
 pub fn opencode_active() -> Option<HashSet<String>> {
     running_opencode_sessions()
-}
-
-pub fn tmux_listing() -> String {
-    tool_command("tmux")
-        .args(["list-sessions", "-F", SESSION_FORMAT])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        .unwrap_or_default()
 }
 
 fn lost_marker(entry: &Path) -> Option<PathBuf> {
@@ -782,11 +747,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let workers = workers_in(dir.path());
         assert!(!workers.opencode_http("A"));
-        assert_eq!(workers.owner("p", "A"), Owner::Missing);
+        assert!(workers.headless_files("A").is_none());
         write_file(&HandoffFiles::opencode(dir.path(), "A").owner, "").unwrap();
         write_file(&HandoffFiles::opencode(dir.path(), "B").session, "{}").unwrap();
         assert!(workers.opencode_http("A") && workers.opencode_http("B"));
-        assert!(matches!(workers.owner("p", "A"), Owner::Mine(_)));
+        assert_eq!(
+            workers.headless_files("A").map(|(kind, _)| kind),
+            Some(HarnessId::Opencode)
+        );
     }
 
     #[test]

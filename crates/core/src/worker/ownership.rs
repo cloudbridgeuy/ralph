@@ -3,7 +3,7 @@ use super::{
     HarnessId,
 };
 use crate::worker_stall::auto_continued_path;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 pub const FALLBACK_BASE_BRANCH: &str = "main";
 const ORIGIN_PREFIX: &str = "refs/remotes/origin/";
@@ -68,84 +68,10 @@ pub fn project_slug(repo: &Path) -> String {
     }
 }
 
-pub fn session_name(project: &str, id: &str) -> String {
-    format!("ralph-{project}-{id}")
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaggedSession {
-    pub name: String,
-    pub store: String,
-    pub id: String,
-}
-
-pub fn tagged_sessions(listing: &str) -> Vec<TaggedSession> {
-    listing
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split('\t').map(str::trim);
-            let name = fields.next().filter(|name| !name.is_empty())?;
-            Some(TaggedSession {
-                name: name.to_string(),
-                store: fields.next().unwrap_or_default().to_string(),
-                id: fields.next().unwrap_or_default().to_string(),
-            })
-        })
-        .collect()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Owner {
-    Missing,
-    Mine(TaggedSession),
-    Foreign(TaggedSession),
-}
-
-fn normalized(path: &str) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in Path::new(path).components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push(component);
-                }
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-pub fn same_store(tag: &str, store: &str) -> bool {
-    !tag.trim().is_empty()
-        && !store.trim().is_empty()
-        && normalized(tag.trim()) == normalized(store.trim())
-}
-
-pub fn session_owner(sessions: &[TaggedSession], store: &str, project: &str, id: &str) -> Owner {
-    let names = [session_name(project, id), format!("ralph-{id}")];
-    let found: Vec<&TaggedSession> = sessions
-        .iter()
-        .filter(|session| {
-            names.contains(&session.name) || (session.id == id && same_store(&session.store, store))
-        })
-        .collect();
-    match found
-        .iter()
-        .find(|session| !same_store(&session.store, store))
-    {
-        Some(foreign) => Owner::Foreign((*foreign).clone()),
-        None => found
-            .first()
-            .map_or(Owner::Missing, |mine| Owner::Mine((*mine).clone())),
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloseState {
     pub id: String,
-    pub owner: Owner,
+    pub running: bool,
     pub dirty_worktree: Option<bool>,
     pub base: String,
     pub unmerged_commits: Option<usize>,
@@ -202,21 +128,14 @@ pub fn stop_step(kind: HarnessId) -> Option<CloseStep> {
 
 pub fn close_plan(state: &CloseState, abandon: bool) -> Result<Vec<CloseStep>, String> {
     let id = &state.id;
-    if let Owner::Foreign(session) = &state.owner {
-        return Err(format!(
-            "Worker {id} belongs to another chat (store {}). Not closing it.",
-            session.store
-        ));
-    }
-    let nothing_left = state.owner == Owner::Missing
-        && state.dirty_worktree.is_none()
-        && state.unmerged_commits.is_none();
+    let nothing_left =
+        !state.running && state.dirty_worktree.is_none() && state.unmerged_commits.is_none();
     if nothing_left && state.markers {
         return Ok(vec![CloseStep::ClearMarkers]);
     }
     if nothing_left {
         return Err(format!(
-            "Worker {id} has no tmux session, worktree or branch to close."
+            "Worker {id} has no process, worktree or branch to close."
         ));
     }
     if !abandon {
@@ -294,93 +213,10 @@ mod tests {
         assert_eq!(project_slug(Path::new("/")), "repo");
     }
 
-    #[test]
-    fn session_names_differ_per_project_for_the_same_id() {
-        assert_eq!(session_name("ralph", "GUZ-1"), "ralph-ralph-GUZ-1");
-        assert_ne!(
-            session_name("ralph", "GUZ-1"),
-            session_name("mcptools", "GUZ-1")
-        );
-    }
-
-    fn tagged(name: &str, store: &str) -> TaggedSession {
-        TaggedSession {
-            name: name.into(),
-            store: store.into(),
-            id: "A".into(),
-        }
-    }
-
-    #[test]
-    fn tagged_sessions_read_name_store_and_id() {
-        let sessions = tagged_sessions("ralph-p-A\t/s\tA\nmain\n\n");
-        assert_eq!(
-            sessions,
-            vec![
-                TaggedSession {
-                    name: "ralph-p-A".into(),
-                    store: "/s".into(),
-                    id: "A".into()
-                },
-                TaggedSession {
-                    name: "main".into(),
-                    store: "".into(),
-                    id: "".into()
-                }
-            ]
-        );
-    }
-
-    #[test]
-    fn session_owner_compares_the_store_tag() {
-        let mine = tagged("ralph-p-A", "/s");
-        assert_eq!(
-            session_owner(std::slice::from_ref(&mine), "/s", "p", "A"),
-            Owner::Mine(mine)
-        );
-        assert_eq!(
-            session_owner(&[tagged("ralph-p-A", "/other")], "/s", "p", "A"),
-            Owner::Foreign(tagged("ralph-p-A", "/other"))
-        );
-        assert_eq!(
-            session_owner(&[tagged("ralph-A", "/other")], "/s", "p", "A"),
-            Owner::Foreign(tagged("ralph-A", "/other"))
-        );
-        assert_eq!(
-            session_owner(&[tagged("ralph-q-A", "/other")], "/s", "p", "A"),
-            Owner::Missing
-        );
-        assert_eq!(
-            session_owner(&[tagged("ralph-p-A", "")], "/s", "p", "A"),
-            Owner::Foreign(tagged("ralph-p-A", ""))
-        );
-    }
-
-    #[test]
-    fn session_owner_finds_a_session_tagged_with_this_store_and_id_under_another_name() {
-        let mine = tagged("ralph-q-A", "/s");
-        assert_eq!(
-            session_owner(std::slice::from_ref(&mine), "/s", "p", "A"),
-            Owner::Mine(mine)
-        );
-    }
-
-    #[test]
-    fn session_owner_ignores_a_same_id_tag_from_another_store() {
-        assert_eq!(
-            session_owner(&[tagged("ralph-q-A", "/other")], "/s", "p", "A"),
-            Owner::Missing
-        );
-        assert_eq!(
-            session_owner(&[tagged("ralph-q-B", "/s")], "/s", "p", "B"),
-            Owner::Missing
-        );
-    }
-
-    fn close_state(owner: Owner) -> CloseState {
+    fn close_state(running: bool) -> CloseState {
         CloseState {
             id: "A".into(),
-            owner,
+            running,
             dirty_worktree: Some(false),
             base: "main".into(),
             unmerged_commits: Some(0),
@@ -392,7 +228,7 @@ mod tests {
 
     #[test]
     fn close_plan_runs_every_step_in_order_for_a_merged_opencode_worker() {
-        let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
+        let mut state = close_state(true);
         state.opencode = true;
         assert_eq!(
             close_plan(&state, false),
@@ -411,7 +247,7 @@ mod tests {
 
     #[test]
     fn agy_close_terminates_only_the_agy_worker() {
-        let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
+        let mut state = close_state(true);
         state.kind = HarnessId::Agy;
         let Ok(steps) = close_plan(&state, false) else {
             panic!("agy close plan failed")
@@ -422,7 +258,7 @@ mod tests {
 
     #[test]
     fn close_plan_terminates_a_cursor_worker() {
-        let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
+        let mut state = close_state(true);
         state.kind = HarnessId::Cursor;
         let steps = close_plan(&state, false).unwrap();
         assert_eq!(steps[0], CloseStep::TerminateCursor);
@@ -430,7 +266,7 @@ mod tests {
 
     #[test]
     fn close_plan_terminates_a_codex_worker() {
-        let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
+        let mut state = close_state(true);
         state.kind = HarnessId::Codex;
         let steps = close_plan(&state, false).unwrap();
         assert_eq!(steps[0], CloseStep::TerminateCodex);
@@ -438,7 +274,7 @@ mod tests {
 
     #[test]
     fn close_plan_terminates_a_claude_worker() {
-        let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
+        let mut state = close_state(true);
         state.kind = HarnessId::Claude;
         let steps = close_plan(&state, false).unwrap();
         assert_eq!(steps[0], CloseStep::TerminateClaude);
@@ -464,7 +300,7 @@ mod tests {
 
     #[test]
     fn closing_a_dead_worker_stops_no_process() {
-        let mut state = close_state(Owner::Missing);
+        let mut state = close_state(false);
         state.kind = close_kind(LiveHarness::default());
         let steps = close_plan(&state, false).unwrap();
         assert!(matches!(steps[0], CloseStep::RemoveWorktree { .. }));
@@ -507,7 +343,7 @@ mod tests {
 
     #[test]
     fn closing_a_claude_record_runs_the_headless_shutdown() {
-        let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
+        let mut state = close_state(true);
         state.kind = serde_json::from_str("\"claude\"").unwrap();
         let steps = close_plan(&state, false).unwrap();
         assert_eq!(steps[0], CloseStep::TerminateClaude);
@@ -516,7 +352,7 @@ mod tests {
     #[test]
     fn opencode_close_ends_only_its_session_without_stopping_the_shared_server() {
         for opencode in [false, true] {
-            let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
+            let mut state = close_state(true);
             state.kind = HarnessId::Opencode;
             state.opencode = opencode;
             assert_eq!(
@@ -537,7 +373,7 @@ mod tests {
 
     #[test]
     fn opencode_close_without_an_owner_removes_the_session_before_the_worktree() {
-        let mut state = close_state(Owner::Missing);
+        let mut state = close_state(false);
         state.kind = HarnessId::Opencode;
         state.opencode = true;
         assert_eq!(
@@ -557,7 +393,7 @@ mod tests {
 
     #[test]
     fn cursor_close_preserves_legacy_opencode_session_cleanup() {
-        let mut state = close_state(Owner::Mine(tagged("ralph-p-A", "/s")));
+        let mut state = close_state(true);
         state.kind = HarnessId::Cursor;
         state.opencode = true;
         assert_eq!(
@@ -578,7 +414,7 @@ mod tests {
 
     #[test]
     fn close_plan_skips_what_is_already_gone() {
-        let mut state = close_state(Owner::Missing);
+        let mut state = close_state(false);
         state.dirty_worktree = None;
         assert_eq!(
             close_plan(&state, false),
@@ -590,6 +426,16 @@ mod tests {
         );
         state.unmerged_commits = None;
         assert!(close_plan(&state, true).is_err());
+    }
+
+    #[test]
+    fn the_nothing_left_refusal_does_not_name_tmux() {
+        let mut state = close_state(false);
+        (state.dirty_worktree, state.unmerged_commits) = (None, None);
+        assert_eq!(
+            close_plan(&state, false).unwrap_err(),
+            "Worker A has no process, worktree or branch to close."
+        );
     }
 
     #[test]
@@ -608,7 +454,7 @@ mod tests {
 
     #[test]
     fn close_plan_clears_markers_when_nothing_else_is_left() {
-        let mut state = close_state(Owner::Missing);
+        let mut state = close_state(false);
         state.dirty_worktree = None;
         state.unmerged_commits = None;
         state.markers = true;
@@ -617,51 +463,27 @@ mod tests {
 
     #[test]
     fn close_plan_markers_do_not_bypass_refusals() {
-        let mut foreign = close_state(Owner::Foreign(tagged("ralph-p-A", "/other")));
-        foreign.markers = true;
-        assert!(close_plan(&foreign, true).is_err());
-
-        let mut unmerged = close_state(Owner::Missing);
+        let mut unmerged = close_state(false);
         unmerged.unmerged_commits = Some(1);
         unmerged.markers = true;
         assert!(close_plan(&unmerged, false).is_err());
 
-        let mut dirty = close_state(Owner::Missing);
+        let mut dirty = close_state(false);
         dirty.dirty_worktree = Some(true);
         dirty.markers = true;
         assert!(close_plan(&dirty, false).is_err());
     }
 
     #[test]
-    fn close_plan_refuses_foreign_workers_even_with_abandon() {
-        let state = close_state(Owner::Foreign(tagged("ralph-p-A", "/other")));
-        let refusal = close_plan(&state, true).unwrap_err();
-        assert!(refusal.contains("another chat"), "{refusal}");
-    }
-
-    #[test]
-    fn same_store_ignores_lexical_differences() {
-        assert!(same_store("/x/chat", "/x/chat"));
-        assert!(same_store("/x/chat/", "/x/chat"));
-        assert!(same_store("/x//chat", "/x/chat"));
-        assert!(same_store("/x/./chat", "/x/chat"));
-        assert!(same_store("/x/a/../chat", "/x/chat"));
-        assert!(!same_store("/x/chat", "/x/other"));
-        assert!(!same_store("", "/x/chat"));
-        assert!(!same_store("/x/chat", " "));
-        assert!(!same_store("", ""));
-    }
-
-    #[test]
     fn close_plan_refuses_unmerged_or_dirty_work_unless_abandoned() {
-        let mut unmerged = close_state(Owner::Missing);
+        let mut unmerged = close_state(false);
         unmerged.unmerged_commits = Some(2);
         assert!(close_plan(&unmerged, false)
             .unwrap_err()
             .contains("2 commit(s) not in main"));
         assert!(close_plan(&unmerged, true).is_ok());
 
-        let mut dirty = close_state(Owner::Missing);
+        let mut dirty = close_state(false);
         dirty.dirty_worktree = Some(true);
         assert!(close_plan(&dirty, false)
             .unwrap_err()
@@ -764,7 +586,7 @@ mod tests {
 
     #[test]
     fn close_plan_names_the_base_branch_in_the_unmerged_refusal() {
-        let mut state = close_state(Owner::Missing);
+        let mut state = close_state(false);
         state.base = "develop".into();
         state.unmerged_commits = Some(1);
         assert!(close_plan(&state, false)
@@ -774,7 +596,7 @@ mod tests {
 
     #[test]
     fn close_plan_deletes_the_branch_when_its_commits_are_in_main() {
-        let state = close_state(Owner::Missing);
+        let state = close_state(false);
         assert_eq!(state.base, "main");
         assert_eq!(state.unmerged_commits, Some(0));
         assert!(close_plan(&state, false)
@@ -784,7 +606,7 @@ mod tests {
 
     #[test]
     fn close_plan_refuses_commits_not_in_main_unless_abandoned() {
-        let mut state = close_state(Owner::Missing);
+        let mut state = close_state(false);
         state.unmerged_commits = Some(3);
         let refusal = close_plan(&state, false).unwrap_err();
         assert!(refusal.contains("3 commit(s) not in main"), "{refusal}");
@@ -800,11 +622,7 @@ mod tests {
             lane_observations(false, Some(true), Some(3)),
             (Some(true), Some(3))
         );
-        let mut state = close_state(Owner::Mine(TaggedSession {
-            name: "p-A".into(),
-            store: "/s".into(),
-            id: "A".into(),
-        }));
+        let mut state = close_state(true);
         (state.dirty_worktree, state.unmerged_commits) =
             lane_observations(true, Some(true), Some(3));
         let steps = close_plan(&state, false).unwrap();
@@ -816,7 +634,7 @@ mod tests {
 
     #[test]
     fn close_plan_marks_an_abandoned_removal() {
-        let mut state = close_state(Owner::Missing);
+        let mut state = close_state(false);
         state.dirty_worktree = Some(true);
         assert!(close_plan(&state, true)
             .unwrap()
@@ -828,7 +646,7 @@ mod tests {
 
     #[test]
     fn close_plan_keeps_the_branch_flag_off_without_abandon() {
-        let state = close_state(Owner::Missing);
+        let state = close_state(false);
         assert!(close_plan(&state, false)
             .unwrap()
             .contains(&CloseStep::RemoveWorktree {

@@ -11,7 +11,7 @@ Worker hosting and chat-owned lifetimes are separate from the selected agent. Fo
 | Harness | Name | Hosting |
 | --- | --- | --- |
 | `Agy` | `agy` | One Google Antigravity ACP child per worker, owned by a separate chat host |
-| `ClaudeTmux` | `claude-tmux` | One tmux session per worker; new ones cannot be started |
+| `ClaudeTmux` | `claude-tmux` | Old tmux workers; ralph no longer starts, lists or stops them |
 | `Cursor` | `cursor` | One `agent -p` child per turn for `ask` and `yolo`; `agent acp` only resumes old ACP session records. Both owned by `CursorHost` |
 | `Opencode` | `opencode` | One session per worker on the chat's shared `opencode serve`, owned by `OpencodeHost` |
 | `Codex` | `codex` | One `codex app-server --listen stdio://` child per worker, owned by `CodexHost` (`crates/ralph_server/src/codex_worker.rs`) |

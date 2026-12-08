@@ -39,9 +39,9 @@ fn branch_diff(repo: &Path, range: &str) -> Option<Diff> {
 impl Workers {
     pub fn close(&self, id: &str, abandon: bool) -> io::Result<String> {
         let record = self.spawn_record(id);
-        let (repo, project) = locate_repo(record.as_ref())?;
+        let (repo, _) = locate_repo(record.as_ref())?;
         self.refuse_busy_headless(id, true)?;
-        let owner = self.owner(&project, id);
+        let running = self.headless_files(id).is_some();
         let config = AppConfig::load().map_err(|e| e.to_string());
         let lane = record.as_ref().and_then(|record| record.lane.as_deref());
         let (worktree, worktree_dir) = match lane {
@@ -95,7 +95,7 @@ impl Workers {
         let opencode = kind == HarnessId::Opencode || worktree.join(OPENCODE_CONFIG_FILE).exists();
         let state = CloseState {
             id: id.to_string(),
-            owner,
+            running,
             dirty_worktree,
             base: base.branch.clone(),
             unmerged_commits,

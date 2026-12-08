@@ -1,11 +1,8 @@
-/// What one spawn found and did before its harness failed to start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpawnFootprint {
     pub created_worktree: bool,
     pub created_branch: bool,
-    /// The harness still runs in the worktree (a tmux session or an owner file).
     pub harness_running: bool,
-    /// Commits on the branch past the commit it was created at; `None` when unknown.
     pub commits_past_base: Option<u64>,
 }
 
