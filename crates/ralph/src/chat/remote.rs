@@ -682,14 +682,13 @@ impl RemoteSession {
                     }
                 }
                 Step::Edit(path) => {
-                    let tripped_before = cancel.is_cancelled();
-                    let edited = open_in_editor(&self.editor, &path).map_err(|e| e.to_string());
-                    if !signal::is_terminated() {
+                    let ask = || open_in_editor(&self.editor, &path).map_err(|e| e.to_string());
+                    let edited = self.asking((request, cancel), &mut sent, ask);
+                    if let Some(edited) = edited.filter(|_| !signal::is_terminated()) {
                         self.write(&ClientMsg::Reply {
                             answer: AskReply::Edited(edited),
                         })?;
                     }
-                    sent = cancel_sent_after_question(sent, tripped_before, cancel.is_cancelled());
                 }
                 Step::Ignored => {}
             }

@@ -96,6 +96,10 @@ fn no_slot(Refused(refusal): &Refused) -> bool {
     refusal.ends_with(" is busy") || refusal == SHUTTING_DOWN
 }
 
+fn types_during(request: &ClientMsg) -> bool {
+    matches!(request, ClientMsg::Send { .. } | ClientMsg::Inbox { .. })
+}
+
 impl Desk {
     fn print(&self, reply: std::io::Result<ServerMsg>) {
         match reply {
@@ -284,6 +288,11 @@ impl Typing {
         })
     }
 
+    fn hold_lines_after(&self, waiting: usize) {
+        let mut queue = self.queue.borrow_mut();
+        queue.held |= queue.entries.len() > waiting || !queue.typed.is_empty();
+    }
+
     pub(super) fn give_back(&self, line: &str) {
         self.stopped.set(true);
         if self.queued.get() {
@@ -318,7 +327,7 @@ impl RemoteSession {
     }
 
     pub(super) fn type_during(&self, request: &ClientMsg, cancel: &CancelToken) {
-        if matches!(request, ClientMsg::Send { .. } | ClientMsg::Inbox { .. }) {
+        if types_during(request) {
             self.listen(cancel);
         }
     }
@@ -361,9 +370,16 @@ impl RemoteSession {
     ) -> Option<T> {
         let was_sent = *sent;
         let dropped = || cancel.is_cancelled() && !was_sent;
-        self.leave_line(cancel, dropped);
+        if types_during(request) {
+            self.leave_line(cancel, dropped);
+        } else {
+            let waiting = self.typing.queue.borrow().entries.len();
+            self.listen(cancel);
+            self.leave_line(cancel, dropped);
+            self.typing.hold_lines_after(waiting);
+        }
         let tripped_before = cancel.is_cancelled();
-        let answered = (!dropped()).then(question);
+        let answered = (!dropped() && !signal::is_terminated()).then(question);
         *sent = cancel_sent_after_question(*sent, tripped_before, cancel.is_cancelled());
         self.type_during(request, cancel);
         answered

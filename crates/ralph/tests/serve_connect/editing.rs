@@ -22,7 +22,7 @@ impl Fixture {
         });
     }
 
-    fn script(&self, name: &str, body: &str) {
+    pub(super) fn script(&self, name: &str, body: &str) {
         let path = self.root().join("bin").join(name);
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("script");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("script mode");

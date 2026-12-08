@@ -1,6 +1,8 @@
 use super::editing::SETTLE;
 use super::hold::sigint;
 use super::*;
+use ralph_core::schedule::Task;
+use ralph_server::schedule_store::ScheduleStore;
 use std::net::Shutdown;
 use std::os::unix::net::UnixListener;
 
@@ -123,7 +125,10 @@ impl Fixture {
 }
 
 fn typed_before(command: &str) -> (Fixture, Reaped, Pty) {
-    let mut fixture = Fixture::start();
+    let mut fixture = Fixture::start_with("[chat]\neditor = [\"edit-plan\"]\n");
+    let editor = "touch ../editing; read -r line; printf %s \"$line\" > ../edited";
+    fixture.script("edit-plan", editor);
+    fixture.plan("step");
     fixture.talk_in_a_thread();
     let (child, pty) = fixture.attach();
     if command == "/thread close" {
@@ -447,4 +452,193 @@ fn a_stopped_client_saves_the_queued_line() {
     let history = fixture.read("store/history.txt");
     assert!(history.ends_with("queued-zq\ndraft-zq\n"), "{history}");
     assert_eq!(fixture.turn_count(), 1);
+}
+
+impl Fixture {
+    fn propose(&self, id: &str) {
+        let task: Task = serde_json::from_value(json!({
+            "id": id, "kind": "command", "command": "true", "follow_up": null,
+            "at": "2099-01-01T00:00:00Z", "timeout_secs": null, "status": "proposed", "late": false
+        }))
+        .expect("task");
+        let store = ScheduleStore::new(self.store().join("schedule"));
+        store.save(&task).expect("save task");
+    }
+
+    fn plan(&self, step: &str) {
+        let dir = self.store().join("send-it");
+        fs::create_dir(&dir).expect("plan dir");
+        let criterion = "criterion = { kind = \"judge\", question = \"q\" }";
+        let plan = format!("goal = \"g\"\n[[steps]]\ndo = \"{step}\"\n{criterion}\n");
+        fs::write(dir.join("run.toml"), plan).expect("plan");
+    }
+
+    fn unsent_line(&self, pty: &Pty, line: &str) {
+        let turns = self.turn_count();
+        self.press(pty, "-kept");
+        sleep(SETTLE);
+        assert_eq!(self.turn_count(), turns, "{}", self.read("turns.log"));
+        self.enter(pty, "", REPLY);
+        self.turns_hold(&format!("{line}-kept"));
+        assert_eq!(self.turn_count(), turns + 1);
+    }
+
+    fn hold_then_type(&self, keys: &str, report: &str) -> (Reaped, Pty) {
+        let (child, pty) = self.attach();
+        self.enter(&pty, "/hold w1", "holding for w1");
+        self.type_keys(&pty, keys);
+        sleep(SETTLE);
+        self.report(&self.store(), "w1", report);
+        (child, pty)
+    }
+
+    fn run_typing(&self, step: &str, keys: &str) -> (Reaped, Pty) {
+        self.plan(step);
+        let (child, pty) = self.attach();
+        self.enter(&pty, "/send-it status", "to approve");
+        self.enter(&pty, "/send-it go", "step 1");
+        self.turns_hold("HOLDTURN");
+        self.type_keys(&pty, keys);
+        sleep(SETTLE);
+        (child, pty)
+    }
+
+    fn run_then_type(&self, step: &str, keys: &str) -> (Reaped, Pty) {
+        let run = self.run_typing(step, keys);
+        self.release();
+        run
+    }
+}
+
+#[test]
+fn a_line_typed_during_a_hold_does_not_answer_its_turn() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.hold_then_type("a\r", "ASKTURN");
+    fixture.asks(&pty, ALLOW);
+    assert_eq!(fixture.read("received.log"), "");
+    fixture.queue_line(&pty, "-zq", "queued 1");
+    fixture.shows(&pty, ALLOW);
+    fixture.deny(&pty);
+    fixture.unsent_line(&pty, "a-zq");
+}
+
+#[test]
+fn a_line_typed_during_a_hold_does_not_arm_a_schedule() {
+    let fixture = Fixture::start();
+    fixture.propose("p1");
+    let (_child, pty) = fixture.hold_then_type("y\r", "plain");
+    fixture.asks(&pty, "Arm it?");
+    let screen = fixture.screen(&pty.output);
+    assert!(!screen.contains("Armed p1"), "{screen}");
+}
+
+#[test]
+fn a_line_typed_during_a_run_does_not_answer_its_turn() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.run_then_type("HOLDTURN ASKTURN", "a\r");
+    fixture.asks(&pty, ALLOW);
+    assert_eq!(fixture.read("received.log"), "");
+    fixture.queue_line(&pty, "-zq", "queued 1");
+    fixture.shows(&pty, ALLOW);
+    fixture.deny(&pty);
+    fixture.shows(&pty, "send-it STOPPED");
+    fixture.unsent_line(&pty, "a-zq");
+}
+
+#[test]
+fn a_line_typed_during_a_run_does_not_arm_a_schedule() {
+    let fixture = Fixture::start();
+    fixture.propose("p1");
+    let (_child, pty) = fixture.run_then_type("HOLDTURN", "y\r");
+    fixture.asks(&pty, "Arm it?");
+    let screen = fixture.screen(&pty.output);
+    assert!(!screen.contains("Armed p1"), "{screen}");
+}
+
+#[test]
+fn a_line_typed_before_a_queued_edit_does_not_reach_the_editor() {
+    let (fixture, _child, pty) = typed_before("/send-it edit");
+    fixture.wait_for("the editor or the notice", |f| {
+        let waits = f.screen(&pty.output).contains(WAITING);
+        (waits || f.root().join("editing").exists()).then_some(())
+    });
+    sleep(SETTLE);
+    assert_eq!(fixture.read("edited"), "");
+    fixture.type_keys(&pty, "\r");
+    fixture.wait_for("the editor", |f| {
+        f.root().join("editing").exists().then_some(())
+    });
+    fixture.type_keys(&pty, "z\r");
+    fixture.wait_for("the edit", |f| (f.read("edited") == "z").then_some(()));
+    fixture.unsent_line(&pty, "y");
+}
+
+#[test]
+fn an_unfinished_line_typed_during_a_hold_waits_for_the_person() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.hold_then_type("use option ", "ASKTURN");
+    fixture.shows(&pty, WAITING);
+    assert!(!fixture.screen(&pty.output).contains(ALLOW));
+    fixture.queue_line(&pty, "a", "queued 1");
+    fixture.shows(&pty, ALLOW);
+    sleep(SETTLE);
+    assert_eq!(fixture.read("received.log"), "");
+    fixture.deny(&pty);
+    fixture.unsent_line(&pty, "use option a");
+}
+
+#[test]
+fn a_held_question_shows_at_once_when_nothing_is_typed() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.hold_then_type("", "ASKTURN");
+    fixture.shows(&pty, ALLOW);
+    assert!(!fixture.screen(&pty.output).contains(WAITING));
+    fixture.deny(&pty);
+    fixture.enter(&pty, "last-zq", REPLY);
+}
+
+#[test]
+fn ctrl_c_while_a_held_question_waits_leaves_it_unasked() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.hold_then_type("a\r", "ASKTURN");
+    fixture.shows(&pty, WAITING);
+    fixture.press(&pty, "\x03");
+    fixture.press(&pty, "\x03");
+    sleep(SETTLE);
+    fixture.press(&pty, "last-zq");
+    assert!(!fixture.screen(&pty.output).contains(ALLOW));
+    assert!(!fixture.read("received.log").contains("allow"));
+    fixture.type_keys(&pty, "\r");
+    fixture.turns_hold("last-zq");
+}
+
+#[test]
+fn ctrl_c_still_takes_over_a_run() {
+    let fixture = Fixture::start();
+    let (child, pty) = fixture.run_typing("HOLDTURN", "a\r");
+    sigint(&child);
+    fixture.shows(&pty, "send-it STOPPED");
+    fixture.release();
+    assert_eq!(fixture.turn_count(), 1);
+}
+
+#[test]
+fn a_client_stopped_while_a_queued_edit_waits_opens_no_editor() {
+    let (fixture, mut child, pty) = typed_before("/send-it edit");
+    fixture.shows(&pty, WAITING);
+    child.stop();
+    fixture.shows(&pty, "1 queued message not sent; saved to history.");
+    assert!(fixture.read("store/history.txt").ends_with("\ny\n"));
+    assert!(!fixture.root().join("editing").exists());
+}
+
+#[test]
+fn ctrl_c_while_a_queued_edit_waits_opens_no_editor() {
+    let (fixture, _child, pty) = typed_before("/send-it edit");
+    fixture.shows(&pty, WAITING);
+    fixture.press(&pty, "\x03");
+    fixture.press(&pty, "\x03");
+    sleep(SETTLE);
+    fixture.enter(&pty, "last-zq", REPLY);
+    assert!(!fixture.root().join("editing").exists());
 }
