@@ -6,21 +6,18 @@ use ralph_core::mcp::tool_result;
 use ralph_core::worker::{
     accept_report, append_status, decode_statuses, encode_statuses, handle_request,
     inbox_file_name, refuses_repeat_report, report_event, reported_path, sent_path, status_path,
-    stop_activity_state, stop_block_output, stop_decision, unreported_path, ActivityMark,
-    ActivityState, Outcome, Report, ReportFacts, ReportStatus, StatusLine, StopDecision, WorkerId,
+    unreported_path, Outcome, Report, ReportFacts, ReportStatus, StatusLine, WorkerId,
     REPEAT_REPORT_REFUSAL,
 };
 use serde_json::Value;
 use std::fs;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use tempfile::NamedTempFile;
 
-use crate::cursor_owner::{now_secs, write_file};
 use crate::outcome_log;
 use crate::worker_changes::WorkerChanges;
-use crate::worker_usage::{record_or_warn, record_verify_or_warn, UsageTarget};
 
 const DROP_LOG: &str = "inbox-drops.jsonl";
 const REJECTED_DIR: &str = "rejected";
@@ -474,80 +471,11 @@ pub fn run_stdio_server(
     Ok(())
 }
 
-fn write_activity(path: Option<&Path>, state: ActivityState) {
-    let Some(path) = path else { return };
-    let mark = ActivityMark {
-        at: now_secs(),
-        state,
-    };
-    if let Err(e) = write_file(path, &mark.render()) {
-        crate::warn::warn(format!("could not write the activity marker: {e}"));
-    }
-}
-
 pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
-}
-
-pub struct StopHook<'a> {
-    pub reported: &'a Path,
-    pub unreported: &'a Path,
-    pub activity: Option<&'a Path>,
-    pub changes: Option<&'a WorkerChanges>,
-    pub usage: Option<&'a UsageTarget>,
-    pub verify: bool,
-}
-
-pub fn run_stop_hook(
-    hook: &StopHook,
-    mut input: impl Read,
-    mut output: impl Write,
-) -> io::Result<()> {
-    let mut payload = String::new();
-    if let Err(e) = input.read_to_string(&mut payload) {
-        crate::warn::warn(format!(
-            "letting the worker stop: unreadable Stop hook input: {e}"
-        ));
-        write_activity(hook.activity, ActivityState::Idle);
-        return Ok(());
-    }
-    let turn_id = hook.changes.and_then(WorkerChanges::snapshot_turn_or_warn);
-    if let Some(usage) = hook.usage {
-        if hook.verify {
-            record_verify_or_warn(usage, &payload);
-        } else {
-            record_or_warn(usage, &payload, turn_id);
-        }
-    }
-    let StopHook {
-        reported,
-        unreported,
-        activity,
-        ..
-    } = *hook;
-    let decision = stop_decision(&payload, reported.exists());
-    write_activity(activity, stop_activity_state(&decision));
-    match decision {
-        StopDecision::AllowBackground => {}
-        StopDecision::GiveUp => {
-            if let Some(dir) = unreported.parent() {
-                fs::create_dir_all(dir)?;
-            }
-            fs::write(unreported, "")?;
-        }
-        StopDecision::ConsumeMarker => {
-            remove_if_present(reported)?;
-            remove_if_present(unreported)?;
-        }
-        StopDecision::Block => writeln!(output, "{}", stop_block_output())?,
-        StopDecision::FailOpen(reason) => {
-            crate::warn::warn(format!("letting the worker stop: {reason}"))
-        }
-    }
-    output.flush()
 }
 
 #[cfg(test)]

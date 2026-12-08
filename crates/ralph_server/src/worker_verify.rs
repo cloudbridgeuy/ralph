@@ -3,14 +3,14 @@ use crate::config::AppConfig;
 use crate::subprocess::TimedOutput;
 use crate::version_drift::{record_manual, DriftRun};
 use crate::watches::locked;
-use crate::{acp_worker, claude_worker, codex_worker, opencode_worker, verified_agents, workers};
+use crate::{acp_worker, claude_worker, codex_worker, opencode_worker, verified_agents};
 use ralph_core::worker::{
-    check_agent_version, claude_required_checks, cursor_required_checks, finish_plan,
-    finished_probe, limit_failure, probed_version, render_check, render_summary, required_failure,
-    resolve_claude_model, resolve_opencode_model, spec_passed, verified_entry, verify_limit,
-    CheckResult, HarnessId, PermissionMode, Verdict, VerifiedAgent, VersionProbe, AGY_AGENT,
-    AGY_GATE, AGY_REQUIRED_CHECKS, CLAUDE_REQUIRED_CHECKS, CODEX_REQUIRED_CHECKS,
-    DEFAULT_OPENCODE_MODEL, OPENCODE_REQUIRED_CHECKS,
+    check_agent_version, cursor_required_checks, finish_plan, finished_probe, limit_failure,
+    probed_version, render_check, render_summary, required_failure, resolve_claude_model,
+    resolve_opencode_model, spec_passed, verified_entry, verify_limit, CheckResult, HarnessId,
+    PermissionMode, Verdict, VerifiedAgent, VersionProbe, AGY_AGENT, AGY_GATE, AGY_REQUIRED_CHECKS,
+    CLAUDE_REQUIRED_CHECKS, CODEX_REQUIRED_CHECKS, DEFAULT_OPENCODE_MODEL,
+    OPENCODE_REQUIRED_CHECKS,
 };
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -107,8 +107,10 @@ fn resolved_model(
     config: &Result<AppConfig, String>,
 ) -> (Option<String>, Option<String>) {
     match agent {
-        HarnessId::Agy | HarnessId::Cursor | HarnessId::Codex => (None, None),
-        HarnessId::ClaudeTmux | HarnessId::Claude => resolve_claude_model(
+        HarnessId::Agy | HarnessId::ClaudeTmux | HarnessId::Cursor | HarnessId::Codex => {
+            (None, None)
+        }
+        HarnessId::Claude => resolve_claude_model(
             None,
             config
                 .as_ref()
@@ -130,10 +132,8 @@ fn resolved_model(
 
 fn model_label(agent: HarnessId, model: Option<&str>) -> Option<String> {
     match agent {
-        HarnessId::Agy | HarnessId::Cursor | HarnessId::Codex => None,
-        HarnessId::ClaudeTmux | HarnessId::Claude => {
-            Some(model.unwrap_or("claude's default model").to_string())
-        }
+        HarnessId::Agy | HarnessId::ClaudeTmux | HarnessId::Cursor | HarnessId::Codex => None,
+        HarnessId::Claude => Some(model.unwrap_or("claude's default model").to_string()),
         HarnessId::Opencode => model.map(str::to_string),
     }
 }
@@ -308,16 +308,9 @@ pub fn run(
             ),
             OPENCODE_REQUIRED_CHECKS,
         ),
-        HarnessId::ClaudeTmux => (
-            workers::verify(
-                live.then_some(ledger),
-                dir.path(),
-                &checks,
-                &config,
-                model.as_deref(),
-            ),
-            claude_required_checks(live),
-        ),
+        HarnessId::ClaudeTmux => {
+            return Err("claude-tmux workers can no longer be verified".into());
+        }
     };
     if let Some(failure) = required_failure(&checks.results(), required) {
         checks.add(failure);
@@ -476,18 +469,16 @@ mod tests {
     }
 
     #[test]
-    fn claude_kinds_resolve_the_configured_model_like_spawn() {
-        for agent in [HarnessId::ClaudeTmux, HarnessId::Claude] {
-            let config = config_with(Some("claude-haiku-5-5"), None);
-            assert_eq!(
-                resolved_model(agent, &config),
-                (Some("claude-haiku-5-5".to_string()), None)
-            );
-            assert_eq!(
-                resolved_model(agent, &config_with(None, None)),
-                (None, None)
-            );
-        }
+    fn claude_resolves_the_configured_model_like_spawn() {
+        let config = config_with(Some("claude-haiku-5-5"), None);
+        assert_eq!(
+            resolved_model(HarnessId::Claude, &config),
+            (Some("claude-haiku-5-5".to_string()), None)
+        );
+        assert_eq!(
+            resolved_model(HarnessId::Claude, &config_with(None, None)),
+            (None, None)
+        );
     }
 
     #[test]
@@ -508,7 +499,7 @@ mod tests {
     #[test]
     fn a_bad_configured_model_warns_and_falls_back() {
         let (model, warning) =
-            resolved_model(HarnessId::ClaudeTmux, &config_with(Some("two words"), None));
+            resolved_model(HarnessId::Claude, &config_with(Some("two words"), None));
         assert_eq!(model, None);
         assert!(warning.is_some());
     }
@@ -526,7 +517,7 @@ mod tests {
         assert_eq!(model_label(HarnessId::Cursor, None), None);
         assert_eq!(model_label(HarnessId::Codex, Some("x")), None);
         assert_eq!(
-            model_label(HarnessId::ClaudeTmux, None).as_deref(),
+            model_label(HarnessId::Claude, None).as_deref(),
             Some("claude's default model")
         );
         assert_eq!(

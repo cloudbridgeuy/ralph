@@ -53,11 +53,14 @@ fn test_resolve_ask_prompt_from_file() {
 
 #[test]
 fn the_cli_accepts_claude_as_a_verify_agent() {
-    for agent in ["cursor", "codex", "claude", "opencode", "claude-tmux"] {
+    for agent in ["agy", "cursor", "codex", "claude", "opencode"] {
         assert!(Cli::try_parse_from(["ralph", "worker", "verify", agent]).is_ok());
     }
-    for agent in ["tmux", "claude-headless"] {
-        assert!(Cli::try_parse_from(["ralph", "worker", "verify", agent]).is_err());
+    for agent in ["tmux", "claude-headless", "claude-tmux"] {
+        assert!(
+            Cli::try_parse_from(["ralph", "worker", "verify", agent]).is_err(),
+            "{agent}"
+        );
     }
 }
 

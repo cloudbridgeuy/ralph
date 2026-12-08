@@ -4,91 +4,9 @@ use ralph_core::chat_status::Status;
 use ralph_core::worker::NoticeSender;
 use std::collections::BTreeSet;
 
-fn stop_hook(reported: &Path, payload: &str) -> String {
-    let unreported = reported.with_file_name("unreported");
-    let mut out = Vec::new();
-    let hook = StopHook {
-        reported,
-        unreported: &unreported,
-        activity: None,
-        changes: None,
-        usage: None,
-        verify: false,
-    };
-    run_stop_hook(&hook, payload.as_bytes(), &mut out).unwrap();
-    String::from_utf8(out).unwrap()
-}
-
 fn touch(path: &Path) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, "").unwrap();
-}
-
-fn activity_after(payload: &str, reported_exists: bool) -> String {
-    let dir = tempfile::tempdir().unwrap();
-    let reported = dir.path().join("reported");
-    if reported_exists {
-        touch(&reported);
-    }
-    let unreported = dir.path().join("unreported");
-    let activity = dir.path().join("activity").join("A");
-    let hook = StopHook {
-        reported: &reported,
-        unreported: &unreported,
-        activity: Some(&activity),
-        changes: None,
-        usage: None,
-        verify: false,
-    };
-    run_stop_hook(&hook, payload.as_bytes(), Vec::new()).unwrap();
-    fs::read_to_string(activity).unwrap()
-}
-
-fn stop_row(verify: bool) -> serde_json::Value {
-    let dir = tempfile::tempdir().unwrap();
-    let transcript = dir.path().join("s1.jsonl");
-    fs::write(
-        &transcript,
-        r#"{"type":"assistant","message":{"id":"m1","model":"opus","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2}}}"#,
-    )
-    .unwrap();
-    let target = UsageTarget {
-        worker: "verify".into(),
-        seen: dir.path().join("verify.usage-seen"),
-        store: None,
-        usage: dir.path().join("usage.jsonl"),
-    };
-    let unreported = dir.path().join("unreported");
-    let hook = StopHook {
-        reported: &dir.path().join("reported"),
-        unreported: &unreported,
-        activity: None,
-        changes: None,
-        usage: Some(&target),
-        verify,
-    };
-    let payload = format!(
-        r#"{{"session_id":"s1","transcript_path":"{}"}}"#,
-        transcript.display()
-    );
-    run_stop_hook(&hook, payload.as_bytes(), Vec::new()).unwrap();
-    let written = fs::read_to_string(&target.usage).unwrap();
-    assert_eq!(written.lines().count(), 1);
-    serde_json::from_str(written.trim()).unwrap()
-}
-
-#[test]
-fn a_verify_stop_hook_appends_one_verify_row_priced_like_a_worker_row() {
-    let worker = stop_row(false);
-    assert_eq!(worker["kind"], "worker");
-    let row = stop_row(true);
-    assert_eq!(row["kind"], "verify");
-    assert_eq!(row["role"], "verify");
-    assert_eq!(row["harness"], "claude-tmux");
-    assert_eq!(row["cost_usd"], worker["cost_usd"]);
-    if worker["cost_usd"].is_null() {
-        assert!(row["cost_usd"].is_null());
-    }
 }
 
 #[test]
@@ -131,62 +49,6 @@ fn a_notice_naming_many_workers_posts() {
     );
     inbox.post(&report, 0).unwrap();
     assert_eq!(inbox.peek().unwrap(), [report]);
-}
-
-#[test]
-fn stop_hook_writes_background_while_tasks_run_and_idle_otherwise() {
-    let busy = r#"{"stop_hook_active":false,"background_tasks":[{"id":"x"}]}"#;
-    assert!(activity_after(busy, false).ends_with(" background"));
-    let plain = r#"{"stop_hook_active":false}"#;
-    assert!(activity_after(plain, true).ends_with(" idle"));
-    assert!(activity_after("not json", false).ends_with(" idle"));
-}
-
-#[test]
-fn stop_hook_blocks_once_then_a_report_clears_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let reported = dir.path().join("reported").join("A");
-    let first = stop_hook(&reported, r#"{"stop_hook_active":false}"#);
-    assert_eq!(
-        serde_json::from_str::<Value>(&first).unwrap(),
-        stop_block_output()
-    );
-    assert_eq!(stop_hook(&reported, r#"{"stop_hook_active":true}"#), "");
-
-    touch(&reported);
-    assert_eq!(stop_hook(&reported, r#"{"stop_hook_active":false}"#), "");
-    assert!(!reported.exists());
-}
-
-#[test]
-fn stop_hook_give_up_writes_unreported_and_a_report_removes_both() {
-    let dir = tempfile::tempdir().unwrap();
-    let reported = dir.path().join("reported").join("A");
-    let unreported = reported.with_file_name("unreported");
-    assert_eq!(stop_hook(&reported, r#"{"stop_hook_active":true}"#), "");
-    assert!(unreported.exists());
-
-    touch(&reported);
-    assert_eq!(stop_hook(&reported, r#"{"stop_hook_active":true}"#), "");
-    assert!(!reported.exists() && !unreported.exists());
-}
-
-#[test]
-fn stop_hook_with_background_tasks_leaves_markers_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let reported = dir.path().join("reported").join("A");
-    let unreported = reported.with_file_name("unreported");
-    touch(&reported);
-    touch(&unreported);
-    let busy = r#"{"stop_hook_active":false,"background_tasks":[{"id":"x"}]}"#;
-    assert_eq!(stop_hook(&reported, busy), "");
-    assert!(reported.exists() && unreported.exists());
-}
-
-#[test]
-fn stop_hook_lets_malformed_input_stop() {
-    let dir = tempfile::tempdir().unwrap();
-    assert_eq!(stop_hook(&dir.path().join("A"), "not json"), "");
 }
 
 #[test]

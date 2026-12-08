@@ -47,19 +47,6 @@ pub struct WorkerSite {
     pub worktree: PathBuf,
 }
 
-impl WorkerSite {
-    pub fn args(&self) -> Vec<String> {
-        vec![
-            "--store".to_string(),
-            self.store.to_string_lossy().into_owned(),
-            "--id".to_string(),
-            self.id.clone(),
-            "--worktree".to_string(),
-            self.worktree.to_string_lossy().into_owned(),
-        ]
-    }
-}
-
 pub fn worker_owner(id: &str) -> String {
     format!("workers/{id}")
 }
@@ -968,19 +955,6 @@ mod tests {
         assert_eq!(
             IndexStep::ReadEmpty.args(&["x".to_string()]),
             ["read-tree", "--empty"]
-        );
-    }
-
-    #[test]
-    fn worker_site_args_name_store_id_and_worktree() {
-        let site = WorkerSite {
-            store: "/s".into(),
-            id: "A".into(),
-            worktree: "/w".into(),
-        };
-        assert_eq!(
-            site.args(),
-            ["--store", "/s", "--id", "A", "--worktree", "/w"]
         );
     }
 }

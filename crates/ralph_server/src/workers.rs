@@ -45,10 +45,8 @@ pub use listing::store_owners;
 pub use reply::answer_permission;
 mod spawn;
 mod target;
-pub(crate) use target::{locate_repo, resolve_spawn_target};
-mod verify;
 pub use spawn::SpawnArgs;
-pub(crate) use verify::verify;
+pub(crate) use target::{locate_repo, resolve_spawn_target};
 mod wt_remove;
 use wt_remove::remove_worktree;
 

@@ -1,9 +1,9 @@
 use super::acp::REPORT_TOOL;
 use super::{
     agy_auto_allow_option, claude_args, control_response, disallowed_tool_args, mcptools_decision,
-    permission_response, BlockedContent, ClaudeArgs, ClaudeMode, ClaudePermission,
-    McptoolsDecision, PermissionMode, PermissionOption, Report, SandboxMode, WorkerId, ALLOW_ONCE,
-    SERVER_NAME, WORKER_PROMPT,
+    permission_response, BlockedContent, ClaudeArgs, ClaudePermission, McptoolsDecision,
+    PermissionMode, PermissionOption, Report, SandboxMode, WorkerId, ALLOW_ONCE, SERVER_NAME,
+    WORKER_PROMPT,
 };
 use crate::chat::MCPTOOLS_SERVER;
 use crate::chat_tools::{mcptools_ask_rules, ToolRule};
@@ -31,8 +31,6 @@ pub fn worker_prompt(scheduled: bool) -> &'static str {
         WORKER_PROMPT
     }
 }
-
-pub const SCHEDULED_PERMISSION_MODE: ClaudeMode = ClaudeMode::Auto;
 
 const WORKER_TOOLS: [&str; 2] = [REPORT_TOOL, "set_status"];
 
@@ -230,79 +228,10 @@ pub fn fetch_timeout_text() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        worker_launch, worktree_add_args, wt_switch_args, ClaudeSession, ClaudeShell,
-        ClaudeWorkerArgs,
-    };
+    use super::super::{worktree_add_args, wt_switch_args, ClaudeSession};
     use super::*;
     use crate::worker::{ReportKind, ReportStatus};
     use std::path::Path;
-
-    fn claude_args() -> ClaudeWorkerArgs<'static> {
-        ClaudeWorkerArgs {
-            store: Path::new("/s"),
-            mcp_config: Path::new("/s/workers/A.json"),
-            settings: Path::new("/s/workers/A.settings.json"),
-            permission_mode: ClaudeMode::Auto,
-            attachments: Path::new("/s/attachments"),
-            task_dir: Path::new("/s/workers/A.task"),
-            model: None,
-            scheduled: false,
-            shell: ClaudeShell::Zsh,
-            config_dir: None,
-            copied: &[],
-        }
-    }
-
-    #[test]
-    fn an_unset_config_dir_keeps_the_worker_argv() {
-        assert_eq!(
-            worker_launch(&claude_args()),
-            [
-                "zsh",
-                "-lic",
-                r#"exec "$0" "$@""#,
-                "env",
-                "RALPH_INBOX=/s/inbox",
-                "claude",
-                "--permission-mode",
-                "auto",
-                "--mcp-config",
-                "/s/workers/A.json",
-                "--strict-mcp-config",
-                "--allowedTools",
-                "mcp__ralph-worker__report,mcp__ralph-worker__set_status",
-                "--settings",
-                "/s/workers/A.settings.json",
-                "--add-dir",
-                "/s/attachments",
-                "--add-dir",
-                "/s/workers/A.task",
-                "--append-system-prompt",
-                worker_prompt(false),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_config_dir_puts_env_before_claude() {
-        let args = worker_launch(&ClaudeWorkerArgs {
-            config_dir: Some(Path::new("/c/alt dir")),
-            ..claude_args()
-        });
-        assert_eq!(
-            args[..7],
-            [
-                "zsh",
-                "-lic",
-                r#"exec "$0" "$@""#,
-                "env",
-                "RALPH_INBOX=/s/inbox",
-                "CLAUDE_CONFIG_DIR=/c/alt dir",
-                "claude"
-            ]
-        );
-    }
 
     #[test]
     fn scheduled_worktree_add_branches_from_origin_main() {
@@ -373,43 +302,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_scheduled_worker_command_blocks_push_tools_before_a_flag() {
-        let args = worker_launch(&ClaudeWorkerArgs {
-            scheduled: true,
-            shell: ClaudeShell::Zsh,
-            ..claude_args()
-        });
-        let at = args.iter().position(|a| a == "--disallowedTools").unwrap();
-        assert_eq!(
-            args[at..at + 5],
-            [
-                "--disallowedTools",
-                "Bash(git push:*)",
-                "Bash(gh pr:*)",
-                "Bash(gh api:*)",
-                "--append-system-prompt"
-            ]
-        );
-    }
-
     fn mode_after_flag(args: &[String]) -> &str {
         let at = args.iter().position(|a| a == "--permission-mode").unwrap();
         &args[at + 1]
-    }
-
-    #[test]
-    fn a_scheduled_worker_forces_auto_mode_whatever_the_chat_uses() {
-        let chat = ClaudeWorkerArgs {
-            permission_mode: ClaudeMode::BypassPermissions,
-            ..claude_args()
-        };
-        let scheduled = ClaudeWorkerArgs {
-            scheduled: true,
-            shell: ClaudeShell::Zsh,
-            ..chat
-        };
-        assert_eq!(mode_after_flag(&worker_launch(&scheduled)), "auto");
     }
 
     #[test]
@@ -462,36 +357,6 @@ mod tests {
             ),
             "ssh -i ~/.ssh/id_cloudbridge_admin -F /dev/null -o BatchMode=yes"
         );
-    }
-
-    #[test]
-    fn an_unscheduled_worker_keeps_the_chat_mode() {
-        let chat = ClaudeWorkerArgs {
-            permission_mode: ClaudeMode::AcceptEdits,
-            ..claude_args()
-        };
-        assert_eq!(mode_after_flag(&worker_launch(&chat)), "acceptEdits");
-    }
-
-    #[test]
-    fn an_unscheduled_worker_command_blocks_nothing() {
-        assert!(!worker_launch(&claude_args())
-            .iter()
-            .any(|a| a == "--disallowedTools"));
-    }
-
-    #[test]
-    fn a_scheduled_worker_command_carries_the_scheduled_prompt() {
-        let args = worker_launch(&ClaudeWorkerArgs {
-            scheduled: true,
-            shell: ClaudeShell::Zsh,
-            ..claude_args()
-        });
-        let at = args
-            .iter()
-            .position(|a| a == "--append-system-prompt")
-            .unwrap();
-        assert_eq!(args[at + 1], SCHEDULED_WORKER_PROMPT);
     }
 
     #[test]
