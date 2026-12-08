@@ -210,7 +210,8 @@ fn a_connection_lost_while_a_question_waits_returns_the_line() {
     fixture.shows(&pty, "Allow? [y]es once");
     fixture.type_keys(&pty, "n\r");
     fixture.shows(&pty, "reply lost, not sent again");
-    fixture.line_is_at_the_prompt(&pty);
+    fixture.press(&pty, "-kept\r");
+    fixture.turns_hold("queued-zq-kept");
     assert_eq!(fixture.turn_count(), 2);
 }
 

@@ -40,6 +40,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 const DRAFT_ROWS_FAILED: &str = "Failed to update the queued draft on screen";
+const QUESTION: &str = "A question is waiting. It shows when you leave this line.";
+pub(super) const TURN_ENDED: &str = "The turn ended. Its reply shows when you leave this line.";
 
 #[derive(Clone)]
 pub(super) struct Desk {
@@ -128,14 +130,17 @@ impl Desk {
     fn listen(&self, mut queue: Queue, watch: &Watch) -> Queue {
         let kept = std::mem::take(&mut queue.typed);
         let mut seed = (!kept.is_empty()).then_some(kept);
-        while !watch.done.load(Ordering::SeqCst) {
-            if let Some(seed) = seed.take() {
+        loop {
+            if let Some(seed) = seed.take_if(|_| !watch.interrupt.load(Ordering::SeqCst)) {
                 let (next, closed) = self.edit(queue, seed, watch);
                 queue = next;
                 if closed {
                     break;
                 }
                 continue;
+            }
+            if watch.done.load(Ordering::SeqCst) {
+                break;
             }
             match poll_input(POLL_MS) {
                 Input::Idle => continue,
@@ -237,26 +242,29 @@ impl Typing {
         }));
     }
 
-    pub(super) fn close(&self, replied: bool) {
+    pub(super) fn close(&self, wait: Option<&str>, stop: impl Fn() -> bool) -> bool {
         let Some(listener) = self.listener.take() else {
-            return;
+            return false;
         };
         listener.watch.done.store(true, Ordering::SeqCst);
-        if replied && self.is_open() {
-            notice("The turn ended. Its reply shows when you leave this line.");
-        }
+        let mut unsaid = wait;
         while !listener.queue.is_finished() {
-            if !replied || signal::is_terminated() {
+            if let Some(text) = unsaid.take_if(|_| self.is_open()) {
+                notice(text);
+            }
+            if wait.is_none() || stop() || signal::is_terminated() {
                 listener.watch.interrupt.store(true, Ordering::SeqCst);
             }
             thread::sleep(Duration::from_millis(10));
         }
         let mut queue = listener.queue.join().unwrap_or_default();
         queue.typed.push_str(&drain_input());
+        let typing = !queue.typed.is_empty();
         self.queue.replace(queue);
         if let Some(desk) = &self.desk {
             desk.gate.resume();
         }
+        typing
     }
 
     fn is_open(&self) -> bool {
@@ -325,10 +333,15 @@ impl RemoteSession {
         (request, cancel): (&ClientMsg, &CancelToken),
         sent: &mut bool,
         question: impl FnOnce() -> T,
-    ) -> T {
-        self.typing.close(false);
+    ) -> Option<T> {
+        let was_sent = *sent;
+        let dropped = || cancel.is_cancelled() && !was_sent;
+        let stop = || dropped() || signal::is_terminated();
+        while self.typing.close(Some(QUESTION), dropped) && !stop() {
+            self.type_during(request, cancel);
+        }
         let tripped_before = cancel.is_cancelled();
-        let answered = question();
+        let answered = (!dropped()).then(question);
         *sent = cancel_sent_after_question(*sent, tripped_before, cancel.is_cancelled());
         self.type_during(request, cancel);
         answered

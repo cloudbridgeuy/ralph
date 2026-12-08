@@ -169,7 +169,7 @@ Type during a turn: as in the local chat ([queued messages](ralph-chat.md#queued
 - Lines join with a blank line into one turn. A line that starts with `/`, `@` or `!` runs alone, in typed order.
 - Ctrl-C, a failed turn, a lost connection, a busy session or a change of the attached session sends nothing: the lines return to the prompt. A queued line is never sent again by itself.
 - `/help`, `/answer` and the read-only `command` lines above run at once on a second connection: `/workers`, `/inbox list`, `/inbox peek`, `/read`, `/zoom`, `/recall`, `/search`, the `/watch` and `/schedule` lists, `/config`, `/thread ls`. Other commands wait for the turn.
-- A question such as `Allow?` closes the input line, reads its own answer and then opens the line again with the draft. A queued line never answers it: a `y` in the queue is text.
+- A question such as `Allow?` that comes while you type a line waits: a notice says so, and the question shows when you leave the line. Enter or Ctrl-Q queues the line first. Ctrl-C on an empty line cancels the turn and the question is not asked. Text typed in the line never answers a question: a `y` in the queue is text. A command entered while a question waits is queued.
 - No typing during a hold, a `/send-it` run or a watched turn. A detach saves unsent lines to history.
 
 Not served (prints `<line> is not served over --connect`): `/nudge` in every form (it can start a paid worker turn). `/thread close` and `/stage`, `/stage raw` are served; see [Close and settle](../context/ralph-serve.md#close-and-settle). Ctrl-D still detaches.

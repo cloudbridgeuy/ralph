@@ -635,7 +635,8 @@ impl RemoteSession {
         let replied =
             matches!(ended, Ok(Some(_))) && !self.unanswered.get() && !cancel.is_cancelled();
         self.typing.stopped.set(!replied);
-        self.typing.close(replied);
+        self.typing
+            .close(replied.then_some(typing::TURN_ENDED), || false);
         let lost = matches!(&ended, Err(error) if error.is::<Loss>());
         self.lost.set(lost.then_some(id));
         ended
@@ -667,13 +668,16 @@ impl RemoteSession {
                 Step::Failed(message) => return Err(Refused(message).into()),
                 Step::Push(push) => show(&self.alert, push),
                 Step::Report(report) => inbox::show(self, &report),
-                Step::ChatAsk(content) => self.asking((request, cancel), &mut sent, || {
-                    self.answer_chat_ask(&content);
-                }),
+                Step::ChatAsk(content) => {
+                    let ask = || self.answer_chat_ask(&content);
+                    self.asking((request, cancel), &mut sent, ask);
+                }
                 Step::Question(prompt) => {
                     let ask = || Keyboard { editor: &[] }.answer(&prompt);
                     let answer = self.asking((request, cancel), &mut sent, ask);
-                    if let Some(answer) = question_reply(answer, signal::is_terminated()) {
+                    let reply =
+                        answer.and_then(|line| question_reply(line, signal::is_terminated()));
+                    if let Some(answer) = reply {
                         self.write(&ClientMsg::Reply { answer })?;
                     }
                 }
