@@ -162,3 +162,35 @@ fn a_watching_client_shows_each_report_box_once_before_the_reply() {
         );
     }
 }
+
+impl Pty {
+    fn resize(&self, ws_col: u16) {
+        let size = libc::winsize {
+            ws_row: 40,
+            ws_col,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let rc = unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size) };
+        assert_eq!(rc, 0, "resize failed");
+    }
+}
+
+#[test]
+fn a_resize_at_the_prompt_redraws_the_last_reply() {
+    let fixture = Fixture::start();
+    let (child, pty) = fixture.attach_as(XTERM);
+    fixture.enter(&pty, "hello", REPLY);
+    fixture.press(&pty, "half-");
+    let from = pty.output.lock().expect("output").len();
+    pty.resize(70);
+    let pid = libc::pid_t::try_from(child.0.id()).expect("pid");
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGWINCH) }, 0);
+    fixture.wait_for("the redraw of the last reply", |f| {
+        let screen = f.screen_from(&pty.output, from);
+        let redrawn = screen.split_once("re-rendered at 70 cols")?.1;
+        redrawn.contains(REPLY).then_some(())
+    });
+    fixture.enter(&pty, "typed", REPLY);
+    assert!(fixture.read("turns.log").contains("half-typed"));
+}
