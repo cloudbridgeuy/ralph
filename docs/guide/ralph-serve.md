@@ -48,6 +48,7 @@ One JSON frame per line: `{"v":10,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BY
 | `{"type":"cancel","thread":null\|"name"}` | `{"type":"done","message":"cancelled <key>"}` |
 | `{"type":"answer","thread":null\|"name","worker":"id","request":"per_1","option":"once"}` | `{"type":"done","message":"Answered the permission request of worker <id>."}` or `error` with the host refusal |
 | `{"type":"status","thread":null\|"name"}` | `{"type":"status","report":{"state":"Idle","msg":null},"unread":0,"blocked":["id"],"turns":0}` |
+| `{"type":"bar","thread":null\|"name"}` | as `status` |
 | `{"type":"store","thread":null\|"name"}` | `{"type":"store","path":"<store directory of the session>"}` |
 | `{"type":"standing"}` | `{"type":"standing","covered":[{"thread","label"}],"blocked":[{"thread","worker","content"}],"asks":[{"thread","content"}]}` or `error` |
 | `{"type":"send_it","thread":null\|"name","command":{...},"width":80}` | `screen`, or a run: `notice`, `ask`, `alert` and `turn` frames, then one `screen` |
@@ -57,7 +58,7 @@ One JSON frame per line: `{"v":10,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BY
 
 A `send`, `inbox` or `hold` turn can also give one frame before its end: `prefill`, `hold` or `unanswered`, see [Turns](../context/ralph-serve.md#turns).
 
-`send`, `inbox`, `hold`, `command`, `store`, `cancel` and `status` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only.
+`send`, `inbox`, `hold`, `command`, `store`, `cancel`, `status` and `bar` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only.
 
 Every reply carries the request `id`. A failure replies `{"type":"error","message":"..."}`.
 
@@ -116,7 +117,7 @@ Input starts at column zero by default. Set `[chat] prompt_prefixes = true` in t
 
 The prompt edits like the prompt of the local chat, with the client's own config: `[chat] edit_mode`, `editor`, `wrap_width` (also `--wrap-width` and its variable; replies wrap there too) and the theme. In vi mode the line below the prompt shows `INSERT` or `NORMAL`.
 
-The status bar of the local chat shows above the input, with the theme and the bar settings of the client's config. Its values are those of the attached session: name, thread, model, unread mail, workers, watches, schedules, stage, process and session cost. The queue and hold segments of the local chat do not show. The client asks `serve` once per second at the idle prompt. A value that `serve` does not know has no segment. Until the first answer, and while the client is disconnected, the stock prompt with the clock shows instead.
+The status bar of the local chat shows above the input, with the theme and the bar settings of the client's config. Its values are those of the attached session: name, thread, model, unread mail, workers, watches, schedules, stage, process and session cost. The queue and hold segments of the local chat do not show. The client sends a `bar` frame once per second at the idle prompt. A value that `serve` does not know has no segment. Until the first answer, and while the client is disconnected, the stock prompt with the clock shows instead.
 
 A `ralph chat` flag that the client does not use is a usage error: `--name`, `--new`, `--model`, `--recent-history-tokens`, `--skill`, `--permission-mode`, `--worktree-dir`, `--thread` and `--store`. Values from the environment or a config file are not errors.
 

@@ -107,6 +107,11 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_request_reaches_nobody() {
+        assert_eq!(reach_of(Action::Bar(None)), HeldReach::Nobody);
+    }
+
+    #[test]
     fn a_refused_send_reshows_the_held_asks_of_its_session() {
         let send = || Action::Send {
             thread: None,

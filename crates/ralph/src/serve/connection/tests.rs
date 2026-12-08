@@ -115,6 +115,9 @@ fn classify_routes_cancel_and_status_to_a_session_key() {
     );
     assert!(!closes_on_error(&Action::Cancel(None)));
     assert!(!closes_on_error(&Action::Status(None)));
+    let bar = classify(true, Ok(ClientMsg::Bar { thread: None }));
+    assert_eq!(bar, Action::Bar(None));
+    assert!(!closes_on_error(&bar));
 }
 
 #[test]

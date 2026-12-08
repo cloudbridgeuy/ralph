@@ -331,6 +331,7 @@ fn client_messages() -> Vec<ClientMsg> {
             thread: Some(tref("side")),
         },
         ClientMsg::Status { thread: None },
+        ClientMsg::Bar { thread: None },
         ClientMsg::Inbox {
             thread: Some(tref("side")),
             line: "/inbox 2".into(),

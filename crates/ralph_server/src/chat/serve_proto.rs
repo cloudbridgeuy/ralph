@@ -134,6 +134,9 @@ pub enum ClientMsg {
     Status {
         thread: Option<ThreadRef>,
     },
+    Bar {
+        thread: Option<ThreadRef>,
+    },
     Thread(ThreadCmd),
     Answer {
         thread: Option<ThreadRef>,

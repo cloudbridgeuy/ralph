@@ -51,7 +51,7 @@ impl Live {
         poll.due = now + POLL_EVERY;
         self.asked = true;
         let thread = poll.thread.clone();
-        Some(encode_frame(POLL_ID, &ClientMsg::Status { thread }))
+        Some(encode_frame(POLL_ID, &ClientMsg::Bar { thread }))
     }
 
     pub(super) fn takes(&mut self, id: u64, msg: &ServerMsg) -> bool {
