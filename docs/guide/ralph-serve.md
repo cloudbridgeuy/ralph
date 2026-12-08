@@ -122,6 +122,8 @@ The status bar of the local chat shows above the input, with the theme and the b
 
 The terminal status (OSC) and title follow the attached session, with `terminal_status` and `terminal_title` of the client's config and the name that `serve` gives the session. Exit, SIGTERM and SIGHUP clear them. A worker block does not change the status.
 
+On a terminal that draws images, `![alt](/path)` in a reply draws inline from a file on the client's machine; a missing file prints `[image: alt (path)]`. `serve` still tells the model that images are off, so a reply has them only when you ask for the markdown.
+
 After a terminal resize the client prints the last reply again at the new width, as the [local chat](ralph-chat.md) does, and keeps the draft. A resize during a turn does this at the next prompt. With no reply on screen since the attach or the last thread change, nothing is printed.
 
 A `ralph chat` flag that the client does not use is a usage error: `--name`, `--new`, `--model`, `--recent-history-tokens`, `--skill`, `--permission-mode`, `--worktree-dir`, `--thread` and `--store`. Values from the environment or a config file are not errors.

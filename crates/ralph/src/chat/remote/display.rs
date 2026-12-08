@@ -1,17 +1,21 @@
-use super::local::paint_reply;
+use super::local::{colored, paint_reply};
 use crate::chat::prompt::screen_columns;
 use crate::chat::resize::{Resize, Watch};
 use crate::chat::resolve_rex_pane;
 use crate::chat::term_status::{ClearOnDrop, TermStatus};
 use crate::highlight::{ThemeConfig, ThemeError};
+use crate::render::image::{detect, disk_image, enable_images};
 use crate::signal::{self, Armed};
 use crate::turn_sink::{ReplyWidth, TerminalSink};
 use ralph_core::chat_name::title_name;
 use ralph_core::chat_status::Status;
+use ralph_core::chunk::ChunkType;
+use ralph_core::kitty::{parse_image_markers, Segment};
 use ralph_core::program_status::{
     report_for, Phase, Report, RexPane, State, StatusSetting, Stdout,
 };
-use ralph_core::turn_event::TurnSink;
+use ralph_core::stream::blocks::OutputBlock;
+use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_server::chat::serve_proto::Bar;
 use ralph_server::config::AppConfig;
 use ralph_server::subprocess::OutputGate;
@@ -117,6 +121,34 @@ pub(super) struct Shown {
     _winch: Option<Armed>,
 }
 
+struct Pictured(TerminalSink);
+
+impl TurnSink for Pictured {
+    fn emit(&self, mut event: TurnEvent) {
+        if let TurnEvent::Blocks(blocks) = &mut event {
+            load_images(blocks);
+        }
+        self.0.emit(event);
+    }
+}
+
+fn load_images(blocks: &mut [OutputBlock]) {
+    for block in blocks {
+        let OutputBlock::Text(text) = block else {
+            continue;
+        };
+        if matches!(text.chunk.chunk_type, ChunkType::Prose) {
+            let segments = parse_image_markers(&text.chunk.content).into_iter();
+            text.images = segments
+                .filter_map(|segment| match segment {
+                    Segment::Image { path, .. } => disk_image(&path),
+                    Segment::Text(_) => None,
+                })
+                .collect();
+        }
+    }
+}
+
 pub(super) fn open(gate: &Arc<OutputGate>) -> Result<(Box<dyn TurnSink>, Shown), ThemeError> {
     let resized = Arc::default();
     let shown = Shown {
@@ -125,11 +157,12 @@ pub(super) fn open(gate: &Arc<OutputGate>) -> Result<(Box<dyn TurnSink>, Shown),
         term: Arc::new(Term::from_config()),
         ..Shown::default()
     };
+    enable_images(detect(colored(std::io::stdout().is_terminal())));
     let theme = ThemeConfig::from_config_and_env();
     let sink = TerminalSink::new(Some(Arc::clone(gate)), &theme, screen_columns)?.with_reply_width(
         Arc::new(Tracker(Arc::clone(&shown.resize), Arc::clone(&shown.term))),
     );
-    Ok((Box::new(sink), shown))
+    Ok((Box::new(Pictured(sink)), shown))
 }
 
 impl Shown {
