@@ -1,6 +1,6 @@
 //! Core event types for stream-JSON parsing.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -134,13 +134,30 @@ pub struct ToolResult {
     #[serde(default)]
     pub tool_use_id: Option<String>,
 
-    /// The result content from the tool execution.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "result_text")]
     pub content: Option<String>,
 
     /// Whether the tool execution resulted in an error.
     #[serde(default)]
     pub is_error: bool,
+}
+
+fn result_text<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Ok(match Option::<Value>::deserialize(from)? {
+        None => None,
+        Some(Value::String(text)) => Some(text),
+        Some(Value::Array(parts)) => {
+            Some(parts.iter().map(part_text).collect::<Vec<_>>().join("\n"))
+        }
+        Some(other) => Some(other.to_string()),
+    })
+}
+
+fn part_text(part: &Value) -> String {
+    match (part["text"].as_str(), part["type"].as_str()) {
+        (Some(text), _) => text.to_string(),
+        (None, kind) => format!("[{}]", kind.unwrap_or("unknown")),
+    }
 }
 
 /// Result event containing final session costs and usage statistics.

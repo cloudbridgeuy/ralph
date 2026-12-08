@@ -430,6 +430,23 @@ mod tests {
     }
 
     #[test]
+    fn a_claude_result_of_text_blocks_reads_like_one_string() {
+        let files = FakeFiles(HashMap::new());
+        let blocks = |content: &str| {
+            let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+            let line = format!(
+                r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":{content}}}]}}}}"#
+            );
+            feed(&mut collector, &files, &line)
+        };
+        let joined = blocks(
+            r#"[{"type":"text","text":"one"},{"type":"image","source":{}},{"type":"text","text":"two"}]"#,
+        );
+        assert_eq!(joined, blocks(r#""one\n[image]\ntwo""#));
+        assert_eq!(joined.len(), 1);
+    }
+
+    #[test]
     fn markdown_image_line_carries_the_file_bytes() {
         let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
         let files = FakeFiles(HashMap::from([("pic.png", "PNG")]));
