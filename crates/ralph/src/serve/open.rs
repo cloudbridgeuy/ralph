@@ -442,7 +442,7 @@ pub(super) fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) 
     TurnOutput {
         gate: Arc::new(OutputGate::pushing(grants, push)),
         sink,
-        reply_images: ReplyImages::Text,
+        reply_images: ReplyImages::Inline,
         show_tools: true,
     }
 }
@@ -603,6 +603,16 @@ mod tests {
             )
             .show_tools
         );
+    }
+
+    #[test]
+    fn serve_tells_the_model_that_images_draw() {
+        let output = serve_output(
+            Arc::new(SocketSink::default()),
+            Grants::default(),
+            chat_ask(&SessionKey::Main, Path::new("")),
+        );
+        assert_eq!(output.reply_images, ReplyImages::Inline);
     }
 
     #[test]

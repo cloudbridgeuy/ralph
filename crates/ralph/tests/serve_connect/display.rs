@@ -4,6 +4,7 @@ use super::*;
 
 const NAMED: &str = "[chat]\nname = \"BARNAME\"\n";
 const XTERM: &str = "xterm-256color";
+const HALF: &str = "HALFREPLY-ZK9Q";
 
 fn bars(screen: &str) -> Vec<&str> {
     screen
@@ -235,6 +236,43 @@ fn the_terminal_status_and_title_follow_the_session_until_exit() {
     }
 }
 
+fn status_after_cancel(line: &str, started: &str) -> String {
+    let fixture = Fixture::start_with(NAMED);
+    if line == "/inbox" {
+        fixture.report(&fixture.store(), "w1", "HALFWAY HOLDTURN");
+    }
+    let env = [("TERM", XTERM), ("REX_BLOCK", "block:test")];
+    let (child, pty) = fixture.attach_with(Pty::open(), &[], &env);
+    fixture.enter(&pty, line, started);
+    fixture.wait_for("the turn to start", |f| {
+        f.read("turns.log").contains("HOLDTURN").then_some(())
+    });
+    fixture.raw_shows(&pty, "\x1b]7501;state=working");
+    let from = pty.output.lock().expect("output").len();
+    sigint(&child);
+    fixture.wait_for("the terminal status after the cancel", |_| {
+        let output = pty.output.lock().expect("output");
+        let after = String::from_utf8_lossy(&output[from..]).into_owned();
+        let (_, status) = after.split_once("\x1b]7501;state=")?;
+        status.get(..4).map(str::to_string)
+    })
+}
+
+#[test]
+fn a_turn_cancelled_before_any_text_shows_the_idle_status() {
+    assert_eq!(status_after_cancel("HOLDTURN", "HOLDTURN"), "idle");
+}
+
+#[test]
+fn a_turn_cancelled_after_some_text_shows_the_idle_status() {
+    assert_eq!(status_after_cancel("HALFWAY HOLDTURN", HALF), "idle");
+}
+
+#[test]
+fn an_inbox_turn_cancelled_after_some_text_shows_the_idle_status() {
+    assert_eq!(status_after_cancel("/inbox", HALF), "idle");
+}
+
 const PNG: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\
     \x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00:~\x9b\
     U\x00\x00\x00\x0aIDATx\xdac`\x00\x00\x00\
@@ -265,4 +303,40 @@ fn a_reply_shows_a_local_image_inline() {
     let (_child, pty) = fixture.attach_with(pty, &[], &[("TERM", XTERM)]);
     fixture.enter(&pty, "PICTURE", "[image: gone (");
     fixture.raw_shows(&pty, "\x1b_Ga=T");
+}
+
+fn launched_system_prompts(fixture: &Fixture) -> Vec<String> {
+    let calls = fixture.read("calls.log");
+    calls
+        .split("--append-system-prompt-file ")
+        .skip(1)
+        .filter_map(|rest| rest.split_whitespace().next())
+        .map(|path| fs::read_to_string(path).expect("system prompt"))
+        .collect()
+}
+
+#[test]
+fn a_served_model_is_told_that_images_draw() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.attach();
+    fixture.enter(&pty, "hello", REPLY);
+    let prompts = launched_system_prompts(&fixture);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let images = prompts[0].lines().find(|line| line.starts_with("Images: "));
+    let images = images.expect("images paragraph");
+    assert!(images.contains("it draws inline"), "{images}");
+}
+
+#[test]
+fn a_second_client_does_not_change_the_system_prompt() {
+    let fixture = Fixture::start();
+    let (_plain, pty) = fixture.attach();
+    fixture.enter(&pty, "hello", REPLY);
+    let before = launched_system_prompts(&fixture);
+    assert_eq!(before.len(), 1, "{before:?}");
+    let drawing = Pty::open();
+    answer_the_graphics_probe(&drawing);
+    let (_drawing, pty) = fixture.attach_with(drawing, &[], &[("TERM", XTERM)]);
+    fixture.enter(&pty, "PICTURE", "[image: gone (");
+    assert_eq!(launched_system_prompts(&fixture), before);
 }
