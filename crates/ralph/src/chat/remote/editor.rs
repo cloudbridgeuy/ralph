@@ -1,4 +1,5 @@
 use super::bar::RemoteBar;
+use super::early::EarlyKeys;
 use super::hold::fill_prompt;
 use super::idle::{self, lock};
 use super::local::{colored, served_store};
@@ -8,6 +9,7 @@ use crate::chat::editor::{
     build_editor, connect_edit_mode, edit_draft, history, ChatCompleter, OPEN_EDITOR, STASH_DRAFT,
 };
 use crate::chat::prompt::screen_columns;
+use crate::chat::queue::draft_with_typed;
 use crate::chat::recap::print_recap;
 use crate::chat::sent::SentStyle;
 use crate::chat::suggestion::SuggestionHighlighter;
@@ -15,6 +17,7 @@ use crate::chat::PROMPT_ROWS;
 use crate::clipboard::{paste_image, PASTE_IMAGE};
 use crate::highlight::ThemeConfig;
 use crate::input_theme::{suggestion_color, to_reedline};
+use crate::signal;
 use crate::theme_slots::ResolveColors;
 use crate::warn::print_above_prompt;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
@@ -29,7 +32,7 @@ use ralph_server::schedule_store::scheduled_tasks;
 use ralph_server::warn::{notice, warn, warn_if_err, warn_once};
 use ralph_server::watch_store::WatchStore;
 use ralph_server::workers::running_workers;
-use reedline::{ExternalPrinter, FileBackedHistory, Reedline, Signal};
+use reedline::{EditCommand, ExternalPrinter, FileBackedHistory, Reedline, Signal};
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::io;
@@ -49,6 +52,7 @@ pub(super) struct PromptEditor<'a> {
     remote: &'a RemoteSession,
     line: Reedline,
     prompt: ConnectPrompt,
+    early: EarlyKeys,
     above: SyncSender<String>,
     thread: Option<ThreadRef>,
     store: Option<PathBuf>,
@@ -137,7 +141,10 @@ impl<'a> PromptEditor<'a> {
         .with_break_signal(Arc::clone(break_flag))
         .with_external_printer(printer);
         let repaint = line.repaint_signal();
+        let early = EarlyKeys::new(break_flag);
+        let painted = early.clone();
         let line = line.with_idle_callback(Box::new(move || {
+            painted.collect_once_painted();
             let before = lock(&wire).bar().cloned();
             idle::listen(&wire, &socket, &alert);
             if lock(&wire).bar() != before.as_ref() {
@@ -148,6 +155,7 @@ impl<'a> PromptEditor<'a> {
             remote,
             line,
             prompt: ConnectPrompt::new(setup.prefixes).with_bar(RemoteBar::new(remote)),
+            early,
             above,
             thread: None,
             store: None,
@@ -184,21 +192,40 @@ impl<'a> PromptEditor<'a> {
             .live
             .watch(self.thread.clone(), Instant::now());
         self.remote.next_queued(true);
-        fill_prompt(&mut self.line, self.remote.prefill.take().as_deref());
+        let was_empty = self.line.current_buffer_contents().is_empty();
+        let prefill = self.remote.prefill.take();
+        fill_prompt(&mut self.line, prefill.as_deref());
         if std::mem::take(&mut self.submitted) {
             self.remote.stash.restore(&mut self.line);
         }
+        self.early
+            .arm(was_empty && !self.line.current_buffer_contents().is_empty());
         warn_if_err(self.line.sync_history(), "Failed to save chat history");
         print_above_prompt(Some(self.above.clone()));
         let read = loop {
             match self.line.read_line(&self.prompt) {
                 Ok(Signal::HostCommand(command)) => self.run_key(&command),
+                Ok(Signal::ExternalBreak(draft)) if !signal::is_terminated() => {
+                    match self.early.take() {
+                        Some(typed) => self.give_back(draft, prefill.as_ref(), &typed),
+                        None => break Ok(Signal::ExternalBreak(draft)),
+                    }
+                }
                 read => break read,
             }
         };
         print_above_prompt(None);
         self.submitted = matches!(read, Ok(Signal::Success(_)));
         read
+    }
+
+    fn give_back(&mut self, draft: String, prefill: Option<&String>, typed: &str) {
+        let is_suggestion = !self.remote.typing.stopped.get() && prefill == Some(&draft);
+        let draft = (!is_suggestion).then_some(draft);
+        if let Some(text) = draft_with_typed(draft, typed) {
+            self.line
+                .run_edit_commands(&[EditCommand::Clear, EditCommand::InsertString(text)]);
+        }
     }
 
     fn run_key(&mut self, command: &str) {
