@@ -16,6 +16,10 @@
 2. Delete the old store dirs by hand: `rm -r <store>/claude-headless*`.
 3. Run `ralph worker verify claude` again.
 
+### Features
+
+- `[schedule] harness` and `model` choose where scheduled workers run; unset is claude, as before. cursor and opencode are not supported yet and are refused before the worker starts. The "did not start" alert now says that the schedule was removed. (GUZ-1895)
+
 ## v0.4.0 - 2026-11-04
 
 This release adds threaded work (fork, squash and rebase merge, park and revive), a reworked `/send-it` with a planning driver, and chat commands for nudging workers, holding progress, running local shell commands with `!!`, and rendering markdown with `/view`. It also adds a usage ledger that prices every agent call at list rates by token kind, `ralph worker verify` for all five harnesses, hardens external inbox reports against control and bidi characters, and fixes several worker, snapshot, and upgrade bugs, including musl hosts downloading the glibc asset.

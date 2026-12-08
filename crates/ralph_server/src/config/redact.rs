@@ -63,6 +63,8 @@ const SAFE_KEYS: &[&str] = &[
     "chat.wrap_width",
     "nap.harness",
     "nap.model",
+    "schedule.harness",
+    "schedule.model",
     "tag.harness",
     "tag.model",
     "workers.pr_provider",

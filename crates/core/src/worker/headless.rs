@@ -1,3 +1,5 @@
+use std::fmt;
+
 use super::{
     interrupt_reply, BlockedContent, HarnessId, InterruptOutcome, PermissionAnswer, TurnEnd,
 };
@@ -17,10 +19,11 @@ pub enum Feature {
     Report,
     Close,
     Heartbeat,
+    Unattended,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 10] = [
+    pub const ALL: [Feature; 11] = [
         Self::Spawn,
         Self::Prompt,
         Self::Interrupt,
@@ -31,6 +34,7 @@ impl Feature {
         Self::Report,
         Self::Close,
         Self::Heartbeat,
+        Self::Unattended,
     ];
 
     pub(super) fn name(self) -> &'static str {
@@ -45,6 +49,7 @@ impl Feature {
             Self::Report => "report",
             Self::Close => "close",
             Self::Heartbeat => "heartbeat",
+            Self::Unattended => "unattended",
         }
     }
 }
@@ -66,6 +71,9 @@ impl Capabilities {
         use Feature::*;
         use Support::{Full, Partial};
         match (self.harness, feature) {
+            (harness, Unattended) if unattended_gap(harness).is_some() => Support::None,
+            (HarnessId::Agy, Unattended) => Partial("protocol-raised requests only"),
+            (_, Unattended) => Full,
             (HarnessId::Agy, Spawn | Prompt | Close | Model) => Full,
             (HarnessId::Agy, Resume) => Partial("session/load required"),
             (HarnessId::Agy, Interrupt) => Partial("outcome unknown after 30 s; not live verified"),
@@ -126,6 +134,38 @@ pub fn describe(caps: &Capabilities, feature: Feature) -> String {
         Support::Partial(reason) => format!("{prefix}: partial, {reason}"),
         Support::None => format!("{prefix}: not supported"),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnattendedRefusal {
+    harness: HarnessId,
+    reason: &'static str,
+}
+
+impl fmt::Display for UnattendedRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} cannot run scheduled tasks: {} is not supported yet, {}",
+            self.harness.as_str(),
+            Feature::Unattended.name(),
+            self.reason
+        )
+    }
+}
+
+impl std::error::Error for UnattendedRefusal {}
+
+fn unattended_gap(harness: HarnessId) -> Option<&'static str> {
+    match harness {
+        HarnessId::Cursor => Some("every shell command is denied"),
+        HarnessId::Opencode => Some("its sessions allow every action"),
+        HarnessId::Agy | HarnessId::Claude | HarnessId::Codex => None,
+    }
+}
+
+pub fn require_unattended(harness: HarnessId) -> Result<(), UnattendedRefusal> {
+    unattended_gap(harness).map_or(Ok(()), |reason| Err(UnattendedRefusal { harness, reason }))
 }
 
 pub fn model_refusal(harness: HarnessId) -> String {
@@ -351,7 +391,8 @@ mod tests {
                 | Feature::Prompt
                 | Feature::Report
                 | Feature::Model
-                | Feature::Close => {
+                | Feature::Close
+                | Feature::Unattended => {
                     Support::Full
                 }
                 Feature::Interrupt => Support::Partial("outcome unknown after 30 s"),
@@ -382,7 +423,8 @@ mod tests {
                 | Feature::Model
                 | Feature::Close
                 | Feature::PermAsk
-                | Feature::PermYolo => Support::Full,
+                | Feature::PermYolo
+                | Feature::Unattended => Support::Full,
                 Feature::Heartbeat => Support::Partial(
                     "stream-json lines count as activity, not progress; silent long tools can yield false Quiet",
                 ),
@@ -417,7 +459,7 @@ mod tests {
             })),
             Feature::Resume => Some(WorkerCommand::Resume),
             Feature::Close => Some(WorkerCommand::Close),
-            Feature::PermYolo | Feature::Report | Feature::Heartbeat => None,
+            Feature::PermYolo | Feature::Report | Feature::Heartbeat | Feature::Unattended => None,
         }
     }
 
@@ -453,6 +495,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_matrix_and_the_refusal_agree_for_every_harness() {
+        for harness in HarnessId::ALL {
+            let expected = match harness {
+                HarnessId::Claude | HarnessId::Codex => Support::Full,
+                HarnessId::Agy => Support::Partial("protocol-raised requests only"),
+                HarnessId::Cursor | HarnessId::Opencode => Support::None,
+            };
+            let support = capabilities(harness).support(Feature::Unattended);
+            assert_eq!(support, expected, "{harness:?}");
+            let refusal = require_unattended(harness).err();
+            assert_eq!(refusal.is_some(), support == Support::None, "{harness:?}");
+        }
+        assert_eq!(
+            require_unattended(HarnessId::Opencode)
+                .unwrap_err()
+                .to_string(),
+            "opencode cannot run scheduled tasks: unattended is not supported yet, its sessions allow every action"
+        );
     }
 
     #[test]

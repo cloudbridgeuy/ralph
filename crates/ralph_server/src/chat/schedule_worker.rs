@@ -1,4 +1,5 @@
 use crate::chat::monitor::{Monitor, POLL};
+use crate::config::ScheduleSection;
 use crate::cursor_owner::saved_workers;
 use crate::warn::warn_if_err;
 use crate::watches::locked;
@@ -11,7 +12,6 @@ use ralph_core::schedule_resume::{
 use ralph_core::schedule_worker::{
     begin_run, chat_report, is_still_running, is_worker_task, plan_worker_tick, start_failure_text,
     timed_out_text, vanished_text, worker_brief, worker_id, EndInput, WorkerEnd, WorkerFire,
-    SCHEDULED_HARNESS,
 };
 use ralph_core::worker::{AgentProcess, ChildState, Ownership, TargetRequest, Worker, WorkerId};
 use std::path::Path;
@@ -219,17 +219,20 @@ fn start_task(
         if !is_still_running(&store.load_all(), &task.id) {
             return;
         }
-        let args = SpawnArgs {
-            id: &worker,
-            task: &brief,
-            harness: SCHEDULED_HARNESS,
-            model: None,
-            ticket: None,
-            scheduled: true,
-            phase: None,
-            target: TargetRequest::default(),
-        };
-        let spawned = workers.spawn(&args);
+        let spawned = ScheduleSection::load()
+            .map_err(std::io::Error::other)
+            .and_then(|schedule| {
+                workers.spawn(&SpawnArgs {
+                    id: &worker,
+                    task: &brief,
+                    harness: schedule.harness,
+                    model: schedule.model.as_deref(),
+                    ticket: None,
+                    scheduled: true,
+                    phase: None,
+                    target: TargetRequest::default(),
+                })
+            });
         let wanted = is_still_running(&store.load_all(), &task.id);
         match (spawned, wanted) {
             (Ok(_), false) => warn_if_err(

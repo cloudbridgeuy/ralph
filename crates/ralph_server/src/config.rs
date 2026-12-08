@@ -37,6 +37,7 @@ mod reset_limits_tests;
 #[cfg(test)]
 mod resume_summary_tests;
 mod rows;
+mod schedule;
 pub mod theme;
 mod usage;
 mod web;
@@ -66,6 +67,7 @@ pub use permissions::{
     CHAT_DEFAULT_PERMISSION_MODE, GRANTS_FILE,
 };
 pub use rows::{config_rows, ConfigRow, RowSource};
+pub use schedule::ScheduleSection;
 pub use usage::{configured_ledger, ledger_path, UsageSection};
 pub use web::{parse_ansi_table, WebSection};
 pub use wire::WireSection;
@@ -214,6 +216,9 @@ pub struct AppConfig {
 
     #[serde(default)]
     pub tag: TagSection,
+
+    #[serde(default)]
+    pub schedule: ScheduleSection,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
