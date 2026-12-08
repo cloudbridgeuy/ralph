@@ -244,10 +244,7 @@ impl Workers {
     }
 
     pub fn stop_harness(&self, id: &str) -> io::Result<String> {
-        let Some(step) = self
-            .headless_files(id)
-            .and_then(|(kind, _)| stop_step(kind))
-        else {
+        let Some(step) = self.headless_files(id).map(|(kind, _)| stop_step(kind)) else {
             return Ok(format!("Worker {id} is not running."));
         };
         let repo = locate_repo(self.spawn_record(id).as_ref())?;

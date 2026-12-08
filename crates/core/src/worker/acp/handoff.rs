@@ -9,11 +9,9 @@ pub const CLAUDE_SPAWN_HANDOFF_TIMEOUT: Duration =
 pub const fn spawn_handoff_timeout(harness: HarnessId) -> Duration {
     match harness {
         HarnessId::Claude => CLAUDE_SPAWN_HANDOFF_TIMEOUT,
-        HarnessId::ClaudeTmux
-        | HarnessId::Cursor
-        | HarnessId::Opencode
-        | HarnessId::Codex
-        | HarnessId::Agy => HANDOFF_TIMEOUT,
+        HarnessId::Cursor | HarnessId::Opencode | HarnessId::Codex | HarnessId::Agy => {
+            HANDOFF_TIMEOUT
+        }
     }
 }
 
@@ -103,7 +101,6 @@ mod tests {
             Handoff::TimedOut
         );
         for other in [
-            HarnessId::ClaudeTmux,
             HarnessId::Cursor,
             HarnessId::Opencode,
             HarnessId::Codex,

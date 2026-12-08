@@ -131,7 +131,7 @@ impl Workers {
                 );
                 (Some(model), warning)
             }
-            HarnessId::ClaudeTmux | HarnessId::Claude => resolve_claude_model(
+            HarnessId::Claude => resolve_claude_model(
                 model,
                 config
                     .as_ref()
@@ -236,7 +236,6 @@ impl Workers {
     fn preflight(&self, id: &str, harness: HarnessId) -> io::Result<()> {
         match harness {
             HarnessId::Agy => require_on_path(AGY_AGENT.command),
-            HarnessId::ClaudeTmux => Err(claude_tmux_refusal()),
             HarnessId::Opencode => self.preflight_opencode(id),
             HarnessId::Cursor => require_on_path(CURSOR_AGENT.command),
             HarnessId::Codex => require_on_path(CODEX_COMMAND),
@@ -272,7 +271,6 @@ impl Workers {
                     warning.as_deref(),
                 ))
             }
-            HarnessId::ClaudeTmux => Err(claude_tmux_refusal()),
             HarnessId::Opencode => {
                 let model =
                     model.ok_or_else(|| io::Error::other("opencode model was not resolved"))?;
@@ -332,7 +330,6 @@ impl Workers {
     fn harness_running(&self, launch: &Launch) -> bool {
         match launch.harness {
             HarnessId::Agy => HandoffFiles::agy(&self.store_dir, launch.id).owner.exists(),
-            HarnessId::ClaudeTmux => false,
             HarnessId::Opencode => HandoffFiles::opencode(&self.store_dir, launch.id)
                 .owner
                 .exists(),
@@ -496,10 +493,6 @@ pub struct SpawnArgs<'a> {
     pub scheduled: bool,
     pub phase: Option<WorkPhase>,
     pub target: TargetRequest<'a>,
-}
-
-fn claude_tmux_refusal() -> io::Error {
-    io::Error::other("claude-tmux workers can no longer be started")
 }
 
 fn require_on_path(program: &str) -> io::Result<()> {
@@ -691,18 +684,6 @@ mod tests {
                 &[]
             ),
             "Worker A started in /p/r/.worktrees/feat on branch feat. Reused its existing worktree."
-        );
-    }
-
-    #[test]
-    fn preflight_refuses_claude_tmux() {
-        let dir = tempfile::tempdir().unwrap();
-        let refused = workers_in(dir.path())
-            .preflight("A", HarnessId::ClaudeTmux)
-            .map_err(|error| error.to_string());
-        assert_eq!(
-            refused,
-            Err("claude-tmux workers can no longer be started".to_string())
         );
     }
 }

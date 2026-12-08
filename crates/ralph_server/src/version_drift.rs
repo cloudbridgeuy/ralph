@@ -75,11 +75,7 @@ pub(crate) fn spawn_warning(harness: HarnessId, inbox: &Path) -> Option<String> 
             opencode_probed_version(&probe(OPENCODE_COMMAND)),
             inbox,
         ),
-        HarnessId::Agy
-        | HarnessId::ClaudeTmux
-        | HarnessId::Cursor
-        | HarnessId::Codex
-        | HarnessId::Claude => None,
+        HarnessId::Agy | HarnessId::Cursor | HarnessId::Codex | HarnessId::Claude => None,
     }
 }
 
@@ -91,7 +87,7 @@ fn probed(harness: HarnessId, run: impl Fn(&str) -> VersionProbe) -> Result<Stri
         HarnessId::Cursor => {
             probed_version(&CURSOR_AGENT, &run(CURSOR_AGENT.command)).map(str::to_string)
         }
-        HarnessId::Codex | HarnessId::ClaudeTmux => Err("not probed".to_string()),
+        HarnessId::Codex => Err("not probed".to_string()),
     }
 }
 

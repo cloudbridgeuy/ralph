@@ -25,7 +25,7 @@ pub fn command_definitions() -> [Value; 5] {
                 "properties": {
                     "id": {"type": "string", "description": "Short id such as a ticket key: letters, digits and dashes."},
                     "task": {"type": "string", "description": "What the worker should do, in the person's terms. Keep [Image #N: <path>] references verbatim."},
-                    "harness": {"type": "string", "enum": spawnable().map(HarnessId::as_str).collect::<Vec<_>>(), "description": harness_description()},
+                    "harness": {"type": "string", "enum": HarnessId::ALL.map(HarnessId::as_str), "description": harness_description()},
                     "ticket": {"type": "string", "description": "Tracker ticket key such as GUZ-918: letters, digits and dashes. Defaults to the worker id when the id is <KEY>-<digits> for a team key in the [tickets] ralph config."},
                     "repo": {"type": "string", "description": REPO_DESCRIPTION},
                     "lane": {"type": "string", "description": LANE_DESCRIPTION},
@@ -184,14 +184,9 @@ fn worker_id(args: &Value) -> Result<String, String> {
     }
 }
 
-fn spawnable() -> impl Iterator<Item = HarnessId> {
-    HarnessId::ALL
-        .into_iter()
-        .filter(|harness| capabilities(*harness).headless())
-}
-
 fn harness_description() -> String {
-    let headless = spawnable()
+    let headless = HarnessId::ALL
+        .into_iter()
         .map(|harness| {
             let caps = capabilities(harness);
             let partial = Feature::ALL
@@ -246,7 +241,7 @@ fn join_names(names: &[&str]) -> String {
 }
 
 fn harness_choices() -> String {
-    let names = spawnable().map(HarnessId::as_str).collect::<Vec<_>>();
+    let names = HarnessId::ALL.map(HarnessId::as_str);
     match names.split_last() {
         Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
         None => String::new(),
@@ -730,7 +725,7 @@ mod tests {
 
     #[test]
     fn spawn_harness_model_follows_capability_matrix() {
-        for harness in spawnable() {
+        for harness in HarnessId::ALL {
             let model = "openai/gpt-6.1-sol";
             let expected = if capabilities(harness).support(Feature::Model) != Support::None {
                 Ok((harness, Some(model.to_string())))
@@ -749,10 +744,7 @@ mod tests {
         let text = harness_description();
         let (_, list) = text.split_once("request: ").unwrap();
         let entries = list.trim_end_matches('.').split(" | ").collect::<Vec<_>>();
-        let headless = HarnessId::ALL
-            .into_iter()
-            .filter(|harness| capabilities(*harness).headless())
-            .collect::<Vec<_>>();
+        let headless = HarnessId::ALL.into_iter().collect::<Vec<_>>();
         assert_eq!(entries.len(), headless.len());
         for (harness, entry) in headless.into_iter().zip(entries) {
             assert!(entry.starts_with(harness.as_str()));

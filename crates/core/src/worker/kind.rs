@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 pub enum HarnessId {
     #[default]
     Claude,
-    ClaudeTmux,
     Cursor,
     Opencode,
     Codex,
@@ -13,9 +12,8 @@ pub enum HarnessId {
 }
 
 impl HarnessId {
-    pub const ALL: [HarnessId; 6] = [
+    pub const ALL: [HarnessId; 5] = [
         Self::Agy,
-        Self::ClaudeTmux,
         Self::Opencode,
         Self::Cursor,
         Self::Codex,
@@ -25,7 +23,6 @@ impl HarnessId {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claude",
-            Self::ClaudeTmux => "claude-tmux",
             Self::Cursor => "cursor",
             Self::Opencode => "opencode",
             Self::Codex => "codex",
@@ -71,7 +68,6 @@ mod tests {
     #[test]
     fn kinds_round_trip_with_stable_names() {
         for (kind, name) in [
-            (HarnessId::ClaudeTmux, "claude-tmux"),
             (HarnessId::Cursor, "cursor"),
             (HarnessId::Opencode, "opencode"),
             (HarnessId::Codex, "codex"),
@@ -99,6 +95,7 @@ mod tests {
             "false",
             "\"tmux\"",
             "\"claude-headless\"",
+            "\"claude-tmux\"",
         ] {
             assert!(serde_json::from_str::<HarnessId>(json).is_err());
         }

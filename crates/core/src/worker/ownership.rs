@@ -114,14 +114,13 @@ pub fn close_clear_paths(store: &Path, id: &str) -> Vec<PathBuf> {
     paths
 }
 
-pub fn stop_step(kind: HarnessId) -> Option<CloseStep> {
+pub fn stop_step(kind: HarnessId) -> CloseStep {
     match kind {
-        HarnessId::Agy => Some(CloseStep::TerminateAgy),
-        HarnessId::Cursor => Some(CloseStep::TerminateCursor),
-        HarnessId::Opencode => Some(CloseStep::RemoveOpencodeSession),
-        HarnessId::Codex => Some(CloseStep::TerminateCodex),
-        HarnessId::Claude => Some(CloseStep::TerminateClaude),
-        HarnessId::ClaudeTmux => None,
+        HarnessId::Agy => CloseStep::TerminateAgy,
+        HarnessId::Cursor => CloseStep::TerminateCursor,
+        HarnessId::Opencode => CloseStep::RemoveOpencodeSession,
+        HarnessId::Codex => CloseStep::TerminateCodex,
+        HarnessId::Claude => CloseStep::TerminateClaude,
     }
 }
 
@@ -155,7 +154,7 @@ pub fn close_plan(state: &CloseState, abandon: bool) -> Result<Vec<CloseStep>, S
     if state.opencode && state.kind != Some(HarnessId::Opencode) {
         steps.push(CloseStep::RemoveOpencodeSession);
     }
-    steps.extend(state.kind.and_then(stop_step));
+    steps.extend(state.kind.map(stop_step));
     if let Some(dirty) = state.dirty_worktree {
         steps.push(CloseStep::RemoveWorktree {
             force: dirty,
@@ -283,13 +282,8 @@ mod tests {
             (HarnessId::Agy, CloseStep::TerminateAgy),
             (HarnessId::Opencode, CloseStep::RemoveOpencodeSession),
         ] {
-            assert_eq!(stop_step(kind), Some(step), "{kind:?}");
+            assert_eq!(stop_step(kind), step, "{kind:?}");
         }
-    }
-
-    #[test]
-    fn a_tmux_kind_has_no_stop_step() {
-        assert_eq!(stop_step(HarnessId::ClaudeTmux), None);
     }
 
     #[test]

@@ -340,6 +340,18 @@ mod tests {
     }
 
     #[test]
+    fn an_old_claude_tmux_record_keeps_the_other_fields() {
+        let record = decode_spawn_record(
+            r#"{"ticket":"GUZ-1","at":9,"base_sha":"abc","harness":"claude-tmux"}"#,
+        )
+        .unwrap();
+        assert_eq!(record.ticket.as_deref(), Some("GUZ-1"));
+        assert_eq!(record.at, 9);
+        assert_eq!(record.base_sha.as_deref(), Some("abc"));
+        assert_eq!(record.harness, None);
+    }
+
+    #[test]
     fn an_unknown_harness_keeps_the_other_fields() {
         let record = decode_spawn_record(
             r#"{"ticket":"GUZ-1","at":9,"base_sha":"abc","harness":"future-agent"}"#,
