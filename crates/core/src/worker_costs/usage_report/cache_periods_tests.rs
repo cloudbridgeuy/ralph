@@ -2,11 +2,17 @@ use super::{
     idle_periods, miss_causes, outcome_counts, reset_writes, IdlePeriod, MissCauses, PeriodOutcome,
 };
 use crate::chat_process::ResetReason;
+use crate::chat_process::UsageLine;
 use crate::worker::TicketKeys;
 use crate::worker_costs::usage_report::cache_view::ProcessStart;
 use crate::worker_costs::usage_report::{parse, Entry};
+use crate::worker_costs::Usd;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+
+fn listed(line: &UsageLine) -> Usd {
+    Usd::of(line.cost_usd)
+}
 
 fn at(minute: u32) -> String {
     format!("2026-11-10T{:02}:{:02}:00Z", 10 + minute / 60, minute % 60)
@@ -65,7 +71,7 @@ fn a_ping_then_a_cache_read_turn_is_warm() {
         ping("r", 4, 0.02),
         turn("r", 8, 5, (4, 200, 30_000)),
     ];
-    let found = idle_periods(&entries(&rows));
+    let found = idle_periods(&entries(&rows), &listed);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].outcome, PeriodOutcome::Warm);
     assert_eq!(found[0].pings, 1);
@@ -82,7 +88,7 @@ fn a_next_turn_that_starts_a_process_is_cold() {
         ping("r", 4, 0.02),
         turn("r", 50, 1, (4, 200, 30_000)),
     ];
-    let found = idle_periods(&entries(&rows));
+    let found = idle_periods(&entries(&rows), &listed);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].outcome, PeriodOutcome::Cold);
 }
@@ -94,7 +100,7 @@ fn a_write_heavy_next_turn_is_cold() {
         ping("r", 4, 0.02),
         turn("r", 50, 5, (4, 18_000, 0)),
     ];
-    let found = idle_periods(&entries(&rows));
+    let found = idle_periods(&entries(&rows), &listed);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].outcome, PeriodOutcome::Cold);
 }
@@ -106,7 +112,7 @@ fn pings_at_the_end_of_a_run_have_no_next_turn() {
         ping("r", 4, 0.02),
         ping("r", 8, 0.02),
     ];
-    let found = idle_periods(&entries(&rows));
+    let found = idle_periods(&entries(&rows), &listed);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].outcome, PeriodOutcome::NoNextTurn);
     assert_eq!(found[0].next_turn_at, None);
@@ -123,38 +129,11 @@ fn four_pings_count_and_sum_their_cost() {
         ping("r", 16, 0.04),
         turn("r", 20, 4, (4, 200, 30_000)),
     ];
-    let found = idle_periods(&entries(&rows));
+    let found = idle_periods(&entries(&rows), &listed);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].pings, 4);
-    assert!(close(found[0].ping_cost, 0.10));
+    assert!(close(found[0].ping_cost.known.unwrap_or(f64::NAN), 0.10));
     assert_eq!(found[0].last_ping_at, instant(16));
-}
-
-#[test]
-fn old_style_running_totals_sum_through_normalize() {
-    let old = |kind: &str, minute: u32, cost: f64| {
-        json!({
-            "at": at(minute),
-            "kind": kind,
-            "run": "r",
-            "cost_usd": cost,
-            "context_tokens": 100,
-            "input_tokens": 4,
-            "cache_read_input_tokens": 100,
-            "output_tokens": 1,
-            "model": "claude-opus-5-5",
-        })
-    };
-    let rows = [
-        old("turn", 0, 0.28),
-        old("ping", 4, 0.30),
-        old("ping", 8, 0.32),
-        old("turn", 12, 0.60),
-    ];
-    let found = idle_periods(&entries(&rows));
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].pings, 2);
-    assert!(close(found[0].ping_cost, 0.04));
 }
 
 #[test]
@@ -162,7 +141,7 @@ fn request_at_wins_over_at_for_the_last_turn() {
     let mut first = turn("r", 5, 3, (4, 200, 30_000));
     first["request_at"] = json!(at(1));
     let rows = [first, ping("r", 9, 0.02)];
-    let found = idle_periods(&entries(&rows));
+    let found = idle_periods(&entries(&rows), &listed);
     assert_eq!(found[0].last_turn_at, instant(1));
 }
 
@@ -176,7 +155,7 @@ fn interleaved_runs_make_separate_periods() {
         ping("b", 6, 0.05),
         turn("a", 8, 4, (4, 200, 30_000)),
     ];
-    let found = idle_periods(&entries(&rows));
+    let found = idle_periods(&entries(&rows), &listed);
     assert_eq!(found.len(), 2);
     assert_eq!((found[0].pings, found[0].outcome), (1, PeriodOutcome::Warm));
     assert_eq!(
@@ -192,7 +171,7 @@ fn pings_before_any_turn_form_no_period() {
         ping("r", 4, 0.02),
         turn("r", 8, 1, (4, 18_000, 0)),
     ];
-    assert!(idle_periods(&entries(&rows)).is_empty());
+    assert!(idle_periods(&entries(&rows), &listed).is_empty());
 }
 
 #[test]
@@ -201,14 +180,14 @@ fn a_turn_followed_by_a_turn_makes_no_period() {
         turn("r", 0, 3, (4, 200, 30_000)),
         turn("r", 4, 4, (4, 200, 30_000)),
     ];
-    assert!(idle_periods(&entries(&rows)).is_empty());
+    assert!(idle_periods(&entries(&rows), &listed).is_empty());
 }
 
 #[test]
 fn outcome_counts_total_periods_pings_and_cost() {
     let period = |pings, ping_cost, outcome| IdlePeriod {
         pings,
-        ping_cost,
+        ping_cost: Usd::of(Some(ping_cost)),
         last_turn_at: None,
         last_ping_at: None,
         context_tokens: None,
@@ -223,7 +202,7 @@ fn outcome_counts_total_periods_pings_and_cost() {
         period(1, 0.0, PeriodOutcome::NoNextTurn),
     ]);
     assert_eq!((counts.periods, counts.pings), (4, 7));
-    assert!(close(counts.ping_cost, 1.0));
+    assert!(close(counts.ping_cost.known.unwrap_or(f64::NAN), 1.0));
     assert_eq!((counts.warm, counts.cold, counts.no_next), (2, 1, 1));
 }
 
@@ -397,7 +376,7 @@ fn period_carries_the_model_of_the_last_turn() {
         ping("r", 30, 0.01),
         turn("r", 40, 2, (1, 0, 100)),
     ];
-    let periods = idle_periods(&entries(&rows));
+    let periods = idle_periods(&entries(&rows), &listed);
     assert_eq!(periods[0].model.as_deref(), Some("claude-opus-5-5"));
 }
 
@@ -418,7 +397,7 @@ fn runless_rows_fixture() -> Vec<Value> {
 #[test]
 fn rows_without_a_run_make_no_period_and_no_miss_turns() {
     let rows = runless_rows_fixture();
-    assert!(idle_periods(&entries(&rows)).is_empty());
+    assert!(idle_periods(&entries(&rows), &listed).is_empty());
     assert_eq!(misses(&rows).turns, 0);
     assert!(reset_writes(&entries(&rows)).is_empty());
 }
@@ -433,8 +412,8 @@ fn runless_rows_do_not_change_the_run_only_results() {
     let mut mixed = run_rows.clone();
     mixed.extend(runless_rows_fixture());
     assert_eq!(
-        idle_periods(&entries(&mixed)),
-        idle_periods(&entries(&run_rows))
+        idle_periods(&entries(&mixed), &listed),
+        idle_periods(&entries(&run_rows), &listed)
     );
     assert_eq!(misses(&mixed), misses(&run_rows));
     assert_eq!(

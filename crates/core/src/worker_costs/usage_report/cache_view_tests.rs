@@ -1,8 +1,17 @@
 use super::{process_costs, runless_rows, summarize, ProcessCost, ProcessStart};
-use crate::chat_process::ResetReason;
+use crate::chat_process::{ResetReason, UsageLine};
 use crate::worker::TicketKeys;
 use crate::worker_costs::usage_report::{parse, Entry};
+use crate::worker_costs::Usd;
 use serde_json::{json, Value};
+
+fn listed(line: &UsageLine) -> Usd {
+    Usd::of(line.cost_usd)
+}
+
+fn usd(value: f64) -> Usd {
+    Usd::of(Some(value))
+}
 
 fn row(kind: &str, run: &str, process_turn: Option<u64>, cost: f64, marked: bool) -> Value {
     let mut row = json!({
@@ -34,26 +43,11 @@ fn close(actual: f64, expected: f64) -> bool {
 
 fn cost(cost: f64, turns: u64, start: ProcessStart) -> ProcessCost {
     ProcessCost {
-        cost,
+        cost: usd(cost),
         turns,
         start,
         complete: start != ProcessStart::Cut,
     }
-}
-
-#[test]
-fn old_rows_sum_to_the_final_running_total() {
-    let rows = [
-        row("turn", "r", Some(1), 0.28, false),
-        row("ping", "r", None, 0.30, false),
-        row("turn", "r", Some(2), 0.55, false),
-    ];
-    let found = process_costs(&entries(&rows));
-    assert_eq!(found.len(), 1);
-    assert!(close(found[0].cost, 0.55));
-    assert_eq!(found[0].turns, 2);
-    assert_eq!(found[0].start, ProcessStart::NewRun);
-    assert!(found[0].complete);
 }
 
 #[test]
@@ -63,24 +57,10 @@ fn new_rows_sum_their_own_costs() {
         row("ping", "r", None, 0.02, true),
         row("turn", "r", Some(2), 0.25, true),
     ];
-    let found = process_costs(&entries(&rows));
+    let found = process_costs(&entries(&rows), &listed);
     assert_eq!(found.len(), 1);
-    assert!(close(found[0].cost, 0.55));
+    assert!(close(found[0].cost.known.unwrap_or(f64::NAN), 0.55));
     assert_eq!(found[0].turns, 2);
-}
-
-#[test]
-fn old_and_new_rows_mix_in_one_run() {
-    let rows = [
-        row("turn", "r", Some(1), 0.28, false),
-        row("turn", "r", Some(2), 0.55, false),
-        row("turn", "r", Some(1), 0.10, true),
-        row("turn", "r", Some(2), 0.20, true),
-    ];
-    let found = process_costs(&entries(&rows));
-    assert_eq!(found.len(), 2);
-    assert!(close(found[0].cost, 0.55));
-    assert!(close(found[1].cost, 0.30));
 }
 
 #[test]
@@ -91,10 +71,10 @@ fn interleaved_runs_stay_separate() {
         row("turn", "a", Some(2), 0.30, true),
         row("turn", "b", Some(2), 0.40, true),
     ];
-    let found = process_costs(&entries(&rows));
+    let found = process_costs(&entries(&rows), &listed);
     assert_eq!(found.len(), 2);
-    assert!(close(found[0].cost, 0.40));
-    assert!(close(found[1].cost, 0.60));
+    assert!(close(found[0].cost.known.unwrap_or(f64::NAN), 0.40));
+    assert!(close(found[1].cost.known.unwrap_or(f64::NAN), 0.60));
 }
 
 #[test]
@@ -104,17 +84,20 @@ fn a_cut_leading_process_counts_cost_but_is_incomplete() {
         row("turn", "r", Some(3), 0.20, true),
         row("turn", "r", Some(1), 0.10, true),
     ];
-    let found = process_costs(&entries(&rows));
+    let found = process_costs(&entries(&rows), &listed);
     assert_eq!(found.len(), 2);
     assert_eq!(found[0].start, ProcessStart::Cut);
     assert!(!found[0].complete);
-    assert!(close(found[0].cost, 0.50));
+    assert!(close(found[0].cost.known.unwrap_or(f64::NAN), 0.50));
     assert!(found[1].complete);
     let summary = summarize(&found);
     assert_eq!(summary.processes, 2);
-    assert!(close(summary.total, 0.60));
+    assert!(close(summary.total.known.unwrap_or(f64::NAN), 0.60));
     assert_eq!(summary.median_turns, Some(1));
-    assert_eq!(summary.by_start, vec![("new run".to_string(), 1, 0.10)]);
+    assert_eq!(
+        summary.by_start,
+        vec![("new run".to_string(), 1, usd(0.10))]
+    );
 }
 
 #[test]
@@ -126,7 +109,7 @@ fn reset_reasons_mark_the_process_start() {
     let mut restart = row("turn", "r", Some(1), 0.1, true);
     restart["reset"] = json!("restart");
     let fresh = row("turn", "r", Some(1), 0.1, true);
-    let found = process_costs(&entries(&[tokens, turns, restart, fresh]));
+    let found = process_costs(&entries(&[tokens, turns, restart, fresh]), &listed);
     let starts: Vec<ProcessStart> = found.iter().map(|found| found.start).collect();
     assert_eq!(
         starts,
@@ -141,7 +124,7 @@ fn reset_reasons_mark_the_process_start() {
 
 #[test]
 fn rows_without_a_process_turn_are_cut() {
-    let found = process_costs(&entries(&[row("ping", "r", None, 0.05, true)]));
+    let found = process_costs(&entries(&[row("ping", "r", None, 0.05, true)]), &listed);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].start, ProcessStart::Cut);
     assert_eq!(found[0].turns, 0);
@@ -153,16 +136,16 @@ fn non_main_rows_are_ignored() {
         row("turn", "r", Some(1), 0.10, true),
         row("nap", "r", None, 9.0, true),
     ];
-    let found = process_costs(&entries(&rows));
+    let found = process_costs(&entries(&rows), &listed);
     assert_eq!(found.len(), 1);
-    assert!(close(found[0].cost, 0.10));
+    assert!(close(found[0].cost.known.unwrap_or(f64::NAN), 0.10));
 }
 
 #[test]
 fn summarize_an_empty_slice() {
     let summary = summarize(&[]);
     assert_eq!(summary.processes, 0);
-    assert_eq!(summary.total, 0.0);
+    assert_eq!(summary.total, Usd::default());
     assert_eq!(summary.mean, None);
     assert_eq!(summary.median, None);
     assert_eq!(summary.median_turns, None);
@@ -177,7 +160,7 @@ fn summarize_odd_count_takes_the_middle() {
         cost(2.0, 5, ProcessStart::NewRun),
     ];
     let summary = summarize(&costs);
-    assert!(close(summary.total, 6.0));
+    assert!(close(summary.total.known.unwrap_or(f64::NAN), 6.0));
     assert!(close(summary.mean.unwrap(), 2.0));
     assert!(close(summary.median.unwrap(), 2.0));
     assert_eq!(summary.median_turns, Some(3));
@@ -209,12 +192,12 @@ fn summarize_groups_by_start_in_fixed_order() {
     assert_eq!(
         summary.by_start,
         vec![
-            ("tokens".to_string(), 2, 7.0),
-            ("restart".to_string(), 1, 2.0),
-            ("new run".to_string(), 1, 1.0),
+            ("tokens".to_string(), 2, usd(7.0)),
+            ("restart".to_string(), 1, usd(2.0)),
+            ("new run".to_string(), 1, usd(1.0)),
         ]
     );
-    assert!(close(summary.total, 15.0));
+    assert!(close(summary.total.known.unwrap_or(f64::NAN), 15.0));
 }
 
 fn runless(mut row: Value) -> Value {
@@ -232,7 +215,7 @@ fn runless_fixture() -> Vec<Value> {
 
 #[test]
 fn rows_without_a_run_make_no_process() {
-    assert!(process_costs(&entries(&runless_fixture())).is_empty());
+    assert!(process_costs(&entries(&runless_fixture()), &listed).is_empty());
 }
 
 #[test]
@@ -241,10 +224,10 @@ fn runless_rows_do_not_change_the_run_only_processes() {
         row("turn", "r", Some(1), 0.5, true),
         row("ping", "r", None, 0.01, true),
     ];
-    let only_run = process_costs(&entries(&rows));
+    let only_run = process_costs(&entries(&rows), &listed);
     rows.extend(runless_fixture());
     let mixed = entries(&rows);
-    assert_eq!(process_costs(&mixed), only_run);
+    assert_eq!(process_costs(&mixed, &listed), only_run);
     assert_eq!(runless_rows(&mixed), 3);
 }
 
