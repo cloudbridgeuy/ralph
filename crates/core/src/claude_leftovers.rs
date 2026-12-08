@@ -71,7 +71,7 @@ fn json_in(dir: Option<&Path>, home: &Path) -> PathBuf {
 }
 
 pub fn cleans_claude_leftovers(state: &CloseState, steps: &[CloseStep]) -> bool {
-    matches!(state.kind, HarnessId::ClaudeTmux | HarnessId::Claude)
+    matches!(state.kind, None | Some(HarnessId::Claude))
         && steps
             .iter()
             .any(|step| matches!(step, CloseStep::RemoveWorktree { .. }))
@@ -246,29 +246,25 @@ mod tests {
         );
     }
 
-    fn state(kind: HarnessId) -> CloseState {
+    fn state(kind: impl Into<Option<HarnessId>>) -> CloseState {
         CloseState {
             id: "A".into(),
-            running: false,
             dirty_worktree: Some(false),
             base: "main".into(),
             unmerged_commits: Some(0),
             opencode: false,
             markers: false,
-            kind,
+            kind: kind.into(),
         }
     }
 
     #[test]
-    fn claude_tmux_worker_removing_its_worktree_is_cleaned() {
+    fn a_close_with_no_running_harness_still_cleans_claude_files() {
         let steps = [CloseStep::RemoveWorktree {
             force: false,
             abandon: false,
         }];
-        assert!(cleans_claude_leftovers(
-            &state(HarnessId::ClaudeTmux),
-            &steps
-        ));
+        assert!(cleans_claude_leftovers(&state(None), &steps));
     }
 
     #[test]
@@ -297,10 +293,7 @@ mod tests {
     #[test]
     fn close_without_worktree_removal_is_not_cleaned() {
         let steps = [CloseStep::DeleteBranch, CloseStep::ClearMarkers];
-        assert!(!cleans_claude_leftovers(
-            &state(HarnessId::ClaudeTmux),
-            &steps
-        ));
+        assert!(!cleans_claude_leftovers(&state(None), &steps));
     }
 
     #[test]

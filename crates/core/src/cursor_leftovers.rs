@@ -13,7 +13,7 @@ struct SessionMeta {
 }
 
 pub fn cleans_cursor_leftovers(state: &CloseState, steps: &[CloseStep]) -> bool {
-    matches!(state.kind, HarnessId::Cursor)
+    state.kind == Some(HarnessId::Cursor)
         && steps
             .iter()
             .any(|step| matches!(step, CloseStep::RemoveWorktree { .. }))
@@ -93,16 +93,15 @@ pub fn slug_owner_conflict<'a>(
 mod tests {
     use super::*;
 
-    fn state(kind: HarnessId) -> CloseState {
+    fn state(kind: impl Into<Option<HarnessId>>) -> CloseState {
         CloseState {
             id: "A".into(),
-            running: false,
             dirty_worktree: Some(false),
             base: "main".into(),
             unmerged_commits: Some(0),
             opencode: false,
             markers: false,
-            kind,
+            kind: kind.into(),
         }
     }
 
@@ -117,10 +116,7 @@ mod tests {
             &state(HarnessId::Opencode),
             &steps
         ));
-        assert!(!cleans_cursor_leftovers(
-            &state(HarnessId::ClaudeTmux),
-            &steps
-        ));
+        assert!(!cleans_cursor_leftovers(&state(None), &steps));
         assert!(!cleans_cursor_leftovers(
             &state(HarnessId::Cursor),
             &[CloseStep::ClearMarkers]

@@ -44,23 +44,23 @@ pub struct LiveHarness {
 }
 
 pub fn close_harness(recorded: Option<HarnessId>, live: LiveHarness) -> HarnessId {
-    if live.agy {
-        HarnessId::Agy
-    } else if live.cursor {
-        HarnessId::Cursor
-    } else if live.codex {
-        HarnessId::Codex
-    } else if live.claude {
-        HarnessId::Claude
-    } else if live.opencode {
-        HarnessId::Opencode
-    } else {
-        recorded.unwrap_or_default()
-    }
+    close_kind(live).or(recorded).unwrap_or_default()
 }
 
-pub fn close_kind(live: LiveHarness) -> HarnessId {
-    close_harness(Some(HarnessId::ClaudeTmux), live)
+pub fn close_kind(live: LiveHarness) -> Option<HarnessId> {
+    if live.agy {
+        Some(HarnessId::Agy)
+    } else if live.cursor {
+        Some(HarnessId::Cursor)
+    } else if live.codex {
+        Some(HarnessId::Codex)
+    } else if live.claude {
+        Some(HarnessId::Claude)
+    } else if live.opencode {
+        Some(HarnessId::Opencode)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -146,14 +146,11 @@ mod tests {
     }
 
     #[test]
-    fn a_dead_worker_with_no_probe_closes_as_claude_tmux() {
-        assert_eq!(
-            close_kind(probes(false, false, false, false)),
-            HarnessId::ClaudeTmux
-        );
+    fn a_dead_worker_with_no_probe_has_no_harness_to_stop() {
+        assert_eq!(close_kind(probes(false, false, false, false)), None);
         assert_eq!(
             close_kind(probes(false, false, true, false)),
-            HarnessId::Claude
+            Some(HarnessId::Claude)
         );
     }
 

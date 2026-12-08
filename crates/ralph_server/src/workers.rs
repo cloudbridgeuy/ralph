@@ -103,6 +103,7 @@ impl Workers {
         request: Option<&str>,
     ) -> io::Result<String> {
         let awaiting = self.awaits_permission(id);
+        let harness = self.headless_files(id).map(|(kind, _)| kind);
         let delivered = match request.filter(|_| !interrupt) {
             Some(request_id) => self
                 .answer_permission(id, request_id, text)
@@ -110,18 +111,17 @@ impl Workers {
             None => self.deliver(id, text, interrupt, "Sent to"),
         };
         let sent = self.mark_sent(id, delivered)?;
-        let harness = self
-            .headless_files(id)
-            .map_or(HarnessId::ClaudeTmux, |(kind, _)| kind);
-        outcome_log::record(&self.store_dir, id, |key| {
-            reply_event(&ReplyFacts {
-                key,
-                harness,
-                interrupt,
-                via_permission: via_permission(request.is_some(), interrupt, awaiting),
-                text_bytes: text.len(),
-            })
-        });
+        if let Some(harness) = harness {
+            outcome_log::record(&self.store_dir, id, |key| {
+                reply_event(&ReplyFacts {
+                    key,
+                    harness,
+                    interrupt,
+                    via_permission: via_permission(request.is_some(), interrupt, awaiting),
+                    text_bytes: text.len(),
+                })
+            });
+        }
         Ok(self.finish_reply(id, sent))
     }
 
@@ -781,6 +781,40 @@ mod tests {
         );
     }
 
+    fn cancel_first_interrupt(
+        files: HandoffFiles,
+        before_answer: impl FnOnce() + Send + 'static,
+    ) -> thread::JoinHandle<()> {
+        thread::spawn(move || loop {
+            if let Some(entry) = fs::read_dir(&files.interrupt).ok().and_then(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .find(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+            }) {
+                before_answer();
+                write_file(&files.interrupt_result.join(entry.file_name()), "cancelled").unwrap();
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        })
+    }
+
+    #[test]
+    fn a_reply_logs_the_harness_it_was_sent_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = HandoffFiles::opencode(dir.path(), "A");
+        write_file(&files.owner, "").unwrap();
+        let owner = files.owner.clone();
+        let host = cancel_first_interrupt(files, move || fs::remove_file(owner).unwrap());
+        workers_in(dir.path())
+            .reply("A", "stop", true, None)
+            .unwrap();
+        host.join().unwrap();
+        let log = fs::read_to_string(ralph_core::worker::workers_log_path(dir.path())).unwrap();
+        let row: serde_json::Value = serde_json::from_str(log.trim_end()).unwrap();
+        assert_eq!(row["harness"], "opencode");
+    }
+
     #[test]
     fn a_reply_to_an_opencode_worker_queues_a_prompt_entry() {
         let dir = tempfile::tempdir().unwrap();
@@ -795,18 +829,7 @@ mod tests {
             fs::read_to_string(fs::read_dir(dir).unwrap().next().unwrap().unwrap().path())
         };
         assert_eq!(only(&files.prompt).unwrap(), "hello");
-        let (interrupts, results) = (files.interrupt.clone(), files.interrupt_result.clone());
-        let host = thread::spawn(move || loop {
-            if let Some(entry) = fs::read_dir(&interrupts).ok().and_then(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .find(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-            }) {
-                write_file(&results.join(entry.file_name()), "cancelled").unwrap();
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        });
+        let host = cancel_first_interrupt(HandoffFiles::opencode(dir.path(), "A"), || {});
         assert_eq!(
             workers.reply("A", "stop", true, Some("per_1")).unwrap(),
             interrupt_reply("A", Some(InterruptOutcome::Cancelled))
