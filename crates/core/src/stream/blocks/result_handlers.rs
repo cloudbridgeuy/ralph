@@ -189,6 +189,7 @@ mod tests {
             tool_use_id: Some("test-id".to_string()),
             content: Some(content.to_string()),
             is_error,
+            is_hidden: false,
         };
         match build_result_block(
             &VerboseToolsConfig::default(),

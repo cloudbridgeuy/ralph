@@ -702,6 +702,7 @@ mod tests {
                     tool_use_id: Some("t1".into()),
                     content: Some("ok".into()),
                     is_error: false,
+                    is_hidden: false,
                 }],
             },
         }));

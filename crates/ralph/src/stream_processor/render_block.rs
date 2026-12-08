@@ -7,7 +7,8 @@ use super::tool_results::{
 use crate::markdown::MarkdownTheme;
 use crate::render::image::lookup_in;
 use crate::render::tool_renderers::{
-    render_script_invocation, render_script_result, ScriptResultParams,
+    render_memory_invocation, render_memory_result, render_script_invocation, render_script_result,
+    ScriptResultParams,
 };
 use crate::render::{
     render_bash_invocation, render_bash_result, render_default_invocation, render_default_result,
@@ -18,8 +19,10 @@ use crate::render::{
 };
 use ralph_core::stream::blocks::{truncate_multiline, truncate_string};
 use ralph_core::stream::blocks::{
-    OutputBlock, ToolInvocationBlock, ToolInvocationVariant, ToolResultBlock, ToolResultVariant,
+    MemoryCall, MemoryTool, OutputBlock, ToolInvocationBlock, ToolInvocationVariant,
+    ToolResultBlock, ToolResultVariant,
 };
+use termimad::crossterm::style::Color;
 
 const MAX_BASH_LINES: usize = 30;
 const MAX_INLINE_CHARS: usize = 200;
@@ -30,6 +33,7 @@ pub fn render_block(
     block: &OutputBlock,
     markdown: Option<&MarkdownTheme>,
 ) -> String {
+    let memory_ref = markdown.and_then(|theme| theme.palette.memory_ref);
     match block {
         OutputBlock::Text(text) => {
             let mut output =
@@ -40,12 +44,16 @@ pub fn render_block(
             output
         }
         OutputBlock::Separator => "\n".to_string(),
-        OutputBlock::ToolInvocation(invocation) => render_invocation(ctx, invocation),
-        OutputBlock::ToolResult(result) => render_result(ctx, result),
+        OutputBlock::ToolInvocation(invocation) => render_invocation(ctx, invocation, memory_ref),
+        OutputBlock::ToolResult(result) => render_result(ctx, result, memory_ref),
     }
 }
 
-fn render_invocation(ctx: &RenderContext, block: &ToolInvocationBlock) -> String {
+fn render_invocation(
+    ctx: &RenderContext,
+    block: &ToolInvocationBlock,
+    memory_ref: Option<Color>,
+) -> String {
     match &block.variant {
         ToolInvocationVariant::Bash { command, .. } => render_bash_invocation(ctx, command),
         ToolInvocationVariant::Grep {
@@ -95,6 +103,14 @@ fn render_invocation(ctx: &RenderContext, block: &ToolInvocationBlock) -> String
             key_argument,
             is_path,
         } => {
+            if let Some(tool) = MemoryTool::from_name(&block.tool_name) {
+                let call = MemoryCall {
+                    tool,
+                    query: key_argument.clone().unwrap_or_default(),
+                    apart: false,
+                };
+                return render_memory_invocation(ctx, &call, memory_ref);
+            }
             let argument = key_argument.as_ref().map(|arg| match is_path {
                 true => arg.clone(),
                 false => truncate_string(arg, MAX_ARGUMENT_CHARS),
@@ -104,7 +120,11 @@ fn render_invocation(ctx: &RenderContext, block: &ToolInvocationBlock) -> String
     }
 }
 
-fn render_result(ctx: &RenderContext, block: &ToolResultBlock) -> String {
+fn render_result(
+    ctx: &RenderContext,
+    block: &ToolResultBlock,
+    memory_ref: Option<Color>,
+) -> String {
     let is_error = block.is_error;
     match &block.variant {
         ToolResultVariant::Bash { content, .. } => {
@@ -200,6 +220,9 @@ fn render_result(ctx: &RenderContext, block: &ToolResultBlock) -> String {
             },
         ),
         ToolResultVariant::Default { content } => {
+            if let Some(call) = MemoryCall::from_result_name(&block.tool_name) {
+                return render_memory_result(ctx, &call, is_error, content.as_deref(), memory_ref);
+            }
             let shown = content
                 .as_deref()
                 .map(|c| truncate_string(c, MAX_INLINE_CHARS));

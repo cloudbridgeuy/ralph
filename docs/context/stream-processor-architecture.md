@@ -11,6 +11,14 @@ When adding support for a new tool:
 3. Render it in `render_result` in `render_block.rs` (render side: no I/O)
 4. Add a case to `tests/block_parity.rs`
 
+## Chat Memory Tools
+
+The `ralph-chat` tools recall, zoom, search and read print as a query line (`● Recall  /redial/`, `> Recall  /redial/` without a terminal), then a count and at most 3 rows. The pure layout is `crates/core/src/stream/blocks/memory_view.rs`; `crates/ralph/src/render/tool_renderers/memory.rs` paints it.
+
+- The query line prints before the result is known, so the count is on the first result line.
+- They use the `Default` variants, so the serve protocol does not change. The call's `key_argument` is the readable query. The result's `tool_name` is the tool name, one separator, then the query: a space, or a tab when the result is not directly below its call or other calls still run. The tab makes the count line repeat the query.
+- Text that does not parse prints its first 3 lines.
+
 ## Code Frames
 
 On a terminal, code fences, diff fences, `Edit` and `NotebookEdit` result diffs, multi-line Bash calls and `mcptools execute` scripts of any length print as frames, not as fence lines. Pipes and chat with `NO_COLOR` keep the raw ```` ``` ```` text, and the stored text never changes.

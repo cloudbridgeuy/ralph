@@ -125,22 +125,79 @@ pub struct UserMessage {
 
 /// A tool result block within a user message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "RawToolResult")]
 pub struct ToolResult {
     /// The type of content (should be "tool_result").
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type")]
     pub result_type: Option<String>,
 
     /// The ID of the tool use this result corresponds to.
-    #[serde(default)]
     pub tool_use_id: Option<String>,
 
     /// The result content from the tool execution.
-    #[serde(default)]
     pub content: Option<String>,
 
     /// Whether the tool execution resulted in an error.
-    #[serde(default)]
     pub is_error: bool,
+
+    #[serde(skip)]
+    pub is_hidden: bool,
+}
+
+#[derive(Deserialize)]
+struct RawToolResult {
+    #[serde(rename = "type", default)]
+    result_type: Option<String>,
+    #[serde(default)]
+    tool_use_id: Option<String>,
+    #[serde(default)]
+    content: Option<Value>,
+    #[serde(default)]
+    is_error: bool,
+}
+
+impl From<RawToolResult> for ToolResult {
+    fn from(raw: RawToolResult) -> Self {
+        let only_references = raw.content.as_ref().is_some_and(is_only_references);
+        Self {
+            result_type: raw.result_type,
+            tool_use_id: raw.tool_use_id,
+            content: raw.content.map(result_text),
+            is_error: raw.is_error,
+            is_hidden: only_references && !raw.is_error,
+        }
+    }
+}
+
+fn is_reference(part: &Value) -> bool {
+    part["type"] == "tool_reference"
+}
+
+fn is_only_references(content: &Value) -> bool {
+    content
+        .as_array()
+        .is_some_and(|parts| !parts.is_empty() && parts.iter().all(is_reference))
+}
+
+fn result_text(content: Value) -> String {
+    let only_references = is_only_references(&content);
+    match content {
+        Value::String(text) => text,
+        Value::Array(parts) => parts
+            .iter()
+            .filter(|part| only_references || !is_reference(part))
+            .map(part_text)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => other.to_string(),
+    }
+}
+
+fn part_text(part: &Value) -> String {
+    match (part["text"].as_str(), part["type"].as_str()) {
+        (Some(text), _) => text.to_string(),
+        (None, kind) => format!("[{}]", kind.unwrap_or("unknown")),
+    }
 }
 
 /// Result event containing final session costs and usage statistics.

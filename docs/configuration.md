@@ -187,7 +187,7 @@ del_bg = "#8c2d2d"
 
 #### Tool colors: `[theme.tools]`
 
-ralph paints tool calls and tool results with this table. It covers the invocation line (`▶ Name args`), the result marks, and the labels of Edit, Write and NotebookEdit results. Every key is optional and takes the same color values as the role themes. Keys that are missing keep the defaults below, so an empty or missing table paints the same bytes as before. Bold and dim text stay hard-coded and have no keys. `ralph chat` warns at start for an unknown key or a bad color and keeps the default for it. Plain output stays plain when stdout is not a TTY or `NO_COLOR` is set.
+ralph paints tool calls and tool results with this table. It covers the invocation line (`▶ Name args`, or `● Recall args` for the chat memory tools), the result marks, and the labels of Edit, Write and NotebookEdit results. Every key is optional and takes the same color values as the role themes. Keys that are missing keep the defaults below, so an empty or missing table paints the same bytes as before. Bold and dim text stay hard-coded and have no keys. `ralph chat` warns at start for an unknown key or a bad color and keeps the default for it. Plain output stays plain when stdout is not a TTY or `NO_COLOR` is set.
 
 | Key | Default | Paints |
 |-----|---------|--------|

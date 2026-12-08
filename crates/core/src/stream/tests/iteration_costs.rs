@@ -329,6 +329,7 @@ fn test_extract_costs_result_at_end() {
                     tool_use_id: Some("toolu_01".to_string()),
                     content: Some("File updated".to_string()),
                     is_error: false,
+                    is_hidden: false,
                 }],
             },
         }),

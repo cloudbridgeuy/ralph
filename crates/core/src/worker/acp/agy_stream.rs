@@ -198,6 +198,7 @@ fn update_events(update: &Value) -> Vec<StreamEvent> {
                         tool_use_id: update["toolCallId"].as_str().map(str::to_string),
                         content: update["rawOutput"]["output"].as_str().map(str::to_string),
                         is_error: status == Some("failed"),
+                        is_hidden: false,
                     }],
                 },
             })]

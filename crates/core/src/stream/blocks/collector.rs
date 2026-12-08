@@ -10,6 +10,7 @@ use crate::stream::{
 };
 
 use super::block_builders::build_tool_invocation_block;
+use super::memory_view::MemoryCall;
 use super::output_block::{ImageFile, OutputBlock, TextBlock};
 use super::result_handlers::{build_result_block, Snapshot};
 use super::snapshot_capture::{
@@ -192,21 +193,24 @@ impl StreamCollector {
                             tool_use_id.and_then(|id| self.pending_invocations.remove(id));
                         let snapshot = tool_use_id.and_then(|id| self.pending_snapshots.remove(id));
 
-                        if !result.is_error
+                        let is_step_result = !result.is_error
                             && invocation
                                 .as_ref()
-                                .is_some_and(|inv| is_step_result_tool(&inv.name))
-                        {
+                                .is_some_and(|inv| is_step_result_tool(&inv.name));
+                        if result.is_hidden || is_step_result {
                             continue;
                         }
 
-                        let block = build_result_block(
+                        let mut block = build_result_block(
                             &self.verbose_tools_config,
                             result,
                             invocation.as_ref(),
                             snapshot,
                             files,
                         );
+                        if let Some(invocation) = &invocation {
+                            self.name_memory_call(&mut block, invocation);
+                        }
                         out.push(self.emit(block));
                     }
                 }
@@ -216,6 +220,18 @@ impl StreamCollector {
 
         self.events.push(event);
         out
+    }
+
+    fn name_memory_call(&self, block: &mut OutputBlock, invocation: &ToolInvocation) {
+        let (OutputBlock::ToolResult(result), Some(mut call)) =
+            (block, MemoryCall::from_invocation(invocation))
+        else {
+            return;
+        };
+        let shown = build_tool_invocation_block(invocation, &self.verbose_tools_config);
+        call.apart =
+            !self.pending_invocations.is_empty() || self.output_blocks.last() != Some(&shown);
+        result.tool_name = call.result_name(&invocation.name);
     }
 
     fn emit(&mut self, block: OutputBlock) -> OutputBlock {
@@ -427,6 +443,132 @@ mod tests {
         let lines =
             [r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"x"}]}}"#];
         assert_eq!(unreadable_lines(&lines), 1);
+    }
+
+    #[test]
+    fn a_claude_result_of_text_blocks_reads_like_one_string() {
+        let files = FakeFiles(HashMap::new());
+        let blocks = |content: &str| {
+            let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+            let line = format!(
+                r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":{content}}}]}}}}"#
+            );
+            feed(&mut collector, &files, &line)
+        };
+        let joined = blocks(
+            r#"[{"type":"text","text":"one"},{"type":"image","source":{}},{"type":"text","text":"two"}]"#,
+        );
+        assert_eq!(joined, blocks(r#""one\n[image]\ntwo""#));
+        assert_eq!(joined.len(), 1);
+    }
+
+    fn claude_result_blocks(content: &str, is_error: bool) -> Vec<OutputBlock> {
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        let line = format!(
+            r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":{content},"is_error":{is_error}}}]}}}}"#
+        );
+        feed(&mut collector, &FakeFiles(HashMap::new()), &line)
+    }
+
+    const REFERENCES: &str =
+        r#"[{"type":"tool_reference","tool_name":"a"},{"type":"tool_reference","tool_name":"b"}]"#;
+
+    #[test]
+    fn a_result_of_only_tool_references_is_hidden_and_clears_its_call() {
+        let files = FakeFiles(HashMap::new());
+        let recall = r#"{"type":"tool_use","id":"t2","name":"mcp__ralph-chat__recall","input":{"pattern":"redial"}}"#;
+        let recall_result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"no hits for redial"}]}}"#;
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        let calls = feed(
+            &mut collector,
+            &files,
+            &format!(
+                r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"ToolSearch","input":{{}}}},{recall}]}}}}"#
+            ),
+        );
+        assert_eq!((calls.len(), collector.pending_invocation_count()), (2, 2));
+        let hidden = feed(
+            &mut collector,
+            &files,
+            &format!(
+                r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":{REFERENCES}}}]}}}}"#
+            ),
+        );
+        assert_eq!(hidden, vec![]);
+        assert_eq!(collector.pending_invocation_count(), 1);
+
+        let mut alone = StreamCollector::new(true, VerboseToolsConfig::default());
+        feed(
+            &mut alone,
+            &files,
+            &format!(r#"{{"type":"assistant","message":{{"content":[{recall}]}}}}"#),
+        );
+        assert_eq!(
+            feed(&mut collector, &files, recall_result),
+            feed(&mut alone, &files, recall_result)
+        );
+        assert_eq!(collector.pending_invocation_count(), 0);
+    }
+
+    #[test]
+    fn a_mixed_result_leaves_out_its_tool_references() {
+        let mixed = r#"[{"type":"tool_reference","tool_name":"a"},{"type":"text","text":"one"},{"type":"image","source":{}},{"type":"odd"}]"#;
+        for is_error in [false, true] {
+            assert_eq!(
+                claude_result_blocks(mixed, is_error),
+                claude_result_blocks(r#""one\n[image]\n[odd]""#, is_error)
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_of_only_tool_references_still_shows() {
+        assert_eq!(
+            claude_result_blocks(REFERENCES, true),
+            claude_result_blocks(r#""[tool_reference]\n[tool_reference]""#, true)
+        );
+    }
+
+    #[test]
+    fn results_without_tool_references_still_show() {
+        for content in [
+            "[]",
+            "null",
+            r#""[tool_reference]""#,
+            r#"[{"type":"image"}]"#,
+            r#"[{"type":"odd"}]"#,
+        ] {
+            assert_eq!(claude_result_blocks(content, false).len(), 1, "{content}");
+        }
+    }
+
+    #[test]
+    fn agy_memory_calls_make_the_same_blocks_as_claude() {
+        use crate::worker::{agy_stream_events, AgyEvent};
+        use serde_json::json;
+
+        let updates = [
+            json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "mcp_ralph-chat_recall", "rawInput": {"pattern": "redial"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "rawOutput": {"output": "no hits for redial"}}),
+        ];
+        let files = FakeFiles(HashMap::new());
+        let mut agy = StreamCollector::new(true, VerboseToolsConfig::default());
+        let mut agy_blocks = Vec::new();
+        for event in updates
+            .iter()
+            .flat_map(|update| agy_stream_events(&AgyEvent::Update(update)))
+        {
+            agy_blocks.extend(agy.process_event(event, &files));
+        }
+        let mut claude = StreamCollector::new(true, VerboseToolsConfig::default());
+        let mut claude_blocks = Vec::new();
+        for line in [
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__ralph-chat__recall","input":{"pattern":"redial"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"no hits for redial"}]}]}}"#,
+        ] {
+            claude_blocks.extend(feed(&mut claude, &files, line));
+        }
+        assert_eq!(agy_blocks, claude_blocks);
     }
 
     #[test]

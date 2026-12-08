@@ -1,3 +1,4 @@
+use super::memory_view::MemoryCall;
 use super::output_block::{
     GrepInvocationBuilder, OutputBlock, TodoItem, ToolInvocationVariant, ToolResultVariant,
 };
@@ -63,6 +64,12 @@ pub fn build_tool_invocation_block(
 }
 
 fn default_invocation(invocation: &ToolInvocation) -> ToolInvocationVariant {
+    if let Some(call) = MemoryCall::from_invocation(invocation) {
+        return ToolInvocationVariant::Default {
+            key_argument: Some(call.query).filter(|query| !query.is_empty()),
+            is_path: false,
+        };
+    }
     let key_arg = extract_key_argument(&invocation.name, &invocation.input);
     ToolInvocationVariant::Default {
         is_path: key_arg.as_ref().is_some_and(|a| a.is_path),
