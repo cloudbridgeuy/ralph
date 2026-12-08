@@ -39,7 +39,7 @@ while IFS= read -r line; do
       printf '%s\n' "$line" >> "$D/turns.log"
       case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
       case "$line" in *ASKTURN*) printf '%s\n' '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true}}}'; continue;; esac
-      next=; case "$line" in *SUGGEST*) next='\nNext: /hold schedule:w1';; esac
+      next=; case "$line" in *SUGGEST*) next='\nNext: /hold schedule:w1';; *NEXTSTEP*) next='\nNext step: push origin main';; esac
       cost=0; case "$line" in *COSTLY*) cost='0.25,"usage":{"input_tokens":1,"output_tokens":1}';; esac
       printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q'"$next"'"}]}}'
       printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":'"$cost"'}';;
@@ -903,6 +903,8 @@ fn an_inbox_request_runs_only_an_inbox_line() {
 
 #[path = "serve_connect/display.rs"]
 mod display;
+#[path = "serve_connect/early.rs"]
+mod early;
 #[path = "serve_connect/editing.rs"]
 mod editing;
 #[path = "serve_connect/hold.rs"]
