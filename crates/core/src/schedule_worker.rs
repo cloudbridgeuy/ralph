@@ -3,9 +3,7 @@ use crate::schedule::{
     format_span, watch_id, Task, TaskKind, TaskStatus, SCHEDULE_ID_PREFIX,
     WORKER_DEFAULT_TIMEOUT_SECS,
 };
-use crate::worker::{
-    Attention, HarnessId, Report, ReportKind, SenderError, WatchId, WorkerId, WorkerIdError,
-};
+use crate::worker::{Attention, Report, ReportKind, SenderError, WatchId, WorkerId, WorkerIdError};
 use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -13,7 +11,6 @@ use std::time::Duration;
 pub const WORKER_ID_PREFIX: &str = "sched-";
 pub const WORKER_CAP: usize = 2;
 pub const STARTUP_GRACE_SECS: i64 = 60;
-pub const SCHEDULED_HARNESS: HarnessId = HarnessId::Claude;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerEnd {

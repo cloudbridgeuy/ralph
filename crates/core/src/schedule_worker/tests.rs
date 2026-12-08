@@ -2,13 +2,8 @@ use super::*;
 use crate::schedule::plan_restore;
 use crate::schedule_repeat::{plan_rearm, Repeat};
 use crate::schedule_resume::plan_lost_turns;
-use crate::worker::{ChildState, SessionRef, Worker, WorkerId};
+use crate::worker::{ChildState, HarnessId, SessionRef, Worker, WorkerId};
 use std::path::PathBuf;
-
-#[test]
-fn a_scheduled_worker_runs_on_headless_claude() {
-    assert_eq!(SCHEDULED_HARNESS, HarnessId::Claude);
-}
 
 fn utc(text: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(text)

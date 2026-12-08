@@ -87,6 +87,21 @@ name = "Solarized (dark)"
 
 `[nap]` controls nap summaries and thread merge digests. `[tag]` controls entry tagging. `[nap]` and `[tag]` accept `harness` `"claude"`, `"codex"`, `"agy"` (Google Gemini through `agy acp`, tools blocked) or `"cursor"` (`agent -p` in an empty temporary workspace, read-only `--mode ask`, without `--force`; a tool call fails the pass, and the workspace's own `~/.cursor/projects` entry is removed after it). Unset, both follow `chat.harness`, and chat start prints one note when that is not claude; set `harness = "claude"` to keep claude. A worker harness with no one-shot pass (`"opencode"`) turns that pass off: `ralph config check` and chat start print one note, and untagged entries wait for a supported harness. Any other name is an error. Each accepts `model` (default `"haiku"` for nap and `"claude-haiku-5-5"` for tag). Model names must be nonempty and cannot start with an option. On codex, agy and cursor, an unset or claude model (such as the inherited Haiku default) uses that harness's own default model. Models do not need an entry in the price table. Settings merge per key between global and invoking store config. Invalid config prevents model calls.
 
+### `[schedule]` - Scheduled Workers
+
+```toml
+[schedule]
+harness = "codex"
+model = "gpt-5.6-luna"
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `harness` | string | `"claude"` | Harness of scheduled workers: `"claude"`, `"codex"` or `"agy"`. `"cursor"` and `"opencode"` are not supported yet: on cursor every shell command is denied, and opencode sessions allow every action |
+| `model` | string | unset | Model of scheduled workers. Unset uses the `[<harness>] model` setting, then the harness default |
+
+Settings merge per key between the global and the store config. If a store changes only `harness`, a global `model` still applies. ralph reads them when a task is due, so a change needs no restart. A harness that is not supported yet, or a config that does not load, stops the start: you get an alert with the reason, and the schedule is removed, also for a repeating task. `ralph config check` reports the same problems before that.
+
 ### `[theme]` - Syntax Highlighting
 
 Controls how code blocks and diffs are displayed in the terminal.

@@ -21,6 +21,7 @@ pub fn hard_errors(config: &AppConfig) -> Vec<String> {
         .chain(
             resolve_cell_limits(None, None, chat.cell_output_limit, chat.cell_output_bytes).err(),
         )
+        .chain(config.schedule.errors())
         .collect()
 }
 
@@ -238,6 +239,30 @@ mod tests {
             ["[mermaid.style] font_size = 0 is not above 0; using 16"]
         );
         assert!(errors("[mermaid.style.config.flowchart]\nnodeSpacing = 30\n").is_empty());
+    }
+
+    #[test]
+    fn config_check_rejects_a_schedule_harness_that_cannot_run_unattended() {
+        assert_eq!(
+            errors("[schedule]\nharness = \"cursor\""),
+            ["[schedule] harness: cursor cannot run scheduled tasks: unattended is not supported yet, every shell command is denied"]
+        );
+    }
+
+    #[test]
+    fn config_check_accepts_a_supported_schedule_harness_and_model() {
+        let content = "[schedule]\nharness = \"codex\"\nmodel = \"m\"";
+        assert_eq!(errors(content), [""; 0]);
+    }
+
+    #[test]
+    fn a_schedule_model_with_a_space_is_rejected() {
+        for model in ["", "a b"] {
+            assert_eq!(
+                errors(&format!("[schedule]\nmodel = \"{model}\"")),
+                ["[schedule] model must be non-empty with no whitespace"]
+            );
+        }
     }
 
     #[test]
