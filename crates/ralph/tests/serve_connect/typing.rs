@@ -316,6 +316,34 @@ fn a_line_typed_across_a_reconnect_does_not_answer_a_question() {
 }
 
 #[test]
+fn a_question_settled_while_the_line_is_open_is_not_answered_again() {
+    let mut fixture = Fixture::start();
+    let (_child, pty, links) = fixture.attach_by_relay();
+    fixture.press(&pty, "HOLDTURN ASKTURN\r");
+    fixture.turns_hold("ASKTURN");
+    fixture.draft(&pty, "use option ");
+    fixture.cut(&pty, &links);
+    fixture.release();
+    fixture.shows(&pty, WAITING);
+    let standing = fixture.frame(json!({"type": "standing"})).to_string();
+    let request = standing.split("\"request_id\":\"").nth(1);
+    let request = request.and_then(|rest| rest.split('"').next());
+    let deny = json!({
+        "type": "answer", "thread": null, "worker": "@chat",
+        "request": request.expect(&standing), "option": "deny"
+    });
+    assert_eq!(fixture.frame(deny)["type"], "done");
+    fixture.press(&pty, "\r");
+    fixture.shows(&pty, ALLOW);
+    fixture.type_keys(&pty, "a\r");
+    fixture.press(&pty, "-kept");
+    let received = fixture.read("received.log");
+    assert_eq!(received.lines().count(), 1, "{received}");
+    assert!(received.contains("deny"), "{received}");
+    assert_eq!(fixture.turn_count(), 1);
+}
+
+#[test]
 fn a_watched_question_shows_at_once_when_nothing_is_typed() {
     let mut fixture = Fixture::start();
     let (_child, pty, links) = fixture.attach_by_relay();

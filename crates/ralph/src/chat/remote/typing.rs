@@ -319,13 +319,38 @@ impl RemoteSession {
 
     pub(super) fn type_during(&self, request: &ClientMsg, cancel: &CancelToken) {
         if matches!(request, ClientMsg::Send { .. } | ClientMsg::Inbox { .. }) {
-            self.typing.open(Watch {
-                done: Arc::default(),
-                interrupt: Arc::default(),
-                cancel: cancel.clone(),
-                thread: self.attached.borrow().clone(),
-            });
+            self.listen(cancel);
         }
+    }
+
+    fn listen(&self, cancel: &CancelToken) {
+        self.typing.open(Watch {
+            done: Arc::default(),
+            interrupt: Arc::default(),
+            cancel: cancel.clone(),
+            thread: self.attached.borrow().clone(),
+        });
+    }
+
+    fn leave_line(&self, cancel: &CancelToken, dropped: impl Fn() -> bool) {
+        while self.typing.close(Some(QUESTION), &dropped) && !dropped() && !signal::is_terminated()
+        {
+            self.listen(cancel);
+        }
+    }
+
+    pub(super) fn asking_outside_a_turn<T>(
+        &self,
+        cancel: &CancelToken,
+        question: impl FnOnce() -> T,
+    ) -> Option<T> {
+        self.listen(cancel);
+        self.leave_line(cancel, || cancel.is_cancelled());
+        let answered = (!cancel.is_cancelled()).then(question);
+        if cancel.is_cancelled() {
+            self.typing.stopped.set(true);
+        }
+        answered
     }
 
     pub(super) fn asking<T>(
@@ -336,10 +361,7 @@ impl RemoteSession {
     ) -> Option<T> {
         let was_sent = *sent;
         let dropped = || cancel.is_cancelled() && !was_sent;
-        let stop = || dropped() || signal::is_terminated();
-        while self.typing.close(Some(QUESTION), dropped) && !stop() {
-            self.type_during(request, cancel);
-        }
+        self.leave_line(cancel, dropped);
         let tripped_before = cancel.is_cancelled();
         let answered = (!dropped()).then(question);
         *sent = cancel_sent_after_question(*sent, tripped_before, cancel.is_cancelled());

@@ -183,6 +183,7 @@ impl<'a> PromptEditor<'a> {
         lock(&self.remote.stream)
             .live
             .watch(self.thread.clone(), Instant::now());
+        self.remote.next_queued(true);
         fill_prompt(&mut self.line, self.remote.prefill.take().as_deref());
         if std::mem::take(&mut self.submitted) {
             self.remote.stash.restore(&mut self.line);

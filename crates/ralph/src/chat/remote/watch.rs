@@ -55,7 +55,11 @@ fn watch_until_end(remote: &RemoteSession, lost: Option<u64>) -> Result<Watched,
     let mut person = Person {
         cancel: &cancel,
         say: &mut |line| println!("{line}"),
-        prompt: &mut |content| remote.answer_chat_ask(content),
+        prompt: &mut |content| {
+            remote.typing.stopped.set(true);
+            remote.sink.emit(TurnEvent::Idle);
+            remote.asking_outside_a_turn(&cancel, || remote.answer_chat_ask(content));
+        },
     };
     match remote.follow(lost, &mut person)? {
         Watched::Nothing if lost.is_some() => remote.follow(None, &mut person),
