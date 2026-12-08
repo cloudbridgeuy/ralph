@@ -134,3 +134,135 @@ fn the_idle_bar_and_a_watched_turn_share_a_connection() {
     assert_eq!(screen.matches(REPLY).count(), 1, "{screen}");
     assert_eq!(fixture.read("turns.log").lines().count(), 1);
 }
+
+#[test]
+fn a_watching_client_shows_each_report_box_once_before_the_reply() {
+    let fixture = Fixture::start();
+    fixture.report(&fixture.store(), "w1", "HOLDTURN");
+    fixture.report(&fixture.store(), "w2", "second-zq");
+    let (_sender, sending) = fixture.attach_as(XTERM);
+    fixture.enter(&sending, "/inbox", "worker w2 · done");
+    fixture.wait_for("the turn to start", |f| {
+        f.read("turns.log").contains("HOLDTURN").then_some(())
+    });
+    let (_watcher, pty) = fixture.attach_as(XTERM);
+    fixture.shows(&pty, "watching main: ");
+    fs::write(fixture.root().join("release"), "").expect("release");
+    fixture.shows(&pty, REPLY);
+    fixture.shows(&sending, REPLY);
+    for screen in [&pty, &sending].map(|pty| fixture.screen(&pty.output)) {
+        let boxes = ["w1", "w2"].map(|worker| {
+            let header = format!("│ ● worker {worker} · done │");
+            assert_eq!(screen.matches(&header).count(), 1, "{screen}");
+            screen.find(&header)
+        });
+        assert!(
+            boxes[0] < boxes[1] && boxes[1] < screen.find(REPLY),
+            "{screen}"
+        );
+    }
+}
+
+impl Pty {
+    fn resize(&self, ws_col: u16) {
+        let size = libc::winsize {
+            ws_row: 40,
+            ws_col,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let rc = unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size) };
+        assert_eq!(rc, 0, "resize failed");
+    }
+}
+
+#[test]
+fn a_resize_at_the_prompt_redraws_the_last_reply() {
+    let fixture = Fixture::start();
+    let (child, pty) = fixture.attach_as(XTERM);
+    fixture.enter(&pty, "hello", REPLY);
+    fixture.press(&pty, "half-");
+    let from = pty.output.lock().expect("output").len();
+    pty.resize(70);
+    let pid = libc::pid_t::try_from(child.0.id()).expect("pid");
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGWINCH) }, 0);
+    fixture.wait_for("the redraw of the last reply", |f| {
+        let screen = f.screen_from(&pty.output, from);
+        let redrawn = screen.split_once("re-rendered at 70 cols")?.1;
+        redrawn.contains(REPLY).then_some(())
+    });
+    fixture.enter(&pty, "typed", REPLY);
+    assert!(fixture.read("turns.log").contains("half-typed"));
+}
+
+impl Fixture {
+    fn raw_shows(&self, pty: &Pty, bytes: &str) {
+        self.wait_for(&format!("{bytes:?} on the terminal"), |_| {
+            let output = pty.output.lock().expect("output");
+            String::from_utf8_lossy(&output)
+                .contains(bytes)
+                .then_some(())
+        });
+    }
+}
+
+#[test]
+fn the_terminal_status_and_title_follow_the_session_until_exit() {
+    let mut fixture = Fixture::start_with(NAMED);
+    fixture.client(&[("/thread open side --new", "thread side is open")]);
+    for signal in [None, Some(libc::SIGTERM), Some(libc::SIGHUP)] {
+        let env = [("TERM", XTERM), ("REX_BLOCK", "block:test")];
+        let (mut child, pty) = fixture.attach_with(Pty::open(), &[], &env);
+        fixture.raw_shows(&pty, "\x1b]2;ralph · BARNAME\x07");
+        fixture.raw_shows(&pty, "\x1b]7501;state=idle");
+        fixture.enter(&pty, "hello", REPLY);
+        fixture.raw_shows(&pty, "\x1b]7501;state=working");
+        fixture.raw_shows(&pty, "\x1b]7501;state=done");
+        match signal {
+            Some(signal) => {
+                let pid = libc::pid_t::try_from(child.0.id()).expect("pid");
+                assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+            }
+            None => {
+                fixture.enter(&pty, "/thread switch side", "attached to");
+                fixture.raw_shows(&pty, "\x1b]2;ralph · BARNAME · side\x07");
+                fixture.press(&pty, "\x04");
+            }
+        }
+        child.0.wait().expect("client");
+        fixture.raw_shows(&pty, "\x1b]7501;state=clear");
+        fixture.raw_shows(&pty, "\x1b[23;0t");
+    }
+}
+
+const PNG: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\
+    \x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00:~\x9b\
+    U\x00\x00\x00\x0aIDATx\xdac`\x00\x00\x00\
+    \x02\x00\x01\xe5'\xde\xfc\x00\x00\x00\x00IEND\xae\
+    B`\x82";
+
+fn answer_the_graphics_probe(pty: &Pty) {
+    let (output, mut keys) = (pty.output.clone(), pty.keys());
+    std::thread::spawn(move || {
+        let end = Instant::now() + DEADLINE;
+        while Instant::now() < end {
+            let bytes = output.lock().expect("output").clone();
+            if bytes.windows(3).any(|w| w == b"\x1b[c") {
+                let _ = keys.write_all(b"\x1b_Gi=31;OK\x1b\\\x1b[?62c");
+                return;
+            }
+            sleep(POLL);
+        }
+    });
+}
+
+#[test]
+fn a_reply_shows_a_local_image_inline() {
+    let fixture = Fixture::start();
+    fs::write(fixture.root().join("pic.png"), PNG).expect("picture");
+    let pty = Pty::open();
+    answer_the_graphics_probe(&pty);
+    let (_child, pty) = fixture.attach_with(pty, &[], &[("TERM", XTERM)]);
+    fixture.enter(&pty, "PICTURE", "[image: gone (");
+    fixture.raw_shows(&pty, "\x1b_Ga=T");
+}

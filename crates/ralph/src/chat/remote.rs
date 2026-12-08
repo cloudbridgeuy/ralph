@@ -1,12 +1,9 @@
 use crate::chat::cell::ShellState;
 use crate::chat::editor::open_in_editor;
-use crate::chat::prompt::screen_columns;
 use crate::chat::schedule::Keyboard;
 use crate::chat::stash::DraftStash;
-use crate::highlight::ThemeConfig;
 use crate::inbox_alert;
 use crate::signal;
-use crate::turn_sink::TerminalSink;
 use chrono::DateTime;
 use editor::PromptEditor;
 pub(super) use editor::PromptSetup;
@@ -494,6 +491,7 @@ struct RemoteSession {
     shell: RefCell<ShellState>,
     prepared: RefCell<Option<String>>,
     typing: typing::Typing,
+    shown: display::Shown,
 }
 
 fn show(alert: &AlertConfig, push: Push) {
@@ -532,6 +530,7 @@ impl RemoteSession {
             shell: RefCell::default(),
             prepared: RefCell::default(),
             typing: typing::Typing::default(),
+            shown: display::Shown::default(),
             editor,
         }
     }
@@ -934,15 +933,15 @@ pub(super) fn run(
 ) -> Result<Departure, Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
-    let theme = ThemeConfig::from_config_and_env();
     let gate = Arc::new(OutputGate::new());
-    let sink = TerminalSink::new(Some(Arc::clone(&gate)), &theme, screen_columns)?;
+    let (sink, shown) = display::open(&gate)?;
     let wire = match dial(socket, |stop| greet(socket, stop))? {
         Dialed::Up(wire) => wire,
         Dialed::UserQuit => return Ok(Departure::UserQuit),
         Dialed::Terminated => return Ok(Departure::Restart),
     };
-    let mut remote = RemoteSession::greeted(socket, wire, Box::new(sink), alert, editor);
+    let mut remote = RemoteSession::greeted(socket, wire, sink, alert, editor);
+    remote.shown = shown;
     remote.typing.desk = Some(remote.desk(gate, setup.prefixes));
     if let Some(departure) = arrive(&remote, setup.recap)?.departure() {
         remote.end_session();
@@ -981,6 +980,7 @@ mod catch_up;
 mod cell;
 mod close;
 mod command;
+mod display;
 mod early;
 mod editor;
 mod handle;
