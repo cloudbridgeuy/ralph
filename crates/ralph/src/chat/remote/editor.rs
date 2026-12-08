@@ -22,6 +22,7 @@ use crate::signal;
 use crate::theme_slots::ResolveColors;
 use crate::warn::print_above_prompt;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
+use ralph_core::chat_help::Command;
 use ralph_core::chat_recap::live_count;
 use ralph_core::chat_status::{schedule_states, watch_states, worker_states, Status};
 use ralph_core::chat_thread::ThreadRef;
@@ -204,7 +205,8 @@ impl<'a> PromptEditor<'a> {
         let was_empty = self.line.current_buffer_contents().is_empty();
         let prefill = self.remote.prefill.take();
         fill_prompt(&mut self.line, prefill.as_deref());
-        if std::mem::take(&mut self.submitted) {
+        let answers = prefill.as_deref().and_then(|l| Command::Answer.args(l));
+        if std::mem::take(&mut self.submitted) && answers.is_none() {
             self.remote.stash.restore(&mut self.line);
         }
         self.early

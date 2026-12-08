@@ -988,6 +988,7 @@ mod hold;
 mod idle;
 mod inbox;
 mod local;
+mod one_key;
 mod permission;
 mod prompt;
 mod redial;

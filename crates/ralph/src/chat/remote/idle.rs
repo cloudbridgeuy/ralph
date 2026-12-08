@@ -1,4 +1,5 @@
 use super::bar::Live;
+use super::one_key::Shown;
 use super::redial::{tick, Redial};
 use super::{read_push, show, Loss, Push};
 use ralph_core::inbox_alert::AlertConfig;
@@ -18,7 +19,7 @@ pub(super) struct Wire {
     pub(super) reader: BufReader<UnixStream>,
     pub(super) partial: Vec<u8>,
     listening: Listening,
-    heard: BlockedMap,
+    pub(super) shown: Shown,
     pub(super) redial: Redial,
     pub(super) thread_unsure: bool,
     pub(super) live: Live,
@@ -36,7 +37,7 @@ impl Wire {
             reader: BufReader::new(stream),
             partial: Vec::new(),
             listening: Listening::Open,
-            heard: BlockedMap::new(),
+            shown: Shown::default(),
             redial: Redial::Off,
             thread_unsure: false,
             live: Live::default(),
@@ -44,31 +45,33 @@ impl Wire {
     }
 
     pub(super) fn heard(&self) -> &BlockedMap {
-        &self.heard
+        &self.shown.blocked
     }
 
     pub(super) fn hear(&mut self, msg: &ServerMsg) {
         let ServerMsg::Blocked {
             thread,
+            label,
             worker,
             content,
-            ..
         } = msg
         else {
             return;
         };
         let key = (thread.clone(), worker.clone());
-        match content {
-            Some(content) => self.heard.insert(key, content.clone()),
-            None => self.heard.remove(&key),
-        };
+        self.shown.labels.extend(thread.clone().zip(label.clone()));
+        if let Some(content) = content {
+            self.shown.blocked.insert(key, content.clone());
+        } else if self.shown.blocked.remove(&key).is_some() {
+            self.shown.settled = Some(worker.clone());
+        }
     }
 
     pub(super) fn replace(&mut self, next: Wire) {
-        let heard = std::mem::take(&mut self.heard);
+        let shown = std::mem::take(&mut self.shown);
         let live = std::mem::take(&mut self.live).over_a_new_wire();
         *self = Wire {
-            heard,
+            shown,
             live,
             ..next
         };
