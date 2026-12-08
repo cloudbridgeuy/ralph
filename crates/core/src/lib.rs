@@ -104,6 +104,7 @@ pub mod table_fit;
 pub mod term_title;
 pub mod tool_path;
 pub mod turn_event;
+pub mod turn_log;
 pub mod upgrade;
 pub mod watch;
 pub mod watch_command;

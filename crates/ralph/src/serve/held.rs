@@ -6,6 +6,7 @@ use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::worker::BlockedContent;
 use ralph_server::chat::serve_proto::ServerMsg;
+use ralph_server::subprocess::OutputGate;
 use std::path::PathBuf;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,6 +52,13 @@ pub(super) fn chat_frame(ask: &ChatAsk, content: BlockedContent) -> ServerMsg {
     }
 }
 
+pub(super) fn held_asks(gate: &OutputGate, ask: &ChatAsk) -> Vec<ServerMsg> {
+    gate.held()
+        .into_iter()
+        .map(|content| chat_frame(ask, content))
+        .collect()
+}
+
 pub(super) fn reshow(
     sessions: &Sessions,
     writer: &Writer,
@@ -62,8 +70,8 @@ pub(super) fn reshow(
             continue;
         };
         let ask = chat_ask(&key, &dir);
-        for content in open.gate.held() {
-            write_frame(writer, 0, &chat_frame(&ask, content))?;
+        for frame in held_asks(&open.gate, &ask) {
+            write_frame(writer, 0, &frame)?;
         }
     }
     Ok(())

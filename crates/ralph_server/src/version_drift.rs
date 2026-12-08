@@ -6,11 +6,11 @@ use crate::watches::locked;
 use crate::worker_mcp::Inbox;
 use crate::worker_verify::version_probe;
 use ralph_core::worker::{
-    check_agent_version, check_version, daily_check_due, daily_gate, daily_probe_plan,
-    daily_verify_version, drift_action, drift_alert, drift_entry, drift_watchdog_limit,
-    finish_plan, known_fail_warning, last_check_time, last_verified_version, lock_claim,
-    opencode_probed_version, probe_text, probed_version, record_after_post, store_inbox,
-    tmux_claude_version, CheckResult, DriftAction, DriftEntry, DriftOutcome, FinishPlan, HarnessId,
+    check_agent_version, check_version, claude_probed_version, daily_check_due, daily_gate,
+    daily_probe_plan, daily_verify_version, drift_action, drift_alert, drift_entry,
+    drift_watchdog_limit, finish_plan, known_fail_warning, last_check_time, last_verified_version,
+    lock_claim, opencode_probed_version, probe_text, probed_version, record_after_post,
+    store_inbox, CheckResult, DriftAction, DriftEntry, DriftOutcome, FinishPlan, HarnessId,
     LockClaim, LockError, VersionGate, VersionProbe, AGY_AGENT, CLAUDE_COMMAND, CURSOR_AGENT,
     DAILY_CHECK_LIMIT, LOCK_CHECK, OPENCODE_COMMAND, OPENCODE_GATE, TIME_LIMIT_CHECK,
     VERSION_PROBE_LIMIT,
@@ -83,15 +83,15 @@ pub(crate) fn spawn_warning(harness: HarnessId, inbox: &Path) -> Option<String> 
     }
 }
 
-fn probed(harness: HarnessId) -> Result<String, String> {
+fn probed(harness: HarnessId, run: impl Fn(&str) -> VersionProbe) -> Result<String, String> {
     match harness {
-        HarnessId::ClaudeTmux => tmux_claude_version(&probe(CLAUDE_COMMAND)),
-        HarnessId::Opencode => opencode_probed_version(&probe(OPENCODE_COMMAND)),
-        HarnessId::Agy => probed_version(&AGY_AGENT, &probe(AGY_AGENT.command)).map(str::to_string),
+        HarnessId::Claude => claude_probed_version(&run(CLAUDE_COMMAND)),
+        HarnessId::Opencode => opencode_probed_version(&run(OPENCODE_COMMAND)),
+        HarnessId::Agy => probed_version(&AGY_AGENT, &run(AGY_AGENT.command)).map(str::to_string),
         HarnessId::Cursor => {
-            probed_version(&CURSOR_AGENT, &probe(CURSOR_AGENT.command)).map(str::to_string)
+            probed_version(&CURSOR_AGENT, &run(CURSOR_AGENT.command)).map(str::to_string)
         }
-        HarnessId::Codex | HarnessId::Claude => Err("not probed".to_string()),
+        HarnessId::Codex | HarnessId::ClaudeTmux => Err("not probed".to_string()),
     }
 }
 
@@ -107,7 +107,7 @@ pub fn run_daily(inbox: &Path) {
         };
         if let Some(found) = daily_verify_version(
             gate,
-            probed(harness),
+            probed(harness, probe),
             &verified_agents::load(),
             &verified_agents::load_drift(),
         ) {
@@ -330,5 +330,22 @@ pub(crate) fn record_manual(
     if let Some(version) = version.filter(|_| !save_failed) {
         let entry = drift_entry(agent, version, results, passed, chrono::Utc::now());
         verified_agents::save_drift(entry).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn the_daily_check_reads_the_claude_version() {
+        let commands = RefCell::new(Vec::new());
+        let found = probed(HarnessId::Claude, |command| {
+            commands.borrow_mut().push(command.to_string());
+            VersionProbe::Exited("2.1.314 (Claude Code)\n".to_string())
+        });
+        assert_eq!(found, Ok("2.1.314".to_string()));
+        assert_eq!(commands.into_inner(), [CLAUDE_COMMAND]);
     }
 }

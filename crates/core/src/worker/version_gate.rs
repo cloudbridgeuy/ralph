@@ -1,4 +1,6 @@
-use crate::worker::{verify_hint, VerifiedAgents, AGY_AGENT, CLAUDE_GATE, CURSOR_AGENT};
+use crate::worker::{
+    verify_hint, VerifiedAgents, VersionProbe, AGY_AGENT, CURSOR_AGENT, VERSION_PROBE_LIMIT,
+};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -49,14 +51,18 @@ pub const OPENCODE_GATE: VersionGate = VersionGate {
     verifiable: true,
 };
 
-pub const CLAUDE_TMUX_GATE: VersionGate = VersionGate {
-    agent: "claude-tmux",
-    package: "Claude Code",
-    min: (0, 0),
-    probed: CLAUDE_GATE.probed,
-    protocol: "tmux",
-    verifiable: true,
-};
+pub fn probe_text(command: &str, probe: &VersionProbe) -> Result<String, String> {
+    match probe {
+        VersionProbe::Exited(text) => Ok(text.clone()),
+        VersionProbe::ExitedWithError(_) => Err(format!("`{command}` exited with an error status")),
+        VersionProbe::Unreadable(_) => Err(format!("`{command}` printed output that is not UTF-8")),
+        VersionProbe::TimedOut => Err(format!(
+            "`{command}` did not answer within {}s",
+            VERSION_PROBE_LIMIT.as_secs()
+        )),
+        VersionProbe::Failed(error) => Err(format!("could not run `{command}`: {error}")),
+    }
+}
 
 pub fn check_agent_version(
     gate: &VersionGate,
@@ -401,25 +407,17 @@ mod tests {
     }
 
     #[test]
-    fn the_opencode_and_tmux_claude_gates_warn_on_unverified_newer_versions() {
+    fn the_opencode_gate_warns_on_unverified_newer_versions() {
         let none = VerifiedAgents::default();
-        for (gate, probed, newer) in [
-            (&OPENCODE_GATE, "2.2.5", "2.3.0"),
-            (&CLAUDE_TMUX_GATE, "2.1.314", "2.2.0"),
-        ] {
-            assert_eq!(soft_version_warning(gate, probed, &none), None);
-            let warning = soft_version_warning(gate, newer, &none).unwrap();
-            assert!(warning.contains(newer), "{warning}");
-            assert!(warning.contains(gate.agent), "{warning}");
-            let verified =
-                VerifiedAgents::default().record(verified_entry(gate.agent, newer, false, "d"));
-            assert_eq!(soft_version_warning(gate, newer, &verified), None);
-        }
+        let (gate, newer) = (&OPENCODE_GATE, "2.3.0");
+        assert_eq!(soft_version_warning(gate, "2.2.5", &none), None);
+        let warning = soft_version_warning(gate, newer, &none).unwrap();
+        assert!(warning.contains(newer), "{warning}");
+        assert!(warning.contains(gate.agent), "{warning}");
+        let verified =
+            VerifiedAgents::default().record(verified_entry(gate.agent, newer, false, "d"));
+        assert_eq!(soft_version_warning(gate, newer, &verified), None);
         assert_eq!(soft_version_warning(&OPENCODE_GATE, "1.0.0", &none), None);
-        assert_eq!(
-            soft_version_warning(&CLAUDE_TMUX_GATE, "1.0.0", &none),
-            None
-        );
     }
 
     #[test]

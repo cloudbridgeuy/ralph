@@ -1,4 +1,5 @@
 use super::close::{close_consent, unanswered};
+use super::watch::watch;
 use super::{
     local, print_or_exit, send_it_request, stage, thread_request, Flow, Reattach, RemoteSession,
     NOT_SENT,
@@ -17,7 +18,7 @@ use ralph_core::chat_thread_cmd::{drop_question, merge_question, ThreadOp};
 use ralph_core::serve_close::Consent;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::TurnCall;
-use ralph_server::chat::serve_proto::ClientMsg;
+use ralph_server::chat::serve_proto::{ClientMsg, ThreadCmd};
 use ralph_server::chat::turn::{draft_after, TurnOutcome};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -151,7 +152,13 @@ fn handle_line(
         return local::run(remote, route);
     }
     match thread_request(&route, consent) {
-        Some(Ok(cmd)) => Ok(print_or_exit(remote.thread(cmd)?)),
+        Some(Ok(cmd)) => {
+            let switches = matches!(cmd, ThreadCmd::Switch { .. } | ThreadCmd::Main);
+            match print_or_exit(remote.thread(cmd)?) {
+                Flow::Continue if switches => watch(remote, None),
+                flow => Ok(flow),
+            }
+        }
         Some(Err(message)) => {
             println!("{message}");
             Ok(Flow::Continue)

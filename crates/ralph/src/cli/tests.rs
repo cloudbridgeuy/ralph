@@ -204,8 +204,9 @@ fn test_cli_wire_defaults_and_flags() {
     assert!(wire.responses);
 }
 
-fn stop_hook_args(extra: &[&str]) -> Result<WorkerStopHookArgs, clap::Error> {
-    let base = [
+#[test]
+fn the_cli_refuses_worker_stop_hook() {
+    let args = [
         "ralph",
         "worker-stop-hook",
         "--reported",
@@ -213,67 +214,7 @@ fn stop_hook_args(extra: &[&str]) -> Result<WorkerStopHookArgs, clap::Error> {
         "--unreported",
         "U",
     ];
-    let cli = Cli::try_parse_from(base.iter().chain(extra))?;
-    match cli.command {
-        Some(Commands::WorkerStopHook(args)) => Ok(args),
-        other => panic!("expected worker-stop-hook, got {other:?}"),
-    }
-}
-
-#[test]
-fn test_cli_stop_hook_usage_requires_usage_seen() {
-    assert!(stop_hook_args(&["--usage", "/u"]).is_err());
-}
-
-#[test]
-fn test_cli_stop_hook_verify_usage_needs_usage_seen() {
-    let args = stop_hook_args(&["--worker", "X", "--usage-seen", "P", "--verify-usage"]).unwrap();
-    assert!(args.verify_usage);
-    assert!(stop_hook_args(&["--verify-usage"]).is_err());
-}
-
-#[test]
-fn test_cli_stop_hook_usage_seen_does_not_require_usage() {
-    let args = stop_hook_args(&["--worker", "X", "--usage-seen", "P"]).unwrap();
-    assert_eq!(args.usage, None);
-}
-
-#[test]
-fn test_cli_stop_hook_takes_usage_with_usage_seen() {
-    let args = stop_hook_args(&["--worker", "X", "--usage-seen", "P", "--usage", "/u"]).unwrap();
-    assert_eq!(args.usage, Some(std::path::PathBuf::from("/u")));
-}
-
-#[test]
-fn test_cli_stop_hook_config_store_is_optional_beside_store() {
-    let site = ["--store", "/s", "--id", "A", "--worktree", "/w"];
-    let with = stop_hook_args(&[site.as_slice(), &["--config-store", "/link/s"]].concat()).unwrap();
-    assert_eq!(with.config_store, Some(std::path::PathBuf::from("/link/s")));
-    assert_eq!(stop_hook_args(&site).unwrap().config_store, None);
-}
-
-#[test]
-fn test_cli_stop_hook_config_store_requires_store() {
-    assert!(stop_hook_args(&["--config-store", "/link/s"]).is_err());
-}
-
-#[test]
-fn test_cli_stop_hook_layer_store_prefers_config_store() {
-    let site = ["--store", "/s", "--id", "A", "--worktree", "/w"];
-    let args = stop_hook_args(&[site.as_slice(), &["--config-store", "/link/s"]].concat()).unwrap();
-    assert_eq!(args.layer_store(), Some(std::path::Path::new("/link/s")));
-}
-
-#[test]
-fn test_cli_stop_hook_layer_store_falls_back_to_store() {
-    let site = ["--store", "/s", "--id", "A", "--worktree", "/w"];
-    let args = stop_hook_args(&site).unwrap();
-    assert_eq!(args.layer_store(), Some(std::path::Path::new("/s")));
-}
-
-#[test]
-fn test_cli_stop_hook_layer_store_is_none_without_a_store() {
-    assert_eq!(stop_hook_args(&[]).unwrap().layer_store(), None);
+    assert!(Cli::try_parse_from(args).is_err());
 }
 
 #[test]

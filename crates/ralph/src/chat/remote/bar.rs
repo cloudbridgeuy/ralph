@@ -106,6 +106,7 @@ mod tests {
     use super::super::idle::IdleStep;
     use super::*;
     use ralph_core::chat_status::Status;
+    use ralph_core::program_status::Phase;
     use ralph_server::chat::serve_proto::status_frame;
     use std::io::Write;
     use std::net::Shutdown;
@@ -120,7 +121,7 @@ mod tests {
         wire.live.watch(None, now);
         assert!(wire.live.request(now).is_some());
         assert_eq!(wire.live.request(now + POLL_EVERY), None);
-        let status = status_frame(&Status::default(), 0);
+        let status = status_frame(&Status::default(), 0, Phase::Prompt);
         server
             .write_all(encode_frame(POLL_ID, &status).as_bytes())
             .unwrap();
@@ -136,7 +137,7 @@ mod tests {
     fn a_refused_poll_or_another_thread_clears_the_bar() {
         let mut live = Live::default();
         let now = Instant::now();
-        let status = status_frame(&Status::default(), 0);
+        let status = status_frame(&Status::default(), 0, Phase::Prompt);
         live.watch(None, now);
         live.takes(2, &status);
         live.watch(None, now);

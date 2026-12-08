@@ -24,7 +24,7 @@ pub(super) fn held_start(config: &str) -> Fixture {
     fixture
 }
 
-fn sigint(child: &Reaped) {
+pub(super) fn sigint(child: &Reaped) {
     let pid = child.0.id().to_string();
     let sent = Command::new("kill").args(["-INT", &pid]).status();
     assert!(sent.expect("kill").success());

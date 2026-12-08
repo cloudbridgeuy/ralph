@@ -1,6 +1,6 @@
 use crate::worker::{
     check_agent_version, drift_action, drift_check_due, DriftAction, DriftRecord, HarnessId,
-    VerifiedAgents, VersionGate, AGY_GATE, CLAUDE_TMUX_GATE, CURSOR_GATE, OPENCODE_GATE,
+    VerifiedAgents, VersionGate, AGY_GATE, CLAUDE_GATE, CURSOR_GATE, OPENCODE_GATE,
 };
 use chrono::{DateTime, Utc};
 use std::time::Duration;
@@ -9,11 +9,11 @@ pub const DAILY_CHECK_LIMIT: Duration = Duration::from_secs(45);
 
 pub fn daily_gate(harness: HarnessId) -> Option<&'static VersionGate> {
     match harness {
-        HarnessId::ClaudeTmux => Some(&CLAUDE_TMUX_GATE),
+        HarnessId::Claude => Some(&CLAUDE_GATE),
         HarnessId::Opencode => Some(&OPENCODE_GATE),
         HarnessId::Agy => Some(&AGY_GATE),
         HarnessId::Cursor => Some(&CURSOR_GATE),
-        HarnessId::Codex | HarnessId::Claude => None,
+        HarnessId::Codex | HarnessId::ClaudeTmux => None,
     }
 }
 
@@ -67,25 +67,25 @@ mod tests {
     }
 
     #[test]
-    fn the_plan_probes_every_harness_with_a_version_decoder_and_skips_codex() {
+    fn the_daily_plan_checks_claude_and_not_claude_tmux() {
         assert_eq!(
             daily_probe_plan(),
             vec![
                 HarnessId::Agy,
-                HarnessId::ClaudeTmux,
                 HarnessId::Opencode,
-                HarnessId::Cursor
+                HarnessId::Cursor,
+                HarnessId::Claude
             ]
         );
         assert!(daily_gate(HarnessId::Codex).is_none());
-        assert!(daily_gate(HarnessId::Claude).is_none());
+        assert!(daily_gate(HarnessId::ClaudeTmux).is_none());
     }
 
     #[test]
     fn each_probed_harness_uses_its_own_gate() {
         assert_eq!(
-            daily_gate(HarnessId::ClaudeTmux).map(|g| g.agent),
-            Some("claude-tmux")
+            daily_gate(HarnessId::Claude).map(|g| g.agent),
+            Some("claude")
         );
         assert_eq!(
             daily_gate(HarnessId::Opencode).map(|g| g.agent),
@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn stamping_keeps_the_recorded_outcomes() {
         let entry = DriftEntry {
-            agent: "claude-tmux".to_string(),
+            agent: "claude".to_string(),
             version: "99.0.0".to_string(),
             outcome: DriftOutcome::Passed,
             at: "2026-11-03T00:00:00Z".to_string(),
@@ -148,7 +148,7 @@ mod tests {
     fn a_drifted_unverified_version_starts_a_verify() {
         assert_eq!(
             daily_verify_version(
-                &CLAUDE_TMUX_GATE,
+                &CLAUDE_GATE,
                 Ok("99.0.0".to_string()),
                 &VerifiedAgents::default(),
                 &DriftRecord::default()
@@ -160,11 +160,11 @@ mod tests {
     #[test]
     fn a_verified_or_probed_or_known_failing_version_starts_nothing() {
         let verified =
-            VerifiedAgents::default().record(verified_entry("claude-tmux", "99.0.0", false, "d"));
-        let probed = CLAUDE_TMUX_GATE.probed.to_string();
+            VerifiedAgents::default().record(verified_entry("claude", "99.0.0", false, "d"));
+        let probed = CLAUDE_GATE.probed.to_string();
         let failed = DriftRecord {
             agents: vec![DriftEntry {
-                agent: "claude-tmux".to_string(),
+                agent: "claude".to_string(),
                 version: "98.0.0".to_string(),
                 outcome: DriftOutcome::Failed {
                     checks: vec!["spawn".to_string()],
@@ -175,7 +175,7 @@ mod tests {
         };
         let none = DriftRecord::default();
         let run = |version: &str, verified, drift| {
-            daily_verify_version(&CLAUDE_TMUX_GATE, Ok(version.to_string()), verified, drift)
+            daily_verify_version(&CLAUDE_GATE, Ok(version.to_string()), verified, drift)
         };
         assert_eq!(run("99.0.0", &verified, &none), None);
         let unverified = VerifiedAgents::default();
@@ -192,7 +192,7 @@ mod tests {
             Ok("garbage".to_string()),
         ] {
             assert_eq!(
-                daily_verify_version(&CLAUDE_TMUX_GATE, probed, &verified, &none),
+                daily_verify_version(&CLAUDE_GATE, probed, &verified, &none),
                 None
             );
         }

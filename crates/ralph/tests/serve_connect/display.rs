@@ -1,4 +1,5 @@
 use super::editing::SETTLE;
+use super::hold::sigint;
 use super::*;
 
 const NAMED: &str = "[chat]\nname = \"BARNAME\"\n";
@@ -88,17 +89,48 @@ fn the_start_recap_prints_once_unless_skipped() {
     assert_eq!(fixture.read("turns.log").lines().count(), 2);
 }
 
+fn stop_watching(fixture: &Fixture, client: &Reaped, pty: &Pty) {
+    sigint(client);
+    fixture.shows(pty, "stopped watching, the turn goes on");
+}
+
 #[test]
 fn the_bar_polls_do_not_repeat_a_held_chat_ask() {
     let fixture = Fixture::start();
     let ask = fixture.frame(json!({"type": "send", "thread": null, "text": "ASKTURN"}));
     assert_eq!(ask["worker"], "@chat", "{ask}");
-    let (_child, pty) = fixture.attach_as(XTERM);
-    fixture.shows(&pty, "@chat blocked:");
+    let (child, pty) = fixture.attach_as(XTERM);
+    fixture.shows(&pty, "Allow?");
+    pty.keys().write_all(b"x\r").expect("no answer");
+    stop_watching(&fixture, &child, &pty);
     for polled in 1..=3 {
         fixture.report(&fixture.store(), &format!("w{polled}"), "done");
         fixture.shows(&pty, &format!("📬 {polled} unread"));
     }
     let screen = fixture.screen(&pty.output);
-    assert_eq!(screen.matches("@chat blocked:").count(), 1, "{screen}");
+    assert_eq!(screen.matches("@chat blocked:").count(), 2, "{screen}");
+}
+
+#[test]
+fn the_idle_bar_and_a_watched_turn_share_a_connection() {
+    let fixture = Fixture::start();
+    let (_sender, sending) = fixture.attach_as(XTERM);
+    fixture.enter(&sending, "HOLDTURN", "HOLDTURN");
+    fixture.wait_for("the turn to start", |f| {
+        f.read("turns.log").contains("HOLDTURN").then_some(())
+    });
+    let (watcher, pty) = fixture.attach_as(XTERM);
+    fixture.shows(&pty, "watching main: HOLDTURN");
+    stop_watching(&fixture, &watcher, &pty);
+    fixture.report(&fixture.store(), "w1", "done");
+    fixture.shows(&pty, "📬 1 unread");
+    fixture.enter(&pty, "/thread main", "watching main: HOLDTURN");
+    fs::write(fixture.root().join("release"), "").expect("release");
+    fixture.shows(&pty, REPLY);
+    fixture.wait_for("the idle prompt", |_| pty.prompts().then_some(()));
+    fixture.report(&fixture.store(), "w2", "done");
+    fixture.shows(&pty, "📬 2 unread");
+    let screen = fixture.screen(&pty.output);
+    assert_eq!(screen.matches(REPLY).count(), 1, "{screen}");
+    assert_eq!(fixture.read("turns.log").lines().count(), 1);
 }

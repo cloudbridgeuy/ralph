@@ -4,11 +4,13 @@ use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::command::{command, Caller};
-use super::held::{held_reach, reply_then, reshow};
+use super::held::{held_asks, held_reach, reply_then, reshow};
 use super::hold::hold;
 use super::inbox::read_inbox;
-use super::open::{attach, open_thread, OpenSession};
+use super::open::{attach, chat_ask, open_thread, OpenSession};
+use super::recording::{end_turn, watch};
 use super::send_it::{run, Shown};
+use super::sink::SocketSink;
 use super::turn_end::finish;
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::{label_in, thread_dir, thread_workers};
@@ -87,6 +89,10 @@ pub(super) enum Action {
     },
     Answer(Answer),
     Attach(SwitchRequest),
+    Watch {
+        thread: Option<ThreadRef>,
+        request: Option<u64>,
+    },
     Shutdown,
     Ignore,
     Refuse(String),
@@ -270,6 +276,12 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::Watch { thread, request } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => watch_turn(host, &key, request, id, writer)?,
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
             Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
                 .and_then(|key| attach(host, &key, &req).map(|()| key))
             {
@@ -407,6 +419,7 @@ fn run_send_it(
     let ended = reply.and_then(|reply| match reply.proposal {
         None => Ok(shown.reply(key, reply)),
         Some(proposal) => {
+            open.sink.start(wire.id, &proposal.sent);
             let outcome = open.turn(&proposal.sent);
             if asks_after(&outcome) {
                 ask_proposed(&open, wire);
@@ -428,6 +441,7 @@ fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -
     let Some(started) = reply.started else {
         return ServerMsg::Screen(reply.screen.into());
     };
+    open.sink.start(wire.id, "/send-it go");
     open.sink.bind(wire.id, Arc::clone(wire.writer));
     open.session.send_it.show(&reply.screen.text);
     let (ended, prefill) = run(open, started, wire, width);
@@ -526,18 +540,44 @@ pub(super) fn slot(
     key: &SessionKey,
     run: impl FnOnce(&SessionKey) -> Result<ServerMsg, String>,
 ) -> (ServerMsg, Vec<Effect>) {
+    let key = match claim(&host.supervisor, &config_root(&host.store_dir), key) {
+        Ok(key) => key,
+        Err(message) => return (ServerMsg::Error { message }, Vec::new()),
+    };
+    let sink = session_sink(host, &key);
+    let outcome = run(&key);
     let mut after = Vec::new();
-    let result = claim(&host.supervisor, &config_root(&host.store_dir), key).and_then(|key| {
-        let outcome = run(&key);
+    let free = || {
         after = step(
             &host.supervisor,
             &config_root(&host.store_dir),
             Input::TurnDone(key),
         )?;
-        outcome
-    });
-    let reply = result.unwrap_or_else(|message| ServerMsg::Error { message });
+        Ok(())
+    };
+    let reply = end_turn(sink.as_deref(), free, outcome);
     (reply, after)
+}
+
+fn session_sink(host: &Host, key: &SessionKey) -> Option<Arc<SocketSink>> {
+    host.sessions.get(key).map(|open| Arc::clone(&open.sink))
+}
+
+fn watch_turn(
+    host: &Host,
+    key: &SessionKey,
+    request: Option<u64>,
+    id: u64,
+    writer: &Writer,
+) -> std::io::Result<ServerMsg> {
+    let Some(open) = host.sessions.get(key) else {
+        let message = format!("{key} is not open");
+        return Ok(ServerMsg::Error { message });
+    };
+    let (sink, gate) = (Arc::clone(&open.sink), Arc::clone(&open.gate));
+    let ask = chat_ask(key, &open.store);
+    drop(open);
+    watch(&sink, request, id, writer, || held_asks(&gate, &ask))
 }
 
 fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {
@@ -554,6 +594,7 @@ pub(super) fn run_turn(
         .sessions
         .get(key)
         .ok_or_else(|| format!("{key} is not open"))?;
+    open.sink.start(wire.id, text);
     open.sink.bind(wire.id, Arc::clone(wire.writer));
     let reply = finish(&open, open.turn(text), wire);
     open.sink.unbind();
@@ -589,6 +630,7 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Settle { .. }
             | Action::Answer(_)
             | Action::Attach(_)
+            | Action::Watch { .. }
     )
 }
 
@@ -724,6 +766,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             line,
             holds: true,
         },
+        Ok(ClientMsg::Watch { thread, request }) => Action::Watch { thread, request },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }

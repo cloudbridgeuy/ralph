@@ -17,13 +17,13 @@ use ralph_core::worker::{
     fetch_origin_args, fetch_ssh_command, fetch_timeout_text, opencode_config,
     resolve_claude_model, resolve_codex_warning, resolve_cursor_model, resolve_opencode_model,
     resolve_ticket, rollback_plan, rollback_report, spawn_base_sha, spawn_event, spawn_handoff,
-    spawn_handoff_timeout, spawn_record_path, startup_state, trust_key, with_start_warning,
-    worker_config_path, worker_mcp_args, worktree_add_args, wt_switch_args, Handoff, HandoffFiles,
-    HarnessId, OpencodeSpawn, Owner, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord,
-    SpawnRequest, SpawnTarget, Startup, TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId,
-    WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR,
-    CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS,
-    HANDOFF_POLL, INBOX_DIR, OPENCODE_CONFIG_FILE,
+    spawn_handoff_timeout, spawn_record_path, with_start_warning, worker_config_path,
+    worker_mcp_args, worktree_add_args, wt_switch_args, Handoff, HandoffFiles, HarnessId,
+    OpencodeSpawn, Owner, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord, SpawnRequest,
+    SpawnTarget, TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId, WorkerMarkers,
+    WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND,
+    CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS, HANDOFF_POLL, INBOX_DIR,
+    OPENCODE_CONFIG_FILE,
 };
 use std::fs;
 use std::io;
@@ -34,8 +34,6 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
-const STARTUP_POLL: Duration = Duration::from_millis(250);
 const FETCH_POLL: Duration = Duration::from_millis(100);
 
 impl Workers {
@@ -575,37 +573,6 @@ fn started_text(
         .iter()
         .flatten()
         .fold(started, |text, warning| format!("{text} {warning}"))
-}
-
-pub(super) fn await_startup(session: &str, ready: &Path) -> io::Result<bool> {
-    let target = format!("={session}:");
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
-    let mut previous: Option<String> = None;
-    let mut state = Startup::Starting;
-    while Instant::now() < deadline {
-        if !session_exists(session)? {
-            return Err(io::Error::other(format!(
-                "worker exited during startup; its tmux session {session} is gone"
-            )));
-        }
-        let pane = run(tool_command("tmux").args(["capture-pane", "-p", "-t", &target]))?;
-        let text = String::from_utf8_lossy(&pane.stdout).into_owned();
-        state = startup_state(&text, ready.exists());
-        if state == Startup::Ready {
-            return Ok(true);
-        }
-        if let Some(key) = trust_key(&text, previous.as_deref()) {
-            run(tool_command("tmux").args(["send-keys", "-t", &target, key]))?;
-        }
-        previous = Some(text);
-        thread::sleep(STARTUP_POLL);
-    }
-    if state == Startup::TrustPrompt {
-        return Err(io::Error::other(format!(
-            "worker is stuck on the folder-trust prompt; answer it with: tmux attach -t {session}"
-        )));
-    }
-    Ok(false)
 }
 
 pub(super) fn session_exists(session: &str) -> io::Result<bool> {

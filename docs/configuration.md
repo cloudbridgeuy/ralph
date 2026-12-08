@@ -471,7 +471,7 @@ jira = ["VP20", "KODA"]
 | `pr_provider` | `"github"` | `github` looks up the PR with `gh`. `none` turns PR lookups off and the PR cell shows `-` |
 | `lookup_timeout_ms` | `5000` | Kill one lookup, with its child processes, after this many milliseconds. The cell shows `?`. Minimum `1` |
 | `cache_secs` | `60` | Show a result for this many seconds, failures too. After that the cell shows `…` until a new lookup ends. Minimum `1` |
-| `verify_on_drift` | `true` | When a spawn sees an installed harness version that is newer than the probed one and not verified, run the free `ralph worker verify <harness>` in a background process (90 s verify budget, ended after 120 s at most, never `--live`). A pass is recorded quietly. A fail posts one inbox alert per harness and version. While `ralph chat` runs, the same run also starts from a once-per-24-h check of the installed claude, opencode and cursor versions (codex is skipped). `false` turns the background run and the daily check off. See [Version drift](guide/headless-workers.md#version-drift) |
+| `verify_on_drift` | `true` | When a spawn sees an installed harness version that is newer than the probed one and not verified, run the free `ralph worker verify <harness>` in a background process (90 s verify budget, ended after 120 s at most, never `--live`). A pass is recorded quietly. A fail posts one inbox alert per harness and version. While `ralph chat` runs, the same run also starts from a once-per-24-h check of the installed claude, opencode, cursor and agy versions (codex is skipped). `false` turns the background run and the daily check off. See [Version drift](guide/headless-workers.md#version-drift) |
 | `shell` | passwd login shell | Shell that starts every headless worker, so rc-file setup reaches it: `"zsh"`, `"bash"` or `"none"` (start the worker directly). Unset uses the passwd login shell, never `$SHELL`; a login shell that is not zsh or bash starts workers directly with a warning. A bad value warns and uses the default. rc output cannot reach the worker pipes. See [Login shell](context/headless-workers.md#login-shell) |
 
 ```toml
@@ -547,7 +547,7 @@ accent = "#d08770"
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `ledger` | absolute path | unset (`<config dir>/usage.jsonl`) | File that every usage row is appended to and that `/workers costs`, the chat status bar and `ralph usage` read. A relative path is an error: `ralph config check` reports it and config load fails. A store config can set it per store, and ralph warns once when it does. `ralph ask`, chat, the memory nap, workers and the Stop hook all follow it; `ralph usage --ledger FILE` wins over it for that one read |
+| `ledger` | absolute path | unset (`<config dir>/usage.jsonl`) | File that every usage row is appended to and that `/workers costs`, the chat status bar and `ralph usage` read. A relative path is an error: `ralph config check` reports it and config load fails. A store config can set it per store, and ralph warns once when it does. `ralph ask`, chat, the memory nap and workers all follow it; `ralph usage --ledger FILE` wins over it for that one read |
 
 The key is read once per process, so a change needs a restart of a running chat. `RALPH_CONFIG_DIR` still moves `config.toml` and the default ledger together; `ledger` moves only the ledger.
 

@@ -1,18 +1,11 @@
 use crate::ledger;
 use crate::warn::warn_if_err;
 use ralph_core::chat_memory::{worker_usage_record, CallSite};
-use ralph_core::worker::{
-    parse_stop_session, subagents_dir, transcript_usage, turn_settled, HarnessId,
-};
+use ralph_core::worker::{subagents_dir, transcript_usage, HarnessId};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant};
-
-const STOP_SETTLE_WAIT: Duration = Duration::from_secs(2);
-const STOP_SETTLE_POLL: Duration = Duration::from_millis(50);
 
 pub struct UsageTarget {
     pub worker: String,
@@ -56,29 +49,10 @@ pub struct UsageSession<'a> {
     pub harness: HarnessId,
 }
 
-fn wait_for_settled(transcript: &Path) -> io::Result<()> {
-    let started = Instant::now();
-    while !turn_settled(&read_or_empty(transcript)?) && started.elapsed() < STOP_SETTLE_WAIT {
-        thread::sleep(STOP_SETTLE_POLL);
-    }
-    Ok(())
-}
-
-fn record(target: &UsageTarget, payload: &str, site: CallSite) -> io::Result<()> {
-    let session = parse_stop_session(payload).map_err(io::Error::other)?;
-    let session = UsageSession {
-        session_id: &session.session_id,
-        transcript: &session.transcript_path,
-        harness: HarnessId::ClaudeTmux,
-    };
-    wait_for_settled(session.transcript)?;
-    record_session(target, &session, site)
-}
-
-fn worker_site(target: &UsageTarget, turn_id: Option<u64>) -> CallSite {
+fn worker_site(target: &UsageTarget) -> CallSite {
     CallSite::Worker {
         worker_id: target.worker.clone(),
-        turn_id,
+        turn_id: None,
     }
 }
 
@@ -127,23 +101,9 @@ fn record_session(target: &UsageTarget, session: &UsageSession, site: CallSite) 
     file.write_all(format!("{}\n", found.recorded.join("\n")).as_bytes())
 }
 
-pub fn record_or_warn(target: &UsageTarget, payload: &str, turn_id: Option<u64>) {
-    warn_if_err(
-        record(target, payload, worker_site(target, turn_id)),
-        "Failed to record worker usage",
-    );
-}
-
-pub fn record_verify_or_warn(target: &UsageTarget, payload: &str) {
-    warn_if_err(
-        record(target, payload, verify_site(target)),
-        "Failed to record verify usage",
-    );
-}
-
 pub fn record_session_or_warn(target: &UsageTarget, session: &UsageSession) {
     warn_if_err(
-        record_session(target, session, worker_site(target, None)),
+        record_session(target, session, worker_site(target)),
         "Failed to record worker usage",
     );
 }
@@ -163,6 +123,14 @@ mod tests {
         format!(
             r#"{{"type":"assistant","message":{{"id":"{id}","model":"{model}","stop_reason":{stop},"usage":{{"input_tokens":1,"output_tokens":2}}}}}}"#
         )
+    }
+
+    fn claude_session(transcript: &Path) -> UsageSession<'_> {
+        UsageSession {
+            session_id: "s1",
+            transcript,
+            harness: HarnessId::Claude,
+        }
     }
 
     #[test]
@@ -188,16 +156,12 @@ mod tests {
             store: Some(dir.path().to_path_buf()),
             usage: dir.path().join("usage.jsonl"),
         };
-        let payload = format!(
-            r#"{{"session_id":"s1","transcript_path":"{}"}}"#,
-            transcript.display()
-        );
-        record(&target, &payload, worker_site(&target, Some(3))).unwrap();
-        record(&target, &payload, worker_site(&target, Some(4))).unwrap();
+        let session = claude_session(&transcript);
+        record_session(&target, &session, worker_site(&target)).unwrap();
+        record_session(&target, &session, worker_site(&target)).unwrap();
         let written = fs::read_to_string(&target.usage).unwrap();
         assert_eq!(written.lines().count(), 2);
         assert!(written.contains(r#""kind":"worker""#));
-        assert!(written.contains(r#""turn_id":3"#));
         assert!(written.contains(&format!(r#""store":{:?}"#, dir.path().to_string_lossy())));
         assert_eq!(
             fs::read_to_string(&target.seen).unwrap(),
@@ -246,11 +210,8 @@ m2
             store: Some(dir.path().to_path_buf()),
             usage: dir.path().join("usage.jsonl"),
         };
-        let payload = format!(
-            r#"{{"session_id":"s1","transcript_path":"{}"}}"#,
-            transcript.display()
-        );
-        record(&target, &payload, worker_site(&target, None)).unwrap();
+        let session = claude_session(&transcript);
+        record_session(&target, &session, worker_site(&target)).unwrap();
         let written = fs::read_to_string(&target.usage).unwrap();
         let row: serde_json::Value = serde_json::from_str(written.trim()).unwrap();
         assert_eq!(row["ticket"], "GUZ-9");
@@ -267,11 +228,8 @@ m2
             store: Some(dir.path().to_path_buf()),
             usage: dir.path().join("usage.jsonl"),
         };
-        let payload = format!(
-            r#"{{"session_id":"s1","transcript_path":"{}"}}"#,
-            transcript.display()
-        );
-        record(&target, &payload, worker_site(&target, None)).unwrap();
+        let session = claude_session(&transcript);
+        record_session(&target, &session, worker_site(&target)).unwrap();
         let written = fs::read_to_string(&target.usage).unwrap();
         let row: serde_json::Value = serde_json::from_str(written.trim()).unwrap();
         assert!(row.get("ticket").is_none());
