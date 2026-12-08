@@ -194,3 +194,43 @@ fn a_resize_at_the_prompt_redraws_the_last_reply() {
     fixture.enter(&pty, "typed", REPLY);
     assert!(fixture.read("turns.log").contains("half-typed"));
 }
+
+impl Fixture {
+    fn raw_shows(&self, pty: &Pty, bytes: &str) {
+        self.wait_for(&format!("{bytes:?} on the terminal"), |_| {
+            let output = pty.output.lock().expect("output");
+            String::from_utf8_lossy(&output)
+                .contains(bytes)
+                .then_some(())
+        });
+    }
+}
+
+#[test]
+fn the_terminal_status_and_title_follow_the_session_until_exit() {
+    let mut fixture = Fixture::start_with(NAMED);
+    fixture.client(&[("/thread open side --new", "thread side is open")]);
+    for signal in [None, Some(libc::SIGTERM), Some(libc::SIGHUP)] {
+        let env = [("TERM", XTERM), ("REX_BLOCK", "block:test")];
+        let (mut child, pty) = fixture.attach_with(Pty::open(), &[], &env);
+        fixture.raw_shows(&pty, "\x1b]2;ralph · BARNAME\x07");
+        fixture.raw_shows(&pty, "\x1b]7501;state=idle");
+        fixture.enter(&pty, "hello", REPLY);
+        fixture.raw_shows(&pty, "\x1b]7501;state=working");
+        fixture.raw_shows(&pty, "\x1b]7501;state=done");
+        match signal {
+            Some(signal) => {
+                let pid = libc::pid_t::try_from(child.0.id()).expect("pid");
+                assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+            }
+            None => {
+                fixture.enter(&pty, "/thread switch side", "attached to");
+                fixture.raw_shows(&pty, "\x1b]2;ralph · BARNAME · side\x07");
+                fixture.press(&pty, "\x04");
+            }
+        }
+        child.0.wait().expect("client");
+        fixture.raw_shows(&pty, "\x1b]7501;state=clear");
+        fixture.raw_shows(&pty, "\x1b[23;0t");
+    }
+}
