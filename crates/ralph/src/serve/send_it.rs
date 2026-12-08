@@ -1,6 +1,6 @@
 use super::ask::{ask_proposed, asks_after, Wire};
 use super::hold::wait_for;
-use super::inbox::{take_reports, Taken};
+use super::inbox::{show_reports, take_reports, Taken};
 use super::open::OpenSession;
 use crate::chat::hold::Held;
 use crate::chat::send_it::{
@@ -236,6 +236,7 @@ impl Live<'_, '_> {
                 };
             }
         };
+        show_reports(self.open, &reports);
         let mut sending = Some(active);
         let sent = brief_unread(send_it, &mut sending, unread.message);
         let call = TurnCall {

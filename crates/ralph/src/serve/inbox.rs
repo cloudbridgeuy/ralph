@@ -30,16 +30,17 @@ pub(super) fn take_reports(
     selection: Selection,
 ) -> io::Result<Result<Taken, String>> {
     let reports = open.session.core.drain(selection)?;
-    Ok(unread_turn(selection, &reports).map(|unread| {
-        for report in &reports {
-            let report = WireReport {
-                text: report.text.chars().take(SHOWN_CHARS).collect(),
-                ..report.clone().into()
-            };
-            open.sink.send(&ServerMsg::Report { report });
-        }
-        Taken { reports, unread }
-    }))
+    Ok(unread_turn(selection, &reports).map(|unread| Taken { reports, unread }))
+}
+
+pub(super) fn show_reports(open: &OpenSession, reports: &[Report]) {
+    for report in reports {
+        let report = WireReport {
+            text: report.text.chars().take(SHOWN_CHARS).collect(),
+            ..report.clone().into()
+        };
+        open.sink.record(ServerMsg::Report { report });
+    }
 }
 
 pub(super) fn read_inbox(
@@ -75,8 +76,8 @@ pub(super) fn read_selection(
 ) -> Result<ServerMsg, String> {
     let taken = take_reports(open, selection).map_err(|e| e.to_string())?;
     open.session.refresh();
-    let unread = match taken {
-        Ok(taken) => taken.unread,
+    let Taken { reports, unread } = match taken {
+        Ok(taken) => taken,
         Err(message) => return Ok(ServerMsg::Screen(Screen::text(message).into())),
     };
     let call = TurnCall {
@@ -85,5 +86,6 @@ pub(super) fn read_selection(
         sent: &unread.message,
     };
     open.sink.start(wire.id, &unread.message);
+    show_reports(open, &reports);
     finish(open, open.turn_call(&call, cancel), wire)
 }

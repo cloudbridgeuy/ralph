@@ -1,4 +1,6 @@
-use super::{on_frame, reconnect, remote_event, show, Dialed, Flow, Loss, RemoteSession, Step};
+use super::{
+    inbox, on_frame, reconnect, remote_event, show, Dialed, Flow, Loss, RemoteSession, Step,
+};
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::sanitize::strip_controls;
@@ -131,6 +133,7 @@ impl RemoteSession {
                     return Ok(Watched::Played);
                 }
                 Step::Push(push) => show(&self.alert, push),
+                Step::Report(report) => inbox::show(self, &report),
                 Step::ChatAsk(content) => {
                     if prompted.insert(content.request_id.clone()) {
                         (person.prompt)(&content);
@@ -138,7 +141,6 @@ impl RemoteSession {
                 }
                 Step::Prefill(_)
                 | Step::Hold(_)
-                | Step::Report(_)
                 | Step::Unanswered
                 | Step::Question(_)
                 | Step::Edit(_)

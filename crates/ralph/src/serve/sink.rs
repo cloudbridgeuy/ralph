@@ -94,7 +94,7 @@ impl SocketSink {
             .filter(|recording| recording.plays_for(wanted))
     }
 
-    fn record(&self, msg: ServerMsg) {
+    pub(super) fn record(&self, msg: ServerMsg) {
         let delivered = self.send(&msg);
         if let Some(recording) = self.recording() {
             recording.push(msg, delivered);
