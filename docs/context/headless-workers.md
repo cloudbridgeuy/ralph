@@ -26,6 +26,8 @@ A scheduled worker runs with nobody watching, so a permission request is never q
 
 Harnesses that raise few or no requests have little to deny, and no tool deny list: opencode (yolo is always on; only prompts the server raises reach ralph) and cursor print mode (only shell commands reach the hook bridge; MCP calls are not gated, so a scheduled cursor worker runs no shell command while its MCP calls run). For these the push barrier is `guard::apply` (git hooks and refused remote URLs), not a deny list.
 
+So both are not supported yet for scheduled tasks (`Feature::Unattended`): cursor because every shell command is denied, opencode because its sessions allow every action. `Workers::spawn` refuses them with `require_unattended` before it looks up the repo or makes a worktree. A scheduled worker that already runs is not affected.
+
 ## Adding the next headless harness
 
 The shared trait unifies lifecycle orchestration only; it is not a plugin registry or a generic spawn/reply protocol. A future headless Claude or Codex adapter needs the following wiring, following the existing Cursor and opencode implementations:
@@ -58,6 +60,7 @@ The actual `ralph-worker` report delivery writes the per-worker `reported/<id>` 
 | report | Full | Live: MCP reports reached the inbox in ask and yolo. |
 | close | Full | Closes this session and owned process group. |
 | heartbeat | Partial | ACP traffic only; live: `kill -9` of `agy acp` wrote `gone/<id>` in the same second and posted one `check` report within 60 s. |
+| unattended | Partial | Only protocol-raised requests are denied. |
 
 Usage records use `PromptResponse.usage`, when present and internally consistent, with the confirmed advertised model ID. Each prompt response contains per-response counts, not cumulative session totals: in a four-prompt live worker session (agy 1.5.12) the input tokens were 16256, 8621, 2167 and 6390, one row per prompt, including the cancelled one. It checks whether cached and thought tokens are included or separate and records only a uniquely consistent breakdown. Ambiguous, inconsistent or unwritable usage produces a warning rather than a fabricated row; missing or zero usage produces no row. No agy price is assumed, even if a response reports cost: usage reports show `no price`, and a mixed priced/unpriced day shows a partial-price marker (`+ no price` in text, `*` in charts).
 

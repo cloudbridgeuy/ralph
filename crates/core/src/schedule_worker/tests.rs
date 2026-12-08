@@ -358,12 +358,16 @@ fn chat_reports_keep_the_schedule_tag() {
 }
 
 #[test]
-fn report_texts_name_the_task_and_the_kept_branch() {
-    let task = worker("a", "2026-01-01T10:00:00Z", TaskStatus::Running);
+fn a_start_failure_says_the_schedule_was_removed() {
     assert_eq!(
         start_failure_text("a", "boom"),
-        "Scheduled worker `a` did not start: boom."
+        "Scheduled worker `a` did not start: boom. The schedule was removed; create it again to run it."
     );
+}
+
+#[test]
+fn report_texts_name_the_task_and_the_kept_branch() {
+    let task = worker("a", "2026-01-01T10:00:00Z", TaskStatus::Running);
     assert_eq!(
         timed_out_text(&task, None),
         "Scheduled worker `a` timed out after 1h. Its harness was stopped. Worktree and branch worker/sched-a are kept."

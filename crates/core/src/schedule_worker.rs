@@ -244,7 +244,7 @@ pub fn chat_report(task_id: &str, text: String, at: DateTime<Utc>) -> Result<Rep
 }
 
 pub fn start_failure_text(task_id: &str, error: &str) -> String {
-    format!("Scheduled worker `{task_id}` did not start: {error}.")
+    format!("Scheduled worker `{task_id}` did not start: {error}. The schedule was removed; create it again to run it.")
 }
 
 pub fn timed_out_text(task: &Task, stop_error: Option<&str>) -> String {
