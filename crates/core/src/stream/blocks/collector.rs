@@ -193,11 +193,11 @@ impl StreamCollector {
                             tool_use_id.and_then(|id| self.pending_invocations.remove(id));
                         let snapshot = tool_use_id.and_then(|id| self.pending_snapshots.remove(id));
 
-                        if !result.is_error
+                        let is_step_result = !result.is_error
                             && invocation
                                 .as_ref()
-                                .is_some_and(|inv| is_step_result_tool(&inv.name))
-                        {
+                                .is_some_and(|inv| is_step_result_tool(&inv.name));
+                        if result.is_hidden || is_step_result {
                             continue;
                         }
 
@@ -460,6 +460,86 @@ mod tests {
         );
         assert_eq!(joined, blocks(r#""one\n[image]\ntwo""#));
         assert_eq!(joined.len(), 1);
+    }
+
+    fn claude_result_blocks(content: &str, is_error: bool) -> Vec<OutputBlock> {
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        let line = format!(
+            r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":{content},"is_error":{is_error}}}]}}}}"#
+        );
+        feed(&mut collector, &FakeFiles(HashMap::new()), &line)
+    }
+
+    const REFERENCES: &str =
+        r#"[{"type":"tool_reference","tool_name":"a"},{"type":"tool_reference","tool_name":"b"}]"#;
+
+    #[test]
+    fn a_result_of_only_tool_references_is_hidden_and_clears_its_call() {
+        let files = FakeFiles(HashMap::new());
+        let recall = r#"{"type":"tool_use","id":"t2","name":"mcp__ralph-chat__recall","input":{"pattern":"redial"}}"#;
+        let recall_result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"no hits for redial"}]}}"#;
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        let calls = feed(
+            &mut collector,
+            &files,
+            &format!(
+                r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"ToolSearch","input":{{}}}},{recall}]}}}}"#
+            ),
+        );
+        assert_eq!((calls.len(), collector.pending_invocation_count()), (2, 2));
+        let hidden = feed(
+            &mut collector,
+            &files,
+            &format!(
+                r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":{REFERENCES}}}]}}}}"#
+            ),
+        );
+        assert_eq!(hidden, vec![]);
+        assert_eq!(collector.pending_invocation_count(), 1);
+
+        let mut alone = StreamCollector::new(true, VerboseToolsConfig::default());
+        feed(
+            &mut alone,
+            &files,
+            &format!(r#"{{"type":"assistant","message":{{"content":[{recall}]}}}}"#),
+        );
+        assert_eq!(
+            feed(&mut collector, &files, recall_result),
+            feed(&mut alone, &files, recall_result)
+        );
+        assert_eq!(collector.pending_invocation_count(), 0);
+    }
+
+    #[test]
+    fn a_mixed_result_leaves_out_its_tool_references() {
+        let mixed = r#"[{"type":"tool_reference","tool_name":"a"},{"type":"text","text":"one"},{"type":"image","source":{}},{"type":"odd"}]"#;
+        for is_error in [false, true] {
+            assert_eq!(
+                claude_result_blocks(mixed, is_error),
+                claude_result_blocks(r#""one\n[image]\n[odd]""#, is_error)
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_of_only_tool_references_still_shows() {
+        assert_eq!(
+            claude_result_blocks(REFERENCES, true),
+            claude_result_blocks(r#""[tool_reference]\n[tool_reference]""#, true)
+        );
+    }
+
+    #[test]
+    fn results_without_tool_references_still_show() {
+        for content in [
+            "[]",
+            "null",
+            r#""[tool_reference]""#,
+            r#"[{"type":"image"}]"#,
+            r#"[{"type":"odd"}]"#,
+        ] {
+            assert_eq!(claude_result_blocks(content, false).len(), 1, "{content}");
+        }
     }
 
     #[test]
