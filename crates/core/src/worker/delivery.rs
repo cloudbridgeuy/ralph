@@ -19,8 +19,7 @@ impl Uptake {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Probe {
-    pub pane_busy: Option<bool>,
-    pub entry_pending: Option<bool>,
+    pub entry_pending: bool,
     pub running: bool,
     pub sent: bool,
     pub lost: bool,
@@ -31,9 +30,9 @@ pub fn uptake(probe: &Probe) -> Uptake {
         Uptake::Lost
     } else if !probe.sent {
         Uptake::Reported
-    } else if probe.pane_busy == Some(true) || probe.running {
+    } else if probe.running {
         Uptake::Busy
-    } else if probe.entry_pending == Some(false) {
+    } else if !probe.entry_pending {
         Uptake::Taken
     } else {
         Uptake::Silent
@@ -95,8 +94,7 @@ mod tests {
     use super::*;
 
     const IDLE: Probe = Probe {
-        pane_busy: None,
-        entry_pending: None,
+        entry_pending: true,
         running: false,
         sent: true,
         lost: false,
@@ -109,35 +107,25 @@ mod tests {
     }
 
     #[test]
-    fn a_busy_pane_is_busy() {
-        assert_eq!(with(|p| p.pane_busy = Some(true)), Uptake::Busy);
-    }
-
-    #[test]
-    fn a_pane_that_is_not_busy_with_sent_still_there_is_silent() {
-        assert_eq!(with(|p| p.pane_busy = Some(false)), Uptake::Silent);
-    }
-
-    #[test]
     fn a_running_turn_is_busy() {
         assert_eq!(with(|p| p.running = true), Uptake::Busy);
     }
 
     #[test]
     fn a_consumed_entry_without_a_turn_is_taken() {
-        assert_eq!(with(|p| p.entry_pending = Some(false)), Uptake::Taken);
+        assert_eq!(with(|p| p.entry_pending = false), Uptake::Taken);
     }
 
     #[test]
     fn a_pending_entry_is_silent() {
-        assert_eq!(with(|p| p.entry_pending = Some(true)), Uptake::Silent);
+        assert_eq!(with(|p| p.entry_pending = true), Uptake::Silent);
     }
 
     #[test]
     fn a_consumed_entry_with_a_running_turn_is_busy() {
         assert_eq!(
             with(|p| {
-                p.entry_pending = Some(false);
+                p.entry_pending = false;
                 p.running = true;
             }),
             Uptake::Busy
@@ -150,7 +138,6 @@ mod tests {
             with(|p| {
                 p.sent = false;
                 p.running = true;
-                p.pane_busy = Some(true);
             }),
             Uptake::Reported
         );
@@ -228,7 +215,7 @@ mod tests {
     fn a_lost_entry_beats_taken_and_settles() {
         let found = with(|p| {
             p.lost = true;
-            p.entry_pending = Some(false);
+            p.entry_pending = false;
         });
         assert_eq!(found, Uptake::Lost);
         assert!(Uptake::Lost.settled());
