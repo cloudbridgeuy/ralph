@@ -295,10 +295,10 @@ mod tests {
 
     #[test]
     fn a_record_without_a_ticket_has_none() {
-        let record = SpawnRecord::new(None, None, HarnessId::ClaudeTmux, 5);
+        let record = SpawnRecord::new(None, None, HarnessId::Claude, 5);
         assert_eq!(
             encode_spawn_record(&record).unwrap(),
-            r#"{"at":5,"harness":"claude-tmux"}"#
+            r#"{"at":5,"harness":"claude"}"#
         );
         assert_eq!(record.ticket(), None);
     }
@@ -336,6 +336,18 @@ mod tests {
     #[test]
     fn an_older_record_without_a_harness_decodes_with_none() {
         let record = decode_spawn_record(r#"{"at":9,"base_sha":"abc"}"#).unwrap();
+        assert_eq!(record.harness, None);
+    }
+
+    #[test]
+    fn an_old_claude_tmux_record_keeps_the_other_fields() {
+        let record = decode_spawn_record(
+            r#"{"ticket":"GUZ-1","at":9,"base_sha":"abc","harness":"claude-tmux"}"#,
+        )
+        .unwrap();
+        assert_eq!(record.ticket.as_deref(), Some("GUZ-1"));
+        assert_eq!(record.at, 9);
+        assert_eq!(record.base_sha.as_deref(), Some("abc"));
         assert_eq!(record.harness, None);
     }
 

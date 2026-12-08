@@ -25,23 +25,17 @@ fn an_exited_headless_worker_posts_no_waiting_notice() {
 }
 
 #[test]
-fn an_exited_tmux_worker_posts_nothing() {
-    let tmux = waiting(HarnessId::ClaudeTmux, ChildState::Exited);
-    assert_eq!(plan(&CheckMemory::default(), &[tmux]).0, Vec::new());
-}
-
-#[test]
-fn a_blocked_tmux_worker_posts_nothing() {
+fn a_blocked_worker_posts_nothing() {
     let blocked = WorkerObservation {
         blocked: true,
-        ..waiting(HarnessId::ClaudeTmux, ChildState::Alive)
+        ..waiting(HarnessId::Claude, ChildState::Alive)
     };
     assert_eq!(plan(&CheckMemory::default(), &[blocked]).0, Vec::new());
 }
 
 #[test]
-fn a_waiting_tmux_worker_is_nudged_without_an_attach_hint() {
-    let waiting = waiting(HarnessId::ClaudeTmux, ChildState::Alive);
+fn a_waiting_worker_is_nudged_without_an_attach_hint() {
+    let waiting = waiting(HarnessId::Claude, ChildState::Alive);
     let text = "Worker w1 stopped without calling report.".to_string();
     assert_eq!(
         plan(&CheckMemory::default(), &[waiting]).0,

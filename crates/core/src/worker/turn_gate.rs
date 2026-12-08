@@ -103,7 +103,7 @@ mod tests {
     }
 
     fn spawn() -> Command {
-        spawn_on(HarnessId::ClaudeTmux)
+        spawn_on(HarnessId::Claude)
     }
 
     fn reply() -> Command {
@@ -159,7 +159,7 @@ mod tests {
     fn every_action() -> Vec<Action> {
         vec![
             Action::Spawn {
-                harness: HarnessId::ClaudeTmux,
+                harness: HarnessId::Claude,
             },
             Action::Reply,
             Action::Close,
@@ -240,12 +240,12 @@ mod tests {
     #[test]
     fn send_it_turn_allows_only_what_the_run_lists() {
         let claude = Action::Spawn {
-            harness: HarnessId::ClaudeTmux,
+            harness: HarnessId::Claude,
         };
         let cases = [
-            (spawn_on(HarnessId::ClaudeTmux), vec![claude.clone()], true),
+            (spawn_on(HarnessId::Claude), vec![claude.clone()], true),
             (spawn_on(HarnessId::Codex), vec![claude.clone()], false),
-            (spawn_on(HarnessId::ClaudeTmux), vec![Action::Reply], false),
+            (spawn_on(HarnessId::Claude), vec![Action::Reply], false),
             (reply(), vec![Action::Reply], true),
             (reply(), vec![], false),
             (close(), vec![Action::Close], true),

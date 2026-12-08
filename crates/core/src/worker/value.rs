@@ -169,15 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn a_harness_that_cannot_resume_has_no_saved_worker() {
-        assert_eq!(
-            Worker::saved(id(), HarnessId::ClaudeTmux, session()),
-            Err("claude-tmux cannot resume a saved session.".to_string())
-        );
-    }
-
-    #[test]
-    fn every_other_harness_has_a_saved_worker() {
+    fn every_harness_that_can_resume_has_a_saved_worker() {
         for harness in HarnessId::ALL {
             let can_resume = capabilities(harness).support(Feature::Resume) != Support::None;
             assert_eq!(

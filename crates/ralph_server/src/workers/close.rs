@@ -41,7 +41,6 @@ impl Workers {
         let record = self.spawn_record(id);
         let repo = locate_repo(record.as_ref())?;
         self.refuse_busy_headless(id, true)?;
-        let running = self.headless_files(id).is_some();
         let config = AppConfig::load().map_err(|e| e.to_string());
         let lane = record.as_ref().and_then(|record| record.lane.as_deref());
         let (worktree, worktree_dir) = match lane {
@@ -92,10 +91,10 @@ impl Workers {
         };
         let kind = close_kind(live);
         let logged_kind = close_harness(record.as_ref().and_then(|record| record.harness), live);
-        let opencode = kind == HarnessId::Opencode || worktree.join(OPENCODE_CONFIG_FILE).exists();
+        let opencode =
+            kind == Some(HarnessId::Opencode) || worktree.join(OPENCODE_CONFIG_FILE).exists();
         let state = CloseState {
             id: id.to_string(),
-            running,
             dirty_worktree,
             base: base.branch.clone(),
             unmerged_commits,
@@ -150,7 +149,7 @@ impl Workers {
             warn_if_err(changes.clear(), "Failed to clear worker snapshots");
         }
         let unset_warning = unset_legacy_base(&repo, id);
-        if state.kind != HarnessId::Agy {
+        if state.kind != Some(HarnessId::Agy) {
             let files = HandoffFiles::cursor(&self.store_dir, id);
             clear_marker(&files.session)?;
             clear_marker(&files.interrupt_result)?;

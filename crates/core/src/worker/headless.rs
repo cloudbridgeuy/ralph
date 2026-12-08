@@ -62,10 +62,6 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    pub fn headless(&self) -> bool {
-        self.harness != HarnessId::ClaudeTmux
-    }
-
     pub fn support(&self, feature: Feature) -> Support {
         use Feature::*;
         use Support::{Full, Partial};
@@ -77,7 +73,6 @@ impl Capabilities {
             (HarnessId::Agy, PermYolo) => Partial("process flag, not yet stub-verified"),
             (HarnessId::Agy, Report) => Partial("MCP delivery requires live verification"),
             (HarnessId::Agy, Heartbeat) => Partial("ACP traffic only"),
-            (HarnessId::ClaudeTmux, _) => Support::None,
             (HarnessId::Cursor, Spawn | Prompt | PermAsk | Report | Model | Close) => Full,
             (HarnessId::Cursor, Interrupt) => Partial("outcome unknown after 30 s"),
             (HarnessId::Cursor, PermYolo) => Partial("global config, not per spawn"),
@@ -204,12 +199,6 @@ impl Scope {
 
 pub fn decide(caps: &Capabilities, command: WorkerCommand) -> Result<WorkerCommand, WorkerEvent> {
     let feature = command.feature();
-    if !caps.headless() {
-        return Err(WorkerEvent::Unsupported {
-            feature,
-            reason: format!("{} has no headless worker", caps.harness.as_str()),
-        });
-    }
     match caps.support(feature) {
         Support::None => Err(WorkerEvent::Unsupported {
             feature,
@@ -385,7 +374,6 @@ mod tests {
     #[test]
     fn claude_cells_match_the_s2_matrix() {
         let caps = capabilities(HarnessId::Claude);
-        assert!(caps.headless());
         for feature in Feature::ALL {
             let expected = match feature {
                 Feature::Spawn
@@ -447,9 +435,6 @@ mod tests {
     fn matrix_matches_decide_and_describe() {
         for harness in HarnessId::ALL {
             let caps = capabilities(harness);
-            if !caps.headless() {
-                continue;
-            }
             for feature in Feature::ALL {
                 match caps.support(feature) {
                     Support::None => {
@@ -517,36 +502,6 @@ mod tests {
             describe(&capabilities(HarnessId::Cursor), Feature::Model),
             "cursor model: full"
         );
-    }
-
-    #[test]
-    fn describe_keeps_generic_wording_for_unsupported_features() {
-        assert_eq!(
-            describe(&capabilities(HarnessId::ClaudeTmux), Feature::Spawn),
-            "claude-tmux spawn: not supported"
-        );
-    }
-
-    #[test]
-    fn non_headless_harnesses_reject_every_command() {
-        for harness in HarnessId::ALL {
-            let caps = capabilities(harness);
-            assert_eq!(caps.headless(), harness != HarnessId::ClaudeTmux);
-            if caps.headless() {
-                continue;
-            }
-            for feature in Feature::ALL {
-                if let Some(command) = command_for(feature) {
-                    assert_eq!(
-                        decide(&caps, command),
-                        Err(WorkerEvent::Unsupported {
-                            feature,
-                            reason: format!("{} has no headless worker", harness.as_str()),
-                        })
-                    );
-                }
-            }
-        }
     }
 
     #[test]

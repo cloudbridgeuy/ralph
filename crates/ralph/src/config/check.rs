@@ -259,11 +259,11 @@ mod tests {
 
     #[test]
     fn a_memory_harness_without_a_slot_is_a_config_check_note() {
-        let report = check("[tag]\nharness = 'claude-tmux'\n", "c").unwrap();
+        let report = check("[tag]\nharness = 'opencode'\n", "c").unwrap();
         assert!(report.errors.is_empty());
         assert_eq!(
             report.notes,
-            ["tag.harness claude-tmux has no one-shot pass; tagging is off"]
+            ["tag.harness opencode has no one-shot pass; tagging is off"]
         );
     }
 
