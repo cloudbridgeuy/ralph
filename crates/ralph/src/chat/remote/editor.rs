@@ -145,10 +145,12 @@ impl<'a> PromptEditor<'a> {
         let repaint = line.repaint_signal();
         let early = EarlyKeys::new(break_flag);
         let painted = early.clone();
+        let term = Arc::clone(&remote.shown.term);
         let line = line.with_idle_callback(Box::new(move || {
             painted.collect_once_painted();
             let before = lock(&wire).bar().cloned();
             idle::listen(&wire, &socket, &alert);
+            term.follow(lock(&wire).bar());
             if lock(&wire).bar() != before.as_ref() {
                 repaint.request_repaint();
             }
