@@ -207,15 +207,7 @@ impl Group {
     }
 
     fn cost_text(&self) -> String {
-        let Some(known) = self.est.known else {
-            return String::new();
-        };
-        let priced = format!("${known:.2} {EST}");
-        if self.partly_priced() {
-            format!("{priced} + {NO_PRICE}")
-        } else {
-            priced
-        }
+        dollars(self.est).unwrap_or_default()
     }
 
     fn add(&mut self, entry: &Entry, usd: Option<Usd>) {
@@ -414,8 +406,17 @@ fn unmetered_keys(
         .collect()
 }
 
-fn priced(entry: &Entry, pricing: &Pricing, table: &PriceTable) -> Option<Usd> {
-    (!is_excluded(&entry.line)).then(|| computed_usd(&entry.line, pricing, table))
+fn priced(line: &UsageLine, pricing: &Pricing, table: &PriceTable) -> Option<Usd> {
+    (!is_excluded(line)).then(|| computed_usd(line, pricing, table))
+}
+
+fn dollars(usd: Usd) -> Option<String> {
+    let priced = format!("${:.2} {EST}", usd.known?);
+    Some(if usd.missing {
+        format!("{priced} + {NO_PRICE}")
+    } else {
+        priced
+    })
 }
 
 fn slot(groups: &mut BTreeMap<SortKey, Group>, key: SortKey) -> &mut Group {
@@ -442,7 +443,7 @@ fn report(
     for (key, entries) in partition(admitted, key) {
         let group = slot(&mut groups, key);
         for entry in entries {
-            group.add(entry, priced(entry, pricing, &table));
+            group.add(entry, priced(&entry.line, pricing, &table));
         }
     }
     let groups: Vec<Group> = groups.into_values().collect();
