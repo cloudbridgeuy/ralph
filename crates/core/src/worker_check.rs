@@ -11,7 +11,6 @@ pub const NUDGE_TEXT: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerObservation {
     pub id: WorkerId,
-    pub session: String,
     pub kind: HarnessId,
     pub ready: bool,
     pub blocked: bool,
@@ -50,7 +49,6 @@ pub struct CheckMemory {
 pub struct WorkerMemory {
     pub state: WorkerState,
     pub nudged: bool,
-    pub unknown_posted: bool,
 }
 
 pub fn last_reports(reports: &[Report]) -> HashMap<String, String> {
@@ -188,33 +186,15 @@ pub fn classify(obs: &WorkerObservation) -> WorkerState {
 
 fn inbox_text(state: WorkerState, obs: &WorkerObservation) -> Option<String> {
     let id = &obs.id;
-    let session = &obs.session;
-    if obs.kind != HarnessId::ClaudeTmux {
-        if obs.child == ChildState::Exited {
-            return None;
-        }
-        return match state {
-            WorkerState::Waiting => Some(format!("Worker {id} stopped without calling report.")),
-            WorkerState::BlockedPermission if obs.kind == HarnessId::Opencode => Some(format!(
-                "Worker {id} is waiting for a permission answer. Answer it with reply, its request id and an optionId; a reply without request lists the pending ids."
-            )),
-            _ => None,
-        };
+    if obs.child == ChildState::Exited {
+        return None;
     }
     match state {
-        WorkerState::Waiting => Some(format!(
-            "Worker {id} stopped without calling report. To look: tmux attach -t {session}"
+        WorkerState::Waiting => Some(format!("Worker {id} stopped without calling report.")),
+        WorkerState::BlockedPermission if obs.kind == HarnessId::Opencode => Some(format!(
+            "Worker {id} is waiting for a permission answer. Answer it with reply, its request id and an optionId; a reply without request lists the pending ids."
         )),
-        WorkerState::BlockedPermission => Some(format!(
-            "Worker {id} is waiting at a permission prompt; ralph does not type into it. To answer: tmux attach -t {session}"
-        )),
-        WorkerState::BlockedTrust => Some(format!(
-            "Worker {id} is waiting at the folder-trust dialog. To answer: tmux attach -t {session}"
-        )),
-        WorkerState::Unknown => Some(format!(
-            "ralph can't tell what worker {id} is waiting on: it is idle and has not reported. To look: tmux attach -t {session}"
-        )),
-        WorkerState::Working | WorkerState::Reported => None,
+        _ => None,
     }
 }
 
@@ -232,26 +212,13 @@ pub fn plan(
             actions.push(CheckAction::Nudge(obs.id.to_string()));
             nudged = true;
         }
-        let was_unknown_posted = prev_entry.is_some_and(|p| p.unknown_posted);
-        let repeat_unknown = state == WorkerState::Unknown && was_unknown_posted;
-        if prev_entry.map(|p| p.state) != Some(state) && !repeat_unknown {
+        if prev_entry.map(|p| p.state) != Some(state) {
             if let Some(text) = inbox_text(state, obs) {
                 actions.push(CheckAction::Inbox(obs.id.clone(), text));
             }
         }
-        let unknown_posted = match state {
-            WorkerState::Unknown => true,
-            WorkerState::Working => was_unknown_posted,
-            _ => false,
-        };
-        next.workers.insert(
-            obs.id.to_string(),
-            WorkerMemory {
-                state,
-                nudged,
-                unknown_posted,
-            },
-        );
+        next.workers
+            .insert(obs.id.to_string(), WorkerMemory { state, nudged });
     }
     (actions, next)
 }
@@ -274,8 +241,7 @@ mod tests {
     fn obs() -> WorkerObservation {
         WorkerObservation {
             id: WorkerId::parse("w1").unwrap(),
-            session: "sess".to_string(),
-            kind: HarnessId::ClaudeTmux,
+            kind: HarnessId::Opencode,
             ready: true,
             blocked: false,
             waiting: false,
@@ -383,26 +349,6 @@ mod tests {
         assert_eq!(classify(&observed(IDLE_DONE_PANE)), WorkerState::Unknown);
     }
 
-    #[test]
-    fn idle_pane_posts_once_and_busy_pane_never_posts() {
-        let idle = observed(IDLE_DONE_PANE);
-        let busy = observed(SPINNER_PANE);
-        let mut memory = CheckMemory::default();
-        let mut idle_posts = 0;
-        for _ in 0..3 {
-            let (actions, next) = plan(&memory, std::slice::from_ref(&idle));
-            idle_posts += inboxes(&actions);
-            memory = next;
-        }
-        assert_eq!(idle_posts, 1);
-        let mut memory = CheckMemory::default();
-        for _ in 0..3 {
-            let (actions, next) = plan(&memory, std::slice::from_ref(&busy));
-            assert!(actions.is_empty());
-            memory = next;
-        }
-    }
-
     fn nudges(actions: &[CheckAction]) -> usize {
         actions
             .iter()
@@ -508,34 +454,6 @@ mod tests {
         assert_eq!(classify(&o), WorkerState::Working);
         let (actions, _) = plan(&CheckMemory::default(), &[o]);
         assert!(actions.is_empty());
-    }
-
-    #[test]
-    fn unknown_posts_once_until_the_wait_ends() {
-        let unknown = WorkerObservation {
-            pane: Some("x".to_string()),
-            ..obs()
-        };
-        let reported = WorkerObservation {
-            reported_since_nudge: true,
-            ..obs()
-        };
-        let mut memory = CheckMemory::default();
-        let mut posts = Vec::new();
-        for o in [
-            unknown.clone(),
-            obs(),
-            unknown.clone(),
-            obs(),
-            unknown.clone(),
-            reported,
-            unknown,
-        ] {
-            let (actions, next) = plan(&memory, &[o]);
-            posts.push(inboxes(&actions));
-            memory = next;
-        }
-        assert_eq!(posts, vec![1, 0, 0, 0, 0, 0, 1]);
     }
 
     #[test]
@@ -672,10 +590,10 @@ mod tests {
             pane: Some("x".to_string()),
             ..obs()
         };
-        for o in [blocked, trust, unknown] {
+        for (o, posts) in [(blocked, 1), (trust, 0), (unknown, 0)] {
             let (actions, _) = plan(&CheckMemory::default(), &[o]);
             assert_eq!(nudges(&actions), 0);
-            assert_eq!(inboxes(&actions), 1);
+            assert_eq!(inboxes(&actions), posts);
         }
     }
 
@@ -710,37 +628,6 @@ mod tests {
         };
         let (actions, _) = plan(&CheckMemory::default(), &[obs(), reported]);
         assert!(actions.is_empty());
-    }
-
-    #[test]
-    fn inbox_texts_point_at_session() {
-        let states = [
-            waiting(),
-            WorkerObservation {
-                blocked: true,
-                ..obs()
-            },
-            WorkerObservation {
-                ready: false,
-                pane: trust_pane(),
-                ..obs()
-            },
-            WorkerObservation {
-                pane: Some("x".to_string()),
-                ..obs()
-            },
-        ];
-        for o in states {
-            let (actions, _) = plan(&CheckMemory::default(), &[o]);
-            let text = actions
-                .iter()
-                .find_map(|a| match a {
-                    CheckAction::Inbox(_, text) => Some(text.clone()),
-                    CheckAction::Nudge(_) => None,
-                })
-                .unwrap();
-            assert!(text.ends_with("tmux attach -t sess"));
-        }
     }
 
     #[test]

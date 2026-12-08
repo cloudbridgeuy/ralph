@@ -6,7 +6,6 @@ const BUSY_FOOTER: &str = "─────\n❯\n─────\n  esc to inter
 fn busy_marked(state: ActivityState, age: u64, pane: Option<&str>) -> WorkerObservation {
     WorkerObservation {
         id: crate::worker::WorkerId::parse("w1").unwrap(),
-        session: "sess".to_string(),
         kind: HarnessId::ClaudeTmux,
         ready: true,
         blocked: false,
@@ -74,19 +73,4 @@ fn a_stale_running_mark_stays_working_while_the_pane_is_busy() {
 fn a_stale_mark_without_a_pane_stays_working() {
     let observation = busy_marked(ActivityState::Running, 5000, None);
     assert_eq!(classify(&observation), WorkerState::Working);
-}
-
-#[test]
-fn a_stale_mark_alerts_unknown_once() {
-    let observation = busy_marked(ActivityState::Running, 601, Some(IDLE_FOOTER));
-    let (first, memory) = plan(&CheckMemory::default(), std::slice::from_ref(&observation));
-    let (second, _) = plan(&memory, &[observation]);
-    let inbox = |actions: &[CheckAction]| {
-        actions
-            .iter()
-            .filter(|action| matches!(action, CheckAction::Inbox(..)))
-            .count()
-    };
-    assert_eq!(inbox(&first), 1);
-    assert_eq!(inbox(&second), 0);
 }

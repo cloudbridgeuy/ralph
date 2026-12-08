@@ -174,7 +174,6 @@ impl Monitor {
             .and_then(|text| ActivityMark::parse(&text));
         WorkerObservation {
             id: worker.id.clone(),
-            session: worker.session.clone(),
             kind: worker.kind,
             ready,
             blocked,
