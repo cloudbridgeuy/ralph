@@ -1,7 +1,5 @@
 use crate::chat_memory::{Entry, Role};
-use crate::worker::{
-    startup_state, ActivityState, ChildState, HarnessId, Report, ReportKind, Startup, WorkerId,
-};
+use crate::worker::{ActivityState, ChildState, HarnessId, Report, ReportKind, WorkerId};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
@@ -29,7 +27,6 @@ pub enum WorkerState {
     Working,
     Waiting,
     BlockedPermission,
-    BlockedTrust,
     Unknown,
     Reported,
 }
@@ -163,11 +160,6 @@ pub fn classify(obs: &WorkerObservation) -> WorkerState {
     if obs.blocked {
         return WorkerState::BlockedPermission;
     }
-    if let Some(pane) = &obs.pane {
-        if startup_state(pane, obs.ready) == Startup::TrustPrompt {
-            return WorkerState::BlockedTrust;
-        }
-    }
     if obs.waiting {
         WorkerState::Waiting
     } else if obs.reported_since_nudge {
@@ -260,10 +252,6 @@ mod tests {
             waiting: true,
             ..obs()
         }
-    }
-
-    fn trust_pane() -> Option<String> {
-        Some("Yes, I trust this folder".to_string())
     }
 
     const RULE: &str = "─────────────────────────";
@@ -371,32 +359,6 @@ mod tests {
             ..obs()
         };
         assert_eq!(classify(&o), WorkerState::BlockedPermission);
-    }
-
-    #[test]
-    fn classify_trust_only_when_not_ready() {
-        let not_ready = WorkerObservation {
-            ready: false,
-            pane: trust_pane(),
-            ..obs()
-        };
-        assert_eq!(classify(&not_ready), WorkerState::BlockedTrust);
-        let ready = WorkerObservation {
-            ready: true,
-            ..not_ready
-        };
-        assert_ne!(classify(&ready), WorkerState::BlockedTrust);
-    }
-
-    #[test]
-    fn classify_trust_beats_waiting() {
-        let o = WorkerObservation {
-            ready: false,
-            waiting: true,
-            pane: trust_pane(),
-            ..obs()
-        };
-        assert_eq!(classify(&o), WorkerState::BlockedTrust);
     }
 
     #[test]
@@ -581,16 +543,11 @@ mod tests {
             blocked: true,
             ..obs()
         };
-        let trust = WorkerObservation {
-            ready: false,
-            pane: trust_pane(),
-            ..obs()
-        };
         let unknown = WorkerObservation {
             pane: Some("x".to_string()),
             ..obs()
         };
-        for (o, posts) in [(blocked, 1), (trust, 0), (unknown, 0)] {
+        for (o, posts) in [(blocked, 1), (unknown, 0)] {
             let (actions, _) = plan(&CheckMemory::default(), &[o]);
             assert_eq!(nudges(&actions), 0);
             assert_eq!(inboxes(&actions), posts);
