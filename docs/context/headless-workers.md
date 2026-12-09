@@ -28,7 +28,7 @@ A scheduled cursor print worker answers its shell hook with `unattended_shell`: 
 
 Harnesses that raise few or no requests have little to deny, and no tool deny list: opencode (yolo is always on; only prompts the server raises reach ralph) and cursor (no tool deny list; only shell and MCP hooks). For these, and for any push form the cursor word match misses, the push barrier is `guard::apply` (git hooks and refused remote URLs).
 
-So cursor's `Feature::Unattended` is partial (the MCP gate matches mcptools by server name; project-level servers are untested), and opencode is not supported yet for scheduled tasks, because its sessions allow every action. `Workers::spawn` refuses opencode with `require_unattended` before it looks up the repo or makes a worktree. A scheduled worker that already runs is not affected.
+So cursor's `Feature::Unattended` is partial (the MCP gate matches mcptools by server name; project-level servers are untested), and opencode's is partial. A scheduled opencode spawn creates its session with `SessionRules::Unattended` (`session_permissions` in `opencode_http/handoff.rs`): the attended allow-all rules plus `ask` rules for `external_directory`, `subagent`, `mcptools_execute`, `mcptools_call_tool`, and `shell` commands built from `GUARDED_COMMANDS` (`git push *`, ...) and `GUARDED_PROGRAMS` (`mcptools *`). opencode applies the last matching rule, so these asks win; each ask reaches ralph as a permission request, which a scheduled worker refuses with a `blocked` report. Shell writes opencode cannot parse are not checked, and only the MCP server named `mcptools` is matched.
 
 ## Adding the next headless harness
 
