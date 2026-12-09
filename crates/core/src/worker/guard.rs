@@ -477,6 +477,8 @@ garbage
             "git log --grep=push",
             "gh issue list",
             "git pushd",
+            "echo mcptools-free",
+            "cargo test",
         ] {
             assert!(!runs_guarded_command(command), "{command}");
         }
@@ -495,6 +497,18 @@ garbage
             "gh api repos/o/r",
             "echo $(gh pr view)",
             "echo \"git push\"",
+        ] {
+            assert!(runs_guarded_command(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_mcptools_cli_is_guarded() {
+        for command in [
+            "mcptools execute x",
+            "bash -c 'mcptools call_tool y'",
+            "cd /tmp && mcptools find_tools z",
+            "/opt/bin/mcptools execute x",
         ] {
             assert!(runs_guarded_command(command), "{command}");
         }

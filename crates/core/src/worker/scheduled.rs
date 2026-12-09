@@ -556,6 +556,24 @@ mod tests {
             unattended_shell("cd a && git push", &shell),
             Unattended::Deny(&shell.options[1])
         );
+        for command in [
+            "mcptools execute x",
+            "bash -c 'mcptools call_tool y'",
+            "cd /tmp && mcptools find_tools z",
+        ] {
+            assert_eq!(
+                unattended_shell(command, &shell),
+                Unattended::Deny(&shell.options[1]),
+                "{command}"
+            );
+        }
+        for command in ["echo mcptools-free", "cargo test"] {
+            assert_eq!(
+                unattended_shell(command, &shell),
+                Unattended::Allow(&shell.options[0]),
+                "{command}"
+            );
+        }
         let only_reject = content("shell", vec![option("deny", "reject_once")]);
         assert_eq!(
             unattended_shell("ls", &only_reject),
