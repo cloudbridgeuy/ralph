@@ -48,6 +48,7 @@ The config sources depart from DESIGN.md 4.6. The `default` source is `--r-muted
 ## Embedded assets
 
 - The colour lint scans every file that `git ls-files` lists under `assets/`. An untracked file is not scanned until `git add`.
+- The colour lint removes comments and CSS `url(...)` before it looks for colours. When it cannot tell what text is, it keeps the text, so it can give a false alarm but must not miss a colour. In JS, a `/` after `)`, `}`, `of`, `yield`, `await` or `let` can be a regex or a division, so the lint keeps the rest of that line, comments included. If that line can open a template or a block comment, it keeps the rest of the file. In HTML and SVG, a `<script>` body is read as JS and a `<style>` body as CSS. The rule is `xtask/src/lint/web_colour_scan.rs`. `xtask/src/lint/web_colour_corpus.rs` holds every input that hid a colour in the past.
 - A body of 32 KB or more goes out with chunked transfer encoding. The test client decodes it.
 
 ## Catalogue fixture
