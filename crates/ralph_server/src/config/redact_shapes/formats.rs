@@ -4,20 +4,51 @@ const TOTAL_MAX: usize = 64;
 const REF_SEGMENTS_MAX: usize = 3;
 const SLASH_MODEL_PARTS_MAX: usize = 2;
 const SIZE_DIGITS_MAX: usize = 3;
+const TAG_DIGITS_MAX: usize = 3;
+const LATEST_TAG: &str = "latest";
 const FRACTION_DIGITS_MAX: usize = 9;
 const DATE_PATTERN: &[u8] = b"dddd-dd-dd";
 const TIME_PATTERN: &[u8] = b"dd:dd:dd";
 const OFFSET_PATTERN: &[u8] = b"dd:dd";
 
-fn is_segment(text: &str) -> bool {
+fn is_name_part(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_alphanumeric())
         && text
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn is_short_digits(text: &str) -> bool {
+    (1..=TAG_DIGITS_MAX).contains(&text.len()) && text.chars().all(|c| c.is_ascii_digit())
+}
+
+fn is_size_tag(text: &str) -> bool {
+    let Some(number) = text.strip_suffix('b') else {
+        return false;
+    };
+    match number.split_once('.') {
+        Some((whole, fraction)) => is_short_digits(whole) && is_short_digits(fraction),
+        None => is_short_digits(number),
+    }
+}
+
+fn is_tag(text: &str) -> bool {
+    text == LATEST_TAG || is_short_digits(text) || is_size_tag(text)
+}
+
+fn is_segment(text: &str) -> bool {
+    match text.split_once(':') {
+        Some((name, tag)) => is_name_part(name) && is_tag(tag),
+        None => is_name_part(text),
+    }
 }
 
 fn whole_ok(text: &str) -> bool {
     text.len() <= TOTAL_MAX && !text.contains("..") && charset::pieces_ok(text)
+}
+
+pub fn is_model_id(text: &str) -> bool {
+    whole_ok(text) && is_segment(text)
 }
 
 pub fn is_model_slash(text: &str) -> bool {
@@ -43,7 +74,7 @@ pub fn is_model_alias(text: &str) -> bool {
         Some((stem, suffix)) => (stem, Some(suffix)),
         None => (text, None),
     };
-    whole_ok(stem) && is_segment(stem) && suffix.is_none_or(is_size_suffix)
+    is_model_id(stem) && suffix.is_none_or(is_size_suffix)
 }
 
 fn is_ref_segment(text: &str) -> bool {

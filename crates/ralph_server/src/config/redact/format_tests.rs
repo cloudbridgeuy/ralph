@@ -185,7 +185,7 @@ fn the_slash_model_allows_one_slash_and_the_alias_none() {
 }
 
 #[test]
-fn loose_model_keys_keep_the_loose_rule() {
+fn other_model_keys_take_a_bare_model_id() {
     for key in ["agy.model", "codex.model", "nap.model"] {
         assert!(!redacts(key, &json!("gpt-5.1-codex-max"), false), "{key}");
         assert_secret(key, "a/b");
@@ -282,4 +282,126 @@ fn non_ascii_and_over_long_datetimes_stay_hidden() {
             "{text}"
         );
     }
+}
+
+const MODEL_KEYS: [&str; 10] = [
+    "claude.model",
+    "chat.claude.model",
+    "opencode.model",
+    "nap.model",
+    "agy.model",
+    "chat.agy.model",
+    "codex.model",
+    "cursor.model",
+    "schedule.model",
+    "tag.model",
+];
+
+fn shown<'a>(key: &str, texts: &[&'a str]) -> Vec<&'a str> {
+    texts
+        .iter()
+        .copied()
+        .filter(|text| !redacts(key, &json!([text]), false))
+        .collect()
+}
+
+fn assert_all_hidden(keys: &[&str], texts: &[&str]) {
+    let leaked: Vec<String> = keys
+        .iter()
+        .flat_map(|key| {
+            shown(key, texts)
+                .into_iter()
+                .map(move |text| format!("{key} {text}"))
+        })
+        .collect();
+    assert!(leaked.is_empty(), "shown: {leaked:?}");
+}
+
+#[test]
+fn diff_args_hide_flags_that_are_not_on_the_allow_list() {
+    assert_all_hidden(
+        &["changes.diff_args"],
+        &["--hunter-two", "--no-hunter", "-wb", "--opus", "-Q"],
+    );
+}
+
+#[test]
+fn diff_args_hide_bare_words_and_pathspecs() {
+    assert_all_hidden(
+        &["changes.diff_args"],
+        &["monkey", "secrets", "src.rs", "HEAD"],
+    );
+}
+
+#[test]
+fn diff_args_hide_listed_flags_with_unlisted_values() {
+    assert_all_hidden(
+        &["changes.diff_args"],
+        &[
+            "--color=hunter2",
+            "--word-diff=hunter",
+            "--diff-algorithm=alice",
+            "--relative=src",
+            "--word-diff-regex=x",
+            "--stat=abc",
+        ],
+    );
+}
+
+#[test]
+fn diff_args_hide_counts_longer_than_four_digits() {
+    assert_all_hidden(
+        &["changes.diff_args"],
+        &["-U12345", "--unified=12345", "--stat=12345"],
+    );
+}
+
+#[test]
+fn diff_args_show_known_flags_and_their_listed_values() {
+    let flags = [
+        "--stat",
+        "-U3",
+        "--color=always",
+        "--diff-algorithm=patience",
+        "--word-diff=color",
+        "--unified=3",
+        "--",
+        "--name-only",
+        "-w",
+        "--no-color",
+    ];
+    assert!(!redacts("changes.diff_args", &json!(flags), false));
+}
+
+#[test]
+fn a_model_with_a_word_after_the_colon_is_hidden() {
+    assert_all_hidden(
+        &MODEL_KEYS[..3],
+        &["alice:hunter2", "a:b:c", "x:", "gpt:abc"],
+    );
+}
+
+#[test]
+fn every_other_model_key_hides_a_word_after_the_colon() {
+    assert_all_hidden(&MODEL_KEYS[3..], &["alice:hunter2"]);
+}
+
+#[test]
+fn a_model_colon_tag_may_be_a_short_version_size_or_latest() {
+    let ids = [
+        "x:1",
+        "qwen2.5:7b",
+        "qwen2.5:0.5b",
+        "llama3:latest",
+        "anthropic.claude-3-5-sonnet-20240620-v1:0",
+        "gpt-5.1-codex-max",
+    ];
+    for key in MODEL_KEYS {
+        assert!(shown(key, &ids).len() == ids.len(), "{key}");
+    }
+    assert!(!redacts(
+        "opencode.model",
+        &json!("ollama/qwen2.5:7b"),
+        false
+    ));
 }

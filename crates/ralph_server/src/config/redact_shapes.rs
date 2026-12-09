@@ -1,7 +1,8 @@
 mod charset;
+mod diff_flags;
 mod formats;
 
-use charset::{FLAG, FONT, PLAIN};
+use charset::{FONT, PLAIN};
 use serde_json::Value;
 
 const VIEW_VALUES: &[&str] = &["table", "list"];
@@ -16,7 +17,6 @@ const GRAMMAR_KEY_PREFIXES: [&str; 5] = [
     "wire.prices.",
     "tickets.",
 ];
-const FLAG_SECRET_MARKERS: [&str; 4] = ["key=", "token=", "password=", "secret="];
 const COLOUR_FUNCTIONS: [&str; 4] = ["rgb", "rgba", "hsl", "hsla"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,7 @@ pub enum Class {
     Number,
     ModelSlash,
     ModelAlias,
+    ModelId,
     GitRef,
 }
 
@@ -47,6 +48,8 @@ pub fn key_class(key: &str) -> Class {
         "web.ansi_dark" | "web.ansi_light" => Class::Colour,
         "opencode.model" => Class::ModelSlash,
         "claude.model" | "chat.claude.model" => Class::ModelAlias,
+        "nap.model" | "agy.model" | "chat.agy.model" | "codex.model" | "cursor.model"
+        | "schedule.model" | "tag.model" => Class::ModelId,
         "chat.worker_base" => Class::GitRef,
         "chat.reset_turns" | "chat.reset_tokens" | "chat.worker_quiet_secs" => Class::Number,
         _ if key == "mermaid.style.config" || key.starts_with("mermaid.style.config.") => {
@@ -132,10 +135,11 @@ fn string_shape_ok(class: Class, text: &str) -> bool {
         }
         Class::Loose => charset::text_ok(PLAIN, text),
         Class::Font => charset::text_ok(FONT, text),
-        Class::Flag => flag_ok(text),
+        Class::Flag => diff_flags::is_known_diff_arg(text),
         Class::Number => false,
         Class::ModelSlash => formats::is_model_slash(text),
         Class::ModelAlias => formats::is_model_alias(text),
+        Class::ModelId => formats::is_model_id(text),
         Class::GitRef => formats::is_git_ref(text),
     }
 }
@@ -152,14 +156,6 @@ pub fn value_shape_ok(class: Class, value: &Value) -> bool {
             .all(|(key, item)| is_ident(key) && value_shape_ok(class, item)),
         _ => true,
     }
-}
-
-pub fn flag_ok(text: &str) -> bool {
-    let lowered = text.to_ascii_lowercase();
-    charset::text_ok(FLAG, text)
-        && !FLAG_SECRET_MARKERS
-            .iter()
-            .any(|marker| lowered.contains(marker))
 }
 
 pub fn key_shape_ok(key: &str) -> bool {
@@ -194,9 +190,9 @@ mod tests {
         assert_eq!(key_class("chat.claude.model"), Class::ModelAlias);
         assert_eq!(key_class("opencode.model"), Class::ModelSlash);
         assert_eq!(key_class("chat.worker_base"), Class::GitRef);
-        assert_eq!(key_class("agy.model"), Class::Loose);
-        assert_eq!(key_class("codex.model"), Class::Loose);
-        assert_eq!(key_class("nap.model"), Class::Loose);
+        assert_eq!(key_class("agy.model"), Class::ModelId);
+        assert_eq!(key_class("codex.model"), Class::ModelId);
+        assert_eq!(key_class("nap.model"), Class::ModelId);
         assert_eq!(key_class("chat.reset_turns"), Class::Number);
         assert_eq!(key_class("chat.reset_tokens"), Class::Number);
         assert_eq!(key_class("chat.worker_quiet_secs"), Class::Number);
@@ -444,35 +440,5 @@ mod tests {
         assert!(is_name(&forty));
         assert!(!is_name(&format!("{forty}b")));
         assert!(!is_name(&["xyz"; 11].join(" ")));
-    }
-
-    #[test]
-    fn flag_ok_rejects_secret_markers_in_any_case() {
-        for text in [
-            "key=1",
-            "token=1",
-            "password=1",
-            "secret=1",
-            "KEY=qq1",
-            "--Token=abc123",
-            "--PASSWORD=hunter2",
-            "--api-key=zzz9",
-            "--secret=hunter2",
-            "GH_TOKEN=abc",
-        ] {
-            assert!(!flag_ok(text), "{text}");
-        }
-    }
-
-    #[test]
-    fn flag_ok_accepts_ordinary_flags() {
-        for text in ["--color=always", "--stat", "-U3", "monkey", "secrets"] {
-            assert!(flag_ok(text), "{text}");
-        }
-    }
-
-    #[test]
-    fn the_flag_charset_rejects_at_signs() {
-        assert!(!charset::text_ok(FLAG, "a@b"));
     }
 }
