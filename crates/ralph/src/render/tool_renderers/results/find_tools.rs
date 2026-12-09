@@ -1,9 +1,90 @@
-use ralph_core::stream::blocks::FindToolsFound;
+use ralph_core::stream::blocks::{FindToolsFound, FoundTool, MAX_FIND_TOOLS_ROWS};
+use ralph_core::workers_view::cut;
+use unicode_width::UnicodeWidthStr;
 
-use crate::render::tool_renderers::context::RenderContext;
+use crate::render::tool_renderers::context::{ansi, RenderContext};
 
-pub fn render_find_tools_result(_ctx: &RenderContext, _found: &FindToolsFound) -> String {
-    String::new()
+const HEAD: &str = "  ";
+const INDENT: &str = "    ";
+const GAP: &str = "  ";
+
+pub fn render_find_tools_result(ctx: &RenderContext, found: &FindToolsFound) -> String {
+    match found {
+        FindToolsFound::Tools { tools, fallback } => {
+            let mut out = tools_lines(ctx, tools);
+            out.extend(
+                fallback
+                    .iter()
+                    .map(|detail| dim(ctx, &cut(&format!("{HEAD}{detail}"), ctx.width)) + "\n"),
+            );
+            out.concat()
+        }
+        FindToolsFound::Domains(names) => {
+            let head = dim(ctx, &format!("{HEAD}{}", counted(names.len(), "domain"))) + "\n";
+            let line = cut(&format!("{INDENT}{}", names.join(", ")), ctx.width);
+            format!("{head}{line}\n")
+        }
+    }
+}
+
+fn tools_lines(ctx: &RenderContext, tools: &[FoundTool]) -> Vec<String> {
+    if tools.is_empty() {
+        return vec![dim(ctx, &format!("{HEAD}no tools")) + "\n"];
+    }
+    let shown = &tools[..tools.len().min(MAX_FIND_TOOLS_ROWS)];
+    let name_width = shown
+        .iter()
+        .map(|tool| tool.name.width())
+        .max()
+        .unwrap_or(0);
+    let scores: Vec<Option<String>> = shown
+        .iter()
+        .map(|tool| tool.score.map(|score| format!("{score:.2}")))
+        .collect();
+    let score_width = scores.iter().flatten().map(|score| score.width()).max();
+    let mut lines = vec![dim(ctx, &format!("{HEAD}{}", counted(tools.len(), "tool"))) + "\n"];
+    for (tool, score) in shown.iter().zip(&scores) {
+        let name = format!("{:<name_width$}", tool.name);
+        let score =
+            score_width.map(|size| format!("{:<size$}", score.as_deref().unwrap_or_default()));
+        let used = INDENT.width()
+            + name.width()
+            + score
+                .as_deref()
+                .map_or(0, |score| GAP.width() + score.width());
+        let summary = cut(&tool.summary, ctx.width.saturating_sub(used + GAP.width()));
+        let summary = if summary.is_empty() {
+            String::new()
+        } else {
+            format!("{GAP}{summary}")
+        };
+        lines.push(format!(
+            "{INDENT}{}{}{summary}\n",
+            paint(ctx, ctx.tools.label_fg(), &name),
+            score.map_or(String::new(), |score| format!("{GAP}{}", dim(ctx, &score))),
+        ));
+    }
+    if tools.len() > shown.len() {
+        let hidden = format!("{INDENT}… {} more", tools.len() - shown.len());
+        lines.push(dim(ctx, &hidden) + "\n");
+    }
+    lines
+}
+
+fn counted(count: usize, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
+}
+
+fn dim(ctx: &RenderContext, text: &str) -> String {
+    paint(ctx, ansi::DIM.to_string(), text)
+}
+
+fn paint(ctx: &RenderContext, style: String, text: &str) -> String {
+    match ctx.terminal {
+        true => format!("{style}{text}{}", ansi::RESET),
+        false => text.to_string(),
+    }
 }
 
 #[cfg(test)]
