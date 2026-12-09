@@ -1,5 +1,5 @@
 use super::web_colour_names::{COLOUR_FUNCTIONS, NAMED_COLOURS, PAINT_ATTRIBUTES, PRIMITIVES};
-use super::web_colour_scan::{statements, strip_comments, Terminator};
+use super::web_colour_scan::{statements, strip_comments, Lang, Terminator};
 use crate::prelude::*;
 
 const ASSET_DIR: &str = "crates/ralph_api/assets";
@@ -280,8 +280,12 @@ fn text_reasons(path: &str, raw: &str, selector: bool) -> Vec<String> {
     reasons
 }
 
-fn is_script(path: &str) -> bool {
-    path.ends_with(".js") || path.ends_with(".mjs")
+fn lang(path: &str) -> Lang {
+    if path.ends_with(".js") || path.ends_with(".mjs") {
+        Lang::Js
+    } else {
+        Lang::Css
+    }
 }
 
 fn is_checked(path: &str) -> bool {
@@ -316,7 +320,7 @@ pub(super) fn find_web_violations(path: &str, text: &str) -> Vec<WebViolation> {
         return Vec::new();
     }
     let raw_lines: Vec<&str> = text.lines().collect();
-    let cleaned = strip_comments(text, is_script(path));
+    let cleaned = strip_comments(text, lang(path));
     let mut found = Vec::new();
     if path.ends_with(".css") {
         for statement in statements(&cleaned) {
