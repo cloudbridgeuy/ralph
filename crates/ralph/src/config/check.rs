@@ -244,9 +244,14 @@ mod tests {
     #[test]
     fn config_check_rejects_a_schedule_harness_that_cannot_run_unattended() {
         assert_eq!(
-            errors("[schedule]\nharness = \"cursor\""),
-            ["[schedule] harness: cursor cannot run scheduled tasks: unattended is not supported yet, every shell command is denied"]
+            errors("[schedule]\nharness = \"opencode\""),
+            ["[schedule] harness: opencode cannot run scheduled tasks: unattended is not supported yet, its sessions allow every action"]
         );
+    }
+
+    #[test]
+    fn config_check_accepts_cursor_as_schedule_harness() {
+        assert_eq!(errors("[schedule]\nharness = \"cursor\""), [""; 0]);
     }
 
     #[test]

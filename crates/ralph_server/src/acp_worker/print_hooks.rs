@@ -58,8 +58,11 @@ impl PrintHooks {
         let hooks_file = request.worktree.join(CURSOR_HOOKS_FILE);
         let existing = fs::read_to_string(&hooks_file).ok();
         let command = bridge_hook_command(&request.exe, socket.path());
-        write_file(&hooks_file, &add_bridge_hook(existing.as_deref(), &command))
-            .map_err(|e| format!("could not write {}: {e}", hooks_file.display()))?;
+        write_file(
+            &hooks_file,
+            &add_bridge_hook(existing.as_deref(), &command, request.scheduled),
+        )
+        .map_err(|e| format!("could not write {}: {e}", hooks_file.display()))?;
         Ok(Self {
             queue,
             hooks_file,

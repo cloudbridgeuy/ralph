@@ -73,6 +73,9 @@ impl Capabilities {
         match (self.harness, feature) {
             (harness, Unattended) if unattended_gap(harness).is_some() => Support::None,
             (HarnessId::Agy, Unattended) => Partial("protocol-raised requests only"),
+            (HarnessId::Cursor, Unattended) => {
+                Partial("MCP gate matches mcptools by server name; project-level servers untested")
+            }
             (_, Unattended) => Full,
             (HarnessId::Agy, Spawn | Prompt | Close | Model) => Full,
             (HarnessId::Agy, Resume) => Partial("session/load required"),
@@ -158,9 +161,8 @@ impl std::error::Error for UnattendedRefusal {}
 
 fn unattended_gap(harness: HarnessId) -> Option<&'static str> {
     match harness {
-        HarnessId::Cursor => Some("every shell command is denied"),
         HarnessId::Opencode => Some("its sessions allow every action"),
-        HarnessId::Agy | HarnessId::Claude | HarnessId::Codex => None,
+        HarnessId::Agy | HarnessId::Claude | HarnessId::Codex | HarnessId::Cursor => None,
     }
 }
 
@@ -503,7 +505,10 @@ mod tests {
             let expected = match harness {
                 HarnessId::Claude | HarnessId::Codex => Support::Full,
                 HarnessId::Agy => Support::Partial("protocol-raised requests only"),
-                HarnessId::Cursor | HarnessId::Opencode => Support::None,
+                HarnessId::Cursor => Support::Partial(
+                    "MCP gate matches mcptools by server name; project-level servers untested",
+                ),
+                HarnessId::Opencode => Support::None,
             };
             let support = capabilities(harness).support(Feature::Unattended);
             assert_eq!(support, expected, "{harness:?}");
