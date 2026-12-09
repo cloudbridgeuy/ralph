@@ -895,9 +895,11 @@ pub fn help_topic(topic: Option<&str>) -> Result<String, String> {
 }
 
 mod overview;
+mod reference;
 mod topic;
 
 pub use overview::{overview_text, Brief, Entry, Group};
+pub use reference::reference_text;
 use topic::section_text;
 pub use topic::{local_help, topic_names, Section, Topic, TOPIC_NAMES};
 
