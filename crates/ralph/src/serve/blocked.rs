@@ -1,5 +1,5 @@
 use super::clients::{write_frame, Writer};
-use super::open::Sessions;
+use super::Host;
 use crate::chat::thread::{label_in, thread_dir};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
@@ -10,7 +10,8 @@ use ralph_server::chat::serve_proto::{
     StandingBlock,
 };
 use ralph_server::warn::{warn, warn_if_err};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::PoisonError;
 use std::time::Instant;
 
 fn thread_of(key: &SessionKey) -> Option<ThreadId> {
@@ -26,10 +27,23 @@ pub(super) fn poll_blocked(
     stores: &[(SessionKey, PathBuf)],
     label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
 ) -> Vec<ServerMsg> {
-    if draining_since.is_some() {
+    advance(
+        seen,
+        draining_since.is_some(),
+        read_blocked(stores),
+        label_of,
+    )
+}
+
+fn advance(
+    seen: &mut BlockedMap,
+    draining: bool,
+    now: BlockedMap,
+    label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
+) -> Vec<ServerMsg> {
+    if draining {
         return Vec::new();
     }
-    let now = read_blocked(stores);
     let pushes = blocked_pushes(seen, &now, label_of);
     *seen = now;
     pushes
@@ -56,6 +70,7 @@ fn read_blocked(stores: &[(SessionKey, PathBuf)]) -> BlockedMap {
 }
 
 fn standing(
+    now: BlockedMap,
     stores: &[(SessionKey, PathBuf)],
     label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
     held: &dyn Fn(&SessionKey) -> Vec<BlockedContent>,
@@ -74,7 +89,7 @@ fn standing(
         });
     }
     let mut unlisted = Vec::new();
-    for ((thread, name), content) in read_blocked(stores) {
+    for ((thread, name), content) in now {
         match WorkerId::parse(&name) {
             Ok(worker) => standing.blocked.push(StandingBlock {
                 thread,
@@ -106,19 +121,25 @@ fn fitted(standing: Standing) -> ServerMsg {
 }
 
 fn standing_now(
-    _seen: &mut BlockedMap,
-    _draining: bool,
+    seen: &mut BlockedMap,
+    draining: bool,
     stores: &[(SessionKey, PathBuf)],
     label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
     held: &dyn Fn(&SessionKey) -> Vec<BlockedContent>,
 ) -> (Standing, Vec<String>, Vec<ServerMsg>) {
-    let (standing, unlisted) = standing(stores, label_of, held);
-    (standing, unlisted, Vec::new())
+    let now = read_blocked(stores);
+    let pushes = advance(seen, draining, now.clone(), label_of);
+    let (standing, unlisted) = standing(now, stores, label_of, held);
+    (standing, unlisted, pushes)
 }
 
-pub(super) fn standing_reply(sessions: &Sessions, store_dir: &Path, writer: &Writer) -> ServerMsg {
-    let root = config_root(store_dir);
-    let (standing, unlisted) = standing(
+pub(super) fn standing_reply(host: &Host, writer: &Writer) -> ServerMsg {
+    let root = config_root(&host.store_dir);
+    let sessions = &host.sessions;
+    let mut seen = host.blocked.lock().unwrap_or_else(PoisonError::into_inner);
+    let (standing, unlisted, pushes) = standing_now(
+        &mut seen,
+        host.draining(),
         &sessions.stores(),
         &|id| label_in(&thread_dir(&root, id), id),
         &|key| {
@@ -128,6 +149,7 @@ pub(super) fn standing_reply(sessions: &Sessions, store_dir: &Path, writer: &Wri
                 .unwrap_or_default()
         },
     );
+    pushes.iter().for_each(|push| host.clients.push(push));
     for text in unlisted {
         warn(format!("ralph serve: {text}"));
         warn_if_err(
@@ -141,6 +163,7 @@ pub(super) fn standing_reply(sessions: &Sessions, store_dir: &Path, writer: &Wri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn content(request_id: &str) -> BlockedContent {
         BlockedContent {
@@ -197,7 +220,7 @@ mod tests {
             }],
         };
         assert_eq!(
-            standing(&stores, &ThreadLabel::of, &held),
+            standing(read_blocked(&stores), &stores, &ThreadLabel::of, &held),
             (expected, Vec::new())
         );
     }
@@ -208,7 +231,10 @@ mod tests {
         let store = root.path().to_path_buf();
         mark(&store, "not_a_worker", &content("r1"));
         let stores = [(SessionKey::Main, store)];
-        let (standing, unlisted) = standing(&stores, &ThreadLabel::of, &|_| Vec::new());
+        let (standing, unlisted) =
+            standing(read_blocked(&stores), &stores, &ThreadLabel::of, &|_| {
+                Vec::new()
+            });
         assert_eq!(
             (standing.blocked, unlisted),
             (

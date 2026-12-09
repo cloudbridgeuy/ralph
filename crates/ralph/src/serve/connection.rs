@@ -227,7 +227,7 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::Standing => standing_reply(&host.sessions, &host.store_dir, writer),
+            Action::Standing => standing_reply(host, writer),
             Action::Stage { thread, form } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                     Ok(key) => stage(host, &key, form),
