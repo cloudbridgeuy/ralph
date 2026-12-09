@@ -357,3 +357,13 @@ fn completion_offers_ids_for_duplicate_names() {
     ];
     assert_eq!(thread_completion_names(&rows, None), vec!["t1", "t2"]);
 }
+
+#[test]
+fn tab_after_help_offers_the_topics() {
+    let found = texts(spec_completions("/help ", 6, &CompletionFacts::default()));
+    for topic in [
+        "diff", "thread", "keys", "cells", "status", "images", "config",
+    ] {
+        assert!(found.iter().any(|text| text == topic), "{topic}: {found:?}");
+    }
+}

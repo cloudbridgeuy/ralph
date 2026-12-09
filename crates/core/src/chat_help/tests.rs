@@ -653,3 +653,148 @@ fn every_keyword_is_in_its_command_usage_rows() {
         }
     }
 }
+
+const GROUP_TITLES: [&str; 5] = [
+    "Talk to workers",
+    "Run and check work",
+    "Threads",
+    "Memory",
+    "Look and settings",
+];
+
+fn bare_help(width: usize) -> String {
+    help_with_store(width, Path::new("/s"))
+}
+
+fn entry_labels() -> Vec<&'static str> {
+    Command::ALL
+        .map(Command::name)
+        .into_iter()
+        .chain(["@<id> <text>"])
+        .collect()
+}
+
+fn row_lines<'a>(text: &'a str, label: &str) -> Vec<usize> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.strip_prefix(INDENT)
+                .is_some_and(|rest| rest.starts_with(&format!("{label} ")))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+#[test]
+fn help_with_a_known_topic_routes_locally() {
+    for line in [
+        "/help keys",
+        "/help /diff",
+        "/help DIFF",
+        "/help config chat",
+    ] {
+        let route = route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new());
+        assert!(!matches!(route, Route::Send(_)), "{line} goes to the model");
+    }
+}
+
+#[test]
+fn help_topic_answers_keys_cells_and_status() {
+    for (topic, want) in [
+        ("keys", "Ctrl-G"),
+        ("cells", "!!<command>"),
+        ("status", "ctx 62%"),
+    ] {
+        assert!(
+            help_topic(Some(topic)).is_ok_and(|text| text.contains(want)),
+            "{topic} lacks {want}"
+        );
+    }
+}
+
+#[test]
+fn unknown_help_topic_lists_keys_cells_status_images_and_config() {
+    let error = help_topic(Some("nope")).unwrap_err();
+    assert!(
+        error.contains("keys, cells, status, images, config"),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_help_tool_description_names_keys_cells_and_status() {
+    let tool = help_tool();
+    let description = tool["description"].as_str().unwrap_or_default();
+    for topic in ["`keys`", "`cells`", "`status`"] {
+        assert!(description.contains(topic), "{topic}: {description}");
+    }
+}
+
+#[test]
+fn bare_help_fits_in_forty_lines_at_eighty_columns() {
+    let lines = bare_help(80).lines().count();
+    assert!(lines <= 40, "{lines} lines");
+}
+
+#[test]
+fn bare_help_lists_every_command_exactly_once() {
+    let text = bare_help(80);
+    for label in entry_labels() {
+        assert_eq!(row_lines(&text, label).len(), 1, "{label}");
+    }
+}
+
+#[test]
+fn every_bare_help_row_is_one_line_with_an_example_at_eighty_columns() {
+    let text = bare_help(80);
+    let lines: Vec<&str> = text.lines().collect();
+    for label in entry_labels() {
+        for index in row_lines(&text, label) {
+            assert!(lines[index].contains("e.g. "), "{label} has no example");
+            let next = lines.get(index + 1).copied().unwrap_or_default();
+            assert!(!next.starts_with("   "), "{label} wraps: {next}");
+        }
+    }
+}
+
+#[test]
+fn bare_help_shows_the_groups_in_order_then_the_topics() {
+    let text = bare_help(80);
+    let lines: Vec<&str> = text.lines().collect();
+    let positions: Vec<Option<usize>> = GROUP_TITLES
+        .iter()
+        .map(|title| lines.iter().position(|line| line == title))
+        .collect();
+    assert!(positions.iter().all(Option::is_some), "{positions:?}");
+    assert!(positions.is_sorted(), "{positions:?}");
+    let last = lines.last().copied().unwrap_or_default();
+    assert!(
+        last.starts_with("Topics: ") || lines.iter().any(|line| line.starts_with("Topics: ")),
+        "no topic pointer"
+    );
+    assert!(text.contains("keys, cells, status, images, config"));
+}
+
+#[test]
+fn help_text_is_unchanged_for_the_model() {
+    let text = help_text(TOOL_WIDTH);
+    let titles = [
+        "Commands (ralph answers these itself)",
+        "Cells",
+        "Keys at the prompt",
+        "Keys with [chat] edit_mode = \"vi\"",
+        "Keys during a turn",
+        "Keys in the queue editor",
+        "Status bar, left to right",
+        "Mode block (first match wins)",
+        "Process cell: ",
+    ];
+    let lines: Vec<&str> = text.lines().collect();
+    let positions: Vec<Option<usize>> = titles
+        .iter()
+        .map(|title| lines.iter().position(|line| line.starts_with(title)))
+        .collect();
+    assert!(positions.iter().all(Option::is_some), "{positions:?}");
+    assert!(positions.is_sorted(), "{positions:?}");
+    assert_eq!(help_topic(None), Ok(text));
+}
