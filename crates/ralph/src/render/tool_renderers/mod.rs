@@ -46,6 +46,6 @@ pub use memory::{render_memory_invocation, render_memory_result};
 
 // Re-export result renderers
 pub use results::{
-    render_bash_result, render_default_result, render_glob_result, render_grep_result,
-    render_read_result, render_script_result, render_todowrite_result,
+    render_bash_result, render_default_result, render_find_tools_result, render_glob_result,
+    render_grep_result, render_read_result, render_script_result, render_todowrite_result,
 };

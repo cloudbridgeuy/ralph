@@ -2,6 +2,7 @@ mod block_builders;
 mod collector;
 mod diff;
 mod files;
+mod find_tools;
 mod memory_view;
 mod output_block;
 mod result_handlers;
@@ -16,6 +17,7 @@ pub use block_builders::input_str;
 pub use collector::StreamCollector;
 pub use diff::edit_diff;
 pub use files::Files;
+pub use find_tools::{FindToolsFound, FoundTool, MAX_ROWS as MAX_FIND_TOOLS_ROWS};
 pub use memory_view::{call_line, result_lines, Ink, MemoryCall, MemoryTool, Span};
 pub use output_block::{
     extract_response_text, GrepInvocationBuilder, ImageFile, OutputBlock, ToolInvocationBlock,

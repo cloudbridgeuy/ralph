@@ -2,6 +2,7 @@ use super::*;
 use ralph_core::chat_process::{Cache, Ctx, ProcessCell, SessionCost};
 use ralph_core::chat_status::{WorkerActivity, WorkerState};
 use ralph_core::program_status::{Kind, State};
+use ralph_core::stream::blocks::FoundTool;
 use ralph_core::turn_event::Wait;
 use ralph_core::worker::ReportKind;
 use ralph_core::workers_view::RowState;
@@ -44,6 +45,25 @@ fn a_blocks_event_over_the_limit_is_cut_to_fit_and_flags_each_cut_result() {
     let frame = turn_frame(TurnEvent::Blocks(blocks));
     assert!(encode_frame(0, &frame).len() <= MAX_FRAME_BYTES);
     assert_eq!(bash_truncated(&frame), [true, true]);
+}
+
+#[test]
+fn a_find_tools_result_over_the_limit_has_its_summaries_cut() {
+    let tool = |name: &str| FoundTool {
+        name: name.to_string(),
+        score: None,
+        summary: "s".repeat(MAX_FRAME_BYTES * 3 / 5),
+    };
+    let block = OutputBlock::tool_result(
+        "mcp__mcptools__find_tools",
+        false,
+        ToolResultVariant::FindTools(FindToolsFound::Tools {
+            tools: vec![tool("a"), tool("b")],
+            fallback: None,
+        }),
+    );
+    let frame = turn_frame(TurnEvent::Blocks(vec![block]));
+    assert!(encode_frame(0, &frame).len() <= MAX_FRAME_BYTES);
 }
 
 #[test]

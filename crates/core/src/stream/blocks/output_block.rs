@@ -2,6 +2,8 @@ use crate::chunk::{ChunkType, ParsedChunk};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use super::find_tools::FindToolsFound;
+
 /// A single block of output from an LLM interaction.
 ///
 /// OutputBlock captures all the data needed to render a piece of output.
@@ -276,6 +278,8 @@ pub enum ToolResultVariant {
         error: Option<String>,
         trace_id: Option<String>,
     },
+
+    FindTools(FindToolsFound),
 
     /// Default result for other tools.
     Default {

@@ -19,6 +19,10 @@ The `ralph-chat` tools recall, zoom, search and read print as a query line (`●
 - They use the `Default` variants, so the serve protocol does not change. The call's `key_argument` is the readable query. The result's `tool_name` is the tool name, one separator, then the query: a space, or a tab when the result is not directly below its call or other calls still run. The tab makes the count line repeat the query.
 - Text that does not parse prints its first 3 lines.
 
+## find_tools View
+
+`mcp__mcptools__find_tools` prints as its task or domain with `k:N` and `namesOnly` when set, then a count and at most 5 rows of name, score (ranked only) and the first sentence of the tool summary. A fallback detail prints as one dim line. Declarations never print. `crates/core/src/stream/blocks/find_tools.rs` parses the result into `ToolResultVariant::FindTools`; `crates/ralph/src/render/tool_renderers/results/find_tools.rs` paints it. An error, plain text or unknown shape keeps the default view.
+
 ## Code Frames
 
 On a terminal, code fences, diff fences, `Edit` and `NotebookEdit` result diffs, multi-line Bash calls and `mcptools execute` scripts of any length print as frames, not as fence lines. Pipes and chat with `NO_COLOR` keep the raw ```` ``` ```` text, and the stored text never changes.
