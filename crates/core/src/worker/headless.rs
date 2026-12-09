@@ -500,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn the_matrix_and_the_refusal_agree_for_every_harness() {
+    fn unattended_support_names_each_harness_limit() {
         for harness in HarnessId::ALL {
             let expected = match harness {
                 HarnessId::Claude | HarnessId::Codex => Support::Full,
@@ -508,19 +508,16 @@ mod tests {
                 HarnessId::Cursor => Support::Partial(
                     "MCP gate matches mcptools by server name; project-level servers untested",
                 ),
-                HarnessId::Opencode => Support::None,
+                HarnessId::Opencode => Support::Partial(
+                    "outside-worktree paths, git push, gh pr, gh api, subagents, mcptools execute/call_tool and the mcptools shell command are refused; shell writes opencode can't parse aren't checked",
+                ),
             };
-            let support = capabilities(harness).support(Feature::Unattended);
-            assert_eq!(support, expected, "{harness:?}");
-            let refusal = require_unattended(harness).err();
-            assert_eq!(refusal.is_some(), support == Support::None, "{harness:?}");
+            assert_eq!(
+                capabilities(harness).support(Feature::Unattended),
+                expected,
+                "{harness:?}"
+            );
         }
-        assert_eq!(
-            require_unattended(HarnessId::Opencode)
-                .unwrap_err()
-                .to_string(),
-            "opencode cannot run scheduled tasks: unattended is not supported yet, its sessions allow every action"
-        );
     }
 
     #[test]
