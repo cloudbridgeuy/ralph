@@ -1,27 +1,59 @@
+use std::collections::BTreeMap;
+
+use crate::wire::provider::anthropic::Anthropic;
+use crate::wire::read::{parse_calls, ReadError};
+use crate::wire::view::{ls_table, ls_view, Pricing};
+
+const CLOSE: &str = "\n```\n<!-- /capture -->";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpliceError {
     MarkerMissing(String),
     MarkerTwice(String),
 }
 
-pub fn block<'a>(_page: &'a str, _name: &str) -> Option<&'a str> {
-    None
+fn open(name: &str) -> String {
+    format!("<!-- capture: {name} -->\n```text\n")
 }
 
-pub fn splice(_page: &str, name: &str, _body: &str) -> Result<String, SpliceError> {
-    Err(SpliceError::MarkerMissing(name.to_string()))
+fn span(page: &str, name: &str) -> Result<(usize, usize), SpliceError> {
+    let open = open(name);
+    let mut found = page.match_indices(&open).map(|(index, _)| index);
+    let (Some(first), None) = (found.next(), found.next()) else {
+        let error = match page.matches(&open).count() {
+            0 => SpliceError::MarkerMissing(name.to_string()),
+            _ => SpliceError::MarkerTwice(name.to_string()),
+        };
+        return Err(error);
+    };
+    let start = first + open.len();
+    page[start..]
+        .find(CLOSE)
+        .map(|length| (start, start + length))
+        .ok_or_else(|| SpliceError::MarkerMissing(name.to_string()))
 }
 
-pub fn wire_ls_capture(_calls: &str) -> String {
-    String::new()
+pub fn block<'a>(page: &'a str, name: &str) -> Option<&'a str> {
+    span(page, name).ok().map(|(start, end)| &page[start..end])
+}
+
+pub fn splice(page: &str, name: &str, body: &str) -> Result<String, SpliceError> {
+    let (start, end) = span(page, name)?;
+    Ok(format!("{}{body}{}", &page[..start], &page[end..]))
+}
+
+pub fn wire_ls_capture(calls: &str) -> Result<String, ReadError> {
+    let records = parse_calls("sample calls", Some(calls.as_bytes()))?.records;
+    let pricing = Pricing {
+        provider: &Anthropic,
+        overrides: &BTreeMap::new(),
+    };
+    Ok(ls_table(&ls_view(&records, false, &pricing)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire::read::parse_calls;
-    use crate::wire::view::{ls_view, Pricing};
-    use std::collections::BTreeMap;
 
     const WIRE_GUIDE: &str = include_str!("../../../docs/guide/ralph-wire.md");
     const SAMPLE_CALLS: &str = include_str!("../../../docs/examples/wire/calls.jsonl");
@@ -47,6 +79,28 @@ mod tests {
     }
 
     #[test]
+    fn splice_leaves_a_page_without_the_capture_markers_an_error() {
+        assert_eq!(
+            splice("no markers\n", "x", "new"),
+            Err(SpliceError::MarkerMissing("x".to_string()))
+        );
+    }
+
+    #[test]
+    fn splice_refuses_a_capture_named_twice() {
+        let twice = format!("{PAGE}{PAGE}");
+        assert_eq!(
+            splice(&twice, "x", "new"),
+            Err(SpliceError::MarkerTwice("x".to_string()))
+        );
+    }
+
+    #[test]
+    fn block_returns_none_when_the_name_is_not_in_the_page() {
+        assert_eq!(block(PAGE, "y"), None);
+    }
+
+    #[test]
     fn sample_calls_file_parses_without_a_partial_or_missing_row() {
         let calls = parse_calls("sample", Some(SAMPLE_CALLS.as_bytes()));
         let records = calls.map(|calls| calls.records).unwrap_or_default();
@@ -54,7 +108,7 @@ mod tests {
             &records,
             false,
             &Pricing {
-                provider: &crate::wire::provider::anthropic::Anthropic,
+                provider: &Anthropic,
                 overrides: &BTreeMap::new(),
             },
         )
@@ -69,7 +123,7 @@ mod tests {
     fn wire_guide_ls_capture_matches_the_sample_calls() {
         assert_eq!(
             block(WIRE_GUIDE, "wire-ls"),
-            Some(wire_ls_capture(SAMPLE_CALLS).as_str())
+            Some(wire_ls_capture(SAMPLE_CALLS).unwrap_or_default().as_str())
         );
     }
 }

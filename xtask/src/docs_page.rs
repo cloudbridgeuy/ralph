@@ -1,6 +1,11 @@
-use std::path::PathBuf;
+use std::error::Error;
+use std::path::{Path, PathBuf};
+
+use ralph_core::docs_capture::{splice, wire_ls_capture};
 
 const SLASH_COMMANDS_PAGE: &str = "docs/slash-commands.md";
+const WIRE_GUIDE: &str = "docs/guide/ralph-wire.md";
+const SAMPLE_CALLS: &str = "docs/examples/wire/calls.jsonl";
 
 #[derive(Debug, clap::Parser)]
 pub struct DocsCommand {
@@ -8,8 +13,24 @@ pub struct DocsCommand {
     pub out: PathBuf,
 }
 
-pub fn run(command: DocsCommand) -> Result<(), Box<dyn std::error::Error>> {
-    std::fs::write(&command.out, ralph_core::chat_help::reference_text())
-        .map_err(|error| format!("could not write {}: {error}", command.out.display()))?;
-    Ok(())
+fn read(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))
+}
+
+fn write(path: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(path, text)
+        .map_err(|error| format!("could not write {}: {error}", path.display()))
+}
+
+fn splice_page(path: &Path, name: &str, body: &str) -> Result<(), Box<dyn Error>> {
+    let page = splice(&read(path)?, name, body)
+        .map_err(|error| format!("{}: {error:?}", path.display()))?;
+    Ok(write(path, &page)?)
+}
+
+pub fn run(command: DocsCommand) -> Result<(), Box<dyn Error>> {
+    write(&command.out, &ralph_core::chat_help::reference_text())?;
+    let calls = read(Path::new(SAMPLE_CALLS))?;
+    splice_page(Path::new(WIRE_GUIDE), "wire-ls", &wire_ls_capture(&calls)?)
 }
