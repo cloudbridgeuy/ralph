@@ -10,12 +10,22 @@ const ALLOW: &str = "Allow? [y]es once";
 const CELL: &str = "!!touch ../began; until [ -e ../go ]; do sleep 0.05; done";
 const WAITING: &str = "A question is waiting. It shows when you leave this line.";
 
-type Links = Arc<Mutex<Vec<UnixStream>>>;
+#[derive(Clone, Default)]
+struct Links {
+    open: Arc<Mutex<Vec<UnixStream>>>,
+    sent: Output,
+}
 
-fn link(from: &UnixStream, to: &UnixStream) {
+fn link(from: &UnixStream, to: &UnixStream, seen: Output) {
     let (mut from, mut to) = (from.try_clone().expect("from"), to.try_clone().expect("to"));
     std::thread::spawn(move || {
-        let _ = std::io::copy(&mut from, &mut to);
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = from.read(&mut chunk) {
+            if n == 0 || to.write_all(&chunk[..n]).is_err() {
+                break;
+            }
+            seen.lock().expect("seen").extend_from_slice(&chunk[..n]);
+        }
         let _ = to.shutdown(Shutdown::Both);
     });
 }
@@ -26,9 +36,9 @@ fn relay(listener: UnixListener, serve: PathBuf) -> Links {
     std::thread::spawn(move || {
         for client in listener.incoming().map_while(Result::ok) {
             let serve = UnixStream::connect(&serve).expect("serve");
-            link(&client, &serve);
-            link(&serve, &client);
-            open.lock().expect("links").push(client);
+            link(&client, &serve, open.sent.clone());
+            link(&serve, &client, Output::default());
+            open.open.lock().expect("links").push(client);
         }
     });
     links
@@ -46,7 +56,7 @@ impl Fixture {
     }
 
     fn cut(&self, pty: &Pty, links: &Links) {
-        for link in links.lock().expect("links").drain(..) {
+        for link in links.open.lock().expect("links").drain(..) {
             let _ = link.shutdown(Shutdown::Both);
         }
         self.shows(pty, "watching main");
@@ -641,4 +651,26 @@ fn ctrl_c_while_a_queued_edit_waits_opens_no_editor() {
     sleep(SETTLE);
     fixture.enter(&pty, "last-zq", REPLY);
     assert!(!fixture.root().join("editing").exists());
+}
+
+#[test]
+fn ctrl_c_after_a_reconnect_cancels_the_turn_the_client_sent() {
+    let mut fixture = Fixture::start();
+    let (child, pty, links) = fixture.attach_by_relay();
+    fixture.press(&pty, "HOLDTURN\r");
+    fixture.turns_hold("HOLDTURN");
+    fixture.cut(&pty, &links);
+    sigint(&child);
+    let cancelled = || {
+        let sent = links.sent.lock().expect("sent");
+        String::from_utf8_lossy(&sent).contains(r#""type":"cancel""#)
+    };
+    let stopped = "stopped watching, the turn goes on";
+    fixture.wait_for("a cancel or the stopped line", |f| {
+        (cancelled() || f.screen(&pty.output).contains(stopped)).then_some(())
+    });
+    assert!(cancelled(), "{}", fixture.screen(&pty.output));
+    fixture.release();
+    fixture.wait_for("the prompt", |_| pty.prompts().then_some(()));
+    assert!(!fixture.screen(&pty.output).contains(stopped));
 }

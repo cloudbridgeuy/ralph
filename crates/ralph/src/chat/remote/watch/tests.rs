@@ -331,3 +331,39 @@ fn a_queued_line_whose_write_failed_is_not_sent_again() {
     let sent = format!("{:?}", server.join().unwrap());
     assert!(!sent.contains("Send"), "{sent}");
 }
+
+#[test]
+fn ctrl_c_after_a_reconnect_sends_one_cancel_and_waits_for_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut session, mut server) = pair_session(LIMIT);
+    session.socket = dir.path().join("s.sock");
+    let listener = UnixListener::bind(&session.socket).unwrap();
+    let mut main = server.try_clone().unwrap();
+    let side = thread::spawn(move || {
+        let sent = serve(listener.accept().unwrap().0, Vec::new());
+        main.write_all(encode_frame(1, &ServerMsg::TurnDone).as_bytes())
+            .unwrap();
+        sent.into_iter().map(|(_, msg)| msg).collect::<Vec<_>>()
+    });
+    for frame in [watching(), turn("a")] {
+        server
+            .write_all(encode_frame(1, &frame).as_bytes())
+            .unwrap();
+    }
+    let cancel = CancelToken::default();
+    session.sink = Box::new(Screen {
+        cancels: Some(cancel.clone()),
+        ..Screen::default()
+    });
+    let mut person = Person {
+        cancel: &cancel,
+        say: &mut |_| {},
+        prompt: &mut |_| {},
+    };
+    let watched = session.follow(Some(7), &mut person).unwrap();
+    let _ = UnixStream::connect(&session.socket);
+    let cancel = ClientMsg::Cancel { thread: None };
+    let hello = ClientMsg::Hello { proto: VERSION };
+    assert_eq!(side.join().unwrap(), [hello, cancel]);
+    assert_eq!(watched, Watched::Played);
+}

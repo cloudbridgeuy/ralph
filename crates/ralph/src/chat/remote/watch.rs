@@ -106,9 +106,12 @@ impl RemoteSession {
             request,
         })?;
         let mut prompted = BTreeSet::new();
+        let mut sent = false;
         loop {
-            let stop = || signal::is_terminated() || person.cancel.is_cancelled();
-            let Some(msg) = self.read_frame_with(None, stop)? else {
+            let own_turn = request.is_some() && *found;
+            let stop = || signal::is_terminated() || (!own_turn && person.cancel.is_cancelled());
+            let cancel = own_turn.then_some((person.cancel, &mut sent));
+            let Some(msg) = self.read_frame_with(cancel, stop)? else {
                 return Ok(match signal::is_terminated() {
                     true => Watched::Exit,
                     false => Watched::Stopped,
