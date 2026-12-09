@@ -39,6 +39,17 @@ Prompts and responses are stored in plaintext. Auth headers (`authorization`, `x
 
 `ralph wire ls` prints one row per inference call of a session (the latest unless `--session ID`), in the live-row format, then a total line. `--all` also lists non-inference calls as `other METHOD PATH`; they never count in totals. `ralph wire sessions` lists sessions under the root with call counts. `--dir` is the root in all three modes. `--json` prints `{rows, totals, prices_as_of}` for `ls` and an array for `sessions`; JSON rows carry the full usage outcome, including reasoning and other counters.
 
+Example, from the sample calls in `docs/examples/wire/calls.jsonl` (made-up numbers), after the `session: ID` line:
+
+<!-- capture: wire-ls -->
+```text
+#1 10:00:09 claude-haiku-5-5 200 in=12 cr=0 w5m=8200 out=340 hit=0% eq=11962 $=0.001196
+#2 10:01:19 claude-haiku-5-5 200 in=18 cr=8200 w5m=410 out=220 hit=95% eq=2450 $=0.000245
+#4 10:02:38 claude-haiku-5-5 200 in=25 cr=8610 w5m=530 out=410 hit=94% eq=3598 $=0.000360
+total 3 counted (0 partial, 0 missing) in=55 cr=16810 w5m=9140 out=970 hit=65% eq=18011 $=0.001801
+```
+<!-- /capture -->
+
 `ralph wire show N` prints one recorded call: the `session: ID` line, `call N`, a line `METHOD PATH status S` (`status -` when no response status was recorded, and prefixed with `other ` for a non-inference call), its prompt segments, request model and parameters, and usage. `N` is the call's `seq` as shown by `ls` (not its line position). It takes `--session ID`, `--dir PATH`, and `--json`. Segments follow the provider's cache order: tools, then system, then messages. Each row has a label (`tools[0] Read`, `system[1]`, `msg[2].0 user/text`), `bytes`, `cumulative` (bytes through the end of that segment), and a cache `breakpoint` where the block sets `cache_control`. A breakpoint is `5m` (no `ttl`, or `ttl` `"5m"`), `1h` (`ttl` `"1h"`), or `?` for any other `ttl` value, which is an unspecified tier. A null `cache_control` is no breakpoint. A JSON request body with no segments prints `no segments`; a body that was not JSON prints `request body is not JSON; no segments`.
 
 `--json` prints `{session, seq, kind, method, path, status, body_is_json, segments: [{label, source, bytes, cumulative, breakpoint}], facts: {model, params}, usage, raw_usage}`. `kind` is `inference` or `other`; `status` is null when none was recorded; `source` is `tools`, `system`, or `messages`; `breakpoint` is null or a cache tier (`{"kind": "ttl", "seconds": 300}`, or `{"kind": "unspecified"}` for an unrecognised `ttl`). A request body that was not JSON has no segments and `body_is_json` is false.

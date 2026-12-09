@@ -2,6 +2,43 @@
 
 Generated from the `/help` table by `cargo xtask docs`. Edit the table, not this page.
 
+## The /help screen
+
+```text
+Talk to workers
+  /inbox        send unread worker reports to the model, e.g. /inbox list
+  /hold         wait for a report, then start a turn, e.g. /hold w1
+  /nudge        ask a worker for one line of progress, e.g. /nudge w1
+  @<id> <text>  send text to a worker as written, e.g. @w1 rebase first
+  /answer       answer a worker's permission request, e.g. /answer w1 per_1 once
+
+Run and check work
+  /watch     run a command, report when it ends, e.g. /watch start make -- fix
+  /schedule  list or cancel scheduled tasks, e.g. /schedule cancel 3
+  /diff      what a chat turn or a worker changed, e.g. /diff last 3
+  /workers   list workers, one in detail, or costs, e.g. /workers costs
+  /send-it   plan a run, then let it go unattended, e.g. /send-it go
+  /stage     what needs you and what runs, e.g. /stage add owed tests
+
+Threads
+  /thread  open, switch, merge or drop threads, e.g. /thread open spike
+
+Memory
+  /read    print chat memory messages, e.g. /read 16-40
+  /zoom    open one chat memory node, e.g. /zoom 4-7
+  /recall  find raw messages by regex, e.g. /recall timeout
+  /search  rank messages by words, e.g. /search GUZ-709
+  /rules   list the messages tagged rule, e.g. /rules
+
+Look and settings
+  /help      this screen, or one topic, e.g. /help keys
+  /config    the settings this chat resolved, e.g. /config
+  /view      render a markdown file, e.g. /view plan.md
+  /rerender  print a reply again, e.g. /rerender 2
+
+Topics: /help <command>, keys, cells, status, images, config [<section>]
+```
+
 ## Talk to workers
 
 | Command | What it does | Example |
