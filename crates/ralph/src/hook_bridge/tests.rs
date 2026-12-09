@@ -1,5 +1,5 @@
 use super::*;
-use ralph_core::worker::{WorkerEvent, ALLOW_ONCE};
+use ralph_core::worker::{HookEvent, McpCall, WorkerEvent, ALLOW_ONCE};
 use ralph_server::hook_bridge::{deliver, HookQueue, HookReply, HookSocket};
 use ralph_server::permission_queue::PermissionQueue;
 use ralph_server::worker_events::Events;
@@ -46,6 +46,18 @@ fn shell_ask(tool_use_id: &str, command: &str) -> BridgeAsk {
     BridgeAsk {
         tool_use_id: tool_use_id.to_string(),
         command: command.to_string(),
+        mcp: None,
+    }
+}
+
+fn mcp_ask(server: &str, tool: &str) -> BridgeAsk {
+    BridgeAsk {
+        tool_use_id: "t1".to_string(),
+        command: String::new(),
+        mcp: Some(McpCall {
+            server: server.to_string(),
+            tool: tool.to_string(),
+        }),
     }
 }
 
@@ -170,12 +182,31 @@ fn a_scheduled_push_is_denied_and_reported_without_asking() {
 }
 
 #[test]
+fn a_scheduled_mcptools_execute_is_denied_and_reported() {
+    let served = served(true);
+    let reply = scheduled_reply(&served, &mcp_ask("mcptools", "execute"));
+    assert!(
+        reply.contains(r#""answer":"refused_unattended""#),
+        "{reply}"
+    );
+    assert_eq!(inbox_reports(&served), 1);
+}
+
+#[test]
+fn a_scheduled_report_call_is_allowed() {
+    let served = served(true);
+    let reply = scheduled_reply(&served, &mcp_ask("ralph-worker", "report"));
+    assert!(reply.contains(r#""option_id":"allow_once""#), "{reply}");
+    assert_eq!(inbox_reports(&served), 0);
+}
+
+#[test]
 fn a_scheduled_hook_deny_says_the_worker_runs_unattended() {
     let served = served(true);
-    let shown = hook_output(&ask_bridge(
-        served.socket.path(),
-        &shell_ask("t1", "gh pr create"),
-    ));
+    let shown = hook_output(
+        &ask_bridge(served.socket.path(), &shell_ask("t1", "gh pr create")),
+        Some(HookEvent::BeforeShellExecution),
+    );
     assert!(shown.contains("this worker runs unattended"), "{shown}");
     assert!(!shown.contains("the person"), "{shown}");
 }

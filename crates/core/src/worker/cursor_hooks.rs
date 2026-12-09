@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const SHELL_EVENT: &str = "beforeShellExecution";
+const MCP_EVENT: &str = "beforeMCPExecution";
 const BRIDGE_ARGS: &str = " hook-bridge --socket ";
 const DENY: &str = "deny";
 pub const BRIDGE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -21,12 +22,29 @@ mod tests;
 pub enum HookEvent {
     #[serde(rename = "beforeShellExecution")]
     BeforeShellExecution,
+    #[serde(rename = "beforeMCPExecution")]
+    BeforeMcpExecution,
+}
+
+impl HookEvent {
+    fn subject(event: Option<Self>) -> &'static str {
+        match event {
+            Some(Self::BeforeShellExecution) => "shell command",
+            Some(Self::BeforeMcpExecution) => "MCP call",
+            None => "hook call",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct HookInput {
     pub hook_event_name: HookEvent,
+    #[serde(default)]
     pub command: String,
+    #[serde(default)]
+    pub tool_name: String,
+    #[serde(default)]
+    pub mcp_server_name: String,
     #[serde(default)]
     pub cwd: String,
     #[serde(default)]
@@ -69,7 +87,15 @@ fn without_bridge(entries: &Value) -> Vec<Value> {
         .collect()
 }
 
-pub fn add_bridge_hook(existing: Option<&str>, command: &str) -> String {
+fn bridge_events(scheduled: bool) -> &'static [&'static str] {
+    if scheduled {
+        &[SHELL_EVENT, MCP_EVENT]
+    } else {
+        &[SHELL_EVENT]
+    }
+}
+
+pub fn add_bridge_hook(existing: Option<&str>, command: &str, scheduled: bool) -> String {
     let mut config = existing
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
         .filter(Value::is_object)
@@ -80,13 +106,15 @@ pub fn add_bridge_hook(existing: Option<&str>, command: &str) -> String {
     if !config["hooks"].is_object() {
         config["hooks"] = json!({});
     }
-    let mut entries = without_bridge(&config["hooks"][SHELL_EVENT]);
-    entries.push(json!({
-        "command": command,
-        "timeout": CURSOR_HOOK_TIMEOUT_SECS,
-        "failClosed": true,
-    }));
-    config["hooks"][SHELL_EVENT] = Value::Array(entries);
+    for event in bridge_events(scheduled) {
+        let mut entries = without_bridge(&config["hooks"][*event]);
+        entries.push(json!({
+            "command": command,
+            "timeout": CURSOR_HOOK_TIMEOUT_SECS,
+            "failClosed": true,
+        }));
+        config["hooks"][*event] = Value::Array(entries);
+    }
     config.to_string()
 }
 
@@ -97,20 +125,49 @@ pub fn remove_bridge_hook(existing: &str) -> String {
     let Some(hooks) = config["hooks"].as_object_mut() else {
         return existing.to_string();
     };
-    let Some(entries) = hooks.get(SHELL_EVENT).filter(|entries| entries.is_array()) else {
+    let mut changed = false;
+    for event in bridge_events(true) {
+        let Some(entries) = hooks.get(*event).filter(|entries| entries.is_array()) else {
+            continue;
+        };
+        let kept = without_bridge(entries);
+        if kept.is_empty() {
+            hooks.remove(*event);
+        } else {
+            hooks.insert((*event).to_string(), Value::Array(kept));
+        }
+        changed = true;
+    }
+    if !changed {
         return existing.to_string();
-    };
-    let kept = without_bridge(entries);
-    if kept.is_empty() {
-        hooks.remove(SHELL_EVENT);
-    } else {
-        hooks.insert(SHELL_EVENT.to_string(), Value::Array(kept));
     }
     config.to_string()
 }
 
 pub fn parse_hook_input(text: &str) -> Result<HookInput, String> {
-    serde_json::from_str(text).map_err(|e| format!("unreadable cursor hook input: {e}"))
+    let input: HookInput =
+        serde_json::from_str(text).map_err(|e| format!("unreadable cursor hook input: {e}"))?;
+    let missing = match input.hook_event_name {
+        HookEvent::BeforeShellExecution => input.command.is_empty().then_some("command"),
+        HookEvent::BeforeMcpExecution => input.tool_name.is_empty().then_some("tool_name"),
+    };
+    missing.map_or(Ok(input), |field| {
+        Err(format!(
+            "unreadable cursor hook input: missing field `{field}`"
+        ))
+    })
+}
+
+pub fn bridge_ask(input: HookInput) -> BridgeAsk {
+    let mcp = (input.hook_event_name == HookEvent::BeforeMcpExecution).then_some(McpCall {
+        server: input.mcp_server_name,
+        tool: input.tool_name,
+    });
+    BridgeAsk {
+        tool_use_id: input.tool_use_id,
+        command: input.command,
+        mcp,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,14 +204,15 @@ fn deny_reason(outcome: &HookOutcome) -> Option<String> {
     }
 }
 
-pub fn hook_output(outcome: &HookOutcome) -> String {
+pub fn hook_output(outcome: &HookOutcome, event: Option<HookEvent>) -> String {
+    let subject = HookEvent::subject(event);
     match deny_reason(outcome) {
         None => json!({ "permission": "allow" }),
         Some(reason) => json!({
             "permission": DENY,
-            "user_message": format!("ralph denied this shell command: {reason}."),
+            "user_message": format!("ralph denied this {subject}: {reason}."),
             "agent_message": format!(
-                "ralph denied this shell command: {reason}. Do not retry it; say in your reply what you needed it for."
+                "ralph denied this {subject}: {reason}. Do not retry it; say in your reply what you needed it for."
             ),
         }),
     }
@@ -165,6 +223,14 @@ pub fn hook_output(outcome: &HookOutcome) -> String {
 pub struct BridgeAsk {
     pub tool_use_id: String,
     pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<McpCall>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpCall {
+    pub server: String,
+    pub tool: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,8 +299,11 @@ pub fn bridge_wait(elapsed: Duration, hook_connected: bool) -> BridgeWait {
 pub fn hook_content(request_id: &str, ask: &BridgeAsk) -> BlockedContent {
     BlockedContent {
         request_id: request_id.to_string(),
-        tool: "shell".to_string(),
-        summary: ask.command.clone(),
+        tool: if ask.mcp.is_some() { "mcp" } else { "shell" }.to_string(),
+        summary: ask.mcp.as_ref().map_or_else(
+            || ask.command.clone(),
+            |call| format!("{} {}", call.server, call.tool),
+        ),
         options: hook_options(),
         pending: Vec::new(),
     }

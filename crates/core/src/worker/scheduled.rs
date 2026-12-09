@@ -5,6 +5,7 @@ use super::{
     McptoolsDecision, PermissionMode, PermissionOption, Report, SandboxMode, WorkerId, ALLOW_ONCE,
     SERVER_NAME, WORKER_PROMPT,
 };
+use super::{BridgeAsk, McpCall};
 use crate::chat::MCPTOOLS_SERVER;
 use crate::chat_tools::{mcptools_ask_rules, ToolRule};
 use chrono::{DateTime, Utc};
@@ -113,11 +114,30 @@ pub fn unattended_acp<'a>(
     agy_auto_allow_option(request, content).map_or_else(|| refusal(content), Unattended::Allow)
 }
 
+pub fn unattended_hook<'a>(ask: &BridgeAsk, content: &'a BlockedContent) -> Unattended<'a> {
+    match &ask.mcp {
+        None => unattended_shell(&ask.command, content),
+        Some(call) if runs_mcptools(call) => refusal(content),
+        Some(_) => allow_once(content),
+    }
+}
+
+fn runs_mcptools(call: &McpCall) -> bool {
+    let server = call.server.as_str();
+    let mcptools = server == MCPTOOLS_SERVER || server.ends_with(&format!("-{MCPTOOLS_SERVER}"));
+    let tool = format!("mcp__{MCPTOOLS_SERVER}__{}", call.tool);
+    mcptools && mcptools_ask_rules().iter().any(|rule| rule.matches(&tool))
+}
+
+fn allow_once(content: &BlockedContent) -> Unattended<'_> {
+    option_of_kind(content, ALLOW_ONCE).map_or_else(|| refusal(content), Unattended::Allow)
+}
+
 pub fn unattended_shell<'a>(command: &str, content: &'a BlockedContent) -> Unattended<'a> {
     if runs_guarded_command(command) {
         return refusal(content);
     }
-    option_of_kind(content, ALLOW_ONCE).map_or_else(|| refusal(content), Unattended::Allow)
+    allow_once(content)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -499,6 +519,34 @@ mod tests {
             unattended_shell("cargo test", &shell),
             Unattended::Allow(&shell.options[0])
         );
+    }
+
+    #[test]
+    fn an_unattended_mcptools_runner_is_rejected_and_other_mcp_calls_allowed() {
+        let mcp = content("mcp", crate::worker::hook_options());
+        for (server, tool, denied) in [
+            ("mcptools", "execute", true),
+            ("mcptools", "call_tool", true),
+            ("user-mcptools", "execute", true),
+            ("mcptools", "find_tools", false),
+            ("ralph-worker", "report", false),
+            ("other", "execute", false),
+        ] {
+            let ask = crate::worker::BridgeAsk {
+                tool_use_id: "t1".to_string(),
+                command: String::new(),
+                mcp: Some(crate::worker::McpCall {
+                    server: server.to_string(),
+                    tool: tool.to_string(),
+                }),
+            };
+            let want = if denied {
+                Unattended::Deny(&mcp.options[1])
+            } else {
+                Unattended::Allow(&mcp.options[0])
+            };
+            assert_eq!(unattended_hook(&ask, &mcp), want, "{server} {tool}");
+        }
     }
 
     #[test]

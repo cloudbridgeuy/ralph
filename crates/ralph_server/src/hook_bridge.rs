@@ -1,7 +1,7 @@
 use crate::permission_queue::PermissionQueue;
 use ralph_core::chat_socket::{decode_line, encode_line};
 use ralph_core::worker::{
-    bridge_wait, hook_content, hook_request_id, unattended_shell, BlockedContent, BridgeAnswer,
+    bridge_wait, hook_content, hook_request_id, unattended_hook, BlockedContent, BridgeAnswer,
     BridgeAsk, BridgeWait,
 };
 use std::fs;
@@ -89,7 +89,7 @@ fn answer_connection(
     let id = hook_request_id(&request.tool_use_id, counter.fetch_add(1, Ordering::SeqCst));
     let content = hook_content(&id, &request);
     let answer = if scheduled {
-        Some(answer_unattended(queue, &request.command, &content))
+        Some(answer_unattended(queue, &request, &content))
     } else {
         ask_person(stream, queue, id, content).map(|option_id| BridgeAnswer::Chosen { option_id })
     };
@@ -101,8 +101,8 @@ fn answer_connection(
     writer.flush()
 }
 
-fn answer_unattended(queue: &HookQueue, command: &str, content: &BlockedContent) -> BridgeAnswer {
-    let verdict = unattended_shell(command, content);
+fn answer_unattended(queue: &HookQueue, ask: &BridgeAsk, content: &BlockedContent) -> BridgeAnswer {
+    let verdict = unattended_hook(ask, content);
     queue.report_unattended(&verdict, content);
     verdict.into()
 }
