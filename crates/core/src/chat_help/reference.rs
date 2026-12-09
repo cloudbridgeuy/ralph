@@ -1,7 +1,16 @@
-use super::{Brief, Entry, Group, DIRECT, TOPIC_NAMES};
+use super::{overview_text, Brief, Entry, Group, DIRECT, TOPIC_NAMES};
 
 const INTRO: &str =
     "Generated from the `/help` table by `cargo xtask docs`. Edit the table, not this page.";
+
+const SCREEN_WIDTH: usize = 80;
+
+fn screen(out: &mut String) {
+    out.push_str(&format!(
+        "\n## The /help screen\n\n```text\n{}```\n",
+        overview_text(SCREEN_WIDTH)
+    ));
+}
 
 fn forms(entry: Entry) -> &'static [(&'static str, &'static str)] {
     match entry {
@@ -31,6 +40,7 @@ fn entry_forms(out: &mut String, entry: Entry) {
 
 pub fn reference_text() -> String {
     let mut out = format!("# Slash commands\n\n{INTRO}\n");
+    screen(&mut out);
     Group::ALL
         .into_iter()
         .for_each(|group| group_table(&mut out, group));
@@ -58,7 +68,7 @@ mod tests {
 
     #[test]
     fn slash_commands_page_shows_the_bare_help_screen() {
-        assert!(reference_text().contains(&super::super::overview_text(80)));
+        assert!(reference_text().contains(&overview_text(80)));
     }
 
     #[test]
