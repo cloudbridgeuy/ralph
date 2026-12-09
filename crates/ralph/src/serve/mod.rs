@@ -44,7 +44,7 @@ use std::collections::VecDeque;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const DRAIN_BOUND: Duration = Duration::from_secs(5);
@@ -60,9 +60,14 @@ struct Host {
     claim: Mutex<Option<ChatClaim>>,
     stop: AtomicBool,
     exited: AtomicBool,
+    blocked: Mutex<BlockedMap>,
 }
 
 impl Host {
+    fn draining(&self) -> bool {
+        signal::is_terminated() || self.stop.load(Ordering::SeqCst)
+    }
+
     fn over(store_dir: PathBuf, supervisor: Supervisor) -> Self {
         Self {
             supervisor: Mutex::new(supervisor),
@@ -72,6 +77,7 @@ impl Host {
             claim: Mutex::new(None),
             stop: AtomicBool::new(false),
             exited: AtomicBool::new(false),
+            blocked: Mutex::default(),
         }
     }
 }
@@ -105,18 +111,18 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     resumer.publish(&ResumeTarget::Serve { store: store_dir });
     eprintln!("ralph serve: listening on {}", path.display());
     let mut draining_since = None;
-    let mut seen = BlockedMap::new();
     let mut polled = Instant::now();
     loop {
         if polled.elapsed() >= BLOCKED_POLL {
             polled = Instant::now();
+            let mut seen = host.blocked.lock().unwrap_or_else(PoisonError::into_inner);
             poll_blocked(&mut seen, draining_since, &host.sessions.stores(), &|id| {
                 label_in(&thread_dir(&config_root(&host.store_dir), id), id)
             })
             .iter()
             .for_each(|push| host.clients.push(push));
         }
-        if signal::is_terminated() || host.stop.load(Ordering::SeqCst) {
+        if host.draining() {
             let since = draining_since.get_or_insert_with(Instant::now);
             let effects = step(&host.supervisor, &config_root(&host.store_dir), Input::Stop)?;
             for effect in effects {
