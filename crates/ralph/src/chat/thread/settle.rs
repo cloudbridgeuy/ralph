@@ -141,7 +141,7 @@ mod tests {
     use crate::chat::send_it::tests::held::monitor;
     use crate::chat::thread::tests::{forked, name};
     use crate::chat::thread::{read_meta, thread_dir, write_meta};
-    use ralph_core::chat_thread::{AutoMode, ThreadMeta};
+    use ralph_core::chat_thread::{AutoMode, ThreadLabel, ThreadMeta};
     use ralph_core::chat_thread_auto::{thread_closed_report, PendingClose};
     use ralph_core::inbox::Selection;
     use ralph_core::worker::HarnessId;
@@ -472,5 +472,45 @@ mod tests {
             said.contains("thread login-rework is kept; `ralph thread merge auth` retries it."),
             "{said}"
         );
+    }
+
+    fn merged_named(label: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (root, main, dir) = closed_auth(AutoMode::Merge);
+        let meta = ThreadMeta {
+            name: Some(ThreadLabel::parse(label).unwrap()),
+            ..read_meta(&dir).unwrap()
+        };
+        write_meta(&dir, &meta).unwrap();
+        run(&main, Some("y"), &[]);
+        (root, main, dir)
+    }
+
+    #[test]
+    fn a_merged_thread_keeps_its_name() {
+        let (_root, _main, dir) = merged_named("Auth work");
+        assert!(read_meta(&dir).unwrap().merged.is_some());
+        assert_eq!(
+            read_meta(&dir).unwrap().name,
+            Some(ThreadLabel::parse("Auth work").unwrap())
+        );
+        assert_eq!(label_in(&dir, &name("auth")).to_string(), "Auth work");
+    }
+
+    #[test]
+    fn a_merged_thread_lists_by_name() {
+        let (_root, main, _dir) = merged_named("Auth work");
+        let rows = crate::chat::thread::rows(&main, &|_: &ThreadId| 0).unwrap();
+        assert_eq!(rows[0].name, "Auth work");
+    }
+
+    #[test]
+    fn a_merged_name_can_be_taken_by_a_new_thread() {
+        let (_root, main, _dir) = merged_named("telemetry");
+        let typed = ralph_core::chat_thread::ThreadRef::parse("telemetry").unwrap();
+        let fresh = crate::chat::thread::alloc::open_or_create(&main, &typed, false).unwrap();
+        assert_ne!(fresh, name("auth"));
+        let found =
+            ralph_server::chat::thread::find(&main, &typed, ralph_core::chat_thread::Accepts::OPEN);
+        assert_eq!(found, Ok(fresh));
     }
 }
