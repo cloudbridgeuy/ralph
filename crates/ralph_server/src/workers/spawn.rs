@@ -676,13 +676,13 @@ mod tests {
         }
     }
 
-    fn cursor_start_error(scheduled: bool) -> (tempfile::TempDir, String) {
+    fn start_error(harness: HarnessId, scheduled: bool) -> (tempfile::TempDir, String) {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing");
         let args = SpawnArgs {
             id: "A",
             task: "t",
-            harness: HarnessId::Cursor,
+            harness,
             model: None,
             ticket: None,
             scheduled,
@@ -698,20 +698,22 @@ mod tests {
     }
 
     #[test]
-    fn a_scheduled_cursor_spawn_is_refused_before_the_repo_is_looked_up() {
-        let (_dir, error) = cursor_start_error(true);
+    fn a_scheduled_opencode_spawn_is_refused_before_the_repo_is_looked_up() {
+        let (_dir, error) = start_error(HarnessId::Opencode, true);
         assert_eq!(
             error,
-            "cursor cannot run scheduled tasks: unattended is not supported yet, every shell command is denied"
+            "opencode cannot run scheduled tasks: unattended is not supported yet, its sessions allow every action"
         );
     }
 
     #[test]
-    fn an_unscheduled_cursor_spawn_is_not_refused_as_unattended() {
-        let (dir, error) = cursor_start_error(false);
-        let missing = dir.path().join("missing");
-        assert!(error.contains(&*missing.to_string_lossy()), "{error}");
-        assert!(!error.contains("unattended"), "{error}");
+    fn a_cursor_spawn_is_not_refused_as_unattended() {
+        for scheduled in [false, true] {
+            let (dir, error) = start_error(HarnessId::Cursor, scheduled);
+            let missing = dir.path().join("missing");
+            assert!(error.contains(&*missing.to_string_lossy()), "{error}");
+            assert!(!error.contains("unattended"), "{error}");
+        }
     }
 
     #[test]

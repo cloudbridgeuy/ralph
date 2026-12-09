@@ -28,7 +28,7 @@ A scheduled cursor print worker answers its shell hook with `unattended_shell`: 
 
 Harnesses that raise few or no requests have little to deny, and no tool deny list: opencode (yolo is always on; only prompts the server raises reach ralph) and cursor (no tool deny list; only shell and MCP hooks). For these, and for any push form the cursor word match misses, the push barrier is `guard::apply` (git hooks and refused remote URLs).
 
-So both are not supported yet for scheduled tasks (`Feature::Unattended`): cursor because every shell command is denied, opencode because its sessions allow every action. `Workers::spawn` refuses them with `require_unattended` before it looks up the repo or makes a worktree. A scheduled worker that already runs is not affected.
+So cursor's `Feature::Unattended` is partial (the MCP gate matches mcptools by name and is not live verified), and opencode is not supported yet for scheduled tasks, because its sessions allow every action. `Workers::spawn` refuses opencode with `require_unattended` before it looks up the repo or makes a worktree. A scheduled worker that already runs is not affected.
 
 ## Adding the next headless harness
 
