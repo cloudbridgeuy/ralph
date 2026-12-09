@@ -114,7 +114,7 @@ Usage: Cursor ACP workers write no usage rows. The ACP SDK exposes prompt-respon
 | `report` | Full | [probed] | `report` reached the inbox and wrote `reported/<id>` |
 | `close` | Full | [probed] | Model keys are restored when a model is set (`acp_worker/model.rs:34-48`). Close removes `~/.cursor/projects/<slug>` and matching `acp-sessions` (`cursor_cleanup.rs:64-75`). Only Cursor's own `privacyCache.updatedAt` changes (inferred from the 2026-10-22 probe, not re-run) |
 | `heartbeat` | Partial: ACP traffic only; exit seen by polling the child every 250 ms | [probed] | `kill -9` of `agent acp` wrote `gone/<id>` within 1 s and posted one Dead message. Its `worker-server` child stayed alive with parent pid 1. Probe 2026-10-30 (agent 2026.10.22): `worker-server` (`cursor-agent/versions/<v>/node .../index.js`) and the language servers it starts (`npm exec typescript-language-server`, `tsserver.js`, `typingsInstaller.js`) all keep the `agent acp` process group after the leader dies. Since GUZ-836 the host sees the exit with `waitid` `WNOWAIT`, sends SIGKILL to the group while the unreaped leader still holds the pid, then reaps it |
-| `unattended` | Partial | [unverified] | Shell commands run except `git push`, `gh pr` and `gh api`; mcptools `execute` and `call_tool` are denied, the server matched by name; not live verified |
+| `unattended` | Partial | [unverified] | Shell commands run except `git push`, `gh pr`, `gh api` and `mcptools`; mcptools `execute` and `call_tool` are denied, the server matched by name; not live verified |
 
 ### opencode probe (opencode 2.0.29, 2026-10-19 and 2026-10-22)
 

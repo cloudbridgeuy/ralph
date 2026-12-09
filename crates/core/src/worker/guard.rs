@@ -8,6 +8,7 @@ pub const REFUSED_PREFIXES: [&str; 9] = [
 ];
 pub const UNSET_ALL_FLAG: &str = "--unset-all";
 pub const GUARDED_COMMANDS: [[&str; 2]; 3] = [["git", "push"], ["gh", "pr"], ["gh", "api"]];
+pub const GUARDED_PROGRAMS: [&str; 1] = ["mcptools"];
 const SHELL_BREAKS: [char; 14] = [
     ';', '&', '|', '(', ')', '`', '$', '"', '\'', '{', '}', '<', '>', '\\',
 ];
@@ -31,9 +32,10 @@ pub fn runs_guarded_command(command: &str) -> bool {
         .filter(|word| !word.is_empty())
         .map(|word| word.rsplit('/').next().unwrap_or(word))
         .collect();
-    words
-        .windows(2)
-        .any(|pair| GUARDED_COMMANDS.contains(&[pair[0], pair[1]]))
+    words.iter().any(|word| GUARDED_PROGRAMS.contains(word))
+        || words
+            .windows(2)
+            .any(|pair| GUARDED_COMMANDS.contains(&[pair[0], pair[1]]))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

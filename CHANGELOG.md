@@ -19,7 +19,7 @@
 ### Features
 
 - `[schedule] harness` and `model` choose where scheduled workers run; unset is claude, as before. opencode is not supported yet and is refused before the worker starts. The "did not start" alert now says that the schedule was removed. (GUZ-1895)
-- `[schedule] harness = "cursor"` now runs. A scheduled cursor worker runs shell commands except `git push`, `gh pr` and `gh api`, and cannot call mcptools `execute` or `call_tool`; before, every shell command was denied. (GUZ-1896)
+- `[schedule] harness = "cursor"` now runs. A scheduled cursor worker runs shell commands except `git push`, `gh pr`, `gh api` and the `mcptools` CLI, and cannot call mcptools `execute` or `call_tool`; before, every shell command was denied. (GUZ-1896)
 
 ## v0.4.0 - 2026-11-04
 
