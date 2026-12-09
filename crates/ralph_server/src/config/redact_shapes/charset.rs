@@ -19,11 +19,6 @@ pub const FONT: Charset = Charset {
     total_max: 120,
 };
 
-pub const FLAG: Charset = Charset {
-    extra: "=",
-    total_max: 64,
-};
-
 fn pieces(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|piece| !piece.is_empty())
@@ -99,9 +94,6 @@ mod tests {
         assert!(text_ok(FONT, "\"Geist Mono\", monospace"));
         assert!(!text_ok(FONT, "a=b"));
         assert!(!text_ok(FONT, "a;b"));
-        assert!(text_ok(FLAG, "--color=always"));
-        assert!(!text_ok(FLAG, "a b"));
-        assert!(!text_ok(FLAG, "\"a\""));
         assert!(!text_ok(PLAIN, "--color=always"));
         assert!(!text_ok(PLAIN, "\"a\""));
     }
@@ -125,7 +117,6 @@ mod tests {
         assert!(!text_ok(PLAIN, &format!("{}-x", words(16))));
         assert!(text_ok(FONT, &words(17)));
         assert!(!text_ok(FONT, &words(31)));
-        assert!(!text_ok(FLAG, &words(17)));
     }
 
     #[test]

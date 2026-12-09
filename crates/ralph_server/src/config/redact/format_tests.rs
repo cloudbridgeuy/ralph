@@ -185,7 +185,7 @@ fn the_slash_model_allows_one_slash_and_the_alias_none() {
 }
 
 #[test]
-fn loose_model_keys_keep_the_loose_rule() {
+fn other_model_keys_take_a_bare_model_id() {
     for key in ["agy.model", "codex.model", "nap.model"] {
         assert!(!redacts(key, &json!("gpt-5.1-codex-max"), false), "{key}");
         assert_secret(key, "a/b");
