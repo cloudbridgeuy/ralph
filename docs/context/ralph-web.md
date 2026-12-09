@@ -24,6 +24,12 @@ Risk:
 
 ## Config route and screen
 
+Rows that come from an environment variable are always hidden, whatever the key or value (`redacts` returns true when `from_env`).
+
+`changes.diff_args` shows only listed git diff flags (`diff_flags.rs`). A flag value must be a listed word, such as `--color=always`, or a count of up to 4 digits with an optional `%`. A bare `--` shows. Bare words, pathspecs, unlisted flags and free-text values such as `--relative=<path>` hide the row.
+
+A model id may have one `:`, and the tag after it must be `latest`, 1 to 3 digits, or a size such as `7b` or `0.5b`. So `qwen2.5:7b` and `...-v1:0` show, and `alice:hunter2` is hidden. This applies to every model key.
+
 Known limits: the allow-list hides shape, not meaning.
 
 - A short secret that meets every cap can pass: a lowercase word, a name or word of 24 characters or fewer, a piece of fewer than 8 characters that mixes letters and digits, or such pieces joined by `.` `_` `:` `-` up to 64 characters.
@@ -32,6 +38,7 @@ Known limits: the allow-list hides shape, not meaning.
 - `theme.name` and the code-theme fields take the name grammar with spaces, so a short phrase such as `my pass hunter2` can pass.
 - Font fields take up to 120 characters, with the piece caps.
 - A JSON number in `mermaid.style.config` is served at any size. Inside `rgb()`, `rgba()`, `hsl()` and `hsla()` the digits, `.`, `%`, `,` and spaces have no length cap.
+- In `mermaid.style.config`, a TOML datetime is served when every field is in range. Its digits are a free carrier: the date and time fields, a fraction of up to 9 digits and an offset.
 - Booleans and null are always safe, and numbers are safe except in a hidden field.
 
 The rule is `crates/ralph_server/src/config/redact.rs`, with the field rules in `redact_shapes.rs`, `redact_shapes/charset.rs` and `redact_shapes/formats.rs`. The handler is `crates/ralph_api/src/config_api.rs`.
@@ -51,7 +58,7 @@ The config sources depart from DESIGN.md 4.6. The `default` source is `--r-muted
 
 - The server handles each request on its own thread. It runs at most 8 at the same time. The next one gets 503 at once.
 - An authorised `POST /api/render` can announce a body under the cap (by `Content-Length` or chunked) and never send it. That request keeps its slot until the read timeout below closes it. Any other request gets its answer without a body read.
-- tiny_http 0.12.0 runs one thread for each open connection: the accept loop in `Server::from_listener` hands each connection to `TaskPool::spawn`, which starts a new thread when none is free (`lib.rs:380`, `util/task_pool.rs:69-76`). An admitted stalled request costs two threads: the tiny_http connection thread and the handler thread that holds the slot. Past 8 requests in progress, a stalled request costs the connection thread and a thread that sends the 503. All of these threads end when the client closes the socket or a timeout fires.
+- tiny_http 0.12.0 runs one thread for each open connection: the accept loop in `Server::from_listener` hands each connection to `TaskPool::spawn`, which starts a new thread when none is free (`lib.rs:411`, `util/task_pool.rs:69-76`). An admitted stalled request costs two threads: the tiny_http connection thread and the handler thread that holds the slot. Past 8 requests in progress, a stalled request costs the connection thread and a thread that sends the 503. All of these threads end when the client closes the socket or a timeout fires.
 - The server reads a request body up to 256 KiB, and only for an authorised `POST /api/render`. It checks Host and token on the headers first. A request that fails a check, or that targets another path, gets its answer without a body read, so `Expect: 100-continue` gets no `100 Continue`. A `Content-Length` over the cap gets 413 `{"error":"too large"}` at once, without a body read, on every route and method, before the Host and token checks. The bytes read are checked again against the cap. The 413 comes after the 503 check and before the 403 and 401 checks, so it leaks nothing about auth. 
 - Each connection has a 10 s read timeout and a 10 s write timeout (`Limits` in `server.rs`). They come from the vendored tiny_http `Timeouts` (`vendor/tiny_http`). They apply to loopback too. A stalled request body is closed by the read timeout.
 - After a rejected request (401, 403 or 413), the handler thread drains the unread body. It releases the handler slot first, after the response is written and flushed (`Request::respond_then` in the vendored tiny_http). The drain stops after 64 KiB or 2 s since it started. It checks both between reads. The drain can run for about 12 s (2 s plus one 10 s read), but it holds no slot.
