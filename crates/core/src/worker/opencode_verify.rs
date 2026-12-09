@@ -1,10 +1,11 @@
 use super::{
     create_session_body, decode_opencode_usage, opencode_blocked_content, parse_event,
     parse_interrupted, session_permissions, session_update, turn_result, turn_stop, ApiData,
-    CheckResult, OpencodeUsageEvent, PermissionDecision, SessionMessage, SessionUpdate,
-    TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
+    CheckResult, OpencodeModel, OpencodeUsageEvent, PermissionDecision, SessionId, SessionMessage,
+    SessionUpdate, TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
 };
 use serde_json::{json, Value};
+use std::path::Path;
 
 pub const OPENCODE_COMMAND: &str = "opencode";
 pub const OPENCODE_REQUIRED_CHECKS: &[&str] = &[
@@ -147,16 +148,16 @@ pub fn verify_session_permissions() -> Value {
 }
 
 pub fn verify_session_body(
-    session_id: &str,
-    directory: &str,
-    model: &str,
+    session: &SessionId,
+    directory: &Path,
+    model: &OpencodeModel,
     ask: bool,
-) -> Result<Value, String> {
-    let mut body = create_session_body(session_id, directory, model)?;
+) -> Value {
+    let mut body = create_session_body(session, directory, model);
     if ask {
         body["permissions"] = verify_session_permissions();
     }
-    Ok(body)
+    body
 }
 
 pub fn reply_count(messages_body: &str) -> usize {
@@ -219,11 +220,7 @@ pub fn interrupt_idle_check(body: &str) -> CheckResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::{
-        limit_failure, permission_check, prompt_check, OpencodeModel, PermissionSetup, SessionId,
-        Verdict,
-    };
-    use std::path::Path;
+    use crate::worker::{limit_failure, permission_check, prompt_check, PermissionSetup, Verdict};
     use std::time::Duration;
 
     const SESSION: &str = "ses_ralphverify";

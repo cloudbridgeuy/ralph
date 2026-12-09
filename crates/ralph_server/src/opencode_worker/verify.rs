@@ -11,8 +11,9 @@ use ralph_core::worker::{
     opencode_probed_version, opencode_serve_command, opencode_server_log, opencode_session_id,
     permission_check, permission_reply_body, permission_reply_path, prompt_check, reply_count,
     session_check, spawn_failure, start_failure, verify_session_body, CheckResult, OpencodeAction,
-    OpencodeFold, OpencodePlan, OpencodeTurnUsage, PermissionSetup, Verdict, OPENCODE_COMMAND,
-    OPENCODE_ENDED, OPENCODE_INTERRUPTED, OPENCODE_PASSWORD_ENV, VERSION_PROBE_LIMIT,
+    OpencodeFold, OpencodeModel, OpencodePlan, OpencodeTurnUsage, PermissionSetup, SessionId,
+    Verdict, OPENCODE_COMMAND, OPENCODE_ENDED, OPENCODE_INTERRUPTED, OPENCODE_PASSWORD_ENV,
+    VERSION_PROBE_LIMIT,
 };
 use std::fs;
 use std::os::unix::process::CommandExt;
@@ -80,17 +81,16 @@ fn interrupt(api: &HttpSse, id: &str) -> Result<String, String> {
 struct Scope<'a> {
     dir: &'a Path,
     ledger: Option<&'a Path>,
-    model: &'a str,
+    model: &'a OpencodeModel,
     budget: Budget,
 }
 
-fn session_json(scope: Scope, id: &str, ask: bool) -> Result<String, String> {
-    verify_session_body(id, &scope.dir.to_string_lossy(), scope.model, ask)
-        .map(|body| body.to_string())
+fn session_json(scope: Scope, id: &str, ask: bool) -> String {
+    verify_session_body(&SessionId::new(id.to_string()), scope.dir, scope.model, ask).to_string()
 }
 
 fn create_session(api: &HttpSse, scope: Scope, id: &str, ask: bool) -> Result<String, String> {
-    api.post_retrying("/api/session", &session_json(scope, id, ask)?)
+    api.post_retrying("/api/session", &session_json(scope, id, ask))
 }
 
 fn read_session(api: &HttpSse, id: &str) -> Result<String, String> {
@@ -180,7 +180,7 @@ fn record_usage(scope: Scope, session: &str, fold: OpencodeFold) {
     let Some(ledger) = scope.ledger else {
         return;
     };
-    let mut usage = OpencodeTurnUsage::new(scope.model);
+    let mut usage = OpencodeTurnUsage::new(&scope.model.to_string());
     fold.usage
         .into_iter()
         .for_each(|event| usage.observe(event));
@@ -306,7 +306,7 @@ pub(crate) fn verify(
     live: Option<&Path>,
     dir: &Path,
     checks: &Checks,
-    model: &str,
+    model: &OpencodeModel,
 ) -> Option<String> {
     let budget = Budget::new(live.is_some());
     let probe = version_probe(timed_output(
@@ -349,13 +349,14 @@ mod tests {
 
     #[test]
     fn session_body_carries_the_scope_model() {
+        let model: OpencodeModel = "anthropic/claude-haiku-5-5".parse().unwrap();
         let scope = Scope {
             dir: Path::new("/tmp/verify-dir"),
             ledger: None,
-            model: "anthropic/claude-haiku-5-5",
+            model: &model,
             budget: Budget::new(false),
         };
-        let body = session_json(scope, "verify", false).unwrap();
+        let body = session_json(scope, "verify", false);
         assert!(body.contains("claude-haiku-5-5"), "{body}");
     }
 

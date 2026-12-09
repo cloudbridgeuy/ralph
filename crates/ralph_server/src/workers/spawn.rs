@@ -19,10 +19,10 @@ use ralph_core::worker::{
     resolve_ticket, rollback_plan, rollback_report, spawn_base_sha, spawn_event, spawn_handoff,
     spawn_handoff_timeout, spawn_record_path, with_start_warning, worker_config_path,
     worker_mcp_args, worktree_add_args, wt_switch_args, Handoff, HandoffFiles, HarnessId,
-    OpencodeSpawn, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord, SpawnRequest, SpawnTarget,
-    TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId, WorkerMarkers, WorktreeBase,
-    WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND, CODEX_COMMAND,
-    CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS, HANDOFF_POLL, INBOX_DIR,
+    OpencodeModel, OpencodeSpawn, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord, SpawnRequest,
+    SpawnTarget, TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId, WorkerMarkers,
+    WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND,
+    CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS, HANDOFF_POLL, INBOX_DIR,
     OPENCODE_CONFIG_FILE,
 };
 use std::fs;
@@ -275,13 +275,16 @@ impl Workers {
                 ))
             }
             HarnessId::Opencode => {
-                let model =
-                    model.ok_or_else(|| io::Error::other("opencode model was not resolved"))?;
+                let model: OpencodeModel = model
+                    .ok_or_else(|| io::Error::other("opencode model was not resolved"))?
+                    .parse()
+                    .map_err(io::Error::other)?;
                 let worktree_arg = site.map(|site| site.worktree.as_path());
                 let mcp_args = worker_mcp_args(id, &inbox, worktree_arg);
-                let config = opencode_config(model, &self.exe, &mcp_args, &attachments);
+                let config =
+                    opencode_config(&model.to_string(), &self.exe, &mcp_args, &attachments);
                 fs::write(worktree.join(OPENCODE_CONFIG_FILE), config.to_string())?;
-                self.spawn_opencode(launch, model)?;
+                self.spawn_opencode(launch, &model)?;
                 Ok(format!(
                     "{started} It runs headless on the shared opencode server inside ralph chat."
                 ))
@@ -387,7 +390,7 @@ impl Workers {
         Ok(warning)
     }
 
-    fn spawn_opencode(&self, launch: &Launch, model: &str) -> io::Result<()> {
+    fn spawn_opencode(&self, launch: &Launch, model: &OpencodeModel) -> io::Result<()> {
         let id = launch.id;
         let files = HandoffFiles::opencode(&self.store_dir, id);
         let preflight = HandoffFiles::opencode_preflight(&self.store_dir, id);
@@ -398,7 +401,7 @@ impl Workers {
         let request = OpencodeSpawn {
             worktree: launch.worktree.to_path_buf(),
             inbox: self.store_dir.join(INBOX_DIR),
-            model: model.to_string(),
+            model: model.clone(),
             task: launch.task.to_string(),
             at: now_secs(),
             snapshots: launch.site.is_some(),

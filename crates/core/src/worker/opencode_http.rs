@@ -1,6 +1,9 @@
 use super::{BlockedContent, PermissionOption, WorkerEvent};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::fmt;
+use std::path::Path;
+use std::str::FromStr;
 
 mod handoff;
 mod server;
@@ -287,28 +290,80 @@ pub fn turn_result(newest_first: &[SessionMessage], active: bool) -> Option<Turn
     Some(TurnResult { end, text })
 }
 
-pub fn create_session_body(
-    session_id: &str,
-    directory: &str,
-    model: &str,
-) -> Result<Value, String> {
-    let (provider, id) = model
-        .split_once('/')
-        .filter(|(provider, id)| !provider.is_empty() && !id.is_empty())
-        .ok_or_else(|| format!("model must look like provider/id, got: {model}"))?;
-    Ok(json!({
-        "id": session_id,
-        "location": { "directory": directory },
-        "model": { "id": id, "providerID": provider },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionId(String);
+
+impl SessionId {
+    pub fn new(id: String) -> Self {
+        Self(id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct OpencodeModel {
+    provider: String,
+    id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadOpencodeModel(String);
+
+impl fmt::Display for BadOpencodeModel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "model must look like provider/id, got: {}", self.0)
+    }
+}
+
+impl std::error::Error for BadOpencodeModel {}
+
+impl FromStr for OpencodeModel {
+    type Err = BadOpencodeModel;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.split_once('/')
+            .filter(|(provider, id)| !provider.is_empty() && !id.is_empty())
+            .map(|(provider, id)| Self {
+                provider: provider.to_string(),
+                id: id.to_string(),
+            })
+            .ok_or_else(|| BadOpencodeModel(text.to_string()))
+    }
+}
+
+impl TryFrom<String> for OpencodeModel {
+    type Error = BadOpencodeModel;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<OpencodeModel> for String {
+    fn from(model: OpencodeModel) -> Self {
+        model.to_string()
+    }
+}
+
+impl fmt::Display for OpencodeModel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.provider, self.id)
+    }
+}
+
+pub fn create_session_body(session: &SessionId, directory: &Path, model: &OpencodeModel) -> Value {
+    json!({
+        "id": session.0,
+        "location": { "directory": directory.to_string_lossy() },
+        "model": { "id": model.id, "providerID": model.provider },
         "permissions": session_permissions(),
-    }))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::worker::match_option;
-    use std::path::Path;
 
     const SESSION: &str = "ses_ebb06fb5dffePK4O3B4WCKFy5g";
 

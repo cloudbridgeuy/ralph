@@ -1,4 +1,7 @@
-use super::{opencode_blocked_content, permission_decision, PermissionAsked, PermissionDecision};
+use super::{
+    opencode_blocked_content, permission_decision, OpencodeModel, PermissionAsked,
+    PermissionDecision,
+};
 use crate::worker::{
     close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff, MarkWrite,
     Notice, QueuedFacts, QueuedOwner, QueuedWorker, Scope,
@@ -23,7 +26,7 @@ pub const OPENCODE_INTERRUPT_RESULT_DIR: &str = "opencode-interrupt-result";
 pub struct OpencodeSpawn {
     pub worktree: PathBuf,
     pub inbox: PathBuf,
-    pub model: String,
+    pub model: OpencodeModel,
     pub task: String,
     pub at: u64,
     pub snapshots: bool,

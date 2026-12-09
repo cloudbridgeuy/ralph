@@ -158,14 +158,14 @@ impl OpencodeHost {
     fn create(&self, id: &str, request: &OpencodeSpawn) -> Result<(), String> {
         let api = self.start_server()?;
         let session_id = opencode_session_id(id);
-        let directory = request.worktree.to_string_lossy();
-        let body = create_session_body(&session_id, &directory, &request.model)?;
+        let session = ralph_core::worker::SessionId::new(session_id.clone());
+        let body = create_session_body(&session, &request.worktree, &request.model);
         api.post_retrying("/api/session", &body.to_string())?;
         let files = self.files(id);
         let record = OpencodeRecord {
             session_id: session_id.clone(),
             cwd: request.worktree.clone(),
-            model: request.model.clone(),
+            model: request.model.to_string(),
             inbox: request.inbox.clone(),
             scheduled: request.scheduled,
         };
@@ -197,7 +197,7 @@ impl OpencodeHost {
                 heartbeat,
                 state: HeadlessState::default(),
                 events: Events::default(),
-                usage: OpencodeTurnUsage::new(&request.model),
+                usage: OpencodeTurnUsage::new(&request.model.to_string()),
             },
         );
         if let Err(message) = post_prompt(&api, &session_id, &text) {
