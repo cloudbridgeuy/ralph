@@ -291,8 +291,10 @@ fn text_reasons(path: &str, raw: &str, selector: bool) -> Vec<String> {
 fn lang(path: &str) -> Lang {
     if path.ends_with(".js") || path.ends_with(".mjs") {
         Lang::Js
-    } else {
+    } else if path.ends_with(".css") {
         Lang::Css
+    } else {
+        Lang::Markup
     }
 }
 

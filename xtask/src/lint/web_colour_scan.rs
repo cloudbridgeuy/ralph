@@ -4,6 +4,7 @@ use super::web_colour::is_ident_char;
 pub(super) enum Lang {
     Css,
     Js,
+    Markup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +106,24 @@ fn regex_len(rest: &str) -> usize {
     rest.len()
 }
 
+fn embedded_region(rest: &str) -> Option<(usize, usize, Lang)> {
+    let (name, lang) = [("script", Lang::Js), ("style", Lang::Css)]
+        .into_iter()
+        .find(|(name, _)| {
+            rest.get(1..=name.len())
+                .is_some_and(|tag| rest.starts_with('<') && tag.eq_ignore_ascii_case(name))
+                && rest[1 + name.len()..]
+                    .starts_with(|c: char| c == '>' || c == '/' || c.is_whitespace())
+        })?;
+    let open = rest.find('>')? + 1;
+    let body = &rest[open..];
+    let len = body
+        .to_ascii_lowercase()
+        .find(&format!("</{name}"))
+        .unwrap_or(body.len());
+    Some((open, len, lang))
+}
+
 fn line_len(rest: &str) -> usize {
     rest.find('\n').unwrap_or(rest.len())
 }
@@ -174,9 +193,15 @@ impl<'a> Lexer<'a> {
     fn code(&mut self, c: char) {
         let rest = self.rest();
         let js = self.lang == Lang::Js;
+        let markup = self.lang == Lang::Markup;
         if c == '\\' {
             self.copy_escape();
-        } else if let Some(body) = rest.strip_prefix("/*") {
+        } else if let Some((open, len, lang)) = embedded_region(rest).filter(|_| markup) {
+            self.copy(open);
+            self.out
+                .push_str(&strip_comments(&rest[open..open + len], lang));
+            self.at += len;
+        } else if let Some(body) = rest.strip_prefix("/*").filter(|_| !markup) {
             let end = body.find("*/").map_or(rest.len(), |found| found + 4);
             self.out.push(' ');
             self.out.extend(rest[..end].chars().filter(|c| *c == '\n'));
@@ -196,6 +221,7 @@ impl<'a> Lexer<'a> {
 
     fn open(&mut self, c: char) {
         match (self.lang, c) {
+            (Lang::Markup, _) => {}
             (_, '"' | '\'') => self.mode = Mode::Quote(c),
             (Lang::Js, '`') => self.mode = Mode::Template,
             (Lang::Js, '{') => {
@@ -472,6 +498,30 @@ mod tests {
                 (1, "content: \"\\\"{\"", Terminator::Semicolon),
                 (1, "color: #fff", Terminator::CloseBrace),
             ]
+        );
+    }
+
+    #[test]
+    fn markup_lexes_script_as_js_and_style_as_css() {
+        assert_eq!(
+            strip_comments("<p>a/*b</p>\n<i>c*/</i>", Lang::Markup),
+            "<p>a/*b</p>\n<i>c*/</i>"
+        );
+        assert_eq!(
+            strip_comments("<script>x = /[/*]/; // c\n</script>", Lang::Markup),
+            "<script>x = /[/*]/;  \n</script>"
+        );
+        assert_eq!(
+            strip_comments("<STYLE media=\"x\">a /* c */ b</Style>/* d", Lang::Markup),
+            "<STYLE media=\"x\">a   b</Style>/* d"
+        );
+        assert_eq!(
+            strip_comments("<p>\"<script>URL(a) // c</script>", Lang::Markup),
+            "<p>\"<script>URL(a)  </script>"
+        );
+        assert_eq!(
+            strip_comments("<scripts>/* c */<script src=x></script>", Lang::Markup),
+            "<scripts>/* c */<script src=x></script>"
         );
     }
 
