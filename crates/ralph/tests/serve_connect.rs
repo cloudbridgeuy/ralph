@@ -567,6 +567,13 @@ fn a_merge_answered_yes_merges_the_thread() {
     assert!(fixture.merged(), "{}", dump(fixture.root()));
 }
 
+#[test]
+fn the_merge_question_over_connect_names_the_thread_and_its_id() {
+    let mut fixture = Fixture::start();
+    fixture.talk_in_a_thread();
+    fixture.client(&[("/thread merge auth", "merge auth (t1) into main?")]);
+}
+
 fn typed(thread: Option<&str>, line: &str) -> Value {
     json!({"type": "command", "thread": thread, "line": line, "width": 80})
 }
