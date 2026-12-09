@@ -756,7 +756,7 @@ fn the_screen_commands_over_connect_run_on_the_client() {
     let mut fixture = Fixture::start();
     fs::write(fixture.root().join("repo/note.md"), "VIEWED-TEXT").expect("note");
     let screen = fixture.client(&[
-        ("/help", "print this help; starts no turn"),
+        ("/help", "Topics: /help <command>"),
         ("/view note.md", "VIEWED-TEXT"),
         ("hello", REPLY),
         ("/rerender", REPLY),
