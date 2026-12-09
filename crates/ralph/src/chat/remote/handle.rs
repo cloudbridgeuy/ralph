@@ -156,7 +156,7 @@ fn handle_line(
     if let Route::Shell(line) = &route {
         return Ok(remote.run_shell(line));
     }
-    if let Route::Help | Route::View(_) | Route::Rerender(_) | Route::Diff(_) = &route {
+    if let Route::Help(_) | Route::View(_) | Route::Rerender(_) | Route::Diff(_) = &route {
         return local::run(remote, route);
     }
     match thread_request(&route, consent) {

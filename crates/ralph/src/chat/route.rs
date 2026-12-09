@@ -16,7 +16,7 @@ use crate::highlight::{Highlighter, ThemeConfig};
 use crate::markdown::{MarkdownTheme, Palette};
 use crate::render::{RenderContext, Viewport};
 use ralph_core::chat_answer::AnswerTarget;
-use ralph_core::chat_help::help_with_store;
+use ralph_core::chat_help::local_help;
 use ralph_core::chat_memory::{history_tool_of, CallSource, MemoryCall};
 use ralph_core::chat_stage::view::{view_lines, StageView};
 use ralph_core::chat_stage::{stage_text, StageCommand, STAGE_EMPTY_LINE, STAGE_USAGE};
@@ -333,7 +333,16 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
             });
             writeln!(out, "{}", message.unwrap_or_else(|error| error))?;
         }
-        Route::Help => write!(out, "{}", help_with_store((ctx.columns)(), ctx.store))?,
+        Route::Help(topic) => write!(
+            out,
+            "{}",
+            local_help(
+                topic.as_ref(),
+                (ctx.columns)(),
+                ctx.store,
+                &ralph_server::config::config_path(),
+            )
+        )?,
         Route::Config => config::print(ctx.config, out)?,
         Route::View(args) => view::run(&args, ctx.display, ctx.view_host),
         Route::Rerender(n) => rerender::run(&n, ctx.store, ctx.reply_display, ctx.resize),
@@ -749,7 +758,7 @@ mod tests {
                     width: 80,
                     line: "/help",
                 };
-                run_typed(Route::Help, &typed, &mut out, || {})
+                run_typed(Route::Help(None), &typed, &mut out, || {})
             },
         );
         assert_eq!(

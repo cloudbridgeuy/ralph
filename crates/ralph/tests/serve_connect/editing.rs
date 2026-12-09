@@ -146,7 +146,7 @@ fn tab_completes_a_hold_target_from_the_store() {
 fn a_sent_command_wears_the_sent_style() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.attach_as("xterm-256color");
-    fixture.enter(&pty, "/help", "print this help");
+    fixture.enter(&pty, "/help", "Topics: /help <command>");
     let raw = pty.output.lock().expect("output").clone();
     let raw = String::from_utf8_lossy(&raw).into_owned();
     assert!(raw.contains("\x1b[1;35m/help"), "{raw:?}");

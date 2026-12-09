@@ -427,7 +427,7 @@ fn a_read_only_command_runs_during_the_turn() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.held_turn("HOLDTURN");
     fixture.queue_line(&pty, "/workers", "No live workers.");
-    fixture.queue_line(&pty, "/help", "print this help");
+    fixture.queue_line(&pty, "/help", "Topics: /help <command>");
     fixture.release();
     fixture.enter(&pty, "last-zq", REPLY);
     assert_eq!(fixture.turn_count(), 2);

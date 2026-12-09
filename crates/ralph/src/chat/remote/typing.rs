@@ -113,7 +113,7 @@ impl Desk {
 
     fn at_once(&self, line: &str, thread: Option<ThreadRef>) -> Option<ClientMsg> {
         match route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new()) {
-            Route::Help => Some(ClientMsg::Store { thread }),
+            Route::Help(_) => Some(ClientMsg::Store { thread }),
             Route::Answer(Ok(args)) => Some(ClientMsg::Answer {
                 thread,
                 worker: args.worker,

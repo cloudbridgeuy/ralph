@@ -244,20 +244,24 @@ fn every_command_routes_locally_and_has_help() {
 }
 
 #[test]
-fn only_bare_help_routes_to_help() {
+fn help_routes_bare_or_a_known_topic_and_sends_the_rest() {
+    let route = |line| route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new());
+    assert_eq!(route("/help"), Route::Help(None));
+    assert_eq!(route("  /help  "), Route::Help(None));
     assert_eq!(
-        route_input("/help", 0, &EmptySubmit::Inbox, &BTreeSet::new()),
-        Route::Help
+        route("/help keys"),
+        Route::Help(Some(Topic::Section(Section::Keys)))
     );
     assert_eq!(
-        route_input("  /help  ", 0, &EmptySubmit::Inbox, &BTreeSet::new()),
-        Route::Help
+        route("/help /diff"),
+        Route::Help(Some(Topic::Section(Section::Command(Command::Diff))))
+    );
+    assert_eq!(
+        route("/help config chat"),
+        Route::Help(Some(Topic::Config(Some("chat".into()))))
     );
     for line in ["/help x", "/help me fix the build", "/helpfoo"] {
-        assert_eq!(
-            route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new()),
-            Route::Send(line.into())
-        );
+        assert_eq!(route(line), Route::Send(line.into()));
     }
 }
 
@@ -282,7 +286,7 @@ fn only_bare_config_routes_to_config() {
 #[test]
 fn no_line_exceeds_the_width() {
     for width in [80, 160] {
-        for line in help_text(width).lines() {
+        for line in help_text(width).lines().chain(overview_text(width).lines()) {
             assert!(line.width() <= width, "{width} columns: {line}");
         }
     }
@@ -291,7 +295,8 @@ fn no_line_exceeds_the_width() {
 #[test]
 fn wrapping_keeps_every_word() {
     let words = |width| {
-        help_text(width)
+        [help_text(width), overview_text(width)]
+            .concat()
             .split_whitespace()
             .map(str::to_string)
             .collect::<Vec<_>>()
@@ -513,7 +518,7 @@ fn config_help_selects_a_section_or_lists_them() {
 fn help_with_store_names_the_store_above_the_help() {
     let text = help_with_store(80, Path::new("/home/me/.ralph/chat"));
     assert!(text.starts_with("Store: /home/me/.ralph/chat\n\n"));
-    assert!(text.ends_with(&help_text(80)));
+    assert!(text.ends_with(&overview_text(80)));
 }
 
 #[test]
@@ -652,4 +657,159 @@ fn every_keyword_is_in_its_command_usage_rows() {
             assert!(rows.contains(&keyword), "{} {keyword}", command.name());
         }
     }
+}
+
+const GROUP_TITLES: [&str; 5] = [
+    "Talk to workers",
+    "Run and check work",
+    "Threads",
+    "Memory",
+    "Look and settings",
+];
+
+fn bare_help(width: usize) -> String {
+    help_with_store(width, Path::new("/s"))
+}
+
+fn entry_labels() -> Vec<&'static str> {
+    Command::ALL
+        .map(Command::name)
+        .into_iter()
+        .chain(["@<id> <text>"])
+        .collect()
+}
+
+fn row_lines(text: &str, label: &str) -> Vec<usize> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.strip_prefix(INDENT)
+                .is_some_and(|rest| rest.starts_with(&format!("{label} ")))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+#[test]
+fn help_with_a_known_topic_routes_locally() {
+    for line in [
+        "/help keys",
+        "/help /diff",
+        "/help DIFF",
+        "/help config chat",
+    ] {
+        let route = route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new());
+        assert!(!matches!(route, Route::Send(_)), "{line} goes to the model");
+    }
+}
+
+#[test]
+fn help_topic_answers_keys_cells_and_status() {
+    for (topic, want) in [
+        ("keys", "Ctrl-G"),
+        ("cells", "!!<command>"),
+        ("status", "ctx 62%"),
+    ] {
+        assert!(
+            help_topic(Some(topic)).is_ok_and(|text| text.contains(want)),
+            "{topic} lacks {want}"
+        );
+    }
+}
+
+#[test]
+fn unknown_help_topic_lists_keys_cells_status_images_and_config() {
+    let error = help_topic(Some("nope")).unwrap_err();
+    assert!(
+        error.contains("keys, cells, status, images, config"),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_help_tool_description_names_keys_cells_and_status() {
+    let tool = help_tool();
+    let description = tool["description"].as_str().unwrap_or_default();
+    for topic in ["`keys`", "`cells`", "`status`"] {
+        assert!(description.contains(topic), "{topic}: {description}");
+    }
+}
+
+#[test]
+fn bare_help_fits_in_forty_lines_at_eighty_columns() {
+    let lines = bare_help(80).lines().count();
+    assert!(lines <= 40, "{lines} lines");
+}
+
+#[test]
+fn bare_help_lists_every_command_exactly_once() {
+    let text = bare_help(80);
+    for label in entry_labels() {
+        assert_eq!(row_lines(&text, label).len(), 1, "{label}");
+    }
+}
+
+#[test]
+fn every_bare_help_row_is_one_line_with_an_example_at_eighty_columns() {
+    let text = bare_help(80);
+    let lines: Vec<&str> = text.lines().collect();
+    for label in entry_labels() {
+        for index in row_lines(&text, label) {
+            assert!(lines[index].contains("e.g. "), "{label} has no example");
+            let next = lines.get(index + 1).copied().unwrap_or_default();
+            assert!(!next.starts_with("   "), "{label} wraps: {next}");
+        }
+    }
+}
+
+#[test]
+fn bare_help_shows_the_groups_in_order_then_the_topics() {
+    let text = bare_help(80);
+    let lines: Vec<&str> = text.lines().collect();
+    let positions: Vec<Option<usize>> = GROUP_TITLES
+        .iter()
+        .map(|title| lines.iter().position(|line| line == title))
+        .collect();
+    assert!(positions.iter().all(Option::is_some), "{positions:?}");
+    assert!(positions.is_sorted(), "{positions:?}");
+    let last = lines.last().copied().unwrap_or_default();
+    assert!(
+        last.starts_with("Topics: ") || lines.iter().any(|line| line.starts_with("Topics: ")),
+        "no topic pointer"
+    );
+    assert!(text.contains("keys, cells, status, images, config"));
+}
+
+#[test]
+fn help_text_is_unchanged_for_the_model() {
+    let text = help_text(TOOL_WIDTH);
+    let titles = [
+        "Commands (ralph answers these itself)",
+        "Cells",
+        "Keys at the prompt",
+        "Keys with [chat] edit_mode = \"vi\"",
+        "Keys during a turn",
+        "Keys in the queue editor",
+        "Status bar, left to right",
+        "Mode block (first match wins)",
+        "Process cell: ",
+    ];
+    let lines: Vec<&str> = text.lines().collect();
+    let positions: Vec<Option<usize>> = titles
+        .iter()
+        .map(|title| lines.iter().position(|line| line.starts_with(title)))
+        .collect();
+    assert!(positions.iter().all(Option::is_some), "{positions:?}");
+    assert!(positions.is_sorted(), "{positions:?}");
+    assert_eq!(help_topic(None), Ok(text));
+}
+
+#[test]
+fn local_help_config_names_the_config_file_and_the_main_store() {
+    let store = Path::new("/home/me/.ralph/chat/threads/side");
+    let config = Path::new("/cfg/config.toml");
+    let text = local_help(Some(&Topic::Config(None)), 80, store, config);
+    assert!(text.starts_with("Store: /home/me/.ralph/chat\nConfig file: /cfg/config.toml"));
+    let unknown = local_help(Some(&Topic::Config(Some("nope".into()))), 80, store, config);
+    assert!(unknown.starts_with("Unknown config section 'nope'"));
 }

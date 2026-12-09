@@ -84,7 +84,7 @@ impl Command {
 
     pub fn args(self, line: &str) -> Option<&str> {
         let args = line.strip_prefix(self.name())?;
-        let takes_args = !matches!(self, Command::Help | Command::Config);
+        let takes_args = self != Command::Config;
         (args.is_empty() || takes_args && args.starts_with(char::is_whitespace)).then_some(args)
     }
 
@@ -674,7 +674,7 @@ fn keys(table: &[KeyHelp]) -> Vec<(String, String)> {
 }
 
 pub fn help_with_store(width: usize, store: &Path) -> String {
-    format!("{}\n\n{}", store_line(store), help_text(width))
+    format!("{}\n\n{}", store_line(store), overview_text(width))
 }
 
 fn store_line(store: &Path) -> String {
@@ -700,21 +700,29 @@ pub fn help_text(width: usize) -> String {
         commands,
         width,
     );
-    section(&mut out, "Cells", pairs(CELLS), width);
-    section(&mut out, "Keys at the prompt", keys(PROMPT_KEYS), width);
+    cells_sections(&mut out, width);
+    keys_sections(&mut out, width);
+    status_sections(&mut out, width);
+    out
+}
+
+fn cells_sections(out: &mut String, width: usize) {
+    section(out, "Cells", pairs(CELLS), width);
+}
+
+fn keys_sections(out: &mut String, width: usize) {
+    section(out, "Keys at the prompt", keys(PROMPT_KEYS), width);
     section(
-        &mut out,
+        out,
         "Keys with [chat] edit_mode = \"vi\"",
         keys(VI_KEYS),
         width,
     );
-    section(&mut out, "Keys during a turn", keys(TURN_KEYS), width);
-    section(
-        &mut out,
-        "Keys in the queue editor",
-        keys(QUEUE_KEYS),
-        width,
-    );
+    section(out, "Keys during a turn", keys(TURN_KEYS), width);
+    section(out, "Keys in the queue editor", keys(QUEUE_KEYS), width);
+}
+
+fn status_sections(out: &mut String, width: usize) {
     let segments = SEGMENTS
         .iter()
         .map(|kind| {
@@ -722,12 +730,12 @@ pub fn help_text(width: usize) -> String {
             (name.to_string(), text.to_string())
         })
         .collect();
-    section(&mut out, "Status bar, left to right", segments, width);
+    section(out, "Status bar, left to right", segments, width);
     let modes = MODES
         .iter()
         .map(|mode| (mode.label().to_string(), mode_help(*mode).to_string()))
         .collect();
-    section(&mut out, "Mode block (first match wins)", modes, width);
+    section(out, "Mode block (first match wins)", modes, width);
     let mut process = process_parts();
     process.extend(RESETS.iter().map(|reason| {
         (
@@ -740,12 +748,11 @@ pub fn help_text(width: usize) -> String {
         .next()
         .unwrap_or_default();
     section(
-        &mut out,
+        out,
         &format!("Process cell: {example} (shorter forms drop parts)"),
         process,
         width,
     );
-    out
 }
 
 const TOOL_WIDTH: usize = 1000;
@@ -863,11 +870,11 @@ pub fn config_help(
 pub fn help_tool() -> Value {
     json!({
         "name": "help",
-        "description": format!("ralph chat's own /help: its commands, cells, keys and status bar legend. Call it when the user asks how ralph itself works, then answer from its text. Without topic it returns the full help; topic returns one command's section: {}. Topic `config` explains ralph's settings file (path, precedence, sections); `config <section>` returns one section such as `config chat`. Topic `images` explains how a reply shows an image.", topic_list()),
+        "description": format!("ralph chat's own /help: its commands, cells, keys and status bar legend. Call it when the user asks how ralph itself works, then answer from its text. Without topic it returns the full help; topic returns one command's section: {}. Topic `config` explains ralph's settings file (path, precedence, sections); `config <section>` returns one section such as `config chat`. Topic `images` explains how a reply shows an image. Topics `keys`, `cells` and `status` return the key tables, the cell shorthands and the status bar legend.", topic_list()),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "topic": {"type": "string", "description": "A command name such as diff or /diff, `images`, `config`, or `config <section>`. Omit it for the full help."}
+                "topic": {"type": "string", "description": "A command name such as diff or /diff, `keys`, `cells`, `status`, `images`, `config`, or `config <section>`. Omit it for the full help."}
             }
         }
     })
@@ -877,30 +884,22 @@ pub fn help_topic(topic: Option<&str>) -> Result<String, String> {
     let Some(topic) = topic.map(str::trim).filter(|topic| !topic.is_empty()) else {
         return Ok(help_text(TOOL_WIDTH));
     };
-    let wanted = topic.strip_prefix('/').unwrap_or(topic);
-    if wanted.eq_ignore_ascii_case("images") {
-        return Ok(IMAGES_HELP.to_string());
-    }
-    let command = Command::ALL
-        .into_iter()
-        .find(|command| topic_name(*command).eq_ignore_ascii_case(wanted))
-        .ok_or_else(|| {
-            format!(
-                "Unknown help topic '{topic}'. Topics: {}, images, config, config <section>.",
-                topic_list()
-            )
-        })?;
-    let mut out = String::new();
-    section(&mut out, command.name(), pairs(command.usage()), TOOL_WIDTH);
-    let name = topic_name(command);
-    if config_sections(CONFIG_DOC)
-        .iter()
-        .any(|(section, _)| section == name)
-    {
-        out.push_str(&format!("Settings: help topic \"config {name}\"\n"));
-    }
-    Ok(out)
+    let section = Section::parse(topic).ok_or_else(|| {
+        format!(
+            "Unknown help topic '{topic}'. Topics: {}, {}, config <section>.",
+            topic_list(),
+            TOPIC_NAMES.join(", ")
+        )
+    })?;
+    Ok(section_text(section, TOOL_WIDTH))
 }
+
+mod overview;
+mod topic;
+
+pub use overview::{overview_text, Brief, Entry, Group};
+use topic::section_text;
+pub use topic::{local_help, topic_names, Section, Topic, TOPIC_NAMES};
 
 #[cfg(test)]
 mod tests;

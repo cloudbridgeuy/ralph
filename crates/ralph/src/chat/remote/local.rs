@@ -6,7 +6,7 @@ use crate::chat::{agent_style, reply_style, rerender, rex_block, view};
 use crate::highlight::{Highlighter, ThemeConfig};
 use crate::markdown::MarkdownTheme;
 use crate::render::RenderContext;
-use ralph_core::chat_help::help_with_store;
+use ralph_core::chat_help::local_help;
 use ralph_core::chat_status::Route;
 use ralph_core::chat_view::{resolve_view_target, view_host, ViewHost};
 use ralph_core::diff_command::{DiffArgs, UNCLOSED_DIFF_QUOTE};
@@ -93,7 +93,15 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
     let changes = &remote.config.changes;
     let store = store.as_path();
     match route {
-        Route::Help => print!("{}", help_with_store(screen_columns(), store)),
+        Route::Help(topic) => print!(
+            "{}",
+            local_help(
+                topic.as_ref(),
+                screen_columns(),
+                store,
+                &ralph_server::config::config_path(),
+            )
+        ),
         Route::View(args) => paint(remote, Role::Agent, Some(store), |display| {
             view::run(&args, display, host(remote, store).as_ref());
         }),
