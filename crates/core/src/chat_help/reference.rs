@@ -57,6 +57,11 @@ mod tests {
     }
 
     #[test]
+    fn slash_commands_page_shows_the_bare_help_screen() {
+        assert!(reference_text().contains(&super::super::overview_text(80)));
+    }
+
+    #[test]
     fn slash_commands_page_matches_the_help_table() {
         assert_eq!(PAGE, reference_text());
     }

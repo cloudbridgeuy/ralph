@@ -78,3 +78,15 @@ fn the_hidden_drift_flags_come_as_a_pair_and_never_with_live() {
         "--live", "--drift", "0.170.0", "--inbox", "/s/inbox"
     ]));
 }
+
+const CLI_REFERENCE: &str = include_str!("../../../docs/cli-reference.md");
+
+#[test]
+fn cli_reference_help_capture_matches_the_clap_long_help() {
+    use clap::CommandFactory;
+    let help = crate::cli::Cli::command().render_long_help().to_string();
+    assert_eq!(
+        ralph_core::docs_capture::block(CLI_REFERENCE, "ralph-help"),
+        Some(help.trim_end())
+    );
+}

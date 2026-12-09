@@ -69,6 +69,7 @@ pub mod cursor_leftovers;
 pub mod cursor_mcp_auth;
 pub mod diff_command;
 pub mod directive;
+pub mod docs_capture;
 pub mod file_link;
 pub mod inbox;
 pub mod inbox_alert;
