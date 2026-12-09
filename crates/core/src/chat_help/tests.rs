@@ -286,7 +286,7 @@ fn only_bare_config_routes_to_config() {
 #[test]
 fn no_line_exceeds_the_width() {
     for width in [80, 160] {
-        for line in help_text(width).lines() {
+        for line in help_text(width).lines().chain(overview_text(width).lines()) {
             assert!(line.width() <= width, "{width} columns: {line}");
         }
     }
@@ -295,7 +295,8 @@ fn no_line_exceeds_the_width() {
 #[test]
 fn wrapping_keeps_every_word() {
     let words = |width| {
-        help_text(width)
+        [help_text(width), overview_text(width)]
+            .concat()
             .split_whitespace()
             .map(str::to_string)
             .collect::<Vec<_>>()
@@ -517,7 +518,7 @@ fn config_help_selects_a_section_or_lists_them() {
 fn help_with_store_names_the_store_above_the_help() {
     let text = help_with_store(80, Path::new("/home/me/.ralph/chat"));
     assert!(text.starts_with("Store: /home/me/.ralph/chat\n\n"));
-    assert!(text.ends_with(&help_text(80)));
+    assert!(text.ends_with(&overview_text(80)));
 }
 
 #[test]

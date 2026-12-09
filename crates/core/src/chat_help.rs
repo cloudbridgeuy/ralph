@@ -674,7 +674,7 @@ fn keys(table: &[KeyHelp]) -> Vec<(String, String)> {
 }
 
 pub fn help_with_store(width: usize, store: &Path) -> String {
-    format!("{}\n\n{}", store_line(store), help_text(width))
+    format!("{}\n\n{}", store_line(store), overview_text(width))
 }
 
 fn store_line(store: &Path) -> String {
@@ -894,8 +894,10 @@ pub fn help_topic(topic: Option<&str>) -> Result<String, String> {
     Ok(section_text(section, TOOL_WIDTH))
 }
 
+mod overview;
 mod topic;
 
+pub use overview::{overview_text, Brief, Entry, Group};
 use topic::section_text;
 pub use topic::{local_help, topic_names, Section, Topic, TOPIC_NAMES};
 
