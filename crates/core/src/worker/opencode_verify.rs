@@ -2,7 +2,7 @@ use super::{
     create_session_body, decode_opencode_usage, opencode_blocked_content, parse_event,
     parse_interrupted, session_permissions, session_update, turn_result, turn_stop, ApiData,
     CheckResult, OpencodeModel, OpencodeUsageEvent, PermissionDecision, SessionId, SessionMessage,
-    SessionUpdate, TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
+    SessionRules, SessionUpdate, TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -140,7 +140,7 @@ pub fn opencode_probed_version(probe: &VersionProbe) -> Result<String, String> {
 }
 
 pub fn verify_session_permissions() -> Value {
-    let mut rules = session_permissions();
+    let mut rules = session_permissions(SessionRules::Attended);
     if let Some(list) = rules.as_array_mut() {
         list.push(json!({ "action": "shell", "resource": "*", "effect": "ask" }));
     }
@@ -153,7 +153,7 @@ pub fn verify_session_body(
     model: &OpencodeModel,
     ask: bool,
 ) -> Value {
-    let mut body = create_session_body(session, directory, model);
+    let mut body = create_session_body(session, directory, model, SessionRules::Attended);
     if ask {
         body["permissions"] = verify_session_permissions();
     }

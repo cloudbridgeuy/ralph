@@ -2,9 +2,10 @@ use super::{
     opencode_blocked_content, permission_decision, OpencodeModel, PermissionAsked,
     PermissionDecision,
 };
+use crate::chat::MCPTOOLS_SERVER;
 use crate::worker::{
     close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff, MarkWrite,
-    Notice, QueuedFacts, QueuedOwner, QueuedWorker, Scope,
+    Notice, QueuedFacts, QueuedOwner, QueuedWorker, Scope, GUARDED_COMMANDS, GUARDED_PROGRAMS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,6 +22,13 @@ pub const OPENCODE_ANSWER_DIR: &str = "opencode-answer";
 pub const OPENCODE_PROMPT_DIR: &str = "opencode-prompt";
 pub const OPENCODE_INTERRUPT_DIR: &str = "opencode-interrupt";
 pub const OPENCODE_INTERRUPT_RESULT_DIR: &str = "opencode-interrupt-result";
+const MCPTOOLS_ESCAPE_TOOLS: [&str; 2] = ["execute", "call_tool"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionRules {
+    Attended,
+    Unattended,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpencodeSpawn {
@@ -41,6 +49,14 @@ impl OpencodeSpawn {
 
     pub fn render(&self) -> String {
         json!(self).to_string()
+    }
+
+    pub fn session_rules(&self) -> SessionRules {
+        if self.scheduled {
+            SessionRules::Unattended
+        } else {
+            SessionRules::Attended
+        }
     }
 }
 
@@ -127,11 +143,32 @@ pub fn stale_server_group(record: &ServerRecord, server_start_now: Option<&str>)
     (server_start_now == Some(start)).then_some(pid)
 }
 
-pub fn session_permissions() -> Value {
-    json!([
-        { "action": "*", "resource": "*", "effect": "allow" },
-        { "action": "question", "resource": "*", "effect": "deny" },
-    ])
+pub fn session_permissions(rules: SessionRules) -> Value {
+    let mut permissions = vec![rule("*", "*", "allow"), rule("question", "*", "deny")];
+    if rules == SessionRules::Unattended {
+        permissions.extend(unattended_asks());
+    }
+    Value::Array(permissions)
+}
+
+fn rule(action: &str, resource: &str, effect: &str) -> Value {
+    json!({ "action": action, "resource": resource, "effect": effect })
+}
+
+fn unattended_asks() -> impl Iterator<Item = Value> {
+    let commands = GUARDED_COMMANDS.map(|[program, command]| format!("{program} {command} *"));
+    let programs = GUARDED_PROGRAMS.map(|program| format!("{program} *"));
+    let shell = commands
+        .into_iter()
+        .chain(programs)
+        .map(|command| rule("shell", &command, "ask"));
+    let mcptools = MCPTOOLS_ESCAPE_TOOLS.map(|tool| format!("{MCPTOOLS_SERVER}_{tool}"));
+    ["external_directory", "subagent"]
+        .map(String::from)
+        .into_iter()
+        .chain(mcptools)
+        .map(|action| rule(&action, "*", "ask"))
+        .chain(shell)
 }
 
 pub fn permission_reply_path(session_id: &str, request_id: &str) -> String {
@@ -217,8 +254,7 @@ pub fn transient_request_error(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::MCPTOOLS_SERVER;
-    use crate::worker::{queued_disposition, Queued, GUARDED_COMMANDS, GUARDED_PROGRAMS};
+    use crate::worker::{queued_disposition, Queued};
 
     #[test]
     fn an_orphan_mark_keeps_a_posted_mark() {

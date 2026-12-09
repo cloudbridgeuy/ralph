@@ -159,7 +159,12 @@ impl OpencodeHost {
         let api = self.start_server()?;
         let session_id = opencode_session_id(id);
         let session = ralph_core::worker::SessionId::new(session_id.clone());
-        let body = create_session_body(&session, &request.worktree, &request.model);
+        let body = create_session_body(
+            &session,
+            &request.worktree,
+            &request.model,
+            request.session_rules(),
+        );
         api.post_retrying("/api/session", &body.to_string())?;
         let files = self.files(id);
         let record = OpencodeRecord {
