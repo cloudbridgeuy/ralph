@@ -174,7 +174,9 @@ impl<'a> Lexer<'a> {
     fn code(&mut self, c: char) {
         let rest = self.rest();
         let js = self.lang == Lang::Js;
-        if let Some(body) = rest.strip_prefix("/*") {
+        if c == '\\' {
+            self.copy_escape();
+        } else if let Some(body) = rest.strip_prefix("/*") {
             let end = body.find("*/").map_or(rest.len(), |found| found + 4);
             self.out.push(' ');
             self.out.extend(rest[..end].chars().filter(|c| *c == '\n'));
@@ -236,7 +238,7 @@ impl<'a> Lexer<'a> {
     fn url(&mut self) {
         match url_end(&self.rest()[4..]) {
             Some(len) => self.at += 4 + len,
-            None => self.copy(4),
+            None => self.copy(line_len(self.rest())),
         }
     }
 }
@@ -290,8 +292,14 @@ pub(super) fn statements(text: &str) -> Vec<Statement<'_>> {
     let mut found = Vec::new();
     let mut quote: Option<char> = None;
     let mut start = 0;
+    let mut escaped = false;
     for (at, c) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
         match (quote, c) {
+            (_, '\\') => escaped = true,
             (Some(_), '\n') => quote = None,
             (Some(open), c) if c == open => quote = None,
             (Some(_), _) => {}
@@ -312,12 +320,25 @@ pub(super) fn statements(text: &str) -> Vec<Statement<'_>> {
     found
 }
 
+fn closing_quote(body: &str, quote: char) -> Option<usize> {
+    let mut escaped = false;
+    for (at, c) in body.char_indices().skip(1) {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            _ if c == quote => return Some(at),
+            _ => {}
+        }
+    }
+    None
+}
+
 fn url_end(rest: &str) -> Option<usize> {
-    let line = &rest[..rest.find('\n').unwrap_or(rest.len())];
+    let line = &rest[..line_len(rest)];
     let body = line.trim_start();
     let skipped = line.len() - body.len();
     let search_from = match body.chars().next().filter(|c| *c == '"' || *c == '\'') {
-        Some(quote) => skipped + body[1..].find(quote)? + 2,
+        Some(quote) => skipped + closing_quote(body, quote)? + 1,
         None => 0,
     };
     line[search_from..].find(')').map(|at| search_from + at + 1)
@@ -413,6 +434,44 @@ mod tests {
         assert_eq!(
             strip_comments("u = URL(\"#fff\"); // c", Lang::Js),
             "u = URL(\"#fff\");  "
+        );
+    }
+
+    #[test]
+    fn a_backslash_escapes_the_next_character_outside_strings_too() {
+        assert_eq!(
+            strip_comments(".a\\\" { content: \"/*\"; color: #fff }", Lang::Css),
+            ".a\\\" { content: \"/*\"; color: #fff }"
+        );
+        assert_eq!(strip_comments("a\\/* b */c", Lang::Css), "a\\/* b */c");
+    }
+
+    #[test]
+    fn a_quoted_url_skips_escaped_quotes() {
+        assert_eq!(
+            strip_comments("url(\"a\\\")/*\"); color: #fff;", Lang::Css),
+            "; color: #fff;"
+        );
+        assert_eq!(strip_comments("url('a\\'b') c", Lang::Css), " c");
+    }
+
+    #[test]
+    fn an_unclosed_url_keeps_the_rest_of_its_line_raw() {
+        assert_eq!(
+            strip_comments("a: url(a/*\n color:#fff; */", Lang::Css),
+            "a: url(a/*\n color:#fff; */"
+        );
+    }
+
+    #[test]
+    fn statements_skip_escaped_quotes() {
+        assert_eq!(
+            statement_parts(".x { content: \"\\\"{\"; color: #fff }"),
+            vec![
+                (1, ".x", Terminator::OpenBrace),
+                (1, "content: \"\\\"{\"", Terminator::Semicolon),
+                (1, "color: #fff", Terminator::CloseBrace),
+            ]
         );
     }
 
