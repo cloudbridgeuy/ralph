@@ -15,6 +15,43 @@ The command is optional: bare `ralph` runs `ralph chat`.
 | `-V`, `--version` | Print version information (see [version scheme](guide/release-process.md#version-scheme)) |
 | `-h`, `--help` | Print help (`-h` shows a summary) |
 
+`ralph --help` prints:
+
+<!-- capture: ralph-help -->
+```text
+Chat with Claude from the terminal: persistent memory, background workers, rich rendering.
+
+Bare `ralph` runs `ralph chat`: one long-running chat whose memory is a compressed tree of summaries, kept small by a background nap pass. From chat, Claude can start workers (claude, cursor, codex or opencode), each in its own git worktree, and watch long-running commands. Their reports land in the chat inbox.
+
+`ralph ask` sends one prompt and stores only a usage row. `ralph thread` manages side chats, `ralph wire` records harness traffic, `ralph worker verify` checks a worker agent, and `ralph upgrade` installs the latest release.
+
+Usage: ralph [COMMAND]
+
+Commands:
+  themes    List available syntax highlighting themes
+  licenses  Print the licence notices of the bundled syntax grammars
+  ask       Send a single-shot prompt to the LLM and display the response
+  chat      Chat with a persistent, compressed memory
+  wire      Record the wire traffic of an LLM harness through a local proxy.
+  web       Serve the local web API on 127.0.0.1 behind a per-run token.
+  thread    Manage chat threads: ls, drop, merge, park, revive, pull.
+  inbox     Deliver a report from an outside program to a chat inbox.
+  config    Inspect ralph's config file.
+  worker    Check a worker agent against ralph's local spec.
+  upgrade   Install the latest ralph release from GitHub.
+  usage     Report what ralph spent: daily, by kind, store, harness, model, ticket or run, and cache hits.
+  view      Show a markdown file with chat rendering, in a pager.
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+```
+<!-- /capture -->
+
 ## Commands
 
 | Command | Description |

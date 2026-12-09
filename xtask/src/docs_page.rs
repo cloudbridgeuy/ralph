@@ -1,10 +1,12 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use ralph_core::docs_capture::{splice, wire_ls_capture};
 
 const SLASH_COMMANDS_PAGE: &str = "docs/slash-commands.md";
 const WIRE_GUIDE: &str = "docs/guide/ralph-wire.md";
+const CLI_REFERENCE: &str = "docs/cli-reference.md";
 const SAMPLE_CALLS: &str = "docs/examples/wire/calls.jsonl";
 
 #[derive(Debug, clap::Parser)]
@@ -29,8 +31,19 @@ fn splice_page(path: &Path, name: &str, body: &str) -> Result<(), Box<dyn Error>
     Ok(write(path, &page)?)
 }
 
+fn ralph_help() -> Result<String, Box<dyn Error>> {
+    let output = Command::new("cargo")
+        .args(["run", "--quiet", "--package", "ralph", "--", "--help"])
+        .output()?;
+    if !output.status.success() {
+        return Err(format!("ralph --help failed: {}", output.status).into());
+    }
+    Ok(String::from_utf8(output.stdout)?.trim_end().to_string())
+}
+
 pub fn run(command: DocsCommand) -> Result<(), Box<dyn Error>> {
     write(&command.out, &ralph_core::chat_help::reference_text())?;
     let calls = read(Path::new(SAMPLE_CALLS))?;
-    splice_page(Path::new(WIRE_GUIDE), "wire-ls", &wire_ls_capture(&calls)?)
+    splice_page(Path::new(WIRE_GUIDE), "wire-ls", &wire_ls_capture(&calls)?)?;
+    splice_page(Path::new(CLI_REFERENCE), "ralph-help", &ralph_help()?)
 }
