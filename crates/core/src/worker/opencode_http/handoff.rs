@@ -217,7 +217,8 @@ pub fn transient_request_error(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::{queued_disposition, Queued};
+    use crate::chat::MCPTOOLS_SERVER;
+    use crate::worker::{queued_disposition, Queued, GUARDED_COMMANDS, GUARDED_PROGRAMS};
 
     #[test]
     fn an_orphan_mark_keeps_a_posted_mark() {
@@ -423,13 +424,155 @@ mod tests {
 
     #[test]
     fn permissions_allow_everything_then_deny_questions_last() {
-        let rules = session_permissions();
+        let rules = session_permissions(SessionRules::Attended);
         let rules = rules.as_array().unwrap();
         assert_eq!(rules.len(), 2);
         assert_eq!(rules[0]["action"], "*");
         assert_eq!(rules[0]["effect"], "allow");
         assert_eq!(rules[1]["action"], "question");
         assert_eq!(rules[1]["effect"], "deny");
+    }
+
+    fn glob(pattern: &str, text: &str) -> bool {
+        if pattern.strip_suffix(" *") == Some(text) {
+            return true;
+        }
+        let parts: Vec<&str> = pattern.split('*').collect();
+        let [first, middle @ .., last] = parts.as_slice() else {
+            return pattern == text;
+        };
+        let Some(mut rest) = text.strip_prefix(first) else {
+            return false;
+        };
+        for part in middle {
+            let Some(at) = rest.find(part) else {
+                return false;
+            };
+            rest = &rest[at + part.len()..];
+        }
+        rest.ends_with(last)
+    }
+
+    fn effect(rules: SessionRules, action: &str, resource: &str) -> String {
+        let rules = session_permissions(rules);
+        rules
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|rule| {
+                glob(rule["action"].as_str().unwrap(), action)
+                    && glob(rule["resource"].as_str().unwrap(), resource)
+            })
+            .map_or("ask", |rule| rule["effect"].as_str().unwrap())
+            .to_string()
+    }
+
+    #[test]
+    fn unattended_session_asks_before_leaving_the_worktree() {
+        assert_eq!(
+            effect(SessionRules::Unattended, "external_directory", "/tmp/x"),
+            "ask"
+        );
+    }
+
+    #[test]
+    fn unattended_session_asks_before_guarded_commands() {
+        for [program, command] in GUARDED_COMMANDS {
+            let bare = format!("{program} {command}");
+            let full = format!("{program} {command} origin main");
+            assert_eq!(
+                effect(SessionRules::Unattended, "shell", &bare),
+                "ask",
+                "{bare}"
+            );
+            assert_eq!(
+                effect(SessionRules::Unattended, "shell", &full),
+                "ask",
+                "{full}"
+            );
+        }
+    }
+
+    #[test]
+    fn unattended_session_asks_before_the_mcptools_shell_command() {
+        for program in GUARDED_PROGRAMS {
+            let call = format!("{program} linear issue get X");
+            assert_eq!(
+                effect(SessionRules::Unattended, "shell", &call),
+                "ask",
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
+    fn unattended_session_asks_before_a_subagent() {
+        assert_eq!(
+            effect(SessionRules::Unattended, "subagent", "general"),
+            "ask"
+        );
+    }
+
+    #[test]
+    fn unattended_session_asks_before_mcptools_execute_and_call_tool() {
+        for tool in ["execute", "call_tool"] {
+            let action = format!("{MCPTOOLS_SERVER}_{tool}");
+            assert_eq!(
+                effect(SessionRules::Unattended, &action, "*"),
+                "ask",
+                "{action}"
+            );
+        }
+        assert_eq!(
+            effect(SessionRules::Unattended, "servers_execute", "*"),
+            "allow"
+        );
+    }
+
+    #[test]
+    fn unattended_session_still_allows_work_in_the_worktree() {
+        for (action, resource) in [
+            ("edit", "src/lib.rs"),
+            ("read", "src/lib.rs"),
+            ("shell", "cargo test"),
+            ("shell", "git commit -m x"),
+            ("shell", "gh issue view 1"),
+            ("ralph-worker_report", "*"),
+        ] {
+            assert_eq!(
+                effect(SessionRules::Unattended, action, resource),
+                "allow",
+                "{action} {resource}"
+            );
+        }
+        assert_eq!(effect(SessionRules::Unattended, "question", "*"), "deny");
+    }
+
+    #[test]
+    fn attended_session_rules_are_unchanged() {
+        assert_eq!(
+            session_permissions(SessionRules::Attended),
+            json!([
+                { "action": "*", "resource": "*", "effect": "allow" },
+                { "action": "question", "resource": "*", "effect": "deny" },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_scheduled_spawn_gets_unattended_rules() {
+        let mut request = OpencodeSpawn {
+            worktree: PathBuf::from("/w"),
+            inbox: PathBuf::from("/i"),
+            model: "a/m".parse().unwrap(),
+            task: "t".to_string(),
+            at: 7,
+            snapshots: false,
+            scheduled: true,
+        };
+        assert_eq!(request.session_rules(), SessionRules::Unattended);
+        request.scheduled = false;
+        assert_eq!(request.session_rules(), SessionRules::Attended);
     }
 
     fn asked() -> PermissionAsked {
