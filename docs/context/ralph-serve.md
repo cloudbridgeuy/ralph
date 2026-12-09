@@ -1,6 +1,6 @@
 # ralph serve Command (experimental, hidden)
 
-User manual: [docs/guide/ralph-serve.md](../guide/ralph-serve.md).
+Spec: [docs/contributing/ralph-serve.md](../contributing/ralph-serve.md).
 
 ## Socket
 

@@ -4,8 +4,6 @@ use std::path::Path;
 
 const INDEX_PATH: &str = "CLAUDE.md";
 const CONTEXT_DOCS: &str = "docs/context/*.md";
-// Not linked from CLAUDE.md yet; a later docs batch moves or links it.
-const UNINDEXED_ALLOWED: &[&str] = &["docs/context/worker-leftovers.md"];
 const SOURCES: &[&str] = &["crates", "xtask", ":(exclude)xtask/src/lint/docs.rs"];
 const PATH_ROOTS: &[&str] = &["crates/", "xtask/", "docs/"];
 const EXTERNAL_NAMES: &[&str] = &[
@@ -176,8 +174,7 @@ pub async fn run_doc_checks(global: &crate::Global) -> super::error::Result<bool
     let context = tracked_files(&[CONTEXT_DOCS]).await?;
     let index = std::fs::read_to_string(INDEX_PATH)?;
     let context_paths: Vec<&str> = context.iter().map(String::as_str).collect();
-    let mut unindexed = find_unindexed_docs(&index, &context_paths);
-    unindexed.retain(|doc| !UNINDEXED_ALLOWED.contains(&doc.as_str()));
+    let unindexed = find_unindexed_docs(&index, &context_paths);
 
     let mut sources = Vec::new();
     for path in tracked_files(SOURCES).await? {

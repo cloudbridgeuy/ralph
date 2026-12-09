@@ -4,7 +4,7 @@ Install: `cargo install --locked --path crates/ralph --root ~/.local --force`
 
 ## What ralph Is
 
-ralph wraps `claude -p` with rich terminal rendering. Commands: [user guide](docs/guide/README.md) and [CLI reference](docs/cli-reference.md).
+ralph wraps `claude -p` with rich terminal rendering. Commands: [user guide](docs/SUMMARY.md) and [CLI reference](docs/cli-reference.md).
 
 ## Rules
 
@@ -35,4 +35,4 @@ ralph wraps `claude -p` with rich terminal rendering. Commands: [user guide](doc
 | **ralph** | Main binary crate, the CLI application |
 | **nap** | Background summary pass that compresses the chat memory tree |
 | **harness** | The agent CLI a chat or worker runs on: claude, agy, ... |
-| **slot** | One harness's `ChatBackend` impl that plugs into the shared chat seam ([details](docs/guide/ralph-chat.md#harness-slots)) |
+| **slot** | One harness's `ChatBackend` impl that plugs into the shared chat seam ([details](docs/contributing/ralph-chat.md#harness-slots)) |

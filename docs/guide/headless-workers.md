@@ -2,7 +2,7 @@
 
 Agent notes: [docs/context/headless-workers.md](../context/headless-workers.md).
 
-Worker hosting and chat-owned lifetimes are separate from the selected agent. For spawn, reply, reporting and close behavior, see [ralph chat](../guide/ralph-chat.md#mcp-tools); for home-directory cleanup, see [Worker leftovers](worker-leftovers.md).
+Worker hosting and chat-owned lifetimes are separate from the selected agent. For spawn, reply, reporting and close behavior, see [ralph chat](../contributing/ralph-chat.md#mcp-tools); for home-directory cleanup, see [Worker leftovers](../context/worker-leftovers.md).
 
 ## HarnessId and compatibility
 

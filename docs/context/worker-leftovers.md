@@ -1,6 +1,6 @@
 # Worker leftovers
 
-User manual: [docs/guide/worker-leftovers.md](../guide/worker-leftovers.md).
+A running list of things workers and smoke tests leave behind outside the repo, and what close cleans up. Workers append what they leave. Nobody deletes entries by hand.
 
 ## Cleanup by worker kind
 
@@ -16,6 +16,16 @@ User manual: [docs/guide/worker-leftovers.md](../guide/worker-leftovers.md).
 
 A cursor nap, tag or merge-digest pass runs `agent -p` in its own temp workspace. `CursorPassLeftovers` (`crates/ralph_server/src/cursor_sweep.rs`) claims, before the pass starts, the `~/.cursor/projects` entries of that workspace and its `~/.cursor/chats/<md5 of the real path>` folder, and only the ones that do not exist yet. When the pass ends (success, failure or timeout) and before the temp workspace goes, it stops the `worker-server` that holds a `worker.sock` in a claimed project entry, then removes the claimed folders. Cursor names the project entry after the `--workspace` path as given (`/var/folders/...`) but the chats folder after the real path (`/private/var/folders/...`), so ralph checks the project entries of both spellings. The server is found from its open socket, so it is stopped even when its project folder is already gone. A cleanup failure warns and does not fail the pass.
 
-See [ralph chat](../guide/ralph-chat.md#mcp-tools) for close steps and safety checks, and [Headless workers](headless-workers.md) for hosting kinds, compatibility and chat-owned host shutdown.
+See [ralph chat](../contributing/ralph-chat.md#mcp-tools) for close steps and safety checks, and [Headless workers](headless-workers.md) for hosting kinds, compatibility and chat-owned host shutdown.
 
 Ralph reads these transcripts only to write worker usage rows (GUZ-1258, `worker_usage::record_session`), never to clean up: a `Claude` worker reads `<claude dir>/projects/<mangled path>/<session_id>.jsonl` at each turn end, at claude exit and at close, before close removes the folder (see [Headless workers](headless-workers.md)).
+
+## Leftover kinds
+
+1. Trust entries in `~/.claude.json` for paths that no longer exist.
+2. Transcript folders in `~/.claude/projects/<path>`, where every character of the path that is not an ASCII letter or digit becomes `-`.
+
+## Known leftovers
+
+- 14 `/tmp` trust entries and 81 transcript folders from earlier closed workers and smoke tests (not itemized).
+- From the GUZ-508 smoke test: trust entry `/private/tmp/guz508smoke.VvrX/repo` and folder `~/.claude/projects/-private-tmp-guz508smoke-VvrX-repo/`.
