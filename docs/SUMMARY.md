@@ -2,6 +2,8 @@
 
 [Introduction](introduction.md)
 
+- [Feature tour](tour.md)
+
 # Guides
 
 - [Threads](guide/threads.md)

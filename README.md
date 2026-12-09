@@ -37,20 +37,7 @@
 <!-- ANCHOR: start -->
 ## Features
 
-- **Persistent chat** - Bare `ralph` runs `ralph chat`. One Claude process serves the chat, started with a compressed view of the chat so far, stored under `./.ralph` in the current directory. Chats from before this default live in `~/.ralph/chat`; keep using them with `--store ~/.ralph/chat`.
-- **Compressed memory** - The chat log is summarized into a tree by a background nap pass. Claude opens details with the `zoom` and `recall` tools.
-- **Background workers** - Claude starts, messages, and closes workers with `spawn_worker`, `reply`, and `close_worker`. Harnesses: `claude` (the default, a headless `claude -p` child), `cursor`, `opencode`, and `codex` (see [Codex workers](docs/configuration.md#codex---codex-workers)). Each worker gets its own git worktree. These tools come from `ralph chat-mcp`, which talks to the running chat over a Unix socket.
-- **Inbox and watches** - Worker reports and finished `watch` commands land in the chat inbox. Read them with `/inbox`.
-- **Threads** - `ralph chat --thread <name>` or `/thread open <name>` opens a side chat forked from main, optionally on its own `--model`; `ralph thread` lists, pulls, merges, parks, revives and drops threads ([guide](docs/guide/threads.md)).
-- **send-it** - `/send-it <instructions>` turns a request into a plan of steps with exit criteria; after you approve it with `/send-it go`, the chat runs it with no input ([guide](docs/guide/send-it.md)).
-- **Watch, schedule, hold** - `/watch` runs a command and reports when it ends, `/schedule` lists tasks the model armed, and `/hold` waits with no prompt for a matching report ([details](docs/contributing/ralph-chat.md#watches)).
-- **Markdown and diagrams** - `/view <file.md>` renders a local file, in the chat, in a Rex pane (`[chat] view = "rex-pane"`) or in a floating Rex panel (`"rex-float"`), `/view --inline <file.md>` always renders in the chat, `ralph view <file.md>` shows one in a pager, and `/rerender [N]` reprints a stored reply at the current width; images and mermaid diagrams draw inline where the terminal shows images ([details](docs/contributing/ralph-chat.md#view)).
-- **Usage and costs** - Every chat turn, nap, worker session and `ralph ask` call that reports usage writes a usage row; `/workers costs` totals them ([details](docs/contributing/ralph-chat.md#usage)).
-- **Wire recording** - `ralph wire` is a local proxy that records harness-to-provider traffic; `ralph wire ls`, `show` and `diff` explain cost and cache misses ([details](docs/guide/ralph-wire.md)).
-- **Status line** - Shows the chat mode (`HOLD`, `NAP`, `INBOX`, `WORK`, `IDLE`); colors are set under `[theme.status]`.
-- **Chat input** - Multi-line editor with history, `$EDITOR` drafts, clipboard images, `!` shell cells, skills, and an opt-in vi mode (`[chat] edit_mode = "vi"`).
-- **Single-shot ask** - `ralph ask` sends one prompt from an argument or stdin and stores only a usage row, not the prompt or reply.
-- **Rich terminal output** - Syntax highlighting for code, diffs, and tool results, with built-in themes or custom `.tmTheme` files (`ralph themes`).
+See the [feature tour](docs/tour.md): one short stop for each thing ralph does.
 
 ## Installation
 
