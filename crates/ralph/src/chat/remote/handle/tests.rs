@@ -358,7 +358,7 @@ fn the_question_says_what_a_yes_does() {
     );
     assert_eq!(
         asked("/thread merge fix"),
-        [merge_question(&fix().to_label())]
+        [settle_ask("fix", AutoMode::Merge)]
     );
 }
 

@@ -560,8 +560,18 @@ fn a_drop_answered_yes_removes_the_thread() {
 fn a_merge_answered_yes_merges_the_thread() {
     let mut fixture = Fixture::start();
     fixture.talk_in_a_thread();
-    fixture.client(&[("/thread merge auth", "[y/n]"), ("y", "in main's log")]);
+    fixture.client(&[
+        ("/thread merge auth", "[y/n]"),
+        ("y", "merged auth (t1) into main"),
+    ]);
     assert!(fixture.merged(), "{}", dump(fixture.root()));
+}
+
+#[test]
+fn the_merge_question_over_connect_names_the_thread_and_its_id() {
+    let mut fixture = Fixture::start();
+    fixture.talk_in_a_thread();
+    fixture.client(&[("/thread merge auth", "merge auth (t1) into main?")]);
 }
 
 fn typed(thread: Option<&str>, line: &str) -> Value {

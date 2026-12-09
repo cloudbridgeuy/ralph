@@ -100,6 +100,7 @@ pub fn merge_thread(
         .map_err(|e| format!("thread {label} was not merged: {e}"))?;
         Ok(merged_report(name, &digest, at))
     })
+    .map(|report| report.text)
 }
 
 pub fn view_thread(
@@ -112,6 +113,7 @@ pub fn view_thread(
         let block = view_block(name, &meta.label(name), meta.base, &lines)?;
         Ok(view_report(name, &block, at))
     })
+    .map(|report| chat_message(&[report]))
 }
 
 fn merge_with(
@@ -119,7 +121,7 @@ fn merge_with(
     name: &ThreadId,
     running_of: impl FnOnce() -> Vec<Listed>,
     report: impl FnOnce(&ThreadMeta, &[Entry], &Tree, DateTime<Utc>) -> Result<Report, String>,
-) -> Result<String, String> {
+) -> Result<Report, String> {
     let dir = thread_dir(main, name);
     let meta = known_meta(&dir, name)?;
     merged_check(name, &meta)?;
@@ -135,7 +137,6 @@ fn merge_with(
     let now = Utc::now();
     let report = report(&meta, &entries, &tree, now)?;
     let merged = ThreadMeta {
-        name: None,
         merged: Some(Merged {
             at: now.to_rfc3339(),
             digest: report.text.clone(),
@@ -145,7 +146,7 @@ fn merge_with(
         ..meta
     };
     write_meta(&dir, &merged).map_err(failed)?;
-    Ok(chat_message(&[report]))
+    Ok(report)
 }
 
 pub(super) fn merge_precheck(
@@ -559,7 +560,7 @@ mod tests {
             Ok("Picked a needle. #auth:0".to_string())
         })
         .unwrap();
-        assert_eq!(printed, "[thread auth · merged]\nPicked a needle. #auth:0");
+        assert_eq!(printed, "Picked a needle. #auth:0");
         assert!(asked[0].contains("forked from main at #2"), "{}", asked[0]);
         assert!(asked[0].contains("\n#auth:0 user"), "{}", asked[0]);
         let merged = read_meta(&dir).unwrap().merged.unwrap();
