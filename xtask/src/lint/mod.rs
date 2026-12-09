@@ -4,6 +4,8 @@ use std::ffi::OsString;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+mod book;
 mod colour;
 mod deps;
 mod docs;
