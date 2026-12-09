@@ -63,9 +63,11 @@ fn y_with_several_requests_starts_no_turn() {
 
 #[test]
 fn y_after_the_request_is_settled_starts_no_turn() {
-    let (fixture, _child, pty) = blocked_client(&[("w1", "r1")]);
-    fs::remove_file(fixture.store().join("blocked/w1")).expect("settle");
-    fixture.shows(&pty, "w1 permission settled");
+    let (fixture, _child, pty) = blocked_client(&[("w2", "r2"), ("w1", "r1")]);
+    for worker in ["w2", "w1"] {
+        fs::remove_file(fixture.store().join("blocked").join(worker)).expect("settle");
+        fixture.shows(&pty, &format!("{worker} permission settled"));
+    }
     fixture.key_shows(&pty, "y\r", "the request of w1 is settled, not sent");
     fixture.press(&pty, "y\r");
     fixture.turns_hold("y\"}");
