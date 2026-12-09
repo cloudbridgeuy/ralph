@@ -135,7 +135,6 @@ fn merge_with(
     let now = Utc::now();
     let report = report(&meta, &entries, &tree, now)?;
     let merged = ThreadMeta {
-        name: None,
         merged: Some(Merged {
             at: now.to_rfc3339(),
             digest: report.text.clone(),
