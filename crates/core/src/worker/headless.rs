@@ -74,7 +74,7 @@ impl Capabilities {
             (harness, Unattended) if unattended_gap(harness).is_some() => Support::None,
             (HarnessId::Agy, Unattended) => Partial("protocol-raised requests only"),
             (HarnessId::Cursor, Unattended) => {
-                Partial("MCP gate matches mcptools by name; not live verified")
+                Partial("MCP gate matches mcptools by server name; project-level servers untested")
             }
             (_, Unattended) => Full,
             (HarnessId::Agy, Spawn | Prompt | Close | Model) => Full,
@@ -505,9 +505,9 @@ mod tests {
             let expected = match harness {
                 HarnessId::Claude | HarnessId::Codex => Support::Full,
                 HarnessId::Agy => Support::Partial("protocol-raised requests only"),
-                HarnessId::Cursor => {
-                    Support::Partial("MCP gate matches mcptools by name; not live verified")
-                }
+                HarnessId::Cursor => Support::Partial(
+                    "MCP gate matches mcptools by server name; project-level servers untested",
+                ),
                 HarnessId::Opencode => Support::None,
             };
             let support = capabilities(harness).support(Feature::Unattended);
