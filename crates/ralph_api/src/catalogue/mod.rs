@@ -456,6 +456,7 @@ mod tests {
     fn markup_only(html: &str) -> String {
         let mut out = String::new();
         let mut in_tag = false;
+        let mut in_style = false;
         for c in html.chars() {
             match (in_tag, c) {
                 (false, '<') => {
@@ -465,8 +466,13 @@ mod tests {
                 (true, '>') => {
                     in_tag = false;
                     out.push(c);
+                    in_style = out.rsplit('<').next().is_some_and(|tag| {
+                        tag.get(..5)
+                            .is_some_and(|name| name.eq_ignore_ascii_case("style"))
+                    });
                 }
                 (true, _) => out.push(c),
+                (false, _) if in_style => out.push(c),
                 (false, _) => {}
             }
         }
@@ -556,6 +562,13 @@ mod tests {
         assert!(colour_hits("<p>Fix PR #1234</p>").is_empty());
         assert!(colour_hits("<p>#abc and rgb(1,2,3)</p>").is_empty());
         assert!(colour_hits("<p>a fill=\"red\" b</p>").is_empty());
+    }
+
+    #[test]
+    fn a_style_element_body_is_scanned_for_colours() {
+        assert!(!colour_hits("<style>a { color: #fff; }</style>").is_empty());
+        assert!(!colour_hits("<STYLE media=\"x\">a { color: #fff; }</STYLE>").is_empty());
+        assert!(colour_hits("<style>a { color: red; }</style><p>#fff</p>").is_empty());
     }
 
     #[test]

@@ -1,5 +1,8 @@
-use super::web_colour_names::{COLOUR_FUNCTIONS, NAMED_COLOURS, PAINT_ATTRIBUTES, PRIMITIVES};
-use super::web_colour_scan::{statements, strip_comments, Terminator};
+use super::web_colour_names::{
+    COLOUR_FUNCTIONS, HUE_METHODS, NAMED_COLOURS, PAINT_ATTRIBUTES, POLAR_COLOUR_SPACES,
+    PRIMITIVES, RECTANGULAR_COLOUR_SPACES,
+};
+use super::web_colour_scan::{statements, strip_comments, Lang, Terminator};
 use crate::prelude::*;
 
 const ASSET_DIR: &str = "crates/ralph_api/assets";
@@ -177,11 +180,16 @@ fn is_token_reference(text: &str) -> bool {
 }
 
 fn is_colour_space(argument: &str) -> bool {
-    argument.strip_prefix("in ").is_some_and(|words| {
-        words
-            .split_whitespace()
-            .all(|word| word.chars().all(is_ident_char))
-    })
+    let words: Vec<&str> = argument.split_whitespace().collect();
+    match words.as_slice() {
+        ["in", space] => {
+            RECTANGULAR_COLOUR_SPACES.contains(space) || POLAR_COLOUR_SPACES.contains(space)
+        }
+        ["in", space, method, "hue"] => {
+            POLAR_COLOUR_SPACES.contains(space) && HUE_METHODS.contains(method)
+        }
+        _ => false,
+    }
 }
 
 fn is_token_colour_argument(argument: &str) -> bool {
@@ -280,8 +288,14 @@ fn text_reasons(path: &str, raw: &str, selector: bool) -> Vec<String> {
     reasons
 }
 
-fn is_script(path: &str) -> bool {
-    path.ends_with(".js") || path.ends_with(".mjs")
+fn lang(path: &str) -> Lang {
+    if path.ends_with(".js") || path.ends_with(".mjs") {
+        Lang::Js
+    } else if path.ends_with(".css") {
+        Lang::Css
+    } else {
+        Lang::Markup
+    }
 }
 
 fn is_checked(path: &str) -> bool {
@@ -311,12 +325,12 @@ fn push_reasons(found: &mut Vec<WebViolation>, lines: &[&str], line: usize, reas
     }
 }
 
-fn find_web_violations(path: &str, text: &str) -> Vec<WebViolation> {
+pub(super) fn find_web_violations(path: &str, text: &str) -> Vec<WebViolation> {
     if !is_checked(path) {
         return Vec::new();
     }
     let raw_lines: Vec<&str> = text.lines().collect();
-    let cleaned = strip_comments(text, is_script(path));
+    let cleaned = strip_comments(text, lang(path));
     let mut found = Vec::new();
     if path.ends_with(".css") {
         for statement in statements(&cleaned) {

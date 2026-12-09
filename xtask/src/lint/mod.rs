@@ -12,6 +12,8 @@ mod hooks;
 mod install;
 mod purity;
 mod web_colour;
+#[cfg(test)]
+mod web_colour_corpus;
 mod web_colour_names;
 mod web_colour_scan;
 
