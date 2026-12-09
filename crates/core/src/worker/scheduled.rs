@@ -1,9 +1,9 @@
 use super::acp::REPORT_TOOL;
 use super::{
     agy_auto_allow_option, claude_args, control_response, disallowed_tool_args, mcptools_decision,
-    permission_response, BlockedContent, ClaudeArgs, ClaudePermission, McptoolsDecision,
-    PermissionMode, PermissionOption, Report, SandboxMode, WorkerId, ALLOW_ONCE, SERVER_NAME,
-    WORKER_PROMPT,
+    permission_response, runs_guarded_command, BlockedContent, ClaudeArgs, ClaudePermission,
+    McptoolsDecision, PermissionMode, PermissionOption, Report, SandboxMode, WorkerId, ALLOW_ONCE,
+    SERVER_NAME, WORKER_PROMPT,
 };
 use crate::chat::MCPTOOLS_SERVER;
 use crate::chat_tools::{mcptools_ask_rules, ToolRule};
@@ -111,6 +111,13 @@ pub fn unattended_acp<'a>(
         return unattended(content);
     }
     agy_auto_allow_option(request, content).map_or_else(|| refusal(content), Unattended::Allow)
+}
+
+pub fn unattended_shell<'a>(command: &str, content: &'a BlockedContent) -> Unattended<'a> {
+    if runs_guarded_command(command) {
+        return refusal(content);
+    }
+    option_of_kind(content, ALLOW_ONCE).map_or_else(|| refusal(content), Unattended::Allow)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,6 +490,29 @@ mod tests {
         let only_allow = content("bash", vec![option("allow", "allow_once")]);
         assert_eq!(unattended(&only_allow), Unattended::Cancel);
         assert_eq!(unattended(&content("bash", Vec::new())), Unattended::Cancel);
+    }
+
+    #[test]
+    fn an_unattended_shell_command_is_allowed_once() {
+        let shell = content("shell", crate::worker::hook_options());
+        assert_eq!(
+            unattended_shell("cargo test", &shell),
+            Unattended::Allow(&shell.options[0])
+        );
+    }
+
+    #[test]
+    fn an_unattended_guarded_shell_command_is_rejected() {
+        let shell = content("shell", crate::worker::hook_options());
+        assert_eq!(
+            unattended_shell("cd a && git push", &shell),
+            Unattended::Deny(&shell.options[1])
+        );
+        let only_reject = content("shell", vec![option("deny", "reject_once")]);
+        assert_eq!(
+            unattended_shell("ls", &only_reject),
+            Unattended::Deny(&only_reject.options[0])
+        );
     }
 
     #[test]

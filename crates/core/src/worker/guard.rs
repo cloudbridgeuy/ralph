@@ -7,7 +7,10 @@ pub const REFUSED_PREFIXES: [&str; 9] = [
     "/", "./", "../", "file://", "ssh://", "git@", "git://", "http://", "https://",
 ];
 pub const UNSET_ALL_FLAG: &str = "--unset-all";
-pub const DISALLOWED_TOOLS: [&str; 3] = ["Bash(git push:*)", "Bash(gh pr:*)", "Bash(gh api:*)"];
+pub const GUARDED_COMMANDS: [[&str; 2]; 3] = [["git", "push"], ["gh", "pr"], ["gh", "api"]];
+const SHELL_BREAKS: [char; 14] = [
+    ';', '&', '|', '(', ')', '`', '$', '"', '\'', '{', '}', '<', '>', '\\',
+];
 pub const PRE_PUSH_HOOK: &str = "pre-push";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,10 +20,20 @@ pub struct HookScript {
 }
 
 pub fn disallowed_tool_args() -> Vec<String> {
-    std::iter::once("--disallowedTools")
-        .chain(DISALLOWED_TOOLS)
-        .map(str::to_string)
+    std::iter::once("--disallowedTools".to_string())
+        .chain(GUARDED_COMMANDS.map(|[program, sub]| format!("Bash({program} {sub}:*)")))
         .collect()
+}
+
+pub fn runs_guarded_command(command: &str) -> bool {
+    let words: Vec<&str> = command
+        .split(|c: char| c.is_whitespace() || SHELL_BREAKS.contains(&c))
+        .filter(|word| !word.is_empty())
+        .map(|word| word.rsplit('/').next().unwrap_or(word))
+        .collect();
+    words
+        .windows(2)
+        .any(|pair| GUARDED_COMMANDS.contains(&[pair[0], pair[1]]))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -453,6 +466,38 @@ garbage
                 "Bash(gh api:*)"
             ]
         );
+    }
+
+    #[test]
+    fn an_ordinary_command_is_not_guarded() {
+        for command in [
+            "echo hi",
+            "cargo test --workspace",
+            "git commit -m 'push later'",
+            "git log --grep=push",
+            "gh issue list",
+            "git pushd",
+        ] {
+            assert!(!runs_guarded_command(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_push_pull_request_or_api_call_is_guarded() {
+        for command in [
+            "git push",
+            "cd a && git push origin HEAD",
+            "/usr/bin/git push",
+            "bash -c 'git push'",
+            "git \\\n push",
+            "true;git push",
+            "GH_REPO=o/r gh pr create",
+            "gh api repos/o/r",
+            "echo $(gh pr view)",
+            "echo \"git push\"",
+        ] {
+            assert!(runs_guarded_command(command), "{command}");
+        }
     }
 
     #[test]

@@ -24,7 +24,9 @@ A scheduled worker runs with nobody watching, so a permission request is never q
 
 `unattended` allows only the `ralph-worker` report and set_status tools, by identity. On every denial the host posts a `blocked` report, so the task ends as `Attention` even when the model never reports. Where ralph writes the deny text (the claude deny line and the cursor hook output), it says the request was refused because the worker runs unattended (`UNATTENDED_REFUSAL`), never that a person denied it. codex, ACP and opencode get a decision id only.
 
-Harnesses that raise few or no requests have little to deny, and no tool deny list: opencode (yolo is always on; only prompts the server raises reach ralph) and cursor print mode (only shell commands reach the hook bridge; MCP calls are not gated, so a scheduled cursor worker runs no shell command while its MCP calls run). For these the push barrier is `guard::apply` (git hooks and refused remote URLs), not a deny list.
+A scheduled cursor print worker answers its shell hook with `unattended_shell`: a command is allowed unless `runs_guarded_command` finds `git push`, `gh pr` or `gh api` in it (`GUARDED_COMMANDS` in `guard.rs`, the same list claude gets as `--disallowedTools`). The match is on words, after splitting on whitespace and shell punctuation and dropping a path before the program, so it fails closed on `echo "git push"` and misses `git -C . push`.
+
+Harnesses that raise few or no requests have little to deny, and no tool deny list: opencode (yolo is always on; only prompts the server raises reach ralph) and cursor (MCP calls are not gated). For these, and for any push form the cursor word match misses, the push barrier is `guard::apply` (git hooks and refused remote URLs).
 
 So both are not supported yet for scheduled tasks (`Feature::Unattended`): cursor because every shell command is denied, opencode because its sessions allow every action. `Workers::spawn` refuses them with `require_unattended` before it looks up the repo or makes a worktree. A scheduled worker that already runs is not affected.
 
