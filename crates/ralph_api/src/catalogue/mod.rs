@@ -559,6 +559,11 @@ mod tests {
     }
 
     #[test]
+    fn a_style_element_body_is_scanned_for_colours() {
+        assert!(!colour_hits("<style>a { color: #fff; }</style>").is_empty());
+    }
+
+    #[test]
     fn a_title_like_a_colour_does_not_fail_the_page() {
         let fixture = COMMITTED.replacen(
             "\"titles\": [",

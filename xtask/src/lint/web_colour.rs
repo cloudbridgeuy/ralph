@@ -311,7 +311,7 @@ fn push_reasons(found: &mut Vec<WebViolation>, lines: &[&str], line: usize, reas
     }
 }
 
-fn find_web_violations(path: &str, text: &str) -> Vec<WebViolation> {
+pub(super) fn find_web_violations(path: &str, text: &str) -> Vec<WebViolation> {
     if !is_checked(path) {
         return Vec::new();
     }
