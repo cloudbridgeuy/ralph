@@ -19,12 +19,93 @@ pub enum FindToolsFound {
     Domains(Vec<String>),
 }
 
-pub fn found_tools(_text: &str) -> Option<FindToolsFound> {
-    None
+pub fn found_tools(text: &str) -> Option<FindToolsFound> {
+    let Value::Object(fields) = serde_json::from_str(text).ok()? else {
+        return None;
+    };
+    let fallback = fields
+        .get("fallback_detail")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    match fields.get("kind")?.as_str()? {
+        "rank" | "domain" => {
+            let tools = fields.get("tools")?.as_array()?;
+            Some(FindToolsFound::Tools {
+                tools: tools.iter().map(listed).collect::<Option<_>>()?,
+                fallback,
+            })
+        }
+        "names" => {
+            let names = fields.get("names")?.as_object()?;
+            Some(FindToolsFound::Tools {
+                tools: names
+                    .iter()
+                    .map(|(name, summary)| FoundTool {
+                        name: name.clone(),
+                        score: None,
+                        summary: summary.as_str().unwrap_or_default().to_string(),
+                    })
+                    .collect(),
+                fallback,
+            })
+        }
+        "domains" => {
+            let domains = fields.get("domains")?.as_array()?;
+            Some(FindToolsFound::Domains(
+                domains
+                    .iter()
+                    .filter_map(|domain| domain.as_str().map(str::to_string))
+                    .collect(),
+            ))
+        }
+        _ => None,
+    }
 }
 
-pub fn call_key(_input: &Value) -> Option<String> {
-    None
+fn listed(entry: &Value) -> Option<FoundTool> {
+    let declaration = entry.get("declaration").and_then(Value::as_str);
+    Some(FoundTool {
+        name: entry.get("name")?.as_str()?.to_string(),
+        score: entry.get("score").and_then(Value::as_f64),
+        summary: declaration.map(summary_of).unwrap_or_default(),
+    })
+}
+
+fn summary_of(declaration: &str) -> String {
+    let Some(at) = declaration.find("declare function ") else {
+        return String::new();
+    };
+    let Some(doc) = declaration[..at].trim_end().strip_suffix("*/") else {
+        return String::new();
+    };
+    let doc = doc.rfind("/**").map_or(doc, |start| &doc[start + 3..]);
+    let text = doc
+        .lines()
+        .map(|line| line.trim().trim_start_matches('*').trim())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    match text.find(". ") {
+        Some(end) => text[..=end].to_string(),
+        None => text,
+    }
+}
+
+pub fn call_key(input: &Value) -> Option<String> {
+    let text = |key: &str| input.get(key)?.as_str().map(str::to_string);
+    let flag = |key: &str, shown: &str| input.get(key)?.as_bool()?.then(|| shown.to_string());
+    let parts = [
+        text("task"),
+        text("domain"),
+        input
+            .get("k")
+            .and_then(Value::as_u64)
+            .map(|k| format!("k:{k}")),
+        flag("namesOnly", "namesOnly"),
+        flag("listDomains", "domains"),
+    ];
+    let key = parts.into_iter().flatten().collect::<Vec<_>>().join("  ");
+    (!key.is_empty()).then_some(key)
 }
 
 #[cfg(test)]
