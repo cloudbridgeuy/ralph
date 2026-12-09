@@ -8,19 +8,21 @@ use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
 use crate::chat::schedule::Keyboard;
 use crate::chat::term_loop::run_turn;
+use crate::chat::thread::{config_root, label_in, thread_dir};
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_runs::{malformed, not_served, runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
-use ralph_core::chat_thread::AutoMode;
+use ralph_core::chat_thread::{Accepts, AutoMode, ThreadRef};
 use ralph_core::chat_thread_auto::settle_ask;
 use ralph_core::chat_thread_cmd::{drop_question, ThreadOp};
 use ralph_core::serve_close::Consent;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::TurnCall;
-use ralph_server::chat::serve_proto::{ClientMsg, ThreadCmd};
+use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, ThreadCmd};
+use ralph_server::chat::thread::find;
 use ralph_server::chat::turn::{draft_after, TurnOutcome};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -60,17 +62,31 @@ enum Gate {
     Ask(String),
 }
 
-fn gate(route: &Route) -> Gate {
+fn gate(route: &Route, merge_named: impl FnOnce(&ThreadRef) -> String) -> Gate {
     match route {
         Route::ThreadOp { op: Ok(op), .. } => match op {
             ThreadOp::Drop(name) => Gate::Ask(drop_question(&name.to_label())),
             ThreadOp::Merge { name, view: false } => {
-                Gate::Ask(settle_ask(&name.to_string(), AutoMode::Merge))
+                Gate::Ask(settle_ask(&merge_named(name), AutoMode::Merge))
             }
             _ => Gate::Open,
         },
         _ => Gate::Open,
     }
+}
+
+fn merge_named(remote: &RemoteSession, name: &ThreadRef) -> String {
+    let store = RemoteSession::side(&remote.socket, &ClientMsg::Store { thread: None });
+    let resolved = match store {
+        Ok(ServerMsg::Store { path }) => {
+            let main = config_root(&path);
+            find(&main, name, Accepts::OPEN)
+                .ok()
+                .map(|id| label_in(&thread_dir(&main, &id), &id).with_id(id.as_str()))
+        }
+        _ => None,
+    };
+    resolved.unwrap_or_else(|| name.to_string())
 }
 
 fn consents(remote: &RemoteSession, ask: &mut dyn Ask, question: &str) -> bool {
@@ -117,7 +133,7 @@ fn handle_line(
         println!("{usage}");
         return Ok(Flow::Continue);
     }
-    let consent = match gate(&route) {
+    let consent = match gate(&route, |name| merge_named(remote, name)) {
         Gate::Open => Consent::No,
         Gate::Ask(question) if consents(remote, ask, &question) => Consent::Yes,
         Gate::Ask(_) if signal::is_terminated() => return Ok(Flow::Exit),
