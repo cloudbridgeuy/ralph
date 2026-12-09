@@ -134,3 +134,11 @@ fn a_colour_mix_with_an_unknown_colour_space_is_flagged() {
         "a { color: color-mix(in red, var(--r-a), var(--r-b)); }\n"
     ));
 }
+
+#[test]
+fn a_token_colour_mix_in_a_real_colour_space_passes() {
+    for space in ["srgb", "oklab", "xyz-d65", "oklch longer hue", "hsl"] {
+        let text = format!("a {{ color: color-mix(in {space}, var(--r-a), var(--r-b)); }}\n");
+        assert!(find_web_violations(CSS, &text).is_empty(), "{space}");
+    }
+}

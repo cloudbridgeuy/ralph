@@ -15,6 +15,24 @@ pub(super) const PRIMITIVES: &[&str] = &[
     "r-error",
 ];
 
+pub(super) const RECTANGULAR_COLOUR_SPACES: &[&str] = &[
+    "srgb",
+    "srgb-linear",
+    "display-p3",
+    "a98-rgb",
+    "prophoto-rgb",
+    "rec2020",
+    "lab",
+    "oklab",
+    "xyz",
+    "xyz-d50",
+    "xyz-d65",
+];
+
+pub(super) const POLAR_COLOUR_SPACES: &[&str] = &["hsl", "hwb", "lch", "oklch"];
+
+pub(super) const HUE_METHODS: &[&str] = &["shorter", "longer", "increasing", "decreasing"];
+
 pub(super) const COLOUR_FUNCTIONS: &[&str] = &[
     "rgb",
     "rgba",

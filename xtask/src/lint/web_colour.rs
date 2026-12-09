@@ -1,4 +1,7 @@
-use super::web_colour_names::{COLOUR_FUNCTIONS, NAMED_COLOURS, PAINT_ATTRIBUTES, PRIMITIVES};
+use super::web_colour_names::{
+    COLOUR_FUNCTIONS, HUE_METHODS, NAMED_COLOURS, PAINT_ATTRIBUTES, POLAR_COLOUR_SPACES,
+    PRIMITIVES, RECTANGULAR_COLOUR_SPACES,
+};
 use super::web_colour_scan::{statements, strip_comments, Lang, Terminator};
 use crate::prelude::*;
 
@@ -177,11 +180,16 @@ fn is_token_reference(text: &str) -> bool {
 }
 
 fn is_colour_space(argument: &str) -> bool {
-    argument.strip_prefix("in ").is_some_and(|words| {
-        words
-            .split_whitespace()
-            .all(|word| word.chars().all(is_ident_char))
-    })
+    let words: Vec<&str> = argument.split_whitespace().collect();
+    match words.as_slice() {
+        ["in", space] => {
+            RECTANGULAR_COLOUR_SPACES.contains(space) || POLAR_COLOUR_SPACES.contains(space)
+        }
+        ["in", space, method, "hue"] => {
+            POLAR_COLOUR_SPACES.contains(space) && HUE_METHODS.contains(method)
+        }
+        _ => false,
+    }
 }
 
 fn is_token_colour_argument(argument: &str) -> bool {
