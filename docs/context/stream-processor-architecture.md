@@ -15,6 +15,8 @@ When adding support for a new tool:
 
 The `ralph-chat` tools recall, zoom, search and read print as a query line (`● Recall  /redial/`, `> Recall  /redial/` without a terminal), then a count and at most 3 rows. The pure layout is `crates/core/src/stream/blocks/memory_view.rs`; `crates/ralph/src/render/tool_renderers/memory.rs` paints it.
 
+`mcp__mcptools__find_tools` prints as its task or domain with `k:N` and `namesOnly` when set, then a count and at most 5 rows of name, score (ranked only) and the first sentence of the tool summary. A fallback detail prints as one dim line. Declarations never print. `crates/core/src/stream/blocks/find_tools.rs` parses the result into `ToolResultVariant::FindTools`; `crates/ralph/src/render/tool_renderers/results/find_tools.rs` paints it. An error, plain text or unknown shape keeps the default view.
+
 - The query line prints before the result is known, so the count is on the first result line.
 - They use the `Default` variants, so the serve protocol does not change. The call's `key_argument` is the readable query. The result's `tool_name` is the tool name, one separator, then the query: a space, or a tab when the result is not directly below its call or other calls still run. The tab makes the count line repeat the query.
 - Text that does not parse prints its first 3 lines.
