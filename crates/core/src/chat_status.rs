@@ -2,7 +2,7 @@ use crate::chat_answer::{parse_answer_args, AnswerArgs};
 use crate::chat_cell::{bang, Bang};
 use crate::chat_direct::{parse_direct, Direct, DirectLine};
 use crate::chat_edit_mode::PromptMode;
-use crate::chat_help::Command;
+use crate::chat_help::{Command, Topic};
 use crate::chat_hold::HoldFilter;
 use crate::chat_memory::{history_tool, HistoryTool, Label, MemoryCall};
 use crate::chat_nudge::{parse_nudge_args, NudgeCommand};
@@ -276,7 +276,7 @@ pub enum Route {
     },
     View(ViewArgs),
     Rerender(Result<usize, String>),
-    Help,
+    Help(Option<Topic>),
     Config,
     Ignore,
 }
@@ -358,7 +358,7 @@ impl Route {
             | Route::WorkerCosts(_)
             | Route::PeekInbox(_)
             | Route::ListInbox
-            | Route::Help
+            | Route::Help(_)
             | Route::Config
             | Route::Stage(StageCommand::Show | StageCommand::Raw | StageCommand::Usage)
             | Route::Answer(_)
@@ -420,7 +420,7 @@ pub fn route_input(
     for command in Command::ALL {
         if let Some(args) = command.args(line) {
             return match command {
-                Command::Help => Route::Help,
+                Command::Help => help_route(args, line),
                 Command::Inbox => inbox_route(args),
                 Command::Watch => Route::Watch(parse_watch_args(args)),
                 Command::Schedule => Route::Schedule(parse_schedule_args(args)),
@@ -470,6 +470,16 @@ pub fn route_input(
             Route::Shell(message.to_string())
         }
         (message, _) => Route::Send(message.to_string()),
+    }
+}
+
+fn help_route(args: &str, line: &str) -> Route {
+    match args.trim() {
+        "" => Route::Help(None),
+        words => Topic::parse(words).map_or_else(
+            || Route::Send(line.to_string()),
+            |topic| Route::Help(Some(topic)),
+        ),
     }
 }
 

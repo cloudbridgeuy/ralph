@@ -244,20 +244,24 @@ fn every_command_routes_locally_and_has_help() {
 }
 
 #[test]
-fn only_bare_help_routes_to_help() {
+fn help_routes_bare_or_a_known_topic_and_sends_the_rest() {
+    let route = |line| route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new());
+    assert_eq!(route("/help"), Route::Help(None));
+    assert_eq!(route("  /help  "), Route::Help(None));
     assert_eq!(
-        route_input("/help", 0, &EmptySubmit::Inbox, &BTreeSet::new()),
-        Route::Help
+        route("/help keys"),
+        Route::Help(Some(Topic::Section(Section::Keys)))
     );
     assert_eq!(
-        route_input("  /help  ", 0, &EmptySubmit::Inbox, &BTreeSet::new()),
-        Route::Help
+        route("/help /diff"),
+        Route::Help(Some(Topic::Section(Section::Command(Command::Diff))))
+    );
+    assert_eq!(
+        route("/help config chat"),
+        Route::Help(Some(Topic::Config(Some("chat".into()))))
     );
     for line in ["/help x", "/help me fix the build", "/helpfoo"] {
-        assert_eq!(
-            route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new()),
-            Route::Send(line.into())
-        );
+        assert_eq!(route(line), Route::Send(line.into()));
     }
 }
 
@@ -797,4 +801,14 @@ fn help_text_is_unchanged_for_the_model() {
     assert!(positions.iter().all(Option::is_some), "{positions:?}");
     assert!(positions.is_sorted(), "{positions:?}");
     assert_eq!(help_topic(None), Ok(text));
+}
+
+#[test]
+fn local_help_config_names_the_config_file_and_the_main_store() {
+    let store = Path::new("/home/me/.ralph/chat/threads/side");
+    let config = Path::new("/cfg/config.toml");
+    let text = local_help(Some(&Topic::Config(None)), 80, store, config);
+    assert!(text.starts_with("Store: /home/me/.ralph/chat\nConfig file: /cfg/config.toml"));
+    let unknown = local_help(Some(&Topic::Config(Some("nope".into()))), 80, store, config);
+    assert!(unknown.starts_with("Unknown config section 'nope'"));
 }

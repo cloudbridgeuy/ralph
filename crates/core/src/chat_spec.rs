@@ -1,4 +1,4 @@
-use crate::chat_help::Command;
+use crate::chat_help::{topic_names, Command};
 use crate::chat_hold::{word_completion, HoldCompletion};
 use crate::chat_memory::Mode;
 use crate::chat_send_it::SendItSub;
@@ -146,6 +146,7 @@ fn command_offers(
         Command::Read => read_offers(args),
         Command::Search if !args.is_empty() => cursor_offers(args),
         Command::Rules if args.is_empty() => every::<HistoryFlag>(),
+        Command::Help if args.is_empty() => Offers::keywords(topic_names()),
         Command::Help
         | Command::Hold
         | Command::Nudge

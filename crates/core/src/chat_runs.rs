@@ -79,7 +79,7 @@ pub fn runs(route: &Route) -> Runs {
         | Route::Diff(_)
         | Route::View(_)
         | Route::Rerender(_)
-        | Route::Help
+        | Route::Help(_)
         | Route::Ignore => Runs::Client,
         Route::Nudge(_) => Runs::Refused,
     }
