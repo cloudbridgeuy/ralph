@@ -1,3 +1,4 @@
+use super::find_tools::call_key;
 use super::memory_view::MemoryCall;
 use super::output_block::{
     GrepInvocationBuilder, OutputBlock, TodoItem, ToolInvocationVariant, ToolResultVariant,
@@ -64,6 +65,12 @@ pub fn build_tool_invocation_block(
 }
 
 fn default_invocation(invocation: &ToolInvocation) -> ToolInvocationVariant {
+    if invocation.name == "mcp__mcptools__find_tools" {
+        return ToolInvocationVariant::Default {
+            key_argument: call_key(&invocation.input),
+            is_path: false,
+        };
+    }
     if let Some(call) = MemoryCall::from_invocation(invocation) {
         return ToolInvocationVariant::Default {
             key_argument: Some(call.query).filter(|query| !query.is_empty()),
@@ -379,5 +386,21 @@ mod tests {
         ));
 
         assert!(matches!(inv.variant, ToolInvocationVariant::Default { .. }));
+    }
+
+    #[test]
+    fn find_tools_invocation_shows_the_call_key() {
+        let invocation = create_test_invocation(
+            "mcp__mcptools__find_tools",
+            json!({"task": "get linear issue", "k": 3}),
+        );
+        let block = build_tool_invocation_block(&invocation, &VerboseToolsConfig::default());
+        assert_eq!(
+            expect_tool_invocation(block).variant,
+            ToolInvocationVariant::Default {
+                key_argument: Some("get linear issue  k:3".to_string()),
+                is_path: false,
+            }
+        );
     }
 }

@@ -9,7 +9,7 @@ use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::program_status::{report_for, Phase, Report};
 use ralph_core::serve_close::{CloseId, Consent};
-use ralph_core::stream::blocks::{OutputBlock, ToolResultVariant};
+use ralph_core::stream::blocks::{FindToolsFound, OutputBlock, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
 use ralph_core::worker::{BlockedContent, Report as InboxReport, WorkerId};
 use serde::de::DeserializeOwned;
@@ -473,6 +473,17 @@ fn result_text(variant: &mut ToolResultVariant) -> (Vec<&mut String>, Option<&mu
                 .collect(),
             None,
         ),
+        ToolResultVariant::FindTools(FindToolsFound::Tools { tools, fallback }) => (
+            tools
+                .iter_mut()
+                .map(|tool| &mut tool.summary)
+                .chain(fallback.iter_mut())
+                .collect(),
+            None,
+        ),
+        ToolResultVariant::FindTools(FindToolsFound::Domains(names)) => {
+            (names.iter_mut().collect(), None)
+        }
         ToolResultVariant::EditNoChanges { .. } | ToolResultVariant::WriteNoChanges { .. } => {
             (Vec::new(), None)
         }

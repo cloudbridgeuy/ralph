@@ -7,8 +7,8 @@ use super::tool_results::{
 use crate::markdown::MarkdownTheme;
 use crate::render::image::lookup_in;
 use crate::render::tool_renderers::{
-    render_memory_invocation, render_memory_result, render_script_invocation, render_script_result,
-    ScriptResultParams,
+    render_find_tools_result, render_memory_invocation, render_memory_result,
+    render_script_invocation, render_script_result, ScriptResultParams,
 };
 use crate::render::{
     render_bash_invocation, render_bash_result, render_default_invocation, render_default_result,
@@ -219,6 +219,7 @@ fn render_result(
                 trace_id: trace_id.as_deref(),
             },
         ),
+        ToolResultVariant::FindTools(found) => render_find_tools_result(ctx, found),
         ToolResultVariant::Default { content } => {
             if let Some(call) = MemoryCall::from_result_name(&block.tool_name) {
                 return render_memory_result(ctx, &call, is_error, content.as_deref(), memory_ref);

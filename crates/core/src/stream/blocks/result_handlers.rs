@@ -5,6 +5,7 @@ use crate::stream::{ToolInvocation, ToolResult};
 
 use super::block_builders::{input_str, write_result_variant};
 use super::diff::{edit_diff, notebook_diff};
+use super::find_tools::found_tools;
 use super::utils::{count_non_empty_lines, is_content_truncated};
 use super::{
     EditSnapshot, Files, NotebookSnapshot, OutputBlock, ToolResultVariant, VerboseToolsConfig,
@@ -124,6 +125,10 @@ fn plain_variant(
         "mcp__mcptools__execute" => {
             script_result(text).unwrap_or(ToolResultVariant::Default { content })
         }
+        "mcp__mcptools__find_tools" if !result.is_error => found_tools(text).map_or(
+            ToolResultVariant::Default { content },
+            ToolResultVariant::FindTools,
+        ),
         _ => ToolResultVariant::Default { content },
     }
 }
@@ -156,6 +161,7 @@ fn script_result(text: &str) -> Option<ToolResultVariant> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::find_tools::FindToolsFound;
     use super::super::test_helpers::create_test_invocation;
     use super::super::ImageFile;
     use super::*;
@@ -183,7 +189,15 @@ mod tests {
     }
 
     fn execute_result(content: &str, is_error: bool) -> ToolResultVariant {
-        let invocation = create_test_invocation("mcp__mcptools__execute", json!({}));
+        tool_result("mcp__mcptools__execute", content, is_error)
+    }
+
+    fn find_tools_result(content: &str, is_error: bool) -> ToolResultVariant {
+        tool_result("mcp__mcptools__find_tools", content, is_error)
+    }
+
+    fn tool_result(name: &str, content: &str, is_error: bool) -> ToolResultVariant {
+        let invocation = create_test_invocation(name, json!({}));
         let result = ToolResult {
             result_type: None,
             tool_use_id: Some("test-id".to_string()),
@@ -247,5 +261,43 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn find_tools_result_becomes_the_compact_variant() {
+        let content = json!({
+            "kind": "domains",
+            "domains": ["linear", "slack"]
+        })
+        .to_string();
+        assert_eq!(
+            find_tools_result(&content, false),
+            ToolResultVariant::FindTools(FindToolsFound::Domains(vec![
+                "linear".to_string(),
+                "slack".to_string()
+            ]))
+        );
+    }
+
+    #[test]
+    fn plain_text_error_stays_a_default_result() {
+        let content = "set exactly one of task, domain, listDomains";
+        assert_eq!(
+            find_tools_result(content, false),
+            ToolResultVariant::Default {
+                content: Some(content.to_string())
+            }
+        );
+    }
+
+    #[test]
+    fn error_flagged_result_stays_default_even_when_the_json_is_valid() {
+        let content = json!({"kind": "domains", "domains": ["linear"]}).to_string();
+        assert_eq!(
+            find_tools_result(&content, true),
+            ToolResultVariant::Default {
+                content: Some(content)
+            }
+        );
     }
 }
