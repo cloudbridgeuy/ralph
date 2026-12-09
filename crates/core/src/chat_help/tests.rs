@@ -678,7 +678,7 @@ fn entry_labels() -> Vec<&'static str> {
         .collect()
 }
 
-fn row_lines<'a>(text: &'a str, label: &str) -> Vec<usize> {
+fn row_lines(text: &str, label: &str) -> Vec<usize> {
     text.lines()
         .enumerate()
         .filter(|(_, line)| {
