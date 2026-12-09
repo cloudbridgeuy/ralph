@@ -11,11 +11,11 @@ use ralph_core::chat_local::local_record;
 use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_memory::Role;
 use ralph_core::chat_status::{live_ids, Listed};
-use ralph_core::chat_thread::{Accepts, ThreadId, ThreadLabel, THREADS_DIR, THREAD_FILE};
+use ralph_core::chat_thread::{Accepts, AutoMode, ThreadId, ThreadLabel, THREADS_DIR, THREAD_FILE};
+use ralph_core::chat_thread_auto::{settle_ask, settle_busy, settle_done};
 use ralph_core::chat_thread_cmd::{
-    drop_answer, drop_question, merge_answer, merge_posted_message, merge_question, merging_notice,
-    mid_turn_refusal, op_refusal, parked_message, pull_mid_turn_message, revived_message,
-    view_posted_message, ThreadOp, VIEW_FLAG,
+    drop_answer, drop_question, merge_answer, mid_turn_refusal, op_refusal, parked_message,
+    pull_mid_turn_message, revived_message, view_posted_message, ThreadOp, VIEW_FLAG,
 };
 use ralph_server::chat::ask::yes_no;
 use ralph_server::chat::memory::Store;
@@ -93,10 +93,11 @@ pub(crate) fn run(
             merge_precheck(&main, &id, &running_of(&id))?;
             let dir = thread_dir(&main, &id);
             let label = label_in(&dir, &id);
-            if !merge_answer(confirm(&merge_question(&label)))? {
+            let named = label.with_id(id.as_str());
+            if !merge_answer(confirm(&settle_ask(&named, AutoMode::Merge)))? {
                 return Ok("merge cancelled.".to_string());
             }
-            (env.notice)(&merging_notice(&label));
+            (env.notice)(&settle_busy(&named, AutoMode::Merge));
             let curator = Curator {
                 kind: CallSite::Merge,
                 store: &dir,
@@ -106,7 +107,7 @@ pub(crate) fn run(
             merge_thread(&main, &id, || running_of(&id), &mut |prompt: &str| {
                 (env.curate)(prompt, &curator)
             })
-            .map(|message| merge_posted_message(&label, &message))
+            .map(|message| settle_done(&named, AutoMode::Merge, &message))
         }
     }
 }
@@ -290,7 +291,10 @@ mod tests {
             curate: &|_, _| Ok("Picked x. #auth:0".to_string()),
         };
         let result = run(&merge_auth(), &env, &mut |_: &str| Some(true), &idle).unwrap();
-        assert!(result.starts_with("merged thread Auth work;"), "{result}");
+        assert!(
+            result.starts_with("merged Auth work (auth) into main"),
+            "{result}"
+        );
     }
 
     #[test]
@@ -443,7 +447,7 @@ mod tests {
             .unwrap();
         let question = asked(&main, &merge_auth());
         assert!(
-            question.starts_with("Merge thread Auth work into main?"),
+            question.starts_with("merge Auth work (auth) into main?"),
             "{question}"
         );
     }
@@ -701,7 +705,7 @@ mod tests {
         let _ = run(&merge_auth(), &env, &mut |_: &str| Some(true), &idle);
         assert_eq!(
             *noticed.borrow(),
-            vec![merging_notice(&ThreadLabel::of(&auth))]
+            vec![settle_busy("auth", AutoMode::Merge)]
         );
     }
 

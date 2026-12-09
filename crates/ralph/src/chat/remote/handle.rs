@@ -14,7 +14,9 @@ use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_runs::{malformed, not_served, runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
-use ralph_core::chat_thread_cmd::{drop_question, merge_question, ThreadOp};
+use ralph_core::chat_thread::AutoMode;
+use ralph_core::chat_thread_auto::settle_ask;
+use ralph_core::chat_thread_cmd::{drop_question, ThreadOp};
 use ralph_core::serve_close::Consent;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::TurnCall;
@@ -62,7 +64,9 @@ fn gate(route: &Route) -> Gate {
     match route {
         Route::ThreadOp { op: Ok(op), .. } => match op {
             ThreadOp::Drop(name) => Gate::Ask(drop_question(&name.to_label())),
-            ThreadOp::Merge { name, view: false } => Gate::Ask(merge_question(&name.to_label())),
+            ThreadOp::Merge { name, view: false } => {
+                Gate::Ask(settle_ask(&name.to_string(), AutoMode::Merge))
+            }
             _ => Gate::Open,
         },
         _ => Gate::Open,

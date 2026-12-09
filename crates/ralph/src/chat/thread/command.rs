@@ -9,9 +9,9 @@ use crate::{run_curator, Curator};
 use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_status::live_ids;
 use ralph_core::chat_thread::empty_list_message;
-use ralph_core::chat_thread_cmd::{
-    merge_posted_message, parked_message, revived_message, view_posted_message,
-};
+use ralph_core::chat_thread::AutoMode;
+use ralph_core::chat_thread_auto::settle_done;
+use ralph_core::chat_thread_cmd::{parked_message, revived_message, view_posted_message};
 
 pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
     let main = crate::chat::store_dir(args.store)?;
@@ -64,7 +64,7 @@ pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
                 || thread_workers(&main, &id),
                 &mut |prompt: &str| run_curator(prompt, &curator),
             )?;
-            let output = merge_posted_message(&label, &message);
+            let output = settle_done(&label.with_id(id.as_str()), AutoMode::Merge, &message);
             println!("{output}");
             record_cli_merge(&main, &id, &label, &merge_line(&id, false), &output);
         }

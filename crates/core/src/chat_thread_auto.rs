@@ -134,7 +134,7 @@ pub fn pending_closes(threads: &[(ThreadId, ThreadMeta)]) -> Vec<PendingClose> {
 
 pub fn close_footer(closes: &[PendingClose], width: usize) -> Option<String> {
     let first = closes.first()?;
-    let notice = thread_closed_notice(&first.label, first.auto);
+    let notice = thread_closed_notice(&first.label.with_id(first.name.as_str()), first.auto);
     let line = match closes.len() {
         1 => notice,
         count => format!("{count} threads closed \u{b7} {notice}"),
@@ -161,10 +161,6 @@ fn verb(auto: AutoMode) -> &'static str {
     }
 }
 
-pub fn close_question(name: &impl std::fmt::Display, auto: AutoMode) -> String {
-    format!("{} {name}? [y/n]", verb(auto))
-}
-
 pub fn close_answer(line: Option<&str>) -> bool {
     line.is_some_and(|line| matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes"))
 }
@@ -177,33 +173,29 @@ pub fn split_close_reports(reports: Vec<Report>) -> (Vec<Report>, Vec<Report>) {
     reports.into_iter().partition(is_close_report)
 }
 
-pub fn close_refusal(label: &ThreadLabel, id: &ThreadId, auto: AutoMode, reason: &str) -> String {
-    format!(
-        "{reason}\nthread {label} is kept; `ralph thread {} {id}` retries it.",
-        verb(auto)
-    )
-}
-
 pub fn settle_ask(named: &str, auto: AutoMode) -> String {
-    close_question(&named, auto)
+    match auto {
+        AutoMode::Merge => format!("merge {named} into main? 1 curator call, up to 3 [y/n]"),
+        AutoMode::Drop => format!("drop {named}? [y/n]"),
+    }
 }
 
 pub fn settle_busy(named: &str, auto: AutoMode) -> String {
-    format!(
-        "{}ing {named} (one paid curator call, up to 3 if the digest is refused)...",
-        verb(auto)
-    )
+    match auto {
+        AutoMode::Merge => format!("merging {named}\u{2026}"),
+        AutoMode::Drop => format!("dropping {named}\u{2026}"),
+    }
 }
 
 pub fn settle_done(named: &str, auto: AutoMode, body: &str) -> String {
     match auto {
-        AutoMode::Merge => format!("merged thread {named}; the digest is in main's log\n{body}"),
+        AutoMode::Merge => format!("merged {named} into main\n{body}"),
         AutoMode::Drop => body.to_string(),
     }
 }
 
 pub fn settle_kept(named: &str) -> String {
-    format!("thread {named} is kept.")
+    format!("kept {named}")
 }
 
 pub fn settle_refused(
@@ -213,14 +205,14 @@ pub fn settle_refused(
     reason: &RefusalReason,
 ) -> String {
     format!(
-        "{}\nthread {named} is kept; `ralph thread {} {id}` retries it.",
+        "{verb} of {named} refused: {}\nretry: ralph thread {verb} {id}",
         reason.headline(),
-        verb(auto)
+        verb = verb(auto)
     )
 }
 
 pub fn settle_unsettled(named: &str) -> String {
-    format!("thread {named} stays closed, unsettled; the next main chat asks again")
+    format!("{named} stays closed; the next main chat asks again")
 }
 
 #[cfg(test)]
@@ -381,7 +373,7 @@ mod tests {
         };
         assert_eq!(
             close_footer(&[close], 200).unwrap(),
-            "Auth work closed \u{b7} Enter to merge or keep it"
+            "Auth work (t4) closed \u{b7} Enter to merge or keep it"
         );
     }
 
@@ -509,15 +501,6 @@ mod tests {
     }
 
     #[test]
-    fn close_question_is_exact_for_both_modes() {
-        assert_eq!(
-            close_question(&name(), AutoMode::Merge),
-            "merge side? [y/n]"
-        );
-        assert_eq!(close_question(&name(), AutoMode::Drop), "drop side? [y/n]");
-    }
-
-    #[test]
     fn only_an_explicit_yes_is_yes() {
         for yes in ["y", "yes", " Y\n", "YES"] {
             assert!(close_answer(Some(yes)), "{yes}");
@@ -544,25 +527,6 @@ mod tests {
             split_close_reports(vec![digest.clone(), closed.clone(), worker.clone()]);
         assert_eq!(closes, vec![closed]);
         assert_eq!(rest, vec![digest, worker]);
-    }
-
-    #[test]
-    fn a_refusal_names_the_reason_and_the_manual_command() {
-        let merge = close_refusal(
-            &ThreadLabel::of(&name()),
-            &name(),
-            AutoMode::Merge,
-            "thread side is in use",
-        );
-        assert!(merge.contains("thread side is in use"), "{merge}");
-        assert!(merge.contains("ralph thread merge side"), "{merge}");
-        let drop = close_refusal(
-            &ThreadLabel::of(&name()),
-            &name(),
-            AutoMode::Drop,
-            "no thread side",
-        );
-        assert!(drop.contains("ralph thread drop side"), "{drop}");
     }
 
     const CHOICES: [Option<AutoMode>; 3] = [None, Some(AutoMode::Merge), Some(AutoMode::Drop)];
@@ -674,19 +638,6 @@ mod tests {
         assert_eq!(
             settle_unsettled(&telemetry()),
             "telemetry (t8) stays closed; the next main chat asks again"
-        );
-    }
-
-    #[test]
-    fn the_footer_names_label_and_id() {
-        let close = PendingClose {
-            name: ThreadId::parse("t8").unwrap(),
-            label: ThreadLabel::parse("telemetry").unwrap(),
-            auto: AutoMode::Merge,
-        };
-        assert_eq!(
-            close_footer(&[close], 80).unwrap(),
-            "telemetry (t8) closed \u{b7} Enter to merge or keep it"
         );
     }
 }

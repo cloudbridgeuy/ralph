@@ -10,10 +10,9 @@ use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_status::Listed;
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_auto::{
-    clear_closed, close_answer, close_question, close_refusal, with_refusal, PendingClose, Refusal,
-    RefusalReason,
+    clear_closed, close_answer, settle_ask, settle_busy, settle_done, settle_kept, settle_refused,
+    with_refusal, PendingClose, Refusal, RefusalReason,
 };
-use ralph_core::chat_thread_cmd::{merge_posted_message, merging_notice};
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::settle::pending;
 use ralph_server::warn::warn_if_err;
@@ -75,28 +74,31 @@ pub(crate) fn settle_one(
 ) -> String {
     let name = &close.name;
     let label = label_in(&thread_dir(main, name), name);
-    let answer = ask(&close_question(&label, close.auto));
+    let named = label.with_id(name.as_str());
+    let answer = ask(&settle_ask(&named, close.auto));
     if !close_answer(answer.as_deref()) {
         clear_mark(main, name);
-        return format!("thread {label} is kept.");
+        return settle_kept(&named);
     }
     let done = match close.auto {
         AutoMode::Merge => merge(main, name, &label, curate, running_of),
         AutoMode::Drop => drop_precheck(main, name, &running_of(name)).and_then(|()| {
+            println!("{}", settle_busy(&named, close.auto));
             drop_thread(main, name, || running_of(name))
-                .map(|dropped| dropped.to_string())
+                .map(|dropped| settle_done(&named, close.auto, &dropped.to_string()))
                 .map_err(|refused| refused.line(&label))
         }),
     };
     done.unwrap_or_else(|reason| {
+        let reason = RefusalReason::new(&reason);
         mark_refused(
             main,
             name,
             Refusal {
-                reason: RefusalReason::new(&reason),
+                reason: reason.clone(),
             },
         );
-        close_refusal(&label, name, close.auto, &reason)
+        settle_refused(&named, name, close.auto, &reason)
     })
 }
 
@@ -108,11 +110,12 @@ fn merge(
     running_of: &impl Fn(&ThreadId) -> Vec<Listed>,
 ) -> Result<String, String> {
     merge_precheck(main, name, &running_of(name))?;
-    println!("{}", merging_notice(label));
+    let named = label.with_id(name.as_str());
+    println!("{}", settle_busy(&named, AutoMode::Merge));
     let message = merge_thread(main, name, || running_of(name), &mut |prompt: &str| {
         curate(name, prompt)
     })?;
-    let output = merge_posted_message(label, &message);
+    let output = settle_done(&named, AutoMode::Merge, &message);
     record_cli_merge(main, name, label, &merge_line(name, false), &output);
     Ok(output)
 }
@@ -196,7 +199,10 @@ mod tests {
         let (_root, main, dir) = closed_auth(AutoMode::Merge);
         let log_before = Store::new(main.clone()).log_len().unwrap();
         let ran = run(&main, Some("y"), &[]);
-        assert_eq!(ran.asked, ["merge auth? [y/n]"]);
+        assert_eq!(
+            ran.asked,
+            ["merge auth into main? 1 curator call, up to 3 [y/n]"]
+        );
         assert_eq!(ran.curated, 1);
         let merged = read_meta(&dir).unwrap().merged.unwrap();
         assert_eq!(merged.digest, "done #auth:0");
@@ -460,8 +466,11 @@ mod tests {
     fn a_declined_close_asks_and_keeps_by_label() {
         let (_root, main, _dir) = labelled(AutoMode::Merge);
         let ran = run(&main, Some("n"), &[]);
-        assert_eq!(ran.asked, ["merge login-rework? [y/n]"]);
-        assert_eq!(ran.messages, ["thread login-rework is kept."]);
+        assert_eq!(
+            ran.asked,
+            ["merge login-rework (auth) into main? 1 curator call, up to 3 [y/n]"]
+        );
+        assert_eq!(ran.messages, ["kept login-rework (auth)"]);
     }
 
     #[test]
@@ -469,7 +478,7 @@ mod tests {
         let (_root, main, _dir) = labelled(AutoMode::Merge);
         let said = run(&main, Some("y"), &["w1"]).messages.join("\n");
         assert!(
-            said.contains("thread login-rework is kept; `ralph thread merge auth` retries it."),
+            said.contains("merge of login-rework (auth) refused:"),
             "{said}"
         );
     }

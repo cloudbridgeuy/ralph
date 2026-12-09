@@ -47,10 +47,7 @@ fn end_of(meta: &ThreadMeta) -> LaneEnd {
 }
 
 fn lane_name(id: &str, label: Option<&crate::chat_thread::ThreadLabel>) -> String {
-    match label {
-        Some(label) if label.as_str() != id => format!("{label} ({id})"),
-        _ => id.to_string(),
-    }
+    label.map_or_else(|| id.to_string(), |label| label.with_id(id))
 }
 
 pub fn lanes_from(threads: &[(String, ThreadMeta)], tombstones: &[Tombstone]) -> Vec<Lane> {
