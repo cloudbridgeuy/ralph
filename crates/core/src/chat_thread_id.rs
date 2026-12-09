@@ -99,6 +99,13 @@ impl ThreadLabel {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub fn with_id(&self, id: &str) -> String {
+        match self.0 == id {
+            true => id.to_string(),
+            false => format!("{} ({id})", self.0),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

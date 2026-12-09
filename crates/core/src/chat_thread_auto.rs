@@ -184,6 +184,45 @@ pub fn close_refusal(label: &ThreadLabel, id: &ThreadId, auto: AutoMode, reason:
     )
 }
 
+pub fn settle_ask(named: &str, auto: AutoMode) -> String {
+    close_question(&named, auto)
+}
+
+pub fn settle_busy(named: &str, auto: AutoMode) -> String {
+    format!(
+        "{}ing {named} (one paid curator call, up to 3 if the digest is refused)...",
+        verb(auto)
+    )
+}
+
+pub fn settle_done(named: &str, auto: AutoMode, body: &str) -> String {
+    match auto {
+        AutoMode::Merge => format!("merged thread {named}; the digest is in main's log\n{body}"),
+        AutoMode::Drop => body.to_string(),
+    }
+}
+
+pub fn settle_kept(named: &str) -> String {
+    format!("thread {named} is kept.")
+}
+
+pub fn settle_refused(
+    named: &str,
+    id: &ThreadId,
+    auto: AutoMode,
+    reason: &RefusalReason,
+) -> String {
+    format!(
+        "{}\nthread {named} is kept; `ralph thread {} {id}` retries it.",
+        reason.headline(),
+        verb(auto)
+    )
+}
+
+pub fn settle_unsettled(named: &str) -> String {
+    format!("thread {named} stays closed, unsettled; the next main chat asks again")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -565,6 +604,89 @@ mod tests {
         assert_eq!(
             close_choice(None, None, false),
             CloseChoice::Close(AutoMode::Merge)
+        );
+    }
+
+    fn telemetry() -> String {
+        ThreadLabel::parse("telemetry").unwrap().with_id("t8")
+    }
+
+    #[test]
+    fn the_ask_names_label_and_id_and_the_cost() {
+        assert_eq!(
+            settle_ask(&telemetry(), AutoMode::Merge),
+            "merge telemetry (t8) into main? 1 curator call, up to 3 [y/n]"
+        );
+        assert_eq!(
+            settle_ask(&telemetry(), AutoMode::Drop),
+            "drop telemetry (t8)? [y/n]"
+        );
+    }
+
+    #[test]
+    fn an_unnamed_thread_shows_its_id_once() {
+        let unnamed = ThreadLabel::parse("t8").unwrap().with_id("t8");
+        assert_eq!(unnamed, "t8");
+        assert_eq!(settle_kept(&unnamed), "kept t8");
+    }
+
+    #[test]
+    fn the_busy_line_has_no_cost_note() {
+        assert_eq!(
+            settle_busy(&telemetry(), AutoMode::Merge),
+            "merging telemetry (t8)\u{2026}"
+        );
+        assert_eq!(
+            settle_busy(&telemetry(), AutoMode::Drop),
+            "dropping telemetry (t8)\u{2026}"
+        );
+    }
+
+    #[test]
+    fn the_merge_result_is_one_line_then_the_digest() {
+        assert_eq!(
+            settle_done(&telemetry(), AutoMode::Merge, "[digest] x #t8:0"),
+            "merged telemetry (t8) into main\n[digest] x #t8:0"
+        );
+    }
+
+    #[test]
+    fn a_kept_thread_is_one_line() {
+        assert_eq!(settle_kept(&telemetry()), "kept telemetry (t8)");
+    }
+
+    #[test]
+    fn a_refusal_is_one_line_and_a_retry_by_id() {
+        let id = ThreadId::parse("t8").unwrap();
+        let reason = RefusalReason::new("thread telemetry has workers (w1)\nsecond line");
+        assert_eq!(
+            settle_refused(&telemetry(), &id, AutoMode::Merge, &reason),
+            "merge of telemetry (t8) refused: thread telemetry has workers (w1)\nretry: ralph thread merge t8"
+        );
+        assert_eq!(
+            settle_refused(&telemetry(), &id, AutoMode::Drop, &reason),
+            "drop of telemetry (t8) refused: thread telemetry has workers (w1)\nretry: ralph thread drop t8"
+        );
+    }
+
+    #[test]
+    fn a_connect_unsettled_line_names_label_and_id() {
+        assert_eq!(
+            settle_unsettled(&telemetry()),
+            "telemetry (t8) stays closed; the next main chat asks again"
+        );
+    }
+
+    #[test]
+    fn the_footer_names_label_and_id() {
+        let close = PendingClose {
+            name: ThreadId::parse("t8").unwrap(),
+            label: ThreadLabel::parse("telemetry").unwrap(),
+            auto: AutoMode::Merge,
+        };
+        assert_eq!(
+            close_footer(&[close], 80).unwrap(),
+            "telemetry (t8) closed \u{b7} Enter to merge or keep it"
         );
     }
 }
