@@ -1,7 +1,6 @@
 # Threads Guide
 
-A thread is a named side chat forked from the main chat. Use it to follow one topic without filling main's memory. This guide shows the tasks. For storage, ids and internals, see [ralph chat: Threads](../contributing/ralph-chat.md#threads).
-
+A thread is a named side chat forked from the main chat. Use it to follow one topic without filling main's memory. This guide shows the tasks.
 It describes the behaviour of the current release.
 
 ## Create and open a thread
@@ -51,7 +50,7 @@ Switch back in the same terminal, or quit the thread chat.
 Type `/thread switch <name>` to move this chat to another thread in the same terminal. Type `/thread main` to go back to main. The chat quits and a new `ralph chat` starts on the target.
 
 - `/thread switch <name>` takes one thread name; `/thread switch main` is refused. `/thread main` takes no arguments. A bare `/thread <name>` gets the usage refusal. Subcommand words such as `ls` or `drop` are valid thread names: `/thread switch ls` switches to the thread `ls`.
-- Tab after `/thread ` completes the subcommands (`main` and `close` only inside a thread). Tab after `/thread switch ` completes open threads: the label (quoted if it has spaces) when unique, otherwise the ids. In main, Tab also completes open threads after `pull`, `park`, `drop` and `merge`. `revive` completes no names. Flags: see [Tab completion](../contributing/ralph-chat.md#tab-completion).
+- Tab after `/thread ` completes the subcommands (`main` and `close` only inside a thread). Tab after `/thread switch ` completes open threads: the label (quoted if it has spaces) when unique, otherwise the ids. In main, Tab also completes open threads after `pull`, `park`, `drop` and `merge`. `revive` completes no names. Flags:
 - `/thread switch <name>` refuses an unknown or ambiguous name; use `/thread open <name>` or `ralph chat --thread <name>` to create a new thread.
 - The switch is refused when you are already in the target, when the thread is merged or parked, or when the target chat is open elsewhere. Main counts as a target: after `/thread open`, `/thread main` from the thread is refused while main's chat is open.
 - The switch is refused while workers or watches run. The message names them. Stop them first.
@@ -69,7 +68,7 @@ Type `/thread switch <name>` to move this chat to another thread in the same ter
 ralph thread ls
 ```
 
-Inside a chat, type `/thread ls` for the same list. It works in main's chat and in a thread's chat, takes no other arguments and starts no turn. A turn in progress does not block it: `ls`, `open`, `pull`, `park` and `revive` run at once. A mid-turn `pull` puts the new base before the reply still in flight. `merge` waits for the turn. The log rows of these commands are written when the turn ends. Details are in [ralph-chat](../contributing/ralph-chat.md#threads). Queued `/thread` lines (`switch`, `main`, `merge`, `close`) run alone in the queue, never joined with other lines, in typed order.
+Inside a chat, type `/thread ls` for the same list. It works in main's chat and in a thread's chat, takes no other arguments and starts no turn. A turn in progress does not block it: `ls`, `open`, `pull`, `park` and `revive` run at once. A mid-turn `pull` puts the new base before the reply still in flight. `merge` waits for the turn. The log rows of these commands are written when the turn ends. Details are in ralph-chat. Queued `/thread` lines (`switch`, `main`, `merge`, `close`) run alone in the queue, never joined with other lines, in typed order.
 
 The list is a table with one row per thread: `ID`, `NAME`, `STATE` (`open`, `parked 7d ago` or `merged 3d ago`), `FORK` (`#<base>`), `CREATED`, `ACTIVE` (the age of the thread's `log.jsonl` file; `-` when the thread has no messages yet), `MSGS`, `WORKERS` and `UNREAD`. Open threads come first, then parked, then merged, each group by name then id. `WORKERS` and `UNREAD` show a dim `-` when they are zero. In a terminal the table uses the same borders and colours as `/workers`; piped or with `NO_COLOR` set, it prints as plain markdown pipes. With colour on and a narrow screen, the table drops `ACTIVE`, then `UNREAD`, then `WORKERS`, and below that prints one block per thread. Plain output always has all nine columns. A time that does not parse shows a dim `-`. When there are none, the command prints `no threads in <store>`, with the store path that it read. It is safe while a thread chat is open.
 
@@ -106,7 +105,7 @@ The flag asks main to finish the thread for you once you close it. The two flags
 - `/hold` never wakes on or consumes a thread-closed report (`first_match` skips it). When main leaves `/hold` by Ctrl-Q, Ctrl-C, Ctrl-D or a wake, a pending close prints once as a dim line, the same text as the footer; a name that settles and closes again prints again.
 - Then ralph itself asks `merge <name>? [y/n]` or `drop <name>? [y/n]`, with no model turn. Only `y` or `yes` counts. `n`, an empty line, other text and a closed input all mean no.
 - Yes on merge runs the same path as `/thread merge <name>`, with no second confirm. It is the only paid call: one digest call, up to 3 attempts. Yes on drop drops the thread with no second confirm.
-- No, a closed input, an invalid answer or a refusal (saved records, workers, a lock held, a rejected digest) keeps the thread and its content and clears the mark. `auto` stays. A refusal prints the reason and the manual command: `ralph thread merge <id>` or `ralph thread drop <id>`. A refusal also writes `refused` `{reason}` to `thread.json`, for merge and drop, and clears `closed`. A reopen, a later no, or a new refusal replaces it. A refused `--auto-merge` thread shows in main's [stage](../contributing/ralph-chat.md#stage). An older binary ignores `refused` and drops it on its next rewrite of the file.
+- No, a closed input, an invalid answer or a refusal (saved records, workers, a lock held, a rejected digest) keeps the thread and its content and clears the mark. `auto` stays. A refusal prints the reason and the manual command: `ralph thread merge <id>` or `ralph thread drop <id>`. A refusal also writes `refused` `{reason}` to `thread.json`, for merge and drop, and clears `closed`. A reopen, a later no, or a new refusal replaces it. A refused `--auto-merge` thread shows in main's [stage](../slash-commands.md#stage). An older binary ignores `refused` and drops it on its next rewrite of the file.
 
 ### Close from inside the thread
 
@@ -120,7 +119,7 @@ Type it in a thread's chat. It works in every thread, also one opened with no fl
 
 - `--merge` or `--drop` replaces the stored choice. With no flag the stored choice stays; with nothing stored it is merge.
 - Give one flag at most. Both flags, a repeated flag, a name or another word prints the usage.
-- In main's chat it is refused with a usage hint. Over `--connect` it runs the two-frame close of [ralph serve](../context/ralph-serve.md#close-and-settle): the client prints `merge <label>? [y/n]` (`drop` for drop), sends the answer, and serve runs the settlement. Ctrl-D still detaches and closes nothing. A serve close marks the thread and posts no report.
+- In main's chat it is refused with a usage hint. Over `--connect` it runs the two-frame close of ralph serve: the client prints `merge <label>? [y/n]` (`drop` for drop), sends the answer, and serve runs the settlement. Ctrl-D still detaches and closes nothing. A serve close marks the thread and posts no report.
 - While the thread has a live worker it is refused with the `/thread drop` line: `thread <name> has workers (<ids>); close them from thread <name>'s chat first.` An idle worker is live, and so is a live worker of another chat in this thread. An exited worker does not block. The chat stays, nothing is saved or written, and the line returns to the prompt. The check is needed because a chat exit stops its headless workers, so main's later merge or drop check would not see them.
 - Ctrl-D and Ctrl-C quit have no such check. Watches and schedules do not block a close.
 - It makes no model call, asks no question and writes no log row.
@@ -140,7 +139,7 @@ ralph thread merge <name>
 - In main's chat, type `/thread merge <name>`. It first checks the cheap refusals (unknown or merged thread, running workers or saved records, an open chat: `merge_precheck`) and prints them with no question. Then it asks `[y/n]`, because it makes a paid call. Any answer other than `y`, `yes`, `n` or `no` asks again; `n` or `no` cancels with `merge cancelled.` and the queued lines go on as usual. Ctrl-C, a closed input or a signal aborts instead: it prints `merge aborted; the command stays in the prompt.` and puts `/thread merge <name>` and the rest of the queue back in the prompt, with nothing sent. After `y` it reads the running workers again, so a worker that started during the question is refused. It then prints `merging <name> (one paid curator call, up to 3 if the digest is refused)...` and runs in the foreground, so the prompt returns when it ends. It does not leave the chat. In a thread's chat it refuses with `Run /thread main, then /thread merge <name>.`; the other refusals of the shell command, such as a failed digest, still apply after the answer.
 - It makes one paid call to the `[nap]` curator (default Claude `haiku`), and up to 3 if the model's digest is refused. The model writes a digest from a 200-line view of the thread.
 - The digest is at most 2048 bytes and cites thread message ids as `#<name>:<id>`. ralph tries at most 3 times in total; each retry tells the model why the last digest was refused. A refused merge, or a digest that fails 3 times, changes nothing. The CLI appends the digest to main's log as one row (`/thread merge <name>` plus `Result:` and the printed text), like the chat command. If that append fails, ralph warns and the thread stays merged; `thread.json` holds the digest.
-- A CLI merge run while main's chat is mid-turn writes a log row that the live `claude` process skips until a respawn, because the turn sets `seen_len` to `log_len()` after the reply and that count already includes the CLI row; see the limit in [the turn loop](../context/ralph-chat.md#turn-loop) step 4, "A row another process writes during a turn is not caught up until the next respawn".
+- A CLI merge run while main's chat is mid-turn writes a log row that the live `claude` process skips until a respawn, because the turn sets `seen_len` to `log_len()` after the reply and that count already includes the CLI row.
 
 View merge:
 
@@ -161,7 +160,7 @@ Merge refuses while a worker of the thread runs or while the thread has saved wa
 
 A merged thread is read-only. You cannot open it, drop it or merge it again. Its memory stays readable:
 
-- `ralph chat --thread <name> history ...` reads it. See [history commands](../contributing/ralph-chat.md#history-commands).
+- `ralph chat --thread <name> history ...` reads it. See [history commands](../slash-commands.md#memory).
 - Main's tools resolve ids such as `#<name>:5`. The digest in main's log cites these ids.
 
 ## Park and revive
@@ -234,7 +233,7 @@ ralph chat history zoom auth:0 # the merged thread is still readable
 
 ## What the model sees
 
-`/thread pull`, `park`, `revive`, `drop` and `merge`, refused or not, and `/thread open <name>` add the typed line and the printed result to the log of the chat where you typed them. They are never added to the thread's log. The model sees them before its next message. `/thread ls` and `/thread close` are not recorded. See [Local command records](../contributing/ralph-chat.md#local-command-records).
+`/thread pull`, `park`, `revive`, `drop` and `merge`, refused or not, and `/thread open <name>` add the typed line and the printed result to the log of the chat where you typed them. They are never added to the thread's log. The model sees them before its next message. `/thread ls` and `/thread close` are not recorded.
 
 ## Refusals
 
@@ -257,4 +256,4 @@ Each message is quoted in its stable part. `<name>` is the thread. The checks ar
 | `quote a name with spaces: /thread <subcommand> "<name>"` | Unquoted spaces in a `/thread` command (`crates/core/src/chat_thread_cmd.rs`). | Wrap the name in double quotes. |
 | `#N is after this thread's fork point` | A thread read a main id newer than its fork point. | Run `ralph thread pull <name>`, then reopen the chat. |
 
-See also: [CLI reference](../cli-reference.md), [ralph chat](../contributing/ralph-chat.md).
+See also: [CLI reference](../cli-reference.md), [Slash commands](../slash-commands.md#thread).

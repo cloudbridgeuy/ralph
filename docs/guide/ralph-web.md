@@ -1,8 +1,6 @@
 # ralph web Command
 
-Agent notes: [docs/context/ralph-web.md](../context/ralph-web.md).
-
-`ralph web [--store <DIR>] [--port <N>] [--tailscale]` serves a local HTTP API on 127.0.0.1. With `--tailscale` it also serves on the Tailscale IP of the machine (see [Tailscale](../context/ralph-web.md#tailscale)). It runs in the foreground until Ctrl-C. It serves the embedded shell, its stylesheet and font, `GET /api/health`, `GET /api/config`, `GET /api/threads`, `POST /api/render` and `GET /tokens.css`.
+`ralph web [--store <DIR>] [--port <N>] [--tailscale]` serves a local HTTP API on 127.0.0.1. With `--tailscale` it also serves on the Tailscale IP of the machine. It runs in the foreground until Ctrl-C. It serves the embedded shell, its stylesheet and font, `GET /api/health`, `GET /api/config`, `GET /api/threads`, `POST /api/render` and `GET /tokens.css`.
 
 ## Code Locations
 
@@ -56,7 +54,7 @@ Without `--tailscale`, `ralph web` prints one line: `ralph web listening on http
 The three memory routes read the chat store in `--store` (`thread=main`, the default) or a thread under `threads/<name>`. `thread` is `main` or a valid thread name. Each request reads the files once and never caches them. A thread list is read for each request.
 
 - Exposed: `log.jsonl` entries (role, time, full text), `tree.jsonl` summaries, thread names and their parked and merged flags.
-- Not exposed: `tags.jsonl`, analytics, `history.jsonl`, paths. Config has its own [route](../context/ralph-web.md#config-route-and-screen).
+- Not exposed: `tags.jsonl`, analytics, `history.jsonl`, paths. Config has its own route.
 - The read takes no lock and writes nothing: no `LOCK`, no index, no new directory. It uses `ralph_server::chat::memory::peek`, so a half-written last log line and a tree node past the log are not shown.
 - Node fields in `/api/memory`: `id`, `lo`, `hi`, `leaf`, `summary`, `folded` and `stats` `{depth, children, blocks, summarised}`.
   - `depth` is the log2 of the node size. `children` is 2 for a block and 0 for a leaf.
@@ -343,4 +341,4 @@ A pixel is changed when any channel differs by more than 8 (of 255). A shot is c
 - Baselines are valid on the machine that made them. Fonts and anti-aliasing differ between machines and cause noise above the threshold. Rebuild the baseline on a new machine.
 - The nav wraps. At the 500 px minimum window, pages are 485 to 500 px wide. There is no mobile layout. The memory tab strip clips the merge pill. Config values wrap after a comma, so a hex list no longer breaks inside a token.
 - The tool needs a built ralph and an installed Firefox Developer Edition. It does not check the version of either.
-- The audit recheck of the shots against the Vercel guidelines is in [ralph web audit](../contributing/ralph-web-audit.md#shot-recheck).
+- The audit recheck of the shots against the Vercel guidelines is in ralph web audit.

@@ -1,6 +1,6 @@
 # send-it Guide
 
-`/send-it` runs an approved plan with no input from you. You give instructions. The model writes them as a plan of numbered steps, and each step has an exit criterion. You read the plan and approve it one time. Then the chat runs the steps until the plan is done or the run stops. This guide shows the tasks. For the full behaviour and the exact notices, see [ralph chat: /send-it](../contributing/ralph-chat.md#send-it).
+`/send-it` runs an approved plan with no input from you. You give instructions. The model writes them as a plan of numbered steps, and each step has an exit criterion. You read the plan and approve it one time. Then the chat runs the steps until the plan is done or the run stops. This guide shows the tasks. For the full behaviour and the exact notices,
 
 It describes the behaviour of the current release.
 
@@ -102,8 +102,7 @@ The plan lists the actions the run can do. Read this list before you approve. Th
 - ralph enforces some actions: spawn a worker (only with the listed harness), reply to workers, close workers (not with abandon), and start watches. A run can never create a schedule.
 - Other actions (merge, push, open PRs, write to Linear, paid runs) depend only on the instructions. ralph does not block them.
 
-If the model uses a tool that the plan does not allow, the tool is refused and the run stops. For the full list, see [ralph chat: /send-it](../contributing/ralph-chat.md#send-it).
-
+If the model uses a tool that the plan does not allow, the tool is refused and the run stops.
 ## During a run
 
 Before each step turn, ralph shows the step, the turns used and the cost against the caps. When a step is met, ralph tells you.
@@ -129,13 +128,11 @@ A run stops when:
 
 Every run ends with one end block: a rule line titled `send-it DONE` (steps, turns, cost) or `send-it STOPPED`, a `Why:` line for a stop, what changed, the `Pending:` lines and a `Next:` line. A done run shows `decide item 1: <first pending>`, or `nothing to do` when none. A stopped run shows `/send-it go` when the plan is unchanged, and `/send-it status, then /send-it go` when it is not. A failed check shows the check command and its output. The block wraps to the terminal width (80 columns when ralph cannot read it). The `Pending:` lines come from the model's own `Pending:` lines in the run replies, plus a worker that was flagged. ralph asks the model for them in the run brief, and asks for no `Next step:` line. After a run ends, ralph drops any `Next step` pre-fill. After a stop the input box is pre-filled with `/send-it go` (`run_end_prefill`), or `/send-it status` when the plan changed, or nothing after `/send-it off` or after you take the run over; after a done run it is empty. Text you already typed in the input box is never replaced by the pre-fill, on a check stop or after a turn (`driven_fill`). The chat log and the inbox alert get a short notice, not the block. ralph shows no `step_result` tool line for a judge turn; an error from `step_result` still shows. ralph also posts an alert to the inbox. When all steps are met, ralph shows how many turns and how much cost the run used. This cost is the cost of the run turns only, with no pings, naps or workers. Worker cost shows in `ralph usage`, not in the run cost.
 
-The model sees each stop and done notice, and the result of each `/send-it off`, `go`, `edit` and `save`, before its next message (see [Local command records](../contributing/ralph-chat.md#local-command-records)). `/send-it status` is not recorded.
+The model sees each stop and done notice, and the result of each `/send-it off`, `go`, `edit` and `save`, before its next message. `/send-it status` is not recorded.
 
 After a stop or a finished run, the plan stays in `run.toml` without its approval, until you type `/send-it off`. You can save it as a template or propose a new plan.
 
 To resume after a stop, fix the cause (for example, answer the worker), then type `/send-it go`. You do not need `/send-it status` first: the plan is the one you approved before the stop. If the plan changed since the stop, even an edit made outside ralph, show it with `/send-it status` first. The last line says `stopped at step N/M`, and the run starts again at step N, with fresh caps. Steps before N do not run again. ralph first checks if step N is already met. For a worker step, a `done` report from the worker moves the run to the next step; a worker that is running, or that last reported anything else, makes the run wait for its report and does not send the step again; a worker ralph does not know gets the step again. A check or watch step runs its command first: exit 0 moves on, any other result stops the run with `CheckFailed`. A judge step is judged first: not met sends the step again, and this first judgement does not count as a judge round. A met step prints `send-it: step N/M met`. If you edit the plan, its hash changes, and `/send-it go` starts at step 1. After a finished run, show the plan with `/send-it status`, then `/send-it go` starts at step 1.
-
-For the exact notices, see [ralph chat: /send-it](../contributing/ralph-chat.md#send-it).
 
 ## Quit during a run
 
@@ -145,7 +142,7 @@ The signing key does not survive a quit. After you start the chat again, the pla
 
 ## Over --connect
 
-`ralph chat --connect` runs every `/send-it` command on the served session: propose, edit, go, status, off, save and templates. Over `--connect`, any process that runs as your uid can connect and approve a plan with `go`. This is intended. Take-over is Ctrl-C only, `edit` opens the plan on the server host, and detaching does not stop a run. Frames, gates and limits: [ralph serve](../context/ralph-serve.md#send-it).
+`ralph chat --connect` runs every `/send-it` command on the served session: propose, edit, go, status, off, save and templates. Over `--connect`, any process that runs as your uid can connect and approve a plan with `go`. This is intended. Take-over is Ctrl-C only, `edit` opens the plan on the server host, and detaching does not stop a run. Frames, gates and limits: ralph serve.
 
 ## Templates
 
@@ -167,8 +164,6 @@ ralph refuses:
 - a step with no exit criterion,
 - a `/send-it go` for a plan whose hash was not shown last, unless the plan is stopped and its hash is unchanged, or a queued `/send-it go`,
 - a tool that the approved plan does not allow, during a run. This includes a reply to a worker question in the turn that reads the report.
-
-For the exact messages, see [ralph chat: /send-it](../contributing/ralph-chat.md#send-it).
 
 ## Verify a done report
 
