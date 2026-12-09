@@ -308,6 +308,7 @@ pub fn create_session_body(
 mod tests {
     use super::*;
     use crate::worker::match_option;
+    use std::path::Path;
 
     const SESSION: &str = "ses_ebb06fb5dffePK4O3B4WCKFy5g";
 
@@ -637,8 +638,10 @@ mod tests {
 
     #[test]
     fn create_session_body_splits_model_on_first_slash() {
+        let session = SessionId::new("ses_x".to_string());
+        let model: OpencodeModel = "openai/gpt-6.1-sol".parse().unwrap();
         assert_eq!(
-            create_session_body("ses_x", "/tmp/oc580/w", "openai/gpt-6.1-sol").unwrap(),
+            create_session_body(&session, Path::new("/tmp/oc580/w"), &model),
             json!({
                 "id": "ses_x",
                 "permissions": session_permissions(),
@@ -646,16 +649,28 @@ mod tests {
                 "model": {"id": "gpt-6.1-sol", "providerID": "openai"}
             })
         );
+        let nested: OpencodeModel = "openrouter/meta/llama".parse().unwrap();
         assert_eq!(
-            create_session_body("ses_x", "/w", "openrouter/meta/llama").unwrap()["model"],
+            create_session_body(&session, Path::new("/w"), &nested)["model"],
             json!({"id": "meta/llama", "providerID": "openrouter"})
         );
     }
 
     #[test]
-    fn create_session_body_rejects_bad_models() {
+    fn opencode_model_parses_provider_and_id_on_the_first_slash() {
+        let model: OpencodeModel = "openrouter/meta/llama".parse().unwrap();
+        assert_eq!(model.provider, "openrouter");
+        assert_eq!(model.id, "meta/llama");
+        assert_eq!(model.to_string(), "openrouter/meta/llama");
+    }
+
+    #[test]
+    fn opencode_model_rejects_bad_models() {
         for bad in ["gpt", "/gpt", "openai/", ""] {
-            assert!(create_session_body("ses_x", "/w", bad).is_err(), "{bad}");
+            assert_eq!(
+                bad.parse::<OpencodeModel>().unwrap_err().to_string(),
+                format!("model must look like provider/id, got: {bad}")
+            );
         }
     }
 

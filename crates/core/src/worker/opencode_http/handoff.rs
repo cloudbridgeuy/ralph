@@ -259,7 +259,7 @@ mod tests {
         let request = OpencodeSpawn {
             worktree: PathBuf::from("/w"),
             inbox: PathBuf::from("/i"),
-            model: "github-copilot/claude-haiku-4.5".to_string(),
+            model: "github-copilot/claude-haiku-4.5".parse().unwrap(),
             task: "do \"it\"\nnow".to_string(),
             at: 7,
             snapshots: true,
@@ -270,9 +270,24 @@ mod tests {
     }
 
     #[test]
-    fn spawn_request_without_scheduled_parses_as_unscheduled() {
+    fn spawn_request_round_trip_keeps_the_model_text() {
+        let bare =
+            r#"{"worktree":"/w","inbox":"/i","model":"a/m","task":"t","at":7,"snapshots":false}"#;
+        let rendered = OpencodeSpawn::parse(bare).unwrap().render();
+        assert!(rendered.contains(r#""model":"a/m""#), "{rendered}");
+    }
+
+    #[test]
+    fn a_spawn_request_with_a_bad_model_does_not_parse() {
         let bare =
             r#"{"worktree":"/w","inbox":"/i","model":"m","task":"t","at":7,"snapshots":false}"#;
+        assert_eq!(OpencodeSpawn::parse(bare), None);
+    }
+
+    #[test]
+    fn spawn_request_without_scheduled_parses_as_unscheduled() {
+        let bare =
+            r#"{"worktree":"/w","inbox":"/i","model":"a/m","task":"t","at":7,"snapshots":false}"#;
         let request = OpencodeSpawn::parse(bare).unwrap();
         assert!(!request.scheduled);
         assert!(!request.render().contains("scheduled"));

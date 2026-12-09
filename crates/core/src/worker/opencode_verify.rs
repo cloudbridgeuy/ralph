@@ -219,7 +219,11 @@ pub fn interrupt_idle_check(body: &str) -> CheckResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::{limit_failure, permission_check, prompt_check, PermissionSetup, Verdict};
+    use crate::worker::{
+        limit_failure, permission_check, prompt_check, OpencodeModel, PermissionSetup, SessionId,
+        Verdict,
+    };
+    use std::path::Path;
     use std::time::Duration;
 
     const SESSION: &str = "ses_ralphverify";
@@ -369,8 +373,10 @@ mod tests {
             .unwrap();
         assert_eq!(rules[last]["effect"], "ask");
         assert!(rules.iter().position(|rule| rule["action"] == "*").unwrap() < last);
-        let ask = verify_session_body(SESSION, "/tmp/w", "a/b", true).unwrap();
-        let plain = verify_session_body(SESSION, "/tmp/w", "a/b", false).unwrap();
+        let session = SessionId::new(SESSION.to_string());
+        let model: OpencodeModel = "a/b".parse().unwrap();
+        let ask = verify_session_body(&session, Path::new("/tmp/w"), &model, true);
+        let plain = verify_session_body(&session, Path::new("/tmp/w"), &model, false);
         assert_eq!(ask["permissions"], verify_session_permissions());
         assert_ne!(plain["permissions"], ask["permissions"]);
         assert_eq!(ask["id"], SESSION);
