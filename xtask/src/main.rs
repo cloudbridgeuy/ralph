@@ -10,6 +10,7 @@ use clap::Parser;
 
 mod bench;
 mod catalogue;
+mod docs_page;
 mod lint;
 mod prelude;
 mod release;
@@ -56,6 +57,9 @@ enum Commands {
     /// Derive the web catalogue fixture from a copy of a chat store
     Catalogue(catalogue::CatalogueCommand),
 
+    /// Write the generated slash-command reference page
+    Docs(docs_page::DocsCommand),
+
     /// Code quality checks and git hooks management
     Lint(lint::LintCommand),
 
@@ -76,6 +80,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Catalogue(catalogue_cmd) => {
             catalogue::run(catalogue_cmd)?;
+        }
+        Commands::Docs(docs_cmd) => {
+            docs_page::run(docs_cmd)?;
         }
         Commands::Lint(lint_cmd) => {
             lint::run(lint_cmd, cli.global).await?;
