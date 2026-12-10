@@ -469,12 +469,12 @@ pub const QUEUE_KEYS: &[KeyHelp] = &[
 /// Status bar segments in the order they are explained.
 pub const SEGMENTS: [Kind; 13] = [
     Kind::Mode(Mode::Idle),
-    Kind::Hold(Mode::Idle),
-    Kind::Queue(Mode::Idle),
-    Kind::Mail(Mode::Idle),
     Kind::Name,
     Kind::Thread,
     Kind::Model,
+    Kind::Queue(Mode::Idle),
+    Kind::Hold(Mode::Idle),
+    Kind::Mail(Mode::Idle),
     Kind::Workers,
     Kind::Watches,
     Kind::Schedule,
@@ -903,5 +903,7 @@ pub use reference::reference_text;
 use topic::section_text;
 pub use topic::{local_help, topic_names, Section, Topic, TOPIC_NAMES};
 
+#[cfg(test)]
+mod pages_tests;
 #[cfg(test)]
 mod tests;
