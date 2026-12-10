@@ -63,6 +63,7 @@ pub(super) enum Action {
     Bar(Option<ThreadRef>),
     Store(Option<ThreadRef>),
     Standing,
+    ThreadLive,
     Stage {
         thread: Option<ThreadRef>,
         form: StageForm,
@@ -228,6 +229,7 @@ fn converse(
                 }
             }
             Action::Standing => standing_reply(host, writer),
+            Action::ThreadLive => thread_live_reply(host),
             Action::Stage { thread, form } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                     Ok(key) => stage(host, &key, form),
@@ -256,6 +258,9 @@ fn converse(
                     let (reply, effects) = close_thread(host, &name, auto);
                     after = effects;
                     attached = after_close(attached, &name, &reply);
+                    if !matches!(reply, ServerMsg::Error { .. }) {
+                        host.clients.clear_session(&SessionKey::Thread(name));
+                    }
                     reply
                 }
                 Err(message) => ServerMsg::Error { message },
@@ -266,6 +271,9 @@ fn converse(
                     let (reply, effects) = settle_thread(host, Settlement { name, id, consent });
                     after = effects;
                     attached = after_close(attached, &closed, &reply);
+                    if !matches!(reply, ServerMsg::Error { .. }) {
+                        host.clients.clear_session(&SessionKey::Thread(closed));
+                    }
                     reply
                 }
                 Err(message) => ServerMsg::Error { message },
@@ -287,6 +295,9 @@ fn converse(
             {
                 Ok(key) => {
                     attached = key;
+                    if let Some(cid) = *client {
+                        host.clients.set_session(cid, attached.clone());
+                    }
                     ServerMsg::Done {
                         message: format!("attached to {attached}"),
                     }
@@ -350,6 +361,22 @@ fn store(host: &Host, key: &SessionKey) -> ServerMsg {
         None => ServerMsg::Error {
             message: format!("{key} is not open"),
         },
+    }
+}
+
+fn thread_live_reply(host: &Host) -> ServerMsg {
+    let busy = match host.supervisor.lock() {
+        Ok(supervisor) => supervisor.busy_threads().into_iter().collect(),
+        Err(_) => {
+            return ServerMsg::Error {
+                message: POISONED.to_string(),
+            }
+        }
+    };
+    ServerMsg::ThreadLive {
+        open: host.sessions.open_threads().into_iter().collect(),
+        busy,
+        attached: host.clients.attached_threads().into_iter().collect(),
     }
 }
 
@@ -622,6 +649,7 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Bar(_)
             | Action::Store(_)
             | Action::Standing
+            | Action::ThreadLive
             | Action::Stage { .. }
             | Action::SendIt { .. }
             | Action::Command { .. }
@@ -717,6 +745,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Bar { thread }) => Action::Bar(thread),
         Ok(ClientMsg::Store { thread }) => Action::Store(thread),
         Ok(ClientMsg::Standing) => Action::Standing,
+        Ok(ClientMsg::ThreadLive) => Action::ThreadLive,
         Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
         Ok(ClientMsg::SendIt {
             thread,

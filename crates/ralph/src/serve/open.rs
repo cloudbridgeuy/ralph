@@ -411,6 +411,16 @@ impl Sessions {
             .collect()
     }
 
+    pub(super) fn open_threads(&self) -> std::collections::BTreeSet<ThreadId> {
+        self.lock()
+            .iter()
+            .filter_map(|(key, _)| match key {
+                SessionKey::Thread(id) => Some(id.clone()),
+                SessionKey::Main => None,
+            })
+            .collect()
+    }
+
     pub(super) fn remove(&self, key: &SessionKey) -> Option<Arc<OpenSession>> {
         let mut sessions = self.lock();
         let at = sessions.iter().position(|(open, _)| open == key)?;

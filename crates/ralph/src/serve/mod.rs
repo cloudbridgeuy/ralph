@@ -217,6 +217,7 @@ fn drive(host: &Host, effects: Vec<Effect>) -> Result<(), Box<dyn std::error::Er
             }
             Effect::Open(SessionKey::Thread(name)) => open_thread_session(host, &name)?,
             Effect::Close(key) => {
+                host.clients.clear_session(&key);
                 if let Some(open) = host.sessions.remove(&key) {
                     open.end();
                 }

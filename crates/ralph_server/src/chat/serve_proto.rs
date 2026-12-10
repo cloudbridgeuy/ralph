@@ -174,6 +174,7 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
     },
     Standing,
+    ThreadLive,
     Watch {
         thread: Option<ThreadRef>,
         request: Option<u64>,
@@ -337,6 +338,11 @@ pub enum ServerMsg {
         path: PathBuf,
     },
     Standing(Standing),
+    ThreadLive {
+        open: Vec<ThreadId>,
+        busy: Vec<ThreadId>,
+        attached: Vec<ThreadId>,
+    },
     Watching {
         sent: String,
     },
