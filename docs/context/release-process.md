@@ -1,6 +1,6 @@
 # Release Process
 
-User manual: [docs/guide/release-process.md](../guide/release-process.md).
+Spec: [docs/contributing/release-process.md](../contributing/release-process.md).
 
 ## What CI does
 

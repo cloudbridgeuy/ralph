@@ -30,22 +30,6 @@ Flags:
 
 The final text is prepended to `CHANGELOG.md` under `## vX.Y.Z - YYYY-MM-DD`, newest first.
 
-## Upgrade an install
-
-`ralph upgrade` replaces the running binary with the latest published release:
-
-1. Gets `https://api.github.com/repos/cloudbridgeuy/ralph/releases` without a token. Drafts, prereleases and tags that are not `vX.Y.Z` are ignored. The highest version is the latest.
-2. Compares it with `ralph --version`. If the latest is not newer, it prints that ralph is up to date and exits 0.
-3. Refuses a dev build (`-dev`, installed from source) unless `--force`. With `--force` it installs the latest release even when that is older than the dev build.
-4. Picks the asset for the build's arch, OS and libc. musl builds and other platforms get an error: no musl asset is published.
-5. Resolves the real path of the binary (symlinks followed) and creates a temp file in its directory. If the directory is not writable, it stops with the path before it downloads. For `/usr/local/bin` this usually means `sudo ralph upgrade`.
-6. Downloads the archive and its `.sha256`, checks the digest, extracts `ralph` in memory, sets mode `755`, and renames the temp file over the binary.
-7. Prints the release notes of every skipped release, newest first.
-
-`--check` stops after step 3, prints the result and the notes, and downloads nothing. Without network, the command fails with `cannot reach GitHub` and changes nothing. Running chats and workers keep the old binary until they restart.
-
-The first release with `ralph upgrade` must be installed by hand; v0.2.0 does not have the command.
-
 ## Test run without a release
 
 Run the `Release` workflow manually from the Actions tab (`workflow_dispatch`). It skips the tag checks and the publish job, builds all four targets, and uploads one workflow artifact per target (`ralph-<target>`) holding `ralph-dev-<short sha>-<target>.tar.gz` and its `.sha256`. The optional `version` input (for example `v0.3.0`) also checks that `CHANGELOG.md` has that section; leave it empty to skip the check.

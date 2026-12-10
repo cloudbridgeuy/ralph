@@ -1,7 +1,5 @@
 # ralph wire
 
-Agent notes: [docs/context/ralph-wire.md](../context/ralph-wire.md).
-
 `ralph wire` is a local HTTP proxy between a harness and a provider. It forwards every request unchanged and records one line per call. It sets no environment variables and starts no harness.
 
 ```bash

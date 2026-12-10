@@ -2,21 +2,29 @@
 
 [Introduction](introduction.md)
 
-# User Guide
+- [Feature tour](tour.md)
 
-- [CLI Reference](cli-reference.md)
-- [ralph chat](guide/ralph-chat.md)
-  - [Slash commands](slash-commands.md)
-  - [Worker leftovers](context/worker-leftovers.md)
-  - [send-it](guide/send-it.md)
-  - [Threads](guide/threads.md)
+# Guides
+
+- [Threads](guide/threads.md)
+- [send-it](guide/send-it.md)
+- [Headless workers](guide/headless-workers.md)
 - [ralph ask](guide/ralph-ask.md)
 - [ralph wire](guide/ralph-wire.md)
-- [Headless workers](guide/headless-workers.md)
-- [Release process](guide/release-process.md)
+- [ralph web](guide/ralph-web.md)
+
+# Reference
+
+- [CLI Reference](cli-reference.md)
+- [Slash commands](slash-commands.md)
 - [Configuration](configuration.md)
-- [Output Blocks](output-blocks.md)
 
 # Contributing
 
 - [Development Guide](development.md)
+- [ralph chat spec](contributing/ralph-chat.md)
+- [Output blocks](contributing/output-blocks.md)
+- [Release process](contributing/release-process.md)
+- [ralph serve](contributing/ralph-serve.md)
+- [Chat decay check](contributing/chat-decay.md)
+- [ralph web audit](contributing/ralph-web-audit.md)

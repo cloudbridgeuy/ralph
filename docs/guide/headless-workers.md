@@ -1,8 +1,6 @@
 # Headless workers
 
-Agent notes: [docs/context/headless-workers.md](../context/headless-workers.md).
-
-Worker hosting and chat-owned lifetimes are separate from the selected agent. For spawn, reply, reporting and close behavior, see [ralph chat](../guide/ralph-chat.md#mcp-tools); for home-directory cleanup, see [Worker leftovers](worker-leftovers.md).
+Worker hosting and chat-owned lifetimes are separate from the selected agent.
 
 ## HarnessId and compatibility
 
@@ -100,7 +98,7 @@ Every Cursor, opencode and Codex cell of the capability matrix (`Capabilities::s
 
 ### Cursor probe (cursor-agent 2026.10.14, 2026-10-22)
 
-Usage: Cursor ACP workers write no usage rows. The ACP SDK exposes prompt-response usage; the agy adapter records it as described above. Cursor `session/prompt` results carry no `usage` and no session update carries tokens (measured: 12 local cursor ACP logs, about 25 prompt results, 2026-10-21 to 2026-11-03, every result `{"stopReason":"end_turn"}`), so ACP records no row. `ralph worker verify cursor --live` instead runs one paid print-mode (`agent -p`) turn and appends a kind `verify` row (role `verify`, worker id `verify`, harness `cursor`, no cost, no `store`) to the real ledger; the free ACP checks (`version`, `hooks`, `initialize`, `login`, `session/new`, `session/load`) stay for the legacy ACP resume path, and the turn's leaked `worker-server` is swept afterwards. Real cursor workers run print mode and record usable result usage from the `result` line as described in [Cursor print mode](../context/headless-workers.md#cursor-print-mode).
+Usage: Cursor ACP workers write no usage rows. The ACP SDK exposes prompt-response usage; the agy adapter records it as described above. Cursor `session/prompt` results carry no `usage` and no session update carries tokens (measured: 12 local cursor ACP logs, about 25 prompt results, 2026-10-21 to 2026-11-03, every result `{"stopReason":"end_turn"}`), so ACP records no row. `ralph worker verify cursor --live` instead runs one paid print-mode (`agent -p`) turn and appends a kind `verify` row (role `verify`, worker id `verify`, harness `cursor`, no cost, no `store`) to the real ledger; the free ACP checks (`version`, `hooks`, `initialize`, `login`, `session/new`, `session/load`) stay for the legacy ACP resume path, and the turn's leaked `worker-server` is swept afterwards. Real cursor workers run print mode and record usable result usage from the `result` line.
 
 | Feature | Matrix value | Tag | Probe note |
 | --- | --- | --- | --- |

@@ -91,7 +91,7 @@ Tool results have variants to capture before/after states:
 
 ## Live Execution
 
-For each event, `StreamCollector` builds the matching `OutputBlock`s and returns them. In a chat turn `Pump` emits them as `TurnEvent::Blocks`; `TerminalSink` renders them with `BlockRenderer`. See [stream processor architecture](context/stream-processor-architecture.md).
+For each event, `StreamCollector` builds the matching `OutputBlock`s and returns them. In a chat turn `Pump` emits them as `TurnEvent::Blocks`; `TerminalSink` renders them with `BlockRenderer`. See [stream processor architecture](../context/stream-processor-architecture.md).
 
 ## Design Decisions
 
