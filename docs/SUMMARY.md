@@ -11,6 +11,7 @@
 - [Headless workers](guide/headless-workers.md)
 - [Workers](guide/workers.md)
 - [Waiting](guide/waiting.md)
+- [Viewing](guide/viewing.md)
 - [ralph ask](guide/ralph-ask.md)
 - [ralph wire](guide/ralph-wire.md)
 - [ralph web](guide/ralph-web.md)

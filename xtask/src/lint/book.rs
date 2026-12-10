@@ -9,7 +9,11 @@ const OFF_BOOK: &[&str] = &["docs/context/", "docs/examples/"];
 const CONTRIBUTOR_PAGES: &[&str] = &["docs/contributing/", "docs/development.md"];
 const CONTRIBUTOR_TARGETS: &[&str] = &["docs/context/", "docs/contributing/"];
 const GENERATED_MARKS: &[&str] = &["<!-- capture: ", "Generated from the `/help` table"];
-const TASK_GUIDES: &[&str] = &["docs/guide/workers.md", "docs/guide/waiting.md"];
+const TASK_GUIDES: &[&str] = &[
+    "docs/guide/workers.md",
+    "docs/guide/waiting.md",
+    "docs/guide/viewing.md",
+];
 const CONFIGURATION: &str = "docs/configuration.md";
 const CONFIG_GUIDE_LINKS: &[&str] = &[
     "guide/workers.md#inbox-alerts",
@@ -75,6 +79,21 @@ const ONE_HOME: &[(&str, &str)] = &[
         "the previous run's branch worker/sched-<id> is still open",
         "docs/guide/waiting.md",
     ),
+    ("reprint of reply N", "docs/guide/viewing.md"),
+    (
+        "/rerender: no assistant reply yet.",
+        "docs/guide/viewing.md",
+    ),
+    ("re-rendered at N cols", "docs/guide/viewing.md"),
+    ("opened <path> in a new Rex block", "docs/guide/viewing.md"),
+    (
+        "opened <path> in a floating Rex panel",
+        "docs/guide/viewing.md",
+    ),
+    ("/view: <path> is a directory", "docs/guide/viewing.md"),
+    ("No image on the clipboard.", "docs/guide/viewing.md"),
+    ("mermaid: too big for this pane", "docs/guide/viewing.md"),
+    ("erases drawn images", "docs/guide/viewing.md"),
 ];
 
 fn book_pages(tracked: &[String]) -> Vec<String> {
