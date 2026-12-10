@@ -73,6 +73,7 @@ pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
         servers: Vec::new(),
         model: request.model,
         effort: request.effort,
+        mode: AgyMode::Default,
         policy: PermissionPolicy::RejectAll,
     })
     .map_err(OneShotError::Failed)?;
