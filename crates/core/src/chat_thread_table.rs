@@ -139,9 +139,7 @@ impl Column {
             n => span(tone, n.to_string()),
         };
         match self {
-            Column::Id if row.current => {
-                vec![span(Tone::Active, "*"), plain(" "), dim(row.id.as_str())]
-            }
+            Column::Id if row.current => vec![span(Tone::Active, format!("* {}", row.id))],
             Column::Id => vec![dim(row.id.as_str())],
             Column::Name => vec![span(Tone::Name, row.name.as_str())],
             Column::State => vec![state_span(&row.state, row.live, now)],
@@ -350,7 +348,7 @@ mod tests {
             "{styled}"
         );
         assert!(
-            styled.contains(&format!("{TONE_ACTIVE}*{TONE_END} *working*")),
+            styled.contains(&format!("{TONE_ACTIVE}\\* working{TONE_END}")),
             "{styled}"
         );
         assert!(

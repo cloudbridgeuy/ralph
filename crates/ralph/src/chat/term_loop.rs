@@ -398,9 +398,13 @@ impl TerminalLoop<'_> {
         let main = thread::config_root(self.store_dir);
         let target = thread_cmd::merge_target(&main, &op);
         let ran = op.and_then(|op| {
+            let served = matches!(op, ThreadOp::Ls { .. })
+                .then(|| thread::serve_live_for(&main))
+                .flatten();
             let env = thread_cmd::ThreadEnv {
                 store_dir: self.store_dir,
-                in_thread: self.in_thread,
+                current: self.thread,
+                live: &|id| thread::probe_live(&main, served.as_ref(), id),
                 mid_turn: false,
                 width: screen_columns(),
                 display: Some(self.display),

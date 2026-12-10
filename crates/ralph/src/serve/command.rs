@@ -1,5 +1,4 @@
-use super::connection::slot;
-use super::open::OpenSession;
+use super::connection::{live_snapshot, slot};
 use super::Host;
 use crate::chat::route::{run_typed, TypedCommand};
 use crate::chat::thread_cmd::append_row;
@@ -9,6 +8,7 @@ use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_runs::{not_served, runs, Runs};
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
+use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::serve_supervisor::Effect;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::port::SessionPort;
@@ -33,13 +33,7 @@ pub(super) fn command(
         return (ServerMsg::Error { message }, Vec::new());
     }
     let mid_turn = route.runs_mid_turn();
-    let run = |key: &SessionKey| {
-        let open = host
-            .sessions
-            .get(key)
-            .ok_or_else(|| format!("{key} is not open"))?;
-        run_command(&open, key, route, line, caller)
-    };
+    let run = |key: &SessionKey| run_command(host, key, route, line, caller);
     if mid_turn {
         let reply = run(key).unwrap_or_else(|message| ServerMsg::Error { message });
         return (reply, Vec::new());
@@ -48,12 +42,25 @@ pub(super) fn command(
 }
 
 fn run_command(
-    open: &OpenSession,
+    host: &Host,
     key: &SessionKey,
     route: Route,
     line: &str,
     caller: &Caller,
 ) -> Result<ServerMsg, String> {
+    let open = host
+        .sessions
+        .get(key)
+        .ok_or_else(|| format!("{key} is not open"))?;
+    let live = matches!(
+        &route,
+        Route::ThreadOp {
+            op: Ok(ThreadOp::Ls { .. }),
+            ..
+        }
+    )
+    .then(|| live_snapshot(host))
+    .transpose()?;
     let record = CommandRecord::for_route(&route, line);
     let typed = TypedCommand {
         monitor: &open.session.core,
@@ -63,6 +70,7 @@ fn run_command(
             SessionKey::Main => None,
             SessionKey::Thread(id) => Some(id),
         },
+        live: live.as_ref(),
         width: caller.width,
         line,
     };

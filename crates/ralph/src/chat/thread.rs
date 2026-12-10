@@ -41,6 +41,7 @@ mod tombstone;
 pub use command::run;
 pub use list::rows;
 pub(super) use list::{default_listing, listing};
+pub(crate) use list::{probe_live, serve_live_for, ListProbe, ServeLive};
 
 pub(crate) fn thread_workers(main: &Path, name: &ThreadId) -> Vec<Listed> {
     running_workers(&canonical_store(thread_dir(main, name)))
@@ -522,7 +523,7 @@ mod tests {
     fn ls_lists_threads_and_drop_refuses_an_open_one() {
         let (_root, main, dir) = forked();
         ensure(&main, &name("b-side")).unwrap();
-        let listed = rows(&main, &|_| 0).unwrap();
+        let listed = rows(&main, &ListProbe::idle(&|_| 0)).unwrap();
         let names: Vec<&str> = listed.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, vec!["auth", "b-side"]);
         assert_eq!(listed[0].base, 2);
@@ -543,7 +544,7 @@ mod tests {
         drop_thread(&main, &name("auth"), Vec::new).unwrap();
         assert!(!dir.exists());
         assert!(drop_thread(&main, &name("auth"), Vec::new).is_err());
-        assert_eq!(rows(&main, &|_| 0).unwrap().len(), 1);
+        assert_eq!(rows(&main, &ListProbe::idle(&|_| 0)).unwrap().len(), 1);
     }
 
     fn digest(text: &'static str) -> impl FnMut(&str) -> Result<String, String> {
@@ -570,7 +571,7 @@ mod tests {
             .unwrap_or_default()
             .is_empty());
         assert_eq!(Store::new(main.clone()).log_len().unwrap(), log_before);
-        let listed = rows(&main, &|_| 0).unwrap();
+        let listed = rows(&main, &ListProbe::idle(&|_| 0)).unwrap();
         assert_eq!(listed[0].state, ThreadState::Merged(merged.at.clone()));
         let frozen = "thread auth is merged into main and stays read-only";
         let again = merge_thread(&main, &name("auth"), Vec::new, &mut digest("x #auth:0"));
@@ -616,7 +617,7 @@ mod tests {
         let auth = name("auth");
         park_thread(&main, &auth, Vec::new).unwrap();
         let parked = read_meta(&dir).unwrap().parked.unwrap();
-        let listed = rows(&main, &|_| 0).unwrap();
+        let listed = rows(&main, &ListProbe::idle(&|_| 0)).unwrap();
         assert_eq!(listed[0].state, ThreadState::Parked(parked.at.clone()));
         assert_eq!(
             park_thread(&main, &auth, Vec::new).unwrap_err(),
@@ -862,7 +863,7 @@ mod tests {
             .unwrap();
         let files = || fs::read_dir(dir.join(INBOX_DIR)).unwrap().count();
         let counts = |workers| {
-            let listed = rows(&main, &|_| workers).unwrap();
+            let listed = rows(&main, &ListProbe::idle(&|_| workers)).unwrap();
             (listed[0].workers, listed[0].unread)
         };
         assert_eq!(counts(2), (2, 1));

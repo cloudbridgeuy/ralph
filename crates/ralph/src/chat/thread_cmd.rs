@@ -3,7 +3,7 @@ use crate::chat::schedule::Keyboard;
 use crate::chat::thread::landing::set_landed;
 use crate::chat::thread::{
     config_root, drop_precheck, drop_thread, label_in, listing, merge_precheck, merge_thread,
-    open_thread, park_thread, pull_thread, revive_thread, rows, thread_dir, view_thread,
+    open_thread, park_thread, pull_thread, revive_thread, rows, thread_dir, view_thread, ListProbe,
 };
 use crate::cli::MERGE_TIMEOUT_SECS;
 use crate::Curator;
@@ -19,6 +19,7 @@ use ralph_core::chat_thread_cmd::{
     drop_answer, drop_question, merge_answer, mid_turn_refusal, op_refusal, parked_message,
     pull_mid_turn_message, revived_message, view_posted_message, ThreadOp, VIEW_FLAG,
 };
+use ralph_core::chat_thread_table::ThreadLive;
 use ralph_server::chat::ask::yes_no;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::thread::find;
@@ -27,7 +28,8 @@ use std::path::Path;
 
 pub(crate) struct ThreadEnv<'a> {
     pub store_dir: &'a Path,
-    pub in_thread: bool,
+    pub current: Option<&'a ThreadId>,
+    pub live: &'a dyn Fn(&ThreadId) -> ThreadLive,
     pub mid_turn: bool,
     pub width: usize,
     pub display: Option<&'a Display<'a>>,
@@ -41,7 +43,7 @@ pub(crate) fn run(
     confirm: &mut impl FnMut(&str) -> Option<bool>,
     running_of: &impl Fn(&ThreadId) -> Vec<Listed>,
 ) -> Result<String, String> {
-    if let Some(refusal) = op_refusal(env.in_thread, op) {
+    if let Some(refusal) = op_refusal(env.current.is_some(), op) {
         return Err(refusal);
     }
     if let Some(refusal) = env.mid_turn.then(|| mid_turn_refusal(op)).flatten() {
@@ -50,8 +52,12 @@ pub(crate) fn run(
     let main = config_root(env.store_dir);
     match op {
         ThreadOp::Ls { merged } => {
-            let listed = rows(&main, &|name| live_ids(&running_of(name)).len())
-                .map_err(|e| format!("could not list threads: {e}"))?;
+            let probe = ListProbe {
+                workers: &|name| live_ids(&running_of(name)).len(),
+                live: env.live,
+                current: env.current,
+            };
+            let listed = rows(&main, &probe).map_err(|e| format!("could not list threads: {e}"))?;
             let display = env.display.ok_or("thread listing needs a terminal")?;
             let empty = empty_chat_list_message(*merged);
             Ok(listing(&listed, display, env.width, empty, *merged))
@@ -286,7 +292,8 @@ mod tests {
         labeled(&main, &auth);
         let env = ThreadEnv {
             store_dir: &main,
-            in_thread: false,
+            current: None,
+            live: &|_| ThreadLive::Idle,
             mid_turn: false,
             width: 200,
             display: None,
@@ -313,7 +320,8 @@ mod tests {
         let noticed = std::cell::RefCell::new(Vec::new());
         let env = ThreadEnv {
             store_dir: &main,
-            in_thread: false,
+            current: None,
+            live: &|_| ThreadLive::Idle,
             mid_turn: false,
             width: 200,
             display: None,
@@ -608,9 +616,11 @@ mod tests {
             color: true,
             ui: UiColors::default(),
         };
+        let current = in_thread.then(|| ThreadId::parse("auth").unwrap());
         check(&ThreadEnv {
             store_dir: main,
-            in_thread,
+            current: current.as_ref(),
+            live: &|_| ThreadLive::Idle,
             mid_turn,
             width: 200,
             display: Some(&display),
@@ -634,7 +644,8 @@ mod tests {
         };
         let env = ThreadEnv {
             store_dir: &main,
-            in_thread: false,
+            current: None,
+            live: &|_| ThreadLive::Idle,
             mid_turn: false,
             width: 200,
             display: Some(&display),
@@ -657,8 +668,8 @@ mod tests {
             styled: true,
             merged: false,
         };
-        let mut listed = rows(&main, &|_: &ThreadId| 0).unwrap();
-        listed[0].live = ralph_core::chat_thread_table::ThreadLive::Attached;
+        let mut listed = rows(&main, &ListProbe::idle(&|_| 0)).unwrap();
+        listed[0].live = ThreadLive::Attached;
         let Some(View::Table(md)) = threads_view(&listed, &opts) else {
             panic!("not a table");
         };
@@ -709,7 +720,8 @@ mod tests {
         let noticed = std::cell::RefCell::new(Vec::new());
         let env = ThreadEnv {
             store_dir: &main,
-            in_thread: false,
+            current: None,
+            live: &|_| ThreadLive::Idle,
             mid_turn: false,
             width: 200,
             display: None,

@@ -104,7 +104,7 @@ mod tests {
         ensure(&main, &name("keep")).unwrap();
         ensure(&main, &name("gone")).unwrap();
         drop_thread(&main, &name("gone"), Vec::new).unwrap();
-        let listed = rows(&main, &|_| 0).unwrap();
+        let listed = rows(&main, &crate::chat::thread::ListProbe::idle(&|_| 0)).unwrap();
         let names: Vec<&str> = listed.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, vec!["keep"]);
         let open: Vec<String> = ralph_server::chat::thread::rows(&main)

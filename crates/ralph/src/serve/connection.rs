@@ -13,7 +13,7 @@ use super::send_it::{run, Shown};
 use super::sink::SocketSink;
 use super::turn_end::finish;
 use super::{drive, step, Host, POISONED};
-use crate::chat::thread::{label_in, thread_dir, thread_workers};
+use crate::chat::thread::{label_in, thread_dir, thread_workers, ServeLive};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_process::SessionKey;
@@ -22,6 +22,7 @@ use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, Accepts, AutoMode, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::chat_thread_table::ThreadLive;
 use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
@@ -364,19 +365,27 @@ fn store(host: &Host, key: &SessionKey) -> ServerMsg {
     }
 }
 
-fn thread_live_reply(host: &Host) -> ServerMsg {
-    let busy = match host.supervisor.lock() {
-        Ok(supervisor) => supervisor.busy_threads().into_iter().collect(),
-        Err(_) => {
-            return ServerMsg::Error {
-                message: POISONED.to_string(),
-            }
-        }
-    };
-    ServerMsg::ThreadLive {
-        open: host.sessions.open_threads().into_iter().collect(),
+pub(super) fn live_snapshot(host: &Host) -> Result<ServeLive, String> {
+    let busy = host
+        .supervisor
+        .lock()
+        .map(|supervisor| supervisor.busy_threads())
+        .map_err(|_| POISONED.to_string())?;
+    Ok(ServeLive {
+        open: host.sessions.open_threads(),
         busy,
-        attached: host.clients.attached_threads().into_iter().collect(),
+        attached: host.clients.attached_threads(),
+    })
+}
+
+fn thread_live_reply(host: &Host) -> ServerMsg {
+    match live_snapshot(host) {
+        Ok(live) => ServerMsg::ThreadLive {
+            open: live.open.into_iter().collect(),
+            busy: live.busy.into_iter().collect(),
+            attached: live.attached.into_iter().collect(),
+        },
+        Err(message) => ServerMsg::Error { message },
     }
 }
 
@@ -528,7 +537,8 @@ fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>, consent: Consent) -> Resu
     let notices = RefCell::new(Vec::new());
     let env = ThreadEnv {
         store_dir: &host.store_dir,
-        in_thread: false,
+        current: None,
+        live: &|_| ThreadLive::Idle,
         mid_turn: false,
         width: 80,
         display: None,

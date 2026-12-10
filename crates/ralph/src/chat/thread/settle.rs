@@ -508,7 +508,8 @@ mod tests {
     #[test]
     fn a_merged_thread_lists_by_name() {
         let (_root, main, _dir) = merged_named("Auth work");
-        let rows = crate::chat::thread::rows(&main, &|_: &ThreadId| 0).unwrap();
+        let rows = crate::chat::thread::rows(&main, &crate::chat::thread::ListProbe::idle(&|_| 0))
+            .unwrap();
         assert_eq!(rows[0].name, "Auth work");
     }
 
