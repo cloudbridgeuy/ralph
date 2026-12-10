@@ -1,9 +1,40 @@
 use super::*;
 
 #[test]
+fn inline_code_in_a_memory_list_item_stays_in_text_flow() {
+    let markdown = concat!(
+        "- 2038: A 31/33 (32), B 28/27 (27.5)\n",
+        "Reviewer notes: B added `///` doc comments in 2037 and 2038. ",
+        "B's 2038 build has no serve_proto frame-size cut.",
+    );
+    let html = crate::render::render_markdown(markdown);
+    assert!(html.contains("<r-prose><ul><li>2038:"));
+    assert!(html.contains(r#"B added <code translate="no">///</code> doc comments"#));
+    assert!(
+        rule_body(&css(), "r-tree li").is_none_or(|body| !body.contains("display: grid;")),
+        "the tree row grid applies to Markdown list items"
+    );
+}
+
+#[test]
+fn memory_lists_keep_square_bullets_and_indentation() {
+    let html = crate::render::render_markdown("- first\n- second");
+    assert!(html.contains("<r-prose><ul><li>first</li><li>second</li></ul>"));
+    let css = css();
+    assert_declares(&css, "r-prose ul", "list-style: square;");
+    assert_declares(&css, "r-prose ul,\nr-prose ol", "padding-left: 3ch;");
+    assert!(
+        rule_body(&css, "r-tree ul").is_none_or(|body| {
+            !body.contains("list-style: none;") && !body.contains("padding: 0;")
+        }),
+        "the tree list reset removes Markdown bullets and indentation"
+    );
+}
+
+#[test]
 fn tree_rows_are_a_four_column_grid() {
     let css = css();
-    let row = "r-tree li";
+    let row = "r-tree li[role=\"treeitem\"]";
     assert_declares(&css, row, "display: grid;");
     assert_declares(
         &css,
@@ -12,6 +43,15 @@ fn tree_rows_are_a_four_column_grid() {
     );
     assert_declares(&css, row, "column-gap: 1.5ch;");
     assert_declares(&css, "r-tree li[role=\"none\"]", "display: block;");
+}
+
+#[test]
+fn structural_tree_lists_have_no_markers_or_indentation() {
+    let css = css();
+    let lists = "r-tree ul[role=\"group\"],\nr-tree ul[role=\"tree\"]";
+    for declaration in ["margin: 0;", "padding: 0;", "list-style: none;"] {
+        assert_declares(&css, lists, declaration);
+    }
 }
 
 #[test]

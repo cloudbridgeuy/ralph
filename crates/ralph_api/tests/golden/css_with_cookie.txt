@@ -1080,13 +1080,14 @@ r-tree {
   overflow-wrap: anywhere;
 }
 
-r-tree ul {
+r-tree ul[role="group"],
+r-tree ul[role="tree"] {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-r-tree li {
+r-tree li[role="treeitem"] {
   display: grid;
   grid-template-columns: minmax(24ch, 2fr) 7ch 9ch minmax(0, 1fr);
   column-gap: 1.5ch;
