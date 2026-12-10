@@ -62,7 +62,7 @@ The actual `ralph-worker` report delivery writes the per-worker `reported/<id>` 
 | report | Full | Live: MCP reports reached the inbox in ask and yolo. |
 | close | Full | Closes this session and owned process group. |
 | heartbeat | Partial | ACP traffic only; live: `kill -9` of `agy acp` wrote `gone/<id>` in the same second and posted one `check` report within 60 s. |
-| unattended | Partial | Only protocol-raised requests are denied. |
+| unattended | Partial | Only protocol-raised requests are denied. A scheduled spawn is refused unless `enableTerminalSandbox` is `true` in `~/.gemini/antigravity-cli/settings.json` (`agy_terminal_sandbox`, `AGY_SETTINGS_FILE`; `agy acp` has no sandbox flag); what that sandbox blocks is not live-verified. |
 
 Usage records use `PromptResponse.usage`, when present and internally consistent, with the confirmed advertised model ID. Each prompt response contains per-response counts, not cumulative session totals: in a four-prompt live worker session (agy 1.5.12) the input tokens were 16256, 8621, 2167 and 6390, one row per prompt, including the cancelled one. It checks whether cached and thought tokens are included or separate and records only a uniquely consistent breakdown. Ambiguous, inconsistent or unwritable usage produces a warning rather than a fabricated row; missing or zero usage produces no row. No agy price is assumed, even if a response reports cost: usage reports show `no price`, and a mixed priced/unpriced day shows a partial-price marker (`+ no price` in text, `*` in charts).
 

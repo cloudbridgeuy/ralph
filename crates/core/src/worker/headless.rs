@@ -69,7 +69,9 @@ impl Capabilities {
         use Feature::*;
         use Support::{Full, Partial};
         match (self.harness, feature) {
-            (HarnessId::Agy, Unattended) => Partial("protocol-raised requests only"),
+            (HarnessId::Agy, Unattended) => Partial(
+                "protocol-raised requests only; a scheduled spawn needs agy's enableTerminalSandbox; sandbox reach not live-verified",
+            ),
             (HarnessId::Cursor, Unattended) => Partial(
                 "shell runs in cursor's sandbox unless git push, gh pr, gh api or mcptools; Write and Delete outside the worktree or into .cursor are refused; sandbox under --force not live-verified; MCP gate matches mcptools by server name, project-level servers untested",
             ),
@@ -461,9 +463,10 @@ mod tests {
                 | Feature::Report
                 | Feature::Close => Support::Full,
                 Feature::Interrupt => Support::Partial("outcome unknown after 30 s"),
-                Feature::PermAsk | Feature::Unattended => {
-                    Support::Partial("protocol-raised requests only")
-                }
+                Feature::PermAsk => Support::Partial("protocol-raised requests only"),
+                Feature::Unattended => Support::Partial(
+                    "protocol-raised requests only; a scheduled spawn needs agy's enableTerminalSandbox; sandbox reach not live-verified",
+                ),
                 Feature::Heartbeat => Support::Partial("ACP traffic only"),
             };
             assert_eq!(caps.support(feature), expected, "{feature:?}");
@@ -528,7 +531,9 @@ mod tests {
             let expected = match harness {
                 HarnessId::Claude => Support::Partial(CLAUDE_UNATTENDED),
                 HarnessId::Codex => Support::Partial(CODEX_UNATTENDED),
-                HarnessId::Agy => Support::Partial("protocol-raised requests only"),
+                HarnessId::Agy => Support::Partial(
+                    "protocol-raised requests only; a scheduled spawn needs agy's enableTerminalSandbox; sandbox reach not live-verified",
+                ),
                 HarnessId::Cursor => Support::Partial(CURSOR_UNATTENDED),
                 HarnessId::Opencode => Support::Partial(
                     "outside-worktree paths, git push, gh pr, gh api, subagents, mcptools execute/call_tool and the mcptools shell command are refused; shell writes opencode can't parse aren't checked",

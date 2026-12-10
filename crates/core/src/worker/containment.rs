@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 pub const SCRATCH_DIR: &str = "ralph-tmp";
 pub const CURSOR_SANDBOX_FILE: &str = ".cursor/sandbox.json";
+pub const AGY_SETTINGS_FILE: &str = ".gemini/antigravity-cli/settings.json";
 const SHARED_GIT_PATHS: [&str; 4] = ["objects", "refs", "logs", "packed-refs"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +81,19 @@ pub fn cursor_sandbox_policy(paths: &WritePaths) -> String {
         "disableTmpWrite": true,
     })
     .to_string()
+}
+
+pub fn agy_terminal_sandbox(settings: Option<&str>) -> Result<(), String> {
+    let enabled = settings
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .is_some_and(|settings| settings["enableTerminalSandbox"] == true);
+    if enabled {
+        Ok(())
+    } else {
+        Err(format!(
+            "a scheduled agy worker needs \"enableTerminalSandbox\": true in ~/{AGY_SETTINGS_FILE}; ralph will not run agy unattended without its terminal sandbox"
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -205,6 +219,33 @@ mod tests {
                 "additionalReadwritePaths": paths().git,
                 "disableTmpWrite": true,
             })
+        );
+    }
+
+    #[test]
+    fn agy_schedule_without_terminal_sandbox_is_refused() {
+        for settings in [
+            None,
+            Some("not json"),
+            Some(r#"{"model":"m"}"#),
+            Some(r#"{"enableTerminalSandbox":false}"#),
+            Some(r#"{"enableTerminalSandbox":"true"}"#),
+        ] {
+            let refused = agy_terminal_sandbox(settings);
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|error| error.contains("enableTerminalSandbox")),
+                "{settings:?} {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn agy_schedule_with_terminal_sandbox_is_allowed() {
+        assert_eq!(
+            agy_terminal_sandbox(Some(r#"{"enableTerminalSandbox":true}"#)),
+            Ok(())
         );
     }
 }
