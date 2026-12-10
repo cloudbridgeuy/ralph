@@ -351,17 +351,50 @@ fn function_body<'a>(body: &'a str, head: &str) -> &'a str {
 }
 
 #[test]
-fn the_thread_select_is_replaced_by_tabs() {
+fn main_owns_named_thread_links() {
     let body = script();
-    assert!(!body.contains("threadSelect"));
-    assert!(!body.contains("\"select\""));
-    assert!(!body.contains("\"option\""));
-    let tabs = function_body(&body, "function threadTabs(");
-    assert!(tabs.contains(r#"el("nav", null, { class: "tabs", "aria-label": "threads" })"#));
-    assert!(tabs.contains(r#""aria-current": "page""#));
-    assert!(tabs.contains("pill(note)"));
-    assert!(tabs.contains("meta.parked"));
-    assert!(tabs.contains("meta.merged"));
+    let sidebar = function_body(&body, "function threadSidebar(");
+    assert!(
+        sidebar.contains(r#"el("nav", null, { class: "thread-rail", "aria-label": "Threads" })"#)
+    );
+    assert!(sidebar.contains(r#"threadLink("main", current)"#));
+    assert!(sidebar.contains(r#"append(root, "#));
+    let link = function_body(&body, "function threadLink(");
+    assert!(link.contains("buildHash({ thread: name })"));
+    assert!(link.contains(r#""aria-current": "page""#));
+    assert!(link.contains("pill(note)"));
+}
+
+#[test]
+fn rail_precedes_stats_and_empty_or_split() {
+    let js = script();
+    let draw = function_body(&js, "function drawMemory(");
+    let columns = draw
+        .find("threadSidebar(data.threads, hashState.thread), content")
+        .unwrap();
+    let stats = draw.find("append(content, el(\"p\", statLine(").unwrap();
+    let empty = draw.find("append(content, emptyState(").unwrap();
+    let split = draw
+        .find("append(content, append(el(\"div\", null, { class: \"split\" }")
+        .unwrap();
+    assert!(columns < stats && stats < empty && empty < split);
+}
+
+#[test]
+fn rail_focus_survives_redraw_without_stealing_focus() {
+    let js = script();
+    let mark = function_body(&js, "function markCurrentScreen(");
+    assert!(mark.contains(r#"querySelectorAll(".nav a")"#));
+    let show = function_body(&js, "async function show(");
+    let capture = show.find(r#"closest(".thread-rail a")"#).unwrap();
+    let clear = show.find("main.replaceChildren();").unwrap();
+    let draw = show.find("drawMemory(main, state, data)").unwrap();
+    let restore = show
+        .find(r#"main.querySelector('.thread-rail a[aria-current="page"]')"#)
+        .unwrap();
+    assert!(capture < clear && clear < draw && draw < restore);
+    assert!(show.contains("document.activeElement === document.body"));
+    assert!(show.contains("again.focus()"));
 }
 
 #[test]

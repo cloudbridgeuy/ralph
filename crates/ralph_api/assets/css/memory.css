@@ -1,29 +1,55 @@
-.tabs {
-  display: flex;
+.memory-layout {
+  display: grid;
+  grid-template-columns: 22ch minmax(0, 1fr);
   gap: 2ch;
-  margin-bottom: 10px;
-  overflow-x: auto;
-  white-space: nowrap;
-  border-bottom: 1px solid var(--r-line);
+  align-items: start;
 }
 
-.tabs a {
-  flex: none;
+.memory-content {
+  min-width: 0;
+  container: memory / inline-size;
+}
+
+.thread-rail {
+  max-block-size: 75vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.thread-rail ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.thread-rail li > ul,
+.thread-rail li > details {
+  margin-inline-start: 2ch;
+}
+
+.thread-rail a {
+  display: block;
+  min-block-size: 24px;
+  padding: 0 1ch;
   color: var(--r-muted);
-  border-bottom: 2px solid transparent;
+  border-inline-start: 2px solid transparent;
 }
 
-.tabs a[aria-current="page"] {
+.thread-rail a[aria-current="page"] {
   color: var(--r-ink-strong);
   font-weight: 600;
-  border-bottom-color: var(--r-accent);
+  border-inline-start-color: var(--r-accent);
 }
 
-.tabs r-pill {
+.thread-rail r-pill {
   margin-inline-start: 1ch;
 }
 
-.tabs a:focus-visible,
+.thread-rail :focus-visible {
+  outline: 2px solid var(--r-accent);
+  outline-offset: -2px;
+}
+
 .crumbs a:focus-visible {
   outline: 2px solid var(--r-accent);
   outline-offset: 1px;
@@ -100,7 +126,26 @@ r-tree li > button:focus-visible {
   outline-offset: -2px;
 }
 
+@container memory (max-width: 760px) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+
+  .detail {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+}
+
 @media (max-width: 760px) {
+  .memory-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .thread-rail {
+    max-block-size: 30vh;
+  }
+
   .split {
     grid-template-columns: 1fr;
   }

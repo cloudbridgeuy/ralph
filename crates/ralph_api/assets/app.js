@@ -464,7 +464,7 @@ function drawList(main, spec, data) {
 }
 
 function markCurrentScreen(route) {
-  for (const link of document.querySelectorAll("nav a")) {
+  for (const link of document.querySelectorAll(".nav a")) {
     if (link.getAttribute("href") === "#" + route) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
@@ -477,6 +477,7 @@ async function show(refocus) {
   const main = document.getElementById("main");
   const mine = ++generation;
   const focusKey = document.activeElement && document.activeElement.dataset.key;
+  const railFocus = document.activeElement?.closest(".thread-rail a");
   if (!SCREENS.includes(state.route)) {
     location.replace(buildHash(state));
     return;
@@ -495,7 +496,9 @@ async function show(refocus) {
     else if (config) drawConfig(main, data);
     else drawMemory(main, state, data);
     const again = focusKey && main.querySelector('button[data-key="' + focusKey + '"]');
-    if (again) again.focus();
+    const current = railFocus && document.activeElement === document.body && main.querySelector('.thread-rail a[aria-current="page"]');
+    if (current) current.focus();
+    else if (again) again.focus();
     else if (refocus) focusTarget(main);
   } catch (error) {
     if (mine !== generation) return;
@@ -510,7 +513,7 @@ async function show(refocus) {
 function onSkip(event) {
   if (!event.target.closest(".skip")) return;
   event.preventDefault();
-  focusTarget(document.getElementById("main"));
+  focusTarget(document.querySelector(".memory-content") || document.getElementById("main"));
 }
 
 document.addEventListener("click", onSkip);

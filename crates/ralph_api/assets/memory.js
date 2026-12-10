@@ -1,16 +1,23 @@
-function threadTabs(threads, current) {
-  const nav = el("nav", null, { class: "tabs", "aria-label": "threads" });
-  const names = ["main", ...threads.map((thread) => thread.name)];
-  if (!names.includes(current)) names.push(current);
-  names.forEach((name) => {
-    const meta = threads.find((thread) => thread.name === name);
-    const note = meta && meta.parked ? "parked" : meta && meta.merged ? "merged" : "";
-    const attrs = { href: buildHash({ thread: name }), ...(name === current ? { "aria-current": "page" } : {}) };
-    const link = el("a", name, attrs);
-    if (note) append(link, pill(note));
-    append(nav, link);
-  });
-  return nav;
+function threadLink(name, current, note) {
+  const attrs = { href: buildHash({ thread: name }), ...(name === current ? { "aria-current": "page" } : {}) };
+  const link = el("a", name, attrs);
+  if (note) append(link, pill(note));
+  return link;
+}
+
+function threadSidebar(threads, current) {
+  const nav = el("nav", null, { class: "thread-rail", "aria-label": "Threads" });
+  const root = append(el("li"), threadLink("main", current));
+  const children = el("ul");
+  for (const thread of threads) {
+    const note = thread.parked ? "parked" : thread.merged ? "merged" : "";
+    append(children, append(el("li"), threadLink(thread.name, current, note)));
+  }
+  if (current !== "main" && !threads.some((thread) => thread.name === current)) {
+    append(children, append(el("li"), threadLink(current, current)));
+  }
+  if (children.childElementCount) append(root, children);
+  return append(nav, append(el("ul"), root));
 }
 
 const ENTRY_COLUMNS = ["#", "role", "at", "text"];
@@ -155,16 +162,18 @@ async function selectNode(list, item, screen, retried) {
 
 function drawMemory(main, hashState, data) {
   const ctx = memoryCtx(hashState);
-  main.replaceChildren(threadTabs(data.threads, hashState.thread));
-  append(main, el("p", statLine(data.roots.stats), { class: "statline" }));
+  const content = el("div", null, { class: "memory-content" });
+  const layout = el("div", null, { class: "memory-layout" });
+  main.replaceChildren(append(layout, threadSidebar(data.threads, hashState.thread), content));
+  append(content, el("p", statLine(data.roots.stats), { class: "statline" }));
   if (data.roots.entries === 0) {
-    append(main, emptyState("no entries yet"));
+    append(content, emptyState("no entries yet"));
     return;
   }
   const pane = el("div", null, { class: "detail" });
   const screen = { ctx, pane, roots: data.roots };
   const { tree, list } = buildTree(data.roots.nodes, ctx, data.roots.entries, (from, item) => selectNode(from, item, screen));
-  append(main, append(el("div", null, { class: "split" }), tree, pane));
+  append(content, append(el("div", null, { class: "split" }), tree, pane));
   drawDetail(pane, { thread: hashState.thread, node: hashState.node }, data.detail);
   if (hashState.node) expandTo(list, hashState.node, ctx);
 }
