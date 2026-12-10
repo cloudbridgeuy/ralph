@@ -118,19 +118,10 @@ User manual: [Waiting: queued messages](../guide/waiting.md#queued-messages).
 
 ## Startup recap
 
-Before the first prompt, after the leftover-workers hint, chat prints a short recap of where the log ended. It calls no model and costs $0. The pure `chat_recap::recap` builds it from the log and live facts; the log has no session marker, so "previous session" is the end of the log.
+User manual: [Chat session: startup recap](../guide/session.md#startup-recap).
 
-```text
-last session · 2h ago
-  you: <first non-empty line of the last user message>
-  next: <Next step line of the last assistant reply>
-  live: 2 workers · 3 unpushed
-```
-
-- `next` is the last line of the last assistant reply that starts with `Next step:` or `Next:` (any case; leading `*`, `_`, `-`, `>`, `#` are ignored). The pre-fill suggestion itself is not used: it lives only in memory and is not saved.
-- `live` comes only from live reads at start, never from summaries: the running workers of this store, and `git rev-list --count @{u}..HEAD` in the cwd. The git read is limited to 2 seconds with the bounded command helper; a timeout, no upstream or no repo counts as 0. A zero count is left out, and so is the whole line when both are 0.
-- Each line is cut with `…` to the wrap width (`--wrap-width`, `RALPH_WRAP_WIDTH` or `[chat] wrap_width`, capped by the terminal width). Corrupt log lines are skipped. The text has no color.
-- Nothing prints when the log is empty, has no assistant reply, `[chat] resume_summary = false`, or `--skip-summary` is given.
+- The pure `chat_recap::recap` builds it from the log and live facts; `chat_recap::next_step` reads the Next step line.
+- `live` counts the running workers of this store and `git rev-list --count @{u}..HEAD` in the cwd, run with the bounded command helper.
 
 ## Suggested reply
 
