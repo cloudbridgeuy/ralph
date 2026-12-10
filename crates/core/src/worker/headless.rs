@@ -70,27 +70,32 @@ impl Capabilities {
         use Support::{Full, Partial};
         match (self.harness, feature) {
             (HarnessId::Agy, Unattended) => Partial("protocol-raised requests only"),
-            (HarnessId::Cursor, Unattended) => {
-                Partial("MCP gate matches mcptools by server name; project-level servers untested")
-            }
+            (HarnessId::Cursor, Unattended) => Partial(
+                "shell runs unless git push, gh pr, gh api or mcptools; file edits and writes outside the worktree are not checked; MCP gate matches mcptools by server name, project-level servers untested",
+            ),
             (HarnessId::Opencode, Unattended) => Partial(
                 "outside-worktree paths, git push, gh pr, gh api, subagents, mcptools execute/call_tool and the mcptools shell command are refused; shell writes opencode can't parse aren't checked",
             ),
-            (_, Unattended) => Full,
-            (HarnessId::Agy, Spawn | Prompt | Close | Model) => Full,
-            (HarnessId::Agy, Resume) => Partial("session/load required"),
-            (HarnessId::Agy, Interrupt) => Partial("outcome unknown after 30 s; not live verified"),
+            (HarnessId::Codex, Unattended) => Partial(
+                "workspace-write sandbox; the repo's git common dir is writable and codex's own /tmp access is unmeasured; approval requests are refused",
+            ),
+            (HarnessId::Claude, Unattended) => Partial(
+                "auto mode decides; git push, gh pr, gh api and mcptools escapes are refused; writes outside the worktree are not blocked",
+            ),
+            (HarnessId::Agy, Spawn | Prompt | Close | Model | Report | PermYolo | Resume) => Full,
+            (HarnessId::Agy, Interrupt) => Partial("outcome unknown after 30 s"),
             (HarnessId::Agy, PermAsk) => Partial("protocol-raised requests only"),
-            (HarnessId::Agy, PermYolo) => Partial("process flag, not yet stub-verified"),
-            (HarnessId::Agy, Report) => Partial("MCP delivery requires live verification"),
             (HarnessId::Agy, Heartbeat) => Partial("ACP traffic only"),
-            (HarnessId::Cursor, Spawn | Prompt | PermAsk | Report | Model | Close) => Full,
-            (HarnessId::Cursor, Interrupt) => Partial("outcome unknown after 30 s"),
-            (HarnessId::Cursor, PermYolo) => Partial("global config, not per spawn"),
-            (HarnessId::Cursor, Resume) => Partial("only if agent supports session/load"),
-            (HarnessId::Cursor, Heartbeat) => {
-                Partial("ACP traffic only; exit seen by polling the child every 250 ms")
-            }
+            (HarnessId::Cursor, Spawn | Prompt | PermAsk | PermYolo | Report | Model | Close) => Full,
+            (HarnessId::Cursor, Interrupt) => Partial(
+                "print mode stops the turn within 3.5 s; resumed legacy ACP workers: outcome unknown after 30 s",
+            ),
+            (HarnessId::Cursor, Resume) => Partial(
+                "print mode passes --resume <chat id>, not live verified; legacy ACP records need session/load",
+            ),
+            (HarnessId::Cursor, Heartbeat) => Partial(
+                "stream-json lines count as activity, not progress; silent long tools can yield false Quiet",
+            ),
             (HarnessId::Opencode, Spawn | Prompt | Resume | Model | Report | Interrupt) => Full,
             (HarnessId::Opencode, PermAsk) => {
                 Partial("only prompts the server raises despite allow-*")
@@ -103,24 +108,27 @@ impl Capabilities {
             (HarnessId::Codex, Spawn | Prompt | Report | Model | Close) => Full,
             (HarnessId::Codex, Interrupt) => Partial("outcome unknown after 30 s"),
             (HarnessId::Codex, PermAsk) => Partial("protocol-raised requests only"),
-            (HarnessId::Codex, PermYolo) => Partial("single-request accepts only"),
+            (HarnessId::Codex, PermYolo) => Partial(
+                "accepts commands, file changes and MCP tool calls that offer accept; grants and other elicitations wait",
+            ),
             (HarnessId::Codex, Resume) => {
                 Partial("needs saved history, worktree and codex login")
             }
             (HarnessId::Codex, Heartbeat) => Partial(
                 "app-server frames count as activity, not progress; silent long tools can yield false Quiet; 300 s default",
             ),
-            (HarnessId::Claude, Spawn | Prompt | Report | Model | Close | PermAsk | PermYolo) => {
-                Full
-            }
+            (
+                HarnessId::Claude,
+                Spawn | Prompt | Report | Model | Close | PermAsk | PermYolo,
+            ) => Full,
+            (HarnessId::Claude, Resume) => Partial(
+                "same cwd is kept; a changed [claude] config_dir makes --resume miss the transcript",
+            ),
             (HarnessId::Claude, Heartbeat) => Partial(
                 "stream-json lines count as activity, not progress; silent long tools can yield false Quiet",
             ),
             (HarnessId::Claude, Interrupt) => {
                 Partial("outcome unknown if claude ignores the interrupt for 30 s")
-            }
-            (HarnessId::Claude, Resume) => {
-                Partial("same cwd required")
             }
         }
     }
