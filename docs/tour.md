@@ -35,7 +35,7 @@ See also: [Slash commands: Memory](slash-commands.md#memory).
 
 The model starts, messages and closes workers with `spawn_worker`, `reply` and
 `close_worker`. Each worker gets its own git worktree. Harnesses: `claude` (the default, a
-headless `claude -p` child), `cursor`, `opencode` and `codex`. These tools come from
+headless `claude -p` child), `agy`, `cursor`, `opencode` and `codex`. These tools come from
 `ralph chat-mcp`, which talks to the running chat over a Unix socket.
 
 ```text
@@ -99,7 +99,8 @@ See also: [send-it](guide/send-it.md).
 ## Markdown and diagrams
 
 `/view <file.md>` renders a local file in the chat, in a Rex pane
-(`[chat] view = "rex-pane"`) or in a floating Rex panel (`"rex-float"`).
+(`[chat] view = "rex-pane"`) or in a floating Rex panel (`"rex-float"`); the Rex forms apply only when
+the chat runs in a Rex pane, else the file renders in the chat.
 `/view --inline <file.md>` always renders in the chat. `ralph view <file.md>` shows a file in
 a pager. `/rerender [N]` prints a stored reply again at the current width. Images and
 mermaid diagrams draw inline where the terminal shows images.
