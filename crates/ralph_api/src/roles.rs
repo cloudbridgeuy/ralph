@@ -65,7 +65,7 @@ const fn tone(ansi: &'static str) -> Value {
     }
 }
 
-const ROLES: [(&str, Value); 18] = [
+const ROLES: [(&str, Value); 19] = [
     ("bg", Value::Var("bg-src")),
     ("ink", Value::Var("ink-src")),
     ("ink-strong", Value::Var("ink-strong-src")),
@@ -88,6 +88,14 @@ const ROLES: [(&str, Value); 18] = [
     ("warn", tone("ansi-3")),
     ("info", tone("ansi-6")),
     ("bad", Value::Var("bad-src")),
+    (
+        "code-keyword",
+        Value::Mix {
+            a: "ansi-5",
+            pct: Pct::Lit(50),
+            b: "ink",
+        },
+    ),
     ("h1", Value::Heading("heading1")),
     ("h2", Value::Heading("heading2")),
     ("h3", Value::Heading("heading3")),
@@ -273,6 +281,7 @@ mod tests {
                 "--r-warn",
                 "--r-info",
                 "--r-bad",
+                "--r-code-keyword",
                 "--r-h1",
                 "--r-h2",
                 "--r-h3",

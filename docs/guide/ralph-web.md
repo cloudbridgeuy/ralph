@@ -122,7 +122,7 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 `ralph web` loads the store `config.toml` over the global file. It builds the CSS once at start-up from the `[theme]` slots and `[web]`. See [configuration](../configuration.md#web---ralph-web-fonts-and-ansi-colours). The file does not change while `ralph web` runs. Any invalid config stops `ralph web` before it binds, with the config error. This covers every section and both files, not only `[web]`.
 
 - Slots come from the assistant Palette and the status, diff, input, tools and ui groups. They come in this order.
-- Each slot is a variable `--r-<slot>`. Palette slots have no prefix, for example `--r-link`. Other groups have a prefix: `--r-status-mode-idle-fg`, `--r-diff-add-fg`, `--r-input-suggestion`, `--r-tools-name`, `--r-ui-spinner`.
+- Each slot is a variable `--r-<slot>`. Palette slots have no prefix, for example `--r-heading1`. The palette slots `inline-code`, `inline-code-bg`, `bullet`, `link`, `url`, `memory-ref` and `border` are not emitted, because no web asset reads them. Other groups have a prefix: `--r-status-mode-idle-fg`, `--r-diff-add-fg`, `--r-input-suggestion`, `--r-tools-name`, `--r-ui-spinner`.
 - `--r-font` holds the `font` value. The generator drops `;`, braces, angle brackets, `\`, `/`, `*`, parentheses, square brackets, control characters and unbalanced quotes, so a font cannot break the stylesheet.
 - `--r-ansi-0` to `--r-ansi-15` hold the ANSI table.
 - A named colour or an index 0-15 becomes `var(--r-ansi-N)`.
@@ -136,7 +136,7 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 
 `role_lines()` in `roles.rs` writes the colour roles. Roles come from the ANSI table, so one table change moves every role. The roles are in the `:root` block, the light `@media` block and both `[data-theme]` blocks.
 
-- There are 15 roles: `--r-bg`, `--r-ink`, `--r-ink-strong`, `--r-muted`, `--r-faint`, `--r-line`, `--r-line-strong`, `--r-surface`, `--r-hover`, `--r-accent`, `--r-selected`, `--r-ok`, `--r-warn`, `--r-info` and `--r-bad`.
+- There are 16 roles: `--r-bg`, `--r-ink`, `--r-ink-strong`, `--r-muted`, `--r-faint`, `--r-line`, `--r-line-strong`, `--r-surface`, `--r-hover`, `--r-accent`, `--r-selected`, `--r-ok`, `--r-warn`, `--r-info`, `--r-bad` and `--r-code-keyword`.
 - There are 3 heading roles: `--r-h1`, `--r-h2` and `--r-h3`. Each mixes its heading slot toward ink by `--r-head-k`. `--r-head-k` is 62% in dark and 50% in light. A heading role falls back to ink if its heading slot is unset.
 - Each theme picks its sources with `--r-bg-src`, `--r-ink-src`, `--r-ink-strong-src`, `--r-accent-src` and `--r-bad-src`. Two more values, `--r-tone-k` and `--r-head-k`, set the mix strength.
 - `--r-bg`, `--r-ink`, `--r-ink-strong`, `--r-accent` and `--r-bad` copy their `-src` pick.
@@ -145,10 +145,12 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 - `--r-surface` is ink 5% in bg. `--r-hover` is ink 9% in bg.
 - `--r-selected` is accent 16% in bg.
 - `--r-ok`, `--r-warn` and `--r-info` are ANSI 2, 3 and 6 at `--r-tone-k` in ink. `--r-tone-k` is 100% in dark and 62% in light.
+- `--r-code-keyword` is ANSI 5 at 50% in ink.
+- Syntax colours in `css/code.css` use roles only: strings `--r-ok`, constants `--r-warn`, entities `--r-accent`, support and markup `--r-info`, keywords and storage `--r-code-keyword`, variables and punctuation `--r-ink`, comments `--r-muted`. Each reaches 4.5:1 on `--r-surface` in both themes; the lowest is constants in light, about 4.52.
 - `--r-faint` and `--r-line-strong` are for decoration (guides, rules, borders). Do not use them for text. They do not reach 4.5:1: about 2.97 and 2.82 for `--r-faint`, and 2.07 and 2.00 for `--r-line-strong`, on the background in dark and light. `--r-muted` and the heading roles reach AA 4.5:1 text contrast in both themes. `--r-muted` gives 5.16 in dark and 5.37 in light.
 - In the light theme, the roles take the background from ANSI slot 8. They take text and strong text from slot 7. The default light table has `#f2f2f2` in slot 8 and `#0c0c0c` in slot 7. Slot 0 is `#cccccc`. The page background does not use it. A custom `[web] ansi_light` table that changes slot 7 or 8 moves every role, so contrast can drop below AA. Dark uses slot 0 for the background, slot 7 for text and slot 15 for strong text.
-- The slots `inline-code-bg`, `status-base-bg` and `ui-rule` come from roles. `inline-code-bg` and `status-base-bg` use `--r-surface`. `ui-rule` uses `--r-line-strong`.
-- For these three slots, the web maps the slot to its role when the value equals the default colour. A user value that differs stays as written. A slot set to exactly the default colour also maps to the role, because the web cannot tell it from an unset slot.
+- The slots `status-base-bg` and `ui-rule` come from roles. `status-base-bg` uses `--r-surface`. `ui-rule` uses `--r-line-strong`.
+- For these two slots, the web maps the slot to its role when the value equals the default colour. A user value that differs stays as written. A slot set to exactly the default colour also maps to the role, because the web cannot tell it from an unset slot.
 
 ## Store
 

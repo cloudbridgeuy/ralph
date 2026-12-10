@@ -38,22 +38,15 @@ pub(crate) fn color_spec(color: Color) -> Option<ColorSpec> {
     }
 }
 
-fn palette_entries(palette: &Palette) -> [(&'static str, Option<Color>); 22] {
+fn palette_entries(palette: &Palette) -> [(&'static str, Option<Color>); 15] {
     [
         ("heading1", palette.headings[0]),
         ("heading2", palette.headings[1]),
         ("heading3", palette.headings[2]),
         ("bold", palette.bold),
         ("italic", palette.italic),
-        ("inline-code", palette.inline_code),
-        ("inline-code-bg", palette.inline_code_bg),
-        ("bullet", palette.bullet),
         ("quote", palette.quote),
         ("table", palette.table),
-        ("link", palette.link),
-        ("url", palette.url),
-        ("memory-ref", palette.memory_ref),
-        ("border", palette.border),
         ("done", palette.done),
         ("blocked", palette.blocked),
         ("waiting", palette.waiting),
@@ -134,7 +127,7 @@ fn resolved_slots(theme: &ThemeSection) -> Vec<Slot> {
 
 fn role_for_slot(name: &str) -> Option<&'static str> {
     match name {
-        "inline-code-bg" | "status-base-bg" => Some("surface"),
+        "status-base-bg" => Some("surface"),
         "ui-rule" => Some("line-strong"),
         _ => None,
     }
@@ -260,9 +253,9 @@ mod tests {
     }
 
     #[test]
-    fn default_link_is_ansi_blue() {
+    fn default_pill_info_is_ansi_blue() {
         let slots = theme_slots(&ThemeSection::default());
-        assert_eq!(find(&slots, "link"), Some(&ColorSpec::Ansi(12)));
+        assert_eq!(find(&slots, "pill-info"), Some(&ColorSpec::Ansi(12)));
     }
 
     #[test]
@@ -275,12 +268,8 @@ mod tests {
     }
 
     #[test]
-    fn default_theme_derives_three_slots_from_roles() {
+    fn default_theme_derives_two_slots_from_roles() {
         let slots = theme_slots(&ThemeSection::default());
-        assert_eq!(
-            find(&slots, "inline-code-bg"),
-            Some(&ColorSpec::Role("surface"))
-        );
         assert_eq!(
             find(&slots, "status-base-bg"),
             Some(&ColorSpec::Role("surface"))
@@ -294,15 +283,10 @@ mod tests {
     #[test]
     fn user_override_of_a_role_slot_stays_rgb() {
         let mut theme = ThemeSection::default();
-        theme
-            .assistant
-            .colors
-            .insert("inline_code_bg".to_string(), "#112233".to_string());
         theme.status.colors = BTreeMap::from([("base_bg".to_string(), "#010203".to_string())]);
         theme.ui.colors = BTreeMap::from([("rule".to_string(), "#040506".to_string())]);
         let slots = theme_slots(&theme);
         let rgb = |r, g, b| ColorSpec::Rgb(Rgb { r, g, b });
-        assert_eq!(find(&slots, "inline-code-bg"), Some(&rgb(0x11, 0x22, 0x33)));
         assert_eq!(find(&slots, "status-base-bg"), Some(&rgb(1, 2, 3)));
         assert_eq!(find(&slots, "ui-rule"), Some(&rgb(4, 5, 6)));
     }
@@ -320,11 +304,11 @@ mod tests {
 
     #[test]
     fn apply_roles_replaces_only_default_valued_role_slots() {
-        let defaults = [rgb_slot("ui-rule", 1), rgb_slot("inline-code-bg", 2)];
+        let defaults = [rgb_slot("ui-rule", 1), rgb_slot("status-base-bg", 2)];
         let slots = vec![
             rgb_slot("ui-rule", 1),
-            rgb_slot("inline-code-bg", 9),
-            rgb_slot("link", 3),
+            rgb_slot("status-base-bg", 9),
+            rgb_slot("pill-info", 3),
         ];
         let applied = apply_roles(slots, &defaults);
         assert_eq!(
@@ -332,11 +316,11 @@ mod tests {
             Some(&ColorSpec::Role("line-strong"))
         );
         assert_eq!(
-            find(&applied, "inline-code-bg"),
+            find(&applied, "status-base-bg"),
             Some(&ColorSpec::Rgb(Rgb { r: 9, g: 9, b: 9 }))
         );
         assert_eq!(
-            find(&applied, "link"),
+            find(&applied, "pill-info"),
             Some(&ColorSpec::Rgb(Rgb { r: 3, g: 3, b: 3 }))
         );
     }
@@ -348,13 +332,12 @@ mod tests {
             find(&slots, "diff-add-bg"),
             Some(ColorSpec::Rgb(_))
         ));
-        assert_eq!(find(&slots, "link"), Some(&ColorSpec::Ansi(12)));
+        assert_eq!(find(&slots, "pill-info"), Some(&ColorSpec::Ansi(12)));
     }
 
     #[test]
     fn default_render_references_roles() {
         let css = render_tokens(&AppConfig::default()).unwrap();
-        assert!(css.contains("--r-inline-code-bg: var(--r-surface);"));
         assert!(css.contains("--r-status-base-bg: var(--r-surface);"));
         assert!(css.contains("--r-ui-rule: var(--r-line-strong);"));
     }
@@ -365,10 +348,10 @@ mod tests {
         theme
             .assistant
             .colors
-            .insert("link".to_string(), "#112233".to_string());
+            .insert("pill_info".to_string(), "#112233".to_string());
         let slots = theme_slots(&theme);
         assert_eq!(
-            find(&slots, "link"),
+            find(&slots, "pill-info"),
             Some(&ColorSpec::Rgb(Rgb {
                 r: 0x11,
                 g: 0x22,
@@ -413,8 +396,8 @@ mod tests {
         let names: Vec<&str> = slots.iter().map(|slot| slot.name.as_str()).collect();
         let heading = names.iter().position(|name| *name == "heading1");
         assert_eq!(heading, Some(0));
-        assert!(position(&slots, "inline-code-bg").is_some());
-        assert!(position(&slots, "memory-ref").is_some());
+        assert!(position(&slots, "heading3").is_some());
+        assert!(position(&slots, "done").is_some());
         assert!(position(&slots, "pill-ok").is_some());
     }
 
@@ -470,7 +453,7 @@ mod tests {
             ":root {\n  --r-font: \"Geist Mono\", ui-monospace, Menlo, monospace;\n  --r-ansi-0: #0c0c0c;"
         ));
         assert!(css.contains("@media (prefers-color-scheme: light)"));
-        assert!(css.contains("--r-link: var(--r-ansi-12);"));
+        assert!(css.contains("--r-pill-info: var(--r-ansi-12);"));
     }
 
     #[test]

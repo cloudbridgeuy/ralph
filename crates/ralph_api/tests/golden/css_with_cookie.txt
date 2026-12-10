@@ -249,6 +249,10 @@ main {
   background: var(--r-h3);
 }
 
+.swatch[data-role="code-keyword"] {
+  background: var(--r-code-keyword);
+}
+
 .group,
 .state {
   margin: 10px 0;
@@ -292,7 +296,7 @@ r-box[shape="heavy"] {
 
 r-box > .title {
   position: absolute;
-  top: -10px;
+  top: calc(-10px - 1px / 2);
   left: 1ch;
   max-width: calc(60% - 2ch);
   padding: 0 1ch;
@@ -307,7 +311,7 @@ r-box > .title {
 
 r-box > .aside {
   position: absolute;
-  top: -10px;
+  top: calc(-10px - 1px / 2);
   right: 1ch;
   max-width: calc(40% - 2ch);
   padding: 0 1ch;
@@ -318,6 +322,10 @@ r-box > .aside {
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+r-box[shape="heavy"] > :is(.title, .aside) {
+  top: calc(-10px - 2px / 2);
 }
 
 r-rule {
@@ -989,41 +997,41 @@ r-code .t-comment {
 }
 
 r-code .t-string {
-  color: var(--r-ansi-2);
+  color: var(--r-ok);
 }
 
 r-code .t-keyword {
-  color: var(--r-ansi-5);
+  color: var(--r-code-keyword);
   font-weight: 600;
 }
 
 r-code .t-constant {
-  color: var(--r-ansi-3);
+  color: var(--r-warn);
 }
 
 r-code .t-entity {
-  color: var(--r-ansi-4);
+  color: var(--r-accent);
 }
 
 r-code .t-storage {
-  color: var(--r-ansi-5);
+  color: var(--r-code-keyword);
   font-weight: 600;
 }
 
 r-code .t-support {
-  color: var(--r-ansi-6);
+  color: var(--r-info);
 }
 
 r-code .t-variable {
-  color: var(--r-ansi-7);
+  color: var(--r-ink);
 }
 
 r-code .t-punctuation {
-  color: var(--r-ansi-7);
+  color: var(--r-ink);
 }
 
 r-code .t-markup {
-  color: var(--r-ansi-6);
+  color: var(--r-info);
 }
 
 r-code .t-markup.t-bold {
