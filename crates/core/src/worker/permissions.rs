@@ -214,18 +214,6 @@ pub fn classes_label(classes: Classes) -> &'static str {
     }
 }
 
-pub fn answer_hint(token: &str, missing: Classes) -> String {
-    let label = classes_label(missing);
-    let always = if label.is_empty() {
-        "a always allow".to_string()
-    } else {
-        format!("a always allow {label}")
-    };
-    format!(
-        "y allow once \u{b7} n deny \u{b7} {always}\n/answer @chat {token} allow_once|deny|allow_always"
-    )
-}
-
 pub fn answer_message(choice: Choice, classes: Classes, saved_to: Option<&str>) -> String {
     let label = classes_label(classes);
     match (choice, saved_to) {
@@ -762,24 +750,6 @@ mod tests {
             assert_eq!(Choice::from_option(choice.option_id()), Some(choice));
         }
         assert_eq!(Choice::from_option("once"), None);
-    }
-
-    #[test]
-    fn the_hint_names_the_missing_classes_and_keeps_the_fallback_line() {
-        let class = |writes, spend| Classes { writes, spend };
-        for (missing, label) in [
-            (class(true, false), "always allow writes\n"),
-            (class(false, true), "always allow spend\n"),
-            (class(true, true), "always allow writes and spend\n"),
-        ] {
-            let hint = answer_hint("tok", missing);
-            assert!(
-                hint.starts_with("y allow once \u{b7} n deny \u{b7} a "),
-                "{hint}"
-            );
-            assert!(hint.contains(label), "{hint}");
-            assert!(hint.ends_with("/answer @chat tok allow_once|deny|allow_always"));
-        }
     }
 
     #[test]

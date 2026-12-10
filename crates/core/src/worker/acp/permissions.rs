@@ -1,7 +1,7 @@
 use super::{claude_tool_name, REPORT_TOOL};
 use crate::worker::{
-    mcptools_gate, BlockedContent, Choice, Classes, ClaudePermission, GateCall, Grants,
-    PermissionMode, PermissionOption, SERVER_NAME,
+    encode_summary_detail, extract_summary_detail, mcptools_gate, BlockedContent, Choice, Classes,
+    ClaudePermission, GateCall, Grants, PermissionMode, PermissionOption, SERVER_NAME,
 };
 use serde_json::Value;
 
@@ -38,7 +38,13 @@ pub fn permission_content(request: &Value) -> BlockedContent {
     let call = &request["toolCall"];
     let text = |key: &str| call[key].as_str().filter(|text| !text.trim().is_empty());
     let tool = text("name").or_else(|| text("kind")).unwrap_or("tool");
-    let summary = text("title").unwrap_or("permission requested");
+    let title = text("title").unwrap_or("permission requested");
+    let summary = if call["rawInput"].is_object() && call["rawInput"]["toolSummary"].is_string() {
+        let (headline, detail) = extract_summary_detail(tool, title, &call["rawInput"]);
+        encode_summary_detail(&headline, detail.as_deref())
+    } else {
+        title.to_string()
+    };
     let options = request
         .get("options")
         .and_then(|options| serde_json::from_value(options.clone()).ok())
@@ -46,7 +52,7 @@ pub fn permission_content(request: &Value) -> BlockedContent {
     BlockedContent {
         request_id: String::new(),
         tool: tool.to_string(),
-        summary: summary.to_string(),
+        summary,
         options,
         pending: Vec::new(),
     }
@@ -143,6 +149,24 @@ mod tests {
         assert_eq!(rendered["options"][0]["optionId"], "allow-once");
         assert_eq!(rendered["options"][0]["kind"], "allow_once");
         assert!(rendered.get("pending").is_none());
+    }
+
+    #[test]
+    fn permission_content_surfaces_tool_summary_and_command_from_raw_input() {
+        let request = json!({
+            "toolCall": {
+                "name": "run_command",
+                "title": "git status && git log",
+                "rawInput": {
+                    "CommandLine": "git status && git log",
+                    "WaitMsBeforeAsync": 5000,
+                    "toolSummary": "Check git history"
+                }
+            },
+            "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]
+        });
+        let content = permission_content(&request);
+        assert_eq!(content.summary, "Check git history\ngit status && git log");
     }
 
     #[test]
