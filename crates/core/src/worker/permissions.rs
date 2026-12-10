@@ -1,7 +1,8 @@
 use crate::chat_answer::AnswerArgs;
 use crate::chat_status::{actionable_ids, WorkerState};
 use crate::worker::{
-    deny_line, permission_response, ClaudePermission, Report, WorkerId, ALLOW_ONCE,
+    deny_line, permission_card, permission_response, CardContext, ClaudePermission, Report,
+    WorkerId, ALLOW_ONCE,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -266,23 +267,16 @@ pub fn blocked_notice(
 ) -> String {
     let label = thread.map_or_else(|| worker.to_string(), |name| format!("{name}/{worker}"));
     match content {
-        Some(content) => {
-            let options: Vec<&str> = content
-                .options
-                .iter()
-                .map(|option| option.option_id.as_str())
-                .collect();
-            let subject = if content.summary == content.tool {
-                content.tool.clone()
-            } else {
-                format!("{} {}", content.tool, content.summary)
-            };
-            format!(
-                "{label} blocked: {subject} request {} options {}",
-                content.request_id,
-                options.join("|")
-            )
-        }
+        Some(content) => permission_card(
+            content,
+            &CardContext {
+                thread,
+                worker,
+                missing: Classes::default(),
+                show_fallback: worker == crate::chat_answer::CHAT_TARGET,
+            },
+        )
+        .plain(),
         None => format!("{label} permission settled"),
     }
 }
@@ -803,11 +797,11 @@ mod tests {
         };
         assert_eq!(
             blocked_notice(None, "w", Some(&content("mcp__mcptools__execute"))),
-            "w blocked: mcp__mcptools__execute request r options "
+            "\u{2502} Permission (w \u{b7} mcp__mcptools__execute)\n\u{2502}   /answer w r"
         );
         assert_eq!(
             blocked_notice(None, "w", Some(&content("ls"))),
-            "w blocked: mcp__mcptools__execute ls request r options "
+            "\u{2502} Permission (w \u{b7} mcp__mcptools__execute): ls\n\u{2502}   /answer w r"
         );
     }
 

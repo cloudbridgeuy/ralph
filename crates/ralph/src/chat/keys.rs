@@ -5,12 +5,14 @@ use crate::chat::prompt::{dim_line, retry_interrupted, QueuePrompt};
 use crate::chat::queue::{
     at_once, on_exit, queued_marker, switch_verdict, take_notes, Action, EditorExit, MidTurn, Queue,
 };
+use crate::chat::remote::permission::paint_card;
 use crate::chat::route::{run_local, LocalRoute};
 use crate::chat::sent::SentStyle;
 use crate::chat::statusbar::StatusBar;
 use crate::chat::switch::{self, Leave};
 use crate::chat::terminal::{poll_input, read_input, Input, PartialMode, POLL_MS};
 use crate::chat::thread_cmd::append_row;
+use crate::highlight::ThemeConfig;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_edit_mode::EditMode as EditModeConfig;
@@ -218,7 +220,14 @@ impl Keys<'_> {
             let (ready, started) = std::sync::mpsc::sync_channel(0);
             let turn_watch = &watch;
             let listener = scope.spawn(move || {
-                self.gate.listen(std::io::stdout().is_terminal());
+                let is_tty = std::io::stdout().is_terminal();
+                let color = self.color;
+                let theme = ThemeConfig::from_config_and_env();
+                self.gate.set_display(
+                    is_tty,
+                    std::sync::Arc::new(move |card| paint_card(card, &theme, color)),
+                );
+                self.gate.listen(is_tty);
                 let _listening = Listening(self.gate);
                 let _ = ready.send(());
                 self.listen(turn_watch)

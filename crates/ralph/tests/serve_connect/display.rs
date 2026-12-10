@@ -109,7 +109,7 @@ fn the_bar_polls_do_not_repeat_a_held_chat_ask() {
         fixture.shows(&pty, &format!("📬 {polled} unread"));
     }
     let screen = fixture.screen(&pty.output);
-    assert_eq!(screen.matches("@chat blocked:").count(), 2, "{screen}");
+    assert_eq!(screen.matches("Permission (@chat").count(), 2, "{screen}");
 }
 
 #[test]

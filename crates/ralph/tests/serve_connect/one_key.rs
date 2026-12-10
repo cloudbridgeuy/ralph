@@ -39,7 +39,7 @@ fn blocked_client(workers: &[(&str, &str)]) -> (Fixture, Reaped, Pty) {
     let (child, pty) = fixture.attach();
     for (id, request) in workers {
         fixture.block(id, request);
-        fixture.shows(&pty, &format!("{id} blocked: Bash ls request {request}"));
+        fixture.shows(&pty, &format!("Permission ({id} \u{b7} Bash): ls"));
     }
     (fixture, child, pty)
 }
@@ -108,7 +108,9 @@ fn a_request_replaced_before_enter_is_answered_by_its_old_id() {
     let (fixture, _child, pty) = blocked_client(&[("w1", "r1")]);
     fixture.key_shows(&pty, "y\r", ANSWER);
     fixture.block("w1", "r2");
-    fixture.shows(&pty, "request r2");
+    fixture.wait_for("the replacement card", |f| {
+        (f.screen(&pty.output).matches("Permission (w1").count() >= 3).then_some(())
+    });
     fixture.press(&pty, "\r");
     assert_eq!(fixture.answered()["request_id"], "r1");
 }

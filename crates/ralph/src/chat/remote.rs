@@ -989,7 +989,7 @@ mod idle;
 mod inbox;
 mod local;
 mod one_key;
-mod permission;
+pub(super) mod permission;
 mod prompt;
 mod redial;
 mod stage;

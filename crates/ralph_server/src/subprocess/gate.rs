@@ -3,7 +3,7 @@ use ralph_core::chat_denied::Denied;
 use ralph_core::worker::{
     encode_summary_detail, extract_summary_detail, gate_options, permission_card,
     permission_response, sanitize_inline, split_summary_detail, BlockedContent, CardContext,
-    Choice, Classes, ClaudePermission, Grants,
+    Choice, Classes, ClaudePermission, Grants, PermissionCard,
 };
 use std::fmt;
 use std::io::{self, Write};
@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub type AskPush = Arc<dyn Fn(&BlockedContent) -> bool + Send + Sync>;
+pub type AskFormat = Arc<dyn Fn(&PermissionCard) -> String + Send + Sync>;
 
 #[derive(Clone, Default)]
 enum Notify {
@@ -58,17 +59,30 @@ impl Held {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct GateState {
     paused: bool,
     settled: bool,
     held: Held,
     listening: bool,
     tty: bool,
+    format: Option<AskFormat>,
     permissions: Vec<PendingPermission>,
     denied: Vec<Denied>,
     grants: Grants,
     notify: Notify,
+}
+
+impl fmt::Debug for GateState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GateState")
+            .field("paused", &self.paused)
+            .field("settled", &self.settled)
+            .field("listening", &self.listening)
+            .field("tty", &self.tty)
+            .field("permissions", &self.permissions.len())
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -175,6 +189,12 @@ impl OutputGate {
         self.lock().grants
     }
 
+    pub fn set_display(&self, tty: bool, format: AskFormat) {
+        let mut state = self.lock();
+        state.tty = tty;
+        state.format = Some(format);
+    }
+
     pub fn listen(&self, active: bool) {
         let mut state = self.lock();
         state.listening = active;
@@ -215,7 +235,11 @@ impl OutputGate {
                 show_fallback,
             },
         );
-        let notice = format!("\n{}\n", card.plain());
+        let rendered = state
+            .format
+            .as_ref()
+            .map_or_else(|| card.plain(), |format| format(&card));
+        let notice = format!("\n{rendered}\n");
         state.permissions.push(PendingPermission {
             shown: content.clone(),
             ask,
@@ -821,6 +845,25 @@ mod tests {
         assert!(notice.contains("[a] always allow writes"), "{notice}");
         assert!(notice.contains("/answer @chat "), "{notice}");
         assert!(!notice.contains("allow_once\n"));
+    }
+
+    #[test]
+    fn tty_gate_hides_fallback_for_single_ask_and_shows_for_second() {
+        let gate = OutputGate::new();
+        gate.set_display(true, Arc::new(|card| format!("STYLED:{}", card.plain())));
+        gate.listen(true);
+        gate.pause();
+        assert!(gate.request_permission(ask("r1", serde_json::json!({"allowWrites":true})), WRITES));
+        assert!(gate.request_permission(
+            ask("r2", serde_json::json!({"allowSpend":true})),
+            Classes::default()
+        ));
+        let state = gate.lock();
+        let first = &state.held.chunks[0].text;
+        let second = &state.held.chunks[1].text;
+        assert!(first.contains("STYLED:"), "{first}");
+        assert!(!first.contains("/answer"), "{first}");
+        assert!(second.contains("/answer @chat "), "{second}");
     }
 
     #[test]
