@@ -52,6 +52,12 @@ pub(crate) fn common_dir(repo: &Path) -> io::Result<PathBuf> {
     Ok(repo.join(common))
 }
 
+pub(crate) fn git_dir(worktree: &Path) -> io::Result<PathBuf> {
+    git_value(worktree, &["rev-parse", "--absolute-git-dir"])?
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other("could not find the worktree's git directory"))
+}
+
 fn remote_urls(common: &Path) -> io::Result<RemoteUrls> {
     let output = tool_command("git")
         .arg("config")

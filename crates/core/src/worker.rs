@@ -16,6 +16,7 @@ mod claude_mode;
 mod claude_start;
 mod claude_verify;
 mod codex;
+mod containment;
 mod cursor_hooks;
 mod cursor_model;
 mod cursor_print;
@@ -64,6 +65,7 @@ pub use claude_start::*;
 pub use claude_verify::*;
 pub use codex::exec::ExecStream;
 pub use codex::*;
+pub use containment::*;
 pub use cursor_hooks::*;
 pub use cursor_model::{
     cursor_default_crash, cursor_default_snapshot, repair_cursor_default, resolve_cursor_model,

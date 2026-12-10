@@ -77,7 +77,7 @@ impl Capabilities {
                 "outside-worktree paths, git push, gh pr, gh api, subagents, mcptools execute/call_tool and the mcptools shell command are refused; shell writes opencode can't parse aren't checked",
             ),
             (HarnessId::Codex, Unattended) => Partial(
-                "workspace-write sandbox; the repo's git common dir is writable and codex's own /tmp access is unmeasured; approval requests are refused",
+                "workspace-write sandbox on the worktree and the git paths a commit needs, /tmp and TMPDIR excluded; app-server enforcement not live-verified; approval requests are refused",
             ),
             (HarnessId::Claude, Unattended) => Partial(
                 "auto mode decides; git push, gh pr, gh api and mcptools escapes are refused; writes outside the worktree are not blocked",
@@ -364,7 +364,7 @@ mod tests {
     const CLAUDE_UNATTENDED: &str = "auto mode decides; git push, gh pr, gh api and mcptools escapes are refused; writes outside the worktree are not blocked";
     const CLAUDE_RESUME: &str =
         "same cwd is kept; a changed [claude] config_dir makes --resume miss the transcript";
-    const CODEX_UNATTENDED: &str = "workspace-write sandbox; the repo's git common dir is writable and codex's own /tmp access is unmeasured; approval requests are refused";
+    const CODEX_UNATTENDED: &str = "workspace-write sandbox on the worktree and the git paths a commit needs, /tmp and TMPDIR excluded; app-server enforcement not live-verified; approval requests are refused";
     const CODEX_YOLO: &str = "accepts commands, file changes and MCP tool calls that offer accept; grants and other elicitations wait";
     const CURSOR_UNATTENDED: &str = "shell runs unless git push, gh pr, gh api or mcptools; file edits and writes outside the worktree are not checked; MCP gate matches mcptools by server name, project-level servers untested";
 
