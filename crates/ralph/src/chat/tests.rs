@@ -10,7 +10,7 @@ use crate::markdown::Palette;
 use crate::render::pill_style::PillStyle;
 use crate::render::RenderContext;
 use crate::stream_processor::BlockRenderer;
-use crate::turn_sink::{rule, rule_skin};
+use crate::turn_sink::rule;
 use crate::ui_theme::UiColors;
 use crossterm::event::{Event, KeyEvent};
 use ralph_core::chat_edit_mode::EditMode as EditModeConfig;
@@ -24,12 +24,11 @@ use reedline::{
 };
 use std::path::{Path, PathBuf};
 use termimad::crossterm::style::Color;
-use termimad::MadSkin;
 
 #[test]
 fn rule_spans_the_given_width() {
-    let line = rule(&MadSkin::no_style(), 20);
-    assert_eq!(line.trim_end().chars().count(), 20);
+    assert_eq!(rule(None, 0), "\n");
+    assert_eq!(rule(None, 20), "――――――――――――――――――――\n");
 }
 
 #[test]
@@ -338,8 +337,10 @@ fn every_chat_binding_has_a_help_entry() {
 
 #[test]
 fn rule_with_the_default_color_keeps_todays_bytes() {
-    let ui = crate::ui_theme::UiColors::default();
-    assert_eq!(rule(&rule_skin(&ui), 20), rule(&MadSkin::default(), 20));
+    let ui = UiColors::default();
+    assert_eq!(rule(Some(ui.rule), 4), "\x1b[38;5;238m――――\x1b[39m\n");
+    assert_eq!(rule(Some(Color::DarkCyan), 4), "\x1b[38;5;6m――――\x1b[39m\n");
+    assert_eq!(rule(Some(Color::Reset), 4), "\x1b[39m――――\x1b[39m\n");
 }
 
 #[test]
@@ -348,7 +349,7 @@ fn rule_uses_the_configured_color() {
         rule: termimad::crossterm::style::Color::Rgb { r: 1, g: 2, b: 3 },
         ..crate::ui_theme::UiColors::default()
     };
-    assert!(rule(&rule_skin(&ui), 4).contains("38;2;1;2;3"));
+    assert_eq!(rule(Some(ui.rule), 4), "\x1b[38;2;1;2;3m――――\x1b[39m\n");
 }
 
 #[test]
