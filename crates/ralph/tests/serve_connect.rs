@@ -937,5 +937,7 @@ mod editing;
 mod hold;
 #[path = "serve_connect/one_key.rs"]
 mod one_key;
+#[path = "serve_connect/thread_ls.rs"]
+mod thread_ls;
 #[path = "serve_connect/typing.rs"]
 mod typing;
