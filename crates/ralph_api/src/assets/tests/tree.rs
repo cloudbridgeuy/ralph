@@ -34,7 +34,7 @@ fn memory_lists_keep_square_bullets_and_indentation() {
 #[test]
 fn tree_rows_are_a_four_column_grid() {
     let css = css();
-    let row = "r-tree li";
+    let row = "r-tree li[role=\"treeitem\"]";
     assert_declares(&css, row, "display: grid;");
     assert_declares(
         &css,
@@ -43,6 +43,15 @@ fn tree_rows_are_a_four_column_grid() {
     );
     assert_declares(&css, row, "column-gap: 1.5ch;");
     assert_declares(&css, "r-tree li[role=\"none\"]", "display: block;");
+}
+
+#[test]
+fn structural_tree_lists_have_no_markers_or_indentation() {
+    let css = css();
+    let lists = "r-tree ul[role=\"group\"],\nr-tree ul[role=\"tree\"]";
+    for declaration in ["margin: 0;", "padding: 0;", "list-style: none;"] {
+        assert_declares(&css, lists, declaration);
+    }
 }
 
 #[test]
