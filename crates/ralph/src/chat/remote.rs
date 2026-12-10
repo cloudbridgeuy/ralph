@@ -694,7 +694,7 @@ impl RemoteSession {
         }
     }
 
-    fn answer(&self, args: AnswerArgs) -> Result<Option<String>, Box<dyn Error>> {
+    pub(super) fn answer(&self, args: AnswerArgs) -> Result<Option<String>, Box<dyn Error>> {
         let thread = self.attached.borrow().clone();
         let Some(reply) = self.ask(&ClientMsg::Answer {
             thread,

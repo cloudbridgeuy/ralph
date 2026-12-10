@@ -292,6 +292,15 @@ impl OutputGate {
             .collect()
     }
 
+    pub fn pending_missing(&self) -> Option<Classes> {
+        let state = self.lock();
+        state
+            .permissions
+            .iter()
+            .find(|p| state.listening && p.answer.is_none())
+            .map(|p| p.missing)
+    }
+
     pub fn answer_oldest(&self, choice: Choice) -> Option<Outcome> {
         let state = &mut *self.lock();
         let index = state

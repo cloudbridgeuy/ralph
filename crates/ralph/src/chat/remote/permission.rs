@@ -1,17 +1,18 @@
 use super::local::colored;
 use super::RemoteSession;
 use crate::ansi::{fg, BOLD, DIM, RESET};
-use crate::chat::schedule::Keyboard;
+use crate::chat::terminal::{poll_input, read_input, Input, PartialMode, POLL_MS};
 use crate::highlight::ThemeConfig;
 use crate::signal;
+use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::worker::{
-    permission_card, BlockedContent, CardContext, Choice, Classes, PermissionCard,
+    always_confirm_prompt, confirm_always_key, missing_from_options, permission_card,
+    single_key_choice, BlockedContent, CardContext, Choice, Classes, ConfirmKey, PermissionCard,
 };
-use ralph_server::chat::ask::Ask;
 use ralph_server::chat::serve_proto::{decode_frame, encode_frame, ClientMsg, ServerMsg, VERSION};
 use ralph_server::warn::{notice, warn};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
@@ -56,8 +57,72 @@ pub(super) fn format_chat_ask(content: &BlockedContent, color: bool, tty: bool) 
     paint_card(&card, &ThemeConfig::from_config_and_env(), color)
 }
 
-fn chat_option(line: Option<&str>) -> Option<&'static str> {
-    line.and_then(Choice::from_key).map(Choice::option_id)
+fn trim_trailing_newline(bytes: &[u8]) -> &[u8] {
+    let mut end = bytes.len();
+    while end > 0 && matches!(bytes[end - 1], b'\r' | b'\n') {
+        end -= 1;
+    }
+    &bytes[..end]
+}
+
+fn chat_key_choice(bytes: &[u8]) -> Option<Choice> {
+    single_key_choice(trim_trailing_newline(bytes))
+}
+
+fn read_chat_choice() -> Option<(Choice, bool)> {
+    let _mode = io::stdin().is_terminal().then(PartialMode::enter).flatten();
+    write_prompt(PROMPT);
+    let bytes = read_key_bytes();
+    write_prompt("\n");
+    let bytes = bytes?;
+    let submitted = trim_trailing_newline(&bytes).len() < bytes.len();
+    chat_key_choice(&bytes).map(|choice| (choice, submitted))
+}
+
+fn read_key_bytes() -> Option<Vec<u8>> {
+    let cancel = CancelToken::default();
+    let _armed = signal::arm(&cancel);
+    loop {
+        if signal::is_terminated() || cancel.is_cancelled() {
+            return None;
+        }
+        match poll_input(POLL_MS) {
+            Input::Closed => return None,
+            Input::Idle => {}
+            Input::Ready => {
+                let bytes = read_input();
+                return (!bytes.is_empty()).then_some(bytes);
+            }
+        }
+    }
+}
+
+fn write_prompt(prompt: &str) {
+    let mut out = io::stdout();
+    let _ = write!(out, "{prompt}");
+    let _ = out.flush();
+}
+
+pub(super) fn confirm_always(missing: Classes) -> bool {
+    let _mode = io::stdin().is_terminal().then(PartialMode::enter).flatten();
+    write_prompt(&format!("{} ", always_confirm_prompt(missing)));
+    loop {
+        let Some(bytes) = read_key_bytes() else {
+            write_prompt("\n");
+            return false;
+        };
+        match confirm_always_key(trim_trailing_newline(&bytes)) {
+            Some(ConfirmKey::Confirm) => {
+                write_prompt("\n");
+                return true;
+            }
+            Some(ConfirmKey::Cancel) => {
+                write_prompt("\n");
+                return false;
+            }
+            None => {}
+        }
+    }
 }
 
 impl RemoteSession {
@@ -67,20 +132,28 @@ impl RemoteSession {
             colored(self.stdout_is_tty),
             self.stdout_is_tty,
         ));
-        let line = Keyboard { editor: &[] }.answer(PROMPT);
+        let Some((choice, submitted)) = read_chat_choice() else {
+            return;
+        };
         if signal::is_terminated() {
             return;
         }
-        let Some(option) = chat_option(line.as_deref()) else {
+        let missing = missing_from_options(&content.options);
+        if choice == Choice::AllowAlways
+            && !submitted
+            && missing != Classes::default()
+            && !confirm_always(missing)
+        {
+            notice("Cancelled.");
             return;
-        };
+        }
         let reply = Self::side(
             &self.socket,
             &ClientMsg::Answer {
                 thread: self.attached.borrow().clone(),
                 worker: AnswerTarget::Chat.to_string(),
                 request: content.request_id.clone(),
-                option: option.to_string(),
+                option: choice.option_id().to_string(),
             },
         );
         match reply {
@@ -117,9 +190,15 @@ mod tests {
 
     #[test]
     fn y_n_a_map_to_the_gate_options() {
-        assert_eq!(chat_option(Some("y")), Some("allow_once"));
-        assert_eq!(chat_option(Some(" N ")), Some("deny"));
-        assert_eq!(chat_option(Some("a")), Some("allow_always"));
+        assert_eq!(
+            chat_key_choice(b"y").map(Choice::option_id),
+            Some("allow_once")
+        );
+        assert_eq!(chat_key_choice(b"N\n").map(Choice::option_id), Some("deny"));
+        assert_eq!(
+            chat_key_choice(b"a").map(Choice::option_id),
+            Some("allow_always")
+        );
     }
 
     #[test]
@@ -147,9 +226,19 @@ mod tests {
     }
 
     #[test]
+    fn remote_chat_ask_answers_on_single_keystroke_without_enter() {
+        assert_eq!(chat_key_choice(b"y"), Some(Choice::AllowOnce));
+        assert_eq!(chat_key_choice(b"n"), Some(Choice::Deny));
+        assert_eq!(chat_key_choice(b"a"), Some(Choice::AllowAlways));
+        assert_eq!(chat_key_choice(b"n\r"), Some(Choice::Deny));
+        assert_eq!(chat_key_choice(b"yes"), None);
+        assert_eq!(chat_key_choice(b"x\r"), None);
+    }
+
+    #[test]
     fn any_other_line_sends_no_answer() {
-        assert_eq!(chat_option(Some("maybe")), None);
-        assert_eq!(chat_option(Some("")), None);
-        assert_eq!(chat_option(None), None);
+        assert_eq!(chat_key_choice(b"maybe"), None);
+        assert_eq!(chat_key_choice(b""), None);
+        assert_eq!(chat_key_choice(b"\r"), None);
     }
 }
