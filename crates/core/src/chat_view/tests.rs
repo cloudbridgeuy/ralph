@@ -317,15 +317,35 @@ fn a_failed_split_notice_is_one_line() {
 }
 
 #[test]
-fn only_a_leading_inline_flag_forces_inline() {
-    assert_eq!(
-        parse_view_args(" --inline  docs/my notes.md "),
-        ViewArgs::Inline("docs/my notes.md".to_string())
-    );
-    assert_eq!(parse_view_args("--inline"), ViewArgs::Usage);
-    assert_eq!(parse_view_args("--inline   "), ViewArgs::Usage);
-    for path in ["a.md --inline", "--inline.md", "--inlined a.md"] {
-        assert_eq!(parse_view_args(path), ViewArgs::File(path.to_string()));
+fn leading_or_trailing_inline_flag_forces_inline() {
+    for (input, expected) in [
+        ("--inline a.md", "a.md"),
+        ("a.md --inline", "a.md"),
+        ("docs/my notes.md --inline", "docs/my notes.md"),
+        (" --inline  docs/my notes.md ", "docs/my notes.md"),
+        ("--inline a.md --inline", "a.md"),
+        (" docs/my notes.md   --inline ", "docs/my notes.md"),
+    ] {
+        assert_eq!(
+            parse_view_args(input),
+            ViewArgs::Inline(expected.to_string()),
+            "{input:?}"
+        );
+    }
+    for usage in ["--inline", "--inline   ", "--inline --inline"] {
+        assert_eq!(parse_view_args(usage), ViewArgs::Usage, "{usage:?}");
+    }
+    for path in [
+        "--inline.md",
+        "a.md --inlined",
+        "a--inline",
+        "--inlined a.md",
+    ] {
+        assert_eq!(
+            parse_view_args(path),
+            ViewArgs::File(path.to_string()),
+            "{path:?}"
+        );
     }
 }
 

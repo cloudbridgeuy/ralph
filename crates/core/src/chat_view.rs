@@ -32,17 +32,30 @@ pub enum FileKind {
     File { bytes: u64 },
 }
 
-fn after_inline_flag(args: &str) -> Option<&str> {
+fn strip_leading_inline(args: &str) -> Option<&str> {
     let rest = args.strip_prefix(INLINE_FLAG)?;
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim_start())
 }
 
+fn strip_trailing_inline(args: &str) -> Option<&str> {
+    let rest = args.strip_suffix(INLINE_FLAG)?;
+    (rest.is_empty() || rest.ends_with(char::is_whitespace)).then(|| rest.trim_end())
+}
+
 pub fn parse_view_args(args: &str) -> ViewArgs {
-    let args = args.trim();
-    match (after_inline_flag(args), args) {
-        (Some(""), _) | (None, "") => ViewArgs::Usage,
-        (Some(path), _) => ViewArgs::Inline(path.to_string()),
-        (None, path) => ViewArgs::File(path.to_string()),
+    let trimmed = args.trim();
+    let (leading, rest) = match strip_leading_inline(trimmed) {
+        Some(rest) => (true, rest),
+        None => (false, trimmed),
+    };
+    let (trailing, path) = match strip_trailing_inline(rest) {
+        Some(rest) => (true, rest),
+        None => (false, rest),
+    };
+    match (leading || trailing, path) {
+        (_, "") => ViewArgs::Usage,
+        (true, path) => ViewArgs::Inline(path.to_string()),
+        (false, path) => ViewArgs::File(path.to_string()),
     }
 }
 
