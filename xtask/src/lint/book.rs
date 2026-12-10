@@ -380,7 +380,7 @@ mod tests {
         let broken: Vec<String> = std::iter::once(SUMMARY.to_string())
             .chain(book_pages(&docs_files()))
             .flat_map(|page| {
-                let text = read(&page);
+                let text = expand_includes(&page, &read(&page), read);
                 let mut hits = find_broken_links(&page, &text, |path| root.join(path).exists());
                 hits.extend(find_broken_anchors(&page, &text, anchors_of));
                 located(&page, hits).collect::<Vec<_>>()
