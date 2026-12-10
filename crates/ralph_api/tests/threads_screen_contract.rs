@@ -548,3 +548,12 @@ fn the_skip_link_handler_is_registered_once_by_the_shell_script() {
     assert!(!THREADS_JS.contains("onSkip"));
     assert_eq!(script().matches("function onSkip(").count(), 1);
 }
+
+#[test]
+fn memory_tree_owns_navigation_and_row_construction() {
+    let served = script();
+    for function in ["function navTarget(", "function treeItem("] {
+        assert_eq!(MEMORY_TREE_JS.matches(function).count(), 1, "{function}");
+        assert_eq!(served.matches(function).count(), 1, "{function}");
+    }
+}
