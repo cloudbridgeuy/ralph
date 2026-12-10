@@ -1,5 +1,6 @@
 use super::completion::COMPLETION;
 use super::reference::INTRO;
+use super::terminal::TERMINAL;
 use super::{status_tables, KEY_TABLES};
 
 fn cell(text: &str) -> String {
@@ -60,5 +61,6 @@ pub fn status_bar_page_text() -> String {
                 .map(|(label, text)| (label.as_str(), text.as_str())),
         );
     }
+    out.push_str(TERMINAL);
     out
 }

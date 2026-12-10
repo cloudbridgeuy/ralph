@@ -153,3 +153,38 @@ fn chat_spec_leaves_the_key_list_to_the_keys_page() {
     .collect();
     assert_eq!(copies, Vec::<&str>::new());
 }
+
+#[test]
+fn status_bar_page_explains_terminal_status_and_title() {
+    let missing: Vec<&str> = ["\n## Terminal status\n", "\n## Terminal title\n"]
+        .into_iter()
+        .filter(|heading| !STATUS_BAR_PAGE.contains(heading))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn chat_spec_terminal_sections_link_to_the_status_bar_page() {
+    let missing: Vec<&str> = [
+        "(../status-bar.md#terminal-status)",
+        "(../status-bar.md#terminal-title)",
+    ]
+    .into_iter()
+    .filter(|link| !CHAT_SPEC.contains(link))
+    .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn chat_spec_leaves_the_status_fields_to_the_status_bar_page() {
+    let copies: Vec<&str> = [
+        "`T` is the turn count on the live claude process",
+        "On the first turn after a reset the two long forms",
+        "first match wins: `NAP`",
+        "| `/hold` is active |",
+    ]
+    .into_iter()
+    .filter(|fact| CHAT_SPEC.contains(fact))
+    .collect();
+    assert_eq!(copies, Vec::<&str>::new());
+}

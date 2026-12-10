@@ -934,6 +934,7 @@ mod completion;
 mod overview;
 mod pages;
 mod reference;
+mod terminal;
 mod topic;
 
 pub use overview::{overview_text, Brief, Entry, Group};
