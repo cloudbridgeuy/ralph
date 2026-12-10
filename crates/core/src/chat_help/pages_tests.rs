@@ -55,3 +55,12 @@ fn help_status_lists_fields_in_the_order_the_bar_draws_them() {
     let listed: Vec<&str> = SEGMENTS.iter().map(|kind| segment_help(*kind).0).collect();
     assert_eq!(listed, drawn);
 }
+
+#[test]
+fn help_keys_names_the_keys_that_leave_a_hold() {
+    let text = help_topic(Some("keys")).unwrap_or_default();
+    assert!(
+        text.contains("\nKeys during /hold\n  Ctrl-Q, Ctrl-D, Ctrl-C  "),
+        "{text}"
+    );
+}

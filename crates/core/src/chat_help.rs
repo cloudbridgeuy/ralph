@@ -466,6 +466,11 @@ pub const QUEUE_KEYS: &[KeyHelp] = &[
     },
 ];
 
+pub const HOLD_KEYS: &[KeyHelp] = &[KeyHelp {
+    keys: "Ctrl-Q, Ctrl-D, Ctrl-C",
+    effect: "leave the hold and return to the prompt; Ctrl-C does not quit the chat",
+}];
+
 /// Status bar segments in the order they are explained.
 pub const SEGMENTS: [Kind; 13] = [
     Kind::Mode(Mode::Idle),
@@ -720,6 +725,7 @@ fn keys_sections(out: &mut String, width: usize) {
     );
     section(out, "Keys during a turn", keys(TURN_KEYS), width);
     section(out, "Keys in the queue editor", keys(QUEUE_KEYS), width);
+    section(out, "Keys during /hold", keys(HOLD_KEYS), width);
 }
 
 fn status_sections(out: &mut String, width: usize) {
