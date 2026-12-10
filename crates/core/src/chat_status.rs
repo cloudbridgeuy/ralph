@@ -15,7 +15,7 @@ use crate::chat_switch::SwitchRequest;
 use crate::chat_thread::AutoMode;
 use crate::chat_thread_auto::PendingClose;
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine, ThreadOp};
-use crate::chat_view::{parse_view_args, ViewArgs};
+use crate::chat_view::{ViewRequest, ViewUsage};
 use crate::diff_command::{parse_diff_args, DiffArgs};
 use crate::inbox::{Pick, Position, Selection};
 use crate::schedule::{Task, TaskStatus};
@@ -274,7 +274,7 @@ pub enum Route {
         tool: HistoryTool,
         message: String,
     },
-    View(ViewArgs),
+    View(Result<ViewRequest, ViewUsage>),
     Rerender(Result<usize, String>),
     Help(Option<Topic>),
     Config,
@@ -446,7 +446,7 @@ pub fn route_input(
                 },
                 Command::Answer => Route::Answer(parse_answer_args(args)),
                 Command::Config => Route::Config,
-                Command::View => Route::View(parse_view_args(args)),
+                Command::View => Route::View(ViewRequest::parse(args)),
                 Command::Rerender => Route::Rerender(parse_rerender_args(args)),
                 Command::Read => {
                     let (words, cursor) = split_cursor(args);

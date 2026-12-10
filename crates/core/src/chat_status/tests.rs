@@ -731,12 +731,19 @@ fn a_valid_switch_waits_for_the_turn_and_a_usage_error_prints_at_once() {
 
 #[test]
 fn route_input_parses_view_commands() {
+    use crate::chat_view::ViewMode;
     let route = |line: &str| route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new());
-    assert_eq!(route("/view"), Route::View(ViewArgs::Usage));
-    assert_eq!(
-        route("/view docs/a b.md"),
-        Route::View(ViewArgs::File("docs/a b.md".to_string()))
-    );
+    assert_eq!(route("/view"), Route::View(Err(ViewUsage)));
+    let Route::View(Ok(default_req)) = route("/view docs/a b.md") else {
+        panic!("expected Ok(ViewRequest)");
+    };
+    assert_eq!(default_req.path.as_str(), "docs/a b.md");
+    assert_eq!(default_req.mode, ViewMode::Default);
+    let Route::View(Ok(inline_req)) = route("/view docs/a b.md --inline") else {
+        panic!("expected Ok(ViewRequest)");
+    };
+    assert_eq!(inline_req.path.as_str(), "docs/a b.md");
+    assert_eq!(inline_req.mode, ViewMode::Inline);
     assert_eq!(
         route("/viewer a.md"),
         Route::Send("/viewer a.md".to_string())
