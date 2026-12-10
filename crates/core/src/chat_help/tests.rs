@@ -9,7 +9,9 @@ use crate::chat_status::{
     route_input, EmptySubmit, Route, ScheduleState, Status, WatchState, WorkerState,
 };
 use crate::chat_status::{HistoryFlag, InboxSub, WorkersSub};
-use crate::chat_thread_cmd::{CloseFlag, MergeFlag, OpenFlag, ThreadSub, VIEW_FLAG};
+use crate::chat_thread_cmd::{
+    CloseFlag, LsFlag, MergeFlag, OpenFlag, ThreadSub, MERGED_FLAG, VIEW_FLAG,
+};
 use crate::chat_thread_model::THREAD_MODEL_ALIASES;
 use crate::diff_command::DiffWord;
 use crate::schedule_command::ScheduleSub;
@@ -135,6 +137,15 @@ fn the_merge_view_row_uses_the_view_flag_constant() {
     let wide = help_text(2_000);
     assert!(
         wide.contains(&format!("/thread merge <name> {VIEW_FLAG}")),
+        "{wide}"
+    );
+}
+
+#[test]
+fn the_ls_row_uses_the_merged_flag_constant() {
+    let wide = help_text(2_000);
+    assert!(
+        wide.contains(&format!("/thread ls [{MERGED_FLAG}]")),
         "{wide}"
     );
 }
@@ -624,6 +635,7 @@ fn keywords(command: Command) -> Vec<&'static str> {
         Command::Stage => [listed::<StageVerb>(), listed::<StageKind>()].concat(),
         Command::Thread => [
             listed::<ThreadSub>(),
+            listed::<LsFlag>(),
             listed::<CloseFlag>(),
             listed::<OpenFlag>(),
             listed::<MergeFlag>(),

@@ -488,7 +488,7 @@ fn needs_consent(op: &ThreadOp) -> bool {
     match op {
         ThreadOp::Drop(_) | ThreadOp::Merge { view: false, .. } => true,
         ThreadOp::Merge { view: true, .. }
-        | ThreadOp::Ls
+        | ThreadOp::Ls { .. }
         | ThreadOp::Open(_)
         | ThreadOp::Pull(_)
         | ThreadOp::Park(_)
@@ -687,7 +687,7 @@ fn resolve_op(store: &Path, op: &ThreadOp) -> Result<ThreadOp<ThreadId>, String>
         find(&main, typed, accepts).map_err(|e| e.to_string())
     };
     match op {
-        ThreadOp::Ls => Ok(ThreadOp::Ls),
+        ThreadOp::Ls { merged } => Ok(ThreadOp::Ls { merged: *merged }),
         ThreadOp::Pull(name) => lookup(name, Accepts::OPEN).map(ThreadOp::Pull),
         ThreadOp::Park(name) => lookup(name, Accepts::OPEN).map(ThreadOp::Park),
         ThreadOp::Revive(name) => lookup(name, Accepts::PARKED).map(ThreadOp::Revive),

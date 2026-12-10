@@ -85,6 +85,7 @@ fn read_only_routes_and_non_merge_thread_ops_run_mid_turn() {
         "/diff last 0",
         "/diff \"x",
         "/thread ls",
+        "/thread ls --merged",
         "/thread open a",
         "/thread open a --auto-merge --model sonnet",
         "/thread pull a",

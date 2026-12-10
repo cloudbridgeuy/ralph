@@ -275,7 +275,7 @@ fn named(op: &ThreadOp<ThreadId>) -> Option<&ThreadId> {
         | ThreadOp::Revive(name)
         | ThreadOp::Drop(name)
         | ThreadOp::Merge { name, .. } => Some(name),
-        ThreadOp::Ls => None,
+        ThreadOp::Ls { .. } => None,
     }
 }
 

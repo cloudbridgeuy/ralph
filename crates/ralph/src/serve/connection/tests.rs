@@ -198,7 +198,10 @@ fn refusal_keeps_the_connection_open() {
         text: "hi".into(),
     };
     assert!(!closes_on_error(&send));
-    assert!(!closes_on_error(&Action::Thread(ThreadOp::Ls, Consent::No)));
+    assert!(!closes_on_error(&Action::Thread(
+        ThreadOp::Ls { merged: false },
+        Consent::No
+    )));
     assert!(closes_on_error(&Action::Hello(1)));
     assert!(closes_on_error(&Action::Refuse("bad".into())));
 }

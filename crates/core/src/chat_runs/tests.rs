@@ -33,6 +33,7 @@ fn every_route_says_where_it_runs() {
         "/stage done s1",
         "/stage edit s1 y",
         "/thread ls",
+        "/thread ls --merged",
         "/read #1",
         "/read",
         "/zoom #1",

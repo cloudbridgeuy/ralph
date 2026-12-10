@@ -142,8 +142,18 @@ pub fn pull_message(label: &ThreadLabel, from: usize, to: usize) -> String {
     }
 }
 
-pub fn empty_list_message(store: &std::path::Path) -> String {
-    format!("no threads in {}", store.display())
+pub fn empty_list_message(store: &std::path::Path, merged: bool) -> String {
+    match merged {
+        false => format!("no threads in {}", store.display()),
+        true => format!("no merged threads in {}", store.display()),
+    }
+}
+
+pub fn empty_chat_list_message(merged: bool) -> &'static str {
+    match merged {
+        false => "no threads",
+        true => "no merged threads",
+    }
 }
 
 pub fn refuse_thread_report(id: &str) -> Result<(), String> {
@@ -396,8 +406,16 @@ mod tests {
 
     #[test]
     fn empty_list_names_the_store_it_read() {
-        let message = empty_list_message("/h/chat".as_ref());
-        assert_eq!(message, "no threads in /h/chat");
+        assert_eq!(
+            empty_list_message("/h/chat".as_ref(), false),
+            "no threads in /h/chat"
+        );
+        assert_eq!(
+            empty_list_message("/h/chat".as_ref(), true),
+            "no merged threads in /h/chat"
+        );
+        assert_eq!(empty_chat_list_message(false), "no threads");
+        assert_eq!(empty_chat_list_message(true), "no merged threads");
     }
 
     #[test]

@@ -272,8 +272,13 @@ pub struct ThreadArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ThreadCommand {
-    #[command(about = "List the threads: name, fork point, message count, creation time.")]
-    Ls,
+    #[command(
+        about = "List active threads (open and parked); pass --merged to list merged threads."
+    )]
+    Ls {
+        #[arg(long, help = "List merged threads instead of active ones")]
+        merged: bool,
+    },
     #[command(
         about = "Delete a thread's folder. Refuses while a chat uses it, while it lists any worker, or once it is merged."
     )]

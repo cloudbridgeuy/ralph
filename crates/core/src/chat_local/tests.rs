@@ -45,6 +45,7 @@ fn read_only_commands_and_messages_are_not_recorded() {
         "/send-it templates",
         "/send-it",
         "/thread ls",
+        "/thread ls --merged",
         "/thread auth",
         "/watch list",
         "/watch",

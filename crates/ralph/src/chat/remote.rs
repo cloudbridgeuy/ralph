@@ -254,7 +254,7 @@ fn thread_request(route: &Route, consent: Consent) -> Option<Result<ThreadCmd, S
             Err(usage) => Some(Err(usage.clone())),
         },
         Route::ThreadOp { op, .. } => match op {
-            Ok(ThreadOp::Ls) => None,
+            Ok(ThreadOp::Ls { .. }) => None,
             Ok(ThreadOp::Open(opts)) => cmd(ThreadCmd::Open {
                 name: opts.name.clone(),
                 new: opts.new,
