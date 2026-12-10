@@ -335,4 +335,19 @@ mod tests {
         assert!(markdown.starts_with("| ID | NAME | STATE |"), "{markdown}");
         assert!(markdown.contains("| t1 | auth fix | open |"), "{markdown}");
     }
+
+    #[test]
+    fn default_view_omits_merged_threads() {
+        let rows = [
+            row("live", ThreadState::Open),
+            row("paused", ThreadState::Parked("2026-01-03T00:00:00Z".into())),
+            row("done", ThreadState::Merged("2026-01-04T00:00:00Z".into())),
+        ];
+        let Some(View::Table(markdown)) = threads_view(&rows, &opts(200, false)) else {
+            panic!("not a table");
+        };
+        assert!(markdown.contains("| live |"), "{markdown}");
+        assert!(markdown.contains("| paused |"), "{markdown}");
+        assert!(!markdown.contains("| done |"), "{markdown}");
+    }
 }
