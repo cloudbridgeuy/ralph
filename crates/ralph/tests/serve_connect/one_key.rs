@@ -39,19 +39,34 @@ fn blocked_client(workers: &[(&str, &str)]) -> (Fixture, Reaped, Pty) {
     let (child, pty) = fixture.attach();
     for (id, request) in workers {
         fixture.block(id, request);
-        fixture.shows(&pty, &format!("{id} blocked: Bash ls request {request}"));
+        fixture.shows(&pty, &format!("Permission ({id} \u{b7} Bash): ls"));
     }
     (fixture, child, pty)
 }
 
 #[test]
-fn y_pre_fills_the_answer_and_enter_delivers_it() {
+fn y_answers_directly_without_prefill() {
     let (fixture, _child, pty) = blocked_client(&[("w1", "r1")]);
-    fixture.key_shows(&pty, "y\r", ANSWER);
-    fixture.press(&pty, "\r");
+    fixture.press(&pty, "y\r");
     let answer = json!({"request_id": "r1", "option_id": "allow_once"});
     assert_eq!(fixture.answered(), answer);
     fixture.shows(&pty, "Answered the permission request of worker w1.");
+    assert!(!fixture.screen(&pty.output).contains(ANSWER));
+}
+
+#[test]
+fn remote_chat_ask_answers_on_single_keystroke_without_enter() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.attach();
+    fixture.press(&pty, "ASKTURN\r");
+    fixture.shows(&pty, "Allow? [y]es once");
+    pty.keys().write_all(b"y").expect("single y key");
+    fixture.shows(&pty, "Allowed once.");
+    fixture.wait_for("allow response", |f| {
+        f.read("received.log")
+            .contains("\"behavior\":\"allow\"")
+            .then_some(())
+    });
 }
 
 #[test]
@@ -94,31 +109,27 @@ fn y_with_no_request_goes_to_the_model() {
 }
 
 #[test]
-fn a_second_enter_after_y_does_not_send_the_answer() {
-    let (fixture, _child, pty) = blocked_client(&[("w1", "r1")]);
-    fixture.key_shows(&pty, "y\r\r", ANSWER);
-    sleep(editing::SETTLE * 2);
-    assert!(!fixture.store().join("agy-answer/w1").exists());
-    fixture.press(&pty, "\r");
-    assert_eq!(fixture.answered()["request_id"], "r1");
+fn remote_chat_ask_persisting_a_confirms_with_single_key() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.attach();
+    fixture.press(&pty, "ASKTURN\r");
+    fixture.shows(&pty, "Allow? [y]es once");
+    pty.keys().write_all(b"a").expect("single a key");
+    fixture.shows(&pty, "Always allow writes? [a/y] confirm");
+    pty.keys().write_all(b"y").expect("confirm y");
+    fixture.shows(&pty, "Always allowing writes");
+    fixture.wait_for("allow response", |f| {
+        f.read("received.log")
+            .contains("\"behavior\":\"allow\"")
+            .then_some(())
+    });
 }
 
 #[test]
-fn a_request_replaced_before_enter_is_answered_by_its_old_id() {
-    let (fixture, _child, pty) = blocked_client(&[("w1", "r1")]);
-    fixture.key_shows(&pty, "y\r", ANSWER);
-    fixture.block("w1", "r2");
-    fixture.shows(&pty, "request r2");
-    fixture.press(&pty, "\r");
-    assert_eq!(fixture.answered()["request_id"], "r1");
-}
-
-#[test]
-fn a_stashed_draft_waits_behind_the_answer_line() {
+fn stashed_draft_survives_direct_one_key_answer() {
     let (fixture, _child, pty) = blocked_client(&[("w1", "r1")]);
     fixture.press(&pty, "stashed-zq\x11");
-    fixture.key_shows(&pty, "y\r", ANSWER);
-    fixture.press(&pty, "\r");
+    fixture.press(&pty, "y\r");
     assert_eq!(fixture.answered()["request_id"], "r1");
     fixture.shows(&pty, "Answered the permission request");
     fixture.press(&pty, "\r");

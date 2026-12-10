@@ -1,7 +1,8 @@
 use crate::chat_answer::AnswerArgs;
 use crate::chat_status::{actionable_ids, WorkerState};
 use crate::worker::{
-    deny_line, permission_response, ClaudePermission, Report, WorkerId, ALLOW_ONCE,
+    deny_line, permission_card, permission_response, CardContext, ClaudePermission, Report,
+    WorkerId, ALLOW_ONCE,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -214,18 +215,6 @@ pub fn classes_label(classes: Classes) -> &'static str {
     }
 }
 
-pub fn answer_hint(token: &str, missing: Classes) -> String {
-    let label = classes_label(missing);
-    let always = if label.is_empty() {
-        "a always allow".to_string()
-    } else {
-        format!("a always allow {label}")
-    };
-    format!(
-        "y allow once \u{b7} n deny \u{b7} {always}\n/answer @chat {token} allow_once|deny|allow_always"
-    )
-}
-
 pub fn answer_message(choice: Choice, classes: Classes, saved_to: Option<&str>) -> String {
     let label = classes_label(classes);
     match (choice, saved_to) {
@@ -278,23 +267,16 @@ pub fn blocked_notice(
 ) -> String {
     let label = thread.map_or_else(|| worker.to_string(), |name| format!("{name}/{worker}"));
     match content {
-        Some(content) => {
-            let options: Vec<&str> = content
-                .options
-                .iter()
-                .map(|option| option.option_id.as_str())
-                .collect();
-            let subject = if content.summary == content.tool {
-                content.tool.clone()
-            } else {
-                format!("{} {}", content.tool, content.summary)
-            };
-            format!(
-                "{label} blocked: {subject} request {} options {}",
-                content.request_id,
-                options.join("|")
-            )
-        }
+        Some(content) => permission_card(
+            content,
+            &CardContext {
+                thread,
+                worker,
+                missing: Classes::default(),
+                show_fallback: worker == crate::chat_answer::CHAT_TARGET,
+            },
+        )
+        .plain(),
         None => format!("{label} permission settled"),
     }
 }
@@ -765,24 +747,6 @@ mod tests {
     }
 
     #[test]
-    fn the_hint_names_the_missing_classes_and_keeps_the_fallback_line() {
-        let class = |writes, spend| Classes { writes, spend };
-        for (missing, label) in [
-            (class(true, false), "always allow writes\n"),
-            (class(false, true), "always allow spend\n"),
-            (class(true, true), "always allow writes and spend\n"),
-        ] {
-            let hint = answer_hint("tok", missing);
-            assert!(
-                hint.starts_with("y allow once \u{b7} n deny \u{b7} a "),
-                "{hint}"
-            );
-            assert!(hint.contains(label), "{hint}");
-            assert!(hint.ends_with("/answer @chat tok allow_once|deny|allow_always"));
-        }
-    }
-
-    #[test]
     fn saved_grants_merge_with_the_new_classes() {
         let writes = Classes {
             writes: true,
@@ -833,11 +797,11 @@ mod tests {
         };
         assert_eq!(
             blocked_notice(None, "w", Some(&content("mcp__mcptools__execute"))),
-            "w blocked: mcp__mcptools__execute request r options "
+            "\u{2502} Permission (w \u{b7} mcp__mcptools__execute)\n\u{2502}   /answer w r"
         );
         assert_eq!(
             blocked_notice(None, "w", Some(&content("ls"))),
-            "w blocked: mcp__mcptools__execute ls request r options "
+            "\u{2502} Permission (w \u{b7} mcp__mcptools__execute): ls\n\u{2502}   /answer w r"
         );
     }
 

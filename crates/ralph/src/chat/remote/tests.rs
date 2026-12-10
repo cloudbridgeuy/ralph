@@ -199,7 +199,7 @@ fn a_blocked_push_becomes_a_notice() {
     });
     assert_eq!(
         raised,
-        plain("side/w1 blocked: Bash ls request r1 options a|b")
+        plain("\u{2502} Permission (side/w1 \u{b7} Bash): ls\n\u{2502}   /answer w1 r1 a|b")
     );
     let settled = on_frame(ServerMsg::Blocked {
         thread: None,

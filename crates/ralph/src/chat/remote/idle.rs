@@ -378,7 +378,9 @@ mod tests {
     fn a_held_chat_ask_at_the_idle_prompt_is_shown_with_its_request_id() {
         assert_eq!(
             pushed(blocked("@chat", Some(bash_ask()))),
-            line("@chat blocked: Bash ls request r1 options allow_once")
+            line(
+                "\u{2502} Permission (@chat \u{b7} Bash): ls\n\u{2502}   [y] allow once\n\u{2502}   /answer @chat r1 allow_once"
+            )
         );
     }
 

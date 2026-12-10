@@ -5,12 +5,14 @@ use crate::chat::prompt::{dim_line, retry_interrupted, QueuePrompt};
 use crate::chat::queue::{
     at_once, on_exit, queued_marker, switch_verdict, take_notes, Action, EditorExit, MidTurn, Queue,
 };
+use crate::chat::remote::permission::paint_card;
 use crate::chat::route::{run_local, LocalRoute};
 use crate::chat::sent::SentStyle;
 use crate::chat::statusbar::StatusBar;
 use crate::chat::switch::{self, Leave};
 use crate::chat::terminal::{poll_input, read_input, Input, PartialMode, POLL_MS};
 use crate::chat::thread_cmd::append_row;
+use crate::highlight::ThemeConfig;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_edit_mode::EditMode as EditModeConfig;
@@ -20,7 +22,9 @@ use ralph_core::chat_status::{route_input, EmptySubmit, Route};
 use ralph_core::chat_thread::config_root;
 use ralph_core::chat_typed::{incomplete, queue_ctrl_c, typed, QueueCtrlC, Typed};
 use ralph_core::worker::{
-    blocked_path, key_answer_report, oldest_worker_answer, Choice, GrantsChange, HANDOFF_TIMEOUT,
+    always_confirm_prompt, blocked_path, confirm_always_key, key_answer_report,
+    oldest_worker_answer, single_key_choice, Choice, Classes, ConfirmKey, GrantsChange,
+    HANDOFF_TIMEOUT,
 };
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::monitor::Monitor;
@@ -88,6 +92,26 @@ pub(super) enum Step {
     ClearDraft,
     OpenEditor,
     Continue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DirectKey {
+    Answer(Choice),
+    ConfirmAlways(Classes),
+    OpenEditor,
+}
+
+fn direct_chat_key(bytes: &[u8], pending: Option<Classes>) -> DirectKey {
+    let Some(missing) = pending else {
+        return DirectKey::OpenEditor;
+    };
+    match single_key_choice(bytes) {
+        Some(Choice::AllowAlways) if missing != Classes::default() => {
+            DirectKey::ConfirmAlways(missing)
+        }
+        Some(choice) => DirectKey::Answer(choice),
+        None => DirectKey::OpenEditor,
+    }
 }
 
 pub(super) fn answer_oldest_worker(monitor: &Monitor, choice: Choice) -> Option<String> {
@@ -218,7 +242,14 @@ impl Keys<'_> {
             let (ready, started) = std::sync::mpsc::sync_channel(0);
             let turn_watch = &watch;
             let listener = scope.spawn(move || {
-                self.gate.listen(std::io::stdout().is_terminal());
+                let is_tty = std::io::stdout().is_terminal();
+                let color = self.color;
+                let theme = ThemeConfig::from_config_and_env();
+                self.gate.set_display(
+                    is_tty,
+                    std::sync::Arc::new(move |card| paint_card(card, &theme, color)),
+                );
+                self.gate.listen(is_tty);
                 let _listening = Listening(self.gate);
                 let _ = ready.send(());
                 self.listen(turn_watch)
@@ -249,7 +280,25 @@ impl Keys<'_> {
             let bytes = read_whole_input();
             if bytes.is_empty() {
                 break;
-            } else if let Typed::Open(seed) = typed(&bytes) {
+            }
+            if !watch.done.load(Ordering::SeqCst) {
+                match direct_chat_key(&bytes, self.gate.pending_missing()) {
+                    DirectKey::Answer(choice) => {
+                        if let Some(outcome) = self.gate.answer_oldest(choice) {
+                            println!("{}", outcome.report(self.store));
+                        }
+                        continue;
+                    }
+                    DirectKey::ConfirmAlways(missing) => {
+                        if self.confirm_always(missing, watch) {
+                            break;
+                        }
+                        continue;
+                    }
+                    DirectKey::OpenEditor => {}
+                }
+            }
+            if let Typed::Open(seed) = typed(&bytes) {
                 if watch.done.load(Ordering::SeqCst) {
                     queue.typed.push_str(&seed);
                 } else {
@@ -262,6 +311,35 @@ impl Keys<'_> {
             }
         }
         queue
+    }
+
+    fn confirm_always(&self, missing: Classes, watch: &TurnWatch) -> bool {
+        println!("{}", always_confirm_prompt(missing));
+        while !watch.done.load(Ordering::SeqCst) {
+            match poll_input(POLL_MS) {
+                Input::Idle => continue,
+                Input::Closed => return true,
+                Input::Ready => {}
+            }
+            let bytes = read_whole_input();
+            if bytes.is_empty() {
+                return true;
+            }
+            match confirm_always_key(&bytes) {
+                Some(ConfirmKey::Confirm) => {
+                    if let Some(outcome) = self.gate.answer_oldest(Choice::AllowAlways) {
+                        println!("{}", outcome.report(self.store));
+                    }
+                    return false;
+                }
+                Some(ConfirmKey::Cancel) => {
+                    println!("Cancelled.");
+                    return false;
+                }
+                None => {}
+            }
+        }
+        false
     }
 
     fn routed(&self, text: &str) -> Route {
@@ -375,6 +453,41 @@ fn mid_turn_record(route: &Route, line: &str) -> Option<CommandRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_mid_turn_y_answers_pending_gate_without_opening_editor() {
+        let none = ralph_core::worker::Classes::default();
+        assert_eq!(
+            direct_chat_key(b"y", Some(none)),
+            DirectKey::Answer(Choice::AllowOnce)
+        );
+        assert_eq!(
+            direct_chat_key(b"n", Some(none)),
+            DirectKey::Answer(Choice::Deny)
+        );
+        assert_eq!(
+            direct_chat_key(b"a", Some(none)),
+            DirectKey::Answer(Choice::AllowAlways)
+        );
+        assert_eq!(direct_chat_key(b"yes", Some(none)), DirectKey::OpenEditor);
+        assert_eq!(direct_chat_key(b"y", None), DirectKey::OpenEditor);
+    }
+
+    #[test]
+    fn local_mid_turn_persisting_a_confirms_with_single_key() {
+        let writes = ralph_core::worker::Classes {
+            writes: true,
+            spend: false,
+        };
+        assert_eq!(
+            direct_chat_key(b"a", Some(writes)),
+            DirectKey::ConfirmAlways(writes)
+        );
+        assert_eq!(
+            direct_chat_key(b"y", Some(writes)),
+            DirectKey::Answer(Choice::AllowOnce)
+        );
+    }
 
     #[test]
     fn each_turn_gets_its_own_cancel_token() {
