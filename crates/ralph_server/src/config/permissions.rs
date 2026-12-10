@@ -2,14 +2,22 @@ use crate::config::{AppConfig, ChatSection};
 use crate::warn::warn;
 use ralph_core::chat_thread::config_root;
 use ralph_core::worker::{answer_message, merged_grants, parse_grants, Choice, Classes, Grants};
-use ralph_core::worker::{ClaudeMode, PermissionMode, UnknownClaudeMode};
+use ralph_core::worker::{AgyMode, ClaudeMode, PermissionMode, UnknownAgyMode, UnknownClaudeMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 pub const GRANTS_FILE: &str = "mcptools-grants.json";
 pub const CHAT_DEFAULT_PERMISSION_MODE: ClaudeMode = ClaudeMode::Auto;
+pub const CHAT_AGY_DEFAULT_PERMISSION_MODE: AgyMode = AgyMode::Auto;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatPermissionMode {
+    Claude(ClaudeMode),
+    Agy(AgyMode),
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ClaudeModeSection {
@@ -24,22 +32,55 @@ pub struct PermissionModeError {
     error: UnknownClaudeMode,
 }
 
-pub fn resolve_permission_mode(
+#[derive(Debug, thiserror::Error)]
+#[error("{origin}: {error}")]
+pub struct AgyModeError {
+    origin: &'static str,
+    error: UnknownAgyMode,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ChatPermissionModeError {
+    #[error(transparent)]
+    Claude(#[from] PermissionModeError),
+    #[error(transparent)]
+    Agy(#[from] AgyModeError),
+}
+
+fn resolve_mode<T: FromStr>(
     flag: Option<&str>,
     (env_name, env): (&'static str, Option<&str>),
     (config_key, config): (&'static str, Option<&str>),
-    default: ClaudeMode,
-) -> Result<ClaudeMode, PermissionModeError> {
+    default: T,
+) -> Result<T, (&'static str, T::Err)> {
     flag.map(|value| ("--permission-mode", value))
         .or(env
             .filter(|value| !value.is_empty())
             .map(|value| (env_name, value)))
         .or(config.map(|value| (config_key, value)))
         .map_or(Ok(default), |(origin, value)| {
-            value
-                .parse()
-                .map_err(|error| PermissionModeError { origin, error })
+            value.parse().map_err(|error| (origin, error))
         })
+}
+
+pub fn resolve_permission_mode(
+    flag: Option<&str>,
+    env: (&'static str, Option<&str>),
+    config: (&'static str, Option<&str>),
+    default: ClaudeMode,
+) -> Result<ClaudeMode, PermissionModeError> {
+    resolve_mode(flag, env, config, default)
+        .map_err(|(origin, error)| PermissionModeError { origin, error })
+}
+
+pub fn resolve_agy_permission_mode(
+    flag: Option<&str>,
+    env: (&'static str, Option<&str>),
+    config: (&'static str, Option<&str>),
+    default: AgyMode,
+) -> Result<AgyMode, AgyModeError> {
+    resolve_mode(flag, env, config, default)
+        .map_err(|(origin, error)| AgyModeError { origin, error })
 }
 
 pub fn permission_setting(

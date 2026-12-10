@@ -601,7 +601,7 @@ pub struct ChatArgs {
     #[arg(
         long,
         value_name = "MODE",
-        help = "claude permission mode for turns (default: auto)"
+        help = "Permission mode for chat turns (default: auto)"
     )]
     pub permission_mode: Option<String>,
 

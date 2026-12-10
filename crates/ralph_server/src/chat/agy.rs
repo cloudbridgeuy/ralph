@@ -15,8 +15,8 @@ use ralph_core::claude_md::append_claude_md;
 use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::{extract_response_text, VerboseToolsConfig};
 use ralph_core::worker::{
-    acp_answer_choice, agy_ask_action, agy_notice, AgyAskAction, AgyEvent, AgyStream, Choice,
-    Classes, Grants,
+    acp_answer_choice, agy_ask_action, agy_notice, AgyAskAction, AgyEvent, AgyMode, AgyStream,
+    Choice, Classes, Grants,
 };
 use serde_json::{json, Value};
 use std::io;
@@ -33,6 +33,7 @@ pub struct AgySlot {
     pub skills: Vec<ChatSkill>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub permission_mode: AgyMode,
     pub servers: Vec<McpServer>,
     pub policy: ToolPolicy,
     pub claude_md: String,
@@ -141,6 +142,7 @@ impl ChatBackend for AgySlot {
             servers: self.servers.clone(),
             model: self.model.as_deref(),
             effort: self.effort.as_deref(),
+            mode: self.permission_mode,
             policy: PermissionPolicy::Chat(self.policy.clone()),
         })
         .map_err(|message| SubprocessError::SpawnFailed(io::Error::other(message)))?;

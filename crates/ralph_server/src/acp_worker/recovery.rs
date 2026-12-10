@@ -347,6 +347,7 @@ mod tests {
             model: None,
             effort: None,
             permission_mode: PermissionMode::Ask,
+            session_mode: Some(ralph_core::worker::AgyMode::Default),
             updates: Arc::new(Mutex::new(None)),
             inbox,
             scheduled: false,

@@ -5,7 +5,7 @@ use ralph_core::chat::WORKER_QUIET_SECS;
 use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
 use ralph_core::chat_thread::config_root;
 use ralph_core::inbox_alert::UnknownFocus;
-use ralph_core::worker::{ClaudeMode, PermissionMode, TicketKeys};
+use ralph_core::worker::{AgyMode, ClaudeMode, PermissionMode, TicketKeys};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -62,9 +62,10 @@ pub use mermaid_style::MermaidStyle;
 pub use opencode::OpencodeSection;
 use permissions::permission_setting;
 pub use permissions::{
-    configured_permission_mode, confirm_answer, effective_grants, resolve_permission_mode,
-    save_grants, saved_grants, ClaudeModeSection, PermissionModeError,
-    CHAT_DEFAULT_PERMISSION_MODE, GRANTS_FILE,
+    configured_permission_mode, confirm_answer, effective_grants, resolve_agy_permission_mode,
+    resolve_permission_mode, save_grants, saved_grants, AgyModeError, ChatPermissionMode,
+    ChatPermissionModeError, ClaudeModeSection, PermissionModeError,
+    CHAT_AGY_DEFAULT_PERMISSION_MODE, CHAT_DEFAULT_PERMISSION_MODE, GRANTS_FILE,
 };
 pub use rows::{config_rows, ConfigRow, RowSource};
 pub use schedule::ScheduleSection;
@@ -592,6 +593,39 @@ impl AppConfig {
         )
     }
 
+    pub fn chat_agy_permission_mode(
+        &self,
+        flag: Option<&str>,
+        env: Option<&str>,
+    ) -> Result<AgyMode, AgyModeError> {
+        resolve_agy_permission_mode(
+            flag,
+            (CHAT_PERMISSION_MODE_ENV, env),
+            (
+                "chat.agy.permission_mode",
+                self.chat.agy.permission_mode.as_deref(),
+            ),
+            CHAT_AGY_DEFAULT_PERMISSION_MODE,
+        )
+    }
+
+    pub fn active_chat_permission_mode(
+        &self,
+        flag: Option<&str>,
+        env: Option<&str>,
+    ) -> Result<ChatPermissionMode, ChatPermissionModeError> {
+        match self.chat.harness_kind() {
+            MemoryHarness::Agy => self
+                .chat_agy_permission_mode(flag, env)
+                .map(ChatPermissionMode::Agy)
+                .map_err(ChatPermissionModeError::from),
+            _ => self
+                .chat_permission_mode(flag, env)
+                .map(ChatPermissionMode::Claude)
+                .map_err(ChatPermissionModeError::from),
+        }
+    }
+
     pub fn ask_permission_mode(
         &self,
         flag: Option<&str>,
@@ -786,5 +820,7 @@ pub fn config_dir() -> PathBuf {
     paths::config_dir()
 }
 
+#[cfg(test)]
+mod agy_mode_tests;
 #[cfg(test)]
 mod tests;

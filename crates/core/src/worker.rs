@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 
 mod acp;
 mod agent_pid;
+mod agy_mode;
 mod claude;
 mod claude_mode;
 mod claude_start;
@@ -58,6 +59,7 @@ mod worktree;
 mod wt_remove;
 pub use acp::*;
 pub use agent_pid::*;
+pub use agy_mode::*;
 pub use claude::*;
 pub use claude_mode::*;
 pub use claude_start::*;

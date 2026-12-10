@@ -99,6 +99,7 @@ fn opening(
         worker_id: "verify".to_string(),
         model: Some("gemini-3.8-flash-low".to_string()),
         permission_mode: mode,
+        session_mode: agy_settings::worker_session_mode(mode),
         effort: Some("low".to_string()),
         updates,
         inbox: dir.join("inbox"),
