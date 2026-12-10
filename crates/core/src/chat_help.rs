@@ -246,8 +246,8 @@ impl Command {
             ],
             Command::Thread => &[
                 (
-                    "/thread ls",
-                    "list the threads with their fork point, message count, running workers and unread reports, like ralph thread ls; works in main's chat and in a thread's chat; takes no other arguments; starts no turn",
+                    "/thread ls [--merged]",
+                    "list active threads (open, parked, and closed awaiting a merge answer; merged threads omitted) with their fork point, message count, running workers and unread reports, like ralph thread ls; --merged lists the merged threads instead; works in main's chat and in a thread's chat; starts no turn",
                 ),
                 (
                     "/thread open <name> [--new] [--auto-merge|--auto-drop] [--model <m>]",
