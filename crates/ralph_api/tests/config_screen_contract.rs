@@ -24,7 +24,9 @@ fn config_block(js: &str) -> String {
 #[test]
 fn the_nav_puts_config_sixth_and_the_catalogue_last() {
     let html = fetch("/");
-    let memory = html.find("<a href=\"#/memory\">").unwrap();
+    let memory = html
+        .find("<a href=\"#/memory\" aria-current=\"page\">")
+        .unwrap();
     let config = html
         .find("<a href=\"#/config\"><span class=\"n\" aria-hidden=\"true\">6</span>config</a>")
         .unwrap();

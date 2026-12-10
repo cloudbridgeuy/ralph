@@ -25,7 +25,7 @@ fn block(js: &str, start: &str) -> String {
 fn the_nav_lists_the_screens_in_order_and_the_catalogue_last() {
     let html = fetch("/");
     let links = [
-        "<a href=\"#/memory\"><span class=\"n\" aria-hidden=\"true\">1</span>memory</a>",
+        "<a href=\"#/memory\" aria-current=\"page\"><span class=\"n\" aria-hidden=\"true\">1</span>memory</a>",
         "<a href=\"#/threads\"><span class=\"n\" aria-hidden=\"true\">2</span>threads</a>",
         "<a href=\"#/workers\"><span class=\"n\" aria-hidden=\"true\">3</span>workers</a>",
         "<a href=\"#/schedules\"><span class=\"n\" aria-hidden=\"true\">4</span>schedules</a>",

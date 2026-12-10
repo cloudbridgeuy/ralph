@@ -86,12 +86,15 @@ fn usage_row(value: &Value) -> Option<Usage> {
     })
 }
 
+fn is_title_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || " .,:;'()?!-".contains(c)
+}
+
 fn is_safe_title(line: &str) -> bool {
     let lower = line.to_lowercase();
     !line.is_empty()
         && line.chars().count() <= MAX_TITLE_CHARS
-        && !line.chars().any(char::is_control)
-        && !line.contains(['/', '\\'])
+        && line.chars().all(is_title_char)
         && !FORBIDDEN
             .iter()
             .any(|word| lower.contains(&word.to_lowercase()))

@@ -153,6 +153,96 @@ main {
   font-weight: 600;
 }
 
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(18ch, 1fr));
+  gap: 4px 2ch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.swatch {
+  display: inline-block;
+  width: 2ch;
+  height: 1em;
+  margin-right: 1ch;
+  border: 1px solid var(--r-line-strong);
+  vertical-align: middle;
+}
+
+.swatch[data-role="bg"] {
+  background: var(--r-bg);
+}
+
+.swatch[data-role="ink"] {
+  background: var(--r-ink);
+}
+
+.swatch[data-role="ink-strong"] {
+  background: var(--r-ink-strong);
+}
+
+.swatch[data-role="muted"] {
+  background: var(--r-muted);
+}
+
+.swatch[data-role="faint"] {
+  background: var(--r-faint);
+}
+
+.swatch[data-role="line"] {
+  background: var(--r-line);
+}
+
+.swatch[data-role="line-strong"] {
+  background: var(--r-line-strong);
+}
+
+.swatch[data-role="surface"] {
+  background: var(--r-surface);
+}
+
+.swatch[data-role="hover"] {
+  background: var(--r-hover);
+}
+
+.swatch[data-role="accent"] {
+  background: var(--r-accent);
+}
+
+.swatch[data-role="selected"] {
+  background: var(--r-selected);
+}
+
+.swatch[data-role="ok"] {
+  background: var(--r-ok);
+}
+
+.swatch[data-role="warn"] {
+  background: var(--r-warn);
+}
+
+.swatch[data-role="info"] {
+  background: var(--r-info);
+}
+
+.swatch[data-role="bad"] {
+  background: var(--r-bad);
+}
+
+.swatch[data-role="h1"] {
+  background: var(--r-h1);
+}
+
+.swatch[data-role="h2"] {
+  background: var(--r-h2);
+}
+
+.swatch[data-role="h3"] {
+  background: var(--r-h3);
+}
+
 .group,
 .state {
   margin: 10px 0;

@@ -77,7 +77,11 @@ fn the_spinner_ring_has_no_css_delay_so_the_script_delay_is_the_only_one() {
         rule.contains("animation: r-spin 800ms linear infinite;"),
         "{rule}"
     );
-    assert!(!css.contains("200ms"));
+    for selector in ["r-spinner", "r-spinner::before"] {
+        let rule = rule_body(&css, selector).unwrap();
+        assert!(!rule.contains("200ms"), "{rule}");
+        assert!(!rule.contains("animation-delay"), "{rule}");
+    }
     assert!(!css.contains("r-show"));
 }
 
@@ -338,4 +342,25 @@ fn the_spinner_is_in_the_page_before_its_label_is_set() {
     assert!(js.contains(
         "  host.appendChild(spinner);\n  const timer = setTimeout(() => (text.textContent = label), SPINNER_DELAY_MS);"
     ));
+}
+
+#[test]
+fn every_colour_role_has_a_swatch_rule() {
+    let css = css();
+    for role in crate::roles::role_names() {
+        assert_declares(
+            &css,
+            &format!(".swatch[data-role=\"{role}\"]"),
+            &format!("background: var(--r-{role});"),
+        );
+    }
+}
+
+#[test]
+fn the_spinner_ring_hides_until_the_label_arrives() {
+    assert_declares(
+        &css(),
+        "r-spinner:has(> span:empty)::before",
+        "display: none;",
+    );
 }

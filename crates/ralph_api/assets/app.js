@@ -274,9 +274,10 @@ function focusRetry(box) {
 }
 
 function delayedSpinner(host, label) {
-  const spinner = el("r-spinner", null, { role: "status" });
-  spinner.appendChild(el("span", label));
-  const timer = setTimeout(() => host.appendChild(spinner), SPINNER_DELAY_MS);
+  const text = el("span");
+  const spinner = append(el("r-spinner", null, { role: "status" }), text);
+  host.appendChild(spinner);
+  const timer = setTimeout(() => (text.textContent = label), SPINNER_DELAY_MS);
   return () => {
     clearTimeout(timer);
     spinner.remove();

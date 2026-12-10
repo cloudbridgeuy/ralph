@@ -45,6 +45,12 @@ fn canonical_target(path: &Path) -> std::io::Result<PathBuf> {
             Ok(resolved) => {
                 return Ok(tail.iter().rev().fold(resolved, |acc, part| acc.join(part)))
             }
+            Err(_) if base.is_symlink() => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("{} is a symlink to a missing target", base.display()),
+                ))
+            }
             Err(error) => {
                 let (Some(parent), Some(name)) = (base.parent(), base.file_name()) else {
                     return Err(error);
