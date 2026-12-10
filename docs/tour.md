@@ -14,7 +14,8 @@ ralph
 ralph chat --store ~/.ralph/chat
 ```
 
-See also: [CLI reference](cli-reference.md), [Slash commands](slash-commands.md).
+See also: [Chat session](guide/session.md), [CLI reference](cli-reference.md),
+[Slash commands](slash-commands.md).
 
 ## Compressed memory
 

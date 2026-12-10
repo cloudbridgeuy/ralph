@@ -13,6 +13,7 @@
 - [Waiting](guide/waiting.md)
 - [Viewing](guide/viewing.md)
 - [Inspecting](guide/inspecting.md)
+- [Chat session](guide/session.md)
 - [ralph ask](guide/ralph-ask.md)
 - [ralph wire](guide/ralph-wire.md)
 - [ralph web](guide/ralph-web.md)

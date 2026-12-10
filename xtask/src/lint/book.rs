@@ -14,6 +14,7 @@ const TASK_GUIDES: &[&str] = &[
     "docs/guide/waiting.md",
     "docs/guide/viewing.md",
     "docs/guide/inspecting.md",
+    "docs/guide/session.md",
 ];
 const CONFIGURATION: &str = "docs/configuration.md";
 const CONFIG_GUIDE_LINKS: &[&str] = &[
@@ -22,6 +23,13 @@ const CONFIG_GUIDE_LINKS: &[&str] = &[
     "guide/inspecting.md#ticket-and-pr-lookups",
 ];
 const CONFIG_MOVED_PARAGRAPHS: &[&str] = &["Inbox alerts:", "Worker check:", "- TICKET:", "- PR:"];
+const SPEC: &str = "docs/contributing/ralph-chat.md";
+const SPEC_GUIDE_LINKS: &[&str] = &[
+    "../guide/session.md#startup-recap",
+    "../guide/session.md#suggested-reply",
+    "../guide/session.md#local-command-records",
+    "../guide/session.md#process-reset",
+];
 const ONE_HOME: &[(&str, &str)] = &[
     (
         "You stopped without calling report",
@@ -135,6 +143,23 @@ const ONE_HOME: &[(&str, &str)] = &[
         "Two stores that reuse a worker id",
         "docs/guide/inspecting.md",
     ),
+    ("last session · 2h ago", "docs/guide/session.md"),
+    (
+        "Next step: <the exact words the person can say>",
+        "docs/guide/session.md",
+    ),
+    (
+        "auto-hold: <label> · Ctrl-Q to type",
+        "docs/guide/session.md",
+    ),
+    (
+        "Exit without a submit (Ctrl-C, Ctrl-D) logs nothing",
+        "docs/guide/session.md",
+    ),
+    ("Result: No send-it run", "docs/guide/session.md"),
+    ("No model turn starts", "docs/guide/session.md"),
+    ("Compaction stays off", "docs/guide/session.md"),
+    ("No usage means no token trigger", "docs/guide/session.md"),
 ];
 
 fn book_pages(tracked: &[String]) -> Vec<String> {
@@ -736,5 +761,16 @@ mod tests {
                 .map(|line| format!("still holds: {}", line.chars().take(40).collect::<String>())),
         );
         assert_eq!(faults, Vec::<String>::new());
+    }
+
+    #[test]
+    fn spec_links_the_session_guide() {
+        let spec = read(SPEC);
+        let missing: Vec<String> = SPEC_GUIDE_LINKS
+            .iter()
+            .filter(|link| !spec.contains(&format!("]({link})")))
+            .map(|link| format!("no link to {link}"))
+            .collect();
+        assert_eq!(missing, Vec::<String>::new());
     }
 }

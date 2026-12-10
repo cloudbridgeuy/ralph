@@ -118,29 +118,20 @@ User manual: [Waiting: queued messages](../guide/waiting.md#queued-messages).
 
 ## Startup recap
 
-Before the first prompt, after the leftover-workers hint, chat prints a short recap of where the log ended. It calls no model and costs $0. The pure `chat_recap::recap` builds it from the log and live facts; the log has no session marker, so "previous session" is the end of the log.
+User manual: [Chat session: startup recap](../guide/session.md#startup-recap).
 
-```text
-last session · 2h ago
-  you: <first non-empty line of the last user message>
-  next: <Next step line of the last assistant reply>
-  live: 2 workers · 3 unpushed
-```
-
-- `next` is the last line of the last assistant reply that starts with `Next step:` or `Next:` (any case; leading `*`, `_`, `-`, `>`, `#` are ignored). The pre-fill suggestion itself is not used: it lives only in memory and is not saved.
-- `live` comes only from live reads at start, never from summaries: the running workers of this store, and `git rev-list --count @{u}..HEAD` in the cwd. The git read is limited to 2 seconds with the bounded command helper; a timeout, no upstream or no repo counts as 0. A zero count is left out, and so is the whole line when both are 0.
-- Each line is cut with `…` to the wrap width (`--wrap-width`, `RALPH_WRAP_WIDTH` or `[chat] wrap_width`, capped by the terminal width). Corrupt log lines are skipped. The text has no color.
-- Nothing prints when the log is empty, has no assistant reply, `[chat] resume_summary = false`, or `--skip-summary` is given.
+- The pure `chat_recap::recap` builds it from the log and live facts; `chat_recap::next_step` reads the Next step line.
+- `live` counts the running workers of this store and `git rev-list --count @{u}..HEAD` in the cwd, run with the bounded command helper.
 
 ## Suggested reply
 
-The model ends each reply with a final line `Next step: <the exact words the person can say>`. When the turn replies, the pure `chat_suggestion::from_reply` reads the last line that starts with `Next step:` or `Next:` (the same reader as the resume recap, `chat_recap::next_step`), strips one outer pair of `"` or backticks, and trims it. No line, an empty text, or a control character or line break gives no suggestion; there is no error, no notice, and the text is never cut. The text goes into an in-memory slot owned by the running chat. The slot is cleared right before each turn starts and taken right after it ends, so a suggestion shows only in the first prompt after the turn that set it. A suggestion of exactly `/hold [<target> ...]` naming listed targets can start that hold at once. There is no tool call, so a reply costs one model call. The chat has no suggestion tool, so a custom `prompt_file` that tells the model to call a suggestion tool gets none; the model has to write the Next step line instead.
+User manual: [Chat session: suggested reply](../guide/session.md#suggested-reply).
 
-At turn end the pure `chat_suggestion::turn_end` returns a `Next`: `Hold`, `Prefill` or `Nothing`. A prefill goes to the editor through the same insert path as a restored draft, with the cursor at the end. Held or queued text always wins: a kept message, a held draft or queue entries replace the suggestion, and queued text that ralph sends by itself drops it. The suggestion fills the prompt only after a normal reply, and not when a schedule approval question was shown after that turn. Enter sends it, it is editable, and Ctrl-U clears it (Esc Esc too in emacs mode). Clearing it and pressing Enter follows the normal empty-submit rule. The suggestion is drawn in the `[theme.input] suggestion` color until the first edit, in emacs and vi modes alike; after that the buffer stays in the normal color even if you retype the same words. Held or queued text keeps the normal color. With `NO_COLOR` or no TTY the suggestion is not colored. A suggestion sent unchanged stays in the suggestion color in scrollback, which marks it as accepted. The system prompt tells the model to end the reply with the Next step line.
-
-A suggestion that is exactly `/hold`, `/hold <target>` or `/hold <t1> <t2> ...` enters that hold at once, with no pre-fill, when `[chat] auto_hold` is on (the default), the turn replied normally and no draft or queue text is held. The text must be canonical: `HoldFilter::parse` reads what follows `/hold` and the suggestion is accepted only when `HoldFilter::render` gives back the same text (one ASCII space between tokens, no tabs, no double spaces, no leading or trailing whitespace, no duplicate target, case as listed). Every target must be a worker in the status list (any state: running, busy, permission, idle or done; a closed worker is no longer listed), an active watch as `watch:<name>`, or a schedule as `schedule:<id>`, from `chat_hold::hold_targets`. A bare `/hold` needs at least one hold target and holds for anyone. Any other text, any unknown target, a [Next-step gap](#next-step-check), or `auto_hold = false` pre-fills the text as before. ralph prints the dim line `auto-hold: <label> · Ctrl-Q to type` (`<label>` is `anyone`, the target, or the targets joined by `, `) and runs the same hold as a typed `/hold`; Ctrl-Q returns to an empty prompt, and a pending report that does not match stays unread.
-
-The first line you submit after a suggestion is pre-filled appends one record to `suggestions.jsonl`: `{ts, run, turn, outcome, suggestion, sent}`. `run` is the chat run id, as in `usage.jsonl`. `sent` is the trimmed submitted line, a model prompt, a local command or an empty submit alike, and `turn` is the `process_turn` of the turn that produced the suggestion, as in `usage.jsonl`. The pure `chat_suggestion::outcome` gives `accepted` when `sent` equals the suggestion, `extended` when `sent` starts with the suggestion and is longer, and `discarded` otherwise, including an empty `sent`. An auto-hold writes its own record at once, with outcome `held` and `sent` equal to the suggestion. Exit without a submit (Ctrl-C, Ctrl-D) logs nothing, and neither does a suggestion that was never shown. A write failure only warns.
+- The pure `chat_suggestion::from_reply` reads the line with `chat_recap::next_step`. The text goes into an in-memory slot owned by the running chat; the slot is cleared right before each turn starts and taken right after it ends.
+- At turn end the pure `chat_suggestion::turn_end` returns a `Next`: `Hold`, `Prefill` or `Nothing`. A prefill goes to the editor through the same insert path as a restored draft.
+- Auto hold: `HoldFilter::parse` reads what follows `/hold`, and the suggestion is accepted only when `HoldFilter::render` gives back the same text. Targets come from `chat_hold::hold_targets`. A [Next-step gap](#next-step-check) pre-fills.
+- The system prompt tells the model to end the reply with the Next step line.
+- The pure `chat_suggestion::outcome` gives the `suggestions.jsonl` outcome; `turn` is the `process_turn` of the turn that produced the suggestion.
 
 ## Worker inbox
 
@@ -220,12 +211,10 @@ User manual: [Waiting: hold until a report](../guide/waiting.md#hold-until-a-rep
 
 ### Local command records
 
-A local command that changes state the model reasons about appends one `user` entry to the current chat's log: the typed line, a newline, then `Result: <output>`, the text ralph printed. Refusals and no-op results are recorded too, so `/send-it off` with no plan records `Result: No send-it run. ...`. No model turn starts. The model sees the entry before its next message (step 4 of the [turn loop](../context/ralph-chat.md#turn-loop)).
+User manual: [Chat session: local command records](../guide/session.md#local-command-records).
 
-- Recorded: `/send-it off`, `go`, `edit`, `save` and template use (`/send-it <ticket> <name>`) or a refused proposal; `/thread pull|park|revive|drop|merge` and their refusals (in the chat that ran them, never in the thread's log); `/thread open <name>`; `/watch start|stop`; `/schedule cancel`; `/inbox drop`; `/nudge <id> <text>`; `/stage add|done|edit`.
-- Not recorded: read-only commands (`/send-it status|templates`, bare `/send-it`, `/thread ls [--merged]`, `/workers`, `/costs`, `/inbox list|peek`, `/watch list`, `/schedule list`, `/stage`, `/stage raw` and `/stage` usage, `/diff`, `/view`, `/help`, `/config`, history commands) and usage text. `/thread close` writes no row, done or refused. The model reads that state with its own tools. `@<id>` keeps its own entry (see [@<id> <text>](#id-text)).
+- `/thread` rows: `/thread pull|park|revive|drop|merge` and their refusals (in the chat that ran them, never in the thread's log) and `/thread open <name>` are recorded; `/thread ls [--merged]` and `/thread close` write no row, done or refused.
 - `ralph thread merge <NAME> [--view]` from the shell appends the same kind of row to main's log (one row; the line is `/thread merge <NAME>` or `/thread merge <NAME> --view`, the output is the printed text, which holds the digest). It queues no inbox report.
-- A `/send-it` stop or done notice, including a takeover and a queued `/send-it off`, appends `[ralph] <notice>`.
 - The tagger never marks these entries `decision` (`restrict_decision` with `chat_local::is_local_record`).
 - Pure logic: `ralph_core::chat_local` (`CommandRecord`, `local_record`, `notice_record`, `is_local_record`, `unseen_lines`, `catch_up_prompt`). The chat loop in `chat/term_loop.rs` builds a `CommandRecord` from the route and the typed line (`Submitted`); `run_local` returns the output of the routes it records; `SendIt` appends the notices.
 
@@ -594,13 +583,12 @@ undecided: 0
 
 ## Process reset
 
-The persistent `claude` process is dropped, and the next turn respawns it from the store through `Turn::launch`, when `reset_reason` (`crates/core/src/chat.rs`) returns a reason (`turns` or `tokens`) rather than none after a turn:
+User manual: [Chat session: process reset](../guide/session.md#process-reset).
 
-- Turns on this process reach `[chat] reset_turns` (default 30).
-- The last assistant message's `context_tokens` reach `[chat] reset_tokens` (default 140000). No usage means no token trigger.
-- The `result` event has `terminal_reason` `blocking_limit` (claude's context is full). Only the structured field counts, never the text `Prompt is too long`. The turn counts as failed: warning, `Unanswered`, no reply stored, session dropped. The usage record is still written.
-
-Compaction stays off. A respawn waits for a running nap (`load_after_nap`: shared `NAP` try-lock polled every 100 ms for at most `NAP_WAIT_LIMIT` = 10 s, spinner while it blocks) and then loads under the shared `LOCK`; no lock is held while claude runs. A nap that is spawned but has not yet taken `NAP` when the respawn loads is not waited for: the respawn reads the committed tree and shows the nodes as pending.
+- After a turn, `reset_reason` (`crates/core/src/chat.rs`) returns a reason (`turns` or `tokens`) or none; on a reason the next turn respawns through `Turn::launch`.
+- The token trigger reads the last assistant message's `context_tokens`.
+- A full context is the `result` event's `terminal_reason` `blocking_limit`. Only the structured field counts, never the text `Prompt is too long`. The turn ends `Unanswered` and the session is dropped.
+- The nap wait is `load_after_nap`: shared `NAP` try-lock polled every 100 ms for at most `NAP_WAIT_LIMIT` = 10 s, then the load runs under the shared `LOCK`; no lock is held while claude runs. The respawn reads the committed tree.
 
 ## Turn snapshots
 
