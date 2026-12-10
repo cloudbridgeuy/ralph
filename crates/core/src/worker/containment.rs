@@ -1,4 +1,6 @@
 use super::{Sandbox, SandboxMode};
+use crate::chat::mcptools_ask_settings;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 pub const SCRATCH_DIR: &str = "ralph-tmp";
@@ -46,6 +48,20 @@ pub fn codex_sandbox(
             ..Sandbox::default()
         },
     }
+}
+
+pub fn claude_contained_settings(paths: &WritePaths, attachments: &Path) -> Value {
+    let mut settings = mcptools_ask_settings();
+    settings["permissions"]["blockWritesOutsideWorkingDirectories"] = json!(true);
+    settings["permissions"]["deny"] = json!([format!("Edit(/{}/**)", attachments.display())]);
+    settings["sandbox"] = json!({
+        "enabled": true,
+        "failIfUnavailable": true,
+        "allowUnsandboxedCommands": false,
+        "autoAllowBashIfSandboxed": true,
+        "filesystem": { "allowWrite": paths.git, "denyWrite": [attachments] },
+    });
+    settings
 }
 
 #[cfg(test)]
@@ -118,5 +134,35 @@ mod tests {
             assert!(sandbox.writable_roots.is_empty());
             assert_eq!(sandbox.scratch, None);
         }
+    }
+
+    fn claude_settings() -> Value {
+        claude_contained_settings(&paths(), Path::new("/a"))
+    }
+
+    #[test]
+    fn scheduled_claude_settings_block_outside_writes() {
+        let permissions = &claude_settings()["permissions"];
+        assert_eq!(permissions["blockWritesOutsideWorkingDirectories"], true);
+        assert_eq!(permissions["deny"], json!(["Edit(//a/**)"]));
+    }
+
+    #[test]
+    fn scheduled_claude_sandbox_refuses_unsandboxed_commands() {
+        let sandbox = &claude_settings()["sandbox"];
+        assert_eq!(sandbox["enabled"], true);
+        assert_eq!(sandbox["failIfUnavailable"], true);
+        assert_eq!(sandbox["allowUnsandboxedCommands"], false);
+        assert_eq!(sandbox["autoAllowBashIfSandboxed"], true);
+        assert_eq!(sandbox["filesystem"]["allowWrite"], json!(paths().git));
+        assert_eq!(sandbox["filesystem"]["denyWrite"], json!(["/a"]));
+    }
+
+    #[test]
+    fn scheduled_claude_keeps_mcptools_ask_rules() {
+        assert_eq!(
+            claude_settings()["permissions"]["ask"],
+            mcptools_ask_settings()["permissions"]["ask"]
+        );
     }
 }

@@ -5,7 +5,7 @@ use super::{
     McptoolsDecision, PermissionMode, PermissionOption, Report, SandboxMode, WorkerId, ALLOW_ONCE,
     SERVER_NAME, WORKER_PROMPT,
 };
-use super::{BridgeAsk, McpCall};
+use super::{claude_contained_settings, BridgeAsk, McpCall, WritePaths};
 use crate::chat::MCPTOOLS_SERVER;
 use crate::chat_tools::{mcptools_ask_rules, ToolRule};
 use chrono::{DateTime, Utc};
@@ -43,14 +43,21 @@ pub fn scheduled_disallowed_args(copied: &[String]) -> Vec<String> {
     args
 }
 
-pub fn headless_claude_args(options: &ClaudeArgs, scheduled: bool) -> Vec<String> {
-    if !scheduled {
+pub fn headless_claude_args(options: &ClaudeArgs, contained: Option<&WritePaths>) -> Vec<String> {
+    let Some(paths) = contained else {
         return claude_args(options);
-    }
+    };
     let mut args = claude_args(&ClaudeArgs {
         mode: PermissionMode::Yolo,
         ..*options
     });
+    if let Some(settings) = args
+        .iter()
+        .position(|arg| arg == "--settings")
+        .and_then(|at| args.get_mut(at + 1))
+    {
+        *settings = claude_contained_settings(paths, options.attachments).to_string();
+    }
     args.extend(scheduled_disallowed_args(options.copied));
     args
 }
@@ -455,7 +462,39 @@ mod tests {
             session: ClaudeSession::New("sid"),
             copied,
         };
-        headless_claude_args(&options, scheduled)
+        let paths =
+            crate::worker::write_paths(Path::new("/r/.git"), Path::new("/r/.git/w")).unwrap();
+        headless_claude_args(&options, scheduled.then_some(&paths))
+    }
+
+    fn settings_after_flag(args: &[String]) -> serde_json::Value {
+        let at = args.iter().position(|a| a == "--settings").unwrap();
+        serde_json::from_str(&args[at + 1]).unwrap()
+    }
+
+    #[test]
+    fn scheduled_claude_args_carry_the_contained_settings() {
+        let settings = settings_after_flag(&headless(PermissionMode::Ask, true, &[]));
+        assert_eq!(
+            settings["permissions"]["blockWritesOutsideWorkingDirectories"],
+            true
+        );
+        assert_eq!(settings["sandbox"]["enabled"], true);
+    }
+
+    #[test]
+    fn attended_claude_args_are_unchanged() {
+        for mode in [PermissionMode::Ask, PermissionMode::Yolo] {
+            let options = ClaudeArgs {
+                model: None,
+                mcp_config: "/c.json",
+                attachments: Path::new("/a"),
+                mode,
+                session: ClaudeSession::New("sid"),
+                copied: &[],
+            };
+            assert_eq!(headless_claude_args(&options, None), claude_args(&options));
+        }
     }
 
     #[test]

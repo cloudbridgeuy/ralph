@@ -1,9 +1,6 @@
 use crate::config::CodexSection;
-use crate::workers::{common_dir, git_dir};
-use ralph_core::worker::{
-    codex_sandbox, scheduled_sandbox_mode, write_paths, Sandbox, SandboxMode,
-};
-use std::fs;
+use crate::workers::{common_dir, contained_write_paths};
+use ralph_core::worker::{codex_sandbox, scheduled_sandbox_mode, Sandbox, SandboxMode};
 use std::path::Path;
 
 pub(super) fn configured_sandbox(
@@ -25,9 +22,6 @@ pub(super) fn configured_sandbox(
         ));
     }
     let common = common_dir(cwd).map_err(|err| err.to_string())?;
-    let git_dir = git_dir(cwd).map_err(|err| err.to_string())?;
-    let paths = write_paths(&common, &git_dir)?;
-    fs::create_dir_all(&paths.scratch)
-        .map_err(|err| format!("could not create {}: {err}", paths.scratch.display()))?;
+    let paths = contained_write_paths(cwd)?;
     Ok(codex_sandbox(mode, &common, Some(&paths)))
 }

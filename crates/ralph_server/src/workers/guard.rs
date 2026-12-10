@@ -2,7 +2,8 @@ use super::{check, git_value};
 use crate::tool_path::tool_command;
 use ralph_core::worker::{
     abandoned_temp_hooks, guard_config_steps, hook_scripts, hooks_dir_in, parse_remote_urls,
-    stale_hook_names, temp_hook_name, HookScript, RemoteUrls, UNSET_ALL_FLAG,
+    stale_hook_names, temp_hook_name, write_paths, HookScript, RemoteUrls, WritePaths,
+    UNSET_ALL_FLAG,
 };
 use std::fs;
 use std::io;
@@ -52,10 +53,19 @@ pub(crate) fn common_dir(repo: &Path) -> io::Result<PathBuf> {
     Ok(repo.join(common))
 }
 
-pub(crate) fn git_dir(worktree: &Path) -> io::Result<PathBuf> {
+fn git_dir(worktree: &Path) -> io::Result<PathBuf> {
     git_value(worktree, &["rev-parse", "--absolute-git-dir"])?
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("could not find the worktree's git directory"))
+}
+
+pub(crate) fn contained_write_paths(worktree: &Path) -> Result<WritePaths, String> {
+    let common = common_dir(worktree).map_err(|err| err.to_string())?;
+    let git_dir = git_dir(worktree).map_err(|err| err.to_string())?;
+    let paths = write_paths(&common, &git_dir)?;
+    fs::create_dir_all(&paths.scratch)
+        .map_err(|err| format!("could not create {}: {err}", paths.scratch.display()))?;
+    Ok(paths)
 }
 
 fn remote_urls(common: &Path) -> io::Result<RemoteUrls> {

@@ -80,7 +80,7 @@ impl Capabilities {
                 "workspace-write sandbox on the worktree and the git paths a commit needs, /tmp and TMPDIR excluded; app-server enforcement not live-verified; approval requests are refused",
             ),
             (HarnessId::Claude, Unattended) => Partial(
-                "auto mode decides; git push, gh pr, gh api and mcptools escapes are refused; writes outside the worktree are not blocked",
+                "auto mode with a bash sandbox on the worktree and the git paths a commit needs; file tools refuse writes outside the worktree; git push, gh pr, gh api and mcptools escapes are refused; not live-verified",
             ),
             (HarnessId::Agy, Spawn | Prompt | Close | Model | Report | PermYolo | Resume) => Full,
             (HarnessId::Agy, Interrupt) => Partial("outcome unknown after 30 s"),
@@ -361,7 +361,7 @@ pub trait HeadlessWorker: Send {
 mod tests {
     use super::*;
 
-    const CLAUDE_UNATTENDED: &str = "auto mode decides; git push, gh pr, gh api and mcptools escapes are refused; writes outside the worktree are not blocked";
+    const CLAUDE_UNATTENDED: &str = "auto mode with a bash sandbox on the worktree and the git paths a commit needs; file tools refuse writes outside the worktree; git push, gh pr, gh api and mcptools escapes are refused; not live-verified";
     const CLAUDE_RESUME: &str =
         "same cwd is kept; a changed [claude] config_dir makes --resume miss the transcript";
     const CODEX_UNATTENDED: &str = "workspace-write sandbox on the worktree and the git paths a commit needs, /tmp and TMPDIR excluded; app-server enforcement not live-verified; approval requests are refused";
