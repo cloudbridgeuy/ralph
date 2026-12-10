@@ -1,3 +1,5 @@
+use crate::render::escape;
+
 fn dimension(size: f64) -> f64 {
     if size.is_finite() && size > 0.0 {
         size
@@ -104,11 +106,12 @@ fn bars(values: &[f64], width: f64, height: f64) -> String {
         .collect()
 }
 
-fn wrap(values: &[f64], width: f64, height: f64, body: &str) -> Option<String> {
+fn wrap(values: &[f64], width: f64, height: f64, label: &str, body: &str) -> Option<String> {
     let (min, max) = bounds(values)?;
     let last = values.last().copied()?;
     Some(format!(
-        "<r-spark><svg class=\"spark\" role=\"img\" aria-label=\"min {}, max {}, last {}\" viewBox=\"0 0 {} {}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\">{body}</svg><b aria-hidden=\"true\">{}</b></r-spark>",
+        "<r-spark><svg class=\"spark\" role=\"img\" aria-label=\"{}: min {}, max {}, last {}\" viewBox=\"0 0 {} {}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\">{body}</svg><b aria-hidden=\"true\">{}</b></r-spark>",
+        escape(label),
         number(min),
         number(max),
         number(last),
@@ -120,13 +123,13 @@ fn wrap(values: &[f64], width: f64, height: f64, body: &str) -> Option<String> {
     ))
 }
 
-pub fn spark_bars_svg(values: &[f64], width: f64, height: f64) -> Option<String> {
+pub fn spark_bars_svg(values: &[f64], width: f64, height: f64, label: &str) -> Option<String> {
     let values = finite(values);
     let (width, height) = (dimension(width), dimension(height));
-    wrap(&values, width, height, &bars(&values, width, height))
+    wrap(&values, width, height, label, &bars(&values, width, height))
 }
 
-pub fn spark_svg(values: &[f64], width: f64, height: f64) -> Option<String> {
+pub fn spark_svg(values: &[f64], width: f64, height: f64, label: &str) -> Option<String> {
     let values = finite(values);
     let (width, height) = (dimension(width), dimension(height));
     let line = points(&values, width, height);
@@ -141,7 +144,7 @@ pub fn spark_svg(values: &[f64], width: f64, height: f64) -> Option<String> {
         h = number(height),
         w = number(width)
     );
-    wrap(&values, width, height, &body)
+    wrap(&values, width, height, label, &body)
 }
 
 #[cfg(test)]
@@ -158,20 +161,20 @@ mod tests {
     use crate::render::golden::assert_golden;
 
     fn svg(values: &[f64]) -> String {
-        spark_svg(values, 100.0, 20.0).unwrap()
+        spark_svg(values, 100.0, 20.0, "series").unwrap()
     }
 
     #[test]
     fn empty_series_has_no_points_and_no_svg() {
         assert_eq!(spark_points(&[], 100.0, 20.0), "");
-        assert_eq!(spark_svg(&[], 100.0, 20.0), None);
+        assert_eq!(spark_svg(&[], 100.0, 20.0, "series"), None);
     }
 
     #[test]
     fn a_series_of_only_non_finite_values_is_empty() {
         let values = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
         assert_eq!(spark_points(&values, 100.0, 20.0), "");
-        assert_eq!(spark_svg(&values, 100.0, 20.0), None);
+        assert_eq!(spark_svg(&values, 100.0, 20.0, "series"), None);
     }
 
     #[test]
@@ -295,7 +298,7 @@ mod tests {
 
     #[test]
     fn bars_mark_the_last_one_and_print_the_last_value() {
-        let html = spark_bars_svg(&[1.0, 3.0, 2.0], 100.0, 20.0).unwrap();
+        let html = spark_bars_svg(&[1.0, 3.0, 2.0], 100.0, 20.0, "series").unwrap();
         assert_eq!(html.matches("<rect class=\"bar\"").count(), 2, "{html}");
         assert_eq!(html.matches("<rect class=\"bar hi\"").count(), 1, "{html}");
         assert!(
@@ -307,18 +310,18 @@ mod tests {
 
     #[test]
     fn bars_for_zero_and_negative_counts_have_no_height_and_no_nan() {
-        let html = spark_bars_svg(&[0.0, -4.0, 0.0], 100.0, 20.0).unwrap();
+        let html = spark_bars_svg(&[0.0, -4.0, 0.0], 100.0, 20.0, "series").unwrap();
         assert!(!html.contains("NaN") && !html.contains("inf"), "{html}");
         assert_eq!(html.matches("height=\"0\"").count(), 3, "{html}");
     }
 
     #[test]
     fn bars_drop_non_finite_values_and_reject_an_empty_series() {
-        assert_eq!(spark_bars_svg(&[], 100.0, 20.0), None);
-        assert_eq!(spark_bars_svg(&[f64::NAN], 100.0, 20.0), None);
+        assert_eq!(spark_bars_svg(&[], 100.0, 20.0, "series"), None);
+        assert_eq!(spark_bars_svg(&[f64::NAN], 100.0, 20.0, "series"), None);
         assert_eq!(
-            spark_bars_svg(&[1.0, f64::NAN, 2.0], 100.0, 20.0),
-            spark_bars_svg(&[1.0, 2.0], 100.0, 20.0)
+            spark_bars_svg(&[1.0, f64::NAN, 2.0], 100.0, 20.0, "series"),
+            spark_bars_svg(&[1.0, 2.0], 100.0, 20.0, "series")
         );
     }
 
@@ -331,5 +334,11 @@ mod tests {
         assert_eq!(number(1234567.0), "1234567");
         assert_eq!(number(f64::MAX), "1.80e308");
         assert_eq!(number(1e-9), "1.00e-9");
+    }
+
+    #[test]
+    fn the_label_names_the_series_before_its_numbers_and_is_escaped() {
+        let html = spark_svg(&[1.0, 3.0], 100.0, 20.0, "cost <USD>").unwrap();
+        assert!(html.contains("aria-label=\"cost &lt;USD&gt;: min 1, max 3, last 3\""));
     }
 }

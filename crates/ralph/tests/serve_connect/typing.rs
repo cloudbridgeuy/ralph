@@ -390,14 +390,17 @@ fn a_line_typed_before_a_queued_drop_does_not_answer_it() {
 #[test]
 fn a_line_typed_before_a_queued_merge_does_not_answer_it() {
     let (fixture, _child, pty) = typed_before("/thread merge auth");
-    fixture.asks(&pty, "Merge thread");
+    fixture.asks(&pty, "merge auth into main?");
     assert!(!fixture.merged(), "{}", fixture.screen(&pty.output));
 }
 
 #[test]
 fn a_line_typed_before_a_queued_close_does_not_answer_it() {
     let (fixture, _child, pty) = typed_before("/thread close");
-    fixture.asks(&pty, "merge auth? [y/n]");
+    fixture.asks(
+        &pty,
+        "merge auth (t1) into main? 1 curator call, up to 3 [y/n]",
+    );
     assert!(!fixture.merged(), "{}", fixture.screen(&pty.output));
 }
 

@@ -134,7 +134,7 @@ pub fn pending_closes(threads: &[(ThreadId, ThreadMeta)]) -> Vec<PendingClose> {
 
 pub fn close_footer(closes: &[PendingClose], width: usize) -> Option<String> {
     let first = closes.first()?;
-    let notice = thread_closed_notice(&first.label, first.auto);
+    let notice = thread_closed_notice(&first.label.with_id(first.name.as_str()), first.auto);
     let line = match closes.len() {
         1 => notice,
         count => format!("{count} threads closed \u{b7} {notice}"),
@@ -161,10 +161,6 @@ fn verb(auto: AutoMode) -> &'static str {
     }
 }
 
-pub fn close_question(name: &impl std::fmt::Display, auto: AutoMode) -> String {
-    format!("{} {name}? [y/n]", verb(auto))
-}
-
 pub fn close_answer(line: Option<&str>) -> bool {
     line.is_some_and(|line| matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes"))
 }
@@ -177,11 +173,46 @@ pub fn split_close_reports(reports: Vec<Report>) -> (Vec<Report>, Vec<Report>) {
     reports.into_iter().partition(is_close_report)
 }
 
-pub fn close_refusal(label: &ThreadLabel, id: &ThreadId, auto: AutoMode, reason: &str) -> String {
+pub fn settle_ask(named: &str, auto: AutoMode) -> String {
+    match auto {
+        AutoMode::Merge => format!("merge {named} into main? 1 curator call, up to 3 [y/n]"),
+        AutoMode::Drop => format!("drop {named}? [y/n]"),
+    }
+}
+
+pub fn settle_busy(named: &str, auto: AutoMode) -> String {
+    match auto {
+        AutoMode::Merge => format!("merging {named}\u{2026}"),
+        AutoMode::Drop => format!("dropping {named}\u{2026}"),
+    }
+}
+
+pub fn settle_done(named: &str, auto: AutoMode, body: &str) -> String {
+    match auto {
+        AutoMode::Merge => format!("merged {named} into main\n{body}"),
+        AutoMode::Drop => body.to_string(),
+    }
+}
+
+pub fn settle_kept(named: &str) -> String {
+    format!("kept {named}")
+}
+
+pub fn settle_refused(
+    named: &str,
+    id: &ThreadId,
+    auto: AutoMode,
+    reason: &RefusalReason,
+) -> String {
     format!(
-        "{reason}\nthread {label} is kept; `ralph thread {} {id}` retries it.",
-        verb(auto)
+        "{verb} of {named} refused: {}\nretry: ralph thread {verb} {id}",
+        reason.headline(),
+        verb = verb(auto)
     )
+}
+
+pub fn settle_unsettled(named: &str) -> String {
+    format!("{named} stays closed; the next main chat asks again")
 }
 
 #[cfg(test)]
@@ -342,7 +373,7 @@ mod tests {
         };
         assert_eq!(
             close_footer(&[close], 200).unwrap(),
-            "Auth work closed \u{b7} Enter to merge or keep it"
+            "Auth work (t4) closed \u{b7} Enter to merge or keep it"
         );
     }
 
@@ -470,15 +501,6 @@ mod tests {
     }
 
     #[test]
-    fn close_question_is_exact_for_both_modes() {
-        assert_eq!(
-            close_question(&name(), AutoMode::Merge),
-            "merge side? [y/n]"
-        );
-        assert_eq!(close_question(&name(), AutoMode::Drop), "drop side? [y/n]");
-    }
-
-    #[test]
     fn only_an_explicit_yes_is_yes() {
         for yes in ["y", "yes", " Y\n", "YES"] {
             assert!(close_answer(Some(yes)), "{yes}");
@@ -505,25 +527,6 @@ mod tests {
             split_close_reports(vec![digest.clone(), closed.clone(), worker.clone()]);
         assert_eq!(closes, vec![closed]);
         assert_eq!(rest, vec![digest, worker]);
-    }
-
-    #[test]
-    fn a_refusal_names_the_reason_and_the_manual_command() {
-        let merge = close_refusal(
-            &ThreadLabel::of(&name()),
-            &name(),
-            AutoMode::Merge,
-            "thread side is in use",
-        );
-        assert!(merge.contains("thread side is in use"), "{merge}");
-        assert!(merge.contains("ralph thread merge side"), "{merge}");
-        let drop = close_refusal(
-            &ThreadLabel::of(&name()),
-            &name(),
-            AutoMode::Drop,
-            "no thread side",
-        );
-        assert!(drop.contains("ralph thread drop side"), "{drop}");
     }
 
     const CHOICES: [Option<AutoMode>; 3] = [None, Some(AutoMode::Merge), Some(AutoMode::Drop)];
@@ -565,6 +568,76 @@ mod tests {
         assert_eq!(
             close_choice(None, None, false),
             CloseChoice::Close(AutoMode::Merge)
+        );
+    }
+
+    fn telemetry() -> String {
+        ThreadLabel::parse("telemetry").unwrap().with_id("t8")
+    }
+
+    #[test]
+    fn the_ask_names_label_and_id_and_the_cost() {
+        assert_eq!(
+            settle_ask(&telemetry(), AutoMode::Merge),
+            "merge telemetry (t8) into main? 1 curator call, up to 3 [y/n]"
+        );
+        assert_eq!(
+            settle_ask(&telemetry(), AutoMode::Drop),
+            "drop telemetry (t8)? [y/n]"
+        );
+    }
+
+    #[test]
+    fn an_unnamed_thread_shows_its_id_once() {
+        let unnamed = ThreadLabel::parse("t8").unwrap().with_id("t8");
+        assert_eq!(unnamed, "t8");
+        assert_eq!(settle_kept(&unnamed), "kept t8");
+    }
+
+    #[test]
+    fn the_busy_line_has_no_cost_note() {
+        assert_eq!(
+            settle_busy(&telemetry(), AutoMode::Merge),
+            "merging telemetry (t8)\u{2026}"
+        );
+        assert_eq!(
+            settle_busy(&telemetry(), AutoMode::Drop),
+            "dropping telemetry (t8)\u{2026}"
+        );
+    }
+
+    #[test]
+    fn the_merge_result_is_one_line_then_the_digest() {
+        assert_eq!(
+            settle_done(&telemetry(), AutoMode::Merge, "[digest] x #t8:0"),
+            "merged telemetry (t8) into main\n[digest] x #t8:0"
+        );
+    }
+
+    #[test]
+    fn a_kept_thread_is_one_line() {
+        assert_eq!(settle_kept(&telemetry()), "kept telemetry (t8)");
+    }
+
+    #[test]
+    fn a_refusal_is_one_line_and_a_retry_by_id() {
+        let id = ThreadId::parse("t8").unwrap();
+        let reason = RefusalReason::new("thread telemetry has workers (w1)\nsecond line");
+        assert_eq!(
+            settle_refused(&telemetry(), &id, AutoMode::Merge, &reason),
+            "merge of telemetry (t8) refused: thread telemetry has workers (w1)\nretry: ralph thread merge t8"
+        );
+        assert_eq!(
+            settle_refused(&telemetry(), &id, AutoMode::Drop, &reason),
+            "drop of telemetry (t8) refused: thread telemetry has workers (w1)\nretry: ralph thread drop t8"
+        );
+    }
+
+    #[test]
+    fn a_connect_unsettled_line_names_label_and_id() {
+        assert_eq!(
+            settle_unsettled(&telemetry()),
+            "telemetry (t8) stays closed; the next main chat asks again"
         );
     }
 }
