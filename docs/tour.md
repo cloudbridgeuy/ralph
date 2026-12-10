@@ -71,7 +71,8 @@ armed. `/hold` waits, with no prompt, for a matching report.
 /hold w1
 ```
 
-See also: [Slash commands: /watch](slash-commands.md#watch).
+See also: [Waiting](guide/waiting.md),
+[Slash commands: /watch](slash-commands.md#watch).
 
 ## Threads
 

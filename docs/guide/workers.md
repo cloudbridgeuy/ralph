@@ -31,7 +31,7 @@ A report has a status: `done`, `blocked` or `question` from a worker; `check` an
 
 A worker that waits on a permission request shows `permission`, whatever its reports say.
 A worker whose process exited shows `gone` until you close it; ralph does not nudge or
-auto-continue it. After you, the model or a nudge send a worker a message, its last
+[auto-continue](waiting.md#auto-continue-after-an-api-error) it. After you, the model or a nudge send a worker a message, its last
 `done`, `blocked` or `question` no longer counts, and it shows as working until its next
 report.
 
@@ -152,7 +152,7 @@ starts no model turn and costs nothing. During a turn it waits in the queue.
   `/nudge: worker <id> waits on a permission request; answer it by request id.`
 - An unknown or closed id, or a failed send, prints `/nudge: <error>`.
 - A nudge counts as a go-ahead, so a worker that stalls again later gets a new
-  auto-continue.
+  [auto-continue](waiting.md#auto-continue-after-an-api-error).
 
 ## Talk to a worker with @id
 

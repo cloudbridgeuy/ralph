@@ -9,7 +9,7 @@ const OFF_BOOK: &[&str] = &["docs/context/", "docs/examples/"];
 const CONTRIBUTOR_PAGES: &[&str] = &["docs/contributing/", "docs/development.md"];
 const CONTRIBUTOR_TARGETS: &[&str] = &["docs/context/", "docs/contributing/"];
 const GENERATED_MARKS: &[&str] = &["<!-- capture: ", "Generated from the `/help` table"];
-const TASK_GUIDES: &[&str] = &["docs/guide/workers.md"];
+const TASK_GUIDES: &[&str] = &["docs/guide/workers.md", "docs/guide/waiting.md"];
 const CONFIGURATION: &str = "docs/configuration.md";
 const CONFIG_GUIDE_LINKS: &[&str] = &[
     "guide/workers.md#inbox-alerts",
@@ -41,6 +41,40 @@ const ONE_HOME: &[(&str, &str)] = &[
     ),
     ("/nudge: no workers running", "docs/guide/workers.md"),
     ("sends `@GUZ-1 hi` to the model", "docs/guide/workers.md"),
+    (
+        "That report left the queue. /inbox list shows the queue.",
+        "docs/guide/waiting.md",
+    ),
+    ("exited; no report is pending", "docs/guide/waiting.md"),
+    (
+        "queued message(s) not sent; saved to history.",
+        "docs/guide/waiting.md",
+    ),
+    (
+        "timed out after <n>s and was killed",
+        "docs/guide/waiting.md",
+    ),
+    ("Started <kind> watch <id>.", "docs/guide/waiting.md"),
+    (
+        "Base: origin/main at fire time. Never pushes.",
+        "docs/guide/waiting.md",
+    ),
+    (
+        "this one approval covers every run.",
+        "docs/guide/waiting.md",
+    ),
+    (
+        "is still idle with no report after one auto-continue.",
+        "docs/guide/waiting.md",
+    ),
+    (
+        "Your last turn ended on an API error.",
+        "docs/guide/waiting.md",
+    ),
+    (
+        "the previous run's branch worker/sched-<id> is still open",
+        "docs/guide/waiting.md",
+    ),
 ];
 
 fn book_pages(tracked: &[String]) -> Vec<String> {
