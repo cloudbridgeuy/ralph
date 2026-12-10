@@ -47,6 +47,10 @@ r-spinner::before {
   animation: r-spin 800ms linear infinite;
 }
 
+r-spinner:has(> span:empty)::before {
+  display: none;
+}
+
 r-spark {
   display: inline-flex;
   align-items: center;

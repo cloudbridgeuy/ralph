@@ -53,7 +53,7 @@ fn the_threads_script_opens_in_strict_mode_and_declares_functions_before_app_js_
 fn the_nav_lists_threads_second_between_memory_and_workers() {
     let html = served("/");
     let memory = html
-        .find("<a href=\"#/memory\"><span class=\"n\" aria-hidden=\"true\">1</span>memory</a>")
+        .find("<a href=\"#/memory\" aria-current=\"page\"><span class=\"n\" aria-hidden=\"true\">1</span>memory</a>")
         .unwrap();
     let threads = html
         .find("<a href=\"#/threads\"><span class=\"n\" aria-hidden=\"true\">2</span>threads</a>")

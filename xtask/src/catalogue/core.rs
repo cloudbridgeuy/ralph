@@ -86,12 +86,15 @@ fn usage_row(value: &Value) -> Option<Usage> {
     })
 }
 
+fn is_title_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || " .,:;'()?!-".contains(c)
+}
+
 fn is_safe_title(line: &str) -> bool {
     let lower = line.to_lowercase();
     !line.is_empty()
         && line.chars().count() <= MAX_TITLE_CHARS
-        && !line.chars().any(char::is_control)
-        && !line.contains(['/', '\\'])
+        && line.chars().all(is_title_char)
         && !FORBIDDEN
             .iter()
             .any(|word| lower.contains(&word.to_lowercase()))
@@ -333,6 +336,22 @@ mod tests {
                 "A longer title that is still safe to show"
             ]
         );
+    }
+
+    #[test]
+    fn a_title_with_a_bidi_or_zero_width_character_is_dropped() {
+        for title in ["abc\u{202E}def", "a\u{200B}b", "\u{FEFF}plan"] {
+            assert!(derive("", "", &[title]).titles.is_empty(), "{title:?}");
+        }
+    }
+
+    #[test]
+    fn a_title_outside_the_allowed_characters_is_dropped() {
+        for title in ["Ünïcode", "wait…", "a <b>", "x | y", "50% done", "a=b"] {
+            assert!(derive("", "", &[title]).titles.is_empty(), "{title:?}");
+        }
+        let plain = "Reading route.rs (plan): 1-4, done? yes! it's fine;";
+        assert_eq!(derive("", "", &[plain]).titles, vec![plain]);
     }
 
     #[test]

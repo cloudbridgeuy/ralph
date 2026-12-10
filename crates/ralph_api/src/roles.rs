@@ -116,6 +116,10 @@ fn render_value(value: &Value) -> String {
     }
 }
 
+pub(crate) fn role_names() -> impl Iterator<Item = &'static str> {
+    ROLES.iter().map(|(name, _)| *name)
+}
+
 pub(crate) fn role_lines(theme: Theme, indent: &str) -> String {
     let p = picks(theme);
     let pick_lines = [

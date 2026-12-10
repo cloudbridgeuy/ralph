@@ -3,6 +3,7 @@ use crate::render::{
     pill_with, render_markdown, rule, spark_bars_svg, spark_svg, spinner, status, table,
     table_marked, table_state, ErrorParts, Icon, PillShape, PillVariant, RowMark, Shape, Tone,
 };
+use crate::roles::role_names;
 use fixture::{parse, Fixture};
 
 mod fixture;
@@ -341,14 +342,17 @@ fn spinners() -> String {
     )
 }
 
+const COST_LABEL: &str = "daily cost in USD";
+
 fn sparks(fixture: &Fixture) -> String {
     let costs: Vec<f64> = fixture
         .costs
         .iter()
         .map(|(_, _, cost)| *cost as f64)
         .collect();
-    let svg =
-        |values: &[f64]| spark_svg(values, 160.0, 24.0).unwrap_or_else(|| empty("No cost data"));
+    let svg = |values: &[f64]| {
+        spark_svg(values, 160.0, 24.0, COST_LABEL).unwrap_or_else(|| empty("No cost data"))
+    };
     group(
         "r-spark",
         &[
@@ -359,7 +363,8 @@ fn sparks(fixture: &Fixture) -> String {
             ("very-long", svg(&costs.repeat(10))),
             (
                 "bars",
-                spark_bars_svg(&costs, 160.0, 24.0).unwrap_or_else(|| empty("No cost data")),
+                spark_bars_svg(&costs, 160.0, 24.0, COST_LABEL)
+                    .unwrap_or_else(|| empty("No cost data")),
             ),
         ],
     )
@@ -392,8 +397,28 @@ fn codes(fixture: &Fixture) -> String {
     )
 }
 
+fn swatches() -> String {
+    let items: String = role_names()
+        .map(|role| format!("<li><span class=\"swatch\" data-role=\"{role}\" aria-hidden=\"true\"></span><code>--r-{role}</code></li>"))
+        .collect();
+    format!("<div class=\"group\"><h3>colour roles</h3><ul class=\"swatches\">{items}</ul></div>")
+}
+
+fn without_live_regions(html: &str) -> String {
+    [
+        " aria-live=\"polite\"",
+        " role=\"status\"",
+        " role=\"alert\"",
+    ]
+    .iter()
+    .fold(html.to_string(), |html, attribute| {
+        html.replace(attribute, "")
+    })
+}
+
 fn theme_body(fixture: &Fixture) -> String {
     [
+        swatches(),
         boxes(fixture),
         rules(),
         tables(fixture),
@@ -424,7 +449,7 @@ pub(crate) fn page(fixture_json: &str) -> String {
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark light\">\n<title>ralph catalogue</title>\n<link rel=\"stylesheet\" href=\"/tokens.css\">\n<link rel=\"stylesheet\" href=\"/assets/app.css\">\n</head>\n<body>\n<a class=\"skip\" href=\"#main\">Skip to content</a>\n<h1 class=\"page-title\">ralph catalogue</h1>\n<header class=\"bar\">\n<span class=\"brand\">ralph web</span>\n<span class=\"note\">catalogue</span>\n</header>\n<nav class=\"nav\" aria-label=\"Screens\">\n<a href=\"/\">shell</a>\n</nav>\n<main id=\"main\" tabindex=\"-1\">\n<div class=\"columns\">\n{}\n{}\n</div>\n</main>\n</body>\n</html>\n",
         column("dark", &body),
-        column("light", &body)
+        column("light", &without_live_regions(&body))
     )
 }
 
@@ -720,5 +745,67 @@ mod tests {
     #[test]
     fn the_code_samples_are_highlighted() {
         assert!(html().contains("class=\"t-"));
+    }
+
+    const LIVE: [&str; 3] = [
+        " aria-live=\"polite\"",
+        " role=\"status\"",
+        " role=\"alert\"",
+    ];
+
+    fn columns(html: &str) -> (&str, &str) {
+        html.split_once("<section data-theme=\"light\"").unwrap()
+    }
+
+    #[test]
+    fn the_sparkline_label_names_daily_cost_in_usd() {
+        assert!(html().contains("aria-label=\"daily cost in USD: min "));
+    }
+
+    #[test]
+    fn the_light_column_has_no_live_regions() {
+        let html = html();
+        let (_, light) = columns(&html);
+        for attribute in LIVE {
+            assert!(!light.contains(attribute), "{attribute}");
+        }
+    }
+
+    #[test]
+    fn the_dark_column_keeps_every_live_region() {
+        let html = html();
+        let (dark, _) = columns(&html);
+        for attribute in LIVE {
+            assert!(dark.contains(attribute), "{attribute}");
+        }
+    }
+
+    #[test]
+    fn each_theme_column_shows_a_swatch_for_every_colour_role() {
+        let html = html();
+        for role in [
+            "bg",
+            "ink",
+            "ink-strong",
+            "muted",
+            "faint",
+            "line",
+            "line-strong",
+            "surface",
+            "hover",
+            "accent",
+            "selected",
+            "ok",
+            "warn",
+            "info",
+            "bad",
+            "h1",
+            "h2",
+            "h3",
+        ] {
+            let swatch = format!("<span class=\"swatch\" data-role=\"{role}\"");
+            assert_eq!(html.matches(&swatch).count(), 2, "{role}");
+            assert!(html.contains(&format!("<code>--r-{role}</code>")), "{role}");
+        }
     }
 }

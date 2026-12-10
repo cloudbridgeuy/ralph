@@ -13,7 +13,8 @@ fn nav_links(html: &str) -> Vec<(String, String)> {
         .split("<a href=\"")
         .skip(1)
         .map(|link| {
-            let (href, rest) = link.split_once("\">").unwrap();
+            let (href, rest) = link.split_once('"').unwrap();
+            let (_, rest) = rest.split_once('>').unwrap();
             let (inner, _) = rest.split_once("</a>").unwrap();
             (href.to_string(), inner.to_string())
         })
@@ -34,7 +35,7 @@ fn screen_routes(js: &str) -> Vec<String> {
 
 #[test]
 fn nav_links_read_href_and_inner_html_of_each_anchor() {
-    let html = "<nav>\n<a href=\"#/a\"><span class=\"n\">1</span>a</a>\n<a href=\"/b\">b</a>\n</nav><a href=\"/x\">x</a>";
+    let html = "<nav>\n<a href=\"#/a\" aria-current=\"page\"><span class=\"n\">1</span>a</a>\n<a href=\"/b\">b</a>\n</nav><a href=\"/x\">x</a>";
     assert_eq!(
         nav_links(html),
         vec![
@@ -216,4 +217,11 @@ fn the_skip_link_shows_on_focus_and_is_handled_without_a_hash_change() {
     assert!(body.contains("event.preventDefault();"));
     assert!(body.contains("focusTarget(document.getElementById(\"main\"));"));
     assert!(js.contains("document.addEventListener(\"click\", onSkip);"));
+}
+
+#[test]
+fn the_static_shell_marks_memory_current_before_any_script_runs() {
+    let shell = shell();
+    assert!(shell.contains("<a href=\"#/memory\" aria-current=\"page\">"));
+    assert_eq!(shell.matches("aria-current").count(), 1);
 }
