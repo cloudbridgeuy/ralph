@@ -176,7 +176,7 @@ Rules 51 to 53 and 55 are React items. The `font-display` value of the bundled G
 
 ## Shot recheck
 
-The recheck used a throwaway baseline outside the repo. The folders were not kept. Nothing was approved.
+What the recheck means for users is in [ralph web](../guide/ralph-web.md#limits).
 
 - 26 shots: 18 changed, 8 unchanged.
 - Unchanged and byte-identical: memory, schedules, watches and workers at 1440, dark and light.

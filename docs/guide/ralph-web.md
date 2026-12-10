@@ -341,3 +341,4 @@ A pixel is changed when any channel differs by more than 8 (of 255). A shot is c
 - Baselines are valid on the machine that made them. Fonts and anti-aliasing differ between machines and cause noise above the threshold. Rebuild the baseline on a new machine.
 - The nav wraps. At the 500 px minimum window, pages are 485 to 500 px wide. There is no mobile layout. The memory tab strip clips the merge pill. Config values wrap after a comma, so a hex list no longer breaks inside a token.
 - The tool needs a built ralph and an installed Firefox Developer Edition. It does not check the version of either.
+- After the Vercel guidelines audit, the shots were rechecked with `cargo xtask shots` against a throwaway baseline outside the repo. Those shots were not kept and nothing was approved, so no stored baseline shows the audited pages.
