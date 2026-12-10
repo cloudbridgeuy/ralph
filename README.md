@@ -34,11 +34,11 @@
 - [Contributing](#contributing)
 - [License](#license)
 
-<!-- ANCHOR: start -->
 ## Features
 
 See the [feature tour](docs/tour.md): one short stop for each thing ralph does.
 
+<!-- ANCHOR: start -->
 ## Installation
 
 ```bash
