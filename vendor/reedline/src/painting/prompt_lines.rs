@@ -811,6 +811,22 @@ mod tests {
     }
 
     #[test]
+    fn a_row_narrower_than_the_shown_marker_does_not_panic() {
+        let prompt = EditorPrompt {
+            display: InputPrefixDisplay::Visible,
+            ..LOCAL
+        };
+        for width in 0..=4 {
+            let wrapped = wrapped_draft(&prompt, "  ab cd\n  ef gh", width);
+            assert_eq!(
+                wrapped.replace(['\r', '\n', ' ', ':'], ""),
+                "abcdefgh",
+                "width {width}"
+            );
+        }
+    }
+
+    #[test]
     fn an_indent_that_fills_the_row_is_dropped() {
         assert_eq!(
             wrapped_draft(&LOCAL, "          abc def", 10),
