@@ -135,7 +135,7 @@ fn the_spinner_ring_is_12px_in_the_accent_colour() {
 
 #[test]
 fn the_script_delays_the_spinner_200ms_and_passes_a_label() {
-    let js = include_str!("../../../assets/app.js");
+    let js = script();
     assert!(js.contains("const SPINNER_DELAY_MS = 200;"));
     assert!(js.contains("function delayedSpinner(host, label)"));
     assert!(!js.contains("delayedSpinner(row)"));
@@ -148,12 +148,12 @@ fn the_script_delays_the_spinner_200ms_and_passes_a_label() {
 
 #[test]
 fn every_spinner_label_in_the_script_ends_with_an_ellipsis() {
-    let js = include_str!("../../../assets/app.js");
+    let js = script();
     let calls: Vec<&str> = js
         .lines()
         .filter(|line| line.contains("delayedSpinner(") && !line.contains("function "))
         .collect();
-    assert_eq!(calls.len(), 4);
+    assert_eq!(calls.len(), 5);
     for call in calls {
         let labels = call.split('"').skip(1).step_by(2);
         for label in labels.filter(|label| label.trim() != "Loading") {

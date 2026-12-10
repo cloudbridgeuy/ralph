@@ -4,8 +4,7 @@ mod common;
 
 use common::{Host, Reply, TestServer};
 
-const APP_JS: &str = include_str!("../assets/app.js");
-const THREADS_JS: &str = include_str!("../assets/threads.js");
+const MEMORY_JS: &str = include_str!("../assets/memory.js");
 
 const CSP: &str = "default-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -389,7 +388,7 @@ fn the_screen_is_a_tree_beside_a_detail_pane() {
     assert!(body.contains("history.replaceState(null, \"\", buildHash("));
     let select = function_body(&body, "async function selectNode(");
     assert_eq!(select.matches("history.replaceState").count(), 1);
-    assert_eq!(APP_JS.matches("history.replaceState").count(), 1);
+    assert_eq!(MEMORY_JS.matches("history.replaceState").count(), 1);
 }
 
 #[test]
@@ -668,13 +667,10 @@ fn th_calls_are_found_whole_even_when_nested_or_reformatted() {
 
 #[test]
 fn every_script_built_th_scopes_its_column() {
-    for (name, source) in [("app.js", APP_JS), ("threads.js", THREADS_JS)] {
-        let calls = th_calls(source);
-        assert!(!calls.is_empty(), "{name} builds no th");
-        for call in calls {
-            assert!(has_col_scope(&call), "{name} th lacks scope col: {call}");
-        }
+    let source = script();
+    let calls = th_calls(&source);
+    assert_eq!(calls.len(), 3);
+    for call in calls {
+        assert!(has_col_scope(&call), "header lacks column scope: {call}");
     }
-    assert_eq!(th_calls(APP_JS).len(), 2);
-    assert_eq!(th_calls(THREADS_JS).len(), 1);
 }
