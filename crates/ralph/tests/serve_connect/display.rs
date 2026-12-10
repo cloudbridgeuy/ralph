@@ -178,15 +178,36 @@ impl Pty {
 }
 
 #[test]
+fn a_pty_child_opens_the_pty_as_its_controlling_terminal() {
+    let measure = |cols: Option<u16>| {
+        let pty = Pty::open();
+        if let Some(cols) = cols {
+            pty.resize(cols);
+        }
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "stty size </dev/tty"]);
+        pty.attach(&mut cmd);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let out = cmd.output().expect("stty size");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(measure(None), "40 160");
+    assert_eq!(measure(Some(70)), "40 70");
+}
+
+#[test]
 fn a_resize_at_the_prompt_redraws_the_last_reply() {
     let fixture = Fixture::start();
-    let (child, pty) = fixture.attach_as(XTERM);
+    let (_child, pty) = fixture.attach_as(XTERM);
     fixture.enter(&pty, "hello", REPLY);
     fixture.press(&pty, "half-");
     let from = pty.output.lock().expect("output").len();
     pty.resize(70);
-    let pid = libc::pid_t::try_from(child.0.id()).expect("pid");
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGWINCH) }, 0);
     fixture.wait_for("the redraw of the last reply", |f| {
         let screen = f.screen_from(&pty.output, from);
         let redrawn = screen.split_once("re-rendered at 70 cols")?.1;
