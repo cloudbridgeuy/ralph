@@ -133,8 +133,8 @@ mod tests {
 
     #[test]
     fn role_slot_references_the_role_variable() {
-        let css = render("x", &[slot("inline-code-bg", ColorSpec::Role("surface"))]);
-        assert!(css.contains("  --r-inline-code-bg: var(--r-surface);\n"));
+        let css = render("x", &[slot("status-base-bg", ColorSpec::Role("surface"))]);
+        assert!(css.contains("  --r-status-base-bg: var(--r-surface);\n"));
     }
 
     fn slot(name: &str, color: ColorSpec) -> Slot {
@@ -260,7 +260,7 @@ mod tests {
             .unwrap();
         assert!(!light.contains("--r-font"));
         assert!(!light.contains("--r-fg"));
-        assert_eq!(declarations(light), 16 + 25);
+        assert_eq!(declarations(light), 16 + 26);
         assert!(light.contains("--r-ansi-0: #646464;"));
         assert!(light.contains("--r-ansi-15: #737373;"));
     }
@@ -344,8 +344,8 @@ mod tests {
         let css = render("x", &[slot("fg", ColorSpec::Ansi(3))]);
         let dark = theme_block(&css, "dark");
         let light = theme_block(&css, "light");
-        assert_eq!(declarations(dark), 16 + 25 + 1);
-        assert_eq!(declarations(light), 16 + 25 + 1);
+        assert_eq!(declarations(dark), 16 + 26 + 1);
+        assert_eq!(declarations(light), 16 + 26 + 1);
         assert!(dark.contains("  --r-fg: var(--r-ansi-3);\n"));
         assert!(light.contains("  --r-fg: var(--r-ansi-3);\n"));
         assert!(dark.contains("--r-ansi-0: #000000;"));

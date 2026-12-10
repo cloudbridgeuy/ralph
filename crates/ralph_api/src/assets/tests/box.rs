@@ -21,7 +21,7 @@ fn box_title_sits_in_the_top_border() {
     let css = css();
     for declaration in [
         "position: absolute;",
-        "top: -10px;",
+        "top: calc(-10px - 1px / 2);",
         "left: 1ch;",
         "line-height: 20px;",
         "padding: 0 1ch;",
@@ -42,7 +42,7 @@ fn box_aside_sits_in_the_top_border_on_the_right() {
     let css = css();
     for declaration in [
         "position: absolute;",
-        "top: -10px;",
+        "top: calc(-10px - 1px / 2);",
         "right: 1ch;",
         "line-height: 20px;",
         "padding: 0 1ch;",
@@ -100,4 +100,44 @@ fn the_threads_box_leaves_room_under_the_aside_chips() {
     assert_eq!(padding, ["padding: 10px 0 0;"], "{body}");
     assert!(!body.contains("padding-top: 0"), "{body}");
     assert_eq!(css.matches("r-box[flush]").count(), 1);
+}
+
+fn px_value(body: &str, property: &str) -> Option<u32> {
+    let line = declarations(body, property).into_iter().next()?;
+    let digits: String = line[property.len()..]
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+#[test]
+fn title_and_aside_centre_on_the_border_line_for_every_shape() {
+    let css = css();
+    let body = |selector: &str| rule_body(&css, selector).unwrap_or_default();
+    let half_line = px_value(body("r-box > .title"), "line-height:").map(|lh| lh / 2);
+    assert_eq!(half_line, Some(10));
+    let mut missing = Vec::new();
+    for (shape, labels) in [
+        ("r-box", ["r-box > .title", "r-box > .aside"].as_slice()),
+        (
+            "r-box[shape=\"heavy\"]",
+            ["r-box[shape=\"heavy\"] > :is(.title, .aside)"].as_slice(),
+        ),
+    ] {
+        let border = px_value(body(shape), "border:");
+        assert!(border.is_some(), "{shape} has no border width");
+        for label in labels {
+            let expected = format!(
+                "top: calc(-{}px - {}px / 2);",
+                half_line.unwrap_or_default(),
+                border.unwrap_or_default()
+            );
+            if !body(label).contains(&expected) {
+                missing.push(format!("{label} lacks {expected}"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:#?}");
 }

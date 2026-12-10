@@ -37,41 +37,41 @@ r-code .t-comment {
 }
 
 r-code .t-string {
-  color: var(--r-ansi-2);
+  color: var(--r-ok);
 }
 
 r-code .t-keyword {
-  color: var(--r-ansi-5);
+  color: var(--r-code-keyword);
   font-weight: 600;
 }
 
 r-code .t-constant {
-  color: var(--r-ansi-3);
+  color: var(--r-warn);
 }
 
 r-code .t-entity {
-  color: var(--r-ansi-4);
+  color: var(--r-accent);
 }
 
 r-code .t-storage {
-  color: var(--r-ansi-5);
+  color: var(--r-code-keyword);
   font-weight: 600;
 }
 
 r-code .t-support {
-  color: var(--r-ansi-6);
+  color: var(--r-info);
 }
 
 r-code .t-variable {
-  color: var(--r-ansi-7);
+  color: var(--r-ink);
 }
 
 r-code .t-punctuation {
-  color: var(--r-ansi-7);
+  color: var(--r-ink);
 }
 
 r-code .t-markup {
-  color: var(--r-ansi-6);
+  color: var(--r-info);
 }
 
 r-code .t-markup.t-bold {

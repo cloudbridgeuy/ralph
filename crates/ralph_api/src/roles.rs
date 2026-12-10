@@ -65,7 +65,7 @@ const fn tone(ansi: &'static str) -> Value {
     }
 }
 
-const ROLES: [(&str, Value); 18] = [
+const ROLES: [(&str, Value); 19] = [
     ("bg", Value::Var("bg-src")),
     ("ink", Value::Var("ink-src")),
     ("ink-strong", Value::Var("ink-strong-src")),
@@ -88,6 +88,14 @@ const ROLES: [(&str, Value); 18] = [
     ("warn", tone("ansi-3")),
     ("info", tone("ansi-6")),
     ("bad", Value::Var("bad-src")),
+    (
+        "code-keyword",
+        Value::Mix {
+            a: "ansi-5",
+            pct: Pct::Lit(50),
+            b: "ink",
+        },
+    ),
     ("h1", Value::Heading("heading1")),
     ("h2", Value::Heading("heading2")),
     ("h3", Value::Heading("heading3")),
@@ -273,6 +281,7 @@ mod tests {
                 "--r-warn",
                 "--r-info",
                 "--r-bad",
+                "--r-code-keyword",
                 "--r-h1",
                 "--r-h2",
                 "--r-h3",
@@ -460,6 +469,71 @@ mod tests {
                 assert!(got >= 4.5, "{theme:?} {name}: {got:.2}");
                 assert!((got - want).abs() < 0.01, "{theme:?} {name}: {got:.2}");
             }
+        }
+    }
+
+    fn syntax_colours(css: &str) -> Vec<(String, String)> {
+        css.split("\nr-code .t-")
+            .skip(1)
+            .filter_map(|rest| {
+                let (scope, body) = rest.split_once(" {\n")?;
+                let body = &body[..body.find('}')?];
+                let name = body.split("color: var(--r-").nth(1)?.split(')').next()?;
+                Some((scope.to_string(), name.to_string()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn syntax_colours_are_readable_on_the_code_surface() {
+        let scopes = syntax_colours(crate::assets::APP_CSS);
+        assert_eq!(scopes.len(), 10, "{scopes:?}");
+        let mut report = String::new();
+        let mut failed = false;
+        for theme in THEMES {
+            let surface = role(theme, "surface");
+            for (scope, name) in &scopes {
+                let c = contrast(role(theme, name), surface);
+                failed |= c < 4.5;
+                report.push_str(&format!("{theme:?} .t-{scope} ({name}): {c:.2}\n"));
+            }
+        }
+        assert!(!failed, "{report}");
+    }
+
+    #[test]
+    fn syntax_rules_read_colour_roles_not_ansi_slots() {
+        let scopes = syntax_colours(crate::assets::APP_CSS);
+        let pairs: Vec<(&str, &str)> = scopes
+            .iter()
+            .map(|(scope, name)| (scope.as_str(), name.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("comment", "muted"),
+                ("string", "ok"),
+                ("keyword", "code-keyword"),
+                ("constant", "warn"),
+                ("entity", "accent"),
+                ("storage", "code-keyword"),
+                ("support", "info"),
+                ("variable", "ink"),
+                ("punctuation", "ink"),
+                ("markup", "info"),
+            ]
+        );
+        for (scope, name) in pairs {
+            assert!(role_names().any(|r| r == name), ".t-{scope} reads {name}");
+        }
+    }
+
+    #[test]
+    fn code_keyword_is_ansi_5_half_mixed_into_ink() {
+        for theme in THEMES {
+            let css = role_lines(theme, "");
+            let line = "--r-code-keyword: color-mix(in srgb, var(--r-ansi-5) 50%, var(--r-ink));\n";
+            assert!(css.contains(line), "{theme:?} lacks {line}");
         }
     }
 
