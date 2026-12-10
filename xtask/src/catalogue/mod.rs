@@ -90,7 +90,7 @@ pub fn run(command: CatalogueCommand) -> Result<(), Box<dyn std::error::Error>> 
 
 #[cfg(test)]
 mod tests {
-    use super::out_is_inside_store;
+    use super::{canonical_target, out_is_inside_store};
     use std::path::Path;
 
     #[test]
@@ -113,5 +113,15 @@ mod tests {
         ));
         assert!(!out_is_inside_store(Path::new("/data/a.json"), store));
         assert!(!out_is_inside_store(Path::new("/tmp/a.json"), store));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_out_symlink_is_refused() {
+        let scratch = tempfile::tempdir().unwrap();
+        let link = scratch.path().join("link.json");
+        std::os::unix::fs::symlink(scratch.path().join("missing.json"), &link).unwrap();
+        assert!(canonical_target(&link).is_err());
+        assert!(canonical_target(&link.join("nested.json")).is_err());
     }
 }

@@ -336,6 +336,22 @@ mod tests {
     }
 
     #[test]
+    fn a_title_with_a_bidi_or_zero_width_character_is_dropped() {
+        for title in ["abc\u{202E}def", "a\u{200B}b", "\u{FEFF}plan"] {
+            assert!(derive("", "", &[title]).titles.is_empty(), "{title:?}");
+        }
+    }
+
+    #[test]
+    fn a_title_outside_the_allowed_characters_is_dropped() {
+        for title in ["Ünïcode", "wait…", "a <b>", "x | y", "50% done", "a=b"] {
+            assert!(derive("", "", &[title]).titles.is_empty(), "{title:?}");
+        }
+        let plain = "Reading route.rs (plan): 1-4, done? yes! it's fine;";
+        assert_eq!(derive("", "", &[plain]).titles, vec![plain]);
+    }
+
+    #[test]
     fn a_title_over_the_cap_is_dropped_not_cut() {
         let long = "x".repeat(MAX_TITLE_CHARS + 1);
         assert!(derive("", "", &[&long]).titles.is_empty());

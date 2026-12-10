@@ -217,3 +217,10 @@ fn the_skip_link_shows_on_focus_and_is_handled_without_a_hash_change() {
     assert!(body.contains("focusTarget(document.getElementById(\"main\"));"));
     assert!(js.contains("document.addEventListener(\"click\", onSkip);"));
 }
+
+#[test]
+fn the_static_shell_marks_memory_current_before_any_script_runs() {
+    let shell = shell();
+    assert!(shell.contains("<a href=\"#/memory\" aria-current=\"page\">"));
+    assert_eq!(shell.matches("aria-current").count(), 1);
+}

@@ -721,4 +721,66 @@ mod tests {
     fn the_code_samples_are_highlighted() {
         assert!(html().contains("class=\"t-"));
     }
+
+    const LIVE: [&str; 3] = [
+        " aria-live=\"polite\"",
+        " role=\"status\"",
+        " role=\"alert\"",
+    ];
+
+    fn columns(html: &str) -> (&str, &str) {
+        html.split_once("<section data-theme=\"light\"").unwrap()
+    }
+
+    #[test]
+    fn the_sparkline_label_names_daily_cost_in_usd() {
+        assert!(html().contains("aria-label=\"daily cost in USD: min "));
+    }
+
+    #[test]
+    fn the_light_column_has_no_live_regions() {
+        let html = html();
+        let (_, light) = columns(&html);
+        for attribute in LIVE {
+            assert!(!light.contains(attribute), "{attribute}");
+        }
+    }
+
+    #[test]
+    fn the_dark_column_keeps_every_live_region() {
+        let html = html();
+        let (dark, _) = columns(&html);
+        for attribute in LIVE {
+            assert!(dark.contains(attribute), "{attribute}");
+        }
+    }
+
+    #[test]
+    fn each_theme_column_shows_a_swatch_for_every_colour_role() {
+        let html = html();
+        for role in [
+            "bg",
+            "ink",
+            "ink-strong",
+            "muted",
+            "faint",
+            "line",
+            "line-strong",
+            "surface",
+            "hover",
+            "accent",
+            "selected",
+            "ok",
+            "warn",
+            "info",
+            "bad",
+            "h1",
+            "h2",
+            "h3",
+        ] {
+            let swatch = format!("<span class=\"swatch\" data-role=\"{role}\"");
+            assert_eq!(html.matches(&swatch).count(), 2, "{role}");
+            assert!(html.contains(&format!("<code>--r-{role}</code>")), "{role}");
+        }
+    }
 }

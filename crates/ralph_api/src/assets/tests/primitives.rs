@@ -331,3 +331,11 @@ fn table_state_rows_add_no_width_fill_the_cell_and_wrap() {
     assert_declares(&css, selector, "min-width: 100%;");
     assert_declares(&css, selector, "white-space: normal;");
 }
+
+#[test]
+fn the_spinner_is_in_the_page_before_its_label_is_set() {
+    let js = script();
+    assert!(js.contains(
+        "  host.appendChild(spinner);\n  const timer = setTimeout(() => (text.textContent = label), SPINNER_DELAY_MS);"
+    ));
+}
