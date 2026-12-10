@@ -44,7 +44,7 @@ headless `claude -p` child), `agy`, `cursor`, `opencode` and `codex`. These tool
 @w1 rebase first
 ```
 
-See also: [Headless workers](guide/headless-workers.md),
+See also: [Workers](guide/workers.md), [Headless workers](guide/headless-workers.md),
 [Codex workers](configuration.md#codex---codex-workers).
 
 ## Inbox and watches
@@ -57,7 +57,8 @@ reports to the model.
 /inbox list
 ```
 
-See also: [Slash commands: /inbox](slash-commands.md#inbox).
+See also: [Workers: inbox commands](guide/workers.md#inbox-commands),
+[Slash commands: /inbox](slash-commands.md#inbox).
 
 ## Watch, schedule, hold
 

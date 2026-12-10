@@ -9,6 +9,39 @@ const OFF_BOOK: &[&str] = &["docs/context/", "docs/examples/"];
 const CONTRIBUTOR_PAGES: &[&str] = &["docs/contributing/", "docs/development.md"];
 const CONTRIBUTOR_TARGETS: &[&str] = &["docs/context/", "docs/contributing/"];
 const GENERATED_MARKS: &[&str] = &["<!-- capture: ", "Generated from the `/help` table"];
+const TASK_GUIDES: &[&str] = &["docs/guide/workers.md"];
+const CONFIGURATION: &str = "docs/configuration.md";
+const CONFIG_GUIDE_LINKS: &[&str] = &[
+    "guide/workers.md#inbox-alerts",
+    "guide/workers.md#worker-check",
+];
+const CONFIG_MOVED_PARAGRAPHS: &[&str] = &["Inbox alerts:", "Worker check:"];
+const ONE_HOME: &[(&str, &str)] = &[
+    (
+        "You stopped without calling report",
+        "docs/guide/workers.md",
+    ),
+    (
+        "Reports already pending when chat starts",
+        "docs/guide/workers.md",
+    ),
+    ("PING. Reply with only PONG.", "docs/guide/workers.md"),
+    (
+        "No report N. /inbox list shows the queue.",
+        "docs/guide/workers.md",
+    ),
+    ("Dropped report N.", "docs/guide/workers.md"),
+    (
+        "Invalid option; use allow_once|deny|allow_always.",
+        "docs/guide/workers.md",
+    ),
+    (
+        "waits on a permission request; answer it by request id.",
+        "docs/guide/workers.md",
+    ),
+    ("/nudge: no workers running", "docs/guide/workers.md"),
+    ("sends `@GUZ-1 hi` to the model", "docs/guide/workers.md"),
+];
 
 fn book_pages(tracked: &[String]) -> Vec<String> {
     tracked
@@ -299,6 +332,45 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(repo_root().join(path)).unwrap_or_default()
 }
 
+fn guide_shape_faults(page: &str, text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let mut faults = Vec::new();
+    if !lines.first().is_some_and(|line| line.starts_with("# ")) {
+        faults.push(format!("{page}: no title"));
+    }
+    if lines
+        .get(1)
+        .is_none_or(|line| line.starts_with(['#', '`', '|', '-']))
+    {
+        faults.push(format!("{page}: no purpose line after the title"));
+    }
+    if !lines.get(2).is_some_and(|line| line.starts_with("```")) {
+        faults.push(format!("{page}: no command block after the purpose line"));
+    }
+    let last_section = lines.iter().rev().find(|line| line.starts_with("## "));
+    if last_section != Some(&"## See also") {
+        faults.push(format!("{page}: last section is not See also"));
+    }
+    faults
+}
+
+fn misplaced_phrases(phrases: &[(&str, &str)], pages: &[(String, String)]) -> Vec<String> {
+    phrases
+        .iter()
+        .filter_map(|(phrase, home)| {
+            let found: Vec<&str> = pages
+                .iter()
+                .filter(|(_, text)| text.contains(phrase))
+                .map(|(page, _)| page.as_str())
+                .collect();
+            (found != [*home]).then(|| format!("{phrase:?}: home {home}, found in {found:?}"))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,5 +545,102 @@ mod tests {
             find_unindexed_docs(&summary, &entries),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn guide_shape_needs_title_purpose_command_and_see_also() {
+        let good = "# Waiting\n\nWait for a report.\n\n```text\n/hold\n```\n\n## Hold\n\nx\n\n## See also\n\n- [a](a.md)\n";
+        assert_eq!(guide_shape_faults("g.md", good), Vec::<String>::new());
+        assert_eq!(
+            guide_shape_faults("g.md", "# T\n\n## See also\n\n## Late\n"),
+            [
+                "g.md: no purpose line after the title",
+                "g.md: no command block after the purpose line",
+                "g.md: last section is not See also",
+            ]
+        );
+    }
+
+    #[test]
+    fn misplaced_phrases_name_every_copy() {
+        let pages = [
+            ("docs/a.md".to_string(), "one two".to_string()),
+            ("docs/b.md".to_string(), "two".to_string()),
+        ];
+        assert_eq!(
+            misplaced_phrases(
+                &[
+                    ("one", "docs/a.md"),
+                    ("two", "docs/a.md"),
+                    ("three", "docs/b.md")
+                ],
+                &pages
+            ),
+            [
+                "\"two\": home docs/a.md, found in [\"docs/a.md\", \"docs/b.md\"]",
+                "\"three\": home docs/b.md, found in []",
+            ]
+        );
+    }
+
+    #[test]
+    fn task_guides_are_in_summary_and_the_tour() {
+        let summary = read(SUMMARY);
+        let tour = read(TOUR);
+        let entries: Vec<&str> = TASK_GUIDES.iter().map(|page| summary_entry(page)).collect();
+        let mut missing: Vec<String> = find_unindexed_docs(&summary, &entries)
+            .into_iter()
+            .map(|page| format!("SUMMARY: {page}"))
+            .collect();
+        missing.extend(
+            find_unindexed_docs(&tour, &entries)
+                .into_iter()
+                .map(|page| format!("tour: {page}")),
+        );
+        assert_eq!(missing, Vec::<String>::new());
+    }
+
+    #[test]
+    fn task_guides_lead_with_a_command_and_end_with_see_also() {
+        let faults: Vec<String> = TASK_GUIDES
+            .iter()
+            .flat_map(|page| guide_shape_faults(page, &read(page)))
+            .collect();
+        assert_eq!(faults, Vec::<String>::new());
+    }
+
+    #[test]
+    fn each_moved_fact_has_one_home() {
+        let pages: Vec<(String, String)> = docs_files()
+            .into_iter()
+            .filter(|path| path.ends_with(".md"))
+            .map(|path| {
+                let text = read(&path);
+                (path, text)
+            })
+            .filter(|(_, text)| !GENERATED_MARKS.iter().any(|mark| text.contains(mark)))
+            .collect();
+        assert_eq!(misplaced_phrases(ONE_HOME, &pages), Vec::<String>::new());
+    }
+
+    #[test]
+    fn configuration_links_the_guides_for_alerts_check_and_lookups() {
+        let config = read(CONFIGURATION);
+        let mut faults: Vec<String> = CONFIG_GUIDE_LINKS
+            .iter()
+            .filter(|link| !config.contains(&format!("]({link})")))
+            .map(|link| format!("no link to {link}"))
+            .collect();
+        faults.extend(
+            config
+                .lines()
+                .filter(|line| {
+                    CONFIG_MOVED_PARAGRAPHS
+                        .iter()
+                        .any(|start| line.starts_with(start))
+                })
+                .map(|line| format!("still holds: {}", line.chars().take(40).collect::<String>())),
+        );
+        assert_eq!(faults, Vec::<String>::new());
     }
 }

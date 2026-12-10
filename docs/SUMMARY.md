@@ -9,6 +9,7 @@
 - [Threads](guide/threads.md)
 - [send-it](guide/send-it.md)
 - [Headless workers](guide/headless-workers.md)
+- [Workers](guide/workers.md)
 - [ralph ask](guide/ralph-ask.md)
 - [ralph wire](guide/ralph-wire.md)
 - [ralph web](guide/ralph-web.md)
