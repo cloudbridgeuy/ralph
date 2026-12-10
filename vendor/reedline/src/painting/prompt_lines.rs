@@ -316,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_prefixes_keep_the_same_draft_split_offsets() {
+    fn hidden_prefixes_leave_the_draft_the_full_row() {
         for width in [12, 20] {
             let prompt = PrefixPrompt(InputPrefixDisplay::HideIndicators);
             let lines = PromptLines::new(
@@ -330,7 +330,7 @@ mod tests {
             .soft_wrapped(width, "::: ");
             assert_eq!(lines.prompt_indicator, "");
             let expected = if width == 12 {
-                "abcdefgh\r\nijklmnop"
+                "abcdefghijkl\r\nmnop"
             } else {
                 "abcdefghijklmnop"
             };
@@ -354,13 +354,13 @@ mod tests {
                 let (before, after) =
                     styled.render_around_insertion_point(cursor, &hidden_prompt, true, None);
                 for width in [12, 18, 24] {
-                    let make = |prompt| {
+                    let make = |prompt, width| {
                         PromptLines::new(prompt, PromptEditMode::Emacs, None, &before, &after, "")
                             .with_generated_multiline_prefixes("::: ")
                             .soft_wrapped(width, "::: ")
                     };
-                    let hidden = make(&hidden_prompt);
-                    let visible = make(&visible_prompt);
+                    let hidden = make(&hidden_prompt, width);
+                    let visible = make(&visible_prompt, width + 4);
                     let legacy = visible_text(&format!(
                         "{}{}{}",
                         visible.prompt_indicator, visible.before_cursor, visible.after_cursor
@@ -399,8 +399,8 @@ mod tests {
             .soft_wrapped(12, "::: ");
         assert_eq!(lines.cursor_pos(12), (8, 0));
         assert_eq!(lines.distance_from_prompt(12), 1);
-        assert_eq!(lines.required_lines(12, false, None), 3);
-        assert_eq!(lines.exit_after_cursor.as_deref(), Some("::: )"));
+        assert_eq!(lines.required_lines(12, false, None), 2);
+        assert_eq!(lines.exit_after_cursor.as_deref(), Some("::: \r\n)"));
         assert_eq!(lines.prompt_str_left, "status\n");
         let empty = PromptLines::new(&prompt, PromptEditMode::Emacs, None, "", "", "")
             .soft_wrapped(80, "::: ");
@@ -726,5 +726,111 @@ mod tests {
         };
 
         assert_eq!(prompt_lines.prompt_height(20), expected);
+    }
+
+    struct EditorPrompt {
+        display: InputPrefixDisplay,
+        left: &'static str,
+        indicator: &'static str,
+    }
+
+    const LOCAL: EditorPrompt = EditorPrompt {
+        display: InputPrefixDisplay::HideIndicators,
+        left: "status bar\n",
+        indicator: ">>> ",
+    };
+    const CONNECT_WITH_BAR: EditorPrompt = EditorPrompt {
+        display: InputPrefixDisplay::HideIndicators,
+        left: "remote bar\n",
+        indicator: "> ",
+    };
+    const CONNECT_NO_BAR: EditorPrompt = EditorPrompt {
+        display: InputPrefixDisplay::HideLeftAndIndicators,
+        left: "~/Projects/ralph",
+        indicator: "> ",
+    };
+
+    impl Prompt for EditorPrompt {
+        fn input_prefix_display(&self) -> InputPrefixDisplay {
+            self.display
+        }
+        fn render_prompt_left(&self) -> Cow<'_, str> {
+            Cow::Borrowed(self.left)
+        }
+        fn render_prompt_right(&self) -> Cow<'_, str> {
+            Cow::Borrowed("")
+        }
+        fn render_prompt_indicator(&self, _: PromptEditMode) -> Cow<'_, str> {
+            Cow::Borrowed(self.indicator)
+        }
+        fn render_prompt_multiline_indicator(&self) -> Cow<'_, str> {
+            Cow::Borrowed("::: ")
+        }
+        fn render_prompt_history_search_indicator(&self, _: PromptHistorySearch) -> Cow<'_, str> {
+            Cow::Borrowed("search: ")
+        }
+    }
+
+    fn wrapped_draft(prompt: &EditorPrompt, draft: &str, width: u16) -> String {
+        PromptLines::new(prompt, PromptEditMode::Emacs, None, draft, "", "")
+            .soft_wrapped(width, "::: ")
+            .before_cursor
+            .into_owned()
+    }
+
+    #[rstest]
+    #[case::local(LOCAL)]
+    #[case::connect_with_bar(CONNECT_WITH_BAR)]
+    #[case::connect_no_bar(CONNECT_NO_BAR)]
+    fn a_line_that_fits_the_output_width_fits_one_input_row(#[case] prompt: EditorPrompt) {
+        let line = "  their details: focus rules, the worker check, and the /";
+        assert_eq!(wrapped_draft(&prompt, line, 58), line);
+    }
+
+    #[rstest]
+    #[case::local(LOCAL)]
+    #[case::connect_with_bar(CONNECT_WITH_BAR)]
+    #[case::connect_no_bar(CONNECT_NO_BAR)]
+    fn a_wrapped_input_row_keeps_the_line_indent(#[case] prompt: EditorPrompt) {
+        assert_eq!(
+            wrapped_draft(&prompt, "  alpha bravo charlie delta", 20),
+            "  alpha bravo \r\n  charlie delta"
+        );
+    }
+
+    #[test]
+    fn a_visible_prefix_row_keeps_the_line_indent_after_the_marker() {
+        let prompt = EditorPrompt {
+            display: InputPrefixDisplay::Visible,
+            ..LOCAL
+        };
+        assert_eq!(
+            wrapped_draft(&prompt, "  alpha bravo charlie delta", 24),
+            "  alpha bravo \r\n:::   charlie delta"
+        );
+    }
+
+    #[test]
+    fn a_row_narrower_than_the_shown_marker_does_not_panic() {
+        let prompt = EditorPrompt {
+            display: InputPrefixDisplay::Visible,
+            ..LOCAL
+        };
+        for width in 0..=4 {
+            let wrapped = wrapped_draft(&prompt, "  ab cd\n  ef gh", width);
+            assert_eq!(
+                wrapped.replace(['\r', '\n', ' ', ':'], ""),
+                "abcdefgh",
+                "width {width}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_indent_that_fills_the_row_is_dropped() {
+        assert_eq!(
+            wrapped_draft(&LOCAL, "          abc def", 10),
+            "          \r\nabc def"
+        );
     }
 }

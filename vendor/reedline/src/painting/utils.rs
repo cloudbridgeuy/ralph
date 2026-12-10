@@ -280,8 +280,18 @@ fn prefix_resets(prefix: &str) -> bool {
         })
 }
 
-fn continuation_break(prefix: &str, restore: &str) -> String {
-    format!("\r\n{prefix}{restore}")
+fn continuation_break(prefix: &str, indent: usize, restore: &str) -> String {
+    format!("\r\n{prefix}{:indent$}{restore}", "")
+}
+
+fn leading_indent(visible: &str, content: usize, room: u16) -> usize {
+    let line = &visible[content..];
+    let run = line.len() - line.trim_start_matches(' ').len();
+    if run < usize::from(room) {
+        run
+    } else {
+        0
+    }
 }
 
 #[cfg(test)]
@@ -307,8 +317,9 @@ pub(crate) fn soft_wrap_with_hidden<const N: usize>(
     } else {
         ""
     };
-    let prefix_width = line_width(prefix) as u16;
     let emitted_prefix = if hide_continuation { "" } else { prefix };
+    let prefix_width = line_width(emitted_prefix) as u16;
+    let room = columns - prefix_width;
     let resets = prefix_resets(prefix);
     let plain_prefix = visible_text(prefix);
     let visible: String = parts.iter().map(|part| visible_text(part)).collect();
@@ -327,6 +338,7 @@ pub(crate) fn soft_wrap_with_hidden<const N: usize>(
     let mut emitted_row_has_content = false;
     let mut active = ActiveSgr::default();
     let mut last_break: Option<(usize, usize, u16, usize, String, bool)> = None;
+    let mut indent = leading_indent(&visible, fixed_end, room);
     for (part, text) in parts.iter().enumerate() {
         let part_start = offset;
         for (is_escape, segment) in ansi_segments(text) {
@@ -336,6 +348,14 @@ pub(crate) fn soft_wrap_with_hidden<const N: usize>(
                 continue;
             }
             for grapheme in segment.graphemes(true) {
+                let range = hidden.partition_point(|range| range.end <= offset);
+                if hidden
+                    .get(range)
+                    .is_some_and(|range| range.contains(&offset))
+                {
+                    offset += grapheme.len();
+                    continue;
+                }
                 let mut slot = if offset == part_start && part > 0 {
                     (part - 1, out[part - 1].len())
                 } else {
@@ -368,6 +388,7 @@ pub(crate) fn soft_wrap_with_hidden<const N: usize>(
                             0
                         };
                     row_start = content.max(fixed_end);
+                    indent = leading_indent(&visible, row_start, room);
                 } else if placed.0 .0 > 0 {
                     if let Some((
                         at_part,
@@ -379,7 +400,7 @@ pub(crate) fn soft_wrap_with_hidden<const N: usize>(
                     )) = last_break.take()
                     {
                         let inserted = if break_has_content || !hide_continuation {
-                            continuation_break(emitted_prefix, &restore)
+                            continuation_break(emitted_prefix, indent, &restore)
                         } else {
                             String::new()
                         };
@@ -387,7 +408,7 @@ pub(crate) fn soft_wrap_with_hidden<const N: usize>(
                         if slot.0 == at_part && slot.1 > at {
                             slot.1 += inserted.len();
                         }
-                        col = prefix_width + (col - break_col);
+                        col = prefix_width + indent as u16 + (col - break_col);
                         row_start = break_offset;
                         placed = advance_grapheme((0, col), step, columns);
                     }
@@ -398,23 +419,19 @@ pub(crate) fn soft_wrap_with_hidden<const N: usize>(
                             String::new()
                         };
                         if emitted_row_has_content || !hide_continuation {
-                            out[slot.0]
-                                .insert_str(slot.1, &continuation_break(emitted_prefix, &restore));
+                            out[slot.0].insert_str(
+                                slot.1,
+                                &continuation_break(emitted_prefix, indent, &restore),
+                            );
                         }
-                        col = prefix_width;
+                        col = prefix_width + indent as u16;
                         row_start = offset;
                         placed = advance_grapheme((0, col), step, columns);
                     }
                 }
                 let ((_, at), width) = placed;
-                let range = hidden.partition_point(|range| range.end <= offset);
-                if !hidden
-                    .get(range)
-                    .is_some_and(|range| range.contains(&offset))
-                {
-                    out[part].push_str(grapheme);
-                    emitted_row_has_content = step != "\n";
-                }
+                out[part].push_str(grapheme);
+                emitted_row_has_content = step != "\n";
                 col = at.saturating_add(width);
                 offset += grapheme.len();
             }

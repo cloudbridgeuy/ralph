@@ -114,7 +114,7 @@ When stdout is a terminal, `serve` reports `ralph serve --store <store>` with OS
 
 ## Client (`ralph chat --connect <SOCK>`, hidden)
 
-Input starts at column zero by default. Set `[chat] prompt_prefixes = true` in the client's global config to restore the working directory, `> ` and hard/soft continuation markers (`::: `). The served store's setting does not affect this client. Both settings keep the same wrap breaks and submitted text; history search remains.
+Input starts at column zero by default. Set `[chat] prompt_prefixes = true` in the client's global config to restore the working directory, `> ` and hard/soft continuation markers (`::: `). The served store's setting does not affect this client. Both settings keep the submitted text and history search. Hidden markers take no columns, so with the default a draft row is as wide as a reply row; shown markers take their own width.
 
 The prompt edits like the prompt of the local chat, with the client's own config: `[chat] edit_mode`, `editor`, `wrap_width` (also `--wrap-width` and its variable; replies wrap there too) and the theme. In vi mode the line below the prompt shows `INSERT` or `NORMAL`.
 

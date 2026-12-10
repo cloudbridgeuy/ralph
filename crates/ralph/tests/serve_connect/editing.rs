@@ -161,6 +161,22 @@ fn the_connect_prompt_wraps_at_the_configured_width() {
 }
 
 #[test]
+fn a_connect_line_that_fits_the_wrap_width_stays_on_one_row() {
+    let fixture = Fixture::start_with("[chat]\nwrap_width = 24\n");
+    let (_child, pty) = fixture.attach();
+    fixture.press(&pty, "  alpha bravo charlie x");
+    fixture.shows(&pty, "  alpha bravo charlie x");
+}
+
+#[test]
+fn a_wrapped_connect_row_keeps_the_line_indent() {
+    let fixture = Fixture::start_with("[chat]\nwrap_width = 24\n");
+    let (_child, pty) = fixture.attach();
+    fixture.press(&pty, "  alpha bravo charlie delta");
+    fixture.shows(&pty, "\n  delta");
+}
+
+#[test]
 fn question_answers_stay_out_of_history() {
     let mut fixture = Fixture::start();
     fixture.client(&[
