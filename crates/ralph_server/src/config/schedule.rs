@@ -1,5 +1,5 @@
 use super::{config_path, AppConfig, ConfigError, STORE_LAYER};
-use ralph_core::worker::{require_unattended, HarnessId};
+use ralph_core::worker::HarnessId;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -22,15 +22,11 @@ impl ScheduleSection {
     }
 
     pub fn errors(&self) -> impl Iterator<Item = String> {
-        let harness = require_unattended(self.harness)
-            .err()
-            .map(|refusal| format!("[schedule] harness: {refusal}"));
-        let model = self
-            .model
+        self.model
             .as_deref()
             .filter(|model| model.is_empty() || model.contains(char::is_whitespace))
-            .map(|_| "[schedule] model must be non-empty with no whitespace".to_string());
-        harness.into_iter().chain(model)
+            .map(|_| "[schedule] model must be non-empty with no whitespace".to_string())
+            .into_iter()
     }
 }
 

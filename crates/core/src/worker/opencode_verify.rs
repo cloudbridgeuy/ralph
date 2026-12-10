@@ -1,10 +1,11 @@
 use super::{
     create_session_body, decode_opencode_usage, opencode_blocked_content, parse_event,
     parse_interrupted, session_permissions, session_update, turn_result, turn_stop, ApiData,
-    CheckResult, OpencodeUsageEvent, PermissionDecision, SessionMessage, SessionUpdate,
-    TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
+    CheckResult, OpencodeModel, OpencodeUsageEvent, PermissionDecision, SessionId, SessionMessage,
+    SessionRules, SessionUpdate, TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
 };
 use serde_json::{json, Value};
+use std::path::Path;
 
 pub const OPENCODE_COMMAND: &str = "opencode";
 pub const OPENCODE_REQUIRED_CHECKS: &[&str] = &[
@@ -139,7 +140,7 @@ pub fn opencode_probed_version(probe: &VersionProbe) -> Result<String, String> {
 }
 
 pub fn verify_session_permissions() -> Value {
-    let mut rules = session_permissions();
+    let mut rules = session_permissions(SessionRules::Attended);
     if let Some(list) = rules.as_array_mut() {
         list.push(json!({ "action": "shell", "resource": "*", "effect": "ask" }));
     }
@@ -147,16 +148,16 @@ pub fn verify_session_permissions() -> Value {
 }
 
 pub fn verify_session_body(
-    session_id: &str,
-    directory: &str,
-    model: &str,
+    session: &SessionId,
+    directory: &Path,
+    model: &OpencodeModel,
     ask: bool,
-) -> Result<Value, String> {
-    let mut body = create_session_body(session_id, directory, model)?;
+) -> Value {
+    let mut body = create_session_body(session, directory, model, SessionRules::Attended);
     if ask {
         body["permissions"] = verify_session_permissions();
     }
-    Ok(body)
+    body
 }
 
 pub fn reply_count(messages_body: &str) -> usize {
@@ -369,8 +370,10 @@ mod tests {
             .unwrap();
         assert_eq!(rules[last]["effect"], "ask");
         assert!(rules.iter().position(|rule| rule["action"] == "*").unwrap() < last);
-        let ask = verify_session_body(SESSION, "/tmp/w", "a/b", true).unwrap();
-        let plain = verify_session_body(SESSION, "/tmp/w", "a/b", false).unwrap();
+        let session = SessionId::new(SESSION.to_string());
+        let model: OpencodeModel = "a/b".parse().unwrap();
+        let ask = verify_session_body(&session, Path::new("/tmp/w"), &model, true);
+        let plain = verify_session_body(&session, Path::new("/tmp/w"), &model, false);
         assert_eq!(ask["permissions"], verify_session_permissions());
         assert_ne!(plain["permissions"], ask["permissions"]);
         assert_eq!(ask["id"], SESSION);

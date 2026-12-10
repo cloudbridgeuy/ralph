@@ -97,7 +97,7 @@ model = "gpt-5.6-luna"
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `harness` | string | `"claude"` | Harness of scheduled workers: `"claude"`, `"codex"`, `"agy"` or `"cursor"`. `"opencode"` is not supported yet: its sessions allow every action |
+| `harness` | string | `"claude"` | Harness of scheduled workers: `"claude"`, `"codex"`, `"agy"`, `"cursor"` or `"opencode"` (partial: its session asks before outside-worktree paths, guarded commands, subagents and mcptools, and a scheduled worker refuses each ask) |
 | `model` | string | unset | Model of scheduled workers. Unset uses the `[<harness>] model` setting, then the harness default |
 
 Settings merge per key between the global and the store config. If a store changes only `harness`, a global `model` still applies. ralph reads them when a task is due, so a change needs no restart. A harness that is not supported yet, or a config that does not load, stops the start: you get an alert with the reason, and the schedule is removed, also for a repeating task. `ralph config check` reports the same problems before that.

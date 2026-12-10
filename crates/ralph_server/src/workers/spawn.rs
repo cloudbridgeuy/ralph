@@ -14,15 +14,15 @@ use crate::worker_changes::WorkerChanges;
 use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
 use ralph_core::worker::{
     branch_name, close_clear_paths, encode_spawn_record, exclude_lines, fetch_env,
-    fetch_origin_args, fetch_ssh_command, fetch_timeout_text, opencode_config, require_unattended,
+    fetch_origin_args, fetch_ssh_command, fetch_timeout_text, opencode_config,
     resolve_claude_model, resolve_codex_warning, resolve_cursor_model, resolve_opencode_model,
     resolve_ticket, rollback_plan, rollback_report, spawn_base_sha, spawn_event, spawn_handoff,
     spawn_handoff_timeout, spawn_record_path, with_start_warning, worker_config_path,
     worker_mcp_args, worktree_add_args, wt_switch_args, Handoff, HandoffFiles, HarnessId,
-    OpencodeSpawn, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord, SpawnRequest, SpawnTarget,
-    TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId, WorkerMarkers, WorktreeBase,
-    WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND, CODEX_COMMAND,
-    CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS, HANDOFF_POLL, INBOX_DIR,
+    OpencodeModel, OpencodeSpawn, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord, SpawnRequest,
+    SpawnTarget, TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId, WorkerMarkers,
+    WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND,
+    CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS, HANDOFF_POLL, INBOX_DIR,
     OPENCODE_CONFIG_FILE,
 };
 use std::fs;
@@ -60,9 +60,6 @@ impl Workers {
             phase,
             target: request,
         } = *args;
-        if scheduled {
-            require_unattended(harness).map_err(io::Error::other)?;
-        }
         let target = resolve_spawn_target(&request)?;
         let repo = target.repo().to_path_buf();
         let worker = WorkerId::parse(id).map_err(io::Error::other)?;
@@ -275,13 +272,16 @@ impl Workers {
                 ))
             }
             HarnessId::Opencode => {
-                let model =
-                    model.ok_or_else(|| io::Error::other("opencode model was not resolved"))?;
+                let model: OpencodeModel = model
+                    .ok_or_else(|| io::Error::other("opencode model was not resolved"))?
+                    .parse()
+                    .map_err(io::Error::other)?;
                 let worktree_arg = site.map(|site| site.worktree.as_path());
                 let mcp_args = worker_mcp_args(id, &inbox, worktree_arg);
-                let config = opencode_config(model, &self.exe, &mcp_args, &attachments);
+                let config =
+                    opencode_config(&model.to_string(), &self.exe, &mcp_args, &attachments);
                 fs::write(worktree.join(OPENCODE_CONFIG_FILE), config.to_string())?;
-                self.spawn_opencode(launch, model)?;
+                self.spawn_opencode(launch, &model)?;
                 Ok(format!(
                     "{started} It runs headless on the shared opencode server inside ralph chat."
                 ))
@@ -387,7 +387,7 @@ impl Workers {
         Ok(warning)
     }
 
-    fn spawn_opencode(&self, launch: &Launch, model: &str) -> io::Result<()> {
+    fn spawn_opencode(&self, launch: &Launch, model: &OpencodeModel) -> io::Result<()> {
         let id = launch.id;
         let files = HandoffFiles::opencode(&self.store_dir, id);
         let preflight = HandoffFiles::opencode_preflight(&self.store_dir, id);
@@ -398,7 +398,7 @@ impl Workers {
         let request = OpencodeSpawn {
             worktree: launch.worktree.to_path_buf(),
             inbox: self.store_dir.join(INBOX_DIR),
-            model: model.to_string(),
+            model: model.clone(),
             task: launch.task.to_string(),
             at: now_secs(),
             snapshots: launch.site.is_some(),
@@ -698,21 +698,14 @@ mod tests {
     }
 
     #[test]
-    fn a_scheduled_opencode_spawn_is_refused_before_the_repo_is_looked_up() {
-        let (_dir, error) = start_error(HarnessId::Opencode, true);
-        assert_eq!(
-            error,
-            "opencode cannot run scheduled tasks: unattended is not supported yet, its sessions allow every action"
-        );
-    }
-
-    #[test]
-    fn a_cursor_spawn_is_not_refused_as_unattended() {
-        for scheduled in [false, true] {
-            let (dir, error) = start_error(HarnessId::Cursor, scheduled);
-            let missing = dir.path().join("missing");
-            assert!(error.contains(&*missing.to_string_lossy()), "{error}");
-            assert!(!error.contains("unattended"), "{error}");
+    fn cursor_and_opencode_spawns_are_not_refused_as_unattended() {
+        for harness in [HarnessId::Cursor, HarnessId::Opencode] {
+            for scheduled in [false, true] {
+                let (dir, error) = start_error(harness, scheduled);
+                let missing = dir.path().join("missing");
+                assert!(error.contains(&*missing.to_string_lossy()), "{error}");
+                assert!(!error.contains("unattended"), "{error}");
+            }
         }
     }
 

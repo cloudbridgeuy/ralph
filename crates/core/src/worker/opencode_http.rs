@@ -1,6 +1,9 @@
 use super::{BlockedContent, PermissionOption, WorkerEvent};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::fmt;
+use std::path::Path;
+use std::str::FromStr;
 
 mod handoff;
 mod server;
@@ -287,21 +290,79 @@ pub fn turn_result(newest_first: &[SessionMessage], active: bool) -> Option<Turn
     Some(TurnResult { end, text })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionId(String);
+
+impl SessionId {
+    pub fn new(id: String) -> Self {
+        Self(id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct OpencodeModel {
+    provider: String,
+    id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadOpencodeModel(String);
+
+impl fmt::Display for BadOpencodeModel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "model must look like provider/id, got: {}", self.0)
+    }
+}
+
+impl std::error::Error for BadOpencodeModel {}
+
+impl FromStr for OpencodeModel {
+    type Err = BadOpencodeModel;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.split_once('/')
+            .filter(|(provider, id)| !provider.is_empty() && !id.is_empty())
+            .map(|(provider, id)| Self {
+                provider: provider.to_string(),
+                id: id.to_string(),
+            })
+            .ok_or_else(|| BadOpencodeModel(text.to_string()))
+    }
+}
+
+impl TryFrom<String> for OpencodeModel {
+    type Error = BadOpencodeModel;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<OpencodeModel> for String {
+    fn from(model: OpencodeModel) -> Self {
+        model.to_string()
+    }
+}
+
+impl fmt::Display for OpencodeModel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.provider, self.id)
+    }
+}
+
 pub fn create_session_body(
-    session_id: &str,
-    directory: &str,
-    model: &str,
-) -> Result<Value, String> {
-    let (provider, id) = model
-        .split_once('/')
-        .filter(|(provider, id)| !provider.is_empty() && !id.is_empty())
-        .ok_or_else(|| format!("model must look like provider/id, got: {model}"))?;
-    Ok(json!({
-        "id": session_id,
-        "location": { "directory": directory },
-        "model": { "id": id, "providerID": provider },
-        "permissions": session_permissions(),
-    }))
+    session: &SessionId,
+    directory: &Path,
+    model: &OpencodeModel,
+    rules: SessionRules,
+) -> Value {
+    json!({
+        "id": session.0,
+        "location": { "directory": directory.to_string_lossy() },
+        "model": { "id": model.id, "providerID": model.provider },
+        "permissions": session_permissions(rules),
+    })
 }
 
 #[cfg(test)]
@@ -637,25 +698,45 @@ mod tests {
 
     #[test]
     fn create_session_body_splits_model_on_first_slash() {
+        let session = SessionId::new("ses_x".to_string());
+        let model: OpencodeModel = "openai/gpt-6.1-sol".parse().unwrap();
         assert_eq!(
-            create_session_body("ses_x", "/tmp/oc580/w", "openai/gpt-6.1-sol").unwrap(),
+            create_session_body(
+                &session,
+                Path::new("/tmp/oc580/w"),
+                &model,
+                SessionRules::Attended
+            ),
             json!({
                 "id": "ses_x",
-                "permissions": session_permissions(),
+                "permissions": session_permissions(SessionRules::Attended),
                 "location": {"directory": "/tmp/oc580/w"},
                 "model": {"id": "gpt-6.1-sol", "providerID": "openai"}
             })
         );
+        let nested: OpencodeModel = "openrouter/meta/llama".parse().unwrap();
         assert_eq!(
-            create_session_body("ses_x", "/w", "openrouter/meta/llama").unwrap()["model"],
+            create_session_body(&session, Path::new("/w"), &nested, SessionRules::Attended)
+                ["model"],
             json!({"id": "meta/llama", "providerID": "openrouter"})
         );
     }
 
     #[test]
-    fn create_session_body_rejects_bad_models() {
+    fn opencode_model_parses_provider_and_id_on_the_first_slash() {
+        let model: OpencodeModel = "openrouter/meta/llama".parse().unwrap();
+        assert_eq!(model.provider, "openrouter");
+        assert_eq!(model.id, "meta/llama");
+        assert_eq!(model.to_string(), "openrouter/meta/llama");
+    }
+
+    #[test]
+    fn opencode_model_rejects_bad_models() {
         for bad in ["gpt", "/gpt", "openai/", ""] {
-            assert!(create_session_body("ses_x", "/w", bad).is_err(), "{bad}");
+            assert_eq!(
+                bad.parse::<OpencodeModel>().unwrap_err().to_string(),
+                format!("model must look like provider/id, got: {bad}")
+            );
         }
     }
 

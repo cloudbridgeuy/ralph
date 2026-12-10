@@ -1,5 +1,3 @@
-use std::fmt;
-
 use super::{
     interrupt_reply, BlockedContent, HarnessId, InterruptOutcome, PermissionAnswer, TurnEnd,
 };
@@ -71,11 +69,13 @@ impl Capabilities {
         use Feature::*;
         use Support::{Full, Partial};
         match (self.harness, feature) {
-            (harness, Unattended) if unattended_gap(harness).is_some() => Support::None,
             (HarnessId::Agy, Unattended) => Partial("protocol-raised requests only"),
             (HarnessId::Cursor, Unattended) => {
                 Partial("MCP gate matches mcptools by server name; project-level servers untested")
             }
+            (HarnessId::Opencode, Unattended) => Partial(
+                "outside-worktree paths, git push, gh pr, gh api, subagents, mcptools execute/call_tool and the mcptools shell command are refused; shell writes opencode can't parse aren't checked",
+            ),
             (_, Unattended) => Full,
             (HarnessId::Agy, Spawn | Prompt | Close | Model) => Full,
             (HarnessId::Agy, Resume) => Partial("session/load required"),
@@ -137,37 +137,6 @@ pub fn describe(caps: &Capabilities, feature: Feature) -> String {
         Support::Partial(reason) => format!("{prefix}: partial, {reason}"),
         Support::None => format!("{prefix}: not supported"),
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UnattendedRefusal {
-    harness: HarnessId,
-    reason: &'static str,
-}
-
-impl fmt::Display for UnattendedRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} cannot run scheduled tasks: {} is not supported yet, {}",
-            self.harness.as_str(),
-            Feature::Unattended.name(),
-            self.reason
-        )
-    }
-}
-
-impl std::error::Error for UnattendedRefusal {}
-
-fn unattended_gap(harness: HarnessId) -> Option<&'static str> {
-    match harness {
-        HarnessId::Opencode => Some("its sessions allow every action"),
-        HarnessId::Agy | HarnessId::Claude | HarnessId::Codex | HarnessId::Cursor => None,
-    }
-}
-
-pub fn require_unattended(harness: HarnessId) -> Result<(), UnattendedRefusal> {
-    unattended_gap(harness).map_or(Ok(()), |reason| Err(UnattendedRefusal { harness, reason }))
 }
 
 pub fn model_refusal(harness: HarnessId) -> String {
@@ -500,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn the_matrix_and_the_refusal_agree_for_every_harness() {
+    fn unattended_support_names_each_harness_limit() {
         for harness in HarnessId::ALL {
             let expected = match harness {
                 HarnessId::Claude | HarnessId::Codex => Support::Full,
@@ -508,19 +477,16 @@ mod tests {
                 HarnessId::Cursor => Support::Partial(
                     "MCP gate matches mcptools by server name; project-level servers untested",
                 ),
-                HarnessId::Opencode => Support::None,
+                HarnessId::Opencode => Support::Partial(
+                    "outside-worktree paths, git push, gh pr, gh api, subagents, mcptools execute/call_tool and the mcptools shell command are refused; shell writes opencode can't parse aren't checked",
+                ),
             };
-            let support = capabilities(harness).support(Feature::Unattended);
-            assert_eq!(support, expected, "{harness:?}");
-            let refusal = require_unattended(harness).err();
-            assert_eq!(refusal.is_some(), support == Support::None, "{harness:?}");
+            assert_eq!(
+                capabilities(harness).support(Feature::Unattended),
+                expected,
+                "{harness:?}"
+            );
         }
-        assert_eq!(
-            require_unattended(HarnessId::Opencode)
-                .unwrap_err()
-                .to_string(),
-            "opencode cannot run scheduled tasks: unattended is not supported yet, its sessions allow every action"
-        );
     }
 
     #[test]

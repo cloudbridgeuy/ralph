@@ -1,7 +1,11 @@
-use super::{opencode_blocked_content, permission_decision, PermissionAsked, PermissionDecision};
+use super::{
+    opencode_blocked_content, permission_decision, OpencodeModel, PermissionAsked,
+    PermissionDecision,
+};
+use crate::chat::MCPTOOLS_SERVER;
 use crate::worker::{
     close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff, MarkWrite,
-    Notice, QueuedFacts, QueuedOwner, QueuedWorker, Scope,
+    Notice, QueuedFacts, QueuedOwner, QueuedWorker, Scope, GUARDED_COMMANDS, GUARDED_PROGRAMS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -18,12 +22,19 @@ pub const OPENCODE_ANSWER_DIR: &str = "opencode-answer";
 pub const OPENCODE_PROMPT_DIR: &str = "opencode-prompt";
 pub const OPENCODE_INTERRUPT_DIR: &str = "opencode-interrupt";
 pub const OPENCODE_INTERRUPT_RESULT_DIR: &str = "opencode-interrupt-result";
+const MCPTOOLS_ESCAPE_TOOLS: [&str; 2] = ["execute", "call_tool"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionRules {
+    Attended,
+    Unattended,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpencodeSpawn {
     pub worktree: PathBuf,
     pub inbox: PathBuf,
-    pub model: String,
+    pub model: OpencodeModel,
     pub task: String,
     pub at: u64,
     pub snapshots: bool,
@@ -38,6 +49,14 @@ impl OpencodeSpawn {
 
     pub fn render(&self) -> String {
         json!(self).to_string()
+    }
+
+    pub fn session_rules(&self) -> SessionRules {
+        if self.scheduled {
+            SessionRules::Unattended
+        } else {
+            SessionRules::Attended
+        }
     }
 }
 
@@ -124,11 +143,32 @@ pub fn stale_server_group(record: &ServerRecord, server_start_now: Option<&str>)
     (server_start_now == Some(start)).then_some(pid)
 }
 
-pub fn session_permissions() -> Value {
-    json!([
-        { "action": "*", "resource": "*", "effect": "allow" },
-        { "action": "question", "resource": "*", "effect": "deny" },
-    ])
+pub fn session_permissions(rules: SessionRules) -> Value {
+    let mut permissions = vec![rule("*", "*", "allow"), rule("question", "*", "deny")];
+    if rules == SessionRules::Unattended {
+        permissions.extend(unattended_asks());
+    }
+    Value::Array(permissions)
+}
+
+fn rule(action: &str, resource: &str, effect: &str) -> Value {
+    json!({ "action": action, "resource": resource, "effect": effect })
+}
+
+fn unattended_asks() -> impl Iterator<Item = Value> {
+    let commands = GUARDED_COMMANDS.map(|[program, command]| format!("{program} {command} *"));
+    let programs = GUARDED_PROGRAMS.map(|program| format!("{program} *"));
+    let shell = commands
+        .into_iter()
+        .chain(programs)
+        .map(|command| rule("shell", &command, "ask"));
+    let mcptools = MCPTOOLS_ESCAPE_TOOLS.map(|tool| format!("{MCPTOOLS_SERVER}_{tool}"));
+    ["external_directory", "subagent"]
+        .map(String::from)
+        .into_iter()
+        .chain(mcptools)
+        .map(|action| rule(&action, "*", "ask"))
+        .chain(shell)
 }
 
 pub fn permission_reply_path(session_id: &str, request_id: &str) -> String {
@@ -259,7 +299,7 @@ mod tests {
         let request = OpencodeSpawn {
             worktree: PathBuf::from("/w"),
             inbox: PathBuf::from("/i"),
-            model: "github-copilot/claude-haiku-4.5".to_string(),
+            model: "github-copilot/claude-haiku-4.5".parse().unwrap(),
             task: "do \"it\"\nnow".to_string(),
             at: 7,
             snapshots: true,
@@ -270,9 +310,24 @@ mod tests {
     }
 
     #[test]
-    fn spawn_request_without_scheduled_parses_as_unscheduled() {
+    fn spawn_request_round_trip_keeps_the_model_text() {
+        let bare =
+            r#"{"worktree":"/w","inbox":"/i","model":"a/m","task":"t","at":7,"snapshots":false}"#;
+        let rendered = OpencodeSpawn::parse(bare).unwrap().render();
+        assert!(rendered.contains(r#""model":"a/m""#), "{rendered}");
+    }
+
+    #[test]
+    fn a_spawn_request_with_a_bad_model_does_not_parse() {
         let bare =
             r#"{"worktree":"/w","inbox":"/i","model":"m","task":"t","at":7,"snapshots":false}"#;
+        assert_eq!(OpencodeSpawn::parse(bare), None);
+    }
+
+    #[test]
+    fn spawn_request_without_scheduled_parses_as_unscheduled() {
+        let bare =
+            r#"{"worktree":"/w","inbox":"/i","model":"a/m","task":"t","at":7,"snapshots":false}"#;
         let request = OpencodeSpawn::parse(bare).unwrap();
         assert!(!request.scheduled);
         assert!(!request.render().contains("scheduled"));
@@ -405,13 +460,155 @@ mod tests {
 
     #[test]
     fn permissions_allow_everything_then_deny_questions_last() {
-        let rules = session_permissions();
+        let rules = session_permissions(SessionRules::Attended);
         let rules = rules.as_array().unwrap();
         assert_eq!(rules.len(), 2);
         assert_eq!(rules[0]["action"], "*");
         assert_eq!(rules[0]["effect"], "allow");
         assert_eq!(rules[1]["action"], "question");
         assert_eq!(rules[1]["effect"], "deny");
+    }
+
+    fn glob(pattern: &str, text: &str) -> bool {
+        if pattern.strip_suffix(" *") == Some(text) {
+            return true;
+        }
+        let parts: Vec<&str> = pattern.split('*').collect();
+        let [first, middle @ .., last] = parts.as_slice() else {
+            return pattern == text;
+        };
+        let Some(mut rest) = text.strip_prefix(first) else {
+            return false;
+        };
+        for part in middle {
+            let Some(at) = rest.find(part) else {
+                return false;
+            };
+            rest = &rest[at + part.len()..];
+        }
+        rest.ends_with(last)
+    }
+
+    fn effect(rules: SessionRules, action: &str, resource: &str) -> String {
+        let rules = session_permissions(rules);
+        rules
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|rule| {
+                glob(rule["action"].as_str().unwrap(), action)
+                    && glob(rule["resource"].as_str().unwrap(), resource)
+            })
+            .map_or("ask", |rule| rule["effect"].as_str().unwrap())
+            .to_string()
+    }
+
+    #[test]
+    fn unattended_session_asks_before_leaving_the_worktree() {
+        assert_eq!(
+            effect(SessionRules::Unattended, "external_directory", "/tmp/x"),
+            "ask"
+        );
+    }
+
+    #[test]
+    fn unattended_session_asks_before_guarded_commands() {
+        for [program, command] in GUARDED_COMMANDS {
+            let bare = format!("{program} {command}");
+            let full = format!("{program} {command} origin main");
+            assert_eq!(
+                effect(SessionRules::Unattended, "shell", &bare),
+                "ask",
+                "{bare}"
+            );
+            assert_eq!(
+                effect(SessionRules::Unattended, "shell", &full),
+                "ask",
+                "{full}"
+            );
+        }
+    }
+
+    #[test]
+    fn unattended_session_asks_before_the_mcptools_shell_command() {
+        for program in GUARDED_PROGRAMS {
+            let call = format!("{program} linear issue get X");
+            assert_eq!(
+                effect(SessionRules::Unattended, "shell", &call),
+                "ask",
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
+    fn unattended_session_asks_before_a_subagent() {
+        assert_eq!(
+            effect(SessionRules::Unattended, "subagent", "general"),
+            "ask"
+        );
+    }
+
+    #[test]
+    fn unattended_session_asks_before_mcptools_execute_and_call_tool() {
+        for tool in ["execute", "call_tool"] {
+            let action = format!("{MCPTOOLS_SERVER}_{tool}");
+            assert_eq!(
+                effect(SessionRules::Unattended, &action, "*"),
+                "ask",
+                "{action}"
+            );
+        }
+        assert_eq!(
+            effect(SessionRules::Unattended, "servers_execute", "*"),
+            "allow"
+        );
+    }
+
+    #[test]
+    fn unattended_session_still_allows_work_in_the_worktree() {
+        for (action, resource) in [
+            ("edit", "src/lib.rs"),
+            ("read", "src/lib.rs"),
+            ("shell", "cargo test"),
+            ("shell", "git commit -m x"),
+            ("shell", "gh issue view 1"),
+            ("ralph-worker_report", "*"),
+        ] {
+            assert_eq!(
+                effect(SessionRules::Unattended, action, resource),
+                "allow",
+                "{action} {resource}"
+            );
+        }
+        assert_eq!(effect(SessionRules::Unattended, "question", "*"), "deny");
+    }
+
+    #[test]
+    fn attended_session_rules_are_unchanged() {
+        assert_eq!(
+            session_permissions(SessionRules::Attended),
+            json!([
+                { "action": "*", "resource": "*", "effect": "allow" },
+                { "action": "question", "resource": "*", "effect": "deny" },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_scheduled_spawn_gets_unattended_rules() {
+        let mut request = OpencodeSpawn {
+            worktree: PathBuf::from("/w"),
+            inbox: PathBuf::from("/i"),
+            model: "a/m".parse().unwrap(),
+            task: "t".to_string(),
+            at: 7,
+            snapshots: false,
+            scheduled: true,
+        };
+        assert_eq!(request.session_rules(), SessionRules::Unattended);
+        request.scheduled = false;
+        assert_eq!(request.session_rules(), SessionRules::Attended);
     }
 
     fn asked() -> PermissionAsked {
