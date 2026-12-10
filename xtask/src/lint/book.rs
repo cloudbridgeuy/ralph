@@ -28,6 +28,7 @@ const SPEC_GUIDE_LINKS: &[&str] = &[
     "../guide/session.md#startup-recap",
     "../guide/session.md#suggested-reply",
     "../guide/session.md#local-command-records",
+    "../guide/session.md#process-reset",
 ];
 const ONE_HOME: &[(&str, &str)] = &[
     (
@@ -157,6 +158,8 @@ const ONE_HOME: &[(&str, &str)] = &[
     ),
     ("Result: No send-it run", "docs/guide/session.md"),
     ("No model turn starts", "docs/guide/session.md"),
+    ("Compaction stays off", "docs/guide/session.md"),
+    ("No usage means no token trigger", "docs/guide/session.md"),
 ];
 
 fn book_pages(tracked: &[String]) -> Vec<String> {

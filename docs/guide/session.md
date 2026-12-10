@@ -119,9 +119,30 @@ next message.
   `[ralph] <notice>`.
 - These entries are never tagged as decisions.
 
+## Process reset
+
+One `claude` process serves many turns. After a turn, ralph drops it, and the next turn
+starts a fresh one from the stored chat memory, when one of these holds:
+
+- The turns on this process reach `[chat] reset_turns`.
+- The context tokens of the last assistant message reach `[chat] reset_tokens`.
+  No usage means no token trigger.
+- claude reports that its context is full. That turn counts as failed: a warning, no reply
+  stored, and the turn's usage row is still written.
+
+The keys and their defaults are in
+[Configuration: `[chat]`](../configuration.md#chat---persistent-chat). The status bar shows
+the turn and context counts and marks the first turn after a reset; see
+[Status bar: process cell](../status-bar.md#process-cell).
+
+Compaction stays off. A restart waits up to 10 seconds for a running nap, with a spinner,
+and then loads the memory. A nap that has not started yet when the restart loads is not
+waited for: its nodes show as pending.
+
 ## See also
 
 - [CLI reference](../cli-reference.md)
+- [Status bar: process cell](../status-bar.md#process-cell)
 - [Keys at the prompt](../keys.md#keys-at-the-prompt)
 - [Waiting](waiting.md)
 - [Threads: what the model sees](threads.md#what-the-model-sees)

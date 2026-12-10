@@ -583,13 +583,12 @@ undecided: 0
 
 ## Process reset
 
-The persistent `claude` process is dropped, and the next turn respawns it from the store through `Turn::launch`, when `reset_reason` (`crates/core/src/chat.rs`) returns a reason (`turns` or `tokens`) rather than none after a turn:
+User manual: [Chat session: process reset](../guide/session.md#process-reset).
 
-- Turns on this process reach `[chat] reset_turns` (default 30).
-- The last assistant message's `context_tokens` reach `[chat] reset_tokens` (default 140000). No usage means no token trigger.
-- The `result` event has `terminal_reason` `blocking_limit` (claude's context is full). Only the structured field counts, never the text `Prompt is too long`. The turn counts as failed: warning, `Unanswered`, no reply stored, session dropped. The usage record is still written.
-
-Compaction stays off. A respawn waits for a running nap (`load_after_nap`: shared `NAP` try-lock polled every 100 ms for at most `NAP_WAIT_LIMIT` = 10 s, spinner while it blocks) and then loads under the shared `LOCK`; no lock is held while claude runs. A nap that is spawned but has not yet taken `NAP` when the respawn loads is not waited for: the respawn reads the committed tree and shows the nodes as pending.
+- After a turn, `reset_reason` (`crates/core/src/chat.rs`) returns a reason (`turns` or `tokens`) or none; on a reason the next turn respawns through `Turn::launch`.
+- The token trigger reads the last assistant message's `context_tokens`.
+- A full context is the `result` event's `terminal_reason` `blocking_limit`. Only the structured field counts, never the text `Prompt is too long`. The turn ends `Unanswered` and the session is dropped.
+- The nap wait is `load_after_nap`: shared `NAP` try-lock polled every 100 ms for at most `NAP_WAIT_LIMIT` = 10 s, then the load runs under the shared `LOCK`; no lock is held while claude runs. The respawn reads the committed tree.
 
 ## Turn snapshots
 
