@@ -1,7 +1,8 @@
 use crate::cli::HookBridgeArgs;
 use ralph_core::chat_socket::encode_line;
 use ralph_core::worker::{
-    bridge_ask, hook_output, parse_hook_input, read_outcome, BridgeAsk, HookOutcome, BRIDGE_TIMEOUT,
+    bridge_ask, cursor_pre_tool, hook_output, parse_hook_input, read_outcome, BridgeAsk, HookEvent,
+    HookOutcome, BRIDGE_TIMEOUT,
 };
 use ralph_server::hook_bridge::LINE_LIMIT_BYTES;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -20,7 +21,12 @@ pub fn execute_hook_bridge(args: HookBridgeArgs) -> Result<(), Box<dyn std::erro
         Ok(_) => match parse_hook_input(&stdin) {
             Ok(input) => {
                 let event = input.hook_event_name;
-                (ask_bridge(&args.socket, &bridge_ask(input)), Some(event))
+                let outcome = if event == HookEvent::PreToolUse {
+                    cursor_pre_tool(&input)
+                } else {
+                    ask_bridge(&args.socket, &bridge_ask(input))
+                };
+                (outcome, Some(event))
             }
             Err(e) => (HookOutcome::BadInput(e), None),
         },

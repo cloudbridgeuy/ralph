@@ -14,6 +14,7 @@ use crate::worker_changes::WorkerChanges;
 use crate::worker_events::{apply_effect, push_event, Events};
 use crate::worker_mcp::Inbox;
 use crate::worker_shell::spawn_in_shell;
+use crate::workers::contained_write_paths;
 use crate::workers::headless::Heartbeat;
 use ralph_core::snapshot::WorkerSite;
 use ralph_core::worker::WorkerId;
@@ -156,6 +157,7 @@ struct Run {
     model: String,
     session: PathBuf,
     record: SessionRecord,
+    scratch: Option<PathBuf>,
 }
 
 struct Shared {
@@ -349,12 +351,16 @@ impl Shared {
             workspace: &self.run.worktree,
             model: &self.run.model,
             resume: chat.as_deref(),
+            sandbox: self.run.scratch.is_some(),
         });
         let mut command = Command::new(CURSOR_AGENT.command);
         command
             .args(args)
             .current_dir(&self.run.worktree)
             .envs([inbox_env(&self.run.store)]);
+        if let Some(scratch) = &self.run.scratch {
+            command.env("TMPDIR", scratch);
+        }
         let (mut child, mut stdin, stdout, stderr) = spawn_in_shell(command).map_err(|e| {
             *locked(&self.proc) = on_release();
             format!("could not start `{} -p`: {e}", CURSOR_AGENT.command)
@@ -475,8 +481,18 @@ impl PrintWorker {
             );
         }
         let events = Events::default();
+        let contained = request
+            .scheduled
+            .then(|| contained_write_paths(&request.worktree))
+            .transpose()?;
         let hooks = match mode {
-            PermissionMode::Ask => Some(PrintHooks::start(id, request, &store, &events)?),
+            PermissionMode::Ask => Some(PrintHooks::start(
+                id,
+                request,
+                &store,
+                &events,
+                contained.as_ref(),
+            )?),
             PermissionMode::Yolo => None,
         };
         let agent_pid = AgentPidFile::new(&store, id);
@@ -507,6 +523,7 @@ impl PrintWorker {
                 worktree: request.worktree.clone(),
                 model: print_model(request.model.as_deref()).to_string(),
                 session: files.session.clone(),
+                scratch: contained.map(|paths| paths.scratch),
                 record: SessionRecord {
                     session_id: String::new(),
                     cwd: request.worktree.clone(),

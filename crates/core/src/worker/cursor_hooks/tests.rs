@@ -370,14 +370,86 @@ fn an_mcp_ask_is_an_mcp_permission_request() {
 }
 
 #[test]
-fn a_scheduled_worker_also_hooks_mcp_calls() {
+fn scheduled_cursor_hooks_include_pre_tool_use() {
     assert_eq!(
         parsed(&add_bridge_hook(None, &ours(), true)),
         json!({"version": 1, "hooks": {
             "beforeShellExecution": [entry()],
-            "beforeMCPExecution": [entry()]
+            "beforeMCPExecution": [entry()],
+            "preToolUse": [entry()]
         }})
     );
+}
+
+fn pre_tool(tool: &str, file_path: &str) -> HookInput {
+    parse_hook_input(
+        &json!({
+            "hook_event_name": "preToolUse",
+            "tool_name": tool,
+            "tool_input": {"file_path": file_path},
+            "cwd": "",
+            "workspace_roots": ["/r/w"],
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+fn allowed() -> HookOutcome {
+    HookOutcome::Answered(ALLOW_ONCE.to_string())
+}
+
+#[test]
+fn cursor_file_write_outside_worktree_is_refused() {
+    for path in ["/etc/hosts", "/r/w/../x", "/r/w2/a.rs", "../x"] {
+        for tool in FILE_WRITE_TOOLS {
+            assert_eq!(
+                cursor_pre_tool(&pre_tool(tool, path)),
+                HookOutcome::RefusedUnattended,
+                "{tool} {path}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cursor_file_write_inside_worktree_is_allowed() {
+    for path in ["/r/w/src/a.rs", "src/a.rs"] {
+        assert_eq!(
+            cursor_pre_tool(&pre_tool("Write", path)),
+            allowed(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn cursor_write_to_its_own_config_is_refused() {
+    for path in [".cursor/hooks.json", "/r/w/.cursor/sandbox.json"] {
+        assert_eq!(
+            cursor_pre_tool(&pre_tool("Write", path)),
+            HookOutcome::RefusedUnattended,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn cursor_reads_and_other_tools_are_allowed_anywhere() {
+    for tool in ["Read", "Grep", "List", "Shell", "MCP:execute"] {
+        assert_eq!(
+            cursor_pre_tool(&pre_tool(tool, "/etc/hosts")),
+            allowed(),
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn a_write_without_workspace_roots_is_refused() {
+    let mut input = pre_tool("Write", "/r/w/a.rs");
+    input.workspace_roots.clear();
+    assert_eq!(cursor_pre_tool(&input), HookOutcome::RefusedUnattended);
 }
 
 #[test]
@@ -393,6 +465,8 @@ fn a_denied_mcp_call_says_mcp_call() {
         Some(HookEvent::BeforeMcpExecution),
     );
     assert!(shown.contains("ralph denied this MCP call"), "{shown}");
+    let tool = hook_output(&HookOutcome::RefusedUnattended, Some(HookEvent::PreToolUse));
+    assert!(tool.contains("ralph denied this tool call"), "{tool}");
     let unread = hook_output(&HookOutcome::BadInput("x".into()), None);
     assert!(unread.contains("ralph denied this hook call"), "{unread}");
 }

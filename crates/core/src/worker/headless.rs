@@ -71,7 +71,7 @@ impl Capabilities {
         match (self.harness, feature) {
             (HarnessId::Agy, Unattended) => Partial("protocol-raised requests only"),
             (HarnessId::Cursor, Unattended) => Partial(
-                "shell runs unless git push, gh pr, gh api or mcptools; file edits and writes outside the worktree are not checked; MCP gate matches mcptools by server name, project-level servers untested",
+                "shell runs in cursor's sandbox unless git push, gh pr, gh api or mcptools; Write and Delete outside the worktree or into .cursor are refused; sandbox under --force not live-verified; MCP gate matches mcptools by server name, project-level servers untested",
             ),
             (HarnessId::Opencode, Unattended) => Partial(
                 "outside-worktree paths, git push, gh pr, gh api, subagents, mcptools execute/call_tool and the mcptools shell command are refused; shell writes opencode can't parse aren't checked",
@@ -366,7 +366,7 @@ mod tests {
         "same cwd is kept; a changed [claude] config_dir makes --resume miss the transcript";
     const CODEX_UNATTENDED: &str = "workspace-write sandbox on the worktree and the git paths a commit needs, /tmp and TMPDIR excluded; app-server enforcement not live-verified; approval requests are refused";
     const CODEX_YOLO: &str = "accepts commands, file changes and MCP tool calls that offer accept; grants and other elicitations wait";
-    const CURSOR_UNATTENDED: &str = "shell runs unless git push, gh pr, gh api or mcptools; file edits and writes outside the worktree are not checked; MCP gate matches mcptools by server name, project-level servers untested";
+    const CURSOR_UNATTENDED: &str = "shell runs in cursor's sandbox unless git push, gh pr, gh api or mcptools; Write and Delete outside the worktree or into .cursor are refused; sandbox under --force not live-verified; MCP gate matches mcptools by server name, project-level servers untested";
 
     #[test]
     fn codex_cells_match_the_probed_matrix() {

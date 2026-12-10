@@ -1,5 +1,6 @@
 use super::{
-    shell_quote, BlockedContent, PermissionOption, Unattended, ALLOW_ONCE, UNATTENDED_REFUSAL,
+    inside, shell_quote, BlockedContent, PermissionOption, Unattended, ALLOW_ONCE,
+    UNATTENDED_REFUSAL,
 };
 use crate::chat_socket::{runtime_dir_name, StoreKey};
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,9 @@ use std::time::Duration;
 
 const SHELL_EVENT: &str = "beforeShellExecution";
 const MCP_EVENT: &str = "beforeMCPExecution";
+const PRE_TOOL_EVENT: &str = "preToolUse";
+const FILE_WRITE_TOOLS: [&str; 2] = ["Write", "Delete"];
+const CURSOR_DIR: &str = ".cursor";
 const BRIDGE_ARGS: &str = " hook-bridge --socket ";
 const DENY: &str = "deny";
 pub const BRIDGE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -24,6 +28,8 @@ pub enum HookEvent {
     BeforeShellExecution,
     #[serde(rename = "beforeMCPExecution")]
     BeforeMcpExecution,
+    #[serde(rename = "preToolUse")]
+    PreToolUse,
 }
 
 impl HookEvent {
@@ -31,6 +37,7 @@ impl HookEvent {
         match event {
             Some(Self::BeforeShellExecution) => "shell command",
             Some(Self::BeforeMcpExecution) => "MCP call",
+            Some(Self::PreToolUse) => "tool call",
             None => "hook call",
         }
     }
@@ -43,6 +50,8 @@ pub struct HookInput {
     pub command: String,
     #[serde(default)]
     pub tool_name: String,
+    #[serde(default)]
+    pub tool_input: Value,
     #[serde(default)]
     pub mcp_server_name: String,
     #[serde(default)]
@@ -89,7 +98,7 @@ fn without_bridge(entries: &Value) -> Vec<Value> {
 
 fn bridge_events(scheduled: bool) -> &'static [&'static str] {
     if scheduled {
-        &[SHELL_EVENT, MCP_EVENT]
+        &[SHELL_EVENT, MCP_EVENT, PRE_TOOL_EVENT]
     } else {
         &[SHELL_EVENT]
     }
@@ -149,13 +158,31 @@ pub fn parse_hook_input(text: &str) -> Result<HookInput, String> {
         serde_json::from_str(text).map_err(|e| format!("unreadable cursor hook input: {e}"))?;
     let missing = match input.hook_event_name {
         HookEvent::BeforeShellExecution => input.command.is_empty().then_some("command"),
-        HookEvent::BeforeMcpExecution => input.tool_name.is_empty().then_some("tool_name"),
+        HookEvent::BeforeMcpExecution | HookEvent::PreToolUse => {
+            input.tool_name.is_empty().then_some("tool_name")
+        }
     };
     missing.map_or(Ok(input), |field| {
         Err(format!(
             "unreadable cursor hook input: missing field `{field}`"
         ))
     })
+}
+
+pub fn cursor_pre_tool(input: &HookInput) -> HookOutcome {
+    if !FILE_WRITE_TOOLS.contains(&input.tool_name.as_str()) {
+        return HookOutcome::Answered(ALLOW_ONCE.to_string());
+    }
+    let path = input.tool_input["file_path"].as_str().unwrap_or_default();
+    let contained = input.workspace_roots.first().is_some_and(|root| {
+        let target = root.join(&input.cwd).join(path);
+        inside(&target, root) && !inside(&target, &root.join(CURSOR_DIR))
+    });
+    if contained {
+        HookOutcome::Answered(ALLOW_ONCE.to_string())
+    } else {
+        HookOutcome::RefusedUnattended
+    }
 }
 
 pub fn bridge_ask(input: HookInput) -> BridgeAsk {

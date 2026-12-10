@@ -1,9 +1,10 @@
 use super::{Sandbox, SandboxMode};
 use crate::chat::mcptools_ask_settings;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub const SCRATCH_DIR: &str = "ralph-tmp";
+pub const CURSOR_SANDBOX_FILE: &str = ".cursor/sandbox.json";
 const SHARED_GIT_PATHS: [&str; 4] = ["objects", "refs", "logs", "packed-refs"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +63,23 @@ pub fn claude_contained_settings(paths: &WritePaths, attachments: &Path) -> Valu
         "filesystem": { "allowWrite": paths.git, "denyWrite": [attachments] },
     });
     settings
+}
+
+pub fn inside(path: &Path, root: &Path) -> bool {
+    path.is_absolute()
+        && !path
+            .components()
+            .any(|component| component == Component::ParentDir)
+        && path.starts_with(root)
+}
+
+pub fn cursor_sandbox_policy(paths: &WritePaths) -> String {
+    json!({
+        "type": "workspace_readwrite",
+        "additionalReadwritePaths": paths.git,
+        "disableTmpWrite": true,
+    })
+    .to_string()
 }
 
 #[cfg(test)]
@@ -163,6 +181,30 @@ mod tests {
         assert_eq!(
             claude_settings()["permissions"]["ask"],
             mcptools_ask_settings()["permissions"]["ask"]
+        );
+    }
+
+    #[test]
+    fn inside_rejects_dotdot_and_sibling_prefix() {
+        let root = Path::new("/r/w");
+        assert!(inside(Path::new("/r/w/src/a.rs"), root));
+        assert!(inside(root, root));
+        assert!(!inside(Path::new("/r/w/../x"), root));
+        assert!(!inside(Path::new("/r/w2/a.rs"), root));
+        assert!(!inside(Path::new("/etc/hosts"), root));
+        assert!(!inside(Path::new("src/a.rs"), root));
+    }
+
+    #[test]
+    fn cursor_sandbox_policy_grants_only_git_paths_and_no_tmp() {
+        let policy: Value = serde_json::from_str(&cursor_sandbox_policy(&paths())).unwrap();
+        assert_eq!(
+            policy,
+            json!({
+                "type": "workspace_readwrite",
+                "additionalReadwritePaths": paths().git,
+                "disableTmpWrite": true,
+            })
         );
     }
 }

@@ -46,6 +46,7 @@ fn options(resume: Option<&str>) -> PrintArgs<'_> {
         workspace: Path::new("/tmp/work"),
         model: VARIANT,
         resume,
+        sandbox: false,
     }
 }
 
@@ -145,6 +146,19 @@ fn argv_first_turn_has_no_resume() {
             "--force"
         ]
     );
+}
+
+#[test]
+fn scheduled_cursor_print_args_enable_sandbox() {
+    let args = print_args(&PrintArgs {
+        sandbox: true,
+        ..options(None)
+    });
+    assert!(
+        args.windows(2).any(|pair| pair == ["--sandbox", "enabled"]),
+        "{args:?}"
+    );
+    assert_eq!(args.last().map(String::as_str), Some("--force"));
 }
 
 #[test]
@@ -256,6 +270,7 @@ fn the_first_turn_has_no_resume_and_later_turns_resume_the_chat() {
             workspace: Path::new("/w"),
             model: "m",
             resume,
+            sandbox: false,
         })
     };
     assert!(!args(None).contains(&"--resume".to_string()));
