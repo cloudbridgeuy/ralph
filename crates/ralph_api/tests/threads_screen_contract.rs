@@ -5,6 +5,8 @@ mod common;
 use common::{Host, Reply, TestServer};
 
 const APP_JS: &str = include_str!("../assets/app.js");
+const MEMORY_TREE_JS: &str = include_str!("../assets/memory-tree.js");
+const MEMORY_JS: &str = include_str!("../assets/memory.js");
 const THREADS_JS: &str = include_str!("../assets/threads.js");
 const THREADS_CSS: &str = include_str!("../assets/css/threads.css");
 
@@ -33,11 +35,18 @@ fn function_body<'a>(body: &'a str, head: &str) -> &'a str {
 #[test]
 fn the_threads_script_is_joined_into_the_single_app_js() {
     let body = script();
-    assert_eq!(body, format!("{THREADS_JS}{APP_JS}"));
+    assert_eq!(
+        body,
+        format!("{THREADS_JS}{MEMORY_TREE_JS}{MEMORY_JS}{APP_JS}")
+    );
     assert_eq!(body.matches("async function showThreads(").count(), 1);
     assert_eq!(body.matches("\nasync function show(").count(), 1);
     let server = TestServer::start();
     assert_eq!(get(&server, "/threads.js").status, 404);
+    assert_eq!(get(&server, "/memory-tree.js").status, 404);
+    assert_eq!(get(&server, "/assets/memory-tree.js").status, 404);
+    assert_eq!(get(&server, "/memory.js").status, 404);
+    assert_eq!(get(&server, "/assets/memory.js").status, 404);
     assert_eq!(get(&server, "/assets/threads.js").status, 404);
 }
 
@@ -47,6 +56,10 @@ fn the_threads_script_opens_in_strict_mode_and_declares_functions_before_app_js_
     assert!(THREADS_JS.ends_with("\n"));
     assert!(APP_JS.trim_end().ends_with("show();"));
     assert!(!THREADS_JS.contains("show();"));
+    assert!(!MEMORY_JS.contains("show();"));
+    assert!(!MEMORY_TREE_JS.contains("show();"));
+    assert!(MEMORY_TREE_JS.ends_with('\n'));
+    assert!(MEMORY_JS.ends_with('\n'));
 }
 
 #[test]
@@ -434,6 +447,8 @@ fn the_loading_text_and_the_error_strings_use_the_ellipsis_escape() {
 fn the_threads_screen_script_stays_under_1000_lines() {
     assert!(THREADS_JS.lines().count() < 1000);
     assert!(APP_JS.lines().count() < 1000);
+    assert!(MEMORY_JS.lines().count() < 1000);
+    assert!(MEMORY_TREE_JS.lines().count() < 1000);
     assert!(THREADS_CSS.lines().count() < 1000);
 }
 
@@ -510,14 +525,15 @@ fn the_chips_reuse_the_command_chip_look() {
 
 #[test]
 fn every_script_built_column_header_carries_scope_col() {
-    let mut heads = 0;
-    for (name, source) in [("app.js", APP_JS), ("threads.js", THREADS_JS)] {
-        for line in source.lines().filter(|line| line.contains("el(\"th\"")) {
-            heads += 1;
-            assert!(line.contains("scope: \"col\""), "{name}: {line}");
-        }
+    let source = script();
+    let heads: Vec<_> = source
+        .lines()
+        .filter(|line| line.contains("el(\"th\""))
+        .collect();
+    assert_eq!(heads.len(), 3);
+    for header in heads {
+        assert!(header.contains("scope: \"col\""), "{header}");
     }
-    assert_eq!(heads, 3);
 }
 
 #[test]
@@ -531,4 +547,13 @@ fn the_skip_link_handler_is_registered_once_by_the_shell_script() {
     );
     assert!(!THREADS_JS.contains("onSkip"));
     assert_eq!(script().matches("function onSkip(").count(), 1);
+}
+
+#[test]
+fn memory_tree_owns_navigation_and_row_construction() {
+    let served = script();
+    for function in ["function navTarget(", "function treeItem("] {
+        assert_eq!(MEMORY_TREE_JS.matches(function).count(), 1, "{function}");
+        assert_eq!(served.matches(function).count(), 1, "{function}");
+    }
 }

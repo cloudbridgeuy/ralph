@@ -4,8 +4,7 @@ mod common;
 
 use common::{Host, Reply, TestServer};
 
-const APP_JS: &str = include_str!("../assets/app.js");
-const THREADS_JS: &str = include_str!("../assets/threads.js");
+const MEMORY_JS: &str = include_str!("../assets/memory.js");
 
 const CSP: &str = "default-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -352,17 +351,65 @@ fn function_body<'a>(body: &'a str, head: &str) -> &'a str {
 }
 
 #[test]
-fn the_thread_select_is_replaced_by_tabs() {
+fn main_owns_named_thread_links() {
     let body = script();
-    assert!(!body.contains("threadSelect"));
-    assert!(!body.contains("\"select\""));
-    assert!(!body.contains("\"option\""));
-    let tabs = function_body(&body, "function threadTabs(");
-    assert!(tabs.contains(r#"el("nav", null, { class: "tabs", "aria-label": "threads" })"#));
-    assert!(tabs.contains(r#""aria-current": "page""#));
-    assert!(tabs.contains("pill(note)"));
-    assert!(tabs.contains("meta.parked"));
-    assert!(tabs.contains("meta.merged"));
+    let sidebar = function_body(&body, "function threadSidebar(");
+    assert!(
+        sidebar.contains(r#"el("nav", null, { class: "thread-rail", "aria-label": "Threads" })"#)
+    );
+    assert!(sidebar.contains(r#"threadLink("main", current)"#));
+    assert!(sidebar.contains(r#"append(root, "#));
+    let link = function_body(&body, "function threadLink(");
+    assert!(link.contains("buildHash({ thread: name })"));
+    assert!(link.contains(r#""aria-current": "page""#));
+    assert!(link.contains("pill(note)"));
+}
+
+#[test]
+fn merged_threads_use_a_counted_native_disclosure() {
+    let js = script();
+    let nav = function_body(&js, "function threadSidebar(");
+    assert!(nav.contains("sidebarRows(threads, current)"));
+    assert!(nav.contains("if (merged.length) {"));
+    assert!(nav.contains(r#"el("details")"#));
+    assert!(nav.contains(r#"el("summary", "Merged (" + merged.length + ")")"#));
+    assert!(nav.contains("disclosure.open = open;"));
+    assert!(nav.contains("threadList(merged, current)"));
+    let list = function_body(&js, "function threadList(");
+    assert!(list.contains(r#"thread.merged ? "merged" : thread.parked ? "parked" : """#));
+    assert!(list.contains("threadLink(thread.name, current, note)"));
+}
+
+#[test]
+fn rail_precedes_stats_and_empty_or_split() {
+    let js = script();
+    let draw = function_body(&js, "function drawMemory(");
+    let columns = draw
+        .find("threadSidebar(data.threads, hashState.thread), content")
+        .unwrap();
+    let stats = draw.find("append(content, el(\"p\", statLine(").unwrap();
+    let empty = draw.find("append(content, emptyState(").unwrap();
+    let split = draw
+        .find("append(content, append(el(\"div\", null, { class: \"split\" }")
+        .unwrap();
+    assert!(columns < stats && stats < empty && empty < split);
+}
+
+#[test]
+fn rail_focus_survives_redraw_without_stealing_focus() {
+    let js = script();
+    let mark = function_body(&js, "function markCurrentScreen(");
+    assert!(mark.contains(r#"querySelectorAll(".nav a")"#));
+    let show = function_body(&js, "async function show(");
+    let capture = show.find(r#"closest(".thread-rail a")"#).unwrap();
+    let clear = show.find("main.replaceChildren();").unwrap();
+    let draw = show.find("drawMemory(main, state, data)").unwrap();
+    let restore = show
+        .find(r#"main.querySelector('.thread-rail a[aria-current="page"]')"#)
+        .unwrap();
+    assert!(capture < clear && clear < draw && draw < restore);
+    assert!(show.contains("document.activeElement === document.body"));
+    assert!(show.contains("again.focus()"));
 }
 
 #[test]
@@ -389,7 +436,7 @@ fn the_screen_is_a_tree_beside_a_detail_pane() {
     assert!(body.contains("history.replaceState(null, \"\", buildHash("));
     let select = function_body(&body, "async function selectNode(");
     assert_eq!(select.matches("history.replaceState").count(), 1);
-    assert_eq!(APP_JS.matches("history.replaceState").count(), 1);
+    assert_eq!(MEMORY_JS.matches("history.replaceState").count(), 1);
 }
 
 #[test]
@@ -668,13 +715,10 @@ fn th_calls_are_found_whole_even_when_nested_or_reformatted() {
 
 #[test]
 fn every_script_built_th_scopes_its_column() {
-    for (name, source) in [("app.js", APP_JS), ("threads.js", THREADS_JS)] {
-        let calls = th_calls(source);
-        assert!(!calls.is_empty(), "{name} builds no th");
-        for call in calls {
-            assert!(has_col_scope(&call), "{name} th lacks scope col: {call}");
-        }
+    let source = script();
+    let calls = th_calls(&source);
+    assert_eq!(calls.len(), 3);
+    for call in calls {
+        assert!(has_col_scope(&call), "header lacks column scope: {call}");
     }
-    assert_eq!(th_calls(APP_JS).len(), 2);
-    assert_eq!(th_calls(THREADS_JS).len(), 1);
 }

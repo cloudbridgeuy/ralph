@@ -215,7 +215,7 @@ fn the_skip_link_shows_on_focus_and_is_handled_without_a_hash_change() {
     let body = &js[start..start + js[start..].find("\n}\n").unwrap()];
     assert!(body.contains("event.target.closest(\".skip\")"));
     assert!(body.contains("event.preventDefault();"));
-    assert!(body.contains("focusTarget(document.getElementById(\"main\"));"));
+    assert!(body.contains(r#"focusTarget(document.querySelector(".memory-content") || document.getElementById("main"))"#));
     assert!(js.contains("document.addEventListener(\"click\", onSkip);"));
 }
 
