@@ -40,7 +40,7 @@ ralph thread <ls|drop <NAME>|merge <NAME> [--view]|park <NAME>|revive <NAME>|pul
 - `crates/core/src/status_segments/`: status line types (`mod.rs`), segment building and priorities (`build.rs`), and the pure width layout (`layout.rs`).
 - `crates/ralph/src/status_theme.rs`: `[theme.status]` keys, defaults and validation.
 - `crates/ralph/src/chat/statusbar.rs`: paints the laid-out segments with the `[theme.status]` colors.
-- `crates/core/src/chat_help.rs`: `/help` text, the `Command` table that `route_input` matches, the key tables and the status bar legend.
+- `crates/core/src/chat_help.rs`: `/help` text, the `Command` table that `route_input` matches, the key tables and the status bar legend. `crates/core/src/chat_help/pages.rs` renders them as [keys.md](../keys.md) and [status-bar.md](../status-bar.md).
 - `crates/core/src/watch_command.rs`: `/watch` argument parsing, watch ids, time-left and list formatting.
 - `crates/core/src/schedule_command.rs`: `/schedule` argument parsing, cancel plan and list formatting.
 - `crates/core/src/schedule_worker.rs`: scheduled worker tick plan (cap, deadline, report and restart decisions), chat report texts. `crates/core/src/schedule_resume.rs`: the lost turn of a restored scheduled run (message, send or fail step, open-run check). `crates/core/src/worker/scheduled.rs` and `worker/guard.rs`: the scheduled prompt, base and no-push guard plan. `crates/core/src/worker/value.rs`: `WorkerId`, `WorkerIdError`, `WorkerState` and `Worker`, which schedule restore reads.

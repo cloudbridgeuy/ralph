@@ -1,6 +1,6 @@
 use super::{overview_text, Brief, Entry, Group, DIRECT, TOPIC_NAMES};
 
-const INTRO: &str =
+pub(super) const INTRO: &str =
     "Generated from the `/help` table by `cargo xtask docs`. Edit the table, not this page.";
 
 const SCREEN_WIDTH: usize = 80;

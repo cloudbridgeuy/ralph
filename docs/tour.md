@@ -166,7 +166,7 @@ colors under `[theme.status]`.
 /help status
 ```
 
-See also: [Configuration](configuration.md).
+See also: [Status bar](status-bar.md), [Configuration](configuration.md).
 
 ## Chat input
 
@@ -178,7 +178,7 @@ shell cells and skills. Vi mode is opt-in with `[chat] edit_mode = "vi"`.
 /help cells
 ```
 
-See also: [Configuration](configuration.md).
+See also: [Keys](keys.md), [Configuration](configuration.md).
 
 ## Rich terminal output
 

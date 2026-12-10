@@ -64,3 +64,54 @@ fn help_keys_names_the_keys_that_leave_a_hold() {
         "{text}"
     );
 }
+
+const KEYS_PAGE: &str = include_str!("../../../../docs/keys.md");
+const STATUS_BAR_PAGE: &str = include_str!("../../../../docs/status-bar.md");
+const SUMMARY: &str = include_str!("../../../../docs/SUMMARY.md");
+
+fn rows_missing(page: &str, labels: &[&str]) -> Vec<String> {
+    labels
+        .iter()
+        .map(|label| label.replace('<', "\\<"))
+        .filter(|label| !page.contains(&format!("\n| {label} |")))
+        .collect()
+}
+
+#[test]
+fn keys_page_lists_every_key_that_help_keys_shows() {
+    let labels: Vec<&str> = [PROMPT_KEYS, VI_KEYS, TURN_KEYS, QUEUE_KEYS, HOLD_KEYS]
+        .into_iter()
+        .flatten()
+        .map(|key| key.keys)
+        .collect();
+    assert_eq!(rows_missing(KEYS_PAGE, &labels), Vec::<String>::new());
+}
+
+#[test]
+fn status_bar_page_lists_every_field_and_mode_of_help_status() {
+    let labels: Vec<&str> = SEGMENTS
+        .iter()
+        .map(|kind| segment_help(*kind).0)
+        .chain(MODES.iter().map(|mode| mode.label()))
+        .collect();
+    assert_eq!(rows_missing(STATUS_BAR_PAGE, &labels), Vec::<String>::new());
+}
+
+#[test]
+fn summary_lists_the_keys_and_status_bar_pages() {
+    let missing: Vec<&str> = ["(keys.md)", "(status-bar.md)"]
+        .into_iter()
+        .filter(|link| !SUMMARY.contains(link))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn keys_page_matches_the_help_tables() {
+    assert_eq!(KEYS_PAGE, keys_page_text());
+}
+
+#[test]
+fn status_bar_page_matches_the_help_tables() {
+    assert_eq!(STATUS_BAR_PAGE, status_bar_page_text());
+}

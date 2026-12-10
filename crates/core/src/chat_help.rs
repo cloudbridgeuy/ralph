@@ -715,20 +715,28 @@ fn cells_sections(out: &mut String, width: usize) {
     section(out, "Cells", pairs(CELLS), width);
 }
 
-fn keys_sections(out: &mut String, width: usize) {
-    section(out, "Keys at the prompt", keys(PROMPT_KEYS), width);
-    section(
-        out,
-        "Keys with [chat] edit_mode = \"vi\"",
-        keys(VI_KEYS),
-        width,
-    );
-    section(out, "Keys during a turn", keys(TURN_KEYS), width);
-    section(out, "Keys in the queue editor", keys(QUEUE_KEYS), width);
-    section(out, "Keys during /hold", keys(HOLD_KEYS), width);
+const KEY_TABLES: [(&str, &[KeyHelp]); 5] = [
+    ("Keys at the prompt", PROMPT_KEYS),
+    ("Keys with [chat] edit_mode = \"vi\"", VI_KEYS),
+    ("Keys during a turn", TURN_KEYS),
+    ("Keys in the queue editor", QUEUE_KEYS),
+    ("Keys during /hold", HOLD_KEYS),
+];
+
+struct StatusTable {
+    title: &'static str,
+    columns: [&'static str; 2],
+    example: Option<String>,
+    rows: Vec<(String, String)>,
 }
 
-fn status_sections(out: &mut String, width: usize) {
+fn keys_sections(out: &mut String, width: usize) {
+    for (title, table) in KEY_TABLES {
+        section(out, title, keys(table), width);
+    }
+}
+
+fn status_tables() -> [StatusTable; 3] {
     let segments = SEGMENTS
         .iter()
         .map(|kind| {
@@ -736,12 +744,10 @@ fn status_sections(out: &mut String, width: usize) {
             (name.to_string(), text.to_string())
         })
         .collect();
-    section(out, "Status bar, left to right", segments, width);
     let modes = MODES
         .iter()
         .map(|mode| (mode.label().to_string(), mode_help(*mode).to_string()))
         .collect();
-    section(out, "Mode block (first match wins)", modes, width);
     let mut process = process_parts();
     process.extend(RESETS.iter().map(|reason| {
         (
@@ -753,12 +759,36 @@ fn status_sections(out: &mut String, width: usize) {
         .into_iter()
         .next()
         .unwrap_or_default();
-    section(
-        out,
-        &format!("Process cell: {example} (shorter forms drop parts)"),
-        process,
-        width,
-    );
+    [
+        StatusTable {
+            title: "Status bar, left to right",
+            columns: ["Field", "What it shows"],
+            example: None,
+            rows: segments,
+        },
+        StatusTable {
+            title: "Mode block (first match wins)",
+            columns: ["Mode", "When"],
+            example: None,
+            rows: modes,
+        },
+        StatusTable {
+            title: "Process cell",
+            columns: ["Part", "Meaning"],
+            example: Some(example),
+            rows: process,
+        },
+    ]
+}
+
+fn status_sections(out: &mut String, width: usize) {
+    for table in status_tables() {
+        let title = match table.example {
+            Some(example) => format!("{}: {example} (shorter forms drop parts)", table.title),
+            None => table.title.to_string(),
+        };
+        section(out, &title, table.rows, width);
+    }
 }
 
 const TOOL_WIDTH: usize = 1000;
@@ -901,10 +931,12 @@ pub fn help_topic(topic: Option<&str>) -> Result<String, String> {
 }
 
 mod overview;
+mod pages;
 mod reference;
 mod topic;
 
 pub use overview::{overview_text, Brief, Entry, Group};
+pub use pages::{keys_page_text, status_bar_page_text};
 pub use reference::reference_text;
 use topic::section_text;
 pub use topic::{local_help, topic_names, Section, Topic, TOPIC_NAMES};
