@@ -468,7 +468,7 @@ mod tests {
             .filter(|page| GENERATED_MARKS.iter().any(|mark| read(page).contains(mark)))
             .collect();
         let entries: Vec<&str> = generated.iter().map(|page| summary_entry(page)).collect();
-        assert_eq!(entries.len(), 3, "{entries:?}");
+        assert_eq!(entries.len(), 5, "{entries:?}");
         assert_eq!(
             find_unindexed_docs(&summary, &entries),
             Vec::<String>::new()

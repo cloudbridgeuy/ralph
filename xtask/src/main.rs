@@ -57,7 +57,7 @@ enum Commands {
     /// Derive the web catalogue fixture from a copy of a chat store
     Catalogue(catalogue::CatalogueCommand),
 
-    /// Write the generated slash-command reference page
+    /// Write the generated reference pages
     Docs(docs_page::DocsCommand),
 
     /// Code quality checks and git hooks management

@@ -1,0 +1,190 @@
+use super::*;
+use crate::chat_hold::HoldFilter;
+use crate::chat_process::SessionCost;
+use crate::chat_status::{ScheduleState, Status, WatchState, WorkerActivity, WorkerState};
+use crate::status_queue::QueueCell;
+use crate::status_segments::{segments, Context};
+use crate::workers_view::RowState;
+
+fn every_field_status() -> Status {
+    Status {
+        unread: 2,
+        workers: vec![WorkerState {
+            id: "w1".into(),
+            state: RowState::Live(WorkerActivity::Running),
+        }],
+        watches: vec![WatchState {
+            id: "watch:w1".into(),
+            left: None,
+        }],
+        schedule: vec![ScheduleState {
+            id: "nightly".into(),
+            time: "23:00".into(),
+        }],
+        process: Some(ProcessCell {
+            cost: Some(SessionCost {
+                total: 4.12,
+                delta: Some(0.31),
+                missing: false,
+            }),
+            ..EXAMPLE_PROCESS
+        }),
+        queue: Some(QueueCell {
+            running: true,
+            count: 1,
+            held: false,
+        }),
+        hold: Some(HoldFilter::Any),
+        stage: 1,
+        ..Status::default()
+    }
+}
+
+#[test]
+fn help_status_lists_fields_in_the_order_the_bar_draws_them() {
+    let context = Context {
+        name: "ralph".into(),
+        thread: Some("spike".into()),
+        alias: Some("haiku".into()),
+        resolved: None,
+    };
+    let drawn: Vec<&str> = segments(&every_field_status(), &context)
+        .iter()
+        .map(|segment| segment_help(segment.kind).0)
+        .collect();
+    let listed: Vec<&str> = SEGMENTS.iter().map(|kind| segment_help(*kind).0).collect();
+    assert_eq!(listed, drawn);
+}
+
+#[test]
+fn help_keys_names_the_keys_that_leave_a_hold() {
+    let text = help_topic(Some("keys")).unwrap_or_default();
+    assert!(
+        text.contains("\nKeys during /hold\n  Ctrl-Q, Ctrl-D, Ctrl-C  "),
+        "{text}"
+    );
+}
+
+const KEYS_PAGE: &str = include_str!("../../../../docs/keys.md");
+const STATUS_BAR_PAGE: &str = include_str!("../../../../docs/status-bar.md");
+const SUMMARY: &str = include_str!("../../../../docs/SUMMARY.md");
+const CHAT_SPEC: &str = include_str!("../../../../docs/contributing/ralph-chat.md");
+
+fn rows_missing(page: &str, labels: &[&str]) -> Vec<String> {
+    labels
+        .iter()
+        .map(|label| label.replace('<', "\\<"))
+        .filter(|label| !page.contains(&format!("\n| {label} |")))
+        .collect()
+}
+
+#[test]
+fn keys_page_lists_every_key_that_help_keys_shows() {
+    let labels: Vec<&str> = [PROMPT_KEYS, VI_KEYS, TURN_KEYS, QUEUE_KEYS, HOLD_KEYS]
+        .into_iter()
+        .flatten()
+        .map(|key| key.keys)
+        .collect();
+    assert_eq!(rows_missing(KEYS_PAGE, &labels), Vec::<String>::new());
+}
+
+#[test]
+fn status_bar_page_lists_every_field_and_mode_of_help_status() {
+    let labels: Vec<&str> = SEGMENTS
+        .iter()
+        .map(|kind| segment_help(*kind).0)
+        .chain(MODES.iter().map(|mode| mode.label()))
+        .collect();
+    assert_eq!(rows_missing(STATUS_BAR_PAGE, &labels), Vec::<String>::new());
+}
+
+#[test]
+fn summary_lists_the_keys_and_status_bar_pages() {
+    let missing: Vec<&str> = ["(keys.md)", "(status-bar.md)"]
+        .into_iter()
+        .filter(|link| !SUMMARY.contains(link))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn keys_page_matches_the_help_tables() {
+    assert_eq!(KEYS_PAGE, keys_page_text());
+}
+
+#[test]
+fn status_bar_page_matches_the_help_tables() {
+    assert_eq!(STATUS_BAR_PAGE, status_bar_page_text());
+}
+
+#[test]
+fn keys_page_explains_tab_and_path_completion() {
+    let missing: Vec<&str> = ["\n## Tab completion\n", "\n## Path completion\n"]
+        .into_iter()
+        .filter(|heading| !KEYS_PAGE.contains(heading))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn chat_spec_keeps_no_copy_of_the_tab_completion_table() {
+    let copies: Vec<&str> = [
+        "| After | Tab offers |",
+        "Tab on a word starting with",
+        "Tab after `/hold `",
+        "Tab after `/nudge `",
+    ]
+    .into_iter()
+    .filter(|fact| CHAT_SPEC.contains(fact))
+    .collect();
+    assert_eq!(copies, Vec::<&str>::new());
+}
+
+#[test]
+fn chat_spec_leaves_the_key_list_to_the_keys_page() {
+    let copies: Vec<&str> = [
+        "Alt-Enter or Ctrl-J inserts a newline",
+        "Esc Esc clears the whole draft",
+        "Ctrl-D or Ctrl-C at the prompt quits",
+        "The insert keymap keeps",
+    ]
+    .into_iter()
+    .filter(|fact| CHAT_SPEC.contains(fact))
+    .collect();
+    assert_eq!(copies, Vec::<&str>::new());
+}
+
+#[test]
+fn status_bar_page_explains_terminal_status_and_title() {
+    let missing: Vec<&str> = ["\n## Terminal status\n", "\n## Terminal title\n"]
+        .into_iter()
+        .filter(|heading| !STATUS_BAR_PAGE.contains(heading))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn chat_spec_terminal_sections_link_to_the_status_bar_page() {
+    let missing: Vec<&str> = [
+        "(../status-bar.md#terminal-status)",
+        "(../status-bar.md#terminal-title)",
+    ]
+    .into_iter()
+    .filter(|link| !CHAT_SPEC.contains(link))
+    .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn chat_spec_leaves_the_status_fields_to_the_status_bar_page() {
+    let copies: Vec<&str> = [
+        "`T` is the turn count on the live claude process",
+        "On the first turn after a reset the two long forms",
+        "first match wins: `NAP`",
+        "| `/hold` is active |",
+    ]
+    .into_iter()
+    .filter(|fact| CHAT_SPEC.contains(fact))
+    .collect();
+    assert_eq!(copies, Vec::<&str>::new());
+}

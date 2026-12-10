@@ -5,6 +5,8 @@ use std::process::Command;
 use ralph_core::docs_capture::{splice, wire_ls_capture};
 
 const SLASH_COMMANDS_PAGE: &str = "docs/slash-commands.md";
+const KEYS_PAGE: &str = "docs/keys.md";
+const STATUS_BAR_PAGE: &str = "docs/status-bar.md";
 const WIRE_GUIDE: &str = "docs/guide/ralph-wire.md";
 const CLI_REFERENCE: &str = "docs/cli-reference.md";
 const SAMPLE_CALLS: &str = "docs/examples/wire/calls.jsonl";
@@ -43,6 +45,14 @@ fn ralph_help() -> Result<String, Box<dyn Error>> {
 
 pub fn run(command: DocsCommand) -> Result<(), Box<dyn Error>> {
     write(&command.out, &ralph_core::chat_help::reference_text())?;
+    write(
+        Path::new(KEYS_PAGE),
+        &ralph_core::chat_help::keys_page_text(),
+    )?;
+    write(
+        Path::new(STATUS_BAR_PAGE),
+        &ralph_core::chat_help::status_bar_page_text(),
+    )?;
     let calls = read(Path::new(SAMPLE_CALLS))?;
     splice_page(Path::new(WIRE_GUIDE), "wire-ls", &wire_ls_capture(&calls)?)?;
     splice_page(Path::new(CLI_REFERENCE), "ralph-help", &ralph_help()?)

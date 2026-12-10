@@ -17,6 +17,8 @@
 
 - [CLI Reference](cli-reference.md)
 - [Slash commands](slash-commands.md)
+- [Keys](keys.md)
+- [Status bar](status-bar.md)
 - [Configuration](configuration.md)
 
 # Contributing
