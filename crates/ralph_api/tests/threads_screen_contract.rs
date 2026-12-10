@@ -5,6 +5,7 @@ mod common;
 use common::{Host, Reply, TestServer};
 
 const APP_JS: &str = include_str!("../assets/app.js");
+const MEMORY_TREE_JS: &str = include_str!("../assets/memory-tree.js");
 const MEMORY_JS: &str = include_str!("../assets/memory.js");
 const THREADS_JS: &str = include_str!("../assets/threads.js");
 const THREADS_CSS: &str = include_str!("../assets/css/threads.css");
@@ -34,11 +35,16 @@ fn function_body<'a>(body: &'a str, head: &str) -> &'a str {
 #[test]
 fn the_threads_script_is_joined_into_the_single_app_js() {
     let body = script();
-    assert_eq!(body, format!("{THREADS_JS}{MEMORY_JS}{APP_JS}"));
+    assert_eq!(
+        body,
+        format!("{THREADS_JS}{MEMORY_TREE_JS}{MEMORY_JS}{APP_JS}")
+    );
     assert_eq!(body.matches("async function showThreads(").count(), 1);
     assert_eq!(body.matches("\nasync function show(").count(), 1);
     let server = TestServer::start();
     assert_eq!(get(&server, "/threads.js").status, 404);
+    assert_eq!(get(&server, "/memory-tree.js").status, 404);
+    assert_eq!(get(&server, "/assets/memory-tree.js").status, 404);
     assert_eq!(get(&server, "/memory.js").status, 404);
     assert_eq!(get(&server, "/assets/memory.js").status, 404);
     assert_eq!(get(&server, "/assets/threads.js").status, 404);
@@ -51,6 +57,8 @@ fn the_threads_script_opens_in_strict_mode_and_declares_functions_before_app_js_
     assert!(APP_JS.trim_end().ends_with("show();"));
     assert!(!THREADS_JS.contains("show();"));
     assert!(!MEMORY_JS.contains("show();"));
+    assert!(!MEMORY_TREE_JS.contains("show();"));
+    assert!(MEMORY_TREE_JS.ends_with('\n'));
     assert!(MEMORY_JS.ends_with('\n'));
 }
 
@@ -440,6 +448,7 @@ fn the_threads_screen_script_stays_under_1000_lines() {
     assert!(THREADS_JS.lines().count() < 1000);
     assert!(APP_JS.lines().count() < 1000);
     assert!(MEMORY_JS.lines().count() < 1000);
+    assert!(MEMORY_TREE_JS.lines().count() < 1000);
     assert!(THREADS_CSS.lines().count() < 1000);
 }
 
