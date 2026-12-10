@@ -44,7 +44,8 @@ headless `claude -p` child), `agy`, `cursor`, `opencode` and `codex`. These tool
 @w1 rebase first
 ```
 
-See also: [Workers](guide/workers.md), [Headless workers](guide/headless-workers.md),
+See also: [Workers](guide/workers.md), [Inspecting](guide/inspecting.md),
+[Headless workers](guide/headless-workers.md),
 [Codex workers](configuration.md#codex---codex-workers).
 
 ## Inbox and watches

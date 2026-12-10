@@ -459,38 +459,21 @@ User manual: [Viewing: view a file](../guide/viewing.md#view-a-file). `/view [--
 
 ## /diff
 
-`/diff` is local: it never starts a turn or calls the model. `/difffoo` is a normal message.
+User manual: [Inspecting: see what changed](../guide/inspecting.md#see-what-changed). `/diff` is local: it never starts a turn or calls the model. `/difffoo` is a normal message.
 
-| Input | Shows |
-| --- | --- |
-| `/diff` | the last finished chat turn (same as `/diff last 1`) |
-| `/diff last N` | net changes over the last N finished chat turns (N >= 1) |
-| `/diff ago N` | the single chat turn N back (N >= 1) |
-| `/diff worker <id>` | that worker's changes since it spawned |
-| `/diff worker <id> last N` or `ago N` | that worker's last N turns, or the turn N back |
-| `/diff now` | the working tree against the index, as plain `git diff` |
+The ranges use the same snapshots and rules as the `changes` tool (`last` and `ago`, rebase-aware). If snapshots are off, there is none yet, or N is larger than the finished turns, `/diff` prints one plain line and runs nothing. After an upstream change it may print the upstream note first. An empty snapshot range prints `no changes` (same wording as the `changes` tool) and skips the pager. There are no absolute turn numbers.
 
-The ranges use the same snapshots and rules as the `changes` tool (`last` and `ago`, rebase-aware). If snapshots are off, there is none yet, or N is larger than the finished turns, `/diff` prints one plain line and runs nothing. After an upstream change it may print the upstream note first. An empty snapshot range prints `no changes` (same wording as the `changes` tool) and runs no pager. There are no absolute turn numbers.
+The words after the range keywords are git diff args: `/diff -U1 -- a` is the last chat turn with `-U1 -- a`, and `/diff worker w1 last 2 --stat` is a worker range with `--stat`. `/diff now [git diff args]` is the working-tree diff: `git diff` in the chat's working directory. Words are split on whitespace, with quotes and backslash escapes (a trailing backslash is kept; no `$` expansion or globs), and are passed after `[changes] diff_args`. In a range, the two snapshot revs come right after `diff`, before `diff_args`. An unclosed quote prints an error and runs nothing. A bad count, a missing worker id, or `last`, `ago` or `now` as the worker id prints a usage line and runs nothing.
 
-The words after the range keywords are git diff args: `/diff -U1 -- a` is the last chat turn with `-U1 -- a`, and `/diff worker w1 last 2 --stat` is a worker range with `--stat`. `/diff now [git diff args]` is the working-tree diff: `git diff` in the chat's working directory. Words are split on whitespace, with quotes and backslash escapes (a trailing backslash is kept; no `$` expansion or globs), and are passed after `[changes] diff_args`. In a range, the two snapshot revs come right after `diff`, before `diff_args`. An unclosed quote prints `/diff: unclosed quote` and runs nothing. A bad count, a missing worker id, or `last`, `ago` or `now` as the worker id prints a usage line and runs nothing.
+Pager values: [Configuration: `[changes]`](../configuration.md#changes---diff-pager-and-turn-snapshots).
 
-```toml
-[changes]
-pager = "git" # git | delta | hunk
-diff_args = [] # default git diff args; typed /diff args follow
-```
-
-- `pager = "git"` (default): `git diff <revs> <diff_args> <typed>`. The user's `core.pager` in git config is left untouched.
-- `pager = "delta"`: `git -c core.pager=delta diff ...` for this call only.
-- `pager = "hunk"`: `git -c core.pager=hunk pager diff ...`, with `core.pager=hunk pager` as one argument.
-- Any other pager string warns once at chat start (`[changes] pager = "..." is unknown; using git`) and uses `git`. Loading the config still succeeds.
 - ralph does not write `core.pager`. Snapshot ranges set `GIT_DIR` and the alternate object dir for the spawned git only; `/diff now` sets no environment variables.
 
 The spawn runs only after reedline `read_line` has turned raw mode off, so a full-screen pager returns to a normal prompt. `git diff` exiting 1 (there are changes) is not a chat error. A failure to start git warns and returns to the prompt.
 
 ## /workers
 
-`/workers` is local: it never starts a turn or calls the model. Only the bare command and `/workers <id>` (one token) count; `/workers a b` and `/workersfoo` are normal messages. Only live workers appear (`running_workers`); a Codex worker has only what its shared record gives. The shell is `crates/ralph/src/chat/workers.rs`; the pure parsing and layout is `crates/core/src/workers_view.rs`, with the detail view in `crates/core/src/workers_view/detail.rs`. The ticket and PR lookups run in background threads; `/workers` never waits for them (see [Remote lookups](#remote-lookups)).
+User manual: [Inspecting: list workers](../guide/inspecting.md#list-workers). `/workers` is local: it never starts a turn or calls the model. Only the bare command and `/workers <id>` (one token) count; `/workers a b` and `/workersfoo` are normal messages. Only live workers appear (`running_workers`); a Codex worker has only what its shared record gives. The shell is `crates/ralph/src/chat/workers.rs`; the pure parsing and layout is `crates/core/src/workers_view.rs`, with the detail view in `crates/core/src/workers_view/detail.rs`. The ticket and PR lookups run in background threads; `/workers` never waits for them (see [Remote lookups](#remote-lookups)).
 
 | Column | Source |
 | --- | --- |
@@ -500,9 +483,9 @@ The spawn runs only after reedline `read_line` has turned raw mode off, so a ful
 | HEAD | `git log -1 --format=%h %s` in the worker worktree (`git worktree list --porcelain`, branch `worker/<id>`) |
 | +/- | `+A -D Nf` over tracked changes of the worktree against `git merge-base HEAD <base>`, plus ` ?N` for untracked files, each file counted (`git status --porcelain -uall`; omitted at 0). Every git call runs with `--no-optional-locks`, so `/workers` never takes the worktree `index.lock`; binary files count as files with 0 lines; one failed git call makes the whole cell `?` |
 | BEHIND | `git rev-list --count HEAD..origin/<base>` |
-| TICKET, PR | background lookups (see [Remote lookups](#remote-lookups)); cell values are in [Configuration](../configuration.md#workers---workers-remote-lookups) |
+| TICKET, PR | background lookups (see [Remote lookups](#remote-lookups)); cell values are on [Inspecting](../guide/inspecting.md#ticket-and-pr-lookups) |
 
-BEHIND counts against the local remote-tracking ref `origin/<base>` (base = `[chat] worker_base`, else `origin/HEAD`, else `main`), so it is stale until a fetch; no network is used, and a missing ref shows `?`. +/- uses the merge-base with `<base>`. In the table a `-` cell is wrapped in a code span (backslash escapes are not honored) so termimad does not draw a list bullet. A missing value shows `-`, a failed lookup `?`, a lookup not done yet `…`.
+BEHIND counts against the local remote-tracking ref `origin/<base>` (base = `[chat] worker_base`, else `origin/HEAD`, else `main`), so no network is used, and a missing ref shows `?`. +/- uses the merge-base with `<base>`. In the table a `-` cell is wrapped in a code span (backslash escapes are not honored) so termimad does not draw a list bullet. A missing value shows `-`, a failed lookup `?`, a lookup not done yet `…`.
 
 With color on, table cells are colored from the `[theme]` palette: STATE (`done` green, `blocked` red, `question` and `permission` yellow, `running` and `busy` link color), `+N` green, `-N` red and BEHIND above 0 yellow. The core view marks these cells with the zero-width characters U+206A to U+206E (`TONE_*` in `workers_view.rs`, stripped from cell text), and `chat/workers.rs` turns them into colors after the table renders. With color off the table has no markers.
 
@@ -517,7 +500,7 @@ With no live worker it prints `No live workers.`. By default, the list is a mark
   pr      #12 open
 ```
 
-`/workers <id>` prints that block plus the branch, worktree path, base ref, the set markers among `blocked`, `waiting`, `unreported`, `sent` and `gone`, and the heartbeat from `activity/<id>` (`running|idle <age>`, not shown for a `gone` worker), the `ticket` line from the spawn record (`GUZ-918 (linear) · In Progress`, or just the key when the tracker is unknown; `-` without a ticket), the `pr` line as `#12 open · <url>` (a URL that does not fit goes uncut on the next line), then one `status: <text> (<age> ago)` line for each kept status, newest first, then the last 5 reports newest first as `<status> <age>  <first line>`. The detail view always shows the status lines above the reports; the table and the REPORT cell use only the newest status. In the table the status text is cut with the HEAD subject to share the width budget, so one long status does not force the list. An id that is not live prints `No live worker <id>. /workers lists them.`
+`/workers <id>` prints that block plus the branch, worktree path, base ref, the set markers among `blocked`, `waiting`, `unreported`, `sent` and `gone`, and the heartbeat from `activity/<id>` (`running|idle <age>`, not shown for a `gone` worker), the `ticket` line from the spawn record (`GUZ-918 (linear) · In Progress`, or just the key when the tracker is unknown; `-` without a ticket), the `pr` line as `#12 open · <url>` (a URL that does not fit goes uncut on the next line), then one `status: <text> (<age> ago)` line for each kept status, newest first, then the last 5 reports newest first as `<status> <age>  <first line>`. The detail view always shows the status lines above the reports; the table and the REPORT cell use only the newest status. In the table the status text is cut with the HEAD subject to share the width budget, so one long status does not force the list. An id that is not live prints a not-live line.
 
 ### /workers costs
 
@@ -531,7 +514,7 @@ A window limits every view to rows whose `at` is at or after its start (`window_
 
 ### Remote lookups
 
-The pure model is `crates/core/src/workers_view/remote.rs`; the shell is `crates/ralph_server/src/chat/workers_remote.rs`. The commands, the cell values and the settings are in [Configuration](../configuration.md#workers---workers-remote-lookups). The PR lookup asks `gh` for `--json number,state,isDraft,url,reviewDecision` and takes the newest item.
+The pure model is `crates/core/src/workers_view/remote.rs`; the shell is `crates/ralph_server/src/chat/workers_remote.rs`. The commands and the settings are in [Configuration](../configuration.md#workers---workers-remote-lookups); the cell values are on [Inspecting](../guide/inspecting.md#ticket-and-pr-lookups). The PR lookup asks `gh` for `--json number,state,isDraft,url,reviewDecision` and takes the newest item.
 
 `/workers` renders from a cache held by the chat. A missing or stale key starts one detached thread unless one runs already. The thread runs the command in its own process group with `lookup_timeout_ms` as a hard bound (output is read through a channel with the remaining time) and kills the whole group at the deadline, then stores the result; if the thread dies first, a guard stores `?`. `[workers]` comes from the config `/workers` reloads on each call (defaults when it fails to load). A timeout, non-zero exit or output that does not parse stores `?`, cached like a result. The next `/workers` shows the result. A result for a worker that has closed is only cached. The threads are never joined, so they do not hold the chat open.
 
@@ -621,7 +604,7 @@ Compaction stays off. A respawn waits for a running nap (`load_after_nap`: share
 
 ## Turn snapshots
 
-Unless `[changes] enabled = false`, every turn (user and worker-report turns) snapshots the working tree of the repo the chat started in, before and after the model call. A chat outside a git repo does nothing and prints no warning; this is decided once at start. A snapshot failure warns and never stops the turn.
+Unless `[changes] enabled = false`, every turn (user and worker-report turns) snapshots the working tree of the repo the chat started in, before and after the model call. A chat outside a git repo does nothing and prints no warning; this is decided once at start. A snapshot failure only warns. User manual: [Inspecting: turn snapshots](../guide/inspecting.md#turn-snapshots).
 
 - Storage: one bare git dir per repo at `<store>/snapshots/<repo-dir-name>.git`, with its own objects and no link to the repo. The repo's own refs and objects are untouched.
 - Refs: `refs/ralph/chat/turn-<n>/start` and `.../end`. `<n>` continues from the highest existing number, also across restarts.
@@ -643,10 +626,10 @@ Claude, Cursor and opencode workers snapshot their worktree into the same side d
 
 ### Reading changes
 
-The `changes` tool of `chat-mcp` lets the main thread read a diff without leaving chat. It runs `git diff` in the side dir (`--no-pager --no-color`), so the output is plain text.
+User manual: [Inspecting: the model reads changes](../guide/inspecting.md#the-model-reads-changes). The `changes` tool of `chat-mcp` lets the main thread read a diff without leaving chat. It runs `git diff` in the side dir (`--no-pager --no-color`), so the output is plain text.
 
 - Scope: turns are counted back from the newest finished turn, so the model never needs absolute turn numbers. `last=N` and `ago=N` (1 or more, not both) are resolved by the pure `resolve_range` over the listed refs. With no `worker`, the chat repo (`chat-mcp` runs in the chat's directory); finished turns are those with an end snapshot, so the running turn never counts. `last=N` (default 1) gives the start snapshot of the Nth newest finished turn to the end snapshot of the newest; `ago=N` gives one finished turn (`ago=1` is the newest, `ago=2` the one before). With `worker`, that worker's worktree, where each step between two consecutive turn snapshots is a finished turn: no `last` or `ago` gives `turn-0` to the highest turn (since spawn); `last=N` spans the last N steps; `ago=N` is the single step N back. An N larger than the finished turns is not clamped: it is an error such as `last=5 is more than the 3 finished turns of the chat; use last 3 or less`. The removed `turn` and `since` arguments are rejected with an error that names `last` and `ago`. Other errors: `no finished chat turn snapshots yet`, `no snapshots for worker X`, `no snapshots`.
-- Rebase handling: after a rebase onto a newer default branch, a plain diff would count commits pulled in from the default branch. `diff_base` compares the `Ralph-Base` of the two snapshots (the fresh `current_base` for the since-last-turn report block). Same base, or both unresolved: `Direct`, diff as is. The newer snapshot has `Ralph-Base` equal to its `Ralph-Head` (the checkout sits on the default branch, such as a chat on main): `Direct`, so a moved base is its own commits. Both bases known and different: `Rebase`, and the older snapshot is moved onto the new base with `git merge-tree --write-tree --merge-base=<old> <new> <snapshot>`, then that tree is diffed. Missing trailers or one unresolved base: `Unknown`, diff as is. Any `merge-tree` failure (git older than 2.40, a conflict, unparsable output) falls back to the unmoved diff. Every fallback and `Unknown` appends the line `note: could not separate upstream commits from these snapshots; counts may include commits pulled in by a rebase`. The rebase step never fails the call. `merge-tree` runs with `GIT_DIR` set to the side dir and the repo object dir as an alternate, so its objects land in the side dir and never in the user's repo.
+- Rebase handling: after a rebase onto a newer default branch, a plain diff would count commits pulled in from the default branch. `diff_base` compares the `Ralph-Base` of the two snapshots (the fresh `current_base` for the since-last-turn report block). Same base, or both unresolved: `Direct`, diff as is. The newer snapshot has `Ralph-Base` equal to its `Ralph-Head` (the checkout sits on the default branch, such as a chat on main): `Direct`, so a moved base is its own commits. Both bases known and different: `Rebase`, and the older snapshot is moved onto the new base with `git merge-tree --write-tree --merge-base=<old> <new> <snapshot>`, then that tree is diffed. Missing trailers or one unresolved base: `Unknown`, diff as is. Any `merge-tree` failure (git older than 2.40, a conflict, unparsable output) falls back to the unmoved diff. Every fallback and `Unknown` appends the upstream note. The rebase step never fails the call. `merge-tree` runs with `GIT_DIR` set to the side dir and the repo object dir as an alternate, so its objects land in the side dir and never in the user's repo.
 - Format: `stat` is `--stat`, `files` is `--name-status`, `patch` is `--patch`. `paths` limit the diff. The first output line says what the range is, such as `changed in chat turn 3`. No changes gives `no changes`.
 - Cap: output keeps whole lines from the start while the body fits in `max_bytes` (default 32768), never splits a UTF-8 character, and ends with `… <B> bytes omitted (<F> files not shown); narrow with paths or format=stat`. Body and footer together stay within `max_bytes`, except when `max_bytes` is smaller than the footer: then only the footer shows. The label line is not counted. Worker report diffstats stay uncapped.
 - `[changes] enabled = false` makes the tool return an error that says snapshots are off. A chat outside a git repo, or with no snapshots yet, returns `no snapshots`.

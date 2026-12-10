@@ -482,9 +482,7 @@ jira = ["VP20", "KODA"]
 
 `/workers` shows each worker's ticket state and PR from background lookups.
 
-- TICKET: the state of the spawn record's ticket. Linear runs `mcptools linear issue get <KEY> --history-limit 0 --json` and reads `state`; Jira runs `mcptools atlassian jira get <KEY> --json` and reads `status`. The key comes first when it is not the worker id. A worker whose spawn record has no tracker shows `-` and gets no lookup.
-- PR: the newest PR of branch `worker/<id>`, from `gh pr list --head worker/<id> --state all` in the chat's directory: `#12 draft`, `#12 open`, `#12 approved`, `#12 changes`, `#12 merged` or `#12 closed`. No PR shows `-`.
-- `/workers` never waits. A missing or stale result shows `…` and starts one background lookup; the next `/workers` shows the result. A timeout, an error or output that does not parse shows `?`.
+Cell values and lookup behaviour: [Inspecting: ticket and PR lookups](guide/inspecting.md#ticket-and-pr-lookups). Commands: Linear `mcptools linear issue get <KEY> --history-limit 0 --json` (reads `state`), Jira `mcptools atlassian jira get <KEY> --json` (reads `status`), GitHub `gh pr list --head worker/<id> --state all` in the chat's directory.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

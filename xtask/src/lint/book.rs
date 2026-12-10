@@ -13,13 +13,15 @@ const TASK_GUIDES: &[&str] = &[
     "docs/guide/workers.md",
     "docs/guide/waiting.md",
     "docs/guide/viewing.md",
+    "docs/guide/inspecting.md",
 ];
 const CONFIGURATION: &str = "docs/configuration.md";
 const CONFIG_GUIDE_LINKS: &[&str] = &[
     "guide/workers.md#inbox-alerts",
     "guide/workers.md#worker-check",
+    "guide/inspecting.md#ticket-and-pr-lookups",
 ];
-const CONFIG_MOVED_PARAGRAPHS: &[&str] = &["Inbox alerts:", "Worker check:"];
+const CONFIG_MOVED_PARAGRAPHS: &[&str] = &["Inbox alerts:", "Worker check:", "- TICKET:", "- PR:"];
 const ONE_HOME: &[(&str, &str)] = &[
     (
         "You stopped without calling report",
@@ -94,6 +96,21 @@ const ONE_HOME: &[(&str, &str)] = &[
     ("No image on the clipboard.", "docs/guide/viewing.md"),
     ("mermaid: too big for this pane", "docs/guide/viewing.md"),
     ("erases drawn images", "docs/guide/viewing.md"),
+    ("/diff: unclosed quote", "docs/guide/inspecting.md"),
+    ("is unknown; using git", "docs/guide/inspecting.md"),
+    ("runs no pager", "docs/guide/inspecting.md"),
+    (
+        "No live worker <id>. /workers lists them.",
+        "docs/guide/inspecting.md",
+    ),
+    ("so it is stale until a fetch", "docs/guide/inspecting.md"),
+    (
+        "could not separate upstream commits from these snapshots",
+        "docs/guide/inspecting.md",
+    ),
+    ("never stops the turn", "docs/guide/inspecting.md"),
+    ("#12 changes", "docs/guide/inspecting.md"),
+    ("starts one background lookup", "docs/guide/inspecting.md"),
 ];
 
 fn book_pages(tracked: &[String]) -> Vec<String> {
