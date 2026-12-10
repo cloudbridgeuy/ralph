@@ -496,6 +496,43 @@ mod tests {
     }
 
     #[test]
+    fn default_tokens_omit_the_palette_slots_no_asset_reads() {
+        let css = render_tokens(&AppConfig::default()).unwrap();
+        let emitted: Vec<&str> = [
+            "inline-code",
+            "inline-code-bg",
+            "bullet",
+            "link",
+            "url",
+            "memory-ref",
+            "border",
+        ]
+        .into_iter()
+        .filter(|name| css.contains(&format!("--r-{name}:")))
+        .collect();
+        assert!(emitted.is_empty(), "still emitted: {emitted:?}");
+    }
+
+    #[test]
+    fn a_user_link_colour_loads_and_the_web_ignores_it() {
+        let mut theme = ThemeSection::default();
+        theme
+            .assistant
+            .colors
+            .insert("link".to_string(), "#112233".to_string());
+        let (palette, _) = theme.assistant.palette(ThemeRole::Assistant);
+        assert_eq!(
+            palette.link,
+            Some(Color::Rgb {
+                r: 0x11,
+                g: 0x22,
+                b: 0x33
+            })
+        );
+        assert_eq!(find(&theme_slots(&theme), "link"), None);
+    }
+
+    #[test]
     fn bad_web_table_is_an_error() {
         let mut config = AppConfig::default();
         config.web.ansi_dark.pop();
