@@ -17,6 +17,8 @@ pub struct ChatAgySection {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
 }
 
 pub fn default_chat_harness() -> String {
