@@ -4,6 +4,7 @@ use crate::stream::{
 };
 use crate::worker::{agy_turn_usage, AgyUsage};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopReason {
@@ -70,6 +71,7 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
 pub struct AgyStream {
     held: String,
     init: Option<String>,
+    pending_tools: HashMap<ToolCallId, ToolPayload>,
 }
 
 pub fn acp_init_event(model: &str) -> StreamEvent {
@@ -85,6 +87,7 @@ impl AgyStream {
         Self {
             held: String::new(),
             init: Some(model.to_string()),
+            pending_tools: HashMap::new(),
         }
     }
 
@@ -117,8 +120,50 @@ impl AgyStream {
         } else {
             Vec::new()
         };
-        events.extend(agy_stream_events(event));
+        match event {
+            AgyEvent::Update(update) => {
+                if let Some(parsed) = ParsedToolUpdate::parse(update) {
+                    match parsed.phase {
+                        ToolUpdatePhase::InProgress => {
+                            self.record_pending(parsed.id, parsed.payload);
+                        }
+                        ToolUpdatePhase::Terminal(_) => {
+                            let prior = parsed
+                                .id
+                                .as_ref()
+                                .and_then(|id| self.pending_tools.remove(id));
+                            if let Some(result) = parsed.into_result(prior) {
+                                events.push(tool_result_event(result));
+                            }
+                        }
+                    }
+                    return events;
+                }
+                if update["sessionUpdate"].as_str() == Some("tool_call") {
+                    self.record_pending(ToolCallId::parse(update), ToolPayload::parse(update));
+                }
+                events.extend(agy_stream_events(event));
+            }
+            AgyEvent::Done { .. } => {
+                self.pending_tools.clear();
+                events.extend(agy_stream_events(event));
+            }
+        }
         events
+    }
+
+    fn record_pending(&mut self, id: Option<ToolCallId>, payload: ToolPayload) {
+        let Some(id) = id else {
+            return;
+        };
+        if payload.is_empty() {
+            return;
+        }
+        let merged = match self.pending_tools.remove(&id) {
+            Some(prior) => prior.merge(payload),
+            None => payload,
+        };
+        self.pending_tools.insert(id, merged);
     }
 
     fn hold(&mut self, text: &str) -> Vec<StreamEvent> {
@@ -242,6 +287,17 @@ impl ToolPayload {
             is_error: update["rawOutput"]["isError"].as_bool() == Some(true),
         }
     }
+
+    fn is_empty(&self) -> bool {
+        self.output.is_none() && !self.is_error
+    }
+
+    fn merge(self, newer: Self) -> Self {
+        Self {
+            output: newer.output.or(self.output),
+            is_error: self.is_error || newer.is_error,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,15 +316,19 @@ impl ParsedToolUpdate {
         })
     }
 
-    fn into_result(self) -> Option<ToolResult> {
+    fn into_result(self, prior: Option<ToolPayload>) -> Option<ToolResult> {
         let ToolUpdatePhase::Terminal(outcome) = self.phase else {
             return None;
+        };
+        let payload = match prior {
+            Some(prior) => prior.merge(self.payload),
+            None => self.payload,
         };
         Some(ToolResult {
             result_type: Some("tool_result".into()),
             tool_use_id: self.id.map(ToolCallId::into_string),
-            content: self.payload.output.map(AcpToolOutput::into_string),
-            is_error: matches!(outcome, ToolOutcome::Failed) || self.payload.is_error,
+            content: payload.output.map(AcpToolOutput::into_string),
+            is_error: matches!(outcome, ToolOutcome::Failed) || payload.is_error,
             is_hidden: false,
         })
     }
@@ -399,7 +459,7 @@ fn update_events(update: &Value) -> Vec<StreamEvent> {
             input: update.get("rawInput").cloned().unwrap_or_else(|| json!({})),
         })],
         Some("tool_call_update") => ParsedToolUpdate::parse(update)
-            .and_then(ParsedToolUpdate::into_result)
+            .and_then(|parsed| parsed.into_result(None))
             .map(tool_result_event)
             .into_iter()
             .collect(),
@@ -839,6 +899,64 @@ mod stream_tests {
         assert_eq!(text_of(first[1..].to_vec()), ["one\n"]);
         let second = stream.events(&AgyEvent::Update(&chunk("two\n")));
         assert!(models(&second).is_empty(), "{second:?}");
+    }
+
+    #[test]
+    fn split_updates_merge_output_and_error_until_completed() {
+        let mut stream = AgyStream::default();
+        let in_progress = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "status": "in_progress",
+            "content": [{"type": "content", "content": {"type": "text", "text": "2 hits"}}]
+        });
+        assert!(stream.events(&AgyEvent::Update(&in_progress)).is_empty());
+        let done =
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"});
+        let events = stream.events(&AgyEvent::Update(&done));
+        let [StreamEvent::User(user)] = events.as_slice() else {
+            panic!("expected user tool result: {events:?}");
+        };
+        assert_eq!(user.message.content[0].content.as_deref(), Some("2 hits"));
+        assert!(!user.message.content[0].is_error);
+
+        let err_progress = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c2",
+            "status": "in_progress",
+            "rawOutput": {"content": [{"type": "text", "text": "bad query"}], "isError": true}
+        });
+        assert!(stream.events(&AgyEvent::Update(&err_progress)).is_empty());
+        let err_done =
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c2", "status": "completed"});
+        let events = stream.events(&AgyEvent::Update(&err_done));
+        let [StreamEvent::User(user)] = events.as_slice() else {
+            panic!("expected user tool result: {events:?}");
+        };
+        assert_eq!(
+            user.message.content[0].content.as_deref(),
+            Some("bad query")
+        );
+        assert!(user.message.content[0].is_error);
+
+        let leaked = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c3",
+            "status": "in_progress",
+            "rawOutput": "stale"
+        });
+        assert!(stream.events(&AgyEvent::Update(&leaked)).is_empty());
+        let _ = stream.events(&AgyEvent::Done {
+            stop_reason: StopReason::EndTurn,
+            usage: None,
+        });
+        let fresh =
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c3", "status": "completed"});
+        let events = stream.events(&AgyEvent::Update(&fresh));
+        let [StreamEvent::User(user)] = events.as_slice() else {
+            panic!("expected user tool result: {events:?}");
+        };
+        assert_eq!(user.message.content[0].content, None);
     }
 
     #[test]
