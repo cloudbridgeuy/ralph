@@ -1,6 +1,6 @@
 # send-it Guide
 
-`/send-it` runs an approved plan with no input from you. You give instructions. The model writes them as a plan of numbered steps, and each step has an exit criterion. You read the plan and approve it one time. Then the chat runs the steps until the plan is done or the run stops. This guide shows the tasks. For the full behaviour and the exact notices,
+`/send-it` runs an approved plan with no input from you. You give instructions. The model writes them as a plan of numbered steps, and each step has an exit criterion. You read the plan and approve it one time. Then the chat runs the steps until the plan is done or the run stops. This guide shows the tasks.
 
 It describes the behaviour of the current release.
 
@@ -142,7 +142,7 @@ The signing key does not survive a quit. After you start the chat again, the pla
 
 ## Over --connect
 
-`ralph chat --connect` runs every `/send-it` command on the served session: propose, edit, go, status, off, save and templates. Over `--connect`, any process that runs as your uid can connect and approve a plan with `go`. This is intended. Take-over is Ctrl-C only, `edit` opens the plan on the server host, and detaching does not stop a run. Frames, gates and limits: ralph serve.
+`ralph chat --connect` runs every `/send-it` command on the served session: propose, edit, go, status, off, save and templates. Over `--connect`, any process that runs as your uid can connect and approve a plan with `go`. This is intended. Take-over is Ctrl-C only, `edit` opens the plan on the server host, and detaching does not stop a run.
 
 ## Templates
 

@@ -75,17 +75,145 @@ fn prose_lines(text: &str) -> Vec<(usize, String)> {
     lines
 }
 
-fn link_targets(text: &str) -> Vec<(usize, String)> {
+struct Link {
+    line: usize,
+    path: String,
+    anchor: Option<String>,
+}
+
+fn links(text: &str) -> Vec<Link> {
     prose_lines(text)
         .into_iter()
         .flat_map(|(line, prose)| {
             prose
                 .split("](")
                 .skip(1)
-                .filter_map(|rest| rest.split([')', '#', ' ']).next())
+                .filter_map(|rest| rest.split([')', ' ']).next())
                 .filter(|target| !target.is_empty() && !target.contains(':'))
-                .map(|target| (line, target.to_string()))
+                .map(|target| match target.split_once('#') {
+                    Some((path, anchor)) => (path.to_string(), Some(anchor.to_string())),
+                    None => (target.to_string(), None),
+                })
+                .map(|(path, anchor)| Link { line, path, anchor })
                 .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn link_targets(text: &str) -> Vec<(usize, String)> {
+    links(text)
+        .into_iter()
+        .filter(|link| !link.path.is_empty())
+        .map(|link| (link.line, link.path))
+        .collect()
+}
+
+fn anchor_id(heading: &str) -> String {
+    let mut text = String::new();
+    let mut rest = heading;
+    while let Some(start) = rest.find("](") {
+        text.push_str(&rest[..start]);
+        rest = rest[start..]
+            .find(')')
+            .map_or("", |end| &rest[start + end + 1..]);
+    }
+    text.push_str(rest);
+    text.chars()
+        .filter_map(|c| {
+            if c.is_alphanumeric() || c == '_' || c == '-' {
+                Some(c.to_ascii_lowercase())
+            } else if c.is_whitespace() {
+                Some('-')
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn heading_anchors(text: &str) -> Vec<String> {
+    let mut fenced = false;
+    let mut anchors: Vec<String> = Vec::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        let title = line.trim_start_matches('#');
+        if fenced || title.len() == line.len() || !title.starts_with(' ') {
+            continue;
+        }
+        let title = title.trim();
+        let id = match title.rsplit_once("{#") {
+            Some((_, custom)) => custom.trim_end_matches('}').to_string(),
+            None => anchor_id(title),
+        };
+        let seen = anchors
+            .iter()
+            .filter(|known| {
+                **known == id
+                    || known.strip_prefix(&id).is_some_and(|tail| {
+                        tail.starts_with('-') && tail[1..].bytes().all(|b| b.is_ascii_digit())
+                    })
+            })
+            .count();
+        anchors.push(if seen == 0 {
+            id
+        } else {
+            format!("{id}-{seen}")
+        });
+    }
+    anchors
+}
+
+fn expand_includes(page: &str, text: &str, read: impl Fn(&str) -> String) -> String {
+    text.lines()
+        .map(|line| {
+            let Some(spec) = line
+                .trim()
+                .strip_prefix("{{#include ")
+                .and_then(|rest| rest.strip_suffix("}}"))
+            else {
+                return line.to_string();
+            };
+            let (path, name) = spec.split_once(':').unwrap_or((spec, ""));
+            let included = read(&resolve(page, path));
+            if name.is_empty() {
+                return included;
+            }
+            let start = format!("ANCHOR: {name}");
+            let end = format!("ANCHOR_END: {name}");
+            included
+                .lines()
+                .skip_while(|line| !line.contains(&start))
+                .skip(1)
+                .take_while(|line| !line.contains(&end))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn find_broken_anchors(
+    page: &str,
+    text: &str,
+    anchors_of: impl Fn(&str) -> Option<Vec<String>>,
+) -> Vec<DocHit> {
+    links(text)
+        .into_iter()
+        .filter_map(|link| {
+            let anchor = link.anchor?;
+            let path = if link.path.is_empty() {
+                page.to_string()
+            } else {
+                resolve(page, &link.path)
+            };
+            let known = anchors_of(&path)?;
+            (!known.contains(&anchor)).then(|| DocHit {
+                line: link.line,
+                name: format!("{path}#{anchor}"),
+            })
         })
         .collect()
 }
@@ -239,17 +367,69 @@ mod tests {
         );
     }
 
+    fn anchors_of(path: &str) -> Option<Vec<String>> {
+        let text = path
+            .ends_with(".md")
+            .then(|| std::fs::read_to_string(repo_root().join(path)).ok())??;
+        Some(heading_anchors(&expand_includes(path, &text, read)))
+    }
+
     #[test]
     fn book_links_resolve() {
         let root = repo_root();
         let broken: Vec<String> = std::iter::once(SUMMARY.to_string())
             .chain(book_pages(&docs_files()))
             .flat_map(|page| {
-                let hits = find_broken_links(&page, &read(&page), |path| root.join(path).exists());
+                let text = read(&page);
+                let mut hits = find_broken_links(&page, &text, |path| root.join(path).exists());
+                hits.extend(find_broken_anchors(&page, &text, anchors_of));
                 located(&page, hits).collect::<Vec<_>>()
             })
             .collect();
         assert_eq!(broken, Vec::<String>::new());
+    }
+
+    #[test]
+    fn anchor_ids_follow_mdbook() {
+        let text = "# The `/view` command\n## @<id> <text>\n```\n# not a heading\n```\n### [Codex](x.md) - codex workers\n## Usage\n## Usage\n#### Cost rule (`ledger_v`, GUZ-1652)\n## Custom {#here}\n#nospace\n";
+        assert_eq!(
+            heading_anchors(text),
+            [
+                "the-view-command",
+                "id-text",
+                "codex---codex-workers",
+                "usage",
+                "usage-1",
+                "cost-rule-ledger_v-guz-1652",
+                "here",
+            ]
+        );
+    }
+
+    #[test]
+    fn anchors_flag_a_missing_heading_and_same_page_links() {
+        let text = "[a](b.md#there) [b](b.md#gone) [c](#top) [d](#nope) [e](img.png#x)\n";
+        let anchors = |path: &str| match path {
+            "docs/b.md" => Some(vec!["there".to_string()]),
+            "docs/a.md" => Some(vec!["top".to_string()]),
+            _ => None,
+        };
+        assert_eq!(
+            find_broken_anchors("docs/a.md", text, anchors),
+            [hit(1, "docs/b.md#gone"), hit(1, "docs/a.md#nope")]
+        );
+    }
+
+    #[test]
+    fn includes_expand_one_anchor_section() {
+        let readme =
+            "# R\n<!-- ANCHOR: start -->\n## Upgrade\n<!-- ANCHOR_END: start -->\n## Other\n";
+        let text = "# Intro\n{{#include ../README.md:start}}\n";
+        let expanded = expand_includes("docs/introduction.md", text, |path| {
+            assert_eq!(path, "README.md");
+            readme.to_string()
+        });
+        assert_eq!(heading_anchors(&expanded), ["intro", "upgrade"]);
     }
 
     #[test]

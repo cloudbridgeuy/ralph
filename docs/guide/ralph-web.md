@@ -341,4 +341,3 @@ A pixel is changed when any channel differs by more than 8 (of 255). A shot is c
 - Baselines are valid on the machine that made them. Fonts and anti-aliasing differ between machines and cause noise above the threshold. Rebuild the baseline on a new machine.
 - The nav wraps. At the 500 px minimum window, pages are 485 to 500 px wide. There is no mobile layout. The memory tab strip clips the merge pill. Config values wrap after a comma, so a hex list no longer breaks inside a token.
 - The tool needs a built ralph and an installed Firefox Developer Edition. It does not check the version of either.
-- The audit recheck of the shots against the Vercel guidelines is in ralph web audit.
