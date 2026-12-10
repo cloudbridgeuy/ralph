@@ -629,3 +629,30 @@ fn allow_always_allows_and_saves_the_classes_while_deny_saves_nothing() {
         }
     );
 }
+
+#[test]
+fn a_resume_launches_in_the_record_worktree() {
+    let store = TempDir::new().unwrap();
+    let worktree = TempDir::new().unwrap();
+    let files = HandoffFiles::claude(store.path(), "w");
+    let request = SpawnRequest {
+        worktree: worktree.path().to_path_buf(),
+        ..spawn_request()
+    };
+    let record = session_record("sid", &request, store.path(), PermissionMode::Ask);
+    for path in [&files.session, &files.owner] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    fs::write(&files.session, record.render()).unwrap();
+    let resumed = Resumed {
+        agent: "claude",
+        id: "w",
+        store: store.path(),
+        files: &files,
+    };
+    let (record, request) = resumed
+        .launch(|record, request| Ok::<_, String>((record, request)))
+        .unwrap();
+    assert_eq!(request.worktree, worktree.path());
+    assert_eq!(record.session_id, "sid");
+}
