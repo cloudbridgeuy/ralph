@@ -273,7 +273,7 @@ pub struct ThreadArgs {
 #[derive(Subcommand, Debug)]
 pub enum ThreadCommand {
     #[command(
-        about = "List active threads (open and parked); pass --merged to list merged threads."
+        about = "List active threads with live state (busy, attached, open, parked); pass --merged to list merged threads."
     )]
     Ls {
         #[arg(long, help = "List merged threads instead of active ones")]
