@@ -727,4 +727,94 @@ mod tests {
 
         assert_eq!(prompt_lines.prompt_height(20), expected);
     }
+
+    struct EditorPrompt {
+        display: InputPrefixDisplay,
+        left: &'static str,
+        indicator: &'static str,
+    }
+
+    const LOCAL: EditorPrompt = EditorPrompt {
+        display: InputPrefixDisplay::HideIndicators,
+        left: "status bar\n",
+        indicator: ">>> ",
+    };
+    const CONNECT_WITH_BAR: EditorPrompt = EditorPrompt {
+        display: InputPrefixDisplay::HideIndicators,
+        left: "remote bar\n",
+        indicator: "> ",
+    };
+    const CONNECT_NO_BAR: EditorPrompt = EditorPrompt {
+        display: InputPrefixDisplay::HideLeftAndIndicators,
+        left: "~/Projects/ralph",
+        indicator: "> ",
+    };
+
+    impl Prompt for EditorPrompt {
+        fn input_prefix_display(&self) -> InputPrefixDisplay {
+            self.display
+        }
+        fn render_prompt_left(&self) -> Cow<'_, str> {
+            Cow::Borrowed(self.left)
+        }
+        fn render_prompt_right(&self) -> Cow<'_, str> {
+            Cow::Borrowed("")
+        }
+        fn render_prompt_indicator(&self, _: PromptEditMode) -> Cow<'_, str> {
+            Cow::Borrowed(self.indicator)
+        }
+        fn render_prompt_multiline_indicator(&self) -> Cow<'_, str> {
+            Cow::Borrowed("::: ")
+        }
+        fn render_prompt_history_search_indicator(&self, _: PromptHistorySearch) -> Cow<'_, str> {
+            Cow::Borrowed("search: ")
+        }
+    }
+
+    fn wrapped_draft(prompt: &EditorPrompt, draft: &str, width: u16) -> String {
+        PromptLines::new(prompt, PromptEditMode::Emacs, None, draft, "", "")
+            .soft_wrapped(width, "::: ")
+            .before_cursor
+            .into_owned()
+    }
+
+    #[rstest]
+    #[case::local(LOCAL)]
+    #[case::connect_with_bar(CONNECT_WITH_BAR)]
+    #[case::connect_no_bar(CONNECT_NO_BAR)]
+    fn a_line_that_fits_the_output_width_fits_one_input_row(#[case] prompt: EditorPrompt) {
+        let line = "  their details: focus rules, the worker check, and the /";
+        assert_eq!(wrapped_draft(&prompt, line, 58), line);
+    }
+
+    #[rstest]
+    #[case::local(LOCAL)]
+    #[case::connect_with_bar(CONNECT_WITH_BAR)]
+    #[case::connect_no_bar(CONNECT_NO_BAR)]
+    fn a_wrapped_input_row_keeps_the_line_indent(#[case] prompt: EditorPrompt) {
+        assert_eq!(
+            wrapped_draft(&prompt, "  alpha bravo charlie delta", 20),
+            "  alpha bravo \r\n  charlie delta"
+        );
+    }
+
+    #[test]
+    fn a_visible_prefix_row_keeps_the_line_indent_after_the_marker() {
+        let prompt = EditorPrompt {
+            display: InputPrefixDisplay::Visible,
+            ..LOCAL
+        };
+        assert_eq!(
+            wrapped_draft(&prompt, "  alpha bravo charlie delta", 24),
+            "  alpha bravo \r\n:::   charlie delta"
+        );
+    }
+
+    #[test]
+    fn an_indent_that_fills_the_row_is_dropped() {
+        assert_eq!(
+            wrapped_draft(&LOCAL, "          abc def", 10),
+            "          \r\nabc def"
+        );
+    }
 }
