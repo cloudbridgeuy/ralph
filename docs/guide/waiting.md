@@ -53,7 +53,7 @@ normal inbox turn and starts no model turn of its own. During a turn the command
   step and commits, for example `GUZ-1162 · held 14m · busy · rebase 9/15 · 3 commits`.
 
 The model can suggest `/hold`; with `[chat] auto_hold` it runs without a keypress. See
-[Configuration: `[chat]`](../configuration.md#chat---persistent-chat).
+[Chat session: auto hold](session.md#auto-hold).
 
 ## Watches
 

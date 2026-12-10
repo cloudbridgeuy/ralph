@@ -36,7 +36,70 @@ last session · 2h ago
   [CLI reference](../cli-reference.md) and
   [Configuration: `[chat]`](../configuration.md#chat---persistent-chat).
 
+## Suggested reply
+
+The model ends each reply with a final line `Next step: <the exact words the person can say>`.
+After the turn, ralph reads the last line that starts with `Next step:` or `Next:` (the
+same reader as the startup recap), strips one outer pair of `"` or backticks, and trims it.
+That text fills your next prompt, with the cursor at the end.
+
+- No line, an empty text, or a control character or line break gives no suggestion. There
+  is no error and no notice, and the text is never cut.
+- The suggestion shows only in the first prompt after the turn that set it.
+- It fills the prompt only after a normal reply, and not when a schedule approval question
+  was shown after that turn.
+- Held or queued text always wins: a kept message, a held draft or queue entries replace
+  the suggestion, and queued text that ralph sends by itself drops it.
+- Enter sends it, and you can edit or clear it; see
+  [Keys at the prompt](../keys.md#keys-at-the-prompt). Clearing it and pressing Enter
+  follows the normal empty-submit rule.
+- Its color is `[theme.input] suggestion`; see
+  [Configuration: input colors](../configuration.md#input-colors-themeinput). With
+  `NO_COLOR` or no TTY it is not colored. A suggestion sent unchanged keeps that color in
+  scrollback, which marks it as accepted.
+- There is no tool call, so a reply costs one model call. The chat has no suggestion tool,
+  so a custom `prompt_file` that tells the model to call one gets none; the model has to
+  write the Next step line.
+
+### Auto hold
+
+A suggestion that is exactly `/hold`, `/hold <target>` or `/hold <t1> <t2> ...` enters that
+hold at once, with no pre-fill, when `[chat] auto_hold` is on (the default), the turn
+replied normally and no draft or queue text is held. The hold is the same as a typed one;
+see [Waiting: hold until a report](waiting.md#hold-until-a-report).
+
+- The text must be exact: one ASCII space between tokens, no tabs, no double spaces, no
+  leading or trailing whitespace, no duplicate target, case as listed.
+- Every target must be a worker in the status list (any state: running, busy, permission,
+  idle or done; a closed worker is no longer listed), an active watch as `watch:<name>`, or
+  a schedule as `schedule:<id>`. A bare `/hold` needs at least one hold target and holds
+  for anyone.
+- Any other text, any unknown target, a Next step that skips a pending decision (see
+  [Inspecting: stage](inspecting.md#stage)), or `auto_hold = false` pre-fills the text
+  instead.
+- ralph prints the dim line `auto-hold: <label> · Ctrl-Q to type`. `<label>` is `anyone`,
+  the target, or the targets joined by `, `. Ctrl-Q returns to an empty prompt, and a
+  pending report that does not match stays unread.
+
+### Suggestion log
+
+The first line you submit after a suggestion is pre-filled appends one record to
+`suggestions.jsonl` in the store: `{ts, run, turn, outcome, suggestion, sent}`.
+
+- `run` is the chat run id and `turn` is the turn that produced the suggestion, both as in
+  `usage.jsonl`.
+- `sent` is the trimmed submitted line: a model prompt, a local command or an empty submit
+  alike.
+- `outcome` is `accepted` when `sent` equals the suggestion, `extended` when `sent` starts
+  with the suggestion and is longer, and `discarded` otherwise, including an empty `sent`.
+- An auto hold writes its own record at once, with outcome `held` and `sent` equal to the
+  suggestion.
+- Exit without a submit (Ctrl-C, Ctrl-D) logs nothing, and neither does a suggestion that
+  was never shown. A write failure only warns.
+
 ## See also
 
 - [CLI reference](../cli-reference.md)
+- [Keys at the prompt](../keys.md#keys-at-the-prompt)
+- [Waiting](waiting.md)
 - [Configuration: `[chat]`](../configuration.md#chat---persistent-chat)

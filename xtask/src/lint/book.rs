@@ -24,7 +24,10 @@ const CONFIG_GUIDE_LINKS: &[&str] = &[
 ];
 const CONFIG_MOVED_PARAGRAPHS: &[&str] = &["Inbox alerts:", "Worker check:", "- TICKET:", "- PR:"];
 const SPEC: &str = "docs/contributing/ralph-chat.md";
-const SPEC_GUIDE_LINKS: &[&str] = &["../guide/session.md#startup-recap"];
+const SPEC_GUIDE_LINKS: &[&str] = &[
+    "../guide/session.md#startup-recap",
+    "../guide/session.md#suggested-reply",
+];
 const ONE_HOME: &[(&str, &str)] = &[
     (
         "You stopped without calling report",
@@ -139,6 +142,18 @@ const ONE_HOME: &[(&str, &str)] = &[
         "docs/guide/inspecting.md",
     ),
     ("last session · 2h ago", "docs/guide/session.md"),
+    (
+        "Next step: <the exact words the person can say>",
+        "docs/guide/session.md",
+    ),
+    (
+        "auto-hold: <label> · Ctrl-Q to type",
+        "docs/guide/session.md",
+    ),
+    (
+        "Exit without a submit (Ctrl-C, Ctrl-D) logs nothing",
+        "docs/guide/session.md",
+    ),
 ];
 
 fn book_pages(tracked: &[String]) -> Vec<String> {
