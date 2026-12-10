@@ -316,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_prefixes_keep_the_same_draft_split_offsets() {
+    fn hidden_prefixes_leave_the_draft_the_full_row() {
         for width in [12, 20] {
             let prompt = PrefixPrompt(InputPrefixDisplay::HideIndicators);
             let lines = PromptLines::new(
@@ -330,7 +330,7 @@ mod tests {
             .soft_wrapped(width, "::: ");
             assert_eq!(lines.prompt_indicator, "");
             let expected = if width == 12 {
-                "abcdefgh\r\nijklmnop"
+                "abcdefghijkl\r\nmnop"
             } else {
                 "abcdefghijklmnop"
             };
@@ -354,13 +354,13 @@ mod tests {
                 let (before, after) =
                     styled.render_around_insertion_point(cursor, &hidden_prompt, true, None);
                 for width in [12, 18, 24] {
-                    let make = |prompt| {
+                    let make = |prompt, width| {
                         PromptLines::new(prompt, PromptEditMode::Emacs, None, &before, &after, "")
                             .with_generated_multiline_prefixes("::: ")
                             .soft_wrapped(width, "::: ")
                     };
-                    let hidden = make(&hidden_prompt);
-                    let visible = make(&visible_prompt);
+                    let hidden = make(&hidden_prompt, width);
+                    let visible = make(&visible_prompt, width + 4);
                     let legacy = visible_text(&format!(
                         "{}{}{}",
                         visible.prompt_indicator, visible.before_cursor, visible.after_cursor
@@ -399,8 +399,8 @@ mod tests {
             .soft_wrapped(12, "::: ");
         assert_eq!(lines.cursor_pos(12), (8, 0));
         assert_eq!(lines.distance_from_prompt(12), 1);
-        assert_eq!(lines.required_lines(12, false, None), 3);
-        assert_eq!(lines.exit_after_cursor.as_deref(), Some("::: )"));
+        assert_eq!(lines.required_lines(12, false, None), 2);
+        assert_eq!(lines.exit_after_cursor.as_deref(), Some("::: \r\n)"));
         assert_eq!(lines.prompt_str_left, "status\n");
         let empty = PromptLines::new(&prompt, PromptEditMode::Emacs, None, "", "", "")
             .soft_wrapped(80, "::: ");

@@ -221,15 +221,15 @@ mod tests {
     fn a_connected_draft_starts_at_column_zero_with_a_nonempty_working_directory(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let plain = paint(false)?;
-        assert_eq!(plain, "abcdefghi\r\njklmnop\r\nqrstuvwx\r\nyzabcdef\r\n");
+        assert_eq!(plain, "abcdefghijkl\r\nmnop\r\nqrstuvwxyzab\r\ncdef\r\n");
         Ok(())
     }
 
     #[test]
-    fn both_connected_settings_break_at_the_same_words() -> Result<(), Box<dyn std::error::Error>> {
+    fn only_shown_connected_markers_take_wrap_columns() -> Result<(), Box<dyn std::error::Error>> {
         let clean = paint(false)?;
         let prefixed = paint(true)?;
-        assert_eq!(clean, "abcdefghi\r\njklmnop\r\nqrstuvwx\r\nyzabcdef\r\n");
+        assert_eq!(clean, "abcdefghijkl\r\nmnop\r\nqrstuvwxyzab\r\ncdef\r\n");
         assert_eq!(
             prefixed,
             "/> abcdefghi\r\n::: jklmnop\r\n::: qrstuvwx\r\n::: yzabcdef\r\n"
