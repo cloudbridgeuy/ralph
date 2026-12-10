@@ -598,6 +598,7 @@ fn thread_lines_map_to_frames() {
 #[test]
 fn bad_thread_lines_are_refused_and_ls_and_other_lines_have_no_thread_frame() {
     assert_eq!(request("/thread ls"), None);
+    assert_eq!(request("/thread ls --merged"), None);
     assert!(matches!(request("/thread switch"), Some(Err(_))));
     assert_eq!(request("hello"), None);
 }

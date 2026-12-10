@@ -16,10 +16,13 @@ use ralph_core::chat_thread_cmd::{parked_message, revived_message, view_posted_m
 pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
     let main = crate::chat::store_dir(args.store)?;
     match args.command {
-        ThreadCommand::Ls => {
+        ThreadCommand::Ls { merged } => {
             let rows = rows(&main, &|name| live_ids(&thread_workers(&main, name)).len())?;
-            let empty = empty_list_message(&main);
-            println!("{}", default_listing(&rows, screen_columns(), &empty));
+            let empty = empty_list_message(&main, merged);
+            println!(
+                "{}",
+                default_listing(&rows, screen_columns(), &empty, merged)
+            );
         }
         ThreadCommand::Drop { name } => {
             let id = ralph_server::chat::thread::find(

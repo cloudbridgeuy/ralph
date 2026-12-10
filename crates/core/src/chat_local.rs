@@ -16,7 +16,7 @@ fn recorded(route: &Route) -> bool {
             command,
             SendItCommand::Status | SendItCommand::Templates | SendItCommand::Usage
         ),
-        Route::ThreadOp { op, .. } => !matches!(op, Ok(ThreadOp::Ls)),
+        Route::ThreadOp { op, .. } => !matches!(op, Ok(ThreadOp::Ls { .. })),
         Route::Watch(command) => matches!(command, WatchCommand::Start(_) | WatchCommand::Stop(_)),
         Route::Schedule(command) => matches!(command, ScheduleCommand::Cancel(_)),
         Route::Nudge(command) => matches!(command, NudgeCommand::Send { .. }),

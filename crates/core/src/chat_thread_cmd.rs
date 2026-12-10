@@ -5,8 +5,10 @@ use crate::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
 use crate::chat_thread_model::validate_thread_model;
 
 pub const VIEW_FLAG: &str = "--view";
+pub const MERGED_FLAG: &str = "--merged";
 const VIEW_ALIAS: &str = "--rebase";
-const LS_USAGE: &str = "usage: /thread ls takes no arguments.";
+const LS_USAGE: &str =
+    "usage: /thread ls [--merged] lists active threads (open and parked); --merged lists merged threads.";
 const CLOSE_USAGE: &str = "usage: /thread close [--merge | --drop] closes this thread's chat and asks main to merge or drop it; with no flag the stored choice is kept, else merge; run it in a thread's chat.";
 pub const CLOSE_IN_MAIN: &str = "/thread close runs in a thread's chat. usage: /thread close [--merge | --drop]. In main, use /thread merge <name> or /thread drop <name>.";
 const MAIN_USAGE: &str = "usage: /thread main takes no arguments and switches this chat to main.";
@@ -132,6 +134,21 @@ impl OpenFlag {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LsFlag {
+    Merged,
+}
+
+impl Keyword for LsFlag {
+    const ALL: &'static [Self] = &[LsFlag::Merged];
+
+    fn word(self) -> &'static str {
+        match self {
+            LsFlag::Merged => MERGED_FLAG,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeFlag {
     View,
 }
@@ -195,7 +212,7 @@ pub fn split_args(args: &str) -> Result<Vec<String>, String> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadOp<T = ThreadRef> {
-    Ls,
+    Ls { merged: bool },
     Open(OpenOpts<T>),
     Pull(T),
     Park(T),
@@ -215,7 +232,7 @@ pub struct OpenOpts<T = ThreadRef> {
 impl<T> ThreadOp<T> {
     pub fn map_name<U>(&self, f: impl FnOnce(&T) -> U) -> ThreadOp<U> {
         match self {
-            ThreadOp::Ls => ThreadOp::Ls,
+            ThreadOp::Ls { merged } => ThreadOp::Ls { merged: *merged },
             ThreadOp::Open(opts) => ThreadOp::Open(OpenOpts {
                 name: f(&opts.name),
                 new: opts.new,
@@ -255,8 +272,7 @@ pub fn parse_thread_args(args: &str) -> ThreadLine {
     };
     match sub {
         ThreadSub::Close => ThreadLine::Close(parse_close(rest)),
-        ThreadSub::Ls if rest.is_empty() => ThreadLine::Op(Ok(ThreadOp::Ls)),
-        ThreadSub::Ls => ThreadLine::Op(Err(LS_USAGE.to_string())),
+        ThreadSub::Ls => ThreadLine::Op(parse_ls(rest)),
         ThreadSub::Main if rest.is_empty() => ThreadLine::Switch(Ok(SwitchRequest::Main)),
         ThreadSub::Main => ThreadLine::Switch(Err(MAIN_USAGE.to_string())),
         ThreadSub::Switch => {
@@ -275,7 +291,7 @@ pub fn parse_thread_args(args: &str) -> ThreadLine {
 
 pub fn op_refusal<T>(in_thread: bool, op: &ThreadOp<T>) -> Option<String> {
     match op {
-        ThreadOp::Ls | ThreadOp::Open(_) => None,
+        ThreadOp::Ls { .. } | ThreadOp::Open(_) => None,
         ThreadOp::Pull(_) => in_thread.then(|| main_only("pull")),
         ThreadOp::Park(_) => in_thread.then(|| main_only("park")),
         ThreadOp::Revive(_) => in_thread.then(|| main_only("revive")),
@@ -286,7 +302,7 @@ pub fn op_refusal<T>(in_thread: bool, op: &ThreadOp<T>) -> Option<String> {
 
 fn thread_usage() -> String {
     format!(
-        "usage: /thread <close [--merge | --drop] | ls | open <name> | switch <name> | main | pull <name> | park <name> | revive <name> | drop <name> | merge <name> [{VIEW_FLAG}]>"
+        "usage: /thread <close [--merge | --drop] | ls [{MERGED_FLAG}] | open <name> | switch <name> | main | pull <name> | park <name> | revive <name> | drop <name> | merge <name> [{VIEW_FLAG}]>"
     )
 }
 
@@ -294,6 +310,14 @@ fn merge_usage() -> String {
     format!(
         "usage: /thread merge <name> [{VIEW_FLAG}] merges thread <name> into a digest in main's log; {VIEW_FLAG} posts its memory view to main's log with no model call and no confirmation; run it in main's chat."
     )
+}
+
+fn parse_ls(words: &[&str]) -> Result<ThreadOp, String> {
+    match words {
+        [] => Ok(ThreadOp::Ls { merged: false }),
+        [word] if LsFlag::parse(word) == Some(LsFlag::Merged) => Ok(ThreadOp::Ls { merged: true }),
+        _ => Err(LS_USAGE.to_string()),
+    }
 }
 
 fn parse_close(words: &[&str]) -> Result<Option<AutoMode>, String> {
@@ -436,6 +460,7 @@ mod tests {
         assert!(refusal.contains("/thread drop auth"), "{refusal}");
         for args in [
             "ls",
+            "ls --merged",
             "open a",
             "pull a",
             "park a",
@@ -482,9 +507,17 @@ mod tests {
     }
 
     #[test]
-    fn ls_takes_no_arguments() {
-        assert_eq!(op(" ls "), Ok(ThreadOp::Ls));
-        assert_eq!(op("ls auth"), Err(LS_USAGE.to_string()));
+    fn ls_takes_no_args_or_merged() {
+        assert_eq!(op(" ls "), Ok(ThreadOp::Ls { merged: false }));
+        assert_eq!(op(" ls --merged "), Ok(ThreadOp::Ls { merged: true }));
+        for line in [
+            "ls auth",
+            "ls --all",
+            "ls --merged --merged",
+            "ls --merged a",
+        ] {
+            assert_eq!(op(line), Err(LS_USAGE.to_string()), "{line}");
+        }
     }
 
     #[test]
@@ -719,7 +752,11 @@ mod tests {
 
     #[test]
     fn ls_and_open_are_never_refused() {
-        for op in [ThreadOp::Ls, open(None)] {
+        for op in [
+            ThreadOp::Ls { merged: false },
+            ThreadOp::Ls { merged: true },
+            open(None),
+        ] {
             assert_eq!(op_refusal(true, &op), None);
             assert_eq!(op_refusal(false, &op), None);
         }

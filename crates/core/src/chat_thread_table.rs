@@ -39,11 +39,19 @@ pub fn sort_rows(rows: &mut [ThreadRow]) {
     rows.sort_by(|a, b| (a.state.rank(), &a.name, &a.id).cmp(&(b.state.rank(), &b.name, &b.id)));
 }
 
+pub fn filter_rows(rows: &[ThreadRow], merged: bool) -> Vec<ThreadRow> {
+    rows.iter()
+        .filter(|row| matches!(row.state, ThreadState::Merged(_)) == merged)
+        .cloned()
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ThreadTableOpts {
     pub now: DateTime<Utc>,
     pub width: usize,
     pub styled: bool,
+    pub merged: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,16 +178,17 @@ fn blocks(rows: &[ThreadRow], opts: &ThreadTableOpts) -> Vec<Vec<Span>> {
 }
 
 pub fn threads_view(rows: &[ThreadRow], opts: &ThreadTableOpts) -> Option<View> {
+    let rows = filter_rows(rows, opts.merged);
     if rows.is_empty() {
         return None;
     }
     let mut columns = ALL_COLUMNS.to_vec();
     loop {
-        if let Some(markdown) = table(rows, &columns, opts) {
+        if let Some(markdown) = table(&rows, &columns, opts) {
             return Some(View::Table(markdown));
         }
         let Some(next) = DROP_ORDER.iter().find(|c| columns.contains(c)) else {
-            return Some(View::Text(blocks(rows, opts)));
+            return Some(View::Text(blocks(&rows, opts)));
         };
         columns.retain(|c| c != next);
     }
@@ -227,6 +236,14 @@ mod tests {
             now: "2026-01-10T00:00:00Z".parse().unwrap(),
             width,
             styled,
+            merged: false,
+        }
+    }
+
+    fn merged_opts(width: usize, styled: bool) -> ThreadTableOpts {
+        ThreadTableOpts {
+            merged: true,
+            ..opts(width, styled)
         }
     }
 
@@ -299,17 +316,22 @@ mod tests {
         bad.active = Some("not a time".into());
         let mut gone = row("gone", ThreadState::Merged("?".into()));
         gone.created = "2026-02-01T00:00:00Z".into();
-        let Some(View::Table(markdown)) = threads_view(&[bad, gone], &opts(200, false)) else {
+        let rows = [bad, gone];
+        let Some(View::Table(active)) = threads_view(&rows, &opts(200, false)) else {
             panic!("not a table");
         };
-        assert!(!markdown.contains('?'), "{markdown}");
+        assert!(!active.contains('?'), "{active}");
         assert!(
-            markdown.contains("| bad | parked - | #1 | `-` | `-` |"),
-            "{markdown}"
+            active.contains("| bad | parked - | #1 | `-` | `-` |"),
+            "{active}"
         );
+        let Some(View::Table(merged)) = threads_view(&rows, &merged_opts(200, false)) else {
+            panic!("not a table");
+        };
+        assert!(!merged.contains('?'), "{merged}");
         assert!(
-            markdown.contains("| gone | merged - | #1 | 0s ago |"),
-            "{markdown}"
+            merged.contains("| gone | merged - | #1 | 0s ago |"),
+            "{merged}"
         );
     }
 
@@ -349,5 +371,56 @@ mod tests {
         assert!(markdown.contains("| live |"), "{markdown}");
         assert!(markdown.contains("| paused |"), "{markdown}");
         assert!(!markdown.contains("| done |"), "{markdown}");
+    }
+
+    #[test]
+    fn filter_rows_separates_active_and_merged_threads() {
+        let rows = [
+            row("live", ThreadState::Open),
+            row("paused", ThreadState::Parked("2026-01-03T00:00:00Z".into())),
+            row("done", ThreadState::Merged("2026-01-04T00:00:00Z".into())),
+        ];
+        let active: Vec<String> = filter_rows(&rows, false)
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        let merged: Vec<String> = filter_rows(&rows, true)
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(active, ["live", "paused"]);
+        assert_eq!(merged, ["done"]);
+    }
+
+    #[test]
+    fn merged_view_lists_only_merged_threads() {
+        let rows = [
+            row("live", ThreadState::Open),
+            row("paused", ThreadState::Parked("2026-01-03T00:00:00Z".into())),
+            row("done", ThreadState::Merged("2026-01-04T00:00:00Z".into())),
+        ];
+        let Some(View::Table(markdown)) = threads_view(&rows, &merged_opts(200, false)) else {
+            panic!("not a table");
+        };
+        assert!(!markdown.contains("| live |"), "{markdown}");
+        assert!(!markdown.contains("| paused |"), "{markdown}");
+        assert!(
+            markdown.contains("| done | done | merged 6d ago |"),
+            "{markdown}"
+        );
+    }
+
+    #[test]
+    fn filtered_view_is_none_when_no_rows_match() {
+        let only_merged = [row(
+            "done",
+            ThreadState::Merged("2026-01-04T00:00:00Z".into()),
+        )];
+        let only_active = [
+            row("live", ThreadState::Open),
+            row("paused", ThreadState::Parked("2026-01-03T00:00:00Z".into())),
+        ];
+        assert_eq!(threads_view(&only_merged, &opts(200, false)), None);
+        assert_eq!(threads_view(&only_active, &merged_opts(200, false)), None);
     }
 }

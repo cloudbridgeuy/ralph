@@ -11,7 +11,9 @@ use ralph_core::chat_local::local_record;
 use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_memory::Role;
 use ralph_core::chat_status::{live_ids, Listed};
-use ralph_core::chat_thread::{Accepts, AutoMode, ThreadId, ThreadLabel, THREADS_DIR, THREAD_FILE};
+use ralph_core::chat_thread::{
+    empty_chat_list_message, Accepts, AutoMode, ThreadId, ThreadLabel, THREADS_DIR, THREAD_FILE,
+};
 use ralph_core::chat_thread_auto::{settle_ask, settle_busy, settle_done};
 use ralph_core::chat_thread_cmd::{
     drop_answer, drop_question, merge_answer, mid_turn_refusal, op_refusal, parked_message,
@@ -47,11 +49,12 @@ pub(crate) fn run(
     }
     let main = config_root(env.store_dir);
     match op {
-        ThreadOp::Ls => {
+        ThreadOp::Ls { merged } => {
             let listed = rows(&main, &|name| live_ids(&running_of(name)).len())
                 .map_err(|e| format!("could not list threads: {e}"))?;
             let display = env.display.ok_or("thread listing needs a terminal")?;
-            Ok(listing(&listed, display, env.width, "no threads"))
+            let empty = empty_chat_list_message(*merged);
+            Ok(listing(&listed, display, env.width, empty, *merged))
         }
         ThreadOp::Open(opts) => open_thread(env.store_dir, opts),
         ThreadOp::Pull(name) => {
@@ -558,7 +561,10 @@ mod tests {
         assert_eq!(target.0, auth);
         assert_eq!(target.1.as_str(), "Auth work");
         assert_eq!(merge_target(&main, &Ok(ThreadOp::Drop(typed))), None);
-        assert_eq!(merge_target(&main, &Ok(ThreadOp::Ls)), None);
+        assert_eq!(
+            merge_target(&main, &Ok(ThreadOp::Ls { merged: false })),
+            None
+        );
         assert_eq!(merge_target(&main, &Err("bad".to_string())), None);
     }
 
@@ -635,7 +641,13 @@ mod tests {
             notice: &|_| {},
             curate: &|_, _| Err("no curator in this test".to_string()),
         };
-        let text = run(&ThreadOp::Ls, &env, &mut |_: &str| None, &idle).unwrap();
+        let text = run(
+            &ThreadOp::Ls { merged: false },
+            &env,
+            &mut |_: &str| None,
+            &idle,
+        )
+        .unwrap();
         assert!(text.contains('│'), "{text}");
         assert!(!text.contains("| NAME |"), "{text}");
         // Paint the same table at a fixed width, as the /workers painted test does.
@@ -643,6 +655,7 @@ mod tests {
             now: chrono::Utc::now(),
             width: 200,
             styled: true,
+            merged: false,
         };
         let listed = rows(&main, &|_: &ThreadId| 0).unwrap();
         let Some(View::Table(md)) = threads_view(&listed, &opts) else {
@@ -882,7 +895,7 @@ mod tests {
             assert_eq!(revived, Ok(revived_message(&ThreadLabel::of(&auth))));
         }
         let ls = with_mode(&main, false, true, |env| {
-            run(&ThreadOp::Ls, env, &mut confirm, &idle)
+            run(&ThreadOp::Ls { merged: false }, env, &mut confirm, &idle)
         });
         assert!(ls.unwrap().contains("auth"));
     }

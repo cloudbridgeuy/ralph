@@ -57,12 +57,14 @@ pub(in crate::chat) fn listing(
     display: &Display,
     width: usize,
     empty: &str,
+    merged: bool,
 ) -> String {
     let opts = ThreadTableOpts {
         now: chrono::Utc::now(),
         // Plain output is piped or logged: keep every column rather than fit a width.
         width: if display.color { width } else { usize::MAX },
         styled: display.color,
+        merged,
     };
     match threads_view(rows, &opts) {
         Some(view) => shown(&view, display).trim_end_matches('\n').to_string(),
@@ -70,7 +72,12 @@ pub(in crate::chat) fn listing(
     }
 }
 
-pub(in crate::chat) fn default_listing(rows: &[ThreadRow], width: usize, empty: &str) -> String {
+pub(in crate::chat) fn default_listing(
+    rows: &[ThreadRow],
+    width: usize,
+    empty: &str,
+    merged: bool,
+) -> String {
     let color = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let highlighter = Highlighter::new();
     let theme = MarkdownTheme::default();
@@ -80,7 +87,7 @@ pub(in crate::chat) fn default_listing(rows: &[ThreadRow], width: usize, empty: 
         color,
         ui: UiColors::default(),
     };
-    listing(rows, &display, width, empty)
+    listing(rows, &display, width, empty, merged)
 }
 
 fn log_mtime(dir: &Path) -> Option<String> {
@@ -134,7 +141,7 @@ mod tests {
             ui: UiColors::default(),
         };
         let listed = rows(&main, &|_| 0).unwrap();
-        let text = listing(&listed, &display, 20, "none");
+        let text = listing(&listed, &display, 20, "none", false);
         let header = text.lines().next().unwrap();
         assert!(header.ends_with("| WORKERS | UNREAD |"), "{text}");
     }
@@ -151,10 +158,59 @@ mod tests {
             ui: UiColors::default(),
         };
         let listed = rows(&main, &|_| 0).unwrap();
-        let text = listing(&listed, &display, 200, "none");
+        let text = listing(&listed, &display, 200, "none", false);
         assert!(text.starts_with("| ID | NAME | STATE | FORK |"), "{text}");
         assert!(text.contains("| auth | auth | open | #2 |"), "{text}");
         assert!(!text.ends_with('\n'));
-        assert_eq!(listing(&[], &display, 200, "none"), "none");
+        assert_eq!(listing(&[], &display, 200, "none", false), "none");
+        assert_eq!(
+            listing(&listed, &display, 200, "no merged", true),
+            "no merged"
+        );
+    }
+
+    #[test]
+    fn listing_hides_merged_by_default_and_keeps_open_parked_and_closed_awaiting_merge() {
+        use crate::chat::thread::{view_thread, write_meta};
+        use ralph_core::chat_thread::AutoMode;
+
+        let (_root, main, _dir) = forked();
+        let parked = name("paused");
+        let waiting = name("awaiting");
+        let done = name("done");
+        for id in [&parked, &waiting, &done] {
+            ensure(&main, id).unwrap();
+        }
+        park_thread(&main, &parked, Vec::new).unwrap();
+        let mut waiting_meta = read_meta(&thread_dir(&main, &waiting)).unwrap();
+        waiting_meta.auto = Some(AutoMode::Merge);
+        waiting_meta.closed = true;
+        write_meta(&thread_dir(&main, &waiting), &waiting_meta).unwrap();
+        Store::new(thread_dir(&main, &done))
+            .append(ralph_core::chat_memory::Role::User, "finished")
+            .unwrap();
+        view_thread(&main, &done, Vec::new).unwrap();
+
+        let highlighter = Highlighter::new();
+        let theme = MarkdownTheme::default();
+        let display = Display {
+            ctx: RenderContext::new(&highlighter, false),
+            theme: &theme,
+            color: false,
+            ui: UiColors::default(),
+        };
+        let listed = rows(&main, &|_| 0).unwrap();
+
+        let active = listing(&listed, &display, 200, "no threads", false);
+        assert!(active.contains("| auth |"), "{active}");
+        assert!(active.contains("| paused |"), "{active}");
+        assert!(active.contains("| awaiting |"), "{active}");
+        assert!(!active.contains("| done |"), "{active}");
+
+        let merged = listing(&listed, &display, 200, "no merged threads", true);
+        assert!(!merged.contains("| auth |"), "{merged}");
+        assert!(!merged.contains("| paused |"), "{merged}");
+        assert!(!merged.contains("| awaiting |"), "{merged}");
+        assert!(merged.contains("| done |"), "{merged}");
     }
 }

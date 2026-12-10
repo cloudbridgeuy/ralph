@@ -49,7 +49,7 @@ pub fn runs(route: &Route) -> Runs {
             StageCommand::Usage => Runs::Client,
         },
         Route::ThreadOp { op, .. } => match op {
-            Ok(ThreadOp::Ls) => Runs::Command,
+            Ok(ThreadOp::Ls { .. }) => Runs::Command,
             Ok(
                 ThreadOp::Open(_)
                 | ThreadOp::Pull(_)

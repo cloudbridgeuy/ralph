@@ -190,8 +190,18 @@ fn merge_offers_view_once() {
 }
 
 #[test]
+fn ls_offers_merged_once() {
+    for line in ["/thread ls ", "/thread ls --", "/thread ls --m"] {
+        assert_eq!(complete(line, None), words(&["--merged"]), "{line}");
+        assert_eq!(complete(line, Some("side")), words(&["--merged"]), "{line}");
+    }
+    assert_eq!(complete("/thread ls --merged ", None), None);
+}
+
+#[test]
 fn every_offered_flag_is_accepted_by_the_parser() {
     for line in [
+        "/thread ls ",
         "/thread open x ",
         "/thread open x --auto-drop ",
         "/thread open x --model opus ",

@@ -310,7 +310,17 @@ fn test_cli_thread_ls_and_drop_take_a_store() {
     else {
         panic!("expected thread");
     };
-    assert!(matches!(thread.command, ThreadCommand::Ls));
+    assert!(matches!(
+        thread.command,
+        ThreadCommand::Ls { merged: false }
+    ));
+    let Some(Commands::Thread(thread)) = Cli::try_parse_from(["ralph", "thread", "ls", "--merged"])
+        .unwrap()
+        .command
+    else {
+        panic!("expected thread");
+    };
+    assert!(matches!(thread.command, ThreadCommand::Ls { merged: true }));
     let Some(Commands::Thread(thread)) =
         Cli::try_parse_from(["ralph", "thread", "drop", "auth", "--store", "/s"])
             .unwrap()

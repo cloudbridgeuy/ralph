@@ -27,7 +27,14 @@ fn switch(target: SwitchRequest, line: &str) -> Route {
 
 #[test]
 fn thread_subcommands_route_to_the_thread_operations() {
-    assert_eq!(route("/thread ls"), op(ThreadOp::Ls, "/thread ls"));
+    assert_eq!(
+        route("/thread ls"),
+        op(ThreadOp::Ls { merged: false }, "/thread ls")
+    );
+    assert_eq!(
+        route("/thread ls --merged"),
+        op(ThreadOp::Ls { merged: true }, "/thread ls --merged")
+    );
     assert_eq!(
         route("/thread pull auth"),
         op(ThreadOp::Pull(name("auth")), "/thread pull auth")
@@ -101,6 +108,7 @@ fn reserved_looking_thread_names_stay_valid_names() {
 fn malformed_thread_subcommands_get_a_usage_refusal() {
     for line in [
         "/thread ls auth",
+        "/thread ls --all",
         "/thread pull",
         "/thread park a b",
         "/thread merge",
