@@ -366,6 +366,21 @@ fn main_owns_named_thread_links() {
 }
 
 #[test]
+fn merged_threads_use_a_counted_native_disclosure() {
+    let js = script();
+    let nav = function_body(&js, "function threadSidebar(");
+    assert!(nav.contains("sidebarRows(threads, current)"));
+    assert!(nav.contains("if (merged.length) {"));
+    assert!(nav.contains(r#"el("details")"#));
+    assert!(nav.contains(r#"el("summary", "Merged (" + merged.length + ")")"#));
+    assert!(nav.contains("disclosure.open = open;"));
+    assert!(nav.contains("threadList(merged, current)"));
+    let list = function_body(&js, "function threadList(");
+    assert!(list.contains(r#"thread.merged ? "merged" : thread.parked ? "parked" : """#));
+    assert!(list.contains("threadLink(thread.name, current, note)"));
+}
+
+#[test]
 fn rail_precedes_stats_and_empty_or_split() {
     let js = script();
     let draw = function_body(&js, "function drawMemory(");

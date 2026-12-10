@@ -1,3 +1,12 @@
+function sidebarRows(threads, current) {
+  const active = threads.filter((thread) => !thread.merged);
+  const merged = threads.filter((thread) => thread.merged);
+  if (current !== "main" && !threads.some((thread) => thread.name === current)) {
+    active.push({ name: current, parked: false, merged: false });
+  }
+  return { active, merged, open: merged.some((thread) => thread.name === current) };
+}
+
 function threadLink(name, current, note) {
   const attrs = { href: buildHash({ thread: name }), ...(name === current ? { "aria-current": "page" } : {}) };
   const link = el("a", name, attrs);
@@ -5,18 +14,26 @@ function threadLink(name, current, note) {
   return link;
 }
 
+function threadList(threads, current) {
+  const list = el("ul");
+  for (const thread of threads) {
+    const note = thread.merged ? "merged" : thread.parked ? "parked" : "";
+    append(list, append(el("li"), threadLink(thread.name, current, note)));
+  }
+  return list;
+}
+
 function threadSidebar(threads, current) {
+  const { active, merged, open } = sidebarRows(threads, current);
   const nav = el("nav", null, { class: "thread-rail", "aria-label": "Threads" });
   const root = append(el("li"), threadLink("main", current));
-  const children = el("ul");
-  for (const thread of threads) {
-    const note = thread.parked ? "parked" : thread.merged ? "merged" : "";
-    append(children, append(el("li"), threadLink(thread.name, current, note)));
+  if (active.length) append(root, threadList(active, current));
+  if (merged.length) {
+    const disclosure = el("details");
+    disclosure.open = open;
+    append(disclosure, el("summary", "Merged (" + merged.length + ")"), threadList(merged, current));
+    append(root, disclosure);
   }
-  if (current !== "main" && !threads.some((thread) => thread.name === current)) {
-    append(children, append(el("li"), threadLink(current, current)));
-  }
-  if (children.childElementCount) append(root, children);
   return append(nav, append(el("ul"), root));
 }
 
