@@ -47,6 +47,7 @@ fn shell_ask(tool_use_id: &str, command: &str) -> BridgeAsk {
         tool_use_id: tool_use_id.to_string(),
         command: command.to_string(),
         mcp: None,
+        pre_tool: None,
     }
 }
 
@@ -58,6 +59,7 @@ fn mcp_ask(server: &str, tool: &str) -> BridgeAsk {
             server: server.to_string(),
             tool: tool.to_string(),
         }),
+        pre_tool: None,
     }
 }
 
@@ -209,4 +211,39 @@ fn a_scheduled_hook_deny_says_the_worker_runs_unattended() {
     );
     assert!(shown.contains("this worker runs unattended"), "{shown}");
     assert!(!shown.contains("the person"), "{shown}");
+}
+
+fn pre_tool_ask(tool: &str, path: &str) -> BridgeAsk {
+    let stdin = format!(
+        r#"{{"hook_event_name":"preToolUse","tool_name":"{tool}","tool_input":{{"file_path":"{path}"}},"tool_use_id":"t1","workspace_roots":["/r/w"]}}"#
+    );
+    bridge_ask(parse_hook_input(&stdin).unwrap())
+}
+
+#[test]
+fn a_scheduled_outside_file_write_is_denied_and_reported() {
+    for (tool, path) in [
+        ("Write", "/etc/hosts"),
+        ("Delete", "../x"),
+        ("Write", ".cursor/hooks.json"),
+    ] {
+        let served = served(true);
+        let reply = scheduled_reply(&served, &pre_tool_ask(tool, path));
+        assert!(
+            reply.contains(r#""answer":"refused_unattended""#),
+            "{tool} {path}: {reply}"
+        );
+        assert!(served.events.lock().unwrap().is_empty());
+        assert_eq!(inbox_reports(&served), 1, "{tool} {path}");
+    }
+}
+
+#[test]
+fn a_scheduled_inside_write_or_outside_read_is_allowed_without_a_report() {
+    for (tool, path) in [("Write", "src/a.rs"), ("Read", "/etc/hosts")] {
+        let served = served(true);
+        let reply = scheduled_reply(&served, &pre_tool_ask(tool, path));
+        assert!(reply.contains(r#""option_id":"allow_once""#), "{reply}");
+        assert_eq!(inbox_reports(&served), 0, "{tool} {path}");
+    }
 }

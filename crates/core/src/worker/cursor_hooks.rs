@@ -169,23 +169,25 @@ pub fn parse_hook_input(text: &str) -> Result<HookInput, String> {
     })
 }
 
-pub fn cursor_pre_tool(input: &HookInput) -> HookOutcome {
-    if !FILE_WRITE_TOOLS.contains(&input.tool_name.as_str()) {
-        return HookOutcome::Answered(ALLOW_ONCE.to_string());
-    }
+fn pre_tool_allowed(input: &HookInput, path: &str) -> bool {
+    !FILE_WRITE_TOOLS.contains(&input.tool_name.as_str())
+        || input.workspace_roots.first().is_some_and(|root| {
+            let target = root.join(&input.cwd).join(path);
+            inside(&target, root) && !inside(&target, &root.join(CURSOR_DIR))
+        })
+}
+
+fn pre_tool_call(input: &HookInput) -> PreToolCall {
     let path = input.tool_input["file_path"].as_str().unwrap_or_default();
-    let contained = input.workspace_roots.first().is_some_and(|root| {
-        let target = root.join(&input.cwd).join(path);
-        inside(&target, root) && !inside(&target, &root.join(CURSOR_DIR))
-    });
-    if contained {
-        HookOutcome::Answered(ALLOW_ONCE.to_string())
-    } else {
-        HookOutcome::RefusedUnattended
+    PreToolCall {
+        tool: input.tool_name.clone(),
+        path: path.to_string(),
+        allowed: pre_tool_allowed(input, path),
     }
 }
 
 pub fn bridge_ask(input: HookInput) -> BridgeAsk {
+    let pre_tool = (input.hook_event_name == HookEvent::PreToolUse).then(|| pre_tool_call(&input));
     let mcp = (input.hook_event_name == HookEvent::BeforeMcpExecution).then_some(McpCall {
         server: input.mcp_server_name,
         tool: input.tool_name,
@@ -194,6 +196,7 @@ pub fn bridge_ask(input: HookInput) -> BridgeAsk {
         tool_use_id: input.tool_use_id,
         command: input.command,
         mcp,
+        pre_tool,
     }
 }
 
@@ -252,6 +255,15 @@ pub struct BridgeAsk {
     pub command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp: Option<McpCall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_tool: Option<PreToolCall>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreToolCall {
+    pub tool: String,
+    pub path: String,
+    pub allowed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -324,13 +336,15 @@ pub fn bridge_wait(elapsed: Duration, hook_connected: bool) -> BridgeWait {
 }
 
 pub fn hook_content(request_id: &str, ask: &BridgeAsk) -> BlockedContent {
+    let (tool, summary) = match (&ask.pre_tool, &ask.mcp) {
+        (Some(call), _) => ("file", format!("{} {}", call.tool, call.path)),
+        (None, Some(call)) => ("mcp", format!("{} {}", call.server, call.tool)),
+        (None, None) => ("shell", ask.command.clone()),
+    };
     BlockedContent {
         request_id: request_id.to_string(),
-        tool: if ask.mcp.is_some() { "mcp" } else { "shell" }.to_string(),
-        summary: ask.mcp.as_ref().map_or_else(
-            || ask.command.clone(),
-            |call| format!("{} {}", call.server, call.tool),
-        ),
+        tool: tool.to_string(),
+        summary,
         options: hook_options(),
         pending: Vec::new(),
     }

@@ -122,10 +122,11 @@ pub fn unattended_acp<'a>(
 }
 
 pub fn unattended_hook<'a>(ask: &BridgeAsk, content: &'a BlockedContent) -> Unattended<'a> {
-    match &ask.mcp {
-        None => unattended_shell(&ask.command, content),
-        Some(call) if runs_mcptools(call) => refusal(content),
-        Some(_) => allow_once(content),
+    match (&ask.pre_tool, &ask.mcp) {
+        (Some(call), _) if !call.allowed => refusal(content),
+        (None, Some(call)) if runs_mcptools(call) => refusal(content),
+        (None, None) => unattended_shell(&ask.command, content),
+        _ => allow_once(content),
     }
 }
 
@@ -578,6 +579,7 @@ mod tests {
                     server: server.to_string(),
                     tool: tool.to_string(),
                 }),
+                pre_tool: None,
             };
             let want = if denied {
                 Unattended::Deny(&mcp.options[1])

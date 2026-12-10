@@ -296,6 +296,7 @@ fn the_ask_round_trips_as_one_line() {
         tool_use_id: "t1".to_string(),
         command: "echo hi".to_string(),
         mcp: None,
+        pre_tool: None,
     };
     let line = crate::chat_socket::encode_line(&ask);
     assert_eq!(line.matches('\n').count(), 1);
@@ -317,6 +318,7 @@ fn a_hook_ask_is_a_shell_permission_request() {
         tool_use_id: "t1".to_string(),
         command: "rm -rf build".to_string(),
         mcp: None,
+        pre_tool: None,
     };
     assert_eq!(
         hook_content("t1", &ask),
@@ -395,19 +397,15 @@ fn pre_tool(tool: &str, file_path: &str) -> HookInput {
     .unwrap()
 }
 
-fn allowed() -> HookOutcome {
-    HookOutcome::Answered(ALLOW_ONCE.to_string())
+fn allowed(input: HookInput) -> bool {
+    bridge_ask(input).pre_tool.unwrap().allowed
 }
 
 #[test]
 fn cursor_file_write_outside_worktree_is_refused() {
     for path in ["/etc/hosts", "/r/w/../x", "/r/w2/a.rs", "../x"] {
         for tool in FILE_WRITE_TOOLS {
-            assert_eq!(
-                cursor_pre_tool(&pre_tool(tool, path)),
-                HookOutcome::RefusedUnattended,
-                "{tool} {path}"
-            );
+            assert!(!allowed(pre_tool(tool, path)), "{tool} {path}");
         }
     }
 }
@@ -415,33 +413,21 @@ fn cursor_file_write_outside_worktree_is_refused() {
 #[test]
 fn cursor_file_write_inside_worktree_is_allowed() {
     for path in ["/r/w/src/a.rs", "src/a.rs"] {
-        assert_eq!(
-            cursor_pre_tool(&pre_tool("Write", path)),
-            allowed(),
-            "{path}"
-        );
+        assert!(allowed(pre_tool("Write", path)), "{path}");
     }
 }
 
 #[test]
 fn cursor_write_to_its_own_config_is_refused() {
     for path in [".cursor/hooks.json", "/r/w/.cursor/sandbox.json"] {
-        assert_eq!(
-            cursor_pre_tool(&pre_tool("Write", path)),
-            HookOutcome::RefusedUnattended,
-            "{path}"
-        );
+        assert!(!allowed(pre_tool("Write", path)), "{path}");
     }
 }
 
 #[test]
 fn cursor_reads_and_other_tools_are_allowed_anywhere() {
     for tool in ["Read", "Grep", "List", "Shell", "MCP:execute"] {
-        assert_eq!(
-            cursor_pre_tool(&pre_tool(tool, "/etc/hosts")),
-            allowed(),
-            "{tool}"
-        );
+        assert!(allowed(pre_tool(tool, "/etc/hosts")), "{tool}");
     }
 }
 
@@ -449,7 +435,7 @@ fn cursor_reads_and_other_tools_are_allowed_anywhere() {
 fn a_write_without_workspace_roots_is_refused() {
     let mut input = pre_tool("Write", "/r/w/a.rs");
     input.workspace_roots.clear();
-    assert_eq!(cursor_pre_tool(&input), HookOutcome::RefusedUnattended);
+    assert!(!allowed(input));
 }
 
 #[test]
@@ -469,4 +455,11 @@ fn a_denied_mcp_call_says_mcp_call() {
     assert!(tool.contains("ralph denied this tool call"), "{tool}");
     let unread = hook_output(&HookOutcome::BadInput("x".into()), None);
     assert!(unread.contains("ralph denied this hook call"), "{unread}");
+}
+
+#[test]
+fn a_file_write_ask_names_the_tool_and_path() {
+    let content = hook_content("t1", &bridge_ask(pre_tool("Write", "/etc/hosts")));
+    assert_eq!(content.tool, "file");
+    assert_eq!(content.summary, "Write /etc/hosts");
 }
