@@ -126,7 +126,7 @@ pub fn save_grants(store_dir: &Path, classes: Classes) -> Result<PathBuf, String
 }
 
 pub fn confirm_answer(store_dir: &Path, choice: Choice, classes: Classes) -> String {
-    let saved = (choice == Choice::AllowAlways)
+    let saved = (choice == Choice::AllowAlways && classes != Classes::default())
         .then(|| save_grants(store_dir, classes))
         .and_then(|saved| saved.map_err(warn).ok());
     let shown = saved.map(|path| path.display().to_string());
@@ -156,5 +156,13 @@ mod tests {
                 spend: false
             }
         );
+    }
+
+    #[test]
+    fn confirm_answer_skips_saving_grants_for_plain_acp_asks() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let msg = confirm_answer(dir.path(), Choice::AllowAlways, Classes::default());
+        assert_eq!(msg, "Always allowed.");
+        assert!(!dir.path().join(GRANTS_FILE).exists());
     }
 }

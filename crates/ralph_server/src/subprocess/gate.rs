@@ -2,7 +2,7 @@ use crate::config::confirm_answer;
 use ralph_core::chat_denied::Denied;
 use ralph_core::worker::{
     answer_hint, blocked_notice, permission_response, BlockedContent, Choice, Classes,
-    ClaudePermission, Grants, ALLOW_ONCE,
+    ClaudePermission, Grants,
 };
 use std::fmt;
 use std::io::{self, Write};
@@ -100,11 +100,7 @@ fn apply(state: &mut GateState, index: usize, choice: Choice) -> Outcome {
         return Outcome::Refused(NO_MATCH.into());
     };
     let classes = pending.missing;
-    let sent = match choice {
-        Choice::AllowAlways => ALLOW_ONCE,
-        other => other.option_id(),
-    };
-    pending.answer = Some(sent.to_string());
+    pending.answer = Some(choice.option_id().to_string());
     if choice == Choice::Deny {
         state.denied.push(Denied {
             tool: pending.shown.tool.clone(),
@@ -173,7 +169,7 @@ impl OutputGate {
         }
     }
 
-    pub(super) fn grants(&self) -> Grants {
+    pub(crate) fn grants(&self) -> Grants {
         self.lock().grants
     }
 
@@ -607,6 +603,18 @@ mod tests {
         assert_eq!(choice, Choice::AllowOnce);
         assert_eq!(taken.input, input);
         assert!(gate.take_answer(true).is_none());
+    }
+
+    #[test]
+    fn take_answer_preserves_allow_always_for_acp() {
+        let gate = OutputGate::new();
+        gate.listen(true);
+        gate.pause();
+        let input = serde_json::json!({"command": "ls"});
+        assert!(gate.request_permission(ask("r", input), Classes::default()));
+        assert!(gate.answer_oldest(Choice::AllowAlways).is_some());
+        let (_, choice) = gate.take_answer(false).unwrap();
+        assert_eq!(choice, Choice::AllowAlways);
     }
 
     #[test]

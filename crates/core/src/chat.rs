@@ -269,10 +269,11 @@ pub fn build_attachments_args(store_dir: &Path) -> Vec<String> {
 }
 
 pub struct Subagent {
-    name: &'static str,
-    description: &'static str,
-    model: &'static str,
-    prompt: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub model: &'static str,
+    pub agy_model: &'static str,
+    pub prompt: &'static str,
 }
 
 pub const SUBAGENTS: [Subagent; 3] = [
@@ -280,18 +281,21 @@ pub const SUBAGENTS: [Subagent; 3] = [
         name: "evidence-collector",
         description: "Collects bounded, read-only evidence: multi-file reads, broad searches, and test runs.",
         model: "haiku",
+        agy_model: "flash_lite",
         prompt: "Collect the requested evidence with read-only inspection. Report relevant files, commands, outputs, and uncertainty. Do not modify files or dispatch other agents.",
     },
     Subagent {
         name: "implementer",
         description: "Implements scoped code changes and verifies the result.",
         model: "sonnet",
+        agy_model: "flash",
         prompt: "Implement the requested scoped change. Read the affected code before editing. Change only the files the dispatch prompt names; preserve unrelated work. Run focused verification and report the evidence and remaining limits.",
     },
     Subagent {
         name: "reviser",
         description: "Fixes or finishes work that fell short of the plan, then verifies and reports.",
         model: "opus",
+        agy_model: "pro",
         prompt: "Repair work that fell short of the plan. Compare the result with the plan, fix missing or broken parts yourself, change only what the plan requires or the defect touches, then verify and report what you changed and the evidence.",
     },
 ];

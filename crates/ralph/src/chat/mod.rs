@@ -168,7 +168,7 @@ fn resume_target(
 ) -> ResumeTarget {
     match thread {
         Some(name) => ResumeTarget::Thread { name, model, flags },
-        None => ResumeTarget::Main(flags),
+        None => ResumeTarget::Main { model, flags },
     }
 }
 

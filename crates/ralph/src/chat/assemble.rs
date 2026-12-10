@@ -3,6 +3,7 @@ use crate::config::{load_for_chat, ChatLoad};
 use crate::signal;
 use ralph_core::chat::{CustomPrompt, ReplyImages};
 use ralph_core::chat_process::{run_id, SessionKey};
+use ralph_core::chat_thread_model::build_model_args;
 use ralph_core::chat_tools::chat_tool_policy;
 use ralph_core::claude_leftovers::claude_dir;
 use ralph_core::claude_md::{
@@ -144,16 +145,19 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
                     .as_object()
                     .into_iter()
                     .flat_map(|servers| servers.keys().map(String::as_str));
+                let model_args = build_model_args(model.as_deref());
                 (
                     Arc::new(AgySlot {
                         cwd: settings.cwd.clone(),
+                        files_dir: wiring.runtime_files.files_dir.clone(),
+                        skills: wiring.skills.clone(),
                         model,
                         effort,
                         servers: acp_servers(&mcp_config)?,
                         policy: chat_tool_policy(names),
                         claude_md: agy_claude_md(config, &settings.cwd),
                     }),
-                    Vec::new(),
+                    model_args,
                 )
             }
         };

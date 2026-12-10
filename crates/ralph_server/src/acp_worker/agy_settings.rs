@@ -10,6 +10,7 @@ use ralph_core::worker::{
     agy_effort_available, agy_effort_confirmed, agy_model_base, agy_selection, PermissionMode,
     AUTH_REQUIRED_CODE,
 };
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -47,6 +48,16 @@ pub(super) fn command(program: &str, mode: PermissionMode) -> Command {
     command.arg("acp");
     if program == "agy" && mode == PermissionMode::Yolo {
         command.arg("--dangerously-skip-permissions");
+    }
+    command
+}
+
+pub(super) fn command_with_dirs(program: &str, mode: PermissionMode, dirs: &[PathBuf]) -> Command {
+    let mut command = command(program, mode);
+    if program == "agy" {
+        for dir in dirs {
+            command.arg("--add-dir").arg(dir);
+        }
     }
     command
 }
@@ -272,6 +283,18 @@ mod tests {
             yolo.get_args().collect::<Vec<_>>(),
             ["acp", "--dangerously-skip-permissions"]
         );
+        let with_dirs = command_with_dirs(
+            "agy",
+            PermissionMode::Ask,
+            &[PathBuf::from("/s/attachments"), PathBuf::from("/s/agy")],
+        );
+        assert_eq!(
+            with_dirs.get_args().collect::<Vec<_>>(),
+            ["acp", "--add-dir", "/s/attachments", "--add-dir", "/s/agy"]
+        );
+        let cursor_dirs =
+            command_with_dirs("agent", PermissionMode::Ask, &[PathBuf::from("/s/agy")]);
+        assert_eq!(cursor_dirs.get_args().collect::<Vec<_>>(), ["acp"]);
     }
     #[test]
     fn ask_restores_default_and_rejects_missing_mode() {

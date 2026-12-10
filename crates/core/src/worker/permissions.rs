@@ -215,9 +215,14 @@ pub fn classes_label(classes: Classes) -> &'static str {
 }
 
 pub fn answer_hint(token: &str, missing: Classes) -> String {
+    let label = classes_label(missing);
+    let always = if label.is_empty() {
+        "a always allow".to_string()
+    } else {
+        format!("a always allow {label}")
+    };
     format!(
-        "y allow once \u{b7} n deny \u{b7} a always allow {}\n/answer @chat {token} allow_once|deny|allow_always",
-        classes_label(missing)
+        "y allow once \u{b7} n deny \u{b7} {always}\n/answer @chat {token} allow_once|deny|allow_always"
     )
 }
 
@@ -226,6 +231,7 @@ pub fn answer_message(choice: Choice, classes: Classes, saved_to: Option<&str>) 
     match (choice, saved_to) {
         (Choice::AllowOnce, _) => "Allowed once.".into(),
         (Choice::Deny, _) => "Denied.".into(),
+        (Choice::AllowAlways, _) if label.is_empty() => "Always allowed.".into(),
         (Choice::AllowAlways, Some(path)) => format!("Always allowing {label}; saved to {path}."),
         (Choice::AllowAlways, None) => {
             format!("Always allowing {label} for this session; not saved.")

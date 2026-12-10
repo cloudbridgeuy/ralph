@@ -274,11 +274,16 @@ mod tests {
     }
 
     #[test]
-    fn an_agy_chat_reports_ignored_extras_as_notes() {
+    fn an_agy_chat_reports_only_claude_only_ignored_extras_as_notes() {
         let agy = "[chat]\nharness = 'agy'\n[chat.agy]\nmodel = 'gemini-3-flash'\n";
         let report = check(agy, "c").unwrap();
         assert!(report.errors.is_empty());
-        assert_eq!(report.notes.len(), 3);
+        assert!(report.notes.is_empty());
+        let with_claude_only =
+            "[chat]\nharness = 'agy'\nuser_settings = true\n[claude]\nconfig_dir = '/c'\n";
+        let report = check(with_claude_only, "c").unwrap();
+        assert!(report.errors.is_empty());
+        assert_eq!(report.notes.len(), 2);
         assert!(check("", "c").unwrap().notes.is_empty());
     }
 

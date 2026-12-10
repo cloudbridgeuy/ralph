@@ -35,6 +35,7 @@ pub enum AcpEvent {
 
 pub struct AcpOpen<'a> {
     pub cwd: &'a Path,
+    pub add_dirs: Vec<PathBuf>,
     pub servers: Vec<McpServer>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
@@ -216,7 +217,8 @@ async fn converse(
 
 impl AcpLive {
     pub fn open(open: AcpOpen) -> Result<Self, String> {
-        let mut command = agy_settings::command(AGY_AGENT.command, PermissionMode::Ask);
+        let mut command =
+            agy_settings::command_with_dirs(AGY_AGENT.command, PermissionMode::Ask, &open.add_dirs);
         command.current_dir(open.cwd);
         let (mut child, stdin, stdout, stderr) = spawn_in_shell(command)
             .map_err(|error| format!("could not start `{} acp`: {error}", AGY_AGENT.command))?;

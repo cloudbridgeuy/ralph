@@ -1,6 +1,38 @@
-use super::REPORT_TOOL;
-use crate::worker::{BlockedContent, PermissionMode, PermissionOption, SERVER_NAME};
+use super::{claude_tool_name, REPORT_TOOL};
+use crate::worker::{
+    mcptools_gate, BlockedContent, Choice, Classes, ClaudePermission, GateCall, Grants,
+    PermissionMode, PermissionOption, SERVER_NAME,
+};
 use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgyAskAction {
+    AllowOnce,
+    Deny,
+    Prompt(Classes),
+}
+
+pub fn agy_ask_action(grants: Grants, ask: &ClaudePermission, cancelled: bool) -> AgyAskAction {
+    if cancelled {
+        return AgyAskAction::Deny;
+    }
+    let mut normalized = ask.clone();
+    normalized.content.tool = claude_tool_name(&ask.content.tool);
+    match mcptools_gate(grants, &normalized) {
+        GateCall::Allow => AgyAskAction::AllowOnce,
+        GateCall::Deny => AgyAskAction::Deny,
+        GateCall::Prompt(missing) => AgyAskAction::Prompt(missing),
+        GateCall::Other => AgyAskAction::Prompt(Classes::default()),
+    }
+}
+
+pub fn acp_answer_choice(choice: Choice, missing: Classes) -> Choice {
+    if choice == Choice::AllowAlways && missing != Classes::default() {
+        Choice::AllowOnce
+    } else {
+        choice
+    }
+}
 
 pub fn permission_content(request: &Value) -> BlockedContent {
     let call = &request["toolCall"];
@@ -177,5 +209,73 @@ mod tests {
         let mut content = report_content("x", "ralph-worker-report: report");
         content.options.retain(|o| o.kind != "allow_once");
         assert!(auto_allow_option(ASK, &content).is_none());
+    }
+
+    fn chat_ask(tool: &str, input: Value) -> ClaudePermission {
+        ClaudePermission {
+            content: report_content(tool, tool),
+            input,
+        }
+    }
+
+    #[test]
+    fn agy_chat_allows_mcptools_reads_and_granted_writes_and_prompts_missing_classes() {
+        let writes = Classes {
+            writes: true,
+            spend: false,
+        };
+        let read = chat_ask("mcp_mcptools_execute", json!({"allowWrites": false}));
+        assert_eq!(
+            agy_ask_action(Grants::default(), &read, false),
+            AgyAskAction::AllowOnce
+        );
+        let malformed = chat_ask("mcp_mcptools_call_tool", json!({"allowWrites": "yes"}));
+        assert_eq!(
+            agy_ask_action(Grants::for_mode(YOLO), &malformed, false),
+            AgyAskAction::Deny
+        );
+        let elevated = chat_ask("mcp_mcptools_execute", json!({"allowWrites": true}));
+        assert_eq!(
+            agy_ask_action(Grants::default(), &elevated, false),
+            AgyAskAction::Prompt(writes)
+        );
+        assert_eq!(
+            agy_ask_action(Grants::for_mode(YOLO), &elevated, false),
+            AgyAskAction::AllowOnce
+        );
+        assert_eq!(
+            agy_ask_action(Grants::from(writes), &elevated, false),
+            AgyAskAction::AllowOnce
+        );
+        assert_eq!(
+            agy_ask_action(Grants::for_mode(YOLO), &elevated, true),
+            AgyAskAction::Deny
+        );
+        let shell = chat_ask("run_command", json!({"command": "ls"}));
+        assert_eq!(
+            agy_ask_action(Grants::for_mode(YOLO), &shell, false),
+            AgyAskAction::Prompt(Classes::default())
+        );
+    }
+
+    #[test]
+    fn acp_answer_choice_keeps_allow_always_for_plain_tools_and_downgrades_mcptools_classes() {
+        let writes = Classes {
+            writes: true,
+            spend: false,
+        };
+        assert_eq!(
+            acp_answer_choice(Choice::AllowAlways, Classes::default()),
+            Choice::AllowAlways
+        );
+        assert_eq!(
+            acp_answer_choice(Choice::AllowAlways, writes),
+            Choice::AllowOnce
+        );
+        assert_eq!(
+            acp_answer_choice(Choice::AllowOnce, writes),
+            Choice::AllowOnce
+        );
+        assert_eq!(acp_answer_choice(Choice::Deny, writes), Choice::Deny);
     }
 }

@@ -65,10 +65,13 @@ pub(crate) fn model_args(
     thread: Option<&ThreadId>,
     model: Option<&str>,
 ) -> io::Result<Vec<String>> {
-    thread.map_or(Ok(Vec::new()), |name| {
-        let stored = reopen(&super::config_root(store), name, model)?;
-        Ok(build_model_args(stored.as_deref()))
-    })
+    match thread {
+        Some(name) => {
+            let stored = reopen(&super::config_root(store), name, model)?;
+            Ok(build_model_args(stored.as_deref()))
+        }
+        None => Ok(build_model_args(model)),
+    }
 }
 
 #[cfg(test)]

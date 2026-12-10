@@ -572,9 +572,8 @@ pub struct ChatArgs {
     #[arg(
         long,
         value_name = "MODEL",
-        requires = "thread",
         value_parser = parse_thread_model,
-        help = "Model the thread's chat runs on: sonnet, opus, haiku or a claude-* id; stored with the thread"
+        help = "Model the chat runs on: sonnet, opus, haiku, a claude-* or a gemini-* id (stored on a thread)"
     )]
     pub model: Option<String>,
 

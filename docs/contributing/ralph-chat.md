@@ -95,7 +95,7 @@ A thread is a named side chat forked from the main chat. Each thread has a stabl
 
 - `/thread open <NAME> --auto-merge|--auto-drop` stores `auto` in `thread.json`; closing the thread chat (Ctrl-D, or Ctrl-C at an empty prompt) sets `closed` and posts a `thread-closed` report, and main then asks to merge or drop it. Code: `crates/core/src/chat_thread_auto.rs`, `chat/thread/close.rs`, `chat/thread/settle.rs` (the pending-close scan is `ralph_server/src/chat/settle.rs`). Details in [Auto-merge and auto-drop](../guide/threads.md#auto-merge-and-auto-drop).
 - `/thread close [--merge|--drop]` (`Route::CloseThread`) is the same close from inside a thread's chat. `close_choice` picks the flag, else the stored `auto`, else merge, and refuses main; `close_update` (`chat/thread/close.rs`) reads `thread.json`. The loop saves unsent text, writes `auto` and leaves with `LoopExit::ThreadClose`, which counts as closed, so `record_exit` sets `closed` and posts the report. Details in [Close from inside the thread](../guide/threads.md#close-from-inside-the-thread).
-- `/thread open <NAME> --model <m>` and `ralph chat --thread <NAME> --model <m>` (`--model` requires `--thread`) store `model` in `thread.json` (`prepare_open`, `reopen`). The chat start reads it after `reopen` and adds `--model <m>` to the turn's extra `claude` args (`Turn.model_args`); main chat adds none. A usage error on a missing, repeated or invalid value. An open thread chat refuses a change through `open_ready`'s claim. Nap and the merge curator use `[nap]`; the tag pass uses `[tag]`. Why and how to use it: [Run a thread on another model](../guide/threads.md#run-a-thread-on-another-model).
+- `/thread open <NAME> --model <m>` and `ralph chat --thread <NAME> --model <m>` store `model` in `thread.json` (`prepare_open`, `reopen`), and `ralph chat --model <m>` overrides main's configured model for that run. The chat start reads it (`thread::open::model_args`) and resolves it against `chat.harness` (`resolve_chat_model`), passing `--model <m>` to `claude` or selecting the model on `agy`. A usage error on a missing, repeated or invalid value. An open thread chat refuses a change through `open_ready`'s claim. Nap and the merge curator use `[nap]`; the tag pass uses `[tag]`. Why and how to use it: [Run a thread on another model](../guide/threads.md#run-a-thread-on-another-model).
 
 For a task-first walkthrough of these commands, see the [Threads Guide](../guide/threads.md).
 
@@ -960,14 +960,14 @@ A harness is the agent CLI a chat runs on. Each harness has one slot: its `ChatB
 |---------|--------|-----|
 | chat-mcp tools | yes | yes; tool names use the `mcp_<server>_<tool>` form |
 | Imported MCP servers (`[chat] mcp_servers`) | yes | stdio servers only (an entry with `command`) |
-| Tool permission asks | yes | yes; ACP asks go to the same prompt, and a denied or late ask answers deny |
+| Tool permission asks | yes | yes; ACP asks go to the same prompt, mcptools reads/grants/`yolo` match claude (`agy_ask_action`), plain tools forward `allow_always` to ACP without touching `mcptools-grants.json`, and a denied or late ask answers deny |
 | Cancel | yes | session cancel, then a kill after a 3 s grace |
 | Mid-turn queue | yes | yes; the queue editor is shared |
 | CLAUDE.md | claude loads it | inlined into the opening prompt (CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md; the chat's exact-path excludes apply), see below |
-| Skills | yes | plugin not loaded; slash expansion still works |
+| Skills | yes | staged into `<store>/chat-<pid>/agy/.agents/skills/<name>/SKILL.md` (`write_agy_addons`, `render_agy_skill`) and passed with `--add-dir` (`agy_add_dirs`) alongside each skill directory; `disable-model-invocation: true` skips staging while slash expansion still works |
 | User settings (`[chat] user_settings`) | yes | not read |
-| Subagents (`--agents`) | yes | no |
-| Attachments dir | yes | no |
+| Subagents (`--agents`) | yes | bundled `SUBAGENTS` staged into `<store>/chat-<pid>/agy/.agents/agents/<name>.md` (`render_agy_subagent`: `evidence-collector` `flash_lite`, `implementer` `flash`, `reviser` `pro`) and loaded via `--add-dir` |
+| Attachments dir | yes | passed via `--add-dir <store>/attachments` (`agy_add_dirs`) |
 | ctx readout | from the usage of the last assistant message | from the ACP `usage_update` `used` |
 | Cost | yes | no; `cost_usd` stays empty |
 | Keepalive ping | yes | no; `ping` is refused and `keepalive_action` skips |
@@ -976,7 +976,7 @@ A harness is the agent CLI a chat runs on. Each harness has one slot: its `ChatB
 
 - CLAUDE.md: the opening prompt gets the system prompt, then the text of each CLAUDE.md. The user file counts only with `[chat] user_claude_md`. The project files run from the git root down to the working dir, and `[chat] project_claude_md = false` leaves out the working dir's files only. An `@path` import must be the whole line, with no spaces. `~/` and absolute paths work. Import depth is 5. A file already on the import path is skipped (cycle guard). Lines inside a fenced code block are never imports. Each directory reads `CLAUDE.md`, then `.claude/CLAUDE.md`, then `CLAUDE.local.md`; `project_claude_md = false` skips only the working dir's three files, as the `claudeMdExcludes` exact paths of `Isolation::for_chat` do for claude (`chat_project_excludes`, one shared list); files of parent directories still load.
 - ctx: `used` from `usage_update` is mapped to the usage of an assistant event. The window is the `[chat] reset_tokens` limit, not the window agy reports. `size` is not used.
-- Start notice: claude-only settings that are set on agy are listed in one start warning (`chat on agy ignores ...`): `[chat] skills`, `[chat] user_settings`, `[claude] config_dir`, subagents and attachments. `[chat.claude] model` is ignored too, with no warning.
+- Start notice: claude-only settings that are set on agy are listed in one start warning (`chat on agy ignores ...`): `[chat] user_settings` and `[claude] config_dir`. `[chat.claude] model` is ignored too, with no warning.
 - Notices: agy puts warnings in the reply text, as a line that starts with `⚠`. A quota notice fails the turn with `agy quota reached; resets in <time>` and is not retried. An `API error` notice fails the turn as an outage, and the shared retry runs. An auth or unknown notice fails the turn with no retry.
 - Limit: agy cost is not measured, so `ralph usage` rows for agy chat have no cost.
 

@@ -1,6 +1,6 @@
 use super::{AppConfig, ChatSection};
 use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
-use ralph_core::chat_thread_model::{build_model_args, validate_thread_model};
+use ralph_core::chat_thread_model::{build_model_args, is_claude_model, is_gemini_model};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -52,7 +52,7 @@ pub fn harness_error(chat: &ChatSection) -> Option<String> {
     }
     let agy_model = chat.agy.model.as_deref().and_then(|model| {
         model_error("chat.agy.model", model).or_else(|| {
-            matches!(model, "haiku" | "claude-haiku-5-5")
+            is_claude_model(model)
                 .then(|| "chat.agy.model must be set to a Gemini model".to_string())
         })
     });
@@ -94,10 +94,15 @@ pub fn resolve_chat_model(
     model_args: Vec<String>,
 ) -> Result<ChatModel, String> {
     if chat.harness_kind() != MemoryHarness::Agy {
+        if let Some(model) = cli_model(&model_args).filter(|model| is_gemini_model(model)) {
+            return Err(format!(
+                "--model {model} is a Gemini model; chat.harness is claude, so use a Claude model"
+            ));
+        }
         return Ok(ChatModel::Claude(claude_model_args(chat, model_args)));
     }
     let model = match cli_model(&model_args) {
-        Some(model) if validate_thread_model(model).is_ok() => {
+        Some(model) if is_claude_model(model) => {
             return Err(format!(
                 "--model {model} is a claude model; chat.harness is agy, so use a Gemini model"
             ))
@@ -117,17 +122,11 @@ pub fn ignored_extras(config: &AppConfig, harness: MemoryHarness) -> Vec<String>
     }
     let chat = &config.chat;
     [
-        (
-            !chat.skills.is_empty(),
-            "chat.skills: plugin not loaded, slash expansion still works",
-        ),
         (chat.user_settings, "chat.user_settings: not read by agy"),
         (
             config.claude.config_dir.is_some(),
             "claude.config_dir: no claude config isolation on agy",
         ),
-        (true, "subagents (--agents): not available on agy"),
-        (true, "attachments directory: not available on agy"),
     ]
     .into_iter()
     .filter(|(set, _)| *set)
@@ -146,18 +145,6 @@ impl AppConfig {
 }
 
 pub fn memory_pass_notes(config: &AppConfig) -> Vec<String> {
-    let followers = [("nap", &config.nap.harness), ("tag", &config.tag.harness)]
-        .into_iter()
-        .filter(|(_, harness)| harness.is_none())
-        .map(|(name, _)| name)
-        .collect::<Vec<_>>()
-        .join(" and ");
-    let chat = &config.chat.harness;
-    let follow_note = (!followers.is_empty() && config.chat.harness_kind() != MemoryHarness::Claude).then(|| {
-        format!(
-            "{followers} follow chat.harness {chat}; set harness = \"claude\" in [nap] or [tag] to keep claude"
-        )
-    });
     [
         ("nap", config.nap_harness(), "nap"),
         ("tag", config.tag_harness(), "tagging"),
@@ -167,7 +154,6 @@ pub fn memory_pass_notes(config: &AppConfig) -> Vec<String> {
     .map(|(name, harness, pass)| {
         format!("{name}.harness {harness} has no one-shot pass; {pass} is off")
     })
-    .chain(follow_note)
     .collect()
 }
 
@@ -204,9 +190,18 @@ mod tests {
     }
 
     #[test]
-    fn haiku_is_refused_on_agy_chat() {
-        let text = "[chat]\nharness = 'agy'\n[chat.agy]\nmodel = 'haiku'";
-        assert!(refused(text).contains("Gemini model"));
+    fn claude_models_are_refused_on_agy_chat() {
+        for model in ["haiku", "sonnet", "opus", "claude-opus-5"] {
+            let text = format!("[chat]\nharness = 'agy'\n[chat.agy]\nmodel = '{model}'");
+            assert!(refused(&text).contains("Gemini model"), "{model}");
+        }
+    }
+
+    #[test]
+    fn claude_harness_refuses_a_gemini_cli_model() {
+        let config = parse("").unwrap();
+        let error = resolve_chat_model(&config.chat, cli("gemini-4-neon-high")).unwrap_err();
+        assert!(error.contains("is a Gemini model"), "{error}");
     }
 
     #[test]
@@ -280,15 +275,19 @@ mod tests {
     }
 
     #[test]
-    fn ignored_extras_are_empty_for_claude_and_listed_for_agy() {
-        let config = parse("[chat]\nuser_settings = true\nskills = ['/s']").unwrap();
+    fn ignored_extras_are_empty_for_claude_and_only_flag_claude_only_settings_for_agy() {
+        let config =
+            parse("[chat]\nuser_settings = true\nskills = ['/s']\n[claude]\nconfig_dir = '/c'")
+                .unwrap();
         assert!(ignored_extras(&config, MemoryHarness::Claude).is_empty());
         let agy = ignored_extras(&config, MemoryHarness::Agy);
-        assert_eq!(agy.len(), 4);
-        assert!(agy[0].starts_with("chat.skills"));
-        assert!(agy[1].starts_with("chat.user_settings"));
+        assert_eq!(agy.len(), 2);
+        assert!(agy[0].starts_with("chat.user_settings"));
+        assert!(agy[1].starts_with("claude.config_dir"));
         let bare = ignored_extras(&AppConfig::new(), MemoryHarness::Agy);
-        assert_eq!(bare.len(), 2);
+        assert!(bare.is_empty());
+        let skills_only = parse("[chat]\nskills = ['/s']").unwrap();
+        assert!(ignored_extras(&skills_only, MemoryHarness::Agy).is_empty());
     }
 
     #[test]
@@ -369,14 +368,10 @@ mod tests {
     }
 
     #[test]
-    fn a_pass_that_follows_an_agy_chat_gets_one_note() {
-        let notes = memory_pass_notes(&parse(AGY_ONLY).unwrap());
-        assert_eq!(
-            notes,
-            ["nap and tag follow chat.harness agy; set harness = \"claude\" in [nap] or [tag] to keep claude"]
-        );
+    fn passes_that_follow_an_agy_chat_emit_no_note() {
+        assert!(memory_pass_notes(&parse(AGY_ONLY).unwrap()).is_empty());
         let tag_only = parse(&format!("{AGY_ONLY}\n[nap]\nharness = 'claude'")).unwrap();
-        assert_eq!(memory_pass_notes(&tag_only).len(), 1);
+        assert!(memory_pass_notes(&tag_only).is_empty());
         let pinned = format!("{AGY_ONLY}\n[nap]\nharness = 'claude'\n[tag]\nharness = 'claude'");
         assert!(memory_pass_notes(&parse(&pinned).unwrap()).is_empty());
     }
