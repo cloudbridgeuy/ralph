@@ -21,6 +21,10 @@
 - `[schedule] harness` and `model` choose where scheduled workers run; unset is claude, as before. opencode is not supported yet and is refused before the worker starts. The "did not start" alert now says that the schedule was removed. (GUZ-1895)
 - `[schedule] harness = "cursor"` now runs. A scheduled cursor worker runs shell commands except `git push`, `gh pr`, `gh api` and the `mcptools` CLI, and cannot call mcptools `execute` or `call_tool`; before, every shell command was denied. (GUZ-1896)
 
+### Fixes
+
+- The worker capability matrix now tells the truth. claude and codex `unattended` are partial: a scheduled claude worker can write outside its worktree, and codex keeps the git common dir writable. agy `report`, `perm-yolo` and `resume` and cursor `perm-yolo` are full. The cursor, codex `perm-yolo` and claude `resume` reasons now name the real limits. (GUZ-2046)
+
 ## v0.4.0 - 2026-11-04
 
 This release adds threaded work (fork, squash and rebase merge, park and revive), a reworked `/send-it` with a planning driver, and chat commands for nudging workers, holding progress, running local shell commands with `!!`, and rendering markdown with `/view`. It also adds a usage ledger that prices every agent call at list rates by token kind, `ralph worker verify` for all five harnesses, hardens external inbox reports against control and bidi characters, and fixes several worker, snapshot, and upgrade bugs, including musl hosts downloading the glibc asset.
