@@ -44,7 +44,8 @@ headless `claude -p` child), `agy`, `cursor`, `opencode` and `codex`. These tool
 @w1 rebase first
 ```
 
-See also: [Headless workers](guide/headless-workers.md),
+See also: [Workers](guide/workers.md), [Inspecting](guide/inspecting.md),
+[Headless workers](guide/headless-workers.md),
 [Codex workers](configuration.md#codex---codex-workers).
 
 ## Inbox and watches
@@ -57,7 +58,8 @@ reports to the model.
 /inbox list
 ```
 
-See also: [Slash commands: /inbox](slash-commands.md#inbox).
+See also: [Workers: inbox commands](guide/workers.md#inbox-commands),
+[Slash commands: /inbox](slash-commands.md#inbox).
 
 ## Watch, schedule, hold
 
@@ -70,7 +72,8 @@ armed. `/hold` waits, with no prompt, for a matching report.
 /hold w1
 ```
 
-See also: [Slash commands: /watch](slash-commands.md#watch).
+See also: [Waiting](guide/waiting.md),
+[Slash commands: /watch](slash-commands.md#watch).
 
 ## Threads
 
@@ -98,19 +101,15 @@ See also: [send-it](guide/send-it.md).
 
 ## Markdown and diagrams
 
-`/view <file.md>` renders a local file in the chat, in a Rex pane
-(`[chat] view = "rex-pane"`) or in a floating Rex panel (`"rex-float"`); the Rex forms apply only when
-the chat runs in a Rex pane, else the file renders in the chat.
-`/view --inline <file.md>` always renders in the chat. `ralph view <file.md>` shows a file in
-a pager. `/rerender [N]` prints a stored reply again at the current width. Images and
-mermaid diagrams draw inline where the terminal shows images.
+`/view <file.md>` renders a local file, in the chat or in a Rex pane. `/rerender [N]` prints a
+stored reply again. Images and mermaid diagrams draw inline where the terminal shows images.
 
 ```text
 /view plan.md
 /rerender 2
 ```
 
-See also: [Slash commands: /view](slash-commands.md#view),
+See also: [Viewing](guide/viewing.md), [Slash commands: /view](slash-commands.md#view),
 [CLI reference: ralph view](cli-reference.md#ralph-view).
 
 ## Usage and costs
@@ -122,7 +121,7 @@ usage row. `/workers costs` totals them, and `ralph usage` reports on the ledger
 /workers costs
 ```
 
-See also: [CLI reference](cli-reference.md).
+See also: [Inspecting: costs](guide/inspecting.md#costs), [CLI reference](cli-reference.md).
 
 ## Single-shot ask
 
