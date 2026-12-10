@@ -97,9 +97,32 @@ The first line you submit after a suggestion is pre-filled appends one record to
 - Exit without a submit (Ctrl-C, Ctrl-D) logs nothing, and neither does a suggestion that
   was never shown. A write failure only warns.
 
+## Local command records
+
+A local command that changes state the model reasons about adds one entry to the current
+chat's log: the typed line, a newline, then `Result: <output>`, the text ralph printed.
+Refusals and no-op results are recorded too, so `/send-it off` with no plan records
+`Result: No send-it run. ...`. No model turn starts. The model sees the entry before its
+next message.
+
+- Recorded: `/send-it off`, `go`, `edit`, `save` and template use (`/send-it <ticket>
+  <name>`) or a refused proposal; `/watch start|stop`; `/schedule cancel`; `/inbox drop`;
+  `/nudge <id> <text>`; `/stage add|done|edit`. For `/thread` commands, see
+  [Threads: what the model sees](threads.md#what-the-model-sees).
+- Not recorded: read-only commands (`/send-it status|templates`, bare `/send-it`,
+  `/workers`, `/costs`, `/inbox list|peek`, `/watch list`, `/schedule list`, `/stage`,
+  `/stage raw` and `/stage` usage, `/diff`, `/view`, `/help`, `/config`, history commands)
+  and usage text. The model reads that state with its own tools.
+- `@<id> <text>` keeps its own entry; see
+  [Workers: talk to a worker with @id](workers.md#talk-to-a-worker-with-id).
+- A `/send-it` stop or done notice, including a takeover and a queued `/send-it off`, adds
+  `[ralph] <notice>`.
+- These entries are never tagged as decisions.
+
 ## See also
 
 - [CLI reference](../cli-reference.md)
 - [Keys at the prompt](../keys.md#keys-at-the-prompt)
 - [Waiting](waiting.md)
+- [Threads: what the model sees](threads.md#what-the-model-sees)
 - [Configuration: `[chat]`](../configuration.md#chat---persistent-chat)

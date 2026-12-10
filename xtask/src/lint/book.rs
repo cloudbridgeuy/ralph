@@ -27,6 +27,7 @@ const SPEC: &str = "docs/contributing/ralph-chat.md";
 const SPEC_GUIDE_LINKS: &[&str] = &[
     "../guide/session.md#startup-recap",
     "../guide/session.md#suggested-reply",
+    "../guide/session.md#local-command-records",
 ];
 const ONE_HOME: &[(&str, &str)] = &[
     (
@@ -154,6 +155,8 @@ const ONE_HOME: &[(&str, &str)] = &[
         "Exit without a submit (Ctrl-C, Ctrl-D) logs nothing",
         "docs/guide/session.md",
     ),
+    ("Result: No send-it run", "docs/guide/session.md"),
+    ("No model turn starts", "docs/guide/session.md"),
 ];
 
 fn book_pages(tracked: &[String]) -> Vec<String> {

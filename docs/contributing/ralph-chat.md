@@ -211,12 +211,10 @@ User manual: [Waiting: hold until a report](../guide/waiting.md#hold-until-a-rep
 
 ### Local command records
 
-A local command that changes state the model reasons about appends one `user` entry to the current chat's log: the typed line, a newline, then `Result: <output>`, the text ralph printed. Refusals and no-op results are recorded too, so `/send-it off` with no plan records `Result: No send-it run. ...`. No model turn starts. The model sees the entry before its next message (step 4 of the [turn loop](../context/ralph-chat.md#turn-loop)).
+User manual: [Chat session: local command records](../guide/session.md#local-command-records).
 
-- Recorded: `/send-it off`, `go`, `edit`, `save` and template use (`/send-it <ticket> <name>`) or a refused proposal; `/thread pull|park|revive|drop|merge` and their refusals (in the chat that ran them, never in the thread's log); `/thread open <name>`; `/watch start|stop`; `/schedule cancel`; `/inbox drop`; `/nudge <id> <text>`; `/stage add|done|edit`.
-- Not recorded: read-only commands (`/send-it status|templates`, bare `/send-it`, `/thread ls [--merged]`, `/workers`, `/costs`, `/inbox list|peek`, `/watch list`, `/schedule list`, `/stage`, `/stage raw` and `/stage` usage, `/diff`, `/view`, `/help`, `/config`, history commands) and usage text. `/thread close` writes no row, done or refused. The model reads that state with its own tools. `@<id>` keeps its own entry (see [@<id> <text>](#id-text)).
+- `/thread` rows: `/thread pull|park|revive|drop|merge` and their refusals (in the chat that ran them, never in the thread's log) and `/thread open <name>` are recorded; `/thread ls [--merged]` and `/thread close` write no row, done or refused.
 - `ralph thread merge <NAME> [--view]` from the shell appends the same kind of row to main's log (one row; the line is `/thread merge <NAME>` or `/thread merge <NAME> --view`, the output is the printed text, which holds the digest). It queues no inbox report.
-- A `/send-it` stop or done notice, including a takeover and a queued `/send-it off`, appends `[ralph] <notice>`.
 - The tagger never marks these entries `decision` (`restrict_decision` with `chat_local::is_local_record`).
 - Pure logic: `ralph_core::chat_local` (`CommandRecord`, `local_record`, `notice_record`, `is_local_record`, `unseen_lines`, `catch_up_prompt`). The chat loop in `chat/term_loop.rs` builds a `CommandRecord` from the route and the typed line (`Submitted`); `run_local` returns the output of the routes it records; `SendIt` appends the notices.
 
