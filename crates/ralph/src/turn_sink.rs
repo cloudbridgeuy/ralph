@@ -10,32 +10,34 @@ use ralph_server::subprocess::{write_to, OutputGate, Stream};
 use ralph_server::watches::locked;
 use std::io::IsTerminal;
 use std::sync::{Arc, Mutex};
-use termimad::MadSkin;
+use termimad::crossterm::style::{Color, Colored};
 
 fn rendered_width() -> usize {
     wrap_width(termimad::terminal_size().0.into())
 }
 
-pub(crate) fn rule(skin: &MadSkin, width: usize) -> String {
-    skin.text("---", Some(width)).to_string()
-}
-
-pub(crate) fn rule_skin(ui: &UiColors) -> MadSkin {
-    let mut skin = MadSkin::default();
-    skin.horizontal_rule.set_fg(ui.rule);
-    skin
+pub(crate) fn rule(color: Option<Color>, width: usize) -> String {
+    let line = "―".repeat(width);
+    let Some(color) = color else {
+        return format!("{line}\n");
+    };
+    let color = match color {
+        Color::Reset => Color::Reset,
+        other => termimad::coolor::Color::from(other).into(),
+    };
+    format!("{}{line}\x1b[39m\n", crate::ansi::fg(Some(color)))
 }
 
 pub(crate) fn written(
     event: &TurnEvent,
-    ui: &UiColors,
+    rule_color: Option<Color>,
     width: usize,
     renderer: &mut BlockRenderer,
 ) -> Option<(Stream, String)> {
     match event {
         TurnEvent::Rule => {
             renderer.start_reply();
-            Some((Stream::Stdout, rule(&rule_skin(ui), width)))
+            Some((Stream::Stdout, rule(rule_color, width)))
         }
         TurnEvent::Warning(message) => Some((Stream::Stderr, warning_line(message))),
         TurnEvent::Blocks(blocks) => Some((Stream::Stdout, renderer.render(blocks))),
@@ -171,9 +173,15 @@ impl TurnSink for TerminalSink {
             self.turn(step);
             return;
         }
+        let rule_color =
+            if matches!(event, TurnEvent::Rule) && !Colored::ansi_color_disabled_memoized() {
+                Some(self.ui.rule)
+            } else {
+                None
+            };
         let shown = written(
             &event,
-            &self.ui,
+            rule_color,
             (self.columns)(),
             &mut locked(&self.renderer),
         );
@@ -197,10 +205,6 @@ mod tests {
     use super::*;
     use crate::stream_processor::OutputBlock;
     use ralph_core::chunk::{ChunkType, ParsedChunk};
-
-    fn ui() -> UiColors {
-        UiColors::default()
-    }
 
     fn renderer() -> BlockRenderer {
         BlockRenderer::new(None, false).unwrap()
@@ -242,10 +246,18 @@ mod tests {
 
     #[test]
     fn a_rule_is_the_themed_rule_at_the_width_on_stdout() {
-        let expected = rule(&rule_skin(&ui()), 20);
         assert_eq!(
-            written(&TurnEvent::Rule, &ui(), 20, &mut renderer()),
-            Some((Stream::Stdout, expected))
+            written(
+                &TurnEvent::Rule,
+                Some(Color::Rgb { r: 1, g: 2, b: 3 }),
+                4,
+                &mut renderer()
+            ),
+            Some((Stream::Stdout, "\x1b[38;2;1;2;3m――――\x1b[39m\n".to_string()))
+        );
+        assert_eq!(
+            written(&TurnEvent::Rule, None, 4, &mut renderer()),
+            Some((Stream::Stdout, "――――\n".to_string()))
         );
     }
 
@@ -253,16 +265,16 @@ mod tests {
     fn a_frame_after_a_rule_has_no_row_above() {
         let code = TurnEvent::Blocks(vec![OutputBlock::text(ParsedChunk::code("a\n", None))]);
         let mut fresh = BlockRenderer::new(None, true).unwrap();
-        let alone = written(&code, &ui(), 20, &mut fresh);
+        let alone = written(&code, None, 20, &mut fresh);
         let mut used = BlockRenderer::new(None, true).unwrap();
         written(
             &TurnEvent::Blocks(vec![prose("hello\n")]),
-            &ui(),
+            None,
             20,
             &mut used,
         );
-        written(&TurnEvent::Rule, &ui(), 20, &mut used);
-        assert_eq!(written(&code, &ui(), 20, &mut used), alone);
+        written(&TurnEvent::Rule, None, 20, &mut used);
+        assert_eq!(written(&code, None, 20, &mut used), alone);
     }
 
     #[test]
@@ -270,7 +282,7 @@ mod tests {
         assert_eq!(
             written(
                 &TurnEvent::Warning("Turn cancelled.".into()),
-                &ui(),
+                None,
                 20,
                 &mut renderer()
             ),
@@ -283,7 +295,7 @@ mod tests {
         assert_eq!(
             written(
                 &TurnEvent::Blocks(vec![prose("hello\n")]),
-                &ui(),
+                None,
                 20,
                 &mut renderer()
             ),
@@ -292,7 +304,7 @@ mod tests {
         assert_eq!(
             written(
                 &TurnEvent::Stderr("oops\n".into()),
-                &ui(),
+                None,
                 20,
                 &mut renderer()
             ),
@@ -307,7 +319,7 @@ mod tests {
             TurnEvent::Resume(Wait::Thinking),
             TurnEvent::Idle,
         ] {
-            assert_eq!(written(&event, &ui(), 20, &mut renderer()), None);
+            assert_eq!(written(&event, None, 20, &mut renderer()), None);
         }
     }
 
