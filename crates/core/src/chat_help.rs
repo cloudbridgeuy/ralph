@@ -930,6 +930,7 @@ pub fn help_topic(topic: Option<&str>) -> Result<String, String> {
     Ok(section_text(section, TOOL_WIDTH))
 }
 
+mod completion;
 mod overview;
 mod pages;
 mod reference;

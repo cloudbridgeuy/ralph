@@ -1,3 +1,4 @@
+use super::completion::COMPLETION;
 use super::reference::INTRO;
 use super::{status_tables, KEY_TABLES};
 
@@ -37,6 +38,7 @@ pub fn keys_page_text() -> String {
             keys.iter().map(|key| (key.keys, key.effect)),
         );
     }
+    out.push_str(COMPLETION);
     out
 }
 

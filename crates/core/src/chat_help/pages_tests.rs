@@ -68,6 +68,7 @@ fn help_keys_names_the_keys_that_leave_a_hold() {
 const KEYS_PAGE: &str = include_str!("../../../../docs/keys.md");
 const STATUS_BAR_PAGE: &str = include_str!("../../../../docs/status-bar.md");
 const SUMMARY: &str = include_str!("../../../../docs/SUMMARY.md");
+const CHAT_SPEC: &str = include_str!("../../../../docs/contributing/ralph-chat.md");
 
 fn rows_missing(page: &str, labels: &[&str]) -> Vec<String> {
     labels
@@ -114,4 +115,41 @@ fn keys_page_matches_the_help_tables() {
 #[test]
 fn status_bar_page_matches_the_help_tables() {
     assert_eq!(STATUS_BAR_PAGE, status_bar_page_text());
+}
+
+#[test]
+fn keys_page_explains_tab_and_path_completion() {
+    let missing: Vec<&str> = ["\n## Tab completion\n", "\n## Path completion\n"]
+        .into_iter()
+        .filter(|heading| !KEYS_PAGE.contains(heading))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn chat_spec_keeps_no_copy_of_the_tab_completion_table() {
+    let copies: Vec<&str> = [
+        "| After | Tab offers |",
+        "Tab on a word starting with",
+        "Tab after `/hold `",
+        "Tab after `/nudge `",
+    ]
+    .into_iter()
+    .filter(|fact| CHAT_SPEC.contains(fact))
+    .collect();
+    assert_eq!(copies, Vec::<&str>::new());
+}
+
+#[test]
+fn chat_spec_leaves_the_key_list_to_the_keys_page() {
+    let copies: Vec<&str> = [
+        "Alt-Enter or Ctrl-J inserts a newline",
+        "Esc Esc clears the whole draft",
+        "Ctrl-D or Ctrl-C at the prompt quits",
+        "The insert keymap keeps",
+    ]
+    .into_iter()
+    .filter(|fact| CHAT_SPEC.contains(fact))
+    .collect();
+    assert_eq!(copies, Vec::<&str>::new());
 }
