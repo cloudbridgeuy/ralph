@@ -22,8 +22,8 @@ model; during a turn it waits in the queue. The path can hold spaces, and can be
   `opened <path> in a new Rex block` and shows the file there with `ralph view`.
 - With `"rex-float"`, ralph prints `opened <path> in a floating Rex panel` over 90% of the
   window.
-- Outside Rex, or with `--inline`, the file renders in the chat. If Rex cannot open the
-  pane, ralph says so and renders inline.
+- Outside Rex, or with `--inline` (before or after the path), the file renders in the chat. If
+  Rex cannot open the pane, ralph says so and renders inline.
 - ralph refuses a missing file, a directory (`/view: <path> is a directory`), a file that is
   not `.md` or `.markdown`, a file over 2 MiB, and a file that is not UTF-8.
 - Control characters in the file are removed, so a file cannot change the title or move the
