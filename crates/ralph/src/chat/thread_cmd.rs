@@ -657,7 +657,8 @@ mod tests {
             styled: true,
             merged: false,
         };
-        let listed = rows(&main, &|_: &ThreadId| 0).unwrap();
+        let mut listed = rows(&main, &|_: &ThreadId| 0).unwrap();
+        listed[0].live = ralph_core::chat_thread_table::ThreadLive::Attached;
         let Some(View::Table(md)) = threads_view(&listed, &opts) else {
             panic!("not a table");
         };
@@ -666,7 +667,7 @@ mod tests {
         assert!(painted.contains("NAME"), "{painted}");
         assert!(painted.contains("auth"), "{painted}");
         assert!(
-            painted.contains(&format!("{}open", fg(theme.palette.done))),
+            painted.contains(&format!("{}attached", fg(theme.palette.done))),
             "{painted:?}"
         );
     }

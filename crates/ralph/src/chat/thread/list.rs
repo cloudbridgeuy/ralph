@@ -9,7 +9,7 @@ use crate::render::RenderContext;
 use crate::ui_theme::UiColors;
 use ralph_core::chat_thread::{ThreadId, THREADS_DIR};
 use ralph_core::chat_thread_table::{
-    sort_rows, threads_view, ThreadRow, ThreadState, ThreadTableOpts,
+    sort_rows, threads_view, ThreadLive, ThreadRow, ThreadState, ThreadTableOpts,
 };
 use ralph_core::worker::INBOX_DIR;
 use ralph_server::chat::memory::Store;
@@ -39,9 +39,11 @@ pub fn rows(main: &Path, workers: &dyn Fn(&ThreadId) -> usize) -> io::Result<Vec
         rows.push(ThreadRow {
             id: name.to_string(),
             state,
+            live: ThreadLive::Idle,
+            current: false,
             base: meta.base,
             created: meta.created,
-            active: log_mtime(&dir),
+            last: log_mtime(&dir),
             messages: Store::new(dir.clone()).log_len()?,
             workers: workers(&name),
             unread: Inbox::new(dir.join(INBOX_DIR)).unread_count()?,
@@ -123,10 +125,10 @@ mod tests {
             .modified()
             .unwrap();
         let expected = chrono::DateTime::<chrono::Utc>::from(modified).to_rfc3339();
-        assert_eq!(auth_row.active, Some(expected));
+        assert_eq!(auth_row.last, Some(expected));
         assert_eq!(side.name, "b-side");
         assert!(matches!(side.state, ThreadState::Parked(_)));
-        assert_eq!(side.active, None);
+        assert_eq!(side.last, None);
     }
 
     #[test]
