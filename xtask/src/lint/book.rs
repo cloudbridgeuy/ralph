@@ -111,6 +111,30 @@ const ONE_HOME: &[(&str, &str)] = &[
     ("never stops the turn", "docs/guide/inspecting.md"),
     ("#12 changes", "docs/guide/inspecting.md"),
     ("starts one background lookup", "docs/guide/inspecting.md"),
+    (
+        "Next step skips pending decision",
+        "docs/guide/inspecting.md",
+    ),
+    ("malformed lines skipped: N", "docs/guide/inspecting.md"),
+    ("* = some rows have no price", "docs/guide/inspecting.md"),
+    ("? = day with rows but no price", "docs/guide/inspecting.md"),
+    ("no entries tagged rule", "docs/guide/inspecting.md"),
+    (
+        "Missing or empty string argument 'id'.",
+        "docs/guide/inspecting.md",
+    ),
+    (
+        "starts with `~`, because it is an estimate",
+        "docs/guide/inspecting.md",
+    ),
+    (
+        "It makes no model call and costs nothing",
+        "docs/guide/inspecting.md",
+    ),
+    (
+        "Two stores that reuse a worker id",
+        "docs/guide/inspecting.md",
+    ),
 ];
 
 fn book_pages(tracked: &[String]) -> Vec<String> {

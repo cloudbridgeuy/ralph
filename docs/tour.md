@@ -121,7 +121,7 @@ usage row. `/workers costs` totals them, and `ralph usage` reports on the ledger
 /workers costs
 ```
 
-See also: [CLI reference](cli-reference.md).
+See also: [Inspecting: costs](guide/inspecting.md#costs), [CLI reference](cli-reference.md).
 
 ## Single-shot ask
 

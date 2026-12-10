@@ -1,6 +1,6 @@
 # Inspecting
 
-See what changed, which workers run, and what their tickets and PRs say.
+See what changed, which workers run, what they cost, what the model read, and what is open.
 
 ```text
 /diff
@@ -9,6 +9,14 @@ See what changed, which workers run, and what their tickets and PRs say.
 /diff now
 /workers
 /workers w1
+/workers costs ticket 7d
+/search GUZ-709
+/stage
+```
+
+```bash
+ralph usage by ticket
+ralph chat history stats
 ```
 
 ## See what changed
@@ -92,9 +100,89 @@ the last 5 reports.
 
 The keys are on [Configuration: `[workers]`](../configuration.md#workers---workers-remote-lookups).
 
+## Costs
+
+`/workers costs` prints all-time token totals from the global usage ledger, so closed
+workers count. `/workers costs [harness|model|role|ticket] [today|7d|all]` picks a view and
+a window; the forms are on [Slash commands: /workers](../slash-commands.md#workers).
+
+- `main` is the chat with its keepalive pings, `nap` the memory summaries, `ask` the
+  `ralph ask` calls, and workers show under their harness.
+- USD is list price times tokens. USD from token prices starts with `~`, because it is an estimate:
+  it ignores provider discounts and surcharges. HARNESS USD is what the harness reported,
+  as a cross-check.
+- `no price` means the model has no list price. A trailing `+` means part of the cost is
+  unknown, so the number is a lower bound.
+- Old codex rows show `excluded`: their tokens count, their dollars do not.
+- The `ticket` view joins worker rows to the worker's ticket; spend with no worker, such as
+  chat turns and naps, shows as `unknown`.
+
+## Usage rows
+
+Every model call that reports usage appends one row to the global usage ledger,
+`<config dir>/usage.jsonl`, or the file in `[usage] ledger`: chat turns, keepalive pings,
+naps, `ralph ask` calls and workers. All stores share it. See
+[Configuration: `[usage]`](../configuration.md#usage---usage-ledger-location).
+
+## Read `ralph usage`
+
+`ralph usage` reports on the ledger. It never writes the ledger and calls no model. The
+forms, filters and flags are on [CLI reference: ralph usage](../cli-reference.md#ralph-usage).
+
+- Dollars are list price and read `$X est.`. A harness's own figure never replaces them.
+- A total with unpriced rows is a lower bound and reads `+ no price`. A daily chart bar
+  reads `$X*` with the legend `* = some rows have no price`. The legend
+  `? = day with rows but no price` shows only when the trend line has a `?`.
+- Other states: `excluded` (old codex rows), `no data` (a cursor spawn with no usage row).
+  A ticket of `unknown` is spend with no worker: chat turns, naps and asks.
+- `in` counts only uncached input; cache reads and writes are in `ralph usage cache`.
+- Tickets come from the workers log of each store. Two stores that reuse a worker id at the
+  same time can join to the wrong ticket.
+- Bad lines are skipped and counted: `malformed lines skipped: N`.
+- `ralph usage cache` adds sections on cost per claude process, keepalive periods, cache
+  misses and a saving estimate. The estimate is not a measurement.
+
+## Search history
+
+`/read`, `/zoom`, `/recall` and `/search` print the chat memory with the same text the
+model's history tools see. They start no turn and run during a turn too.
+`ralph chat history <tool> <words>...` does the same outside the chat.
+
+- `/read <id> [raw|summary]`, `/zoom <id>`, `/recall <regex>`, `/search <words>`. Pass the
+  `next cursor:` value with `--cursor <c>` for the next page.
+- `/rules` lists the entries tagged `rule`, or says `no entries tagged rule`.
+- Bad words print the tool error, for example `Missing or empty string argument 'id'.` for
+  a bare `/zoom`; they are never sent to the model.
+
+## History stats
+
+`ralph chat history stats` reports how the model used the history tools: calls per tool
+and source, empty and failed shares, chains of weak searches, hits never opened, turns with
+no history call, and zoom depth. It makes no model call and costs nothing. For a thread,
+pass `--thread` or `--store` before `history` or after `stats`.
+
+## Stage
+
+The stage is a short list of open items that the model keeps and gets with your turns:
+decisions, things it owes you, and follow-ups. It also shows workers that need you, other
+workers, watches, schedules and unread inbox items.
+
+- `/stage` shows the stage in sections: `Needs you`, `Open` and `Running`. It starts no
+  turn. `/stage raw` shows the exact text the model gets.
+- `/stage add <decision|owed|followup> <text>`, `/stage done <id>` and
+  `/stage edit <id> <text>` change it as you.
+- Owed and follow-up items expire after about 30 turns; decisions never expire.
+- The status bar shows `stage N` when there are items.
+
+After each reply, ralph checks the reply's `Next step:` line against the open decisions and
+the workers that need you. When it names none of them, a notice prints:
+`Next step skips pending decision: <labels>`.
+
 ## See also
 
 - [Slash commands: /diff](../slash-commands.md#diff)
 - [Slash commands: /workers](../slash-commands.md#workers)
+- [Slash commands: /stage](../slash-commands.md#stage)
+- [CLI reference: ralph usage](../cli-reference.md#ralph-usage)
 - [Workers](workers.md)
 - [Configuration: `[changes]`](../configuration.md#changes---diff-pager-and-turn-snapshots)
