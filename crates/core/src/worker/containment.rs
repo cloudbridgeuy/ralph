@@ -1,4 +1,4 @@
-use super::{Sandbox, SandboxMode};
+use super::{Sandbox, SandboxMode, HOOKS_DIR};
 use crate::chat::mcptools_ask_settings;
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
@@ -7,14 +7,20 @@ pub const SCRATCH_DIR: &str = "ralph-tmp";
 pub const CURSOR_SANDBOX_FILE: &str = ".cursor/sandbox.json";
 pub const AGY_SETTINGS_FILE: &str = ".gemini/antigravity-cli/settings.json";
 const SHARED_GIT_PATHS: [&str; 4] = ["objects", "refs", "logs", "packed-refs"];
+const PROTECTED_GIT_PATHS: [&str; 6] = [HOOKS_DIR, "config", "hooks", "info", "HEAD", "index"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WritePaths {
     pub git: Vec<PathBuf>,
+    pub protected: Vec<PathBuf>,
     pub scratch: PathBuf,
 }
 
-pub fn write_paths(common: &Path, git_dir: &Path) -> Result<WritePaths, String> {
+pub fn write_paths(
+    common: &Path,
+    git_dir: &Path,
+    worktree_git_dirs: &[PathBuf],
+) -> Result<WritePaths, String> {
     if git_dir == common {
         return Err(format!(
             "{} is not a linked worktree's git directory",
@@ -23,8 +29,18 @@ pub fn write_paths(common: &Path, git_dir: &Path) -> Result<WritePaths, String> 
     }
     let mut git: Vec<PathBuf> = SHARED_GIT_PATHS.map(|path| common.join(path)).into();
     git.push(git_dir.to_path_buf());
+    let others = worktree_git_dirs
+        .iter()
+        .filter(|dir| dir.file_name() != git_dir.file_name())
+        .cloned();
+    let protected = PROTECTED_GIT_PATHS
+        .map(|path| common.join(path))
+        .into_iter()
+        .chain(others)
+        .collect();
     Ok(WritePaths {
         git,
+        protected,
         scratch: git_dir.join(SCRATCH_DIR),
     })
 }
@@ -53,6 +69,8 @@ pub fn codex_sandbox(
 }
 
 pub fn claude_contained_settings(paths: &WritePaths, attachments: &Path) -> Value {
+    let mut deny_write = vec![attachments.to_path_buf()];
+    deny_write.extend(paths.protected.iter().cloned());
     let mut settings = mcptools_ask_settings();
     settings["permissions"]["blockWritesOutsideWorkingDirectories"] = json!(true);
     settings["permissions"]["deny"] = json!([format!("Edit(/{}/**)", attachments.display())]);
@@ -61,7 +79,7 @@ pub fn claude_contained_settings(paths: &WritePaths, attachments: &Path) -> Valu
         "failIfUnavailable": true,
         "allowUnsandboxedCommands": false,
         "autoAllowBashIfSandboxed": true,
-        "filesystem": { "allowWrite": paths.git, "denyWrite": [attachments] },
+        "filesystem": { "allowWrite": paths.git, "denyWrite": deny_write },
     });
     settings
 }
@@ -101,7 +119,12 @@ mod tests {
     use super::*;
 
     fn paths() -> WritePaths {
-        write_paths(Path::new("/r/.git"), Path::new("/r/.git/worktrees/w")).unwrap()
+        write_paths(
+            Path::new("/r/.git"),
+            Path::new("/r/.git/worktrees/w"),
+            &["/r/.git/worktrees/w", "/r/.git/worktrees/other"].map(PathBuf::from),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -137,7 +160,7 @@ mod tests {
 
     #[test]
     fn a_main_checkout_has_no_write_paths() {
-        assert!(write_paths(Path::new("/r/.git"), Path::new("/r/.git")).is_err());
+        assert!(write_paths(Path::new("/r/.git"), Path::new("/r/.git"), &[]).is_err());
     }
 
     #[test]
@@ -187,7 +210,35 @@ mod tests {
         assert_eq!(sandbox["allowUnsandboxedCommands"], false);
         assert_eq!(sandbox["autoAllowBashIfSandboxed"], true);
         assert_eq!(sandbox["filesystem"]["allowWrite"], json!(paths().git));
-        assert_eq!(sandbox["filesystem"]["denyWrite"], json!(["/a"]));
+    }
+
+    #[test]
+    fn scheduled_claude_sandbox_denies_the_shared_git_control_paths() {
+        assert_eq!(
+            claude_settings()["sandbox"]["filesystem"]["denyWrite"],
+            json!([
+                "/a",
+                "/r/.git/ralph-schedule-hooks",
+                "/r/.git/config",
+                "/r/.git/hooks",
+                "/r/.git/info",
+                "/r/.git/HEAD",
+                "/r/.git/index",
+                "/r/.git/worktrees/other"
+            ])
+        );
+    }
+
+    #[test]
+    fn protected_paths_never_cover_a_path_a_commit_needs() {
+        let paths = paths();
+        assert!(!paths.protected.is_empty());
+        for path in &paths.protected {
+            assert!(
+                !paths.git.iter().any(|git| git.starts_with(path)),
+                "{path:?}"
+            );
+        }
     }
 
     #[test]

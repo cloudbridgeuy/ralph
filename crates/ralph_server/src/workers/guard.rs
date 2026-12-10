@@ -59,10 +59,17 @@ fn git_dir(worktree: &Path) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("could not find the worktree's git directory"))
 }
 
+fn worktree_git_dirs(common: &Path) -> io::Result<Vec<PathBuf>> {
+    fs::read_dir(common.join("worktrees"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect()
+}
+
 pub(crate) fn contained_write_paths(worktree: &Path) -> Result<WritePaths, String> {
     let common = common_dir(worktree).map_err(|err| err.to_string())?;
     let git_dir = git_dir(worktree).map_err(|err| err.to_string())?;
-    let paths = write_paths(&common, &git_dir)?;
+    let others = worktree_git_dirs(&common).map_err(|err| err.to_string())?;
+    let paths = write_paths(&common, &git_dir, &others)?;
     fs::create_dir_all(&paths.scratch)
         .map_err(|err| format!("could not create {}: {err}", paths.scratch.display()))?;
     Ok(paths)
@@ -156,4 +163,26 @@ fn installed_names(hooks_dir: &Path) -> io::Result<Vec<String>> {
         }
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git_probe::test_support::git;
+
+    #[test]
+    fn contained_write_paths_protect_the_other_worktrees_git_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        for name in ["own", "other"] {
+            git(&repo, &["worktree", "add", "-q", &format!("../{name}")]);
+        }
+        let paths = contained_write_paths(&dir.path().join("own")).unwrap();
+        let protects = |end: &str| paths.protected.iter().any(|path| path.ends_with(end));
+        assert!(protects("worktrees/other"), "{:?}", paths.protected);
+        assert!(!protects("worktrees/own"), "{:?}", paths.protected);
+    }
 }

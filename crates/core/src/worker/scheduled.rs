@@ -464,7 +464,7 @@ mod tests {
             copied,
         };
         let paths =
-            crate::worker::write_paths(Path::new("/r/.git"), Path::new("/r/.git/w")).unwrap();
+            crate::worker::write_paths(Path::new("/r/.git"), Path::new("/r/.git/w"), &[]).unwrap();
         headless_claude_args(&options, scheduled.then_some(&paths))
     }
 
