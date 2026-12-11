@@ -2,11 +2,11 @@ use crate::acp_log::{drain_stderr, CappedLog};
 use crate::agent_pid::AgentPidFile;
 use crate::config::{configured_permission_mode, AppConfig};
 use crate::cursor_mcp_auth::seed_cursor_mcp_auth;
-use crate::cursor_owner::{request_ids, worker_ids};
 use crate::cursor_owner::{
     claim_owner, now_secs, report_start_warning, sweep_owner, take_answer, write_file,
     write_interrupt_result, write_owner_record,
 };
+use crate::cursor_owner::{request_ids, worker_ids};
 use crate::subprocess::{exited_unreaped, signal_group, unregister_group};
 use crate::transport::stdio::{spawn_piped, stop_child, stop_groups};
 use crate::warn::{warn, warn_if_err};
@@ -37,7 +37,7 @@ use ralph_core::worker::{
     AcpAgent, AcpCall, AgyMode, BlockedContent, Capabilities, HandoffFiles, HarnessId,
     HeadlessState, HeadlessWorker, Inbound, PermissionAnswer, PermissionMode, PromptQueue, Resume,
     Scope, SessionRecord, SpawnRequest, Step, Sweep, TurnEnd, TurnOutcome, WorkerCommand,
-    WorkerEvent, WorkerMarkers, AGY_AGENT, AGY_GATE, AGY_SETTINGS_FILE, CURSOR_AGENT,
+    WorkerEvent, WorkerId, WorkerMarkers, AGY_AGENT, AGY_GATE, AGY_SETTINGS_FILE, CURSOR_AGENT,
     CURSOR_ANSWER_DIR, CURSOR_CLOSE_DIR, CURSOR_GATE, CURSOR_INTERRUPT_DIR,
     CURSOR_INTERRUPT_RESULT_DIR, CURSOR_OWNER_DIR, CURSOR_PROMPT_DIR, CURSOR_SESSION_DIR,
     CURSOR_SPAWN_DIR, REPORT_REMINDER,

@@ -103,8 +103,8 @@ impl CodexHost {
                 store: &self.store_dir,
                 files: &files,
             };
-            let worker = resumed
-                .launch(|record, request| self.launch(id, &request, Launch::Resume(record)));
+            let worker =
+                resumed.launch(|record, request| self.launch(id, &request, Launch::Resume(record)));
             if let Some(worker) = worker {
                 if resumed.adopt(&self.closed) {
                     locked(&self.workers).insert(key.clone(), worker);

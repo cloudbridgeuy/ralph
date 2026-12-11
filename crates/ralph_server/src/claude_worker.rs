@@ -6,8 +6,8 @@ use crate::codex_worker::report_exit;
 use crate::codex_worker::resume::Resumed;
 use crate::config::{configured_permission_mode, save_grants, saved_grants, AppConfig};
 use crate::cursor_owner::{
-    now_secs, report_start_warning, request_ids, sweep_owner, take_answer, worker_ids,
-    write_file, write_interrupt_result, write_owner_record,
+    now_secs, report_start_warning, request_ids, sweep_owner, take_answer, worker_ids, write_file,
+    write_interrupt_result, write_owner_record,
 };
 use crate::permission_queue::{host_process_token, PermissionQueue};
 use crate::private_file::write_worker_config;
@@ -873,8 +873,7 @@ impl HeadlessHost for ClaudeHost {
                 store: &self.store_dir,
                 files: &files,
             };
-            let worker =
-                resumed.launch(|record, request| self.launch(id, &request, Some(&record)));
+            let worker = resumed.launch(|record, request| self.launch(id, &request, Some(&record)));
             if let Some(worker) = worker {
                 if resumed.adopt(&self.closed) {
                     if lost {
