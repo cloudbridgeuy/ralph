@@ -6,8 +6,8 @@ use crate::codex_worker::report_exit;
 use crate::codex_worker::resume::Resumed;
 use crate::config::{configured_permission_mode, save_grants, saved_grants, AppConfig};
 use crate::cursor_owner::{
-    now_secs, report_start_warning, request_ids, sweep_owner, take_answer, write_file,
-    write_interrupt_result, write_owner_record,
+    now_secs, report_start_warning, request_ids, sweep_owner, take_answer, worker_ids,
+    write_file, write_interrupt_result, write_owner_record,
 };
 use crate::permission_queue::{host_process_token, PermissionQueue};
 use crate::private_file::write_worker_config;
@@ -702,7 +702,7 @@ impl Drop for ClaudeWorker {
 
 pub(crate) struct ClaudeHost {
     store_dir: PathBuf,
-    workers: Mutex<HashMap<String, ClaudeWorker>>,
+    workers: Mutex<HashMap<WorkerId, ClaudeWorker>>,
     starting: Mutex<HashMap<String, u32>>,
     closed: AtomicBool,
 }
@@ -799,12 +799,16 @@ impl ClaudeHost {
             fs::remove_file(&files.spawn).ok();
             return;
         };
+        let Ok(key) = WorkerId::parse(id) else {
+            self.fail(id, "worker id is not a dashed token");
+            return;
+        };
         if locked(&self.workers).contains_key(id) {
             self.fail(id, "worker is already running");
             return;
         }
         match self.launch(id, &request, None) {
-            Ok(worker) => self.adopt(id, worker, &request),
+            Ok(worker) => self.adopt(&key, worker, &request),
             Err(message) => self.fail(id, &message),
         }
     }
@@ -820,7 +824,8 @@ impl ClaudeHost {
         started
     }
 
-    fn adopt(&self, id: &str, worker: ClaudeWorker, request: &SpawnRequest) {
+    fn adopt(&self, key: &WorkerId, worker: ClaudeWorker, request: &SpawnRequest) {
+        let id = key.as_str();
         let files = self.files(id);
         let claimed = !self.closed.load(Ordering::SeqCst)
             && fs::remove_file(&files.spawn).is_ok()
@@ -833,7 +838,7 @@ impl ClaudeHost {
                 worker.shared.mode,
             );
             write_file(&files.session, &record.render()).ok();
-            locked(&self.workers).insert(id.to_string(), worker);
+            locked(&self.workers).insert(key.clone(), worker);
         } else {
             drop(worker);
             fs::remove_file(ready_path(&self.store_dir, id)).ok();
@@ -855,20 +860,21 @@ impl ClaudeHost {
 
 impl HeadlessHost for ClaudeHost {
     fn resume(&self) {
-        for id in request_ids(&self.store_dir, CLAUDE_SESSION_DIR) {
-            let files = self.files(&id);
-            let activity = fs::read_to_string(activity_path(&self.store_dir, &id)).ok();
+        for key in worker_ids(&self.store_dir, CLAUDE_SESSION_DIR) {
+            let id = key.as_str();
+            let files = self.files(id);
+            let activity = fs::read_to_string(activity_path(&self.store_dir, id)).ok();
             let tasks = scheduled_tasks(&self.store_dir);
-            let finishes = WorkerId::parse(&id).is_ok_and(|worker| has_open_run(&tasks, &worker));
+            let finishes = has_open_run(&tasks, &key);
             let lost = turn_lost_at_resume(activity.as_deref()) && !finishes;
             let resumed = Resumed {
                 agent: HarnessId::Claude.as_str(),
-                id: &id,
+                id,
                 store: &self.store_dir,
                 files: &files,
             };
             let worker =
-                resumed.launch(|record, request| self.launch(&id, &request, Some(&record)));
+                resumed.launch(|record, request| self.launch(id, &request, Some(&record)));
             if let Some(worker) = worker {
                 if resumed.adopt(&self.closed) {
                     if lost {
@@ -876,7 +882,7 @@ impl HeadlessHost for ClaudeHost {
                             .shared
                             .perform(vec![Action::PostFailure(LOST_TURN.to_string())]);
                     }
-                    locked(&self.workers).insert(id.clone(), worker);
+                    locked(&self.workers).insert(key.clone(), worker);
                 }
             }
         }
@@ -920,10 +926,10 @@ impl HeadlessHost for ClaudeHost {
 
     fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        let drained: Vec<(String, ClaudeWorker)> = locked(&self.workers).drain().collect();
+        let drained: Vec<(WorkerId, ClaudeWorker)> = locked(&self.workers).drain().collect();
         let tasks = scheduled_tasks(&self.store_dir);
         for (id, mut worker) in drained {
-            let finishes = WorkerId::parse(&id).is_ok_and(|worker| has_open_run(&tasks, &worker));
+            let finishes = has_open_run(&tasks, &id);
             let lost = worker.shared.heartbeat.running() && !finishes;
             for step in shutdown_steps(lost) {
                 match step {
@@ -932,7 +938,7 @@ impl HeadlessHost for ClaudeHost {
                         .perform(vec![Action::PostFailure(LOST_TURN.to_string())]),
                     ShutdownStep::ClearActivity => worker.shared.heartbeat.clear(),
                     ShutdownStep::Stop => worker.terminate(),
-                    ShutdownStep::Forget => self.forget(&id),
+                    ShutdownStep::Forget => self.forget(id.as_str()),
                 }
             }
         }

@@ -2,7 +2,7 @@ use crate::acp_log::{drain_stderr, CappedLog};
 use crate::agent_pid::AgentPidFile;
 use crate::config::{configured_permission_mode, AppConfig};
 use crate::cursor_mcp_auth::seed_cursor_mcp_auth;
-use crate::cursor_owner::request_ids;
+use crate::cursor_owner::{request_ids, worker_ids};
 use crate::cursor_owner::{
     claim_owner, now_secs, report_start_warning, sweep_owner, take_answer, write_file,
     write_interrupt_result, write_owner_record,
@@ -632,7 +632,7 @@ async fn authenticate(
 pub struct CursorHost {
     agy: bool,
     store_dir: PathBuf,
-    workers: Mutex<HashMap<String, CursorWorker>>,
+    workers: Mutex<HashMap<WorkerId, CursorWorker>>,
     starting: Mutex<HashMap<String, u32>>,
     closed: AtomicBool,
 }
@@ -668,7 +668,7 @@ impl CursorHost {
         })
     }
 
-    fn workers(&self) -> MutexGuard<'_, HashMap<String, CursorWorker>> {
+    fn workers(&self) -> MutexGuard<'_, HashMap<WorkerId, CursorWorker>> {
         locked(&self.workers)
     }
 
@@ -704,7 +704,7 @@ impl CursorHost {
             }
         }
         for id in request_ids(&self.store_dir, self.dir(CURSOR_PROMPT_DIR, "agy-prompt")) {
-            if !self.handles(&id) || (self.agy && !self.workers().contains_key(&id)) {
+            if !self.handles(&id) || (self.agy && !self.workers().contains_key(id.as_str())) {
                 continue;
             }
             self.deliver_queued(
@@ -718,7 +718,7 @@ impl CursorHost {
             &self.store_dir,
             self.dir(CURSOR_INTERRUPT_DIR, "agy-interrupt"),
         ) {
-            if !self.handles(&id) || (self.agy && !self.workers().contains_key(&id)) {
+            if !self.handles(&id) || (self.agy && !self.workers().contains_key(id.as_str())) {
                 continue;
             }
             self.deliver_queued(
@@ -737,14 +737,14 @@ impl CursorHost {
 
     fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        let mut drained: Vec<(String, CursorWorker)> = self.workers().drain().collect();
+        let mut drained: Vec<(WorkerId, CursorWorker)> = self.workers().drain().collect();
         for (_, worker) in &mut drained {
             worker.begin_stop();
         }
         let deadline = Instant::now() + SHUTDOWN_GRACE;
         for (id, worker) in &mut drained {
             worker.finish_stop(deadline);
-            self.forget(id, false);
+            self.forget(id.as_str(), false);
         }
         let starting: Vec<(String, u32)> = locked(&self.starting).drain().collect();
         if starting.is_empty() {
@@ -793,6 +793,10 @@ impl CursorHost {
             fs::remove_file(&files.spawn).ok();
             return;
         };
+        let Ok(key) = WorkerId::parse(id) else {
+            self.fail(id, "worker id is not a dashed token");
+            return;
+        };
         if self.workers().contains_key(id) {
             self.fail(id, "worker is already running");
             return;
@@ -808,7 +812,7 @@ impl CursorHost {
                 .map(CursorWorker::Print)
         };
         match started {
-            Ok(worker) => self.adopt(id, worker, self.agy.then(|| request.prompt())),
+            Ok(worker) => self.adopt(&key, worker, self.agy.then(|| request.prompt())),
             Err(message) => {
                 if self.agy {
                     self.forget(id, true);
@@ -842,7 +846,8 @@ impl CursorHost {
         started
     }
 
-    fn adopt(&self, id: &str, mut worker: CursorWorker, task: Option<String>) {
+    fn adopt(&self, key: &WorkerId, mut worker: CursorWorker, task: Option<String>) {
+        let id = key.as_str();
         let files = self.files(id);
         let claimed = !self.closed.load(Ordering::SeqCst)
             && (!self.agy || recovery::owned(&files.owner))
@@ -861,7 +866,7 @@ impl CursorHost {
                     return;
                 }
             }
-            self.workers().insert(id.to_string(), worker);
+            self.workers().insert(key.clone(), worker);
         } else {
             drop(worker);
             if self.agy {

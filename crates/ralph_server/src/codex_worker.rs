@@ -2,8 +2,8 @@ use crate::acp_log::{drain_stderr, CappedLog, LoggedWrite};
 use crate::codex_usage::CodexUsage;
 use crate::config::{configured_codex, configured_permission_mode, AppConfig};
 use crate::cursor_owner::{
-    claim_owner, now_secs, report_start_warning, request_ids, sweep_owner, take_answer, write_file,
-    write_interrupt_result, write_owner_record,
+    claim_owner, now_secs, report_start_warning, request_ids, sweep_owner, take_answer, worker_ids,
+    write_file, write_interrupt_result, write_owner_record,
 };
 use crate::permission_queue::{host_process_token, PermissionQueue};
 use crate::process_tree::{snapshot_tree, sweep_tree};
@@ -769,7 +769,7 @@ impl Drop for CodexWorker {
 
 pub struct CodexHost {
     store_dir: PathBuf,
-    workers: Mutex<HashMap<String, CodexWorker>>,
+    workers: Mutex<HashMap<WorkerId, CodexWorker>>,
     starting: Mutex<HashMap<String, u32>>,
     closed: AtomicBool,
 }
@@ -824,14 +824,14 @@ impl CodexHost {
 
     fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        let mut drained: Vec<(String, CodexWorker)> = locked(&self.workers).drain().collect();
+        let mut drained: Vec<(WorkerId, CodexWorker)> = locked(&self.workers).drain().collect();
         thread::scope(|scope| {
             for (_, worker) in &mut drained {
                 scope.spawn(|| worker.terminate());
             }
         });
         for (id, _) in &drained {
-            self.forget(id);
+            self.forget(id.as_str());
         }
         let starting: Vec<(String, u32)> = locked(&self.starting).drain().collect();
         if starting.is_empty() {
@@ -888,6 +888,10 @@ impl CodexHost {
             fs::remove_file(&files.spawn).ok();
             return;
         };
+        let Ok(key) = WorkerId::parse(id) else {
+            self.fail(id, "worker id is not a dashed token");
+            return;
+        };
         if locked(&self.workers).contains_key(id) {
             self.fail(id, "worker is already running");
             return;
@@ -903,7 +907,7 @@ impl CodexHost {
             scheduled: request.scheduled,
         });
         match self.launch(id, &request, launch) {
-            Ok(worker) => self.adopt(id, worker),
+            Ok(worker) => self.adopt(&key, worker),
             Err(message) => {
                 fs::remove_file(&files.session).ok();
                 self.fail(id, &message);
@@ -936,13 +940,14 @@ impl CodexHost {
         started
     }
 
-    fn adopt(&self, id: &str, worker: CodexWorker) {
+    fn adopt(&self, key: &WorkerId, worker: CodexWorker) {
+        let id = key.as_str();
         let files = self.files(id);
         let claimed = !self.closed.load(Ordering::SeqCst)
             && fs::remove_file(&files.spawn).is_ok()
             && write_file(&ready_path(&self.store_dir, id), "").is_ok();
         if claimed {
-            locked(&self.workers).insert(id.to_string(), worker);
+            locked(&self.workers).insert(key.clone(), worker);
         } else {
             drop(worker);
             fs::remove_file(ready_path(&self.store_dir, id)).ok();

@@ -2,12 +2,13 @@ use super::*;
 
 impl CursorHost {
     pub(super) fn resume_all(&self) {
-        for id in request_ids(&self.store_dir, self.dir(CURSOR_SESSION_DIR, "agy-session")) {
-            self.resume(&id);
+        for key in worker_ids(&self.store_dir, self.dir(CURSOR_SESSION_DIR, "agy-session")) {
+            self.resume(&key);
         }
     }
 
-    fn resume(&self, id: &str) {
+    fn resume(&self, key: &WorkerId) {
+        let id = key.as_str();
         let files = self.files(id);
         if files.owner.exists() && !self.agy {
             warn(format!(
@@ -102,7 +103,7 @@ impl CursorHost {
                 .map(|worker| CursorWorker::Acp(Box::new(worker)))
         };
         match started {
-            Ok(worker) => self.adopt_resumed(id, worker),
+            Ok(worker) => self.adopt_resumed(key, worker),
             Err(message) => {
                 if self.agy {
                     recovery::remove_owned(&files.owner);
@@ -113,10 +114,11 @@ impl CursorHost {
         }
     }
 
-    fn adopt_resumed(&self, id: &str, worker: CursorWorker) {
+    fn adopt_resumed(&self, key: &WorkerId, worker: CursorWorker) {
+        let id = key.as_str();
         let ready = ready_path(&self.store_dir, id);
         if !self.closed.load(Ordering::SeqCst) && write_file(&ready, "").is_ok() {
-            self.workers().insert(id.to_string(), worker);
+            self.workers().insert(key.clone(), worker);
         } else {
             drop(worker);
             if self.agy {

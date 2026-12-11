@@ -94,19 +94,20 @@ impl Resumed<'_> {
 
 impl CodexHost {
     pub(super) fn resume_all(&self) {
-        for id in request_ids(&self.store_dir, CODEX_SESSION_DIR) {
-            let files = self.files(&id);
+        for key in worker_ids(&self.store_dir, CODEX_SESSION_DIR) {
+            let id = key.as_str();
+            let files = self.files(id);
             let resumed = Resumed {
                 agent: HarnessId::Codex.as_str(),
-                id: &id,
+                id,
                 store: &self.store_dir,
                 files: &files,
             };
             let worker = resumed
-                .launch(|record, request| self.launch(&id, &request, Launch::Resume(record)));
+                .launch(|record, request| self.launch(id, &request, Launch::Resume(record)));
             if let Some(worker) = worker {
                 if resumed.adopt(&self.closed) {
-                    locked(&self.workers).insert(id.clone(), worker);
+                    locked(&self.workers).insert(key.clone(), worker);
                 }
             }
         }
