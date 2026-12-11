@@ -1,5 +1,6 @@
 use super::{AppConfig, ChatSection};
-use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
+use ralph_core::chat_backend::{harness_model, memory_slot, MemoryHarness, MemorySlot};
+use ralph_core::chat_memory::{FxEffort, FxModel, FxProvider, FxSelection};
 use ralph_core::chat_thread_model::{build_model_args, is_claude_model, is_gemini_model};
 use ralph_core::worker::PermissionMode;
 use serde::{Deserialize, Serialize};
@@ -142,6 +143,28 @@ pub fn ignored_extras(config: &AppConfig, harness: MemoryHarness) -> Vec<String>
     .collect()
 }
 
+fn parse_fx_selection(
+    name: &str,
+    model: &str,
+    provider: Option<&str>,
+    effort: Option<&str>,
+) -> Result<FxSelection, String> {
+    let provider = provider
+        .map(|raw| FxProvider::parse(raw).map_err(|err| format!("{name}.provider {err}")))
+        .transpose()?;
+    let model = harness_model(MemoryHarness::Fx, model)
+        .map(|raw| FxModel::parse(raw).map_err(|err| format!("{name}.model {err}")))
+        .transpose()?;
+    let effort = effort
+        .map(|raw| FxEffort::parse(raw).map_err(|err| format!("{name}.effort {err}")))
+        .transpose()?;
+    Ok(FxSelection {
+        provider,
+        model,
+        effort,
+    })
+}
+
 impl AppConfig {
     pub fn nap_harness(&self) -> &str {
         self.nap.harness.as_deref().unwrap_or(&self.chat.harness)
@@ -150,19 +173,61 @@ impl AppConfig {
     pub fn tag_harness(&self) -> &str {
         self.tag.harness.as_deref().unwrap_or(&self.chat.harness)
     }
+
+    pub fn fx_nap_selection(&self) -> Result<FxSelection, String> {
+        parse_fx_selection(
+            "nap",
+            &self.nap.model,
+            self.nap.provider.as_deref(),
+            self.nap.effort.as_deref(),
+        )
+    }
+
+    pub fn fx_tag_selection(&self) -> Result<FxSelection, String> {
+        parse_fx_selection(
+            "tag",
+            &self.tag.model,
+            self.tag.provider.as_deref(),
+            self.tag.effort.as_deref(),
+        )
+    }
 }
 
 pub fn memory_pass_notes(config: &AppConfig) -> Vec<String> {
-    [
-        ("nap", config.nap_harness(), "nap"),
-        ("tag", config.tag_harness(), "tagging"),
-    ]
-    .into_iter()
-    .filter(|(_, harness, _)| memory_slot(harness) == MemorySlot::NoSlot)
-    .map(|(name, harness, pass)| {
-        format!("{name}.harness {harness} has no one-shot pass; {pass} is off")
-    })
-    .collect()
+    let mut notes = Vec::new();
+    for (name, harness, pass, provider, effort) in [
+        (
+            "nap",
+            config.nap_harness(),
+            "nap",
+            config.nap.provider.as_deref(),
+            config.nap.effort.as_deref(),
+        ),
+        (
+            "tag",
+            config.tag_harness(),
+            "tagging",
+            config.tag.provider.as_deref(),
+            config.tag.effort.as_deref(),
+        ),
+    ] {
+        let slot = memory_slot(harness);
+        if slot == MemorySlot::NoSlot {
+            notes.push(format!(
+                "{name}.harness {harness} has no one-shot pass; {pass} is off"
+            ));
+        } else if slot != MemorySlot::Ready(MemoryHarness::Fx) {
+            if provider.is_some() {
+                notes.push(format!(
+                    "{name}.provider is only used with harness = \"fx\""
+                ));
+            }
+            if effort.is_some() {
+                notes.push(format!("{name}.effort is only used with harness = \"fx\""));
+            }
+        }
+    }
+    notes
 }
 
 #[cfg(test)]
@@ -409,5 +474,39 @@ mod tests {
     fn cursor_runs_nap_and_tag_with_no_note() {
         let config = parse("[nap]\nharness = 'cursor'\n[tag]\nharness = 'cursor'").unwrap();
         assert!(memory_pass_notes(&config).is_empty());
+    }
+
+    #[test]
+    fn nap_and_tag_parse_fx_selection_and_reject_bad_provider_or_effort() {
+        let inherited = parse("[nap]\nharness = 'fx'\n[tag]\nharness = 'fx'").unwrap();
+        assert_eq!(inherited.fx_nap_selection().unwrap().model, None);
+        assert_eq!(inherited.fx_tag_selection().unwrap().model, None);
+
+        let full = parse(
+            "[nap]\nharness = 'fx'\nprovider = 'google'\nmodel = 'gemini-4-hydrogen'\neffort = 'low'\n\
+             [tag]\nharness = 'fx'\nprovider = 'gateway'\nmodel = 'anthropic/claude-haiku-4.5'\neffort = 'auto'",
+        )
+        .unwrap();
+        let nap = full.fx_nap_selection().unwrap();
+        assert_eq!(nap.provider.as_ref().map(|p| p.as_str()), Some("google"));
+        assert_eq!(
+            nap.model.as_ref().map(|m| m.as_str()),
+            Some("gemini-4-hydrogen")
+        );
+        assert_eq!(nap.effort.as_ref().map(|e| e.as_str()), Some("low"));
+        let tag = full.fx_tag_selection().unwrap();
+        assert_eq!(
+            tag.model.as_ref().map(|m| m.as_str()),
+            Some("anthropic/claude-haiku-4.5")
+        );
+
+        for bad in [
+            "[nap]\nharness = 'fx'\nprovider = ''",
+            "[nap]\nharness = 'fx'\nprovider = '-google'",
+            "[tag]\nharness = 'fx'\neffort = 'very high'",
+            "[tag]\nharness = 'fx'\neffort = '-low'",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 }

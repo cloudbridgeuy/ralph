@@ -228,6 +228,10 @@ pub struct NapSection {
     pub harness: Option<String>,
     #[serde(default = "default_nap_model")]
     pub model: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -236,6 +240,10 @@ pub struct TagSection {
     pub harness: Option<String>,
     #[serde(default = "default_tag_model")]
     pub model: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 fn default_nap_model() -> String {
@@ -250,6 +258,8 @@ impl Default for NapSection {
         Self {
             harness: None,
             model: default_nap_model(),
+            provider: None,
+            effort: None,
         }
     }
 }
@@ -259,6 +269,8 @@ impl Default for TagSection {
         Self {
             harness: None,
             model: default_tag_model(),
+            provider: None,
+            effort: None,
         }
     }
 }
@@ -766,9 +778,19 @@ impl AppConfig {
                 message,
             });
         }
-        for (name, harness, model) in [
-            ("nap", self.nap_harness(), &self.nap.model),
-            ("tag", self.tag_harness(), &self.tag.model),
+        for (name, harness, model, selection) in [
+            (
+                "nap",
+                self.nap_harness(),
+                &self.nap.model,
+                self.fx_nap_selection(),
+            ),
+            (
+                "tag",
+                self.tag_harness(),
+                &self.tag.model,
+                self.fx_tag_selection(),
+            ),
         ] {
             let parsed = match memory_slot(harness) {
                 MemorySlot::Ready(parsed) => Some(parsed),
@@ -784,8 +806,10 @@ impl AppConfig {
                 Some(format!(
                     "{name}.model must be nonempty and must not start with an option"
                 ))
+            } else if parsed == Some(MemoryHarness::Fx) {
+                selection.err()
             } else {
-                None
+                selection.err().filter(|msg| !msg.contains(".model "))
             };
             if let Some(message) = message {
                 return Err(ConfigError::InvalidMemory {

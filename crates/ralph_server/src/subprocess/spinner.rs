@@ -510,6 +510,7 @@ mod tests {
                 program: "true",
                 args: Vec::new(),
                 env: Vec::new(),
+                cwd: None,
             },
             timeout_secs: None,
             verbose_tools: VerboseToolsConfig::new(),

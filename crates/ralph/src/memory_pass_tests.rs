@@ -233,6 +233,7 @@ fn claude_invocation() -> subprocess::Invocation {
         program: "claude",
         args: Vec::new(),
         env: Vec::new(),
+        cwd: None,
     }
 }
 
@@ -338,6 +339,7 @@ fn a_cursor_pass_that_hangs_reports_a_timeout() {
         program: "sleep",
         args: vec!["30".into()],
         env: Vec::new(),
+        cwd: None,
     });
     let error = run_curator_with_command("p", &curator, &command).unwrap_err();
     assert!(error.timed_out, "{}", error.message);
@@ -363,6 +365,7 @@ fn tagged_model(harness: &str, model: &str, lines: &[&str]) -> String {
             .map(Into::into)
             .collect(),
         env: Vec::new(),
+        cwd: None,
     });
     let store = chat::tag_store::TagStore::new(dir.path().to_path_buf());
     while run_tag_pass(&store, &command, &curator).unwrap() == chat::tag_store::Pass::Busy {

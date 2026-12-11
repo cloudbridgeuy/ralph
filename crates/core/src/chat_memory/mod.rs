@@ -33,8 +33,9 @@ pub use claim::{
 pub use decay::{build_decay, render_decay, Decay, DecayConfig};
 pub use facts::{cover_candidates, cover_size, found_metrics, read_metrics, zoom_metrics, Found};
 pub use fx::{
-    decode_fx_json, fx_memory_args, FxAskOptions, FxEffort, FxFailure, FxModel, FxOutcome,
-    FxProvider, FxShot, FxSystem, FxTokenError, FX_COMMAND, MERGE_SYSTEM,
+    decode_fx_json, fx_memory_args, fx_nap_reply, fx_tag_reply, fx_usage_record, FxAskOptions,
+    FxEffort, FxFailure, FxModel, FxNapError, FxOutcome, FxProvider, FxSelection, FxShot, FxStream,
+    FxSystem, FxTagError, FxTokenError, FX_COMMAND, MERGE_SYSTEM,
 };
 pub use history_log::{
     count_turn_calls, encode_history, history_call_facts, history_call_row, history_error_row,

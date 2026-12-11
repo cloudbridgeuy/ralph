@@ -307,6 +307,26 @@ mod tests {
     }
 
     #[test]
+    fn config_check_notes_ignored_provider_and_stays_quiet_for_fx() {
+        let fx = check(
+            "[nap]\nharness = 'fx'\nprovider = 'google'\nmodel = 'gemini-4-hydrogen'\neffort = 'low'\n\
+             [tag]\nharness = 'fx'\nprovider = 'google'\neffort = 'low'\n",
+            "c",
+        )
+        .unwrap();
+        assert!(fx.errors.is_empty() && fx.notes.is_empty(), "{fx:?}");
+        let claude = check(
+            "[nap]\nharness = 'claude'\nprovider = 'google'\neffort = 'low'\n",
+            "c",
+        )
+        .unwrap();
+        assert!(claude.errors.is_empty());
+        assert_eq!(claude.notes.len(), 2, "{:?}", claude.notes);
+        assert!(claude.notes.iter().any(|n| n.contains("nap.provider")));
+        assert!(claude.notes.iter().any(|n| n.contains("nap.effort")));
+    }
+
+    #[test]
     fn legacy_agent_is_a_note_only() {
         let report = check("[theme]\nagent = \"x\"\n", "c").unwrap();
         assert!(report.errors.is_empty());

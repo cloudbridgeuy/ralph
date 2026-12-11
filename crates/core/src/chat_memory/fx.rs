@@ -1,3 +1,6 @@
+use crate::chat_memory::{nap_summary, worker_usage_record, CallReply, CallSite, LedgerRow};
+use crate::retry::FailureKind;
+use crate::stream::blocks::StreamProcessorResult;
 use crate::wire::usage::{CacheTier, CacheWrite, Usage};
 use crate::worker::ModelUsage;
 use crate::worker_costs::long_prompt_call;
@@ -55,6 +58,13 @@ macro_rules! fx_token { ($($name:ident),+) => {$(
     }
 )+}; }
 fx_token!(FxProvider, FxModel, FxEffort);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FxSelection {
+    pub provider: Option<FxProvider>,
+    pub model: Option<FxModel>,
+    pub effort: Option<FxEffort>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FxSystem<'a> {
@@ -244,6 +254,102 @@ pub fn decode_fx_json(raw: &str, fallback_model: Option<&FxModel>) -> FxShot {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FxNapError {
+    ToolUsed,
+    Failed(FxFailure),
+    Summary(String),
+}
+impl fmt::Display for FxNapError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ToolUsed => f.write_str("fx called a tool during the memory pass"),
+            Self::Failed(failure) => failure.fmt(f),
+            Self::Summary(msg) => f.write_str(msg),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FxTagError {
+    Interrupted,
+    Outage,
+    Failed(FxFailure),
+}
+impl fmt::Display for FxTagError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Interrupted => f.write_str("tagging was interrupted"),
+            Self::Outage => f.write_str("the model is out; tagging stops until the next reply"),
+            Self::Failed(failure) => failure.fmt(f),
+        }
+    }
+}
+
+pub fn fx_nap_reply(shot: &FxShot) -> Result<String, FxNapError> {
+    match &shot.outcome {
+        FxOutcome::ToolUsed => Err(FxNapError::ToolUsed),
+        FxOutcome::Failed(failure) => Err(FxNapError::Failed(failure.clone())),
+        FxOutcome::Reply(text) => nap_summary(0, Some(text)).map_err(FxNapError::Summary),
+    }
+}
+
+pub fn fx_tag_reply(
+    shot: &FxShot,
+    failure: Option<FailureKind>,
+    terminated: bool,
+) -> Result<CallReply, FxTagError> {
+    if terminated {
+        return Err(FxTagError::Interrupted);
+    }
+    if failure == Some(FailureKind::Outage) {
+        return Err(FxTagError::Outage);
+    }
+    match &shot.outcome {
+        FxOutcome::Reply(text) => Ok(CallReply {
+            text: text.clone(),
+            exited_ok: true,
+        }),
+        FxOutcome::ToolUsed => Ok(CallReply {
+            text: String::new(),
+            exited_ok: false,
+        }),
+        FxOutcome::Failed(failure) => Err(FxTagError::Failed(failure.clone())),
+    }
+}
+
+pub fn fx_usage_record(kind: CallSite, at: String, usage: &ModelUsage) -> LedgerRow {
+    worker_usage_record(kind, at, None, FX_COMMAND, usage)
+}
+
+pub struct FxStream {
+    fallback_model: Option<FxModel>,
+    buf: String,
+}
+impl FxStream {
+    pub fn new(fallback_model: Option<FxModel>) -> Self {
+        Self {
+            fallback_model,
+            buf: String::new(),
+        }
+    }
+    pub fn observe(&mut self, line: &str) {
+        self.buf.push_str(line);
+        self.buf.push('\n');
+    }
+    pub fn finish(self) -> (StreamProcessorResult, Option<String>) {
+        let shot = decode_fx_json(&self.buf, self.fallback_model.as_ref());
+        let diagnostic = shot.diagnostic();
+        (
+            StreamProcessorResult {
+                fx: Some(shot),
+                ..Default::default()
+            },
+            diagnostic,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +458,58 @@ mod tests {
         let u = &ok.usage.expect("usage").usage;
         assert_eq!((u.input_uncached, u.output, u.cache_read), (500, 20, 100));
         assert_eq!(u.cache_writes[0].tokens, 50);
+    }
+
+    #[test]
+    fn fx_stream_nap_tag_and_usage_handle_replies_tools_and_errors() {
+        let fb = FxModel::parse("gemini-4-hydrogen").unwrap();
+        let mut st = FxStream::new(Some(fb.clone()));
+        st.observe(r#"{"final_output":"```markdown\nClean\n```","exit_code":0,"model":"gemini-4-hydrogen","#);
+        st.observe(r#""usage":{"input_tokens":50,"output_tokens":5}}"#);
+        let (res, diag) = st.finish();
+        assert_eq!(diag, None);
+        let ok = res.fx.expect("fx shot");
+        assert_eq!(fx_nap_reply(&ok), Ok("Clean".into()));
+        let row = serde_json::to_value(fx_usage_record(
+            CallSite::Nap,
+            "t".into(),
+            ok.usage.as_ref().unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            (&row["harness"], &row["cost_usd"]),
+            (&serde_json::json!("fx"), &serde_json::Value::Null)
+        );
+
+        let tools = decode_fx_json(
+            r#"{"final_output":"ok","exit_code":0,"tool_calls":[{}]}"#,
+            None,
+        );
+        assert_eq!(fx_nap_reply(&tools), Err(FxNapError::ToolUsed));
+        assert_eq!(
+            fx_tag_reply(&tools, None, false),
+            Ok(CallReply {
+                text: String::new(),
+                exited_ok: false
+            })
+        );
+        let non_arr = decode_fx_json(r#"{"final_output":"not-json","exit_code":0}"#, None);
+        assert_eq!(
+            fx_tag_reply(&non_arr, None, false),
+            Ok(CallReply {
+                text: "not-json".into(),
+                exited_ok: true
+            })
+        );
+        assert_eq!(fx_tag_reply(&ok, None, true), Err(FxTagError::Interrupted));
+        let cli = decode_fx_json(r#"{"exit_code":2,"error":"E"}"#, None);
+        assert_eq!(
+            fx_tag_reply(&cli, Some(FailureKind::Outage), false),
+            Err(FxTagError::Outage)
+        );
+        assert_eq!(
+            fx_tag_reply(&cli, None, false),
+            Err(FxTagError::Failed(FxFailure::CliError("E".into())))
+        );
     }
 }

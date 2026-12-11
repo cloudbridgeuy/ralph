@@ -332,6 +332,7 @@ fn memory_command(
                     .map(Into::into)
                     .collect(),
                 env: Vec::new(),
+                cwd: None,
             };
             (MemoryLaunch::OneShot(invocation), Some(dir))
         }
