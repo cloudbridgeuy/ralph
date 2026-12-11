@@ -1,10 +1,7 @@
 use crate::config::terminal_rgb;
-use crate::markdown::{Palette, RolePalette, ThemeRole};
-use crate::theme_slots::{resolve_slots, SlotTable};
-use crate::{diff_theme, input_theme, status_theme, tool_theme, ui_theme};
+use crate::markdown::{RolePalette, ThemeRole};
 use ralph_api::{tokens_css, ColorSpec, Rgb, Slot, TokensInput};
 use ralph_server::config::{parse_ansi_table, AppConfig, ThemeSection};
-use std::collections::BTreeMap;
 use termimad::crossterm::style::Color;
 
 const FIRST_EXTENDED: u8 = 16;
@@ -38,124 +35,18 @@ pub(crate) fn color_spec(color: Color) -> Option<ColorSpec> {
     }
 }
 
-fn palette_entries(palette: &Palette) -> [(&'static str, Option<Color>); 15] {
-    [
-        ("heading1", palette.headings[0]),
-        ("heading2", palette.headings[1]),
-        ("heading3", palette.headings[2]),
-        ("bold", palette.bold),
-        ("italic", palette.italic),
-        ("quote", palette.quote),
-        ("table", palette.table),
-        ("done", palette.done),
-        ("blocked", palette.blocked),
-        ("waiting", palette.waiting),
-        ("pill-ok", palette.pill_ok),
-        ("pill-bad", palette.pill_bad),
-        ("pill-warn", palette.pill_warn),
-        ("pill-info", palette.pill_info),
-        ("pill-accent", palette.pill_accent),
-    ]
-}
-
-fn palette_slots(palette: &Palette) -> Vec<Slot> {
-    palette_entries(palette)
+pub(crate) fn theme_slots(theme: &ThemeSection) -> Vec<Slot> {
+    let (palette, _) = theme.assistant.palette(ThemeRole::Assistant);
+    ["heading1", "heading2", "heading3"]
         .into_iter()
+        .zip(palette.headings)
         .filter_map(|(name, color)| {
             Some(Slot {
-                name: name.to_string(),
+                name: name.to_owned(),
                 color: color_spec(color?)?,
             })
         })
         .collect()
-}
-
-fn group_slots(
-    group: &str,
-    section: &str,
-    defaults: &SlotTable,
-    user: &BTreeMap<String, String>,
-) -> Vec<Slot> {
-    let (colors, _) = resolve_slots(section, defaults, user);
-    defaults
-        .iter()
-        .zip(colors)
-        .filter_map(|((key, _), color)| {
-            Some(Slot {
-                name: format!("{group}-{}", key.replace('_', "-")),
-                color: color_spec(color)?,
-            })
-        })
-        .collect()
-}
-
-fn resolved_slots(theme: &ThemeSection) -> Vec<Slot> {
-    let (palette, _) = theme.assistant.palette(ThemeRole::Assistant);
-    let mut slots = palette_slots(&palette);
-    slots.extend(group_slots(
-        "status",
-        "theme.status",
-        &status_theme::DEFAULTS,
-        &theme.status.colors,
-    ));
-    slots.extend(group_slots(
-        "diff",
-        "theme.diff",
-        &diff_theme::DEFAULTS,
-        &theme.diff.colors,
-    ));
-    slots.extend(group_slots(
-        "input",
-        "theme.input",
-        &input_theme::DEFAULTS,
-        &theme.input.colors,
-    ));
-    slots.extend(group_slots(
-        "tools",
-        "theme.tools",
-        &tool_theme::DEFAULTS,
-        &theme.tools.colors,
-    ));
-    slots.extend(group_slots(
-        "ui",
-        "theme.ui",
-        &ui_theme::DEFAULTS,
-        &theme.ui.colors,
-    ));
-    slots
-}
-
-fn role_for_slot(name: &str) -> Option<&'static str> {
-    match name {
-        "status-base-bg" => Some("surface"),
-        "ui-rule" => Some("line-strong"),
-        _ => None,
-    }
-}
-
-fn apply_roles(slots: Vec<Slot>, defaults: &[Slot]) -> Vec<Slot> {
-    slots
-        .into_iter()
-        .map(|slot| {
-            let is_default = defaults
-                .iter()
-                .any(|default| default.name == slot.name && default.color == slot.color);
-            match role_for_slot(&slot.name) {
-                Some(role) if is_default => Slot {
-                    color: ColorSpec::Role(role),
-                    ..slot
-                },
-                _ => slot,
-            }
-        })
-        .collect()
-}
-
-pub(crate) fn theme_slots(theme: &ThemeSection) -> Vec<Slot> {
-    apply_roles(
-        resolved_slots(theme),
-        &resolved_slots(&ThemeSection::default()),
-    )
 }
 
 pub(crate) fn ansi_table(name: &str, entries: &[String]) -> Result<[Rgb; 16], String> {
@@ -178,7 +69,6 @@ pub(crate) fn render_tokens(config: &AppConfig) -> Result<String, String> {
 mod tests {
     use super::*;
     use ralph_server::config::WebSection;
-    use std::collections::BTreeMap;
 
     fn find<'a>(slots: &'a [Slot], name: &str) -> Option<&'a ColorSpec> {
         slots
@@ -253,93 +143,179 @@ mod tests {
     }
 
     #[test]
-    fn default_pill_info_is_ansi_blue() {
-        let slots = theme_slots(&ThemeSection::default());
-        assert_eq!(find(&slots, "pill-info"), Some(&ColorSpec::Ansi(12)));
-    }
-
-    #[test]
-    fn default_diff_background_is_rgb() {
-        let slots = theme_slots(&ThemeSection::default());
-        assert!(matches!(
-            find(&slots, "diff-add-bg"),
-            Some(ColorSpec::Rgb(_))
-        ));
-    }
-
-    #[test]
-    fn default_theme_derives_two_slots_from_roles() {
-        let slots = theme_slots(&ThemeSection::default());
-        assert_eq!(
-            find(&slots, "status-base-bg"),
-            Some(&ColorSpec::Role("surface"))
-        );
-        assert_eq!(
-            find(&slots, "ui-rule"),
-            Some(&ColorSpec::Role("line-strong"))
-        );
-    }
-
-    #[test]
-    fn user_override_of_a_role_slot_stays_rgb() {
-        let mut theme = ThemeSection::default();
-        theme.status.colors = BTreeMap::from([("base_bg".to_string(), "#010203".to_string())]);
-        theme.ui.colors = BTreeMap::from([("rule".to_string(), "#040506".to_string())]);
-        let slots = theme_slots(&theme);
-        let rgb = |r, g, b| ColorSpec::Rgb(Rgb { r, g, b });
-        assert_eq!(find(&slots, "status-base-bg"), Some(&rgb(1, 2, 3)));
-        assert_eq!(find(&slots, "ui-rule"), Some(&rgb(4, 5, 6)));
-    }
-
-    fn rgb_slot(name: &str, value: u8) -> Slot {
-        Slot {
-            name: name.to_string(),
-            color: ColorSpec::Rgb(Rgb {
-                r: value,
-                g: value,
-                b: value,
-            }),
-        }
-    }
-
-    #[test]
-    fn apply_roles_replaces_only_default_valued_role_slots() {
-        let defaults = [rgb_slot("ui-rule", 1), rgb_slot("status-base-bg", 2)];
-        let slots = vec![
-            rgb_slot("ui-rule", 1),
-            rgb_slot("status-base-bg", 9),
-            rgb_slot("pill-info", 3),
+    fn assistant_emits_only_heading_colours() {
+        let keys = [
+            "bold",
+            "italic",
+            "quote",
+            "table",
+            "done",
+            "blocked",
+            "waiting",
+            "pill_ok",
+            "pill_bad",
+            "pill_warn",
+            "pill_info",
+            "pill_accent",
         ];
-        let applied = apply_roles(slots, &defaults);
+        let mut config = AppConfig::default();
+        for key in keys {
+            config
+                .theme
+                .assistant
+                .colors
+                .insert(key.to_string(), "#112233".to_string());
+        }
+        let slots = theme_slots(&config.theme);
+        let names: Vec<_> = slots.iter().map(|slot| slot.name.as_str()).collect();
+        assert_eq!(names, ["heading1", "heading2", "heading3"]);
+        let css = render_tokens(&config).unwrap();
+        for key in keys {
+            config
+                .theme
+                .assistant
+                .colors
+                .insert(key.to_string(), "#445566".to_string());
+        }
+        assert_eq!(css, render_tokens(&config).unwrap());
+    }
+
+    #[test]
+    fn status_and_ui_overrides_leave_web_css_unchanged() {
+        use crate::theme_slots::ResolveColors;
+        use ralph_core::status_segments::Shade;
+
+        let config: AppConfig = toml::from_str(
+            r##"
+            [theme.status]
+            base_bg = "#010203"
+            store_fg = "#040506"
+            workers_fg = "#070809"
+            watches_fg = "#0a0b0c"
+            [theme.ui]
+            rule = "#0d0e0f"
+            spinner = "#101112"
+        "##,
+        )
+        .unwrap();
+        let (status, warnings) = config.theme.status.resolve();
+        assert!(warnings.is_empty());
+        for (shade, color) in [
+            (Shade::BaseBg, Color::Rgb { r: 1, g: 2, b: 3 }),
+            (Shade::StoreFg, Color::Rgb { r: 4, g: 5, b: 6 }),
+            (Shade::WorkersFg, Color::Rgb { r: 7, g: 8, b: 9 }),
+            (
+                Shade::WatchesFg,
+                Color::Rgb {
+                    r: 10,
+                    g: 11,
+                    b: 12,
+                },
+            ),
+        ] {
+            assert_eq!(status.color(shade), color);
+        }
+        let (ui, warnings) = config.theme.ui.resolve();
+        assert!(warnings.is_empty());
         assert_eq!(
-            find(&applied, "ui-rule"),
-            Some(&ColorSpec::Role("line-strong"))
+            ui.rule,
+            Color::Rgb {
+                r: 13,
+                g: 14,
+                b: 15
+            }
         );
         assert_eq!(
-            find(&applied, "status-base-bg"),
-            Some(&ColorSpec::Rgb(Rgb { r: 9, g: 9, b: 9 }))
+            ui.spinner,
+            Color::Rgb {
+                r: 16,
+                g: 17,
+                b: 18
+            }
         );
+        let default_css = render_tokens(&AppConfig::default()).unwrap();
+        let custom_css = render_tokens(&config).unwrap();
+        for css in [&default_css, &custom_css] {
+            assert!(!css.contains("--r-status-"));
+            assert!(!css.contains("--r-ui-"));
+        }
+        assert_eq!(default_css, custom_css);
+    }
+
+    #[test]
+    fn configured_theme_projects_only_three_heading_slots() {
+        let mut theme = ThemeSection::default();
+        for key in [
+            "heading1",
+            "heading2",
+            "heading3",
+            "bold",
+            "italic",
+            "inline_code",
+            "inline_code_bg",
+            "bullet",
+            "quote",
+            "table",
+            "link",
+            "url",
+            "memory_ref",
+            "border",
+            "done",
+            "blocked",
+            "waiting",
+            "pill_ok",
+            "pill_bad",
+            "pill_warn",
+            "pill_info",
+            "pill_accent",
+        ] {
+            theme.assistant.colors.insert(key.into(), "#112233".into());
+        }
+        for (colors, defaults) in [
+            (&mut theme.status.colors, &crate::status_theme::DEFAULTS[..]),
+            (&mut theme.diff.colors, &crate::diff_theme::DEFAULTS[..]),
+            (&mut theme.input.colors, &crate::input_theme::DEFAULTS[..]),
+            (&mut theme.tools.colors, &crate::tool_theme::DEFAULTS[..]),
+            (&mut theme.ui.colors, &crate::ui_theme::DEFAULTS[..]),
+        ] {
+            for (key, _) in defaults {
+                colors.insert((*key).into(), "#112233".into());
+            }
+        }
+        theme
+            .assistant
+            .colors
+            .insert("heading1".into(), "10".into());
+        theme
+            .assistant
+            .colors
+            .insert("heading2".into(), "11".into());
+        let slots = theme_slots(&theme);
+        let actual: Vec<_> = slots
+            .iter()
+            .map(|slot| (slot.name.as_str(), &slot.color))
+            .collect();
         assert_eq!(
-            find(&applied, "pill-info"),
-            Some(&ColorSpec::Rgb(Rgb { r: 3, g: 3, b: 3 }))
+            actual,
+            vec![
+                ("heading1", &ColorSpec::Ansi(10)),
+                ("heading2", &ColorSpec::Ansi(11)),
+                (
+                    "heading3",
+                    &ColorSpec::Rgb(Rgb {
+                        r: 17,
+                        g: 34,
+                        b: 51
+                    })
+                ),
+            ]
         );
     }
 
     #[test]
-    fn other_default_slots_keep_their_colors() {
+    fn default_heading2_is_ansi_blue() {
         let slots = theme_slots(&ThemeSection::default());
-        assert!(matches!(
-            find(&slots, "diff-add-bg"),
-            Some(ColorSpec::Rgb(_))
-        ));
-        assert_eq!(find(&slots, "pill-info"), Some(&ColorSpec::Ansi(12)));
-    }
-
-    #[test]
-    fn default_render_references_roles() {
-        let css = render_tokens(&AppConfig::default()).unwrap();
-        assert!(css.contains("--r-status-base-bg: var(--r-surface);"));
-        assert!(css.contains("--r-ui-rule: var(--r-line-strong);"));
+        assert_eq!(find(&slots, "heading2"), Some(&ColorSpec::Ansi(12)));
     }
 
     #[test]
@@ -348,10 +324,10 @@ mod tests {
         theme
             .assistant
             .colors
-            .insert("pill_info".to_string(), "#112233".to_string());
+            .insert("heading1".to_string(), "#112233".to_string());
         let slots = theme_slots(&theme);
         assert_eq!(
-            find(&slots, "pill-info"),
+            find(&slots, "heading1"),
             Some(&ColorSpec::Rgb(Rgb {
                 r: 0x11,
                 g: 0x22,
@@ -361,51 +337,26 @@ mod tests {
     }
 
     #[test]
-    fn user_group_override_wins() {
-        let mut theme = ThemeSection::default();
-        theme.ui.colors = BTreeMap::from([("spinner".to_string(), "#010203".to_string())]);
-        let slots = theme_slots(&theme);
-        assert_eq!(
-            find(&slots, "ui-spinner"),
-            Some(&ColorSpec::Rgb(Rgb { r: 1, g: 2, b: 3 }))
-        );
-    }
-
-    #[test]
-    fn slots_are_ordered_palette_then_groups() {
-        let slots = theme_slots(&ThemeSection::default());
-        let order: Vec<usize> = [
-            "heading1",
-            "pill-accent",
-            "status-mode-idle-fg",
-            "diff-add-fg",
-            "input-suggestion",
-            "tools-name",
-            "ui-spinner",
-        ]
-        .iter()
-        .filter_map(|name| position(&slots, name))
-        .collect();
-        assert_eq!(order.len(), 7);
-        assert!(order.windows(2).all(|pair| pair[0] < pair[1]));
-    }
-
-    #[test]
-    fn palette_slots_use_kebab_names_in_order() {
+    fn palette_slots_only_include_headings() {
         let slots = theme_slots(&ThemeSection::default());
         let names: Vec<&str> = slots.iter().map(|slot| slot.name.as_str()).collect();
         let heading = names.iter().position(|name| *name == "heading1");
         assert_eq!(heading, Some(0));
         assert!(position(&slots, "heading3").is_some());
-        assert!(position(&slots, "done").is_some());
-        assert!(position(&slots, "pill-ok").is_some());
+        assert!(position(&slots, "done").is_none());
+        assert!(position(&slots, "pill-ok").is_none());
     }
 
     #[test]
-    fn reset_slots_are_absent() {
-        let slots = theme_slots(&ThemeSection::default());
-        assert_eq!(find(&slots, "status-store-fg"), None);
-        assert!(find(&slots, "status-mode-idle-fg").is_some());
+    fn reset_heading_is_omitted() {
+        let mut theme = ThemeSection::default();
+        theme
+            .assistant
+            .colors
+            .insert("heading2".into(), "reset".into());
+        let slots = theme_slots(&theme);
+        let names: Vec<_> = slots.iter().map(|slot| slot.name.as_str()).collect();
+        assert_eq!(names, ["heading1", "heading3"]);
     }
 
     #[test]
@@ -431,29 +382,13 @@ mod tests {
     }
 
     #[test]
-    fn every_role_for_slot_target_is_declared_in_the_rendered_roles() {
-        let css = render_tokens(&AppConfig::default()).unwrap();
-        let targets: Vec<&str> = resolved_slots(&ThemeSection::default())
-            .iter()
-            .filter_map(|slot| role_for_slot(&slot.name))
-            .collect();
-        assert!(!targets.is_empty());
-        for role in targets {
-            assert!(
-                css.contains(&format!("\n  --r-{role}: ")),
-                "role {role} is not declared"
-            );
-        }
-    }
-
-    #[test]
     fn default_config_renders_tokens() {
         let css = render_tokens(&AppConfig::default()).unwrap();
         assert!(css.starts_with(
             ":root {\n  --r-font: \"Geist Mono\", ui-monospace, Menlo, monospace;\n  --r-ansi-0: #0c0c0c;"
         ));
         assert!(css.contains("@media (prefers-color-scheme: light)"));
-        assert!(css.contains("--r-pill-info: var(--r-ansi-12);"));
+        assert!(css.contains("--r-heading2: var(--r-ansi-12);"));
     }
 
     #[test]
