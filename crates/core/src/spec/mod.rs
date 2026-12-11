@@ -68,19 +68,86 @@ mod tests {
     use super::*;
 
     #[test]
-    fn closed_catalog_rejects_unknown_component_and_hex_tone() {
-        let bad = r#"{"type":"Widget","props":{}}"#;
-        assert!(serde_json::from_str::<ResolvedComponent>(bad).is_err());
-        let hex = r##"{"type":"Pill","props":{"label":"hi","tone":"#ff0000"}}"##;
-        assert!(serde_json::from_str::<ResolvedComponent>(hex).is_err());
-        let ok = r#"{"type":"Pill","props":{"label":"ok","tone":"ok"}}"#;
-        let parsed: ResolvedComponent = serde_json::from_str(ok).unwrap();
+    fn jsonl_patches_parse_to_typed_resolved_ast() {
+        let jsonl = concat!(
+            "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"card\"}\n",
+            "{\"op\":\"add\",\"path\":\"/state\",\"value\":{\"sub\":\"draft\",\"items\":[\"a\",\"b\"]}}\n",
+            "{\"op\":\"replace\",\"path\":\"/state/sub\",\"value\":\"live\"}\n",
+            "{\"op\":\"add\",\"path\":\"/elements/card\",\"value\":{\"type\":\"Card\",\"props\":{\"title\":\"T\",\"subtitle\":{\"$state\":\"/sub\"},\"tone\":\"ok\"},\"children\":[\"pill\",\"hidden\"]}}\n",
+            "{\"op\":\"add\",\"path\":\"/elements/pill\",\"value\":{\"type\":\"Pill\",\"props\":{\"label\":{\"$template\":\"item:${$item}#${$index}\"},\"tone\":\"info\"},\"repeat\":{\"statePath\":\"/items\"},\"children\":[]}}\n",
+            "{\"op\":\"add\",\"path\":\"/elements/hidden\",\"value\":{\"type\":\"Prose\",\"props\":{\"text\":\"no\"},\"visible\":{\"eq\":[{\"$state\":\"/sub\"},\"off\"]},\"children\":[]}}\n",
+            "{\"op\":\"add\",\"path\":\"/elements/tmp\",\"value\":{\"type\":\"Prose\",\"props\":{\"text\":\"x\"},\"children\":[]}}\n",
+            "{\"op\":\"remove\",\"path\":\"/elements/tmp\"}\n",
+        );
+        let root = parse_and_resolve(jsonl, &SpecLimits::default()).unwrap();
         assert!(matches!(
-            parsed,
+            root.component,
+            ResolvedComponent::Card(CardProps {
+                ref title,
+                subtitle: Some(ref sub),
+                tone: Some(SpecTone::Ok),
+            }) if title == "T" && sub == "live"
+        ));
+        assert_eq!(root.children.len(), 2);
+        assert!(matches!(
+            &root.children[0].component,
             ResolvedComponent::Pill(PillProps {
-                tone: SpecTone::Ok,
-                ..
-            })
+                label,
+                tone: SpecTone::Info,
+            }) if label == "item:a#0"
+        ));
+        assert!(matches!(
+            &root.children[1].component,
+            ResolvedComponent::Pill(PillProps {
+                label,
+                tone: SpecTone::Info,
+            }) if label == "item:b#1"
+        ));
+    }
+
+    #[test]
+    fn unknown_component_and_hex_tone_fail_deserialization() {
+        let bad_comp =
+            r#"{"root":"x","elements":{"x":{"type":"Widget","props":{},"children":[]}}}"#;
+        assert!(matches!(
+            parse_and_resolve(bad_comp, &SpecLimits::default()),
+            Err(SpecError::InvalidComponent(_))
+        ));
+        let hex_tone = r##"{"root":"x","elements":{"x":{"type":"Pill","props":{"label":"hi","tone":"#ff0000"},"children":[]}}}"##;
+        assert!(matches!(
+            parse_and_resolve(hex_tone, &SpecLimits::default()),
+            Err(SpecError::InvalidComponent(_))
+        ));
+        let extra = r#"{"root":"x","elements":{"x":{"type":"Prose","props":{"text":"hi","color":"red"},"children":[]}}}"#;
+        assert!(matches!(
+            parse_and_resolve(extra, &SpecLimits::default()),
+            Err(SpecError::InvalidComponent(_))
+        ));
+    }
+
+    #[test]
+    fn cycle_and_node_cap_reject_deterministically() {
+        let cycle = r#"{"root":"a","elements":{"a":{"type":"Stack","props":{},"children":["b"]},"b":{"type":"Stack","props":{},"children":["a"]}}}"#;
+        assert!(matches!(
+            parse_and_resolve(cycle, &SpecLimits::default()),
+            Err(SpecError::CycleDetected(_))
+        ));
+        let limits = SpecLimits {
+            max_nodes: 2,
+            ..SpecLimits::default()
+        };
+        let many = r#"{"root":"r","elements":{"r":{"type":"Stack","props":{},"children":["a","b"]},"a":{"type":"Prose","props":{"text":"1"},"children":[]},"b":{"type":"Prose","props":{"text":"2"},"children":[]}}}"#;
+        assert!(matches!(
+            parse_and_resolve(many, &limits),
+            Err(SpecError::LimitExceeded("max_nodes"))
+        ));
+        let shallow = SpecLimits {
+            max_depth: 0,
+            ..SpecLimits::default()
+        };
+        assert!(matches!(
+            parse_and_resolve(many, &shallow),
+            Err(SpecError::LimitExceeded("max_depth"))
         ));
     }
 }
