@@ -38,23 +38,11 @@ pub(crate) fn color_spec(color: Color) -> Option<ColorSpec> {
     }
 }
 
-fn palette_entries(palette: &Palette) -> [(&'static str, Option<Color>); 15] {
+fn palette_entries(palette: &Palette) -> [(&'static str, Option<Color>); 3] {
     [
         ("heading1", palette.headings[0]),
         ("heading2", palette.headings[1]),
         ("heading3", palette.headings[2]),
-        ("bold", palette.bold),
-        ("italic", palette.italic),
-        ("quote", palette.quote),
-        ("table", palette.table),
-        ("done", palette.done),
-        ("blocked", palette.blocked),
-        ("waiting", palette.waiting),
-        ("pill-ok", palette.pill_ok),
-        ("pill-bad", palette.pill_bad),
-        ("pill-warn", palette.pill_warn),
-        ("pill-info", palette.pill_info),
-        ("pill-accent", palette.pill_accent),
     ]
 }
 
@@ -253,9 +241,48 @@ mod tests {
     }
 
     #[test]
-    fn default_pill_info_is_ansi_blue() {
+    fn assistant_emits_only_heading_colours() {
+        let keys = [
+            "bold",
+            "italic",
+            "quote",
+            "table",
+            "done",
+            "blocked",
+            "waiting",
+            "pill_ok",
+            "pill_bad",
+            "pill_warn",
+            "pill_info",
+            "pill_accent",
+        ];
+        let mut config = AppConfig::default();
+        for key in keys {
+            config
+                .theme
+                .assistant
+                .colors
+                .insert(key.to_string(), "#112233".to_string());
+        }
+        let (palette, _) = config.theme.assistant.palette(ThemeRole::Assistant);
+        let slots = palette_slots(&palette);
+        let names: Vec<_> = slots.iter().map(|slot| slot.name.as_str()).collect();
+        assert_eq!(names, ["heading1", "heading2", "heading3"]);
+        let css = render_tokens(&config).unwrap();
+        for key in keys {
+            config
+                .theme
+                .assistant
+                .colors
+                .insert(key.to_string(), "#445566".to_string());
+        }
+        assert_eq!(css, render_tokens(&config).unwrap());
+    }
+
+    #[test]
+    fn default_heading2_is_ansi_blue() {
         let slots = theme_slots(&ThemeSection::default());
-        assert_eq!(find(&slots, "pill-info"), Some(&ColorSpec::Ansi(12)));
+        assert_eq!(find(&slots, "heading2"), Some(&ColorSpec::Ansi(12)));
     }
 
     #[test]
@@ -308,7 +335,7 @@ mod tests {
         let slots = vec![
             rgb_slot("ui-rule", 1),
             rgb_slot("status-base-bg", 9),
-            rgb_slot("pill-info", 3),
+            rgb_slot("heading1", 3),
         ];
         let applied = apply_roles(slots, &defaults);
         assert_eq!(
@@ -320,7 +347,7 @@ mod tests {
             Some(&ColorSpec::Rgb(Rgb { r: 9, g: 9, b: 9 }))
         );
         assert_eq!(
-            find(&applied, "pill-info"),
+            find(&applied, "heading1"),
             Some(&ColorSpec::Rgb(Rgb { r: 3, g: 3, b: 3 }))
         );
     }
@@ -332,7 +359,7 @@ mod tests {
             find(&slots, "diff-add-bg"),
             Some(ColorSpec::Rgb(_))
         ));
-        assert_eq!(find(&slots, "pill-info"), Some(&ColorSpec::Ansi(12)));
+        assert_eq!(find(&slots, "heading2"), Some(&ColorSpec::Ansi(12)));
     }
 
     #[test]
@@ -348,10 +375,10 @@ mod tests {
         theme
             .assistant
             .colors
-            .insert("pill_info".to_string(), "#112233".to_string());
+            .insert("heading1".to_string(), "#112233".to_string());
         let slots = theme_slots(&theme);
         assert_eq!(
-            find(&slots, "pill-info"),
+            find(&slots, "heading1"),
             Some(&ColorSpec::Rgb(Rgb {
                 r: 0x11,
                 g: 0x22,
@@ -376,7 +403,7 @@ mod tests {
         let slots = theme_slots(&ThemeSection::default());
         let order: Vec<usize> = [
             "heading1",
-            "pill-accent",
+            "heading3",
             "status-mode-idle-fg",
             "diff-add-fg",
             "input-suggestion",
@@ -391,14 +418,14 @@ mod tests {
     }
 
     #[test]
-    fn palette_slots_use_kebab_names_in_order() {
+    fn palette_slots_only_include_headings() {
         let slots = theme_slots(&ThemeSection::default());
         let names: Vec<&str> = slots.iter().map(|slot| slot.name.as_str()).collect();
         let heading = names.iter().position(|name| *name == "heading1");
         assert_eq!(heading, Some(0));
         assert!(position(&slots, "heading3").is_some());
-        assert!(position(&slots, "done").is_some());
-        assert!(position(&slots, "pill-ok").is_some());
+        assert!(position(&slots, "done").is_none());
+        assert!(position(&slots, "pill-ok").is_none());
     }
 
     #[test]
@@ -453,7 +480,7 @@ mod tests {
             ":root {\n  --r-font: \"Geist Mono\", ui-monospace, Menlo, monospace;\n  --r-ansi-0: #0c0c0c;"
         ));
         assert!(css.contains("@media (prefers-color-scheme: light)"));
-        assert!(css.contains("--r-pill-info: var(--r-ansi-12);"));
+        assert!(css.contains("--r-heading2: var(--r-ansi-12);"));
     }
 
     #[test]

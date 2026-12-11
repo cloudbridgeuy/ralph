@@ -121,7 +121,7 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 `ralph web` loads the store `config.toml` over the global file. It builds the CSS once at start-up from the `[theme]` slots and `[web]`. See [configuration](../configuration.md#web---ralph-web-fonts-and-ansi-colours). The file does not change while `ralph web` runs. Any invalid config stops `ralph web` before it binds, with the config error. This covers every section and both files, not only `[web]`.
 
 - Slots come from the assistant Palette and the status, diff, input, tools and ui groups. They come in this order.
-- Each slot is a variable `--r-<slot>`. Palette slots have no prefix, for example `--r-heading1`. The palette slots `inline-code`, `inline-code-bg`, `bullet`, `link`, `url`, `memory-ref` and `border` are not emitted, because no web asset reads them. Other groups have a prefix: `--r-status-mode-idle-fg`, `--r-diff-add-fg`, `--r-input-suggestion`, `--r-tools-name`, `--r-ui-spinner`.
+- Each slot is a variable `--r-<slot>`. Palette slots have no prefix, for example `--r-heading1`. Only the assistant palette slots `heading1`, `heading2` and `heading3` are emitted; other assistant colours remain available to the terminal. Other groups have a prefix: `--r-status-mode-idle-fg`, `--r-diff-add-fg`, `--r-input-suggestion`, `--r-tools-name`, `--r-ui-spinner`.
 - `--r-font` holds the `font` value. The generator drops `;`, braces, angle brackets, `\`, `/`, `*`, parentheses, square brackets, control characters and unbalanced quotes, so a font cannot break the stylesheet.
 - `--r-ansi-0` to `--r-ansi-15` hold the ANSI table.
 - A named colour or an index 0-15 becomes `var(--r-ansi-N)`.
