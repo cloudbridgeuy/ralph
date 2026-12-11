@@ -16,7 +16,7 @@ use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::{extract_response_text, VerboseToolsConfig};
 use ralph_core::worker::{
     acp_answer_choice, agy_ask_action, agy_notice, AgyAskAction, AgyEvent, AgyMode, AgyStream,
-    Choice, Classes, Grants,
+    Choice, Classes, Grants, PermissionMode,
 };
 use serde_json::{json, Value};
 use std::io;
@@ -232,7 +232,7 @@ impl AgySession {
                     let grants = gate
                         .as_deref()
                         .map_or_else(Grants::default, OutputGate::grants);
-                    match agy_ask_action(grants, &ask, cancel_sent.is_some()) {
+                    match agy_ask_action(PermissionMode::Ask, grants, &ask, cancel_sent.is_some()) {
                         AgyAskAction::AllowOnce => {
                             sender.send(Choice::AllowOnce).ok();
                         }

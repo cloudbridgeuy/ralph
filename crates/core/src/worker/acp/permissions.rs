@@ -12,16 +12,33 @@ pub enum AgyAskAction {
     Prompt(Classes),
 }
 
-pub fn agy_ask_action(grants: Grants, ask: &ClaudePermission, cancelled: bool) -> AgyAskAction {
+pub fn agy_ask_action(
+    mode: PermissionMode,
+    grants: Grants,
+    ask: &ClaudePermission,
+    cancelled: bool,
+) -> AgyAskAction {
     if cancelled {
         return AgyAskAction::Deny;
     }
     let mut normalized = ask.clone();
     normalized.content.tool = claude_tool_name(&ask.content.tool);
+    let has_allow_once = ask
+        .content
+        .options
+        .iter()
+        .any(|option| option.kind == "allow_once");
     match mcptools_gate(grants, &normalized) {
-        GateCall::Allow => AgyAskAction::AllowOnce,
         GateCall::Deny => AgyAskAction::Deny,
+        GateCall::Allow if has_allow_once => AgyAskAction::AllowOnce,
+        GateCall::Allow => AgyAskAction::Prompt(Classes::default()),
+        GateCall::Prompt(_) if mode == PermissionMode::Yolo && has_allow_once => {
+            AgyAskAction::AllowOnce
+        }
         GateCall::Prompt(missing) => AgyAskAction::Prompt(missing),
+        GateCall::Other if mode == PermissionMode::Yolo && has_allow_once => {
+            AgyAskAction::AllowOnce
+        }
         GateCall::Other => AgyAskAction::Prompt(Classes::default()),
     }
 }
@@ -250,35 +267,80 @@ mod tests {
         };
         let read = chat_ask("mcp_mcptools_execute", json!({"allowWrites": false}));
         assert_eq!(
-            agy_ask_action(Grants::default(), &read, false),
+            agy_ask_action(ASK, Grants::default(), &read, false),
             AgyAskAction::AllowOnce
         );
         let malformed = chat_ask("mcp_mcptools_call_tool", json!({"allowWrites": "yes"}));
         assert_eq!(
-            agy_ask_action(Grants::for_mode(YOLO), &malformed, false),
+            agy_ask_action(ASK, Grants::for_mode(YOLO), &malformed, false),
             AgyAskAction::Deny
         );
         let elevated = chat_ask("mcp_mcptools_execute", json!({"allowWrites": true}));
         assert_eq!(
-            agy_ask_action(Grants::default(), &elevated, false),
+            agy_ask_action(ASK, Grants::default(), &elevated, false),
             AgyAskAction::Prompt(writes)
         );
         assert_eq!(
-            agy_ask_action(Grants::for_mode(YOLO), &elevated, false),
+            agy_ask_action(ASK, Grants::for_mode(YOLO), &elevated, false),
             AgyAskAction::AllowOnce
         );
         assert_eq!(
-            agy_ask_action(Grants::from(writes), &elevated, false),
+            agy_ask_action(ASK, Grants::from(writes), &elevated, false),
             AgyAskAction::AllowOnce
         );
         assert_eq!(
-            agy_ask_action(Grants::for_mode(YOLO), &elevated, true),
+            agy_ask_action(ASK, Grants::for_mode(YOLO), &elevated, true),
             AgyAskAction::Deny
         );
         let shell = chat_ask("run_command", json!({"command": "ls"}));
         assert_eq!(
-            agy_ask_action(Grants::for_mode(YOLO), &shell, false),
+            agy_ask_action(ASK, Grants::for_mode(YOLO), &shell, false),
             AgyAskAction::Prompt(Classes::default())
+        );
+    }
+
+    #[test]
+    fn agy_chat_yolo_allows_plain_tools_with_allow_once_only() {
+        let shell = chat_ask("run_command", json!({"CommandLine": "git status"}));
+        assert_eq!(
+            agy_ask_action(YOLO, Grants::for_mode(YOLO), &shell, false),
+            AgyAskAction::AllowOnce
+        );
+        let elevated = chat_ask("mcp_mcptools_execute", json!({"allowWrites": true}));
+        assert_eq!(
+            agy_ask_action(YOLO, Grants::default(), &elevated, false),
+            AgyAskAction::AllowOnce
+        );
+        let mut always_only = shell;
+        always_only.content.options = vec![
+            PermissionOption {
+                option_id: "allow-always".into(),
+                name: "Always".into(),
+                kind: "allow_always".into(),
+            },
+            PermissionOption {
+                option_id: "reject-once".into(),
+                name: "Reject".into(),
+                kind: "reject_once".into(),
+            },
+        ];
+        assert_eq!(
+            agy_ask_action(YOLO, Grants::for_mode(YOLO), &always_only, false),
+            AgyAskAction::Prompt(Classes::default())
+        );
+    }
+
+    #[test]
+    fn agy_chat_yolo_still_denies_cancelled_and_malformed_mcptools() {
+        let shell = chat_ask("run_command", json!({"CommandLine": "ls"}));
+        assert_eq!(
+            agy_ask_action(YOLO, Grants::for_mode(YOLO), &shell, true),
+            AgyAskAction::Deny
+        );
+        let malformed = chat_ask("mcp_mcptools_call_tool", json!({"allowWrites": "yes"}));
+        assert_eq!(
+            agy_ask_action(YOLO, Grants::for_mode(YOLO), &malformed, false),
+            AgyAskAction::Deny
         );
     }
 

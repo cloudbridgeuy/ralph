@@ -1,3 +1,4 @@
+use super::PermissionMode;
 use std::fmt;
 use std::str::FromStr;
 
@@ -7,6 +8,28 @@ pub enum AgyMode {
     AcceptEdits,
     Auto,
     Plan,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgyLaunchMode {
+    Interactive(AgyMode),
+    Yolo,
+}
+
+impl AgyLaunchMode {
+    pub const fn process_permissions(self) -> PermissionMode {
+        match self {
+            Self::Interactive(_) => PermissionMode::Ask,
+            Self::Yolo => PermissionMode::Yolo,
+        }
+    }
+
+    pub const fn session_mode(self) -> Option<AgyMode> {
+        match self {
+            Self::Interactive(mode) => Some(mode),
+            Self::Yolo => None,
+        }
+    }
 }
 
 const AGY_MODES: [AgyMode; 4] = [
@@ -74,5 +97,19 @@ mod tests {
         ] {
             assert!(value.parse::<AgyMode>().is_err(), "{value}");
         }
+    }
+
+    #[test]
+    fn agy_launch_mode_maps_process_permissions_and_session_mode() {
+        for mode in AGY_MODES {
+            let launch = AgyLaunchMode::Interactive(mode);
+            assert_eq!(launch.process_permissions(), PermissionMode::Ask);
+            assert_eq!(launch.session_mode(), Some(mode));
+        }
+        assert_eq!(
+            AgyLaunchMode::Yolo.process_permissions(),
+            PermissionMode::Yolo
+        );
+        assert_eq!(AgyLaunchMode::Yolo.session_mode(), None);
     }
 }
