@@ -1,4 +1,4 @@
-use super::{BlockedContent, PermissionOption, WorkerEvent};
+use super::{BlockedContent, PermissionOption, WorkerEvent, WorkerId};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fmt;
@@ -16,6 +16,7 @@ pub use turns::*;
 pub use usage::*;
 
 const FALLBACK_FAILURE: &str = "opencode turn failed";
+const SESSION_PREFIX: &str = "ses_ralph";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ServerEvent {
@@ -304,6 +305,43 @@ impl SessionId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn fresh(worker: &WorkerId, nonce: &SessionNonce) -> Self {
+        Self(format!("{SESSION_PREFIX}{worker}_{}", nonce.hex()))
+    }
+
+    pub fn belongs_to(&self, worker: &WorkerId) -> bool {
+        let rest = self
+            .0
+            .strip_prefix(SESSION_PREFIX)
+            .and_then(|rest| rest.strip_prefix(worker.as_str()));
+        match rest {
+            Some("") => true,
+            Some(rest) => rest
+                .strip_prefix('_')
+                .and_then(SessionNonce::parse)
+                .is_some(),
+            None => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionNonce([u8; 8]);
+
+impl SessionNonce {
+    pub fn new(bytes: [u8; 8]) -> Self {
+        Self(bytes)
+    }
+
+    fn parse(hex: &str) -> Option<Self> {
+        let nonce = Self(u64::from_str_radix(hex, 16).ok()?.to_be_bytes());
+        (nonce.hex() == hex).then_some(nonce)
+    }
+
+    fn hex(&self) -> String {
+        hex_encode(&self.0)
     }
 }
 
@@ -703,6 +741,48 @@ mod tests {
                 error: None
             }
         );
+    }
+
+    fn nonce() -> SessionNonce {
+        SessionNonce::new([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef])
+    }
+
+    fn worker(id: &str) -> WorkerId {
+        WorkerId::parse(id).unwrap()
+    }
+
+    #[test]
+    fn two_nonces_give_one_worker_two_session_ids() {
+        let first = SessionId::fresh(&worker("w-1"), &nonce());
+        let second = SessionId::fresh(&worker("w-1"), &SessionNonce::new([0; 8]));
+        assert_eq!(first.as_str(), "ses_ralphw-1_0123456789abcdef");
+        assert_ne!(first, second);
+        assert!([first, second]
+            .iter()
+            .all(|id| id.belongs_to(&worker("w-1"))));
+    }
+
+    #[test]
+    fn a_session_of_w10_does_not_belong_to_w1() {
+        let fresh = SessionId::fresh(&worker("w10"), &nonce());
+        for session in [fresh, SessionId::new("ses_ralphw10")] {
+            assert!(session.belongs_to(&worker("w10")));
+            assert!(!session.belongs_to(&worker("w1")), "{session}");
+        }
+    }
+
+    #[test]
+    fn a_session_with_a_bad_nonce_belongs_to_no_worker() {
+        for bad in [
+            "ses_ralphw1_",
+            "ses_ralphw1_0123",
+            "ses_ralphw1_0123456789ABCDEF",
+            "ses_ralphw1_+123456789abcdef",
+            "ses_ralphw1_0123456789abcdef0",
+            "ses_w1_0123456789abcdef",
+        ] {
+            assert!(!SessionId::new(bad).belongs_to(&worker("w1")), "{bad}");
+        }
     }
 
     #[test]
