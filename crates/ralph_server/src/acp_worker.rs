@@ -30,16 +30,17 @@ use futures::future::Either;
 use futures::{select, FutureExt, StreamExt};
 use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
 use ralph_core::worker::{
-    acp_mcp_server, activity_path, agy_auto_allow_option, auth_method, auto_allow_option,
-    cancels_turn, capabilities, decide, describe, encode, gone_path, permission_content,
-    probed_version, prompt_failure_report, ready_path, reduce, request_stale,
+    acp_mcp_server, activity_path, agy_auto_allow_option, agy_terminal_sandbox, auth_method,
+    auto_allow_option, cancels_turn, capabilities, decide, describe, encode, gone_path,
+    permission_content, probed_version, prompt_failure_report, ready_path, reduce, request_stale,
     scheduled_permission_mode, session_error, stop_problem, sweeps_permissions, turn_outcome,
     AcpAgent, AcpCall, AgyMode, BlockedContent, Capabilities, HandoffFiles, HarnessId,
     HeadlessState, HeadlessWorker, Inbound, PermissionAnswer, PermissionMode, PromptQueue, Resume,
     Scope, SessionRecord, SpawnRequest, Step, Sweep, TurnEnd, TurnOutcome, WorkerCommand,
-    WorkerEvent, WorkerMarkers, AGY_AGENT, AGY_GATE, CURSOR_AGENT, CURSOR_ANSWER_DIR,
-    CURSOR_CLOSE_DIR, CURSOR_GATE, CURSOR_INTERRUPT_DIR, CURSOR_INTERRUPT_RESULT_DIR,
-    CURSOR_OWNER_DIR, CURSOR_PROMPT_DIR, CURSOR_SESSION_DIR, CURSOR_SPAWN_DIR, REPORT_REMINDER,
+    WorkerEvent, WorkerMarkers, AGY_AGENT, AGY_GATE, AGY_SETTINGS_FILE, CURSOR_AGENT,
+    CURSOR_ANSWER_DIR, CURSOR_CLOSE_DIR, CURSOR_GATE, CURSOR_INTERRUPT_DIR,
+    CURSOR_INTERRUPT_RESULT_DIR, CURSOR_OWNER_DIR, CURSOR_PROMPT_DIR, CURSOR_SESSION_DIR,
+    CURSOR_SPAWN_DIR, REPORT_REMINDER,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -231,6 +232,11 @@ impl AcpWorker {
             cursor_permissions()
         };
         let permission_mode = scheduled_permission_mode(request.scheduled, configured_mode);
+        if agent == AGY_AGENT && request.scheduled {
+            let settings = dirs::home_dir()
+                .and_then(|home| fs::read_to_string(home.join(AGY_SETTINGS_FILE)).ok());
+            agy_terminal_sandbox(settings.as_deref())?;
+        }
         let effort = if agent == AGY_AGENT {
             match &launch {
                 Launch::Resume { record, .. } => record.effort.clone(),
@@ -798,8 +804,8 @@ impl CursorHost {
             self.launch(id, &request, Launch::Fresh)
                 .map(|worker| CursorWorker::Acp(Box::new(worker)))
         } else {
-            let mode = scheduled_permission_mode(request.scheduled, cursor_permissions());
-            PrintWorker::start(id, &request, &files, None, mode).map(CursorWorker::Print)
+            PrintWorker::start(id, &request, &files, None, cursor_permissions())
+                .map(CursorWorker::Print)
         };
         match started {
             Ok(worker) => self.adopt(id, worker, self.agy.then(|| request.prompt())),

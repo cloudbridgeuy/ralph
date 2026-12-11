@@ -21,6 +21,7 @@ use crate::worker_events::{apply_effect, push_event, Events};
 use crate::worker_mcp::Inbox;
 use crate::worker_shell::spawn_in_shell;
 use crate::worker_usage::{record_session_or_warn, UsageSession, UsageTarget};
+use crate::workers::contained_write_paths;
 use crate::workers::headless::{
     deliver_to_worker, drain_queued, mark_prompt_lost, queued_owner, report_interrupt_gone,
     HeadlessHost, Heartbeat,
@@ -482,6 +483,10 @@ impl ClaudeWorker {
         if let Some(warning) = join_start_warnings(&warnings) {
             report_start_warning(warning, Some(&files.warning));
         }
+        let contained = request
+            .scheduled
+            .then(|| contained_write_paths(&request.worktree))
+            .transpose()?;
         let copied: Vec<String> = imported.servers.keys().cloned().collect();
         let mcp_path =
             write_worker_config(store, id, &imported.servers, &claude_mcp_config(&server))
@@ -511,7 +516,7 @@ impl ClaudeWorker {
             session,
             copied: &copied,
         };
-        let args = headless_claude_args(&options, request.scheduled);
+        let args = headless_claude_args(&options, contained.as_ref());
         let paths = StartPaths {
             files,
             config: &mcp_path,
@@ -531,6 +536,9 @@ impl ClaudeWorker {
         );
         if let Some(dir) = config_dir {
             command.env(CLAUDE_CONFIG_DIR_ENV, dir);
+        }
+        if let Some(paths) = &contained {
+            command.env("TMPDIR", &paths.scratch);
         }
         let (mut child, stdin, stdout, stderr) = spawn_in_shell(command).map_err(|e| {
             remove_leftovers(cleanup(StartFault::SpawnFailed), &paths, None);

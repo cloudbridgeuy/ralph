@@ -67,6 +67,7 @@ impl SandboxMode {
 pub struct Sandbox {
     pub mode: Option<SandboxMode>,
     pub writable_roots: Vec<PathBuf>,
+    pub scratch: Option<PathBuf>,
 }
 
 pub fn thread_start_params(
@@ -95,9 +96,8 @@ pub fn thread_start_params(
     });
     if let Some(mode) = sandbox.mode {
         params["sandbox"] = json!(mode.as_str());
-        if mode == SandboxMode::WorkspaceWrite && !sandbox.writable_roots.is_empty() {
-            params["config"]["sandbox_workspace_write"] =
-                json!({"writable_roots": sandbox.writable_roots});
+        if mode == SandboxMode::WorkspaceWrite {
+            workspace_write_config(&mut params["config"], sandbox);
         }
     }
     if let Some(model) = &selection.model {
@@ -107,6 +107,21 @@ pub fn thread_start_params(
         params["config"]["model_reasoning_effort"] = json!(effort);
     }
     params
+}
+
+fn workspace_write_config(config: &mut Value, sandbox: &Sandbox) {
+    let mut write = json!({});
+    if !sandbox.writable_roots.is_empty() {
+        write["writable_roots"] = json!(sandbox.writable_roots);
+    }
+    if let Some(scratch) = &sandbox.scratch {
+        write["exclude_slash_tmp"] = json!(true);
+        write["exclude_tmpdir_env_var"] = json!(true);
+        config["shell_environment_policy"] = json!({"set": {"TMPDIR": scratch}});
+    }
+    if write.as_object().is_some_and(|keys| !keys.is_empty()) {
+        config["sandbox_workspace_write"] = write;
+    }
 }
 
 pub fn verify_thread_start_params(cwd: &Path) -> Value {
@@ -439,6 +454,7 @@ mod tests {
         Sandbox {
             mode,
             writable_roots: roots.iter().map(PathBuf::from).collect(),
+            scratch: None,
         }
     }
 
@@ -520,6 +536,49 @@ mod tests {
             &sandbox_of(None, &["/repo/.git"]),
         );
         assert!(unset["config"].get("sandbox_workspace_write").is_none());
+    }
+
+    #[test]
+    fn scheduled_codex_excludes_slash_tmp_and_tmpdir() {
+        let sandbox = Sandbox {
+            scratch: Some("/r/.git/worktrees/w/ralph-tmp".into()),
+            ..sandbox_of(Some(SandboxMode::WorkspaceWrite), &["/r/.git/objects"])
+        };
+        let start = thread_start_params(
+            Path::new("/w"),
+            &Selection::default(),
+            &Value::Null,
+            &sandbox,
+        );
+        let resume = thread_resume_params(&resume_record(), &Value::Null, &sandbox);
+        for params in [start, resume] {
+            assert_eq!(
+                params["config"]["sandbox_workspace_write"],
+                json!({
+                    "writable_roots": ["/r/.git/objects"],
+                    "exclude_slash_tmp": true,
+                    "exclude_tmpdir_env_var": true
+                })
+            );
+            assert_eq!(
+                params["config"]["shell_environment_policy"],
+                json!({"set": {"TMPDIR": "/r/.git/worktrees/w/ralph-tmp"}})
+            );
+        }
+    }
+
+    #[test]
+    fn a_sandbox_without_scratch_keeps_tmp_and_tmpdir() {
+        let params = thread_start_params(
+            Path::new("/w"),
+            &Selection::default(),
+            &Value::Null,
+            &sandbox_of(Some(SandboxMode::WorkspaceWrite), &["/repo/.git"]),
+        );
+        assert!(params["config"]["sandbox_workspace_write"]
+            .get("exclude_slash_tmp")
+            .is_none());
+        assert!(params["config"].get("shell_environment_policy").is_none());
     }
 
     #[test]

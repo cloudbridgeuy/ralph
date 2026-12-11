@@ -16,8 +16,8 @@ use ralph_core::worker::{
     branch_name, close_clear_paths, encode_spawn_record, exclude_lines, fetch_env,
     fetch_origin_args, fetch_ssh_command, fetch_timeout_text, opencode_config,
     resolve_claude_model, resolve_codex_warning, resolve_cursor_model, resolve_opencode_model,
-    resolve_scheduled_base, resolve_ticket, rollback_plan, rollback_report, set_origin_head_args,
-    set_origin_head_timeout_text, spawn_base_sha, spawn_event, spawn_handoff,
+    resolve_scheduled_base, resolve_ticket, rollback_plan, rollback_report, scheduled_support,
+    set_origin_head_args, set_origin_head_timeout_text, spawn_base_sha, spawn_event, spawn_handoff,
     spawn_handoff_timeout, spawn_record_path, with_start_warning, worker_config_path,
     worker_mcp_args, worktree_add_args, wt_switch_args, ConfigSkippedWarning, Handoff,
     HandoffFiles, HarnessId, OpencodeModel, OpencodeSpawn, OriginRef, ResolvedScheduledBase,
@@ -63,6 +63,9 @@ impl Workers {
             phase,
             target: request,
         } = *args;
+        if scheduled {
+            scheduled_support(harness).map_err(io::Error::other)?;
+        }
         let target = resolve_spawn_target(&request)?;
         let repo = target.repo().to_path_buf();
         let worker = WorkerId::parse(id).map_err(io::Error::other)?;
@@ -403,7 +406,6 @@ impl Workers {
             task: launch.task.to_string(),
             at: now_secs(),
             snapshots: launch.site.is_some(),
-            scheduled: launch.scheduled,
         };
         write_file(&files.spawn, &request.render())?;
         let ready = WorkerMarkers::new(&self.store_dir, id).ready;
@@ -754,14 +756,34 @@ mod tests {
     }
 
     #[test]
-    fn cursor_and_opencode_spawns_are_not_refused_as_unattended() {
+    fn a_scheduled_cursor_spawn_is_refused_before_it_touches_the_repo() {
+        let (dir, error) = start_error(HarnessId::Cursor, true);
+        assert!(
+            error.contains("scheduled cursor workers are not supported yet"),
+            "{error}"
+        );
+        assert!(error.contains("--force"), "{error}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_scheduled_opencode_spawn_is_refused_before_it_touches_the_repo() {
+        let (dir, error) = start_error(HarnessId::Opencode, true);
+        assert!(
+            error.contains("scheduled opencode workers are not supported yet"),
+            "{error}"
+        );
+        assert!(error.contains("no OS sandbox"), "{error}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn attended_cursor_and_opencode_spawns_are_not_refused_as_scheduled() {
         for harness in [HarnessId::Cursor, HarnessId::Opencode] {
-            for scheduled in [false, true] {
-                let (dir, error) = start_error(harness, scheduled);
-                let missing = dir.path().join("missing");
-                assert!(error.contains(&*missing.to_string_lossy()), "{error}");
-                assert!(!error.contains("unattended"), "{error}");
-            }
+            let (dir, error) = start_error(harness, false);
+            let missing = dir.path().join("missing");
+            assert!(error.contains(&*missing.to_string_lossy()), "{error}");
+            assert!(!error.contains("not supported"), "{error}");
         }
     }
 

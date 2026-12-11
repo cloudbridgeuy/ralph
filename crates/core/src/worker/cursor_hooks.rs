@@ -1,15 +1,12 @@
-use super::{
-    shell_quote, BlockedContent, PermissionOption, Unattended, ALLOW_ONCE, UNATTENDED_REFUSAL,
-};
+use super::{shell_quote, BlockedContent, PermissionOption, ALLOW_ONCE};
 use crate::chat_socket::{runtime_dir_name, StoreKey};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const SHELL_EVENT: &str = "beforeShellExecution";
-const MCP_EVENT: &str = "beforeMCPExecution";
 const BRIDGE_ARGS: &str = " hook-bridge --socket ";
 const DENY: &str = "deny";
 pub const BRIDGE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -22,29 +19,12 @@ mod tests;
 pub enum HookEvent {
     #[serde(rename = "beforeShellExecution")]
     BeforeShellExecution,
-    #[serde(rename = "beforeMCPExecution")]
-    BeforeMcpExecution,
-}
-
-impl HookEvent {
-    fn subject(event: Option<Self>) -> &'static str {
-        match event {
-            Some(Self::BeforeShellExecution) => "shell command",
-            Some(Self::BeforeMcpExecution) => "MCP call",
-            None => "hook call",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct HookInput {
     pub hook_event_name: HookEvent,
-    #[serde(default)]
     pub command: String,
-    #[serde(default)]
-    pub tool_name: String,
-    #[serde(default)]
-    pub mcp_server_name: String,
     #[serde(default)]
     pub cwd: String,
     #[serde(default)]
@@ -77,25 +57,22 @@ fn is_bridge_entry(entry: &Value) -> bool {
         .is_some_and(|command| command.contains(BRIDGE_ARGS))
 }
 
-fn without_bridge(entries: &Value) -> Vec<Value> {
-    entries
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|entry| !is_bridge_entry(entry))
-        .cloned()
-        .collect()
+fn strip_bridge(hooks: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+    hooks.retain(|_, entries| {
+        let Some(list) = entries.as_array_mut() else {
+            return true;
+        };
+        let before = list.len();
+        list.retain(|entry| !is_bridge_entry(entry));
+        let stripped = list.len() < before;
+        changed |= stripped;
+        !(stripped && list.is_empty())
+    });
+    changed
 }
 
-fn bridge_events(scheduled: bool) -> &'static [&'static str] {
-    if scheduled {
-        &[SHELL_EVENT, MCP_EVENT]
-    } else {
-        &[SHELL_EVENT]
-    }
-}
-
-pub fn add_bridge_hook(existing: Option<&str>, command: &str, scheduled: bool) -> String {
+pub fn add_bridge_hook(existing: Option<&str>, command: &str) -> String {
     let mut config = existing
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
         .filter(Value::is_object)
@@ -106,15 +83,19 @@ pub fn add_bridge_hook(existing: Option<&str>, command: &str, scheduled: bool) -
     if !config["hooks"].is_object() {
         config["hooks"] = json!({});
     }
-    for event in bridge_events(scheduled) {
-        let mut entries = without_bridge(&config["hooks"][*event]);
-        entries.push(json!({
-            "command": command,
-            "timeout": CURSOR_HOOK_TIMEOUT_SECS,
-            "failClosed": true,
-        }));
-        config["hooks"][*event] = Value::Array(entries);
+    if let Some(hooks) = config["hooks"].as_object_mut() {
+        strip_bridge(hooks);
     }
+    let mut entries = config["hooks"][SHELL_EVENT]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    entries.push(json!({
+        "command": command,
+        "timeout": CURSOR_HOOK_TIMEOUT_SECS,
+        "failClosed": true,
+    }));
+    config["hooks"][SHELL_EVENT] = Value::Array(entries);
     config.to_string()
 }
 
@@ -125,55 +106,19 @@ pub fn remove_bridge_hook(existing: &str) -> String {
     let Some(hooks) = config["hooks"].as_object_mut() else {
         return existing.to_string();
     };
-    let mut changed = false;
-    for event in bridge_events(true) {
-        let Some(entries) = hooks.get(*event).filter(|entries| entries.is_array()) else {
-            continue;
-        };
-        let kept = without_bridge(entries);
-        if kept.is_empty() {
-            hooks.remove(*event);
-        } else {
-            hooks.insert((*event).to_string(), Value::Array(kept));
-        }
-        changed = true;
-    }
-    if !changed {
+    if !strip_bridge(hooks) {
         return existing.to_string();
     }
     config.to_string()
 }
 
 pub fn parse_hook_input(text: &str) -> Result<HookInput, String> {
-    let input: HookInput =
-        serde_json::from_str(text).map_err(|e| format!("unreadable cursor hook input: {e}"))?;
-    let missing = match input.hook_event_name {
-        HookEvent::BeforeShellExecution => input.command.is_empty().then_some("command"),
-        HookEvent::BeforeMcpExecution => input.tool_name.is_empty().then_some("tool_name"),
-    };
-    missing.map_or(Ok(input), |field| {
-        Err(format!(
-            "unreadable cursor hook input: missing field `{field}`"
-        ))
-    })
-}
-
-pub fn bridge_ask(input: HookInput) -> BridgeAsk {
-    let mcp = (input.hook_event_name == HookEvent::BeforeMcpExecution).then_some(McpCall {
-        server: input.mcp_server_name,
-        tool: input.tool_name,
-    });
-    BridgeAsk {
-        tool_use_id: input.tool_use_id,
-        command: input.command,
-        mcp,
-    }
+    serde_json::from_str(text).map_err(|e| format!("unreadable cursor hook input: {e}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookOutcome {
     Answered(String),
-    RefusedUnattended,
     TimedOut,
     BridgeGone(String),
     BadInput(String),
@@ -195,7 +140,6 @@ fn deny_reason(outcome: &HookOutcome) -> Option<String> {
     match outcome {
         HookOutcome::Answered(option) if option == ALLOW_ONCE => None,
         HookOutcome::Answered(_) => Some("the person denied it".to_string()),
-        HookOutcome::RefusedUnattended => Some(UNATTENDED_REFUSAL.to_string()),
         HookOutcome::TimedOut => Some(format!("no answer within {} s", BRIDGE_TIMEOUT.as_secs())),
         HookOutcome::BridgeGone(error) => {
             Some(format!("the ralph permission bridge failed: {error}"))
@@ -204,15 +148,14 @@ fn deny_reason(outcome: &HookOutcome) -> Option<String> {
     }
 }
 
-pub fn hook_output(outcome: &HookOutcome, event: Option<HookEvent>) -> String {
-    let subject = HookEvent::subject(event);
+pub fn hook_output(outcome: &HookOutcome) -> String {
     match deny_reason(outcome) {
         None => json!({ "permission": "allow" }),
         Some(reason) => json!({
             "permission": DENY,
-            "user_message": format!("ralph denied this {subject}: {reason}."),
+            "user_message": format!("ralph denied this shell command: {reason}."),
             "agent_message": format!(
-                "ralph denied this {subject}: {reason}. Do not retry it; say in your reply what you needed it for."
+                "ralph denied this shell command: {reason}. Do not retry it; say in your reply what you needed it for."
             ),
         }),
     }
@@ -223,32 +166,11 @@ pub fn hook_output(outcome: &HookOutcome, event: Option<HookEvent>) -> String {
 pub struct BridgeAsk {
     pub tool_use_id: String,
     pub command: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp: Option<McpCall>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct McpCall {
-    pub server: String,
-    pub tool: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "answer", rename_all = "snake_case")]
-pub enum BridgeAnswer {
-    Chosen { option_id: String },
-    RefusedUnattended,
-}
-
-impl From<Unattended<'_>> for BridgeAnswer {
-    fn from(verdict: Unattended<'_>) -> Self {
-        match verdict {
-            Unattended::Allow(option) => Self::Chosen {
-                option_id: option.option_id.clone(),
-            },
-            Unattended::Deny(_) | Unattended::Cancel => Self::RefusedUnattended,
-        }
-    }
+pub struct BridgeAnswer {
+    pub option_id: String,
 }
 
 pub fn hook_request_id(tool_use_id: &str, counter: u64) -> String {
@@ -265,10 +187,7 @@ pub fn read_outcome(read: io::Result<String>) -> HookOutcome {
         }
         Ok(line) => serde_json::from_str::<BridgeAnswer>(line.trim()).map_or_else(
             |e| HookOutcome::BridgeGone(format!("unreadable bridge answer: {e}")),
-            |answer| match answer {
-                BridgeAnswer::Chosen { option_id } => HookOutcome::Answered(option_id),
-                BridgeAnswer::RefusedUnattended => HookOutcome::RefusedUnattended,
-            },
+            |answer| HookOutcome::Answered(answer.option_id),
         ),
         Err(e)
             if matches!(
@@ -299,11 +218,8 @@ pub fn bridge_wait(elapsed: Duration, hook_connected: bool) -> BridgeWait {
 pub fn hook_content(request_id: &str, ask: &BridgeAsk) -> BlockedContent {
     BlockedContent {
         request_id: request_id.to_string(),
-        tool: if ask.mcp.is_some() { "mcp" } else { "shell" }.to_string(),
-        summary: ask.mcp.as_ref().map_or_else(
-            || ask.command.clone(),
-            |call| format!("{} {}", call.server, call.tool),
-        ),
+        tool: "shell".to_string(),
+        summary: ask.command.clone(),
         options: hook_options(),
         pending: Vec::new(),
     }
