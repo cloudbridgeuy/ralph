@@ -12,6 +12,17 @@ const CHAT_FILE: &str = "CHAT";
 #[derive(Debug)]
 pub struct ChatClaim(pub(super) File);
 
+pub fn is_claimed(dir: &Path) -> bool {
+    let path = dir.join(CHAT_FILE);
+    if check_path(&path).is_err() {
+        return false;
+    }
+    OpenOptions::new()
+        .read(true)
+        .open(path)
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
 pub(super) fn claim_chat(dir: &Path) -> io::Result<Result<ChatClaim, Option<u32>>> {
     fs::create_dir_all(dir)?;
     claim_existing_chat(dir)
@@ -168,5 +179,18 @@ mod tests {
         drop(claim);
         assert!(store.claim_chat().unwrap().is_ok());
         drop(child_copy);
+    }
+
+    #[test]
+    fn is_claimed_detects_lock_without_creating_chat_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        assert!(!super::is_claimed(path));
+        assert!(!path.join(super::CHAT_FILE).exists());
+        let store = Store::new(path.to_path_buf());
+        let held = store.claim_chat().unwrap().unwrap();
+        assert!(super::is_claimed(path));
+        drop(held);
+        assert!(!super::is_claimed(path));
     }
 }

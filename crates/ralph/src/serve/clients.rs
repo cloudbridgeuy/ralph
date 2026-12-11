@@ -1,6 +1,9 @@
 use super::connection::WRITE_TIMEOUT;
+use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_thread::ThreadId;
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
 use ralph_server::warn::warn_if_err;
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -106,6 +109,7 @@ pub(super) fn write_frame(writer: &Writer, id: u64, msg: &ServerMsg) -> std::io:
 struct Client {
     id: u64,
     writer: Writer,
+    session: SessionKey,
 }
 
 #[derive(Default)]
@@ -134,6 +138,7 @@ impl Clients {
         self.attached().push(Client {
             id: client,
             writer: Arc::clone(writer),
+            session: SessionKey::Main,
         });
         if let Err(error) = stream.write_all(encode_frame(id, hello).as_bytes()) {
             self.detach(client);
@@ -144,6 +149,30 @@ impl Clients {
 
     pub(super) fn detach(&self, client: u64) {
         self.attached().retain(|peer| peer.id != client);
+    }
+
+    pub(super) fn set_session(&self, client: u64, session: SessionKey) {
+        if let Some(peer) = self.attached().iter_mut().find(|peer| peer.id == client) {
+            peer.session = session;
+        }
+    }
+
+    pub(super) fn clear_session(&self, session: &SessionKey) {
+        for peer in self.attached().iter_mut() {
+            if peer.session == *session {
+                peer.session = SessionKey::Main;
+            }
+        }
+    }
+
+    pub(super) fn attached_threads(&self) -> BTreeSet<ThreadId> {
+        self.attached()
+            .iter()
+            .filter_map(|peer| match &peer.session {
+                SessionKey::Thread(id) => Some(id.clone()),
+                SessionKey::Main => None,
+            })
+            .collect()
     }
 
     pub(super) fn push(&self, msg: &ServerMsg) {
@@ -346,5 +375,41 @@ mod tests {
                 }
             ));
         }
+    }
+
+    #[test]
+    fn clients_attached_threads_tracks_attach_close_and_detach() {
+        let clients = Clients::default();
+        let t1 = ThreadId::parse("t1").unwrap();
+        let t2 = ThreadId::parse("t2").unwrap();
+        let buf: Writer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let c1 = clients.greet(&buf, 1, &hello_reply(VERSION)).unwrap();
+        assert!(clients.attached_threads().is_empty());
+        clients.set_session(c1, SessionKey::Thread(t1.clone()));
+        assert_eq!(clients.attached_threads(), BTreeSet::from([t1.clone()]));
+        clients.set_session(c1, SessionKey::Thread(t2.clone()));
+        assert_eq!(clients.attached_threads(), BTreeSet::from([t2.clone()]));
+        clients.detach(c1);
+        assert!(clients.attached_threads().is_empty());
+    }
+
+    #[test]
+    fn closing_a_thread_clears_every_attached_client() {
+        let clients = Clients::default();
+        let t1 = ThreadId::parse("t1").unwrap();
+        let t2 = ThreadId::parse("t2").unwrap();
+        let buf: Writer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let c1 = clients.greet(&buf, 1, &hello_reply(VERSION)).unwrap();
+        let c2 = clients.greet(&buf, 1, &hello_reply(VERSION)).unwrap();
+        let c3 = clients.greet(&buf, 1, &hello_reply(VERSION)).unwrap();
+        clients.set_session(c1, SessionKey::Thread(t1.clone()));
+        clients.set_session(c2, SessionKey::Thread(t1.clone()));
+        clients.set_session(c3, SessionKey::Thread(t2.clone()));
+        assert_eq!(
+            clients.attached_threads(),
+            BTreeSet::from([t1.clone(), t2.clone()])
+        );
+        clients.clear_session(&SessionKey::Thread(t1));
+        assert_eq!(clients.attached_threads(), BTreeSet::from([t2]));
     }
 }

@@ -123,6 +123,14 @@ fn server_messages() -> Vec<ServerMsg> {
             &[(Some("side"), "w1", content("r1", "Bash"))],
             &[(None, content("r2", "tool"))],
         )),
+        ServerMsg::ThreadLive {
+            open: vec![
+                ThreadId::parse("t1").unwrap(),
+                ThreadId::parse("t2").unwrap(),
+            ],
+            busy: vec![ThreadId::parse("t1").unwrap()],
+            attached: vec![ThreadId::parse("t1").unwrap()],
+        },
     ]
 }
 
@@ -433,6 +441,34 @@ fn a_watch_frame_decodes() {
     let decoded = decode_frame::<ClientMsg>(&line)
         .map(|frame| serde_json::to_value(frame.body).unwrap_or_default());
     assert_eq!(decoded, Ok(body));
+}
+
+#[test]
+fn thread_live_frames_round_trip_on_version_11() {
+    let req = encode_frame(2, &ClientMsg::ThreadLive);
+    assert_eq!(
+        req.trim_end(),
+        r#"{"v":11,"id":2,"body":{"type":"thread_live"}}"#
+    );
+    assert_eq!(
+        decode_frame::<ClientMsg>(&req).unwrap().body,
+        ClientMsg::ThreadLive
+    );
+    let reply = ServerMsg::ThreadLive {
+        open: vec![ThreadId::parse("t1").unwrap()],
+        busy: vec![ThreadId::parse("t1").unwrap()],
+        attached: Vec::new(),
+    };
+    let line = encode_frame(2, &reply);
+    assert_eq!(
+        line.trim_end(),
+        r#"{"v":11,"id":2,"body":{"type":"thread_live","open":["t1"],"busy":["t1"],"attached":[]}}"#
+    );
+    assert!(matches!(
+        decode_frame::<ServerMsg>(&line).unwrap().body,
+        ServerMsg::ThreadLive { open, busy, attached }
+            if open.len() == 1 && busy.len() == 1 && attached.is_empty()
+    ));
 }
 
 #[test]

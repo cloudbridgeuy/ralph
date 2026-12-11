@@ -520,7 +520,7 @@ pub(crate) fn table_width<R: AsRef<[Vec<Span>]>>(headers: &[&str], cells: &[R]) 
 }
 
 fn toned(start: char, text: &str) -> String {
-    format!("{start}{text}{TONE_END}")
+    format!("{start}{}{TONE_END}", text.replace('*', "\\*"))
 }
 
 fn marked(span: &Span) -> String {

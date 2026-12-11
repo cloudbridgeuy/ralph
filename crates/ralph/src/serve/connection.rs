@@ -13,7 +13,7 @@ use super::send_it::{run, Shown};
 use super::sink::SocketSink;
 use super::turn_end::finish;
 use super::{drive, step, Host, POISONED};
-use crate::chat::thread::{label_in, thread_dir, thread_workers};
+use crate::chat::thread::{label_in, thread_dir, thread_workers, ServeLive};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_process::SessionKey;
@@ -22,6 +22,7 @@ use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, Accepts, AutoMode, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::chat_thread_table::ThreadLive;
 use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
@@ -63,6 +64,7 @@ pub(super) enum Action {
     Bar(Option<ThreadRef>),
     Store(Option<ThreadRef>),
     Standing,
+    ThreadLive,
     Stage {
         thread: Option<ThreadRef>,
         form: StageForm,
@@ -228,6 +230,7 @@ fn converse(
                 }
             }
             Action::Standing => standing_reply(host, writer),
+            Action::ThreadLive => thread_live_reply(host),
             Action::Stage { thread, form } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                     Ok(key) => stage(host, &key, form),
@@ -256,6 +259,9 @@ fn converse(
                     let (reply, effects) = close_thread(host, &name, auto);
                     after = effects;
                     attached = after_close(attached, &name, &reply);
+                    if !matches!(reply, ServerMsg::Error { .. }) {
+                        host.clients.clear_session(&SessionKey::Thread(name));
+                    }
                     reply
                 }
                 Err(message) => ServerMsg::Error { message },
@@ -266,6 +272,9 @@ fn converse(
                     let (reply, effects) = settle_thread(host, Settlement { name, id, consent });
                     after = effects;
                     attached = after_close(attached, &closed, &reply);
+                    if !matches!(reply, ServerMsg::Error { .. }) {
+                        host.clients.clear_session(&SessionKey::Thread(closed));
+                    }
                     reply
                 }
                 Err(message) => ServerMsg::Error { message },
@@ -287,6 +296,9 @@ fn converse(
             {
                 Ok(key) => {
                     attached = key;
+                    if let Some(cid) = *client {
+                        host.clients.set_session(cid, attached.clone());
+                    }
                     ServerMsg::Done {
                         message: format!("attached to {attached}"),
                     }
@@ -350,6 +362,30 @@ fn store(host: &Host, key: &SessionKey) -> ServerMsg {
         None => ServerMsg::Error {
             message: format!("{key} is not open"),
         },
+    }
+}
+
+pub(super) fn live_snapshot(host: &Host) -> Result<ServeLive, String> {
+    let busy = host
+        .supervisor
+        .lock()
+        .map(|supervisor| supervisor.busy_threads())
+        .map_err(|_| POISONED.to_string())?;
+    Ok(ServeLive {
+        open: host.sessions.open_threads(),
+        busy,
+        attached: host.clients.attached_threads(),
+    })
+}
+
+fn thread_live_reply(host: &Host) -> ServerMsg {
+    match live_snapshot(host) {
+        Ok(live) => ServerMsg::ThreadLive {
+            open: live.open.into_iter().collect(),
+            busy: live.busy.into_iter().collect(),
+            attached: live.attached.into_iter().collect(),
+        },
+        Err(message) => ServerMsg::Error { message },
     }
 }
 
@@ -501,7 +537,8 @@ fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>, consent: Consent) -> Resu
     let notices = RefCell::new(Vec::new());
     let env = ThreadEnv {
         store_dir: &host.store_dir,
-        in_thread: false,
+        current: None,
+        live: &|_| ThreadLive::Idle,
         mid_turn: false,
         width: 80,
         display: None,
@@ -622,6 +659,7 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Bar(_)
             | Action::Store(_)
             | Action::Standing
+            | Action::ThreadLive
             | Action::Stage { .. }
             | Action::SendIt { .. }
             | Action::Command { .. }
@@ -717,6 +755,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Bar { thread }) => Action::Bar(thread),
         Ok(ClientMsg::Store { thread }) => Action::Store(thread),
         Ok(ClientMsg::Standing) => Action::Standing,
+        Ok(ClientMsg::ThreadLive) => Action::ThreadLive,
         Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
         Ok(ClientMsg::SendIt {
             thread,

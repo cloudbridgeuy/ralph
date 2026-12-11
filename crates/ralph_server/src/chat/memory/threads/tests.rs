@@ -87,7 +87,7 @@ fn rendered(snapshot: &ThreadsSnapshot) -> String {
             row.state,
             row.base,
             row.created,
-            row.active.as_deref().unwrap_or("-"),
+            row.last.as_deref().unwrap_or("-"),
             row.messages,
             row.workers,
             row.unread

@@ -7,7 +7,7 @@ use crate::chat::nudge;
 use crate::chat::prompt::Columns;
 use crate::chat::rerender;
 use crate::chat::resize::Resize;
-use crate::chat::thread::{self, Memory};
+use crate::chat::thread::{self, Memory, ServeLive};
 use crate::chat::thread_cmd::{self, ThreadEnv};
 use crate::chat::view;
 use crate::chat::workers::{self, Ledger};
@@ -71,6 +71,7 @@ pub(super) struct Shared<'a> {
     pub(super) display: &'a Display<'a>,
     pub(super) store: &'a Path,
     thread: Option<&'a ThreadId>,
+    live: Option<&'a ServeLive>,
     pub(super) monitor: &'a Monitor,
     pub(super) remote: &'a RemoteStatus,
     pub(super) width: usize,
@@ -85,6 +86,7 @@ impl<'a> LocalRoute<'a> {
             display: self.display,
             store: self.store,
             thread: self.thread,
+            live: None,
             monitor: self.monitor,
             remote: self.remote,
             width: (self.columns)(),
@@ -97,6 +99,7 @@ pub(crate) struct TypedCommand<'a> {
     pub(crate) remote: &'a RemoteStatus,
     pub(crate) store: &'a Path,
     pub(crate) thread: Option<&'a ThreadId>,
+    pub(crate) live: Option<&'a ServeLive>,
     pub(crate) width: u16,
     pub(crate) line: &'a str,
 }
@@ -128,6 +131,7 @@ pub(crate) fn run_typed(
         display: &display,
         store: typed.store,
         thread: typed.thread,
+        live: typed.live,
         monitor: typed.monitor,
         remote: typed.remote,
         width: usize::from(typed.width),
@@ -238,9 +242,14 @@ pub(super) fn stage_shown(
 
 fn run_thread(op: Result<ThreadOp, String>, ctx: &Shared) -> String {
     let main = thread::config_root(ctx.store);
+    let fetched = (matches!(&op, Ok(ThreadOp::Ls { .. })) && ctx.live.is_none())
+        .then(|| thread::serve_live_for(&main))
+        .flatten();
+    let served = ctx.live.or(fetched.as_ref());
     let env = ThreadEnv {
         store_dir: ctx.store,
-        in_thread: ctx.thread.is_some(),
+        current: ctx.thread,
+        live: &|id| thread::probe_live(&main, served, id),
         mid_turn: true,
         width: ctx.width,
         display: Some(ctx.display),
@@ -683,6 +692,7 @@ mod tests {
                     remote: ctx.remote,
                     store: ctx.store,
                     thread: None,
+                    live: None,
                     width,
                     line,
                 };
@@ -755,6 +765,7 @@ mod tests {
                     remote: ctx.remote,
                     store: ctx.store,
                     thread: None,
+                    live: None,
                     width: 80,
                     line: "/help",
                 };

@@ -156,7 +156,7 @@ Served:
 - `/send-it ...`: one `send_it` frame, see [/send-it](../context/ralph-serve.md#send-it). A question is answered at the prompt. Ctrl-C during a run cancels it.
 
 - Commands, each one `command` frame that `serve` parses and runs for the attached session, with the output and the memory row of the local chat:
-  - `/thread ls [--merged]`
+  - `/thread ls [--merged]` (shows live `busy`, `attached`, `open` state, `*` on the caller's thread, and `LAST`)
   - `/stage add`, `/stage done`, `/stage edit`
   - `/inbox list`, `/inbox peek <n>`, `/inbox drop <n>`
   - `/watch` and `/schedule`, with all their forms
