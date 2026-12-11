@@ -15,8 +15,15 @@ pub enum WebTone {
     Neutral,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WorkerThread {
+    pub name: String,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerFacts {
+    pub thread: WorkerThread,
     pub id: String,
     pub harness: String,
     pub blocked: Option<String>,
@@ -30,6 +37,7 @@ pub struct WorkerFacts {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WorkerWebRow {
+    pub thread: WorkerThread,
     pub id: String,
     pub harness: String,
     pub state: &'static str,
@@ -90,12 +98,15 @@ fn canonical_instant(at: &str) -> Option<String> {
 
 pub fn worker_state_rows(facts: &[WorkerFacts]) -> Vec<WorkerWebRow> {
     let mut sorted: Vec<&WorkerFacts> = facts.iter().collect();
-    sorted.sort_by(|a, b| a.id.cmp(&b.id));
+    sorted.sort_by(|a, b| {
+        (&a.id, &a.thread.name, &a.harness).cmp(&(&b.id, &b.thread.name, &b.harness))
+    });
     sorted
         .into_iter()
         .map(|worker| {
             let (state, tone) = state_and_tone(worker);
             WorkerWebRow {
+                thread: worker.thread.clone(),
                 id: worker.id.clone(),
                 harness: worker.harness.clone(),
                 state,
@@ -178,6 +189,10 @@ mod tests {
 
     fn facts(id: &str) -> WorkerFacts {
         WorkerFacts {
+            thread: WorkerThread {
+                name: "main".into(),
+                label: "main".into(),
+            },
             id: id.to_string(),
             harness: "claude".to_string(),
             blocked: None,
@@ -256,7 +271,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&rows[1]).unwrap(),
             serde_json::json!({
-                "id": "b", "harness": "claude", "state": "running", "tone": "ok",
+                "thread": {"name":"main", "label":"main"}, "id": "b", "harness": "claude", "state": "running", "tone": "ok",
                 "pending_count": 0, "ticket": "GUZ-9",
                 "last_report_status": "done", "last_report_at": "2026-01-01T00:00:00Z",
             })
@@ -285,5 +300,38 @@ mod tests {
     #[test]
     fn nothing_gives_no_rows() {
         assert!(worker_state_rows(&[]).is_empty());
+    }
+
+    #[test]
+    fn projected_worker_has_main_thread() {
+        let row = serde_json::to_value(&worker_state_rows(&[facts("w")])[0]).unwrap();
+        assert_eq!(
+            row["thread"],
+            serde_json::json!({"name":"main","label":"main"})
+        );
+    }
+
+    #[test]
+    fn equal_ids_sort_by_thread_then_harness() {
+        let mut a = facts("w");
+        a.thread.name = "t1".into();
+        a.harness = "codex".into();
+        let mut b = a.clone();
+        b.harness = "claude".into();
+        let main = facts("w");
+        for input in [
+            vec![a.clone(), main.clone(), b.clone()],
+            vec![b.clone(), a.clone(), main.clone()],
+        ] {
+            let rows = worker_state_rows(&input);
+            let keys: Vec<_> = rows
+                .iter()
+                .map(|r| (r.thread.name.as_str(), r.harness.as_str()))
+                .collect();
+            assert_eq!(
+                keys,
+                [("main", "claude"), ("t1", "claude"), ("t1", "codex")]
+            );
+        }
     }
 }

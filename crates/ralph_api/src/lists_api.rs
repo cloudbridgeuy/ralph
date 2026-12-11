@@ -39,7 +39,10 @@ pub(crate) fn workers_response(store: &Path) -> ApiResponse {
     if !store.is_dir() {
         return error(404, "store not found");
     }
-    let rows = worker_state_rows(&worker_facts(store));
+    let Ok(facts) = worker_facts(store) else {
+        return error(500, "workers unavailable");
+    };
+    let rows = worker_state_rows(&facts);
     json_ok(json!({"store": store_name(store), "rows": rows}))
 }
 

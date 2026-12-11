@@ -439,6 +439,85 @@ fn get_workers(server: &TestServer) -> Reply {
 }
 
 #[test]
+fn workers_keep_their_own_thread_and_report() {
+    const CASES: [(&str, &str, &str, &str, &str, &str); 3] = [
+        (
+            "main",
+            "main",
+            "GUZ-1",
+            "done",
+            "2026-01-01T00:00:00Z",
+            "waiting",
+        ),
+        (
+            "t1",
+            "Release",
+            "GUZ-2",
+            "question",
+            "2026-01-02T00:00:00Z",
+            "failed",
+        ),
+        (
+            "t2",
+            "Release",
+            "GUZ-3",
+            "blocked",
+            "2026-01-03T00:00:00Z",
+            "gone",
+        ),
+    ];
+    let server = TestServer::start_with_store(|root| {
+        for (name, _, ticket, status, time, state) in CASES {
+            let dir = if name == "main" {
+                root.to_path_buf()
+            } else {
+                root.join("threads").join(name)
+            };
+            if name != "main" {
+                touch(
+                    &dir.join("thread.json"),
+                    r#"{"base":0,"created":"t","name":"Release"}"#,
+                );
+            }
+            owner(&dir, CLAUDE_OWNER_DIR, "same");
+            touch(
+                &spawn_record_path(&dir, "same"),
+                &encode_spawn_record(&SpawnRecord {
+                    ticket: Some(ticket.into()),
+                    ..SpawnRecord::default()
+                })
+                .unwrap(),
+            );
+            match state {
+                "waiting" => touch(&waiting_path(&dir, "same"), ""),
+                "failed" => touch(&activity_path(&dir, "same"), "5 failed"),
+                _ => touch(&gone_path(&dir, "same"), "left"),
+            }
+            touch(
+                &dir.join("log.jsonl"),
+                &encode_entry(&NewEntry {
+                    role: Role::Worker,
+                    at: time.into(),
+                    text: format!("[worker same · {status}]\nprivate"),
+                })
+                .unwrap(),
+            );
+        }
+    });
+    let reply = get_workers(&server);
+    assert_eq!(reply.status, 200);
+    let rows = json_of(&reply)["rows"].clone();
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    for (i, (name, label, ticket, status, time, state)) in CASES.iter().enumerate() {
+        assert_eq!(rows[i]["thread"], json!({"name": name, "label": label}));
+        assert_eq!(rows[i]["ticket"], *ticket);
+        assert_eq!(rows[i]["last_report_status"], *status);
+        assert_eq!(rows[i]["last_report_at"], *time);
+        assert_eq!(rows[i]["state"], *state);
+    }
+}
+
+#[test]
 fn workers_200_shape_state_and_order() {
     let server = TestServer::start_with_store(worker_store);
     let reply = get_workers(&server);
@@ -454,7 +533,7 @@ fn workers_200_shape_state_and_order() {
     assert_eq!(
         rows[0],
         json!({
-            "id": "alpha", "harness": "claude", "state": "blocked", "tone": "warn",
+            "thread": {"name":"main", "label":"main"}, "id": "alpha", "harness": "claude", "state": "blocked", "tone": "warn",
             "pending_count": 2, "ticket": "GUZ-1",
             "last_report_status": "done", "last_report_at": "2026-03-01T09:00:00Z",
         })
@@ -492,6 +571,15 @@ fn workers_empty_dirs_are_empty_rows() {
     let reply = get_workers(&server);
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(json_of(&reply)["rows"], json!([]));
+}
+
+#[test]
+fn workers_enumeration_failure_is_generic_500() {
+    let server =
+        TestServer::start_with_store(|dir| fs::write(dir.join("threads"), "file").unwrap());
+    let reply = get_workers(&server);
+    assert_eq!(reply.status, 500);
+    assert_eq!(json_of(&reply), json!({"error":"workers unavailable"}));
 }
 
 #[test]
@@ -533,7 +621,15 @@ fn workers_wrong_host_is_403() {
 
 #[test]
 fn workers_body_matches_the_golden_and_leaks_nothing() {
-    let server = TestServer::start_with_store(worker_store);
+    let server = TestServer::start_with_store(|store| {
+        worker_store(store);
+        let thread = store.join("threads/t1");
+        touch(
+            &thread.join("thread.json"),
+            r#"{"base":0,"created":"t","name":"Release"}"#,
+        );
+        owner(&thread, CLAUDE_OWNER_DIR, "alpha");
+    });
     let reply = get_workers(&server);
     let name = store_name(&server);
     let leaks = [

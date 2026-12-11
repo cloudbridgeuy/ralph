@@ -67,7 +67,7 @@ mod tests {
         let saved = WatchStore::new(store.join(WATCHES_DIR)).read_all();
         assert_eq!(watch_rows(&saved).len(), WatchShape::ALL.len());
 
-        let rows = worker_state_rows(&worker_facts(&store));
+        let rows = worker_state_rows(&worker_facts(&store).unwrap());
         let mut states: Vec<&str> = rows.iter().map(|row| row.state).collect();
         states.sort_unstable();
         let mut expected: Vec<&str> = WorkerShape::ALL.iter().map(|s| s.label()).collect();
