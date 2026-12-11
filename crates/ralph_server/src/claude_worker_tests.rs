@@ -1,4 +1,5 @@
 use super::*;
+use crate::codex_worker::resume::Resumed;
 use ralph_core::worker::{Grants, Report, ReportKind, ReportStatus};
 use tempfile::TempDir;
 

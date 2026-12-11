@@ -3,7 +3,6 @@ use crate::chat::memory::usage_path;
 use crate::chat::skills::read_claude_config;
 use crate::codex_worker::pipes::pipe_lines;
 use crate::codex_worker::report_exit;
-use crate::codex_worker::resume::Resumed;
 use crate::config::{configured_permission_mode, save_grants, saved_grants, AppConfig};
 use crate::cursor_owner::{
     now_secs, report_start_warning, request_ids, sweep_owner, take_answer, worker_ids, write_file,
