@@ -7,13 +7,13 @@ use crate::subprocess::{register_group, timed_output};
 use crate::transport::http::HttpSse;
 use crate::worker_verify::{step, version_probe, Budget, Checks};
 use ralph_core::worker::{
-    cancel_check, check_created_session, delete_result, fold_opencode_event, interrupt_idle_check,
-    messages_check, opencode_probed_version, opencode_serve_command, opencode_server_log,
-    permission_check, permission_reply_body, permission_reply_path, prompt_check, reply_count,
-    session_check, spawn_failure, start_failure, verify_session_body, CheckResult, OpencodeAction,
-    OpencodeFold, OpencodeModel, OpencodePlan, OpencodeTurnUsage, PermissionSetup, SessionId,
-    SessionSpec, Verdict, WorkerId, OPENCODE_COMMAND, OPENCODE_ENDED, OPENCODE_INTERRUPTED,
-    OPENCODE_PASSWORD_ENV, VERSION_PROBE_LIMIT,
+    cancel_check, check_created_session, create_session_body, delete_result, fold_opencode_event,
+    interrupt_idle_check, messages_check, opencode_probed_version, opencode_serve_command,
+    opencode_server_log, permission_check, permission_reply_body, permission_reply_path,
+    prompt_check, reply_count, session_check, spawn_failure, start_failure, CheckResult,
+    OpencodeAction, OpencodeFold, OpencodeModel, OpencodePlan, OpencodeTurnUsage, PermissionMode,
+    PermissionSetup, SessionId, SessionSpec, Verdict, WorkerId, OPENCODE_COMMAND, OPENCODE_ENDED,
+    OPENCODE_INTERRUPTED, OPENCODE_PASSWORD_ENV, VERSION_PROBE_LIMIT,
 };
 use std::fs;
 use std::os::unix::process::CommandExt;
@@ -86,17 +86,14 @@ struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
-    fn spec(self, id: &'a SessionId) -> SessionSpec<'a> {
+    fn spec(self, id: &'a SessionId, permissions: PermissionMode) -> SessionSpec<'a> {
         SessionSpec {
             id,
             directory: self.dir,
             model: self.model,
+            permissions,
         }
     }
-}
-
-fn session_json(scope: Scope, id: &SessionId, ask: bool) -> String {
-    verify_session_body(&scope.spec(id), ask).to_string()
 }
 
 fn fresh_verify_session(name: &str) -> Result<SessionId, String> {
@@ -108,9 +105,10 @@ fn create_session(
     api: &HttpSse,
     scope: Scope,
     id: &SessionId,
-    ask: bool,
+    permissions: PermissionMode,
 ) -> Result<String, String> {
-    api.post_retrying("/api/session", &session_json(scope, id, ask))
+    let body = create_session_body(&scope.spec(id, permissions));
+    api.post_retrying("/api/session", &body.to_string())
 }
 
 fn read_session(api: &HttpSse, id: &SessionId) -> Result<String, String> {
@@ -233,8 +231,9 @@ fn live_checks(
     if !scope.budget.allows(checks, "permission") {
         return;
     }
-    let asked = fresh_verify_session(ASK_SESSION)
-        .and_then(|ask_id| create_session(api, scope, &ask_id, true).map(|_| ask_id));
+    let asked = fresh_verify_session(ASK_SESSION).and_then(|ask_id| {
+        create_session(api, scope, &ask_id, PermissionMode::Ask).map(|_| ask_id)
+    });
     match asked {
         Ok(ask_id) => {
             let allowed = run_turn(api, feed, &ask_id, PERMISSION_PROMPT, OpencodePlan::Allow);
@@ -304,8 +303,8 @@ fn run_checks(api: &HttpSse, scope: Scope, checks: &Checks) {
     let created = judged(
         checks,
         "session/create",
-        create_session(api, scope, &id, false),
-        |body| match check_created_session(&scope.spec(&id), body) {
+        create_session(api, scope, &id, PermissionMode::Yolo),
+        |body| match check_created_session(&scope.spec(&id, PermissionMode::Yolo), body) {
             Ok(()) => CheckResult::pass(
                 "session/create",
                 format!("the server answered with session {id}"),
@@ -395,7 +394,9 @@ mod tests {
             model: &model,
             budget: Budget::new(false),
         };
-        let body = session_json(scope, &SessionId::new("verify"), false);
+        let body =
+            create_session_body(&scope.spec(&SessionId::new("verify"), PermissionMode::Yolo))
+                .to_string();
         assert!(body.contains("claude-haiku-5-5"), "{body}");
     }
 

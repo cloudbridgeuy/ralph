@@ -95,9 +95,9 @@ impl Capabilities {
             ),
             (HarnessId::Opencode, Spawn | Prompt | Resume | Model | Report | Interrupt) => Full,
             (HarnessId::Opencode, PermAsk) => {
-                Partial("only prompts the server raises despite allow-*")
+                Partial("edit, shell, external; saved opencode grants skip the ask")
             }
-            (HarnessId::Opencode, PermYolo) => Partial("always on"),
+            (HarnessId::Opencode, PermYolo) => Full,
             (HarnessId::Opencode, Close) => Partial("no home cleanup; shared server kept"),
             (HarnessId::Opencode, Heartbeat) => {
                 Partial("per-session SSE activity; one alert per shared-server death")
@@ -533,6 +533,17 @@ mod tests {
                 "{harness:?}"
             );
         }
+    }
+
+    #[test]
+    fn opencode_yolo_is_full_and_ask_names_its_gaps() {
+        let caps = capabilities(HarnessId::Opencode);
+        assert_eq!(caps.support(Feature::PermYolo), Support::Full);
+        assert_eq!(
+            caps.support(Feature::PermAsk),
+            Support::Partial("edit, shell, external; saved opencode grants skip the ask")
+        );
+        assert_eq!(caps.support(Feature::Unattended), Support::None);
     }
 
     #[test]

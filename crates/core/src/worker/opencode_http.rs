@@ -1,4 +1,4 @@
-use super::{BlockedContent, PermissionOption, WorkerEvent, WorkerId};
+use super::{BlockedContent, PermissionMode, PermissionOption, WorkerEvent, WorkerId};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fmt;
@@ -142,7 +142,6 @@ pub fn session_update(event: &ServerEvent) -> Option<SessionUpdate> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionDecision {
     Once,
-    Always,
     Reject,
 }
 
@@ -150,20 +149,15 @@ impl PermissionDecision {
     pub fn wire(self) -> &'static str {
         match self {
             Self::Once => "once",
-            Self::Always => "always",
             Self::Reject => "reject",
         }
     }
 }
 
 pub fn permission_decision(option_id: &str) -> Option<PermissionDecision> {
-    [
-        PermissionDecision::Once,
-        PermissionDecision::Always,
-        PermissionDecision::Reject,
-    ]
-    .into_iter()
-    .find(|decision| decision.wire() == option_id.trim())
+    [PermissionDecision::Once, PermissionDecision::Reject]
+        .into_iter()
+        .find(|decision| decision.wire() == option_id.trim())
 }
 
 pub fn permission_reply_body(decision: PermissionDecision) -> Value {
@@ -190,7 +184,6 @@ pub fn opencode_blocked_content(asked: &PermissionAsked) -> BlockedContent {
         summary,
         options: vec![
             decision_option(PermissionDecision::Once, "Allow once", "allow_once"),
-            decision_option(PermissionDecision::Always, "Always allow", "allow_always"),
             decision_option(PermissionDecision::Reject, "Reject", "reject_once"),
         ],
         pending: Vec::new(),
@@ -408,6 +401,7 @@ pub struct SessionSpec<'a> {
     pub id: &'a SessionId,
     pub directory: &'a Path,
     pub model: &'a OpencodeModel,
+    pub permissions: PermissionMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -450,7 +444,7 @@ pub fn create_session_body(spec: &SessionSpec) -> Value {
         "id": spec.id,
         "location": { "directory": spec.directory.to_string_lossy() },
         "model": { "id": spec.model.id, "providerID": spec.model.provider },
-        "permissions": session_permissions(),
+        "permissions": session_permissions(spec.permissions),
     })
 }
 
@@ -468,7 +462,7 @@ pub fn check_created_session(spec: &SessionSpec, reply: &str) -> Result<(), Sess
     if model != *spec.model {
         return Err(SessionMismatch::Model(model));
     }
-    if created.permissions != session_permissions() {
+    if created.permissions != session_permissions(spec.permissions) {
         return Err(SessionMismatch::Rules);
     }
     Ok(())
@@ -629,19 +623,19 @@ mod tests {
     }
 
     #[test]
-    fn blocked_content_round_trips_through_match_option() {
+    fn an_opencode_prompt_offers_once_and_reject_only() {
         let content = opencode_blocked_content(&asked());
         assert_eq!(content.tool, "shell");
         assert_eq!(content.summary, "touch made581.txt");
         let kinds: Vec<&str> = content.options.iter().map(|o| o.kind.as_str()).collect();
-        assert_eq!(kinds, vec!["allow_once", "allow_always", "reject_once"]);
-        let picked = match_option(&content.options, " always ").unwrap();
-        assert_eq!(picked.kind, "allow_always");
+        assert_eq!(kinds, vec!["allow_once", "reject_once"]);
+        let picked = match_option(&content.options, " reject ").unwrap();
         assert_eq!(
             permission_decision(&picked.option_id),
-            Some(PermissionDecision::Always)
+            Some(PermissionDecision::Reject)
         );
-        assert!(match_option(&content.options, "maybe").is_none());
+        assert!(match_option(&content.options, "always").is_none());
+        assert_eq!(permission_decision("always"), None);
     }
 
     #[test]
@@ -664,10 +658,6 @@ mod tests {
         assert_eq!(
             permission_reply_body(PermissionDecision::Once),
             json!({"decision": "once"})
-        );
-        assert_eq!(
-            permission_reply_body(PermissionDecision::Always),
-            json!({"decision": "always"})
         );
         assert_eq!(
             permission_reply_body(PermissionDecision::Reject),
@@ -857,6 +847,7 @@ mod tests {
             id: &id,
             directory: Path::new("/tmp/w"),
             model: &model,
+            permissions: PermissionMode::Yolo,
         };
         assert_eq!(check_created_session(&spec, CREATED), Ok(()));
         let old = CREATED.replace("\"m1\"", "\"m0\"");
@@ -884,6 +875,7 @@ mod tests {
             id: &SessionId::new("ses_x"),
             directory: Path::new(directory),
             model,
+            permissions: PermissionMode::Ask,
         })
     }
 
@@ -894,7 +886,7 @@ mod tests {
             body("/tmp/oc580/w", &model),
             json!({
                 "id": "ses_x",
-                "permissions": session_permissions(),
+                "permissions": session_permissions(PermissionMode::Ask),
                 "location": {"directory": "/tmp/oc580/w"},
                 "model": {"id": "gpt-6.1-sol", "providerID": "openai"}
             })

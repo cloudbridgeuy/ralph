@@ -1,10 +1,10 @@
 use super::{
-    create_session_body, decode_opencode_usage, opencode_blocked_content, parse_event,
-    parse_interrupted, session_permissions, session_update, turn_result, turn_stop, ApiData,
-    CheckResult, OpencodeUsageEvent, PermissionDecision, SessionId, SessionMessage, SessionSpec,
-    SessionUpdate, TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
+    decode_opencode_usage, opencode_blocked_content, parse_event, parse_interrupted,
+    session_update, turn_result, turn_stop, ApiData, CheckResult, OpencodeUsageEvent,
+    PermissionDecision, SessionId, SessionMessage, SessionUpdate, TurnSummary, VersionProbe,
+    VERSION_PROBE_LIMIT,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub const OPENCODE_COMMAND: &str = "opencode";
 pub const OPENCODE_REQUIRED_CHECKS: &[&str] = &[
@@ -139,22 +139,6 @@ pub fn opencode_probed_version(probe: &VersionProbe) -> Result<String, String> {
     }
 }
 
-pub fn verify_session_permissions() -> Value {
-    let mut rules = session_permissions();
-    if let Some(list) = rules.as_array_mut() {
-        list.push(json!({ "action": "shell", "resource": "*", "effect": "ask" }));
-    }
-    rules
-}
-
-pub fn verify_session_body(spec: &SessionSpec, ask: bool) -> Value {
-    let mut body = create_session_body(spec);
-    if ask {
-        body["permissions"] = verify_session_permissions();
-    }
-    body
-}
-
 pub fn reply_count(messages_body: &str) -> usize {
     serde_json::from_str::<ApiData<Vec<SessionMessage>>>(messages_body)
         .ok()
@@ -215,10 +199,8 @@ pub fn interrupt_idle_check(body: &str) -> CheckResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::{
-        limit_failure, permission_check, prompt_check, OpencodeModel, PermissionSetup, Verdict,
-    };
-    use std::path::Path;
+    use crate::worker::{limit_failure, permission_check, prompt_check, PermissionSetup, Verdict};
+    use serde_json::json;
     use std::time::Duration;
 
     const SESSION: &str = "ses_ralphverify";
@@ -360,29 +342,6 @@ mod tests {
                 decision: PermissionDecision::Reject
             }]
         );
-    }
-
-    #[test]
-    fn verify_session_asks_before_bash() {
-        let rules = verify_session_permissions();
-        let rules = rules.as_array().unwrap();
-        let last = rules
-            .iter()
-            .rposition(|rule| rule["action"] == "shell")
-            .unwrap();
-        assert_eq!(rules[last]["effect"], "ask");
-        assert!(rules.iter().position(|rule| rule["action"] == "*").unwrap() < last);
-        let model: OpencodeModel = "a/b".parse().unwrap();
-        let spec = SessionSpec {
-            id: &session(),
-            directory: Path::new("/tmp/w"),
-            model: &model,
-        };
-        let ask = verify_session_body(&spec, true);
-        let plain = verify_session_body(&spec, false);
-        assert_eq!(ask["permissions"], verify_session_permissions());
-        assert_ne!(plain["permissions"], ask["permissions"]);
-        assert_eq!(ask["id"], SESSION);
     }
 
     #[test]

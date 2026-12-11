@@ -1,6 +1,7 @@
 use super::session::fresh_session_id;
 use super::{post_problem, post_prompt, OpencodeHost, Session, Target};
 use crate::agent_pid::AgentPidFile;
+use crate::config::configured_permission_mode;
 use crate::cursor_owner::{
     now_secs, take_answer, write_file, write_file_atomic, write_interrupt_result,
 };
@@ -15,9 +16,10 @@ use ralph_core::worker::{
     check_created_session, create_session_body, keeps_interrupt_request, opencode_queued_facts,
     request_stale, session_removal, task_prompt, ActivityState, HandoffFiles, HeadlessState,
     HeadlessWorker, OpencodeRecord, OpencodeSessionFacts, OpencodeSpawn, OpencodeTurnUsage,
-    PermissionAnswer, QueuedFacts, SessionId, SessionRemoval, SessionSpec, TurnState,
-    WorkerCommand, WorkerEvent, WorkerId, WorkerMarkers, OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR,
-    OPENCODE_INTERRUPT_DIR, OPENCODE_PREFLIGHT_DIR, OPENCODE_PROMPT_DIR, OPENCODE_SPAWN_DIR,
+    PermissionAnswer, PermissionMode, QueuedFacts, SessionId, SessionRemoval, SessionSpec,
+    TurnState, WorkerCommand, WorkerEvent, WorkerId, WorkerMarkers, OPENCODE_ANSWER_DIR,
+    OPENCODE_CLOSE_DIR, OPENCODE_INTERRUPT_DIR, OPENCODE_PREFLIGHT_DIR, OPENCODE_PROMPT_DIR,
+    OPENCODE_SPAWN_DIR,
 };
 use std::fs;
 use std::path::Path;
@@ -131,18 +133,26 @@ impl OpencodeHost {
             self.fail(id, "worker is already running");
             return;
         }
-        if let Err(message) = self.create(id, &request) {
+        let permissions =
+            configured_permission_mode("opencode", |config| config.opencode.permissions_setting());
+        if let Err(message) = self.create(id, &request, permissions) {
             self.fail(id, &message);
         }
     }
 
-    fn create(&self, id: &WorkerId, request: &OpencodeSpawn) -> Result<(), String> {
+    fn create(
+        &self,
+        id: &WorkerId,
+        request: &OpencodeSpawn,
+        permissions: PermissionMode,
+    ) -> Result<(), String> {
         let api = self.start_server()?;
         let session_id = fresh_session_id(id)?;
         let spec = SessionSpec {
             id: &session_id,
             directory: &request.worktree,
             model: &request.model,
+            permissions,
         };
         let reply = api.post_retrying("/api/session", &create_session_body(&spec).to_string())?;
         check_created_session(&spec, &reply)
@@ -461,7 +471,7 @@ pub(super) mod tests {
             at: now_secs(),
             snapshots: false,
         };
-        let created = host.create(&worker("A"), &request);
+        let created = host.create(&worker("A"), &request, PermissionMode::Ask);
         host.shutdown();
         assert!(created.is_err(), "{created:?}");
         assert!(!host.files(&worker("A")).session.exists());

@@ -461,8 +461,11 @@ A `model` passed to `spawn_worker` wins over this key. A value that is empty or 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `model` | string | `"openai/gpt-6.1-sol"` | `provider/model` for opencode workers that `spawn_worker` starts without a `model` |
+| `permissions` | `"ask"` or `"yolo"` | `"ask"` | Session rules of each new opencode worker. `"ask"` asks before `edit`, `shell` and `external_directory`, denies `subagent` and allows the rest; `"yolo"` allows all. Both deny `question` |
 
 A `model` passed to `spawn_worker` wins over this key. A value that is not `provider/model` warns in the spawn result and uses the built-in default. A config that fails to load warns in the spawn result and uses the built-in default. The key is read at each spawn.
+
+`permissions` is read at each spawn. The session keeps its rules, so a resumed worker keeps the mode it spawned with. A wrong value warns, also in `ralph config check`, and uses `"ask"`. The prompt offers only "Allow once" and "Reject": an opencode "always" grant is saved for the project and skips the ask for later workers, and grants saved before still skip it. `"ask"` denies `subagent` because the asks of a child session do not reach ralph. The rules do not gate every shell write outside the worktree, so scheduled opencode workers stay refused.
 
 ### `[tickets]` - Ticket Keys
 
