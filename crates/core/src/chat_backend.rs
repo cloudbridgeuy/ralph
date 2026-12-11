@@ -32,6 +32,7 @@ pub enum MemoryHarness {
     Codex,
     Agy,
     Cursor,
+    Fx,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +56,7 @@ pub fn memory_slot(name: &str) -> MemorySlot {
 }
 
 impl MemoryHarness {
-    pub const NAMES: &'static str = "claude, codex, agy or cursor";
+    pub const NAMES: &'static str = "claude, codex, agy, cursor or fx";
 
     pub fn parse(name: &str) -> Option<Self> {
         match name {
@@ -63,6 +64,7 @@ impl MemoryHarness {
             "codex" => Some(Self::Codex),
             "agy" => Some(Self::Agy),
             "cursor" => Some(Self::Cursor),
+            "fx" => Some(Self::Fx),
             _ => None,
         }
     }
@@ -79,6 +81,12 @@ impl MemoryHarness {
             Self::Cursor => Caps {
                 harness: "cursor",
                 cost: Support::None,
+                ..CLAUDE
+            },
+            Self::Fx => Caps {
+                harness: "fx",
+                cost: Support::None,
+                cache_ttl: Support::None,
                 ..CLAUDE
             },
         }
@@ -257,6 +265,26 @@ mod tests {
     fn memory_slot_makes_cursor_ready() {
         assert!(
             matches!(memory_slot("cursor"), MemorySlot::Ready(harness) if harness.caps().harness == "cursor")
+        );
+    }
+
+    #[test]
+    fn memory_slot_makes_fx_ready() {
+        assert!(matches!(
+            memory_slot("fx"),
+            MemorySlot::Ready(MemoryHarness::Fx)
+        ));
+        assert_eq!(MemoryHarness::Fx.caps().harness, "fx");
+        assert!(!MemoryHarness::Fx.inlines_instructions());
+        assert_eq!(MemoryHarness::Fx.ran_model(None, None), "fx default");
+        assert_eq!(harness_model(MemoryHarness::Fx, "haiku"), None);
+        assert_eq!(
+            harness_model(MemoryHarness::Fx, "gemini-4-hydrogen"),
+            Some("gemini-4-hydrogen")
+        );
+        assert_eq!(
+            harness_model(MemoryHarness::Fx, "anthropic/claude-haiku-4.5"),
+            Some("anthropic/claude-haiku-4.5")
         );
     }
 }

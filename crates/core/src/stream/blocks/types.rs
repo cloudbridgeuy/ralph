@@ -127,6 +127,7 @@ pub struct StreamProcessorResult {
     /// Count of output lines that should have parsed into an event and did not.
     pub unreadable_lines: usize,
     pub print: Option<crate::worker::PrintShot>,
+    pub fx: Option<crate::chat_memory::FxShot>,
 }
 
 /// Result of extracting a key argument from a tool invocation.

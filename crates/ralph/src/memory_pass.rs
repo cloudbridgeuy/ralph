@@ -55,10 +55,12 @@ pub(crate) fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::err
         run: args.run.clone(),
         timeout: args.timeout,
     };
-    let command = memory_command(
+    let fx = config.fx_tag_selection()?;
+    let command = memory_command_with_fx(
         config.tag_harness(),
         &config.tag.model,
         ralph_core::chat_memory::TAG_PROMPT,
+        &fx,
         || {
             invoke::build_tag_command(
                 &config.tag.model,
@@ -113,6 +115,19 @@ fn tag_call(command: &MemoryCommand, batch: &str, curator: &Curator) -> Result<M
             run_cursor_pass(command, invocation, batch, curator, |shot| {
                 ralph_core::worker::cursor_tag_reply(shot, signal::is_terminated())
                     .map(|reply| (reply, shot.model.clone()))
+            })
+            .map_err(|e| e.message)
+        }
+        MemoryLaunch::OneShot(invocation) if command.harness == MemoryHarness::Fx => {
+            run_fx_pass(command, invocation, batch, curator, |shot, failure| {
+                ralph_core::chat_memory::fx_tag_reply(shot, failure, signal::is_terminated())
+                    .map(|reply| {
+                        (
+                            reply,
+                            shot.model.as_ref().map(|model| model.as_str().to_string()),
+                        )
+                    })
+                    .map_err(|error| error.to_string())
             })
             .map_err(|e| e.message)
         }
@@ -184,6 +199,9 @@ fn curator_rows(
     if let Some(shot) = &done.stream_result.print {
         return cursor_curator_rows(rows, shot);
     }
+    if let Some(shot) = &done.stream_result.fx {
+        return fx_curator_rows(rows, shot);
+    }
     let costs = &done.stream_result.costs;
     let mut metadata = done.stream_result.metadata.clone();
     let codex = rows.harness == MemoryHarness::Codex;
@@ -244,6 +262,7 @@ struct MemoryCommand {
     launch: MemoryLaunch,
     harness: MemoryHarness,
     model: Option<String>,
+    fx_model: Option<ralph_core::chat_memory::FxModel>,
     instructions: Option<String>,
     _cursor_leftovers: Option<ralph_server::CursorPassLeftovers>,
     _workdir: Option<tempfile::TempDir>,
@@ -265,12 +284,14 @@ impl MemoryCommand {
     }
 
     fn stream(&self) -> Option<ralph_core::worker::OneShotStream> {
+        use ralph_core::chat_memory::FxStream;
         use ralph_core::worker::{print_model, ExecStream, OneShotStream, PrintStream};
         match self.harness {
             MemoryHarness::Codex => Some(OneShotStream::Codex(Box::<ExecStream>::default())),
             MemoryHarness::Cursor => Some(OneShotStream::Cursor(PrintStream::new(print_model(
                 self.model.as_deref(),
             )))),
+            MemoryHarness::Fx => Some(OneShotStream::Fx(FxStream::new(self.fx_model.clone()))),
             MemoryHarness::Claude | MemoryHarness::Agy => None,
         }
     }
@@ -283,10 +304,27 @@ impl MemoryCommand {
     }
 }
 
+#[cfg(test)]
 fn memory_command(
     harness: &str,
     model: &str,
     instructions: &str,
+    claude: impl FnOnce() -> subprocess::Invocation,
+) -> Result<MemoryCommand, Box<dyn std::error::Error>> {
+    memory_command_with_fx(
+        harness,
+        model,
+        instructions,
+        &ralph_core::chat_memory::FxSelection::default(),
+        claude,
+    )
+}
+
+fn memory_command_with_fx(
+    harness: &str,
+    model: &str,
+    instructions: &str,
+    fx: &ralph_core::chat_memory::FxSelection,
     claude: impl FnOnce() -> subprocess::Invocation,
 ) -> Result<MemoryCommand, Box<dyn std::error::Error>> {
     let harness = MemoryHarness::parse(harness).ok_or_else(|| {
@@ -295,9 +333,10 @@ fn memory_command(
             MemoryHarness::NAMES
         )
     })?;
-    let instructions = (harness.inlines_instructions() && !instructions.is_empty())
+    let inlined = (harness.inlines_instructions() && !instructions.is_empty())
         .then(|| instructions.to_string());
     let model = ralph_core::chat_backend::harness_model(harness, model).map(str::to_string);
+    let mut fx_model = None;
     let mut cursor_leftovers = None;
     let (launch, workdir) = match harness {
         MemoryHarness::Claude => (MemoryLaunch::OneShot(claude()), None),
@@ -332,7 +371,32 @@ fn memory_command(
                     .map(Into::into)
                     .collect(),
                 env: Vec::new(),
+                cwd: None,
             };
+            (MemoryLaunch::OneShot(invocation), Some(dir))
+        }
+        MemoryHarness::Fx => {
+            let dir = tempfile::tempdir()?;
+            let resolved_model = fx.model.clone().or_else(|| {
+                model
+                    .as_deref()
+                    .and_then(|raw| ralph_core::chat_memory::FxModel::parse(raw).ok())
+            });
+            let system = if instructions.is_empty() {
+                ralph_core::chat_memory::FxSystem::Merge
+            } else {
+                ralph_core::chat_memory::FxSystem::Instructions(instructions)
+            };
+            let invocation = invoke::build_fx_memory_command(
+                &ralph_core::chat_memory::FxAskOptions {
+                    provider: fx.provider.as_ref(),
+                    model: resolved_model.as_ref(),
+                    effort: fx.effort.as_ref(),
+                    system,
+                },
+                dir.path(),
+            );
+            fx_model = resolved_model;
             (MemoryLaunch::OneShot(invocation), Some(dir))
         }
     };
@@ -340,7 +404,8 @@ fn memory_command(
         launch,
         harness,
         model,
-        instructions,
+        fx_model,
+        instructions: inlined,
         _cursor_leftovers: cursor_leftovers,
         _workdir: workdir,
     })
@@ -358,7 +423,8 @@ fn curator_command(curator: &Curator) -> Result<Option<MemoryCommand>, Box<dyn s
     }
     let home = dirs::home_dir();
     let nap = matches!(curator.kind, ralph_core::chat_memory::CallSite::Nap);
-    memory_command(
+    let fx = config.fx_nap_selection()?;
+    memory_command_with_fx(
         config.nap_harness(),
         &config.nap.model,
         &if nap {
@@ -366,6 +432,7 @@ fn curator_command(curator: &Curator) -> Result<Option<MemoryCommand>, Box<dyn s
         } else {
             String::new()
         },
+        &fx,
         || {
             if nap {
                 invoke::build_nap_command(
@@ -399,6 +466,11 @@ fn run_curator_with_command(
                 curator,
                 ralph_core::worker::cursor_nap_reply,
             );
+        }
+        MemoryLaunch::OneShot(invocation) if command.harness == MemoryHarness::Fx => {
+            return run_fx_pass(command, invocation, prompt, curator, |shot, _| {
+                ralph_core::chat_memory::fx_nap_reply(shot).map_err(|error| error.to_string())
+            });
         }
         MemoryLaunch::OneShot(invocation) => invocation,
         MemoryLaunch::Session(session) => {
@@ -444,6 +516,49 @@ fn cursor_curator_rows(
         .iter()
         .map(|usage| {
             ralph_core::worker::print_usage_record(rows.kind.clone(), rows.at.clone(), None, usage)
+                .with_run(rows.run.clone())
+                .with_store(Some(rows.store.clone()))
+        })
+        .collect()
+}
+
+fn run_fx_pass<T>(
+    command: &MemoryCommand,
+    invocation: &subprocess::Invocation,
+    prompt: &str,
+    curator: &Curator,
+    reply: impl Fn(
+        &ralph_core::chat_memory::FxShot,
+        Option<ralph_core::retry::FailureKind>,
+    ) -> Result<T, String>,
+) -> Result<T, ralph_core::chat_memory::CuratorError> {
+    let failed = |message: String| ralph_core::chat_memory::CuratorError {
+        message,
+        timed_out: false,
+        exit: None,
+    };
+    let (done, failure) = run_one_shot(command, invocation, prompt, curator)?;
+    let shot = done
+        .stream_result
+        .fx
+        .unwrap_or_else(|| ralph_core::chat_memory::FxShot {
+            outcome: ralph_core::chat_memory::FxOutcome::Failed(
+                ralph_core::chat_memory::FxFailure::InvalidJson("fx produced no output".into()),
+            ),
+            usage: None,
+            model: None,
+        });
+    reply(&shot, failure).map_err(failed)
+}
+
+fn fx_curator_rows(
+    rows: &CuratorRows,
+    shot: &ralph_core::chat_memory::FxShot,
+) -> Vec<ralph_core::chat_memory::LedgerRow> {
+    shot.usage
+        .iter()
+        .map(|usage| {
+            ralph_core::chat_memory::fx_usage_record(rows.kind.clone(), rows.at.clone(), usage)
                 .with_run(rows.run.clone())
                 .with_store(Some(rows.store.clone()))
         })

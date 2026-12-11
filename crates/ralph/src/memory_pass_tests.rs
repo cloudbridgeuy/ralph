@@ -233,6 +233,7 @@ fn claude_invocation() -> subprocess::Invocation {
         program: "claude",
         args: Vec::new(),
         env: Vec::new(),
+        cwd: None,
     }
 }
 
@@ -260,7 +261,10 @@ fn an_unknown_memory_harness_is_refused() {
     };
     assert_eq!(
         error.to_string(),
-        "unknown memory harness \"gemini\": use claude, codex, agy or cursor"
+        format!(
+            "unknown memory harness \"gemini\": use {}",
+            MemoryHarness::NAMES
+        )
     );
 }
 
@@ -335,6 +339,7 @@ fn a_cursor_pass_that_hangs_reports_a_timeout() {
         program: "sleep",
         args: vec!["30".into()],
         env: Vec::new(),
+        cwd: None,
     });
     let error = run_curator_with_command("p", &curator, &command).unwrap_err();
     assert!(error.timed_out, "{}", error.message);
@@ -360,6 +365,7 @@ fn tagged_model(harness: &str, model: &str, lines: &[&str]) -> String {
             .map(Into::into)
             .collect(),
         env: Vec::new(),
+        cwd: None,
     });
     let store = chat::tag_store::TagStore::new(dir.path().to_path_buf());
     while run_tag_pass(&store, &command, &curator).unwrap() == chat::tag_store::Pass::Busy {
@@ -492,4 +498,91 @@ fn a_retried_agy_pass_writes_one_row_per_try() {
     );
     assert_eq!(reply.ok().as_deref(), Some("ok"));
     assert_eq!(rows, 2);
+}
+
+const FX_TAGS: &str = r#"{"final_output":"[{\"n\":0,\"rule\":true,\"decision\":false,\"approval\":false}]","exit_code":0,"model":"gemini-4-hydrogen","tool_calls":[],"usage":{"input_tokens":50,"output_tokens":10}}"#;
+const FX_TAGS_NO_MODEL: &str = r#"{"final_output":"[{\"n\":0,\"rule\":true,\"decision\":false,\"approval\":false}]","exit_code":0,"model":"","tool_calls":[]}"#;
+
+#[test]
+fn fx_nap_merge_and_tag_passes_record_usage_and_handle_timeout() {
+    let command = memory_command("fx", "gemini-4-hydrogen", "rules", claude_invocation).unwrap();
+    let MemoryLaunch::OneShot(invocation) = &command.launch else {
+        panic!("fx is a one-shot launch")
+    };
+    assert_eq!(invocation.program, "fx");
+    assert!(invocation.env.is_empty());
+    assert!(invocation.cwd.is_some());
+    assert_eq!(command.prompt("batch"), "batch");
+
+    let merge = memory_command("fx", "haiku", "", claude_invocation).unwrap();
+    let MemoryLaunch::OneShot(merge_inv) = &merge.launch else {
+        panic!("fx merge is a one-shot launch")
+    };
+    let merge_args: Vec<_> = merge_inv
+        .args
+        .iter()
+        .map(|arg| arg.to_string_lossy())
+        .collect();
+    assert!(merge_args
+        .windows(2)
+        .any(|w| w == ["--system", ralph_core::chat_memory::MERGE_SYSTEM]));
+
+    let store = tempfile::tempdir().unwrap();
+    let curator = Curator {
+        kind: ralph_core::chat_memory::CallSite::Nap,
+        store: store.path(),
+        run: Some("run-1".into()),
+        timeout: 1,
+    };
+    let mut ok_cmd = memory_command("fx", "gemini-4-hydrogen", "rules", claude_invocation).unwrap();
+    ok_cmd.launch = MemoryLaunch::OneShot(subprocess::Invocation {
+        program: "printf",
+        args: vec![
+            "%s\\n".into(),
+            r#"{"final_output":"```markdown\nClean summary\n```","exit_code":0,"model":"gemini-4-hydrogen","tool_calls":[],"usage":{"input_tokens":120,"output_tokens":15}}"#.into(),
+        ],
+        env: Vec::new(),
+        cwd: None,
+    });
+    assert_eq!(
+        run_curator_with_command("p", &curator, &ok_cmd).unwrap(),
+        "Clean summary"
+    );
+
+    let mut hang_cmd = memory_command("fx", "haiku", "", claude_invocation).unwrap();
+    hang_cmd.launch = MemoryLaunch::OneShot(subprocess::Invocation {
+        program: "sleep",
+        args: vec!["30".into()],
+        env: Vec::new(),
+        cwd: None,
+    });
+    let error = run_curator_with_command("p", &curator, &hang_cmd).unwrap_err();
+    assert!(error.timed_out, "{}", error.message);
+
+    assert_eq!(tagged_model("fx", "asked", &[FX_TAGS]), "gemini-4-hydrogen");
+    assert_eq!(tagged_model("fx", "asked", &[FX_TAGS_NO_MODEL]), "asked");
+    assert_eq!(
+        tagged_model("fx", "claude-haiku-5-5", &[FX_TAGS_NO_MODEL]),
+        "fx default"
+    );
+
+    let shot = ralph_core::chat_memory::decode_fx_json(FX_TAGS, None);
+    let rows = CuratorRows {
+        kind: ralph_core::chat_memory::CallSite::Merge,
+        run: Some("run-1".into()),
+        store: "/store".into(),
+        at: "t".into(),
+        harness: MemoryHarness::Fx,
+        model: None,
+    };
+    let val = serde_json::to_value(&fx_curator_rows(&rows, &shot)[0]).unwrap();
+    assert_eq!(
+        (&val["harness"], &val["kind"], &val["cost_usd"], &val["run"]),
+        (
+            &"fx".into(),
+            &"merge".into(),
+            &serde_json::Value::Null,
+            &"run-1".into()
+        )
+    );
 }

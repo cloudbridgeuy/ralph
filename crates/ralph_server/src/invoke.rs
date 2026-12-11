@@ -1,5 +1,6 @@
 use crate::config::ChatSection;
 use crate::subprocess::Invocation;
+use ralph_core::chat_memory::{fx_memory_args, FxAskOptions, FX_COMMAND};
 use ralph_core::claude_leftovers::{claude_dir, configured_dir, CLAUDE_CONFIG_DIR_ENV};
 use ralph_core::claude_md::chat_project_excludes;
 use ralph_core::sanitize::strip_controls;
@@ -145,6 +146,16 @@ pub fn build_codex_memory_command(model: Option<&str>, workdir: &Path) -> Invoca
         program: CODEX_COMMAND,
         args,
         env: Vec::new(),
+        cwd: None,
+    }
+}
+
+pub fn build_fx_memory_command(opts: &FxAskOptions<'_>, workdir: &Path) -> Invocation {
+    Invocation {
+        program: FX_COMMAND,
+        args: fx_memory_args(opts).into_iter().map(Into::into).collect(),
+        env: Vec::new(),
+        cwd: Some(workdir.to_path_buf()),
     }
 }
 
@@ -205,6 +216,7 @@ fn memory_command(
         env: config_dir_env(isolation.config_dir.as_deref(), home)
             .into_iter()
             .collect(),
+        cwd: None,
     }
 }
 
@@ -241,6 +253,7 @@ pub fn build_chat_command(
         program: CLAUDE_COMMAND,
         args,
         env,
+        cwd: None,
     }
 }
 
@@ -268,6 +281,7 @@ pub fn build_command(
         .map(OsString::from)
         .into(),
         env: config_dir_env(config_dir, home).into_iter().collect(),
+        cwd: None,
     }
 }
 
@@ -309,6 +323,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ask = build_command(ClaudeMode::Auto, None, None);
         assert!(with_chat_inbox(ask, &dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn fx_memory_command_sets_cwd_and_leaves_env_empty() {
+        let p = ralph_core::chat_memory::FxProvider::parse("google").unwrap();
+        let inv = build_fx_memory_command(
+            &FxAskOptions {
+                provider: Some(&p),
+                model: None,
+                effort: None,
+                system: ralph_core::chat_memory::FxSystem::Merge,
+            },
+            Path::new("/tmp/fx-empty"),
+        );
+        assert_eq!(inv.program, FX_COMMAND);
+        assert!(inv.env.is_empty());
+        assert_eq!(inv.cwd.as_deref(), Some(Path::new("/tmp/fx-empty")));
     }
 
     #[test]
