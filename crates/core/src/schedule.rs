@@ -315,7 +315,7 @@ pub fn approval_question(
         ),
         TaskKind::Worker { brief } => (
             format!(
-                "Scheduled worker {}:\n{}\nBase: origin/main at fire time. Never pushes.\n",
+                "Scheduled worker {}:\n{}\nBase: origin default branch at fire time. Never pushes.\n",
                 escape_controls(&task.id),
                 indent_brief(brief)
             ),
@@ -813,7 +813,7 @@ mod tests {
         );
         assert_eq!(
             text,
-            "Scheduled worker night:\n  fix the flaky test\n    keep it small\nBase: origin/main at fire time. Never pushes.\nRuns at 14:30 (in 2h30m), timeout 2h.\nArm it? [y/n] "
+            "Scheduled worker night:\n  fix the flaky test\n    keep it small\nBase: origin default branch at fire time. Never pushes.\nRuns at 14:30 (in 2h30m), timeout 2h.\nArm it? [y/n] "
         );
     }
 
