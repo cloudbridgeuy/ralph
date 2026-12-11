@@ -112,6 +112,28 @@ mod tests {
     }
 
     #[test]
+    fn diff_and_patch_highlight_changes_and_escape_text() {
+        for lang in ["diff", "patch"] {
+            let out = render(
+                lang,
+                "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-<old>&\n+<new>&\n",
+            );
+            assert!(out.contains("t-markup t-deleted t-diff"), "{lang}: {out}");
+            assert!(out.contains("t-markup t-inserted t-diff"), "{lang}: {out}");
+            assert!(
+                out.contains("t-meta t-diff t-header t-from-file"),
+                "{lang}: {out}"
+            );
+            assert!(
+                out.contains("t-meta t-diff t-header t-to-file"),
+                "{lang}: {out}"
+            );
+            assert!(out.contains("&lt;old&gt;&amp;"), "{lang}: {out}");
+            assert!(out.contains("&lt;new&gt;&amp;"), "{lang}: {out}");
+        }
+    }
+
+    #[test]
     fn lang_is_validated() {
         assert_eq!(valid_lang("Rust"), Some("rust".into()));
         assert_eq!(valid_lang("c++"), Some("c++".into()));

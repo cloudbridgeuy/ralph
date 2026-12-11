@@ -487,7 +487,7 @@ mod tests {
     #[test]
     fn syntax_colours_are_readable_on_the_code_surface() {
         let scopes = syntax_colours(crate::assets::APP_CSS);
-        assert_eq!(scopes.len(), 10, "{scopes:?}");
+        assert_eq!(scopes.len(), 12, "{scopes:?}");
         let mut report = String::new();
         let mut failed = false;
         for theme in THEMES {
@@ -521,6 +521,8 @@ mod tests {
                 ("variable", "ink"),
                 ("punctuation", "ink"),
                 ("markup", "info"),
+                ("diff.t-inserted", "ok"),
+                ("diff.t-deleted", "bad"),
             ]
         );
         for (scope, name) in pairs {

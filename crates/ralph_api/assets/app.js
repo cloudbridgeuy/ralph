@@ -190,8 +190,29 @@ function renderMarkdown(markdown) {
   });
 }
 
+function codeLineCount(source) {
+  let count = 0;
+  for (let i = 0; i < source.length; i++) {
+    if (source[i] === "\n") count++;
+  }
+  return count + Number(source.length > 0 && !source.endsWith("\n"));
+}
+
 function setRendered(host, html) {
   host.innerHTML = html;
+  for (const block of host.querySelectorAll("r-code")) {
+    const count = codeLineCount(block.querySelector("code").textContent);
+    const caption = append(
+      el("figcaption"),
+      el("span", block.getAttribute("data-lang") || "text"),
+      el("span", count + (count === 1 ? " line" : " lines")),
+    );
+    const gutter = el("span", null, { "aria-hidden": "true" });
+    for (let i = 0; i < count; i++) gutter.appendChild(el("i"));
+    const frame = append(el("figure", null, { "data-code-frame": "" }), caption, gutter);
+    block.replaceWith(frame);
+    frame.appendChild(block);
+  }
 }
 
 function emptyState(what, compact) {

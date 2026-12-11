@@ -1,3 +1,62 @@
+[data-code-frame] {
+  position: relative;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 20px 0 10px;
+  border: 1px solid var(--r-line-strong);
+  background: var(--r-surface);
+}
+
+[data-code-frame] > figcaption {
+  position: absolute;
+  top: calc(-10px - 1px / 2);
+  left: 1ch;
+  right: 1ch;
+  display: flex;
+  justify-content: space-between;
+  gap: 1ch;
+  line-height: 20px;
+  pointer-events: none;
+}
+
+[data-code-frame] > figcaption > span {
+  min-width: 0;
+  padding: 0 1ch;
+  overflow: hidden;
+  background: var(--r-surface);
+  color: var(--r-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-code-frame] > [aria-hidden] {
+  counter-reset: code-line;
+  padding: 10px 1ch;
+  color: var(--r-muted);
+  text-align: right;
+  user-select: none;
+}
+
+[data-code-frame] > [aria-hidden] > i {
+  display: block;
+}
+
+[data-code-frame] > [aria-hidden] > i::before {
+  display: block;
+  counter-increment: code-line;
+  content: counter(code-line);
+  font-style: normal;
+}
+
+[data-code-frame] > r-code {
+  min-width: 0;
+  margin: 0;
+}
+
+[data-code-frame] > r-code pre {
+  border: 0;
+}
+
 r-code {
   display: block;
   margin: 20px 0 10px;
@@ -72,6 +131,14 @@ r-code .t-punctuation {
 
 r-code .t-markup {
   color: var(--r-info);
+}
+
+r-code .t-diff.t-inserted {
+  color: var(--r-ok);
+}
+
+r-code .t-diff.t-deleted {
+  color: var(--r-bad);
 }
 
 r-code .t-markup.t-bold {

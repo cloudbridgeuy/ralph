@@ -1,7 +1,8 @@
 use crate::render::{
     empty, empty_next, error, error_with, escape, frame, kv, kv_inline, kv_sourced, pill,
-    pill_with, render_markdown, rule, spark_bars_svg, spark_svg, spinner, status, table,
-    table_marked, table_state, ErrorParts, Icon, PillShape, PillVariant, RowMark, Shape, Tone,
+    pill_with, render_code, render_markdown, rule, spark_bars_svg, spark_svg, spinner, status,
+    table, table_marked, table_state, ErrorParts, Icon, PillShape, PillVariant, RowMark, Shape,
+    Tone,
 };
 use crate::roles::role_names;
 use fixture::{parse, Fixture};
@@ -29,8 +30,9 @@ const ICONS: [Icon; 6] = [
 
 const PROSE_SPARSE: &str = "A short **note** with a [link](https://example.com).";
 const PROSE_DENSE: &str = "# Heading\n\n## Second\n\nText with *emphasis*, ~~strike~~ and `inline code`.\n\n- one\n- two\n  - nested\n\n1. first\n2. second\n\n- [x] done\n- [ ] open\n\n> A quote.\n\n| day | turns |\n|-----|-------|\n| mon | 3 |\n\n[site](https://example.com)\n";
-const CODE_SPARSE: &str = "```rust\nlet x = 1;\n```\n";
-const CODE_DENSE: &str = "```rust\n// sum the costs\nfn total(costs: &[f64]) -> f64 {\n    let mut sum = 0.0;\n    for cost in costs {\n        sum += cost;\n    }\n    sum\n}\n\nconst LABEL: &str = \"total\";\n```\n";
+const CODE_SPARSE: &str = "let x = 1;\n";
+const CODE_DENSE: &str = "// sum the costs\nfn total(costs: &[f64]) -> f64 {\n    let mut sum = 0.0;\n    for cost in costs {\n        sum += cost;\n    }\n    sum\n}\n\nconst LABEL: &str = \"total\";\n";
+const CODE_DIFF: &str = "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n";
 
 fn state(name: &str, html: &str) -> String {
     format!("<div class=\"state\"><h4>{name}</h4>{html}</div>")
@@ -383,16 +385,32 @@ fn proses(fixture: &Fixture) -> String {
     )
 }
 
+fn code_sample(lang: &str, source: &str) -> String {
+    let source = source.replace("\r\n", "\n").replace('\r', "\n");
+    let count = source.lines().count();
+    let unit = if count == 1 { "line" } else { "lines" };
+    let gutter = "<i></i>".repeat(count);
+    let code = render_code(lang, &source);
+    let lang = escape(lang);
+    format!("<figure data-code-frame><figcaption><span>{lang}</span><span>{count} {unit}</span></figcaption><span aria-hidden=\"true\">{gutter}</span>{code}</figure>")
+}
+
 fn codes(fixture: &Fixture) -> String {
-    let long = format!("```text\n{}\n```\n", fixture.very_long_title);
     group(
         "r-code",
         &[
-            ("empty", render_markdown("```rust\n```\n")),
-            ("sparse", render_markdown(CODE_SPARSE)),
-            ("dense", render_markdown(CODE_DENSE)),
+            ("empty", code_sample("rust", "")),
+            ("sparse", code_sample("rust", CODE_SPARSE)),
+            (
+                "dense",
+                format!(
+                    "{}{}",
+                    code_sample("rust", CODE_DENSE),
+                    code_sample("diff", CODE_DIFF)
+                ),
+            ),
             ("error", error("could not highlight the block")),
-            ("very-long", render_markdown(&long)),
+            ("very-long", code_sample("text", &fixture.very_long_title)),
         ],
     )
 }
@@ -745,6 +763,55 @@ mod tests {
     #[test]
     fn the_code_samples_are_highlighted() {
         assert!(html().contains("class=\"t-"));
+    }
+
+    #[test]
+    fn code_samples_have_labelled_frames_and_line_gutters_in_both_themes() {
+        let html = html();
+        let groups = group_html(&html, "r-code");
+        assert_eq!(groups.len(), 2);
+        for group in groups {
+            for (state, frames) in [
+                ("empty", vec![("rust", 0)]),
+                ("sparse", vec![("rust", 1)]),
+                ("dense", vec![("rust", 10), ("diff", 5)]),
+                ("very-long", vec![("text", 1)]),
+            ] {
+                let sample = group.split(&format!("<h4>{state}</h4>")).nth(1).unwrap();
+                let sample = sample.split("<h4>").next().unwrap();
+                assert_eq!(
+                    sample.matches("<figure data-code-frame>").count(),
+                    frames.len(),
+                    "{state}"
+                );
+                assert_eq!(sample.matches("<r-code").count(), frames.len(), "{state}");
+                for (lang, count) in frames {
+                    let unit = if count == 1 { "line" } else { "lines" };
+                    let prefix = format!("<figure data-code-frame><figcaption><span>{lang}</span><span>{count} {unit}</span></figcaption><span aria-hidden=\"true\">{}</span><r-code data-lang=\"{lang}\"><pre tabindex=\"0\"><code translate=\"no\">", "<i></i>".repeat(count));
+                    assert!(sample.contains(&prefix), "{state} {lang}");
+                }
+                assert_eq!(
+                    sample.matches("</code></pre></r-code></figure>").count(),
+                    sample.matches("<r-code").count(),
+                    "{state}"
+                );
+                if state == "dense" {
+                    assert!(sample.contains("class=\"t-"));
+                    assert!(sample.contains("t-inserted t-diff"));
+                    assert!(sample.contains("t-deleted t-diff"));
+                }
+            }
+            let error = group
+                .split("<h4>error</h4>")
+                .nth(1)
+                .unwrap()
+                .split("<h4>")
+                .next()
+                .unwrap();
+            assert!(error.contains("<r-error"));
+            assert!(!error.contains("<figure data-code-frame>"));
+            assert!(!error.contains("<r-code"));
+        }
     }
 
     const LIVE: [&str; 3] = [

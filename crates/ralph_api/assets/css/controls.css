@@ -277,6 +277,8 @@ r-prose td {
 }
 
 r-prose th {
+  color: var(--r-muted);
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 500;
   border-bottom-color: var(--r-line-strong);
