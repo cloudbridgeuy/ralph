@@ -299,3 +299,58 @@ fn test_content_block_tool_use_round_trip() {
     let deserialized: ContentBlock = serde_json::from_str(&json).unwrap();
     assert_eq!(block, deserialized);
 }
+
+#[test]
+fn unknown_subtypes_and_reasons_round_trip_as_other() {
+    let sys: SystemSubtype = serde_json::from_str(r#""future_sys""#).unwrap();
+    assert_eq!(sys, SystemSubtype::Other("future_sys".to_string()));
+    assert_eq!(serde_json::to_string(&sys).unwrap(), r#""future_sys""#);
+
+    let res: ResultSubtype = serde_json::from_str(r#""future_res""#).unwrap();
+    assert_eq!(res, ResultSubtype::Other("future_res".to_string()));
+    assert_eq!(serde_json::to_string(&res).unwrap(), r#""future_res""#);
+
+    let stop: StopReason = serde_json::from_str(r#""future_stop""#).unwrap();
+    assert_eq!(stop, StopReason::Other("future_stop".to_string()));
+    assert_eq!(serde_json::to_string(&stop).unwrap(), r#""future_stop""#);
+
+    let term: TerminalReason = serde_json::from_str(r#""future_term""#).unwrap();
+    assert_eq!(term, TerminalReason::Other("future_term".to_string()));
+    assert_eq!(serde_json::to_string(&term).unwrap(), r#""future_term""#);
+    assert_eq!(
+        TerminalReason::from(&StopReason::EndTurn),
+        TerminalReason::EndTurn
+    );
+    assert_eq!(
+        serde_json::from_str::<TerminalReason>(r#""blocking_limit""#).unwrap(),
+        TerminalReason::BlockingLimit
+    );
+}
+
+#[test]
+fn acp_and_claude_mcp_names_parse_to_identical_tool_name() {
+    let from_claude = ToolName::parse_wire("mcp__ralph-chat__search");
+    let from_acp = ToolName::from_acp("mcp_ralph-chat_search");
+    assert_eq!(from_claude, from_acp);
+    assert!(from_claude.is_mcp("ralph-chat", "search"));
+    assert_eq!(from_claude.as_wire_name(), "mcp__ralph-chat__search");
+
+    assert_eq!(
+        ToolName::parse_wire("Read"),
+        ToolName::Builtin(BuiltinTool::Read)
+    );
+    assert_eq!(
+        ToolName::from_acp("Read"),
+        ToolName::Builtin(BuiltinTool::Read)
+    );
+    assert_eq!(
+        ToolName::parse_wire("ToolSearch"),
+        ToolName::Other("ToolSearch".to_string())
+    );
+    assert_eq!(ToolCallId::parse(""), None);
+    assert_eq!(ToolOutput::new(""), None);
+    assert_eq!(
+        ToolOutput::new("ok").as_ref().map(ToolOutput::as_str),
+        Some("ok")
+    );
+}
