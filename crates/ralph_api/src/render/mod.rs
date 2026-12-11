@@ -33,6 +33,10 @@ pub use status::status;
 pub use table::{table, table_marked, table_state, RowMark};
 pub use tree::{tree, Cells, Extent, Summary, TreeNode};
 
+pub(crate) fn render_code(lang: &str, source: &str) -> String {
+    code::highlight(prose::syntaxes(), &code::CodeBlock { lang, source })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Ok,
