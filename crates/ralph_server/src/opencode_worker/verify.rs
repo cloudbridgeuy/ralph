@@ -65,15 +65,15 @@ fn launch(dir: &Path) -> Result<Server, String> {
     }
 }
 
-fn session_path(id: &str) -> String {
+fn session_path(id: &SessionId) -> String {
     format!("/api/session/{id}")
 }
 
-fn messages_path(id: &str) -> String {
+fn messages_path(id: &SessionId) -> String {
     format!("{}/message?limit={MESSAGE_LIMIT}", session_path(id))
 }
 
-fn interrupt(api: &HttpSse, id: &str) -> Result<String, String> {
+fn interrupt(api: &HttpSse, id: &SessionId) -> Result<String, String> {
     api.post(&format!("{}/interrupt", session_path(id)), "")
 }
 
@@ -85,15 +85,20 @@ struct Scope<'a> {
     budget: Budget,
 }
 
-fn session_json(scope: Scope, id: &str, ask: bool) -> String {
-    verify_session_body(&SessionId::new(id.to_string()), scope.dir, scope.model, ask).to_string()
+fn session_json(scope: Scope, id: &SessionId, ask: bool) -> String {
+    verify_session_body(id, scope.dir, scope.model, ask).to_string()
 }
 
-fn create_session(api: &HttpSse, scope: Scope, id: &str, ask: bool) -> Result<String, String> {
+fn create_session(
+    api: &HttpSse,
+    scope: Scope,
+    id: &SessionId,
+    ask: bool,
+) -> Result<String, String> {
     api.post_retrying("/api/session", &session_json(scope, id, ask))
 }
 
-fn read_session(api: &HttpSse, id: &str) -> Result<String, String> {
+fn read_session(api: &HttpSse, id: &SessionId) -> Result<String, String> {
     let session = api.get(&session_path(id))?;
     let named = session_check("session/read", &session, id);
     if named.verdict != Verdict::Pass {
@@ -117,7 +122,7 @@ fn judged(
     passed
 }
 
-fn act(api: &HttpSse, id: &str, action: OpencodeAction) -> Result<(), String> {
+fn act(api: &HttpSse, id: &SessionId, action: OpencodeAction) -> Result<(), String> {
     match action {
         OpencodeAction::Answer {
             request_id,
@@ -135,7 +140,7 @@ fn act(api: &HttpSse, id: &str, action: OpencodeAction) -> Result<(), String> {
 fn run_turn(
     api: &HttpSse,
     feed: &Receiver<Feed>,
-    id: &str,
+    id: &SessionId,
     text: &str,
     plan: OpencodePlan,
 ) -> OpencodeFold {
@@ -176,7 +181,7 @@ fn run_turn(
     fold
 }
 
-fn record_usage(scope: Scope, session: &str, fold: OpencodeFold) {
+fn record_usage(scope: Scope, session: &SessionId, fold: OpencodeFold) {
     let Some(ledger) = scope.ledger else {
         return;
     };
@@ -193,7 +198,13 @@ fn record_usage(scope: Scope, session: &str, fold: OpencodeFold) {
     record_opencode_verify(&turn, &usage.take(), ledger);
 }
 
-fn live_checks(api: &HttpSse, feed: &Receiver<Feed>, scope: Scope, id: &str, checks: &Checks) {
+fn live_checks(
+    api: &HttpSse,
+    feed: &Receiver<Feed>,
+    scope: Scope,
+    id: &SessionId,
+    checks: &Checks,
+) {
     if !scope.budget.allows(checks, "prompt/reply") {
         return;
     }
@@ -356,7 +367,7 @@ mod tests {
             model: &model,
             budget: Budget::new(false),
         };
-        let body = session_json(scope, "verify", false);
+        let body = session_json(scope, &SessionId::new("verify"), false);
         assert!(body.contains("claude-haiku-5-5"), "{body}");
     }
 

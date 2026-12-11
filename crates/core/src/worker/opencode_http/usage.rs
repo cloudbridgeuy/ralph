@@ -1,4 +1,4 @@
-use super::ServerEvent;
+use super::{ServerEvent, SessionId};
 use crate::chat_memory::{worker_usage_record, CallSite, LedgerRow};
 use crate::wire::usage::{CacheTier, CacheWrite, Usage};
 use crate::worker::{ModelUsage, OPENCODE_HARNESS};
@@ -140,7 +140,7 @@ impl OpencodeTurnUsage {
 pub fn opencode_usage_record(
     kind: CallSite,
     at: String,
-    session_id: &str,
+    session_id: &SessionId,
     spend: &OpencodeModelUsage,
 ) -> LedgerRow {
     worker_usage_record(
@@ -318,7 +318,7 @@ mod tests {
             worker_id: "w1".into(),
             turn_id: Some(2),
         };
-        let record = opencode_usage_record(kind, "t".into(), "ses_a", &rows[0]);
+        let record = opencode_usage_record(kind, "t".into(), &SessionId::new("ses_a"), &rows[0]);
         let value: Value = serde_json::to_value(&record).unwrap();
         assert_eq!(value["kind"], "worker");
         assert_eq!(value["worker_id"], "w1");
@@ -342,8 +342,13 @@ mod tests {
             worker_id: "w1".into(),
             turn_id: None,
         };
-        let value =
-            serde_json::to_value(opencode_usage_record(kind, "t".into(), "s", &rows[0])).unwrap();
+        let value = serde_json::to_value(opencode_usage_record(
+            kind,
+            "t".into(),
+            &SessionId::new("s"),
+            &rows[0],
+        ))
+        .unwrap();
         assert!(value["cost_usd"].is_null());
         assert!(value.get("cost_source").is_none());
     }

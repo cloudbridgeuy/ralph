@@ -9,15 +9,14 @@ use crate::workers::exit_scope;
 use crate::workers::headless::{
     deliver_to_worker, drain_queued, mark_prompt_lost, report_interrupt_gone, Heartbeat,
 };
-use agent_client_protocol::schema::v1::SessionId;
 use ralph_core::snapshot::WorkerSite;
 use ralph_core::worker::{
     create_session_body, keeps_interrupt_request, opencode_queued_facts, opencode_session_id,
     request_stale, session_removal, task_prompt, ActivityState, HandoffFiles, HeadlessState,
     HeadlessWorker, OpencodeRecord, OpencodeSessionFacts, OpencodeSpawn, OpencodeTurnUsage,
-    PermissionAnswer, QueuedFacts, SessionRemoval, TurnState, WorkerCommand, WorkerEvent, WorkerId,
-    WorkerMarkers, OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR, OPENCODE_INTERRUPT_DIR,
-    OPENCODE_PREFLIGHT_DIR, OPENCODE_PROMPT_DIR, OPENCODE_SPAWN_DIR,
+    PermissionAnswer, QueuedFacts, SessionId, SessionRemoval, TurnState, WorkerCommand,
+    WorkerEvent, WorkerId, WorkerMarkers, OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR,
+    OPENCODE_INTERRUPT_DIR, OPENCODE_PREFLIGHT_DIR, OPENCODE_PROMPT_DIR, OPENCODE_SPAWN_DIR,
 };
 use std::fs;
 use std::path::Path;
@@ -66,7 +65,7 @@ impl OpencodeHost {
         }
     }
 
-    pub(super) fn send(&self, session_id: &str, target: &Target, text: &str) {
+    pub(super) fn send(&self, session_id: &SessionId, target: &Target, text: &str) {
         let result = self
             .worker(&target.worker, session_id)
             .send(WorkerCommand::Prompt(text.to_string()));
@@ -78,7 +77,7 @@ impl OpencodeHost {
         }
     }
 
-    fn find(&self, id: &str) -> Option<(String, Target)> {
+    fn find(&self, id: &str) -> Option<(SessionId, Target)> {
         self.sessions()
             .iter()
             .find(|(_, session)| session.target.worker == id)
@@ -132,8 +131,7 @@ impl OpencodeHost {
     fn create(&self, id: &str, request: &OpencodeSpawn) -> Result<(), String> {
         let api = self.start_server()?;
         let session_id = opencode_session_id(id);
-        let session = ralph_core::worker::SessionId::new(session_id.clone());
-        let body = create_session_body(&session, &request.worktree, &request.model);
+        let body = create_session_body(&session_id, &request.worktree, &request.model);
         api.post_retrying("/api/session", &body.to_string())?;
         let files = self.files(id);
         let record = OpencodeRecord {
@@ -247,13 +245,13 @@ impl OpencodeHost {
         );
     }
 
-    fn request_interrupt(&self, session_id: &str, requested: bool) {
+    fn request_interrupt(&self, session_id: &SessionId, requested: bool) {
         if let Some(session) = self.sessions().get_mut(session_id) {
             session.turn.interrupt_requested = requested;
         }
     }
 
-    fn interrupt(&self, id: &str, session_id: &str, text: &str) -> Option<bool> {
+    fn interrupt(&self, id: &str, session_id: &SessionId, text: &str) -> Option<bool> {
         self.worker(id, session_id)
             .send(WorkerCommand::Interrupt(text.to_string()))
             .ok();
@@ -323,14 +321,14 @@ impl OpencodeHost {
         match removal {
             SessionRemoval::ForgetLocal => {
                 let worker = WorkerId::parse(id).map_err(|error| error.to_string())?;
-                self.forget_locally(&worker, &SessionId::new(session_id));
+                self.forget_locally(&worker, &session_id);
             }
             SessionRemoval::Delete => self.delete_on_server(id, &session_id)?,
         }
         Ok(removal)
     }
 
-    fn delete_on_server(&self, id: &str, session_id: &str) -> Result<(), String> {
+    fn delete_on_server(&self, id: &str, session_id: &SessionId) -> Result<(), String> {
         let running = self
             .sessions()
             .get(session_id)
@@ -344,7 +342,7 @@ impl OpencodeHost {
         Ok(())
     }
 
-    fn recorded_session_id(&self, id: &str) -> Option<String> {
+    fn recorded_session_id(&self, id: &str) -> Option<SessionId> {
         fs::read_to_string(&self.files(id).session)
             .ok()
             .and_then(|text| OpencodeRecord::parse(&text))

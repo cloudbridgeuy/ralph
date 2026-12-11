@@ -17,7 +17,7 @@ use ralph_core::worker::{
     parse_interrupt_result, prompt_entry_name, reply_event, resolve_worktree_dir, sent_path,
     stop_step, uptake, via_permission, worktree_for_branch, worktree_path, ActivityMark, Base,
     CloseStep, ExitMark, Feature, Handoff, HandoffFiles, HarnessId, InterruptOutcome, Probe,
-    ReplyFacts, Scope, Support, Sweep, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT,
+    ReplyFacts, Scope, SessionId, Support, Sweep, WorktreeDir, HANDOFF_POLL, HANDOFF_TIMEOUT,
     OPENCODE_OWNER_DIR, REPLY_CONFIRM, WORKTREE_DIR_ENV,
 };
 use std::collections::HashSet;
@@ -428,7 +428,7 @@ pub fn usage_store(store: &Path) -> String {
         .into_owned()
 }
 
-pub fn opencode_active() -> Option<HashSet<String>> {
+pub fn opencode_active() -> Option<HashSet<SessionId>> {
     running_opencode_sessions()
 }
 

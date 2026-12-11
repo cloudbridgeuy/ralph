@@ -24,7 +24,7 @@ use crate::status_queue::QueueCell;
 use crate::watch_command::{format_left, parse_watch_args, time_left, WatchCommand};
 use crate::watch_store::SavedWatch;
 use crate::worker::{
-    opencode_session_id, Attention, ChildState, HarnessId, Report, ReportKind, WorkerId,
+    opencode_session_id, Attention, ChildState, HarnessId, Report, ReportKind, SessionId, WorkerId,
 };
 use crate::worker_costs::args::{parse_costs_args, CostsArgs};
 use crate::workers_view::RowState;
@@ -659,7 +659,7 @@ pub fn worker_states(
     listed: &[Listed],
     seen: &HashMap<WorkerId, ReportKind>,
     sent: &HashSet<String>,
-    active: Option<&HashSet<String>>,
+    active: Option<&HashSet<SessionId>>,
     blocked: &HashSet<String>,
 ) -> Vec<WorkerState> {
     listed
@@ -692,7 +692,7 @@ fn worker_state(
     worker: &RunningWorker,
     permission_pending: bool,
     reported: Option<ReportKind>,
-    active: Option<&HashSet<String>>,
+    active: Option<&HashSet<SessionId>>,
 ) -> RowState {
     if !worker.is_live() {
         return RowState::Gone;

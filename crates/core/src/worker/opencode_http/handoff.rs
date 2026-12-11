@@ -1,6 +1,6 @@
 use super::{
     opencode_blocked_content, permission_decision, OpencodeModel, PermissionAsked,
-    PermissionDecision,
+    PermissionDecision, SessionId,
 };
 use crate::worker::{
     close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff, MarkWrite,
@@ -132,7 +132,7 @@ pub fn session_permissions() -> Value {
     ])
 }
 
-pub fn permission_reply_path(session_id: &str, request_id: &str) -> String {
+pub fn permission_reply_path(session_id: &SessionId, request_id: &str) -> String {
     format!("/api/session/{session_id}/permission/{request_id}/reply")
 }
 
@@ -423,7 +423,7 @@ mod tests {
     fn asked() -> PermissionAsked {
         PermissionAsked {
             id: "per_1".to_string(),
-            session_id: "ses_1".to_string(),
+            session_id: SessionId::new("ses_1"),
             action: "shell".to_string(),
             resources: vec!["touch x".to_string()],
             save: Vec::new(),
@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn permission_reply_path_names_the_session_and_request() {
         assert_eq!(
-            permission_reply_path("ses_1", "per_1"),
+            permission_reply_path(&SessionId::new("ses_1"), "per_1"),
             "/api/session/ses_1/permission/per_1/reply"
         );
     }

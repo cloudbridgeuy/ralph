@@ -5,10 +5,10 @@ use crate::cursor_owner::write_file;
 use crate::warn::{warn, warn_if_err};
 use crate::worker_events::push_event;
 use crate::workers::clear_marker;
-use agent_client_protocol::schema::v1::SessionId;
 use ralph_core::worker::{
     gone_path, orphan_mark, orphan_owners, owner_step, server_link, ExitMark, HandoffFiles,
-    MarkWrite, OwnerStep, RecordRead, Scope, ServerLink, WorkerEvent, WorkerId, OPENCODE_OWNER_DIR,
+    MarkWrite, OwnerStep, RecordRead, Scope, ServerLink, SessionId, WorkerEvent, WorkerId,
+    OPENCODE_OWNER_DIR,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -16,7 +16,7 @@ use std::io;
 use std::path::Path;
 use std::sync::PoisonError;
 
-pub(super) fn mark_orphans(store: &Path, sessions: &HashMap<String, Session>) {
+pub(super) fn mark_orphans(store: &Path, sessions: &HashMap<SessionId, Session>) {
     let owners = entry_ids(store, OPENCODE_OWNER_DIR);
     let loaded: Vec<&str> = sessions
         .values()
@@ -54,7 +54,7 @@ pub(crate) fn drop_orphan_owner(store: &Path, worker: &WorkerId) -> io::Result<(
     }
 }
 
-fn record_pids(store: &Path, sessions: &HashMap<String, Session>, pid: u32) {
+fn record_pids(store: &Path, sessions: &HashMap<SessionId, Session>, pid: u32) {
     for session in sessions.values().filter(|session| session.verified) {
         AgentPidFile::new(store, &session.target.worker).write(pid);
     }
@@ -109,7 +109,7 @@ impl OpencodeHost {
         self.mark_exited();
     }
 
-    pub(super) fn drop_session(&self, session_id: &str) {
+    pub(super) fn drop_session(&self, session_id: &SessionId) {
         let removed = self.sessions().remove(session_id);
         if let Some(mut session) = removed {
             record_usage(session_id, &session.target, None, &session.usage.take());
@@ -117,10 +117,10 @@ impl OpencodeHost {
     }
 
     pub(super) fn forget_locally(&self, id: &WorkerId, session_id: &SessionId) {
-        let events = self.worker(id.as_str(), &session_id.0).events;
+        let events = self.worker(id.as_str(), session_id).events;
         push_event(&events, WorkerEvent::Closed);
-        self.apply_events(id.as_str(), &session_id.0);
-        self.drop_session(&session_id.0);
+        self.apply_events(id.as_str(), session_id);
+        self.drop_session(session_id);
         warn(format!(
             "worker {id}: server session not deleted ({session_id}); the opencode server did not restart"
         ));

@@ -2,13 +2,13 @@ use crate::chat::memory::usage_path;
 use crate::ledger;
 use crate::warn::warn_if_err;
 use ralph_core::chat_memory::CallSite;
-use ralph_core::worker::{opencode_usage_record, OpencodeModelUsage};
+use ralph_core::worker::{opencode_usage_record, OpencodeModelUsage, SessionId};
 use std::io;
 use std::path::Path;
 
 pub struct OpencodeTurn<'a> {
     pub worker: &'a str,
-    pub session_id: &'a str,
+    pub session_id: &'a SessionId,
     pub store: Option<&'a Path>,
     pub turn_id: Option<u64>,
 }
@@ -68,7 +68,7 @@ mod tests {
         usage.observe(decode_opencode_usage(&parse_event(line).unwrap()).unwrap());
         let turn = OpencodeTurn {
             worker: "w1",
-            session_id: "ses_a",
+            session_id: &SessionId::new("ses_a"),
             store: Some(dir.path()),
             turn_id: Some(3),
         };
@@ -94,7 +94,7 @@ mod tests {
         usage.observe(decode_opencode_usage(&parse_event(line).unwrap()).unwrap());
         let turn = OpencodeTurn {
             worker: "w1",
-            session_id: "ses_a",
+            session_id: &SessionId::new("ses_a"),
             store: Some(dir.path()),
             turn_id: None,
         };
@@ -113,7 +113,7 @@ mod tests {
         usage.observe(decode_opencode_usage(&parse_event(line).unwrap()).unwrap());
         let turn = OpencodeTurn {
             worker: "verify",
-            session_id: "ses_a",
+            session_id: &SessionId::new("ses_a"),
             store: None,
             turn_id: None,
         };

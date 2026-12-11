@@ -1,34 +1,40 @@
-use super::post_prompt;
 use crate::transport::http::HttpSse;
 use crate::warn::warn;
 use crate::worker_events::{push_event, Events};
 use ralph_core::worker::{
     answer_decision, capabilities, decide, describe, parse_interrupted, permission_reply_body,
     permission_reply_path, session_missing, Capabilities, HarnessId, HeadlessWorker,
-    PermissionAsked, WorkerCommand, WorkerEvent,
+    PermissionAsked, SessionId, WorkerCommand, WorkerEvent,
 };
+use serde_json::json;
 use std::sync::PoisonError;
 
 pub(super) struct OpencodeSession {
     pub(super) id: String,
-    pub(super) session_id: String,
+    pub(super) session_id: SessionId,
     pub(super) api: Option<HttpSse>,
     pub(super) pending: Vec<PermissionAsked>,
     pub(super) caps: Capabilities,
     pub(super) events: Events,
 }
 
+pub(super) fn post_prompt(api: &HttpSse, session_id: &SessionId, text: &str) -> Result<(), String> {
+    let body = json!({ "text": text }).to_string();
+    api.post_retrying(&format!("/api/session/{session_id}/prompt"), &body)
+        .map(|_| ())
+}
+
 impl OpencodeSession {
     pub(super) fn new(
         id: &str,
-        session_id: &str,
+        session_id: &SessionId,
         api: Option<HttpSse>,
         pending: Vec<PermissionAsked>,
         events: Events,
     ) -> Self {
         Self {
             id: id.to_string(),
-            session_id: session_id.to_string(),
+            session_id: session_id.clone(),
             api,
             pending,
             caps: capabilities(HarnessId::Opencode),

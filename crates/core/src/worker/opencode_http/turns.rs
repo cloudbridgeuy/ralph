@@ -1,6 +1,6 @@
 use super::{
-    opencode_blocked_content, turn_stop, ApiData, PermissionAsked, SessionUpdate, TurnEnd,
-    TurnResult,
+    opencode_blocked_content, turn_stop, ApiData, PermissionAsked, SessionId, SessionUpdate,
+    TurnEnd, TurnResult,
 };
 use crate::worker::{turn_outcome, BlockedContent, TurnOutcome, REPORT_REMINDER};
 use serde::Deserialize;
@@ -9,18 +9,18 @@ use std::collections::{HashMap, VecDeque};
 pub const TRANSIENT_RETRIES: u32 = 2;
 pub const SERVER_STOPPED: &str = "the opencode server stopped during the turn";
 
-pub fn running_sessions(body: &str) -> Option<Vec<String>> {
+pub fn running_sessions(body: &str) -> Option<Vec<SessionId>> {
     #[derive(Deserialize)]
     struct Activity {
         #[serde(rename = "type")]
         kind: String,
     }
     let active: ApiData<HashMap<String, Activity>> = serde_json::from_str(body).ok()?;
-    let mut running: Vec<String> = active
+    let mut running: Vec<SessionId> = active
         .data
         .into_iter()
         .filter(|(_, activity)| activity.kind == "running")
-        .map(|(id, _)| id)
+        .map(|(id, _)| SessionId::new(id))
         .collect();
     running.sort();
     Some(running)
@@ -247,7 +247,7 @@ mod tests {
     fn running_sessions_reads_the_active_sample() {
         assert_eq!(
             running_sessions(r#"{"data":{"ses_ebb06fb5dffePK4O3B4WCKFy5g":{"type":"running"}}}"#),
-            Some(vec!["ses_ebb06fb5dffePK4O3B4WCKFy5g".to_string()])
+            Some(vec![SessionId::new("ses_ebb06fb5dffePK4O3B4WCKFy5g")])
         );
         assert_eq!(running_sessions(r#"{"data":{}}"#), Some(Vec::new()));
         assert_eq!(

@@ -174,7 +174,7 @@ fn opencode_workers_are_busy_while_their_session_is_active() {
             ReportKind::parse("done").unwrap(),
         ),
     ]);
-    let active = HashSet::from(["ses_ralphbusy".to_string(), "ses_ralphredo".to_string()]);
+    let active = HashSet::from(["ses_ralphbusy", "ses_ralphredo"].map(SessionId::new));
     let states = |active| -> Vec<String> {
         worker_states(&workers, &seen, &HashSet::new(), active, &HashSet::new())
             .into_iter()
@@ -231,7 +231,7 @@ fn a_sent_message_drops_a_report_status_but_keeps_other_statuses() {
     let sent: HashSet<String> = ["redone", "checked", "ask", "busy"]
         .map(String::from)
         .into();
-    let active = HashSet::from(["ses_ralphbusy".to_string()]);
+    let active = HashSet::from([SessionId::new("ses_ralphbusy")]);
     let states: Vec<String> = worker_states(&workers, &seen, &sent, Some(&active), &HashSet::new())
         .into_iter()
         .map(|worker| worker.state.to_string())

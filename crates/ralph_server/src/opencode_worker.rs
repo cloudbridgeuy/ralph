@@ -22,12 +22,11 @@ use ralph_core::worker::{
     session_update, spawn_failure, stale_server_group, start_failure, turn_end_activity,
     turn_result, ActivityState, ApiData, Effect, HandoffFiles, HeadlessState, HeadlessWorker,
     OpencodeModelUsage, OpencodeRecord, OpencodeTurnUsage, PermissionAsked, RecordFate,
-    ServerEvent, ServerLink, ServerRecord, ServerRecordFacts, SessionMessage, SessionSnapshot,
-    SessionUpdate, TurnFacts, TurnState, WorkerEvent, WorkerMarkers, OPENCODE_INTERRUPT_RESULT_DIR,
-    OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY, RECORD_UNREADABLE,
-    SILENCE_TIMEOUT,
+    ServerEvent, ServerLink, ServerRecord, ServerRecordFacts, SessionId, SessionMessage,
+    SessionSnapshot, SessionUpdate, TurnFacts, TurnState, WorkerEvent, WorkerMarkers,
+    OPENCODE_INTERRUPT_RESULT_DIR, OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY,
+    RECORD_UNREADABLE, SILENCE_TIMEOUT,
 };
-use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -49,7 +48,7 @@ mod verify;
 pub(crate) use marks::{drop_orphan_owner, owner_record_step};
 use marks::{mark_orphans, ServerEnd};
 pub(crate) use requests::entry_ids;
-use session::OpencodeSession;
+use session::{post_prompt, OpencodeSession};
 pub(crate) use verify::verify;
 
 const HEALTH_PATH: &str = "/api/info";
@@ -188,7 +187,7 @@ fn write_record(path: &Path, record: &ServerRecord) -> Result<(), String> {
         .map_err(|e| format!("could not write the opencode server record: {e}"))
 }
 
-pub fn running_opencode_sessions() -> Option<HashSet<String>> {
+pub fn running_opencode_sessions() -> Option<HashSet<SessionId>> {
     let pid = std::process::id();
     let path = opencode_server_record_path(&std::env::temp_dir(), pid);
     let record = ServerRecord::parse(&fs::read_to_string(&path).ok()?)?;
@@ -321,7 +320,7 @@ struct Session {
 }
 
 fn record_usage(
-    session_id: &str,
+    session_id: &SessionId,
     target: &Target,
     turn_id: Option<u64>,
     rows: &[OpencodeModelUsage],
@@ -355,7 +354,7 @@ fn read_lines(reader: impl Read, feed: &Sender<Feed>) {
     feed.send(Feed::Ended).ok();
 }
 
-fn load_sessions(store: &Path, snapshots: bool) -> HashMap<String, Session> {
+fn load_sessions(store: &Path, snapshots: bool) -> HashMap<SessionId, Session> {
     let ids: Vec<String> = fs::read_dir(store.join(OPENCODE_SESSION_DIR))
         .map(|entries| {
             entries
@@ -405,7 +404,7 @@ pub struct OpencodeHost {
     store_dir: PathBuf,
     server: Mutex<Option<Server>>,
     link: Mutex<ServerLink>,
-    sessions: Mutex<HashMap<String, Session>>,
+    sessions: Mutex<HashMap<SessionId, Session>>,
     closed: AtomicBool,
 }
 
@@ -431,7 +430,7 @@ impl OpencodeHost {
         self.server.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn sessions(&self) -> MutexGuard<'_, HashMap<String, Session>> {
+    fn sessions(&self) -> MutexGuard<'_, HashMap<SessionId, Session>> {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -493,7 +492,7 @@ impl OpencodeHost {
     }
 
     fn lose_sessions(&self) {
-        let lost: Vec<(String, Target, Vec<Effect>, Vec<OpencodeModelUsage>)> = self
+        let lost: Vec<(SessionId, Target, Vec<Effect>, Vec<OpencodeModelUsage>)> = self
             .sessions()
             .iter_mut()
             .map(|(id, session)| {
@@ -511,7 +510,7 @@ impl OpencodeHost {
         }
     }
 
-    fn apply(&self, session_id: &str, update: SessionUpdate) {
+    fn apply(&self, session_id: &SessionId, update: SessionUpdate) {
         let ended = matches!(update, SessionUpdate::TurnEnded(_));
         let planned = {
             let mut sessions = self.sessions();
@@ -535,7 +534,7 @@ impl OpencodeHost {
         }
     }
 
-    fn worker(&self, id: &str, session_id: &str) -> OpencodeSession {
+    fn worker(&self, id: &str, session_id: &SessionId) -> OpencodeSession {
         let (pending, events) = self
             .sessions()
             .get(session_id)
@@ -549,7 +548,7 @@ impl OpencodeHost {
         OpencodeSession::new(id, session_id, self.api(), pending, events)
     }
 
-    fn apply_events(&self, id: &str, session_id: &str) -> Vec<WorkerEvent> {
+    fn apply_events(&self, id: &str, session_id: &SessionId) -> Vec<WorkerEvent> {
         let events = self.worker(id, session_id).poll();
         if let Some(session) = self.sessions().get_mut(session_id) {
             for event in &events {
@@ -563,7 +562,7 @@ impl OpencodeHost {
         events
     }
 
-    fn run(&self, session_id: &str, target: &Target, effects: Vec<Effect>) -> Option<u64> {
+    fn run(&self, session_id: &SessionId, target: &Target, effects: Vec<Effect>) -> Option<u64> {
         let markers = &target.markers;
         let mut turn_id = None;
         let worker = self.worker(&target.worker, session_id);
@@ -602,14 +601,14 @@ impl OpencodeHost {
             return;
         };
         if let Some(spend) = decode_opencode_usage(event) {
-            if let Some(session) = self.sessions().get_mut(session_id) {
+            if let Some(session) = self.sessions().get_mut(&session_id) {
                 session.usage.observe(spend);
             }
         }
         let update = session_update(event);
         let heartbeat = self
             .sessions()
-            .get(session_id)
+            .get(&session_id)
             .map(|session| Arc::clone(&session.heartbeat));
         if let Some(heartbeat) = heartbeat {
             match &update {
@@ -624,17 +623,17 @@ impl OpencodeHost {
             }
         }
         if let Some(update) = update {
-            self.apply(session_id, update);
+            self.apply(&session_id, update);
         }
     }
 
     fn snapshot_of(
         api: &HttpSse,
-        session_id: &str,
+        session_id: &SessionId,
         state: &TurnState,
-        running: &[String],
+        running: &[SessionId],
     ) -> Result<SessionSnapshot, String> {
-        let active = running.iter().any(|id| id == session_id);
+        let active = running.contains(session_id);
         let pending: ApiData<Vec<PermissionAsked>> =
             serde_json::from_str(&api.get(&format!("/api/session/{session_id}/permission"))?)
                 .map_err(|e| e.to_string())?;
@@ -665,7 +664,7 @@ impl OpencodeHost {
             return;
         };
         self.verify_resumed(&api);
-        let known: Vec<(String, TurnState)> = self
+        let known: Vec<(SessionId, TurnState)> = self
             .sessions()
             .iter()
             .filter(|(_, session)| session.verified)
@@ -686,7 +685,7 @@ impl OpencodeHost {
     }
 
     fn verify_resumed(&self, api: &HttpSse) {
-        let pending: Vec<(String, Target)> = self
+        let pending: Vec<(SessionId, Target)> = self
             .sessions()
             .iter()
             .filter(|(_, session)| !session.verified)
@@ -841,12 +840,6 @@ impl OpencodeHost {
     }
 }
 
-fn post_prompt(api: &HttpSse, session_id: &str, text: &str) -> Result<(), String> {
-    let body = json!({ "text": text }).to_string();
-    api.post_retrying(&format!("/api/session/{session_id}/prompt"), &body)
-        .map(|_| ())
-}
-
 fn post_problem(target: &Target, problem: &str) {
     let at = chrono::Utc::now();
     let report =
@@ -889,7 +882,7 @@ mod tests {
 
     fn record(session_id: &str, inbox: &str) -> String {
         OpencodeRecord {
-            session_id: session_id.to_string(),
+            session_id: SessionId::new(session_id),
             cwd: PathBuf::from("/w"),
             model: "github-copilot/claude-haiku-4.5".to_string(),
             inbox: PathBuf::from(inbox),
@@ -926,7 +919,7 @@ mod tests {
         fs::write(dir.join(".tmp"), record("ses_tmp", "/inbox")).unwrap();
         let sessions = load_sessions(store.path(), true);
         assert_eq!(sessions.len(), 1);
-        let session = &sessions["ses_one"];
+        let session = &sessions[&SessionId::new("ses_one")];
         assert_eq!(session.target.worker, "GUZ-1");
         assert_eq!(session.target.inbox, PathBuf::from("/inbox"));
         assert_eq!(
@@ -943,7 +936,7 @@ mod tests {
         );
         assert_eq!(session.turn, TurnState::default());
         let off = load_sessions(store.path(), false);
-        assert_eq!(off["ses_one"].target.site, None);
+        assert_eq!(off[&SessionId::new("ses_one")].target.site, None);
     }
 
     #[test]

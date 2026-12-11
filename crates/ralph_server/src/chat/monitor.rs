@@ -29,7 +29,7 @@ use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
     marker_state, posted_step, rearm, reduce, restore_notice, sent_path, waiting_path, AlertPost,
     ChildState, ExitMark, ExitView, HarnessId, MarkWrite, Notice, NoticeSender, ObservedAlert,
-    Report, ReportKind, WorkerId, READY_DIR,
+    Report, ReportKind, SessionId, WorkerId, READY_DIR,
 };
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, NUDGE_TEXT,
@@ -81,7 +81,7 @@ pub struct Monitor {
     pub store_dir: PathBuf,
     pub status: Mutex<Status>,
     pub seen: Mutex<HashMap<WorkerId, ReportKind>>,
-    pub active: Mutex<Option<HashSet<String>>>,
+    pub active: Mutex<Option<HashSet<SessionId>>>,
     pub recent_history_tokens: usize,
     pub worker_check_secs: Option<u64>,
     pub worker_quiet_secs: u64,

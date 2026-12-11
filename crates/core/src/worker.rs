@@ -471,8 +471,8 @@ pub fn opencode_config(model: &str, exe: &Path, mcp_args: &[String], attachments
     })
 }
 
-pub fn opencode_session_id(id: &str) -> String {
-    format!("ses_ralph{id}")
+pub fn opencode_session_id(id: &str) -> SessionId {
+    SessionId::new(format!("ses_ralph{id}"))
 }
 
 pub fn exclude_lines(harness: HarnessId, repo: &Path, worktree_dir: &Path) -> Vec<String> {

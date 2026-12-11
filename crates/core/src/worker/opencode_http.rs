@@ -26,8 +26,11 @@ pub struct ServerEvent {
 }
 
 impl ServerEvent {
-    pub fn session_id(&self) -> Option<&str> {
-        self.data.get("sessionID").and_then(Value::as_str)
+    pub fn session_id(&self) -> Option<SessionId> {
+        self.data
+            .get("sessionID")
+            .and_then(Value::as_str)
+            .map(SessionId::new)
     }
 }
 
@@ -55,7 +58,7 @@ pub fn turn_stop(end: &TurnEnd) -> Result<&str, &str> {
 pub struct PermissionAsked {
     pub id: String,
     #[serde(rename = "sessionID")]
-    pub session_id: String,
+    pub session_id: SessionId,
     pub action: String,
     #[serde(default)]
     pub resources: Vec<String>,
@@ -290,12 +293,23 @@ pub fn turn_result(newest_first: &[SessionMessage], active: bool) -> Option<Turn
     Some(TurnResult { end, text })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct SessionId(String);
 
 impl SessionId {
-    pub fn new(id: String) -> Self {
-        Self(id)
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for SessionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -353,7 +367,7 @@ impl fmt::Display for OpencodeModel {
 
 pub fn create_session_body(session: &SessionId, directory: &Path, model: &OpencodeModel) -> Value {
     json!({
-        "id": session.0,
+        "id": session,
         "location": { "directory": directory.to_string_lossy() },
         "model": { "id": model.id, "providerID": model.provider },
         "permissions": session_permissions(),
@@ -444,10 +458,10 @@ mod tests {
 
     #[test]
     fn session_id_routes_events_without_location() {
-        assert_eq!(event(STARTED).session_id(), Some(SESSION));
+        assert_eq!(event(STARTED).session_id(), Some(SessionId::new(SESSION)));
         assert_eq!(
             event(FAILED_AUTH_2023).session_id(),
-            Some("ses_ebea95bf2ffel2McK50uE4e7nB")
+            Some(SessionId::new("ses_ebea95bf2ffel2McK50uE4e7nB"))
         );
         let other = event(r#"{"id":"evt_s","type":"server.connected","data":{}}"#);
         assert_eq!(other.session_id(), None);
@@ -496,7 +510,7 @@ mod tests {
     fn session_update_maps_permission_events() {
         let asked = asked();
         assert_eq!(asked.id, PERMISSION_ID);
-        assert_eq!(asked.session_id, SESSION);
+        assert_eq!(asked.session_id.as_str(), SESSION);
         assert_eq!(asked.action, "shell");
         assert_eq!(asked.resources, vec!["touch made581.txt"]);
         assert_eq!(asked.save, vec!["touch *"]);
@@ -693,7 +707,7 @@ mod tests {
 
     #[test]
     fn create_session_body_splits_model_on_first_slash() {
-        let session = SessionId::new("ses_x".to_string());
+        let session = SessionId::new("ses_x");
         let model: OpencodeModel = "openai/gpt-6.1-sol".parse().unwrap();
         assert_eq!(
             create_session_body(&session, Path::new("/tmp/oc580/w"), &model),

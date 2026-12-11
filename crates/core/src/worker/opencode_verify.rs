@@ -20,7 +20,7 @@ pub const OPENCODE_REQUIRED_CHECKS: &[&str] = &[
 pub fn delete_result(
     limit: Option<CheckResult>,
     deleted: Result<(), String>,
-    id: &str,
+    id: &SessionId,
 ) -> CheckResult {
     match (limit, deleted) {
         (Some(failure), _) => failure,
@@ -72,11 +72,12 @@ impl Default for OpencodeFold {
 
 pub fn fold_opencode_event(
     fold: &mut OpencodeFold,
-    session_id: &str,
+    session_id: &SessionId,
     line: &str,
     plan: OpencodePlan,
 ) -> Vec<OpencodeAction> {
-    let Some(event) = parse_event(line).filter(|event| event.session_id() == Some(session_id))
+    let Some(event) =
+        parse_event(line).filter(|event| event.session_id().as_ref() == Some(session_id))
     else {
         return Vec::new();
     };
@@ -167,14 +168,14 @@ pub fn reply_count(messages_body: &str) -> usize {
         .map_or(0, |result| usize::from(!result.text.is_empty()))
 }
 
-fn session_reply_id(body: &str) -> Option<String> {
+fn session_reply_id(body: &str) -> Option<SessionId> {
     let reply: Value = serde_json::from_str(body).ok()?;
     let id = reply.get("id").or_else(|| reply.get("data")?.get("id"))?;
-    id.as_str().map(str::to_string)
+    id.as_str().map(SessionId::new)
 }
 
-pub fn session_check(name: &'static str, body: &str, id: &str) -> CheckResult {
-    if session_reply_id(body).as_deref() == Some(id) {
+pub fn session_check(name: &'static str, body: &str, id: &SessionId) -> CheckResult {
+    if session_reply_id(body).as_ref() == Some(id) {
         CheckResult::pass(name, format!("the server answered with session {id}"))
     } else {
         CheckResult::fail(
@@ -225,6 +226,10 @@ mod tests {
 
     const SESSION: &str = "ses_ralphverify";
 
+    fn session() -> SessionId {
+        SessionId::new(SESSION)
+    }
+
     fn event(kind: &str, data: Value) -> String {
         format!("data: {}", json!({"id":"evt_1","type":kind,"data":data}))
     }
@@ -247,7 +252,7 @@ mod tests {
     fn feed(fold: &mut OpencodeFold, plan: OpencodePlan, lines: &[String]) -> Vec<OpencodeAction> {
         lines
             .iter()
-            .flat_map(|line| fold_opencode_event(fold, SESSION, line, plan))
+            .flat_map(|line| fold_opencode_event(fold, &session(), line, plan))
             .collect()
     }
 
@@ -269,7 +274,7 @@ mod tests {
     #[test]
     fn an_html_body_that_mentions_the_id_does_not_pass_the_session_check() {
         let body = format!("<html><body>not found: {SESSION}</body></html>");
-        let check = session_check("session/create", &body, SESSION);
+        let check = session_check("session/create", &body, &session());
         assert_eq!(check.verdict, Verdict::Fail, "{}", check.detail);
     }
 
@@ -279,7 +284,7 @@ mod tests {
             json!({"id": SESSION}),
             json!({"data": {"id": SESSION, "title": "x"}}),
         ] {
-            let check = session_check("session/create", &body.to_string(), SESSION);
+            let check = session_check("session/create", &body.to_string(), &session());
             assert_eq!(check.verdict, Verdict::Pass, "{}", check.detail);
         }
     }
@@ -292,7 +297,7 @@ mod tests {
             json!({"title": SESSION}),
             json!({"data": {"id": 7}}),
         ] {
-            let check = session_check("session/create", &body.to_string(), SESSION);
+            let check = session_check("session/create", &body.to_string(), &session());
             assert_eq!(check.verdict, Verdict::Fail, "{body}");
         }
     }
@@ -370,10 +375,9 @@ mod tests {
             .unwrap();
         assert_eq!(rules[last]["effect"], "ask");
         assert!(rules.iter().position(|rule| rule["action"] == "*").unwrap() < last);
-        let session = SessionId::new(SESSION.to_string());
         let model: OpencodeModel = "a/b".parse().unwrap();
-        let ask = verify_session_body(&session, Path::new("/tmp/w"), &model, true);
-        let plain = verify_session_body(&session, Path::new("/tmp/w"), &model, false);
+        let ask = verify_session_body(&session(), Path::new("/tmp/w"), &model, true);
+        let plain = verify_session_body(&session(), Path::new("/tmp/w"), &model, false);
         assert_eq!(ask["permissions"], verify_session_permissions());
         assert_ne!(plain["permissions"], ask["permissions"]);
         assert_eq!(ask["id"], SESSION);
@@ -382,20 +386,20 @@ mod tests {
     #[test]
     fn delete_result_is_a_limit_failure_after_the_deadline_but_the_delete_still_runs() {
         let limit = limit_failure("session/delete", Duration::ZERO, Duration::from_secs(60));
-        let result = delete_result(limit, Ok(()), SESSION);
+        let result = delete_result(limit, Ok(()), &session());
         assert_eq!(result.name, "session/delete");
         assert!(result.verdict == Verdict::Fail, "{result:?}");
     }
 
     #[test]
     fn delete_result_passes_within_the_budget() {
-        let result = delete_result(None, Ok(()), SESSION);
+        let result = delete_result(None, Ok(()), &session());
         assert!(result.verdict == Verdict::Pass, "{result:?}");
     }
 
     #[test]
     fn delete_result_fails_when_the_delete_fails_within_the_budget() {
-        let result = delete_result(None, Err("boom".to_string()), SESSION);
+        let result = delete_result(None, Err("boom".to_string()), &session());
         assert!(result.verdict == Verdict::Fail, "{result:?}");
     }
 }
