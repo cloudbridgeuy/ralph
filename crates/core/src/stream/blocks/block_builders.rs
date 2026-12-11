@@ -4,8 +4,8 @@ use super::output_block::{
     GrepInvocationBuilder, OutputBlock, TodoItem, ToolInvocationVariant, ToolResultVariant,
 };
 use super::types::{GrepParams, VerboseToolsConfig, WriteSnapshot};
-use super::utils::extract_key_argument;
-use crate::stream::ToolInvocation;
+use super::utils::extract_key_argument_for_tool;
+use crate::stream::{BuiltinTool, ToolInvocation, ToolName};
 
 pub fn input_str<'a>(invocation: Option<&'a ToolInvocation>, key: &str) -> Option<&'a str> {
     invocation?.input.get(key)?.as_str()
@@ -23,35 +23,39 @@ pub fn build_tool_invocation_block(
     invocation: &ToolInvocation,
     verbose: &VerboseToolsConfig,
 ) -> OutputBlock {
-    let name = invocation.name.as_str();
     let input = Some(invocation);
-    let variant = match name {
-        "Bash" => ToolInvocationVariant::Bash {
+    let variant = match &invocation.name {
+        ToolName::Builtin(BuiltinTool::Bash) => ToolInvocationVariant::Bash {
             command: input_str(input, "command").unwrap_or("").to_string(),
             description: input_str(input, "description").map(String::from),
         },
-        "mcp__mcptools__execute" => ToolInvocationVariant::Script {
+        name if name.is_mcp("mcptools", "execute") => ToolInvocationVariant::Script {
             code: input_str(input, "code").unwrap_or("").to_string(),
             allow_writes: input_flag(invocation, "allowWrites"),
             allow_spend: input_flag(invocation, "allowSpend"),
             timeout_secs: invocation.input.get("timeoutSecs").and_then(|v| v.as_u64()),
         },
-        "Grep" | "Read" | "Glob" | "TodoWrite" if !verbose.is_verbose(name) => {
-            default_invocation(invocation)
+        ToolName::Builtin(
+            tool @ (BuiltinTool::Grep
+            | BuiltinTool::Read
+            | BuiltinTool::Glob
+            | BuiltinTool::TodoWrite),
+        ) if !verbose.is_verbose(tool.as_str()) => default_invocation(invocation),
+        ToolName::Builtin(BuiltinTool::Grep) => {
+            grep_invocation(&GrepParams::from_invocation_input(&invocation.input))
         }
-        "Grep" => grep_invocation(&GrepParams::from_invocation_input(&invocation.input)),
-        "Read" => ToolInvocationVariant::Read {
+        ToolName::Builtin(BuiltinTool::Read) => ToolInvocationVariant::Read {
             file_path: input_str(input, "file_path")
                 .unwrap_or("(unknown file)")
                 .to_string(),
             offset: invocation.input.get("offset").and_then(|v| v.as_u64()),
             limit: invocation.input.get("limit").and_then(|v| v.as_u64()),
         },
-        "Glob" => ToolInvocationVariant::Glob {
+        ToolName::Builtin(BuiltinTool::Glob) => ToolInvocationVariant::Glob {
             pattern: input_str(input, "pattern").unwrap_or("*").to_string(),
             path: input_str(input, "path").map(String::from),
         },
-        "TodoWrite" => ToolInvocationVariant::TodoWrite {
+        ToolName::Builtin(BuiltinTool::TodoWrite) => ToolInvocationVariant::TodoWrite {
             todos: invocation
                 .input
                 .get("todos")
@@ -61,11 +65,11 @@ pub fn build_tool_invocation_block(
         },
         _ => default_invocation(invocation),
     };
-    OutputBlock::tool_invocation(name, variant)
+    OutputBlock::tool_invocation(invocation.name.as_wire_name(), variant)
 }
 
 fn default_invocation(invocation: &ToolInvocation) -> ToolInvocationVariant {
-    if invocation.name == "mcp__mcptools__find_tools" {
+    if invocation.name.is_mcp("mcptools", "find_tools") {
         return ToolInvocationVariant::Default {
             key_argument: call_key(&invocation.input),
             is_path: false,
@@ -77,7 +81,7 @@ fn default_invocation(invocation: &ToolInvocation) -> ToolInvocationVariant {
             is_path: false,
         };
     }
-    let key_arg = extract_key_argument(&invocation.name, &invocation.input);
+    let key_arg = extract_key_argument_for_tool(&invocation.name, &invocation.input);
     ToolInvocationVariant::Default {
         is_path: key_arg.as_ref().is_some_and(|a| a.is_path),
         key_argument: key_arg.map(|a| a.value),

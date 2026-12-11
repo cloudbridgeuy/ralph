@@ -61,8 +61,8 @@ fn finished(session_id: Option<&str>, model: Option<&str>) -> StreamingSubproces
         stderr: String::new(),
         stream_result: StreamProcessorResult {
             metadata: IterationMetadata {
-                session_id: session_id.map(str::to_string),
-                model: model.map(str::to_string),
+                session_id: session_id.and_then(ralph_core::stream::SessionId::parse),
+                model: model.and_then(ralph_core::stream::ModelName::parse),
             },
             ..Default::default()
         },
@@ -151,8 +151,8 @@ fn an_interrupted_or_timed_out_turn_records_its_partial_usage() {
 
 fn previous() -> IterationMetadata {
     IterationMetadata {
-        session_id: Some("old".to_string()),
-        model: Some("old-model".to_string()),
+        session_id: ralph_core::stream::SessionId::parse("old"),
+        model: ralph_core::stream::ModelName::parse("old-model"),
     }
 }
 
@@ -167,15 +167,15 @@ fn timeout(partial: StreamingSubprocessResult) -> SubprocessError {
 fn turn_metadata_reads_a_finished_turn() {
     let result = Ok(finished(Some("s1"), Some("m1")));
     let meta = turn_metadata(&result);
-    assert_eq!(meta.session_id.as_deref(), Some("s1"));
-    assert_eq!(meta.model.as_deref(), Some("m1"));
+    assert_eq!(meta.session_id, ralph_core::stream::SessionId::parse("s1"));
+    assert_eq!(meta.model, ralph_core::stream::ModelName::parse("m1"));
 }
 
 #[test]
 fn turn_metadata_reads_a_timeout_partial() {
     let result = Err(timeout(finished(Some("s2"), None)));
     let meta = turn_metadata(&result);
-    assert_eq!(meta.session_id.as_deref(), Some("s2"));
+    assert_eq!(meta.session_id, ralph_core::stream::SessionId::parse("s2"));
     assert_eq!(meta.model, None);
 }
 
@@ -184,7 +184,10 @@ fn turn_metadata_reads_an_interrupted_partial() {
     let result = Err(SubprocessError::Interrupted {
         partial_result: Box::new(finished(Some("s3"), None)),
     });
-    assert_eq!(turn_metadata(&result).session_id.as_deref(), Some("s3"));
+    assert_eq!(
+        turn_metadata(&result).session_id,
+        ralph_core::stream::SessionId::parse("s3")
+    );
 }
 
 #[test]
@@ -205,15 +208,24 @@ fn launched_stale_turn_clears_previous_identity() {
 fn reused_failed_turn_keeps_previous_identity() {
     let result = Err(SubprocessError::Stale);
     let carried = carry_metadata(&previous(), false, &turn_metadata(&result));
-    assert_eq!(carried.session_id.as_deref(), Some("old"));
-    assert_eq!(carried.model.as_deref(), Some("old-model"));
+    assert_eq!(
+        carried.session_id,
+        ralph_core::stream::SessionId::parse("old")
+    );
+    assert_eq!(
+        carried.model,
+        ralph_core::stream::ModelName::parse("old-model")
+    );
 }
 
 #[test]
 fn launched_timeout_takes_partial_session_id() {
     let result = Err(timeout(finished(Some("new"), None)));
     let carried = carry_metadata(&previous(), true, &turn_metadata(&result));
-    assert_eq!(carried.session_id.as_deref(), Some("new"));
+    assert_eq!(
+        carried.session_id,
+        ralph_core::stream::SessionId::parse("new")
+    );
     assert_eq!(carried.model, None);
 }
 
@@ -400,7 +412,8 @@ fn after_a_deny(result: &StreamingSubprocessResult) -> Result<Reply, NoReply> {
 fn a_denied_turn_with_no_text_is_not_a_failure() {
     for stop_reason in ["end_turn", "cancelled", "refusal"] {
         let mut result = finished(None, None);
-        result.stream_result.costs.terminal_reason = Some(stop_reason.to_string());
+        result.stream_result.costs.terminal_reason =
+            Some(ralph_core::stream::TerminalReason::parse(stop_reason));
         assert!(
             matches!(after_a_deny(&result), Ok(Reply::Denied(_))),
             "{stop_reason}"
@@ -445,7 +458,8 @@ fn a_deny_does_not_hide_a_failed_exit_or_full_context() {
         Err("chat turn failed (exit 7)".to_string())
     );
     let mut full = finished(None, None);
-    full.stream_result.costs.terminal_reason = Some("blocking_limit".to_string());
+    full.stream_result.costs.terminal_reason =
+        Some(ralph_core::stream::TerminalReason::BlockingLimit);
     assert_eq!(after_a_deny(&full), Err(NoReply::ContextFull));
 }
 
@@ -469,7 +483,8 @@ fn a_denied_turn_restores_no_draft() {
 fn replying(exit_code: i32, terminal_reason: Option<&str>) -> StreamingSubprocessResult {
     let mut result = finished(None, None);
     result.exit_code = exit_code;
-    result.stream_result.costs.terminal_reason = terminal_reason.map(str::to_string);
+    result.stream_result.costs.terminal_reason =
+        terminal_reason.map(ralph_core::stream::TerminalReason::parse);
     result.stream_result.output_blocks = vec![OutputBlock::text(ParsedChunk {
         chunk_type: ChunkType::Prose,
         content: "hello".to_string(),

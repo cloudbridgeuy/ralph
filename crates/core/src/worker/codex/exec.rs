@@ -28,7 +28,9 @@ impl ExecStream {
         };
         match event["type"].as_str() {
             Some("thread.started") => {
-                self.result.metadata.session_id = event["thread_id"].as_str().map(str::to_owned);
+                self.result.metadata.session_id = event["thread_id"]
+                    .as_str()
+                    .and_then(crate::stream::SessionId::parse);
             }
             Some("item.completed") if event["item"]["type"] == "agent_message" => {
                 self.text = event["item"]["text"].as_str().map(str::to_owned);
@@ -104,7 +106,10 @@ mod tests {
         ]);
         assert!(error.is_none());
         assert_eq!(result.chunks[0].content, "last");
-        assert_eq!(result.metadata.session_id.as_deref(), Some("thread"));
+        assert_eq!(
+            result.metadata.session_id,
+            crate::stream::SessionId::parse("thread")
+        );
         let usage = result.costs.usage.unwrap();
         assert_eq!(
             (

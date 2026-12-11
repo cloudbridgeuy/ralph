@@ -6,8 +6,8 @@ fn test_parse_stream_line_system_event() {
         r#"{"type":"system","subtype":"init","session_id":"abc-123","model":"claude-opus-4-5"}"#;
     match parse_stream_line(line) {
         ParsedLine::Event(StreamEvent::System(sys)) => {
-            assert_eq!(sys.session_id, Some("abc-123".to_string()));
-            assert_eq!(sys.model, Some("claude-opus-4-5".to_string()));
+            assert_eq!(sys.session_id, SessionId::parse("abc-123"));
+            assert_eq!(sys.model, ModelName::parse("claude-opus-4-5"));
         }
         other => panic!("Expected System event, got {:?}", other),
     }
@@ -86,7 +86,7 @@ fn test_parse_stream_line_with_whitespace() {
     let line = r#"  {"type":"system","session_id":"abc"}  "#;
     match parse_stream_line(line) {
         ParsedLine::Event(StreamEvent::System(sys)) => {
-            assert_eq!(sys.session_id, Some("abc".to_string()));
+            assert_eq!(sys.session_id, SessionId::parse("abc"));
         }
         other => panic!("Expected System event, got {:?}", other),
     }
@@ -242,7 +242,7 @@ fn test_parse_stream_line_user_event() {
             assert_eq!(usr.message.content.len(), 1);
             assert_eq!(
                 usr.message.content[0].tool_use_id,
-                Some("toolu_123".to_string())
+                ToolCallId::parse("toolu_123")
             );
         }
         other => panic!("Expected User event, got {:?}", other),
@@ -267,7 +267,7 @@ fn test_parse_real_claude_output_simulation() {
     // Verify the sequence
     match &events[0] {
         StreamEvent::System(sys) => {
-            assert_eq!(sys.session_id, Some("f5b6aaac-4316-454a".to_string()));
+            assert_eq!(sys.session_id, SessionId::parse("f5b6aaac-4316-454a"));
         }
         _ => panic!("Expected System"),
     }

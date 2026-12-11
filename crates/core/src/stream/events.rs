@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+use super::types::{
+    deserialize_opt_id, MessageId, ModelName, ResultSubtype, SessionId, StopReason, SystemSubtype,
+    TerminalReason, ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResultBody,
+};
+
 /// A stream event from Claude CLI's `--output-format stream-json` output.
 ///
 /// Each line of the stream output is a JSON object that deserializes to one of these variants.
@@ -32,15 +37,15 @@ pub enum StreamEvent {
 pub struct SystemEvent {
     /// The subtype of system event (e.g., "init").
     #[serde(default)]
-    pub subtype: Option<String>,
+    pub subtype: Option<SystemSubtype>,
 
     /// Unique identifier for this Claude session.
-    #[serde(default)]
-    pub session_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_id")]
+    pub session_id: Option<SessionId>,
 
     /// The Claude model being used (e.g., "claude-opus-4-5-20251101").
-    #[serde(default)]
-    pub model: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_id")]
+    pub model: Option<ModelName>,
 }
 
 /// Assistant event containing LLM response content.
@@ -57,20 +62,20 @@ pub struct AssistantEvent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssistantMessage {
     /// Unique identifier for this message.
-    #[serde(default)]
-    pub id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_id")]
+    pub id: Option<MessageId>,
 
     /// The content blocks in this message (text, tool_use, etc.).
     #[serde(default)]
     pub content: Vec<ContentBlock>,
 
     /// The model that generated this response.
-    #[serde(default)]
-    pub model: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_id")]
+    pub model: Option<ModelName>,
 
     /// Stop reason for the message (e.g., "end_turn", "tool_use").
     #[serde(default)]
-    pub stop_reason: Option<String>,
+    pub stop_reason: Option<StopReason>,
 
     #[serde(default)]
     pub usage: Option<Usage>,
@@ -91,10 +96,10 @@ pub enum ContentBlock {
     /// A tool use request from Claude.
     ToolUse {
         /// Unique identifier for this tool use (used to correlate with results).
-        id: String,
+        id: ToolCallId,
 
         /// The name of the tool being invoked.
-        name: String,
+        name: ToolName,
 
         /// The input arguments to the tool as a JSON object.
         input: Value,
@@ -115,8 +120,8 @@ pub struct UserEvent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserMessage {
     /// Unique identifier for this message.
-    #[serde(default)]
-    pub id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_id")]
+    pub id: Option<MessageId>,
 
     /// The content blocks in this message (typically tool_result).
     #[serde(default)]
@@ -124,33 +129,48 @@ pub struct UserMessage {
 }
 
 /// A tool result block within a user message.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(from = "RawToolResult")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "RawToolResult", into = "RawToolResult")]
 pub struct ToolResult {
-    /// The type of content (should be "tool_result").
-    #[serde(rename = "type")]
-    pub result_type: Option<String>,
-
     /// The ID of the tool use this result corresponds to.
-    pub tool_use_id: Option<String>,
+    pub tool_use_id: Option<ToolCallId>,
 
-    /// The result content from the tool execution.
-    pub content: Option<String>,
-
-    /// Whether the tool execution resulted in an error.
-    pub is_error: bool,
-
-    #[serde(skip)]
-    pub is_hidden: bool,
+    /// Semantic result body (visible output/outcome or hidden tool references).
+    pub body: ToolResultBody,
 }
 
-#[derive(Deserialize)]
+impl ToolResult {
+    pub fn visible(
+        tool_use_id: Option<ToolCallId>,
+        outcome: ToolOutcome,
+        output: Option<ToolOutput>,
+    ) -> Self {
+        Self {
+            tool_use_id,
+            body: ToolResultBody::Visible { outcome, output },
+        }
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.body.is_error()
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.body.is_hidden()
+    }
+
+    pub fn output(&self) -> Option<&str> {
+        self.body.output()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 struct RawToolResult {
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     result_type: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     tool_use_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     content: Option<Value>,
     #[serde(default)]
     is_error: bool,
@@ -158,13 +178,38 @@ struct RawToolResult {
 
 impl From<RawToolResult> for ToolResult {
     fn from(raw: RawToolResult) -> Self {
+        let tool_use_id = raw.tool_use_id.as_deref().and_then(ToolCallId::parse);
         let only_references = raw.content.as_ref().is_some_and(is_only_references);
+        let body = if only_references && !raw.is_error {
+            ToolResultBody::HiddenReferences
+        } else {
+            let outcome = if raw.is_error {
+                ToolOutcome::Error
+            } else {
+                ToolOutcome::Ok
+            };
+            let output = raw.content.map(result_text).and_then(ToolOutput::new);
+            ToolResultBody::Visible { outcome, output }
+        };
+        Self { tool_use_id, body }
+    }
+}
+
+impl From<ToolResult> for RawToolResult {
+    fn from(result: ToolResult) -> Self {
+        let tool_use_id = result.tool_use_id.map(ToolCallId::into_string);
+        let (content, is_error) = match result.body {
+            ToolResultBody::HiddenReferences => (None, false),
+            ToolResultBody::Visible { outcome, output } => (
+                output.map(|text| Value::String(text.into_string())),
+                outcome.is_error(),
+            ),
+        };
         Self {
-            result_type: raw.result_type,
-            tool_use_id: raw.tool_use_id,
-            content: raw.content.map(result_text),
-            is_error: raw.is_error,
-            is_hidden: only_references && !raw.is_error,
+            result_type: Some("tool_result".to_string()),
+            tool_use_id,
+            content,
+            is_error,
         }
     }
 }
@@ -208,7 +253,7 @@ fn part_text(part: &Value) -> String {
 pub struct ResultEvent {
     /// The subtype of result event (e.g., "success", "error").
     #[serde(default)]
-    pub subtype: Option<String>,
+    pub subtype: Option<ResultSubtype>,
 
     /// Total cost in USD for this session.
     #[serde(default)]
@@ -231,8 +276,8 @@ pub struct ResultEvent {
     pub usage: Option<Usage>,
 
     /// Session identifier.
-    #[serde(default)]
-    pub session_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_id")]
+    pub session_id: Option<SessionId>,
 
     /// Number of conversation turns.
     #[serde(default)]
@@ -243,10 +288,10 @@ pub struct ResultEvent {
     pub result: Option<String>,
 
     #[serde(default)]
-    pub terminal_reason: Option<String>,
+    pub terminal_reason: Option<TerminalReason>,
 
     #[serde(default, rename = "modelUsage")]
-    pub model_usage: BTreeMap<String, ModelTotals>,
+    pub model_usage: BTreeMap<ModelName, ModelTotals>,
 }
 
 impl ResultEvent {

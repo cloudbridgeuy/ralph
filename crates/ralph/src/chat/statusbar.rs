@@ -80,7 +80,10 @@ impl StatusBar {
 
     pub fn line(&self, status: &Status, width: usize) -> String {
         let context = Context {
-            resolved: locked(&self.identity).model.clone(),
+            resolved: locked(&self.identity)
+                .model
+                .as_ref()
+                .map(|m| m.as_str().to_string()),
             ..self.context.clone()
         };
         self.line_for(status, &context, width)
@@ -229,7 +232,7 @@ mod tests {
             false,
             &context,
         );
-        locked(&context.identity).model = Some("claude-haiku-4-5".to_string());
+        locked(&context.identity).model = ralph_core::stream::ModelName::parse("claude-haiku-4-5");
         let shown = bar.line(&status(), 100);
         assert!(shown.contains("│ claude-haiku-4-5 │"), "{shown}");
         assert!(!shown.contains("│ haiku │"), "{shown}");
@@ -245,7 +248,7 @@ mod tests {
             &context,
         );
         assert!(!bar.line(&status(), 100).contains("claude"));
-        locked(&context.identity).model = Some("claude-opus-5".to_string());
+        locked(&context.identity).model = ralph_core::stream::ModelName::parse("claude-opus-5");
         assert!(bar
             .line(&status(), 100)
             .starts_with(" INBOX │ ralph-chat │ claude-opus-5 │"));

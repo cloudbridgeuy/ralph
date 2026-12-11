@@ -1,6 +1,6 @@
 use crate::chat_backend::Caps;
 use crate::chat_process::{turn_cost, ResetReason, OWN_COST_LEDGER};
-use crate::stream::{IterationCosts, IterationMetadata, ModelTotals};
+use crate::stream::{IterationCosts, IterationMetadata, ModelName, ModelTotals};
 use crate::wire::usage::{FIVE_MIN, ONE_HOUR};
 use crate::worker::{ModelUsage, Support};
 use serde::Serialize;
@@ -271,8 +271,8 @@ pub fn usage_record(
         store: None,
         ticket: None,
         harness: Some(caps.harness.to_string()),
-        model: metadata.model.clone(),
-        session_id: metadata.session_id.clone(),
+        model: metadata.model.as_ref().map(|m| m.as_str().to_string()),
+        session_id: metadata.session_id.as_ref().map(|s| s.as_str().to_string()),
         cost_source: cost_usd.map(|_| CostSource::Harness),
         reasoning_tokens: usage
             .output_tokens_details
@@ -340,9 +340,9 @@ pub fn worker_usage_record(
 }
 
 pub fn model_usage_since(
-    previous: &BTreeMap<String, ModelTotals>,
-    current: &BTreeMap<String, ModelTotals>,
-) -> BTreeMap<String, ModelTotals> {
+    previous: &BTreeMap<ModelName, ModelTotals>,
+    current: &BTreeMap<ModelName, ModelTotals>,
+) -> BTreeMap<ModelName, ModelTotals> {
     current
         .iter()
         .map(|(model, now)| {
@@ -391,7 +391,7 @@ pub fn subagent_records(
         .model_usage
         .iter()
         .map(
-            |(model, totals)| match metadata.model.as_deref() == Some(model) {
+            |(model, totals)| match metadata.model.as_ref() == Some(model) {
                 true => (model, totals.saturating_sub(&main_loop)),
                 false => (model, totals.clone()),
             },
@@ -399,7 +399,7 @@ pub fn subagent_records(
         .filter(|(_, left)| *left != ModelTotals::default())
         .map(|(model, left)| {
             let row = ModelUsage {
-                model: model.clone(),
+                model: model.as_str().to_string(),
                 usage: subagent_usage(&left),
                 long_prompt: false,
             };
@@ -408,7 +408,7 @@ pub fn subagent_records(
                 ..worker_usage_record(
                     CallSite::Subagent,
                     at.to_string(),
-                    metadata.session_id.clone(),
+                    metadata.session_id.as_ref().map(|s| s.as_str().to_string()),
                     caps.harness,
                     &row,
                 )

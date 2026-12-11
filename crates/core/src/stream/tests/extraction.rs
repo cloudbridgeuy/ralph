@@ -1,9 +1,17 @@
 use crate::stream::*;
 
+fn msg_id(id: &str) -> Option<MessageId> {
+    MessageId::parse(id)
+}
+
+fn call_id(id: &str) -> ToolCallId {
+    ToolCallId::parse(id).unwrap()
+}
+
 #[test]
 fn test_assistant_message_extract_text_single_content() {
     let message = AssistantMessage {
-        id: Some("msg_01".to_string()),
+        id: msg_id("msg_01"),
         content: vec![ContentBlock::Text {
             text: "Hello, world!".to_string(),
         }],
@@ -24,8 +32,8 @@ fn test_assistant_message_extract_text_multi_content() {
                 text: "First part. ".to_string(),
             },
             ContentBlock::ToolUse {
-                id: "toolu_01".to_string(),
-                name: "Read".to_string(),
+                id: call_id("toolu_01"),
+                name: ToolName::Builtin(BuiltinTool::Read),
                 input: serde_json::json!({"file_path": "/test.rs"}),
             },
             ContentBlock::Text {
@@ -46,13 +54,13 @@ fn test_assistant_message_extract_text_tool_only() {
         id: None,
         content: vec![
             ContentBlock::ToolUse {
-                id: "toolu_01".to_string(),
-                name: "Glob".to_string(),
+                id: call_id("toolu_01"),
+                name: ToolName::Builtin(BuiltinTool::Glob),
                 input: serde_json::json!({"pattern": "*.rs"}),
             },
             ContentBlock::ToolUse {
-                id: "toolu_02".to_string(),
-                name: "Read".to_string(),
+                id: call_id("toolu_02"),
+                name: ToolName::Builtin(BuiltinTool::Read),
                 input: serde_json::json!({"file_path": "/test.rs"}),
             },
         ],
@@ -104,7 +112,7 @@ fn test_assistant_message_extract_text_preserves_ordering() {
 fn test_assistant_event_extract_text() {
     let event = AssistantEvent {
         message: AssistantMessage {
-            id: Some("msg_01".to_string()),
+            id: msg_id("msg_01"),
             content: vec![ContentBlock::Text {
                 text: "Hello from assistant event!".to_string(),
             }],
@@ -135,13 +143,13 @@ fn test_iteration_metadata_is_empty() {
     assert!(empty.is_empty());
 
     let with_session_id = IterationMetadata {
-        session_id: Some("abc".to_string()),
+        session_id: SessionId::parse("abc"),
         ..Default::default()
     };
     assert!(!with_session_id.is_empty());
 
     let with_model = IterationMetadata {
-        model: Some("claude".to_string()),
+        model: ModelName::parse("claude"),
         ..Default::default()
     };
     assert!(!with_model.is_empty());
@@ -150,14 +158,14 @@ fn test_iteration_metadata_is_empty() {
 #[test]
 fn test_system_event_is_init() {
     let init_event = SystemEvent {
-        subtype: Some("init".to_string()),
+        subtype: Some(SystemSubtype::Init),
         session_id: None,
         model: None,
     };
     assert!(init_event.is_init());
 
     let other_event = SystemEvent {
-        subtype: Some("other".to_string()),
+        subtype: Some(SystemSubtype::Other("other".to_string())),
         session_id: None,
         model: None,
     };
@@ -174,20 +182,20 @@ fn test_system_event_is_init() {
 #[test]
 fn test_system_event_extract_metadata() {
     let event = SystemEvent {
-        subtype: Some("init".to_string()),
-        session_id: Some("session-123".to_string()),
-        model: Some("claude-opus-4-5-20251101".to_string()),
+        subtype: Some(SystemSubtype::Init),
+        session_id: SessionId::parse("session-123"),
+        model: ModelName::parse("claude-opus-4-5-20251101"),
     };
 
     let metadata = event.extract_metadata();
-    assert_eq!(metadata.session_id, Some("session-123".to_string()));
-    assert_eq!(metadata.model, Some("claude-opus-4-5-20251101".to_string()));
+    assert_eq!(metadata.session_id, SessionId::parse("session-123"));
+    assert_eq!(metadata.model, ModelName::parse("claude-opus-4-5-20251101"));
 }
 
 #[test]
 fn test_system_event_extract_metadata_missing_fields() {
     let event = SystemEvent {
-        subtype: Some("init".to_string()),
+        subtype: Some(SystemSubtype::Init),
         session_id: None,
         model: None,
     };
@@ -202,13 +210,13 @@ fn test_system_event_extract_metadata_missing_fields() {
 fn test_extract_metadata_from_events_init_present() {
     let events = vec![
         StreamEvent::System(SystemEvent {
-            subtype: Some("init".to_string()),
-            session_id: Some("f5b6aaac-4316-454a".to_string()),
-            model: Some("claude-opus-4-5-20251101".to_string()),
+            subtype: Some(SystemSubtype::Init),
+            session_id: SessionId::parse("f5b6aaac-4316-454a"),
+            model: ModelName::parse("claude-opus-4-5-20251101"),
         }),
         StreamEvent::Assistant(AssistantEvent {
             message: AssistantMessage {
-                id: Some("msg_01".to_string()),
+                id: msg_id("msg_01"),
                 content: vec![ContentBlock::Text {
                     text: "Hello!".to_string(),
                 }],
@@ -222,15 +230,15 @@ fn test_extract_metadata_from_events_init_present() {
     let metadata = extract_metadata_from_events(&events);
     assert!(metadata.is_some());
     let meta = metadata.unwrap();
-    assert_eq!(meta.session_id, Some("f5b6aaac-4316-454a".to_string()));
-    assert_eq!(meta.model, Some("claude-opus-4-5-20251101".to_string()));
+    assert_eq!(meta.session_id, SessionId::parse("f5b6aaac-4316-454a"));
+    assert_eq!(meta.model, ModelName::parse("claude-opus-4-5-20251101"));
 }
 
 #[test]
 fn test_extract_metadata_from_events_no_system_event() {
     let events = vec![StreamEvent::Assistant(AssistantEvent {
         message: AssistantMessage {
-            id: Some("msg_01".to_string()),
+            id: msg_id("msg_01"),
             content: vec![ContentBlock::Text {
                 text: "Hello!".to_string(),
             }],
@@ -247,9 +255,9 @@ fn test_extract_metadata_from_events_no_system_event() {
 #[test]
 fn test_extract_metadata_from_events_non_init_system_event() {
     let events = vec![StreamEvent::System(SystemEvent {
-        subtype: Some("other".to_string()),
-        session_id: Some("abc".to_string()),
-        model: Some("claude".to_string()),
+        subtype: Some(SystemSubtype::Other("other".to_string())),
+        session_id: SessionId::parse("abc"),
+        model: ModelName::parse("claude"),
     })];
 
     let metadata = extract_metadata_from_events(&events);
@@ -268,36 +276,36 @@ fn test_extract_metadata_from_events_first_init_wins() {
     // If there are multiple init events, the first one should be returned
     let events = vec![
         StreamEvent::System(SystemEvent {
-            subtype: Some("init".to_string()),
-            session_id: Some("first-session".to_string()),
-            model: Some("model-1".to_string()),
+            subtype: Some(SystemSubtype::Init),
+            session_id: SessionId::parse("first-session"),
+            model: ModelName::parse("model-1"),
         }),
         StreamEvent::System(SystemEvent {
-            subtype: Some("init".to_string()),
-            session_id: Some("second-session".to_string()),
-            model: Some("model-2".to_string()),
+            subtype: Some(SystemSubtype::Init),
+            session_id: SessionId::parse("second-session"),
+            model: ModelName::parse("model-2"),
         }),
     ];
 
     let metadata = extract_metadata_from_events(&events);
     assert!(metadata.is_some());
     let meta = metadata.unwrap();
-    assert_eq!(meta.session_id, Some("first-session".to_string()));
-    assert_eq!(meta.model, Some("model-1".to_string()));
+    assert_eq!(meta.session_id, SessionId::parse("first-session"));
+    assert_eq!(meta.model, ModelName::parse("model-1"));
 }
 
 #[test]
 fn test_extract_metadata_from_events_or_default_with_init() {
     let events = vec![StreamEvent::System(SystemEvent {
-        subtype: Some("init".to_string()),
-        session_id: Some("session-456".to_string()),
-        model: Some("claude-sonnet".to_string()),
+        subtype: Some(SystemSubtype::Init),
+        session_id: SessionId::parse("session-456"),
+        model: ModelName::parse("claude-sonnet"),
     })];
 
     let metadata = extract_metadata_from_events_or_default(&events);
     assert!(!metadata.is_empty());
-    assert_eq!(metadata.session_id, Some("session-456".to_string()));
-    assert_eq!(metadata.model, Some("claude-sonnet".to_string()));
+    assert_eq!(metadata.session_id, SessionId::parse("session-456"));
+    assert_eq!(metadata.model, ModelName::parse("claude-sonnet"));
 }
 
 #[test]
@@ -312,8 +320,8 @@ fn test_extract_metadata_from_events_or_default_no_init() {
 #[test]
 fn test_iteration_metadata_serialization() {
     let metadata = IterationMetadata {
-        session_id: Some("abc-123".to_string()),
-        model: Some("claude-opus-4-5".to_string()),
+        session_id: SessionId::parse("abc-123"),
+        model: ModelName::parse("claude-opus-4-5"),
     };
 
     let json = serde_json::to_string(&metadata).unwrap();
@@ -325,7 +333,7 @@ fn test_iteration_metadata_serialization() {
 #[test]
 fn test_iteration_metadata_serialization_empty_fields_skipped() {
     let metadata = IterationMetadata {
-        session_id: Some("abc".to_string()),
+        session_id: SessionId::parse("abc"),
         model: None,
     };
 
@@ -341,7 +349,7 @@ fn test_extract_metadata_init_at_end() {
     let events = vec![
         StreamEvent::Assistant(AssistantEvent {
             message: AssistantMessage {
-                id: Some("msg_01".to_string()),
+                id: msg_id("msg_01"),
                 content: vec![ContentBlock::Text {
                     text: "Hello!".to_string(),
                 }],
@@ -364,31 +372,31 @@ fn test_extract_metadata_init_at_end() {
             model_usage: Default::default(),
         }),
         StreamEvent::System(SystemEvent {
-            subtype: Some("init".to_string()),
-            session_id: Some("late-init".to_string()),
-            model: Some("claude-late".to_string()),
+            subtype: Some(SystemSubtype::Init),
+            session_id: SessionId::parse("late-init"),
+            model: ModelName::parse("claude-late"),
         }),
     ];
 
     let metadata = extract_metadata_from_events(&events);
     assert!(metadata.is_some());
     let meta = metadata.unwrap();
-    assert_eq!(meta.session_id, Some("late-init".to_string()));
+    assert_eq!(meta.session_id, SessionId::parse("late-init"));
 }
 
 #[test]
 fn test_extract_metadata_partial_fields() {
     // Only some fields present - others should be None/empty
     let events = vec![StreamEvent::System(SystemEvent {
-        subtype: Some("init".to_string()),
-        session_id: Some("session-only".to_string()),
+        subtype: Some(SystemSubtype::Init),
+        session_id: SessionId::parse("session-only"),
         model: None,
     })];
 
     let metadata = extract_metadata_from_events(&events);
     assert!(metadata.is_some());
     let meta = metadata.unwrap();
-    assert_eq!(meta.session_id, Some("session-only".to_string()));
+    assert_eq!(meta.session_id, SessionId::parse("session-only"));
     assert_eq!(meta.model, None);
     assert!(!meta.is_empty()); // Still not empty since session_id is set
 }
@@ -399,9 +407,9 @@ const CLAUDE_INIT_LINE: &str = r#"{"type":"system","subtype":"init","cwd":"/tmp/
 fn claude_init_line_with_tool_names_yields_model_and_session() {
     let (events, _) = parse_stream_output(CLAUDE_INIT_LINE);
     let metadata = extract_metadata_from_events_or_default(&events);
-    assert_eq!(metadata.model.as_deref(), Some("claude-haiku-5-5"));
+    assert_eq!(metadata.model, ModelName::parse("claude-haiku-5-5"));
     assert_eq!(
-        metadata.session_id.as_deref(),
-        Some("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
+        metadata.session_id,
+        SessionId::parse("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
     );
 }

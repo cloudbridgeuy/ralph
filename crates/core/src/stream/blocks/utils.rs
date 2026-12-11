@@ -1,4 +1,5 @@
 use super::types::KeyArgument;
+use crate::stream::{BuiltinTool, ToolName};
 use serde_json::Value;
 
 /// Extract the most relevant argument from a tool invocation for display.
@@ -11,16 +12,22 @@ use serde_json::Value;
 /// - WebFetch: url (shown in full)
 /// - Task: prompt (truncated)
 pub fn extract_key_argument(tool_name: &str, input: &Value) -> Option<KeyArgument> {
+    extract_key_argument_for_tool(&ToolName::parse_wire(tool_name), input)
+}
+
+pub fn extract_key_argument_for_tool(tool_name: &ToolName, input: &Value) -> Option<KeyArgument> {
     let obj = input.as_object()?;
 
     // Tool-specific key arguments with path indicators
     let (key, is_path) = match tool_name {
-        "Read" | "Edit" | "Write" => ("file_path", true),
-        "Glob" | "Grep" => ("pattern", true),
-        "Bash" => ("command", false),
-        "WebFetch" => ("url", true),
-        "Task" => ("prompt", false),
-        "NotebookEdit" => ("notebook_path", true),
+        ToolName::Builtin(BuiltinTool::Read | BuiltinTool::Edit | BuiltinTool::Write) => {
+            ("file_path", true)
+        }
+        ToolName::Builtin(BuiltinTool::Glob | BuiltinTool::Grep) => ("pattern", true),
+        ToolName::Builtin(BuiltinTool::Bash) => ("command", false),
+        ToolName::Builtin(BuiltinTool::WebFetch) => ("url", true),
+        ToolName::Builtin(BuiltinTool::Task) => ("prompt", false),
+        ToolName::Builtin(BuiltinTool::NotebookEdit) => ("notebook_path", true),
         _ => {
             // For unknown tools, try common field names
             if obj.contains_key("file_path") {

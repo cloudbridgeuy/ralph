@@ -14,14 +14,14 @@
 //! # Example
 //!
 //! ```
-//! use ralph_core::stream::StreamEvent;
+//! use ralph_core::stream::{SessionId, StreamEvent};
 //!
 //! let json = r#"{"type":"system","subtype":"init","session_id":"abc-123","model":"claude-opus-4-5"}"#;
 //! let event: StreamEvent = serde_json::from_str(json).unwrap();
 //!
 //! match event {
 //!     StreamEvent::System(sys) => {
-//!         assert_eq!(sys.session_id, Some("abc-123".to_string()));
+//!         assert_eq!(sys.session_id, SessionId::parse("abc-123"));
 //!     }
 //!     _ => panic!("Expected system event"),
 //! }
@@ -34,6 +34,7 @@ mod extraction;
 mod input;
 mod metadata;
 mod parsing;
+mod types;
 
 #[cfg(test)]
 mod tests;
@@ -52,6 +53,10 @@ pub use metadata::{
 pub use parsing::{
     is_main_assistant_line, parse_stream_line, parse_stream_output, result_is_error, ParsedLine,
     StreamParser,
+};
+pub use types::{
+    BuiltinTool, MessageId, ModelName, ResultSubtype, SessionId, StopReason, SystemSubtype,
+    TerminalReason, ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResultBody,
 };
 
 // Re-export chunk types for convenience

@@ -12,7 +12,7 @@ fn test_iteration_costs_new_is_empty() {
 #[test]
 fn test_result_event_extract_costs_full() {
     let event = ResultEvent {
-        subtype: Some("success".to_string()),
+        subtype: Some(ResultSubtype::Success),
         total_cost_usd: Some(0.226354),
         cost_usd: None,
         duration_ms: Some(40966),
@@ -24,7 +24,7 @@ fn test_result_event_extract_costs_full() {
             cache_creation_input_tokens: Some(12504),
             ..Default::default()
         }),
-        session_id: Some("session-123".to_string()),
+        session_id: SessionId::parse("session-123"),
         num_turns: Some(3),
         result: None,
         terminal_reason: None,
@@ -111,7 +111,7 @@ fn test_extract_costs_from_events_with_result() {
     let events = vec![
         StreamEvent::Assistant(AssistantEvent {
             message: AssistantMessage {
-                id: Some("msg_01".to_string()),
+                id: MessageId::parse("msg_01"),
                 content: vec![ContentBlock::Text {
                     text: "Hello!".to_string(),
                 }],
@@ -121,7 +121,7 @@ fn test_extract_costs_from_events_with_result() {
             },
         }),
         StreamEvent::Result(ResultEvent {
-            subtype: Some("success".to_string()),
+            subtype: Some(ResultSubtype::Success),
             total_cost_usd: Some(0.05),
             cost_usd: None,
             duration_ms: Some(5000),
@@ -153,13 +153,13 @@ fn test_extract_costs_from_events_with_result() {
 fn test_extract_costs_from_events_no_result() {
     let events = vec![
         StreamEvent::System(SystemEvent {
-            subtype: Some("init".to_string()),
-            session_id: Some("session-123".to_string()),
-            model: Some("claude-opus-4-5".to_string()),
+            subtype: Some(SystemSubtype::Init),
+            session_id: SessionId::parse("session-123"),
+            model: ModelName::parse("claude-opus-4-5"),
         }),
         StreamEvent::Assistant(AssistantEvent {
             message: AssistantMessage {
-                id: Some("msg_01".to_string()),
+                id: MessageId::parse("msg_01"),
                 content: vec![ContentBlock::Text {
                     text: "Hello!".to_string(),
                 }],
@@ -306,13 +306,13 @@ fn test_extract_costs_result_at_end() {
     // Result event typically comes at the end of the stream
     let events = vec![
         StreamEvent::System(SystemEvent {
-            subtype: Some("init".to_string()),
-            session_id: Some("session-123".to_string()),
-            model: Some("claude-opus-4-5".to_string()),
+            subtype: Some(SystemSubtype::Init),
+            session_id: SessionId::parse("session-123"),
+            model: ModelName::parse("claude-opus-4-5"),
         }),
         StreamEvent::Assistant(AssistantEvent {
             message: AssistantMessage {
-                id: Some("msg_01".to_string()),
+                id: MessageId::parse("msg_01"),
                 content: vec![ContentBlock::Text {
                     text: "Implementing feature...".to_string(),
                 }],
@@ -324,17 +324,15 @@ fn test_extract_costs_result_at_end() {
         StreamEvent::User(UserEvent {
             message: UserMessage {
                 id: None,
-                content: vec![ToolResult {
-                    result_type: Some("tool_result".to_string()),
-                    tool_use_id: Some("toolu_01".to_string()),
-                    content: Some("File updated".to_string()),
-                    is_error: false,
-                    is_hidden: false,
-                }],
+                content: vec![ToolResult::visible(
+                    ToolCallId::parse("toolu_01"),
+                    ToolOutcome::Ok,
+                    ToolOutput::new("File updated"),
+                )],
             },
         }),
         StreamEvent::Result(ResultEvent {
-            subtype: Some("success".to_string()),
+            subtype: Some(ResultSubtype::Success),
             total_cost_usd: Some(0.30),
             cost_usd: None,
             duration_ms: Some(60000),

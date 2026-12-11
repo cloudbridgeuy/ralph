@@ -1,7 +1,7 @@
 use crate::chat_memory::SERVER_NAME;
 use crate::chat_process::ResetReason;
 use crate::chat_tools::{chat_tool_policy, mcptools_ask_rules, ToolRule};
-use crate::stream::IterationCosts;
+use crate::stream::{IterationCosts, TerminalReason};
 use crate::worker::ATTACHMENTS_DIR;
 use serde_json::{json, Map, Value};
 use std::ffi::OsString;
@@ -17,7 +17,6 @@ pub const WORKER_QUIET_SECS: u64 = 300;
 pub const WATCH_TIMEOUT_SECS: u64 = 3600;
 pub const RESET_TURNS: u64 = 30;
 pub const RESET_TOKENS: u64 = 140_000;
-const BLOCKING_LIMIT: &str = "blocking_limit";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResetLimits {
@@ -26,7 +25,7 @@ pub struct ResetLimits {
 }
 
 pub fn hit_blocking_limit(costs: &IterationCosts) -> bool {
-    costs.terminal_reason.as_deref() == Some(BLOCKING_LIMIT)
+    costs.terminal_reason == Some(TerminalReason::BlockingLimit)
 }
 
 pub fn reset_reason(
@@ -332,7 +331,7 @@ mod tests {
     fn costs(context_tokens: Option<u64>, terminal_reason: Option<&str>) -> IterationCosts {
         IterationCosts {
             context_tokens,
-            terminal_reason: terminal_reason.map(str::to_string),
+            terminal_reason: terminal_reason.map(TerminalReason::parse),
             ..IterationCosts::default()
         }
     }
@@ -343,7 +342,7 @@ mod tests {
             panic!("event did not parse");
         };
         let costs = extract_costs_from_events(&[event]).unwrap();
-        assert_eq!(costs.terminal_reason.as_deref(), Some("blocking_limit"));
+        assert_eq!(costs.terminal_reason, Some(TerminalReason::BlockingLimit));
         assert!(hit_blocking_limit(&costs));
     }
 
