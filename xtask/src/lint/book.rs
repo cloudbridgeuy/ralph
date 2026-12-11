@@ -70,7 +70,7 @@ const ONE_HOME: &[(&str, &str)] = &[
     ),
     ("Started <kind> watch <id>.", "docs/guide/waiting.md"),
     (
-        "Base: origin/main at fire time. Never pushes.",
+        "Base: origin default branch at fire time. Never pushes.",
         "docs/guide/waiting.md",
     ),
     (

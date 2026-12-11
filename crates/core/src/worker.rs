@@ -369,15 +369,18 @@ pub fn worktree_add_args(
     path: &Path,
     branch: &str,
     branch_exists: bool,
-    base: WorktreeBase,
+    base: &WorktreeBase,
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["worktree".into(), "add".into()];
     match (branch_exists, base) {
         (true, _) => args.extend([path.into(), branch.into()]),
         (false, WorktreeBase::Head) => args.extend(["-b".into(), branch.into(), path.into()]),
-        (false, WorktreeBase::OriginMain) => {
-            args.extend(["-b".into(), branch.into(), path.into(), ORIGIN_MAIN.into()])
-        }
+        (false, WorktreeBase::Origin(origin)) => args.extend([
+            "-b".into(),
+            branch.into(),
+            path.into(),
+            origin.as_str().into(),
+        ]),
     }
     args
 }
@@ -387,7 +390,7 @@ pub fn wt_switch_args(
     path: &Path,
     branch: &str,
     branch_exists: bool,
-    base: WorktreeBase,
+    base: &WorktreeBase,
 ) -> Vec<OsString> {
     let pinned_path = Value::from(path.to_string_lossy()).to_string();
     let mut args: Vec<OsString> = vec![
@@ -400,7 +403,7 @@ pub fn wt_switch_args(
     if !branch_exists {
         let rev = match base {
             WorktreeBase::Head => "@",
-            WorktreeBase::OriginMain => ORIGIN_MAIN,
+            WorktreeBase::Origin(origin) => origin.as_str(),
         };
         args.extend(["--create".into(), "--base".into(), rev.into()]);
     }
@@ -718,7 +721,7 @@ mod tests {
     fn worktree_add_args_reuses_an_existing_branch() {
         let path = Path::new("/repo/.worktrees/GUZ-1");
         assert_eq!(
-            worktree_add_args(path, "worker/GUZ-1", false, WorktreeBase::Head),
+            worktree_add_args(path, "worker/GUZ-1", false, &WorktreeBase::Head),
             [
                 "worktree",
                 "add",
@@ -728,7 +731,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            worktree_add_args(path, "worker/GUZ-1", true, WorktreeBase::Head),
+            worktree_add_args(path, "worker/GUZ-1", true, &WorktreeBase::Head),
             ["worktree", "add", "/repo/.worktrees/GUZ-1", "worker/GUZ-1"]
         );
     }
@@ -738,7 +741,7 @@ mod tests {
         let repo = Path::new("/repo");
         let path = Path::new("/repo/.worktrees/GUZ-1");
         assert_eq!(
-            wt_switch_args(repo, path, "worker/GUZ-1", false, WorktreeBase::Head),
+            wt_switch_args(repo, path, "worker/GUZ-1", false, &WorktreeBase::Head),
             [
                 "-C",
                 "/repo",
@@ -753,7 +756,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            wt_switch_args(repo, path, "worker/GUZ-1", true, WorktreeBase::Head),
+            wt_switch_args(repo, path, "worker/GUZ-1", true, &WorktreeBase::Head),
             [
                 "-C",
                 "/repo",
@@ -773,9 +776,119 @@ mod tests {
             Path::new("/r/a\"b"),
             "worker/A",
             true,
-            WorktreeBase::Head,
+            &WorktreeBase::Head,
         );
         assert_eq!(args[3], "worktree-path=\"/r/a\\\"b\"");
+    }
+
+    #[test]
+    fn origin_ref_and_worker_base_setting_parse_valid_and_reject_invalid_refs() {
+        for (raw, want) in [
+            ("develop", "origin/develop"),
+            ("release/1.2", "origin/release/1.2"),
+            ("origin/master", "origin/master"),
+            ("origin/release/1.2", "origin/release/1.2"),
+            ("refs/remotes/origin/main", "origin/main"),
+            ("  trunk \n", "origin/trunk"),
+        ] {
+            let parsed = OriginRef::parse_configured(raw).unwrap();
+            assert_eq!(parsed.as_str(), want, "{raw}");
+        }
+        assert_eq!(OriginRef::parse_configured("  "), Err(BaseRefError::Empty));
+        assert_eq!(
+            OriginRef::parse_configured("--orphan"),
+            Err(BaseRefError::LeadingDash)
+        );
+        assert_eq!(
+            OriginRef::parse_configured("origin/-foo"),
+            Err(BaseRefError::LeadingDash)
+        );
+        for bad in [
+            "a..b",
+            "a@{0}",
+            "a b",
+            "foo.lock",
+            ".hidden",
+            "a//b",
+            "origin/",
+            "refs/heads/main",
+            "refs/remotes/upstream/main",
+            "@",
+        ] {
+            let got = OriginRef::parse_configured(bad);
+            assert_eq!(got, Err(BaseRefError::InvalidSyntax), "{bad}");
+        }
+        let head = OriginRef::parse_origin_head("refs/remotes/origin/master\n").unwrap();
+        assert_eq!(head.as_str(), "origin/master");
+        assert_eq!(
+            OriginRef::parse_origin_head("refs/heads/master"),
+            Err(OriginHeadError::NotUnderOrigin)
+        );
+        assert_eq!(
+            OriginRef::parse_origin_head("refs/remotes/origin/"),
+            Err(OriginHeadError::InvalidRef(BaseRefError::Empty))
+        );
+        assert_eq!(
+            WorkerBaseSetting::parse(Ok(None)),
+            Ok(WorkerBaseSetting::Unset)
+        );
+        assert_eq!(
+            WorkerBaseSetting::parse(Ok(Some("  "))),
+            Ok(WorkerBaseSetting::Unset)
+        );
+        assert_eq!(
+            WorkerBaseSetting::parse(Err("bad toml")),
+            Ok(WorkerBaseSetting::ConfigLoadFailed("bad toml".into()))
+        );
+        let invalid = WorkerBaseSetting::parse(Ok(Some("--bad")));
+        assert_eq!(
+            invalid,
+            Err(ScheduledBaseError::InvalidConfiguredBase {
+                raw: "--bad".into(),
+                reason: BaseRefError::LeadingDash,
+            })
+        );
+    }
+
+    #[test]
+    fn resolve_scheduled_base_applies_precedence_and_typed_errors() {
+        let master = OriginRef::parse_origin_head("refs/remotes/origin/master").unwrap();
+        let dev = OriginRef::parse_configured("develop").unwrap();
+        assert_eq!(
+            resolve_scheduled_base(WorkerBaseSetting::Set(dev.clone()), Some(master.clone()))
+                .unwrap()
+                .base,
+            dev
+        );
+        assert_eq!(
+            resolve_scheduled_base(WorkerBaseSetting::Unset, Some(master.clone())),
+            Ok(ResolvedScheduledBase {
+                base: master.clone(),
+                warning: None
+            })
+        );
+        assert_eq!(
+            resolve_scheduled_base(WorkerBaseSetting::Unset, None),
+            Err(ScheduledBaseError::OriginHeadUnset)
+        );
+        let warned = resolve_scheduled_base(
+            WorkerBaseSetting::ConfigLoadFailed("bad toml".into()),
+            Some(master.clone()),
+        )
+        .unwrap();
+        assert_eq!(warned.base, master);
+        let warning = warned.warning.unwrap();
+        assert!(warning.to_string().contains("bad toml"));
+        assert!(warning.short_note().contains("origin/master"));
+        assert_eq!(
+            resolve_scheduled_base(WorkerBaseSetting::ConfigLoadFailed("bad".into()), None),
+            Err(ScheduledBaseError::OriginHeadUnset)
+        );
+        let bad_head = ScheduledBaseError::InvalidOriginHead {
+            raw: "refs/heads/x".into(),
+            reason: OriginHeadError::NotUnderOrigin,
+        };
+        assert!(bad_head.to_string().contains("refs/remotes/origin/"));
     }
 
     #[test]

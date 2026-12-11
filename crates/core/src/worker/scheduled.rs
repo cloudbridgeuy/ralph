@@ -10,7 +10,9 @@ use crate::chat::MCPTOOLS_SERVER;
 use crate::chat_tools::{mcptools_ask_rules, ToolRule};
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+use std::error::Error;
 use std::ffi::OsString;
+use std::fmt;
 
 pub const UNATTENDED_REFUSAL: &str = "the request was refused because this worker runs unattended";
 
@@ -204,26 +206,240 @@ fn denied_report(worker: &WorkerId, at: DateTime<Utc>, content: &BlockedContent)
     )
 }
 
-pub const ORIGIN_MAIN: &str = "origin/main";
+const ORIGIN_REMOTES_PREFIX: &str = "refs/remotes/origin/";
+const ORIGIN_SHORT_PREFIX: &str = "origin/";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorktreeBase {
-    Head,
-    OriginMain,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BaseRefError {
+    Empty,
+    LeadingDash,
+    InvalidSyntax,
 }
 
-impl WorktreeBase {
-    pub fn scheduled(scheduled: bool) -> Self {
-        if scheduled {
-            Self::OriginMain
-        } else {
-            Self::Head
+impl fmt::Display for BaseRefError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("must not be empty"),
+            Self::LeadingDash => f.write_str("must not start with '-'"),
+            Self::InvalidSyntax => f.write_str("is not a valid git branch ref under origin"),
         }
     }
 }
 
+impl Error for BaseRefError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OriginHeadError {
+    NotUnderOrigin,
+    InvalidRef(BaseRefError),
+}
+
+impl fmt::Display for OriginHeadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotUnderOrigin => f.write_str("does not point under refs/remotes/origin/"),
+            Self::InvalidRef(err) => err.fmt(f),
+        }
+    }
+}
+
+impl Error for OriginHeadError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScheduledBaseError {
+    InvalidConfiguredBase {
+        raw: String,
+        reason: BaseRefError,
+    },
+    OriginHeadUnset,
+    InvalidOriginHead {
+        raw: String,
+        reason: OriginHeadError,
+    },
+}
+
+impl fmt::Display for ScheduledBaseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidConfiguredBase { raw, reason } => {
+                write!(f, "invalid [chat] worker_base '{raw}': {reason}")
+            }
+            Self::OriginHeadUnset => f.write_str(
+                "could not determine origin's default branch (refs/remotes/origin/HEAD is unset); run 'git remote set-head origin --auto' or set [chat] worker_base in ralph config",
+            ),
+            Self::InvalidOriginHead { raw, reason } => {
+                write!(f, "invalid refs/remotes/origin/HEAD '{raw}': {reason}")
+            }
+        }
+    }
+}
+
+impl Error for ScheduledBaseError {}
+
+fn validate_branch_name(branch: &str) -> Result<(), BaseRefError> {
+    if branch.is_empty() {
+        return Err(BaseRefError::Empty);
+    }
+    if branch.starts_with('-') {
+        return Err(BaseRefError::LeadingDash);
+    }
+    let bad_char = |c: char| {
+        c.is_control() || c.is_whitespace() || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+    };
+    let bad_part = |part: &str| {
+        part.is_empty() || part.starts_with('.') || part.ends_with('.') || part.ends_with(".lock")
+    };
+    if branch == "@"
+        || branch.contains("..")
+        || branch.contains("@{")
+        || branch.chars().any(bad_char)
+        || branch.split('/').any(bad_part)
+    {
+        return Err(BaseRefError::InvalidSyntax);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginRef(String);
+
+impl OriginRef {
+    pub fn parse_configured(raw: &str) -> Result<Self, BaseRefError> {
+        let trimmed = raw.trim();
+        let branch = if let Some(rest) = trimmed.strip_prefix(ORIGIN_REMOTES_PREFIX) {
+            if rest.is_empty() {
+                return Err(BaseRefError::InvalidSyntax);
+            }
+            rest
+        } else if trimmed.starts_with("refs/") {
+            return Err(BaseRefError::InvalidSyntax);
+        } else if let Some(rest) = trimmed.strip_prefix(ORIGIN_SHORT_PREFIX) {
+            if rest.is_empty() {
+                return Err(BaseRefError::InvalidSyntax);
+            }
+            rest
+        } else {
+            trimmed
+        };
+        validate_branch_name(branch)?;
+        Ok(Self(format!("{ORIGIN_SHORT_PREFIX}{branch}")))
+    }
+
+    pub fn parse_origin_head(symbolic_ref: &str) -> Result<Self, OriginHeadError> {
+        let trimmed = symbolic_ref.trim();
+        let branch = trimmed
+            .strip_prefix(ORIGIN_REMOTES_PREFIX)
+            .ok_or(OriginHeadError::NotUnderOrigin)?;
+        validate_branch_name(branch).map_err(OriginHeadError::InvalidRef)?;
+        Ok(Self(format!("{ORIGIN_SHORT_PREFIX}{branch}")))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for OriginRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorktreeBase {
+    Head,
+    Origin(OriginRef),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkerBaseSetting {
+    Unset,
+    Set(OriginRef),
+    ConfigLoadFailed(String),
+}
+
+impl WorkerBaseSetting {
+    pub fn parse(raw: Result<Option<&str>, &str>) -> Result<Self, ScheduledBaseError> {
+        match raw {
+            Err(error) => Ok(Self::ConfigLoadFailed(error.to_string())),
+            Ok(None) => Ok(Self::Unset),
+            Ok(Some(value)) if value.trim().is_empty() => Ok(Self::Unset),
+            Ok(Some(value)) => {
+                OriginRef::parse_configured(value)
+                    .map(Self::Set)
+                    .map_err(|reason| ScheduledBaseError::InvalidConfiguredBase {
+                        raw: value.to_string(),
+                        reason,
+                    })
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigSkippedWarning {
+    pub config_error: String,
+    pub chosen: OriginRef,
+}
+
+impl ConfigSkippedWarning {
+    pub fn short_note(&self) -> String {
+        format!(
+            "[chat] worker_base was also skipped; used {} instead.",
+            self.chosen
+        )
+    }
+}
+
+impl fmt::Display for ConfigSkippedWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Warning: [chat] worker_base was skipped because the ralph config did not load ({}). Used {} instead.",
+            self.config_error, self.chosen
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedScheduledBase {
+    pub base: OriginRef,
+    pub warning: Option<ConfigSkippedWarning>,
+}
+
+pub fn resolve_scheduled_base(
+    configured: WorkerBaseSetting,
+    origin_head: Option<OriginRef>,
+) -> Result<ResolvedScheduledBase, ScheduledBaseError> {
+    let config_error = match configured {
+        WorkerBaseSetting::Set(base) => {
+            return Ok(ResolvedScheduledBase {
+                base,
+                warning: None,
+            })
+        }
+        WorkerBaseSetting::Unset => None,
+        WorkerBaseSetting::ConfigLoadFailed(error) => Some(error),
+    };
+    let base = origin_head.ok_or(ScheduledBaseError::OriginHeadUnset)?;
+    let warning = config_error.map(|config_error| ConfigSkippedWarning {
+        config_error,
+        chosen: base.clone(),
+    });
+    Ok(ResolvedScheduledBase { base, warning })
+}
+
 pub fn fetch_origin_args() -> Vec<OsString> {
     vec!["fetch".into(), "origin".into()]
+}
+
+pub fn set_origin_head_args() -> Vec<OsString> {
+    vec![
+        "remote".into(),
+        "set-head".into(),
+        "origin".into(),
+        "--auto".into(),
+    ]
 }
 
 pub const FETCH_TIMEOUT_SECS: u64 = 60;
@@ -253,6 +469,10 @@ pub fn fetch_timeout_text() -> String {
     format!("git fetch origin timed out after {FETCH_TIMEOUT_SECS}s")
 }
 
+pub fn set_origin_head_timeout_text() -> String {
+    format!("git remote set-head origin --auto timed out after {FETCH_TIMEOUT_SECS}s")
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{worktree_add_args, wt_switch_args, ClaudeSession};
@@ -261,21 +481,22 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn scheduled_worktree_add_branches_from_origin_main() {
+    fn scheduled_worktree_add_branches_from_origin_ref() {
         let path = Path::new("/repo/.worktrees/sched-n");
+        let base = WorktreeBase::Origin(OriginRef::parse_configured("master").unwrap());
         assert_eq!(
-            worktree_add_args(path, "worker/sched-n", false, WorktreeBase::OriginMain),
+            worktree_add_args(path, "worker/sched-n", false, &base),
             [
                 "worktree",
                 "add",
                 "-b",
                 "worker/sched-n",
                 "/repo/.worktrees/sched-n",
-                "origin/main"
+                "origin/master"
             ]
         );
         assert_eq!(
-            worktree_add_args(path, "worker/sched-n", true, WorktreeBase::OriginMain),
+            worktree_add_args(path, "worker/sched-n", true, &base),
             [
                 "worktree",
                 "add",
@@ -286,29 +507,32 @@ mod tests {
     }
 
     #[test]
-    fn scheduled_wt_switch_bases_a_new_branch_on_origin_main() {
+    fn scheduled_wt_switch_bases_a_new_branch_on_origin_ref() {
+        let base = WorktreeBase::Origin(OriginRef::parse_configured("master").unwrap());
         let args = wt_switch_args(
             Path::new("/repo"),
             Path::new("/repo/.worktrees/sched-n"),
             "worker/sched-n",
             false,
-            WorktreeBase::OriginMain,
+            &base,
         );
         assert_eq!(
             args[5..9],
-            ["--create", "--base", "origin/main", "worker/sched-n"]
+            ["--create", "--base", "origin/master", "worker/sched-n"]
         );
     }
 
     #[test]
-    fn the_base_follows_the_scheduled_flag() {
-        assert_eq!(WorktreeBase::scheduled(false), WorktreeBase::Head);
-        assert_eq!(WorktreeBase::scheduled(true), WorktreeBase::OriginMain);
-    }
-
-    #[test]
-    fn fetch_origin_args_fetch_only_origin() {
+    fn fetch_and_set_origin_head_args_target_only_origin() {
         assert_eq!(fetch_origin_args(), ["fetch", "origin"]);
+        assert_eq!(
+            set_origin_head_args(),
+            ["remote", "set-head", "origin", "--auto"]
+        );
+        assert_eq!(
+            set_origin_head_timeout_text(),
+            "git remote set-head origin --auto timed out after 60s"
+        );
     }
 
     #[test]
