@@ -1,10 +1,7 @@
 use crate::config::terminal_rgb;
-use crate::markdown::{Palette, RolePalette, ThemeRole};
-use crate::theme_slots::{resolve_slots, SlotTable};
-use crate::{diff_theme, input_theme, tool_theme};
+use crate::markdown::{RolePalette, ThemeRole};
 use ralph_api::{tokens_css, ColorSpec, Rgb, Slot, TokensInput};
 use ralph_server::config::{parse_ansi_table, AppConfig, ThemeSection};
-use std::collections::BTreeMap;
 use termimad::crossterm::style::Color;
 
 const FIRST_EXTENDED: u8 = 16;
@@ -38,67 +35,18 @@ pub(crate) fn color_spec(color: Color) -> Option<ColorSpec> {
     }
 }
 
-fn palette_entries(palette: &Palette) -> [(&'static str, Option<Color>); 3] {
-    [
-        ("heading1", palette.headings[0]),
-        ("heading2", palette.headings[1]),
-        ("heading3", palette.headings[2]),
-    ]
-}
-
-fn palette_slots(palette: &Palette) -> Vec<Slot> {
-    palette_entries(palette)
+pub(crate) fn theme_slots(theme: &ThemeSection) -> Vec<Slot> {
+    let (palette, _) = theme.assistant.palette(ThemeRole::Assistant);
+    ["heading1", "heading2", "heading3"]
         .into_iter()
+        .zip(palette.headings)
         .filter_map(|(name, color)| {
             Some(Slot {
-                name: name.to_string(),
+                name: name.to_owned(),
                 color: color_spec(color?)?,
             })
         })
         .collect()
-}
-
-fn group_slots(
-    group: &str,
-    section: &str,
-    defaults: &SlotTable,
-    user: &BTreeMap<String, String>,
-) -> Vec<Slot> {
-    let (colors, _) = resolve_slots(section, defaults, user);
-    defaults
-        .iter()
-        .zip(colors)
-        .filter_map(|((key, _), color)| {
-            Some(Slot {
-                name: format!("{group}-{}", key.replace('_', "-")),
-                color: color_spec(color)?,
-            })
-        })
-        .collect()
-}
-
-pub(crate) fn theme_slots(theme: &ThemeSection) -> Vec<Slot> {
-    let (palette, _) = theme.assistant.palette(ThemeRole::Assistant);
-    let mut slots = palette_slots(&palette);
-    slots.extend(group_slots(
-        "diff",
-        "theme.diff",
-        &diff_theme::DEFAULTS,
-        &theme.diff.colors,
-    ));
-    slots.extend(group_slots(
-        "input",
-        "theme.input",
-        &input_theme::DEFAULTS,
-        &theme.input.colors,
-    ));
-    slots.extend(group_slots(
-        "tools",
-        "theme.tools",
-        &tool_theme::DEFAULTS,
-        &theme.tools.colors,
-    ));
-    slots
 }
 
 pub(crate) fn ansi_table(name: &str, entries: &[String]) -> Result<[Rgb; 16], String> {
@@ -121,7 +69,6 @@ pub(crate) fn render_tokens(config: &AppConfig) -> Result<String, String> {
 mod tests {
     use super::*;
     use ralph_server::config::WebSection;
-    use std::collections::BTreeMap;
 
     fn find<'a>(slots: &'a [Slot], name: &str) -> Option<&'a ColorSpec> {
         slots
@@ -219,8 +166,7 @@ mod tests {
                 .colors
                 .insert(key.to_string(), "#112233".to_string());
         }
-        let (palette, _) = config.theme.assistant.palette(ThemeRole::Assistant);
-        let slots = palette_slots(&palette);
+        let slots = theme_slots(&config.theme);
         let names: Vec<_> = slots.iter().map(|slot| slot.name.as_str()).collect();
         assert_eq!(names, ["heading1", "heading2", "heading3"]);
         let css = render_tokens(&config).unwrap();
@@ -297,27 +243,78 @@ mod tests {
     }
 
     #[test]
+    fn configured_theme_projects_only_three_heading_slots() {
+        let mut theme = ThemeSection::default();
+        for key in [
+            "heading1",
+            "heading2",
+            "heading3",
+            "bold",
+            "italic",
+            "inline_code",
+            "inline_code_bg",
+            "bullet",
+            "quote",
+            "table",
+            "link",
+            "url",
+            "memory_ref",
+            "border",
+            "done",
+            "blocked",
+            "waiting",
+            "pill_ok",
+            "pill_bad",
+            "pill_warn",
+            "pill_info",
+            "pill_accent",
+        ] {
+            theme.assistant.colors.insert(key.into(), "#112233".into());
+        }
+        for (colors, defaults) in [
+            (&mut theme.status.colors, &crate::status_theme::DEFAULTS[..]),
+            (&mut theme.diff.colors, &crate::diff_theme::DEFAULTS[..]),
+            (&mut theme.input.colors, &crate::input_theme::DEFAULTS[..]),
+            (&mut theme.tools.colors, &crate::tool_theme::DEFAULTS[..]),
+            (&mut theme.ui.colors, &crate::ui_theme::DEFAULTS[..]),
+        ] {
+            for (key, _) in defaults {
+                colors.insert((*key).into(), "#112233".into());
+            }
+        }
+        theme
+            .assistant
+            .colors
+            .insert("heading1".into(), "10".into());
+        theme
+            .assistant
+            .colors
+            .insert("heading2".into(), "11".into());
+        let slots = theme_slots(&theme);
+        let actual: Vec<_> = slots
+            .iter()
+            .map(|slot| (slot.name.as_str(), &slot.color))
+            .collect();
+        assert_eq!(
+            actual,
+            vec![
+                ("heading1", &ColorSpec::Ansi(10)),
+                ("heading2", &ColorSpec::Ansi(11)),
+                (
+                    "heading3",
+                    &ColorSpec::Rgb(Rgb {
+                        r: 17,
+                        g: 34,
+                        b: 51
+                    })
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn default_heading2_is_ansi_blue() {
         let slots = theme_slots(&ThemeSection::default());
-        assert_eq!(find(&slots, "heading2"), Some(&ColorSpec::Ansi(12)));
-    }
-
-    #[test]
-    fn default_diff_background_is_rgb() {
-        let slots = theme_slots(&ThemeSection::default());
-        assert!(matches!(
-            find(&slots, "diff-add-bg"),
-            Some(ColorSpec::Rgb(_))
-        ));
-    }
-
-    #[test]
-    fn other_default_slots_keep_their_colors() {
-        let slots = theme_slots(&ThemeSection::default());
-        assert!(matches!(
-            find(&slots, "diff-add-bg"),
-            Some(ColorSpec::Rgb(_))
-        ));
         assert_eq!(find(&slots, "heading2"), Some(&ColorSpec::Ansi(12)));
     }
 
@@ -340,34 +337,6 @@ mod tests {
     }
 
     #[test]
-    fn user_group_override_wins() {
-        let mut theme = ThemeSection::default();
-        theme.diff.colors = BTreeMap::from([("add_fg".to_string(), "#010203".to_string())]);
-        let slots = theme_slots(&theme);
-        assert_eq!(
-            find(&slots, "diff-add-fg"),
-            Some(&ColorSpec::Rgb(Rgb { r: 1, g: 2, b: 3 }))
-        );
-    }
-
-    #[test]
-    fn slots_are_ordered_palette_then_groups() {
-        let slots = theme_slots(&ThemeSection::default());
-        let order: Vec<usize> = [
-            "heading1",
-            "heading3",
-            "diff-add-fg",
-            "input-suggestion",
-            "tools-name",
-        ]
-        .iter()
-        .filter_map(|name| position(&slots, name))
-        .collect();
-        assert_eq!(order.len(), 5);
-        assert!(order.windows(2).all(|pair| pair[0] < pair[1]));
-    }
-
-    #[test]
     fn palette_slots_only_include_headings() {
         let slots = theme_slots(&ThemeSection::default());
         let names: Vec<&str> = slots.iter().map(|slot| slot.name.as_str()).collect();
@@ -376,6 +345,18 @@ mod tests {
         assert!(position(&slots, "heading3").is_some());
         assert!(position(&slots, "done").is_none());
         assert!(position(&slots, "pill-ok").is_none());
+    }
+
+    #[test]
+    fn reset_heading_is_omitted() {
+        let mut theme = ThemeSection::default();
+        theme
+            .assistant
+            .colors
+            .insert("heading2".into(), "reset".into());
+        let slots = theme_slots(&theme);
+        let names: Vec<_> = slots.iter().map(|slot| slot.name.as_str()).collect();
+        assert_eq!(names, ["heading1", "heading3"]);
     }
 
     #[test]
