@@ -1,11 +1,11 @@
-use super::{Sandbox, SandboxMode, HOOKS_DIR};
+use super::{HarnessId, Sandbox, SandboxMode, HOOKS_DIR};
 use crate::chat::mcptools_ask_settings;
 use serde_json::{json, Value};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 pub const SCRATCH_DIR: &str = "ralph-tmp";
-pub const CURSOR_SANDBOX_FILE: &str = ".cursor/sandbox.json";
 pub const AGY_SETTINGS_FILE: &str = ".gemini/antigravity-cli/settings.json";
+pub const CURSOR_SCHEDULE_REFUSAL: &str = "scheduled cursor workers are not supported yet: cursor print workers need --force, and --force disables cursor's OS sandbox, so shell commands could write outside the worktree";
 const SHARED_GIT_PATHS: [&str; 4] = ["objects", "refs", "logs", "packed-refs"];
 const PROTECTED_GIT_PATHS: [&str; 6] = [HOOKS_DIR, "config", "hooks", "info", "HEAD", "index"];
 
@@ -84,21 +84,11 @@ pub fn claude_contained_settings(paths: &WritePaths, attachments: &Path) -> Valu
     settings
 }
 
-pub fn inside(path: &Path, root: &Path) -> bool {
-    path.is_absolute()
-        && !path
-            .components()
-            .any(|component| component == Component::ParentDir)
-        && path.starts_with(root)
-}
-
-pub fn cursor_sandbox_policy(paths: &WritePaths) -> String {
-    json!({
-        "type": "workspace_readwrite",
-        "additionalReadwritePaths": paths.git,
-        "disableTmpWrite": true,
-    })
-    .to_string()
+pub fn scheduled_support(harness: HarnessId) -> Result<(), &'static str> {
+    match harness {
+        HarnessId::Cursor => Err(CURSOR_SCHEDULE_REFUSAL),
+        HarnessId::Agy | HarnessId::Opencode | HarnessId::Codex | HarnessId::Claude => Ok(()),
+    }
 }
 
 pub fn agy_terminal_sandbox(settings: Option<&str>) -> Result<(), String> {
@@ -246,30 +236,6 @@ mod tests {
         assert_eq!(
             claude_settings()["permissions"]["ask"],
             mcptools_ask_settings()["permissions"]["ask"]
-        );
-    }
-
-    #[test]
-    fn inside_rejects_dotdot_and_sibling_prefix() {
-        let root = Path::new("/r/w");
-        assert!(inside(Path::new("/r/w/src/a.rs"), root));
-        assert!(inside(root, root));
-        assert!(!inside(Path::new("/r/w/../x"), root));
-        assert!(!inside(Path::new("/r/w2/a.rs"), root));
-        assert!(!inside(Path::new("/etc/hosts"), root));
-        assert!(!inside(Path::new("src/a.rs"), root));
-    }
-
-    #[test]
-    fn cursor_sandbox_policy_grants_only_git_paths_and_no_tmp() {
-        let policy: Value = serde_json::from_str(&cursor_sandbox_policy(&paths())).unwrap();
-        assert_eq!(
-            policy,
-            json!({
-                "type": "workspace_readwrite",
-                "additionalReadwritePaths": paths().git,
-                "disableTmpWrite": true,
-            })
         );
     }
 

@@ -39,7 +39,6 @@ pub struct PrintArgs<'a> {
     pub workspace: &'a Path,
     pub model: &'a str,
     pub resume: Option<&'a str>,
-    pub sandbox: bool,
 }
 
 pub fn print_args(options: &PrintArgs) -> Vec<String> {
@@ -57,9 +56,6 @@ pub fn print_args(options: &PrintArgs) -> Vec<String> {
     args.extend(["--model".to_string(), options.model.to_string()]);
     if let Some(chat) = options.resume {
         args.extend(["--resume".to_string(), chat.to_string()]);
-    }
-    if options.sandbox {
-        args.extend(["--sandbox".to_string(), "enabled".to_string()]);
     }
     args.push("--force".to_string());
     args

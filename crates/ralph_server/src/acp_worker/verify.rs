@@ -226,7 +226,6 @@ fn print_lines(dir: &Path, model: &str) -> Result<Vec<String>, String> {
         workspace: dir,
         model,
         resume: None,
-        sandbox: false,
     });
     let mut command = Command::new(CURSOR_AGENT.command);
     command.args(args).current_dir(dir);

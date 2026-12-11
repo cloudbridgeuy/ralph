@@ -801,8 +801,8 @@ impl CursorHost {
             self.launch(id, &request, Launch::Fresh)
                 .map(|worker| CursorWorker::Acp(Box::new(worker)))
         } else {
-            let mode = scheduled_permission_mode(request.scheduled, cursor_permissions());
-            PrintWorker::start(id, &request, &files, None, mode).map(CursorWorker::Print)
+            PrintWorker::start(id, &request, &files, None, cursor_permissions())
+                .map(CursorWorker::Print)
         };
         match started {
             Ok(worker) => self.adopt(id, worker, self.agy.then(|| request.prompt())),

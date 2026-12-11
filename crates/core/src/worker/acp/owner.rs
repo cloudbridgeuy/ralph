@@ -1,5 +1,7 @@
-use super::AcpAgent;
-use crate::worker::{AgentPid, AgentPidRecord, PermissionMode, ProcessStart};
+use super::{AcpAgent, CURSOR_AGENT};
+use crate::worker::{
+    AgentPid, AgentPidRecord, PermissionMode, ProcessStart, CURSOR_SCHEDULE_REFUSAL,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -85,6 +87,9 @@ pub fn resume_decision(
             owner.display(),
             store.display()
         )),
+        Some(_) if record.scheduled && *agent == CURSOR_AGENT => {
+            skip(CURSOR_SCHEDULE_REFUSAL.to_string())
+        }
         Some(_) if !loads_session => skip("the agent does not support session/load".to_string()),
         Some(_) => Resume::Go,
     }
@@ -182,7 +187,7 @@ impl SessionRegistry {
 
 #[cfg(test)]
 mod tests {
-    use super::super::CURSOR_AGENT;
+    use super::super::AGY_AGENT;
     use super::*;
 
     fn record(store: Option<&str>) -> SessionRecord {
@@ -243,6 +248,25 @@ mod tests {
                 Resume::Go => panic!("must skip"),
             }
         }
+    }
+
+    #[test]
+    fn a_scheduled_cursor_session_is_never_resumed() {
+        let store = Path::new("/store");
+        let scheduled = SessionRecord {
+            scheduled: true,
+            ..record(Some("/store"))
+        };
+        let Resume::Skip(message) = resume_decision(&CURSOR_AGENT, "a", &scheduled, store, true)
+        else {
+            panic!("a scheduled cursor session resumed");
+        };
+        assert!(message.starts_with("cursor session a not resumed: "));
+        assert!(message.contains("not supported yet"), "{message}");
+        assert_eq!(
+            resume_decision(&AGY_AGENT, "a", &scheduled, store, true),
+            Resume::Go
+        );
     }
 
     #[test]

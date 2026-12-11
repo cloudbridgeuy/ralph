@@ -1,18 +1,18 @@
 use super::acp::REPORT_TOOL;
 use super::{
     agy_auto_allow_option, claude_args, control_response, disallowed_tool_args, mcptools_decision,
-    permission_response, runs_guarded_command, BlockedContent, ClaudeArgs, ClaudePermission,
-    McptoolsDecision, PermissionMode, PermissionOption, Report, SandboxMode, WorkerId, ALLOW_ONCE,
-    SERVER_NAME, WORKER_PROMPT,
+    permission_response, BlockedContent, ClaudeArgs, ClaudePermission, McptoolsDecision,
+    PermissionMode, PermissionOption, Report, SandboxMode, WorkerId, ALLOW_ONCE, SERVER_NAME,
+    WORKER_PROMPT,
 };
-use super::{claude_contained_settings, BridgeAsk, McpCall, WritePaths};
+use super::{claude_contained_settings, WritePaths};
 use crate::chat::MCPTOOLS_SERVER;
 use crate::chat_tools::{mcptools_ask_rules, ToolRule};
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::ffi::OsString;
 
-pub const UNATTENDED_REFUSAL: &str = "the request was refused because this worker runs unattended";
+const UNATTENDED_REFUSAL: &str = "the request was refused because this worker runs unattended";
 
 pub const SCHEDULED_WORKER_PROMPT: &str = "\
 You work for one person on the task you were given, in your own git worktree. The task was scheduled and nobody is watching it run. Act, don't ask: make reasonable decisions yourself and keep going until the task is done. Never ask for confirmation or permission, and never ask questions in your reply text or with a built-in question tool; nobody reads them.
@@ -119,33 +119,6 @@ pub fn unattended_acp<'a>(
         return unattended(content);
     }
     agy_auto_allow_option(request, content).map_or_else(|| refusal(content), Unattended::Allow)
-}
-
-pub fn unattended_hook<'a>(ask: &BridgeAsk, content: &'a BlockedContent) -> Unattended<'a> {
-    match (&ask.pre_tool, &ask.mcp) {
-        (Some(call), _) if !call.allowed => refusal(content),
-        (None, Some(call)) if runs_mcptools(call) => refusal(content),
-        (None, None) => unattended_shell(&ask.command, content),
-        _ => allow_once(content),
-    }
-}
-
-fn runs_mcptools(call: &McpCall) -> bool {
-    let server = call.server.as_str();
-    let mcptools = server == MCPTOOLS_SERVER || server.ends_with(&format!("-{MCPTOOLS_SERVER}"));
-    let tool = format!("mcp__{MCPTOOLS_SERVER}__{}", call.tool);
-    mcptools && mcptools_ask_rules().iter().any(|rule| rule.matches(&tool))
-}
-
-fn allow_once(content: &BlockedContent) -> Unattended<'_> {
-    option_of_kind(content, ALLOW_ONCE).map_or_else(|| refusal(content), Unattended::Allow)
-}
-
-pub fn unattended_shell<'a>(command: &str, content: &'a BlockedContent) -> Unattended<'a> {
-    if runs_guarded_command(command) {
-        return refusal(content);
-    }
-    allow_once(content)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -550,76 +523,6 @@ mod tests {
         let only_allow = content("bash", vec![option("allow", "allow_once")]);
         assert_eq!(unattended(&only_allow), Unattended::Cancel);
         assert_eq!(unattended(&content("bash", Vec::new())), Unattended::Cancel);
-    }
-
-    #[test]
-    fn an_unattended_shell_command_is_allowed_once() {
-        let shell = content("shell", crate::worker::hook_options());
-        assert_eq!(
-            unattended_shell("cargo test", &shell),
-            Unattended::Allow(&shell.options[0])
-        );
-    }
-
-    #[test]
-    fn an_unattended_mcptools_runner_is_rejected_and_other_mcp_calls_allowed() {
-        let mcp = content("mcp", crate::worker::hook_options());
-        for (server, tool, denied) in [
-            ("mcptools", "execute", true),
-            ("mcptools", "call_tool", true),
-            ("user-mcptools", "execute", true),
-            ("mcptools", "find_tools", false),
-            ("ralph-worker", "report", false),
-            ("other", "execute", false),
-        ] {
-            let ask = crate::worker::BridgeAsk {
-                tool_use_id: "t1".to_string(),
-                command: String::new(),
-                mcp: Some(crate::worker::McpCall {
-                    server: server.to_string(),
-                    tool: tool.to_string(),
-                }),
-                pre_tool: None,
-            };
-            let want = if denied {
-                Unattended::Deny(&mcp.options[1])
-            } else {
-                Unattended::Allow(&mcp.options[0])
-            };
-            assert_eq!(unattended_hook(&ask, &mcp), want, "{server} {tool}");
-        }
-    }
-
-    #[test]
-    fn an_unattended_guarded_shell_command_is_rejected() {
-        let shell = content("shell", crate::worker::hook_options());
-        assert_eq!(
-            unattended_shell("cd a && git push", &shell),
-            Unattended::Deny(&shell.options[1])
-        );
-        for command in [
-            "mcptools execute x",
-            "bash -c 'mcptools call_tool y'",
-            "cd /tmp && mcptools find_tools z",
-        ] {
-            assert_eq!(
-                unattended_shell(command, &shell),
-                Unattended::Deny(&shell.options[1]),
-                "{command}"
-            );
-        }
-        for command in ["echo mcptools-free", "cargo test"] {
-            assert_eq!(
-                unattended_shell(command, &shell),
-                Unattended::Allow(&shell.options[0]),
-                "{command}"
-            );
-        }
-        let only_reject = content("shell", vec![option("deny", "reject_once")]);
-        assert_eq!(
-            unattended_shell("ls", &only_reject),
-            Unattended::Deny(&only_reject.options[0])
-        );
     }
 
     #[test]

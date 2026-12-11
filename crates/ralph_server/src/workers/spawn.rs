@@ -16,14 +16,14 @@ use ralph_core::worker::{
     branch_name, close_clear_paths, encode_spawn_record, exclude_lines, fetch_env,
     fetch_origin_args, fetch_ssh_command, fetch_timeout_text, opencode_config,
     resolve_claude_model, resolve_codex_warning, resolve_cursor_model, resolve_opencode_model,
-    resolve_ticket, rollback_plan, rollback_report, spawn_base_sha, spawn_event, spawn_handoff,
-    spawn_handoff_timeout, spawn_record_path, with_start_warning, worker_config_path,
-    worker_mcp_args, worktree_add_args, wt_switch_args, Handoff, HandoffFiles, HarnessId,
-    OpencodeModel, OpencodeSpawn, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord, SpawnRequest,
-    SpawnTarget, TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId, WorkerMarkers,
-    WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND,
-    CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS, HANDOFF_POLL, INBOX_DIR,
-    OPENCODE_CONFIG_FILE,
+    resolve_ticket, rollback_plan, rollback_report, scheduled_support, spawn_base_sha, spawn_event,
+    spawn_handoff, spawn_handoff_timeout, spawn_record_path, with_start_warning,
+    worker_config_path, worker_mcp_args, worktree_add_args, wt_switch_args, Handoff, HandoffFiles,
+    HarnessId, OpencodeModel, OpencodeSpawn, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord,
+    SpawnRequest, SpawnTarget, TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId,
+    WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR,
+    CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS,
+    HANDOFF_POLL, INBOX_DIR, OPENCODE_CONFIG_FILE,
 };
 use std::fs;
 use std::io;
@@ -60,6 +60,9 @@ impl Workers {
             phase,
             target: request,
         } = *args;
+        if scheduled {
+            scheduled_support(harness).map_err(io::Error::other)?;
+        }
         let target = resolve_spawn_target(&request)?;
         let repo = target.repo().to_path_buf();
         let worker = WorkerId::parse(id).map_err(io::Error::other)?;
@@ -698,14 +701,27 @@ mod tests {
     }
 
     #[test]
-    fn cursor_and_opencode_spawns_are_not_refused_as_unattended() {
-        for harness in [HarnessId::Cursor, HarnessId::Opencode] {
-            for scheduled in [false, true] {
-                let (dir, error) = start_error(harness, scheduled);
-                let missing = dir.path().join("missing");
-                assert!(error.contains(&*missing.to_string_lossy()), "{error}");
-                assert!(!error.contains("unattended"), "{error}");
-            }
+    fn a_scheduled_cursor_spawn_is_refused_before_it_touches_the_repo() {
+        let (dir, error) = start_error(HarnessId::Cursor, true);
+        assert!(
+            error.contains("scheduled cursor workers are not supported yet"),
+            "{error}"
+        );
+        assert!(error.contains("--force"), "{error}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn other_cursor_and_opencode_spawns_are_not_refused_as_scheduled() {
+        for (harness, scheduled) in [
+            (HarnessId::Cursor, false),
+            (HarnessId::Opencode, false),
+            (HarnessId::Opencode, true),
+        ] {
+            let (dir, error) = start_error(harness, scheduled);
+            let missing = dir.path().join("missing");
+            assert!(error.contains(&*missing.to_string_lossy()), "{error}");
+            assert!(!error.contains("not supported"), "{error}");
         }
     }
 

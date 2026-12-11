@@ -1,8 +1,7 @@
 use crate::permission_queue::PermissionQueue;
 use ralph_core::chat_socket::{decode_line, encode_line};
 use ralph_core::worker::{
-    bridge_wait, hook_content, hook_request_id, unattended_hook, BlockedContent, BridgeAnswer,
-    BridgeAsk, BridgeWait,
+    bridge_wait, hook_content, hook_request_id, BlockedContent, BridgeAnswer, BridgeAsk, BridgeWait,
 };
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -54,7 +53,7 @@ impl HookSocket {
         &self.path
     }
 
-    pub fn serve(&self, queue: Arc<HookQueue>, scheduled: bool) -> io::Result<()> {
+    pub fn serve(&self, queue: Arc<HookQueue>) -> io::Result<()> {
         let listener = self.listener.try_clone()?;
         let closed = Arc::clone(&self.closed);
         let counter = Arc::new(AtomicU64::new(0));
@@ -66,7 +65,7 @@ impl HookSocket {
                 let Ok(stream) = stream else { continue };
                 let (queue, counter) = (Arc::clone(&queue), Arc::clone(&counter));
                 thread::spawn(move || {
-                    if let Err(e) = answer_connection(&stream, &queue, &counter, scheduled) {
+                    if let Err(e) = answer_connection(&stream, &queue, &counter) {
                         crate::warn::warn(format!("cursor hook bridge: {e}"));
                     }
                 });
@@ -80,7 +79,6 @@ fn answer_connection(
     stream: &UnixStream,
     queue: &HookQueue,
     counter: &AtomicU64,
-    scheduled: bool,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(ASK_READ_TIMEOUT))?;
     let mut line = String::new();
@@ -88,23 +86,12 @@ fn answer_connection(
     let request: BridgeAsk = decode_line(&line).map_err(io::Error::other)?;
     let id = hook_request_id(&request.tool_use_id, counter.fetch_add(1, Ordering::SeqCst));
     let content = hook_content(&id, &request);
-    let answer = if scheduled {
-        Some(answer_unattended(queue, &request, &content))
-    } else {
-        ask_person(stream, queue, id, content).map(|option_id| BridgeAnswer::Chosen { option_id })
-    };
-    let Some(answer) = answer else {
+    let Some(option_id) = ask_person(stream, queue, id, content) else {
         return Ok(());
     };
     let mut writer = stream;
-    writer.write_all(encode_line(&answer).as_bytes())?;
+    writer.write_all(encode_line(&BridgeAnswer { option_id }).as_bytes())?;
     writer.flush()
-}
-
-fn answer_unattended(queue: &HookQueue, ask: &BridgeAsk, content: &BlockedContent) -> BridgeAnswer {
-    let verdict = unattended_hook(ask, content);
-    queue.report_unattended(&verdict, content);
-    verdict.into()
 }
 
 fn ask_person(
