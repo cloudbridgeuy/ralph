@@ -369,15 +369,18 @@ pub fn worktree_add_args(
     path: &Path,
     branch: &str,
     branch_exists: bool,
-    base: WorktreeBase,
+    base: &WorktreeBase,
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["worktree".into(), "add".into()];
     match (branch_exists, base) {
         (true, _) => args.extend([path.into(), branch.into()]),
         (false, WorktreeBase::Head) => args.extend(["-b".into(), branch.into(), path.into()]),
-        (false, WorktreeBase::OriginMain) => {
-            args.extend(["-b".into(), branch.into(), path.into(), ORIGIN_MAIN.into()])
-        }
+        (false, WorktreeBase::Origin(origin)) => args.extend([
+            "-b".into(),
+            branch.into(),
+            path.into(),
+            origin.as_str().into(),
+        ]),
     }
     args
 }
@@ -387,7 +390,7 @@ pub fn wt_switch_args(
     path: &Path,
     branch: &str,
     branch_exists: bool,
-    base: WorktreeBase,
+    base: &WorktreeBase,
 ) -> Vec<OsString> {
     let pinned_path = Value::from(path.to_string_lossy()).to_string();
     let mut args: Vec<OsString> = vec![
@@ -400,7 +403,7 @@ pub fn wt_switch_args(
     if !branch_exists {
         let rev = match base {
             WorktreeBase::Head => "@",
-            WorktreeBase::OriginMain => ORIGIN_MAIN,
+            WorktreeBase::Origin(origin) => origin.as_str(),
         };
         args.extend(["--create".into(), "--base".into(), rev.into()]);
     }
@@ -718,7 +721,7 @@ mod tests {
     fn worktree_add_args_reuses_an_existing_branch() {
         let path = Path::new("/repo/.worktrees/GUZ-1");
         assert_eq!(
-            worktree_add_args(path, "worker/GUZ-1", false, WorktreeBase::Head),
+            worktree_add_args(path, "worker/GUZ-1", false, &WorktreeBase::Head),
             [
                 "worktree",
                 "add",
@@ -728,7 +731,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            worktree_add_args(path, "worker/GUZ-1", true, WorktreeBase::Head),
+            worktree_add_args(path, "worker/GUZ-1", true, &WorktreeBase::Head),
             ["worktree", "add", "/repo/.worktrees/GUZ-1", "worker/GUZ-1"]
         );
     }
@@ -738,7 +741,7 @@ mod tests {
         let repo = Path::new("/repo");
         let path = Path::new("/repo/.worktrees/GUZ-1");
         assert_eq!(
-            wt_switch_args(repo, path, "worker/GUZ-1", false, WorktreeBase::Head),
+            wt_switch_args(repo, path, "worker/GUZ-1", false, &WorktreeBase::Head),
             [
                 "-C",
                 "/repo",
@@ -753,7 +756,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            wt_switch_args(repo, path, "worker/GUZ-1", true, WorktreeBase::Head),
+            wt_switch_args(repo, path, "worker/GUZ-1", true, &WorktreeBase::Head),
             [
                 "-C",
                 "/repo",
@@ -773,7 +776,7 @@ mod tests {
             Path::new("/r/a\"b"),
             "worker/A",
             true,
-            WorktreeBase::Head,
+            &WorktreeBase::Head,
         );
         assert_eq!(args[3], "worktree-path=\"/r/a\\\"b\"");
     }

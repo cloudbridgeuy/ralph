@@ -16,15 +16,18 @@ use ralph_core::worker::{
     branch_name, close_clear_paths, encode_spawn_record, exclude_lines, fetch_env,
     fetch_origin_args, fetch_ssh_command, fetch_timeout_text, opencode_config,
     resolve_claude_model, resolve_codex_warning, resolve_cursor_model, resolve_opencode_model,
-    resolve_ticket, rollback_plan, rollback_report, spawn_base_sha, spawn_event, spawn_handoff,
+    resolve_scheduled_base, resolve_ticket, rollback_plan, rollback_report, set_origin_head_args,
+    set_origin_head_timeout_text, spawn_base_sha, spawn_event, spawn_handoff,
     spawn_handoff_timeout, spawn_record_path, with_start_warning, worker_config_path,
-    worker_mcp_args, worktree_add_args, wt_switch_args, Handoff, HandoffFiles, HarnessId,
-    OpencodeModel, OpencodeSpawn, Rollback, SpawnFacts, SpawnFootprint, SpawnRecord, SpawnRequest,
-    SpawnTarget, TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerId, WorkerMarkers,
-    WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR, CLAUDE_COMMAND,
-    CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS, HANDOFF_POLL, INBOX_DIR,
-    OPENCODE_CONFIG_FILE,
+    worker_mcp_args, worktree_add_args, wt_switch_args, ConfigSkippedWarning, Handoff,
+    HandoffFiles, HarnessId, OpencodeModel, OpencodeSpawn, OriginRef, ResolvedScheduledBase,
+    Rollback, ScheduledBaseError, SpawnFacts, SpawnFootprint, SpawnRecord, SpawnRequest,
+    SpawnTarget, TargetRequest, Ticket, TicketKeys, WorkPhase, WorkerBaseSetting, WorkerId,
+    WorkerMarkers, WorktreeBase, WorktreeDir, WorktreeVia, AGY_AGENT, ATTACHMENTS_DIR,
+    CLAUDE_COMMAND, CODEX_COMMAND, CURSOR_AGENT, FETCH_GRACE_SECS, FETCH_TIMEOUT_SECS,
+    HANDOFF_POLL, INBOX_DIR, OPENCODE_CONFIG_FILE,
 };
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -97,12 +100,7 @@ impl Workers {
             .map_or_else(|| branch_name(id), str::to_string);
         let created_worktree = !worktree.join(".git").exists();
         let created_branch = !branch_exists(&repo, &branch)?;
-        let via = ensure_worktree(
-            &repo,
-            &worktree,
-            &branch,
-            WorktreeBase::scheduled(scheduled),
-        )?;
+        let (via, base_warning) = ensure_worktree(&repo, &worktree, &branch, scheduled, &config)?;
         let branch_ref = format!("refs/heads/{branch}");
         let tip = git_value(&repo, &["rev-parse", "--verify", "--quiet", &branch_ref])
             .ok()
@@ -166,8 +164,11 @@ impl Workers {
                 .map(|config| &config.tickets)
                 .unwrap_or(&TicketKeys::default()),
         );
+        let base_warning =
+            format_base_warning(worktree_dir.warning.as_deref(), base_warning.as_ref());
         let warnings = [
             worktree_dir.warning.as_deref(),
+            base_warning.as_deref(),
             model_warning.as_deref(),
             version_warning.as_deref(),
         ];
@@ -566,7 +567,20 @@ fn started_text(
         .fold(started, |text, warning| format!("{text} {warning}"))
 }
 
-fn fetch_origin(repo: &Path) -> io::Result<()> {
+fn format_base_warning(
+    worktree_dir_warning: Option<&str>,
+    base_warning: Option<&ConfigSkippedWarning>,
+) -> Option<String> {
+    base_warning.map(|warning| {
+        if worktree_dir_warning.is_some() {
+            warning.short_note()
+        } else {
+            warning.to_string()
+        }
+    })
+}
+
+fn run_bounded_git(repo: &Path, args: &[OsString], timeout_text: String) -> io::Result<()> {
     let _setup = guard::lock_setup();
     let ssh_command = fetch_ssh_command(
         std::env::var("GIT_SSH_COMMAND").ok().as_deref(),
@@ -575,7 +589,7 @@ fn fetch_origin(repo: &Path) -> io::Result<()> {
     let mut child = tool_command("git")
         .arg("-C")
         .arg(repo)
-        .args(fetch_origin_args())
+        .args(args)
         .envs(fetch_env(&ssh_command))
         .process_group(0)
         .stdin(Stdio::null())
@@ -607,36 +621,74 @@ fn fetch_origin(repo: &Path) -> io::Result<()> {
     match status {
         Some(status) if status.success() => Ok(()),
         Some(_) => Err(io::Error::other(text.trim().to_string())),
-        None => Err(io::Error::other(fetch_timeout_text())),
+        None => Err(io::Error::other(timeout_text)),
     }
+}
+
+fn read_origin_head(repo: &Path) -> io::Result<Option<OriginRef>> {
+    let Some(raw) = git_value(repo, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])? else {
+        return Ok(None);
+    };
+    OriginRef::parse_origin_head(&raw)
+        .map(Some)
+        .map_err(|reason| io::Error::other(ScheduledBaseError::InvalidOriginHead { raw, reason }))
+}
+
+fn prepare_scheduled_base(
+    repo: &Path,
+    config: &Result<AppConfig, String>,
+) -> io::Result<ResolvedScheduledBase> {
+    let raw = config
+        .as_ref()
+        .map(|c| c.chat.worker_base.as_deref())
+        .map_err(String::as_str);
+    let configured = WorkerBaseSetting::parse(raw).map_err(io::Error::other)?;
+    run_bounded_git(repo, &fetch_origin_args(), fetch_timeout_text())?;
+    let origin_head = if matches!(configured, WorkerBaseSetting::Set(_)) {
+        None
+    } else if let Some(head) = read_origin_head(repo)? {
+        Some(head)
+    } else {
+        let _ = run_bounded_git(
+            repo,
+            &set_origin_head_args(),
+            set_origin_head_timeout_text(),
+        );
+        read_origin_head(repo)?
+    };
+    resolve_scheduled_base(configured, origin_head).map_err(io::Error::other)
 }
 
 fn ensure_worktree(
     repo: &Path,
     worktree: &Path,
     branch: &str,
-    base: WorktreeBase,
-) -> io::Result<WorktreeVia> {
+    scheduled: bool,
+    config: &Result<AppConfig, String>,
+) -> io::Result<(WorktreeVia, Option<ConfigSkippedWarning>)> {
     if worktree.join(".git").exists() {
-        return Ok(WorktreeVia::Existing);
+        return Ok((WorktreeVia::Existing, None));
     }
-    if base == WorktreeBase::OriginMain {
-        fetch_origin(repo)?;
-    }
+    let (base, warning) = if scheduled {
+        let resolved = prepare_scheduled_base(repo, config)?;
+        (WorktreeBase::Origin(resolved.base), resolved.warning)
+    } else {
+        (WorktreeBase::Head, None)
+    };
     let wt_error = match Command::new("wt")
         .args(wt_switch_args(
             repo,
             worktree,
             branch,
             branch_exists(repo, branch)?,
-            base,
+            &base,
         ))
         .stdin(Stdio::null())
         .output()
     {
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         output => match output.and_then(check) {
-            _ if worktree.join(".git").exists() => return Ok(WorktreeVia::Wt),
+            _ if worktree.join(".git").exists() => return Ok((WorktreeVia::Wt, warning)),
             Ok(_) => Some(format!("it did not create {}", worktree.display())),
             Err(e) => Some(e.to_string()),
         },
@@ -648,9 +700,9 @@ fn ensure_worktree(
             worktree,
             branch,
             branch_exists(repo, branch)?,
-            base,
+            &base,
         )))?;
-    Ok(WorktreeVia::Git { wt_error })
+    Ok((WorktreeVia::Git { wt_error }, warning))
 }
 
 #[cfg(test)]
