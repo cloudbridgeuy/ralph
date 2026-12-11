@@ -120,8 +120,7 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 
 `ralph web` loads the store `config.toml` over the global file. It builds the CSS once at start-up from the `[theme]` slots and `[web]`. See [configuration](../configuration.md#web---ralph-web-fonts-and-ansi-colours). The file does not change while `ralph web` runs. Any invalid config stops `ralph web` before it binds, with the config error. This covers every section and both files, not only `[web]`.
 
-- Slots come from the assistant Palette and the status, diff, input, tools and ui groups. They come in this order.
-- Each slot is a variable `--r-<slot>`. Palette slots have no prefix, for example `--r-heading1`. The palette slots `inline-code`, `inline-code-bg`, `bullet`, `link`, `url`, `memory-ref` and `border` are not emitted, because no web asset reads them. Other groups have a prefix: `--r-status-mode-idle-fg`, `--r-diff-add-fg`, `--r-input-suggestion`, `--r-tools-name`, `--r-ui-spinner`.
+- The assistant palette slots `heading1`, `heading2` and `heading3` become `--r-heading1`, `--r-heading2` and `--r-heading3`. Other theme colours remain available to the terminal.
 - `--r-font` holds the `font` value. The generator drops `;`, braces, angle brackets, `\`, `/`, `*`, parentheses, square brackets, control characters and unbalanced quotes, so a font cannot break the stylesheet.
 - `--r-ansi-0` to `--r-ansi-15` hold the ANSI table.
 - A named colour or an index 0-15 becomes `var(--r-ansi-N)`.
@@ -148,8 +147,6 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 - Syntax colours in `css/code.css` use roles only: strings `--r-ok`, constants `--r-warn`, entities `--r-accent`, support and markup `--r-info`, keywords and storage `--r-code-keyword`, variables and punctuation `--r-ink`, comments `--r-muted`, diff insertions `--r-ok` and diff deletions `--r-bad`. Each reaches 4.5:1 on `--r-surface` in both themes; the lowest is constants in light, about 4.52.
 - `--r-faint` and `--r-line-strong` are for decoration (guides, rules, borders). Do not use them for text. They do not reach 4.5:1: about 2.97 and 2.82 for `--r-faint`, and 2.07 and 2.00 for `--r-line-strong`, on the background in dark and light. `--r-muted` and the heading roles reach AA 4.5:1 text contrast in both themes. `--r-muted` gives 5.16 in dark and 5.37 in light.
 - In the light theme, the roles take the background from ANSI slot 8. They take text and strong text from slot 7. The default light table has `#f2f2f2` in slot 8 and `#0c0c0c` in slot 7. Slot 0 is `#cccccc`. The page background does not use it. A custom `[web] ansi_light` table that changes slot 7 or 8 moves every role, so contrast can drop below AA. Dark uses slot 0 for the background, slot 7 for text and slot 15 for strong text.
-- The slots `status-base-bg` and `ui-rule` come from roles. `status-base-bg` uses `--r-surface`. `ui-rule` uses `--r-line-strong`.
-- For these two slots, the web maps the slot to its role when the value equals the default colour. A user value that differs stays as written. A slot set to exactly the default colour also maps to the role, because the web cannot tell it from an unset slot.
 
 ## Store
 

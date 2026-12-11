@@ -1,12 +1,20 @@
 use crate::stream::*;
 
+fn call_id(id: &str) -> ToolCallId {
+    ToolCallId::parse(id).unwrap()
+}
+
+fn msg_id(id: &str) -> Option<MessageId> {
+    MessageId::parse(id)
+}
+
 #[test]
 fn test_assistant_message_extract_tool_invocations_single() {
     let message = AssistantMessage {
-        id: Some("msg_01".to_string()),
+        id: msg_id("msg_01"),
         content: vec![ContentBlock::ToolUse {
-            id: "toolu_01".to_string(),
-            name: "Read".to_string(),
+            id: call_id("toolu_01"),
+            name: ToolName::Builtin(BuiltinTool::Read),
             input: serde_json::json!({"file_path": "/src/main.rs"}),
         }],
         model: None,
@@ -24,16 +32,16 @@ fn test_assistant_message_extract_tool_invocations_single() {
 #[test]
 fn test_assistant_message_extract_tool_invocations_multiple() {
     let message = AssistantMessage {
-        id: Some("msg_01".to_string()),
+        id: msg_id("msg_01"),
         content: vec![
             ContentBlock::ToolUse {
-                id: "toolu_01".to_string(),
-                name: "Glob".to_string(),
+                id: call_id("toolu_01"),
+                name: ToolName::Builtin(BuiltinTool::Glob),
                 input: serde_json::json!({"pattern": "*.rs"}),
             },
             ContentBlock::ToolUse {
-                id: "toolu_02".to_string(),
-                name: "Read".to_string(),
+                id: call_id("toolu_02"),
+                name: ToolName::Builtin(BuiltinTool::Read),
                 input: serde_json::json!({"file_path": "/src/lib.rs"}),
             },
         ],
@@ -59,16 +67,16 @@ fn test_assistant_message_extract_tool_invocations_mixed_content() {
                 text: "Let me search for files.".to_string(),
             },
             ContentBlock::ToolUse {
-                id: "toolu_01".to_string(),
-                name: "Glob".to_string(),
+                id: call_id("toolu_01"),
+                name: ToolName::Builtin(BuiltinTool::Glob),
                 input: serde_json::json!({"pattern": "**/*.rs"}),
             },
             ContentBlock::Text {
                 text: "Now reading the file.".to_string(),
             },
             ContentBlock::ToolUse {
-                id: "toolu_02".to_string(),
-                name: "Read".to_string(),
+                id: call_id("toolu_02"),
+                name: ToolName::Builtin(BuiltinTool::Read),
                 input: serde_json::json!({"file_path": "/test.rs"}),
             },
         ],
@@ -133,8 +141,8 @@ fn test_assistant_message_extract_tool_invocations_preserves_input() {
     let message = AssistantMessage {
         id: None,
         content: vec![ContentBlock::ToolUse {
-            id: "toolu_edit".to_string(),
-            name: "Edit".to_string(),
+            id: call_id("toolu_edit"),
+            name: ToolName::Builtin(BuiltinTool::Edit),
             input: complex_input.clone(),
         }],
         model: None,
@@ -152,10 +160,10 @@ fn test_assistant_message_extract_tool_invocations_preserves_input() {
 fn test_assistant_event_extract_tool_invocations() {
     let event = AssistantEvent {
         message: AssistantMessage {
-            id: Some("msg_01".to_string()),
+            id: msg_id("msg_01"),
             content: vec![ContentBlock::ToolUse {
-                id: "toolu_01".to_string(),
-                name: "Glob".to_string(),
+                id: call_id("toolu_01"),
+                name: ToolName::Builtin(BuiltinTool::Glob),
                 input: serde_json::json!({"pattern": "*.rs"}),
             }],
             model: None,
@@ -172,8 +180,8 @@ fn test_assistant_event_extract_tool_invocations() {
 #[test]
 fn test_tool_invocation_serialization_round_trip() {
     let invocation = ToolInvocation {
-        id: "toolu_01".to_string(),
-        name: "Read".to_string(),
+        id: call_id("toolu_01"),
+        name: ToolName::Builtin(BuiltinTool::Read),
         input: serde_json::json!({"file_path": "/src/main.rs", "limit": 100}),
     };
 

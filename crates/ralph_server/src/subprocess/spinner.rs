@@ -672,7 +672,9 @@ mod tests {
     #[test]
     fn pump_event_counts_tools_and_finishes_without_readers() {
         use ralph_core::stream::{
-            AssistantEvent, AssistantMessage, ResultEvent, ToolResult, UserEvent, UserMessage,
+            AssistantEvent, AssistantMessage, BuiltinTool, ResultEvent, ResultSubtype,
+            TerminalReason, ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResult, UserEvent,
+            UserMessage,
         };
         let assistant = |content| {
             StreamEvent::Assistant(AssistantEvent {
@@ -688,8 +690,8 @@ mod tests {
         let sink = Arc::new(Recording::default());
         let mut pump = Pump::start(&config(&sink), Display::Shown);
         pump.event(assistant(ContentBlock::ToolUse {
-            id: "t1".into(),
-            name: "Read".into(),
+            id: ToolCallId::parse("t1").unwrap(),
+            name: ToolName::Builtin(BuiltinTool::Read),
             input: serde_json::json!({}),
         }));
         assert_eq!(pump.pending_tool_count, 1);
@@ -697,13 +699,11 @@ mod tests {
         pump.event(StreamEvent::User(UserEvent {
             message: UserMessage {
                 id: None,
-                content: vec![ToolResult {
-                    result_type: Some("tool_result".into()),
-                    tool_use_id: Some("t1".into()),
-                    content: Some("ok".into()),
-                    is_error: false,
-                    is_hidden: false,
-                }],
+                content: vec![ToolResult::visible(
+                    ToolCallId::parse("t1"),
+                    ToolOutcome::Ok,
+                    ToolOutput::new("ok"),
+                )],
             },
         }));
         assert_eq!(pump.pending_tool_count, 0);
@@ -711,7 +711,7 @@ mod tests {
             text: "done\n".into(),
         }));
         pump.event(StreamEvent::Result(ResultEvent {
-            subtype: Some("success".into()),
+            subtype: Some(ResultSubtype::Success),
             total_cost_usd: None,
             cost_usd: None,
             duration_ms: None,
@@ -720,15 +720,15 @@ mod tests {
             session_id: None,
             num_turns: None,
             result: None,
-            terminal_reason: Some("end_turn".into()),
+            terminal_reason: Some(TerminalReason::EndTurn),
             model_usage: Default::default(),
         }));
         let result = pump.finish_events(0);
         assert_eq!(result.exit_code, 0);
         assert!(result.stderr.is_empty());
         assert_eq!(
-            result.stream_result.costs.terminal_reason.as_deref(),
-            Some("end_turn")
+            result.stream_result.costs.terminal_reason,
+            Some(TerminalReason::EndTurn)
         );
         assert!(sink
             .events()

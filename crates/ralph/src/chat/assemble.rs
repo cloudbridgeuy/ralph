@@ -11,7 +11,7 @@ use ralph_core::claude_md::{
 };
 use ralph_core::snapshot::snapshots_enabled;
 use ralph_core::turn_event::TurnSink;
-use ralph_core::worker::{AgyMode, ClaudeMode, ATTACHMENTS_DIR};
+use ralph_core::worker::{AgyLaunchMode, ClaudeMode, ATTACHMENTS_DIR};
 use ralph_server::chat::agy::{acp_servers, AgySlot};
 use ralph_server::chat::backend::{ChatBackend, ClaudeSlot};
 use ralph_server::chat::fork::Fork;
@@ -56,10 +56,12 @@ impl Settings {
         }
     }
 
-    fn agy_permission_mode(&self) -> AgyMode {
+    fn agy_launch_mode(&self) -> AgyLaunchMode {
         match self.permission_mode {
             ChatPermissionMode::Agy(mode) => mode,
-            ChatPermissionMode::Claude(_) => CHAT_AGY_DEFAULT_PERMISSION_MODE,
+            ChatPermissionMode::Claude(_) => {
+                AgyLaunchMode::Interactive(CHAT_AGY_DEFAULT_PERMISSION_MODE)
+            }
         }
     }
 }
@@ -172,7 +174,7 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
                         skills: wiring.skills.clone(),
                         model,
                         effort,
-                        permission_mode: settings.agy_permission_mode(),
+                        launch_mode: settings.agy_launch_mode(),
                         servers: acp_servers(&mcp_config)?,
                         policy: chat_tool_policy(names),
                         claude_md: agy_claude_md(config, &settings.cwd),
@@ -326,19 +328,41 @@ mod tests {
 
     #[test]
     fn load_settings_resolves_agy_permission_mode_for_agy_harness() {
+        use ralph_core::worker::AgyMode;
+
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("config.toml"),
-            "[chat]\nharness = \"agy\"\n[chat.agy]\npermission_mode = \"plan\"\n",
+            "[chat]\nharness = \"agy\"\npermissions = \"ask\"\n[chat.agy]\npermission_mode = \"plan\"\n",
         )
         .unwrap();
         let configured = load_settings(dir.path(), None, None).unwrap();
-        assert_eq!(configured.agy_permission_mode(), AgyMode::Plan);
+        assert_eq!(
+            configured.agy_launch_mode(),
+            AgyLaunchMode::Interactive(AgyMode::Plan)
+        );
         let flagged = load_settings(dir.path(), Some("accept-edits"), None).unwrap();
         assert_eq!(
             flagged.permission_mode,
-            ChatPermissionMode::Agy(AgyMode::AcceptEdits)
+            ChatPermissionMode::Agy(AgyLaunchMode::Interactive(AgyMode::AcceptEdits))
         );
-        assert_eq!(flagged.agy_permission_mode(), AgyMode::AcceptEdits);
+        assert_eq!(
+            flagged.agy_launch_mode(),
+            AgyLaunchMode::Interactive(AgyMode::AcceptEdits)
+        );
+
+        let yolo_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            yolo_dir.path().join("config.toml"),
+            "[chat]\nharness = \"agy\"\npermissions = \"yolo\"\n[chat.agy]\npermission_mode = \"auto\"\n",
+        )
+        .unwrap();
+        let yolo = load_settings(yolo_dir.path(), None, None).unwrap();
+        assert_eq!(yolo.agy_launch_mode(), AgyLaunchMode::Yolo);
+        let override_plan = load_settings(yolo_dir.path(), Some("plan"), None).unwrap();
+        assert_eq!(
+            override_plan.agy_launch_mode(),
+            AgyLaunchMode::Interactive(AgyMode::Plan)
+        );
     }
 }

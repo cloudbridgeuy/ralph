@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::events::{StreamEvent, SystemEvent};
+use super::types::{deserialize_opt_id, ModelName, SessionId, SystemSubtype};
 
 /// Metadata extracted from a system init event.
 ///
@@ -12,31 +13,42 @@ use super::events::{StreamEvent, SystemEvent};
 /// # Example
 ///
 /// ```
-/// use ralph_core::stream::{extract_metadata_from_events, StreamEvent, SystemEvent};
+/// use ralph_core::stream::{
+///     extract_metadata_from_events, ModelName, SessionId, StreamEvent, SystemEvent,
+///     SystemSubtype,
+/// };
 ///
 /// let events = vec![
 ///     StreamEvent::System(SystemEvent {
-///         subtype: Some("init".to_string()),
-///         session_id: Some("abc-123".to_string()),
-///         model: Some("claude-opus-4-5-20251101".to_string()),
+///         subtype: Some(SystemSubtype::Init),
+///         session_id: SessionId::parse("abc-123"),
+///         model: ModelName::parse("claude-opus-4-5-20251101"),
 ///     }),
 /// ];
 ///
 /// let metadata = extract_metadata_from_events(&events);
 /// assert!(metadata.is_some());
 /// let meta = metadata.unwrap();
-/// assert_eq!(meta.session_id, Some("abc-123".to_string()));
-/// assert_eq!(meta.model, Some("claude-opus-4-5-20251101".to_string()));
+/// assert_eq!(meta.session_id, SessionId::parse("abc-123"));
+/// assert_eq!(meta.model, ModelName::parse("claude-opus-4-5-20251101"));
 /// ```
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct IterationMetadata {
     /// Unique identifier for this Claude session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_id"
+    )]
+    pub session_id: Option<SessionId>,
 
     /// The Claude model being used (e.g., "claude-opus-4-5-20251101").
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_id"
+    )]
+    pub model: Option<ModelName>,
 }
 
 impl IterationMetadata {
@@ -54,7 +66,7 @@ impl IterationMetadata {
 impl SystemEvent {
     /// Check if this is an init event (subtype is "init").
     pub fn is_init(&self) -> bool {
-        self.subtype.as_deref() == Some("init")
+        matches!(self.subtype, Some(SystemSubtype::Init))
     }
 
     /// Extract metadata from this system event.
@@ -70,17 +82,17 @@ impl SystemEvent {
     /// # Example
     ///
     /// ```
-    /// use ralph_core::stream::SystemEvent;
+    /// use ralph_core::stream::{ModelName, SessionId, SystemEvent, SystemSubtype};
     ///
     /// let event = SystemEvent {
-    ///     subtype: Some("init".to_string()),
-    ///     session_id: Some("session-123".to_string()),
-    ///     model: Some("claude-opus-4-5".to_string()),
+    ///     subtype: Some(SystemSubtype::Init),
+    ///     session_id: SessionId::parse("session-123"),
+    ///     model: ModelName::parse("claude-opus-4-5"),
     /// };
     ///
     /// let metadata = event.extract_metadata();
-    /// assert_eq!(metadata.session_id, Some("session-123".to_string()));
-    /// assert_eq!(metadata.model, Some("claude-opus-4-5".to_string()));
+    /// assert_eq!(metadata.session_id, SessionId::parse("session-123"));
+    /// assert_eq!(metadata.model, ModelName::parse("claude-opus-4-5"));
     /// ```
     pub fn extract_metadata(&self) -> IterationMetadata {
         IterationMetadata {
@@ -107,19 +119,19 @@ impl SystemEvent {
 ///
 /// ```
 /// use ralph_core::stream::{
-///     extract_metadata_from_events, StreamEvent, SystemEvent, AssistantEvent,
-///     AssistantMessage, ContentBlock,
+///     extract_metadata_from_events, StreamEvent, SystemEvent, SystemSubtype,
+///     AssistantEvent, AssistantMessage, ContentBlock, MessageId, ModelName, SessionId,
 /// };
 ///
 /// let events = vec![
 ///     StreamEvent::System(SystemEvent {
-///         subtype: Some("init".to_string()),
-///         session_id: Some("f5b6aaac-4316-454a".to_string()),
-///         model: Some("claude-opus-4-5-20251101".to_string()),
+///         subtype: Some(SystemSubtype::Init),
+///         session_id: SessionId::parse("f5b6aaac-4316-454a"),
+///         model: ModelName::parse("claude-opus-4-5-20251101"),
 ///     }),
 ///     StreamEvent::Assistant(AssistantEvent {
 ///         message: AssistantMessage {
-///             id: Some("msg_01".to_string()),
+///             id: MessageId::parse("msg_01"),
 ///             content: vec![ContentBlock::Text { text: "Hello!".to_string() }],
 ///             model: None,
 ///             stop_reason: None,
@@ -131,8 +143,8 @@ impl SystemEvent {
 /// let metadata = extract_metadata_from_events(&events);
 /// assert!(metadata.is_some());
 /// let meta = metadata.unwrap();
-/// assert_eq!(meta.session_id, Some("f5b6aaac-4316-454a".to_string()));
-/// assert_eq!(meta.model, Some("claude-opus-4-5-20251101".to_string()));
+/// assert_eq!(meta.session_id, SessionId::parse("f5b6aaac-4316-454a"));
+/// assert_eq!(meta.model, ModelName::parse("claude-opus-4-5-20251101"));
 /// ```
 pub fn extract_metadata_from_events(events: &[StreamEvent]) -> Option<IterationMetadata> {
     events.iter().find_map(|event| {

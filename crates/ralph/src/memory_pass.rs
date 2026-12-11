@@ -120,8 +120,15 @@ fn tag_call(command: &MemoryCommand, batch: &str, curator: &Curator) -> Result<M
             let (done, failure) =
                 run_one_shot(command, invocation, batch, curator).map_err(|e| e.message)?;
             let run = memory_run(&done, failure);
-            memory_tag_reply(&run, command.is_codex(), signal::is_terminated())
-                .map(|reply| (reply, done.stream_result.metadata.model))
+            memory_tag_reply(&run, command.is_codex(), signal::is_terminated()).map(|reply| {
+                (
+                    reply,
+                    done.stream_result
+                        .metadata
+                        .model
+                        .map(ralph_core::stream::ModelName::into_string),
+                )
+            })
         }
         MemoryLaunch::Session(session) => {
             run_agy_pass(&command.prompt(batch), curator, session, |shot| {
@@ -181,8 +188,12 @@ fn curator_rows(
     let mut metadata = done.stream_result.metadata.clone();
     let codex = rows.harness == MemoryHarness::Codex;
     let caps = if codex {
-        if let Some(model) = &rows.model {
-            metadata.model.get_or_insert_with(|| model.clone());
+        if let Some(model) = rows
+            .model
+            .as_deref()
+            .and_then(ralph_core::stream::ModelName::parse)
+        {
+            metadata.model.get_or_insert(model);
         }
         ralph_core::chat_backend::Caps {
             harness: "codex",

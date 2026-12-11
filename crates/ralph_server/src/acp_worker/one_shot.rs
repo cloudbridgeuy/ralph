@@ -1,7 +1,7 @@
 use super::live::{AcpEvent, AcpLive, AcpOpen, PermissionPolicy};
 use super::*;
 use ralph_core::stream::{ContentBlock, StreamEvent};
-use ralph_core::worker::{agy_stream_events, AgyEvent, AgyUsage};
+use ralph_core::worker::{agy_stream_events, AgyEvent, AgyLaunchMode, AgyUsage};
 use serde_json::Value;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -18,7 +18,9 @@ pub(super) fn fold(collected: &mut Collected, update: &Value) {
         for block in assistant.message.content {
             match block {
                 ContentBlock::Text { text } => collected.text.push_str(&text),
-                ContentBlock::ToolUse { name, .. } => collected.tool_calls.push(name),
+                ContentBlock::ToolUse { name, .. } => {
+                    collected.tool_calls.push(name.as_wire_name().into_owned())
+                }
             }
         }
     }
@@ -73,7 +75,7 @@ pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
         servers: Vec::new(),
         model: request.model,
         effort: request.effort,
-        mode: AgyMode::Default,
+        launch: AgyLaunchMode::Interactive(AgyMode::Default),
         policy: PermissionPolicy::RejectAll,
     })
     .map_err(OneShotError::Failed)?;

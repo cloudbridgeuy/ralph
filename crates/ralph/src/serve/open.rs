@@ -162,7 +162,10 @@ impl OpenSession {
         let mut frame = status_frame(&self.session.status(), self.session.turns(), phase);
         if let ServerMsg::Status { bar: Some(bar), .. } = &mut frame {
             bar.label = BarLabel {
-                resolved: locked(&self.session.turn.identity).model.clone(),
+                resolved: locked(&self.session.turn.identity)
+                    .model
+                    .as_ref()
+                    .map(|m| m.as_str().to_string()),
                 ..self.label.clone()
             };
         }

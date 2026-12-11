@@ -440,8 +440,8 @@ fn thread_fields_are_serialized_only_when_present() {
 
 fn seen(model: Option<&str>, session: Option<&str>) -> IterationMetadata {
     IterationMetadata {
-        model: model.map(String::from),
-        session_id: session.map(String::from),
+        model: model.and_then(crate::stream::ModelName::parse),
+        session_id: session.and_then(crate::stream::SessionId::parse),
     }
 }
 
@@ -499,7 +499,13 @@ fn carry_metadata_keeps_launch_values_until_relaunch() {
     let launch = carry_metadata(&IterationMetadata::new(), true, &seen(Some("m"), Some("s")));
     let later = carry_metadata(&launch, false, &seen(None, None));
     assert_eq!(
-        (later.model.as_deref(), later.session_id.as_deref()),
+        (
+            later.model.as_ref().map(crate::stream::ModelName::as_str),
+            later
+                .session_id
+                .as_ref()
+                .map(crate::stream::SessionId::as_str),
+        ),
         (Some("m"), Some("s"))
     );
     let relaunch = carry_metadata(&later, true, &seen(None, None));
@@ -645,7 +651,7 @@ fn model_usage_since_subtracts_the_previous_running_total() {
     let mut later = costs.model_usage.clone();
     later.get_mut("claude-sonnet-5-5").unwrap().output_tokens += 5;
     later.insert(
-        "claude-opus-5-5".into(),
+        crate::stream::ModelName::parse("claude-opus-5-5").unwrap(),
         ModelTotals {
             input_tokens: 3,
             ..ModelTotals::default()

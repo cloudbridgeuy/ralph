@@ -1,44 +1,12 @@
+pub use crate::stream::StopReason;
 use crate::stream::{
-    AssistantEvent, AssistantMessage, ContentBlock, ResultEvent, StreamEvent, SystemEvent,
-    ToolResult, Usage, UserEvent, UserMessage,
+    AssistantEvent, AssistantMessage, ContentBlock, ModelName, ResultEvent, ResultSubtype,
+    StreamEvent, SystemEvent, SystemSubtype, TerminalReason, ToolCallId, ToolName, ToolOutcome,
+    ToolOutput, ToolResult, Usage, UserEvent, UserMessage,
 };
 use crate::worker::{agy_turn_usage, AgyUsage};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StopReason {
-    EndTurn,
-    MaxTokens,
-    MaxTurnRequests,
-    Refusal,
-    Cancelled,
-    Other(String),
-}
-
-impl StopReason {
-    pub fn parse(raw: &str) -> Self {
-        match raw {
-            "end_turn" => Self::EndTurn,
-            "max_tokens" => Self::MaxTokens,
-            "max_turn_requests" => Self::MaxTurnRequests,
-            "refusal" => Self::Refusal,
-            "cancelled" => Self::Cancelled,
-            other => Self::Other(other.to_string()),
-        }
-    }
-
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::EndTurn => "end_turn",
-            Self::MaxTokens => "max_tokens",
-            Self::MaxTurnRequests => "max_turn_requests",
-            Self::Refusal => "refusal",
-            Self::Cancelled => "cancelled",
-            Self::Other(raw) => raw,
-        }
-    }
-}
 
 pub enum AgyEvent<'a> {
     Update(&'a Value),
@@ -52,7 +20,7 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
     match event {
         AgyEvent::Update(update) => update_events(update),
         AgyEvent::Done { stop_reason, usage } => vec![StreamEvent::Result(ResultEvent {
-            subtype: Some("success".into()),
+            subtype: Some(ResultSubtype::Success),
             total_cost_usd: None,
             cost_usd: None,
             duration_ms: None,
@@ -61,7 +29,7 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
             session_id: None,
             num_turns: None,
             result: None,
-            terminal_reason: Some(stop_reason.as_str().into()),
+            terminal_reason: Some(TerminalReason::from(stop_reason)),
             model_usage: Default::default(),
         })],
     }
@@ -70,15 +38,15 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
 #[derive(Default)]
 pub struct AgyStream {
     held: String,
-    init: Option<String>,
+    init: Option<ModelName>,
     pending_tools: HashMap<ToolCallId, ToolPayload>,
 }
 
 pub fn acp_init_event(model: &str) -> StreamEvent {
     StreamEvent::System(SystemEvent {
-        subtype: Some("init".into()),
+        subtype: Some(SystemSubtype::Init),
         session_id: None,
-        model: Some(model.to_string()),
+        model: ModelName::parse(model),
     })
 }
 
@@ -86,7 +54,7 @@ impl AgyStream {
     pub fn for_model(model: &str) -> Self {
         Self {
             held: String::new(),
-            init: Some(model.to_string()),
+            init: ModelName::parse(model),
             pending_tools: HashMap::new(),
         }
     }
@@ -95,7 +63,7 @@ impl AgyStream {
         let mut events: Vec<StreamEvent> = self
             .init
             .take()
-            .map(|model| acp_init_event(&model))
+            .map(|model| acp_init_event(model.as_str()))
             .into_iter()
             .collect();
         events.extend(self.turn_events(event));
@@ -140,7 +108,7 @@ impl AgyStream {
                     return events;
                 }
                 if update["sessionUpdate"].as_str() == Some("tool_call") {
-                    self.record_pending(ToolCallId::parse(update), ToolPayload::parse(update));
+                    self.record_pending(parse_tool_call_id(update), ToolPayload::parse(update));
                 }
                 events.extend(agy_stream_events(event));
             }
@@ -206,39 +174,34 @@ fn safe_end(held: &str) -> usize {
     safe
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct ToolCallId(String);
-
-impl ToolCallId {
-    fn parse(update: &Value) -> Option<Self> {
-        update["toolCallId"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .map(|id| Self(id.to_string()))
-    }
-
-    fn into_string(self) -> String {
-        self.0
-    }
+fn parse_tool_call_id(update: &Value) -> Option<ToolCallId> {
+    update["toolCallId"].as_str().and_then(ToolCallId::parse)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ToolOutcome {
+enum AcpToolStatus {
     Completed,
     Failed,
+}
+
+fn to_stream_outcome(status: AcpToolStatus, raw_is_error: bool) -> ToolOutcome {
+    match (status, raw_is_error) {
+        (AcpToolStatus::Failed, _) | (_, true) => ToolOutcome::Error,
+        (AcpToolStatus::Completed, false) => ToolOutcome::Ok,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ToolUpdatePhase {
     InProgress,
-    Terminal(ToolOutcome),
+    Terminal(AcpToolStatus),
 }
 
 impl ToolUpdatePhase {
     fn parse(update: &Value) -> Self {
         match update["status"].as_str() {
-            Some("completed") => Self::Terminal(ToolOutcome::Completed),
-            Some("failed") => Self::Terminal(ToolOutcome::Failed),
+            Some("completed") => Self::Terminal(AcpToolStatus::Completed),
+            Some("failed") => Self::Terminal(AcpToolStatus::Failed),
             _ => Self::InProgress,
         }
     }
@@ -310,27 +273,25 @@ struct ParsedToolUpdate {
 impl ParsedToolUpdate {
     fn parse(update: &Value) -> Option<Self> {
         (update["sessionUpdate"].as_str() == Some("tool_call_update")).then(|| Self {
-            id: ToolCallId::parse(update),
+            id: parse_tool_call_id(update),
             phase: ToolUpdatePhase::parse(update),
             payload: ToolPayload::parse(update),
         })
     }
 
     fn into_result(self, prior: Option<ToolPayload>) -> Option<ToolResult> {
-        let ToolUpdatePhase::Terminal(outcome) = self.phase else {
+        let ToolUpdatePhase::Terminal(status) = self.phase else {
             return None;
         };
         let payload = match prior {
             Some(prior) => prior.merge(self.payload),
             None => self.payload,
         };
-        Some(ToolResult {
-            result_type: Some("tool_result".into()),
-            tool_use_id: self.id.map(ToolCallId::into_string),
-            content: payload.output.map(AcpToolOutput::into_string),
-            is_error: matches!(outcome, ToolOutcome::Failed) || payload.is_error,
-            is_hidden: false,
-        })
+        let outcome = to_stream_outcome(status, payload.is_error);
+        let output = payload
+            .output
+            .and_then(|out| ToolOutput::new(out.into_string()));
+        Some(ToolResult::visible(self.id, outcome, output))
     }
 }
 
@@ -445,19 +406,21 @@ fn update_events(update: &Value) -> Vec<StreamEvent> {
             })
             .into_iter()
             .collect(),
-        Some("tool_call") => vec![assistant(ContentBlock::ToolUse {
-            id: update["toolCallId"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-            name: claude_tool_name(
-                ["name", "title", "kind"]
-                    .iter()
-                    .find_map(|key| update[*key].as_str())
-                    .unwrap_or("tool"),
-            ),
-            input: update.get("rawInput").cloned().unwrap_or_else(|| json!({})),
-        })],
+        Some("tool_call") => {
+            let Some(id) = parse_tool_call_id(update) else {
+                return Vec::new();
+            };
+            vec![assistant(ContentBlock::ToolUse {
+                id,
+                name: ToolName::from_acp(
+                    ["name", "title", "kind"]
+                        .iter()
+                        .find_map(|key| update[*key].as_str())
+                        .unwrap_or("tool"),
+                ),
+                input: update.get("rawInput").cloned().unwrap_or_else(|| json!({})),
+            })]
+        }
         Some("tool_call_update") => ParsedToolUpdate::parse(update)
             .and_then(|parsed| parsed.into_result(None))
             .map(tool_result_event)
@@ -513,13 +476,7 @@ fn claude_usage(raw: &AgyUsage) -> Option<Usage> {
 }
 
 pub fn claude_tool_name(name: &str) -> String {
-    name.strip_prefix("mcp_")
-        .and_then(|rest| rest.split_once('_'))
-        .filter(|(server, tool)| !server.is_empty() && !tool.is_empty())
-        .map_or_else(
-            || name.to_string(),
-            |(server, tool)| format!("mcp__{server}__{tool}"),
-        )
+    ToolName::from_acp(name).as_wire_name().into_owned()
 }
 
 #[cfg(test)]
@@ -561,8 +518,11 @@ mod tests {
         assert_eq!(
             blocks(event),
             [ContentBlock::ToolUse {
-                id: "c1".into(),
-                name: "mcp__ralph-worker__report".into(),
+                id: ToolCallId::parse("c1").unwrap(),
+                name: ToolName::Mcp {
+                    server: "ralph-worker".to_string(),
+                    tool: "report".to_string(),
+                },
                 input: json!({"text": "x"}),
             }]
         );
@@ -579,9 +539,12 @@ mod tests {
         let [result] = user.message.content.as_slice() else {
             panic!()
         };
-        assert_eq!(result.tool_use_id.as_deref(), Some("c1"));
-        assert_eq!(result.content.as_deref(), Some("boom"));
-        assert!(result.is_error);
+        assert_eq!(
+            result.tool_use_id.as_ref().map(ToolCallId::as_str),
+            Some("c1")
+        );
+        assert_eq!(result.output(), Some("boom"));
+        assert!(result.is_error());
     }
 
     #[test]
@@ -589,7 +552,7 @@ mod tests {
         let done = one(
             json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"}),
         );
-        assert!(matches!(done, StreamEvent::User(user) if !user.message.content[0].is_error));
+        assert!(matches!(done, StreamEvent::User(user) if !user.message.content[0].is_error()));
         let running = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress"});
         assert!(agy_stream_events(&AgyEvent::Update(&running)).is_empty());
     }
@@ -623,7 +586,7 @@ mod tests {
             panic!("{events:?}")
         };
         assert_eq!(result.get_cost_usd(), None);
-        assert_eq!(result.terminal_reason.as_deref(), Some("end_turn"));
+        assert_eq!(result.terminal_reason, Some(TerminalReason::EndTurn));
         let tokens = result
             .usage
             .as_ref()
@@ -672,8 +635,8 @@ mod tests {
                 "isError": false
             }
         }));
-        assert_eq!(ok.content.as_deref(), Some("#1 · user · 2026-12-01 · hit"));
-        assert!(!ok.is_error);
+        assert_eq!(ok.output(), Some("#1 · user · 2026-12-01 · hit"));
+        assert!(!ok.is_error());
 
         let err = result_of(json!({
             "sessionUpdate": "tool_call_update",
@@ -684,8 +647,8 @@ mod tests {
                 "isError": true
             }
         }));
-        assert_eq!(err.content.as_deref(), Some("invalid query"));
-        assert!(err.is_error);
+        assert_eq!(err.output(), Some("invalid query"));
+        assert!(err.is_error());
     }
 
     #[test]
@@ -700,8 +663,8 @@ mod tests {
                 {"type": "content", "content": {"type": "text", "text": "second line"}}
             ]
         }));
-        assert_eq!(result.content.as_deref(), Some("first line\nsecond line"));
-        assert!(!result.is_error);
+        assert_eq!(result.output(), Some("first line\nsecond line"));
+        assert!(!result.is_error());
     }
 
     #[test]
@@ -712,7 +675,7 @@ mod tests {
             "status": "completed",
             "rawOutput": "no hits for query"
         }));
-        assert_eq!(plain.content.as_deref(), Some("no hits for query"));
+        assert_eq!(plain.output(), Some("no hits for query"));
 
         let blocks = result_of(json!({
             "sessionUpdate": "tool_call_update",
@@ -723,7 +686,7 @@ mod tests {
                 {"type": "image", "mimeType": "image/png", "data": "abc"}
             ]
         }));
-        assert_eq!(blocks.content.as_deref(), Some("row 1\n[image]"));
+        assert_eq!(blocks.output(), Some("row 1\n[image]"));
     }
 
     #[test]
@@ -734,28 +697,25 @@ mod tests {
             "status": "completed",
             "rawOutput": {"logs": ["a"], "result": "done"}
         }));
-        assert_eq!(
-            result.content.as_deref(),
-            Some(r#"{"logs":["a"],"result":"done"}"#)
-        );
+        assert_eq!(result.output(), Some(r#"{"logs":["a"],"result":"done"}"#));
     }
 
     #[test]
     fn acp_tool_output_tiers_id_and_phase_parse_once() {
         assert_eq!(
-            ToolCallId::parse(&json!({"toolCallId": "c1"})),
-            Some(ToolCallId("c1".into()))
+            parse_tool_call_id(&json!({"toolCallId": "c1"})),
+            ToolCallId::parse("c1")
         );
-        assert_eq!(ToolCallId::parse(&json!({"toolCallId": ""})), None);
-        assert_eq!(ToolCallId::parse(&json!({})), None);
+        assert_eq!(parse_tool_call_id(&json!({"toolCallId": ""})), None);
+        assert_eq!(parse_tool_call_id(&json!({})), None);
 
         assert_eq!(
             ToolUpdatePhase::parse(&json!({"status": "completed"})),
-            ToolUpdatePhase::Terminal(ToolOutcome::Completed)
+            ToolUpdatePhase::Terminal(AcpToolStatus::Completed)
         );
         assert_eq!(
             ToolUpdatePhase::parse(&json!({"status": "failed"})),
-            ToolUpdatePhase::Terminal(ToolOutcome::Failed)
+            ToolUpdatePhase::Terminal(AcpToolStatus::Failed)
         );
         assert_eq!(
             ToolUpdatePhase::parse(&json!({"status": "in_progress"})),
@@ -802,6 +762,14 @@ mod tests {
     fn usage_update_without_used_is_ignored() {
         let update = json!({"sessionUpdate": "usage_update", "size": 1000000});
         assert!(agy_stream_events(&AgyEvent::Update(&update)).is_empty());
+    }
+
+    #[test]
+    fn tool_call_without_id_is_dropped() {
+        let missing = json!({"sessionUpdate": "tool_call", "name": "Read", "rawInput": {}});
+        assert!(agy_stream_events(&AgyEvent::Update(&missing)).is_empty());
+        let empty = json!({"sessionUpdate": "tool_call", "toolCallId": "", "name": "Read"});
+        assert!(agy_stream_events(&AgyEvent::Update(&empty)).is_empty());
     }
 }
 
@@ -874,7 +842,7 @@ mod stream_tests {
         assert_eq!(text_of(ready), ["interrupt\n"]);
     }
 
-    fn models(events: &[StreamEvent]) -> Vec<Option<String>> {
+    fn models(events: &[StreamEvent]) -> Vec<Option<ModelName>> {
         events
             .iter()
             .filter_map(|event| match event {
@@ -887,14 +855,14 @@ mod stream_tests {
     #[test]
     fn acp_init_event_names_the_live_model() {
         let event = acp_init_event("gemini-4-neon-high");
-        assert_eq!(models(&[event]), [Some("gemini-4-neon-high".to_string())]);
+        assert_eq!(models(&[event]), [ModelName::parse("gemini-4-neon-high")]);
     }
 
     #[test]
     fn the_init_event_comes_once_per_turn_before_the_first_text() {
         let mut stream = AgyStream::for_model("gemini-4-neon-high");
         let first = stream.events(&AgyEvent::Update(&chunk("one\n")));
-        assert_eq!(models(&first), [Some("gemini-4-neon-high".to_string())]);
+        assert_eq!(models(&first), [ModelName::parse("gemini-4-neon-high")]);
         assert!(matches!(first[0], StreamEvent::System(_)), "{first:?}");
         assert_eq!(text_of(first[1..].to_vec()), ["one\n"]);
         let second = stream.events(&AgyEvent::Update(&chunk("two\n")));
@@ -917,8 +885,8 @@ mod stream_tests {
         let [StreamEvent::User(user)] = events.as_slice() else {
             panic!("expected user tool result: {events:?}");
         };
-        assert_eq!(user.message.content[0].content.as_deref(), Some("2 hits"));
-        assert!(!user.message.content[0].is_error);
+        assert_eq!(user.message.content[0].output(), Some("2 hits"));
+        assert!(!user.message.content[0].is_error());
 
         let err_progress = json!({
             "sessionUpdate": "tool_call_update",
@@ -933,11 +901,8 @@ mod stream_tests {
         let [StreamEvent::User(user)] = events.as_slice() else {
             panic!("expected user tool result: {events:?}");
         };
-        assert_eq!(
-            user.message.content[0].content.as_deref(),
-            Some("bad query")
-        );
-        assert!(user.message.content[0].is_error);
+        assert_eq!(user.message.content[0].output(), Some("bad query"));
+        assert!(user.message.content[0].is_error());
 
         let leaked = json!({
             "sessionUpdate": "tool_call_update",
@@ -956,7 +921,7 @@ mod stream_tests {
         let [StreamEvent::User(user)] = events.as_slice() else {
             panic!("expected user tool result: {events:?}");
         };
-        assert_eq!(user.message.content[0].content, None);
+        assert_eq!(user.message.content[0].output(), None);
     }
 
     #[test]

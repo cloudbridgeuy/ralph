@@ -6,7 +6,9 @@ use super::OutputGate;
 use super::{exited_unreaped, signal_group};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_memory::{model_usage_since, writes_usage_row};
-use ralph_core::stream::{interrupt_line, result_is_error, user_line, IterationCosts, ModelTotals};
+use ralph_core::stream::{
+    interrupt_line, result_is_error, user_line, IterationCosts, ModelName, ModelTotals,
+};
 use ralph_core::worker::{
     deny_line, mcptools_gate, permission_response, ClaudeLine, GateCall, Grants, ALLOW_ONCE,
 };
@@ -136,7 +138,7 @@ pub struct Session {
     alive: bool,
     reaped: bool,
     config: SpinnerSubprocessConfig,
-    model_usage: BTreeMap<String, ModelTotals>,
+    model_usage: BTreeMap<ModelName, ModelTotals>,
     /// Seen and logged running totals of this process. Both start at 0, so the first call pays its whole total.
     running: RunningCosts,
 }

@@ -79,7 +79,7 @@ The config sources depart from DESIGN.md 4.6. The `default` source is `--r-muted
 - The test config uses the fixed version `0.0.0-test`. The version never changes a golden.
 - Each case compares the answer to `crates/ralph_api/tests/golden/<case>.txt`. A golden holds the status, the stable headers (`Content-Type`, `Cache-Control`, `Allow`, `Location`, `Set-Cookie`, `Content-Security-Policy`, `Referrer-Policy`, `X-Content-Type-Options`) and the body.
 - `crates/ralph_api/tests/shell_contract.rs` does the same for the shell, `/assets/*` and the cookie hand-off. The font test checks bytes, with no golden. Cookie names in goldens show as `ralph_token_<port>`.
-- `crates/ralph_api/tests/tokens_contract.rs` does the same for `/tokens.css`. Its goldens are `crates/ralph_api/tests/golden/tokens_*.txt`.
+- `crates/ralph_api/tests/tokens_contract.rs` does the same for `/tokens.css`. Its goldens are `crates/ralph_api/tests/golden/tokens_*.txt` and use a fixed response body. The CLI golden `crates/ralph/src/golden/tokens_default.css` checks the rendered default stylesheet. An asset test checks that its tokens reach a bundled CSS reader or belong to the ANSI table.
 - `crates/ralph_api/tests/render_contract.rs` does the same for `POST /api/render`. Its goldens are `crates/ralph_api/tests/golden/render_*.txt`: ok, a hostile `<script>` input, 400, 401, 403, 405, 413 and 415. The pure parse and response logic is in `crates/ralph_api/src/render_api.rs`.
 - Every new route ships with golden cases. Change a golden only as a compatibility decision, and say so in the commit.
 - A missing or different golden fails the test with a line diff.

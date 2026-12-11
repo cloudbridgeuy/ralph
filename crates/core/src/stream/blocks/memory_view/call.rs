@@ -4,7 +4,7 @@ use serde_json::Value;
 use super::rows::is_range;
 use super::{span, Ink, Span};
 use crate::chat_memory::SERVER_NAME;
-use crate::stream::ToolInvocation;
+use crate::stream::{ToolInvocation, ToolName};
 
 const TOGETHER: char = ' ';
 const APART: char = '\t';
@@ -18,18 +18,24 @@ pub enum MemoryTool {
 }
 
 impl MemoryTool {
-    pub fn from_name(name: &str) -> Option<Self> {
-        let tool = name
-            .strip_prefix("mcp__")?
-            .strip_prefix(SERVER_NAME)?
-            .strip_prefix("__")?;
-        match tool {
+    pub fn from_tool_name(name: &ToolName) -> Option<Self> {
+        let ToolName::Mcp { server, tool } = name else {
+            return None;
+        };
+        if server != SERVER_NAME {
+            return None;
+        }
+        match tool.as_str() {
             "recall" => Some(Self::Recall),
             "zoom" => Some(Self::Zoom),
             "search" => Some(Self::Search),
             "read" => Some(Self::Read),
             _ => None,
         }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::from_tool_name(&ToolName::parse_wire(name))
     }
 
     pub(super) fn title(self) -> &'static str {
@@ -51,7 +57,7 @@ pub struct MemoryCall {
 
 impl MemoryCall {
     pub fn from_invocation(invocation: &ToolInvocation) -> Option<Self> {
-        let tool = MemoryTool::from_name(&invocation.name)?;
+        let tool = MemoryTool::from_tool_name(&invocation.name)?;
         Some(Self {
             tool,
             query: query(tool, &invocation.input),
