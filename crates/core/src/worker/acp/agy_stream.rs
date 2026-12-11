@@ -4,6 +4,7 @@ use crate::stream::{
 };
 use crate::worker::{agy_turn_usage, AgyUsage};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopReason {
@@ -70,6 +71,7 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
 pub struct AgyStream {
     held: String,
     init: Option<String>,
+    pending_tools: HashMap<ToolCallId, ToolPayload>,
 }
 
 pub fn acp_init_event(model: &str) -> StreamEvent {
@@ -85,6 +87,7 @@ impl AgyStream {
         Self {
             held: String::new(),
             init: Some(model.to_string()),
+            pending_tools: HashMap::new(),
         }
     }
 
@@ -117,8 +120,50 @@ impl AgyStream {
         } else {
             Vec::new()
         };
-        events.extend(agy_stream_events(event));
+        match event {
+            AgyEvent::Update(update) => {
+                if let Some(parsed) = ParsedToolUpdate::parse(update) {
+                    match parsed.phase {
+                        ToolUpdatePhase::InProgress => {
+                            self.record_pending(parsed.id, parsed.payload);
+                        }
+                        ToolUpdatePhase::Terminal(_) => {
+                            let prior = parsed
+                                .id
+                                .as_ref()
+                                .and_then(|id| self.pending_tools.remove(id));
+                            if let Some(result) = parsed.into_result(prior) {
+                                events.push(tool_result_event(result));
+                            }
+                        }
+                    }
+                    return events;
+                }
+                if update["sessionUpdate"].as_str() == Some("tool_call") {
+                    self.record_pending(ToolCallId::parse(update), ToolPayload::parse(update));
+                }
+                events.extend(agy_stream_events(event));
+            }
+            AgyEvent::Done { .. } => {
+                self.pending_tools.clear();
+                events.extend(agy_stream_events(event));
+            }
+        }
         events
+    }
+
+    fn record_pending(&mut self, id: Option<ToolCallId>, payload: ToolPayload) {
+        let Some(id) = id else {
+            return;
+        };
+        if payload.is_empty() {
+            return;
+        }
+        let merged = match self.pending_tools.remove(&id) {
+            Some(prior) => prior.merge(payload),
+            None => payload,
+        };
+        self.pending_tools.insert(id, merged);
     }
 
     fn hold(&mut self, text: &str) -> Vec<StreamEvent> {
@@ -161,6 +206,234 @@ fn safe_end(held: &str) -> usize {
     safe
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ToolCallId(String);
+
+impl ToolCallId {
+    fn parse(update: &Value) -> Option<Self> {
+        update["toolCallId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(|id| Self(id.to_string()))
+    }
+
+    fn into_string(self) -> String {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolOutcome {
+    Completed,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolUpdatePhase {
+    InProgress,
+    Terminal(ToolOutcome),
+}
+
+impl ToolUpdatePhase {
+    fn parse(update: &Value) -> Self {
+        match update["status"].as_str() {
+            Some("completed") => Self::Terminal(ToolOutcome::Completed),
+            Some("failed") => Self::Terminal(ToolOutcome::Failed),
+            _ => Self::InProgress,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AcpToolOutput {
+    RawText(String),
+    AcpContent(String),
+    RawJson(String),
+}
+
+impl AcpToolOutput {
+    fn parse(update: &Value) -> Option<Self> {
+        if let Some(raw) = update.get("rawOutput") {
+            if let Some(text) = raw_output_text(raw) {
+                return Some(Self::RawText(text));
+            }
+        }
+        if let Some(content) = update.get("content").and_then(acp_content_text) {
+            return Some(Self::AcpContent(content));
+        }
+        update
+            .get("rawOutput")
+            .and_then(raw_output_json)
+            .map(Self::RawJson)
+    }
+
+    fn into_string(self) -> String {
+        match self {
+            Self::RawText(text) | Self::AcpContent(text) | Self::RawJson(text) => text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ToolPayload {
+    output: Option<AcpToolOutput>,
+    is_error: bool,
+}
+
+impl ToolPayload {
+    fn parse(update: &Value) -> Self {
+        Self {
+            output: AcpToolOutput::parse(update),
+            is_error: update["rawOutput"]["isError"].as_bool() == Some(true),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.output.is_none() && !self.is_error
+    }
+
+    fn merge(self, newer: Self) -> Self {
+        Self {
+            output: newer.output.or(self.output),
+            is_error: self.is_error || newer.is_error,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedToolUpdate {
+    id: Option<ToolCallId>,
+    phase: ToolUpdatePhase,
+    payload: ToolPayload,
+}
+
+impl ParsedToolUpdate {
+    fn parse(update: &Value) -> Option<Self> {
+        (update["sessionUpdate"].as_str() == Some("tool_call_update")).then(|| Self {
+            id: ToolCallId::parse(update),
+            phase: ToolUpdatePhase::parse(update),
+            payload: ToolPayload::parse(update),
+        })
+    }
+
+    fn into_result(self, prior: Option<ToolPayload>) -> Option<ToolResult> {
+        let ToolUpdatePhase::Terminal(outcome) = self.phase else {
+            return None;
+        };
+        let payload = match prior {
+            Some(prior) => prior.merge(self.payload),
+            None => self.payload,
+        };
+        Some(ToolResult {
+            result_type: Some("tool_result".into()),
+            tool_use_id: self.id.map(ToolCallId::into_string),
+            content: payload.output.map(AcpToolOutput::into_string),
+            is_error: matches!(outcome, ToolOutcome::Failed) || payload.is_error,
+            is_hidden: false,
+        })
+    }
+}
+
+fn non_empty(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+fn raw_output_text(raw: &Value) -> Option<String> {
+    match raw {
+        Value::String(text) => non_empty(text),
+        Value::Array(items) => content_blocks_text(items),
+        Value::Object(map) => {
+            if let Some(content) = map.get("content") {
+                return acp_content_text(content);
+            }
+            if let Some(output) = map.get("output").and_then(Value::as_str) {
+                return non_empty(output);
+            }
+            if map.get("type").and_then(Value::as_str) == Some("text") {
+                return map.get("text").and_then(Value::as_str).and_then(non_empty);
+            }
+            if map.len() == 1 {
+                return ["text", "result", "error"]
+                    .iter()
+                    .find_map(|key| map.get(*key).and_then(Value::as_str).and_then(non_empty));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn acp_content_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => non_empty(text),
+        Value::Array(items) => content_blocks_text(items),
+        Value::Object(_) => content_block_text(value),
+        _ => None,
+    }
+}
+
+fn content_blocks_text(items: &[Value]) -> Option<String> {
+    let parts: Vec<String> = items.iter().filter_map(content_block_text).collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+fn content_block_text(item: &Value) -> Option<String> {
+    if let Some(text) = item.as_str() {
+        return non_empty(text);
+    }
+    let kind = item.get("type").and_then(Value::as_str);
+    match kind {
+        Some("content") => item.get("content").and_then(content_block_text),
+        Some("diff") => item
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|path| !path.is_empty())
+            .map(|path| format!("[diff: {path}]")),
+        Some("terminal") => None,
+        Some("resource") => item
+            .get("resource")
+            .and_then(|res| res.get("text").and_then(Value::as_str))
+            .and_then(non_empty)
+            .or_else(|| Some("[resource]".to_string())),
+        Some("resource_link") => item
+            .get("name")
+            .or_else(|| item.get("uri"))
+            .and_then(Value::as_str)
+            .and_then(non_empty)
+            .or_else(|| Some("[resource_link]".to_string())),
+        _ => match (item.get("text").and_then(Value::as_str), kind) {
+            (Some(text), _) => non_empty(text),
+            (None, Some(kind)) => Some(format!("[{kind}]")),
+            (None, None) => None,
+        },
+    }
+}
+
+fn raw_output_json(raw: &Value) -> Option<String> {
+    match raw {
+        Value::Null => None,
+        Value::String(text) => non_empty(text),
+        Value::Array(items) if items.is_empty() => None,
+        Value::Object(map)
+            if map.is_empty()
+                || map.contains_key("content")
+                || map.get("output").is_some_and(Value::is_string) =>
+        {
+            None
+        }
+        other => Some(other.to_string()),
+    }
+}
+
+fn tool_result_event(result: ToolResult) -> StreamEvent {
+    StreamEvent::User(UserEvent {
+        message: UserMessage {
+            id: None,
+            content: vec![result],
+        },
+    })
+}
+
 fn update_events(update: &Value) -> Vec<StreamEvent> {
     match update["sessionUpdate"].as_str() {
         Some("agent_message_chunk") => update["content"]["text"]
@@ -185,24 +458,11 @@ fn update_events(update: &Value) -> Vec<StreamEvent> {
             ),
             input: update.get("rawInput").cloned().unwrap_or_else(|| json!({})),
         })],
-        Some("tool_call_update") => {
-            let status = update["status"].as_str();
-            if !matches!(status, Some("completed" | "failed")) {
-                return Vec::new();
-            }
-            vec![StreamEvent::User(UserEvent {
-                message: UserMessage {
-                    id: None,
-                    content: vec![ToolResult {
-                        result_type: Some("tool_result".into()),
-                        tool_use_id: update["toolCallId"].as_str().map(str::to_string),
-                        content: update["rawOutput"]["output"].as_str().map(str::to_string),
-                        is_error: status == Some("failed"),
-                        is_hidden: false,
-                    }],
-                },
-            })]
-        }
+        Some("tool_call_update") => ParsedToolUpdate::parse(update)
+            .and_then(|parsed| parsed.into_result(None))
+            .map(tool_result_event)
+            .into_iter()
+            .collect(),
         Some("usage_update") => update["used"]
             .as_u64()
             .map(|used| {
@@ -393,6 +653,151 @@ mod tests {
         assert_eq!(costs.context_tokens, Some(53000));
     }
 
+    fn result_of(update: Value) -> ToolResult {
+        let StreamEvent::User(mut user) = one(update) else {
+            panic!("expected user tool result event");
+        };
+        assert_eq!(user.message.content.len(), 1);
+        user.message.content.remove(0)
+    }
+
+    #[test]
+    fn mcp_call_tool_result_in_raw_output_becomes_text_and_error() {
+        let ok = result_of(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "status": "completed",
+            "rawOutput": {
+                "content": [{"type": "text", "text": "#1 · user · 2026-12-01 · hit"}],
+                "isError": false
+            }
+        }));
+        assert_eq!(ok.content.as_deref(), Some("#1 · user · 2026-12-01 · hit"));
+        assert!(!ok.is_error);
+
+        let err = result_of(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c2",
+            "status": "completed",
+            "rawOutput": {
+                "content": [{"type": "text", "text": "invalid query"}],
+                "isError": true
+            }
+        }));
+        assert_eq!(err.content.as_deref(), Some("invalid query"));
+        assert!(err.is_error);
+    }
+
+    #[test]
+    fn acp_tool_call_content_beats_metadata_raw_output() {
+        let result = result_of(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "status": "completed",
+            "rawOutput": {"exitCode": 0},
+            "content": [
+                {"type": "content", "content": {"type": "text", "text": "first line"}},
+                {"type": "content", "content": {"type": "text", "text": "second line"}}
+            ]
+        }));
+        assert_eq!(result.content.as_deref(), Some("first line\nsecond line"));
+        assert!(!result.is_error);
+    }
+
+    #[test]
+    fn string_and_array_raw_output_become_text() {
+        let plain = result_of(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "status": "completed",
+            "rawOutput": "no hits for query"
+        }));
+        assert_eq!(plain.content.as_deref(), Some("no hits for query"));
+
+        let blocks = result_of(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c2",
+            "status": "completed",
+            "rawOutput": [
+                {"type": "text", "text": "row 1"},
+                {"type": "image", "mimeType": "image/png", "data": "abc"}
+            ]
+        }));
+        assert_eq!(blocks.content.as_deref(), Some("row 1\n[image]"));
+    }
+
+    #[test]
+    fn multi_field_json_raw_output_stays_json_for_script_tools() {
+        let result = result_of(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "status": "completed",
+            "rawOutput": {"logs": ["a"], "result": "done"}
+        }));
+        assert_eq!(
+            result.content.as_deref(),
+            Some(r#"{"logs":["a"],"result":"done"}"#)
+        );
+    }
+
+    #[test]
+    fn acp_tool_output_tiers_id_and_phase_parse_once() {
+        assert_eq!(
+            ToolCallId::parse(&json!({"toolCallId": "c1"})),
+            Some(ToolCallId("c1".into()))
+        );
+        assert_eq!(ToolCallId::parse(&json!({"toolCallId": ""})), None);
+        assert_eq!(ToolCallId::parse(&json!({})), None);
+
+        assert_eq!(
+            ToolUpdatePhase::parse(&json!({"status": "completed"})),
+            ToolUpdatePhase::Terminal(ToolOutcome::Completed)
+        );
+        assert_eq!(
+            ToolUpdatePhase::parse(&json!({"status": "failed"})),
+            ToolUpdatePhase::Terminal(ToolOutcome::Failed)
+        );
+        assert_eq!(
+            ToolUpdatePhase::parse(&json!({"status": "in_progress"})),
+            ToolUpdatePhase::InProgress
+        );
+        assert_eq!(
+            ToolUpdatePhase::parse(&json!({})),
+            ToolUpdatePhase::InProgress
+        );
+
+        assert_eq!(
+            AcpToolOutput::parse(&json!({"rawOutput": {"output": "ok"}})),
+            Some(AcpToolOutput::RawText("ok".into()))
+        );
+        assert_eq!(
+            AcpToolOutput::parse(&json!({"rawOutput": {"result": "single"}})),
+            Some(AcpToolOutput::RawText("single".into()))
+        );
+        assert_eq!(
+            AcpToolOutput::parse(&json!({
+                "rawOutput": {"exitCode": 0},
+                "content": [{"type": "content", "content": {"type": "text", "text": "shown"}}]
+            })),
+            Some(AcpToolOutput::AcpContent("shown".into()))
+        );
+        assert_eq!(
+            AcpToolOutput::parse(&json!({"rawOutput": {"logs": ["a"], "result": "done"}})),
+            Some(AcpToolOutput::RawJson(
+                r#"{"logs":["a"],"result":"done"}"#.into()
+            ))
+        );
+        assert_eq!(
+            AcpToolOutput::parse(&json!({"rawOutput": {"output": ""}})),
+            None
+        );
+        assert_eq!(
+            AcpToolOutput::parse(&json!({"rawOutput": {"content": [], "isError": false}})),
+            None
+        );
+        assert_eq!(AcpToolOutput::parse(&json!({"rawOutput": {}})), None);
+    }
+
     #[test]
     fn usage_update_without_used_is_ignored() {
         let update = json!({"sessionUpdate": "usage_update", "size": 1000000});
@@ -494,6 +899,64 @@ mod stream_tests {
         assert_eq!(text_of(first[1..].to_vec()), ["one\n"]);
         let second = stream.events(&AgyEvent::Update(&chunk("two\n")));
         assert!(models(&second).is_empty(), "{second:?}");
+    }
+
+    #[test]
+    fn split_updates_merge_output_and_error_until_completed() {
+        let mut stream = AgyStream::default();
+        let in_progress = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "status": "in_progress",
+            "content": [{"type": "content", "content": {"type": "text", "text": "2 hits"}}]
+        });
+        assert!(stream.events(&AgyEvent::Update(&in_progress)).is_empty());
+        let done =
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"});
+        let events = stream.events(&AgyEvent::Update(&done));
+        let [StreamEvent::User(user)] = events.as_slice() else {
+            panic!("expected user tool result: {events:?}");
+        };
+        assert_eq!(user.message.content[0].content.as_deref(), Some("2 hits"));
+        assert!(!user.message.content[0].is_error);
+
+        let err_progress = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c2",
+            "status": "in_progress",
+            "rawOutput": {"content": [{"type": "text", "text": "bad query"}], "isError": true}
+        });
+        assert!(stream.events(&AgyEvent::Update(&err_progress)).is_empty());
+        let err_done =
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c2", "status": "completed"});
+        let events = stream.events(&AgyEvent::Update(&err_done));
+        let [StreamEvent::User(user)] = events.as_slice() else {
+            panic!("expected user tool result: {events:?}");
+        };
+        assert_eq!(
+            user.message.content[0].content.as_deref(),
+            Some("bad query")
+        );
+        assert!(user.message.content[0].is_error);
+
+        let leaked = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c3",
+            "status": "in_progress",
+            "rawOutput": "stale"
+        });
+        assert!(stream.events(&AgyEvent::Update(&leaked)).is_empty());
+        let _ = stream.events(&AgyEvent::Done {
+            stop_reason: StopReason::EndTurn,
+            usage: None,
+        });
+        let fresh =
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c3", "status": "completed"});
+        let events = stream.events(&AgyEvent::Update(&fresh));
+        let [StreamEvent::User(user)] = events.as_slice() else {
+            panic!("expected user tool result: {events:?}");
+        };
+        assert_eq!(user.message.content[0].content, None);
     }
 
     #[test]
