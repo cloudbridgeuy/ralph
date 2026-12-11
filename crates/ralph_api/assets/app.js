@@ -82,10 +82,10 @@ function isTyping(target) {
   return tag === "INPUT" || tag === "BUTTON" || tag === "SELECT" || tag === "TEXTAREA" || Boolean(target && target.isContentEditable);
 }
 
-function crumbParts(thread, path) {
+function crumbParts(thread, path, label = thread) {
   const parts = [
     { label: "memory", hash: buildHash({ thread: "main" }) },
-    { label: thread, hash: buildHash({ thread }) },
+    { label, hash: buildHash({ thread }) },
     ...path.map((id) => {
       const range = idRange(id);
       return { label: rangeLabel(range.lo, range.hi), hash: buildHash({ thread, node: id }) };

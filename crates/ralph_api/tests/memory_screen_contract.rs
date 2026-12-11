@@ -369,15 +369,15 @@ fn main_owns_named_thread_links() {
 fn merged_threads_use_a_counted_native_disclosure() {
     let js = script();
     let nav = function_body(&js, "function threadSidebar(");
-    assert!(nav.contains("sidebarRows(threads, current)"));
+    assert!(nav.contains("function threadSidebar(rows, current)"));
     assert!(nav.contains("if (merged.length) {"));
     assert!(nav.contains(r#"el("details")"#));
     assert!(nav.contains(r#"el("summary", "Merged (" + merged.length + ")")"#));
     assert!(nav.contains("disclosure.open = open;"));
     assert!(nav.contains("threadList(merged, current)"));
     let list = function_body(&js, "function threadList(");
-    assert!(list.contains(r#"thread.merged ? "merged" : thread.parked ? "parked" : """#));
-    assert!(list.contains("threadLink(thread.name, current, note)"));
+    assert!(list.contains(r#"thread.parked && !thread.merged ? "parked" : """#));
+    assert!(list.contains("threadLink(thread.name, current, note, thread.label)"));
 }
 
 #[test]
@@ -385,7 +385,7 @@ fn rail_precedes_stats_and_empty_or_split() {
     let js = script();
     let draw = function_body(&js, "function drawMemory(");
     let columns = draw
-        .find("threadSidebar(data.threads, hashState.thread), content")
+        .find("threadSidebar(rows, hashState.thread), content")
         .unwrap();
     let stats = draw.find("append(content, el(\"p\", statLine(").unwrap();
     let empty = draw.find("append(content, emptyState(").unwrap();
@@ -468,7 +468,7 @@ fn the_breadcrumb_is_built_from_the_api_path() {
     let crumbs = function_body(&body, "function crumbs(");
     assert!(crumbs.contains(r#"el("nav", null, { class: "crumbs", "aria-label": "breadcrumb" })"#));
     assert!(crumbs.contains(r#""aria-current": "page""#));
-    assert!(body.contains("crumbParts(state.thread, zoom ? zoom.path : [])"));
+    assert!(body.contains("crumbParts(state.thread, zoom ? zoom.path : [], label)"));
     assert!(body.contains("function rangeLabel(lo, hi)"));
     assert!(body.contains(r#""[" + lo + "-" + hi + "]""#));
 }
