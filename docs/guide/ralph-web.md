@@ -174,13 +174,13 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
   - Detail head (`r-kv`): range, entries, depth, children and summary (`none` or `summarised`). Only for a selected node.
   - The summary, rendered once. A node with no summary shows the muted text `no summary yet` (class `none`) in place of the text. There is no count, pill or border.
   - The entries of the node range, 20 rows a page, in an `r-table`. With no node the range is the whole thread.
-  - Columns `#`, `role` and `at` stay on one line (`white-space: nowrap` in `css/memory.css`; data cells do not break words and scroll inside the table wrapper, and state rows wrap inside the visible width; the opened entry's full text wraps at any point). The text column takes the rest and ends with an ellipsis. In the stacked layout (760px or narrower) the three cells are the meta line and the text is the second line.
+  - Columns `#`, `role` and `at` stay on one line (`white-space: nowrap` in `css/memory.css`; data cells do not break words and scroll inside the table wrapper, and state rows wrap inside the visible width). The text column takes the rest and ends with an ellipsis. In the stacked layout (760px or narrower) the three cells are the meta line and the text is the second line.
   - `at` shows `YYYY-MM-DD HH:MM` (UTC, from `compactAt`). The full time is in the `title` of the cell. A value that is not an ISO UTC time is shown as it is.
   - The pager.
 - Tree rows:
   - A folded block is one row with the `no summary yet` text. It has no `aria-expanded` and does not open.
-  - A leaf root node is drawn as the entry (`#i role`, compact time and first line), not as a node. In the tree, it opens to show the full text. The entries table in the detail pane has its own in-place rows, described under `Entries and paging`.
-  - Any entry row in the entries table of the detail pane opens in place. See `Entries and paging`.
+  - Each tree leaf shows the entry number and role, compact time and first line. Tree leaf buttons and detail-table entry rows open the same native `<dialog>` reader without changing the URL hash.
+  - The reader shows one message. Its header contains `Message #i`, the role, the full timestamp and a `Close` button. The rendered `r-prose` body scrolls below the header. Block summaries stay inline in the detail pane.
   - Opening a block adds only its child blocks or entry rows. The tree group has no summary row: the summary is in the detail pane.
   - A block with no summary shows `no summary yet` in its row.
   - Colours (role tokens only, set in `css/memory.css`): the role of an entry is in a `data-role` attribute, set only for `user` (`--r-ink`), `assistant` (`--r-accent`) and `worker` (`--r-info`). Other roles get no attribute and keep the inherited colour. It colours the `role` cell and the role in a leaf row (`#44 user`). Times (`.at`, in the table and in leaf rows) are `--r-muted`. Row summary text is `--r-ink`. The extent span is `--r-faint`. The `n` count stays `--r-muted` and range labels stay bold `--r-ink-strong`, both from `css/tree.css`.
@@ -188,16 +188,18 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 - Entries and paging:
   - Paging stays inside the node range. `older` stops at `lo`. `newer` stops at `hi`.
   - The label reads `entries A–B of N`. A and B are absolute 0-based inclusive positions. With no node, N is the entry count. In a node, N is the node range `lo–hi-1`, as in the tree labels, so node 32-63 on its first page reads `entries 32–51 of 32–63`. An empty page reads `entries 0 of N` with the same N.
-  - An entry row opens in place. A click, Enter or Space toggles it. An open row gets `aria-selected="true"`, `class="open"` and `aria-expanded="true"`. A closed row has `aria-expanded="false"`, no `aria-selected` and no `open` class. A detail row below the open row holds the full text, which goes through `POST /api/render`. Only one row is open at a time. A click on the open row closes it. A click on another row closes the open one and opens the new one. While a row is open, its text cell is empty. On close, the cell shows the first line again.
+  - Each entry has a button named `Open message #i` (class `.entry-button`) in the `#` cell. Click anywhere on the row or activate the button to open the reader. The first-line preview stays visible in the table. Use `Close` or Escape to dismiss the reader. Clicking the backdrop leaves it open. The reader ignores late `POST /api/render` responses after dismissal or navigation.
   - The pager has two `.btn` links, `older` with `kbd` `[` and `newer` with `kbd` `]`. An end of range shows `aria-disabled="true"` and no `href`. The `.btn` look comes from `css/controls.css`; `css/memory.css` only lays the links out and mutes a disabled one, hover included.
-  - The keys `[` and `]` follow the older and newer links from anywhere on the screen. They are ignored in `input`, `button`, `select`, `textarea` and editable fields (a focused tree row is a `button`), and with Ctrl, Meta or Alt.
+  - The keys `[` and `]` follow the older and newer links while the reader is closed. They are ignored in `input`, `button`, `select`, `textarea` and editable fields (a focused tree row is a `button`), and with Ctrl, Meta or Alt.
 - Summary and entry text go to `POST /api/render`. The returned `r-prose` HTML goes through `setRendered`, the only `innerHTML` in the scripts. All other text uses `textContent`.
 - Requests use the cookie (`credentials: same-origin`). The script never reads the token.
 - States: loading (`r-spinner` after 200 ms), empty store (`r-empty`), HTTP error (`r-error` with status code, server message as text and a `.btn` Retry button; the retry runs the same load again and moves focus to the new content or the new Retry button), and 404 for an unknown thread or node. A slow detail load is dropped if you select another node first.
-- Keyboard: Skip to content focuses the memory column. After a keyboard thread switch, focus returns to the current link. Tab reaches the thread links and the merged disclosure (Enter or Space to toggle), the breadcrumb links, one tree item (roving tabindex), the entry rows and the pager. Up and Down move between visible tree items. Right expands or goes to the first child. Left collapses or goes to the parent. Home and End go to the first and last item. Enter and Space open or close. Focus returns to the same tree item after a redraw. Links, `.btn`, entry rows and tree buttons show a `:focus-visible` outline.
+- **Keyboard.** Skip to content focuses the memory column. After a keyboard thread switch, focus returns to the current link. Tab reaches the thread links, the merged disclosure (Enter or Space to toggle), the breadcrumb links, one tree item (roving tabindex), each detail row's `.entry-button` and the pager.
+  - In the tree, Up and Down move between visible items. Right expands a block or moves to its first child. Left collapses a block or moves to its parent. Home and End go to the first and last item. Enter or Space toggles an expandable block or opens the reader from a leaf button. The same keys activate a detail entry button. Links, `.btn`, entry buttons and tree buttons show a `:focus-visible` outline. Focus returns to the same tree item after a redraw if it is still present.
+  - The reader opens with focus on `Close`. Tab and Shift+Tab wrap inside the dialog. The pager ignores `[` and `]` while the dialog is open. Escape or `Close` returns focus to the button that opened the reader, or to `<main>` if the button is gone.
 - Not shown: `tags.jsonl`, analytics, `history.jsonl`, paths.
 - Contract tests: `tests/memory_screen_contract.rs` (script served like the other assets, one `innerHTML`, no `eval(`, `style.`, `<img`, only primitive tags) and `src/assets/tests/memory.rs` (`css/memory.css` precedes `css/threads.css` in `app.css`, the 1,000 line cap, role tokens only, every class the script uses has a rule).
-- Run `node --test crates/ralph_api/tests/js/memory-sidebar.test.cjs` from the workspace root for the sidebar grouping and selection cases. This suite runs separately from Cargo. The Rust screen contracts inspect the served JavaScript and CSS.
+- Run `node --test crates/ralph_api/tests/js/*.test.cjs` from the workspace root. `memory-sidebar.test.cjs` covers sidebar grouping and selection. `memory-message.test.cjs` covers Tab wrapping and stale render results. These tests run separately from Cargo. The Rust screen contracts inspect the served JavaScript and CSS.
 
 ## Threads screen
 
@@ -235,7 +237,7 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 
 - The header is muted, 12px and does not wrap. `.num` cells align right with tabular digits. A stray number in a text column does not change that column.
 - `.clip` cuts a cell on one line with a CSS ellipsis on the real column width. the memory screen sends the first line of an entry whole and no longer cuts it at a fixed length.
-- Rows reserve a 2px left bar. Hover fills with `--r-hover` and leaves the text colour alone. `aria-selected="true"` fills with `--r-selected` and shows an accent bar. `.open` shows the accent bar with no fill. The memory screen sets `aria-selected` and `.open` on an entry row that is open.
+- Rows reserve a 2px left bar. Hover fills with `--r-hover` and leaves the text colour alone. `aria-selected="true"` fills with `--r-selected` and shows an accent bar. `.open` shows the accent bar with no fill.
 - `.stackable` is opt-in and only the entries table has it. At 760px or narrower it hides the header and turns each row into two lines: `#`, role and time, then the text, clipped at two lines.
 
 ## Workers, schedules and watches
