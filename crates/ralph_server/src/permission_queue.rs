@@ -23,12 +23,7 @@ pub(crate) fn host_process_token() -> String {
     )
 }
 
-pub(crate) fn post_denial(
-    inbox: &Inbox,
-    worker: &str,
-    verdict: &Unattended,
-    content: &BlockedContent,
-) {
+fn post_denial(inbox: &Inbox, worker: &str, verdict: &Unattended, content: &BlockedContent) {
     let at = chrono::Utc::now();
     let report = WorkerId::parse(worker).map(|id| verdict.denial_report(&id, at, content));
     if let Some(report) = report.transpose() {

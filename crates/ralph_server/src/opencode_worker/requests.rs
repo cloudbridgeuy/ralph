@@ -3,10 +3,8 @@ use crate::agent_pid::AgentPidFile;
 use crate::cursor_owner::{
     now_secs, take_answer, write_file, write_file_atomic, write_interrupt_result,
 };
-use crate::permission_queue::post_denial;
 use crate::warn::warn;
 use crate::worker_events::Events;
-use crate::worker_mcp::Inbox;
 use crate::workers::exit_scope;
 use crate::workers::headless::{
     deliver_to_worker, drain_queued, mark_prompt_lost, report_interrupt_gone, Heartbeat,
@@ -15,12 +13,11 @@ use agent_client_protocol::schema::v1::SessionId;
 use ralph_core::snapshot::WorkerSite;
 use ralph_core::worker::{
     create_session_body, keeps_interrupt_request, opencode_queued_facts, opencode_session_id,
-    request_stale, session_removal, task_prompt, unattended, ActivityState, BlockedContent,
-    HandoffFiles, HeadlessState, HeadlessWorker, OpencodeRecord, OpencodeSessionFacts,
-    OpencodeSpawn, OpencodeTurnUsage, PermissionAnswer, PermissionDecision, QueuedFacts,
-    SessionRemoval, TurnState, WorkerCommand, WorkerEvent, WorkerId, WorkerMarkers,
-    OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR, OPENCODE_INTERRUPT_DIR, OPENCODE_PREFLIGHT_DIR,
-    OPENCODE_PROMPT_DIR, OPENCODE_SPAWN_DIR,
+    request_stale, session_removal, task_prompt, ActivityState, HandoffFiles, HeadlessState,
+    HeadlessWorker, OpencodeRecord, OpencodeSessionFacts, OpencodeSpawn, OpencodeTurnUsage,
+    PermissionAnswer, QueuedFacts, SessionRemoval, TurnState, WorkerCommand, WorkerEvent, WorkerId,
+    WorkerMarkers, OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR, OPENCODE_INTERRUPT_DIR,
+    OPENCODE_PREFLIGHT_DIR, OPENCODE_PROMPT_DIR, OPENCODE_SPAWN_DIR,
 };
 use std::fs;
 use std::path::Path;
@@ -81,29 +78,6 @@ impl OpencodeHost {
         }
     }
 
-    pub(super) fn refuse(&self, session_id: &str, target: &Target, content: &BlockedContent) {
-        let verdict = unattended(content);
-        post_denial(
-            &Inbox::new(target.inbox.clone()),
-            &target.worker,
-            &verdict,
-            content,
-        );
-        let answer = PermissionAnswer {
-            request_id: content.request_id.clone(),
-            option_id: verdict
-                .option_id()
-                .unwrap_or(PermissionDecision::Reject.wire())
-                .to_string(),
-        };
-        let result = self
-            .worker(&target.worker, session_id)
-            .send(WorkerCommand::AnswerPermission(answer));
-        if let Err(message) = result {
-            post_problem(target, &format!("could not deny the request: {message}"));
-        }
-    }
-
     fn find(&self, id: &str) -> Option<(String, Target)> {
         self.sessions()
             .iter()
@@ -159,12 +133,7 @@ impl OpencodeHost {
         let api = self.start_server()?;
         let session_id = opencode_session_id(id);
         let session = ralph_core::worker::SessionId::new(session_id.clone());
-        let body = create_session_body(
-            &session,
-            &request.worktree,
-            &request.model,
-            request.session_rules(),
-        );
+        let body = create_session_body(&session, &request.worktree, &request.model);
         api.post_retrying("/api/session", &body.to_string())?;
         let files = self.files(id);
         let record = OpencodeRecord {
@@ -172,7 +141,7 @@ impl OpencodeHost {
             cwd: request.worktree.clone(),
             model: request.model.to_string(),
             inbox: request.inbox.clone(),
-            scheduled: request.scheduled,
+            scheduled: false,
         };
         write_file_atomic(&files.session, &record.render())
             .map_err(|e| format!("could not write the opencode session record: {e}"))?;
@@ -180,7 +149,7 @@ impl OpencodeHost {
         let heartbeat = Heartbeat::new(markers.activity.clone(), markers.gone.clone());
         heartbeat.clear();
         heartbeat.set_state(ActivityState::Running);
-        let text = task_prompt(&request.task, request.scheduled);
+        let text = task_prompt(&request.task, false);
         let mut turn = TurnState::default();
         turn.prompted(&text);
         self.sessions().insert(
@@ -195,7 +164,6 @@ impl OpencodeHost {
                         id: id.to_string(),
                         worktree: request.worktree.clone(),
                     }),
-                    scheduled: request.scheduled,
                 },
                 turn,
                 verified: true,
@@ -401,7 +369,7 @@ impl OpencodeHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::worker::{AgentPidRecord, Effect, Scope};
+    use ralph_core::worker::{AgentPidRecord, Scope};
 
     #[test]
     fn a_forgotten_worker_keeps_no_pid() {
@@ -501,37 +469,5 @@ mod tests {
                 .as_deref(),
             Some("gone")
         );
-    }
-
-    #[test]
-    fn a_refusal_posts_the_denial_before_it_replies() {
-        let store = tempfile::tempdir().unwrap();
-        let inbox = store.path().join("inbox");
-        let host = OpencodeHost::new(store.path().to_path_buf());
-        let target = Target {
-            worker: "GUZ-1".to_string(),
-            markers: WorkerMarkers::new(store.path(), "GUZ-1"),
-            inbox: inbox.clone(),
-            site: None,
-            scheduled: true,
-        };
-        let content = BlockedContent {
-            request_id: "per_one".to_string(),
-            tool: "shell".to_string(),
-            summary: "git push".to_string(),
-            options: Vec::new(),
-            pending: Vec::new(),
-        };
-        host.run("ses_one", &target, vec![Effect::Refuse(content)]);
-        let reports: String = fs::read_dir(&inbox)
-            .map(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .filter_map(|entry| fs::read_to_string(entry.path()).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        assert!(reports.contains("was denied a permission request on shell"));
-        assert!(reports.contains("The opencode turn failed"));
     }
 }

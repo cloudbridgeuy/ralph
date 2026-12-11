@@ -351,17 +351,12 @@ impl fmt::Display for OpencodeModel {
     }
 }
 
-pub fn create_session_body(
-    session: &SessionId,
-    directory: &Path,
-    model: &OpencodeModel,
-    rules: SessionRules,
-) -> Value {
+pub fn create_session_body(session: &SessionId, directory: &Path, model: &OpencodeModel) -> Value {
     json!({
         "id": session.0,
         "location": { "directory": directory.to_string_lossy() },
         "model": { "id": model.id, "providerID": model.provider },
-        "permissions": session_permissions(rules),
+        "permissions": session_permissions(),
     })
 }
 
@@ -701,23 +696,17 @@ mod tests {
         let session = SessionId::new("ses_x".to_string());
         let model: OpencodeModel = "openai/gpt-6.1-sol".parse().unwrap();
         assert_eq!(
-            create_session_body(
-                &session,
-                Path::new("/tmp/oc580/w"),
-                &model,
-                SessionRules::Attended
-            ),
+            create_session_body(&session, Path::new("/tmp/oc580/w"), &model),
             json!({
                 "id": "ses_x",
-                "permissions": session_permissions(SessionRules::Attended),
+                "permissions": session_permissions(),
                 "location": {"directory": "/tmp/oc580/w"},
                 "model": {"id": "gpt-6.1-sol", "providerID": "openai"}
             })
         );
         let nested: OpencodeModel = "openrouter/meta/llama".parse().unwrap();
         assert_eq!(
-            create_session_body(&session, Path::new("/w"), &nested, SessionRules::Attended)
-                ["model"],
+            create_session_body(&session, Path::new("/w"), &nested)["model"],
             json!({"id": "meta/llama", "providerID": "openrouter"})
         );
     }

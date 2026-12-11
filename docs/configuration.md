@@ -97,10 +97,10 @@ model = "gpt-5.6-luna"
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `harness` | string | `"claude"` | Harness of scheduled workers: `"claude"`, `"codex"`, `"agy"` or `"opencode"` (partial: its session asks before outside-worktree paths, guarded commands, subagents and mcptools, and a scheduled worker refuses each ask). `"cursor"` is refused at the start: cursor print workers need `--force`, and `--force` disables Cursor's OS sandbox, so shell commands could write outside the worktree |
+| `harness` | string | `"claude"` | Harness of scheduled workers: `"claude"`, `"codex"` or `"agy"`. Containment is partial for each: `"claude"` can still create new files in the root of the shared `.git`, `"codex"` can still write its own `config.worktree`, where the push-guard settings live, and `"agy"` needs `enableTerminalSandbox` in its own settings, and no live run proves that it blocks writes outside the worktree. `"cursor"` is refused at the start: cursor print workers need `--force`, and `--force` disables Cursor's OS sandbox, so shell commands could write outside the worktree. `"opencode"` is refused at the start: it has no OS sandbox and runs shell writes outside the worktree without asking |
 | `model` | string | unset | Model of scheduled workers. Unset uses the `[<harness>] model` setting, then the harness default |
 
-Settings merge per key between the global and the store config. If a store changes only `harness`, a global `model` still applies. ralph reads them when a task is due, so a change needs no restart. A harness that is not supported yet, or a config that does not load, stops the start: you get an alert with the reason, and the schedule is removed, also for a repeating task. `ralph config check` reports the same problems before that.
+Settings merge per key between the global and the store config. If a store changes only `harness`, a global `model` still applies. ralph reads them when a task is due, so a change needs no restart. A harness that is not supported yet, or a config that does not load, stops the start: you get an alert with the reason, and the schedule is removed, also for a repeating task. `ralph config check` reports a config that does not load before that, but not a refused harness.
 
 ### `[theme]` - Syntax Highlighting
 

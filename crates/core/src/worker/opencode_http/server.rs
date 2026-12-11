@@ -1,4 +1,4 @@
-use crate::worker::{Report, WorkerId};
+use crate::worker::{Report, WorkerId, OPENCODE_SCHEDULE_REFUSAL};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -94,6 +94,8 @@ pub fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+pub const RECORD_UNREADABLE: &str = "its record is unreadable";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpencodeRecord {
     pub session_id: String,
@@ -107,6 +109,13 @@ pub struct OpencodeRecord {
 impl OpencodeRecord {
     pub fn parse(text: &str) -> Option<Self> {
         serde_json::from_str(text).ok()
+    }
+
+    pub fn resumable(text: &str) -> Result<Self, &'static str> {
+        match Self::parse(text) {
+            Some(record) if record.scheduled => Err(OPENCODE_SCHEDULE_REFUSAL),
+            record => record.ok_or(RECORD_UNREADABLE),
+        }
     }
 
     pub fn render(&self) -> String {
@@ -314,6 +323,30 @@ mod tests {
         assert!(!record.render().contains("scheduled"));
         assert_eq!(OpencodeRecord::parse(&record.render()), Some(record));
         assert_eq!(OpencodeRecord::parse("not json"), None);
+    }
+
+    #[test]
+    fn a_scheduled_record_is_not_resumed_and_says_why() {
+        let record = |scheduled| OpencodeRecord {
+            session_id: "ses_one".to_string(),
+            cwd: PathBuf::from("/w"),
+            model: "m".to_string(),
+            inbox: PathBuf::from("/i"),
+            scheduled,
+        };
+        let attended = record(false);
+        assert_eq!(OpencodeRecord::resumable(&attended.render()), Ok(attended));
+        assert_eq!(
+            OpencodeRecord::resumable("not json"),
+            Err(RECORD_UNREADABLE)
+        );
+        let refusal = OpencodeRecord::resumable(&record(true).render())
+            .err()
+            .unwrap_or_default();
+        assert!(
+            refusal.contains("scheduled opencode workers are not supported yet"),
+            "{refusal:?}"
+        );
     }
 
     #[test]

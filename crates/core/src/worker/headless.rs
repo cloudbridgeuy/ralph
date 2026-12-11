@@ -70,17 +70,14 @@ impl Capabilities {
         use Support::{Full, Partial};
         match (self.harness, feature) {
             (HarnessId::Agy, Unattended) => Partial(
-                "protocol-raised requests only; a scheduled spawn needs agy's enableTerminalSandbox; sandbox reach not live-verified",
+                "protocol-raised requests only; a scheduled spawn needs agy's enableTerminalSandbox; live containment of writes outside the worktree is unproven",
             ),
-            (HarnessId::Cursor, Unattended) => Support::None,
-            (HarnessId::Opencode, Unattended) => Partial(
-                "outside-worktree paths, git push, gh pr, gh api, subagents, mcptools execute/call_tool and the mcptools shell command are refused; shell writes opencode can't parse aren't checked",
-            ),
+            (HarnessId::Cursor | HarnessId::Opencode, Unattended) => Support::None,
             (HarnessId::Codex, Unattended) => Partial(
-                "workspace-write sandbox on the worktree and the git paths a commit needs, /tmp and TMPDIR excluded; app-server enforcement not live-verified; approval requests are refused",
+                "workspace-write sandbox on the worktree and the git paths a commit needs; shell writes outside and to the rest of the shared .git, its root included, are blocked; the worktree's own config.worktree, where the push-guard settings live, stays writable; approval requests are refused",
             ),
             (HarnessId::Claude, Unattended) => Partial(
-                "auto mode with a bash sandbox on the worktree and the git paths a commit needs; file tools refuse writes outside the worktree; claude still lets the shell create new files in the main repo's .git root; git push, gh pr, gh api and mcptools escapes are refused; not live-verified",
+                "auto mode with a bash sandbox on the worktree and the git paths a commit needs; writes outside, to .git's config, hooks, ralph-schedule-hooks, info, HEAD and index, to the worktree's own config.worktree and to other worktrees' git dirs are blocked; the shell can still create new files in the shared .git root; the sandbox blocks network; git push, gh pr, gh api and mcptools escapes are refused",
             ),
             (HarnessId::Agy, Spawn | Prompt | Close | Model | Report | PermYolo | Resume) => Full,
             (HarnessId::Agy, Interrupt) => Partial("outcome unknown after 30 s"),
@@ -361,10 +358,11 @@ pub trait HeadlessWorker: Send {
 mod tests {
     use super::*;
 
-    const CLAUDE_UNATTENDED: &str = "auto mode with a bash sandbox on the worktree and the git paths a commit needs; file tools refuse writes outside the worktree; claude still lets the shell create new files in the main repo's .git root; git push, gh pr, gh api and mcptools escapes are refused; not live-verified";
+    const CLAUDE_UNATTENDED: &str = "auto mode with a bash sandbox on the worktree and the git paths a commit needs; writes outside, to .git's config, hooks, ralph-schedule-hooks, info, HEAD and index, to the worktree's own config.worktree and to other worktrees' git dirs are blocked; the shell can still create new files in the shared .git root; the sandbox blocks network; git push, gh pr, gh api and mcptools escapes are refused";
     const CLAUDE_RESUME: &str =
         "same cwd is kept; a changed [claude] config_dir makes --resume miss the transcript";
-    const CODEX_UNATTENDED: &str = "workspace-write sandbox on the worktree and the git paths a commit needs, /tmp and TMPDIR excluded; app-server enforcement not live-verified; approval requests are refused";
+    const CODEX_UNATTENDED: &str = "workspace-write sandbox on the worktree and the git paths a commit needs; shell writes outside and to the rest of the shared .git, its root included, are blocked; the worktree's own config.worktree, where the push-guard settings live, stays writable; approval requests are refused";
+    const AGY_UNATTENDED: &str = "protocol-raised requests only; a scheduled spawn needs agy's enableTerminalSandbox; live containment of writes outside the worktree is unproven";
     const CODEX_YOLO: &str = "accepts commands, file changes and MCP tool calls that offer accept; grants and other elicitations wait";
 
     #[test]
@@ -461,9 +459,7 @@ mod tests {
                 | Feature::Close => Support::Full,
                 Feature::Interrupt => Support::Partial("outcome unknown after 30 s"),
                 Feature::PermAsk => Support::Partial("protocol-raised requests only"),
-                Feature::Unattended => Support::Partial(
-                    "protocol-raised requests only; a scheduled spawn needs agy's enableTerminalSandbox; sandbox reach not live-verified",
-                ),
+                Feature::Unattended => Support::Partial(AGY_UNATTENDED),
                 Feature::Heartbeat => Support::Partial("ACP traffic only"),
             };
             assert_eq!(caps.support(feature), expected, "{feature:?}");
@@ -528,13 +524,8 @@ mod tests {
             let expected = match harness {
                 HarnessId::Claude => Support::Partial(CLAUDE_UNATTENDED),
                 HarnessId::Codex => Support::Partial(CODEX_UNATTENDED),
-                HarnessId::Agy => Support::Partial(
-                    "protocol-raised requests only; a scheduled spawn needs agy's enableTerminalSandbox; sandbox reach not live-verified",
-                ),
-                HarnessId::Cursor => Support::None,
-                HarnessId::Opencode => Support::Partial(
-                    "outside-worktree paths, git push, gh pr, gh api, subagents, mcptools execute/call_tool and the mcptools shell command are refused; shell writes opencode can't parse aren't checked",
-                ),
+                HarnessId::Agy => Support::Partial(AGY_UNATTENDED),
+                HarnessId::Cursor | HarnessId::Opencode => Support::None,
             };
             assert_eq!(
                 capabilities(harness).support(Feature::Unattended),

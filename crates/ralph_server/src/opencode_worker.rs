@@ -24,7 +24,8 @@ use ralph_core::worker::{
     OpencodeModelUsage, OpencodeRecord, OpencodeTurnUsage, PermissionAsked, RecordFate,
     ServerEvent, ServerLink, ServerRecord, ServerRecordFacts, SessionMessage, SessionSnapshot,
     SessionUpdate, TurnFacts, TurnState, WorkerEvent, WorkerMarkers, OPENCODE_INTERRUPT_RESULT_DIR,
-    OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY, SILENCE_TIMEOUT,
+    OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY, RECORD_UNREADABLE,
+    SILENCE_TIMEOUT,
 };
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -307,7 +308,6 @@ struct Target {
     markers: WorkerMarkers,
     inbox: PathBuf,
     site: Option<WorkerSite>,
-    scheduled: bool,
 }
 
 struct Session {
@@ -369,14 +369,10 @@ fn load_sessions(store: &Path, snapshots: bool) -> HashMap<String, Session> {
         .filter_map(|id| {
             AgentPidFile::new(store, &id).remove();
             let record = fs::read_to_string(opencode_session_path(store, &id))
-                .ok()
-                .and_then(|text| OpencodeRecord::parse(&text));
-            let Some(record) = record else {
-                warn(format!(
-                    "opencode session {id} not resumed: its record is unreadable"
-                ));
-                return None;
-            };
+                .map_err(|_| RECORD_UNREADABLE)
+                .and_then(|text| OpencodeRecord::resumable(&text))
+                .map_err(|reason| warn(format!("opencode session {id} not resumed: {reason}")))
+                .ok()?;
             let markers = WorkerMarkers::new(store, &id);
             let heartbeat = Heartbeat::new(markers.activity.clone(), markers.gone.clone());
             heartbeat.clear();
@@ -392,7 +388,6 @@ fn load_sessions(store: &Path, snapshots: bool) -> HashMap<String, Session> {
                     worker: id,
                     inbox: record.inbox,
                     site,
-                    scheduled: record.scheduled,
                 },
                 turn: TurnState::default(),
                 verified: false,
@@ -524,7 +519,6 @@ impl OpencodeHost {
                 let facts = TurnFacts {
                     reported: session.target.markers.reported.exists(),
                     closing: self.closed(),
-                    scheduled: session.target.scheduled,
                 };
                 let effects = advance(&mut session.turn, update, facts);
                 let rows = if ended {
@@ -581,7 +575,6 @@ impl OpencodeHost {
                     push_event(&worker.events, WorkerEvent::PermissionAsked(content));
                 }
                 Effect::Publish(None) => push_event(&worker.events, WorkerEvent::PermissionSettled),
-                Effect::Refuse(content) => self.refuse(session_id, target, &content),
                 Effect::ClearReported => {
                     fs::remove_file(&markers.reported).ok();
                 }
@@ -922,12 +915,14 @@ mod tests {
     }
 
     #[test]
-    fn load_sessions_keys_by_session_id_and_skips_bad_records() {
+    fn load_sessions_keys_by_session_id_and_skips_bad_and_scheduled_records() {
         let store = tempfile::tempdir().unwrap();
         let dir = store.path().join(OPENCODE_SESSION_DIR);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("GUZ-1"), record("ses_one", "/inbox")).unwrap();
         fs::write(dir.join("GUZ-2"), "garbage").unwrap();
+        let scheduled = record("ses_sched", "/inbox").replacen('{', r#"{"scheduled":true,"#, 1);
+        fs::write(dir.join("sched-a"), scheduled).unwrap();
         fs::write(dir.join(".tmp"), record("ses_tmp", "/inbox")).unwrap();
         let sessions = load_sessions(store.path(), true);
         assert_eq!(sessions.len(), 1);

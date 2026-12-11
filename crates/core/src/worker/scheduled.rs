@@ -504,18 +504,6 @@ mod tests {
             unattended(&elicitation),
             Unattended::Deny(&elicitation.options[0])
         );
-        let opencode = content(
-            "bash",
-            vec![
-                option("once", "allow_once"),
-                option("always", "allow_always"),
-                option("reject", "reject_once"),
-            ],
-        );
-        assert_eq!(
-            unattended(&opencode),
-            Unattended::Deny(&opencode.options[2])
-        );
     }
 
     #[test]

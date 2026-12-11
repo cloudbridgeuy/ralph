@@ -405,7 +405,6 @@ impl Workers {
             task: launch.task.to_string(),
             at: now_secs(),
             snapshots: launch.site.is_some(),
-            scheduled: launch.scheduled,
         };
         write_file(&files.spawn, &request.render())?;
         let ready = WorkerMarkers::new(&self.store_dir, id).ready;
@@ -712,13 +711,20 @@ mod tests {
     }
 
     #[test]
-    fn other_cursor_and_opencode_spawns_are_not_refused_as_scheduled() {
-        for (harness, scheduled) in [
-            (HarnessId::Cursor, false),
-            (HarnessId::Opencode, false),
-            (HarnessId::Opencode, true),
-        ] {
-            let (dir, error) = start_error(harness, scheduled);
+    fn a_scheduled_opencode_spawn_is_refused_before_it_touches_the_repo() {
+        let (dir, error) = start_error(HarnessId::Opencode, true);
+        assert!(
+            error.contains("scheduled opencode workers are not supported yet"),
+            "{error}"
+        );
+        assert!(error.contains("no OS sandbox"), "{error}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn attended_cursor_and_opencode_spawns_are_not_refused_as_scheduled() {
+        for harness in [HarnessId::Cursor, HarnessId::Opencode] {
+            let (dir, error) = start_error(harness, false);
             let missing = dir.path().join("missing");
             assert!(error.contains(&*missing.to_string_lossy()), "{error}");
             assert!(!error.contains("not supported"), "{error}");

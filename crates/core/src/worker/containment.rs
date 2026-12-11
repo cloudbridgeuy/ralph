@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 pub const SCRATCH_DIR: &str = "ralph-tmp";
 pub const AGY_SETTINGS_FILE: &str = ".gemini/antigravity-cli/settings.json";
 pub const CURSOR_SCHEDULE_REFUSAL: &str = "scheduled cursor workers are not supported yet: cursor print workers need --force, and --force disables cursor's OS sandbox, so shell commands could write outside the worktree";
+pub const OPENCODE_SCHEDULE_REFUSAL: &str = "scheduled opencode workers are not supported yet: opencode has no OS sandbox and runs shell writes outside the worktree without asking";
 const SHARED_GIT_PATHS: [&str; 4] = ["objects", "refs", "logs", "packed-refs"];
 const PROTECTED_GIT_PATHS: [&str; 6] = [HOOKS_DIR, "config", "hooks", "info", "HEAD", "index"];
 
@@ -87,7 +88,8 @@ pub fn claude_contained_settings(paths: &WritePaths, attachments: &Path) -> Valu
 pub fn scheduled_support(harness: HarnessId) -> Result<(), &'static str> {
     match harness {
         HarnessId::Cursor => Err(CURSOR_SCHEDULE_REFUSAL),
-        HarnessId::Agy | HarnessId::Opencode | HarnessId::Codex | HarnessId::Claude => Ok(()),
+        HarnessId::Opencode => Err(OPENCODE_SCHEDULE_REFUSAL),
+        HarnessId::Agy | HarnessId::Codex | HarnessId::Claude => Ok(()),
     }
 }
 
