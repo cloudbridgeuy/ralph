@@ -75,8 +75,14 @@ fn test_finish_extracts_metadata() {
     );
 
     let result = processor.finish();
-    assert_eq!(result.metadata.session_id.as_deref(), Some("test-session"));
-    assert_eq!(result.metadata.model.as_deref(), Some("claude-3"));
+    assert_eq!(
+        result.metadata.session_id,
+        ralph_core::stream::SessionId::parse("test-session")
+    );
+    assert_eq!(
+        result.metadata.model,
+        ralph_core::stream::ModelName::parse("claude-3")
+    );
     assert_eq!(result.costs.cost_usd, Some(0.10));
     assert_eq!(result.costs.duration_ms, Some(5000));
 }

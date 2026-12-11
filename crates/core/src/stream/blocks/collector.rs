@@ -810,7 +810,10 @@ mod tests {
             }
         }
         let (_, result) = collector.finish(&files);
-        assert_eq!(result.metadata.model.as_deref(), Some("gemini-4-neon-high"));
+        assert_eq!(
+            result.metadata.model,
+            crate::stream::ModelName::parse("gemini-4-neon-high")
+        );
     }
 
     #[test]

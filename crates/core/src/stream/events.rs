@@ -5,7 +5,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::types::{
-    deserialize_opt_id, MessageId, ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResultBody,
+    deserialize_opt_id, MessageId, ModelName, ResultSubtype, SessionId, StopReason, SystemSubtype,
+    TerminalReason, ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResultBody,
 };
 
 /// A stream event from Claude CLI's `--output-format stream-json` output.
@@ -36,15 +37,15 @@ pub enum StreamEvent {
 pub struct SystemEvent {
     /// The subtype of system event (e.g., "init").
     #[serde(default)]
-    pub subtype: Option<String>,
+    pub subtype: Option<SystemSubtype>,
 
     /// Unique identifier for this Claude session.
-    #[serde(default)]
-    pub session_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_id")]
+    pub session_id: Option<SessionId>,
 
     /// The Claude model being used (e.g., "claude-opus-4-5-20251101").
-    #[serde(default)]
-    pub model: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_id")]
+    pub model: Option<ModelName>,
 }
 
 /// Assistant event containing LLM response content.
@@ -69,12 +70,12 @@ pub struct AssistantMessage {
     pub content: Vec<ContentBlock>,
 
     /// The model that generated this response.
-    #[serde(default)]
-    pub model: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_id")]
+    pub model: Option<ModelName>,
 
     /// Stop reason for the message (e.g., "end_turn", "tool_use").
     #[serde(default)]
-    pub stop_reason: Option<String>,
+    pub stop_reason: Option<StopReason>,
 
     #[serde(default)]
     pub usage: Option<Usage>,
@@ -252,7 +253,7 @@ fn part_text(part: &Value) -> String {
 pub struct ResultEvent {
     /// The subtype of result event (e.g., "success", "error").
     #[serde(default)]
-    pub subtype: Option<String>,
+    pub subtype: Option<ResultSubtype>,
 
     /// Total cost in USD for this session.
     #[serde(default)]
@@ -275,8 +276,8 @@ pub struct ResultEvent {
     pub usage: Option<Usage>,
 
     /// Session identifier.
-    #[serde(default)]
-    pub session_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_id")]
+    pub session_id: Option<SessionId>,
 
     /// Number of conversation turns.
     #[serde(default)]
@@ -287,10 +288,10 @@ pub struct ResultEvent {
     pub result: Option<String>,
 
     #[serde(default)]
-    pub terminal_reason: Option<String>,
+    pub terminal_reason: Option<TerminalReason>,
 
     #[serde(default, rename = "modelUsage")]
-    pub model_usage: BTreeMap<String, ModelTotals>,
+    pub model_usage: BTreeMap<ModelName, ModelTotals>,
 }
 
 impl ResultEvent {

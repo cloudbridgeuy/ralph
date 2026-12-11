@@ -1,44 +1,12 @@
+pub use crate::stream::StopReason;
 use crate::stream::{
-    AssistantEvent, AssistantMessage, ContentBlock, ResultEvent, StreamEvent, SystemEvent,
-    ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResult, Usage, UserEvent, UserMessage,
+    AssistantEvent, AssistantMessage, ContentBlock, ModelName, ResultEvent, ResultSubtype,
+    StreamEvent, SystemEvent, SystemSubtype, TerminalReason, ToolCallId, ToolName, ToolOutcome,
+    ToolOutput, ToolResult, Usage, UserEvent, UserMessage,
 };
 use crate::worker::{agy_turn_usage, AgyUsage};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StopReason {
-    EndTurn,
-    MaxTokens,
-    MaxTurnRequests,
-    Refusal,
-    Cancelled,
-    Other(String),
-}
-
-impl StopReason {
-    pub fn parse(raw: &str) -> Self {
-        match raw {
-            "end_turn" => Self::EndTurn,
-            "max_tokens" => Self::MaxTokens,
-            "max_turn_requests" => Self::MaxTurnRequests,
-            "refusal" => Self::Refusal,
-            "cancelled" => Self::Cancelled,
-            other => Self::Other(other.to_string()),
-        }
-    }
-
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::EndTurn => "end_turn",
-            Self::MaxTokens => "max_tokens",
-            Self::MaxTurnRequests => "max_turn_requests",
-            Self::Refusal => "refusal",
-            Self::Cancelled => "cancelled",
-            Self::Other(raw) => raw,
-        }
-    }
-}
 
 pub enum AgyEvent<'a> {
     Update(&'a Value),
@@ -52,7 +20,7 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
     match event {
         AgyEvent::Update(update) => update_events(update),
         AgyEvent::Done { stop_reason, usage } => vec![StreamEvent::Result(ResultEvent {
-            subtype: Some("success".into()),
+            subtype: Some(ResultSubtype::Success),
             total_cost_usd: None,
             cost_usd: None,
             duration_ms: None,
@@ -61,7 +29,7 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
             session_id: None,
             num_turns: None,
             result: None,
-            terminal_reason: Some(stop_reason.as_str().into()),
+            terminal_reason: Some(TerminalReason::from(stop_reason)),
             model_usage: Default::default(),
         })],
     }
@@ -70,15 +38,15 @@ pub fn agy_stream_events(event: &AgyEvent) -> Vec<StreamEvent> {
 #[derive(Default)]
 pub struct AgyStream {
     held: String,
-    init: Option<String>,
+    init: Option<ModelName>,
     pending_tools: HashMap<ToolCallId, ToolPayload>,
 }
 
 pub fn acp_init_event(model: &str) -> StreamEvent {
     StreamEvent::System(SystemEvent {
-        subtype: Some("init".into()),
+        subtype: Some(SystemSubtype::Init),
         session_id: None,
-        model: Some(model.to_string()),
+        model: ModelName::parse(model),
     })
 }
 
@@ -86,7 +54,7 @@ impl AgyStream {
     pub fn for_model(model: &str) -> Self {
         Self {
             held: String::new(),
-            init: Some(model.to_string()),
+            init: ModelName::parse(model),
             pending_tools: HashMap::new(),
         }
     }
@@ -95,7 +63,7 @@ impl AgyStream {
         let mut events: Vec<StreamEvent> = self
             .init
             .take()
-            .map(|model| acp_init_event(&model))
+            .map(|model| acp_init_event(model.as_str()))
             .into_iter()
             .collect();
         events.extend(self.turn_events(event));
@@ -618,7 +586,7 @@ mod tests {
             panic!("{events:?}")
         };
         assert_eq!(result.get_cost_usd(), None);
-        assert_eq!(result.terminal_reason.as_deref(), Some("end_turn"));
+        assert_eq!(result.terminal_reason, Some(TerminalReason::EndTurn));
         let tokens = result
             .usage
             .as_ref()
@@ -874,7 +842,7 @@ mod stream_tests {
         assert_eq!(text_of(ready), ["interrupt\n"]);
     }
 
-    fn models(events: &[StreamEvent]) -> Vec<Option<String>> {
+    fn models(events: &[StreamEvent]) -> Vec<Option<ModelName>> {
         events
             .iter()
             .filter_map(|event| match event {
@@ -887,14 +855,14 @@ mod stream_tests {
     #[test]
     fn acp_init_event_names_the_live_model() {
         let event = acp_init_event("gemini-4-neon-high");
-        assert_eq!(models(&[event]), [Some("gemini-4-neon-high".to_string())]);
+        assert_eq!(models(&[event]), [ModelName::parse("gemini-4-neon-high")]);
     }
 
     #[test]
     fn the_init_event_comes_once_per_turn_before_the_first_text() {
         let mut stream = AgyStream::for_model("gemini-4-neon-high");
         let first = stream.events(&AgyEvent::Update(&chunk("one\n")));
-        assert_eq!(models(&first), [Some("gemini-4-neon-high".to_string())]);
+        assert_eq!(models(&first), [ModelName::parse("gemini-4-neon-high")]);
         assert!(matches!(first[0], StreamEvent::System(_)), "{first:?}");
         assert_eq!(text_of(first[1..].to_vec()), ["one\n"]);
         let second = stream.events(&AgyEvent::Update(&chunk("two\n")));

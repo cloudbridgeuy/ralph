@@ -35,13 +35,13 @@ pub enum ParsedLine {
 /// # Example
 ///
 /// ```
-/// use ralph_core::stream::{parse_stream_line, ParsedLine, StreamEvent};
+/// use ralph_core::stream::{parse_stream_line, ParsedLine, SessionId, StreamEvent};
 ///
 /// let line = r#"{"type":"system","subtype":"init","session_id":"abc-123"}"#;
 /// match parse_stream_line(line) {
 ///     ParsedLine::Event(event) => {
 ///         match event {
-///             StreamEvent::System(sys) => assert_eq!(sys.session_id, Some("abc-123".to_string())),
+///             StreamEvent::System(sys) => assert_eq!(sys.session_id, SessionId::parse("abc-123")),
 ///             _ => panic!("Expected system event"),
 ///         }
 ///     }

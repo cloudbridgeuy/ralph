@@ -672,8 +672,9 @@ mod tests {
     #[test]
     fn pump_event_counts_tools_and_finishes_without_readers() {
         use ralph_core::stream::{
-            AssistantEvent, AssistantMessage, BuiltinTool, ResultEvent, ToolCallId, ToolName,
-            ToolOutcome, ToolOutput, ToolResult, UserEvent, UserMessage,
+            AssistantEvent, AssistantMessage, BuiltinTool, ResultEvent, ResultSubtype,
+            TerminalReason, ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResult, UserEvent,
+            UserMessage,
         };
         let assistant = |content| {
             StreamEvent::Assistant(AssistantEvent {
@@ -710,7 +711,7 @@ mod tests {
             text: "done\n".into(),
         }));
         pump.event(StreamEvent::Result(ResultEvent {
-            subtype: Some("success".into()),
+            subtype: Some(ResultSubtype::Success),
             total_cost_usd: None,
             cost_usd: None,
             duration_ms: None,
@@ -719,15 +720,15 @@ mod tests {
             session_id: None,
             num_turns: None,
             result: None,
-            terminal_reason: Some("end_turn".into()),
+            terminal_reason: Some(TerminalReason::EndTurn),
             model_usage: Default::default(),
         }));
         let result = pump.finish_events(0);
         assert_eq!(result.exit_code, 0);
         assert!(result.stderr.is_empty());
         assert_eq!(
-            result.stream_result.costs.terminal_reason.as_deref(),
-            Some("end_turn")
+            result.stream_result.costs.terminal_reason,
+            Some(TerminalReason::EndTurn)
         );
         assert!(sink
             .events()

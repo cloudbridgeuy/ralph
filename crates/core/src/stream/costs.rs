@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use super::events::{ModelTotals, ResultEvent, StreamEvent, Usage};
+use super::types::{ModelName, TerminalReason};
 
 /// Cost and usage statistics extracted from a result event.
 ///
@@ -13,11 +14,13 @@ use super::events::{ModelTotals, ResultEvent, StreamEvent, Usage};
 /// # Example
 ///
 /// ```
-/// use ralph_core::stream::{extract_costs_from_events, StreamEvent, ResultEvent, Usage};
+/// use ralph_core::stream::{
+///     extract_costs_from_events, ResultEvent, ResultSubtype, StreamEvent, Usage,
+/// };
 ///
 /// let events = vec![
 ///     StreamEvent::Result(ResultEvent {
-///         subtype: Some("success".to_string()),
+///         subtype: Some(ResultSubtype::Success),
 ///         total_cost_usd: Some(0.226354),
 ///         cost_usd: None,
 ///         duration_ms: Some(40966),
@@ -65,10 +68,10 @@ pub struct IterationCosts {
     pub context_tokens: Option<u64>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub terminal_reason: Option<String>,
+    pub terminal_reason: Option<TerminalReason>,
 
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub model_usage: BTreeMap<String, ModelTotals>,
+    pub model_usage: BTreeMap<ModelName, ModelTotals>,
 }
 
 impl IterationCosts {
@@ -93,10 +96,10 @@ impl ResultEvent {
     /// # Example
     ///
     /// ```
-    /// use ralph_core::stream::{ResultEvent, Usage};
+    /// use ralph_core::stream::{ResultEvent, ResultSubtype, Usage};
     ///
     /// let event = ResultEvent {
-    ///     subtype: Some("success".to_string()),
+    ///     subtype: Some(ResultSubtype::Success),
     ///     total_cost_usd: Some(0.15),
     ///     cost_usd: None,
     ///     duration_ms: Some(30000),
@@ -152,8 +155,8 @@ impl ResultEvent {
 ///
 /// ```
 /// use ralph_core::stream::{
-///     extract_costs_from_events, StreamEvent, ResultEvent, AssistantEvent,
-///     AssistantMessage, ContentBlock, MessageId, Usage,
+///     extract_costs_from_events, AssistantEvent, AssistantMessage, ContentBlock, MessageId,
+///     ResultEvent, ResultSubtype, StreamEvent, Usage,
 /// };
 ///
 /// let events = vec![
@@ -167,7 +170,7 @@ impl ResultEvent {
 ///         },
 ///     }),
 ///     StreamEvent::Result(ResultEvent {
-///         subtype: Some("success".to_string()),
+///         subtype: Some(ResultSubtype::Success),
 ///         total_cost_usd: Some(0.05),
 ///         cost_usd: None,
 ///         duration_ms: Some(5000),

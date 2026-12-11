@@ -13,12 +13,12 @@ fn test_system_init_event() {
     let event: StreamEvent = serde_json::from_str(json).unwrap();
     match event {
         StreamEvent::System(sys) => {
-            assert_eq!(sys.subtype, Some("init".to_string()));
+            assert_eq!(sys.subtype, Some(SystemSubtype::Init));
             assert_eq!(
                 sys.session_id,
-                Some("f5b6aaac-4316-454a-b086-a3f9e4351b1e".to_string())
+                SessionId::parse("f5b6aaac-4316-454a-b086-a3f9e4351b1e")
             );
-            assert_eq!(sys.model, Some("claude-opus-4-5-20251101".to_string()));
+            assert_eq!(sys.model, ModelName::parse("claude-opus-4-5-20251101"));
         }
         _ => panic!("Expected System event"),
     }
@@ -49,7 +49,7 @@ fn test_assistant_text_event() {
                 }
                 _ => panic!("Expected Text content"),
             }
-            assert_eq!(ast.message.stop_reason, Some("end_turn".to_string()));
+            assert_eq!(ast.message.stop_reason, Some(StopReason::EndTurn));
         }
         _ => panic!("Expected Assistant event"),
     }
@@ -177,13 +177,13 @@ fn test_result_event() {
     let event: StreamEvent = serde_json::from_str(json).unwrap();
     match event {
         StreamEvent::Result(res) => {
-            assert_eq!(res.subtype, Some("success".to_string()));
+            assert_eq!(res.subtype, Some(ResultSubtype::Success));
             assert_eq!(res.total_cost_usd, Some(0.226354));
             assert_eq!(res.get_cost_usd(), Some(0.226354));
             assert_eq!(res.duration_ms, Some(40966));
             assert_eq!(
                 res.session_id,
-                Some("f5b6aaac-4316-454a-b086-a3f9e4351b1e".to_string())
+                SessionId::parse("f5b6aaac-4316-454a-b086-a3f9e4351b1e")
             );
             assert_eq!(res.num_turns, Some(5));
 
@@ -263,9 +263,9 @@ fn test_usage_defaults() {
 #[test]
 fn test_round_trip_serialization() {
     let original = StreamEvent::System(SystemEvent {
-        subtype: Some("init".to_string()),
-        session_id: Some("test-session".to_string()),
-        model: Some("claude-opus-4-5-20251101".to_string()),
+        subtype: Some(SystemSubtype::Init),
+        session_id: SessionId::parse("test-session"),
+        model: ModelName::parse("claude-opus-4-5-20251101"),
     });
 
     let json = serde_json::to_string(&original).unwrap();
@@ -347,6 +347,25 @@ fn tool_use_parses_builtin_mcp_and_other_tool_names() {
     assert!(crate::chat_send_it::is_step_result_tool(
         &ToolName::parse_wire("mcp__send-it__step_result")
     ));
+}
+
+#[test]
+fn empty_session_or_model_on_wire_normalizes_to_none() {
+    let sys_event: StreamEvent =
+        serde_json::from_str(r#"{"type":"system","subtype":"init","session_id":"","model":""}"#)
+            .unwrap();
+    let StreamEvent::System(sys) = sys_event else {
+        panic!("expected system event");
+    };
+    assert!(sys.session_id.is_none(), "got {:?}", sys.session_id);
+    assert!(sys.model.is_none(), "got {:?}", sys.model);
+
+    let res_event: StreamEvent =
+        serde_json::from_str(r#"{"type":"result","session_id":""}"#).unwrap();
+    let StreamEvent::Result(res) = res_event else {
+        panic!("expected result event");
+    };
+    assert!(res.session_id.is_none(), "got {:?}", res.session_id);
 }
 
 #[test]
