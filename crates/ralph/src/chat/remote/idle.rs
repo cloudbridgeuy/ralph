@@ -83,6 +83,12 @@ impl Wire {
             .filter(|_| self.listening == Listening::Open)
     }
 
+    pub(super) fn fresh_bar(&self) -> Option<&Bar> {
+        self.live
+            .fresh_facts()
+            .filter(|_| self.listening == Listening::Open)
+    }
+
     fn poll_bar(&mut self, now: Instant) {
         if self.listening == Listening::Ended {
             return;

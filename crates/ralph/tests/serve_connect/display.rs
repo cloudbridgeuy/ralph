@@ -264,6 +264,9 @@ fn status_after_cancel(line: &str, started: &str) -> String {
     }
     let env = [("TERM", XTERM), ("REX_BLOCK", "block:test")];
     let (child, pty) = fixture.attach_with(Pty::open(), &[], &env);
+    if line == "/inbox" {
+        fixture.raw_shows(&pty, "\x1b]7501;state=blocked");
+    }
     fixture.enter(&pty, line, started);
     fixture.wait_for("the turn to start", |f| {
         f.read("turns.log").contains("HOLDTURN").then_some(())
@@ -292,6 +295,25 @@ fn a_turn_cancelled_after_some_text_shows_the_idle_status() {
 #[test]
 fn an_inbox_turn_cancelled_after_some_text_shows_the_idle_status() {
     assert_eq!(status_after_cancel("/inbox", HALF), "idle");
+}
+
+#[test]
+fn a_completed_inbox_turn_shows_done_without_flashing_blocked() {
+    let fixture = Fixture::start_with(NAMED);
+    fixture.report(&fixture.store(), "w1", "done report");
+    let env = [("TERM", XTERM), ("REX_BLOCK", "block:test")];
+    let (_child, pty) = fixture.attach_with(Pty::open(), &[], &env);
+    fixture.raw_shows(&pty, "\x1b]7501;state=blocked");
+    let from = pty.output.lock().expect("output").len();
+    fixture.enter(&pty, "/inbox", REPLY);
+    let status = fixture.wait_for("the terminal status after /inbox", |_| {
+        let output = pty.output.lock().expect("output");
+        let after = String::from_utf8_lossy(&output[from..]);
+        let (_, after_working) = after.split_once("\x1b]7501;state=working")?;
+        let (_, status) = after_working.split_once("\x1b]7501;state=")?;
+        status.get(..4).map(str::to_string)
+    });
+    assert_eq!(status, "done");
 }
 
 const PNG: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\

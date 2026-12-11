@@ -151,7 +151,7 @@ impl<'a> PromptEditor<'a> {
             painted.collect_once_painted();
             let before = lock(&wire).bar().cloned();
             idle::listen(&wire, &socket, &alert);
-            term.follow(lock(&wire).bar());
+            term.follow(lock(&wire).fresh_bar());
             if lock(&wire).bar() != before.as_ref() {
                 repaint.request_repaint();
             }

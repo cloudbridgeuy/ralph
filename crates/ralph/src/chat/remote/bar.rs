@@ -13,9 +13,40 @@ const POLL_ID: u64 = u64::MAX;
 const POLL_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
+enum CachedBar {
+    #[default]
+    Empty,
+    Stale(Box<Bar>),
+    Fresh(Box<Bar>),
+}
+
+impl CachedBar {
+    fn as_deref(&self) -> Option<&Bar> {
+        match self {
+            Self::Empty => None,
+            Self::Stale(bar) | Self::Fresh(bar) => Some(bar),
+        }
+    }
+
+    fn fresh(&self) -> Option<&Bar> {
+        match self {
+            Self::Fresh(bar) => Some(bar),
+            Self::Empty | Self::Stale(_) => None,
+        }
+    }
+
+    fn mark_stale(&mut self) {
+        *self = match std::mem::take(self) {
+            Self::Empty => Self::Empty,
+            Self::Stale(bar) | Self::Fresh(bar) => Self::Stale(bar),
+        };
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Live {
     poll: Option<Poll>,
-    facts: Option<Box<Bar>>,
+    facts: CachedBar,
     asked: bool,
 }
 
@@ -29,6 +60,10 @@ impl Live {
         self.facts.as_deref()
     }
 
+    pub(super) fn fresh_facts(&self) -> Option<&Bar> {
+        self.facts.fresh()
+    }
+
     pub(super) fn over_a_new_wire(self) -> Self {
         Self {
             poll: self.poll,
@@ -38,7 +73,9 @@ impl Live {
 
     pub(super) fn watch(&mut self, thread: Option<ThreadRef>, now: Instant) {
         if self.poll.as_ref().is_some_and(|old| old.thread != thread) {
-            self.facts = None;
+            self.facts = CachedBar::Empty;
+        } else {
+            self.facts.mark_stale();
         }
         self.poll = Some(Poll { thread, due: now });
     }
@@ -57,8 +94,11 @@ impl Live {
     pub(super) fn takes(&mut self, id: u64, msg: &ServerMsg) -> bool {
         let polled = id == POLL_ID;
         match msg {
-            ServerMsg::Status { bar, .. } => self.facts = bar.clone(),
-            _ if polled => self.facts = None,
+            ServerMsg::Status { bar: Some(bar), .. } => {
+                self.facts = CachedBar::Fresh(bar.clone());
+            }
+            ServerMsg::Status { bar: None, .. } => self.facts = CachedBar::Empty,
+            _ if polled => self.facts = CachedBar::Empty,
             _ => {}
         }
         self.asked &= !polled;
@@ -148,5 +188,41 @@ mod tests {
         let message = "thread side is not open".into();
         assert!(live.takes(POLL_ID, &ServerMsg::Error { message }));
         assert!(live.facts().is_none());
+    }
+
+    #[test]
+    fn watch_marks_cached_bar_stale_until_the_next_status_reply() {
+        let mut live = Live::default();
+        let now = Instant::now();
+        let status = status_frame(&Status::default(), 0, Phase::Prompt);
+        assert!(live.facts().is_none());
+        assert!(live.fresh_facts().is_none());
+
+        live.takes(2, &status);
+        assert!(live.facts().is_some());
+        assert!(live.fresh_facts().is_some());
+
+        live.watch(None, now);
+        assert!(live.facts().is_some());
+        assert!(live.fresh_facts().is_none());
+
+        // Calling watch again while already stale preserves cached facts.
+        live.watch(None, now);
+        assert!(live.facts().is_some());
+        assert!(live.fresh_facts().is_none());
+
+        assert!(live.takes(POLL_ID, &status));
+        assert!(live.facts().is_some());
+        assert!(live.fresh_facts().is_some());
+
+        let message = "thread side is not open".into();
+        assert!(live.takes(POLL_ID, &ServerMsg::Error { message }));
+        assert!(live.facts().is_none());
+        assert!(live.fresh_facts().is_none());
+
+        live.takes(2, &status);
+        let reset = live.over_a_new_wire();
+        assert!(reset.facts().is_none());
+        assert!(reset.fresh_facts().is_none());
     }
 }
