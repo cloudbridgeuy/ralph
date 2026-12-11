@@ -108,7 +108,7 @@ impl SystemEvent {
 /// ```
 /// use ralph_core::stream::{
 ///     extract_metadata_from_events, StreamEvent, SystemEvent, AssistantEvent,
-///     AssistantMessage, ContentBlock,
+///     AssistantMessage, ContentBlock, MessageId,
 /// };
 ///
 /// let events = vec![
@@ -119,7 +119,7 @@ impl SystemEvent {
 ///     }),
 ///     StreamEvent::Assistant(AssistantEvent {
 ///         message: AssistantMessage {
-///             id: Some("msg_01".to_string()),
+///             id: MessageId::parse("msg_01"),
 ///             content: vec![ContentBlock::Text { text: "Hello!".to_string() }],
 ///             model: None,
 ///             stop_reason: None,

@@ -111,7 +111,7 @@ fn test_extract_costs_from_events_with_result() {
     let events = vec![
         StreamEvent::Assistant(AssistantEvent {
             message: AssistantMessage {
-                id: Some("msg_01".to_string()),
+                id: MessageId::parse("msg_01"),
                 content: vec![ContentBlock::Text {
                     text: "Hello!".to_string(),
                 }],
@@ -159,7 +159,7 @@ fn test_extract_costs_from_events_no_result() {
         }),
         StreamEvent::Assistant(AssistantEvent {
             message: AssistantMessage {
-                id: Some("msg_01".to_string()),
+                id: MessageId::parse("msg_01"),
                 content: vec![ContentBlock::Text {
                     text: "Hello!".to_string(),
                 }],
@@ -312,7 +312,7 @@ fn test_extract_costs_result_at_end() {
         }),
         StreamEvent::Assistant(AssistantEvent {
             message: AssistantMessage {
-                id: Some("msg_01".to_string()),
+                id: MessageId::parse("msg_01"),
                 content: vec![ContentBlock::Text {
                     text: "Implementing feature...".to_string(),
                 }],
@@ -324,13 +324,11 @@ fn test_extract_costs_result_at_end() {
         StreamEvent::User(UserEvent {
             message: UserMessage {
                 id: None,
-                content: vec![ToolResult {
-                    result_type: Some("tool_result".to_string()),
-                    tool_use_id: Some("toolu_01".to_string()),
-                    content: Some("File updated".to_string()),
-                    is_error: false,
-                    is_hidden: false,
-                }],
+                content: vec![ToolResult::visible(
+                    ToolCallId::parse("toolu_01"),
+                    ToolOutcome::Ok,
+                    ToolOutput::new("File updated"),
+                )],
             },
         }),
         StreamEvent::Result(ResultEvent {

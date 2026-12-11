@@ -41,7 +41,7 @@ fn test_assistant_text_event() {
     let event: StreamEvent = serde_json::from_str(json).unwrap();
     match event {
         StreamEvent::Assistant(ast) => {
-            assert_eq!(ast.message.id, Some("msg_01ABC".to_string()));
+            assert_eq!(ast.message.id, MessageId::parse("msg_01ABC"));
             assert_eq!(ast.message.content.len(), 1);
             match &ast.message.content[0] {
                 ContentBlock::Text { text } => {
@@ -116,16 +116,15 @@ fn test_user_tool_result_event() {
     let event: StreamEvent = serde_json::from_str(json).unwrap();
     match event {
         StreamEvent::User(usr) => {
-            assert_eq!(usr.message.id, Some("msg_02GHI".to_string()));
+            assert_eq!(usr.message.id, MessageId::parse("msg_02GHI"));
             assert_eq!(usr.message.content.len(), 1);
             let result = &usr.message.content[0];
-            assert_eq!(result.result_type, Some("tool_result".to_string()));
             assert_eq!(
                 result.tool_use_id,
-                Some("toolu_01YWLzHW2VBHQSz8VV1oCGSp".to_string())
+                ToolCallId::parse("toolu_01YWLzHW2VBHQSz8VV1oCGSp")
             );
-            assert!(result.content.as_ref().unwrap().contains("ci.yml"));
-            assert!(!result.is_error);
+            assert!(result.output().unwrap().contains("ci.yml"));
+            assert!(!result.is_error());
         }
         _ => panic!("Expected User event"),
     }
@@ -151,8 +150,8 @@ fn test_user_tool_error_result() {
     match event {
         StreamEvent::User(usr) => {
             let result = &usr.message.content[0];
-            assert!(result.is_error);
-            assert_eq!(result.content, Some("Permission denied".to_string()));
+            assert!(result.is_error());
+            assert_eq!(result.output(), Some("Permission denied"));
         }
         _ => panic!("Expected User event"),
     }
@@ -287,7 +286,7 @@ fn test_content_block_text_round_trip() {
 #[test]
 fn test_content_block_tool_use_round_trip() {
     let block = ContentBlock::ToolUse {
-        id: "toolu_123".to_string(),
+        id: ToolCallId::parse("toolu_123").unwrap(),
         name: "Edit".to_string(),
         input: serde_json::json!({
             "file_path": "/src/main.rs",
@@ -298,6 +297,21 @@ fn test_content_block_tool_use_round_trip() {
     let json = serde_json::to_string(&block).unwrap();
     let deserialized: ContentBlock = serde_json::from_str(&json).unwrap();
     assert_eq!(block, deserialized);
+}
+
+#[test]
+fn hidden_references_cannot_be_error_and_clears_call() {
+    let hidden: StreamEvent = serde_json::from_str(
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"tool_reference","tool_name":"a"}]}]}}"#,
+    )
+    .unwrap();
+    let StreamEvent::User(usr) = hidden else {
+        panic!("expected user event");
+    };
+    let result = &usr.message.content[0];
+    assert_eq!(result.body, ToolResultBody::HiddenReferences);
+    assert!(result.is_hidden());
+    assert!(!result.is_error());
 }
 
 #[test]

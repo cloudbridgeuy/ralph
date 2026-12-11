@@ -672,7 +672,8 @@ mod tests {
     #[test]
     fn pump_event_counts_tools_and_finishes_without_readers() {
         use ralph_core::stream::{
-            AssistantEvent, AssistantMessage, ResultEvent, ToolResult, UserEvent, UserMessage,
+            AssistantEvent, AssistantMessage, ResultEvent, ToolCallId, ToolOutcome, ToolOutput,
+            ToolResult, UserEvent, UserMessage,
         };
         let assistant = |content| {
             StreamEvent::Assistant(AssistantEvent {
@@ -688,7 +689,7 @@ mod tests {
         let sink = Arc::new(Recording::default());
         let mut pump = Pump::start(&config(&sink), Display::Shown);
         pump.event(assistant(ContentBlock::ToolUse {
-            id: "t1".into(),
+            id: ToolCallId::parse("t1").unwrap(),
             name: "Read".into(),
             input: serde_json::json!({}),
         }));
@@ -697,13 +698,11 @@ mod tests {
         pump.event(StreamEvent::User(UserEvent {
             message: UserMessage {
                 id: None,
-                content: vec![ToolResult {
-                    result_type: Some("tool_result".into()),
-                    tool_use_id: Some("t1".into()),
-                    content: Some("ok".into()),
-                    is_error: false,
-                    is_hidden: false,
-                }],
+                content: vec![ToolResult::visible(
+                    ToolCallId::parse("t1"),
+                    ToolOutcome::Ok,
+                    ToolOutput::new("ok"),
+                )],
             },
         }));
         assert_eq!(pump.pending_tool_count, 0);

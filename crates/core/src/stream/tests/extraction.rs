@@ -1,9 +1,17 @@
 use crate::stream::*;
 
+fn msg_id(id: &str) -> Option<MessageId> {
+    MessageId::parse(id)
+}
+
+fn call_id(id: &str) -> ToolCallId {
+    ToolCallId::parse(id).unwrap()
+}
+
 #[test]
 fn test_assistant_message_extract_text_single_content() {
     let message = AssistantMessage {
-        id: Some("msg_01".to_string()),
+        id: msg_id("msg_01"),
         content: vec![ContentBlock::Text {
             text: "Hello, world!".to_string(),
         }],
@@ -24,7 +32,7 @@ fn test_assistant_message_extract_text_multi_content() {
                 text: "First part. ".to_string(),
             },
             ContentBlock::ToolUse {
-                id: "toolu_01".to_string(),
+                id: call_id("toolu_01"),
                 name: "Read".to_string(),
                 input: serde_json::json!({"file_path": "/test.rs"}),
             },
@@ -46,12 +54,12 @@ fn test_assistant_message_extract_text_tool_only() {
         id: None,
         content: vec![
             ContentBlock::ToolUse {
-                id: "toolu_01".to_string(),
+                id: call_id("toolu_01"),
                 name: "Glob".to_string(),
                 input: serde_json::json!({"pattern": "*.rs"}),
             },
             ContentBlock::ToolUse {
-                id: "toolu_02".to_string(),
+                id: call_id("toolu_02"),
                 name: "Read".to_string(),
                 input: serde_json::json!({"file_path": "/test.rs"}),
             },
@@ -104,7 +112,7 @@ fn test_assistant_message_extract_text_preserves_ordering() {
 fn test_assistant_event_extract_text() {
     let event = AssistantEvent {
         message: AssistantMessage {
-            id: Some("msg_01".to_string()),
+            id: msg_id("msg_01"),
             content: vec![ContentBlock::Text {
                 text: "Hello from assistant event!".to_string(),
             }],
@@ -208,7 +216,7 @@ fn test_extract_metadata_from_events_init_present() {
         }),
         StreamEvent::Assistant(AssistantEvent {
             message: AssistantMessage {
-                id: Some("msg_01".to_string()),
+                id: msg_id("msg_01"),
                 content: vec![ContentBlock::Text {
                     text: "Hello!".to_string(),
                 }],
@@ -230,7 +238,7 @@ fn test_extract_metadata_from_events_init_present() {
 fn test_extract_metadata_from_events_no_system_event() {
     let events = vec![StreamEvent::Assistant(AssistantEvent {
         message: AssistantMessage {
-            id: Some("msg_01".to_string()),
+            id: msg_id("msg_01"),
             content: vec![ContentBlock::Text {
                 text: "Hello!".to_string(),
             }],
@@ -341,7 +349,7 @@ fn test_extract_metadata_init_at_end() {
     let events = vec![
         StreamEvent::Assistant(AssistantEvent {
             message: AssistantMessage {
-                id: Some("msg_01".to_string()),
+                id: msg_id("msg_01"),
                 content: vec![ContentBlock::Text {
                     text: "Hello!".to_string(),
                 }],

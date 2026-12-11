@@ -153,13 +153,13 @@ impl ResultEvent {
 /// ```
 /// use ralph_core::stream::{
 ///     extract_costs_from_events, StreamEvent, ResultEvent, AssistantEvent,
-///     AssistantMessage, ContentBlock, Usage,
+///     AssistantMessage, ContentBlock, MessageId, Usage,
 /// };
 ///
 /// let events = vec![
 ///     StreamEvent::Assistant(AssistantEvent {
 ///         message: AssistantMessage {
-///             id: Some("msg_01".to_string()),
+///             id: MessageId::parse("msg_01"),
 ///             content: vec![ContentBlock::Text { text: "Hello!".to_string() }],
 ///             model: None,
 ///             stop_reason: None,

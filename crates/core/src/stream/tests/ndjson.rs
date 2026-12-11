@@ -242,7 +242,7 @@ fn test_parse_stream_line_user_event() {
             assert_eq!(usr.message.content.len(), 1);
             assert_eq!(
                 usr.message.content[0].tool_use_id,
-                Some("toolu_123".to_string())
+                ToolCallId::parse("toolu_123")
             );
         }
         other => panic!("Expected User event, got {:?}", other),

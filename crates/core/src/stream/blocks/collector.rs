@@ -6,7 +6,8 @@ use crate::directive::split_text_around_directives;
 use crate::kitty::{parse_image_markers, Segment};
 use crate::stream::{
     extract_costs_from_events_or_default, extract_metadata_from_events_or_default,
-    parse_stream_line, ParsedLine, StreamEvent, ToolInvocation,
+    parse_stream_line, MessageId, ParsedLine, StreamEvent, ToolCallId, ToolInvocation,
+    ToolResultBody,
 };
 
 use super::block_builders::build_tool_invocation_block;
@@ -23,12 +24,12 @@ pub struct StreamCollector {
     events: Vec<StreamEvent>,
     chunk_buffer: StreamingChunkBuffer,
     streamed_len: usize,
-    current_message_id: Option<String>,
+    current_message_id: Option<MessageId>,
     collected_chunks: Vec<ParsedChunk>,
     parse_errors: Vec<(String, String)>,
     response_count: usize,
-    pending_invocations: HashMap<String, ToolInvocation>,
-    pending_snapshots: HashMap<String, Snapshot>,
+    pending_invocations: HashMap<ToolCallId, ToolInvocation>,
+    pending_snapshots: HashMap<ToolCallId, Snapshot>,
     output_blocks: Vec<OutputBlock>,
     show_tool_invocations: bool,
     verbose_tools_config: VerboseToolsConfig,
@@ -193,11 +194,14 @@ impl StreamCollector {
                             tool_use_id.and_then(|id| self.pending_invocations.remove(id));
                         let snapshot = tool_use_id.and_then(|id| self.pending_snapshots.remove(id));
 
-                        let is_step_result = !result.is_error
+                        let ToolResultBody::Visible { outcome, .. } = &result.body else {
+                            continue;
+                        };
+                        let is_step_result = !outcome.is_error()
                             && invocation
                                 .as_ref()
                                 .is_some_and(|inv| is_step_result_tool(&inv.name));
-                        if result.is_hidden || is_step_result {
+                        if is_step_result {
                             continue;
                         }
 
@@ -801,5 +805,26 @@ mod tests {
         }
         let (_, result) = collector.finish(&files);
         assert_eq!(result.metadata.model.as_deref(), Some("gemini-4-neon-high"));
+    }
+
+    #[test]
+    fn empty_tool_use_id_never_correlates_in_collector() {
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        let files = FakeFiles(HashMap::new());
+        feed(
+            &mut collector,
+            &files,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"","name":"Read","input":{"file_path":"a.rs"}}]}}"#,
+        );
+        assert_eq!(collector.pending_invocation_count(), 0);
+        let blocks = feed(
+            &mut collector,
+            &files,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"","content":"hi","is_error":false}]}}"#,
+        );
+        let [OutputBlock::ToolResult(result)] = blocks.as_slice() else {
+            panic!("expected tool result block, got {blocks:?}");
+        };
+        assert_eq!(result.tool_name, "Unknown");
     }
 }

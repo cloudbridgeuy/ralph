@@ -29,12 +29,27 @@ macro_rules! impl_str_wrapper_traits {
                 &self.0
             }
         }
+        impl PartialEq<str> for $name {
+            fn eq(&self, other: &str) -> bool {
+                self.0 == other
+            }
+        }
         impl PartialEq<&str> for $name {
             fn eq(&self, other: &&str) -> bool {
                 self.0 == *other
             }
         }
     };
+}
+
+pub(super) trait NonEmptyId: Sized {
+    fn parse_non_empty(raw: &str) -> Option<Self>;
+}
+
+pub(super) fn deserialize_opt_id<'de, D: Deserializer<'de>, T: NonEmptyId>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.and_then(|raw| T::parse_non_empty(&raw)))
 }
 
 macro_rules! non_empty_id {
@@ -46,6 +61,11 @@ macro_rules! non_empty_id {
         impl $name {
             pub fn parse(raw: &str) -> Option<Self> {
                 (!raw.is_empty()).then(|| Self(raw.to_string()))
+            }
+        }
+        impl NonEmptyId for $name {
+            fn parse_non_empty(raw: &str) -> Option<Self> {
+                Self::parse(raw)
             }
         }
         impl_str_wrapper_traits!($name);
@@ -225,6 +245,12 @@ impl ToolName {
 impl fmt::Display for ToolName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.as_wire_name())
+    }
+}
+
+impl PartialEq<str> for ToolName {
+    fn eq(&self, other: &str) -> bool {
+        self.as_wire_name() == other
     }
 }
 

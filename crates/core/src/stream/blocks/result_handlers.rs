@@ -26,12 +26,10 @@ pub fn build_result_block(
     files: &dyn Files,
 ) -> OutputBlock {
     let name = invocation.map_or("Unknown", |inv| inv.name.as_str());
-    let content = result.content.clone();
+    let content = result.output().map(str::to_string);
+    let is_error = result.is_error();
     let variant = match snapshot {
-        _ if name == "Edit"
-            && !result.is_error
-            && content.as_deref().is_some_and(is_unfenced_diff) =>
-        {
+        _ if name == "Edit" && !is_error && content.as_deref().is_some_and(is_unfenced_diff) => {
             ToolResultVariant::EditDiff {
                 file_path: input_str(invocation, "file_path")
                     .unwrap_or("unknown file")
@@ -39,10 +37,10 @@ pub fn build_result_block(
                 diff_content: content.unwrap_or_default(),
             }
         }
-        Some(snapshot) if !result.is_error => snapshot_variant(snapshot, files),
+        Some(snapshot) if !is_error => snapshot_variant(snapshot, files),
         _ => plain_variant(verbose, name, result, invocation),
     };
-    OutputBlock::tool_result(name, result.is_error, variant)
+    OutputBlock::tool_result(name, is_error, variant)
 }
 
 fn snapshot_variant(snapshot: Snapshot, files: &dyn Files) -> ToolResultVariant {
@@ -91,7 +89,8 @@ fn plain_variant(
     result: &ToolResult,
     invocation: Option<&ToolInvocation>,
 ) -> ToolResultVariant {
-    let content = result.content.clone();
+    let content = result.output().map(str::to_string);
+    let is_error = result.is_error();
     let text = content.as_deref().unwrap_or("");
     let verbose_tool =
         matches!(name, "Read" | "Grep" | "Glob" | "TodoWrite") && verbose.is_verbose(name);
@@ -100,7 +99,7 @@ fn plain_variant(
             truncated: is_content_truncated(text),
             content,
         },
-        "Read" | "Grep" | "Glob" if verbose_tool && result.is_error => {
+        "Read" | "Grep" | "Glob" if verbose_tool && is_error => {
             ToolResultVariant::ToolError { content }
         }
         "Read" if verbose_tool => ToolResultVariant::Read {
@@ -125,7 +124,7 @@ fn plain_variant(
         "mcp__mcptools__execute" => {
             script_result(text).unwrap_or(ToolResultVariant::Default { content })
         }
-        "mcp__mcptools__find_tools" if !result.is_error => found_tools(text).map_or(
+        "mcp__mcptools__find_tools" if !is_error => found_tools(text).map_or(
             ToolResultVariant::Default { content },
             ToolResultVariant::FindTools,
         ),
@@ -165,7 +164,7 @@ mod tests {
     use super::super::test_helpers::create_test_invocation;
     use super::super::ImageFile;
     use super::*;
-    use crate::stream::ToolResult;
+    use crate::stream::{ToolCallId, ToolOutcome, ToolOutput, ToolResult};
     use serde_json::json;
 
     struct NoFiles;
@@ -198,13 +197,16 @@ mod tests {
 
     fn tool_result(name: &str, content: &str, is_error: bool) -> ToolResultVariant {
         let invocation = create_test_invocation(name, json!({}));
-        let result = ToolResult {
-            result_type: None,
-            tool_use_id: Some("test-id".to_string()),
-            content: Some(content.to_string()),
-            is_error,
-            is_hidden: false,
+        let outcome = if is_error {
+            ToolOutcome::Error
+        } else {
+            ToolOutcome::Ok
         };
+        let result = ToolResult::visible(
+            ToolCallId::parse("test-id"),
+            outcome,
+            ToolOutput::new(content),
+        );
         match build_result_block(
             &VerboseToolsConfig::default(),
             &result,
