@@ -1,3 +1,4 @@
+use super::session::fresh_session_id;
 use super::{post_problem, post_prompt, OpencodeHost, Session, Target};
 use crate::agent_pid::AgentPidFile;
 use crate::cursor_owner::{
@@ -11,11 +12,11 @@ use crate::workers::headless::{
 };
 use ralph_core::snapshot::WorkerSite;
 use ralph_core::worker::{
-    create_session_body, keeps_interrupt_request, opencode_queued_facts, opencode_session_id,
+    check_created_session, create_session_body, keeps_interrupt_request, opencode_queued_facts,
     request_stale, session_removal, task_prompt, ActivityState, HandoffFiles, HeadlessState,
     HeadlessWorker, OpencodeRecord, OpencodeSessionFacts, OpencodeSpawn, OpencodeTurnUsage,
-    PermissionAnswer, QueuedFacts, SessionId, SessionRemoval, TurnState, WorkerCommand,
-    WorkerEvent, WorkerId, WorkerMarkers, OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR,
+    PermissionAnswer, QueuedFacts, SessionId, SessionRemoval, SessionSpec, TurnState,
+    WorkerCommand, WorkerEvent, WorkerId, WorkerMarkers, OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR,
     OPENCODE_INTERRUPT_DIR, OPENCODE_PREFLIGHT_DIR, OPENCODE_PROMPT_DIR, OPENCODE_SPAWN_DIR,
 };
 use std::fs;
@@ -137,9 +138,15 @@ impl OpencodeHost {
 
     fn create(&self, id: &WorkerId, request: &OpencodeSpawn) -> Result<(), String> {
         let api = self.start_server()?;
-        let session_id = opencode_session_id(id.as_str());
-        let body = create_session_body(&session_id, &request.worktree, &request.model);
-        api.post_retrying("/api/session", &body.to_string())?;
+        let session_id = fresh_session_id(id)?;
+        let spec = SessionSpec {
+            id: &session_id,
+            directory: &request.worktree,
+            model: &request.model,
+        };
+        let reply = api.post_retrying("/api/session", &create_session_body(&spec).to_string())?;
+        check_created_session(&spec, &reply)
+            .map_err(|mismatch| format!("opencode did not create a fresh session: {mismatch}"))?;
         let files = self.files(id);
         let record = OpencodeRecord {
             session_id: session_id.clone(),
@@ -371,9 +378,96 @@ impl OpencodeHost {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use super::super::Server;
     use super::*;
+    use crate::transport::http::HttpSse;
     use ralph_core::worker::{AgentPidRecord, Scope};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::os::unix::process::CommandExt;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::sync::{Mutex, PoisonError};
+    use std::thread;
+
+    type Requests = Arc<Mutex<Vec<String>>>;
+
+    fn answer_one(stream: TcpStream, requests: &Requests, reply: &str) -> std::io::Result<()> {
+        let mut reader = BufReader::new(stream);
+        let mut request = String::new();
+        reader.read_line(&mut request)?;
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            match line.trim().to_lowercase().split_once(": ") {
+                Some(("content-length", value)) => length = value.parse().unwrap_or(0),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        reader.by_ref().take(length).read_to_end(&mut Vec::new())?;
+        requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(request.trim_end_matches(" HTTP/1.1\r\n").to_string());
+        reader.into_inner().write_all(reply.as_bytes())
+    }
+
+    pub(in crate::opencode_worker) fn serve_stub(
+        host: &OpencodeHost,
+        status: &str,
+        body: &str,
+    ) -> Requests {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = Requests::default();
+        let seen = Arc::clone(&requests);
+        let length = body.len();
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+        );
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                answer_one(stream, &seen, &reply).ok();
+            }
+        });
+        let child = Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        *host.server() = Some(Server {
+            child,
+            api: HttpSse::new(port, "secret"),
+            tree: Vec::new(),
+            record: host.store_dir.join("server-record"),
+        });
+        requests
+    }
+
+    #[test]
+    fn create_fails_when_the_server_returns_an_old_session() {
+        let store = tempfile::tempdir().unwrap();
+        let host = OpencodeHost::new(store.path().to_path_buf());
+        let old = r#"{"data":{"id":"ses_ralphA","model":{"id":"old","providerID":"p"},"permissions":[]}}"#;
+        let requests = serve_stub(&host, "200 OK", old);
+        let request = OpencodeSpawn {
+            worktree: PathBuf::from("/w"),
+            inbox: store.path().join("inbox"),
+            model: "p/new".parse().unwrap(),
+            task: "t".to_string(),
+            at: now_secs(),
+            snapshots: false,
+        };
+        let created = host.create(&worker("A"), &request);
+        host.shutdown();
+        assert!(created.is_err(), "{created:?}");
+        assert!(!host.files(&worker("A")).session.exists());
+        let requests = requests.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(*requests, ["POST /api/session"]);
+    }
 
     fn worker(id: &str) -> WorkerId {
         WorkerId::parse(id).unwrap()

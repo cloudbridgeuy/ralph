@@ -403,13 +403,75 @@ impl fmt::Display for OpencodeModel {
     }
 }
 
-pub fn create_session_body(session: &SessionId, directory: &Path, model: &OpencodeModel) -> Value {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionSpec<'a> {
+    pub id: &'a SessionId,
+    pub directory: &'a Path,
+    pub model: &'a OpencodeModel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionMismatch {
+    Unreadable,
+    Id(SessionId),
+    Model(OpencodeModel),
+    Rules,
+}
+
+impl fmt::Display for SessionMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable => f.write_str("the server answered with an unreadable session"),
+            Self::Id(id) => write!(f, "the server answered with session {id}"),
+            Self::Model(model) => write!(f, "the server kept an old session with model {model}"),
+            Self::Rules => {
+                f.write_str("the server kept an old session with other permission rules")
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct CreatedSession {
+    id: SessionId,
+    model: CreatedModel,
+    permissions: Value,
+}
+
+#[derive(Deserialize)]
+struct CreatedModel {
+    id: String,
+    #[serde(rename = "providerID")]
+    provider: String,
+}
+
+pub fn create_session_body(spec: &SessionSpec) -> Value {
     json!({
-        "id": session,
-        "location": { "directory": directory.to_string_lossy() },
-        "model": { "id": model.id, "providerID": model.provider },
+        "id": spec.id,
+        "location": { "directory": spec.directory.to_string_lossy() },
+        "model": { "id": spec.model.id, "providerID": spec.model.provider },
         "permissions": session_permissions(),
     })
+}
+
+pub fn check_created_session(spec: &SessionSpec, reply: &str) -> Result<(), SessionMismatch> {
+    let created = serde_json::from_str::<ApiData<CreatedSession>>(reply)
+        .map_err(|_| SessionMismatch::Unreadable)?
+        .data;
+    let model = OpencodeModel {
+        provider: created.model.provider,
+        id: created.model.id,
+    };
+    if created.id != *spec.id {
+        return Err(SessionMismatch::Id(created.id));
+    }
+    if model != *spec.model {
+        return Err(SessionMismatch::Model(model));
+    }
+    if created.permissions != session_permissions() {
+        return Err(SessionMismatch::Rules);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -743,6 +805,8 @@ mod tests {
         );
     }
 
+    const CREATED: &str = r#"{"data":{"id":"ses_ralphw-1_0123456789abcdef","projectID":"global","model":{"id":"m1","providerID":"p","variant":"default"},"cost":0,"permissions":[{"action":"*","resource":"*","effect":"allow"},{"action":"question","resource":"*","effect":"deny"}],"location":{"directory":"/private/tmp/w"}}}"#;
+
     fn nonce() -> SessionNonce {
         SessionNonce::new([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef])
     }
@@ -786,11 +850,48 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_with_the_old_model_or_rules_is_a_mismatch() {
+        let id = SessionId::fresh(&worker("w-1"), &nonce());
+        let model: OpencodeModel = "p/m1".parse().unwrap();
+        let spec = SessionSpec {
+            id: &id,
+            directory: Path::new("/tmp/w"),
+            model: &model,
+        };
+        assert_eq!(check_created_session(&spec, CREATED), Ok(()));
+        let old = CREATED.replace("\"m1\"", "\"m0\"");
+        assert_eq!(
+            check_created_session(&spec, &old),
+            Err(SessionMismatch::Model("p/m0".parse().unwrap()))
+        );
+        assert_eq!(
+            check_created_session(&spec, &CREATED.replace("deny", "allow")),
+            Err(SessionMismatch::Rules)
+        );
+        let other = SessionId::new("ses_ralphw-1");
+        assert_eq!(
+            check_created_session(&spec, &CREATED.replace(id.as_str(), other.as_str())),
+            Err(SessionMismatch::Id(other))
+        );
+        assert_eq!(
+            check_created_session(&spec, "nope"),
+            Err(SessionMismatch::Unreadable)
+        );
+    }
+
+    fn body(directory: &str, model: &OpencodeModel) -> Value {
+        create_session_body(&SessionSpec {
+            id: &SessionId::new("ses_x"),
+            directory: Path::new(directory),
+            model,
+        })
+    }
+
+    #[test]
     fn create_session_body_splits_model_on_first_slash() {
-        let session = SessionId::new("ses_x");
         let model: OpencodeModel = "openai/gpt-6.1-sol".parse().unwrap();
         assert_eq!(
-            create_session_body(&session, Path::new("/tmp/oc580/w"), &model),
+            body("/tmp/oc580/w", &model),
             json!({
                 "id": "ses_x",
                 "permissions": session_permissions(),
@@ -800,7 +901,7 @@ mod tests {
         );
         let nested: OpencodeModel = "openrouter/meta/llama".parse().unwrap();
         assert_eq!(
-            create_session_body(&session, Path::new("/w"), &nested)["model"],
+            body("/w", &nested)["model"],
             json!({"id": "meta/llama", "providerID": "openrouter"})
         );
     }

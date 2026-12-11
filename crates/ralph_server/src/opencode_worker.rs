@@ -285,12 +285,16 @@ fn free_port() -> Result<u16, String> {
         .map_err(|e| format!("could not find a free port: {e}"))
 }
 
-fn random_password() -> Result<String, String> {
-    let mut bytes = [0u8; 16];
+fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
+    let mut bytes = [0u8; N];
     File::open("/dev/urandom")
         .and_then(|mut random| random.read_exact(&mut bytes))
         .map_err(|e| format!("could not read random bytes: {e}"))?;
-    Ok(hex_encode(&bytes))
+    Ok(bytes)
+}
+
+fn random_password() -> Result<String, String> {
+    random_bytes::<16>().map(|bytes| hex_encode(&bytes))
 }
 
 fn open_log(store: &Path) -> Result<File, String> {

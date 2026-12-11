@@ -1,10 +1,11 @@
+use super::random_bytes;
 use crate::transport::http::HttpSse;
 use crate::warn::warn;
 use crate::worker_events::{push_event, Events};
 use ralph_core::worker::{
     answer_decision, capabilities, decide, describe, parse_interrupted, permission_reply_body,
     permission_reply_path, session_missing, Capabilities, HarnessId, HeadlessWorker,
-    PermissionAsked, SessionId, WorkerCommand, WorkerEvent, WorkerId,
+    PermissionAsked, SessionId, SessionNonce, WorkerCommand, WorkerEvent, WorkerId,
 };
 use serde_json::json;
 use std::sync::PoisonError;
@@ -16,6 +17,10 @@ pub(super) struct OpencodeSession {
     pub(super) pending: Vec<PermissionAsked>,
     pub(super) caps: Capabilities,
     pub(super) events: Events,
+}
+
+pub(super) fn fresh_session_id(worker: &WorkerId) -> Result<SessionId, String> {
+    random_bytes().map(|bytes| SessionId::fresh(worker, &SessionNonce::new(bytes)))
 }
 
 pub(super) fn post_prompt(api: &HttpSse, session_id: &SessionId, text: &str) -> Result<(), String> {

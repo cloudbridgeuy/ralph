@@ -2,7 +2,7 @@ use super::{
     create_session_body, decode_opencode_usage, opencode_blocked_content, parse_event,
     parse_interrupted, session_permissions, session_update, turn_result, turn_stop, ApiData,
     CheckResult, OpencodeModel, OpencodeUsageEvent, PermissionDecision, SessionId, SessionMessage,
-    SessionUpdate, TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
+    SessionSpec, SessionUpdate, TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -148,13 +148,8 @@ pub fn verify_session_permissions() -> Value {
     rules
 }
 
-pub fn verify_session_body(
-    session: &SessionId,
-    directory: &Path,
-    model: &OpencodeModel,
-    ask: bool,
-) -> Value {
-    let mut body = create_session_body(session, directory, model);
+pub fn verify_session_body(spec: &SessionSpec, ask: bool) -> Value {
+    let mut body = create_session_body(spec);
     if ask {
         body["permissions"] = verify_session_permissions();
     }
@@ -376,8 +371,13 @@ mod tests {
         assert_eq!(rules[last]["effect"], "ask");
         assert!(rules.iter().position(|rule| rule["action"] == "*").unwrap() < last);
         let model: OpencodeModel = "a/b".parse().unwrap();
-        let ask = verify_session_body(&session(), Path::new("/tmp/w"), &model, true);
-        let plain = verify_session_body(&session(), Path::new("/tmp/w"), &model, false);
+        let spec = SessionSpec {
+            id: &session(),
+            directory: Path::new("/tmp/w"),
+            model: &model,
+        };
+        let ask = verify_session_body(&spec, true);
+        let plain = verify_session_body(&spec, false);
         assert_eq!(ask["permissions"], verify_session_permissions());
         assert_ne!(plain["permissions"], ask["permissions"]);
         assert_eq!(ask["id"], SESSION);

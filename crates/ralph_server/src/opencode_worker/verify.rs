@@ -1,19 +1,19 @@
 use super::{
-    free_port, open_log, post_prompt, random_password, read_lines, Feed, Server, EVENTS_PATH,
-    MESSAGE_LIMIT,
+    free_port, open_log, post_prompt, random_password, read_lines, session::fresh_session_id, Feed,
+    Server, EVENTS_PATH, MESSAGE_LIMIT,
 };
 use crate::opencode_usage::{record_opencode_verify, OpencodeTurn};
 use crate::subprocess::{register_group, timed_output};
 use crate::transport::http::HttpSse;
 use crate::worker_verify::{step, version_probe, Budget, Checks};
 use ralph_core::worker::{
-    cancel_check, delete_result, fold_opencode_event, interrupt_idle_check, messages_check,
-    opencode_probed_version, opencode_serve_command, opencode_server_log, opencode_session_id,
+    cancel_check, check_created_session, delete_result, fold_opencode_event, interrupt_idle_check,
+    messages_check, opencode_probed_version, opencode_serve_command, opencode_server_log,
     permission_check, permission_reply_body, permission_reply_path, prompt_check, reply_count,
     session_check, spawn_failure, start_failure, verify_session_body, CheckResult, OpencodeAction,
     OpencodeFold, OpencodeModel, OpencodePlan, OpencodeTurnUsage, PermissionSetup, SessionId,
-    Verdict, OPENCODE_COMMAND, OPENCODE_ENDED, OPENCODE_INTERRUPTED, OPENCODE_PASSWORD_ENV,
-    VERSION_PROBE_LIMIT,
+    SessionSpec, Verdict, WorkerId, OPENCODE_COMMAND, OPENCODE_ENDED, OPENCODE_INTERRUPTED,
+    OPENCODE_PASSWORD_ENV, VERSION_PROBE_LIMIT,
 };
 use std::fs;
 use std::os::unix::process::CommandExt;
@@ -85,8 +85,23 @@ struct Scope<'a> {
     budget: Budget,
 }
 
+impl<'a> Scope<'a> {
+    fn spec(self, id: &'a SessionId) -> SessionSpec<'a> {
+        SessionSpec {
+            id,
+            directory: self.dir,
+            model: self.model,
+        }
+    }
+}
+
 fn session_json(scope: Scope, id: &SessionId, ask: bool) -> String {
-    verify_session_body(id, scope.dir, scope.model, ask).to_string()
+    verify_session_body(&scope.spec(id), ask).to_string()
+}
+
+fn fresh_verify_session(name: &str) -> Result<SessionId, String> {
+    let worker = WorkerId::parse(name).map_err(|error| error.to_string())?;
+    fresh_session_id(&worker)
 }
 
 fn create_session(
@@ -218,9 +233,10 @@ fn live_checks(
     if !scope.budget.allows(checks, "permission") {
         return;
     }
-    let ask_id = opencode_session_id(ASK_SESSION);
-    match create_session(api, scope, &ask_id, true) {
-        Ok(_) => {
+    let asked = fresh_verify_session(ASK_SESSION)
+        .and_then(|ask_id| create_session(api, scope, &ask_id, true).map(|_| ask_id));
+    match asked {
+        Ok(ask_id) => {
             let allowed = run_turn(api, feed, &ask_id, PERMISSION_PROMPT, OpencodePlan::Allow);
             checks.add(permission_check(
                 &allowed.summary,
@@ -278,12 +294,24 @@ fn run_checks(api: &HttpSse, scope: Scope, checks: &Checks) {
     if !budget.allows(checks, "session/create") {
         return;
     }
-    let id = opencode_session_id(MAIN_SESSION);
+    let id = match fresh_verify_session(MAIN_SESSION) {
+        Ok(id) => id,
+        Err(message) => {
+            checks.add(CheckResult::fail("session/create", message));
+            return;
+        }
+    };
     let created = judged(
         checks,
         "session/create",
         create_session(api, scope, &id, false),
-        |body| session_check("session/create", body, &id),
+        |body| match check_created_session(&scope.spec(&id), body) {
+            Ok(()) => CheckResult::pass(
+                "session/create",
+                format!("the server answered with session {id}"),
+            ),
+            Err(mismatch) => CheckResult::fail("session/create", format!("{mismatch}: {body}")),
+        },
     );
     if !created || !budget.allows(checks, "session/read") {
         return;
