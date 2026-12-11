@@ -825,3 +825,25 @@ fn local_help_config_names_the_config_file_and_the_main_store() {
     let unknown = local_help(Some(&Topic::Config(Some("nope".into()))), 80, store, config);
     assert!(unknown.starts_with("Unknown config section 'nope'"));
 }
+
+#[test]
+fn agy_chat_help_resolves_chat_agy_and_lists_unique_sections() {
+    let sections = config_sections(CONFIG_DOC);
+    let names: Vec<&str> = sections.iter().map(|(name, _)| name.as_str()).collect();
+    let unique: BTreeSet<&str> = names.iter().copied().collect();
+    assert_eq!(names.len(), unique.len(), "duplicate sections: {names:?}");
+    for expected in ["chat.agy", "chat.claude", "ask.claude", "nap", "tag", "agy"] {
+        assert!(names.contains(&expected), "missing {expected} in {names:?}");
+    }
+    let path = Path::new("/cfg/config.toml");
+    let agy = config_help(path, None, Some("chat.agy")).unwrap();
+    assert!(agy.starts_with("### `[chat.agy]`"), "{agy}");
+    assert!(agy.contains("permission_mode"), "{agy}");
+    assert!(agy.contains("model"), "{agy}");
+    let claude = config_help(path, None, Some("chat.claude")).unwrap();
+    assert!(claude.starts_with("### `[chat.claude]`"), "{claude}");
+    assert!(claude.contains("permission_mode"), "{claude}");
+    assert!(claude.contains("model"), "{claude}");
+    let ask_claude = config_help(path, None, Some("ask.claude")).unwrap();
+    assert!(ask_claude.starts_with("### `[ask.claude]`"), "{ask_claude}");
+}

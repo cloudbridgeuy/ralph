@@ -803,104 +803,12 @@ Under each drawn image a dim line with its full path shows; in terminals with OS
 Ctrl-V pastes a clipboard image as [Image #N: path].
 ";
 
-const CONFIG_DOC: &str = include_str!("../../../docs/configuration.md");
-
 fn topic_name(command: Command) -> &'static str {
     command.name().trim_start_matches('/')
 }
 
 fn topic_list() -> String {
     Command::ALL.map(topic_name).join(", ")
-}
-
-fn config_sections(doc: &str) -> Vec<(String, String)> {
-    let mut sections: Vec<(String, String)> = Vec::new();
-    let mut open = false;
-    for line in doc.lines() {
-        if line.starts_with("## ") || line.starts_with("### ") {
-            open = false;
-            if let Some(name) = line
-                .strip_prefix("### `[")
-                .and_then(|rest| rest.split_once("]`"))
-                .map(|(name, _)| name)
-            {
-                sections.push((name.to_string(), String::new()));
-                open = true;
-            }
-        }
-        if let (true, Some((_, body))) = (open, sections.last_mut()) {
-            body.push_str(line);
-            body.push('\n');
-        }
-    }
-    sections
-        .into_iter()
-        .map(|(name, body)| (name, body.trim_end().to_string()))
-        .collect()
-}
-
-fn doc_block(doc: &str, title: &str) -> String {
-    let heading = format!("## {title}");
-    let mut lines = doc.lines().skip_while(|line| *line != heading);
-    let first = lines.next().into_iter();
-    first
-        .chain(lines.take_while(|line| !line.starts_with("## ")))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim_end()
-        .to_string()
-}
-
-fn section_list(sections: &[(String, String)]) -> String {
-    sections
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-pub fn config_topic(topic: Option<&str>) -> Option<Option<&str>> {
-    let topic = topic?.trim();
-    let (head, rest) = topic.split_once(char::is_whitespace).unwrap_or((topic, ""));
-    head.eq_ignore_ascii_case("config")
-        .then(|| Some(rest.trim()).filter(|section| !section.is_empty()))
-}
-
-pub fn config_help(
-    path: &Path,
-    store_dir: Option<&Path>,
-    section: Option<&str>,
-) -> Result<String, String> {
-    let sections = config_sections(CONFIG_DOC);
-    let Some(section) = section.map(str::trim).filter(|section| !section.is_empty()) else {
-        let store_header = store_dir.map_or(String::new(), |dir| format!("{}\n", store_line(dir)));
-        let store_file_line = store_dir.map_or(String::new(), |dir| {
-            format!(
-                "\nStore config file: {} (optional; overrides the global file per key)",
-                dir.join("config.toml").display()
-            )
-        });
-        return Ok(format!(
-            "{}Config file: {}{}\n\n{}\n\n{}\n\nSections: {}. Ask for one with topic `config <section>`.",
-            store_header,
-            path.display(),
-            store_file_line,
-            doc_block(CONFIG_DOC, "Configuration File Location"),
-            doc_block(CONFIG_DOC, "Configuration Precedence"),
-            section_list(&sections),
-        ));
-    };
-    let wanted = section.trim_start_matches('[').trim_end_matches(']');
-    sections
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
-        .map(|(_, body)| body.clone())
-        .ok_or_else(|| {
-            format!(
-                "Unknown config section '{section}'. Sections: {}.",
-                section_list(&sections)
-            )
-        })
 }
 
 pub fn help_tool() -> Value {
@@ -931,12 +839,15 @@ pub fn help_topic(topic: Option<&str>) -> Result<String, String> {
 }
 
 mod completion;
+mod config;
 mod overview;
 mod pages;
 mod reference;
 mod terminal;
 mod topic;
 
+pub use config::{config_help, config_topic};
+use config::{config_sections, CONFIG_DOC};
 pub use overview::{overview_text, Brief, Entry, Group};
 pub use pages::{keys_page_text, status_bar_page_text};
 pub use reference::reference_text;

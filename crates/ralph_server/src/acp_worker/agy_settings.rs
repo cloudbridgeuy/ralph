@@ -529,4 +529,102 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn agy_yolo_open_skips_session_set_mode_over_acp_stub() {
+        use agent_client_protocol::{ByteStreams, Client};
+        use ralph_core::worker::{AgyLaunchMode, AGY_AGENT};
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        let launch = AgyLaunchMode::Yolo;
+        let cmd = command_with_dirs(
+            "agy",
+            launch.process_permissions(),
+            &[PathBuf::from("/s/agy")],
+        );
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            [
+                "acp",
+                "--dangerously-skip-permissions",
+                "--add-dir",
+                "/s/agy"
+            ]
+        );
+
+        let (client_sock, server_sock) = UnixStream::pair().unwrap();
+        let client_read = client_sock.try_clone().unwrap();
+        let mut server_write = server_sock.try_clone().unwrap();
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded = Arc::clone(&calls);
+
+        let server = std::thread::spawn(move || {
+            let mut reader = BufReader::new(server_sock);
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let req: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+                let id = req["id"].clone();
+                let method = req["method"].as_str().unwrap_or_default().to_string();
+                locked(&recorded).push(method.clone());
+                let result = match method.as_str() {
+                    "session/new" => serde_json::json!({
+                        "sessionId": "s-yolo",
+                        "models": {"currentModelId": "gemini-4-neon-high", "availableModels": [{"modelId": "gemini-4-neon-high", "name": "High"}]},
+                        "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "auto", "name": "Auto"}]},
+                        "configOptions": [
+                            {"id": "model", "name": "Model", "type": "select", "currentValue": "gemini-4-neon", "options": [{"value": "gemini-4-neon", "name": "Neon"}]},
+                            {"id": "thought_level", "name": "Thinking", "type": "select", "currentValue": "high", "options": [{"value": "high", "name": "High"}]}
+                        ]
+                    }),
+                    _ => serde_json::json!({}),
+                };
+                writeln!(
+                    server_write,
+                    "{}",
+                    serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result})
+                )
+                .unwrap();
+                server_write.flush().unwrap();
+                if method == "session/close" {
+                    break;
+                }
+                line.clear();
+            }
+        });
+
+        let opening = Opening {
+            agent: AGY_AGENT,
+            launch: super::super::Launch::Fresh,
+            cwd: PathBuf::from("/tmp"),
+            servers: Vec::new(),
+            worker_id: "live".into(),
+            model: None,
+            permission_mode: launch.process_permissions(),
+            session_mode: launch.session_mode(),
+            effort: None,
+            updates: Arc::new(Mutex::new(None)),
+            inbox: PathBuf::new(),
+            scheduled: false,
+        };
+        let streams = ByteStreams::new(
+            blocking::Unblock::new(client_sock),
+            blocking::Unblock::new(client_read),
+        );
+        let result = futures::executor::block_on(Client.builder().connect_with(
+            streams,
+            |conn: ConnectionTo<Agent>| async move {
+                let (sid, selected) = open(&conn, &opening).await.unwrap();
+                assert_eq!(selected.model, "gemini-4-neon-high");
+                conn.send_request(CloseSessionRequest::new(sid))
+                    .block_task()
+                    .await
+                    .unwrap();
+                Ok(())
+            },
+        ));
+        assert!(result.is_ok(), "{result:?}");
+        server.join().unwrap();
+        assert_eq!(*locked(&calls), ["session/new", "session/close"]);
+    }
 }
