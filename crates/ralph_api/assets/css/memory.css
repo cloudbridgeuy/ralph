@@ -204,18 +204,30 @@ r-table tbody tr[tabindex]:focus-visible {
   outline-offset: -2px;
 }
 
-r-table tbody tr.full > td:first-child {
-  border-left-color: var(--r-accent);
+r-table.stackable tr:has(.entry-button) {
+  cursor: pointer;
 }
 
-r-table.stackable tr:not(.full) > td:not(.clip) {
+r-table.stackable tr:has(.entry-button):active > td {
+  background: var(--r-line);
+}
+
+.entry-button {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: var(--r-accent);
+  background: none;
+  cursor: pointer;
+}
+
+.entry-button:focus-visible {
+  outline: 2px solid var(--r-accent);
+}
+
+r-table.stackable tr:not(.state) > td:not(.clip) {
   white-space: nowrap;
   overflow-wrap: normal;
-}
-
-r-table tr.full > td {
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 [data-role="assistant"] {

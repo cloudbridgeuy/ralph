@@ -326,7 +326,7 @@ fn the_entry_number_column_is_a_num_column_in_head_and_body() {
     assert!(body.contains(
         r##"el("th", name, { scope: "col", ...(name === "#" ? { class: "num" } : {}) })"##
     ));
-    assert!(body.contains(r#"el("td", String(entry.i), { class: "num" })"#));
+    assert!(body.contains(r#"append(el("td", null, { class: "num" }), button)"#));
 }
 
 #[test]
@@ -496,39 +496,21 @@ fn a_folded_block_has_no_count_pill_and_no_expansion() {
 }
 
 #[test]
-fn an_open_entry_hides_its_clipped_first_line() {
-    let body = script();
-    let toggle = function_body(&body, "function toggleEntry(");
-    assert!(toggle.contains(r#"cell.textContent = "";"#));
-    assert!(toggle.contains("cell.textContent = firstLine(entry.text);"));
-    assert!(toggle.contains("fillRendered("));
-    assert!(toggle.contains("detail.remove();"));
-    assert!(toggle.contains(r#"class: "state full""#));
-    assert!(toggle.contains("colspan: String(ENTRY_COLUMNS.length)"));
-}
-
-#[test]
-fn the_script_sets_aria_selected_and_open_on_entry_rows() {
-    let body = script();
-    let toggle = function_body(&body, "function toggleEntry(");
-    assert!(toggle.contains(r#"row.classList.add("open");"#));
-    assert!(toggle.contains(r#"row.classList.remove("open");"#));
-    assert!(toggle.contains(r#"row.setAttribute("aria-selected", "true");"#));
-    assert!(toggle.contains(r#"row.removeAttribute("aria-selected");"#));
-    assert!(toggle.contains(r#"row.setAttribute("aria-expanded", "true");"#));
-    assert!(toggle.contains(r#"row.setAttribute("aria-expanded", "false");"#));
-}
-
-#[test]
-fn an_entry_row_is_keyboard_reachable() {
-    let body = script();
-    let row = function_body(&body, "function entryRow(");
-    assert!(row.contains(r#"tabindex: "0""#));
-    assert!(row.contains(r#"addEventListener("click""#));
-    assert!(row.contains(r#"addEventListener("keydown""#));
-    assert!(row.contains(r#"event.key === "Enter""#));
-    assert!(row.contains(r#"event.key === " ""#));
-    assert!(row.contains("event.preventDefault();"));
+fn a_paged_row_opens_the_same_reader_once_and_keeps_its_preview() {
+    let js = script();
+    let row = function_body(&js, "function entryRow(");
+    assert!(
+        row.contains(r#"row.addEventListener("click", () => openMemoryMessage(entry, button))"#)
+    );
+    assert_eq!(row.matches("addEventListener").count(), 1);
+    assert!(row.contains("firstLine(entry.text)"));
+    assert!(row.contains(r#"el("button", String(entry.i)"#));
+    assert!(row.contains(r#""aria-label": "Open message #" + entry.i"#));
+    assert!(row.contains(r#""aria-haspopup": "dialog""#));
+    assert!(!row.contains("aria-expanded"));
+    assert!(!row.contains("aria-selected"));
+    assert!(!js.contains("function toggleEntry("));
+    assert!(!js.contains(r#"class: "state full""#));
 }
 
 #[test]

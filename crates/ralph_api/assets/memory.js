@@ -92,45 +92,22 @@ function openMemoryMessage(entry, trigger) {
 
 const ENTRY_COLUMNS = ["#", "role", "at", "text"];
 
-function toggleEntry(row, entry, current) {
-  const wasOpen = row.classList.contains("open");
-  if (current.close) current.close();
-  current.close = null;
-  if (wasOpen) return;
-  const cell = row.lastElementChild;
-  const text = el("td", null, { colspan: String(ENTRY_COLUMNS.length) });
-  const detail = append(el("tr", null, { class: "state full" }), text);
-  row.after(detail);
-  fillRendered(text, entry.text);
-  cell.textContent = "";
-  row.classList.add("open");
-  row.setAttribute("aria-selected", "true");
-  row.setAttribute("aria-expanded", "true");
-  current.close = () => {
-    row.classList.remove("open");
-    row.removeAttribute("aria-selected");
-    row.setAttribute("aria-expanded", "false");
-    cell.textContent = firstLine(entry.text);
-    detail.remove();
-  };
-}
-
-function entryRow(entry, current) {
-  const row = el("tr", null, { tabindex: "0", "aria-expanded": "false" });
+function entryRow(entry) {
+  const row = el("tr");
+  const button = el("button", String(entry.i), {
+    type: "button",
+    class: "entry-button",
+    "aria-label": "Open message #" + entry.i,
+    "aria-haspopup": "dialog",
+  });
   append(
     row,
-    el("td", String(entry.i), { class: "num" }),
+    append(el("td", null, { class: "num" }), button),
     el("td", entry.role, roleAttrs(entry.role)),
     el("td", compactAt(entry.at), { class: "at", title: entry.at }),
     el("td", firstLine(entry.text), { class: "clip" }),
   );
-  row.addEventListener("click", () => toggleEntry(row, entry, current));
-  row.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      toggleEntry(row, entry, current);
-    }
-  });
+  row.addEventListener("click", () => openMemoryMessage(entry, button));
   return row;
 }
 
@@ -140,8 +117,7 @@ function entriesTable(page) {
   if (page.items.length === 0) {
     append(body, stateRow(ENTRY_COLUMNS.length, emptyState("no entries in this page", true)));
   }
-  const current = { close: null };
-  page.items.forEach((entry) => append(body, entryRow(entry, current)));
+  page.items.forEach((entry) => append(body, entryRow(entry)));
   return append(el("r-table", null, { class: "stackable" }), append(el("table"), append(el("thead"), head), body));
 }
 
