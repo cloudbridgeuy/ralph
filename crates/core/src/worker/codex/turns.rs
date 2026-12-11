@@ -1,8 +1,8 @@
 use super::{MCP_STARTUP_STATUS, MODEL_REROUTED, SERVER_REQUEST_RESOLVED, TOKEN_USAGE_UPDATED};
 use crate::worker::acp::REPORT_TOOL;
 use crate::worker::{
-    cancels_turn, stop_problem, turn_outcome, turn_stop, HarnessId, Inbound, InterruptOutcome,
-    PromptQueue, TurnEnd, TurnOutcome, WorkerEvent, REPORT_REMINDER, SERVER_NAME,
+    cancels_turn, stop_problem, turn_outcome, turn_stop, HarnessId, Inbound, InterruptEntry,
+    InterruptOutcome, PromptQueue, TurnEnd, TurnOutcome, WorkerEvent, REPORT_REMINDER, SERVER_NAME,
 };
 use serde_json::Value;
 
@@ -80,7 +80,7 @@ pub enum Action {
     Start(String),
     Interrupt(String),
     InterruptResult {
-        entry: String,
+        entry: InterruptEntry,
         outcome: InterruptOutcome,
     },
     Emit(WorkerEvent),
@@ -95,7 +95,7 @@ pub struct Turns {
     running: Option<String>,
     turn_id: Option<String>,
     previous_turn: Option<String>,
-    interrupts: Vec<String>,
+    interrupts: Vec<InterruptEntry>,
     interrupt_sent: bool,
     in_grace: bool,
     close_requested: bool,
@@ -109,7 +109,7 @@ impl Turns {
         self.advance()
     }
 
-    pub fn interrupt(&mut self, text: String, entry: String) -> Vec<Action> {
+    pub fn interrupt(&mut self, text: String, entry: InterruptEntry) -> Vec<Action> {
         if self.gone {
             return vec![Action::InterruptResult {
                 entry,

@@ -675,7 +675,7 @@ impl CodexWorker {
 
     fn interrupt(&self, text: String, entry: &str) -> Result<(), String> {
         self.replies
-            .send(Inbound::Interrupt(text, entry.to_string()))
+            .send(Inbound::Interrupt(text, entry.into()))
             .map_err(|_| "worker has no running codex agent".to_string())
     }
 

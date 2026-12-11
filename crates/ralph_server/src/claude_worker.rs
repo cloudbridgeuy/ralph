@@ -137,7 +137,7 @@ impl Shared {
     }
 
     fn interrupt(&self, text: String, entry: String) {
-        self.drive(|turns| turns.interrupt(text, entry));
+        self.drive(|turns| turns.interrupt(text, entry.into()));
     }
 
     fn signal(&self, signal: ThreadSignal) {

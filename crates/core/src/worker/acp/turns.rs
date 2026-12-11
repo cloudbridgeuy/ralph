@@ -1,4 +1,4 @@
-use crate::worker::{worker_prompt, Report, WorkerId, REPORT_REMINDER};
+use crate::worker::{worker_prompt, InterruptEntry, Report, WorkerId, REPORT_REMINDER};
 use chrono::{DateTime, Utc};
 use std::collections::VecDeque;
 
@@ -24,9 +24,9 @@ pub enum TurnOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inbound {
     Prompt(String),
-    Interrupt(String, String),
+    Interrupt(String, InterruptEntry),
     TrackedPrompt(String, String),
-    TrackedInterrupt(String, String, String, u64),
+    TrackedInterrupt(String, InterruptEntry, String, u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

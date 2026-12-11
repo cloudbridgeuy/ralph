@@ -1,16 +1,16 @@
-use ralph_core::worker::InterruptOutcome;
+use ralph_core::worker::{InterruptEntry, InterruptOutcome};
 
 const LIMIT: usize = 128;
 
 #[derive(Default)]
 pub(super) struct Cancellation {
-    entries: Vec<String>,
+    entries: Vec<InterruptEntry>,
 }
 
 impl Cancellation {
     pub(super) fn request(
         &mut self,
-        entry: String,
+        entry: InterruptEntry,
         target: u64,
         current: u64,
         send: impl FnOnce() -> bool,
@@ -39,7 +39,7 @@ impl Cancellation {
         &mut self,
         reason: Result<&str, &str>,
         closing: bool,
-    ) -> Vec<(String, InterruptOutcome)> {
+    ) -> Vec<(InterruptEntry, InterruptOutcome)> {
         let outcome = match (closing, reason) {
             (true, _) => InterruptOutcome::Gone,
             (false, Ok("cancelled")) => InterruptOutcome::Cancelled,
@@ -127,7 +127,7 @@ mod tests {
     fn pending_receipts_are_bounded() {
         let mut pending = Cancellation::default();
         for i in 0..LIMIT {
-            assert_eq!(pending.request(i.to_string(), 1, 1, || true), None);
+            assert_eq!(pending.request(i.to_string().into(), 1, 1, || true), None);
         }
         assert_eq!(
             pending.request("overflow".into(), 1, 1, || false),
