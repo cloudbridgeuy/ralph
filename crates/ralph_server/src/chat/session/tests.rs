@@ -98,3 +98,29 @@ fn a_session_owns_its_data() {
     fn owned<T: 'static>() {}
     owned::<Server>();
 }
+
+#[test]
+fn send_it_command_refuses_when_send_it_capability_is_disabled() {
+    for blocked in [
+        SendItCommand::Propose("ship it".into()),
+        SendItCommand::Go,
+        SendItCommand::Edit,
+    ] {
+        let refusal = send_it_disabled_refusal(false, &blocked).unwrap();
+        assert!(refusal.contains("chat.capabilities"), "{refusal}");
+        assert!(refusal.contains("send_it = false"), "{refusal}");
+        assert_eq!(send_it_disabled_refusal(true, &blocked), None);
+    }
+    for allowed in [
+        SendItCommand::Status,
+        SendItCommand::Templates,
+        SendItCommand::Usage,
+        SendItCommand::Off,
+        SendItCommand::Save {
+            name: "n".into(),
+            ticket: None,
+        },
+    ] {
+        assert_eq!(send_it_disabled_refusal(false, &allowed), None);
+    }
+}

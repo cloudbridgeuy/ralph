@@ -225,7 +225,7 @@ pub fn render_code_block(ctx: &RenderContext<'_>, content: &str, language: Optio
             }
         }
     }
-    if ctx.terminal && language == Some("spec") {
+    if ctx.terminal && ctx.spec_ui && language == Some("spec") {
         if let Some(rendered) = super::spec::render_spec_block(ctx, content) {
             return rendered;
         }
@@ -878,5 +878,26 @@ changed in worker GUZ-628 during turn 6
         let highlighter = Highlighter::with_config(ThemeConfig::default()).unwrap();
         let ctx = RenderContext::plain(&highlighter);
         assert!(!render_diff_block(&ctx, "+a\n-b\n@@ -1 @@").contains('\x1b'));
+    }
+
+    #[test]
+    fn spec_block_falls_back_to_code_frame_when_spec_ui_is_disabled() {
+        let highlighter = Highlighter::with_config(ThemeConfig::default()).unwrap();
+        let spec = r#"{"root":"c","elements":{"c":{"type":"Card","props":{"title":"Status","tone":"ok"},"children":[]}}}"#;
+        let on = render_code_block(
+            &RenderContext::terminal(&highlighter).with_spec_ui(true),
+            spec,
+            Some("spec"),
+        );
+        let off = render_code_block(
+            &RenderContext::terminal(&highlighter).with_spec_ui(false),
+            spec,
+            Some("spec"),
+        );
+        assert!(
+            on.contains("Status") && !on.contains("\"elements\""),
+            "{on}"
+        );
+        assert!(off.contains("\"elements\""), "{off}");
     }
 }

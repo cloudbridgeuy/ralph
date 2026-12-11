@@ -25,6 +25,12 @@ pub(super) fn colored(stdout_is_tty: bool) -> bool {
     stdout_is_tty && std::env::var_os("NO_COLOR").is_none()
 }
 
+struct PaintTarget<'a> {
+    color: bool,
+    store: Option<&'a Path>,
+    spec_ui: bool,
+}
+
 pub(super) fn paint(
     remote: &RemoteSession,
     role: Role,
@@ -32,28 +38,49 @@ pub(super) fn paint(
     draw: impl FnOnce(&Display),
 ) {
     let theme = ThemeConfig::from_config_and_env();
-    let style = match role {
-        Role::Agent => agent_style(&theme, &remote.config.theme),
-        Role::Reply => reply_style(&theme),
+    let (style, spec_ui) = match role {
+        Role::Agent => (agent_style(&theme, &remote.config.theme), true),
+        Role::Reply => (reply_style(&theme), remote.config.chat.capabilities.spec_ui),
     };
-    render(&theme, style, colored(remote.stdout_is_tty), store, draw);
+    render(
+        &theme,
+        style,
+        PaintTarget {
+            color: colored(remote.stdout_is_tty),
+            store,
+            spec_ui,
+        },
+        draw,
+    );
 }
 
 pub(super) fn paint_reply(color: bool, store: &Path, draw: impl FnOnce(&Display)) {
     let theme = ThemeConfig::from_config_and_env();
-    render(&theme, reply_style(&theme), color, Some(store), draw);
+    let spec_ui = ralph_server::config::AppConfig::load()
+        .map(|config| config.chat.capabilities.spec_ui)
+        .unwrap_or(false);
+    render(
+        &theme,
+        reply_style(&theme),
+        PaintTarget {
+            color,
+            store: Some(store),
+            spec_ui,
+        },
+        draw,
+    );
 }
 
 fn render(
     theme: &ThemeConfig,
     (highlighter, markdown): (Highlighter, MarkdownTheme),
-    color: bool,
-    store: Option<&Path>,
+    target: PaintTarget<'_>,
     draw: impl FnOnce(&Display),
 ) {
     let ui = *theme.ui();
-    let diagrams = store.map(|store| store.join(DIAGRAMS_DIR));
-    let ctx = RenderContext::new(&highlighter, color)
+    let diagrams = target.store.map(|store| store.join(DIAGRAMS_DIR));
+    let ctx = RenderContext::new(&highlighter, target.color)
+        .with_spec_ui(target.spec_ui)
         .with_diff(*theme.diff())
         .with_tools(*theme.tools());
     draw(&Display {
@@ -62,7 +89,7 @@ fn render(
             None => ctx,
         },
         theme: &markdown,
-        color,
+        color: target.color,
         ui,
     });
 }

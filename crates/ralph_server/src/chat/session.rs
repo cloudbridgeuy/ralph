@@ -313,8 +313,25 @@ impl Session {
     }
 }
 
+pub(crate) fn send_it_disabled_refusal(
+    enabled: bool,
+    command: &SendItCommand,
+) -> Option<&'static str> {
+    if enabled {
+        return None;
+    }
+    matches!(
+        command,
+        SendItCommand::Propose(_) | SendItCommand::Go | SendItCommand::Edit
+    )
+    .then_some("/send-it is disabled in config ([chat.capabilities] send_it = false).")
+}
+
 impl Session {
     pub fn send_it(&self, command: SendItCommand, at: &At, ask: &mut dyn Ask) -> Reply {
+        if let Some(refusal) = send_it_disabled_refusal(self.turn.capabilities.send_it, &command) {
+            return Reply::noted(refusal);
+        }
         match command {
             SendItCommand::Propose(text) => {
                 if let Some((ticket, name)) = self.send_it.template_use(&text) {

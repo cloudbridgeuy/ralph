@@ -409,6 +409,23 @@ An unknown `permission_mode`, from this key, the flag or the environment variabl
 
 On agy, a claude model (an alias such as `haiku`, or a claude model ID) is refused, from `--model` or from the key.
 
+### `[chat.capabilities]` - Chat Tools and Reply Capabilities
+
+Enable or disable `ralph-chat` internal MCP tool groups and built-in chat reply capabilities. Keys merge recursively per field between global `config.toml` and `<store>/config.toml`. Disabled tool groups are omitted from MCP `tools/list`, refused if called, and omitted from the chat system prompt (0 prompt tokens). Core memory tools (`zoom`, `recall`, `read`, `search`) and `help` stay always enabled.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `workers` | bool | `true` | Expose `workers`, `spawn_worker`, `reply`, `close_worker` and worker rules in the system prompt. `/workers` remains available locally |
+| `watches` | bool | `true` | Expose `watch`, `watch_list`, `watch_stop` and watch rules in the system prompt. `/watch` remains available locally |
+| `schedule` | bool | `true` | Expose `schedule` and schedule wait guidance in the system prompt. `/schedule` remains available locally |
+| `send_it` | bool | `true` | Expose `propose_run` and `step_result`. When `false`, `/send-it` refuses new runs (`/send-it <goal>`, `/send-it go`, `/send-it edit`) |
+| `stage` | bool | `true` | Expose `stage_add` and `stage_done`, and inject the stage block into chat turns. `/stage` remains available locally |
+| `changes` | bool | `true` | Expose the `changes` MCP tool. `/diff` and snapshot recording remain controlled locally by `[changes]` |
+| `images` | bool | `true` | Allow inline image rendering in chat replies and include the `Images:` prompt paragraph. When `false`, inline images and the `Images:` prompt rule are omitted |
+| `spec_ui` | bool | `false` | Opt in to rendering fenced `spec` blocks as ANSI cards in chat replies and add a 1-line prompt hint pointing to `help` topic `spec`. Standalone `ralph view`, `/view`, `ralph web`, and `help` topic `spec` always work regardless of this key |
+
+Status pills remain controlled by `[chat] emphasis` (alongside `emphasis_round` and `emphasis_icons`).
+
 ### `[agy]` - Google Antigravity workers
 
 | Field | Type | Default | Description |
