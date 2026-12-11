@@ -202,20 +202,22 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 
 ## Threads screen
 
-- Route `#/threads`, the second nav link (memory, threads, workers, schedules, watches, config, catalogue). State is in the hash: `#/threads?thread=<name>`. A hash with no `thread` leaves it out. The code is in `assets/threads.js`, which `assets.rs` joins before `app.js`, and the styles are in `css/threads.css`, after `css/memory.css`.
+- Route `#/threads`, the second nav link (memory, threads, workers, schedules, watches, config, catalogue). State is in the hash: `#/threads?thread=<id>`. A hash with no `thread` leaves it out. Legacy name bookmarks select the first matching row after an exact ID lookup. New selections use IDs. The code is in `assets/threads.js`, which `assets.rs` joins before `app.js`, and the styles are in `css/threads.css`, after `css/memory.css`.
 - Layout: breadcrumb, a stat line (`N threads, N open, N parked, N merged, N dropped, N messages on main`) and a `.split.master-wide`: the table on the left (`3fr`) and the detail pane on the right (`2fr`, at least 40ch). The split stacks at 760px or narrower.
 - Columns: name (with the r-graph lane), state, fork, created, active, msgs, workers, unread. The `active` column is hidden at 1180px or narrower, `unread` at 1000px, and `workers` at 760px. At 760px the age after the state pill is also hidden.
 - The head row (`main`) and the dropped rows are muted. You cannot select them and they have no `tabindex`. Only `thread` rows are selectable.
 - The default selection is the first selectable row. A `thread` in the hash selects that row. A click selects a row and writes the hash with `replaceState`.
-- Detail pane: the state pill, fork (`#base of N on main` and an extent bar), created, active, messages, workers and unread; a link `Open the memory of <name>` to `#/memory?thread=<name>`; and, for a state that has commands, `in the terminal` chips:
-  - open: `ralph chat --thread <name>`, `ralph thread pull <name>`, `ralph thread merge <name>`
-  - parked: `ralph thread revive <name>`, `ralph thread drop <name>`
+- Detail pane: the state pill, fork (`#base of N on main` and an extent bar), created, active, messages, workers and unread; a link `Open the memory of <name>` to `#/memory?thread=<id>`; and, for a state that has commands, `in the terminal` chips:
+  - open: `ralph chat --thread <id>`, `ralph thread pull <id>`, `ralph thread merge <id>`
+  - parked: `ralph thread revive <id>`, `ralph thread drop <id>`
   - merged: no chips
   - The chips are text only. The screen runs nothing.
 - Keys: Up and Down move the selection, Home and End go to the first and last thread, Enter selects the focused row and opens its memory (with no focused row, it opens the selected thread), Space selects the focused row, and `r` retries after an error, also while focus is on the Retry button. The other keys are ignored in `input`, `button`, `select`, `textarea` and editable fields, on links, and with Ctrl, Meta or Alt.
 - States: loading (`r-spinner` after 200 ms), a whole-screen `r-error` "The threads screen did not load." with the status code, the reason and a Retry button (the retry runs the load again and focus moves to the new Retry button; a 503 says that the server is busy), an unknown `thread` (a 404 `r-error` in the detail pane, the table stays and no row is selected, with up to three links to threads that exist), and no threads (an `r-empty` row with `ralph chat --thread <name>`).
 - The server `svg` of each row goes through `setRendered` in `app.js`, the one `innerHTML` sink of the scripts. All other text uses `textContent`.
 - The screen is read-only and makes one request, `GET /api/threads`, for each load. See [Threads route](#threads-route). The command guide is [threads.md](../guide/threads.md).
+
+- `tests/js/threads-routing.test.cjs` covers ID routing, duplicate names, legacy bookmarks and keyboard actions.
 
 ## r-tree markup
 
