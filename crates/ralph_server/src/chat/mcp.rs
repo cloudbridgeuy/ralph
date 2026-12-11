@@ -2,6 +2,7 @@ use crate::chat::changes::run_changes;
 use crate::chat::socket::serve::forward;
 use crate::chat::thread::Memory;
 use crate::history_log;
+use ralph_core::chat_capabilities::ChatCapabilities;
 use ralph_core::chat_help::config_help;
 use ralph_core::chat_memory::{
     finish_call, handle_request, malformed_call, CallContext, CallMetrics, CallSource, ErrorScope,
@@ -31,9 +32,14 @@ fn record_malformed(store: &Path, request: &Value, response: &Value) {
     }
 }
 
+pub struct McpContext<'a> {
+    pub memory: &'a Memory,
+    pub socket: &'a Path,
+    pub capabilities: ChatCapabilities,
+}
+
 pub fn run_stdio_server(
-    memory: &Memory,
-    socket: &Path,
+    ctx: &McpContext<'_>,
     input: impl BufRead,
     mut output: impl Write,
 ) -> io::Result<()> {
@@ -49,22 +55,22 @@ pub fn run_stdio_server(
                 continue;
             }
         };
-        let response = match handle_request(&request) {
+        let response = match handle_request(&request, &ctx.capabilities) {
             Outcome::Silent => continue,
             Outcome::Respond(v) => {
-                record_malformed(memory.dir(), &request, &v);
+                record_malformed(ctx.memory.dir(), &request, &v);
                 v
             }
             Outcome::Call { id, call } => finish_call(
                 id,
-                memory
+                ctx.memory
                     .call(&call, CallSource::Mcp)
                     .map(|answer| answer.text),
             ),
             Outcome::Changes { id, request } => {
                 let result = std::env::current_dir()
                     .map_err(|e| format!("Could not read the working directory: {e}"))
-                    .and_then(|cwd| run_changes(memory.dir(), &cwd, &request));
+                    .and_then(|cwd| run_changes(ctx.memory.dir(), &cwd, &request));
                 match result {
                     Ok(text) => tool_result(id, &text, false),
                     Err(message) => tool_result(id, &message, true),
@@ -74,12 +80,12 @@ pub fn run_stdio_server(
                 id,
                 config_help(
                     &crate::config::config_path(),
-                    Some(&config_root(memory.dir())),
+                    Some(&config_root(ctx.memory.dir())),
                     section.as_deref(),
                 ),
             ),
             Outcome::Socket { id, name, args } => {
-                match forward(socket, &SocketRequest { tool: name, args }) {
+                match forward(ctx.socket, &SocketRequest { tool: name, args }) {
                     Ok(reply) => tool_result(id, &reply.text, reply.is_error),
                     Err(message) => tool_result(id, &message, true),
                 }
@@ -97,15 +103,29 @@ mod tests {
     use crate::chat::memory::Reach;
     use crate::chat::memory::Store;
 
-    fn run(store: &Store, socket: &Path, input: &str) -> Vec<Value> {
+    fn run_with(
+        store: &Store,
+        socket: &Path,
+        capabilities: ChatCapabilities,
+        input: &str,
+    ) -> Vec<Value> {
         let mut out = Vec::new();
         let memory = Memory::open(store.dir()).unwrap();
-        run_stdio_server(&memory, socket, input.as_bytes(), &mut out).unwrap();
+        let ctx = McpContext {
+            memory: &memory,
+            socket,
+            capabilities,
+        };
+        run_stdio_server(&ctx, input.as_bytes(), &mut out).unwrap();
         String::from_utf8(out)
             .unwrap()
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
+    }
+
+    fn run(store: &Store, socket: &Path, input: &str) -> Vec<Value> {
+        run_with(store, socket, ChatCapabilities::default(), input)
     }
 
     #[test]
@@ -339,5 +359,39 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["source"], "mcp");
         assert_eq!(rows[0]["turn"], "run-1#2");
+    }
+
+    #[test]
+    fn disabled_tools_are_omitted_and_refused_before_socket_forward() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf());
+        let socket = dir.path().join("absent.sock");
+        let caps = ChatCapabilities {
+            workers: false,
+            watches: false,
+            ..ChatCapabilities::default()
+        };
+        let input = [
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n".to_string(),
+            call("spawn_worker", serde_json::json!({"id": "A"})),
+            call("watch", serde_json::json!({"id": "w1"})),
+        ]
+        .concat();
+        let lines = run_with(&store, &socket, caps, &input);
+        let listed: Vec<&str> = lines[0]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert!(!listed.contains(&"spawn_worker"));
+        assert!(!listed.contains(&"watch"));
+        assert!(listed.contains(&"zoom"));
+        assert!(listed.contains(&"help"));
+        for reply in &lines[1..] {
+            assert_eq!(reply["result"]["isError"], true);
+            assert!(text_of(reply).contains("disabled in config"));
+            assert!(!text_of(reply).contains("no running ralph chat"));
+        }
     }
 }

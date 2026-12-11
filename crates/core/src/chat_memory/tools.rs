@@ -2,6 +2,7 @@ use super::range::{parse_read_args, RangeRequest};
 use super::search::{parse_search_args, SearchRequest};
 use super::{Node, SERVER_NAME};
 use crate::changes::{changes_tool_definition, parse_changes_args, ChangeRequest, ScopeQuery};
+use crate::chat_capabilities::ChatCapabilities;
 use crate::chat_help::{config_topic, help_tool, help_topic};
 use crate::chat_send_it::{propose_run_tool, step_result_tool};
 use crate::chat_socket::is_socket_tool;
@@ -49,7 +50,7 @@ pub enum Outcome {
     },
 }
 
-pub fn tool_definitions() -> Value {
+pub fn tool_definitions(caps: &ChatCapabilities) -> Value {
     let mut tools = memory_tool_definitions();
     if let Some(list) = tools.as_array_mut() {
         list.extend(command_definitions());
@@ -60,6 +61,11 @@ pub fn tool_definitions() -> Value {
         list.push(stage_add_tool());
         list.push(stage_done_tool());
         list.push(help_tool());
+        list.retain(|tool| {
+            tool["name"]
+                .as_str()
+                .is_some_and(|name| caps.tool_enabled(name))
+        });
     }
     tools
 }
@@ -179,31 +185,38 @@ pub fn history_tool(
     parse_tool_call(name, &args)
 }
 
-pub fn handle_request(request: &Value) -> Outcome {
-    match dispatch(SERVER_NAME, &tool_definitions(), request) {
+pub fn handle_request(request: &Value, caps: &ChatCapabilities) -> Outcome {
+    match dispatch(SERVER_NAME, &tool_definitions(caps), request) {
         Dispatch::Silent => Outcome::Silent,
         Dispatch::Respond(v) => Outcome::Respond(v),
-        Dispatch::Call { id, name, args } if is_socket_tool(&name) => {
-            Outcome::Socket { id, name, args }
-        }
-        Dispatch::Call { id, name, args } if name == "help" => {
-            let topic = args.get("topic").and_then(Value::as_str);
-            match config_topic(topic) {
-                Some(section) => Outcome::ConfigHelp {
-                    id,
-                    section: section.map(str::to_string),
-                },
-                None => Outcome::Respond(finish_call(id, help_topic(topic))),
+        Dispatch::Call { id, name, args } => {
+            if let Some(reason) = caps.disabled_reason(&name) {
+                return Outcome::Respond(tool_result(id, &reason, true));
+            }
+            if is_socket_tool(&name) {
+                return Outcome::Socket { id, name, args };
+            }
+            if name == "help" {
+                let topic = args.get("topic").and_then(Value::as_str);
+                return match config_topic(topic) {
+                    Some(section) => Outcome::ConfigHelp {
+                        id,
+                        section: section.map(str::to_string),
+                    },
+                    None => Outcome::Respond(finish_call(id, help_topic(topic))),
+                };
+            }
+            if name == "changes" {
+                return match parse_changes_args(&args) {
+                    Ok(request) => Outcome::Changes { id, request },
+                    Err(message) => Outcome::Respond(tool_result(id, &message, true)),
+                };
+            }
+            match parse_tool_call(&name, &args) {
+                Ok(call) => Outcome::Call { id, call },
+                Err(message) => Outcome::Respond(tool_result(id, &message, true)),
             }
         }
-        Dispatch::Call { id, name, args } if name == "changes" => match parse_changes_args(&args) {
-            Ok(request) => Outcome::Changes { id, request },
-            Err(message) => Outcome::Respond(tool_result(id, &message, true)),
-        },
-        Dispatch::Call { id, name, args } => match parse_tool_call(&name, &args) {
-            Ok(call) => Outcome::Call { id, call },
-            Err(message) => Outcome::Respond(tool_result(id, &message, true)),
-        },
     }
 }
 
@@ -222,6 +235,7 @@ mod tests {
     fn call(name: &str, args: Value) -> Outcome {
         handle_request(
             &json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": name, "arguments": args}}),
+            &ChatCapabilities::default(),
         )
     }
 
@@ -284,7 +298,10 @@ mod tests {
 
     #[test]
     fn tools_list_names_memory_and_worker_tools() {
-        let Outcome::Respond(v) = handle_request(&json!({"id": 1, "method": "tools/list"})) else {
+        let Outcome::Respond(v) = handle_request(
+            &json!({"id": 1, "method": "tools/list"}),
+            &ChatCapabilities::default(),
+        ) else {
             panic!("expected respond")
         };
         let names: Vec<&str> = v["result"]["tools"]
@@ -417,7 +434,7 @@ mod tests {
 
     #[test]
     fn the_search_schema_does_not_require_a_query() {
-        let defs = tool_definitions();
+        let defs = tool_definitions(&ChatCapabilities::default());
         let search = defs
             .as_array()
             .unwrap()
@@ -506,6 +523,50 @@ mod tests {
                 finish(&entries, &tree, name, args)["result"]["isError"],
                 true
             );
+        }
+    }
+
+    #[test]
+    fn disabled_tool_groups_vanish_from_tools_list_and_return_tool_error_on_call() {
+        let caps = crate::chat_capabilities::ChatCapabilities {
+            workers: false,
+            watches: false,
+            schedule: false,
+            send_it: false,
+            stage: false,
+            changes: false,
+            ..crate::chat_capabilities::ChatCapabilities::default()
+        };
+        let Outcome::Respond(listed) =
+            handle_request(&json!({"id": 1, "method": "tools/list"}), &caps)
+        else {
+            panic!("expected tools/list response");
+        };
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["zoom", "recall", "read", "search", "help"]);
+
+        for tool in [
+            "workers",
+            "spawn_worker",
+            "watch",
+            "schedule",
+            "propose_run",
+            "stage_add",
+            "changes",
+        ] {
+            let Outcome::Respond(v) = handle_request(
+                &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":tool,"arguments":{}}}),
+                &caps,
+            ) else {
+                panic!("{tool} must be refused before socket/changes dispatch");
+            };
+            assert_eq!(v["result"]["isError"], true, "{tool}");
+            assert!(text_of(&v).contains("disabled in config"), "{tool}: {v}");
         }
     }
 }
