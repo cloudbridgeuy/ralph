@@ -1,4 +1,6 @@
 mod ast;
+mod eval;
+mod patch;
 
 use std::fmt;
 
@@ -55,6 +57,11 @@ impl fmt::Display for SpecError {
 }
 
 impl std::error::Error for SpecError {}
+
+pub fn parse_and_resolve(input: &str, limits: &SpecLimits) -> Result<ResolvedNode, SpecError> {
+    let raw = patch::parse_raw(input, limits)?;
+    eval::resolve_tree(&raw, limits)
+}
 
 #[cfg(test)]
 mod tests {
