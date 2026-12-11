@@ -67,13 +67,25 @@ mod tests {
         let saved = WatchStore::new(store.join(WATCHES_DIR)).read_all();
         assert_eq!(watch_rows(&saved).len(), WatchShape::ALL.len());
 
-        let rows = worker_state_rows(&worker_facts(&store));
+        let rows = worker_state_rows(&worker_facts(&store).unwrap());
         let mut states: Vec<&str> = rows.iter().map(|row| row.state).collect();
         states.sort_unstable();
         let mut expected: Vec<&str> = WorkerShape::ALL.iter().map(|s| s.label()).collect();
         expected.sort_unstable();
         assert_eq!(states, expected);
         assert_eq!(rows.len(), worker_specs().len());
+        assert_eq!(
+            rows.iter().filter(|row| row.thread.name == "main").count(),
+            7
+        );
+        let thread_row = rows
+            .iter()
+            .find(|row| row.thread.name == "retry-backoff")
+            .unwrap();
+        assert_eq!(
+            (thread_row.id.as_str(), thread_row.state),
+            ("demo-blocked", "blocked")
+        );
 
         let data = peek(&store).unwrap();
         assert_eq!(data.entries.len(), 40);

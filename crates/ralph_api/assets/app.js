@@ -414,9 +414,10 @@ const LISTS = {
     name: "Workers",
     path: "/api/workers",
     empty: "No live workers",
-    columns: ["Worker", "Harness", "State", "Pending", "Ticket", "Last report"],
+    columns: ["Worker", "Thread", "Harness", "State", "Pending", "Ticket", "Last report"],
     cells: (row) => [
       row.id,
+      threadLink(row.thread.name, null, null, row.thread.label === row.thread.name ? row.thread.name : row.thread.label + " (" + row.thread.name + ")"),
       row.harness,
       listPill(row.state, row.tone),
       String(row.pending_count),

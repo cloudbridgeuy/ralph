@@ -59,7 +59,7 @@ fn each_screen_loads_its_route_without_parameters() {
 fn the_tables_have_the_agreed_columns() {
     let js = fetch("/app.js");
     for columns in [
-        "[\"Worker\", \"Harness\", \"State\", \"Pending\", \"Ticket\", \"Last report\"]",
+        "[\"Worker\", \"Thread\", \"Harness\", \"State\", \"Pending\", \"Ticket\", \"Last report\"]",
         "[\"Task\", \"Kind\", \"Status\", \"Runs at\", \"Repeat\", \"Late\"]",
         "[\"Watch\", \"Kind\", \"Started\", \"Wakes\", \"Expires\"]",
     ] {
