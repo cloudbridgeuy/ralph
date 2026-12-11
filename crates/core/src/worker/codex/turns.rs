@@ -136,8 +136,9 @@ impl Turns {
         actions
     }
 
-    pub fn running_turn(&self) -> Option<u64> {
-        self.running.as_ref().map(|_| self.started)
+    pub fn interrupted_turn(&self) -> Option<u64> {
+        let interrupted = self.running.is_some() && !self.interrupts.is_empty();
+        interrupted.then_some(self.started)
     }
 
     pub fn escalate(&mut self) -> (Vec<InterruptEntry>, Vec<String>) {
@@ -377,13 +378,14 @@ mod tests {
         let mut turns = Turns::default();
         turns.accept("task".into());
         turns.accept("queued".into());
-        assert_eq!(turns.running_turn(), Some(1));
+        assert_eq!(turns.interrupted_turn(), None);
         turns.bind_turn(Some("u".into()));
         turns.interrupt("stop".into(), "e1".into());
+        assert_eq!(turns.interrupted_turn(), Some(1));
         let (entries, texts) = turns.escalate();
         assert_eq!(entries, vec![InterruptEntry::from("e1")]);
         assert_eq!(texts, ["stop", "queued"]);
-        assert_eq!(turns.running_turn(), None);
+        assert_eq!(turns.interrupted_turn(), None);
         assert!(turns.process_gone().is_empty());
     }
 

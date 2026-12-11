@@ -30,6 +30,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod agy;
 mod close;
+pub(crate) mod escalation;
 mod guard;
 pub(crate) use guard::{common_dir, contained_write_paths};
 pub mod headless;

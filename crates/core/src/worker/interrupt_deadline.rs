@@ -18,6 +18,14 @@ pub fn escalation_due(
     running == Some(pending.turn) && now.saturating_duration_since(pending.sent_at) >= grace
 }
 
+pub fn track(pending: Option<Pending>, interrupted: Option<u64>, now: Instant) -> Option<Pending> {
+    let turn = interrupted?;
+    match pending {
+        Some(pending) if pending.turn == turn => Some(pending),
+        _ => Some(Pending { turn, sent_at: now }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,6 +58,18 @@ mod tests {
         let late = start + Duration::from_secs(60);
         assert!(!escalation_due(&sent, late, Some(4), GRACE));
         assert!(!escalation_due(&sent, late, None, GRACE));
+    }
+
+    #[test]
+    fn track_restarts_the_clock_only_for_a_new_turn() {
+        let start = Instant::now();
+        let later = start + Duration::from_secs(4);
+        let first = track(None, Some(3), start);
+        assert_eq!(first.map(|p| (p.turn, p.sent_at)), Some((3, start)));
+        assert_eq!(track(first, Some(3), later), first);
+        let next = track(first, Some(4), later);
+        assert_eq!(next.map(|p| (p.turn, p.sent_at)), Some((4, later)));
+        assert_eq!(track(first, None, later), None);
     }
 
     #[test]

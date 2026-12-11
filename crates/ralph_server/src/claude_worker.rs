@@ -39,7 +39,7 @@ use ralph_core::worker::{
     unattended_claude_answer, usage_seen_path, uuid_v4, worker_config_path, Action, ActivityState,
     ChildProbe, ChildWatch, Classes, ClaudeArgs, ClaudeLine, ClaudePermission, ClaudeSession,
     ExitEvidence, HandoffFiles, HarnessId, HeadlessState, InitSignal, Leftover, McptoolsDecision,
-    PermissionAnswer, PermissionMode, QueuedFacts, QueuedWorker, ReadyStep, SessionRecord,
+    Pending, PermissionAnswer, PermissionMode, QueuedFacts, QueuedWorker, ReadyStep, SessionRecord,
     ShutdownStep, SpawnRequest, StartFailure, StartFault, StartStep, StartupFacts, ThreadSignal,
     Turns, WorkerEvent, WorkerId, WorkerMarkers, ALLOW_ALWAYS, ATTACHMENTS_DIR, CLAUDE_ANSWER_DIR,
     CLAUDE_CLOSE_DIR, CLAUDE_COMMAND, CLAUDE_GATE, CLAUDE_INTERRUPT_DIR, CLAUDE_OWNER_DIR,
@@ -453,6 +453,7 @@ struct ClaudeWorker {
     state: HeadlessState,
     session: String,
     exit: ChildWatch,
+    deadline: Option<Pending>,
 }
 
 impl ClaudeWorker {
@@ -604,6 +605,7 @@ impl ClaudeWorker {
             state: HeadlessState::default(),
             session: String::new(),
             exit: ChildWatch::default(),
+            deadline: None,
         };
         let (ready_tx, ready) = mpsc::channel();
         let reader = Arc::clone(&shared);
@@ -884,6 +886,7 @@ impl HeadlessHost for ClaudeHost {
             worker.observe_exit();
             worker.apply_events();
         }
+        self.escalate_due();
         for id in request_ids(&self.store_dir, CLAUDE_CLOSE_DIR) {
             self.close(&id);
         }
