@@ -63,7 +63,12 @@ pub fn file_plan(store: &Path) -> Result<Vec<FileWrite>, String> {
         files.extend(thread_files(store, &spec)?);
     }
     for spec in worker_specs() {
-        files.extend(worker_files(store, &spec)?);
+        let scope = if spec.id == "demo-blocked" {
+            store.join("threads/retry-backoff")
+        } else {
+            store.to_path_buf()
+        };
+        files.extend(worker_files(&scope, &spec)?);
     }
     Ok(files)
 }

@@ -74,6 +74,18 @@ mod tests {
         expected.sort_unstable();
         assert_eq!(states, expected);
         assert_eq!(rows.len(), worker_specs().len());
+        assert_eq!(
+            rows.iter().filter(|row| row.thread.name == "main").count(),
+            7
+        );
+        let thread_row = rows
+            .iter()
+            .find(|row| row.thread.name == "retry-backoff")
+            .unwrap();
+        assert_eq!(
+            (thread_row.id.as_str(), thread_row.state),
+            ("demo-blocked", "blocked")
+        );
 
         let data = peek(&store).unwrap();
         assert_eq!(data.entries.len(), 40);
