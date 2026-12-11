@@ -225,6 +225,11 @@ pub fn render_code_block(ctx: &RenderContext<'_>, content: &str, language: Optio
             }
         }
     }
+    if ctx.terminal && language == Some("spec") {
+        if let Some(rendered) = super::spec::render_spec_block(ctx, content) {
+            return rendered;
+        }
+    }
 
     let formatted = (is_shell_fence(language) && !content.contains('\x1b'))
         .then(|| format_fence(content, body_width(ctx)))
