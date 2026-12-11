@@ -4,7 +4,7 @@ use super::{
 };
 use crate::worker::{
     close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff, MarkWrite,
-    Notice, QueuedFacts, QueuedOwner, QueuedWorker, Scope,
+    Notice, QueuedFacts, QueuedOwner, QueuedWorker, Scope, WorkerId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -158,10 +158,9 @@ pub fn opencode_close_handoff(
     close_handoff(owner_exists || session_exists, elapsed)
 }
 
-pub fn orphan_owners<'a>(owners: &'a [String], loaded: &[&str]) -> Vec<&'a str> {
+pub fn orphan_owners<'a>(owners: &'a [WorkerId], loaded: &[&WorkerId]) -> Vec<&'a WorkerId> {
     owners
         .iter()
-        .map(String::as_str)
         .filter(|owner| !loaded.contains(owner))
         .collect()
 }
@@ -233,8 +232,8 @@ mod tests {
 
     #[test]
     fn only_owners_without_a_loaded_session_are_orphans() {
-        let owners = ["A".to_string(), "B".to_string()];
-        assert_eq!(orphan_owners(&owners, &["B"]), ["A"]);
+        let owners = ["A", "B"].map(|id| WorkerId::parse(id).unwrap());
+        assert_eq!(orphan_owners(&owners, &[&owners[1]]), [&owners[0]]);
     }
 
     #[test]

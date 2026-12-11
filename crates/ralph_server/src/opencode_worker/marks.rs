@@ -1,4 +1,4 @@
-use super::requests::entry_ids;
+use super::requests::worker_ids;
 use super::{record_usage, OpencodeHost, Session};
 use crate::agent_pid::AgentPidFile;
 use crate::cursor_owner::write_file;
@@ -17,14 +17,14 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 pub(super) fn mark_orphans(store: &Path, sessions: &HashMap<SessionId, Session>) {
-    let owners = entry_ids(store, OPENCODE_OWNER_DIR);
-    let loaded: Vec<&str> = sessions
+    let owners = worker_ids(store, OPENCODE_OWNER_DIR);
+    let loaded: Vec<&WorkerId> = sessions
         .values()
-        .map(|session| session.target.worker.as_str())
+        .map(|session| &session.target.worker)
         .collect();
     for id in orphan_owners(&owners, &loaded) {
-        AgentPidFile::new(store, id).remove();
-        let path = gone_path(store, id);
+        AgentPidFile::new(store, id.as_str()).remove();
+        let path = gone_path(store, id.as_str());
         let existing = fs::read_to_string(&path)
             .ok()
             .map(|text| ExitMark::parse(&text));
@@ -56,7 +56,7 @@ pub(crate) fn drop_orphan_owner(store: &Path, worker: &WorkerId) -> io::Result<(
 
 fn record_pids(store: &Path, sessions: &HashMap<SessionId, Session>, pid: u32) {
     for session in sessions.values().filter(|session| session.verified) {
-        AgentPidFile::new(store, &session.target.worker).write(pid);
+        AgentPidFile::new(store, session.target.worker.as_str()).write(pid);
     }
 }
 
@@ -95,7 +95,7 @@ impl OpencodeHost {
 
     pub(super) fn remove_server_pids(&self) {
         for session in self.sessions().values() {
-            AgentPidFile::new(&self.store_dir, &session.target.worker).remove();
+            AgentPidFile::new(&self.store_dir, session.target.worker.as_str()).remove();
         }
     }
 
@@ -117,9 +117,9 @@ impl OpencodeHost {
     }
 
     pub(super) fn forget_locally(&self, id: &WorkerId, session_id: &SessionId) {
-        let events = self.worker(id.as_str(), session_id).events;
+        let events = self.worker(id, session_id).events;
         push_event(&events, WorkerEvent::Closed);
-        self.apply_events(id.as_str(), session_id);
+        self.apply_events(id, session_id);
         self.drop_session(session_id);
         warn(format!(
             "worker {id}: server session not deleted ({session_id}); the opencode server did not restart"

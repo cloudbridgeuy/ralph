@@ -48,6 +48,7 @@ mod verify;
 pub(crate) use marks::{drop_orphan_owner, owner_record_step};
 use marks::{mark_orphans, ServerEnd};
 pub(crate) use requests::entry_ids;
+use requests::worker_ids;
 use session::{post_prompt, OpencodeSession};
 pub(crate) use verify::verify;
 
@@ -303,7 +304,7 @@ fn open_log(store: &Path) -> Result<File, String> {
 
 #[derive(Clone)]
 struct Target {
-    worker: String,
+    worker: WorkerId,
     markers: WorkerMarkers,
     inbox: PathBuf,
     site: Option<WorkerSite>,
@@ -326,7 +327,7 @@ fn record_usage(
     rows: &[OpencodeModelUsage],
 ) {
     let turn = OpencodeTurn {
-        worker: &target.worker,
+        worker: target.worker.as_str(),
         session_id,
         store: target.inbox.parent(),
         turn_id,
@@ -355,29 +356,21 @@ fn read_lines(reader: impl Read, feed: &Sender<Feed>) {
 }
 
 fn load_sessions(store: &Path, snapshots: bool) -> HashMap<SessionId, Session> {
-    let ids: Vec<String> = fs::read_dir(store.join(OPENCODE_SESSION_DIR))
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .filter(|name| !name.starts_with('.'))
-                .collect()
-        })
-        .unwrap_or_default();
-    ids.into_iter()
+    worker_ids(store, OPENCODE_SESSION_DIR)
+        .into_iter()
         .filter_map(|id| {
-            AgentPidFile::new(store, &id).remove();
-            let record = fs::read_to_string(opencode_session_path(store, &id))
+            AgentPidFile::new(store, id.as_str()).remove();
+            let record = fs::read_to_string(opencode_session_path(store, id.as_str()))
                 .map_err(|_| RECORD_UNREADABLE)
                 .and_then(|text| OpencodeRecord::resumable(&text))
                 .map_err(|reason| warn(format!("opencode session {id} not resumed: {reason}")))
                 .ok()?;
-            let markers = WorkerMarkers::new(store, &id);
+            let markers = WorkerMarkers::new(store, id.as_str());
             let heartbeat = Heartbeat::new(markers.activity.clone(), markers.gone.clone());
             heartbeat.clear();
             let site = snapshots.then(|| WorkerSite {
                 store: store.to_path_buf(),
-                id: id.clone(),
+                id: id.to_string(),
                 worktree: record.cwd,
             });
             let usage = OpencodeTurnUsage::new(&record.model);
@@ -534,7 +527,7 @@ impl OpencodeHost {
         }
     }
 
-    fn worker(&self, id: &str, session_id: &SessionId) -> OpencodeSession {
+    fn worker(&self, id: &WorkerId, session_id: &SessionId) -> OpencodeSession {
         let (pending, events) = self
             .sessions()
             .get(session_id)
@@ -548,7 +541,7 @@ impl OpencodeHost {
         OpencodeSession::new(id, session_id, self.api(), pending, events)
     }
 
-    fn apply_events(&self, id: &str, session_id: &SessionId) -> Vec<WorkerEvent> {
+    fn apply_events(&self, id: &WorkerId, session_id: &SessionId) -> Vec<WorkerEvent> {
         let events = self.worker(id, session_id).poll();
         if let Some(session) = self.sessions().get_mut(session_id) {
             for event in &events {
@@ -720,8 +713,8 @@ impl OpencodeHost {
         }
     }
 
-    fn files(&self, id: &str) -> HandoffFiles {
-        HandoffFiles::opencode(&self.store_dir, id)
+    fn files(&self, id: &WorkerId) -> HandoffFiles {
+        HandoffFiles::opencode(&self.store_dir, id.as_str())
     }
 
     fn connect(&self) -> Result<Link, String> {
@@ -841,13 +834,9 @@ impl OpencodeHost {
 }
 
 fn post_problem(target: &Target, problem: &str) {
-    let at = chrono::Utc::now();
-    let report =
-        WorkerId::parse(&target.worker).map(|id| opencode_failure_report(&id, at, problem));
+    let report = opencode_failure_report(&target.worker, chrono::Utc::now(), problem);
     warn_if_err(
-        report
-            .map_err(std::io::Error::other)
-            .and_then(|report| Inbox::new(target.inbox.clone()).post(&report, 0)),
+        Inbox::new(target.inbox.clone()).post(&report, 0),
         format!("posting the failure of worker {}", target.worker),
     );
 }
@@ -920,7 +909,7 @@ mod tests {
         let sessions = load_sessions(store.path(), true);
         assert_eq!(sessions.len(), 1);
         let session = &sessions[&SessionId::new("ses_one")];
-        assert_eq!(session.target.worker, "GUZ-1");
+        assert_eq!(session.target.worker.as_str(), "GUZ-1");
         assert_eq!(session.target.inbox, PathBuf::from("/inbox"));
         assert_eq!(
             session.target.markers,
@@ -937,6 +926,17 @@ mod tests {
         assert_eq!(session.turn, TurnState::default());
         let off = load_sessions(store.path(), false);
         assert_eq!(off[&SessionId::new("ses_one")].target.site, None);
+    }
+
+    #[test]
+    fn a_store_file_that_is_not_a_worker_id_is_skipped() {
+        let store = tempfile::tempdir().unwrap();
+        let dir = store.path().join(OPENCODE_SESSION_DIR);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("GUZ-1"), record("ses_one", "/inbox")).unwrap();
+        fs::write(dir.join("bad_id"), record("ses_bad", "/inbox")).unwrap();
+        let loaded: Vec<SessionId> = load_sessions(store.path(), true).into_keys().collect();
+        assert_eq!(loaded, [SessionId::new("ses_one")]);
     }
 
     #[test]

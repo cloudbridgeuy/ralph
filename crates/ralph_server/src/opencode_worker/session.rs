@@ -4,13 +4,13 @@ use crate::worker_events::{push_event, Events};
 use ralph_core::worker::{
     answer_decision, capabilities, decide, describe, parse_interrupted, permission_reply_body,
     permission_reply_path, session_missing, Capabilities, HarnessId, HeadlessWorker,
-    PermissionAsked, SessionId, WorkerCommand, WorkerEvent,
+    PermissionAsked, SessionId, WorkerCommand, WorkerEvent, WorkerId,
 };
 use serde_json::json;
 use std::sync::PoisonError;
 
 pub(super) struct OpencodeSession {
-    pub(super) id: String,
+    pub(super) id: WorkerId,
     pub(super) session_id: SessionId,
     pub(super) api: Option<HttpSse>,
     pub(super) pending: Vec<PermissionAsked>,
@@ -26,14 +26,14 @@ pub(super) fn post_prompt(api: &HttpSse, session_id: &SessionId, text: &str) -> 
 
 impl OpencodeSession {
     pub(super) fn new(
-        id: &str,
+        id: &WorkerId,
         session_id: &SessionId,
         api: Option<HttpSse>,
         pending: Vec<PermissionAsked>,
         events: Events,
     ) -> Self {
         Self {
-            id: id.to_string(),
+            id: id.clone(),
             session_id: session_id.clone(),
             api,
             pending,
@@ -88,7 +88,7 @@ impl HeadlessWorker for OpencodeSession {
                         self.session_id
                     ));
                 }
-                let id = self.id.clone();
+                let id = self.id.to_string();
                 push_event(
                     &self.events,
                     WorkerEvent::Interrupted {
