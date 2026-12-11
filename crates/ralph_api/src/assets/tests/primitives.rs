@@ -364,3 +364,51 @@ fn the_spinner_ring_hides_until_the_label_arrives() {
         "display: none;",
     );
 }
+
+#[test]
+fn code_frames_have_a_caption_grid_and_independent_line_counters() {
+    let css = css();
+    assert_declares(&css, "[data-code-frame]", "display: grid;");
+    assert_declares(
+        &css,
+        "[data-code-frame]",
+        "grid-template-columns: max-content minmax(0, 1fr);",
+    );
+    assert_declares(
+        &css,
+        "[data-code-frame]",
+        "border: 1px solid var(--r-line-strong);",
+    );
+    assert_declares(&css, "[data-code-frame]", "background: var(--r-surface);");
+    assert_declares(
+        &css,
+        "[data-code-frame] > figcaption",
+        "position: absolute;",
+    );
+    assert_declares(
+        &css,
+        "[data-code-frame] > [aria-hidden]",
+        "counter-reset: code-line;",
+    );
+    assert_declares(
+        &css,
+        "[data-code-frame] > [aria-hidden]",
+        "user-select: none;",
+    );
+    assert_declares(
+        &css,
+        "[data-code-frame] > [aria-hidden] > i::before",
+        "counter-increment: code-line;",
+    );
+    assert_declares(
+        &css,
+        "[data-code-frame] > [aria-hidden] > i::before",
+        "content: counter(code-line);",
+    );
+    assert_declares(&css, "[data-code-frame] > r-code", "min-width: 0;");
+    assert_declares(
+        &css,
+        "r-code pre:focus-visible",
+        "outline: 2px solid var(--r-accent);",
+    );
+}
