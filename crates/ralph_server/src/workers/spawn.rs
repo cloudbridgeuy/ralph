@@ -706,6 +706,10 @@ fn ensure_worktree(
 }
 
 #[cfg(test)]
+#[path = "scheduled_base_tests.rs"]
+mod scheduled_base_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::workers::tests::workers_in;
