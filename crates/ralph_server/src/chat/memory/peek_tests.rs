@@ -200,6 +200,59 @@ fn list_threads_without_threads_dir_is_empty() {
 }
 
 #[test]
+fn list_threads_reports_non_directory_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("threads"), "file").unwrap();
+    assert!(list_threads(dir.path()).is_err());
+    assert!(!thread_exists(dir.path(), &ThreadId::parse("x").unwrap()));
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_thread_directories_are_invisible() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let valid = r#"{"base":0,"created":"t"}"#;
+    let external = outside.path().join("external");
+    fs::create_dir(&external).unwrap();
+    fs::write(external.join("thread.json"), valid).unwrap();
+    let threads = dir.path().join("threads");
+    symlink(outside.path(), &threads).unwrap();
+    let id = ThreadId::parse("external").unwrap();
+    assert!(list_threads(dir.path()).unwrap().is_empty());
+    assert!(!thread_exists(dir.path(), &id));
+    fs::remove_file(&threads).unwrap();
+    fs::create_dir(&threads).unwrap();
+    symlink(&external, threads.join("external")).unwrap();
+    for name in ["good", "broken", "empty", "Bad_Name", "hard"] {
+        fs::create_dir(threads.join(name)).unwrap();
+    }
+    fs::write(threads.join("good/thread.json"), valid).unwrap();
+    fs::write(threads.join("broken/thread.json"), "{").unwrap();
+    fs::write(threads.join("Bad_Name/thread.json"), valid).unwrap();
+    fs::hard_link(
+        external.join("thread.json"),
+        threads.join("hard/thread.json"),
+    )
+    .unwrap();
+    let names: Vec<_> = list_threads(dir.path())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert_eq!(names, ["good"]);
+    for name in ["external", "broken", "empty", "hard", "missing"] {
+        assert!(
+            !thread_exists(dir.path(), &ThreadId::parse(name).unwrap()),
+            "{name}"
+        );
+    }
+    assert!(thread_exists(dir.path(), &ThreadId::parse("good").unwrap()));
+}
+
+#[test]
 fn thread_exists_checks_thread_json() {
     let dir = tempfile::tempdir().unwrap();
     full_store(dir.path());

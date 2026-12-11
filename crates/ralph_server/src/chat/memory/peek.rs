@@ -35,20 +35,33 @@ pub fn peek(dir: &Path) -> io::Result<Peek> {
 }
 
 fn read_thread_meta(dir: &Path) -> Option<ThreadMeta> {
-    let bytes = read_optional(&dir.join(THREAD_FILE)).ok()?;
+    if !fs::symlink_metadata(dir).ok()?.is_dir() {
+        return None;
+    }
+    let path = dir.join(THREAD_FILE);
+    if !fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let bytes = read_optional(&path).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
 pub fn thread_exists(main: &Path, name: &ThreadId) -> bool {
+    if !fs::symlink_metadata(main.join(THREADS_DIR)).is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
     read_thread_meta(&thread_dir(main, name)).is_some()
 }
 
 pub fn list_threads(main: &Path) -> io::Result<Vec<ThreadInfo>> {
-    let items = match fs::read_dir(main.join(THREADS_DIR)) {
-        Ok(items) => items,
+    let path = main.join(THREADS_DIR);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => return Ok(Vec::new()),
+        Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
-    };
+    }
+    let items = fs::read_dir(path)?;
     let mut threads = Vec::new();
     for item in items {
         let item = item?;
