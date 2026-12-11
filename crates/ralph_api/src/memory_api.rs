@@ -188,11 +188,13 @@ mod tests {
     fn threads_response_lists_names() {
         let info = ThreadInfo {
             name: "side".to_string(),
+            label: ralph_core::chat_thread::ThreadLabel::parse("Side thread").unwrap(),
             parked: false,
             merged: true,
         };
         let response = threads_response(Path::new("/a/b/chat"), &[info]);
         assert_eq!(body(&response)["threads"][0]["name"], "side");
+        assert_eq!(body(&response)["threads"][0]["label"], "Side thread");
         assert_eq!(body(&response)["store"], "chat");
         assert!(!String::from_utf8(response.body).unwrap().contains("/a/b"));
     }

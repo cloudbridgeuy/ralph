@@ -125,6 +125,7 @@ pub(crate) fn threads_body(store: &str, threads: &[ThreadInfo]) -> Value {
             .iter()
             .map(|thread| json!({
                 "name": thread.name,
+                "label": thread.label,
                 "parked": thread.parked,
                 "merged": thread.merged,
             }))
@@ -357,17 +358,20 @@ mod tests {
     fn threads_golden() {
         let threads = vec![
             ThreadInfo {
-                name: "plan-b".to_string(),
+                name: "t10".to_string(),
+                label: ralph_core::chat_thread::ThreadLabel::parse("epic-4").unwrap(),
                 parked: false,
                 merged: false,
             },
             ThreadInfo {
-                name: "spike".to_string(),
+                name: "legacy".to_string(),
+                label: ralph_core::chat_thread::ThreadLabel::parse("legacy").unwrap(),
                 parked: true,
                 merged: false,
             },
             ThreadInfo {
-                name: "old".to_string(),
+                name: "t2".to_string(),
+                label: ralph_core::chat_thread::ThreadLabel::parse("spike").unwrap(),
                 parked: false,
                 merged: true,
             },

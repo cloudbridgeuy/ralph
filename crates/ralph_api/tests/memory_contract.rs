@@ -74,6 +74,7 @@ fn fixture_with_thread(dir: &Path) {
         done.join(THREAD_FILE),
         json!({
             "base": 1,
+            "name": "Finished",
             "created": "2026-03-02T00:00:00Z",
             "parked": {"at": "2026-03-03T00:00:00Z"},
             "merged": {"at": "2026-03-04T00:00:00Z", "digest": "d"}
@@ -261,8 +262,8 @@ fn threads_lists_sorted_flags() {
     assert_eq!(
         json_of(&reply),
         json!({"store": store_name(&server), "threads": [
-            {"name": "done", "parked": true, "merged": true},
-            {"name": "side", "parked": false, "merged": false},
+            {"name": "done", "label": "Finished", "parked": true, "merged": true},
+            {"name": "side", "label": "side", "parked": false, "merged": false},
         ]})
     );
 }
@@ -615,4 +616,55 @@ fn thread_with_corrupt_metadata_is_404() {
     }
     let listed = json_of(&get(&server, "/api/memory/threads"));
     assert!(!listed.to_string().contains("broken"));
+}
+
+fn fixture_named_threads(dir: &Path) {
+    fixture(dir);
+    for (id, label) in [
+        ("t1", Some("zeta")),
+        ("t10", Some("epic-4")),
+        ("t2", Some("epic-4")),
+        ("legacy", None),
+    ] {
+        let thread = dir.join(THREADS_DIR).join(id);
+        write_store(&thread, &["one", "two"], &[(Node { lo: 0, hi: 2 }, "pair")]);
+        let mut meta = json!({"base": 0, "created": "t"});
+        if let Some(label) = label {
+            meta["name"] = json!(label);
+        }
+        fs::write(thread.join(THREAD_FILE), meta.to_string()).unwrap();
+    }
+}
+
+#[test]
+fn memory_threads_include_display_labels() {
+    let server = TestServer::start_with_store(fixture_named_threads);
+    let body = json_of(&get(&server, "/api/memory/threads"));
+    let rows = body["threads"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["name"] == "t10").unwrap();
+    assert_eq!(row["label"], "epic-4");
+    let legacy = rows.iter().find(|row| row["name"] == "legacy").unwrap();
+    assert_eq!(legacy["label"], "legacy");
+    for target in [
+        "/api/memory?thread=t10",
+        "/api/memory?thread=t10&node=0-1",
+        "/api/memory/entries?thread=t10",
+    ] {
+        let reply = get(&server, target);
+        assert_eq!(reply.status, 200);
+        assert_eq!(json_of(&reply)["thread"], "t10");
+    }
+}
+
+#[test]
+fn memory_threads_sort_by_label_then_id() {
+    let server = TestServer::start_with_store(fixture_named_threads);
+    let body = json_of(&get(&server, "/api/memory/threads"));
+    let ids: Vec<_> = body["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["t10", "t2", "legacy", "t1"]);
 }

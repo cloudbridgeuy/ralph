@@ -53,7 +53,8 @@ Without `--tailscale`, `ralph web` prints one line: `ralph web listening on http
 
 The three memory routes read the chat store in `--store` (`thread=main`, the default) or a thread under `threads/<name>`. `thread` is `main` or a valid thread name. Each request reads the files once and never caches them. A thread list is read for each request.
 
-- Exposed: `log.jsonl` entries (role, time, full text), `tree.jsonl` summaries, thread names and their parked and merged flags.
+- Exposed: `log.jsonl` entries (role, time, full text), `tree.jsonl` summaries, thread IDs, display labels and their parked and merged flags.
+- `/api/memory/threads` returns `name` as the thread ID and `label` as its display name, or its ID for legacy threads. Rows sort by label, then ID. Use the ID in memory requests.
 - Not exposed: `tags.jsonl`, analytics, `history.jsonl`, paths. Config has its own route.
 - The read takes no lock and writes nothing: no `LOCK`, no index, no new directory. It uses `ralph_server::chat::memory::peek`, so a half-written last log line and a tree node past the log are not shown.
 - Node fields in `/api/memory`: `id`, `lo`, `hi`, `leaf`, `summary`, `folded` and `stats` `{depth, children, blocks, summarised}`.
