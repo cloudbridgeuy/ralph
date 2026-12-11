@@ -67,7 +67,7 @@ impl ScheduleRequest {
 pub fn schedule_definition() -> Value {
     json!({
         "name": "schedule",
-        "description": "Propose a task that runs once at a later time, or repeats when every is given: either a shell command, or a worker that carries out a brief in its own worktree cut from origin/main at fire time. A scheduled worker never pushes. This tool only proposes: it records the task as awaiting approval and arms nothing. The chat itself asks the person to approve the exact command or brief and the time before anything is armed. Before calling it, tell the person what will run and when. When an approved task runs, its report reaches the inbox tagged schedule:<id>. Give exactly one of command or brief, and exactly one of at or after, unless every is given.",
+        "description": "Propose a task that runs once at a later time, or repeats when every is given: either a shell command, or a worker that carries out a brief in its own worktree cut from origin's default branch (or [chat] worker_base) at fire time. A scheduled worker never pushes. This tool only proposes: it records the task as awaiting approval and arms nothing. The chat itself asks the person to approve the exact command or brief and the time before anything is armed. Before calling it, tell the person what will run and when. When an approved task runs, its report reaches the inbox tagged schedule:<id>. Give exactly one of command or brief, and exactly one of at or after, unless every is given.",
         "inputSchema": {
             "type": "object",
             "properties": {

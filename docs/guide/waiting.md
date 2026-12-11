@@ -85,12 +85,12 @@ The model proposes a task with its `schedule` tool: a shell command, or a worker
 brief. Nothing runs until you approve it.
 
 - The approval is a y/n question at the prompt. A worker task shows its brief and
-  `Base: origin/main at fire time. Never pushes.`
+  `Base: origin default branch at fire time. Never pushes.`
 - `y` arms the task. `n` or Ctrl-C cancels it.
 - Tasks run only while `ralph chat` runs. A command runs as the watch `schedule:<id>`. A
-  worker runs as `sched-<id>` on branch `worker/sched-<id>`, cut from `origin/main`, on the
-  harness in [`[schedule]`](../configuration.md#schedule---scheduled-workers). It never
-  pushes.
+  worker runs as `sched-<id>` on branch `worker/sched-<id>`, cut from origin's default
+  branch (or `[chat] worker_base`), on the harness in
+  [`[schedule]`](../configuration.md#schedule---scheduled-workers). It never pushes.
 - A task missed while the chat was off fires once, late, at the next start.
 - A repeating task (`every 6h`, `daily 02:00`) asks once:
   `this one approval covers every run.` At most 5 repeating tasks exist.
