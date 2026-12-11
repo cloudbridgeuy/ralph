@@ -73,6 +73,7 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
         .chain(resolve_view_target(chat.view.as_deref()).1)
         .chain(config.workers.shell_setting().1)
         .chain(config.agy.permissions_setting().1)
+        .chain(config.opencode.permissions_setting().1)
         .chain(config.agy.selection_errors())
         .chain(hard_errors(&config))
         .collect();

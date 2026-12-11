@@ -1,3 +1,4 @@
+use super::SessionId;
 use crate::worker::{Report, WorkerId, OPENCODE_SCHEDULE_REFUSAL};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -98,7 +99,7 @@ pub const RECORD_UNREADABLE: &str = "its record is unreadable";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpencodeRecord {
-    pub session_id: String,
+    pub session_id: SessionId,
     pub cwd: PathBuf,
     pub model: String,
     pub inbox: PathBuf,
@@ -187,6 +188,25 @@ pub fn server_link(alive: bool, supervisor: ServerLink) -> ServerLink {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupervisorStep {
+    Idle,
+    Start,
+    Watch,
+}
+
+pub fn supervisor_step(has_sessions: bool, server_present: bool) -> SupervisorStep {
+    match (server_present, has_sessions) {
+        (true, _) => SupervisorStep::Watch,
+        (false, true) => SupervisorStep::Start,
+        (false, false) => SupervisorStep::Idle,
+    }
+}
+
+pub fn close_starts_server(removal: SessionRemoval, server_present: bool) -> bool {
+    removal == SessionRemoval::Delete && !server_present
+}
+
 pub fn session_removal(link: ServerLink) -> SessionRemoval {
     match link {
         ServerLink::GaveUp => SessionRemoval::ForgetLocal,
@@ -203,7 +223,7 @@ mod tests {
     fn an_unreadable_record_refuses_the_id() {
         let worker = WorkerId::parse("A").unwrap();
         let valid = OpencodeRecord {
-            session_id: "ses_a".into(),
+            session_id: SessionId::new("ses_a"),
             cwd: PathBuf::from("/w"),
             model: "m".into(),
             inbox: PathBuf::from("/i"),
@@ -314,7 +334,7 @@ mod tests {
     #[test]
     fn record_round_trips_and_rejects_garbage() {
         let record = OpencodeRecord {
-            session_id: "ses_one".to_string(),
+            session_id: SessionId::new("ses_one"),
             cwd: PathBuf::from("/w"),
             model: "github-copilot/claude-haiku-4.5".to_string(),
             inbox: PathBuf::from("/i"),
@@ -326,9 +346,17 @@ mod tests {
     }
 
     #[test]
+    fn an_old_session_record_reads_and_renders_the_same_json() {
+        let old = r#"{"cwd":"/w","inbox":"/i","model":"p/m","session_id":"ses_ralphGUZ-1"}"#;
+        let rendered = OpencodeRecord::parse(old).unwrap().render();
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(json(&rendered), json(old));
+    }
+
+    #[test]
     fn a_scheduled_record_is_not_resumed_and_says_why() {
         let record = |scheduled| OpencodeRecord {
-            session_id: "ses_one".to_string(),
+            session_id: SessionId::new("ses_one"),
             cwd: PathBuf::from("/w"),
             model: "m".to_string(),
             inbox: PathBuf::from("/i"),
@@ -352,7 +380,7 @@ mod tests {
     #[test]
     fn record_keeps_the_scheduled_flag() {
         let record = OpencodeRecord {
-            session_id: "ses_one".to_string(),
+            session_id: SessionId::new("ses_one"),
             cwd: PathBuf::from("/w"),
             model: "github-copilot/claude-haiku-4.5".to_string(),
             inbox: PathBuf::from("/i"),
@@ -388,5 +416,20 @@ mod tests {
     fn a_starting_server_still_deletes() {
         let link = server_link(false, ServerLink::Starting);
         assert_eq!(session_removal(link), SessionRemoval::Delete);
+    }
+
+    #[test]
+    fn the_supervisor_starts_no_server_without_sessions() {
+        assert_eq!(supervisor_step(false, false), SupervisorStep::Idle);
+        assert_eq!(supervisor_step(true, false), SupervisorStep::Start);
+        assert_eq!(supervisor_step(false, true), SupervisorStep::Watch);
+        assert_eq!(supervisor_step(true, true), SupervisorStep::Watch);
+    }
+
+    #[test]
+    fn closing_a_recorded_worker_starts_a_server_first() {
+        assert!(close_starts_server(SessionRemoval::Delete, false));
+        assert!(!close_starts_server(SessionRemoval::Delete, true));
+        assert!(!close_starts_server(SessionRemoval::ForgetLocal, false));
     }
 }

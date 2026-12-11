@@ -1,4 +1,4 @@
-use super::{BlockedContent, PermissionOption, WorkerEvent};
+use super::{BlockedContent, PermissionMode, PermissionOption, WorkerEvent, WorkerId};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fmt;
@@ -16,6 +16,7 @@ pub use turns::*;
 pub use usage::*;
 
 const FALLBACK_FAILURE: &str = "opencode turn failed";
+const SESSION_PREFIX: &str = "ses_ralph";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ServerEvent {
@@ -26,8 +27,11 @@ pub struct ServerEvent {
 }
 
 impl ServerEvent {
-    pub fn session_id(&self) -> Option<&str> {
-        self.data.get("sessionID").and_then(Value::as_str)
+    pub fn session_id(&self) -> Option<SessionId> {
+        self.data
+            .get("sessionID")
+            .and_then(Value::as_str)
+            .map(SessionId::new)
     }
 }
 
@@ -55,7 +59,7 @@ pub fn turn_stop(end: &TurnEnd) -> Result<&str, &str> {
 pub struct PermissionAsked {
     pub id: String,
     #[serde(rename = "sessionID")]
-    pub session_id: String,
+    pub session_id: SessionId,
     pub action: String,
     #[serde(default)]
     pub resources: Vec<String>,
@@ -138,7 +142,6 @@ pub fn session_update(event: &ServerEvent) -> Option<SessionUpdate> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionDecision {
     Once,
-    Always,
     Reject,
 }
 
@@ -146,20 +149,15 @@ impl PermissionDecision {
     pub fn wire(self) -> &'static str {
         match self {
             Self::Once => "once",
-            Self::Always => "always",
             Self::Reject => "reject",
         }
     }
 }
 
 pub fn permission_decision(option_id: &str) -> Option<PermissionDecision> {
-    [
-        PermissionDecision::Once,
-        PermissionDecision::Always,
-        PermissionDecision::Reject,
-    ]
-    .into_iter()
-    .find(|decision| decision.wire() == option_id.trim())
+    [PermissionDecision::Once, PermissionDecision::Reject]
+        .into_iter()
+        .find(|decision| decision.wire() == option_id.trim())
 }
 
 pub fn permission_reply_body(decision: PermissionDecision) -> Value {
@@ -186,7 +184,6 @@ pub fn opencode_blocked_content(asked: &PermissionAsked) -> BlockedContent {
         summary,
         options: vec![
             decision_option(PermissionDecision::Once, "Allow once", "allow_once"),
-            decision_option(PermissionDecision::Always, "Always allow", "allow_always"),
             decision_option(PermissionDecision::Reject, "Reject", "reject_once"),
         ],
         pending: Vec::new(),
@@ -290,12 +287,60 @@ pub fn turn_result(newest_first: &[SessionMessage], active: bool) -> Option<Turn
     Some(TurnResult { end, text })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct SessionId(String);
 
 impl SessionId {
-    pub fn new(id: String) -> Self {
-        Self(id)
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn fresh(worker: &WorkerId, nonce: &SessionNonce) -> Self {
+        Self(format!("{SESSION_PREFIX}{worker}_{}", nonce.hex()))
+    }
+
+    pub fn belongs_to(&self, worker: &WorkerId) -> bool {
+        let rest = self
+            .0
+            .strip_prefix(SESSION_PREFIX)
+            .and_then(|rest| rest.strip_prefix(worker.as_str()));
+        match rest {
+            Some("") => true,
+            Some(rest) => rest
+                .strip_prefix('_')
+                .and_then(SessionNonce::parse)
+                .is_some(),
+            None => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionNonce([u8; 8]);
+
+impl SessionNonce {
+    pub fn new(bytes: [u8; 8]) -> Self {
+        Self(bytes)
+    }
+
+    fn parse(hex: &str) -> Option<Self> {
+        let nonce = Self(u64::from_str_radix(hex, 16).ok()?.to_be_bytes());
+        (nonce.hex() == hex).then_some(nonce)
+    }
+
+    fn hex(&self) -> String {
+        hex_encode(&self.0)
+    }
+}
+
+impl fmt::Display for SessionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -351,13 +396,76 @@ impl fmt::Display for OpencodeModel {
     }
 }
 
-pub fn create_session_body(session: &SessionId, directory: &Path, model: &OpencodeModel) -> Value {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionSpec<'a> {
+    pub id: &'a SessionId,
+    pub directory: &'a Path,
+    pub model: &'a OpencodeModel,
+    pub permissions: PermissionMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionMismatch {
+    Unreadable,
+    Id(SessionId),
+    Model(OpencodeModel),
+    Rules,
+}
+
+impl fmt::Display for SessionMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable => f.write_str("the server answered with an unreadable session"),
+            Self::Id(id) => write!(f, "the server answered with session {id}"),
+            Self::Model(model) => write!(f, "the server kept an old session with model {model}"),
+            Self::Rules => {
+                f.write_str("the server kept an old session with other permission rules")
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct CreatedSession {
+    id: SessionId,
+    model: CreatedModel,
+    permissions: Value,
+}
+
+#[derive(Deserialize)]
+struct CreatedModel {
+    id: String,
+    #[serde(rename = "providerID")]
+    provider: String,
+}
+
+pub fn create_session_body(spec: &SessionSpec) -> Value {
     json!({
-        "id": session.0,
-        "location": { "directory": directory.to_string_lossy() },
-        "model": { "id": model.id, "providerID": model.provider },
-        "permissions": session_permissions(),
+        "id": spec.id,
+        "location": { "directory": spec.directory.to_string_lossy() },
+        "model": { "id": spec.model.id, "providerID": spec.model.provider },
+        "permissions": session_permissions(spec.permissions),
     })
+}
+
+pub fn check_created_session(spec: &SessionSpec, reply: &str) -> Result<(), SessionMismatch> {
+    let created = serde_json::from_str::<ApiData<CreatedSession>>(reply)
+        .map_err(|_| SessionMismatch::Unreadable)?
+        .data;
+    let model = OpencodeModel {
+        provider: created.model.provider,
+        id: created.model.id,
+    };
+    if created.id != *spec.id {
+        return Err(SessionMismatch::Id(created.id));
+    }
+    if model != *spec.model {
+        return Err(SessionMismatch::Model(model));
+    }
+    if created.permissions != session_permissions(spec.permissions) {
+        return Err(SessionMismatch::Rules);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -444,10 +552,10 @@ mod tests {
 
     #[test]
     fn session_id_routes_events_without_location() {
-        assert_eq!(event(STARTED).session_id(), Some(SESSION));
+        assert_eq!(event(STARTED).session_id(), Some(SessionId::new(SESSION)));
         assert_eq!(
             event(FAILED_AUTH_2023).session_id(),
-            Some("ses_ebea95bf2ffel2McK50uE4e7nB")
+            Some(SessionId::new("ses_ebea95bf2ffel2McK50uE4e7nB"))
         );
         let other = event(r#"{"id":"evt_s","type":"server.connected","data":{}}"#);
         assert_eq!(other.session_id(), None);
@@ -496,7 +604,7 @@ mod tests {
     fn session_update_maps_permission_events() {
         let asked = asked();
         assert_eq!(asked.id, PERMISSION_ID);
-        assert_eq!(asked.session_id, SESSION);
+        assert_eq!(asked.session_id.as_str(), SESSION);
         assert_eq!(asked.action, "shell");
         assert_eq!(asked.resources, vec!["touch made581.txt"]);
         assert_eq!(asked.save, vec!["touch *"]);
@@ -515,19 +623,19 @@ mod tests {
     }
 
     #[test]
-    fn blocked_content_round_trips_through_match_option() {
+    fn an_opencode_prompt_offers_once_and_reject_only() {
         let content = opencode_blocked_content(&asked());
         assert_eq!(content.tool, "shell");
         assert_eq!(content.summary, "touch made581.txt");
         let kinds: Vec<&str> = content.options.iter().map(|o| o.kind.as_str()).collect();
-        assert_eq!(kinds, vec!["allow_once", "allow_always", "reject_once"]);
-        let picked = match_option(&content.options, " always ").unwrap();
-        assert_eq!(picked.kind, "allow_always");
+        assert_eq!(kinds, vec!["allow_once", "reject_once"]);
+        let picked = match_option(&content.options, " reject ").unwrap();
         assert_eq!(
             permission_decision(&picked.option_id),
-            Some(PermissionDecision::Always)
+            Some(PermissionDecision::Reject)
         );
-        assert!(match_option(&content.options, "maybe").is_none());
+        assert!(match_option(&content.options, "always").is_none());
+        assert_eq!(permission_decision("always"), None);
     }
 
     #[test]
@@ -550,10 +658,6 @@ mod tests {
         assert_eq!(
             permission_reply_body(PermissionDecision::Once),
             json!({"decision": "once"})
-        );
-        assert_eq!(
-            permission_reply_body(PermissionDecision::Always),
-            json!({"decision": "always"})
         );
         assert_eq!(
             permission_reply_body(PermissionDecision::Reject),
@@ -691,22 +795,105 @@ mod tests {
         );
     }
 
+    const CREATED: &str = r#"{"data":{"id":"ses_ralphw-1_0123456789abcdef","projectID":"global","model":{"id":"m1","providerID":"p","variant":"default"},"cost":0,"permissions":[{"action":"*","resource":"*","effect":"allow"},{"action":"question","resource":"*","effect":"deny"}],"location":{"directory":"/private/tmp/w"}}}"#;
+
+    fn nonce() -> SessionNonce {
+        SessionNonce::new([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef])
+    }
+
+    fn worker(id: &str) -> WorkerId {
+        WorkerId::parse(id).unwrap()
+    }
+
+    #[test]
+    fn two_nonces_give_one_worker_two_session_ids() {
+        let first = SessionId::fresh(&worker("w-1"), &nonce());
+        let second = SessionId::fresh(&worker("w-1"), &SessionNonce::new([0; 8]));
+        assert_eq!(first.as_str(), "ses_ralphw-1_0123456789abcdef");
+        assert_ne!(first, second);
+        assert!([first, second]
+            .iter()
+            .all(|id| id.belongs_to(&worker("w-1"))));
+    }
+
+    #[test]
+    fn a_session_of_w10_does_not_belong_to_w1() {
+        let fresh = SessionId::fresh(&worker("w10"), &nonce());
+        for session in [fresh, SessionId::new("ses_ralphw10")] {
+            assert!(session.belongs_to(&worker("w10")));
+            assert!(!session.belongs_to(&worker("w1")), "{session}");
+        }
+    }
+
+    #[test]
+    fn a_session_with_a_bad_nonce_belongs_to_no_worker() {
+        for bad in [
+            "ses_ralphw1_",
+            "ses_ralphw1_0123",
+            "ses_ralphw1_0123456789ABCDEF",
+            "ses_ralphw1_+123456789abcdef",
+            "ses_ralphw1_0123456789abcdef0",
+            "ses_w1_0123456789abcdef",
+        ] {
+            assert!(!SessionId::new(bad).belongs_to(&worker("w1")), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_reply_with_the_old_model_or_rules_is_a_mismatch() {
+        let id = SessionId::fresh(&worker("w-1"), &nonce());
+        let model: OpencodeModel = "p/m1".parse().unwrap();
+        let spec = SessionSpec {
+            id: &id,
+            directory: Path::new("/tmp/w"),
+            model: &model,
+            permissions: PermissionMode::Yolo,
+        };
+        assert_eq!(check_created_session(&spec, CREATED), Ok(()));
+        let old = CREATED.replace("\"m1\"", "\"m0\"");
+        assert_eq!(
+            check_created_session(&spec, &old),
+            Err(SessionMismatch::Model("p/m0".parse().unwrap()))
+        );
+        assert_eq!(
+            check_created_session(&spec, &CREATED.replace("deny", "allow")),
+            Err(SessionMismatch::Rules)
+        );
+        let other = SessionId::new("ses_ralphw-1");
+        assert_eq!(
+            check_created_session(&spec, &CREATED.replace(id.as_str(), other.as_str())),
+            Err(SessionMismatch::Id(other))
+        );
+        assert_eq!(
+            check_created_session(&spec, "nope"),
+            Err(SessionMismatch::Unreadable)
+        );
+    }
+
+    fn body(directory: &str, model: &OpencodeModel) -> Value {
+        create_session_body(&SessionSpec {
+            id: &SessionId::new("ses_x"),
+            directory: Path::new(directory),
+            model,
+            permissions: PermissionMode::Ask,
+        })
+    }
+
     #[test]
     fn create_session_body_splits_model_on_first_slash() {
-        let session = SessionId::new("ses_x".to_string());
         let model: OpencodeModel = "openai/gpt-6.1-sol".parse().unwrap();
         assert_eq!(
-            create_session_body(&session, Path::new("/tmp/oc580/w"), &model),
+            body("/tmp/oc580/w", &model),
             json!({
                 "id": "ses_x",
-                "permissions": session_permissions(),
+                "permissions": session_permissions(PermissionMode::Ask),
                 "location": {"directory": "/tmp/oc580/w"},
                 "model": {"id": "gpt-6.1-sol", "providerID": "openai"}
             })
         );
         let nested: OpencodeModel = "openrouter/meta/llama".parse().unwrap();
         assert_eq!(
-            create_session_body(&session, Path::new("/w"), &nested)["model"],
+            body("/w", &nested)["model"],
             json!({"id": "meta/llama", "providerID": "openrouter"})
         );
     }

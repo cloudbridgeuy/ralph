@@ -174,7 +174,7 @@ fn opencode_workers_are_busy_while_their_session_is_active() {
             ReportKind::parse("done").unwrap(),
         ),
     ]);
-    let active = HashSet::from(["ses_ralphbusy".to_string(), "ses_ralphredo".to_string()]);
+    let active = HashSet::from(["ses_ralphbusy", "ses_ralphredo"].map(SessionId::new));
     let states = |active| -> Vec<String> {
         worker_states(&workers, &seen, &HashSet::new(), active, &HashSet::new())
             .into_iter()
@@ -189,6 +189,27 @@ fn opencode_workers_are_busy_while_their_session_is_active() {
         states(None),
         vec!["running", "running", "done", "done", "running"]
     );
+}
+
+fn state_with_active_session(session: &str) -> String {
+    let workers = [Listed::headless("w1", HarnessId::Opencode)];
+    let active = HashSet::from([SessionId::new(session)]);
+    let none = HashSet::new();
+    worker_states(&workers, &HashMap::new(), &none, Some(&active), &none)[0]
+        .state
+        .to_string()
+}
+
+#[test]
+fn an_active_fresh_session_marks_its_worker_busy() {
+    let state = state_with_active_session("ses_ralphw1_0123456789abcdef");
+    assert_eq!(state, "busy");
+}
+
+#[test]
+fn an_active_old_style_session_still_marks_its_worker_busy() {
+    assert_eq!(state_with_active_session("ses_ralphw1"), "busy");
+    assert_eq!(state_with_active_session("ses_ralphw10"), "idle");
 }
 
 #[test]
@@ -231,7 +252,7 @@ fn a_sent_message_drops_a_report_status_but_keeps_other_statuses() {
     let sent: HashSet<String> = ["redone", "checked", "ask", "busy"]
         .map(String::from)
         .into();
-    let active = HashSet::from(["ses_ralphbusy".to_string()]);
+    let active = HashSet::from([SessionId::new("ses_ralphbusy")]);
     let states: Vec<String> = worker_states(&workers, &seen, &sent, Some(&active), &HashSet::new())
         .into_iter()
         .map(|worker| worker.state.to_string())

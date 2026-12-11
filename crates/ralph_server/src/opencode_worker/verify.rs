@@ -1,19 +1,19 @@
 use super::{
-    free_port, open_log, post_prompt, random_password, read_lines, Feed, Server, EVENTS_PATH,
-    MESSAGE_LIMIT,
+    free_port, open_log, post_prompt, random_password, read_lines, session::fresh_session_id, Feed,
+    Server, EVENTS_PATH, MESSAGE_LIMIT,
 };
 use crate::opencode_usage::{record_opencode_verify, OpencodeTurn};
 use crate::subprocess::{register_group, timed_output};
 use crate::transport::http::HttpSse;
 use crate::worker_verify::{step, version_probe, Budget, Checks};
 use ralph_core::worker::{
-    cancel_check, delete_result, fold_opencode_event, interrupt_idle_check, messages_check,
-    opencode_probed_version, opencode_serve_command, opencode_server_log, opencode_session_id,
-    permission_check, permission_reply_body, permission_reply_path, prompt_check, reply_count,
-    session_check, spawn_failure, start_failure, verify_session_body, CheckResult, OpencodeAction,
-    OpencodeFold, OpencodeModel, OpencodePlan, OpencodeTurnUsage, PermissionSetup, SessionId,
-    Verdict, OPENCODE_COMMAND, OPENCODE_ENDED, OPENCODE_INTERRUPTED, OPENCODE_PASSWORD_ENV,
-    VERSION_PROBE_LIMIT,
+    cancel_check, check_created_session, create_session_body, delete_result, fold_opencode_event,
+    interrupt_idle_check, messages_check, opencode_probed_version, opencode_serve_command,
+    opencode_server_log, permission_check, permission_reply_body, permission_reply_path,
+    prompt_check, reply_count, session_check, spawn_failure, start_failure, CheckResult,
+    OpencodeAction, OpencodeFold, OpencodeModel, OpencodePlan, OpencodeTurnUsage, PermissionMode,
+    PermissionSetup, SessionId, SessionSpec, Verdict, WorkerId, OPENCODE_COMMAND, OPENCODE_ENDED,
+    OPENCODE_INTERRUPTED, OPENCODE_PASSWORD_ENV, VERSION_PROBE_LIMIT,
 };
 use std::fs;
 use std::os::unix::process::CommandExt;
@@ -65,15 +65,15 @@ fn launch(dir: &Path) -> Result<Server, String> {
     }
 }
 
-fn session_path(id: &str) -> String {
+fn session_path(id: &SessionId) -> String {
     format!("/api/session/{id}")
 }
 
-fn messages_path(id: &str) -> String {
+fn messages_path(id: &SessionId) -> String {
     format!("{}/message?limit={MESSAGE_LIMIT}", session_path(id))
 }
 
-fn interrupt(api: &HttpSse, id: &str) -> Result<String, String> {
+fn interrupt(api: &HttpSse, id: &SessionId) -> Result<String, String> {
     api.post(&format!("{}/interrupt", session_path(id)), "")
 }
 
@@ -85,15 +85,33 @@ struct Scope<'a> {
     budget: Budget,
 }
 
-fn session_json(scope: Scope, id: &str, ask: bool) -> String {
-    verify_session_body(&SessionId::new(id.to_string()), scope.dir, scope.model, ask).to_string()
+impl<'a> Scope<'a> {
+    fn spec(self, id: &'a SessionId, permissions: PermissionMode) -> SessionSpec<'a> {
+        SessionSpec {
+            id,
+            directory: self.dir,
+            model: self.model,
+            permissions,
+        }
+    }
 }
 
-fn create_session(api: &HttpSse, scope: Scope, id: &str, ask: bool) -> Result<String, String> {
-    api.post_retrying("/api/session", &session_json(scope, id, ask))
+fn fresh_verify_session(name: &str) -> Result<SessionId, String> {
+    let worker = WorkerId::parse(name).map_err(|error| error.to_string())?;
+    fresh_session_id(&worker)
 }
 
-fn read_session(api: &HttpSse, id: &str) -> Result<String, String> {
+fn create_session(
+    api: &HttpSse,
+    scope: Scope,
+    id: &SessionId,
+    permissions: PermissionMode,
+) -> Result<String, String> {
+    let body = create_session_body(&scope.spec(id, permissions));
+    api.post_retrying("/api/session", &body.to_string())
+}
+
+fn read_session(api: &HttpSse, id: &SessionId) -> Result<String, String> {
     let session = api.get(&session_path(id))?;
     let named = session_check("session/read", &session, id);
     if named.verdict != Verdict::Pass {
@@ -117,7 +135,7 @@ fn judged(
     passed
 }
 
-fn act(api: &HttpSse, id: &str, action: OpencodeAction) -> Result<(), String> {
+fn act(api: &HttpSse, id: &SessionId, action: OpencodeAction) -> Result<(), String> {
     match action {
         OpencodeAction::Answer {
             request_id,
@@ -135,7 +153,7 @@ fn act(api: &HttpSse, id: &str, action: OpencodeAction) -> Result<(), String> {
 fn run_turn(
     api: &HttpSse,
     feed: &Receiver<Feed>,
-    id: &str,
+    id: &SessionId,
     text: &str,
     plan: OpencodePlan,
 ) -> OpencodeFold {
@@ -176,7 +194,7 @@ fn run_turn(
     fold
 }
 
-fn record_usage(scope: Scope, session: &str, fold: OpencodeFold) {
+fn record_usage(scope: Scope, session: &SessionId, fold: OpencodeFold) {
     let Some(ledger) = scope.ledger else {
         return;
     };
@@ -193,7 +211,13 @@ fn record_usage(scope: Scope, session: &str, fold: OpencodeFold) {
     record_opencode_verify(&turn, &usage.take(), ledger);
 }
 
-fn live_checks(api: &HttpSse, feed: &Receiver<Feed>, scope: Scope, id: &str, checks: &Checks) {
+fn live_checks(
+    api: &HttpSse,
+    feed: &Receiver<Feed>,
+    scope: Scope,
+    id: &SessionId,
+    checks: &Checks,
+) {
     if !scope.budget.allows(checks, "prompt/reply") {
         return;
     }
@@ -207,9 +231,11 @@ fn live_checks(api: &HttpSse, feed: &Receiver<Feed>, scope: Scope, id: &str, che
     if !scope.budget.allows(checks, "permission") {
         return;
     }
-    let ask_id = opencode_session_id(ASK_SESSION);
-    match create_session(api, scope, &ask_id, true) {
-        Ok(_) => {
+    let asked = fresh_verify_session(ASK_SESSION).and_then(|ask_id| {
+        create_session(api, scope, &ask_id, PermissionMode::Ask).map(|_| ask_id)
+    });
+    match asked {
+        Ok(ask_id) => {
             let allowed = run_turn(api, feed, &ask_id, PERMISSION_PROMPT, OpencodePlan::Allow);
             checks.add(permission_check(
                 &allowed.summary,
@@ -267,12 +293,24 @@ fn run_checks(api: &HttpSse, scope: Scope, checks: &Checks) {
     if !budget.allows(checks, "session/create") {
         return;
     }
-    let id = opencode_session_id(MAIN_SESSION);
+    let id = match fresh_verify_session(MAIN_SESSION) {
+        Ok(id) => id,
+        Err(message) => {
+            checks.add(CheckResult::fail("session/create", message));
+            return;
+        }
+    };
     let created = judged(
         checks,
         "session/create",
-        create_session(api, scope, &id, false),
-        |body| session_check("session/create", body, &id),
+        create_session(api, scope, &id, PermissionMode::Yolo),
+        |body| match check_created_session(&scope.spec(&id, PermissionMode::Yolo), body) {
+            Ok(()) => CheckResult::pass(
+                "session/create",
+                format!("the server answered with session {id}"),
+            ),
+            Err(mismatch) => CheckResult::fail("session/create", format!("{mismatch}: {body}")),
+        },
     );
     if !created || !budget.allows(checks, "session/read") {
         return;
@@ -356,7 +394,9 @@ mod tests {
             model: &model,
             budget: Budget::new(false),
         };
-        let body = session_json(scope, "verify", false);
+        let body =
+            create_session_body(&scope.spec(&SessionId::new("verify"), PermissionMode::Yolo))
+                .to_string();
         assert!(body.contains("claude-haiku-5-5"), "{body}");
     }
 

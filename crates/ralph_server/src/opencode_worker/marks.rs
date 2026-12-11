@@ -1,14 +1,14 @@
-use super::requests::entry_ids;
-use super::{record_usage, OpencodeHost, Session};
+use super::requests::worker_ids;
+use super::{record_usage, OpencodeHost, Server, Session};
 use crate::agent_pid::AgentPidFile;
 use crate::cursor_owner::write_file;
 use crate::warn::{warn, warn_if_err};
 use crate::worker_events::push_event;
 use crate::workers::clear_marker;
-use agent_client_protocol::schema::v1::SessionId;
 use ralph_core::worker::{
     gone_path, orphan_mark, orphan_owners, owner_step, server_link, ExitMark, HandoffFiles,
-    MarkWrite, OwnerStep, RecordRead, Scope, ServerLink, WorkerEvent, WorkerId, OPENCODE_OWNER_DIR,
+    MarkWrite, OwnerStep, RecordRead, Scope, ServerLink, SessionId, WorkerEvent, WorkerId,
+    OPENCODE_OWNER_DIR,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -16,15 +16,15 @@ use std::io;
 use std::path::Path;
 use std::sync::PoisonError;
 
-pub(super) fn mark_orphans(store: &Path, sessions: &HashMap<String, Session>) {
-    let owners = entry_ids(store, OPENCODE_OWNER_DIR);
-    let loaded: Vec<&str> = sessions
+pub(super) fn mark_orphans(store: &Path, sessions: &HashMap<SessionId, Session>) {
+    let owners = worker_ids(store, OPENCODE_OWNER_DIR);
+    let loaded: Vec<&WorkerId> = sessions
         .values()
-        .map(|session| session.target.worker.as_str())
+        .map(|session| &session.target.worker)
         .collect();
     for id in orphan_owners(&owners, &loaded) {
-        AgentPidFile::new(store, id).remove();
-        let path = gone_path(store, id);
+        AgentPidFile::new(store, id.as_str()).remove();
+        let path = gone_path(store, id.as_str());
         let existing = fs::read_to_string(&path)
             .ok()
             .map(|text| ExitMark::parse(&text));
@@ -54,9 +54,9 @@ pub(crate) fn drop_orphan_owner(store: &Path, worker: &WorkerId) -> io::Result<(
     }
 }
 
-fn record_pids(store: &Path, sessions: &HashMap<String, Session>, pid: u32) {
+fn record_pids(store: &Path, sessions: &HashMap<SessionId, Session>, pid: u32) {
     for session in sessions.values().filter(|session| session.verified) {
-        AgentPidFile::new(store, &session.target.worker).write(pid);
+        AgentPidFile::new(store, session.target.worker.as_str()).write(pid);
     }
 }
 
@@ -72,6 +72,12 @@ impl OpencodeHost {
             ServerEnd::ChatExit => self.remove_server_pids(),
         }
         stop();
+    }
+
+    pub(super) fn stop_when_idle(&self) {
+        let idle = self.sessions().is_empty();
+        let taken = if idle { self.server().take() } else { None };
+        taken.into_iter().for_each(Server::stop);
     }
 
     pub(super) fn mark_gone(&self, label: &str, how: &str) {
@@ -95,7 +101,7 @@ impl OpencodeHost {
 
     pub(super) fn remove_server_pids(&self) {
         for session in self.sessions().values() {
-            AgentPidFile::new(&self.store_dir, &session.target.worker).remove();
+            AgentPidFile::new(&self.store_dir, session.target.worker.as_str()).remove();
         }
     }
 
@@ -109,7 +115,7 @@ impl OpencodeHost {
         self.mark_exited();
     }
 
-    pub(super) fn drop_session(&self, session_id: &str) {
+    pub(super) fn drop_session(&self, session_id: &SessionId) {
         let removed = self.sessions().remove(session_id);
         if let Some(mut session) = removed {
             record_usage(session_id, &session.target, None, &session.usage.take());
@@ -117,10 +123,10 @@ impl OpencodeHost {
     }
 
     pub(super) fn forget_locally(&self, id: &WorkerId, session_id: &SessionId) {
-        let events = self.worker(id.as_str(), &session_id.0).events;
+        let events = self.worker(id, session_id).events;
         push_event(&events, WorkerEvent::Closed);
-        self.apply_events(id.as_str(), &session_id.0);
-        self.drop_session(&session_id.0);
+        self.apply_events(id, session_id);
+        self.drop_session(session_id);
         warn(format!(
             "worker {id}: server session not deleted ({session_id}); the opencode server did not restart"
         ));

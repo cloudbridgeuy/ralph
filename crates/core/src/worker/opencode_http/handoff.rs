@@ -1,10 +1,10 @@
 use super::{
     opencode_blocked_content, permission_decision, OpencodeModel, PermissionAsked,
-    PermissionDecision,
+    PermissionDecision, SessionId,
 };
 use crate::worker::{
     close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff, MarkWrite,
-    Notice, QueuedFacts, QueuedOwner, QueuedWorker, Scope,
+    Notice, PermissionMode, QueuedFacts, QueuedOwner, QueuedWorker, Scope, WorkerId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -125,14 +125,24 @@ pub fn stale_server_group(record: &ServerRecord, server_start_now: Option<&str>)
     (server_start_now == Some(start)).then_some(pid)
 }
 
-pub fn session_permissions() -> Value {
-    json!([
-        { "action": "*", "resource": "*", "effect": "allow" },
-        { "action": "question", "resource": "*", "effect": "deny" },
-    ])
+pub fn session_permissions(mode: PermissionMode) -> Value {
+    match mode {
+        PermissionMode::Yolo => json!([
+            { "action": "*", "resource": "*", "effect": "allow" },
+            { "action": "question", "resource": "*", "effect": "deny" },
+        ]),
+        PermissionMode::Ask => json!([
+            { "action": "*", "resource": "*", "effect": "allow" },
+            { "action": "edit", "resource": "*", "effect": "ask" },
+            { "action": "shell", "resource": "*", "effect": "ask" },
+            { "action": "external_directory", "resource": "*", "effect": "ask" },
+            { "action": "subagent", "resource": "*", "effect": "deny" },
+            { "action": "question", "resource": "*", "effect": "deny" },
+        ]),
+    }
 }
 
-pub fn permission_reply_path(session_id: &str, request_id: &str) -> String {
+pub fn permission_reply_path(session_id: &SessionId, request_id: &str) -> String {
     format!("/api/session/{session_id}/permission/{request_id}/reply")
 }
 
@@ -158,10 +168,9 @@ pub fn opencode_close_handoff(
     close_handoff(owner_exists || session_exists, elapsed)
 }
 
-pub fn orphan_owners<'a>(owners: &'a [String], loaded: &[&str]) -> Vec<&'a str> {
+pub fn orphan_owners<'a>(owners: &'a [WorkerId], loaded: &[&WorkerId]) -> Vec<&'a WorkerId> {
     owners
         .iter()
-        .map(String::as_str)
         .filter(|owner| !loaded.contains(owner))
         .collect()
 }
@@ -233,8 +242,8 @@ mod tests {
 
     #[test]
     fn only_owners_without_a_loaded_session_are_orphans() {
-        let owners = ["A".to_string(), "B".to_string()];
-        assert_eq!(orphan_owners(&owners, &["B"]), ["A"]);
+        let owners = ["A", "B"].map(|id| WorkerId::parse(id).unwrap());
+        assert_eq!(orphan_owners(&owners, &[&owners[1]]), [&owners[0]]);
     }
 
     #[test]
@@ -409,21 +418,41 @@ mod tests {
         );
     }
 
+    fn effect(rules: &Value, action: &str) -> Value {
+        let last = rules
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|rule| rule["action"] == action || rule["action"] == "*")
+            .unwrap();
+        last["effect"].clone()
+    }
+
     #[test]
-    fn permissions_allow_everything_then_deny_questions_last() {
-        let rules = session_permissions();
-        let rules = rules.as_array().unwrap();
-        assert_eq!(rules.len(), 2);
-        assert_eq!(rules[0]["action"], "*");
-        assert_eq!(rules[0]["effect"], "allow");
-        assert_eq!(rules[1]["action"], "question");
-        assert_eq!(rules[1]["effect"], "deny");
+    fn ask_mode_asks_for_edit_shell_and_external_and_denies_subagents() {
+        let rules = session_permissions(PermissionMode::Ask);
+        for action in ["edit", "shell", "external_directory"] {
+            assert_eq!(effect(&rules, action), "ask", "{action}");
+        }
+        assert_eq!(effect(&rules, "subagent"), "deny");
+        assert_eq!(effect(&rules, "question"), "deny");
+        assert_eq!(effect(&rules, "read"), "allow");
+    }
+
+    #[test]
+    fn yolo_mode_allows_all_but_questions() {
+        let rules = session_permissions(PermissionMode::Yolo);
+        for action in ["edit", "shell", "external_directory", "subagent", "read"] {
+            assert_eq!(effect(&rules, action), "allow", "{action}");
+        }
+        assert_eq!(effect(&rules, "question"), "deny");
     }
 
     fn asked() -> PermissionAsked {
         PermissionAsked {
             id: "per_1".to_string(),
-            session_id: "ses_1".to_string(),
+            session_id: SessionId::new("ses_1"),
             action: "shell".to_string(),
             resources: vec!["touch x".to_string()],
             save: Vec::new(),
@@ -433,7 +462,7 @@ mod tests {
     #[test]
     fn permission_reply_path_names_the_session_and_request() {
         assert_eq!(
-            permission_reply_path("ses_1", "per_1"),
+            permission_reply_path(&SessionId::new("ses_1"), "per_1"),
             "/api/session/ses_1/permission/per_1/reply"
         );
     }
@@ -448,8 +477,8 @@ mod tests {
             },
         ];
         assert_eq!(
-            answer_decision(&pending, " per_2 ", " always \n"),
-            Ok(("per_2".to_string(), PermissionDecision::Always))
+            answer_decision(&pending, " per_2 ", " once \n"),
+            Ok(("per_2".to_string(), PermissionDecision::Once))
         );
         assert_eq!(
             answer_decision(&pending, "per_1", "once"),
@@ -465,7 +494,7 @@ mod tests {
     fn answer_decision_refuses_unknown_options_and_stale_requests() {
         let pending = [asked()];
         let unknown = answer_decision(&pending, "per_1", "yes").unwrap_err();
-        assert!(unknown.contains("once, always, reject"), "{unknown}");
+        assert!(unknown.contains("once, reject"), "{unknown}");
         assert_eq!(
             answer_decision(&pending, "per_9", "once").unwrap_err(),
             "stale request per_9; pending: per_1"

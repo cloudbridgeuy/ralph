@@ -46,7 +46,7 @@ pub const OPENCODE_GATE: VersionGate = VersionGate {
     agent: "opencode",
     package: "opencode",
     min: (0, 0),
-    probed: "2.2.5",
+    probed: "2.5.1",
     protocol: "HTTP",
     verifiable: true,
 };
@@ -409,8 +409,8 @@ mod tests {
     #[test]
     fn the_opencode_gate_warns_on_unverified_newer_versions() {
         let none = VerifiedAgents::default();
-        let (gate, newer) = (&OPENCODE_GATE, "2.3.0");
-        assert_eq!(soft_version_warning(gate, "2.2.5", &none), None);
+        let (gate, newer) = (&OPENCODE_GATE, "2.6.0");
+        assert_eq!(soft_version_warning(gate, "2.5.1", &none), None);
         let warning = soft_version_warning(gate, newer, &none).unwrap();
         assert!(warning.contains(newer), "{warning}");
         assert!(warning.contains(gate.agent), "{warning}");
