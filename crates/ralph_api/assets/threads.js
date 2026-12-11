@@ -31,7 +31,7 @@ function threadPickable(row) {
 function threadPick(rows, name) {
   const choices = rows.filter(threadPickable);
   if (name === null) return { row: choices[0] || null, missing: false };
-  const row = choices.find((choice) => choice.name === name);
+  const row = choices.find((choice) => choice.id === name) ?? choices.find((choice) => choice.name === name);
   return { row: row || null, missing: !row };
 }
 
@@ -149,7 +149,7 @@ function threadRow(row, selected) {
   const thread = row.kind === "thread";
   const tr = el("tr", null, threadPickable(row) ? { tabindex: "0" } : { class: "quiet" });
   if (selected) tr.setAttribute("aria-selected", "true");
-  if (thread) tr.dataset.name = row.name;
+  if (thread) tr.dataset.id = row.id;
   const host = el("span", null, { class: "gn" });
   setRendered(host, row.svg);
   const label = row.kind === "dropped" ? el("span", row.name, { class: "nm" }) : el("span", row.name, { class: "nm strong" });
@@ -210,11 +210,11 @@ function threadDetail(row, head) {
     ruleBar("memory"),
     append(
       el("div", null, { class: "pane-link" }),
-      el("a", "Open the memory of " + row.name + " \u2192", { href: buildHash({ thread: row.name }) }),
+      el("a", "Open the memory of " + row.name + " \u2192", { href: buildHash({ thread: row.id }) }),
       append(el("span", null, { class: "muted" }), el("kbd", "enter")),
     ),
   );
-  const commands = threadCommands(row.name, row.state);
+  const commands = threadCommands(row.id, row.state);
   if (commands.length === 0) return box;
   const chips = el("div", null, { class: "cmds" });
   commands.forEach((text) => append(chips, el("span", text, { class: "cmd", translate: "no" })));
@@ -252,7 +252,7 @@ function threadsMissing(name, choices) {
   const why = "The link is old, or the thread was dropped. The table stays in view and no row is selected.";
   const next = append(el("span", null, { class: "next" }), el("span", "Open a thread that exists:"));
   choices.slice(0, MISSING_CHOICES).forEach((choice) => {
-    append(next, threadText(" "), el("a", choice.name, { href: threadsHash(choice.name) }));
+    append(next, threadText(" "), el("a", choice.name, { href: threadsHash(choice.id) }));
   });
   const box = append(el("r-error", null, { role: "alert" }), what, el("span", why, { class: "why" }), next);
   return append(detailBox(name), box);
@@ -286,8 +286,8 @@ function keyHints() {
 
 function pickThread(screen, row) {
   screen.trs.forEach((tr) => tr.removeAttribute("aria-selected"));
-  screen.trs.get(row.name).setAttribute("aria-selected", "true");
-  history.replaceState(null, "", threadsHash(row.name));
+  screen.trs.get(row.id).setAttribute("aria-selected", "true");
+  history.replaceState(null, "", threadsHash(row.id));
   const trail = crumbs(threadsCrumbParts(row.name));
   screen.crumbs.replaceWith(trail);
   screen.crumbs = trail;
@@ -306,7 +306,7 @@ function drawThreads(main, data, wanted) {
   data.rows.forEach((row) => {
     const tr = threadRow(row, selection.row === row);
     if (threadPickable(row)) {
-      screen.trs.set(row.name, tr);
+      screen.trs.set(row.id, tr);
       tr.addEventListener("click", () => pickThread(screen, row));
     }
     append(body, tr);
@@ -362,15 +362,15 @@ function onThreadsKey(event) {
     return;
   }
   if (isTyping(event.target) || event.target.closest("a")) return;
-  const rows = Array.from(document.querySelectorAll("r-table.threads tbody tr[data-name]"));
+  const rows = Array.from(document.querySelectorAll("r-table.threads tbody tr[data-id]"));
   const at = rows.findIndex((row) => row.getAttribute("aria-selected") === "true");
   if (event.key === "Enter" || event.key === " ") {
-    const focused = event.target.closest("tr[data-name]");
+    const focused = event.target.closest("tr[data-id]");
     const row = focused || (event.key === "Enter" ? rows[at] : null);
     if (!row) return;
     event.preventDefault();
     if (row !== rows[at]) row.click();
-    if (event.key === "Enter") location.hash = buildHash({ thread: row.dataset.name });
+    if (event.key === "Enter") location.hash = buildHash({ thread: row.dataset.id });
     return;
   }
   const next = threadMove(event.key, rows.length, at);

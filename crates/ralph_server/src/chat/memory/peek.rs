@@ -1,7 +1,7 @@
 use super::read_optional;
 use crate::chat::thread::thread_dir;
 use ralph_core::chat_memory::{parse_log, parse_tree, tree_within, Entry, Tree};
-use ralph_core::chat_thread::{ThreadId, ThreadMeta, THREADS_DIR, THREAD_FILE};
+use ralph_core::chat_thread::{ThreadId, ThreadLabel, ThreadMeta, THREADS_DIR, THREAD_FILE};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -14,6 +14,7 @@ pub struct Peek {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadInfo {
     pub name: String,
+    pub label: ThreadLabel,
     pub parked: bool,
     pub merged: bool,
 }
@@ -54,18 +55,21 @@ pub fn list_threads(main: &Path) -> io::Result<Vec<ThreadInfo>> {
         let Some(name) = item.file_name().to_str().map(str::to_string) else {
             continue;
         };
-        if ThreadId::parse(&name).is_err() {
+        let Ok(id) = ThreadId::parse(&name) else {
             continue;
-        }
+        };
         let Some(meta) = read_thread_meta(&item.path()) else {
             continue;
         };
         threads.push(ThreadInfo {
+            label: meta.label(&id),
             name,
             parked: meta.parked.is_some(),
             merged: meta.merged.is_some(),
         });
     }
-    threads.sort_by(|a, b| a.name.cmp(&b.name));
+    threads.sort_by(|a, b| {
+        (a.label.as_str(), a.name.as_str()).cmp(&(b.label.as_str(), b.name.as_str()))
+    });
     Ok(threads)
 }

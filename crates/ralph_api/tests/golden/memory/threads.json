@@ -2,17 +2,20 @@
   "store": "store",
   "threads": [
     {
-      "name": "plan-b",
+      "name": "t10",
+      "label": "epic-4",
       "parked": false,
       "merged": false
     },
     {
-      "name": "spike",
+      "name": "legacy",
+      "label": "legacy",
       "parked": true,
       "merged": false
     },
     {
-      "name": "old",
+      "name": "t2",
+      "label": "spike",
       "parked": false,
       "merged": true
     }

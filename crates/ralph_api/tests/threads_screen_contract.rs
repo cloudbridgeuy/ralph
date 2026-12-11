@@ -137,14 +137,14 @@ fn the_default_selection_is_the_first_selectable_row_and_the_hash_stays() {
     let selection = function_body(THREADS_JS, "function threadPick(");
     assert!(selection
         .contains("if (name === null) return { row: choices[0] || null, missing: false };"));
-    assert!(selection.contains("const row = choices.find((choice) => choice.name === name);"));
+    assert!(selection.contains("const row = choices.find((choice) => choice.id === name) ?? choices.find((choice) => choice.name === name);"));
     assert!(selection.contains("return { row: row || null, missing: !row };"));
     let draw = function_body(THREADS_JS, "function drawThreads(");
     assert!(!draw.contains("replaceState"));
     let select = function_body(THREADS_JS, "function pickThread(");
     assert_eq!(
         select
-            .matches("history.replaceState(null, \"\", threadsHash(row.name));")
+            .matches("history.replaceState(null, \"\", threadsHash(row.id));")
             .count(),
         1
     );
@@ -239,7 +239,7 @@ fn the_detail_pane_lists_the_designed_pairs_and_two_rules() {
         "\" messages\"",
         "\"memory\"",
         "\"Open the memory of \" + row.name + \" \\u2192\"",
-        "buildHash({ thread: row.name })",
+        "buildHash({ thread: row.id })",
         "el(\"kbd\", \"enter\")",
         "\"in the terminal\"",
         "class: \"cmds\"",
@@ -302,7 +302,7 @@ fn an_unknown_thread_keeps_the_table_and_explains_in_the_detail_pane() {
         "\"The link is old, or the thread was dropped. The table stays in view and no row is selected.\"",
         "\"Open a thread that exists:\"",
         "MISSING_CHOICES",
-        "threadsHash(choice.name)",
+        "threadsHash(choice.id)",
     ] {
         assert!(missing.contains(fragment), "{fragment}");
     }
@@ -369,12 +369,12 @@ fn the_enter_key_opens_the_memory_of_the_selected_thread() {
 #[test]
 fn enter_and_space_act_on_the_focused_row_and_enter_falls_back_to_the_selected_row() {
     let keys = function_body(THREADS_JS, "function onThreadsKey(");
-    assert!(keys.contains("event.target.closest(\"tr[data-name]\")"));
+    assert!(keys.contains("event.target.closest(\"tr[data-id]\")"));
     assert!(keys.contains("event.key === \" \""));
     assert!(keys.contains("event.key === \"Enter\""));
     assert!(keys.contains("row.click();"));
-    assert!(keys.contains("location.hash = buildHash({ thread: row.dataset.name });"));
-    assert!(!keys.contains("rows[at].dataset.name"));
+    assert!(keys.contains("location.hash = buildHash({ thread: row.dataset.id });"));
+    assert!(!keys.contains("rows[at].dataset.id"));
 }
 
 #[test]

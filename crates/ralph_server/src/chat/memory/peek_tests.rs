@@ -1,6 +1,6 @@
 use super::peek::{list_threads, peek, thread_exists, ThreadInfo};
 use ralph_core::chat_memory::{encode_entry, encode_record, NewEntry, Node, Role, CORRUPT_TEXT};
-use ralph_core::chat_thread::ThreadId;
+use ralph_core::chat_thread::{ThreadId, ThreadLabel};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -179,11 +179,13 @@ fn list_threads_is_sorted_and_skips_bad_entries() {
     let want = vec![
         ThreadInfo {
             name: "alpha".to_string(),
+            label: ThreadLabel::parse("alpha").unwrap(),
             parked: false,
             merged: true,
         },
         ThreadInfo {
             name: "zed".to_string(),
+            label: ThreadLabel::parse("zed").unwrap(),
             parked: true,
             merged: false,
         },

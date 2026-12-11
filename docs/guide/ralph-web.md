@@ -53,7 +53,8 @@ Without `--tailscale`, `ralph web` prints one line: `ralph web listening on http
 
 The three memory routes read the chat store in `--store` (`thread=main`, the default) or a thread under `threads/<name>`. `thread` is `main` or a valid thread name. Each request reads the files once and never caches them. A thread list is read for each request.
 
-- Exposed: `log.jsonl` entries (role, time, full text), `tree.jsonl` summaries, thread names and their parked and merged flags.
+- Exposed: `log.jsonl` entries (role, time, full text), `tree.jsonl` summaries, thread IDs, display labels and their parked and merged flags.
+- `/api/memory/threads` returns `name` as the thread ID and `label` as its display name, or its ID for legacy threads. Rows sort by label, then ID. Use the ID in memory requests.
 - Not exposed: `tags.jsonl`, analytics, `history.jsonl`, paths. Config has its own route.
 - The read takes no lock and writes nothing: no `LOCK`, no index, no new directory. It uses `ralph_server::chat::memory::peek`, so a half-written last log line and a tree node past the log are not shown.
 - Node fields in `/api/memory`: `id`, `lo`, `hi`, `leaf`, `summary`, `folded` and `stats` `{depth, children, blocks, summarised}`.
@@ -162,9 +163,9 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 
 - Routes `#/memory`, `#/threads`, `#/workers`, `#/schedules`, `#/watches` and `#/config`. A hash with any other route is replaced by `#/memory`. Rust serves one deferred `/app.js` from four plain scripts. The router starts last. Memory layout and entries live in `memory.js`; tree navigation and rows live in `memory-tree.js`. Pure helpers (`parseHash`, `buildHash`, `defaultAfter`, `clampAfter`, `rangeAfter`, `olderAfter`, `newerAfter`, `treeStep`, `leafRootKey`, `pagerScope`, `pagerLabel`, `pagerDirection`, `crumbParts`, `statLine`, `compactAt`, `roleAttrs`, `navTarget`) sit apart from the DOM code. The styles are in `css/memory.css`.
 - The Threads sidebar sits left of the stat line, summary tree and detail pane. At viewport widths of 760px or less it stacks above the content and scrolls vertically within 30% of the viewport height. The tree and detail also stack whenever their own column is 760px wide or less.
-- The first-level link is `main`. Named threads sit one level below it, in API order within each group. Parked threads have a badge. Merged threads appear under **Merged (N)** and keep their merged badge. The disclosure opens on a merged deep link and is omitted when the count is zero. The current thread has `aria-current="page"`.
+- The first-level link is `main`. Named threads sit one level below it, in API order within each group. Active parked threads have a badge. Merged threads appear under **Merged (N)** with no row badge. Labels shared by rows show the thread ID in parentheses; links and selection use IDs. The disclosure opens on a merged deep link and is omitted when the count is zero. The current thread has `aria-current="page"`. The breadcrumb shows the same label and retains the ID in links.
 - Stat line: from the root `stats`, for example `45 entries, 2 of 8 blocks summarised, last entry <time>`.
-- State is in the hash: `#/memory?thread=<name>&node=<id>&after=<n>`. Defaults (`main`, no node, no `after`) are left out. `hashchange` draws the screen again, so back and forward work.
+- State is in the hash: `#/memory?thread=<thread-id>&node=<id>&after=<n>`. Defaults (`main`, no node, no `after`) are left out. `hashchange` draws the screen again, so back and forward work.
 - Selection is the hash `node`. A click on a node in the tree selects it, writes the hash with `replaceState` (no history entry, no redraw) and loads the detail pane. Selecting the selected node does nothing. A hash with `node` opens the tree down to that node and selects it. When that row is not drawn, the nearest visible row is selected instead: the folded block that contains the node, or the entry row of a leaf root (`node=44` selects the row `#44`). The detail pane still shows the hash node.
 - With no node selected, the detail pane shows the whole thread. The newest page opens first (`max(0, entries - 20)`, from `defaultAfter`). An `after` in the hash, even `after=0`, overrides this. An `after` at or past the entry count opens the newest page (`clampAfter`).
 - Detail pane, top to bottom:
@@ -197,24 +198,26 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
   - The reader opens with focus on `Close`. Tab and Shift+Tab wrap inside the dialog. The pager ignores `[` and `]` while the dialog is open. Escape or `Close` returns focus to the button that opened the reader, or to `<main>` if the button is gone.
 - Not shown: `tags.jsonl`, analytics, `history.jsonl`, paths.
 - Contract tests: `tests/memory_screen_contract.rs` (script served like the other assets, one `innerHTML`, no `eval(`, `style.`, `<img`, only primitive tags) and `src/assets/tests/memory.rs` (`css/memory.css` precedes `css/threads.css` in `app.css`, the 1,000 line cap, role tokens only, every class the script uses has a rule).
-- Run `node --test crates/ralph_api/tests/js/*.test.cjs` from the workspace root. `memory-sidebar.test.cjs` covers sidebar grouping and selection. `memory-message.test.cjs` covers Tab wrapping and stale render results. `code-frame.test.cjs` covers line counts, frame labels and gutters, and preservation of the original code nodes. These tests run separately from Cargo. The Rust screen contracts inspect the served JavaScript and CSS.
+- Run `node --test crates/ralph_api/tests/js/*.test.cjs` from the workspace root. `memory-sidebar.test.cjs` covers grouping, labels, ID qualification of duplicate labels, merged and parked badges, missing-thread fallbacks, and breadcrumb labels with ID links through root, zoom and node selection. `memory-message.test.cjs` covers Tab wrapping and stale render results. `code-frame.test.cjs` covers line counts, frame labels and gutters, and preservation of the original code nodes. These tests run separately from Cargo. The Rust screen contracts inspect the served JavaScript and CSS.
 
 ## Threads screen
 
-- Route `#/threads`, the second nav link (memory, threads, workers, schedules, watches, config, catalogue). State is in the hash: `#/threads?thread=<name>`. A hash with no `thread` leaves it out. The code is in `assets/threads.js`, which `assets.rs` joins before `app.js`, and the styles are in `css/threads.css`, after `css/memory.css`.
+- Route `#/threads`, the second nav link (memory, threads, workers, schedules, watches, config, catalogue). State is in the hash: `#/threads?thread=<id>`. A hash with no `thread` leaves it out. Legacy name bookmarks select the first matching row after an exact ID lookup. New selections use IDs. The code is in `assets/threads.js`, which `assets.rs` joins before `app.js`, and the styles are in `css/threads.css`, after `css/memory.css`.
 - Layout: breadcrumb, a stat line (`N threads, N open, N parked, N merged, N dropped, N messages on main`) and a `.split.master-wide`: the table on the left (`3fr`) and the detail pane on the right (`2fr`, at least 40ch). The split stacks at 760px or narrower.
 - Columns: name (with the r-graph lane), state, fork, created, active, msgs, workers, unread. The `active` column is hidden at 1180px or narrower, `unread` at 1000px, and `workers` at 760px. At 760px the age after the state pill is also hidden.
 - The head row (`main`) and the dropped rows are muted. You cannot select them and they have no `tabindex`. Only `thread` rows are selectable.
 - The default selection is the first selectable row. A `thread` in the hash selects that row. A click selects a row and writes the hash with `replaceState`.
-- Detail pane: the state pill, fork (`#base of N on main` and an extent bar), created, active, messages, workers and unread; a link `Open the memory of <name>` to `#/memory?thread=<name>`; and, for a state that has commands, `in the terminal` chips:
-  - open: `ralph chat --thread <name>`, `ralph thread pull <name>`, `ralph thread merge <name>`
-  - parked: `ralph thread revive <name>`, `ralph thread drop <name>`
+- Detail pane: the state pill, fork (`#base of N on main` and an extent bar), created, active, messages, workers and unread; a link `Open the memory of <name>` to `#/memory?thread=<id>`; and, for a state that has commands, `in the terminal` chips:
+  - open: `ralph chat --thread <id>`, `ralph thread pull <id>`, `ralph thread merge <id>`
+  - parked: `ralph thread revive <id>`, `ralph thread drop <id>`
   - merged: no chips
   - The chips are text only. The screen runs nothing.
 - Keys: Up and Down move the selection, Home and End go to the first and last thread, Enter selects the focused row and opens its memory (with no focused row, it opens the selected thread), Space selects the focused row, and `r` retries after an error, also while focus is on the Retry button. The other keys are ignored in `input`, `button`, `select`, `textarea` and editable fields, on links, and with Ctrl, Meta or Alt.
 - States: loading (`r-spinner` after 200 ms), a whole-screen `r-error` "The threads screen did not load." with the status code, the reason and a Retry button (the retry runs the load again and focus moves to the new Retry button; a 503 says that the server is busy), an unknown `thread` (a 404 `r-error` in the detail pane, the table stays and no row is selected, with up to three links to threads that exist), and no threads (an `r-empty` row with `ralph chat --thread <name>`).
 - The server `svg` of each row goes through `setRendered` in `app.js`, the one `innerHTML` sink of the scripts. All other text uses `textContent`.
 - The screen is read-only and makes one request, `GET /api/threads`, for each load. See [Threads route](#threads-route). The command guide is [threads.md](../guide/threads.md).
+
+- `tests/js/threads-routing.test.cjs` covers ID routing, duplicate names, legacy bookmarks and keyboard actions.
 
 ## r-tree markup
 
