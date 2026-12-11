@@ -1,6 +1,7 @@
 use super::{AppConfig, ChatSection};
 use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
 use ralph_core::chat_thread_model::{build_model_args, is_claude_model, is_gemini_model};
+use ralph_core::worker::PermissionMode;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -128,6 +129,11 @@ pub fn ignored_extras(config: &AppConfig, harness: MemoryHarness) -> Vec<String>
         (
             config.claude.config_dir.is_some(),
             "claude.config_dir: no claude config isolation on agy",
+        ),
+        (
+            chat.permissions_setting().0 == PermissionMode::Yolo
+                && chat.agy.permission_mode.is_some(),
+            "chat.agy.permission_mode: skipped while chat.permissions = \"yolo\"",
         ),
     ]
     .into_iter()
@@ -290,6 +296,27 @@ mod tests {
         assert!(bare.is_empty());
         let skills_only = parse("[chat]\nskills = ['/s']").unwrap();
         assert!(ignored_extras(&skills_only, MemoryHarness::Agy).is_empty());
+    }
+
+    #[test]
+    fn ignored_extras_notes_chat_agy_permission_mode_under_yolo() {
+        let config = parse(
+            "[chat]\nharness = 'agy'\npermissions = 'yolo'\n[chat.agy]\npermission_mode = 'plan'",
+        )
+        .unwrap();
+        let notes = ignored_extras(&config, MemoryHarness::Agy);
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.starts_with("chat.agy.permission_mode:")),
+            "{notes:?}"
+        );
+        let ask_config = parse(
+            "[chat]\nharness = 'agy'\npermissions = 'ask'\n[chat.agy]\npermission_mode = 'plan'",
+        )
+        .unwrap();
+        assert!(ignored_extras(&ask_config, MemoryHarness::Agy).is_empty());
+        assert!(ignored_extras(&config, MemoryHarness::Claude).is_empty());
     }
 
     #[test]

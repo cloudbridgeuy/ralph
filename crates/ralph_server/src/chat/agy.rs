@@ -15,8 +15,8 @@ use ralph_core::claude_md::append_claude_md;
 use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::{extract_response_text, VerboseToolsConfig};
 use ralph_core::worker::{
-    acp_answer_choice, agy_ask_action, agy_notice, AgyAskAction, AgyEvent, AgyMode, AgyStream,
-    Choice, Classes, Grants, PermissionMode,
+    acp_answer_choice, agy_ask_action, agy_notice, AgyAskAction, AgyEvent, AgyLaunchMode,
+    AgyStream, Choice, Classes, ClaudePermission, Grants, PermissionMode,
 };
 use serde_json::{json, Value};
 use std::io;
@@ -33,7 +33,7 @@ pub struct AgySlot {
     pub skills: Vec<ChatSkill>,
     pub model: Option<String>,
     pub effort: Option<String>,
-    pub permission_mode: AgyMode,
+    pub launch_mode: AgyLaunchMode,
     pub servers: Vec<McpServer>,
     pub policy: ToolPolicy,
     pub claude_md: String,
@@ -43,6 +43,7 @@ pub struct AgySession {
     live: Option<AcpLive>,
     opening: Option<String>,
     config: SpinnerSubprocessConfig,
+    permissions: PermissionMode,
     asks: u64,
 }
 
@@ -142,7 +143,7 @@ impl ChatBackend for AgySlot {
             servers: self.servers.clone(),
             model: self.model.as_deref(),
             effort: self.effort.as_deref(),
-            mode: self.permission_mode,
+            launch: self.launch_mode,
             policy: PermissionPolicy::Chat(self.policy.clone()),
         })
         .map_err(|message| SubprocessError::SpawnFailed(io::Error::other(message)))?;
@@ -167,6 +168,7 @@ impl ChatBackend for AgySlot {
                 interrupt: None,
                 stdin: None,
             },
+            permissions: self.launch_mode.process_permissions(),
             asks: 0,
         }))
     }
@@ -195,6 +197,40 @@ fn answer_asks(gate: Option<&OutputGate>, pending: &mut Vec<PendingAsk>, deny: b
 }
 
 impl AgySession {
+    fn handle_ask(
+        &mut self,
+        mut ask: ClaudePermission,
+        sender: AnswerSender,
+        pending: &mut Vec<PendingAsk>,
+        cancelled: bool,
+    ) {
+        let gate = self.config.gate.as_deref();
+        let grants = gate.map_or_else(Grants::default, OutputGate::grants);
+        match agy_ask_action(self.permissions, grants, &ask, cancelled) {
+            AgyAskAction::AllowOnce => {
+                sender.send(Choice::AllowOnce).ok();
+            }
+            AgyAskAction::Deny => {
+                sender.send(Choice::Deny).ok();
+            }
+            AgyAskAction::Prompt(missing) => {
+                self.asks += 1;
+                let id = format!("acp-{}", self.asks);
+                ask.content.request_id.clone_from(&id);
+                let shown = gate.is_some_and(|gate| gate.request_permission(ask, missing));
+                if shown {
+                    pending.push(PendingAsk {
+                        id,
+                        missing,
+                        sender,
+                    });
+                } else {
+                    sender.send(Choice::Deny).ok();
+                }
+            }
+        }
+    }
+
     fn drive(
         &mut self,
         text: &str,
@@ -211,16 +247,24 @@ impl AgySession {
             let requested = cancel.is_cancelled() || (self.config.terminated)();
             match cancel_step(requested, cancel_sent.map(|at| at.elapsed())) {
                 CancelStep::Send => {
-                    live.cancel();
+                    if let Some(live) = self.live.as_ref() {
+                        live.cancel();
+                    }
                     cancel_sent = Some(Instant::now());
                 }
                 CancelStep::Kill => return Ok(Ended::Interrupted { kill: true }),
                 CancelStep::Idle | CancelStep::Wait => {}
             }
-            match live.next(POLL) {
-                None if !live.is_alive() => {
-                    return Ok(Ended::Failed("agy exited during the turn".to_string()))
-                }
+            let event = match self.live.as_mut() {
+                Some(live) => match live.next(POLL) {
+                    None if !live.is_alive() => {
+                        return Ok(Ended::Failed("agy exited during the turn".to_string()))
+                    }
+                    other => other,
+                },
+                None => return Err(SubprocessError::Stale),
+            };
+            match event {
                 None => {}
                 Some(AcpEvent::Update(update)) => {
                     for event in stream.events(&AgyEvent::Update(&update)) {
@@ -228,35 +272,8 @@ impl AgySession {
                         pump.flush_prose();
                     }
                 }
-                Some(AcpEvent::Ask(mut ask, sender)) => {
-                    let grants = gate
-                        .as_deref()
-                        .map_or_else(Grants::default, OutputGate::grants);
-                    match agy_ask_action(PermissionMode::Ask, grants, &ask, cancel_sent.is_some()) {
-                        AgyAskAction::AllowOnce => {
-                            sender.send(Choice::AllowOnce).ok();
-                        }
-                        AgyAskAction::Deny => {
-                            sender.send(Choice::Deny).ok();
-                        }
-                        AgyAskAction::Prompt(missing) => {
-                            self.asks += 1;
-                            let id = format!("acp-{}", self.asks);
-                            ask.content.request_id.clone_from(&id);
-                            let shown = gate
-                                .as_deref()
-                                .is_some_and(|gate| gate.request_permission(ask, missing));
-                            if shown {
-                                pending.push(PendingAsk {
-                                    id,
-                                    missing,
-                                    sender,
-                                });
-                            } else {
-                                sender.send(Choice::Deny).ok();
-                            }
-                        }
-                    }
+                Some(AcpEvent::Ask(ask, sender)) => {
+                    self.handle_ask(ask, sender, &mut pending, cancel_sent.is_some());
                 }
                 Some(AcpEvent::Done { stop_reason, usage }) => {
                     for event in stream.events(&AgyEvent::Done {
@@ -558,5 +575,77 @@ mod tests {
         assert_eq!(rx1.try_recv().unwrap(), Some(Choice::AllowAlways));
         assert_eq!(rx2.try_recv().unwrap(), Some(Choice::AllowOnce));
         assert!(gate.grants().writes);
+    }
+
+    #[test]
+    fn serve_pushing_gate_with_no_client_still_denies_in_ask_mode() {
+        use futures::channel::oneshot;
+        use ralph_core::worker::{BlockedContent, PermissionOption};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let run_case = |permissions: PermissionMode| -> (Choice, usize) {
+            let pushes = Arc::new(AtomicUsize::new(0));
+            let count = Arc::clone(&pushes);
+            let gate = Arc::new(OutputGate::pushing(
+                Grants::for_mode(permissions),
+                Arc::new(move |_| {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    false
+                }),
+            ));
+            let mut session = AgySession {
+                live: None,
+                opening: None,
+                config: SpinnerSubprocessConfig {
+                    command: Invocation {
+                        program: "agy",
+                        args: Vec::new(),
+                        env: Vec::new(),
+                    },
+                    timeout_secs: None,
+                    verbose_tools: VerboseToolsConfig::new(),
+                    show_tools: false,
+                    terminated: || false,
+                    sink: Arc::new(Quiet),
+                    gate: Some(gate),
+                    interrupt: None,
+                    stdin: None,
+                },
+                permissions,
+                asks: 0,
+            };
+            let ask = ClaudePermission {
+                content: BlockedContent {
+                    request_id: String::new(),
+                    tool: "run_command".into(),
+                    summary: "git status".into(),
+                    options: vec![
+                        PermissionOption {
+                            option_id: "allow".into(),
+                            name: "Allow".into(),
+                            kind: "allow_once".into(),
+                        },
+                        PermissionOption {
+                            option_id: "deny".into(),
+                            name: "Deny".into(),
+                            kind: "reject_once".into(),
+                        },
+                    ],
+                    pending: Vec::new(),
+                },
+                input: json!({"CommandLine": "git status"}),
+            };
+            let mut pending = Vec::new();
+            let (tx, mut rx) = oneshot::channel();
+            session.handle_ask(ask, tx, &mut pending, false);
+            assert!(pending.is_empty());
+            (
+                rx.try_recv().unwrap().unwrap(),
+                pushes.load(Ordering::SeqCst),
+            )
+        };
+
+        assert_eq!(run_case(PermissionMode::Ask), (Choice::Deny, 1));
+        assert_eq!(run_case(PermissionMode::Yolo), (Choice::AllowOnce, 0));
     }
 }

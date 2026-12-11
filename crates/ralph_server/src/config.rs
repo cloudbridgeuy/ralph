@@ -5,7 +5,7 @@ use ralph_core::chat::WORKER_QUIET_SECS;
 use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
 use ralph_core::chat_thread::config_root;
 use ralph_core::inbox_alert::UnknownFocus;
-use ralph_core::worker::{AgyMode, ClaudeMode, PermissionMode, TicketKeys};
+use ralph_core::worker::{AgyLaunchMode, AgyMode, ClaudeMode, PermissionMode, TicketKeys};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -609,6 +609,20 @@ impl AppConfig {
         )
     }
 
+    pub fn chat_agy_launch(
+        &self,
+        flag: Option<&str>,
+        env: Option<&str>,
+    ) -> Result<AgyLaunchMode, AgyModeError> {
+        let mode = self.chat_agy_permission_mode(flag, env)?;
+        let explicit = flag.is_some() || env.is_some_and(|value| !value.is_empty());
+        if !explicit && self.chat.permissions_setting().0 == PermissionMode::Yolo {
+            Ok(AgyLaunchMode::Yolo)
+        } else {
+            Ok(AgyLaunchMode::Interactive(mode))
+        }
+    }
+
     pub fn active_chat_permission_mode(
         &self,
         flag: Option<&str>,
@@ -616,7 +630,7 @@ impl AppConfig {
     ) -> Result<ChatPermissionMode, ChatPermissionModeError> {
         match self.chat.harness_kind() {
             MemoryHarness::Agy => self
-                .chat_agy_permission_mode(flag, env)
+                .chat_agy_launch(flag, env)
                 .map(ChatPermissionMode::Agy)
                 .map_err(ChatPermissionModeError::from),
             _ => self

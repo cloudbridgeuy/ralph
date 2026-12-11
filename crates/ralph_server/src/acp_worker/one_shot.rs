@@ -1,7 +1,7 @@
 use super::live::{AcpEvent, AcpLive, AcpOpen, PermissionPolicy};
 use super::*;
 use ralph_core::stream::{ContentBlock, StreamEvent};
-use ralph_core::worker::{agy_stream_events, AgyEvent, AgyUsage};
+use ralph_core::worker::{agy_stream_events, AgyEvent, AgyLaunchMode, AgyUsage};
 use serde_json::Value;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
         servers: Vec::new(),
         model: request.model,
         effort: request.effort,
-        mode: AgyMode::Default,
+        launch: AgyLaunchMode::Interactive(AgyMode::Default),
         policy: PermissionPolicy::RejectAll,
     })
     .map_err(OneShotError::Failed)?;
