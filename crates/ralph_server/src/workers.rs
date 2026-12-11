@@ -37,6 +37,7 @@ pub mod headless;
 mod interrupt_token_test;
 mod listing;
 mod reply;
+pub(crate) mod resume_error;
 #[cfg(test)]
 pub(crate) use listing::observe_exit;
 pub use listing::store_owners;

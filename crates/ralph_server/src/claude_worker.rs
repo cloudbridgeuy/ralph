@@ -58,6 +58,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod deadline;
 mod verify;
 
 pub(crate) use verify::verify;
@@ -861,28 +862,17 @@ impl ClaudeHost {
 impl HeadlessHost for ClaudeHost {
     fn resume(&self) {
         for key in worker_ids(&self.store_dir, CLAUDE_SESSION_DIR) {
-            let id = key.as_str();
-            let files = self.files(id);
-            let activity = fs::read_to_string(activity_path(&self.store_dir, id)).ok();
+            let activity = fs::read_to_string(activity_path(&self.store_dir, key.as_str())).ok();
             let tasks = scheduled_tasks(&self.store_dir);
             let finishes = has_open_run(&tasks, &key);
             let lost = turn_lost_at_resume(activity.as_deref()) && !finishes;
-            let resumed = Resumed {
-                agent: HarnessId::Claude.as_str(),
-                id,
-                store: &self.store_dir,
-                files: &files,
-            };
-            let worker = resumed.launch(|record, request| self.launch(id, &request, Some(&record)));
-            if let Some(worker) = worker {
-                if resumed.adopt(&self.closed) {
-                    if lost {
-                        worker
-                            .shared
-                            .perform(vec![Action::PostFailure(LOST_TURN.to_string())]);
-                    }
-                    locked(&self.workers).insert(key.clone(), worker);
+            if let Ok(worker) = self.resume_one(&key) {
+                if lost {
+                    worker
+                        .shared
+                        .perform(vec![Action::PostFailure(LOST_TURN.to_string())]);
                 }
+                locked(&self.workers).insert(key, worker);
             }
         }
     }
