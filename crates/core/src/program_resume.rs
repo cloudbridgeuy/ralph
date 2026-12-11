@@ -68,7 +68,10 @@ pub enum ResumeTarget {
     Serve {
         store: PathBuf,
     },
-    Main(ChatFlags),
+    Main {
+        model: Option<String>,
+        flags: ChatFlags,
+    },
     Thread {
         name: ThreadId,
         model: Option<String>,
@@ -85,7 +88,7 @@ impl ResumeTarget {
     pub fn argv(&self) -> Result<Argv, Unreportable> {
         let words = match self {
             Self::Serve { store } => vec!["serve".into(), "--store".into(), store.into()],
-            Self::Main(flags) => chat_words(flags, &SwitchTarget::Main, None),
+            Self::Main { model, flags } => chat_words(flags, &SwitchTarget::Main, model.as_deref()),
             Self::Thread { name, model, flags } => {
                 chat_words(flags, &SwitchTarget::Thread(name.clone()), model.as_deref())
             }
@@ -353,7 +356,12 @@ mod tests {
     #[test]
     fn an_argument_with_a_control_character_is_unreportable() {
         for bad in ["a\nb", "a\x1bb", "a\x07b"] {
-            assert!(ResumeTarget::Main(flags(Some(bad))).argv().is_err());
+            assert!(ResumeTarget::Main {
+                model: None,
+                flags: flags(Some(bad)),
+            }
+            .argv()
+            .is_err());
             assert!(Cwd::parse(Path::new(bad)).is_err());
         }
         let raw = PathBuf::from(OsString::from_vec(vec![b'/', 0xff]));
@@ -381,7 +389,10 @@ mod tests {
             name: Some("-review".to_string()),
         };
         assert_eq!(
-            words(&ResumeTarget::Main(flags)),
+            words(&ResumeTarget::Main {
+                model: Some("gemini-4-neon-high".to_string()),
+                flags,
+            }),
             [
                 "ralph",
                 "chat",
@@ -392,6 +403,8 @@ mod tests {
                 "--skill",
                 "/s1",
                 "--skip-summary",
+                "--model",
+                "gemini-4-neon-high",
                 "--name=-review",
             ]
         );

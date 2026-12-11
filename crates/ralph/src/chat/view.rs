@@ -6,7 +6,7 @@ use crate::render::{render_markdown_with, RenderContext};
 use crate::ui_theme::UiColors;
 use ralph_core::chat_view::{
     rebase_images, view_refusal, view_split_argv, view_split_notice, FileKind, RexPlacement,
-    ViewArgs, ViewHost, ViewSite, MAX_VIEW_BYTES, VIEW_USAGE,
+    ViewHost, ViewMode, ViewRequest, ViewSite, ViewUsage, MAX_VIEW_BYTES,
 };
 use ralph_core::chunk::{ChunkType, ParsedChunk};
 use ralph_core::kitty::ASSUMED_CELL_PX;
@@ -34,16 +34,19 @@ pub(super) fn rex_host(block: Option<RexBlock>, store: &Path) -> Option<ViewSite
     })
 }
 
-pub fn run(args: &ViewArgs, display: &Display, host: Option<&ViewHost>) {
-    let (typed, host) = match args {
-        ViewArgs::File(typed) => (typed, host),
-        ViewArgs::Inline(typed) => (typed, None),
-        ViewArgs::Usage => {
-            println!("{VIEW_USAGE}");
+pub fn run(args: &Result<ViewRequest, ViewUsage>, display: &Display, host: Option<&ViewHost>) {
+    let request = match args {
+        Ok(request) => request,
+        Err(usage) => {
+            println!("{usage}");
             return;
         }
     };
-    match load(&resolve(typed)) {
+    let host = match request.mode {
+        ViewMode::Default => host,
+        ViewMode::Inline => None,
+    };
+    match load(&resolve(request.path.as_str())) {
         Ok(viewed) => show(&viewed, display, host),
         Err(message) => println!("{message}"),
     }

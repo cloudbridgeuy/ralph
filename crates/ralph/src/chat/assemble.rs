@@ -3,6 +3,7 @@ use crate::config::{load_for_chat, ChatLoad};
 use crate::signal;
 use ralph_core::chat::{CustomPrompt, ReplyImages};
 use ralph_core::chat_process::{run_id, SessionKey};
+use ralph_core::chat_thread_model::build_model_args;
 use ralph_core::chat_tools::chat_tool_policy;
 use ralph_core::claude_leftovers::claude_dir;
 use ralph_core::claude_md::{
@@ -10,7 +11,7 @@ use ralph_core::claude_md::{
 };
 use ralph_core::snapshot::snapshots_enabled;
 use ralph_core::turn_event::TurnSink;
-use ralph_core::worker::{ClaudeMode, ATTACHMENTS_DIR};
+use ralph_core::worker::{AgyMode, ClaudeMode, ATTACHMENTS_DIR};
 use ralph_server::chat::agy::{acp_servers, AgySlot};
 use ralph_server::chat::backend::{ChatBackend, ClaudeSlot};
 use ralph_server::chat::fork::Fork;
@@ -24,7 +25,10 @@ use ralph_server::chat::snapshots::TurnSnapshots;
 use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::chat::turn::Turn;
-use ralph_server::config::{ignored_extras, memory_pass_notes, resolve_chat_model, ChatModel};
+use ralph_server::config::{
+    ignored_extras, memory_pass_notes, resolve_chat_model, ChatModel, ChatPermissionMode,
+    CHAT_AGY_DEFAULT_PERMISSION_MODE, CHAT_DEFAULT_PERMISSION_MODE,
+};
 use ralph_server::invoke::Isolation;
 use ralph_server::paths::{absolute_from, config_path};
 use ralph_server::subprocess::OutputGate;
@@ -40,8 +44,24 @@ pub(crate) struct Settings {
     pub global_config: PathBuf,
     pub store_config: PathBuf,
     pub loaded: ChatLoad,
-    pub permission_mode: ClaudeMode,
+    pub permission_mode: ChatPermissionMode,
     pub tuning: Tuning,
+}
+
+impl Settings {
+    fn claude_permission_mode(&self) -> ClaudeMode {
+        match self.permission_mode {
+            ChatPermissionMode::Claude(mode) => mode,
+            ChatPermissionMode::Agy(_) => CHAT_DEFAULT_PERMISSION_MODE,
+        }
+    }
+
+    fn agy_permission_mode(&self) -> AgyMode {
+        match self.permission_mode {
+            ChatPermissionMode::Agy(mode) => mode,
+            ChatPermissionMode::Claude(_) => CHAT_AGY_DEFAULT_PERMISSION_MODE,
+        }
+    }
 }
 
 pub(crate) fn load_settings(
@@ -54,7 +74,7 @@ pub(crate) fn load_settings(
     let global_config = absolute_from(&config_path(), &cwd);
     let store_config = thread::store_config_path(store_dir);
     let loaded = load_for_chat(&global_config, &store_config)?;
-    let permission_mode = loaded.config.chat_permission_mode(
+    let permission_mode = loaded.config.active_chat_permission_mode(
         permission_mode,
         std::env::var(ralph_server::invoke::CHAT_PERMISSION_MODE_ENV)
             .ok()
@@ -129,7 +149,7 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
             ChatModel::Claude(model_args) => (
                 Arc::new(ClaudeSlot {
                     system_prompt_file: wiring.system_prompt_file.clone(),
-                    permission_mode: settings.permission_mode,
+                    permission_mode: settings.claude_permission_mode(),
                     mcp_args: std::mem::take(&mut wiring.mcp_args),
                     plugin_args: std::mem::take(&mut wiring.plugin_args),
                     model_args: model_args.clone(),
@@ -144,16 +164,20 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
                     .as_object()
                     .into_iter()
                     .flat_map(|servers| servers.keys().map(String::as_str));
+                let model_args = build_model_args(model.as_deref());
                 (
                     Arc::new(AgySlot {
                         cwd: settings.cwd.clone(),
+                        files_dir: wiring.runtime_files.files_dir.clone(),
+                        skills: wiring.skills.clone(),
                         model,
                         effort,
+                        permission_mode: settings.agy_permission_mode(),
                         servers: acp_servers(&mcp_config)?,
                         policy: chat_tool_policy(names),
                         claude_md: agy_claude_md(config, &settings.cwd),
                     }),
-                    Vec::new(),
+                    model_args,
                 )
             }
         };
@@ -298,5 +322,23 @@ mod tests {
         let warning = agy_ignored_warning(&extras).unwrap();
         assert!(warning.starts_with("chat on agy ignores"));
         assert!(warning.contains("a: x; b: y"));
+    }
+
+    #[test]
+    fn load_settings_resolves_agy_permission_mode_for_agy_harness() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[chat]\nharness = \"agy\"\n[chat.agy]\npermission_mode = \"plan\"\n",
+        )
+        .unwrap();
+        let configured = load_settings(dir.path(), None, None).unwrap();
+        assert_eq!(configured.agy_permission_mode(), AgyMode::Plan);
+        let flagged = load_settings(dir.path(), Some("accept-edits"), None).unwrap();
+        assert_eq!(
+            flagged.permission_mode,
+            ChatPermissionMode::Agy(AgyMode::AcceptEdits)
+        );
+        assert_eq!(flagged.agy_permission_mode(), AgyMode::AcceptEdits);
     }
 }

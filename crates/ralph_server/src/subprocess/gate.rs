@@ -1,8 +1,9 @@
 use crate::config::confirm_answer;
 use ralph_core::chat_denied::Denied;
 use ralph_core::worker::{
-    answer_hint, blocked_notice, permission_response, BlockedContent, Choice, Classes,
-    ClaudePermission, Grants, ALLOW_ONCE,
+    encode_summary_detail, extract_summary_detail, gate_options, permission_card,
+    permission_response, sanitize_inline, split_summary_detail, BlockedContent, CardContext,
+    Choice, Classes, ClaudePermission, Grants, PermissionCard,
 };
 use std::fmt;
 use std::io::{self, Write};
@@ -10,6 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub type AskPush = Arc<dyn Fn(&BlockedContent) -> bool + Send + Sync>;
+pub type AskFormat = Arc<dyn Fn(&PermissionCard) -> String + Send + Sync>;
 
 #[derive(Clone, Default)]
 enum Notify {
@@ -57,16 +59,30 @@ impl Held {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct GateState {
     paused: bool,
     settled: bool,
     held: Held,
     listening: bool,
+    tty: bool,
+    format: Option<AskFormat>,
     permissions: Vec<PendingPermission>,
     denied: Vec<Denied>,
     grants: Grants,
     notify: Notify,
+}
+
+impl fmt::Debug for GateState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GateState")
+            .field("paused", &self.paused)
+            .field("settled", &self.settled)
+            .field("listening", &self.listening)
+            .field("tty", &self.tty)
+            .field("permissions", &self.permissions.len())
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -100,15 +116,11 @@ fn apply(state: &mut GateState, index: usize, choice: Choice) -> Outcome {
         return Outcome::Refused(NO_MATCH.into());
     };
     let classes = pending.missing;
-    let sent = match choice {
-        Choice::AllowAlways => ALLOW_ONCE,
-        other => other.option_id(),
-    };
-    pending.answer = Some(sent.to_string());
+    pending.answer = Some(choice.option_id().to_string());
     if choice == Choice::Deny {
         state.denied.push(Denied {
             tool: pending.shown.tool.clone(),
-            summary: pending.shown.summary.clone(),
+            summary: split_summary_detail(&pending.shown.summary).0.to_string(),
         });
     }
     if choice == Choice::AllowAlways {
@@ -173,8 +185,14 @@ impl OutputGate {
         }
     }
 
-    pub(super) fn grants(&self) -> Grants {
+    pub(crate) fn grants(&self) -> Grants {
         self.lock().grants
+    }
+
+    pub fn set_display(&self, tty: bool, format: AskFormat) {
+        let mut state = self.lock();
+        state.tty = tty;
+        state.format = Some(format);
     }
 
     pub fn listen(&self, active: bool) {
@@ -200,16 +218,28 @@ impl OutputGate {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
+        let (headline, detail) =
+            extract_summary_detail(&ask.content.tool, &ask.content.summary, &ask.input);
         let mut content = ask.content.clone();
         content.request_id = token.clone();
-        content.tool = escaped_json(&content.tool);
-        content.summary = escaped_json(&content.summary);
-        let notice = format!(
-            "\n{}\ninput: {}\n{}\n",
-            blocked_notice(None, "@chat", Some(&content)),
-            escaped_json(&ask.input),
-            answer_hint(&token, missing)
+        content.tool = sanitize_inline(&content.tool);
+        content.summary = encode_summary_detail(&headline, detail.as_deref());
+        content.options = gate_options(missing);
+        let show_fallback = !state.tty || state.permissions.iter().any(|p| p.answer.is_none());
+        let card = permission_card(
+            &content,
+            &CardContext {
+                thread: None,
+                worker: "@chat",
+                missing,
+                show_fallback,
+            },
         );
+        let rendered = state
+            .format
+            .as_ref()
+            .map_or_else(|| card.plain(), |format| format(&card));
+        let notice = format!("\n{rendered}\n");
         state.permissions.push(PendingPermission {
             shown: content.clone(),
             ask,
@@ -260,6 +290,15 @@ impl OutputGate {
             .filter(|p| pushing && p.answer.is_none())
             .map(|p| p.shown.clone())
             .collect()
+    }
+
+    pub fn pending_missing(&self) -> Option<Classes> {
+        let state = self.lock();
+        state
+            .permissions
+            .iter()
+            .find(|p| state.listening && p.answer.is_none())
+            .map(|p| p.missing)
     }
 
     pub fn answer_oldest(&self, choice: Choice) -> Option<Outcome> {
@@ -368,22 +407,6 @@ impl OutputGate {
     }
 }
 
-fn escaped_json(value: &impl serde::Serialize) -> String {
-    serde_json::to_string(value)
-        .unwrap_or_default()
-        .chars()
-        .flat_map(|c| {
-            if c.is_control() {
-                c.escape_default().to_string()
-            } else {
-                c.to_string()
-            }
-            .chars()
-            .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,6 +504,53 @@ mod tests {
     }
 
     #[test]
+    fn gate_chat_ask_options_match_choices_without_json_quotes() {
+        let gate = OutputGate::new();
+        gate.listen(true);
+        gate.pause();
+        let ask = ClaudePermission {
+            input: serde_json::json!({
+                "CommandLine": "git status && git log -n 5",
+                "WaitMsBeforeAsync": 5000,
+                "toolSummary": "Check git status"
+            }),
+            content: BlockedContent {
+                request_id: "acp-1".into(),
+                tool: "run_command".into(),
+                summary: "git status && git log -n 5".into(),
+                options: vec![
+                    ralph_core::worker::PermissionOption {
+                        option_id: "allow".into(),
+                        name: "Allow".into(),
+                        kind: "allow_once".into(),
+                    },
+                    ralph_core::worker::PermissionOption {
+                        option_id: "deny".into(),
+                        name: "Deny".into(),
+                        kind: "reject_once".into(),
+                    },
+                ],
+                pending: Vec::new(),
+            },
+        };
+        assert!(gate.request_permission(ask, Classes::default()));
+        let state = gate.lock();
+        let shown = &state.permissions[0].shown;
+        let notice = &state.held.chunks[0].text;
+        assert_eq!(shown.tool, "run_command");
+        assert!(!notice.contains("\"run_command\""), "{notice}");
+        assert!(!notice.contains("options allow|deny"), "{notice}");
+        assert!(notice.contains("Check git status"), "{notice}");
+        assert_eq!(
+            notice.matches("git log -n 5").count(),
+            1,
+            "command should not be duplicated: {notice}"
+        );
+        let ids: Vec<&str> = shown.options.iter().map(|o| o.option_id.as_str()).collect();
+        assert_eq!(ids, vec!["allow_once", "deny", "allow_always"]);
+    }
+
+    #[test]
     fn the_notice_lists_allow_always_for_elevated_asks() {
         let gate = OutputGate::new();
         gate.listen(true);
@@ -488,7 +558,8 @@ mod tests {
         let elevated = serde_json::json!({"allowWrites":true});
         assert!(gate.request_permission(ask("r", elevated), Classes::default()));
         let notice = gate.lock().held.chunks[0].text.clone();
-        assert!(notice.contains("options allow_once|deny|allow_always"));
+        assert!(notice.contains("[a] always allow"), "{notice}");
+        assert!(notice.contains("allow_once|deny|allow_always"), "{notice}");
         assert!(!notice.contains("mcp__mcptools__execute mcp__mcptools__execute"));
     }
 
@@ -554,7 +625,7 @@ mod tests {
 
     fn denied(summary: &str) -> Denied {
         Denied {
-            tool: "\"mcp__mcptools__execute\"".to_string(),
+            tool: "mcp__mcptools__execute".to_string(),
             summary: summary.to_string(),
         }
     }
@@ -563,7 +634,7 @@ mod tests {
     fn a_persons_deny_is_remembered_once() {
         let gate = asking_gate("one");
         assert!(gate.answer_oldest(Choice::Deny).is_some());
-        assert_eq!(gate.take_denied(), [denied("\"one\"")]);
+        assert_eq!(gate.take_denied(), [denied("one")]);
         assert_eq!(gate.take_denied(), []);
     }
 
@@ -572,7 +643,7 @@ mod tests {
         let gate = asking_gate("a\nb");
         let token = gate.lock().permissions[0].shown.request_id.clone();
         assert!(answered(gate.answer_permission(&token, "deny")));
-        assert_eq!(gate.take_denied(), [denied("\"a\\nb\"")]);
+        assert_eq!(gate.take_denied(), [denied("a\\nb")]);
     }
 
     #[test]
@@ -607,6 +678,18 @@ mod tests {
         assert_eq!(choice, Choice::AllowOnce);
         assert_eq!(taken.input, input);
         assert!(gate.take_answer(true).is_none());
+    }
+
+    #[test]
+    fn take_answer_preserves_allow_always_for_acp() {
+        let gate = OutputGate::new();
+        gate.listen(true);
+        gate.pause();
+        let input = serde_json::json!({"command": "ls"});
+        assert!(gate.request_permission(ask("r", input), Classes::default()));
+        assert!(gate.answer_oldest(Choice::AllowAlways).is_some());
+        let (_, choice) = gate.take_answer(false).unwrap();
+        assert_eq!(choice, Choice::AllowAlways);
     }
 
     #[test]
@@ -768,8 +851,28 @@ mod tests {
         gate.pause();
         assert!(gate.request_permission(ask("r", serde_json::json!({"allowWrites":true})), WRITES));
         let notice = gate.lock().held.chunks[0].text.clone();
-        assert!(notice.contains("a always allow writes\n/answer @chat "));
+        assert!(notice.contains("[a] always allow writes"), "{notice}");
+        assert!(notice.contains("/answer @chat "), "{notice}");
         assert!(!notice.contains("allow_once\n"));
+    }
+
+    #[test]
+    fn tty_gate_hides_fallback_for_single_ask_and_shows_for_second() {
+        let gate = OutputGate::new();
+        gate.set_display(true, Arc::new(|card| format!("STYLED:{}", card.plain())));
+        gate.listen(true);
+        gate.pause();
+        assert!(gate.request_permission(ask("r1", serde_json::json!({"allowWrites":true})), WRITES));
+        assert!(gate.request_permission(
+            ask("r2", serde_json::json!({"allowSpend":true})),
+            Classes::default()
+        ));
+        let state = gate.lock();
+        let first = &state.held.chunks[0].text;
+        let second = &state.held.chunks[1].text;
+        assert!(first.contains("STYLED:"), "{first}");
+        assert!(!first.contains("/answer"), "{first}");
+        assert!(second.contains("/answer @chat "), "{second}");
     }
 
     #[test]

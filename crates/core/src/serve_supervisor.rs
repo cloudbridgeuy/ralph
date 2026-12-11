@@ -3,6 +3,8 @@ use crate::chat_thread::{AutoMode, ThreadId, ThreadRef};
 use crate::chat_thread_cmd::ThreadOp;
 use crate::serve_close::{CloseId, Closes, Consent, Offer, SessionRefusal};
 
+use std::collections::BTreeSet;
+
 pub const SHUTTING_DOWN: &str = "ralph serve is shutting down";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +89,16 @@ impl Supervisor {
 
     pub fn settling(&self) -> bool {
         self.closes.in_flight()
+    }
+
+    pub fn busy_threads(&self) -> BTreeSet<ThreadId> {
+        self.busy
+            .iter()
+            .filter_map(|key| match key {
+                SessionKey::Thread(id) => Some(id.clone()),
+                SessionKey::Main => None,
+            })
+            .collect()
     }
 
     fn drain(&mut self) -> Vec<Effect> {
@@ -275,7 +287,7 @@ fn named(op: &ThreadOp<ThreadId>) -> Option<&ThreadId> {
         | ThreadOp::Revive(name)
         | ThreadOp::Drop(name)
         | ThreadOp::Merge { name, .. } => Some(name),
-        ThreadOp::Ls => None,
+        ThreadOp::Ls { .. } => None,
     }
 }
 
@@ -781,5 +793,22 @@ mod tests {
             sup.step(Input::Closed(SessionKey::Main)),
             vec![Effect::Exit]
         );
+    }
+
+    #[test]
+    fn supervisor_busy_threads_tracks_send_and_turn_done() {
+        let (mut sup, _) = Supervisor::start();
+        let key = SessionKey::Thread(side());
+        sup.step(Input::Open(key.clone()));
+        assert!(sup.busy_threads().is_empty());
+        sup.step(Input::Send(SessionKey::Main));
+        assert!(sup.busy_threads().is_empty());
+        sup.step(Input::Send(key.clone()));
+        assert_eq!(
+            sup.busy_threads(),
+            std::collections::BTreeSet::from([side()])
+        );
+        sup.step(Input::TurnDone(key));
+        assert!(sup.busy_threads().is_empty());
     }
 }

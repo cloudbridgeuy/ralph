@@ -21,17 +21,29 @@ pub fn parse_thread_model(model: &str) -> Result<String, String> {
     validate_thread_model(model).map(|()| model.to_string())
 }
 
+fn prefixed_id(model: &str, prefix: &str) -> bool {
+    model
+        .strip_prefix(prefix)
+        .is_some_and(|rest| !rest.is_empty())
+        && !model
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+pub fn is_claude_model(model: &str) -> bool {
+    THREAD_MODEL_ALIASES.contains(&model) || prefixed_id(model, "claude-")
+}
+
+pub fn is_gemini_model(model: &str) -> bool {
+    prefixed_id(model, "gemini-")
+}
+
 pub fn validate_thread_model(model: &str) -> Result<(), String> {
-    let known_id = model
-        .strip_prefix("claude-")
-        .is_some_and(|rest| !rest.is_empty());
-    if THREAD_MODEL_ALIASES.contains(&model)
-        || (known_id && !model.chars().any(char::is_whitespace))
-    {
+    if is_claude_model(model) || is_gemini_model(model) {
         Ok(())
     } else {
         Err(format!(
-            "'{model}' is not a thread model. Use sonnet, opus, haiku or a claude-* model id."
+            "'{model}' is not a thread model. Use sonnet, opus, haiku, a claude-* or a gemini-* model id."
         ))
     }
 }
@@ -86,18 +98,35 @@ mod tests {
     }
 
     #[test]
-    fn thread_models_are_aliases_or_claude_ids() {
-        for ok in ["sonnet", "opus", "haiku", "claude-haiku-4-5", "claude-x"] {
+    fn thread_models_are_aliases_claude_ids_or_gemini_ids() {
+        for ok in [
+            "sonnet",
+            "opus",
+            "haiku",
+            "claude-haiku-4-5",
+            "claude-x",
+            "gemini-4-neon-high",
+            "gemini-4-neon",
+            "gemini-3.8-flash-low",
+        ] {
             assert_eq!(validate_thread_model(ok), Ok(()), "{ok}");
         }
+        assert!(is_claude_model("opus"));
+        assert!(is_claude_model("claude-opus-5"));
+        assert!(!is_claude_model("gemini-4-neon-high"));
+        assert!(is_gemini_model("gemini-4-neon-high"));
+        assert!(!is_gemini_model("opus"));
         for bad in [
             "",
             "gpt-5",
             "Opus",
             "claude-",
             "claude",
+            "gemini-",
+            "gemini",
             "claude-a b",
             "claude-a\tb",
+            "gemini-4 neon",
             " haiku",
         ] {
             let err = validate_thread_model(bad).unwrap_err();

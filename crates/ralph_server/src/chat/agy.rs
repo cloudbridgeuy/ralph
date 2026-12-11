@@ -1,5 +1,6 @@
 use crate::acp_worker::live::{AcpEvent, AcpLive, AcpOpen, AnswerSender, PermissionPolicy};
 use crate::chat::backend::{ChatBackend, ChatLaunch, ChatSession, TurnIo};
+use crate::chat::skills::write_agy_addons;
 use crate::subprocess::{
     Display, Invocation, OutputGate, Pump, SpinnerSubprocessConfig, StreamingSubprocessResult,
     SubprocessError, EXIT_CODE_INTERRUPTED,
@@ -8,11 +9,15 @@ use agent_client_protocol::schema::v1::McpServer;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_backend::{Caps, AGY};
 use ralph_core::chat_memory::AgyNapError;
+use ralph_core::chat_skills::{agy_add_dirs, ChatSkill};
 use ralph_core::chat_tools::ToolPolicy;
 use ralph_core::claude_md::append_claude_md;
 use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::{extract_response_text, VerboseToolsConfig};
-use ralph_core::worker::{agy_notice, AgyEvent, AgyStream, Choice, Classes};
+use ralph_core::worker::{
+    acp_answer_choice, agy_ask_action, agy_notice, AgyAskAction, AgyEvent, AgyMode, AgyStream,
+    Choice, Classes, Grants,
+};
 use serde_json::{json, Value};
 use std::io;
 use std::path::PathBuf;
@@ -24,8 +29,11 @@ const CANCEL_GRACE: Duration = Duration::from_secs(3);
 
 pub struct AgySlot {
     pub cwd: PathBuf,
+    pub files_dir: PathBuf,
+    pub skills: Vec<ChatSkill>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub permission_mode: AgyMode,
     pub servers: Vec<McpServer>,
     pub policy: ToolPolicy,
     pub claude_md: String,
@@ -123,11 +131,18 @@ impl ChatBackend for AgySlot {
         launch: &ChatLaunch,
         io: &TurnIo,
     ) -> Result<Box<dyn ChatSession>, SubprocessError> {
+        let addons = write_agy_addons(&self.files_dir, &self.skills)?;
+        let store_dir = std::path::absolute(launch.store_dir)
+            .unwrap_or_else(|_| launch.store_dir.to_path_buf());
+        let addons = std::path::absolute(&addons).unwrap_or(addons);
+        let add_dirs = agy_add_dirs(&store_dir, &addons, &self.skills);
         let live = AcpLive::open(AcpOpen {
             cwd: &self.cwd,
+            add_dirs,
             servers: self.servers.clone(),
             model: self.model.as_deref(),
             effort: self.effort.as_deref(),
+            mode: self.permission_mode,
             policy: PermissionPolicy::Chat(self.policy.clone()),
         })
         .map_err(|message| SubprocessError::SpawnFailed(io::Error::other(message)))?;
@@ -157,14 +172,24 @@ impl ChatBackend for AgySlot {
     }
 }
 
-fn answer_asks(gate: Option<&OutputGate>, pending: &mut Vec<(String, AnswerSender)>, deny: bool) {
+struct PendingAsk {
+    id: String,
+    missing: Classes,
+    sender: AnswerSender,
+}
+
+fn answer_asks(gate: Option<&OutputGate>, pending: &mut Vec<PendingAsk>, deny: bool) {
     let Some(gate) = gate else { return };
     while let Some((ask, choice)) = gate.take_answer(deny) {
         if let Some(index) = pending
             .iter()
-            .position(|(id, _)| *id == ask.content.request_id)
+            .position(|entry| entry.id == ask.content.request_id)
         {
-            pending.remove(index).1.send(choice).ok();
+            let entry = pending.remove(index);
+            entry
+                .sender
+                .send(acp_answer_choice(choice, entry.missing))
+                .ok();
         }
     }
 }
@@ -179,7 +204,7 @@ impl AgySession {
         let live = self.live.as_mut().ok_or(SubprocessError::Stale)?;
         live.prompt(text).map_err(|_| SubprocessError::Stale)?;
         let gate = self.config.gate.clone();
-        let mut pending: Vec<(String, AnswerSender)> = Vec::new();
+        let mut pending: Vec<PendingAsk> = Vec::new();
         let mut cancel_sent: Option<Instant> = None;
         let mut stream = AgyStream::for_model(live.model());
         loop {
@@ -204,17 +229,33 @@ impl AgySession {
                     }
                 }
                 Some(AcpEvent::Ask(mut ask, sender)) => {
-                    self.asks += 1;
-                    let id = format!("acp-{}", self.asks);
-                    ask.content.request_id.clone_from(&id);
-                    let shown = cancel_sent.is_none()
-                        && gate
-                            .as_deref()
-                            .is_some_and(|gate| gate.request_permission(ask, Classes::default()));
-                    if shown {
-                        pending.push((id, sender));
-                    } else {
-                        sender.send(Choice::Deny).ok();
+                    let grants = gate
+                        .as_deref()
+                        .map_or_else(Grants::default, OutputGate::grants);
+                    match agy_ask_action(grants, &ask, cancel_sent.is_some()) {
+                        AgyAskAction::AllowOnce => {
+                            sender.send(Choice::AllowOnce).ok();
+                        }
+                        AgyAskAction::Deny => {
+                            sender.send(Choice::Deny).ok();
+                        }
+                        AgyAskAction::Prompt(missing) => {
+                            self.asks += 1;
+                            let id = format!("acp-{}", self.asks);
+                            ask.content.request_id.clone_from(&id);
+                            let shown = gate
+                                .as_deref()
+                                .is_some_and(|gate| gate.request_permission(ask, missing));
+                            if shown {
+                                pending.push(PendingAsk {
+                                    id,
+                                    missing,
+                                    sender,
+                                });
+                            } else {
+                                sender.send(Choice::Deny).ok();
+                            }
+                        }
                     }
                 }
                 Some(AcpEvent::Done { stop_reason, usage }) => {
@@ -471,5 +512,51 @@ mod tests {
         assert_eq!(cancel_step(true, None), CancelStep::Send);
         assert_eq!(cancel_step(true, Some(Duration::ZERO)), CancelStep::Wait);
         assert_eq!(cancel_step(true, Some(CANCEL_GRACE)), CancelStep::Kill);
+    }
+
+    #[test]
+    fn answer_asks_forwards_allow_always_for_plain_tools_and_allow_once_for_mcptools() {
+        use futures::channel::oneshot;
+        use ralph_core::worker::{BlockedContent, ClaudePermission};
+        let gate = OutputGate::new();
+        gate.listen(true);
+        gate.pause();
+        let make_ask = |id: &str, tool: &str| ClaudePermission {
+            content: BlockedContent {
+                request_id: id.into(),
+                tool: tool.into(),
+                summary: tool.into(),
+                options: Vec::new(),
+                pending: Vec::new(),
+            },
+            input: json!({}),
+        };
+        let writes = Classes {
+            writes: true,
+            spend: false,
+        };
+        assert!(gate.request_permission(make_ask("acp-1", "run_command"), Classes::default()));
+        assert!(gate.request_permission(make_ask("acp-2", "mcp_mcptools_execute"), writes));
+        let (tx1, mut rx1) = oneshot::channel();
+        let (tx2, mut rx2) = oneshot::channel();
+        let mut pending = vec![
+            PendingAsk {
+                id: "acp-1".into(),
+                missing: Classes::default(),
+                sender: tx1,
+            },
+            PendingAsk {
+                id: "acp-2".into(),
+                missing: writes,
+                sender: tx2,
+            },
+        ];
+        assert!(gate.answer_oldest(Choice::AllowAlways).is_some());
+        assert!(gate.answer_oldest(Choice::AllowAlways).is_some());
+        answer_asks(Some(&gate), &mut pending, false);
+        assert!(pending.is_empty());
+        assert_eq!(rx1.try_recv().unwrap(), Some(Choice::AllowAlways));
+        assert_eq!(rx2.try_recv().unwrap(), Some(Choice::AllowOnce));
+        assert!(gate.grants().writes);
     }
 }

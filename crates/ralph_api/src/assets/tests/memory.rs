@@ -139,10 +139,10 @@ fn split_is_two_columns_and_stacks_at_760() {
 }
 
 #[test]
-fn focus_visible_covers_rows_tabs_and_crumbs() {
+fn focus_visible_covers_rows_rail_and_crumbs() {
     let css = memory_css();
     for selector in [
-        ".tabs a:focus-visible",
+        ".thread-rail :focus-visible",
         ".crumbs a:focus-visible",
         "r-tree li > button:focus-visible",
     ] {
@@ -154,14 +154,28 @@ fn focus_visible_covers_rows_tabs_and_crumbs() {
 }
 
 #[test]
-fn tabs_mark_the_current_thread_with_the_accent_bar() {
+fn rail_stacks_and_content_split_uses_available_width() {
     let css = memory_css();
-    let current = ".tabs a[aria-current=\"page\"]";
-    assert_declares(&css, current, "border-bottom-color: var(--r-accent);");
+    assert_declares(
+        &css,
+        ".memory-layout",
+        "grid-template-columns: 22ch minmax(0, 1fr);",
+    );
+    assert_declares(&css, ".memory-content", "container: memory / inline-size;");
+    assert_declares(&css, ".thread-rail", "overflow-y: auto;");
+    let viewport = css.split_once("@media (max-width: 760px) {").unwrap().1;
+    assert!(viewport.contains(".memory-layout {\n    grid-template-columns: 1fr;"));
+    assert!(viewport.contains(".thread-rail {\n    max-block-size: 30vh;"));
+    let container = css
+        .split_once("@container memory (max-width: 760px) {")
+        .unwrap()
+        .1;
+    assert!(container.contains(".split {\n    grid-template-columns: 1fr;"));
+    assert!(container.contains("border-inline-start: 0;"));
+    let current = r#".thread-rail a[aria-current="page"]"#;
+    assert_declares(&css, current, "border-inline-start-color: var(--r-accent);");
     assert_declares(&css, current, "color: var(--r-ink-strong);");
-    assert_declares(&css, ".tabs a", "border-bottom: 2px solid transparent;");
-    assert_declares(&css, ".tabs", "overflow-x: auto;");
-    assert_declares(&css, ".tabs", "white-space: nowrap;");
+    assert!(!css.contains(".tabs"));
 }
 
 const ROW_BAR: &str = "box-shadow: inset 2px 0 0 var(--r-accent);";

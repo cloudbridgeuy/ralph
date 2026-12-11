@@ -21,6 +21,8 @@ pub(crate) const APP_CSS: &str = concat!(
 
 const APP_JS: &str = concat!(
     include_str!("../assets/threads.js"),
+    include_str!("../assets/memory-tree.js"),
+    include_str!("../assets/memory.js"),
     include_str!("../assets/app.js"),
 );
 

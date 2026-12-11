@@ -198,7 +198,10 @@ fn refusal_keeps_the_connection_open() {
         text: "hi".into(),
     };
     assert!(!closes_on_error(&send));
-    assert!(!closes_on_error(&Action::Thread(ThreadOp::Ls, Consent::No)));
+    assert!(!closes_on_error(&Action::Thread(
+        ThreadOp::Ls { merged: false },
+        Consent::No
+    )));
     assert!(closes_on_error(&Action::Hello(1)));
     assert!(closes_on_error(&Action::Refuse("bad".into())));
 }
@@ -354,4 +357,32 @@ fn a_watch_that_ends_in_an_error_keeps_the_connection() {
     let line = serde_json::json!({"v": VERSION, "id": 1, "body": body}).to_string();
     let frame = decode_frame::<ClientMsg>(&line).map(|frame| frame.body);
     assert!(!closes_on_error(&classify(true, frame)));
+}
+
+#[test]
+fn thread_live_classifies_non_closing_and_reports_busy_and_attached() {
+    let action = classify(true, Ok(ClientMsg::ThreadLive));
+    assert_eq!(action, Action::ThreadLive);
+    assert!(!closes_on_error(&action));
+
+    let root = tempfile::tempdir().unwrap();
+    let (mut sup, _) = Supervisor::start();
+    let t1 = side();
+    sup.step(Input::Open(SessionKey::Thread(t1.clone())));
+    sup.step(Input::Send(SessionKey::Thread(t1.clone())));
+    let host = Host::over(root.path().to_path_buf(), sup);
+    let buf: Writer = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let c1 = host.clients.greet(&buf, 1, &hello_reply(VERSION)).unwrap();
+    let c2 = host.clients.greet(&buf, 1, &hello_reply(VERSION)).unwrap();
+    host.clients.set_session(c1, SessionKey::Thread(t1.clone()));
+    host.clients.set_session(c2, SessionKey::Thread(t1.clone()));
+    assert!(matches!(
+        thread_live_reply(&host),
+        ServerMsg::ThreadLive { busy, attached, .. } if busy == [t1.clone()] && attached == [t1.clone()]
+    ));
+    host.clients.clear_session(&SessionKey::Thread(t1.clone()));
+    assert!(matches!(
+        thread_live_reply(&host),
+        ServerMsg::ThreadLive { busy, attached, .. } if busy == [t1] && attached.is_empty()
+    ));
 }

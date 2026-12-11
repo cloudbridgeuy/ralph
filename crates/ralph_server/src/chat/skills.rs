@@ -1,9 +1,13 @@
 use crate::chat::socket::serve::SocketHandle;
 use crate::private_file::write_private;
 use crate::warn::warn;
-use ralph_core::chat::{build_mcp_args, mcp_config, ImportedServers};
-use ralph_core::chat_skills::{plan_links, plugin_manifest, ChatSkill};
-use ralph_core::chat_socket::{mcp_config_path, recovery_plan, skill_plugin_dir, RuntimeFacts};
+use ralph_core::chat::{build_mcp_args, mcp_config, ImportedServers, SUBAGENTS};
+use ralph_core::chat_skills::{
+    plan_links, plugin_manifest, render_agy_skill, render_agy_subagent, ChatSkill,
+};
+use ralph_core::chat_socket::{
+    agy_addons_dir, mcp_config_path, recovery_plan, skill_plugin_dir, RuntimeFacts,
+};
 use ralph_core::claude_leftovers::claude_json;
 use std::fs::{self, DirBuilder};
 use std::io;
@@ -169,6 +173,36 @@ pub fn write_skill_plugin(files_dir: &Path, skills: &[ChatSkill]) -> io::Result<
     Ok(Some(plugin))
 }
 
+pub fn write_agy_addons(files_dir: &Path, skills: &[ChatSkill]) -> io::Result<PathBuf> {
+    let addons = agy_addons_dir(files_dir);
+    let agents_root = addons.join(".agents");
+    let agents_dir = agents_root.join("agents");
+    ensure_private_dir(files_dir)?;
+    ensure_private_dir(&addons)?;
+    ensure_private_dir(&agents_root)?;
+    ensure_private_dir(&agents_dir)?;
+    for agent in &SUBAGENTS {
+        write_private(
+            agents_dir.join(format!("{}.md", agent.name)),
+            render_agy_subagent(agent).as_bytes(),
+        )?;
+    }
+    let staged: Vec<(&str, String)> = skills
+        .iter()
+        .filter_map(|skill| render_agy_skill(skill).map(|text| (skill.name.as_str(), text)))
+        .collect();
+    if !staged.is_empty() {
+        let skills_dir = agents_root.join("skills");
+        ensure_private_dir(&skills_dir)?;
+        for (name, text) in staged {
+            let dir = skills_dir.join(name);
+            ensure_private_dir(&dir)?;
+            write_private(dir.join("SKILL.md"), text.as_bytes())?;
+        }
+    }
+    Ok(addons)
+}
+
 pub fn read_claude_config(config_dir: Option<&Path>) -> serde_json::Value {
     let Some(path) = dirs::home_dir().map(|home| claude_json(config_dir, &home)) else {
         return serde_json::json!({});
@@ -269,5 +303,50 @@ mod tests {
             fs::read(&files.mcp_config_file).unwrap(),
             br#"{"mcpServers":{}}"#
         );
+    }
+
+    #[test]
+    fn agy_addons_stage_subagents_and_skills_with_private_modes() {
+        let root = tempfile::tempdir().unwrap();
+        let files_dir = root.path().join("chat-42");
+        let skills = vec![
+            ChatSkill {
+                name: "demo".to_string(),
+                dir: root.path().join("demo-skill"),
+                skill_md: "---\nname: demo\ndescription: Demo skill\n---\nRun it.\n".to_string(),
+            },
+            ChatSkill {
+                name: "manual".to_string(),
+                dir: root.path().join("manual-skill"),
+                skill_md:
+                    "---\nname: manual\ndescription: Manual only\ndisable-model-invocation: true\n---\nBody\n"
+                        .to_string(),
+            },
+        ];
+        let addons = write_agy_addons(&files_dir, &skills).unwrap();
+        assert_eq!(addons, files_dir.join("agy"));
+        assert_eq!(
+            fs::metadata(&addons).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        for name in ["evidence-collector", "implementer", "reviser"] {
+            let agent = addons.join(format!(".agents/agents/{name}.md"));
+            assert!(agent.is_file(), "missing {name}");
+            assert_eq!(
+                fs::metadata(&agent).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let demo = addons.join(".agents/skills/demo/SKILL.md");
+        assert!(demo.is_file());
+        assert_eq!(
+            fs::metadata(&demo).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let text = fs::read_to_string(&demo).unwrap();
+        assert!(text.contains("Base directory for this skill:"));
+        assert!(!addons.join(".agents/skills/manual").exists());
+        // Rewriting over an existing addons directory succeeds idempotently.
+        assert_eq!(write_agy_addons(&files_dir, &skills).unwrap(), addons);
     }
 }

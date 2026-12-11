@@ -18,11 +18,34 @@ const DEFAULT_PAGER_ARG: &str = "-r";
 const NO_PAGER: &str = "none";
 const CTRL_C: u8 = 0x03;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    Default,
+    Inline,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ViewArgs {
-    File(String),
-    Inline(String),
-    Usage,
+pub struct ViewPath(String);
+
+impl ViewPath {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewRequest {
+    pub path: ViewPath,
+    pub mode: ViewMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewUsage;
+
+impl std::fmt::Display for ViewUsage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(VIEW_USAGE)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,17 +55,60 @@ pub enum FileKind {
     File { bytes: u64 },
 }
 
-fn after_inline_flag(args: &str) -> Option<&str> {
-    let rest = args.strip_prefix(INLINE_FLAG)?;
-    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim_start())
+struct RawArgs<'a>(&'a str);
+
+impl<'a> RawArgs<'a> {
+    fn new(raw: &'a str) -> Self {
+        Self(raw.trim())
+    }
+
+    fn take_leading_inline(&mut self) -> bool {
+        let Some(rest) = self.0.strip_prefix(INLINE_FLAG) else {
+            return false;
+        };
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            self.0 = rest.trim_start();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn take_trailing_inline(&mut self) -> bool {
+        let Some(rest) = self.0.strip_suffix(INLINE_FLAG) else {
+            return false;
+        };
+        if rest.is_empty() || rest.ends_with(char::is_whitespace) {
+            self.0 = rest.trim_end();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn into_path(self) -> Result<ViewPath, ViewUsage> {
+        if self.0.is_empty() {
+            Err(ViewUsage)
+        } else {
+            Ok(ViewPath(self.0.to_string()))
+        }
+    }
 }
 
-pub fn parse_view_args(args: &str) -> ViewArgs {
-    let args = args.trim();
-    match (after_inline_flag(args), args) {
-        (Some(""), _) | (None, "") => ViewArgs::Usage,
-        (Some(path), _) => ViewArgs::Inline(path.to_string()),
-        (None, path) => ViewArgs::File(path.to_string()),
+impl ViewRequest {
+    pub fn parse(raw: &str) -> Result<Self, ViewUsage> {
+        let mut args = RawArgs::new(raw);
+        let leading = args.take_leading_inline();
+        let trailing = args.take_trailing_inline();
+        let mode = if leading || trailing {
+            ViewMode::Inline
+        } else {
+            ViewMode::Default
+        };
+        Ok(Self {
+            path: args.into_path()?,
+            mode,
+        })
     }
 }
 

@@ -1,3 +1,5 @@
+use crate::chat::Subagent;
+use crate::worker::ATTACHMENTS_DIR;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -54,27 +56,109 @@ pub fn plan_links(dirs: &[PathBuf]) -> SkillLinks {
     SkillLinks { links, dropped }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatSkill {
     pub name: String,
     pub dir: PathBuf,
     pub skill_md: String,
 }
 
-fn strip_frontmatter(skill_md: &str) -> &str {
-    let Some(rest) = skill_md
+fn split_frontmatter(skill_md: &str) -> Option<(&str, &str)> {
+    let rest = skill_md
         .strip_prefix("---\n")
-        .or_else(|| skill_md.strip_prefix("---\r\n"))
-    else {
-        return skill_md;
-    };
+        .or_else(|| skill_md.strip_prefix("---\r\n"))?;
     let mut offset = 0;
     for line in rest.split_inclusive('\n') {
-        offset += line.len();
+        let end = offset + line.len();
         if line.trim_end() == "---" {
-            return &rest[offset..];
+            let frontmatter = rest[..offset].trim_end_matches(['\r', '\n']);
+            return Some((frontmatter, &rest[end..]));
+        }
+        offset = end;
+    }
+    None
+}
+
+fn strip_frontmatter(skill_md: &str) -> &str {
+    split_frontmatter(skill_md).map_or(skill_md, |(_, body)| body)
+}
+
+fn frontmatter_field<'a>(frontmatter: &'a str, key: &str) -> Option<&'a str> {
+    frontmatter.lines().find_map(|line| {
+        if line.starts_with(char::is_whitespace) {
+            return None;
+        }
+        line.strip_prefix(key)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .map(str::trim)
+    })
+}
+
+fn yaml_string(value: &str) -> String {
+    Value::String(value.to_string()).to_string()
+}
+
+pub fn render_agy_subagent(agent: &Subagent) -> String {
+    format!(
+        "---\nname: {}\ndescription: {}\nmodel: {}\nsubagent: true\nmainAgent: false\n---\n\n{}\n",
+        yaml_string(agent.name),
+        yaml_string(agent.description),
+        agent.agy_model,
+        agent.prompt
+    )
+}
+
+pub fn render_agy_skill(skill: &ChatSkill) -> Option<String> {
+    let (frontmatter, body) = match split_frontmatter(&skill.skill_md) {
+        Some((fm, body)) => {
+            if frontmatter_field(fm, "disable-model-invocation")
+                .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+            {
+                return None;
+            }
+            let mut lines: Vec<String> = fm
+                .lines()
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect();
+            if frontmatter_field(fm, "name").is_none() {
+                lines.push(format!("name: {}", yaml_string(&skill.name)));
+            }
+            if frontmatter_field(fm, "description").is_none() {
+                lines.push(format!(
+                    "description: {}",
+                    yaml_string(&format!("Skill {}", skill.name))
+                ));
+            }
+            (lines.join("\n"), body)
+        }
+        None => (
+            format!(
+                "name: {}\ndescription: {}",
+                yaml_string(&skill.name),
+                yaml_string(&format!("Skill {}", skill.name))
+            ),
+            skill.skill_md.as_str(),
+        ),
+    };
+    let body = body.trim_start_matches(['\r', '\n']);
+    Some(format!(
+        "---\n{frontmatter}\n---\n\nBase directory for this skill: {}\n\n{body}",
+        skill.dir.display()
+    ))
+}
+
+pub fn agy_add_dirs(store_dir: &Path, addons_dir: &Path, skills: &[ChatSkill]) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for dir in [store_dir.join(ATTACHMENTS_DIR), addons_dir.to_path_buf()]
+        .into_iter()
+        .chain(skills.iter().map(|skill| skill.dir.clone()))
+    {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
         }
     }
-    skill_md
+    dirs
 }
 
 pub fn expand_slash_command<'a>(message: &'a str, skills: &[ChatSkill]) -> Cow<'a, str> {
@@ -224,5 +308,69 @@ mod tests {
     fn plugin_args_point_at_dir() {
         assert_eq!(build_plugin_args(Path::new("/p")), ["--plugin-dir", "/p"]);
         assert_eq!(plugin_manifest()["name"], "ralph");
+    }
+
+    #[test]
+    fn render_agy_subagent_quotes_description_and_maps_model_tiers() {
+        let rendered: Vec<String> = crate::chat::SUBAGENTS
+            .iter()
+            .map(render_agy_subagent)
+            .collect();
+        assert!(rendered[0].contains("name: \"evidence-collector\"\n"));
+        assert!(rendered[0].contains("model: flash_lite\n"));
+        assert!(rendered[0].contains("subagent: true\nmainAgent: false\n"));
+        assert!(rendered[0].contains("description: \"Collects bounded, read-only evidence:"));
+        assert!(rendered[1].contains("model: flash\n"));
+        assert!(rendered[2].contains("model: pro\n"));
+    }
+
+    #[test]
+    fn render_agy_skill_keeps_frontmatter_and_adds_base_directory() {
+        let rendered =
+            render_agy_skill(&skill("---\nname: show-me\ndescription: Demo\n---\nBody\n")[0])
+                .unwrap();
+        assert_eq!(
+            rendered,
+            "---\nname: show-me\ndescription: Demo\n---\n\nBase directory for this skill: /s/show-me\n\nBody\n"
+        );
+    }
+
+    #[test]
+    fn render_agy_skill_fills_missing_frontmatter_fields_and_skips_disabled() {
+        let no_fm = render_agy_skill(&skill("Body")[0]).unwrap();
+        assert!(no_fm.starts_with("---\nname: \"show-me\"\ndescription: \"Skill show-me\"\n---"));
+        assert!(no_fm.ends_with("Base directory for this skill: /s/show-me\n\nBody"));
+
+        let missing_name =
+            render_agy_skill(&skill("---\ndescription: Only desc\n---\nBody")[0]).unwrap();
+        assert!(missing_name.contains("description: Only desc\n"));
+        assert!(missing_name.contains("name: \"show-me\"\n"));
+
+        let disabled = render_agy_skill(
+            &skill(
+                "---\nname: show-me\ndescription: Demo\ndisable-model-invocation: true\n---\nBody",
+            )[0],
+        );
+        assert_eq!(disabled, None);
+    }
+
+    #[test]
+    fn agy_add_dirs_lists_attachments_addons_and_deduped_skills() {
+        let skills = vec![
+            ChatSkill {
+                name: "one".to_string(),
+                dir: PathBuf::from("/skills/one"),
+                skill_md: String::new(),
+            },
+            ChatSkill {
+                name: "dup".to_string(),
+                dir: PathBuf::from("/s/attachments"),
+                skill_md: String::new(),
+            },
+        ];
+        assert_eq!(
+            agy_add_dirs(Path::new("/s"), Path::new("/s/chat-1/agy"), &skills),
+            paths(&["/s/attachments", "/s/chat-1/agy", "/skills/one"])
+        );
     }
 }

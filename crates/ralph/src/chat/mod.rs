@@ -168,7 +168,7 @@ fn resume_target(
 ) -> ResumeTarget {
     match thread {
         Some(name) => ResumeTarget::Thread { name, model, flags },
-        None => ResumeTarget::Main(flags),
+        None => ResumeTarget::Main { model, flags },
     }
 }
 
@@ -230,7 +230,6 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
     }
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
-    let flags = config::flag_settings(&args);
     let (store_dir, resolved_thread) =
         open_chat_dir(args.store.clone(), args.thread.as_ref(), args.new_thread)?;
     std::fs::create_dir_all(&store_dir)?;
@@ -249,6 +248,7 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
         args.recent_history_tokens,
     )?;
     let config = &settings.loaded.config;
+    let flags = config::flag_settings(&args, config.chat.harness_kind());
     let tuning = &settings.tuning;
     let cwd = settings.cwd.clone();
     let wrap_cap = resolve_wrap_width(

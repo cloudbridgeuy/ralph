@@ -162,7 +162,7 @@ Topics: /help <command>, keys, cells, status, images, config [<section>]
 
 ### `/thread`
 
-- `/thread ls`: list the threads with their fork point, message count, running workers and unread reports, like ralph thread ls; works in main's chat and in a thread's chat; takes no other arguments; starts no turn
+- `/thread ls [--merged]`: list active threads (open, parked, and closed awaiting a merge answer; merged threads omitted) with live state (busy, attached, open, parked), current thread *, last message age, fork point, message count, running workers and unread reports, like ralph thread ls; --merged lists the merged threads instead; works in main's chat and in a thread's chat; starts no turn
 - `/thread open <name> [--new] [--auto-merge|--auto-drop] [--model <m>]`: open thread <name> in a new Rex block next to this chat, on this chat's store; --new creates a new thread even if an open thread already has that name; from a thread's chat it forks a sibling from main; refused when the thread is merged, parked or already open (use /thread switch <name> to move this chat instead); outside Rex it prints the command to run instead; --auto-merge or --auto-drop (one at most) stores the choice on the thread; --model <m> (sonnet, opus, haiku or claude-*) sets the model its chat runs on, kept for later opens; when its chat is closed, main asks to merge or drop it; with no model call; while a turn runs it runs at once
 - `/thread switch <name>`: switch this chat to thread <name> in the same terminal: the chat quits and ralph chat starts again on the thread; an unknown name creates the thread; refused when the thread is merged, parked or open elsewhere, or while workers or watches run; scheduled tasks stay saved and do not fire while you are away; while a turn runs it is checked at once, then waits in the queue
 - `/thread main`: switch this chat to main in the same terminal; takes no other arguments; refused in main and under the same limits as /thread switch
@@ -180,7 +180,7 @@ Topics: /help <command>, keys, cells, status, images, config [<section>]
 
 ### `/view`
 
-- `/view [--inline] <file.md>`: print a local markdown file with the chat renderer; [chat] view = "rex-pane" or "rex-float" opens it in a new Rex block or a floating Rex panel instead, and a leading --inline prints it here whatever that is set to; relative image paths resolve from the file's directory and draw inline where the terminal shows images; mermaid blocks draw as pictures where the terminal shows images and the text stays readable, else as text diagrams; refuses a missing file, a directory, a file that is not .md or .markdown, and a file over 2 MB; Tab completes the path from directories and .md or .markdown files; starts no turn
+- `/view [--inline] <file.md>`: print a local markdown file with the chat renderer; [chat] view = "rex-pane" or "rex-float" opens it in a new Rex block or a floating Rex panel instead, and --inline (before or after the path) prints it here whatever that is set to; relative image paths resolve from the file's directory and draw inline where the terminal shows images; mermaid blocks draw as pictures where the terminal shows images and the text stays readable, else as text diagrams; refuses a missing file, a directory, a file that is not .md or .markdown, and a file over 2 MB; Tab completes the path from directories and .md or .markdown files; starts no turn
 
 ### `/rerender`
 

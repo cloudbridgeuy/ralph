@@ -156,7 +156,7 @@ Served:
 - `/send-it ...`: one `send_it` frame, see [/send-it](../context/ralph-serve.md#send-it). A question is answered at the prompt. Ctrl-C during a run cancels it.
 
 - Commands, each one `command` frame that `serve` parses and runs for the attached session, with the output and the memory row of the local chat:
-  - `/thread ls`
+  - `/thread ls [--merged]` (shows live `busy`, `attached`, `open` state, `*` on the caller's thread, and `LAST`)
   - `/stage add`, `/stage done`, `/stage edit`
   - `/inbox list`, `/inbox peek <n>`, `/inbox drop <n>`
   - `/watch` and `/schedule`, with all their forms
@@ -175,7 +175,7 @@ Type during a turn: as in the local chat ([queued messages](ralph-chat.md#queued
 
 - Lines join with a blank line into one turn. A line that starts with `/`, `@` or `!` runs alone, in typed order.
 - Ctrl-C, a failed turn, a lost connection, a busy session or a change of the attached session sends nothing: the lines return to the prompt. A queued line is never sent again by itself.
-- `/help`, `/answer` and the read-only `command` lines above run at once on a second connection: `/workers`, `/inbox list`, `/inbox peek`, `/read`, `/zoom`, `/recall`, `/search`, the `/watch` and `/schedule` lists, `/config`, `/thread ls`. Other commands wait for the turn.
+- `/help`, `/answer` and the read-only `command` lines above run at once on a second connection: `/workers`, `/inbox list`, `/inbox peek`, `/read`, `/zoom`, `/recall`, `/search`, the `/watch` and `/schedule` lists, `/config`, `/thread ls [--merged]`. Other commands wait for the turn.
 - A question such as `Allow?` that comes while you type a line waits: a notice says so, and the question shows when you leave the line. Enter or Ctrl-Q queues the line first. Ctrl-C on an empty line cancels the turn and the question is not asked. Text typed in the line never answers a question: a `y` in the queue is text. A command entered while a question waits is queued.
 - The same is true for `Allow?` in a watched turn, such as after a reconnect, and for the question of `/thread drop`, `merge` or `close`: what you typed before the question opens as a line, and the question shows when you leave it. Ctrl-C on the empty line stops watching (or cancels the client's own turn), or leaves the `/thread` question unasked. Lines entered before a watched question return to the prompt unsent.
 - The same is true for a question in a hold or a `/send-it` run, and before `/send-it edit` opens the editor. Ctrl-C on the empty line cancels the hold's turn or the run, or leaves the editor closed. These lines return to the prompt unsent when the hold, the run or the edit ends.

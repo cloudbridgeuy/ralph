@@ -254,7 +254,7 @@ fn thread_request(route: &Route, consent: Consent) -> Option<Result<ThreadCmd, S
             Err(usage) => Some(Err(usage.clone())),
         },
         Route::ThreadOp { op, .. } => match op {
-            Ok(ThreadOp::Ls) => None,
+            Ok(ThreadOp::Ls { .. }) => None,
             Ok(ThreadOp::Open(opts)) => cmd(ThreadCmd::Open {
                 name: opts.name.clone(),
                 new: opts.new,
@@ -694,7 +694,7 @@ impl RemoteSession {
         }
     }
 
-    fn answer(&self, args: AnswerArgs) -> Result<Option<String>, Box<dyn Error>> {
+    pub(super) fn answer(&self, args: AnswerArgs) -> Result<Option<String>, Box<dyn Error>> {
         let thread = self.attached.borrow().clone();
         let Some(reply) = self.ask(&ClientMsg::Answer {
             thread,
@@ -989,7 +989,7 @@ mod idle;
 mod inbox;
 mod local;
 mod one_key;
-mod permission;
+pub(super) mod permission;
 mod prompt;
 mod redial;
 mod stage;

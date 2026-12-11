@@ -22,7 +22,10 @@ const ENV_KEYS: [(&str, &str); 9] = [
     ("theme.no_background", RALPH_NO_BACKGROUND_ENV),
 ];
 
-const EXTRA_OVERRIDES: [(&str, &str); 1] = [("theme.assistant.code", RALPH_THEME_ENV)];
+const EXTRA_OVERRIDES: [(&str, &str); 2] = [
+    ("theme.assistant.code", RALPH_THEME_ENV),
+    ("chat.agy.permission_mode", CHAT_PERMISSION_MODE_ENV),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -120,6 +123,19 @@ mod tests {
         let overrides = [env(RALPH_THEME_ENV, "Y", Some("theme.name"))];
         assert_eq!(
             winning_override(&overrides, "theme.assistant.code"),
+            overrides.first()
+        );
+    }
+
+    #[test]
+    fn chat_permission_mode_env_also_wins_chat_agy_permission_mode() {
+        let overrides = [env(
+            CHAT_PERMISSION_MODE_ENV,
+            "plan",
+            Some("chat.claude.permission_mode"),
+        )];
+        assert_eq!(
+            winning_override(&overrides, "chat.agy.permission_mode"),
             overrides.first()
         );
     }

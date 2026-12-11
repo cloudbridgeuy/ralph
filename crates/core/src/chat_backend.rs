@@ -42,7 +42,7 @@ pub enum MemorySlot {
 }
 
 pub fn harness_model(harness: MemoryHarness, model: &str) -> Option<&str> {
-    let claude_name = crate::chat_thread_model::validate_thread_model(model).is_ok();
+    let claude_name = crate::chat_thread_model::is_claude_model(model);
     (harness == MemoryHarness::Claude || !claude_name).then_some(model)
 }
 

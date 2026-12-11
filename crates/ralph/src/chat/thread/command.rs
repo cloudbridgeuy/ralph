@@ -1,6 +1,7 @@
 use super::{
-    default_listing, drop_thread, graph, label_in, merge_thread, park_thread, pull_thread,
-    revive_thread, rows, thread_dir, thread_workers, view_thread,
+    default_listing, drop_thread, graph, label_in, merge_thread, park_thread, probe_live,
+    pull_thread, revive_thread, rows, serve_live_for, thread_dir, thread_workers, view_thread,
+    ListProbe,
 };
 use crate::chat::prompt::screen_columns;
 use crate::chat::thread_cmd::{merge_line, record_cli_merge};
@@ -16,10 +17,19 @@ use ralph_core::chat_thread_cmd::{parked_message, revived_message, view_posted_m
 pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
     let main = crate::chat::store_dir(args.store)?;
     match args.command {
-        ThreadCommand::Ls => {
-            let rows = rows(&main, &|name| live_ids(&thread_workers(&main, name)).len())?;
-            let empty = empty_list_message(&main);
-            println!("{}", default_listing(&rows, screen_columns(), &empty));
+        ThreadCommand::Ls { merged } => {
+            let served = serve_live_for(&main);
+            let probe = ListProbe {
+                workers: &|name| live_ids(&thread_workers(&main, name)).len(),
+                live: &|name| probe_live(&main, served.as_ref(), name),
+                current: None,
+            };
+            let rows = rows(&main, &probe)?;
+            let empty = empty_list_message(&main, merged);
+            println!(
+                "{}",
+                default_listing(&rows, screen_columns(), &empty, merged)
+            );
         }
         ThreadCommand::Drop { name } => {
             let id = ralph_server::chat::thread::find(

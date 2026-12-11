@@ -7,9 +7,10 @@ use agent_client_protocol::schema::v1::{
 use agent_client_protocol::{Agent, ConnectionTo, UntypedMessage};
 use futures::{channel::oneshot, FutureExt};
 use ralph_core::worker::{
-    agy_effort_available, agy_effort_confirmed, agy_model_base, agy_selection, PermissionMode,
-    AUTH_REQUIRED_CODE,
+    agy_effort_available, agy_effort_confirmed, agy_model_base, agy_selection, AgyMode,
+    PermissionMode, AUTH_REQUIRED_CODE,
 };
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -51,38 +52,62 @@ pub(super) fn command(program: &str, mode: PermissionMode) -> Command {
     command
 }
 
-pub(super) fn restore_default(mode: PermissionMode, current: Option<&str>) -> Result<bool, String> {
-    if mode == PermissionMode::Yolo {
-        return Ok(false);
+pub(super) fn command_with_dirs(program: &str, mode: PermissionMode, dirs: &[PathBuf]) -> Command {
+    let mut command = command(program, mode);
+    if program == "agy" {
+        for dir in dirs {
+            command.arg("--add-dir").arg(dir);
+        }
     }
-    current
-        .map(|current| current != "default")
-        .ok_or_else(|| "agy did not report its session mode".to_string())
+    command
+}
+
+pub(super) fn worker_session_mode(mode: PermissionMode) -> Option<AgyMode> {
+    match mode {
+        PermissionMode::Ask => Some(AgyMode::Default),
+        PermissionMode::Yolo => None,
+    }
+}
+
+pub(super) fn mode_to_set(
+    target: Option<AgyMode>,
+    state: Option<&SessionModeState>,
+) -> Result<Option<AgyMode>, String> {
+    let Some(wanted) = target else {
+        return Ok(None);
+    };
+    let state = state.ok_or_else(|| "agy did not report its session mode".to_string())?;
+    if state.current_mode_id.0.as_ref() == wanted.as_str() {
+        return Ok(None);
+    }
+    if !state
+        .available_modes
+        .iter()
+        .any(|item| item.id.0.as_ref() == wanted.as_str())
+    {
+        return Err(format!(
+            "agy did not advertise session mode '{}'",
+            wanted.as_str()
+        ));
+    }
+    Ok(Some(wanted))
 }
 
 pub(super) async fn apply_mode(
     connection: &ConnectionTo<Agent>,
     session: &SessionId,
-    mode: PermissionMode,
+    target: Option<AgyMode>,
     state: Option<&SessionModeState>,
 ) -> Result<(), String> {
-    let current = state.map(|state| state.current_mode_id.0.as_ref());
-    if restore_default(mode, current)? {
-        if !state.is_some_and(|state| {
-            state
-                .available_modes
-                .iter()
-                .any(|item| item.id.0.as_ref() == "default")
-        }) {
-            return Err("agy did not advertise its default session mode".to_string());
-        }
+    if let Some(wanted) = mode_to_set(target, state)? {
         connection
-            .send_request(SetSessionModeRequest::new(session.clone(), "default"))
+            .send_request(SetSessionModeRequest::new(session.clone(), wanted.as_str()))
             .block_task()
             .await
             .map_err(|error| {
                 format!(
-                    "agy could not restore default session mode: {}",
+                    "agy could not set session mode '{}': {}",
+                    wanted.as_str(),
                     error.message
                 )
             })?;
@@ -154,10 +179,6 @@ async fn apply(
     opening: &Opening,
     initial: &serde_json::Value,
 ) -> Result<Selection, String> {
-    let mode = initial
-        .get("modes")
-        .and_then(|value| serde_json::from_value(value.clone()).ok());
-    apply_mode(connection, id, opening.permission_mode, mode.as_ref()).await?;
     let model = agy_selection(opening.model.as_deref(), opening.effort.as_deref(), initial)?;
     let mut state = initial.clone();
     if let Some(ref model) = model {
@@ -222,6 +243,10 @@ async fn apply(
         }
         state = options;
     }
+    let mode = initial
+        .get("modes")
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    apply_mode(connection, id, opening.session_mode, mode.as_ref()).await?;
     selection(initial, &state, model.as_deref())
 }
 
@@ -272,19 +297,18 @@ mod tests {
             yolo.get_args().collect::<Vec<_>>(),
             ["acp", "--dangerously-skip-permissions"]
         );
-    }
-    #[test]
-    fn ask_restores_default_and_rejects_missing_mode() {
-        assert_eq!(
-            restore_default(PermissionMode::Ask, Some("default")),
-            Ok(false)
+        let with_dirs = command_with_dirs(
+            "agy",
+            PermissionMode::Ask,
+            &[PathBuf::from("/s/attachments"), PathBuf::from("/s/agy")],
         );
-        assert_eq!(restore_default(PermissionMode::Ask, Some("auto")), Ok(true));
-        assert!(restore_default(PermissionMode::Ask, None).is_err());
         assert_eq!(
-            restore_default(PermissionMode::Yolo, Some("auto")),
-            Ok(false)
+            with_dirs.get_args().collect::<Vec<_>>(),
+            ["acp", "--add-dir", "/s/attachments", "--add-dir", "/s/agy"]
         );
+        let cursor_dirs =
+            command_with_dirs("agent", PermissionMode::Ask, &[PathBuf::from("/s/agy")]);
+        assert_eq!(cursor_dirs.get_args().collect::<Vec<_>>(), ["acp"]);
     }
 
     #[test]
@@ -302,5 +326,207 @@ mod tests {
         assert!(matches!(receive.try_recv(), Ok(None)));
         observe(&updates, "s1", &update);
         assert!(matches!(receive.try_recv(), Ok(Some(value)) if value == update));
+    }
+
+    #[test]
+    fn mode_to_set_targets_requested_mode_and_rejects_unadvertised() {
+        use ralph_core::worker::AgyMode;
+        assert_eq!(
+            worker_session_mode(PermissionMode::Ask),
+            Some(AgyMode::Default)
+        );
+        assert_eq!(worker_session_mode(PermissionMode::Yolo), None);
+        let state = |current: &str, modes: &[&str]| -> SessionModeState {
+            let available: Vec<_> = modes
+                .iter()
+                .map(|id| serde_json::json!({"id": id, "name": id}))
+                .collect();
+            serde_json::from_value(serde_json::json!({
+                "currentModeId": current,
+                "availableModes": available
+            }))
+            .unwrap()
+        };
+        let default_and_auto = state("default", &["default", "auto"]);
+        let default_only = state("default", &["default"]);
+        assert_eq!(mode_to_set(None, None), Ok(None));
+        assert_eq!(mode_to_set(None, Some(&default_and_auto)), Ok(None));
+        assert!(mode_to_set(Some(AgyMode::Auto), None).is_err());
+        assert_eq!(
+            mode_to_set(Some(AgyMode::Default), Some(&default_and_auto)),
+            Ok(None)
+        );
+        assert_eq!(
+            mode_to_set(Some(AgyMode::Auto), Some(&default_and_auto)),
+            Ok(Some(AgyMode::Auto))
+        );
+        let err = mode_to_set(Some(AgyMode::Auto), Some(&default_only)).unwrap_err();
+        assert!(err.contains("auto"), "{err}");
+    }
+
+    #[test]
+    fn apply_mode_runs_after_model_setup_without_racing_observe() {
+        use agent_client_protocol::{ByteStreams, Client, JsonRpcNotification};
+        use ralph_core::worker::{AgyMode, AGY_AGENT};
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, JsonRpcNotification)]
+        #[serde(transparent)]
+        #[notification(method = "session/update")]
+        struct RawNote(serde_json::Value);
+
+        let (client_sock, server_sock) = UnixStream::pair().unwrap();
+        let client_read = client_sock.try_clone().unwrap();
+        let mut server_write = server_sock.try_clone().unwrap();
+        let calls = Arc::new(Mutex::new(Vec::<(String, Option<String>)>::new()));
+        let recorded = Arc::clone(&calls);
+
+        let server = std::thread::spawn(move || {
+            let mut reader = BufReader::new(server_sock);
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let req: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+                let id = req["id"].clone();
+                let method = req["method"].as_str().unwrap_or_default().to_string();
+                let arg = req["params"]["modeId"]
+                    .as_str()
+                    .or_else(|| req["params"]["modelId"].as_str())
+                    .map(str::to_string);
+                locked(&recorded).push((method.clone(), arg));
+                let send = |w: &mut UnixStream, msg: serde_json::Value| {
+                    writeln!(w, "{msg}").unwrap();
+                    w.flush().unwrap();
+                };
+                match method.as_str() {
+                    "session/new" => send(
+                        &mut server_write,
+                        serde_json::json!({
+                            "jsonrpc": "2.0", "id": id, "result": {
+                                "sessionId": "s1",
+                                "models": {
+                                    "currentModelId": "gemini-4-neon-high",
+                                    "availableModels": [
+                                        {"modelId": "gemini-4-neon-high", "name": "High"},
+                                        {"modelId": "gemini-4-neon-low", "name": "Low"}
+                                    ]
+                                },
+                                "modes": {
+                                    "currentModeId": "default",
+                                    "availableModes": [
+                                        {"id": "default", "name": "Default"},
+                                        {"id": "auto", "name": "Auto"}
+                                    ]
+                                },
+                                "configOptions": [
+                                    {"id": "model", "name": "Model", "type": "select", "currentValue": "gemini-4-neon", "options": [{"value": "gemini-4-neon", "name": "Neon"}]},
+                                    {"id": "thought_level", "name": "Thinking", "type": "select", "currentValue": "high", "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]}
+                                ]
+                            }
+                        }),
+                    ),
+                    "session/set_model" => {
+                        send(
+                            &mut server_write,
+                            serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}}),
+                        );
+                        send(
+                            &mut server_write,
+                            serde_json::json!({
+                                "jsonrpc": "2.0", "method": "session/update",
+                                "params": {
+                                    "sessionId": "s1",
+                                    "update": {
+                                        "sessionUpdate": "config_option_update",
+                                        "configOptions": [
+                                            {"id": "model", "currentValue": "gemini-4-neon"},
+                                            {"id": "thought_level", "currentValue": "low"}
+                                        ]
+                                    }
+                                }
+                            }),
+                        );
+                    }
+                    "session/set_mode" => {
+                        send(
+                            &mut server_write,
+                            serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}}),
+                        );
+                        // Delayed stale notification from set_mode would race if set_mode ran before set_model
+                        send(
+                            &mut server_write,
+                            serde_json::json!({
+                                "jsonrpc": "2.0", "method": "session/update",
+                                "params": {
+                                    "sessionId": "s1",
+                                    "update": {
+                                        "sessionUpdate": "config_option_update",
+                                        "configOptions": [
+                                            {"id": "model", "currentValue": "gemini-4-neon"},
+                                            {"id": "thought_level", "currentValue": "high"}
+                                        ]
+                                    }
+                                }
+                            }),
+                        );
+                        break;
+                    }
+                    _ => send(
+                        &mut server_write,
+                        serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}}),
+                    ),
+                }
+                line.clear();
+            }
+        });
+
+        let updates = Arc::new(Mutex::new(None));
+        let on_update = Arc::clone(&updates);
+        let opening = Opening {
+            agent: AGY_AGENT,
+            launch: super::super::Launch::Fresh,
+            cwd: PathBuf::from("/tmp"),
+            servers: Vec::new(),
+            worker_id: "live".into(),
+            model: Some("gemini-4-neon-low".into()),
+            permission_mode: PermissionMode::Ask,
+            session_mode: Some(AgyMode::Auto),
+            effort: None,
+            updates,
+            inbox: PathBuf::new(),
+            scheduled: false,
+        };
+        let streams = ByteStreams::new(
+            blocking::Unblock::new(client_sock),
+            blocking::Unblock::new(client_read),
+        );
+        let result = futures::executor::block_on(
+            Client
+                .builder()
+                .on_receive_notification(
+                    async move |note: RawNote, _cx| {
+                        let sid = note.0["sessionId"].as_str().unwrap_or_default();
+                        observe(&on_update, sid, &note.0["update"]);
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .connect_with(streams, |conn: ConnectionTo<Agent>| async move {
+                    let (_, selected) = open(&conn, &opening).await.unwrap();
+                    assert_eq!(selected.model, "gemini-4-neon-low");
+                    Ok(())
+                }),
+        );
+        assert!(result.is_ok(), "{result:?}");
+        server.join().unwrap();
+        let methods: Vec<_> = locked(&calls).clone();
+        assert_eq!(
+            methods,
+            vec![
+                ("session/new".into(), None),
+                ("session/set_model".into(), Some("gemini-4-neon-low".into())),
+                ("session/set_mode".into(), Some("auto".into())),
+            ]
+        );
     }
 }

@@ -246,8 +246,8 @@ impl Command {
             ],
             Command::Thread => &[
                 (
-                    "/thread ls",
-                    "list the threads with their fork point, message count, running workers and unread reports, like ralph thread ls; works in main's chat and in a thread's chat; takes no other arguments; starts no turn",
+                    "/thread ls [--merged]",
+                    "list active threads (open, parked, and closed awaiting a merge answer; merged threads omitted) with live state (busy, attached, open, parked), current thread *, last message age, fork point, message count, running workers and unread reports, like ralph thread ls; --merged lists the merged threads instead; works in main's chat and in a thread's chat; starts no turn",
                 ),
                 (
                     "/thread open <name> [--new] [--auto-merge|--auto-drop] [--model <m>]",
@@ -296,7 +296,7 @@ impl Command {
             )],
             Command::View => &[(
                 "/view [--inline] <file.md>",
-                "print a local markdown file with the chat renderer; [chat] view = \"rex-pane\" or \"rex-float\" opens it in a new Rex block or a floating Rex panel instead, and a leading --inline prints it here whatever that is set to; relative image paths resolve from the file's directory and draw inline where the terminal shows images; mermaid blocks draw as pictures where the terminal shows images and the text stays readable, else as text diagrams; refuses a missing file, a directory, a file that is not .md or .markdown, and a file over 2 MB; Tab completes the path from directories and .md or .markdown files; starts no turn",
+                "print a local markdown file with the chat renderer; [chat] view = \"rex-pane\" or \"rex-float\" opens it in a new Rex block or a floating Rex panel instead, and --inline (before or after the path) prints it here whatever that is set to; relative image paths resolve from the file's directory and draw inline where the terminal shows images; mermaid blocks draw as pictures where the terminal shows images and the text stays readable, else as text diagrams; refuses a missing file, a directory, a file that is not .md or .markdown, and a file over 2 MB; Tab completes the path from directories and .md or .markdown files; starts no turn",
             )],
             Command::Rerender => &[(
                 "/rerender [N]",

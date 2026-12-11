@@ -133,7 +133,7 @@ fn table_cells_and_tree_rows_are_24px() {
     assert_declares(&css, "r-table th,\nr-table td", "padding: 2px 1ch;");
     assert_declares(&css, "r-prose th,\nr-prose td", "padding: 2px 1ch;");
     assert_declares(&css, "r-tree li > button,\nr-tree .label", "height: 24px;");
-    let row = rule_body(&css, "r-tree li").unwrap();
+    let row = rule_body(&css, "r-tree li[role=\"treeitem\"]").unwrap();
     assert!(
         row.contains("padding: 0;") && !row.contains("min-height"),
         "{row}"

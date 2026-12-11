@@ -6,7 +6,7 @@ use crate::workers::{canonical_store, running_workers};
 use ralph_core::chat_status::live_ids;
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadMeta, THREADS_DIR};
 use ralph_core::chat_thread_log::{parse_tombstones, Tombstone, DROPPED_FILE};
-use ralph_core::chat_thread_table::{sort_rows, ThreadRow, ThreadState};
+use ralph_core::chat_thread_table::{sort_rows, ThreadLive, ThreadRow, ThreadState};
 use ralph_core::worker::INBOX_DIR;
 use std::collections::BTreeMap;
 use std::fs;
@@ -64,9 +64,11 @@ fn row_of(store: &Path, name: &ThreadId, meta: &ThreadMeta) -> io::Result<Thread
         id: name.to_string(),
         name: meta.label(name).to_string(),
         state: state_of(meta),
+        live: ThreadLive::Idle,
+        current: false,
         base: meta.base,
         created: meta.created.clone(),
-        active: log_mtime(&dir),
+        last: log_mtime(&dir),
         messages: Store::new(dir.clone()).log_len()?,
         workers: live_ids(&running_workers(&canonical_store(dir.clone()))).len(),
         unread: Inbox::new(dir.join(INBOX_DIR)).unread_count()?,

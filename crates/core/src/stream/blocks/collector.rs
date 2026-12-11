@@ -572,6 +572,62 @@ mod tests {
     }
 
     #[test]
+    fn agy_search_mcp_result_renders_hits_not_no_output() {
+        use super::super::memory_view::{result_lines, MemoryCall};
+        use crate::worker::{AgyEvent, AgyStream};
+        use serde_json::json;
+
+        let rows = "#12 · user · 2026-12-01 · prose short story presentation\n\
+                    #34 · assistant · 2026-12-02 · rust types summary";
+        let updates = [
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "s1",
+                "name": "mcp_ralph-chat_search",
+                "rawInput": {"query": "prose \"short story\" presentation rust types"}
+            }),
+            json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "s1",
+                "status": "in_progress",
+                "content": [{"type": "content", "content": {"type": "text", "text": rows}}]
+            }),
+            json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "s1",
+                "status": "completed"
+            }),
+        ];
+        let files = FakeFiles(HashMap::new());
+        let mut stream = AgyStream::default();
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        let mut blocks = Vec::new();
+        for update in &updates {
+            for event in stream.events(&AgyEvent::Update(update)) {
+                blocks.extend(collector.process_event(event, &files));
+            }
+        }
+        let Some(OutputBlock::ToolResult(result)) = blocks.last() else {
+            panic!("expected tool result block: {blocks:?}");
+        };
+        let Some(call) = MemoryCall::from_result_name(&result.tool_name) else {
+            panic!("expected memory call name: {}", result.tool_name);
+        };
+        let ToolResultVariant::Default { content } = &result.variant else {
+            panic!("expected default variant: {:?}", result.variant);
+        };
+        let rendered: Vec<String> = result_lines(&call, result.is_error, content.as_deref(), 80)
+            .iter()
+            .map(|line| line.iter().map(|span| span.text.as_str()).collect())
+            .collect();
+        let joined = rendered.join("\n");
+        assert!(joined.contains("2 hits"), "{joined}");
+        assert!(joined.contains("#12"), "{joined}");
+        assert!(joined.contains("#34"), "{joined}");
+        assert!(!joined.contains("(no output)"), "{joined}");
+    }
+
+    #[test]
     fn markdown_image_line_carries_the_file_bytes() {
         let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
         let files = FakeFiles(HashMap::from([("pic.png", "PNG")]));

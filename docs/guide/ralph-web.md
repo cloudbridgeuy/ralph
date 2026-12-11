@@ -19,7 +19,7 @@
 | Admit | `crates/ralph_api/src/admit.rs` | pure `admit()` and `MAX_HANDLERS`: the cap rule |
 | Server | `crates/ralph_api/src/server.rs` | `bind()`, `serve()` on tiny_http |
 | Assets | `crates/ralph_api/src/assets.rs` | embedded table: `find()` |
-| Asset files | `crates/ralph_api/assets/` | `index.html`, `css/*.css` (including `css/memory.css` and `css/threads.css`), `threads.js`, `app.js`, `fonts/` |
+| Asset files | `crates/ralph_api/assets/` | `index.html`, `css/*.css` (including `css/memory.css` and `css/threads.css`), `threads.js`, `memory-tree.js`, `memory.js`, `app.js`, `fonts/` |
 | Colour lint | `xtask/src/lint/web_colour.rs` | checks the files in `assets/` |
 | Primitives | `crates/ralph_api/src/render/` | pure HTML builders, one file for each primitive, plus `escape.rs` |
 | Markdown | `crates/ralph_api/src/render/{prose,md_event,md_link,code}.rs` | `render_markdown()`: pulldown-cmark events to HTML inside `<r-prose>`; `code.rs` highlights fenced blocks |
@@ -162,9 +162,9 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 
 ## Memory screen
 
-- Routes `#/memory`, `#/threads`, `#/workers`, `#/schedules`, `#/watches` and `#/config`. A hash with any other route is replaced by `#/memory`. All code is in `assets/app.js`: plain script, no framework, no build step. Pure helpers (`parseHash`, `buildHash`, `defaultAfter`, `clampAfter`, `rangeAfter`, `olderAfter`, `newerAfter`, `treeStep`, `leafRootKey`, `pagerScope`, `pagerLabel`, `pagerDirection`, `crumbParts`, `statLine`, `compactAt`, `roleAttrs`, `navTarget`) sit apart from the DOM code. The styles are in `css/memory.css`.
-- Layout: thread tabs, a stat line, and a `.split` with the tree on the left and a detail pane on the right. The split stacks at 760px or narrower.
-- Tabs: one link per thread, `main` first, then the names from `/api/memory/threads`. The current thread has `aria-current="page"`. A parked or merged thread shows a pill.
+- Routes `#/memory`, `#/threads`, `#/workers`, `#/schedules`, `#/watches` and `#/config`. A hash with any other route is replaced by `#/memory`. Rust serves one deferred `/app.js` from four plain scripts. The router starts last. Memory layout and entries live in `memory.js`; tree navigation and rows live in `memory-tree.js`. Pure helpers (`parseHash`, `buildHash`, `defaultAfter`, `clampAfter`, `rangeAfter`, `olderAfter`, `newerAfter`, `treeStep`, `leafRootKey`, `pagerScope`, `pagerLabel`, `pagerDirection`, `crumbParts`, `statLine`, `compactAt`, `roleAttrs`, `navTarget`) sit apart from the DOM code. The styles are in `css/memory.css`.
+- The Threads sidebar sits left of the stat line, summary tree and detail pane. At viewport widths of 760px or less it stacks above the content and scrolls vertically within 30% of the viewport height. The tree and detail also stack whenever their own column is 760px wide or less.
+- The first-level link is `main`. Named threads sit one level below it, in API order within each group. Parked threads have a badge. Merged threads appear under **Merged (N)** and keep their merged badge. The disclosure opens on a merged deep link and is omitted when the count is zero. The current thread has `aria-current="page"`.
 - Stat line: from the root `stats`, for example `45 entries, 2 of 8 blocks summarised, last entry <time>`.
 - State is in the hash: `#/memory?thread=<name>&node=<id>&after=<n>`. Defaults (`main`, no node, no `after`) are left out. `hashchange` draws the screen again, so back and forward work.
 - Selection is the hash `node`. A click on a node in the tree selects it, writes the hash with `replaceState` (no history entry, no redraw) and loads the detail pane. Selecting the selected node does nothing. A hash with `node` opens the tree down to that node and selects it. When that row is not drawn, the nearest visible row is selected instead: the folded block that contains the node, or the entry row of a leaf root (`node=44` selects the row `#44`). The detail pane still shows the hash node.
@@ -194,10 +194,10 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 - Summary and entry text go to `POST /api/render`. The returned `r-prose` HTML goes through `setRendered`, the only `innerHTML` in the scripts. All other text uses `textContent`.
 - Requests use the cookie (`credentials: same-origin`). The script never reads the token.
 - States: loading (`r-spinner` after 200 ms), empty store (`r-empty`), HTTP error (`r-error` with status code, server message as text and a `.btn` Retry button; the retry runs the same load again and moves focus to the new content or the new Retry button), and 404 for an unknown thread or node. A slow detail load is dropped if you select another node first.
-- Keyboard: Tab reaches the tabs, the breadcrumb links, one tree item (roving tabindex), the entry rows and the pager. Up and Down move between visible tree items. Right expands or goes to the first child. Left collapses or goes to the parent. Home and End go to the first and last item. Enter and Space open or close. Focus returns to the same tree item after a redraw. Links, `.btn`, entry rows and tree buttons show a `:focus-visible` outline.
+- Keyboard: Skip to content focuses the memory column. After a keyboard thread switch, focus returns to the current link. Tab reaches the thread links and the merged disclosure (Enter or Space to toggle), the breadcrumb links, one tree item (roving tabindex), the entry rows and the pager. Up and Down move between visible tree items. Right expands or goes to the first child. Left collapses or goes to the parent. Home and End go to the first and last item. Enter and Space open or close. Focus returns to the same tree item after a redraw. Links, `.btn`, entry rows and tree buttons show a `:focus-visible` outline.
 - Not shown: `tags.jsonl`, analytics, `history.jsonl`, paths.
-- Contract tests: `tests/memory_screen_contract.rs` (script served like the other assets, one `innerHTML`, no `eval(`, `style.`, `<img`, only primitive tags) and `src/assets/tests/memory.rs` (`css/memory.css` is the last file in `app.css`, the 1,000 line cap, role tokens only, every class the script uses has a rule).
-- No JavaScript runner exists. The script tests are text checks on the source and on the CSS. No test runs the key handling, the focus moves or `replaceState`. Check those by hand in a browser.
+- Contract tests: `tests/memory_screen_contract.rs` (script served like the other assets, one `innerHTML`, no `eval(`, `style.`, `<img`, only primitive tags) and `src/assets/tests/memory.rs` (`css/memory.css` precedes `css/threads.css` in `app.css`, the 1,000 line cap, role tokens only, every class the script uses has a rule).
+- Run `node --test crates/ralph_api/tests/js/memory-sidebar.test.cjs` from the workspace root for the sidebar grouping and selection cases. This suite runs separately from Cargo. The Rust screen contracts inspect the served JavaScript and CSS.
 
 ## Threads screen
 
@@ -228,13 +228,13 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 - `aria-expanded="false"` hides the child group in CSS. The children stay in the HTML.
 - The button has no default chrome and a `:focus-visible` outline. `/app.js` makes the button toggle the branch.
 - Every label and summary text goes through `escape()`. Long text wraps with `overflow-wrap: anywhere`.
-- The memory screen does not call the Rust renderer. `app.js` builds the same markup, and `tests/memory_screen_contract.rs` reads the `tree_extent` and `tree_pending` goldens and checks that the script builds the same classes (the script has no `pending` text; the Rust renderer keeps its `Pending` pill for the catalogue), SVG and attributes. It also checks the keyboard selectors `li[role=treeitem] > button` and `:scope > ul[role=group]`.
+- The memory screen does not call the Rust renderer. `memory-tree.js` builds the same markup, and `tests/memory_screen_contract.rs` reads the `tree_extent` and `tree_pending` goldens and checks that the script builds the same classes (the script has no `pending` text; the Rust renderer keeps its `Pending` pill for the catalogue), SVG and attributes. It also checks the keyboard selectors `li[role=treeitem] > button` and `:scope > ul[role=group]`.
 - The catalogue shows empty, sparse, dense (4 levels), error, very-long, collapsed, expanded, hostile, pending and focus; the code is in `catalogue/tree.rs`.
 
 ## r-table look
 
 - The header is muted, 12px and does not wrap. `.num` cells align right with tabular digits. A stray number in a text column does not change that column.
-- `.clip` cuts a cell on one line with a CSS ellipsis on the real column width. `app.js` sends the first line of an entry whole and no longer cuts it at a fixed length.
+- `.clip` cuts a cell on one line with a CSS ellipsis on the real column width. the memory screen sends the first line of an entry whole and no longer cuts it at a fixed length.
 - Rows reserve a 2px left bar. Hover fills with `--r-hover` and leaves the text colour alone. `aria-selected="true"` fills with `--r-selected` and shows an accent bar. `.open` shows the accent bar with no fill. The memory screen sets `aria-selected` and `.open` on an entry row that is open.
 - `.stackable` is opt-in and only the entries table has it. At 760px or narrower it hides the header and turns each row into two lines: `#`, role and time, then the text, clipped at two lines.
 

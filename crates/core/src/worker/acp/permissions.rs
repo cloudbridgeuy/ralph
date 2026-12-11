@@ -1,12 +1,50 @@
-use super::REPORT_TOOL;
-use crate::worker::{BlockedContent, PermissionMode, PermissionOption, SERVER_NAME};
+use super::{claude_tool_name, REPORT_TOOL};
+use crate::worker::{
+    encode_summary_detail, extract_summary_detail, mcptools_gate, BlockedContent, Choice, Classes,
+    ClaudePermission, GateCall, Grants, PermissionMode, PermissionOption, SERVER_NAME,
+};
 use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgyAskAction {
+    AllowOnce,
+    Deny,
+    Prompt(Classes),
+}
+
+pub fn agy_ask_action(grants: Grants, ask: &ClaudePermission, cancelled: bool) -> AgyAskAction {
+    if cancelled {
+        return AgyAskAction::Deny;
+    }
+    let mut normalized = ask.clone();
+    normalized.content.tool = claude_tool_name(&ask.content.tool);
+    match mcptools_gate(grants, &normalized) {
+        GateCall::Allow => AgyAskAction::AllowOnce,
+        GateCall::Deny => AgyAskAction::Deny,
+        GateCall::Prompt(missing) => AgyAskAction::Prompt(missing),
+        GateCall::Other => AgyAskAction::Prompt(Classes::default()),
+    }
+}
+
+pub fn acp_answer_choice(choice: Choice, missing: Classes) -> Choice {
+    if choice == Choice::AllowAlways && missing != Classes::default() {
+        Choice::AllowOnce
+    } else {
+        choice
+    }
+}
 
 pub fn permission_content(request: &Value) -> BlockedContent {
     let call = &request["toolCall"];
     let text = |key: &str| call[key].as_str().filter(|text| !text.trim().is_empty());
     let tool = text("name").or_else(|| text("kind")).unwrap_or("tool");
-    let summary = text("title").unwrap_or("permission requested");
+    let title = text("title").unwrap_or("permission requested");
+    let summary = if call["rawInput"].is_object() && call["rawInput"]["toolSummary"].is_string() {
+        let (headline, detail) = extract_summary_detail(tool, title, &call["rawInput"]);
+        encode_summary_detail(&headline, detail.as_deref())
+    } else {
+        title.to_string()
+    };
     let options = request
         .get("options")
         .and_then(|options| serde_json::from_value(options.clone()).ok())
@@ -14,7 +52,7 @@ pub fn permission_content(request: &Value) -> BlockedContent {
     BlockedContent {
         request_id: String::new(),
         tool: tool.to_string(),
-        summary: summary.to_string(),
+        summary,
         options,
         pending: Vec::new(),
     }
@@ -114,6 +152,24 @@ mod tests {
     }
 
     #[test]
+    fn permission_content_surfaces_tool_summary_and_command_from_raw_input() {
+        let request = json!({
+            "toolCall": {
+                "name": "run_command",
+                "title": "git status && git log",
+                "rawInput": {
+                    "CommandLine": "git status && git log",
+                    "WaitMsBeforeAsync": 5000,
+                    "toolSummary": "Check git history"
+                }
+            },
+            "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]
+        });
+        let content = permission_content(&request);
+        assert_eq!(content.summary, "Check git history\ngit status && git log");
+    }
+
+    #[test]
     fn permission_content_falls_back_when_fields_are_missing() {
         let content = permission_content(&json!({"toolCall": {"kind": "edit"}}));
         assert_eq!(content.tool, "edit");
@@ -177,5 +233,73 @@ mod tests {
         let mut content = report_content("x", "ralph-worker-report: report");
         content.options.retain(|o| o.kind != "allow_once");
         assert!(auto_allow_option(ASK, &content).is_none());
+    }
+
+    fn chat_ask(tool: &str, input: Value) -> ClaudePermission {
+        ClaudePermission {
+            content: report_content(tool, tool),
+            input,
+        }
+    }
+
+    #[test]
+    fn agy_chat_allows_mcptools_reads_and_granted_writes_and_prompts_missing_classes() {
+        let writes = Classes {
+            writes: true,
+            spend: false,
+        };
+        let read = chat_ask("mcp_mcptools_execute", json!({"allowWrites": false}));
+        assert_eq!(
+            agy_ask_action(Grants::default(), &read, false),
+            AgyAskAction::AllowOnce
+        );
+        let malformed = chat_ask("mcp_mcptools_call_tool", json!({"allowWrites": "yes"}));
+        assert_eq!(
+            agy_ask_action(Grants::for_mode(YOLO), &malformed, false),
+            AgyAskAction::Deny
+        );
+        let elevated = chat_ask("mcp_mcptools_execute", json!({"allowWrites": true}));
+        assert_eq!(
+            agy_ask_action(Grants::default(), &elevated, false),
+            AgyAskAction::Prompt(writes)
+        );
+        assert_eq!(
+            agy_ask_action(Grants::for_mode(YOLO), &elevated, false),
+            AgyAskAction::AllowOnce
+        );
+        assert_eq!(
+            agy_ask_action(Grants::from(writes), &elevated, false),
+            AgyAskAction::AllowOnce
+        );
+        assert_eq!(
+            agy_ask_action(Grants::for_mode(YOLO), &elevated, true),
+            AgyAskAction::Deny
+        );
+        let shell = chat_ask("run_command", json!({"command": "ls"}));
+        assert_eq!(
+            agy_ask_action(Grants::for_mode(YOLO), &shell, false),
+            AgyAskAction::Prompt(Classes::default())
+        );
+    }
+
+    #[test]
+    fn acp_answer_choice_keeps_allow_always_for_plain_tools_and_downgrades_mcptools_classes() {
+        let writes = Classes {
+            writes: true,
+            spend: false,
+        };
+        assert_eq!(
+            acp_answer_choice(Choice::AllowAlways, Classes::default()),
+            Choice::AllowAlways
+        );
+        assert_eq!(
+            acp_answer_choice(Choice::AllowAlways, writes),
+            Choice::AllowOnce
+        );
+        assert_eq!(
+            acp_answer_choice(Choice::AllowOnce, writes),
+            Choice::AllowOnce
+        );
+        assert_eq!(acp_answer_choice(Choice::Deny, writes), Choice::Deny);
     }
 }

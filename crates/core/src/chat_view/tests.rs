@@ -2,12 +2,12 @@ use super::*;
 
 #[test]
 fn bare_view_is_usage_and_the_rest_of_the_line_is_the_path() {
-    assert_eq!(parse_view_args(""), ViewArgs::Usage);
-    assert_eq!(parse_view_args("   "), ViewArgs::Usage);
-    assert_eq!(
-        parse_view_args(" docs/my notes.md "),
-        ViewArgs::File("docs/my notes.md".to_string())
-    );
+    assert_eq!(ViewRequest::parse(""), Err(ViewUsage));
+    assert_eq!(ViewRequest::parse("   "), Err(ViewUsage));
+    assert_eq!(ViewUsage.to_string(), VIEW_USAGE);
+    let request = ViewRequest::parse(" docs/my notes.md ").unwrap();
+    assert_eq!(request.path.as_str(), "docs/my notes.md");
+    assert_eq!(request.mode, ViewMode::Default);
 }
 
 #[test]
@@ -317,15 +317,37 @@ fn a_failed_split_notice_is_one_line() {
 }
 
 #[test]
-fn only_a_leading_inline_flag_forces_inline() {
-    assert_eq!(
-        parse_view_args(" --inline  docs/my notes.md "),
-        ViewArgs::Inline("docs/my notes.md".to_string())
-    );
-    assert_eq!(parse_view_args("--inline"), ViewArgs::Usage);
-    assert_eq!(parse_view_args("--inline   "), ViewArgs::Usage);
-    for path in ["a.md --inline", "--inline.md", "--inlined a.md"] {
-        assert_eq!(parse_view_args(path), ViewArgs::File(path.to_string()));
+fn leading_or_trailing_inline_flag_forces_inline() {
+    for (input, expected) in [
+        ("--inline a.md", "a.md"),
+        ("a.md --inline", "a.md"),
+        ("docs/my notes.md --inline", "docs/my notes.md"),
+        (" --inline  docs/my notes.md ", "docs/my notes.md"),
+        ("--inline a.md --inline", "a.md"),
+        (" docs/my notes.md   --inline ", "docs/my notes.md"),
+    ] {
+        let request = ViewRequest::parse(input).unwrap();
+        assert_eq!(request.path.as_str(), expected, "{input:?}");
+        assert!(!request.path.as_str().is_empty(), "{input:?}");
+        assert_eq!(
+            request.path.as_str(),
+            request.path.as_str().trim(),
+            "{input:?}"
+        );
+        assert_eq!(request.mode, ViewMode::Inline, "{input:?}");
+    }
+    for usage in ["", "   ", "--inline", "--inline   ", "--inline --inline"] {
+        assert_eq!(ViewRequest::parse(usage), Err(ViewUsage), "{usage:?}");
+    }
+    for path in [
+        "--inline.md",
+        "a.md --inlined",
+        "a--inline",
+        "--inlined a.md",
+    ] {
+        let request = ViewRequest::parse(path).unwrap();
+        assert_eq!(request.path.as_str(), path, "{path:?}");
+        assert_eq!(request.mode, ViewMode::Default, "{path:?}");
     }
 }
 

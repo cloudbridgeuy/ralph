@@ -62,6 +62,7 @@ Tab on a line that starts with `/` completes command words.
 | --- | --- |
 | a first word that starts with `/` | command names |
 | `/thread` | subcommands; `main` and `close` only inside a thread |
+| `/thread ls` | `--merged` |
 | `/thread close` | `--merge` or `--drop`, inside a thread only |
 | `/thread switch` | open threads except the current one |
 | `/thread pull`, `park`, `drop`, `merge` | open threads, in main only |

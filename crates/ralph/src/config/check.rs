@@ -47,12 +47,21 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
         .chain(config.ask.permissions_setting().1)
         .chain(
             [
-                config.chat_permission_mode(None, None),
-                config.ask_permission_mode(None, None),
+                config
+                    .chat_permission_mode(None, None)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+                config
+                    .chat_agy_permission_mode(None, None)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+                config
+                    .ask_permission_mode(None, None)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
             ]
             .into_iter()
-            .filter_map(Result::err)
-            .map(|error| error.to_string()),
+            .filter_map(Result::err),
         )
         .chain(chat.worker_quiet_setting().1)
         .chain(chat.reset_limits_setting().1)
@@ -274,11 +283,16 @@ mod tests {
     }
 
     #[test]
-    fn an_agy_chat_reports_ignored_extras_as_notes() {
+    fn an_agy_chat_reports_only_claude_only_ignored_extras_as_notes() {
         let agy = "[chat]\nharness = 'agy'\n[chat.agy]\nmodel = 'gemini-3-flash'\n";
         let report = check(agy, "c").unwrap();
         assert!(report.errors.is_empty());
-        assert_eq!(report.notes.len(), 3);
+        assert!(report.notes.is_empty());
+        let with_claude_only =
+            "[chat]\nharness = 'agy'\nuser_settings = true\n[claude]\nconfig_dir = '/c'\n";
+        let report = check(with_claude_only, "c").unwrap();
+        assert!(report.errors.is_empty());
+        assert_eq!(report.notes.len(), 2);
         assert!(check("", "c").unwrap().notes.is_empty());
     }
 
@@ -353,5 +367,16 @@ mod tests {
         assert!(
             matches!(invalid, Ok(report) if report.errors.iter().any(|error| error.contains("[agy] permissions")))
         );
+    }
+
+    #[test]
+    fn a_bad_agy_chat_permission_mode_is_an_error_and_valid_modes_pass() {
+        let bad = errors("[chat.agy]\npermission_mode = \"yolo\"\n");
+        assert_eq!(bad.len(), 1, "{bad:?}");
+        assert!(bad[0].starts_with("chat.agy.permission_mode: "), "{bad:?}");
+        for mode in ["default", "accept-edits", "auto", "plan"] {
+            let good = format!("[chat.agy]\npermission_mode = \"{mode}\"\n");
+            assert!(errors(&good).is_empty(), "{mode}");
+        }
     }
 }

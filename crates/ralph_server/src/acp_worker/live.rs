@@ -5,7 +5,7 @@ use agent_client_protocol::JsonRpcNotification;
 use ralph_core::chat_tools::{tool_verdict, ToolPolicy, ToolVerdict};
 use ralph_core::worker::AgyUsage;
 use ralph_core::worker::{
-    claude_tool_name, refusal, Choice, ClaudePermission, PermissionOption, StopReason,
+    claude_tool_name, refusal, AgyMode, Choice, ClaudePermission, PermissionOption, StopReason,
 };
 use serde_json::Value;
 
@@ -35,9 +35,11 @@ pub enum AcpEvent {
 
 pub struct AcpOpen<'a> {
     pub cwd: &'a Path,
+    pub add_dirs: Vec<PathBuf>,
     pub servers: Vec<McpServer>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    pub mode: AgyMode,
     pub policy: PermissionPolicy,
 }
 
@@ -216,7 +218,8 @@ async fn converse(
 
 impl AcpLive {
     pub fn open(open: AcpOpen) -> Result<Self, String> {
-        let mut command = agy_settings::command(AGY_AGENT.command, PermissionMode::Ask);
+        let mut command =
+            agy_settings::command_with_dirs(AGY_AGENT.command, PermissionMode::Ask, &open.add_dirs);
         command.current_dir(open.cwd);
         let (mut child, stdin, stdout, stderr) = spawn_in_shell(command)
             .map_err(|error| format!("could not start `{} acp`: {error}", AGY_AGENT.command))?;
@@ -233,6 +236,7 @@ impl AcpLive {
             worker_id: "live".to_string(),
             model: open.model.map(str::to_string),
             permission_mode: PermissionMode::Ask,
+            session_mode: Some(open.mode),
             effort: open.effort.map(str::to_string),
             updates: Arc::new(Mutex::new(None)),
             inbox: PathBuf::new(),

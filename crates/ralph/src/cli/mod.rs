@@ -272,8 +272,13 @@ pub struct ThreadArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ThreadCommand {
-    #[command(about = "List the threads: name, fork point, message count, creation time.")]
-    Ls,
+    #[command(
+        about = "List active threads with live state (busy, attached, open, parked); pass --merged to list merged threads."
+    )]
+    Ls {
+        #[arg(long, help = "List merged threads instead of active ones")]
+        merged: bool,
+    },
     #[command(
         about = "Delete a thread's folder. Refuses while a chat uses it, while it lists any worker, or once it is merged."
     )]
@@ -567,9 +572,8 @@ pub struct ChatArgs {
     #[arg(
         long,
         value_name = "MODEL",
-        requires = "thread",
         value_parser = parse_thread_model,
-        help = "Model the thread's chat runs on: sonnet, opus, haiku or a claude-* id; stored with the thread"
+        help = "Model the chat runs on: sonnet, opus, haiku, a claude-* or a gemini-* id (stored on a thread)"
     )]
     pub model: Option<String>,
 
@@ -597,7 +601,7 @@ pub struct ChatArgs {
     #[arg(
         long,
         value_name = "MODE",
-        help = "claude permission mode for turns (default: auto)"
+        help = "Permission mode for chat turns (default: auto)"
     )]
     pub permission_mode: Option<String>,
 

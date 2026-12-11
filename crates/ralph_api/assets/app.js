@@ -151,45 +151,6 @@ function idRange(id) {
   return { lo: parts[0], hi: parts.length > 1 ? parts[1] : parts[0] };
 }
 
-function containsNode(id, target) {
-  const outer = idRange(id);
-  const inner = idRange(target);
-  return id !== target && outer.lo <= inner.lo && inner.hi <= outer.hi;
-}
-
-function treeStep(id, target, expandable) {
-  if (id === target) return "here";
-  if (!containsNode(id, target)) return null;
-  return expandable ? "descend" : "here";
-}
-
-function leafRootKey(target) {
-  const range = idRange(target);
-  return range.lo === range.hi ? "e" + range.lo : null;
-}
-
-function navTarget(key, rows, at) {
-  const row = rows[at];
-  if (!row) return null;
-  if (key === "ArrowDown") return at + 1 < rows.length ? { focus: at + 1 } : null;
-  if (key === "ArrowUp") return at > 0 ? { focus: at - 1 } : null;
-  if (key === "Home") return { focus: 0 };
-  if (key === "End") return { focus: rows.length - 1 };
-  if (key === "ArrowRight") {
-    if (!row.expandable) return null;
-    if (!row.expanded) return { toggle: true };
-    const next = rows[at + 1];
-    return next && next.level > row.level ? { focus: at + 1 } : null;
-  }
-  if (key === "ArrowLeft") {
-    if (row.expandable && row.expanded) return { toggle: true };
-    for (let up = at - 1; up >= 0; up -= 1) {
-      if (rows[up].level < row.level) return { focus: up };
-    }
-  }
-  return null;
-}
-
 function el(tag, text, attrs) {
   const node = document.createElement(tag);
   if (text !== undefined && text !== null) node.textContent = text;
@@ -284,61 +245,10 @@ function delayedSpinner(host, label) {
   };
 }
 
-function treeButtons(tree) {
-  return Array.from(tree.querySelectorAll('li[role="treeitem"] > button'));
-}
-
-function visibleRows(tree) {
-  return treeButtons(tree)
-    .map((button) => button.parentElement)
-    .filter((item) => !item.parentElement.closest('li[aria-expanded="false"]'));
-}
-
-function rowModel(item) {
-  return {
-    level: Number(item.getAttribute("aria-level")),
-    expandable: item.hasAttribute("aria-expanded"),
-    expanded: item.getAttribute("aria-expanded") === "true",
-  };
-}
-
-function setActive(tree, button) {
-  treeButtons(tree).forEach((other) => other.setAttribute("tabindex", other === button ? "0" : "-1"));
-}
-
-function onTreeKey(tree, event) {
-  const inItem = event.target.closest('[role="treeitem"]');
-  const button = event.target.closest('li[role="treeitem"] > button') || (inItem && parentButton(event.target));
-  if (!button) return;
-  const items = visibleRows(tree);
-  const at = items.indexOf(button.parentElement);
-  const target = navTarget(event.key, items.map(rowModel), at);
-  if (!target) return;
-  event.preventDefault();
-  if (target.toggle) button.click();
-  else items[target.focus].firstElementChild.focus();
-}
-
 function svgEl(tag, attrs) {
   const node = document.createElementNS(SVG_NS, tag);
   Object.entries(attrs).forEach(([name, value]) => node.setAttribute(name, value));
   return node;
-}
-
-function chevron() {
-  const svg = svgEl("svg", { class: "chev", viewBox: "0 0 8 8", "aria-hidden": "true" });
-  return append(svg, svgEl("path", { d: "M2.5 1l3.5 3-3.5 3" }));
-}
-
-function extentCell(extent) {
-  const span = extent && extentSpan(extent.lo, extent.hi, extent.total);
-  if (!span) return el("span", null, { class: "extent" });
-  const svg = svgEl("svg", { class: "extent", viewBox: "0 0 100 6", preserveAspectRatio: "none", "aria-hidden": "true" });
-  return append(
-    svg,
-    svgEl("rect", { class: "track", y: "2", width: "100", height: "2" }),
-    svgEl("rect", { class: "span", x: percent(span.x), width: percent(span.width), height: "6" }),
-  );
 }
 
 function pill(text) {
@@ -347,59 +257,6 @@ function pill(text) {
 
 function noSummary() {
   return el("span", "no summary yet", { class: "none" });
-}
-
-function summaryCell(summary, at) {
-  const cell = el("span", null, { class: "sum" });
-  if (at !== undefined) {
-    append(cell, el("span", compactAt(at), { class: "at", title: at }), document.createTextNode(" "));
-  }
-  if (summary === null) append(cell, noSummary());
-  else if (summary) append(cell, document.createTextNode(oneLine(summary)));
-  return cell;
-}
-
-function idLabel(label, role) {
-  const id = el("span", label, { class: "id" });
-  if (role !== undefined) append(id, document.createTextNode(" "), el("span", role, roleAttrs(role)));
-  return id;
-}
-
-function treeItem(level, key, label, cells, expandable) {
-  const item = el("li", null, { role: "treeitem", "aria-level": String(level) });
-  if (expandable) item.setAttribute("aria-expanded", "false");
-  const button = el("button", null, { type: "button", tabindex: "-1" });
-  button.dataset.key = key;
-  for (let guide = 1; guide < level; guide += 1) append(button, el("span", null, { class: "g" }));
-  if (expandable) append(button, chevron());
-  append(button, idLabel(label, cells.role));
-  append(item, button);
-  append(item, el("span", cells.count === undefined ? null : String(cells.count), { class: "n" }));
-  append(item, extentCell(cells.extent), summaryCell(cells.summary, cells.at));
-  if (expandable) append(item, el("ul", null, { role: "group" }));
-  return item;
-}
-
-function nodeItem(level, node, total) {
-  const cells = {
-    count: node.hi - node.lo,
-    extent: { lo: node.lo, hi: node.hi, total },
-    summary: node.summary,
-  };
-  const item = treeItem(level, node.id, rangeLabel(node.lo, node.hi - 1), cells, !node.folded);
-  item.dataset.node = node.id;
-  return item;
-}
-
-function entryItem(level, entry) {
-  const cells = { role: entry.role, at: entry.at, summary: firstLine(entry.text) };
-  const item = treeItem(level, "e" + entry.i, "#" + entry.i, cells, true);
-  item.dataset.entry = entry.text;
-  return item;
-}
-
-function setExpanded(item, expanded) {
-  item.setAttribute("aria-expanded", String(expanded));
 }
 
 async function fillRendered(row, markdown, retried) {
@@ -423,136 +280,12 @@ async function fillRendered(row, markdown, retried) {
   stop();
 }
 
-function rowItem() {
-  return el("li", null, { role: "none" });
-}
-
-async function openEntry(item) {
-  const group = item.querySelector(':scope > ul[role="group"]');
-  const row = rowItem();
-  append(group, row);
-  await fillRendered(row, item.dataset.entry);
-}
-
-function zoomRows(zoom) {
-  return zoom.children.map((child) => ({ row: child.kind === "block" ? "node" : "entry", child }));
-}
-
-function drawRow(level, row, total) {
-  return row.row === "node" ? nodeItem(level, row.child, total) : entryItem(level, row.child);
-}
-
-function clearRows(group) {
-  group.querySelectorAll(":scope > li").forEach((row) => row.remove());
-}
-
-async function openNode(item, ctx, retried) {
-  const group = item.querySelector(':scope > ul[role="group"]');
-  clearRows(group);
-  const level = Number(item.getAttribute("aria-level")) + 1;
-  const total = Number(item.closest("r-tree").dataset.total);
-  const mine = generation;
-  const stop = delayedSpinner(group, "Loading entries\u2026");
-  try {
-    const zoom = await getJson("/api/memory", { thread: ctx.thread, node: item.dataset.node });
-    stop();
-    if (mine !== generation) return;
-    zoomRows(zoom).forEach((row) => append(group, drawRow(level, row, total)));
-    if (retried) {
-      const first = group.querySelector(':scope > li[role="treeitem"] > button');
-      (first || parentButton(item)).focus();
-    }
-  } catch (error) {
-    stop();
-    clearRows(group);
-    const row = rowItem();
-    append(group, row);
-    const box = failure(error, () => openNode(item, ctx, true), true);
-    row.appendChild(box);
-    if (retried) focusRetry(box);
-  }
-}
-
-async function toggleItem(item, ctx) {
-  if (item.getAttribute("aria-expanded") === "true") return setExpanded(item, false);
-  setExpanded(item, true);
-  if (item.dataset.loaded) return;
-  item.dataset.loaded = "1";
-  if (item.dataset.node) await openNode(item, ctx);
-  else await openEntry(item);
-}
-
-function markSelected(list, item) {
-  list.querySelectorAll('li[aria-selected]').forEach((other) => other.removeAttribute("aria-selected"));
-  item.setAttribute("aria-selected", "true");
-}
-
-function selectRow(tree, item) {
-  markSelected(tree, item);
-  item.firstElementChild.focus();
-}
-
-async function expandTo(tree, target, ctx) {
-  let scope = tree;
-  for (let depth = 0; depth < 64; depth += 1) {
-    const items = Array.from(scope.querySelectorAll(':scope li[data-node]'));
-    const stepOf = (item) => treeStep(item.dataset.node, target, item.hasAttribute("aria-expanded"));
-    const next = items.find((item) => stepOf(item) !== null);
-    if (!next) {
-      const key = depth === 0 ? leafRootKey(target) : null;
-      const button = key && tree.querySelector(':scope > li > button[data-key="' + key + '"]');
-      if (button) selectRow(tree, button.parentElement);
-      else if (depth > 0) selectRow(tree, scope);
-      return;
-    }
-    const step = stepOf(next);
-    if (next.getAttribute("aria-expanded") === "false") await toggleItem(next, ctx);
-    if (step === "here") return selectRow(tree, next);
-    scope = next;
-  }
-}
-
-function buildTree(roots, ctx, total, onSelect) {
-  const tree = el("r-tree", null, { "data-total": String(total) });
-  const list = el("ul", null, { role: "tree" });
-  append(tree, list);
-  rootRows(roots).forEach((row) => append(list, drawRow(1, row, total)));
-  list.addEventListener("click", (event) => {
-    const button = event.target.closest('li[role="treeitem"] > button');
-    if (!button) return;
-    const item = button.parentElement;
-    if (item.dataset.node && item.getAttribute("aria-selected") !== "true") onSelect(list, item);
-    if (item.hasAttribute("aria-expanded")) toggleItem(item, ctx);
-  });
-  list.addEventListener("keydown", (event) => onTreeKey(list, event));
-  list.addEventListener("focusin", (event) => {
-    if (event.target.matches('li[role="treeitem"] > button')) setActive(list, event.target);
-  });
-  const first = treeButtons(list)[0];
-  if (first) setActive(list, first);
-  return { tree, list };
-}
-
 function kv(pairs) {
   const list = el("dl");
   pairs.forEach(([name, value]) => append(list, append(el("div"), el("dt", name), el("dd", value))));
   return append(el("r-kv", null, { two: "" }), list);
 }
 
-function threadTabs(threads, current) {
-  const nav = el("nav", null, { class: "tabs", "aria-label": "threads" });
-  const names = ["main", ...threads.map((thread) => thread.name)];
-  if (!names.includes(current)) names.push(current);
-  names.forEach((name) => {
-    const meta = threads.find((thread) => thread.name === name);
-    const note = meta && meta.parked ? "parked" : meta && meta.merged ? "merged" : "";
-    const attrs = { href: buildHash({ thread: name }), ...(name === current ? { "aria-current": "page" } : {}) };
-    const link = el("a", name, attrs);
-    if (note) append(link, pill(note));
-    append(nav, link);
-  });
-  return nav;
-}
 
 function crumbs(parts) {
   const nav = el("nav", null, { class: "crumbs", "aria-label": "breadcrumb" });
@@ -569,161 +302,6 @@ function stateRow(columns, child) {
   return append(el("tr", null, { class: "state" }), cell);
 }
 
-const ENTRY_COLUMNS = ["#", "role", "at", "text"];
-
-function toggleEntry(row, entry, current) {
-  const wasOpen = row.classList.contains("open");
-  if (current.close) current.close();
-  current.close = null;
-  if (wasOpen) return;
-  const cell = row.lastElementChild;
-  const text = el("td", null, { colspan: String(ENTRY_COLUMNS.length) });
-  const detail = append(el("tr", null, { class: "state full" }), text);
-  row.after(detail);
-  fillRendered(text, entry.text);
-  cell.textContent = "";
-  row.classList.add("open");
-  row.setAttribute("aria-selected", "true");
-  row.setAttribute("aria-expanded", "true");
-  current.close = () => {
-    row.classList.remove("open");
-    row.removeAttribute("aria-selected");
-    row.setAttribute("aria-expanded", "false");
-    cell.textContent = firstLine(entry.text);
-    detail.remove();
-  };
-}
-
-function entryRow(entry, current) {
-  const row = el("tr", null, { tabindex: "0", "aria-expanded": "false" });
-  append(
-    row,
-    el("td", String(entry.i), { class: "num" }),
-    el("td", entry.role, roleAttrs(entry.role)),
-    el("td", compactAt(entry.at), { class: "at", title: entry.at }),
-    el("td", firstLine(entry.text), { class: "clip" }),
-  );
-  row.addEventListener("click", () => toggleEntry(row, entry, current));
-  row.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      toggleEntry(row, entry, current);
-    }
-  });
-  return row;
-}
-
-function entriesTable(page) {
-  const head = append(el("tr"), ...ENTRY_COLUMNS.map((name) => el("th", name, { scope: "col", ...(name === "#" ? { class: "num" } : {}) })));
-  const body = el("tbody");
-  if (page.items.length === 0) {
-    append(body, stateRow(ENTRY_COLUMNS.length, emptyState("no entries in this page", true)));
-  }
-  const current = { close: null };
-  page.items.forEach((entry) => append(body, entryRow(entry, current)));
-  return append(el("r-table", null, { class: "stackable" }), append(el("table"), append(el("thead"), head), body));
-}
-
-function pagerButton(name, key, after, state) {
-  const attrs = after === null
-    ? { class: "btn", "aria-disabled": "true", "data-pager": name }
-    : { class: "btn", href: buildHash({ ...state, after }), "data-pager": name };
-  return append(el("a", name + " ", attrs), el("kbd", key));
-}
-
-function pager(page, state, bounds) {
-  const older = olderAfter(state.after, PAGE_SIZE, bounds.lo);
-  const newer = newerAfter(page.next_after, bounds.hi);
-  return append(
-    el("p", null, { class: "pager" }),
-    pagerButton("older", "[", older, state),
-    pagerButton("newer", "]", newer, state),
-    el("span", pagerLabel(state.after, page.items.length, pagerScope(state.node, bounds.lo, bounds.hi))),
-  );
-}
-
-function onPagerKey(event) {
-  const direction = pagerDirection(event, isTyping(event.target));
-  const link = direction && document.querySelector('a[data-pager="' + direction + '"][href]');
-  if (link) location.hash = link.getAttribute("href");
-}
-
-async function loadDetail(state, roots) {
-  if (!state.node) {
-    const after = state.after === null ? defaultAfter(roots.entries, PAGE_SIZE) : clampAfter(state.after, roots.entries, PAGE_SIZE);
-    const page = await getJson("/api/memory/entries", { thread: state.thread, after, limit: PAGE_SIZE });
-    return { zoom: null, page, after, lo: 0, hi: roots.entries };
-  }
-  const zoom = await getJson("/api/memory", { thread: state.thread, node: state.node });
-  const { lo, hi } = zoom.node;
-  const after = rangeAfter(state.after, lo, hi);
-  const limit = Math.min(PAGE_SIZE, hi - after);
-  const page = await getJson("/api/memory/entries", { thread: state.thread, after, limit });
-  return { zoom, page, after, lo, hi };
-}
-
-async function loadMemory(state) {
-  const [threads, roots] = await Promise.all([
-    getJson("/api/memory/threads", {}),
-    getJson("/api/memory", { thread: state.thread }),
-  ]);
-  const detail = await loadDetail(state, roots);
-  document.getElementById("store").textContent = threads.store;
-  return { threads: threads.threads, roots, detail };
-}
-
-function summaryBlock(node) {
-  const host = el("div", null, { class: "summary" });
-  if (node.summary === null) append(host, noSummary());
-  else fillRendered(host, node.summary);
-  return host;
-}
-
-function drawDetail(pane, state, detail) {
-  const { zoom, page, after, lo, hi } = detail;
-  pane.replaceChildren(crumbs(crumbParts(state.thread, zoom ? zoom.path : [])));
-  if (zoom) append(pane, kv(detailPairs(zoom.node)), summaryBlock(zoom.node));
-  append(pane, entriesTable(page), pager(page, { ...state, after }, { lo, hi }));
-}
-
-let detailGeneration = 0;
-
-async function selectNode(list, item, screen, retried) {
-  markSelected(list, item);
-  const state = { thread: screen.ctx.thread, node: item.dataset.node, after: null };
-  history.replaceState(null, "", buildHash(state));
-  const mine = ++detailGeneration;
-  const stop = delayedSpinner(screen.pane, "Loading detail\u2026");
-  try {
-    const detail = await loadDetail(state, screen.roots);
-    if (mine !== detailGeneration) return;
-    stop();
-    drawDetail(screen.pane, state, detail);
-    if (retried) focusTarget(screen.pane);
-  } catch (error) {
-    if (mine !== detailGeneration) return;
-    stop();
-    const box = failure(error, () => selectNode(list, item, screen, true));
-    screen.pane.replaceChildren(box);
-    if (retried) focusRetry(box);
-  }
-}
-
-function drawMemory(main, hashState, data) {
-  const ctx = memoryCtx(hashState);
-  main.replaceChildren(threadTabs(data.threads, hashState.thread));
-  append(main, el("p", statLine(data.roots.stats), { class: "statline" }));
-  if (data.roots.entries === 0) {
-    append(main, emptyState("no entries yet"));
-    return;
-  }
-  const pane = el("div", null, { class: "detail" });
-  const screen = { ctx, pane, roots: data.roots };
-  const { tree, list } = buildTree(data.roots.nodes, ctx, data.roots.entries, (from, item) => selectNode(from, item, screen));
-  append(main, append(el("div", null, { class: "split" }), tree, pane));
-  drawDetail(pane, { thread: hashState.thread, node: hashState.node }, data.detail);
-  if (hashState.node) expandTo(list, hashState.node, ctx);
-}
 
 async function loadConfig() {
   const data = await api("/api/config");
@@ -886,7 +464,7 @@ function drawList(main, spec, data) {
 }
 
 function markCurrentScreen(route) {
-  for (const link of document.querySelectorAll("nav a")) {
+  for (const link of document.querySelectorAll(".nav a")) {
     if (link.getAttribute("href") === "#" + route) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
@@ -899,6 +477,7 @@ async function show(refocus) {
   const main = document.getElementById("main");
   const mine = ++generation;
   const focusKey = document.activeElement && document.activeElement.dataset.key;
+  const railFocus = document.activeElement?.closest(".thread-rail a");
   if (!SCREENS.includes(state.route)) {
     location.replace(buildHash(state));
     return;
@@ -917,7 +496,9 @@ async function show(refocus) {
     else if (config) drawConfig(main, data);
     else drawMemory(main, state, data);
     const again = focusKey && main.querySelector('button[data-key="' + focusKey + '"]');
-    if (again) again.focus();
+    const current = railFocus && document.activeElement === document.body && main.querySelector('.thread-rail a[aria-current="page"]');
+    if (current) current.focus();
+    else if (again) again.focus();
     else if (refocus) focusTarget(main);
   } catch (error) {
     if (mine !== generation) return;
@@ -932,7 +513,7 @@ async function show(refocus) {
 function onSkip(event) {
   if (!event.target.closest(".skip")) return;
   event.preventDefault();
-  focusTarget(document.getElementById("main"));
+  focusTarget(document.querySelector(".memory-content") || document.getElementById("main"));
 }
 
 document.addEventListener("click", onSkip);

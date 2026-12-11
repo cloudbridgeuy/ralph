@@ -28,7 +28,7 @@ The thread starts from main's memory as it was at that moment. This point is the
 
 The purpose is to let a thread run a less frontier model, to test whether it is as useful as Opus 5.5 for the main chat. Saving money is a side effect. `ralph usage by model` separates the two.
 
-- Accepted values: `sonnet`, `opus`, `haiku`, or an id that starts with `claude-`. Anything else is an error; there is no fallback.
+- Accepted values: `sonnet`, `opus`, `haiku`, or an id that starts with `claude-` or `gemini-`. Anything else is an error; there is no fallback.
 - The model is chosen at open or reopen and stored in `thread.json`. A later `--model` replaces it. Without `--model`, the stored one stays.
 - The status bar of the thread's chat shows the model alias in a cell after the thread cell (`thread <name> │ haiku`). After its first turn the cell shows the resolved id, for example `claude-haiku-4-5`.
 - It is refused while the thread's chat is open. Close that chat first.
@@ -50,7 +50,7 @@ Switch back in the same terminal, or quit the thread chat.
 Type `/thread switch <name>` to move this chat to another thread in the same terminal. Type `/thread main` to go back to main. The chat quits and a new `ralph chat` starts on the target.
 
 - `/thread switch <name>` takes one thread name; `/thread switch main` is refused. `/thread main` takes no arguments. A bare `/thread <name>` gets the usage refusal. Subcommand words such as `ls` or `drop` are valid thread names: `/thread switch ls` switches to the thread `ls`.
-- Tab after `/thread ` completes the subcommands (`main` and `close` only inside a thread). Tab after `/thread switch ` completes open threads: the label (quoted if it has spaces) when unique, otherwise the ids. In main, Tab also completes open threads after `pull`, `park`, `drop` and `merge`. `revive` completes no names.
+- Tab after `/thread ` completes the subcommands (`main` and `close` only inside a thread). Tab after `/thread ls ` completes `--merged`. Tab after `/thread switch ` completes open threads: the label (quoted if it has spaces) when unique, otherwise the ids. In main, Tab also completes open threads after `pull`, `park`, `drop` and `merge`. `revive` completes no names.
 - `/thread switch <name>` refuses an unknown or ambiguous name; use `/thread open <name>` or `ralph chat --thread <name>` to create a new thread.
 - The switch is refused when you are already in the target, when the thread is merged or parked, or when the target chat is open elsewhere. Main counts as a target: after `/thread open`, `/thread main` from the thread is refused while main's chat is open.
 - The switch is refused while workers or watches run. The message names them. Stop them first.
@@ -66,11 +66,14 @@ Type `/thread switch <name>` to move this chat to another thread in the same ter
 
 ```bash
 ralph thread ls
+ralph thread ls --merged
 ```
 
-Inside a chat, type `/thread ls` for the same list. It works in main's chat and in a thread's chat, takes no other arguments and starts no turn. A turn in progress does not block it: `ls`, `open`, `pull`, `park` and `revive` run at once. A mid-turn `pull` puts the new base before the reply still in flight. `merge` waits for the turn. The log rows of these commands are written when the turn ends. Queued `/thread` lines (`switch`, `main`, `merge`, `close`) run alone in the queue, never joined with other lines, in typed order.
+Inside a chat, type `/thread ls` (or `/thread ls --merged`) for the same list. It works in main's chat and in a thread's chat, takes at most the `--merged` flag and starts no turn. A turn in progress does not block it: `ls`, `open`, `pull`, `park` and `revive` run at once. A mid-turn `pull` puts the new base before the reply still in flight. `merge` waits for the turn. The log rows of these commands are written when the turn ends. Queued `/thread` lines (`switch`, `main`, `merge`, `close`) run alone in the queue, never joined with other lines, in typed order.
 
-The list is a table with one row per thread: `ID`, `NAME`, `STATE` (`open`, `parked 7d ago` or `merged 3d ago`), `FORK` (`#<base>`), `CREATED`, `ACTIVE` (the age of the thread's `log.jsonl` file; `-` when the thread has no messages yet), `MSGS`, `WORKERS` and `UNREAD`. Open threads come first, then parked, then merged, each group by name then id. `WORKERS` and `UNREAD` show a dim `-` when they are zero. In a terminal the table uses the same borders and colours as `/workers`; piped or with `NO_COLOR` set, it prints as plain markdown pipes. With colour on and a narrow screen, the table drops `ACTIVE`, then `UNREAD`, then `WORKERS`, and below that prints one block per thread. Plain output always has all nine columns. A time that does not parse shows a dim `-`. When there are none, the command prints `no threads in <store>`, with the store path that it read. It is safe while a thread chat is open.
+By default, `ls` lists only the threads still in play: open, parked, and closed threads awaiting a merge answer. Merged threads are omitted. Pass `--merged` to list the merged threads instead. Dropped threads stay untracked.
+
+The list is a table with one row per thread: `ID` (prefixed with `* ` for the thread you are currently in), `NAME`, `STATE` (`busy` while a turn runs, `attached` while a chat is open on it, `open` when idle, `parked 7d ago`, or `merged 3d ago`), `FORK` (`#<base>`), `CREATED`, `LAST` (the age of the thread's `log.jsonl` file; `-` when the thread has no messages yet), `MSGS`, `WORKERS` and `UNREAD`. Rows sort `busy`, `attached`, `open`, `parked`, then `merged`, each group by name then id. `WORKERS` and `UNREAD` show a dim `-` when they are zero. In a terminal the table uses the same borders and colours as `/workers` (`busy` in the active tone, `attached` in green, idle `open` plain, `parked` in yellow, `merged` dim); piped or with `NO_COLOR` set, it prints as plain markdown pipes. With colour on and a narrow screen, the table drops `LAST`, then `UNREAD`, then `WORKERS`, and below that prints one block per thread (`● * <name> · <state>` for the current thread). Plain output always has all nine columns. A time that does not parse shows a dim `-`. When no matching threads exist, the command prints `no threads in <store>` (`no merged threads in <store>` with `--merged`), with the store path that it read; inside a chat it prints `no threads` (`no merged threads` with `--merged`). It is safe while a thread chat is open.
 
 ## Pull main's new messages
 

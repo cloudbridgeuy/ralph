@@ -1,8 +1,9 @@
 use super::idle::lock;
+use super::permission::confirm_always;
 use super::RemoteSession;
-use ralph_core::chat_answer::CHAT_TARGET;
+use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
 use ralph_core::chat_thread::{ThreadId, ThreadLabel, ThreadRef};
-use ralph_core::worker::{blocked_notice, Choice};
+use ralph_core::worker::{missing_from_options, Choice, Classes, ALLOW_ALWAYS};
 use ralph_server::chat::serve_proto::BlockedMap;
 use std::collections::BTreeMap;
 
@@ -16,7 +17,7 @@ pub(super) struct Shown {
 #[derive(Debug, PartialEq, Eq)]
 enum KeyLine {
     Text,
-    Prefill { notice: String, line: String },
+    Send { args: AnswerArgs, missing: Classes },
     Notice(String),
 }
 
@@ -39,8 +40,11 @@ fn decide(choice: Choice, shown: &Shown, attached: Option<&ThreadRef>) -> KeyLin
         if worker == CHAT_TARGET {
             continue;
         }
-        let options = content.options.iter();
-        let offered: Vec<&str> = options.map(|o| o.option_id.as_str()).collect();
+        let offered: Vec<&str> = content
+            .options
+            .iter()
+            .map(|o| o.option_id.as_str())
+            .collect();
         let is_offered = offered.contains(&choice.option_id());
         let option = match is_offered {
             true => choice.option_id().to_string(),
@@ -54,7 +58,14 @@ fn decide(choice: Choice, shown: &Shown, attached: Option<&ThreadRef>) -> KeyLin
             continue;
         }
         if is_offered {
-            ready = Some((blocked_notice(None, worker, Some(content)), line.clone()));
+            ready = Some((
+                AnswerArgs {
+                    worker: worker.clone(),
+                    request: content.request_id.clone(),
+                    option: choice.option_id().to_string(),
+                },
+                missing_from_options(&content.options),
+            ));
         }
         lines.push(line);
     }
@@ -63,23 +74,35 @@ fn decide(choice: Choice, shown: &Shown, attached: Option<&ThreadRef>) -> KeyLin
         (0, _, Some(worker)) => {
             KeyLine::Notice(format!("the request of {worker} is settled, not sent"))
         }
-        (1, Some((notice, line)), _) => KeyLine::Prefill { notice, line },
+        (1, Some((args, missing)), _) => KeyLine::Send { args, missing },
         _ => KeyLine::Notice(format!("not sent, answer with:\n{}", lines.join("\n"))),
     }
 }
 
 pub(super) fn takes(remote: &RemoteSession, line: &str) -> bool {
-    let shown = &mut lock(&remote.stream).shown;
-    let attached = remote.attached.borrow();
-    let key = Choice::from_key(line).map(|choice| decide(choice, shown, attached.as_ref()));
-    shown.settled = None;
+    let key = {
+        let shown = &mut lock(&remote.stream).shown;
+        let attached = remote.attached.borrow();
+        let key = Choice::from_key(line).map(|choice| decide(choice, shown, attached.as_ref()));
+        shown.settled = None;
+        key
+    };
     match key {
         None | Some(KeyLine::Text) => return false,
         Some(KeyLine::Notice(notice)) => println!("{notice}"),
-        Some(KeyLine::Prefill { notice, line }) => {
-            println!("{notice}");
-            remote.typing.stopped.set(false);
-            remote.prefill.replace(Some(line));
+        Some(KeyLine::Send { args, missing }) => {
+            if args.option == ALLOW_ALWAYS
+                && missing != Classes::default()
+                && !confirm_always(missing)
+            {
+                println!("Cancelled.");
+                return true;
+            }
+            match remote.answer(args) {
+                Ok(Some(message)) => println!("{message}"),
+                Ok(None) => {}
+                Err(error) => println!("{error}"),
+            }
         }
     }
     true
@@ -106,19 +129,23 @@ mod tests {
         }
     }
 
-    fn fills(shown: &Shown, attached: Option<&str>) -> bool {
+    fn sends(shown: &Shown, attached: Option<&str>) -> bool {
         let attached = attached.map(|name| ThreadRef::parse(name).unwrap());
         let key = decide(Choice::AllowOnce, shown, attached.as_ref());
-        matches!(key, KeyLine::Prefill { line, .. } if line == "/answer w1 r1 allow_once")
+        matches!(
+            key,
+            KeyLine::Send { args, .. }
+                if args.worker == "w1" && args.request == "r1" && args.option == "allow_once"
+        )
     }
 
     #[test]
-    fn only_the_one_request_of_the_attached_session_fills_the_prompt() {
+    fn only_the_one_request_of_the_attached_session_sends_directly() {
         let (main, side) = (shown(&[(None, "w1")]), shown(&[(Some("t2"), "w1")]));
-        assert!(fills(&main, None));
-        assert!(fills(&side, Some("t2")) && fills(&side, Some("side")));
-        assert!(!fills(&main, Some("side")) && !fills(&side, Some("t3")));
-        assert!(!fills(&shown(&[(None, "w1"), (Some("t2"), "w1")]), None));
+        assert!(sends(&main, None));
+        assert!(sends(&side, Some("t2")) && sends(&side, Some("side")));
+        assert!(!sends(&main, Some("side")) && !sends(&side, Some("t3")));
+        assert!(!sends(&shown(&[(None, "w1"), (Some("t2"), "w1")]), None));
         let elsewhere = "not sent, answer with:\n/thread switch t2, then /answer w1 r1 allow_once";
         let key = decide(Choice::AllowOnce, &side, None);
         assert_eq!(key, KeyLine::Notice(elsewhere.into()));
@@ -128,7 +155,23 @@ mod tests {
     fn a_chat_ask_is_never_counted() {
         let alone = decide(Choice::AllowOnce, &shown(&[(None, CHAT_TARGET)]), None);
         assert_eq!(alone, KeyLine::Text);
-        assert!(fills(&shown(&[(None, CHAT_TARGET), (None, "w1")]), None));
+        assert!(sends(&shown(&[(None, CHAT_TARGET), (None, "w1")]), None));
+    }
+
+    #[test]
+    fn remote_one_key_sends_answer_directly_without_prefill() {
+        let key = decide(Choice::AllowOnce, &shown(&[(None, "w1")]), None);
+        assert_eq!(
+            key,
+            KeyLine::Send {
+                args: AnswerArgs {
+                    worker: "w1".into(),
+                    request: "r1".into(),
+                    option: "allow_once".into(),
+                },
+                missing: Classes::default(),
+            }
+        );
     }
 
     #[test]

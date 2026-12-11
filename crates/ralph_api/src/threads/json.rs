@@ -49,7 +49,7 @@ fn thread_row(row: &ThreadRow, mark: ThreadMark, now: DateTime<Utc>, last: bool)
         "age": state_age(&row.state, now),
         "base": row.base,
         "created": created_text(&row.created),
-        "active": row.active.as_deref().and_then(|at| ago(at, now)),
+        "active": row.last.as_deref().and_then(|at| ago(at, now)),
         "messages": row.messages,
         "workers": row.workers,
         "unread": row.unread,
@@ -148,9 +148,11 @@ mod tests {
             id: name.to_string(),
             name: name.to_string(),
             state,
+            live: ralph_core::chat_thread_table::ThreadLive::Idle,
+            current: false,
             base,
             created: created.to_string(),
-            active: None,
+            last: None,
             messages: 2,
             workers: 0,
             unread: 0,
@@ -159,7 +161,7 @@ mod tests {
 
     fn fixture() -> ThreadsSnapshot {
         let mut open = row("lint-sweep", ThreadState::Open, 2, "2026-01-02T00:00:00Z");
-        open.active = Some("2026-01-06T23:00:00Z".to_string());
+        open.last = Some("2026-01-06T23:00:00Z".to_string());
         open.workers = 1;
         open.unread = 3;
         let parked_at = "2026-01-03T00:00:00Z";

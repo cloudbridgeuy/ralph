@@ -69,9 +69,11 @@ pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
     let deadline = Instant::now() + request.timeout;
     let live = AcpLive::open(AcpOpen {
         cwd: request.cwd,
+        add_dirs: Vec::new(),
         servers: Vec::new(),
         model: request.model,
         effort: request.effort,
+        mode: AgyMode::Default,
         policy: PermissionPolicy::RejectAll,
     })
     .map_err(OneShotError::Failed)?;

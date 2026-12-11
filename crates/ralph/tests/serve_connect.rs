@@ -12,6 +12,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -113,6 +114,23 @@ impl Pty {
 
     fn slave(&self) -> Stdio {
         Stdio::from(self.slave.try_clone().expect("slave"))
+    }
+
+    fn attach(&self, command: &mut Command) {
+        command
+            .stdin(self.slave())
+            .stdout(self.slave())
+            .stderr(self.slave());
+        // SAFETY: pre_exec runs only async-signal-safe syscalls (setsid, ioctl)
+        // and reads errno with no heap allocation.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
 
     fn keys(&self) -> File {
@@ -290,16 +308,10 @@ impl Fixture {
     fn attach_with(&self, pty: Pty, args: &[&str], env: &[(&str, &str)]) -> (Reaped, Pty) {
         let socket = self.socket.to_string_lossy().into_owned();
         let output = pty.output.clone();
-        let child = Reaped(
-            command(self.root(), &["chat", "--connect", &socket])
-                .args(args)
-                .envs(env.iter().copied())
-                .stdin(pty.slave())
-                .stdout(pty.slave())
-                .stderr(pty.slave())
-                .spawn()
-                .expect("spawn client"),
-        );
+        let mut child = command(self.root(), &["chat", "--connect", &socket]);
+        child.args(args).envs(env.iter().copied());
+        pty.attach(&mut child);
+        let child = Reaped(child.spawn().expect("spawn client"));
         self.wait_for("the client prompt", |f| {
             f.screen(&output).contains("main: ").then_some(())
         });
@@ -925,5 +937,7 @@ mod editing;
 mod hold;
 #[path = "serve_connect/one_key.rs"]
 mod one_key;
+#[path = "serve_connect/thread_ls.rs"]
+mod thread_ls;
 #[path = "serve_connect/typing.rs"]
 mod typing;
