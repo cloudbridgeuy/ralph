@@ -1,6 +1,6 @@
 use crate::chat_capabilities::ChatCapabilities;
 
-const PROMPT_MEMORY: &str = "\
+const PROMPT_HEAD: &str = "\
 You are in a long-running chat with one person. The chat so far is compressed, oldest first. The older lines are at the end of this system prompt. The most recent lines start the message you receive, then the new message.
 
 Lines that start with #<id> are summaries of older parts of the chat. The zoom tool opens one into its two halves. The recall tool searches the full chat by regex, newest first. The search tool ranks messages for words, \"quoted phrases\", and identifiers like GUZ-709, and can filter by role and date. The read tool pages through a range of ids in order, as original text or leaf summaries. A line `--- YYYY-MM-DD` starts the messages of that UTC day; read, zoom and search show each message's full time.
@@ -105,7 +105,7 @@ fn waiting_paragraph(caps: &ChatCapabilities) -> Option<String> {
 
 pub(super) fn prompt_head(caps: &ChatCapabilities) -> String {
     let waiting = waiting_paragraph(caps);
-    let mut parts: Vec<&str> = vec![PROMPT_MEMORY];
+    let mut parts: Vec<&str> = vec![PROMPT_HEAD];
     if caps.workers {
         parts.push(PROMPT_WORKERS);
     }
