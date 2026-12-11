@@ -387,3 +387,46 @@ fn wrap_plain(text: &str, max_w: usize) -> Vec<String> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::frame::strip_ansi;
+    use crate::highlight::{Highlighter, ThemeConfig};
+    use crate::render::text::render_code_block;
+    use crate::render::{RenderContext, Viewport};
+    use unicode_width::UnicodeWidthStr;
+
+    #[test]
+    fn wide_table_clamps_within_terminal_columns() {
+        let highlighter = Highlighter::with_config(ThemeConfig::default()).unwrap();
+        let spec = concat!(
+            r#"{"op":"add","path":"/root","value":"card"}"#,
+            "\n",
+            r#"{"op":"add","path":"/elements/card","value":{"type":"Card","props":{"title":"Epic · 6-Col Wide Table","subtitle":"clamp test","tone":"accent"},"children":["tbl"]}}"#,
+            "\n",
+            r#"{"op":"add","path":"/elements/tbl","value":{"type":"Table","props":{"columns":["Ticket","Title","Lane","State","Blocker","Git / CI"],"rows":[["RAL-401","Flat Spec + RFC 6902 patcher implementation","core",{"text":"Done","tone":"ok"},"—",{"text":"pushed · CI ok","tone":"ok"}],["RAL-404","POST /api/render spec + 413 cap","web",{"text":"Blocked","tone":"bad"},"RAL-403",{"text":"+1 unpushed · CI red","tone":"bad"}]]},"children":[]}}"#,
+        );
+        for cols in [72u16, 92u16] {
+            let mut ctx =
+                RenderContext::terminal(&highlighter).with_viewport(Viewport::fixed(cols, 24));
+            ctx.images = None;
+            let out = render_code_block(&ctx, spec, Some("spec"));
+            let plain = strip_ansi(&out);
+            assert!(
+                plain.contains('╭') && plain.contains('╰'),
+                "expected rendered card at {cols} cols:\n{plain}"
+            );
+            for line in plain.lines() {
+                assert!(
+                    line.width() <= usize::from(cols),
+                    "line exceeded {cols} cols (got {}): {line:?}",
+                    line.width()
+                );
+            }
+        }
+        let mut ctx = RenderContext::terminal(&highlighter).with_viewport(Viewport::fixed(80, 24));
+        ctx.images = None;
+        let bad = render_code_block(&ctx, "{not valid spec", Some("spec"));
+        assert!(strip_ansi(&bad).starts_with("── spec "));
+    }
+}
