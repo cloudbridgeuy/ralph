@@ -4,8 +4,10 @@ use super::{assert_declares, css, rule_body};
 fn the_table_header_is_muted_12px_and_does_not_wrap() {
     let css = css();
     assert_declares(&css, "r-table th", "font-size: 12px;");
-    assert_declares(&css, "r-table th", "color: var(--r-muted);");
-    assert_declares(&css, "r-table th", "white-space: nowrap;");
+    for selector in ["r-table th", "r-prose th"] {
+        assert_declares(&css, selector, "color: var(--r-muted);");
+        assert_declares(&css, selector, "white-space: nowrap;");
+    }
 }
 
 #[test]

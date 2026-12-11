@@ -74,6 +74,14 @@ r-code .t-markup {
   color: var(--r-info);
 }
 
+r-code .t-diff.t-inserted {
+  color: var(--r-ok);
+}
+
+r-code .t-diff.t-deleted {
+  color: var(--r-bad);
+}
+
 r-code .t-markup.t-bold {
   font-weight: 600;
 }

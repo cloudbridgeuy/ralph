@@ -940,6 +940,8 @@ r-prose td {
 }
 
 r-prose th {
+  color: var(--r-muted);
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 500;
   border-bottom-color: var(--r-line-strong);
@@ -1032,6 +1034,14 @@ r-code .t-punctuation {
 
 r-code .t-markup {
   color: var(--r-info);
+}
+
+r-code .t-diff.t-inserted {
+  color: var(--r-ok);
+}
+
+r-code .t-diff.t-deleted {
+  color: var(--r-bad);
 }
 
 r-code .t-markup.t-bold {
