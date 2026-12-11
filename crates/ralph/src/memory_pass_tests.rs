@@ -260,7 +260,10 @@ fn an_unknown_memory_harness_is_refused() {
     };
     assert_eq!(
         error.to_string(),
-        "unknown memory harness \"gemini\": use claude, codex, agy or cursor"
+        format!(
+            "unknown memory harness \"gemini\": use {}",
+            MemoryHarness::NAMES
+        )
     );
 }
 

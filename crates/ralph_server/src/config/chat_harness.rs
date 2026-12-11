@@ -323,7 +323,7 @@ mod tests {
     fn a_claude_tmux_memory_harness_is_a_config_error() {
         for key in ["nap", "tag"] {
             let parsed = parse(&format!("[{key}]\nharness = 'claude-tmux'"));
-            let expected = format!("{key}.harness must be claude, codex, agy or cursor");
+            let expected = format!("{key}.harness must be {}", MemoryHarness::NAMES);
             assert!(
                 parsed
                     .as_ref()
@@ -355,7 +355,7 @@ mod tests {
         ] {
             let error = parse(text).unwrap_err();
             assert!(
-                error.contains(&format!("{key} must be claude, codex, agy or cursor")),
+                error.contains(&format!("{key} must be {}", MemoryHarness::NAMES)),
                 "{error}"
             );
         }

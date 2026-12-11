@@ -271,7 +271,7 @@ impl MemoryCommand {
             MemoryHarness::Cursor => Some(OneShotStream::Cursor(PrintStream::new(print_model(
                 self.model.as_deref(),
             )))),
-            MemoryHarness::Claude | MemoryHarness::Agy => None,
+            MemoryHarness::Claude | MemoryHarness::Agy | MemoryHarness::Fx => None,
         }
     }
 
@@ -335,6 +335,7 @@ fn memory_command(
             };
             (MemoryLaunch::OneShot(invocation), Some(dir))
         }
+        MemoryHarness::Fx => return Err("fx memory slot is not wired yet".into()),
     };
     Ok(MemoryCommand {
         launch,
