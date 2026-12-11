@@ -238,6 +238,7 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
         skills: std::mem::take(&mut wiring.skills),
         custom_prompt: options.custom_prompt,
         reply_images: options.output.reply_images,
+        capabilities: chat_config.capabilities.into(),
         backend,
         session: Arc::new(Mutex::new(None)),
         process_turns: AtomicU64::new(0),
