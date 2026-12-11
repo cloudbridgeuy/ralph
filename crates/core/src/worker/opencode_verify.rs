@@ -1,11 +1,10 @@
 use super::{
     create_session_body, decode_opencode_usage, opencode_blocked_content, parse_event,
     parse_interrupted, session_permissions, session_update, turn_result, turn_stop, ApiData,
-    CheckResult, OpencodeModel, OpencodeUsageEvent, PermissionDecision, SessionId, SessionMessage,
-    SessionSpec, SessionUpdate, TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
+    CheckResult, OpencodeUsageEvent, PermissionDecision, SessionId, SessionMessage, SessionSpec,
+    SessionUpdate, TurnSummary, VersionProbe, VERSION_PROBE_LIMIT,
 };
 use serde_json::{json, Value};
-use std::path::Path;
 
 pub const OPENCODE_COMMAND: &str = "opencode";
 pub const OPENCODE_REQUIRED_CHECKS: &[&str] = &[
@@ -216,7 +215,10 @@ pub fn interrupt_idle_check(body: &str) -> CheckResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::{limit_failure, permission_check, prompt_check, PermissionSetup, Verdict};
+    use crate::worker::{
+        limit_failure, permission_check, prompt_check, OpencodeModel, PermissionSetup, Verdict,
+    };
+    use std::path::Path;
     use std::time::Duration;
 
     const SESSION: &str = "ses_ralphverify";
