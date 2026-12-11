@@ -1,4 +1,4 @@
-use crate::render::render_markdown;
+use crate::render::{render_markdown, render_spec_html};
 use crate::route::{error, json_ok, ApiRequest, ApiResponse};
 
 pub(crate) const MAX_BODY: usize = 256 * 1024;
@@ -44,10 +44,17 @@ fn is_json(content_type: Option<&str>) -> bool {
         .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json"))
 }
 
-fn parse_markdown(body: &[u8]) -> Option<String> {
+enum RenderPayload {
+    Markdown(String),
+    Spec(String),
+}
+
+fn parse_payload(body: &[u8]) -> Option<RenderPayload> {
     let mut value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    match value.get_mut("markdown")?.take() {
-        serde_json::Value::String(markdown) => Some(markdown),
+    let map = value.as_object_mut()?;
+    match (map.remove("markdown"), map.remove("spec")) {
+        (Some(serde_json::Value::String(md)), None) => Some(RenderPayload::Markdown(md)),
+        (None, Some(serde_json::Value::String(spec))) => Some(RenderPayload::Spec(spec)),
         _ => None,
     }
 }
@@ -56,8 +63,14 @@ pub(crate) fn render(request: &ApiRequest) -> ApiResponse {
     if !is_json(request.content_type.as_deref()) {
         return error(415, "unsupported media type");
     }
-    match parse_markdown(&request.body) {
-        Some(markdown) => json_ok(serde_json::json!({ "html": render_markdown(&markdown) })),
+    match parse_payload(&request.body) {
+        Some(RenderPayload::Markdown(markdown)) => {
+            json_ok(serde_json::json!({ "html": render_markdown(&markdown) }))
+        }
+        Some(RenderPayload::Spec(spec)) => match render_spec_html(&spec) {
+            Ok(html) => json_ok(serde_json::json!({ "html": html })),
+            Err(_) => error(400, "bad request"),
+        },
         None => error(400, "bad request"),
     }
 }
@@ -181,11 +194,14 @@ mod tests {
 
     #[test]
     fn markdown_field_is_parsed() {
-        assert_eq!(
-            parse_markdown(br##"{"markdown":"# a","extra":1}"##),
-            Some("# a".to_string())
-        );
-        assert_eq!(parse_markdown(br#"{"markdown":""}"#), Some(String::new()));
+        assert!(matches!(
+            parse_payload(br##"{"markdown":"# a","extra":1}"##),
+            Some(RenderPayload::Markdown(ref s)) if s == "# a"
+        ));
+        assert!(matches!(
+            parse_payload(br#"{"markdown":""}"#),
+            Some(RenderPayload::Markdown(ref s)) if s.is_empty()
+        ));
     }
 
     #[test]
@@ -198,9 +214,10 @@ mod tests {
             br#"{"markdown":null}"#,
             br#"{"markdown":5}"#,
             br#"{"markdown":["x"]}"#,
+            br#"{"markdown":"a","spec":"b"}"#,
             b"{\"markdown\":\"\xff\"}",
         ] {
-            assert_eq!(parse_markdown(body), None);
+            assert!(parse_payload(body).is_none());
         }
     }
 

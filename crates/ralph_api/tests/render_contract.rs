@@ -132,3 +132,43 @@ fn render_413() {
     );
     assert_golden("render_413", &server.send_raw(head.as_bytes()));
 }
+
+#[test]
+fn render_api_spec_ok_and_escapes_script_golden() {
+    let server = TestServer::start();
+    let ok_spec = concat!(
+        r#"{"op":"add","path":"/root","value":"c"}\n"#,
+        r#"{"op":"add","path":"/state","value":{"n":"3"}}\n"#,
+        r#"{"op":"add","path":"/elements/c","value":{"type":"Card","props":{"title":"Status","subtitle":"live","tone":"ok"},"children":["p","b","x"]}}\n"#,
+        r#"{"op":"add","path":"/elements/p","value":{"type":"Pill","props":{"label":"green","tone":"ok"},"children":[]}}\n"#,
+        r#"{"op":"add","path":"/elements/b","value":{"type":"ProgressBar","props":{"label":"Done","value":3,"max":4,"detail":"75%","tone":"accent"},"children":[]}}\n"#,
+        r#"{"op":"add","path":"/elements/x","value":{"type":"Callout","props":{"title":"<script>x</script>","body":"safe & <b>text</b>","tone":"warn"},"children":[]}}"#,
+    );
+    let body = format!(r#"{{"spec":"{}"}}"#, ok_spec.replace('"', "\\\""));
+    let reply = authed(&server, JSON, body.as_bytes());
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(!reply.body.contains("<script>"), "{}", reply.body);
+    assert_golden("render_spec_ok", &reply);
+
+    let bad = br#"{"spec":"{\"root\":\"a\",\"elements\":{\"a\":{\"type\":\"Unknown\",\"props\":{},\"children\":[]}}}"}"#;
+    let bad_reply = authed(&server, JSON, bad);
+    assert_eq!(bad_reply.status, 400);
+    assert_golden("render_spec_400", &bad_reply);
+}
+
+#[test]
+fn existing_markdown_render_goldens_unchanged() {
+    let server = TestServer::start();
+    assert_golden(
+        "render_ok",
+        &authed(&server, JSON, br##"{"markdown":"# Hi\n\n**bold** text"}"##),
+    );
+    assert_golden(
+        "render_ok_hostile",
+        &authed(
+            &server,
+            JSON,
+            br#"{"markdown":"<script>alert(1)</script> [a](javascript:x)"}"#,
+        ),
+    );
+}
