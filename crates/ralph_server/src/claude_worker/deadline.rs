@@ -28,7 +28,7 @@ impl Escalate for ClaudeWorker {
         release_owner(&self.shared, &self.owner);
     }
 
-    fn accept(&self, text: String) {
+    fn accept(&mut self, text: String) {
         self.shared.accept(text);
     }
 

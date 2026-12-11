@@ -35,8 +35,8 @@ use ralph_core::worker::{
     permission_content, probed_version, prompt_failure_report, ready_path, reduce, request_stale,
     scheduled_permission_mode, session_error, stop_problem, sweeps_permissions, turn_outcome,
     AcpAgent, AcpCall, AgyMode, BlockedContent, Capabilities, HandoffFiles, HarnessId,
-    HeadlessState, HeadlessWorker, Inbound, PermissionAnswer, PermissionMode, PromptQueue, Resume,
-    Scope, SessionRecord, SpawnRequest, Step, Sweep, TurnEnd, TurnOutcome, WorkerCommand,
+    HeadlessState, HeadlessWorker, Inbound, Pending, PermissionAnswer, PermissionMode, PromptQueue,
+    Resume, Scope, SessionRecord, SpawnRequest, Step, Sweep, TurnEnd, TurnOutcome, WorkerCommand,
     WorkerEvent, WorkerId, WorkerMarkers, AGY_AGENT, AGY_GATE, AGY_SETTINGS_FILE, CURSOR_AGENT,
     CURSOR_ANSWER_DIR, CURSOR_CLOSE_DIR, CURSOR_GATE, CURSOR_INTERRUPT_DIR,
     CURSOR_INTERRUPT_RESULT_DIR, CURSOR_OWNER_DIR, CURSOR_PROMPT_DIR, CURSOR_SESSION_DIR,
@@ -57,6 +57,7 @@ pub(crate) mod agy_usage;
 mod agy_verify;
 mod cancel;
 mod cursor_worker;
+mod deadline;
 pub(crate) mod journal;
 pub(crate) mod live;
 mod model;
@@ -181,6 +182,8 @@ pub struct AcpWorker {
     prompts: queue::UnboundedSender<Inbound>,
     journal: Option<PathBuf>,
     generation: Arc<AtomicU64>,
+    cancellation: Arc<Mutex<cancel::Cancellation>>,
+    deadline: Option<Pending>,
     closing: Arc<AtomicBool>,
     done: bool,
     exit_seen: bool,
@@ -299,6 +302,7 @@ impl AcpWorker {
         let (finished_tx, finished_rx) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
         let generation = Arc::new(AtomicU64::new(0));
+        let cancellation = Arc::default();
         let mut worker = Self {
             agent,
             child,
@@ -309,6 +313,8 @@ impl AcpWorker {
             prompts: prompts.clone(),
             journal,
             generation: Arc::clone(&generation),
+            cancellation: Arc::clone(&cancellation),
+            deadline: None,
             closing: Arc::clone(&closing),
             done: false,
             exit_seen: false,
@@ -455,6 +461,7 @@ impl AcpWorker {
                                     changes,
                                     generation,
                                     group: child_id,
+                                    cancellation,
                                     heartbeat: in_turns,
                                     events,
                                 };
@@ -693,6 +700,7 @@ impl CursorHost {
 
     fn poll(&self) {
         self.reap_exits();
+        self.escalate_due();
         for id in request_ids(&self.store_dir, self.dir(CURSOR_CLOSE_DIR, "agy-close")) {
             if self.agy || self.handles(&id) {
                 self.close(&id);

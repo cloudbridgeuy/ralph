@@ -21,6 +21,7 @@ pub(super) struct Turns {
     pub(super) events: Events,
     pub(super) generation: Arc<AtomicU64>,
     pub(super) group: u32,
+    pub(super) cancellation: Arc<Mutex<Cancellation>>,
 }
 
 impl Turns {
@@ -67,6 +68,7 @@ fn accept_inbound(
             );
             return;
         }
+        let held = (text.clone(), receipt.clone());
         queue.accept_ordered_interrupt(text, receipt);
         let outcome = cancellation.request(
             entry.clone(),
@@ -82,8 +84,9 @@ fn accept_inbound(
                 sent
             },
         );
-        if let Some(outcome) = outcome {
-            write_interrupt_result(&turns.results, &entry, outcome);
+        match outcome {
+            Some(outcome) => write_interrupt_result(&turns.results, &entry, outcome),
+            None => cancellation.hold(held.0, held.1),
         }
         return;
     }
@@ -109,12 +112,17 @@ pub(super) async fn run_turns(
     let mut inbound = inbound.fuse();
     let mut queue = PromptQueue::default();
     let mut stopping = false;
-    let mut cancellation = Cancellation::default();
     loop {
         let Some((text, receipt)) = queue.start_tracked() else {
             match futures::future::select(inbound.next(), &mut stop).await {
                 Either::Left((Some(item), _)) => {
-                    accept_inbound(connection, turns, &mut queue, item, &mut cancellation);
+                    accept_inbound(
+                        connection,
+                        turns,
+                        &mut queue,
+                        item,
+                        &mut locked(&turns.cancellation),
+                    );
                     continue;
                 }
                 _ => {
@@ -191,12 +199,18 @@ pub(super) async fn run_turns(
                 result = sent => break result,
                 _ = stop => {
                     stopping = true;
-                    if turns.agent != AGY_AGENT || !cancellation.pending() {
+                    if turns.agent != AGY_AGENT || !locked(&turns.cancellation).pending() {
                         run_steps(connection, turns, vec![Step::CancelSession]);
                     }
                 }
                 item = inbound.select_next_some() => {
-                    accept_inbound(connection, turns, &mut queue, item, &mut cancellation);
+                    accept_inbound(
+                        connection,
+                        turns,
+                        &mut queue,
+                        item,
+                        &mut locked(&turns.cancellation),
+                    );
                 }
             }
         };
@@ -219,7 +233,8 @@ pub(super) async fn run_turns(
         } else {
             queued_interrupt
         };
-        for (entry, outcome) in cancellation.finish(stop, stopping) {
+        let finished = locked(&turns.cancellation).finish(stop, stopping);
+        for (entry, outcome) in finished {
             write_interrupt_result(&turns.results, &entry, outcome);
         }
         if result.is_ok() {

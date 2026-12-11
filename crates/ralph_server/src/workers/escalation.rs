@@ -14,7 +14,7 @@ use std::time::Duration;
 pub(crate) trait Escalate {
     fn take_interrupts(&self) -> (Vec<InterruptEntry>, Vec<String>);
     fn kill(&mut self, kill_grace: Duration);
-    fn accept(&self, text: String);
+    fn accept(&mut self, text: String);
     fn gone(&mut self, why: &ResumeError);
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn escalate<W: Escalate>(
     }
     fs::remove_file(&target.files.owner).ok();
     match resume_one(target.id) {
-        Ok(resumed) => {
+        Ok(mut resumed) => {
             for text in texts {
                 resumed.accept(text);
             }
@@ -107,7 +107,7 @@ mod tests {
             locked(&self.log).push(format!("kill {}", self.name));
         }
 
-        fn accept(&self, text: String) {
+        fn accept(&mut self, text: String) {
             locked(&self.log).push(format!("accept {} {text}", self.name));
         }
 

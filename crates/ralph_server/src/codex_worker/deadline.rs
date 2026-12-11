@@ -69,7 +69,7 @@ impl Escalate for CodexWorker {
         self.usage.flush(None);
     }
 
-    fn accept(&self, text: String) {
+    fn accept(&mut self, text: String) {
         self.replies.send(Inbound::Prompt(text)).ok();
     }
 
