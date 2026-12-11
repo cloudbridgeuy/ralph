@@ -98,7 +98,9 @@ impl Capabilities {
                 Partial("edit, shell, external; saved opencode grants skip the ask")
             }
             (HarnessId::Opencode, PermYolo) => Full,
-            (HarnessId::Opencode, Close) => Partial("no home cleanup; shared server kept"),
+            (HarnessId::Opencode, Close) => {
+                Partial("snapshot history stays in opencode's data dir")
+            }
             (HarnessId::Opencode, Heartbeat) => {
                 Partial("per-session SSE activity; one alert per shared-server death")
             }

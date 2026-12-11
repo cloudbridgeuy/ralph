@@ -1,5 +1,5 @@
 use super::requests::worker_ids;
-use super::{record_usage, OpencodeHost, Session};
+use super::{record_usage, OpencodeHost, Server, Session};
 use crate::agent_pid::AgentPidFile;
 use crate::cursor_owner::write_file;
 use crate::warn::{warn, warn_if_err};
@@ -72,6 +72,12 @@ impl OpencodeHost {
             ServerEnd::ChatExit => self.remove_server_pids(),
         }
         stop();
+    }
+
+    pub(super) fn stop_when_idle(&self) {
+        let idle = self.sessions().is_empty();
+        let taken = if idle { self.server().take() } else { None };
+        taken.into_iter().for_each(Server::stop);
     }
 
     pub(super) fn mark_gone(&self, label: &str, how: &str) {

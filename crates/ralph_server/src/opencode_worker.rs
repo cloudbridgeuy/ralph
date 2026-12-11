@@ -13,7 +13,6 @@ use crate::worker_mcp::Inbox;
 use crate::worker_shell::{in_shell, worker_shell};
 use crate::workers::headless::{HeadlessHost, Heartbeat};
 use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
-use ralph_core::worker::WorkerId;
 use ralph_core::worker::{
     advance, decode_opencode_usage, descendants, hex_encode, opencode_failure_report,
     opencode_serve_command, opencode_server_log, opencode_server_record_path,
@@ -27,6 +26,7 @@ use ralph_core::worker::{
     OPENCODE_INTERRUPT_RESULT_DIR, OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY,
     RECORD_UNREADABLE, SILENCE_TIMEOUT,
 };
+use ralph_core::worker::{supervisor_step, SupervisorStep, WorkerId};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -40,6 +40,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+mod close_tests;
 mod marks;
 mod requests;
 mod session;
@@ -759,10 +761,6 @@ impl OpencodeHost {
         let mut start_failures = 0;
         let mut next_snapshot = Instant::now();
         while !self.closed() {
-            if self.sessions().is_empty() && self.server().is_none() {
-                thread::sleep(HOST_POLL);
-                continue;
-            }
             if let Some(dead) = self.take_dead() {
                 warn("the opencode server stopped; restarting it");
                 self.mark_gone(&dead.label(), "process exited");
@@ -770,8 +768,14 @@ impl OpencodeHost {
                 self.lose_sessions();
                 link = None;
             }
-            if self.server().is_none() {
-                match self.start_server() {
+            let has_sessions = !self.sessions().is_empty();
+            match supervisor_step(has_sessions, self.server().is_some()) {
+                SupervisorStep::Idle => {
+                    link = None;
+                    thread::sleep(HOST_POLL);
+                    continue;
+                }
+                SupervisorStep::Start => match self.start_server() {
                     Ok(_) => {
                         start_failures = 0;
                         delay = Duration::ZERO;
@@ -787,7 +791,8 @@ impl OpencodeHost {
                         thread::sleep(RECONNECT_DELAY);
                         continue;
                     }
-                }
+                },
+                SupervisorStep::Watch => {}
             }
             let Some(active) = link.as_mut() else {
                 match self.reconnect(delay) {
@@ -798,7 +803,7 @@ impl OpencodeHost {
                         delay = RECONNECT_DELAY;
                     }
                     None => {
-                        if !self.closed() {
+                        if !self.closed() && self.server().is_some() {
                             warn("the opencode server is unreachable; restarting it");
                             self.lose_server();
                         }

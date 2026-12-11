@@ -13,13 +13,13 @@ use crate::workers::headless::{
 };
 use ralph_core::snapshot::WorkerSite;
 use ralph_core::worker::{
-    check_created_session, create_session_body, keeps_interrupt_request, opencode_queued_facts,
-    request_stale, session_removal, task_prompt, ActivityState, HandoffFiles, HeadlessState,
-    HeadlessWorker, OpencodeRecord, OpencodeSessionFacts, OpencodeSpawn, OpencodeTurnUsage,
-    PermissionAnswer, PermissionMode, QueuedFacts, SessionId, SessionRemoval, SessionSpec,
-    TurnState, WorkerCommand, WorkerEvent, WorkerId, WorkerMarkers, OPENCODE_ANSWER_DIR,
-    OPENCODE_CLOSE_DIR, OPENCODE_INTERRUPT_DIR, OPENCODE_PREFLIGHT_DIR, OPENCODE_PROMPT_DIR,
-    OPENCODE_SPAWN_DIR,
+    check_created_session, close_starts_server, create_session_body, keeps_interrupt_request,
+    opencode_queued_facts, request_stale, session_removal, task_prompt, ActivityState,
+    HandoffFiles, HeadlessState, HeadlessWorker, OpencodeRecord, OpencodeSessionFacts,
+    OpencodeSpawn, OpencodeTurnUsage, PermissionAnswer, PermissionMode, QueuedFacts, SessionId,
+    SessionRemoval, SessionSpec, TurnState, WorkerCommand, WorkerEvent, WorkerId, WorkerMarkers,
+    OPENCODE_ANSWER_DIR, OPENCODE_CLOSE_DIR, OPENCODE_INTERRUPT_DIR, OPENCODE_PREFLIGHT_DIR,
+    OPENCODE_PROMPT_DIR, OPENCODE_SPAWN_DIR,
 };
 use std::fs;
 use std::path::Path;
@@ -306,7 +306,7 @@ impl OpencodeHost {
             .map(|()| heartbeat.touch())
     }
 
-    fn close(&self, id: &WorkerId) {
+    pub(super) fn close(&self, id: &WorkerId) {
         let files = self.files(id);
         let directory = fs::read_to_string(&files.session)
             .ok()
@@ -318,6 +318,7 @@ impl OpencodeHost {
                     self.evict(directory.as_deref());
                 }
                 self.forget(id);
+                self.stop_when_idle();
             }
             Err(message) => self.fail(id, &message),
         }
@@ -342,6 +343,9 @@ impl OpencodeHost {
         else {
             return Ok(removal);
         };
+        if close_starts_server(removal, self.api().is_some()) {
+            self.start_server()?;
+        }
         match removal {
             SessionRemoval::ForgetLocal => {
                 self.forget_locally(id, &session_id);

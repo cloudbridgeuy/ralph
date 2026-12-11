@@ -188,6 +188,25 @@ pub fn server_link(alive: bool, supervisor: ServerLink) -> ServerLink {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupervisorStep {
+    Idle,
+    Start,
+    Watch,
+}
+
+pub fn supervisor_step(has_sessions: bool, server_present: bool) -> SupervisorStep {
+    match (server_present, has_sessions) {
+        (true, _) => SupervisorStep::Watch,
+        (false, true) => SupervisorStep::Start,
+        (false, false) => SupervisorStep::Idle,
+    }
+}
+
+pub fn close_starts_server(removal: SessionRemoval, server_present: bool) -> bool {
+    removal == SessionRemoval::Delete && !server_present
+}
+
 pub fn session_removal(link: ServerLink) -> SessionRemoval {
     match link {
         ServerLink::GaveUp => SessionRemoval::ForgetLocal,
@@ -397,5 +416,20 @@ mod tests {
     fn a_starting_server_still_deletes() {
         let link = server_link(false, ServerLink::Starting);
         assert_eq!(session_removal(link), SessionRemoval::Delete);
+    }
+
+    #[test]
+    fn the_supervisor_starts_no_server_without_sessions() {
+        assert_eq!(supervisor_step(false, false), SupervisorStep::Idle);
+        assert_eq!(supervisor_step(true, false), SupervisorStep::Start);
+        assert_eq!(supervisor_step(false, true), SupervisorStep::Watch);
+        assert_eq!(supervisor_step(true, true), SupervisorStep::Watch);
+    }
+
+    #[test]
+    fn closing_a_recorded_worker_starts_a_server_first() {
+        assert!(close_starts_server(SessionRemoval::Delete, false));
+        assert!(!close_starts_server(SessionRemoval::Delete, true));
+        assert!(!close_starts_server(SessionRemoval::ForgetLocal, false));
     }
 }
