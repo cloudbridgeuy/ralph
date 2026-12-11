@@ -1,7 +1,8 @@
+use std::borrow::Cow;
 use std::path::Path;
 
 use crate::chunk::is_unfenced_diff;
-use crate::stream::{ToolInvocation, ToolResult};
+use crate::stream::{BuiltinTool, ToolInvocation, ToolName, ToolResult};
 
 use super::block_builders::{input_str, write_result_variant};
 use super::diff::{edit_diff, notebook_diff};
@@ -25,11 +26,15 @@ pub fn build_result_block(
     snapshot: Option<Snapshot>,
     files: &dyn Files,
 ) -> OutputBlock {
-    let name = invocation.map_or("Unknown", |inv| inv.name.as_str());
+    let tool_name = invocation.map(|inv| &inv.name);
+    let display_name = invocation.map_or(Cow::Borrowed("Unknown"), |inv| inv.name.as_wire_name());
     let content = result.output().map(str::to_string);
     let is_error = result.is_error();
     let variant = match snapshot {
-        _ if name == "Edit" && !is_error && content.as_deref().is_some_and(is_unfenced_diff) => {
+        _ if tool_name == Some(&ToolName::Builtin(BuiltinTool::Edit))
+            && !is_error
+            && content.as_deref().is_some_and(is_unfenced_diff) =>
+        {
             ToolResultVariant::EditDiff {
                 file_path: input_str(invocation, "file_path")
                     .unwrap_or("unknown file")
@@ -38,9 +43,9 @@ pub fn build_result_block(
             }
         }
         Some(snapshot) if !is_error => snapshot_variant(snapshot, files),
-        _ => plain_variant(verbose, name, result, invocation),
+        _ => plain_variant(verbose, tool_name, result, invocation),
     };
-    OutputBlock::tool_result(name, is_error, variant)
+    OutputBlock::tool_result(display_name, is_error, variant)
 }
 
 fn snapshot_variant(snapshot: Snapshot, files: &dyn Files) -> ToolResultVariant {
@@ -85,49 +90,61 @@ fn snapshot_variant(snapshot: Snapshot, files: &dyn Files) -> ToolResultVariant 
 
 fn plain_variant(
     verbose: &VerboseToolsConfig,
-    name: &str,
+    tool_name: Option<&ToolName>,
     result: &ToolResult,
     invocation: Option<&ToolInvocation>,
 ) -> ToolResultVariant {
     let content = result.output().map(str::to_string);
     let is_error = result.is_error();
     let text = content.as_deref().unwrap_or("");
-    let verbose_tool =
-        matches!(name, "Read" | "Grep" | "Glob" | "TodoWrite") && verbose.is_verbose(name);
-    match name {
-        "Bash" => ToolResultVariant::Bash {
+    let verbose_tool = matches!(
+        tool_name,
+        Some(ToolName::Builtin(
+            tool @ (BuiltinTool::Read
+            | BuiltinTool::Grep
+            | BuiltinTool::Glob
+            | BuiltinTool::TodoWrite)
+        )) if verbose.is_verbose(tool.as_str())
+    );
+    match tool_name {
+        Some(ToolName::Builtin(BuiltinTool::Bash)) => ToolResultVariant::Bash {
             truncated: is_content_truncated(text),
             content,
         },
-        "Read" | "Grep" | "Glob" if verbose_tool && is_error => {
+        Some(ToolName::Builtin(BuiltinTool::Read | BuiltinTool::Grep | BuiltinTool::Glob))
+            if verbose_tool && is_error =>
+        {
             ToolResultVariant::ToolError { content }
         }
-        "Read" if verbose_tool => ToolResultVariant::Read {
+        Some(ToolName::Builtin(BuiltinTool::Read)) if verbose_tool => ToolResultVariant::Read {
             file_path: input_str(invocation, "file_path").unwrap_or("").to_string(),
             line_count: text.lines().count(),
             truncated: is_content_truncated(text),
             content: text.to_string(),
         },
-        "Grep" if verbose_tool => ToolResultVariant::Grep {
+        Some(ToolName::Builtin(BuiltinTool::Grep)) if verbose_tool => ToolResultVariant::Grep {
             match_count: count_non_empty_lines(text),
             output_mode: input_str(invocation, "output_mode")
                 .unwrap_or("files_with_matches")
                 .to_string(),
             content: text.to_string(),
         },
-        "Glob" if verbose_tool => ToolResultVariant::Glob {
+        Some(ToolName::Builtin(BuiltinTool::Glob)) if verbose_tool => ToolResultVariant::Glob {
             file_count: count_non_empty_lines(text),
             truncated: is_content_truncated(text),
             content: text.to_string(),
         },
-        "TodoWrite" if verbose_tool => ToolResultVariant::TodoWrite { message: content },
-        "mcp__mcptools__execute" => {
+        Some(ToolName::Builtin(BuiltinTool::TodoWrite)) if verbose_tool => {
+            ToolResultVariant::TodoWrite { message: content }
+        }
+        Some(name) if name.is_mcp("mcptools", "execute") => {
             script_result(text).unwrap_or(ToolResultVariant::Default { content })
         }
-        "mcp__mcptools__find_tools" if !is_error => found_tools(text).map_or(
-            ToolResultVariant::Default { content },
-            ToolResultVariant::FindTools,
-        ),
+        Some(name) if name.is_mcp("mcptools", "find_tools") && !is_error => found_tools(text)
+            .map_or(
+                ToolResultVariant::Default { content },
+                ToolResultVariant::FindTools,
+            ),
         _ => ToolResultVariant::Default { content },
     }
 }

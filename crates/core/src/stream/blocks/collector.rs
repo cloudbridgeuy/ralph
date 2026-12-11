@@ -6,8 +6,8 @@ use crate::directive::split_text_around_directives;
 use crate::kitty::{parse_image_markers, Segment};
 use crate::stream::{
     extract_costs_from_events_or_default, extract_metadata_from_events_or_default,
-    parse_stream_line, MessageId, ParsedLine, StreamEvent, ToolCallId, ToolInvocation,
-    ToolResultBody,
+    parse_stream_line, BuiltinTool, MessageId, ParsedLine, StreamEvent, ToolCallId, ToolInvocation,
+    ToolName, ToolResultBody,
 };
 
 use super::block_builders::build_tool_invocation_block;
@@ -49,10 +49,16 @@ fn image_files(chunk: &ParsedChunk, files: &dyn Files) -> Vec<ImageFile> {
 }
 
 fn capture_snapshot(invocation: &ToolInvocation, files: &dyn Files) -> Option<Snapshot> {
-    match invocation.name.as_str() {
-        "Edit" => capture_edit_snapshot(invocation, files).map(Snapshot::Edit),
-        "Write" => capture_write_snapshot(invocation, files).map(Snapshot::Write),
-        "NotebookEdit" => capture_notebook_snapshot(invocation, files).map(Snapshot::Notebook),
+    match invocation.name {
+        ToolName::Builtin(BuiltinTool::Edit) => {
+            capture_edit_snapshot(invocation, files).map(Snapshot::Edit)
+        }
+        ToolName::Builtin(BuiltinTool::Write) => {
+            capture_write_snapshot(invocation, files).map(Snapshot::Write)
+        }
+        ToolName::Builtin(BuiltinTool::NotebookEdit) => {
+            capture_notebook_snapshot(invocation, files).map(Snapshot::Notebook)
+        }
         _ => None,
     }
 }
@@ -235,7 +241,7 @@ impl StreamCollector {
         let shown = build_tool_invocation_block(invocation, &self.verbose_tools_config);
         call.apart =
             !self.pending_invocations.is_empty() || self.output_blocks.last() != Some(&shown);
-        result.tool_name = call.result_name(&invocation.name);
+        result.tool_name = call.result_name(&invocation.name.as_wire_name());
     }
 
     fn emit(&mut self, block: OutputBlock) -> OutputBlock {

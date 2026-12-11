@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::types::{
-    deserialize_opt_id, MessageId, ToolCallId, ToolOutcome, ToolOutput, ToolResultBody,
+    deserialize_opt_id, MessageId, ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResultBody,
 };
 
 /// A stream event from Claude CLI's `--output-format stream-json` output.
@@ -98,7 +98,7 @@ pub enum ContentBlock {
         id: ToolCallId,
 
         /// The name of the tool being invoked.
-        name: String,
+        name: ToolName,
 
         /// The input arguments to the tool as a JSON object.
         input: Value,

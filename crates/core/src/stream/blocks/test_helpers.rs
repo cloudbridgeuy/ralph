@@ -1,4 +1,4 @@
-use crate::stream::{ToolCallId, ToolInvocation};
+use crate::stream::{ToolCallId, ToolInvocation, ToolName};
 use serde::{de::DeserializeOwned, Serialize};
 
 use super::{OutputBlock, ToolInvocationBlock};
@@ -19,7 +19,7 @@ where
 pub fn create_test_invocation(name: &str, input: serde_json::Value) -> ToolInvocation {
     ToolInvocation {
         id: ToolCallId::parse("test-id").expect("non-empty test id"),
-        name: name.to_string(),
+        name: ToolName::parse_wire(name),
         input,
     }
 }

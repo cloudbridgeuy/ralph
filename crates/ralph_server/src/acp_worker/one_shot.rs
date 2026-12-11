@@ -18,7 +18,9 @@ pub(super) fn fold(collected: &mut Collected, update: &Value) {
         for block in assistant.message.content {
             match block {
                 ContentBlock::Text { text } => collected.text.push_str(&text),
-                ContentBlock::ToolUse { name, .. } => collected.tool_calls.push(name),
+                ContentBlock::ToolUse { name, .. } => {
+                    collected.tool_calls.push(name.as_wire_name().into_owned())
+                }
             }
         }
     }

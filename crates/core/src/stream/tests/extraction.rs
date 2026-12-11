@@ -33,7 +33,7 @@ fn test_assistant_message_extract_text_multi_content() {
             },
             ContentBlock::ToolUse {
                 id: call_id("toolu_01"),
-                name: "Read".to_string(),
+                name: ToolName::Builtin(BuiltinTool::Read),
                 input: serde_json::json!({"file_path": "/test.rs"}),
             },
             ContentBlock::Text {
@@ -55,12 +55,12 @@ fn test_assistant_message_extract_text_tool_only() {
         content: vec![
             ContentBlock::ToolUse {
                 id: call_id("toolu_01"),
-                name: "Glob".to_string(),
+                name: ToolName::Builtin(BuiltinTool::Glob),
                 input: serde_json::json!({"pattern": "*.rs"}),
             },
             ContentBlock::ToolUse {
                 id: call_id("toolu_02"),
-                name: "Read".to_string(),
+                name: ToolName::Builtin(BuiltinTool::Read),
                 input: serde_json::json!({"file_path": "/test.rs"}),
             },
         ],

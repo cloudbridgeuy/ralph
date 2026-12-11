@@ -1,6 +1,6 @@
 use crate::stream::{
     AssistantEvent, AssistantMessage, ContentBlock, ResultEvent, StreamEvent, SystemEvent,
-    ToolCallId, ToolOutcome, ToolOutput, ToolResult, Usage, UserEvent, UserMessage,
+    ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResult, Usage, UserEvent, UserMessage,
 };
 use crate::worker::{agy_turn_usage, AgyUsage};
 use serde_json::{json, Value};
@@ -444,7 +444,7 @@ fn update_events(update: &Value) -> Vec<StreamEvent> {
             };
             vec![assistant(ContentBlock::ToolUse {
                 id,
-                name: claude_tool_name(
+                name: ToolName::from_acp(
                     ["name", "title", "kind"]
                         .iter()
                         .find_map(|key| update[*key].as_str())
@@ -508,13 +508,7 @@ fn claude_usage(raw: &AgyUsage) -> Option<Usage> {
 }
 
 pub fn claude_tool_name(name: &str) -> String {
-    name.strip_prefix("mcp_")
-        .and_then(|rest| rest.split_once('_'))
-        .filter(|(server, tool)| !server.is_empty() && !tool.is_empty())
-        .map_or_else(
-            || name.to_string(),
-            |(server, tool)| format!("mcp__{server}__{tool}"),
-        )
+    ToolName::from_acp(name).as_wire_name().into_owned()
 }
 
 #[cfg(test)]
@@ -557,7 +551,10 @@ mod tests {
             blocks(event),
             [ContentBlock::ToolUse {
                 id: ToolCallId::parse("c1").unwrap(),
-                name: "mcp__ralph-worker__report".into(),
+                name: ToolName::Mcp {
+                    server: "ralph-worker".to_string(),
+                    tool: "report".to_string(),
+                },
                 input: json!({"text": "x"}),
             }]
         );

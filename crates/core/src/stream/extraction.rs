@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::events::{AssistantEvent, AssistantMessage, ContentBlock};
-use super::types::ToolCallId;
+use super::types::{ToolCallId, ToolName};
 
 /// A tool invocation extracted from an assistant event.
 ///
@@ -16,7 +16,7 @@ pub struct ToolInvocation {
     pub id: ToolCallId,
 
     /// The name of the tool being invoked (e.g., "Read", "Edit", "Glob").
-    pub name: String,
+    pub name: ToolName,
 
     /// The input arguments to the tool as a JSON object.
     pub input: Value,
@@ -36,7 +36,7 @@ impl AssistantMessage {
     /// # Example
     ///
     /// ```
-    /// use ralph_core::stream::{AssistantMessage, ContentBlock, MessageId, ToolCallId};
+    /// use ralph_core::stream::{AssistantMessage, BuiltinTool, ContentBlock, MessageId, ToolCallId, ToolName};
     /// use serde_json::json;
     ///
     /// let message = AssistantMessage {
@@ -45,7 +45,7 @@ impl AssistantMessage {
     ///         ContentBlock::Text { text: "Hello, ".to_string() },
     ///         ContentBlock::ToolUse {
     ///             id: ToolCallId::parse("toolu_01").unwrap(),
-    ///             name: "Read".to_string(),
+    ///             name: ToolName::Builtin(BuiltinTool::Read),
     ///             input: json!({}),
     ///         },
     ///         ContentBlock::Text { text: "world!".to_string() },
@@ -81,7 +81,7 @@ impl AssistantMessage {
     /// # Example
     ///
     /// ```
-    /// use ralph_core::stream::{AssistantMessage, ContentBlock, MessageId, ToolCallId};
+    /// use ralph_core::stream::{AssistantMessage, BuiltinTool, ContentBlock, MessageId, ToolCallId, ToolName};
     /// use serde_json::json;
     ///
     /// let message = AssistantMessage {
@@ -90,7 +90,7 @@ impl AssistantMessage {
     ///         ContentBlock::Text { text: "Let me read the file.".to_string() },
     ///         ContentBlock::ToolUse {
     ///             id: ToolCallId::parse("toolu_01").unwrap(),
-    ///             name: "Read".to_string(),
+    ///             name: ToolName::Builtin(BuiltinTool::Read),
     ///             input: json!({"file_path": "/src/main.rs"}),
     ///         },
     ///     ],
@@ -154,7 +154,7 @@ impl AssistantEvent {
     /// # Example
     ///
     /// ```
-    /// use ralph_core::stream::{AssistantEvent, AssistantMessage, ContentBlock, ToolCallId};
+    /// use ralph_core::stream::{AssistantEvent, AssistantMessage, BuiltinTool, ContentBlock, ToolCallId, ToolName};
     /// use serde_json::json;
     ///
     /// let event = AssistantEvent {
@@ -163,7 +163,7 @@ impl AssistantEvent {
     ///         content: vec![
     ///             ContentBlock::ToolUse {
     ///                 id: ToolCallId::parse("toolu_01").unwrap(),
-    ///                 name: "Glob".to_string(),
+    ///                 name: ToolName::Builtin(BuiltinTool::Glob),
     ///                 input: json!({"pattern": "*.rs"}),
     ///             },
     ///         ],

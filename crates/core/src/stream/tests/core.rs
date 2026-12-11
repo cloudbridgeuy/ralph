@@ -287,7 +287,7 @@ fn test_content_block_text_round_trip() {
 fn test_content_block_tool_use_round_trip() {
     let block = ContentBlock::ToolUse {
         id: ToolCallId::parse("toolu_123").unwrap(),
-        name: "Edit".to_string(),
+        name: ToolName::Builtin(BuiltinTool::Edit),
         input: serde_json::json!({
             "file_path": "/src/main.rs",
             "old_string": "foo",
@@ -312,6 +312,41 @@ fn hidden_references_cannot_be_error_and_clears_call() {
     assert_eq!(result.body, ToolResultBody::HiddenReferences);
     assert!(result.is_hidden());
     assert!(!result.is_error());
+}
+
+#[test]
+fn tool_use_parses_builtin_mcp_and_other_tool_names() {
+    let json = r#"{"type":"assistant","message":{"content":[
+        {"type":"tool_use","id":"t1","name":"Read","input":{}},
+        {"type":"tool_use","id":"t2","name":"mcp__ralph-chat__search","input":{}},
+        {"type":"tool_use","id":"t3","name":"ToolSearch","input":{}}
+    ]}}"#;
+    let StreamEvent::Assistant(ast) = serde_json::from_str(json).unwrap() else {
+        panic!("expected assistant event");
+    };
+    let names: Vec<&ToolName> = ast
+        .message
+        .content
+        .iter()
+        .map(|block| match block {
+            ContentBlock::ToolUse { name, .. } => name,
+            _ => panic!("expected tool_use"),
+        })
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            &ToolName::Builtin(BuiltinTool::Read),
+            &ToolName::Mcp {
+                server: "ralph-chat".to_string(),
+                tool: "search".to_string(),
+            },
+            &ToolName::Other("ToolSearch".to_string()),
+        ]
+    );
+    assert!(crate::chat_send_it::is_step_result_tool(
+        &ToolName::parse_wire("mcp__send-it__step_result")
+    ));
 }
 
 #[test]

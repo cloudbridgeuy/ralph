@@ -1,12 +1,12 @@
 use serde_json::{json, Value};
 
 use super::*;
-use crate::stream::{ToolCallId, ToolInvocation};
+use crate::stream::{ToolCallId, ToolInvocation, ToolName};
 
 fn call(tool: &str, input: Value) -> MemoryCall {
     MemoryCall::from_invocation(&ToolInvocation {
         id: ToolCallId::parse("t1").unwrap(),
-        name: format!("mcp__ralph-chat__{tool}"),
+        name: ToolName::parse_wire(&format!("mcp__ralph-chat__{tool}")),
         input,
     })
     .unwrap()
