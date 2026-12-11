@@ -319,15 +319,25 @@ fn kbd_uses_role_tokens() {
 }
 
 #[test]
-fn entry_rows_have_a_focus_visible_outline() {
+fn entry_buttons_and_thread_rows_have_a_focus_visible_outline() {
     let css = memory_css();
     let rule = "r-table tbody tr[tabindex]:focus-visible";
     assert_declares(&css, rule, "outline: 2px solid var(--r-accent);");
     assert_declares(&css, rule, "outline-offset: -2px;");
     assert_declares(
         &css,
-        "r-table tbody tr.full > td:first-child",
-        "border-left-color: var(--r-accent);",
+        ".entry-button:focus-visible",
+        "outline: 2px solid var(--r-accent);",
+    );
+    assert_declares(
+        &css,
+        "r-table.stackable tr:has(.entry-button)",
+        "cursor: pointer;",
+    );
+    assert_declares(
+        &css,
+        "r-table.stackable tr:has(.entry-button):active > td",
+        "background: var(--r-line);",
     );
 }
 
@@ -341,22 +351,15 @@ fn the_no_summary_text_is_muted_plain_text() {
 #[test]
 fn the_entries_table_keeps_every_cell_but_the_text_on_one_line() {
     let css = memory_css();
-    let cells = "r-table.stackable tr:not(.full) > td:not(.clip)";
+    let cells = "r-table.stackable tr:not(.state) > td:not(.clip)";
     assert_declares(&css, cells, "white-space: nowrap;");
     assert_declares(&css, cells, "overflow-wrap: normal;");
 }
 
 #[test]
-fn the_opened_entry_text_wraps_while_closed_rows_stay_on_one_line() {
+fn entry_previews_clip_and_the_message_keeps_code_formatting() {
     let app = css();
-    assert_declares(
-        &app,
-        "r-table.stackable tr:not(.full) > td:not(.clip)",
-        "white-space: nowrap;",
-    );
-    let opened = "r-table tr.full > td";
-    assert_declares(&app, opened, "white-space: normal;");
-    assert_declares(&app, opened, "overflow-wrap: anywhere;");
+    assert!(!app.contains("r-table tr.full"));
     assert_declares(&app, "r-table .clip", "white-space: nowrap;");
     assert_declares(&app, "r-table .clip", "text-overflow: ellipsis;");
     assert!(!app.contains("r-table.stackable td:not(.clip)"));
@@ -405,4 +408,21 @@ fn every_colour_in_memory_css_is_a_role_token() {
             "{line}"
         );
     }
+}
+
+#[test]
+fn message_reader_fits_the_viewport_and_scrolls_only_its_body() {
+    let css = memory_css();
+    let reader = ".memory-message[open]";
+    assert_declares(&css, reader, "inline-size: min(96ch, calc(100% - 2rem));");
+    assert_declares(&css, reader, "max-block-size: 90dvh;");
+    assert_declares(&css, reader, r#"". . ." 1rem / 1rem minmax(0, 1fr) 1rem;"#);
+    assert_declares(&css, ".message-body", "grid-area: message;");
+    assert_declares(&css, ".message-body", "overflow: auto;");
+    assert_declares(
+        &css,
+        ".memory-message::backdrop",
+        "background: var(--r-bg);",
+    );
+    assert_declares(&css, "html:has(.memory-message[open])", "overflow: hidden;");
 }

@@ -132,8 +132,10 @@ function nodeItem(level, node, total) {
 
 function entryItem(level, entry) {
   const cells = { role: entry.role, at: entry.at, summary: firstLine(entry.text) };
-  const item = treeItem(level, "e" + entry.i, "#" + entry.i, cells, true);
-  item.dataset.entry = entry.text;
+  const item = treeItem(level, "e" + entry.i, "#" + entry.i, cells, false);
+  const button = item.firstElementChild;
+  button.setAttribute("aria-haspopup", "dialog");
+  button.addEventListener("click", () => openMemoryMessage(entry, button));
   return item;
 }
 
@@ -143,13 +145,6 @@ function setExpanded(item, expanded) {
 
 function rowItem() {
   return el("li", null, { role: "none" });
-}
-
-async function openEntry(item) {
-  const group = item.querySelector(':scope > ul[role="group"]');
-  const row = rowItem();
-  append(group, row);
-  await fillRendered(row, item.dataset.entry);
 }
 
 function zoomRows(zoom) {
@@ -196,8 +191,7 @@ async function toggleItem(item, ctx) {
   setExpanded(item, true);
   if (item.dataset.loaded) return;
   item.dataset.loaded = "1";
-  if (item.dataset.node) await openNode(item, ctx);
-  else await openEntry(item);
+  await openNode(item, ctx);
 }
 
 function markSelected(list, item) {

@@ -167,7 +167,9 @@ fn every_failure_call_passes_a_retry() {
 fn node_and_text_retries_run_the_same_loader_again() {
     let js = script();
     assert!(function_body(&js, "openNode").contains("openNode(item, ctx, true)"));
-    assert!(function_body(&js, "fillRendered").contains("fillRendered(row, markdown, true)"));
+    assert!(
+        function_body(&js, "fillRendered").contains("fillRendered(row, markdown, true, isCurrent)")
+    );
     assert!(function_body(&js, "show").contains("show(true)"));
 }
 
@@ -228,7 +230,7 @@ fn a_successful_retry_focuses_a_treeitem_button_not_a_role_none_or_group() {
     assert!(!fill.contains("focusTarget(row)"), "{fill}");
     assert!(fill.contains("row.firstElementChild"), "{fill}");
     assert!(fill.contains("focusTarget(prose)"), "{fill}");
-    assert!(fill.contains("parentButton(row)"), "{fill}");
+    assert!(!fill.contains("parentButton(row)"), "{fill}");
     let parent = function_body(&js, "parentButton");
     assert!(
         parent.contains(r#"closest('[role="treeitem"]')"#),
