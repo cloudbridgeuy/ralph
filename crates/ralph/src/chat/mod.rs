@@ -296,8 +296,15 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
     let thread = fork.as_ref().map(|fork| fork.name.clone());
     let thread_label = fork.as_ref().map(|fork| fork.meta.label(&fork.name));
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-    let image_settings = crate::render::image::detect(color);
-    let reply_images = if image_settings.is_some() {
+    let caps = chat_config.capabilities;
+    let image_settings = if caps.images {
+        crate::render::image::detect(color)
+    } else {
+        None
+    };
+    let reply_images = if !caps.images {
+        ReplyImages::Off
+    } else if image_settings.is_some() {
         ReplyImages::Inline
     } else {
         ReplyImages::Text
@@ -307,6 +314,7 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
         &theme_config,
         Arc::clone(&resize),
         ralph_server::config::effective_grants(&config.chat, &store_dir),
+        caps.spec_ui,
     )?;
     let rex = resolve_rex_pane(
         StatusSetting::from_bool(chat_config.terminal_status),
@@ -525,6 +533,7 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
     };
     let reply_display = Display {
         ctx: RenderContext::new(&reply_highlighter, color)
+            .with_spec_ui(caps.spec_ui)
             .with_diff(diff_colors)
             .with_tools(tool_colors)
             .with_diagrams(&diagrams_dir, *theme_config.ui()),

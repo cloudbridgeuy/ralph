@@ -36,7 +36,7 @@ Look and settings
   /view      render a markdown file, e.g. /view plan.md
   /rerender  print a reply again, e.g. /rerender 2
 
-Topics: /help <command>, keys, cells, status, images, config [<section>]
+Topics: /help <command>, keys, cells, status, images, config, spec [<section>]
 ```
 
 ## Talk to workers
@@ -212,4 +212,4 @@ Topics: /help <command>, keys, cells, status, images, config [<section>]
 
 ## Help topics
 
-`/help <command>` or `/help <topic>`, where a topic is `keys`, `cells`, `status`, `images`, `config`.
+`/help <command>` or `/help <topic>`, where a topic is `keys`, `cells`, `status`, `images`, `config`, `spec`.

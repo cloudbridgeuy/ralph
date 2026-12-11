@@ -22,6 +22,17 @@ nodes) into a closed 10-component catalog and a closed 6-tone palette (`ok`, `ba
   under the 256 KiB body cap, returning escaped, token-styled HTML (`var(--r-*)` only; no inline
   styles or raw hex colours). Invalid specs return `400 {"error":"bad request"}`.
 
+## Enabling in chat
+
+By default `ralph chat` adds zero `spec` prompt tokens and leaves `spec` fences as code frames in chat replies (while standalone `ralph view`, `/view`, and `ralph web` always render them). To opt in for chat sessions—globally or per store—set:
+
+```toml
+[chat.capabilities]
+spec_ui = true
+```
+
+When enabled, `ralph` renders `spec` blocks in chat replies and adds a 1-line hint to the chat system prompt directing the model to call `help` with topic `spec` for the closed catalog and schema.
+
 ## Opt-in catalog skill
 
 `ralph` bundles zero skills by default. To teach a chat session how to emit `spec` blocks, drop

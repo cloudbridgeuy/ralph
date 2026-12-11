@@ -400,4 +400,14 @@ mod tests {
             assert!(errors(&good).is_empty(), "{mode}");
         }
     }
+
+    #[test]
+    fn chat_capabilities_accept_bools_and_reject_bad_types_and_unknown_keys() {
+        assert!(errors("[chat.capabilities]\nworkers = false\nspec_ui = true\n").is_empty());
+        assert!(check("[chat.capabilities]\nspec_ui = \"yes\"\n", "c").is_err());
+        assert_eq!(
+            errors("[chat.capabilities]\nwrokers = false\n"),
+            ["unknown key: chat.capabilities.wrokers"]
+        );
+    }
 }

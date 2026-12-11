@@ -26,6 +26,7 @@ pub struct RenderContext<'a> {
     pub mermaid: fn(&str, usize) -> Result<String, Miss>,
     pub diagrams: Option<Diagrams<'a>>,
     pub images: Option<crate::render::ImageSettings>,
+    pub spec_ui: bool,
     pub diff: DiffColors,
     pub tools: ToolColors,
 }
@@ -79,6 +80,7 @@ impl<'a> RenderContext<'a> {
             mermaid: crate::mermaid_guard::render,
             diagrams: None,
             images: crate::render::image::enabled(),
+            spec_ui: true,
             diff: DiffColors::default(),
             tools: ToolColors::default(),
         }
@@ -114,6 +116,11 @@ impl<'a> RenderContext<'a> {
 
     pub fn with_tools(mut self, tools: ToolColors) -> Self {
         self.tools = tools;
+        self
+    }
+
+    pub fn with_spec_ui(mut self, spec_ui: bool) -> Self {
+        self.spec_ui = spec_ui;
         self
     }
 

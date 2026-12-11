@@ -83,11 +83,13 @@ pub(super) fn turn_output(
     theme: &ThemeConfig,
     reply_width: Arc<Resize>,
     grants: Grants,
+    spec_ui: bool,
 ) -> Result<(Arc<OutputGate>, Arc<dyn TurnSink>), ThemeError> {
     let gate = Arc::new(OutputGate::with_grants(grants));
     let sink = TerminalSink::new(Some(Arc::clone(&gate)), theme, screen_columns)?
         .with_session(chat_session_info())
-        .with_reply_width(reply_width);
+        .with_reply_width(reply_width)
+        .with_spec_ui(spec_ui);
     Ok((gate, Arc::new(sink)))
 }
 

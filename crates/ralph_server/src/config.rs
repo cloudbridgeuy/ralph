@@ -14,6 +14,7 @@ use theme::{DiffTheme, InputTheme, RoleTheme, StatusTheme, ToolTheme, UiTheme};
 use toml::Table;
 
 mod agy;
+mod capabilities;
 mod changes;
 mod chat_harness;
 mod chat_settings;
@@ -44,6 +45,7 @@ mod web;
 mod wire;
 mod workers;
 pub use agy::AgySection;
+pub use capabilities::ChatCapabilitiesSection;
 pub use changes::ChangesSection;
 pub use chat_harness::{
     claude_model_args, ignored_extras, memory_pass_notes, resolve_chat_model, ChatAgySection,
@@ -356,6 +358,8 @@ pub struct ChatSection {
     pub claude: ChatClaudeSection,
     #[serde(default)]
     pub agy: ChatAgySection,
+    #[serde(default)]
+    pub capabilities: ChatCapabilitiesSection,
     #[serde(default = "default_mcp_servers")]
     pub mcp_servers: Vec<String>,
     #[serde(default)]
@@ -479,6 +483,7 @@ impl Default for ChatSection {
             harness: chat_harness::default_chat_harness(),
             claude: ChatClaudeSection::default(),
             agy: ChatAgySection::default(),
+            capabilities: ChatCapabilitiesSection::default(),
             mcp_servers: default_mcp_servers(),
             skills: Vec::new(),
             prompt_file: None,

@@ -130,6 +130,13 @@ impl TerminalSink {
         }
     }
 
+    pub(crate) fn with_spec_ui(mut self, spec_ui: bool) -> Self {
+        if let Ok(renderer) = self.renderer.get_mut() {
+            renderer.set_spec_ui(spec_ui);
+        }
+        self
+    }
+
     fn track(&self, event: &TurnEvent) {
         let Some(reply_width) = &self.reply_width else {
             return;

@@ -14,6 +14,7 @@ pub struct BlockRenderer {
     pub(super) diff_colors: DiffColors,
     pub(super) tool_colors: ToolColors,
     pub(super) highlighting_enabled: bool,
+    spec_ui: bool,
     has_emitted_output: bool,
     spacing: Spacing,
 }
@@ -46,6 +47,7 @@ impl BlockRenderer {
             diff_colors,
             tool_colors,
             highlighting_enabled,
+            spec_ui: true,
             has_emitted_output: false,
             spacing: Spacing::default(),
         })
@@ -63,8 +65,13 @@ impl BlockRenderer {
         self.spacing = Spacing::default();
     }
 
+    pub fn set_spec_ui(&mut self, spec_ui: bool) {
+        self.spec_ui = spec_ui;
+    }
+
     pub fn render_context(&self) -> RenderContext<'_> {
         RenderContext::new(&self.code_highlighter, self.highlighting_enabled)
+            .with_spec_ui(self.spec_ui)
             .with_diff(self.diff_colors)
             .with_tools(self.tool_colors)
     }

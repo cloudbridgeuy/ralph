@@ -99,7 +99,13 @@ const SAFE_KEYS: &[&str] = &[
     "claude.effort",
 ];
 
-const SAFE_PREFIXES: &[&str] = &["theme.", "mermaid.style.", "wire.prices.", "tickets."];
+const SAFE_PREFIXES: &[&str] = &[
+    "theme.",
+    "mermaid.style.",
+    "wire.prices.",
+    "tickets.",
+    "chat.capabilities.",
+];
 
 const DECLARED_NESTED_KEYS: &[&str] = &[
     "chat.agy.permission_mode",

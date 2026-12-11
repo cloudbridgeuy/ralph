@@ -313,11 +313,12 @@ pub(super) fn open_session(
         Arc::clone(&sink),
         Arc::clone(&clients),
     );
-    let output = serve_output(
+    let mut output = serve_output(
         Arc::clone(&sink),
         effective_grants(&settings.loaded.config.chat, store_dir),
         chat_ask(key, store_dir),
     );
+    output.reply_images = serve_reply_images(settings.loaded.config.chat.capabilities.images);
     let gate = Arc::clone(&output.gate);
     let Assembled {
         session,
@@ -446,6 +447,14 @@ pub(super) fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
             thread: Some(id.clone()),
             label: Some(label_in(dir, id)),
         },
+    }
+}
+
+fn serve_reply_images(enabled: bool) -> ReplyImages {
+    if enabled {
+        ReplyImages::Inline
+    } else {
+        ReplyImages::Off
     }
 }
 
@@ -626,6 +635,8 @@ mod tests {
             chat_ask(&SessionKey::Main, Path::new("")),
         );
         assert_eq!(output.reply_images, ReplyImages::Inline);
+        assert_eq!(serve_reply_images(true), ReplyImages::Inline);
+        assert_eq!(serve_reply_images(false), ReplyImages::Off);
     }
 
     #[test]

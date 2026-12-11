@@ -20,6 +20,7 @@ use ralph_core::chat::{
     build_nap_args, build_tag_args, hit_blocking_limit, reset_reason, turn_prompt,
     turn_system_prompt, CustomPrompt, ReplyImages, ResetLimits, VIEW_LINES,
 };
+use ralph_core::chat_capabilities::ChatCapabilities;
 use ralph_core::chat_cut_off::{CutTurn, Leftover};
 use ralph_core::chat_denied::{Denials, Denied};
 use ralph_core::chat_input::{turn_end, TurnEnd, TurnSignals};
@@ -247,6 +248,7 @@ pub struct Turn {
     pub skills: Vec<ChatSkill>,
     pub custom_prompt: CustomPrompt,
     pub reply_images: ReplyImages,
+    pub capabilities: ChatCapabilities,
     pub backend: Arc<dyn ChatBackend>,
     pub session: Arc<Mutex<Option<Box<dyn ChatSession>>>>,
     pub process_turns: AtomicU64,
@@ -426,11 +428,15 @@ impl Turn {
         };
         let thread = self.fork.as_ref().map(|fork| &fork.name);
         let thread_label = self.fork.as_ref().map(|fork| fork.meta.label(&fork.name));
-        let rendered = stage::rendered(&self.store_dir, &(self.status)(), thread_label.as_ref())
-            .unwrap_or_else(|e| {
-                self.warn(format!("Failed to read the stage: {e}"));
-                String::new()
-            });
+        let rendered = if self.capabilities.stage {
+            stage::rendered(&self.store_dir, &(self.status)(), thread_label.as_ref())
+                .unwrap_or_else(|e| {
+                    self.warn(format!("Failed to read the stage: {e}"));
+                    String::new()
+                })
+        } else {
+            String::new()
+        };
         let due = stage_due(locked(&self.stage_mark).as_ref(), &rendered, thread);
         let live_stage = if due { stage_text(&rendered) } else { "" };
         let texts = turn_texts(&unseen, live_stage, &sent, logged);
@@ -758,7 +764,12 @@ impl Turn {
             input.stage,
             input.sent,
         );
-        let system = turn_system_prompt(&self.custom_prompt, self.reply_images, &split.older);
+        let system = turn_system_prompt(
+            &self.custom_prompt,
+            self.reply_images,
+            &self.capabilities,
+            &split.older,
+        );
         Ok(Launch {
             system,
             split,

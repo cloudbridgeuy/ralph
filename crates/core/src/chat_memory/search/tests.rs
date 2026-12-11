@@ -555,7 +555,10 @@ fn a_tag_changes_the_cursor_fingerprint() {
 
 #[test]
 fn the_search_schema_declares_the_tag_filter() {
-    let defs = crate::chat_memory::tool_definitions().to_string();
+    let defs = crate::chat_memory::tool_definitions(
+        &crate::chat_capabilities::ChatCapabilities::default(),
+    )
+    .to_string();
     assert!(defs.contains("\"tag\""), "{defs}");
 }
 

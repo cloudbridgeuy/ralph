@@ -3,9 +3,10 @@ use super::{
     pairs, section, status_sections, topic_name, Command, CONFIG_DOC, IMAGES_HELP,
 };
 use crate::chat_thread::config_root;
+use crate::spec::SPEC_HELP;
 use std::path::Path;
 
-pub const TOPIC_NAMES: [&str; 5] = ["keys", "cells", "status", "images", "config"];
+pub const TOPIC_NAMES: [&str; 6] = ["keys", "cells", "status", "images", "config", "spec"];
 
 pub fn topic_names() -> impl Iterator<Item = &'static str> {
     Command::ALL.into_iter().map(topic_name).chain(TOPIC_NAMES)
@@ -18,14 +19,16 @@ pub enum Section {
     Cells,
     Status,
     Images,
+    Spec,
 }
 
 impl Section {
-    const NAMED: [(&'static str, Section); 4] = [
+    const NAMED: [(&'static str, Section); 5] = [
         ("keys", Section::Keys),
         ("cells", Section::Cells),
         ("status", Section::Status),
         ("images", Section::Images),
+        ("spec", Section::Spec),
     ];
 
     pub(super) fn parse(text: &str) -> Option<Section> {
@@ -77,6 +80,7 @@ pub(super) fn section_text(topic: Section, width: usize) -> String {
         Section::Cells => cells_sections(&mut out, width),
         Section::Status => status_sections(&mut out, width),
         Section::Images => out.push_str(IMAGES_HELP),
+        Section::Spec => out.push_str(SPEC_HELP),
     }
     out
 }

@@ -814,11 +814,11 @@ fn topic_list() -> String {
 pub fn help_tool() -> Value {
     json!({
         "name": "help",
-        "description": format!("ralph chat's own /help: its commands, cells, keys and status bar legend. Call it when the user asks how ralph itself works, then answer from its text. Without topic it returns the full help; topic returns one command's section: {}. Topic `config` explains ralph's settings file (path, precedence, sections); `config <section>` returns one section such as `config chat`. Topic `images` explains how a reply shows an image. Topics `keys`, `cells` and `status` return the key tables, the cell shorthands and the status bar legend.", topic_list()),
+        "description": format!("ralph chat's own /help: its commands, cells, keys and status bar legend. Call it when the user asks how ralph itself works, then answer from its text. Without topic it returns the full help; topic returns one command's section: {}. Topic `config` explains ralph's settings file (path, precedence, sections); `config <section>` returns one section such as `config chat`. Topic `images` explains how a reply shows an image. Topic `spec` explains the closed catalog and schema for fenced `spec` blocks. Topics `keys`, `cells` and `status` return the key tables, the cell shorthands and the status bar legend.", topic_list()),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "topic": {"type": "string", "description": "A command name such as diff or /diff, `keys`, `cells`, `status`, `images`, `config`, or `config <section>`. Omit it for the full help."}
+                "topic": {"type": "string", "description": "A command name such as diff or /diff, `keys`, `cells`, `status`, `images`, `spec`, `config`, or `config <section>`. Omit it for the full help."}
             }
         }
     })

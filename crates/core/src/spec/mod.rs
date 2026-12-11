@@ -58,6 +58,38 @@ impl fmt::Display for SpecError {
 
 impl std::error::Error for SpecError {}
 
+pub const SPEC_HELP: &str = "\
+Spec UI
+Emit a fenced `spec` block containing flat JSON `{root, elements, state}` or RFC 6902 JSONL
+patches (`add`, `replace`, `remove`).
+
+Caps: 256 KiB input, 128 elements, depth 12, repeat 200, 512 resolved nodes.
+Tones (closed set; never raw hex): `ok`, `bad`, `warn`, `info`, `accent`, `neutral`.
+Expressions: `{\"$state\":\"/p\"}`, `{\"$item\":\"/p\"}`, `{\"$index\":true}`, `{\"$template\":\"${/p}\"}`.
+Element fields: `type`, `props`, `children: []`, optional `visible` (`eq`/`neq`/`not`/`$and`/`$or`),
+optional `repeat: {\"statePath\":\"/arr\"}`.
+
+Components (strict props; unknown fields fail):
+- `Card`: `{title, subtitle?, tone?}` (container)
+- `Stack`: `{gap?}` (vertical container)
+- `Row`: `{gap?, justify?: \"start\"|\"between\"|\"end\"}` (horizontal container)
+- `KeyValue`: `{label, value, tone?}`
+- `Pill`: `{label, tone?}`
+- `Table`: `{columns: string[], rows: (string|{text, tone?})[][], alignRight?: number[], colWeights?: number[]}`
+- `ProgressBar`: `{label, value, max?: 100, detail?, tone?}`
+- `Spark`: `{label, values: number[], unit?, tone?}`
+- `Callout`: `{title, body, tone?}`
+- `Prose`: `{text, muted?}`
+
+Example:
+{\"op\":\"add\",\"path\":\"/root\",\"value\":\"c\"}
+{\"op\":\"add\",\"path\":\"/state\",\"value\":{\"n\":\"3 / 4\"}}
+{\"op\":\"add\",\"path\":\"/elements/c\",\"value\":{\"type\":\"Card\",\"props\":{\"title\":\"Status\",\"tone\":\"ok\"},\"children\":[\"r\"]}}
+{\"op\":\"add\",\"path\":\"/elements/r\",\"value\":{\"type\":\"Row\",\"props\":{},\"children\":[\"k\",\"p\"]}}
+{\"op\":\"add\",\"path\":\"/elements/k\",\"value\":{\"type\":\"KeyValue\",\"props\":{\"label\":\"Done\",\"value\":{\"$state\":\"/n\"},\"tone\":\"ok\"},\"children\":[]}}
+{\"op\":\"add\",\"path\":\"/elements/p\",\"value\":{\"type\":\"Pill\",\"props\":{\"label\":\"CI green\",\"tone\":\"ok\"},\"children\":[]}}
+";
+
 pub fn parse_and_resolve(input: &str, limits: &SpecLimits) -> Result<ResolvedNode, SpecError> {
     let raw = patch::parse_raw(input, limits)?;
     eval::resolve_tree(&raw, limits)
