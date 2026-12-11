@@ -100,6 +100,14 @@ impl PromptQueue {
         self.running = false;
         self.interrupted
     }
+
+    pub fn drain(&mut self) -> Vec<String> {
+        std::mem::take(self)
+            .pending
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect()
+    }
 }
 
 pub fn cancels_turn(steps: &[Step]) -> bool {
@@ -114,6 +122,7 @@ pub enum InterruptOutcome {
     Dropped,
     Completed,
     Unknown,
+    Killed,
 }
 
 impl From<bool> for InterruptOutcome {
@@ -134,6 +143,7 @@ pub fn interrupt_result_text(outcome: InterruptOutcome) -> &'static str {
         InterruptOutcome::Dropped => "dropped",
         InterruptOutcome::Completed => "completed",
         InterruptOutcome::Unknown => "unknown",
+        InterruptOutcome::Killed => "killed",
     }
 }
 
@@ -145,6 +155,7 @@ pub fn parse_interrupt_result(text: &str) -> Option<InterruptOutcome> {
         "dropped" => Some(InterruptOutcome::Dropped),
         "completed" => Some(InterruptOutcome::Completed),
         "unknown" => Some(InterruptOutcome::Unknown),
+        "killed" => Some(InterruptOutcome::Killed),
         _ => None,
     }
 }
@@ -162,6 +173,9 @@ pub fn interrupt_reply(id: &str, outcome: Option<InterruptOutcome>) -> String {
         }
         Some(InterruptOutcome::Completed) => format!("Worker {id}: the prior turn ended before cancellation was confirmed; this message runs next."),
         Some(InterruptOutcome::Unknown) => format!("Worker {id}: cancellation outcome unknown; this message is queued."),
+        Some(InterruptOutcome::Killed) => format!(
+            "Worker {id} ignored the cancel: it was stopped and resumes with this message first."
+        ),
         Some(InterruptOutcome::Dropped) => format!(
             "Worker {id}: the interrupt was not sent and this message runs next."
         ),
@@ -442,6 +456,17 @@ mod tests {
     }
 
     #[test]
+    fn killed_round_trips_and_reply_says_resuming() {
+        let text = interrupt_result_text(InterruptOutcome::Killed);
+        assert_eq!(text, "killed");
+        assert_eq!(parse_interrupt_result(text), Some(InterruptOutcome::Killed));
+        assert_eq!(
+            interrupt_reply("GUZ-1", Some(InterruptOutcome::Killed)),
+            "Worker GUZ-1 ignored the cancel: it was stopped and resumes with this message first."
+        );
+    }
+
+    #[test]
     fn interrupt_result_text_round_trips() {
         for outcome in [
             InterruptOutcome::Cancelled,
@@ -450,6 +475,7 @@ mod tests {
             InterruptOutcome::Dropped,
             InterruptOutcome::Completed,
             InterruptOutcome::Unknown,
+            InterruptOutcome::Killed,
         ] {
             assert_eq!(
                 parse_interrupt_result(interrupt_result_text(outcome)),
