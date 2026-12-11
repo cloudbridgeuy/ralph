@@ -17,6 +17,7 @@
 - [ralph ask](guide/ralph-ask.md)
 - [ralph wire](guide/ralph-wire.md)
 - [ralph web](guide/ralph-web.md)
+- [Spec UI](guide/spec-ui.md)
 
 # Reference
 

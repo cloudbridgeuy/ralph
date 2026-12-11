@@ -1,0 +1,7 @@
+status: 200
+Content-Type: application/json
+Cache-Control: no-store
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+
+{"html":"<div class=\"spec-card\" data-tone=\"ok\"><r-box shape=\"round\" role=\"group\" aria-label=\"Status\"><div class=\"title\">Status</div><div class=\"aside\">live</div><r-pill tone=\"ok\" shape=\"round\"><span>green</span></r-pill><div class=\"spec-progress\" data-tone=\"accent\"><div class=\"spec-progress-head\"><span>Done</span><span class=\"spec-muted\">75%</span></div><progress value=\"3\" max=\"4\"></progress></div><div class=\"spec-callout\" data-tone=\"warn\"><div class=\"spec-callout-title\">&lt;script&gt;x&lt;/script&gt;</div><p>safe &amp; &lt;b&gt;text&lt;/b&gt;</p></div></r-box></div>"}

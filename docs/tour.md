@@ -157,6 +157,17 @@ ralph web --port 8080
 
 See also: [ralph web](guide/ralph-web.md).
 
+## Spec UI
+
+Fenced `spec` blocks render structured cards, tables, progress bars, sparklines and callouts in
+the terminal and through `POST /api/render`. Opt in with the copy-ready `SKILL.md` snippet.
+
+```bash
+ralph view report.md
+```
+
+See also: [Spec UI](guide/spec-ui.md).
+
 ## Status line
 
 The status line shows the chat mode (`HOLD`, `NAP`, `INBOX`, `WORK`, `IDLE`). Set its

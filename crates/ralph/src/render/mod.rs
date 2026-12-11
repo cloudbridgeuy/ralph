@@ -27,6 +27,7 @@ pub(crate) mod pill_glyph;
 #[cfg(test)]
 mod pill_render_tests;
 pub(crate) mod pill_style;
+mod spec;
 pub mod svg_picture;
 mod table_records;
 #[cfg(test)]

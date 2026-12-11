@@ -97,6 +97,7 @@ pub mod serve_reopen;
 pub mod serve_supervisor;
 pub mod shell_format;
 pub mod snapshot;
+pub mod spec;
 pub mod status_mode;
 pub mod status_queue;
 pub mod status_segments;
