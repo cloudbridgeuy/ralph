@@ -184,3 +184,122 @@ r-pill[variant="outline"] {
   background: transparent;
 }
 
+.spec-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.spec-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 2ch;
+}
+
+.spec-row[data-justify="between"] {
+  justify-content: space-between;
+}
+
+.spec-row[data-justify="end"] {
+  justify-content: flex-end;
+}
+
+.spec-muted {
+  color: var(--r-muted);
+  font-size: 12px;
+}
+
+.spec-progress {
+  display: flex;
+  flex-direction: column;
+  margin: 10px 0;
+}
+
+.spec-progress-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 2ch;
+}
+
+.spec-progress progress {
+  width: 100%;
+  accent-color: var(--r-accent);
+}
+
+.spec-spark {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1ch;
+  margin: 10px 0;
+}
+
+.spec-callout {
+  margin: 10px 0;
+  padding: 10px 2ch;
+  border-left: 2px solid var(--r-info);
+  background: var(--r-surface);
+}
+
+.spec-callout-title {
+  font-weight: 600;
+  color: var(--r-ink-strong);
+}
+
+.spec-callout[data-tone="ok"],
+.spec-progress[data-tone="ok"] progress {
+  border-left-color: var(--r-ok);
+  accent-color: var(--r-ok);
+}
+
+.spec-callout[data-tone="bad"],
+.spec-progress[data-tone="bad"] progress {
+  border-left-color: var(--r-bad);
+  accent-color: var(--r-bad);
+}
+
+.spec-callout[data-tone="warn"],
+.spec-progress[data-tone="warn"] progress {
+  border-left-color: var(--r-warn);
+  accent-color: var(--r-warn);
+}
+
+.spec-callout[data-tone="accent"] {
+  border-left-color: var(--r-accent);
+}
+
+.spec-callout[data-tone="neutral"] {
+  border-left-color: var(--r-muted);
+}
+
+.spec-tone[data-tone="ok"],
+.spec-kv[data-tone="ok"] dd {
+  color: var(--r-ok);
+}
+
+.spec-tone[data-tone="bad"],
+.spec-kv[data-tone="bad"] dd {
+  color: var(--r-bad);
+}
+
+.spec-tone[data-tone="warn"],
+.spec-kv[data-tone="warn"] dd {
+  color: var(--r-warn);
+}
+
+.spec-tone[data-tone="info"],
+.spec-kv[data-tone="info"] dd {
+  color: var(--r-info);
+}
+
+.spec-tone[data-tone="accent"],
+.spec-kv[data-tone="accent"] dd {
+  color: var(--r-accent);
+}
+
+.spec-tone[data-tone="neutral"],
+.spec-kv[data-tone="neutral"] dd {
+  color: var(--r-muted);
+}
+
