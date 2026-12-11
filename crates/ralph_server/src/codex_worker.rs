@@ -47,11 +47,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod deadline;
 pub(crate) mod pipes;
 mod queue;
 mod requests;
 pub(crate) mod resume;
 mod sandbox;
+mod tool_groups;
 mod verify;
 
 use pipes::{logged_stdin, pipe_lines};
@@ -281,6 +283,7 @@ struct Pump {
     unmapped: HashSet<String>,
     usage: Arc<CodexUsage>,
     snapshot_turn: Option<u64>,
+    deadline: deadline::Deadline,
 }
 
 impl Pump {
@@ -384,6 +387,7 @@ impl Pump {
             if !self.wound_down && self.closing.load(Ordering::SeqCst) {
                 self.wind_down();
             }
+            self.check_deadline();
             while let Ok(inbound) = self.replies.try_recv() {
                 let actions = match inbound {
                     Inbound::Prompt(text) | Inbound::TrackedPrompt(text, _) => {
@@ -462,6 +466,7 @@ pub struct CodexWorker {
     permissions: Arc<Permissions>,
     log: Arc<CappedLog>,
     usage: Arc<CodexUsage>,
+    drained: deadline::Drained,
 }
 
 impl CodexWorker {
@@ -519,6 +524,7 @@ impl CodexWorker {
             permissions: Arc::clone(&permissions),
             log,
             usage: Arc::new(CodexUsage::new(id, request.inbox.parent())),
+            drained: Default::default(),
         };
         write_owner_record(owner, worker.child.id(), "codex")?;
         locked(starting).insert(id.to_string(), worker.child.id());
@@ -625,6 +631,7 @@ impl CodexWorker {
             unmapped: HashSet::new(),
             usage: Arc::clone(&worker.usage),
             snapshot_turn: None,
+            deadline: deadline::Deadline::new(&worker.drained),
         };
         if matches!(launch, Launch::Fresh(_)) {
             let first = pump.turns.accept(request.prompt());
@@ -657,6 +664,7 @@ impl CodexWorker {
 
     fn apply_events(&mut self) {
         for event in self.poll() {
+            self.sweep_tools(&event);
             let (state, effects) = reduce(&self.state, &event);
             self.state = state;
             for effect in &effects {
@@ -795,6 +803,7 @@ impl CodexHost {
         for worker in locked(&self.workers).values_mut() {
             worker.apply_events();
         }
+        self.escalate_due();
         for id in request_ids(&self.store_dir, CODEX_CLOSE_DIR) {
             self.close(&id);
         }
