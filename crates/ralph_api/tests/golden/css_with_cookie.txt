@@ -1524,6 +1524,60 @@ r-tree .sum {
 r-tree .extent .span {
   fill: var(--r-faint);
 }
+
+.memory-message[open] {
+  display: grid;
+  grid-template:
+    ". . ." 1rem
+    ". heading ." auto
+    ". . ." 1rem
+    ". message ." minmax(0, 1fr)
+    ". . ." 1rem / 1rem minmax(0, 1fr) 1rem;
+  inline-size: min(96ch, calc(100% - 2rem));
+  max-block-size: 90dvh;
+  padding: 0;
+  background: var(--r-surface);
+  color: var(--r-ink);
+  border: 1px solid var(--r-line-strong);
+}
+
+.memory-message header {
+  grid-area: heading;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.memory-message h2 {
+  margin: 0;
+  font-size: 1em;
+}
+
+.memory-message header button {
+  margin-inline-start: auto;
+}
+
+.message-body {
+  grid-area: message;
+  min-inline-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.message-body:focus-visible {
+  outline: 2px solid var(--r-accent);
+}
+
+.memory-message::backdrop {
+  background: var(--r-bg);
+  opacity: 0.65;
+}
+
+html:has(.memory-message[open]) {
+  overflow: hidden;
+}
 .split.master-wide {
   grid-template-columns: minmax(0, 3fr) minmax(40ch, 2fr);
 }

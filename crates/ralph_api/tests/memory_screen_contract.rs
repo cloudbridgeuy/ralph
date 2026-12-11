@@ -722,3 +722,29 @@ fn every_script_built_th_scopes_its_column() {
         assert!(has_col_scope(&call), "header lacks column scope: {call}");
     }
 }
+
+#[test]
+fn tree_messages_open_a_named_dialog_without_expanding_the_leaf() {
+    let js = script();
+    let leaf = function_body(&js, "function entryItem(");
+    assert!(leaf.contains("openMemoryMessage(entry, button)"));
+    assert!(leaf.contains(r#""aria-haspopup", "dialog""#));
+    assert!(!js.contains("openEntry(item)"));
+    let open = function_body(&js, "function openMemoryMessage(");
+    for part in [
+        "aria-labelledby",
+        "entry.i",
+        "entry.role",
+        "entry.at",
+        "showModal()",
+        "fillRendered(",
+        "entry.text",
+        "autofocus",
+    ] {
+        assert!(open.contains(part), "reader lacks {part}");
+    }
+    assert!(function_body(&js, "function onPagerKey(").contains("messageDialog?.open"));
+    for head in ["async function show(", "async function selectNode("] {
+        assert!(function_body(&js, head).contains("closeMemoryMessage()"));
+    }
+}

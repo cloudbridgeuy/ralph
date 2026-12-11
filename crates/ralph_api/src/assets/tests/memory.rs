@@ -406,3 +406,20 @@ fn every_colour_in_memory_css_is_a_role_token() {
         );
     }
 }
+
+#[test]
+fn message_reader_fits_the_viewport_and_scrolls_only_its_body() {
+    let css = memory_css();
+    let reader = ".memory-message[open]";
+    assert_declares(&css, reader, "inline-size: min(96ch, calc(100% - 2rem));");
+    assert_declares(&css, reader, "max-block-size: 90dvh;");
+    assert_declares(&css, reader, r#"". . ." 1rem / 1rem minmax(0, 1fr) 1rem;"#);
+    assert_declares(&css, ".message-body", "grid-area: message;");
+    assert_declares(&css, ".message-body", "overflow: auto;");
+    assert_declares(
+        &css,
+        ".memory-message::backdrop",
+        "background: var(--r-bg);",
+    );
+    assert_declares(&css, "html:has(.memory-message[open])", "overflow: hidden;");
+}

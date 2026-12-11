@@ -37,6 +37,59 @@ function threadSidebar(threads, current) {
   return append(nav, append(el("ul"), root));
 }
 
+let messageDialog = null;
+
+function closeMemoryMessage() {
+  if (!messageDialog) return false;
+  messageDialog.close();
+  messageDialog.remove();
+  messageDialog = null;
+  return true;
+}
+
+function tabWrapIndex(key, reverse, at, count) {
+  if (key !== "Tab" || count === 0) return null;
+  if (reverse && at === 0) return count - 1;
+  if (!reverse && at === count - 1) return 0;
+  return null;
+}
+
+function onMessageKey(event) {
+  if (event.key !== "Tab") return;
+  const stops = Array.from(event.currentTarget.querySelectorAll('button:not(:disabled), a[href], [tabindex="0"]'));
+  const next = tabWrapIndex(event.key, event.shiftKey, stops.indexOf(document.activeElement), stops.length);
+  if (next === null) return;
+  event.preventDefault();
+  stops[next].focus();
+}
+
+function openMemoryMessage(entry, trigger) {
+  closeMemoryMessage();
+  const main = document.getElementById("main");
+  const mine = generation;
+  const hash = location.hash;
+  const title = el("h2", "Message #" + entry.i, { id: "memory-message-title" });
+  const dialog = el("dialog", null, { class: "memory-message", "aria-labelledby": title.id });
+  const close = el("button", "Close", { type: "button", class: "btn", autofocus: "" });
+  const head = append(el("header"), title, el("span", entry.role, roleAttrs(entry.role)),
+    el("time", entry.at, { datetime: entry.at }), close);
+  const body = el("div", null, { class: "message-body", tabindex: "0" });
+  append(main, append(dialog, head, body));
+  messageDialog = dialog;
+  const currentView = () => generation === mine && location.hash === hash;
+  close.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    if (messageDialog !== dialog) return;
+    messageDialog = null;
+    dialog.remove();
+    if (currentView()) (trigger.isConnected ? trigger : main).focus({ preventScroll: true });
+  });
+  dialog.addEventListener("keydown", onMessageKey);
+  trigger.focus({ preventScroll: true });
+  dialog.showModal();
+  fillRendered(body, entry.text, false, () => dialog.open && dialog.isConnected && currentView());
+}
+
 const ENTRY_COLUMNS = ["#", "role", "at", "text"];
 
 function toggleEntry(row, entry, current) {
@@ -111,6 +164,7 @@ function pager(page, state, bounds) {
 }
 
 function onPagerKey(event) {
+  if (messageDialog?.open) return;
   const direction = pagerDirection(event, isTyping(event.target));
   const link = direction && document.querySelector('a[data-pager="' + direction + '"][href]');
   if (link) location.hash = link.getAttribute("href");
@@ -157,6 +211,7 @@ function drawDetail(pane, state, detail) {
 let detailGeneration = 0;
 
 async function selectNode(list, item, screen, retried) {
+  closeMemoryMessage();
   markSelected(list, item);
   const state = { thread: screen.ctx.thread, node: item.dataset.node, after: null };
   history.replaceState(null, "", buildHash(state));

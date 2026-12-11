@@ -259,25 +259,28 @@ function noSummary() {
   return el("span", "no summary yet", { class: "none" });
 }
 
-async function fillRendered(row, markdown, retried) {
+async function fillRendered(row, markdown, retried, isCurrent = () => true) {
   const stop = delayedSpinner(row, "Loading text\u2026");
   try {
-    setRendered(row, (await renderMarkdown(markdown)).html);
+    const { html } = await renderMarkdown(markdown);
+    if (!isCurrent()) return;
+    setRendered(row, html);
     if (retried) {
       const prose = row.firstElementChild;
       if (prose) focusTarget(prose);
-      else parentButton(row).focus();
     }
   } catch (error) {
+    if (!isCurrent()) return;
     row.textContent = "";
     const box = failure(error, () => {
       row.textContent = "";
-      fillRendered(row, markdown, true);
+      fillRendered(row, markdown, true, isCurrent);
     }, true);
     row.appendChild(box);
     if (retried) focusRetry(box);
+  } finally {
+    stop();
   }
-  stop();
 }
 
 function kv(pairs) {
@@ -478,6 +481,7 @@ async function show(refocus) {
   const mine = ++generation;
   const focusKey = document.activeElement && document.activeElement.dataset.key;
   const railFocus = document.activeElement?.closest(".thread-rail a");
+  if (closeMemoryMessage()) refocus = true;
   if (!SCREENS.includes(state.route)) {
     location.replace(buildHash(state));
     return;
