@@ -1,7 +1,9 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::stream::{BuiltinTool, ModelName, SubagentName, ToolInvocation, ToolName};
+use crate::stream::{BuiltinTool, ModelName, SubagentName, ToolCallId, ToolInvocation, ToolName};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,6 +109,99 @@ pub fn classify_subagent(invocation: &ToolInvocation) -> Option<SubagentInvocati
             Some(SubagentInvocation::Message { recipient, preview })
         }
         _ => None,
+    }
+}
+
+enum ActiveKind {
+    Spawn {
+        label: SubagentName,
+        launch: LaunchMode,
+        nested_tools: usize,
+    },
+    Message {
+        recipient: SubagentName,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct SubagentTracker {
+    active: HashMap<ToolCallId, ActiveKind>,
+}
+
+impl SubagentTracker {
+    pub(super) fn on_invocation(&mut self, id: ToolCallId, call: &SubagentInvocation) {
+        let entry = match call {
+            SubagentInvocation::Spawn {
+                agent_type,
+                role,
+                launch,
+                ..
+            } => {
+                let label = role
+                    .as_deref()
+                    .and_then(SubagentName::parse)
+                    .or_else(|| agent_type.clone())
+                    .unwrap_or_else(SubagentName::fallback);
+                ActiveKind::Spawn {
+                    label,
+                    launch: *launch,
+                    nested_tools: 0,
+                }
+            }
+            SubagentInvocation::Message { recipient, .. } => ActiveKind::Message {
+                recipient: recipient.clone(),
+            },
+        };
+        self.active.insert(id, entry);
+    }
+
+    pub(super) fn on_nested_tools(&mut self, parent_id: &ToolCallId, count: usize) {
+        if let Some(ActiveKind::Spawn { nested_tools, .. }) = self.active.get_mut(parent_id) {
+            *nested_tools += count;
+        }
+    }
+
+    pub(super) fn on_result(
+        &mut self,
+        id: &ToolCallId,
+        is_error: bool,
+        output: Option<&str>,
+    ) -> Option<SubagentResult> {
+        let entry = self.active.remove(id)?;
+        let summary = output.and_then(first_line_preview);
+        Some(match entry {
+            ActiveKind::Spawn { label, .. } if is_error => {
+                SubagentResult::Failed { label, summary }
+            }
+            ActiveKind::Spawn {
+                label,
+                launch: LaunchMode::Async,
+                ..
+            } => SubagentResult::Launched { label },
+            ActiveKind::Spawn {
+                label,
+                launch: LaunchMode::Sync,
+                nested_tools,
+            } => SubagentResult::Completed {
+                label,
+                nested_tools,
+                summary,
+            },
+            ActiveKind::Message { recipient } if is_error => SubagentResult::Failed {
+                label: recipient,
+                summary,
+            },
+            ActiveKind::Message { recipient } => {
+                SubagentResult::MessageDelivered { recipient, summary }
+            }
+        })
+    }
+
+    pub(super) fn active_spawn_count(&self) -> usize {
+        self.active
+            .values()
+            .filter(|kind| matches!(kind, ActiveKind::Spawn { .. }))
+            .count()
     }
 }
 

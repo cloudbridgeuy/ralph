@@ -13,6 +13,8 @@ mod types;
 mod utils;
 
 #[cfg(test)]
+mod subagent_tests;
+#[cfg(test)]
 mod test_helpers;
 
 pub use block_builders::input_str;
