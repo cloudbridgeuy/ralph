@@ -25,6 +25,7 @@ mod context;
 mod invocations;
 mod memory;
 mod results;
+mod subagent;
 mod types;
 
 #[cfg(test)]
@@ -45,6 +46,7 @@ pub use invocations::{
 
 pub(crate) use call_tool::{render_call_result, render_call_tool};
 pub(crate) use invocations::{render_shell, ShellKind};
+pub(crate) use subagent::{render_subagent_invocation, render_subagent_result};
 
 pub use memory::{render_memory_invocation, render_memory_result};
 

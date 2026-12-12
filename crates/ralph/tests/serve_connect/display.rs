@@ -383,3 +383,22 @@ fn a_second_client_does_not_change_the_system_prompt() {
     fixture.enter(&pty, "PICTURE", "[image: gone (");
     assert_eq!(launched_system_prompts(&fixture), before);
 }
+
+#[test]
+fn a_served_subagent_turn_renders_subagent_lines_and_keeps_rerender_clean() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.attach_as(XTERM);
+    fixture.enter(&pty, "SUBAGENT", REPLY);
+    let screen = fixture.screen(&pty.output);
+    assert!(screen.contains("◈ subagent evidence-collector"), "{screen}");
+    assert!(
+        screen.contains("✓ subagent evidence-collector · done (1 tool)"),
+        "{screen}"
+    );
+    assert!(!screen.contains("NESTED-SECRET-ZK9Q"), "{screen}");
+    let from = pty.output.lock().expect("output").len();
+    fixture.enter(&pty, "/rerender", REPLY);
+    let reprinted = fixture.screen_from(&pty.output, from);
+    assert!(!reprinted.contains("◈ subagent"), "{reprinted}");
+    assert!(!reprinted.contains("NESTED-SECRET-ZK9Q"), "{reprinted}");
+}

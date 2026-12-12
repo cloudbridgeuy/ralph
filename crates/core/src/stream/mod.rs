@@ -55,8 +55,8 @@ pub use parsing::{
     StreamParser,
 };
 pub use types::{
-    BuiltinTool, MessageId, ModelName, ResultSubtype, SessionId, StopReason, SystemSubtype,
-    TerminalReason, ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResultBody,
+    BuiltinTool, MessageId, ModelName, ResultSubtype, SessionId, StopReason, SubagentName,
+    SystemSubtype, TerminalReason, ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResultBody,
 };
 
 // Re-export chunk types for convenience

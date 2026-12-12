@@ -7,11 +7,16 @@ pub enum Wait {
     Memory,
     Thinking,
     Tool,
+    Subagent { count: usize },
 }
 
 impl Wait {
-    pub fn after_gap(pending_tools: usize) -> Wait {
-        if pending_tools > 0 {
+    pub fn after_gap(pending_tools: usize, pending_subagents: usize) -> Wait {
+        if pending_subagents > 0 {
+            Wait::Subagent {
+                count: pending_subagents,
+            }
+        } else if pending_tools > 0 {
             Wait::Tool
         } else {
             Wait::Thinking
@@ -40,12 +45,18 @@ mod tests {
 
     #[test]
     fn a_gap_with_no_pending_tool_is_thinking() {
-        assert_eq!(Wait::after_gap(0), Wait::Thinking);
+        assert_eq!(Wait::after_gap(0, 0), Wait::Thinking);
     }
 
     #[test]
     fn a_gap_with_a_pending_tool_is_a_tool_wait() {
-        assert_eq!(Wait::after_gap(2), Wait::Tool);
+        assert_eq!(Wait::after_gap(2, 0), Wait::Tool);
+    }
+
+    #[test]
+    fn a_gap_with_a_pending_subagent_is_a_subagent_wait() {
+        assert_eq!(Wait::after_gap(1, 1), Wait::Subagent { count: 1 });
+        assert_eq!(Wait::after_gap(2, 2), Wait::Subagent { count: 2 });
     }
 
     #[test]
@@ -54,6 +65,7 @@ mod tests {
             TurnEvent::Rule,
             TurnEvent::Busy(Wait::Memory),
             TurnEvent::Resume(Wait::Tool),
+            TurnEvent::Resume(Wait::Subagent { count: 2 }),
             TurnEvent::Blocks(Vec::new()),
             TurnEvent::Stderr("x".into()),
         ];

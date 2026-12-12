@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use crate::chat_send_it::is_step_result_tool;
 use crate::chunk::{split_lines_preserve_trailing, ChunkType, ParsedChunk, StreamingChunkBuffer};
@@ -12,11 +13,12 @@ use crate::stream::{
 
 use super::block_builders::build_tool_invocation_block;
 use super::memory_view::MemoryCall;
-use super::output_block::{ImageFile, OutputBlock, TextBlock};
+use super::output_block::{ImageFile, OutputBlock, TextBlock, ToolResultVariant};
 use super::result_handlers::{build_result_block, Snapshot};
 use super::snapshot_capture::{
     capture_edit_snapshot, capture_notebook_snapshot, capture_write_snapshot,
 };
+use super::subagent::{classify_subagent, SubagentTracker};
 use super::types::{StreamProcessorResult, VerboseToolsConfig};
 use super::Files;
 
@@ -30,6 +32,8 @@ pub struct StreamCollector {
     response_count: usize,
     pending_invocations: HashMap<ToolCallId, ToolInvocation>,
     pending_snapshots: HashMap<ToolCallId, Snapshot>,
+    pending_tool_ids: HashSet<ToolCallId>,
+    subagents: SubagentTracker,
     output_blocks: Vec<OutputBlock>,
     show_tool_invocations: bool,
     verbose_tools_config: VerboseToolsConfig,
@@ -81,6 +85,8 @@ impl StreamCollector {
             response_count: 0,
             pending_invocations: HashMap::new(),
             pending_snapshots: HashMap::new(),
+            pending_tool_ids: HashSet::new(),
+            subagents: SubagentTracker::default(),
             output_blocks: Vec::new(),
             show_tool_invocations,
             verbose_tools_config,
@@ -144,6 +150,14 @@ impl StreamCollector {
         self.pending_invocations.len()
     }
 
+    pub fn pending_tool_count(&self) -> usize {
+        self.pending_tool_ids.len()
+    }
+
+    pub fn pending_subagent_count(&self) -> usize {
+        self.subagents.active_spawn_count()
+    }
+
     pub fn pending_snapshot_count(&self) -> usize {
         self.pending_snapshots.len()
     }
@@ -172,6 +186,10 @@ impl StreamCollector {
                 }
 
                 for invocation in &tool_invocations {
+                    self.pending_tool_ids.insert(invocation.id.clone());
+                    if let Some(call) = classify_subagent(invocation) {
+                        self.subagents.on_invocation(invocation.id.clone(), &call);
+                    }
                     if !self.show_tool_invocations {
                         continue;
                     }
@@ -194,39 +212,67 @@ impl StreamCollector {
                 }
             }
             StreamEvent::User(user_event) => {
-                if self.show_tool_invocations {
-                    for result in &user_event.message.content {
-                        let tool_use_id = result.tool_use_id.as_ref();
-                        let invocation =
-                            tool_use_id.and_then(|id| self.pending_invocations.remove(id));
-                        let snapshot = tool_use_id.and_then(|id| self.pending_snapshots.remove(id));
-
-                        let ToolResultBody::Visible { outcome, .. } = &result.body else {
-                            continue;
-                        };
-                        let is_step_result = !outcome.is_error()
-                            && invocation
-                                .as_ref()
-                                .is_some_and(|inv| is_step_result_tool(&inv.name));
-                        if is_step_result {
-                            continue;
-                        }
-
-                        let mut block = build_result_block(
-                            &self.verbose_tools_config,
-                            result,
-                            invocation.as_ref(),
-                            snapshot,
-                            files,
-                        );
-                        if let Some(invocation) = &invocation {
-                            self.name_memory_call(&mut block, invocation);
-                        }
-                        out.push(self.emit(block));
+                for result in &user_event.message.content {
+                    let tool_use_id = result.tool_use_id.as_ref();
+                    if let Some(id) = tool_use_id {
+                        self.pending_tool_ids.remove(id);
                     }
+                    let subagent_outcome = tool_use_id.and_then(|id| {
+                        self.subagents
+                            .on_result(id, result.is_error(), result.output())
+                    });
+                    if !self.show_tool_invocations {
+                        continue;
+                    }
+                    let invocation = tool_use_id.and_then(|id| self.pending_invocations.remove(id));
+                    let snapshot = tool_use_id.and_then(|id| self.pending_snapshots.remove(id));
+
+                    let ToolResultBody::Visible { outcome, .. } = &result.body else {
+                        continue;
+                    };
+                    if let Some(subagent) = subagent_outcome {
+                        let display_name = invocation
+                            .as_ref()
+                            .map_or(Cow::Borrowed("Unknown"), |inv| inv.name.as_wire_name());
+                        let block = OutputBlock::tool_result(
+                            display_name,
+                            outcome.is_error(),
+                            ToolResultVariant::Subagent { outcome: subagent },
+                        );
+                        out.push(self.emit(block));
+                        continue;
+                    }
+                    let is_step_result = !outcome.is_error()
+                        && invocation
+                            .as_ref()
+                            .is_some_and(|inv| is_step_result_tool(&inv.name));
+                    if is_step_result {
+                        continue;
+                    }
+
+                    let mut block = build_result_block(
+                        &self.verbose_tools_config,
+                        result,
+                        invocation.as_ref(),
+                        snapshot,
+                        files,
+                    );
+                    if let Some(invocation) = &invocation {
+                        self.name_memory_call(&mut block, invocation);
+                    }
+                    out.push(self.emit(block));
                 }
             }
-            StreamEvent::System(_) | StreamEvent::Result(_) => {}
+            StreamEvent::SubagentAssistant {
+                parent_tool_use_id,
+                event: nested,
+            } => {
+                let count = nested.extract_tool_invocations().len();
+                if count > 0 {
+                    self.subagents.on_nested_tools(parent_tool_use_id, count);
+                }
+            }
+            StreamEvent::SubagentUser { .. } | StreamEvent::System(_) | StreamEvent::Result(_) => {}
         }
 
         self.events.push(event);

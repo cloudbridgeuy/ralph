@@ -23,6 +23,10 @@ The `ralph-chat` tools recall, zoom, search and read print as a query line (`●
 
 `mcptools call_tool` keeps the validated target, permission flags, sanitized summary and matched result in typed blocks. Raw input arguments are omitted. Invalid targets use the default view without a key argument. Results retain their target and raw content. The terminal preview removes controls and clips output to three lines of 200 characters each. The agy `run_command` call uses the shell frame and Bash result view. Pipes suppress tools. `/rerender` stays text only.
 
+## In-turn Subagents
+
+Claude `Agent`/`Task` and Agy `invoke_subagent`/`send_message` invocations classify in `crates/core/src/stream/blocks/subagent.rs` into typed `ToolInvocationVariant::Subagent` and `ToolResultVariant::Subagent` blocks (`SubagentName`, `ModelName`, `LaunchMode`). Claude nested events with `parent_tool_use_id` parse into `StreamEvent::SubagentAssistant` and `StreamEvent::SubagentUser`, rolling nested tool calls into `Completed { nested_tools }` while suppressing nested prose from the main transcript and `log.jsonl`. `crates/ralph/src/render/tool_renderers/subagent.rs` paints them with `theme.tools.accent` (`◈ subagent ...`, `✓ subagent ... · done (N tools)`, `◈ subagent ... · launched`, `✗ subagent ... · failed`), keeping them distinct from `/workers`.
+
 ## find_tools View
 
 `mcp__mcptools__find_tools` prints as its task or domain with `k:N` and `namesOnly` when set, then a count and at most 5 rows of name, score (ranked only) and the first sentence of the tool summary. A fallback detail prints as one dim line. Declarations never print. `crates/core/src/stream/blocks/find_tools.rs` parses the result into `ToolResultVariant::FindTools`; `crates/ralph/src/render/tool_renderers/results/find_tools.rs` paints it. An error, plain text or unknown shape keeps the default view.
@@ -44,7 +48,7 @@ On a terminal, code fences, diff fences, `Edit` and `NotebookEdit` result diffs,
 | Event | Sent when | `TerminalSink` does |
 | --- | --- | --- |
 | `Busy(Wait)` | a shown pump starts; Turn waits for the session lock or a nap | starts a spinner on a fresh clock |
-| `Resume(Wait)` | output stops for `DEFAULT_GAP_THRESHOLD_MS` (`Wait::after_gap`: `Tool` with a pending tool, else `Thinking`) | restarts the spinner on the same clock |
+| `Resume(Wait)` | a subagent spawns, or output stops for `DEFAULT_GAP_THRESHOLD_MS` (`Wait::after_gap`: `Subagent` with an active subagent, `Tool` with a pending tool, else `Thinking`; ticked in both Claude `Pump::step` and `AgySession::drive`) | restarts the spinner on the same clock |
 | `Idle` | before output, on pause, at finish, on drop | stops the spinner and clears its line |
 | `Blocks(Vec<OutputBlock>)` | the collector yields blocks (also at finish) | its `BlockRenderer` renders them; writes the text to stdout through the gate |
 | `Stderr(String)` | a shown pump reads a child stderr line | writes it to stderr through the gate |

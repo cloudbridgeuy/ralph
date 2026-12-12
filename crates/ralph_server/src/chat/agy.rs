@@ -266,7 +266,7 @@ impl AgySession {
                 None => return Err(SubprocessError::Stale),
             };
             match event {
-                None => {}
+                None => pump.tick_gap(pump.gate_paused()),
                 Some(AcpEvent::Update(update)) => {
                     for event in stream.events(&AgyEvent::Update(&update)) {
                         pump.event(event);
