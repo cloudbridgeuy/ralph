@@ -1,6 +1,6 @@
 use crate::chat::session::store_dir;
 use crate::cli::WebArgs;
-use crate::web_tailscale::discover;
+use crate::web_tailscale::{discover, Tailnet};
 use crate::web_tokens::render_tokens;
 use ralph_api::{
     allowed_hosts, bind, bind_hosts, cookie_name, serve, ApiConfig, ApiError, BindPolicy, Token,
@@ -15,17 +15,61 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tiny_http::Server;
 
 pub fn run(args: WebArgs) -> Result<(), Box<dyn Error>> {
-    let store = store_dir(args.store)?;
+    let (store, app, tokens_css) = prepare_store(args.store)?;
+    crate::signal::init_serve()?;
+    let Prepared {
+        servers,
+        bound,
+        config,
+        token,
+        tailnet,
+    } = prepare(store, app, tokens_css, args.port, args.tailscale)?;
+    match &tailnet {
+        None => println!(
+            "ralph web listening on {}",
+            listen_url(bound, token.as_str())
+        ),
+        Some(found) => {
+            println!("ralph web listening on:");
+            for url in listen_urls(bound, Some((found.ip, &found.names)), token.as_str()) {
+                println!("  {url}");
+            }
+        }
+    }
+    println!("store: {}", config.store.display());
+    serve_all(servers, &config, &token)?;
+    Ok(())
+}
+
+struct Prepared {
+    servers: Vec<Server>,
+    bound: SocketAddr,
+    config: ApiConfig,
+    token: Token,
+    tailnet: Option<Tailnet>,
+}
+
+fn prepare_store(store: Option<PathBuf>) -> Result<(PathBuf, AppConfig, String), Box<dyn Error>> {
+    let store = store_dir(store)?;
     if !store.is_dir() {
         return Err(format!("store not found: {}", store.display()).into());
     }
     let store = canonical_store(store);
     let app = AppConfig::load_layers(&config_path(), Some(&store.join("config.toml")))?;
     let tokens_css = render_tokens(&app)?;
-    crate::signal::init_serve()?;
+    Ok((store, app, tokens_css))
+}
+
+fn prepare(
+    store: PathBuf,
+    app: AppConfig,
+    tokens_css: String,
+    requested_port: Option<u16>,
+    tailscale: bool,
+) -> Result<Prepared, Box<dyn Error>> {
     let token = Token::generate()?;
-    let (port, source) = resolve_port(args.port, app.web.port);
-    let tailnet = args.tailscale.then(discover).transpose()?;
+    let (port, source) = resolve_port(requested_port, app.web.port);
+    let tailnet = tailscale.then(discover).transpose()?;
     let policy = match &tailnet {
         Some(found) => BindPolicy::loopback_and(IpAddr::V4(found.ip))?,
         None => BindPolicy::loopback(),
@@ -33,10 +77,13 @@ pub fn run(args: WebArgs) -> Result<(), Box<dyn Error>> {
     let ip = policy
         .primary()
         .ok_or("the bind policy allows no address")?;
+    let ips = std::iter::once(ip)
+        .chain(tailnet.as_ref().map(|found| IpAddr::V4(found.ip)))
+        .collect::<Vec<_>>();
     let mut attempt = 1;
-    let (server, second, bound) = loop {
-        match bind_pair(ip, port, tailnet.as_ref().map(|found| found.ip), &policy) {
-            Ok(pair) => break pair,
+    let (servers, bound) = loop {
+        match bind_all(&ips, port, &policy) {
+            Ok(bound) => break bound,
             Err(BindFailure::Second(..)) if should_retry_bind(source, attempt) => attempt += 1,
             Err(BindFailure::First(reason)) => {
                 return Err(port_conflict_message(port, source, &reason).into())
@@ -51,22 +98,13 @@ pub fn run(args: WebArgs) -> Result<(), Box<dyn Error>> {
     if let Some(found) = &tailnet {
         config.allowed_hosts = tailnet_hosts(found.ip, &found.names, bound.port());
     }
-    match &tailnet {
-        None => println!(
-            "ralph web listening on {}",
-            listen_url(bound, token.as_str())
-        ),
-        Some(found) => {
-            println!("ralph web listening on:");
-            for url in listen_urls(bound, Some((found.ip, &found.names)), token.as_str()) {
-                println!("  {url}");
-            }
-        }
-    }
-    println!("store: {}", config.store.display());
-    let servers = std::iter::once(server).chain(second).collect::<Vec<_>>();
-    serve_all(servers, &config, &token)?;
-    Ok(())
+    Ok(Prepared {
+        servers,
+        bound,
+        config,
+        token,
+        tailnet,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,33 +134,43 @@ enum BindFailure {
     Other(Box<dyn Error>),
 }
 
-type BoundPair = (Server, Option<Server>, SocketAddr);
-
-fn bind_pair(
-    ip: IpAddr,
+fn bind_all(
+    ips: &[IpAddr],
     port: u16,
-    tailnet: Option<Ipv4Addr>,
     policy: &BindPolicy,
-) -> Result<BoundPair, BindFailure> {
-    let server = bind(SocketAddr::new(ip, port), policy).map_err(|error| match error {
-        ApiError::Listen { reason, .. } => BindFailure::First(reason),
-        other => BindFailure::Other(other.into()),
-    })?;
-    let bound = server
-        .server_addr()
-        .to_ip()
-        .ok_or_else(|| BindFailure::Other("the server is not listening on an IP address".into()))?;
-    let second = tailnet
-        .map(|tail| {
-            bind(SocketAddr::new(IpAddr::V4(tail), bound.port()), policy).map_err(|error| {
-                match error {
-                    ApiError::Listen { reason, .. } => BindFailure::Second(bound.port(), reason),
-                    other => BindFailure::Other(other.into()),
-                }
-            })
-        })
-        .transpose()?;
-    Ok((server, second, bound))
+) -> Result<(Vec<Server>, SocketAddr), BindFailure> {
+    bind_all_with(ips, port, |address| {
+        let server = bind(address, policy)?;
+        let bound = server.server_addr().to_ip().ok_or(ApiError::NotIp)?;
+        Ok((server, bound))
+    })
+}
+
+fn bind_all_with<T>(
+    ips: &[IpAddr],
+    port: u16,
+    mut bind_one: impl FnMut(SocketAddr) -> Result<(T, SocketAddr), ApiError>,
+) -> Result<(Vec<T>, SocketAddr), BindFailure> {
+    let mut servers = Vec::new();
+    let mut bound = None;
+    for &ip in ips {
+        let address = SocketAddr::new(ip, bound.map_or(port, |addr: SocketAddr| addr.port()));
+        let (server, actual) = bind_one(address).map_err(|error| match error {
+            ApiError::Listen { reason, .. } => match bound {
+                Some(addr) => BindFailure::Second(addr.port(), reason),
+                None => BindFailure::First(reason),
+            },
+            other => BindFailure::Other(other.into()),
+        })?;
+        if bound.is_none() {
+            bound = Some(actual);
+        }
+        servers.push(server);
+    }
+    Ok((
+        servers,
+        bound.ok_or_else(|| BindFailure::Other("the bind policy allows no address".into()))?,
+    ))
 }
 
 fn port_conflict_message(port: u16, source: PortSource, reason: &str) -> String {
@@ -211,6 +259,30 @@ mod tests {
 
     fn addr(text: &str) -> SocketAddr {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn bind_all_rolls_back_on_third_failure() {
+        let ips = ["127.0.0.1".parse().unwrap(); 3];
+        let mut addresses = Vec::new();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let actual = listener.local_addr().unwrap();
+        let result = bind_all_with(&ips, 0, |address| {
+            addresses.push(address);
+            if addresses.len() == 3 {
+                return Err(ApiError::Listen {
+                    addr: address,
+                    reason: "injected".to_string(),
+                });
+            }
+            Ok((listener.try_clone().unwrap(), actual))
+        });
+        drop(listener);
+        assert!(matches!(result, Err(BindFailure::Second(_, _))));
+        assert_eq!(addresses.len(), 3);
+        assert_eq!(addresses[1].port(), actual.port());
+        assert_eq!(addresses[2].port(), actual.port());
+        assert!(std::net::TcpListener::bind(actual).is_ok());
     }
 
     #[test]
