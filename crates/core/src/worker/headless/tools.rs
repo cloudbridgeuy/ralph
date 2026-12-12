@@ -1,3 +1,7 @@
+mod claude;
+
+pub use claude::claude_tool_signals;
+
 use crate::stream::{ToolCallId, ToolName};
 use std::collections::BTreeMap;
 

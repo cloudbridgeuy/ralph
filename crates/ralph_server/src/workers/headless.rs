@@ -9,8 +9,8 @@ use crate::opencode_worker::OpencodeHost;
 use crate::warn::warn;
 use crate::watches::Watches;
 use ralph_core::worker::{
-    lost_marker_name, queued_disposition, ActivityMark, ActivityState, ExitMark, InterruptOutcome,
-    Notice, Queued, QueuedFacts, QueuedOwner, Scope,
+    lost_marker_name, queued_disposition, tool_path, ActivityMark, ActivityState, ExitMark,
+    InterruptOutcome, Notice, Queued, QueuedFacts, QueuedOwner, Scope, ToolSignal, ToolsInFlight,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,24 +31,34 @@ pub trait HeadlessHost: Send + Sync {
 pub(crate) struct Heartbeat {
     activity: PathBuf,
     gone: PathBuf,
+    tool: PathBuf,
     last: Mutex<ActivityMark>,
+    tools: Mutex<ToolsInFlight>,
 }
 
 impl Heartbeat {
     pub(crate) fn new(activity: PathBuf, gone: PathBuf) -> Arc<Self> {
+        let store = activity
+            .parent()
+            .and_then(Path::parent)
+            .unwrap_or(&activity);
+        let id = activity.file_name().unwrap_or_default().to_string_lossy();
         Arc::new(Self {
+            tool: tool_path(store, &id),
             activity,
             gone,
             last: Mutex::new(ActivityMark {
                 at: 0,
                 state: ActivityState::Idle,
             }),
+            tools: Mutex::default(),
         })
     }
 
     pub(crate) fn clear(&self) {
         fs::remove_file(&self.activity).ok();
         fs::remove_file(&self.gone).ok();
+        self.close_tools();
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = ActivityMark {
             at: 0,
             state: ActivityState::Idle,
@@ -64,6 +74,9 @@ impl Heartbeat {
     }
 
     pub(crate) fn set_state(&self, state: ActivityState) {
+        if state != ActivityState::Running {
+            self.close_tools();
+        }
         self.write(now_secs(), Some(state));
     }
 
@@ -81,6 +94,30 @@ impl Heartbeat {
             notice: Notice::Pending,
         };
         write_file(&self.gone, &mark.render()).ok();
+    }
+
+    pub(crate) fn touch_tools(&self, signals: Vec<ToolSignal>) {
+        self.touch();
+        if signals.is_empty() {
+            return;
+        }
+        let mut tools = self.tools.lock().unwrap_or_else(PoisonError::into_inner);
+        let next = signals
+            .into_iter()
+            .fold(tools.clone(), ToolsInFlight::apply);
+        if next != *tools {
+            match next.mark() {
+                Some(mark) => write_file(&self.tool, &mark.render()).ok(),
+                None => fs::remove_file(&self.tool).ok(),
+            };
+            *tools = next;
+        }
+    }
+
+    fn close_tools(&self) {
+        let mut tools = self.tools.lock().unwrap_or_else(PoisonError::into_inner);
+        *tools = ToolsInFlight::default();
+        fs::remove_file(&self.tool).ok();
     }
 
     pub(crate) fn clear_gone(&self) {
@@ -374,5 +411,64 @@ mod tests {
             ActivityMark::parse(&text).map(|m| m.state),
             Some(ActivityState::Failed)
         );
+    }
+
+    fn bash_started(id: &str) -> ToolSignal {
+        ToolSignal::Started {
+            id: ralph_core::stream::ToolCallId::parse(id).unwrap(),
+            name: ralph_core::stream::ToolName::parse_wire("Bash"),
+            at: 7,
+        }
+    }
+
+    #[test]
+    fn heartbeat_turn_end_removes_tool_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let activity = dir.path().join("activity").join("A");
+        let tool = dir.path().join("tool").join("A");
+        for end in [
+            ActivityState::Idle,
+            ActivityState::Failed,
+            ActivityState::Background,
+        ] {
+            let heartbeat = Heartbeat::new(activity.clone(), dir.path().join("gone"));
+            heartbeat.set_state(ActivityState::Running);
+            heartbeat.touch_tools(vec![bash_started("t1")]);
+            assert_eq!(
+                fs::read_to_string(&tool).ok().as_deref(),
+                Some("7 0 Bash\n")
+            );
+            heartbeat.set_state(end);
+            assert!(!tool.exists(), "{end:?}");
+        }
+        let heartbeat = Heartbeat::new(activity, dir.path().join("gone"));
+        heartbeat.touch_tools(vec![bash_started("t1")]);
+        heartbeat.clear();
+        assert!(!tool.exists());
+    }
+
+    #[test]
+    fn heartbeat_tool_end_removes_tool_mark_and_touches() {
+        let dir = tempfile::tempdir().unwrap();
+        let activity = dir.path().join("activity").join("A");
+        let tool = dir.path().join("tool").join("A");
+        let heartbeat = Heartbeat::new(activity.clone(), dir.path().join("gone"));
+        heartbeat.touch_tools(vec![bash_started("t1"), bash_started("t2")]);
+        assert_eq!(
+            fs::read_to_string(&tool).ok().as_deref(),
+            Some("7 1 Bash\n")
+        );
+        heartbeat.touch_tools(vec![ToolSignal::Ended {
+            id: ralph_core::stream::ToolCallId::parse("t1").unwrap(),
+        }]);
+        assert_eq!(
+            fs::read_to_string(&tool).ok().as_deref(),
+            Some("7 0 Bash\n")
+        );
+        heartbeat.touch_tools(vec![ToolSignal::Ended {
+            id: ralph_core::stream::ToolCallId::parse("t2").unwrap(),
+        }]);
+        assert!(!tool.exists());
+        assert!(activity.exists());
     }
 }
