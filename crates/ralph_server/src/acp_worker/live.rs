@@ -1,8 +1,12 @@
+mod fx;
+
 use super::permissions::{respond_cancelled, respond_selected, RawPermissionRequest};
 use super::*;
+use crate::config::FxChat;
 use agent_client_protocol::schema::v1::PromptResponse;
 use agent_client_protocol::JsonRpcNotification;
 use ralph_core::chat_tools::{tool_verdict, ToolPolicy, ToolVerdict};
+use ralph_core::stream::Usage;
 use ralph_core::worker::AgyUsage;
 use ralph_core::worker::{
     claude_tool_name, refusal, AgyLaunchMode, Choice, ClaudePermission, PermissionOption,
@@ -26,6 +30,7 @@ pub enum Decision {
 
 pub enum TurnUsage {
     Agy(AgyUsage),
+    Fx(Result<Usage, String>),
 }
 
 pub enum AcpEvent {
@@ -48,21 +53,74 @@ pub struct AcpOpen<'a> {
     pub policy: PermissionPolicy,
 }
 
+pub struct SystemPrompt(String);
+
+impl SystemPrompt {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let text = ralph_core::sanitize::strip_controls(text);
+        if text.trim().is_empty() {
+            Err("system prompt must not be blank".into())
+        } else {
+            Ok(Self(text.into_owned()))
+        }
+    }
+}
+
 pub enum LiveLaunch<'a> {
     Agy(AcpOpen<'a>),
+    Fx {
+        cwd: &'a Path,
+        selection: &'a FxChat,
+        system: SystemPrompt,
+        servers: Vec<McpServer>,
+        policy: PermissionPolicy,
+    },
 }
 
 enum LiveOpening {
-    Agy(Opening),
+    Agy(Box<Opening>),
+    Fx(fx::FxOpening),
 }
 
 enum LiveObserver {
     Agy(agy_settings::Updates),
+    Fx,
 }
 
 impl LiveLaunch<'_> {
     fn prepare(self) -> (std::process::Command, LiveOpening, PermissionPolicy) {
         match self {
+            Self::Fx {
+                cwd,
+                selection,
+                system,
+                servers,
+                policy,
+            } => {
+                let mut command = std::process::Command::new("fx");
+                command
+                    .args([
+                        "acp",
+                        "--provider",
+                        selection.provider.as_str(),
+                        "--model",
+                        selection.model.as_str(),
+                        "--effort",
+                        selection.effort.as_str(),
+                        "--ask",
+                    ])
+                    .current_dir(cwd);
+                (
+                    command,
+                    LiveOpening::Fx(fx::FxOpening {
+                        cwd: cwd.to_path_buf(),
+                        model: selection.model.as_str().to_string(),
+                        system,
+                        servers,
+                    }),
+                    policy,
+                )
+            }
             Self::Agy(open) => {
                 let process_mode = open.launch.process_permissions();
                 let mut command = agy_settings::command_with_dirs(
@@ -85,7 +143,7 @@ impl LiveLaunch<'_> {
                     inbox: PathBuf::new(),
                     scheduled: false,
                 };
-                (command, LiveOpening::Agy(opening), open.policy)
+                (command, LiveOpening::Agy(Box::new(opening)), open.policy)
             }
         }
     }
@@ -95,11 +153,13 @@ impl LiveOpening {
     fn observer(&self) -> LiveObserver {
         match self {
             Self::Agy(opening) => LiveObserver::Agy(Arc::clone(&opening.updates)),
+            Self::Fx(_) => LiveObserver::Fx,
         }
     }
 
     async fn open(&self, connection: &ConnectionTo<Agent>) -> Result<(SessionId, String), String> {
         match self {
+            Self::Fx(opening) => fx::open(connection, opening).await,
             Self::Agy(opening) => match initialize(connection, &opening.agent).await {
                 Ok(Ok(_)) => agy_settings::open(connection, opening)
                     .await
@@ -110,9 +170,20 @@ impl LiveOpening {
         }
     }
 
-    fn finished(&self, response: Result<PromptResponse, agent_client_protocol::Error>) -> AcpEvent {
+    async fn prompt(
+        &self,
+        connection: &ConnectionTo<Agent>,
+        session: &SessionId,
+        text: String,
+    ) -> AcpEvent {
         match self {
-            Self::Agy(_) => finished(response),
+            Self::Agy(_) => finished(
+                connection
+                    .send_request(PromptRequest::new(session.clone(), vec![text.into()]))
+                    .block_task()
+                    .await,
+            ),
+            Self::Fx(_) => fx::prompt(connection, session, text).await,
         }
     }
 }
@@ -121,6 +192,7 @@ impl LiveObserver {
     fn observe(&self, session: &str, update: &Value) {
         match self {
             Self::Agy(updates) => agy_settings::observe(updates, session, update),
+            Self::Fx => {}
         }
     }
 }
@@ -221,14 +293,11 @@ async fn prompt(
     text: String,
     commands: &mut queue::UnboundedReceiver<Command>,
 ) -> Option<AcpEvent> {
-    let request = connection
-        .send_request(PromptRequest::new(session.clone(), vec![text.into()]))
-        .block_task()
-        .fuse();
+    let request = opening.prompt(connection, session, text).fuse();
     futures::pin_mut!(request);
     loop {
         select! {
-            response = request => return Some(opening.finished(response)),
+            response = request => return Some(response),
             command = commands.next() => match command {
                 Some(Command::Cancel) => {
                     connection.send_notification(CancelNotification::new(session.clone())).ok();
@@ -423,6 +492,97 @@ mod tests {
     }
 
     #[test]
+    fn fx_native_capability_and_system_prompt() {
+        assert!(SystemPrompt::parse("\u{0001} ").is_err());
+        let system = SystemPrompt::parse("rules\u{0001}").unwrap();
+        assert!(fx::check_capability(&json!({"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"systemPrompt": {}}}})).is_ok());
+        assert!(
+            fx::check_capability(&json!({"protocolVersion": 1, "agentCapabilities": {}})).is_err()
+        );
+        assert!(fx::check_capability(&json!({"protocolVersion": 2, "agentCapabilities": {"sessionCapabilities": {"systemPrompt": {}}}})).is_err());
+        let request = fx::new_request(Path::new("/tmp"), &system, &[]);
+        assert_eq!(
+            request["systemPrompt"],
+            json!([{"type":"text", "text":"rules"}])
+        );
+        assert_eq!(request["mcpServers"], json!([]));
+    }
+
+    #[test]
+    fn fx_launch_and_completion_preserve_custom_model_and_reject_bad_usage() {
+        let selection: crate::config::FxChat =
+            serde_json::from_value(json!({"provider":"custom", "model":"alias", "effort":"high"}))
+                .unwrap();
+        let launch = LiveLaunch::Fx {
+            cwd: Path::new("/tmp"),
+            selection: &selection,
+            system: SystemPrompt::parse("rules").unwrap(),
+            servers: vec![],
+            policy: PermissionPolicy::RejectAll,
+        };
+        let (command, _, _) = launch.prepare();
+        assert_eq!(command.get_program(), "fx");
+        assert_eq!(
+            command
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            [
+                "acp",
+                "--provider",
+                "custom",
+                "--model",
+                "alias",
+                "--effort",
+                "high",
+                "--ask"
+            ]
+        );
+        assert_eq!(
+            fx::model(
+                &json!({"configOptions":[{"id":"model","currentValue":"actual"}]}),
+                "alias"
+            ),
+            "actual"
+        );
+        assert!(matches!(
+            fx::finished(
+                json!({"stopReason":"end_turn", "usage":{"inputTokens":2, "outputTokens":3, "cacheReadTokens":4}})
+            ),
+            AcpEvent::Done {
+                stop_reason: StopReason::EndTurn,
+                usage: Some(TurnUsage::Fx(Err(_)))
+            }
+        ));
+    }
+
+    #[test]
+    fn fx_usage_keeps_reply_completion_when_counts_are_missing_or_invalid() {
+        for usage in [
+            json!(null),
+            json!({"inputTokens": "bad", "outputTokens": 3}),
+            json!({"inputTokens": 3, "outputTokens": 1, "reasoningTokens": 2}),
+        ] {
+            assert!(matches!(
+                fx::finished(json!({"stopReason":"end_turn", "usage":usage})),
+                AcpEvent::Done {
+                    stop_reason: StopReason::EndTurn,
+                    usage: Some(TurnUsage::Fx(Err(_)))
+                }
+            ));
+        }
+        assert!(matches!(
+            fx::finished(
+                json!({"stopReason":"end_turn", "usage":{"inputTokens":7, "outputTokens":3, "cacheReadTokens":4}})
+            ),
+            AcpEvent::Done {
+                usage: Some(TurnUsage::Fx(Ok(_))),
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn agy_launch_owns_opening_and_preserves_settings() {
         let cwd = PathBuf::from("/tmp");
         let model = String::from("model");
@@ -438,7 +598,9 @@ mod tests {
         let (command, opening, policy) = launch.prepare();
         assert_eq!(command.get_current_dir(), Some(cwd.as_path()));
         assert!(command.get_args().any(|arg| arg == "/tmp/addon"));
-        let LiveOpening::Agy(opening) = opening;
+        let LiveOpening::Agy(opening) = opening else {
+            panic!("expected agy opening")
+        };
         assert_eq!(opening.model.as_deref(), Some("model"));
         assert_eq!(opening.effort.as_deref(), Some("high"));
         assert_eq!(policy, PermissionPolicy::RejectAll);

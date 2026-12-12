@@ -59,10 +59,14 @@ fn silence_error(expired: bool, timeout: Duration) -> OneShotError {
     }
 }
 
-fn agy_turn_usage(usage: Option<TurnUsage>) -> Option<AgyUsage> {
-    usage.map(|usage| match usage {
-        TurnUsage::Agy(usage) => usage,
-    })
+fn agy_turn_usage(usage: Option<TurnUsage>) -> Result<Option<AgyUsage>, OneShotError> {
+    match usage {
+        None => Ok(None),
+        Some(TurnUsage::Agy(usage)) => Ok(Some(usage)),
+        Some(TurnUsage::Fx(_)) => Err(OneShotError::Failed(
+            "unexpected fx usage in agy one-shot".into(),
+        )),
+    }
 }
 
 pub struct OneShotRequest<'a> {
@@ -97,7 +101,7 @@ pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
                 break Ok(AcpOneShot {
                     text,
                     tool_calls,
-                    usage: agy_turn_usage(usage),
+                    usage: agy_turn_usage(usage)?,
                     stop_reason: stop_reason.as_str().to_string(),
                     model: live.model().to_string(),
                 });
@@ -117,7 +121,7 @@ mod tests {
 
     #[test]
     fn one_shot_accepts_absent_or_agy_usage() {
-        assert!(agy_turn_usage(None).is_none());
+        assert!(agy_turn_usage(None).unwrap().is_none());
         assert!(agy_turn_usage(Some(TurnUsage::Agy(AgyUsage {
             total: 10,
             input: 7,
@@ -126,7 +130,13 @@ mod tests {
             write: None,
             thought: None
         })))
+        .unwrap()
         .is_some());
+    }
+
+    #[test]
+    fn one_shot_rejects_fx_usage() {
+        assert!(agy_turn_usage(Some(TurnUsage::Fx(Err("bad usage".into())))).is_err());
     }
 
     #[test]

@@ -188,10 +188,27 @@ impl AcpChatSession {
                     );
                 }
                 Some(AcpEvent::Done { stop_reason, usage }) => {
-                    let usage = usage.as_ref().map(|usage| match usage {
-                        TurnUsage::Agy(usage) => usage,
-                    });
-                    for event in stream.events(&AgyEvent::Done { stop_reason, usage }) {
+                    let events = match usage {
+                        Some(TurnUsage::Fx(usage)) => {
+                            let usage = match usage {
+                                Ok(usage) => Some(usage),
+                                Err(message) => {
+                                    eprintln!("{message}");
+                                    None
+                                }
+                            };
+                            stream.finish(stop_reason, usage)
+                        }
+                        Some(TurnUsage::Agy(usage)) => stream.events(&AgyEvent::Done {
+                            stop_reason,
+                            usage: Some(&usage),
+                        }),
+                        None => stream.events(&AgyEvent::Done {
+                            stop_reason,
+                            usage: None,
+                        }),
+                    };
+                    for event in events {
                         pump.event(event);
                         pump.flush_prose();
                     }
