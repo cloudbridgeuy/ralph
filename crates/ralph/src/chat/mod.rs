@@ -97,7 +97,9 @@ use ralph_server::workers::{canonical_store, running_workers};
 use reedline::ExternalPrinter;
 #[cfg(test)]
 use session::resolve_store;
-use session::{history_dir, load_custom_prompt, open_chat_dir, print_history, store_dir};
+use session::{
+    history_dir, load_custom_prompt, open_chat_dir, print_history, store_dir, PromptOutput,
+};
 use std::cell::RefCell;
 use std::io::{self, IsTerminal};
 use std::path::Path;
@@ -291,11 +293,12 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
     let (agent_highlighter, agent_theme) = agent_style(&theme_config, &config.theme);
     let (reply_highlighter, reply_theme) = reply_style(&theme_config);
     let prompt_files = chat_config.prompt_files(dirs::home_dir().as_deref());
-    let (custom_prompt, prompt_warnings) = load_custom_prompt(&prompt_files);
+    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let (custom_prompt, prompt_warnings) =
+        load_custom_prompt(&prompt_files, PromptOutput::Terminal { color });
     prompt_warnings.iter().for_each(warn);
     let thread = fork.as_ref().map(|fork| fork.name.clone());
     let thread_label = fork.as_ref().map(|fork| fork.meta.label(&fork.name));
-    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let caps = chat_config.capabilities;
     let image_settings = if caps.images {
         crate::render::image::detect(color)

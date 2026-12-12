@@ -386,6 +386,7 @@ mod tests {
         let custom = CustomPrompt {
             behaviour: Some(BEHAVIOUR_EXAMPLE.to_string()),
             appends: Vec::new(),
+            pill_rule: None,
         };
         prompt_with(&custom, ReplyImages::Inline, &[])
     }
@@ -445,6 +446,7 @@ mod tests {
         let custom = CustomPrompt {
             behaviour: Some("Cite every #<id>.".to_string()),
             appends: Vec::new(),
+            pill_rule: None,
         };
         let prompt = prompt_with(&custom, ReplyImages::Inline, &[]);
         let memory = prompt
@@ -508,6 +510,7 @@ mod tests {
         let custom = CustomPrompt {
             behaviour: Some("Be terse.\n\n".to_string()),
             appends: Vec::new(),
+            pill_rule: None,
         };
         let prompt = prompt_with(&custom, ReplyImages::Inline, &[]);
         assert!(prompt.starts_with(&prompt_head(&ChatCapabilities::default())));
@@ -540,6 +543,7 @@ mod tests {
         let custom = CustomPrompt {
             behaviour: Some("Be terse.".to_string()),
             appends: Vec::new(),
+            pill_rule: None,
         };
         for images in [ReplyImages::Inline, ReplyImages::Text] {
             let prompt = prompt_with(&custom, images, &[]);
@@ -552,6 +556,7 @@ mod tests {
         let custom = CustomPrompt {
             behaviour: None,
             appends: vec!["one\n".to_string(), "two".to_string()],
+            pill_rule: None,
         };
         let older = vec!["#0 a".to_string()];
         let prompt = prompt_with(&custom, ReplyImages::Inline, &older);

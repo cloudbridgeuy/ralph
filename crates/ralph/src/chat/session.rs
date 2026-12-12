@@ -15,7 +15,6 @@ use ralph_server::history_log;
 use ralph_server::warn::warn_if_err;
 use reedline::{History, HistoryItem, Reedline};
 use std::io;
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use super::STORE_ENV;
@@ -124,14 +123,15 @@ fn read_prompt_file(path: &Path) -> Result<String, String> {
         .map_err(|e| format!("Skipping prompt file {}: {e}", path.display()))
 }
 
-fn with_pill_rule(mut prompt: CustomPrompt, emphasis: bool, color: bool) -> CustomPrompt {
-    if emphasis_active(emphasis, color) {
-        prompt.appends.push(pill_prompt_rule());
-    }
-    prompt
+pub(crate) enum PromptOutput {
+    Terminal { color: bool },
+    Serve,
 }
 
-pub(crate) fn load_custom_prompt(files: &PromptFiles) -> (CustomPrompt, Vec<String>) {
+pub(crate) fn load_custom_prompt(
+    files: &PromptFiles,
+    output: PromptOutput,
+) -> (CustomPrompt, Vec<String>) {
     let (behaviour, behaviour_warning) = match files.behaviour.as_deref() {
         Some(path) => match read_prompt_file(path) {
             Ok(text) => match prompt_text(text) {
@@ -150,16 +150,16 @@ pub(crate) fn load_custom_prompt(files: &PromptFiles) -> (CustomPrompt, Vec<Stri
         .iter()
         .map(|path| read_prompt_file(path))
         .partition(Result::is_ok);
-    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let active = match output {
+        PromptOutput::Terminal { color } => emphasis_active(files.emphasis, color),
+        PromptOutput::Serve => files.emphasis,
+    };
     (
-        with_pill_rule(
-            CustomPrompt {
-                behaviour,
-                appends: appends.into_iter().flatten().collect(),
-            },
-            files.emphasis,
-            color,
-        ),
+        CustomPrompt {
+            behaviour,
+            appends: appends.into_iter().flatten().collect(),
+            pill_rule: active.then(pill_prompt_rule),
+        },
         behaviour_warning
             .into_iter()
             .chain(append_warnings.into_iter().filter_map(Result::err))
@@ -204,29 +204,104 @@ pub(super) fn print_exit_notice(count: usize, saved: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ralph_core::chat::{turn_system_prompt, ReplyImages};
+    use ralph_core::chat_capabilities::ChatCapabilities;
 
     fn base() -> CustomPrompt {
         CustomPrompt {
             behaviour: Some("b".to_string()),
             appends: vec!["a".to_string()],
+            pill_rule: None,
         }
     }
 
     #[test]
     fn flag_off_leaves_the_prompt_unchanged() {
-        assert_eq!(with_pill_rule(base(), false, true), base());
-        assert_eq!(with_pill_rule(base(), false, false), base());
+        for color in [false, true] {
+            let (prompt, _) =
+                load_custom_prompt(&PromptFiles::default(), PromptOutput::Terminal { color });
+            assert_eq!(prompt, CustomPrompt::default());
+        }
     }
 
     #[test]
     fn flag_on_without_colour_leaves_the_prompt_unchanged() {
-        assert_eq!(with_pill_rule(base(), true, false), base());
+        let files = PromptFiles {
+            emphasis: true,
+            ..PromptFiles::default()
+        };
+        let (prompt, _) = load_custom_prompt(&files, PromptOutput::Terminal { color: false });
+        assert_eq!(prompt, CustomPrompt::default());
     }
 
     #[test]
     fn flag_on_with_colour_appends_the_rule_once_after_existing_appends() {
-        let out = with_pill_rule(base(), true, true);
-        assert_eq!(out.behaviour, base().behaviour);
-        assert_eq!(out.appends, vec!["a".to_string(), pill_prompt_rule()]);
+        let files = PromptFiles {
+            emphasis: true,
+            ..PromptFiles::default()
+        };
+        let (mut out, _) = load_custom_prompt(&files, PromptOutput::Terminal { color: true });
+        assert_eq!(out.pill_rule, Some(pill_prompt_rule()));
+        out.behaviour = base().behaviour;
+        out.appends = base().appends;
+        let prompt = turn_system_prompt(
+            &out,
+            ReplyImages::Off,
+            &ChatCapabilities::default(),
+            &["older".to_string()],
+        );
+        assert!(prompt.contains("\n\nb\n\n"));
+        assert!(prompt.contains(&format!("\n\na\n\n{}\n\nOlder chat", pill_prompt_rule())));
+        assert_eq!(prompt.matches("Status pills:").count(), 1);
+    }
+
+    fn check_final_prompt(emphasis: bool, spec_ui: bool) {
+        let files = PromptFiles {
+            emphasis,
+            ..PromptFiles::default()
+        };
+        let (custom, _) = load_custom_prompt(&files, PromptOutput::Terminal { color: true });
+        let caps = ChatCapabilities {
+            spec_ui,
+            ..ChatCapabilities::default()
+        };
+        let prompt = turn_system_prompt(&custom, ReplyImages::Off, &caps, &[]);
+        assert_eq!(prompt.contains("Status pills:"), emphasis);
+        assert_eq!(prompt.contains("[[Word]]"), emphasis);
+        assert_eq!(prompt.contains("Spec UI:"), spec_ui);
+        assert_eq!(prompt.contains("`spec`"), spec_ui);
+        for rule in [
+            "Reserve `spec` for multi-field summaries, never a lone badge.",
+            "Use `Pill` and tones there.",
+            "Never repeat card status or embed [[Word]] in JSON (prints literally).",
+        ] {
+            assert_eq!(prompt.contains(rule), emphasis && spec_ui, "{rule}");
+        }
+        assert_eq!(
+            prompt.contains(
+                "Use only for brief status flags in plain prose. Never put them inside code."
+            ),
+            emphasis
+        );
+    }
+
+    #[test]
+    fn final_prompt_without_pills_or_spec() {
+        check_final_prompt(false, false);
+    }
+
+    #[test]
+    fn final_prompt_with_pills_only() {
+        check_final_prompt(true, false);
+    }
+
+    #[test]
+    fn final_prompt_with_spec_only() {
+        check_final_prompt(false, true);
+    }
+
+    #[test]
+    fn final_prompt_with_pills_and_spec() {
+        check_final_prompt(true, true);
     }
 }
