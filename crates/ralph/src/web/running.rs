@@ -12,6 +12,7 @@ type Job = Box<dyn FnOnce() -> Result<(), ApiError> + Send>;
 type Loop = JoinHandle<Result<(), ApiError>>;
 
 pub(super) struct Running {
+    pub(super) access: ralph_core::chat_status::WebAccess,
     pub(super) store: PathBuf,
     pub(super) bound: SocketAddr,
     pub(super) token: Token,
@@ -31,6 +32,7 @@ impl Drop for StopOnExit {
 impl Running {
     pub(super) fn start(prepared: Prepared) -> io::Result<Self> {
         let Prepared {
+            access,
             servers,
             bound,
             config,
@@ -48,6 +50,7 @@ impl Running {
         });
         let loops = spawn_all(jobs, &stop, |job| thread::Builder::new().spawn(job))?;
         Ok(Self {
+            access,
             store,
             bound,
             token,

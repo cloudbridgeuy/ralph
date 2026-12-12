@@ -1,4 +1,5 @@
 pub(crate) mod chat;
+mod lan;
 mod running;
 
 use self::running::Running;
@@ -6,10 +7,11 @@ use crate::chat::session::store_dir;
 use crate::cli::WebArgs;
 use crate::web_tailscale::{discover, Tailnet};
 use crate::web_tokens::render_tokens;
+use ralph_api::TailnetNames;
 use ralph_api::{
-    allowed_hosts, bind, bind_hosts, cookie_name, ApiConfig, ApiError, BindPolicy, Token,
+    allowed_hosts, bind, bind_hosts, cookie_name, tailnet_hosts, ApiConfig, ApiError, BindPolicy,
+    Token,
 };
-use ralph_api::{tailnet_hosts, TailnetNames};
 use ralph_server::config::{config_path, AppConfig};
 use ralph_server::workers::canonical_store;
 use std::error::Error;
@@ -20,7 +22,16 @@ use tiny_http::Server;
 pub fn run(args: WebArgs) -> Result<(), Box<dyn Error>> {
     let (store, app, tokens_css) = prepare_store(args.store)?;
     crate::signal::init_serve()?;
-    let mut running = Running::start(prepare(store, app, tokens_css, args.port, args.tailscale)?)?;
+    let mut running = Running::start(prepare(
+        store,
+        app,
+        tokens_css,
+        args.port,
+        ralph_core::chat_status::WebAccess {
+            tailscale: args.tailscale,
+            lan: None,
+        },
+    )?)?;
     let Running {
         bound,
         token,
@@ -51,6 +62,7 @@ struct Prepared {
     config: ApiConfig,
     token: Token,
     tailnet: Option<Tailnet>,
+    access: ralph_core::chat_status::WebAccess,
 }
 
 fn prepare_store(store: Option<PathBuf>) -> Result<(PathBuf, AppConfig, String), Box<dyn Error>> {
@@ -69,20 +81,27 @@ fn prepare(
     app: AppConfig,
     tokens_css: String,
     requested_port: Option<u16>,
-    tailscale: bool,
+    access: ralph_core::chat_status::WebAccess,
 ) -> Result<Prepared, Box<dyn Error>> {
     let token = Token::generate()?;
     let (port, source) = resolve_port(requested_port, app.web.port);
-    let tailnet = tailscale.then(discover).transpose()?;
-    let policy = match &tailnet {
+    let tailnet = access.tailscale.then(discover).transpose()?;
+    let mut policy = match &tailnet {
         Some(found) => BindPolicy::loopback_and(IpAddr::V4(found.ip))?,
         None => BindPolicy::loopback(),
     };
+    if let Some(lan) = access.lan {
+        if !lan::selected(lan, &lan::addresses()?) {
+            return Err(lan::Unavailable.into());
+        }
+        policy.add_private(lan)?;
+    }
     let ip = policy
         .primary()
         .ok_or("the bind policy allows no address")?;
     let ips = std::iter::once(ip)
         .chain(tailnet.as_ref().map(|found| IpAddr::V4(found.ip)))
+        .chain(access.lan.map(IpAddr::V4))
         .collect::<Vec<_>>();
     let mut attempt = 1;
     let (servers, bound) = loop {
@@ -99,10 +118,13 @@ fn prepare(
         }
     };
     let mut config = api_config(store, bound, crate::version::current(), tokens_css);
-    if let Some(found) = &tailnet {
-        config.allowed_hosts = tailnet_hosts(found.ip, &found.names, bound.port());
-    }
+    config.allowed_hosts = listener_hosts(
+        tailnet.as_ref().map(|found| (found.ip, &found.names)),
+        access.lan,
+        bound,
+    );
     Ok(Prepared {
+        access,
         servers,
         bound,
         config,
@@ -198,6 +220,21 @@ fn api_config(store: PathBuf, bound: SocketAddr, version: &str, tokens_css: Stri
     }
 }
 
+fn listener_hosts(
+    tailnet: Option<(Ipv4Addr, &TailnetNames)>,
+    lan: Option<Ipv4Addr>,
+    bound: SocketAddr,
+) -> Vec<String> {
+    let mut hosts = tailnet.map_or_else(
+        || allowed_hosts(&bind_hosts(bound.ip()), bound.port()),
+        |(ip, names)| tailnet_hosts(ip, names, bound.port()),
+    );
+    if let Some(ip) = lan {
+        hosts.extend(allowed_hosts(&[ip.to_string()], bound.port()));
+    }
+    hosts
+}
+
 fn listen_url(bound: SocketAddr, token: &str) -> String {
     format!("http://{bound}/?token={token}")
 }
@@ -229,6 +266,32 @@ mod tests {
     }
 
     #[test]
+    fn web_hosts_match_selected_listeners() {
+        let names = TailnetNames {
+            short: Some("box".into()),
+            fqdn: Some("box.tail.ts.net".into()),
+        };
+        let hosts = listener_hosts(
+            Some(("100.64.0.1".parse().unwrap(), &names)),
+            Some("192.168.1.2".parse().unwrap()),
+            addr("127.0.0.1:8080"),
+        );
+        for host in [
+            "127.0.0.1:8080",
+            "localhost:8080",
+            "100.64.0.1:8080",
+            "192.168.1.2:8080",
+            "box:8080",
+            "box.tail.ts.net:8080",
+        ] {
+            assert!(hosts.contains(&host.to_string()));
+        }
+        for host in ["192.168.1.3:8080", "0.0.0.0:8080", "box:8081"] {
+            assert!(!hosts.contains(&host.to_string()));
+        }
+    }
+
+    #[test]
     fn stopping_web_releases_port_and_rotates_token_on_restart() {
         let start = || {
             let policy = BindPolicy::loopback();
@@ -241,6 +304,7 @@ mod tests {
                 config: api_config(PathBuf::from("/tmp"), bound, "test", String::new()),
                 token: Token::generate().unwrap(),
                 tailnet: None,
+                access: Default::default(),
             })
             .unwrap()
         };

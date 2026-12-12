@@ -1,5 +1,5 @@
 use super::{listen_urls, prepare, prepare_store, Running};
-use ralph_core::chat_status::{WebAccess, WebCommand};
+use ralph_core::chat_status::WebCommand;
 use ralph_core::chat_thread::ThreadId;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -47,42 +47,76 @@ impl Web {
             self.stop();
             return writeln!(out, "Web stopped.");
         }
-        if matches!(command, WebCommand::Show(access) if access != WebAccess::default())
-            && self.active()
-        {
-            return writeln!(
-                out,
-                "Web is already running on loopback; use /web stop first."
-            );
-        }
-        if command != WebCommand::Show(WebAccess::default()) {
+        if command == WebCommand::Usage {
             return writeln!(out, "{}", ralph_core::chat_help::WEB_HELP);
         }
         if !tty {
             return writeln!(out, "Web links require a terminal.");
         }
+        if command == WebCommand::ListLan {
+            warning(out)?;
+            return list_lan(out, super::lan::addresses());
+        }
+        let WebCommand::Show(access) = command else {
+            return Ok(());
+        };
+        let was_active = self.active();
         self.retain_root(store, thread);
-        if self.0.as_ref().is_some_and(Running::failed) {
-            self.stop();
+        if was_active && !self.active() {
+            return writeln!(
+                out,
+                "Web stopped because the store changed or a listener failed."
+            );
+        }
+        if let Some(running) = &self.0 {
+            if running.access != access {
+                return writeln!(
+                    out,
+                    "Web is already running with a different network scope; use /web stop first."
+                );
+            }
+        }
+        if access.lan.is_some() {
+            if let Err(error) = warning(out) {
+                self.stop();
+                return Err(error);
+            }
         }
         if self.0.is_none() {
             let started = (|| {
                 let root = validated_root(store, thread)?;
                 let (root, app, css) =
                     prepare_store(Some(root)).map_err(|_| io::Error::other("store unavailable"))?;
-                let prepared = prepare(root, app, css, None, false)
-                    .map_err(|_| io::Error::other("could not prepare web"))?;
+                let prepared = prepare(root, app, css, None, access).map_err(|error| {
+                    let message = if error.is::<ralph_api::TailnetError>() {
+                        "Tailscale discovery failed."
+                    } else if error.is::<super::lan::Unavailable>() {
+                        "Selected LAN address is not currently eligible."
+                    } else {
+                        "Could not bind web listeners or prepare the store."
+                    };
+                    io::Error::other(message)
+                })?;
                 Running::start(prepared)
             })();
             match started {
                 Ok(running) => self.0 = Some(running),
-                Err(_) => return writeln!(out, "Could not start web for this store."),
+                Err(error) => return writeln!(out, "Could not start web: {error}"),
             }
         }
         if let Some(running) = &self.0 {
-            let result = listen_urls(running.bound, None, running.token.as_str())
-                .into_iter()
-                .try_for_each(|url| writeln!(out, "{url}"));
+            let mut urls = listen_urls(
+                running.bound,
+                running.tailnet.as_ref().map(|tail| (tail.ip, &tail.names)),
+                running.token.as_str(),
+            );
+            if let Some(ip) = running.access.lan {
+                urls.push(super::listen_url(
+                    std::net::SocketAddr::new(ip.into(), running.bound.port()),
+                    running.token.as_str(),
+                ));
+            }
+            let result = urls.into_iter().try_for_each(|url| writeln!(out, "{url}"));
             if result.is_err() {
                 self.stop();
             }
@@ -93,9 +127,70 @@ impl Web {
     }
 }
 
+fn list_lan(out: &mut dyn Write, addresses: io::Result<Vec<std::net::Ipv4Addr>>) -> io::Result<()> {
+    match addresses {
+        Ok(addresses) if !addresses.is_empty() => {
+            addresses.iter().try_for_each(|ip| writeln!(out, "{ip}"))
+        }
+        _ => writeln!(out, "No eligible LAN addresses available."),
+    }
+}
+
+fn warning(out: &mut dyn Write) -> io::Result<()> {
+    writeln!(out, "LAN HTTP is plaintext and exposes the token, cookie and store data to Wi-Fi/LAN observers. Use Tailscale when possible. Links can remain in terminal scrollback, recordings and browser history.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ralph_core::chat_status::WebAccess;
+    #[test]
+    fn lan_command_listing_does_not_start_server() {
+        let mut web = Web::default();
+        let mut out = Vec::new();
+        web.command(
+            WebCommand::ListLan,
+            (Path::new("/nonexistent"), None),
+            true,
+            &mut out,
+        )
+        .unwrap();
+        assert!(!web.active());
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("plaintext"), "{text}");
+        assert!(
+            text.contains("No eligible LAN addresses")
+                || text
+                    .lines()
+                    .any(|line| line.parse::<std::net::Ipv4Addr>().is_ok()),
+            "{text}"
+        );
+        assert!(!text.contains("token="));
+    }
+    #[test]
+    fn lan_command_refuses_nonprivate_address() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("config.toml"), "[web]\nport = 0\n").unwrap();
+        let mut web = Web::default();
+        let mut out = Vec::new();
+        web.command(
+            WebCommand::Show(WebAccess {
+                tailscale: false,
+                lan: Some(std::net::Ipv4Addr::new(203, 0, 113, 1)),
+            }),
+            (root.path(), None),
+            true,
+            &mut out,
+        )
+        .unwrap();
+        assert!(!web.active());
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("Selected LAN address is not currently eligible."),
+            "{text}"
+        );
+        assert!(!text.contains("token="));
+    }
     #[test]
     fn direct_web_uses_validated_thread_root() {
         let root = tempfile::tempdir().unwrap();
@@ -128,6 +223,19 @@ mod tests {
         let mut second = Vec::new();
         slot.command(show, at, true, &mut second).unwrap();
         assert!(first == second && !first.is_empty());
+        let mut refused = Vec::new();
+        slot.command(
+            WebCommand::Show(WebAccess {
+                tailscale: true,
+                lan: None,
+            }),
+            at,
+            true,
+            &mut refused,
+        )
+        .unwrap();
+        assert!(String::from_utf8(refused).unwrap().contains("/web stop"));
+        assert!(slot.active());
         slot.command(WebCommand::Stop, at, false, &mut Vec::new())
             .unwrap();
         assert!(!slot.active());
