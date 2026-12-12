@@ -204,6 +204,7 @@ pub(crate) fn context(wait: Wait) -> SpinnerContext {
         Wait::Memory => SpinnerContext::WaitingForMemory,
         Wait::Thinking => SpinnerContext::Thinking,
         Wait::Tool => SpinnerContext::WaitingForTool,
+        Wait::Subagent { count } => SpinnerContext::RunningSubagent(count),
     }
 }
 
@@ -363,5 +364,17 @@ mod tests {
         assert_eq!(context(Wait::Memory), SpinnerContext::WaitingForMemory);
         assert_eq!(context(Wait::Thinking), SpinnerContext::Thinking);
         assert_eq!(context(Wait::Tool), SpinnerContext::WaitingForTool);
+        assert_eq!(
+            context(Wait::Subagent { count: 1 }),
+            SpinnerContext::RunningSubagent(1)
+        );
+        assert_eq!(
+            SpinnerContext::RunningSubagent(1).message(),
+            "Running subagent..."
+        );
+        assert_eq!(
+            SpinnerContext::RunningSubagent(2).message(),
+            "Running 2 subagents..."
+        );
     }
 }
