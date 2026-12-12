@@ -72,6 +72,17 @@ impl AgyStream {
         events
     }
 
+    pub fn finish(&mut self, stop_reason: StopReason, usage: Option<Usage>) -> Vec<StreamEvent> {
+        let mut events = self.events(&AgyEvent::Done {
+            stop_reason,
+            usage: None,
+        });
+        if let Some(StreamEvent::Result(result)) = events.last_mut() {
+            result.usage = usage;
+        }
+        events
+    }
+
     fn turn_events(&mut self, event: &AgyEvent) -> Vec<StreamEvent> {
         if let AgyEvent::Update(update) = event {
             if update["sessionUpdate"].as_str() == Some("agent_message_chunk") {
