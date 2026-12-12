@@ -68,6 +68,8 @@ mod print_hooks;
 mod queued;
 pub(crate) mod recovery;
 mod resume;
+#[cfg(test)]
+mod tool_stub_tests;
 pub(crate) mod transport;
 mod turns;
 pub(crate) mod verify;
@@ -385,13 +387,8 @@ impl AcpWorker {
                     )
                     .on_receive_notification(
                         async move |notification: SessionNotification, _cx| {
-                            on_notification.touch_tools(
-                                serde_json::to_value(&notification.update)
-                                    .map(|update| {
-                                        ralph_core::worker::acp_tool_signals(&update, now_secs())
-                                    })
-                                    .unwrap_or_default(),
-                            );
+                            on_notification
+                                .touch_tools(tool_signals(&notification.update, now_secs()));
                             if agent == AGY_AGENT && locked(&on_update).is_some() {
                                 if let Ok(update) = serde_json::to_value(&notification.update) {
                                     agy_settings::observe(
@@ -915,4 +912,13 @@ impl HeadlessHost for CursorHost {
     fn shutdown(&self) {
         CursorHost::shutdown(self);
     }
+}
+
+fn tool_signals(
+    update: &agent_client_protocol::schema::v1::SessionUpdate,
+    at: u64,
+) -> Vec<ralph_core::worker::ToolSignal> {
+    serde_json::to_value(update)
+        .map(|update| ralph_core::worker::acp_tool_signals(&update, at))
+        .unwrap_or_default()
 }

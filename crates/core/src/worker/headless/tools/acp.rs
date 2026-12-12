@@ -12,7 +12,8 @@ fn signal(update: &Value, at: u64) -> Option<ToolSignal> {
         return None;
     }
     let id = ToolCallId::parse(update["toolCallId"].as_str()?)?;
-    match update["status"].as_str()? {
+    let status = update["status"].as_str();
+    match status.or((kind == "tool_call").then_some("pending"))? {
         "pending" | "in_progress" => Some(ToolSignal::Started {
             id,
             name: ToolName::parse_wire(update["kind"].as_str().unwrap_or("tool")),
@@ -89,6 +90,20 @@ mod tests {
             .into_iter()
             .fold(ToolsInFlight::default(), ToolsInFlight::apply);
         assert_eq!(closed.mark(), None);
+    }
+
+    #[test]
+    fn a_tool_call_without_status_is_pending() {
+        let update =
+            serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "c", "kind": "search"});
+        assert_eq!(
+            acp_tool_signals(&update, 2),
+            [ToolSignal::Started {
+                id: ToolCallId::parse("c").unwrap(),
+                name: ToolName::parse_wire("search"),
+                at: 2,
+            }]
+        );
     }
 
     #[test]
