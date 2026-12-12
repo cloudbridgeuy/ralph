@@ -2,8 +2,8 @@ use crate::acp_log::{drain_stderr, CappedLog, LoggedWrite};
 use crate::codex_usage::CodexUsage;
 use crate::config::{configured_codex, configured_permission_mode, AppConfig};
 use crate::cursor_owner::{
-    claim_owner, now_secs, report_start_warning, request_ids, sweep_owner, take_answer, write_file,
-    write_interrupt_result, write_owner_record,
+    claim_owner, now_secs, report_start_warning, request_ids, sweep_owner, take_answer, worker_ids,
+    write_file, write_interrupt_result, write_owner_record,
 };
 use crate::permission_queue::{host_process_token, PermissionQueue};
 use crate::process_tree::{snapshot_tree, sweep_tree};
@@ -47,11 +47,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod deadline;
 pub(crate) mod pipes;
 mod queue;
 mod requests;
 pub(crate) mod resume;
 mod sandbox;
+mod tool_groups;
 mod verify;
 
 use pipes::{logged_stdin, pipe_lines};
@@ -281,6 +283,7 @@ struct Pump {
     unmapped: HashSet<String>,
     usage: Arc<CodexUsage>,
     snapshot_turn: Option<u64>,
+    deadline: deadline::Deadline,
 }
 
 impl Pump {
@@ -384,6 +387,7 @@ impl Pump {
             if !self.wound_down && self.closing.load(Ordering::SeqCst) {
                 self.wind_down();
             }
+            self.check_deadline();
             while let Ok(inbound) = self.replies.try_recv() {
                 let actions = match inbound {
                     Inbound::Prompt(text) | Inbound::TrackedPrompt(text, _) => {
@@ -462,6 +466,7 @@ pub struct CodexWorker {
     permissions: Arc<Permissions>,
     log: Arc<CappedLog>,
     usage: Arc<CodexUsage>,
+    drained: deadline::Drained,
 }
 
 impl CodexWorker {
@@ -519,6 +524,7 @@ impl CodexWorker {
             permissions: Arc::clone(&permissions),
             log,
             usage: Arc::new(CodexUsage::new(id, request.inbox.parent())),
+            drained: Default::default(),
         };
         write_owner_record(owner, worker.child.id(), "codex")?;
         locked(starting).insert(id.to_string(), worker.child.id());
@@ -625,6 +631,7 @@ impl CodexWorker {
             unmapped: HashSet::new(),
             usage: Arc::clone(&worker.usage),
             snapshot_turn: None,
+            deadline: deadline::Deadline::new(&worker.drained),
         };
         if matches!(launch, Launch::Fresh(_)) {
             let first = pump.turns.accept(request.prompt());
@@ -657,6 +664,7 @@ impl CodexWorker {
 
     fn apply_events(&mut self) {
         for event in self.poll() {
+            self.sweep_tools(&event);
             let (state, effects) = reduce(&self.state, &event);
             self.state = state;
             for effect in &effects {
@@ -675,7 +683,7 @@ impl CodexWorker {
 
     fn interrupt(&self, text: String, entry: &str) -> Result<(), String> {
         self.replies
-            .send(Inbound::Interrupt(text, entry.to_string()))
+            .send(Inbound::Interrupt(text, entry.into()))
             .map_err(|_| "worker has no running codex agent".to_string())
     }
 
@@ -769,7 +777,7 @@ impl Drop for CodexWorker {
 
 pub struct CodexHost {
     store_dir: PathBuf,
-    workers: Mutex<HashMap<String, CodexWorker>>,
+    workers: Mutex<HashMap<WorkerId, CodexWorker>>,
     starting: Mutex<HashMap<String, u32>>,
     closed: AtomicBool,
 }
@@ -795,6 +803,7 @@ impl CodexHost {
         for worker in locked(&self.workers).values_mut() {
             worker.apply_events();
         }
+        self.escalate_due();
         for id in request_ids(&self.store_dir, CODEX_CLOSE_DIR) {
             self.close(&id);
         }
@@ -824,14 +833,14 @@ impl CodexHost {
 
     fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        let mut drained: Vec<(String, CodexWorker)> = locked(&self.workers).drain().collect();
+        let mut drained: Vec<(WorkerId, CodexWorker)> = locked(&self.workers).drain().collect();
         thread::scope(|scope| {
             for (_, worker) in &mut drained {
                 scope.spawn(|| worker.terminate());
             }
         });
         for (id, _) in &drained {
-            self.forget(id);
+            self.forget(id.as_str());
         }
         let starting: Vec<(String, u32)> = locked(&self.starting).drain().collect();
         if starting.is_empty() {
@@ -888,6 +897,10 @@ impl CodexHost {
             fs::remove_file(&files.spawn).ok();
             return;
         };
+        let Ok(key) = WorkerId::parse(id) else {
+            self.fail(id, "worker id is not a dashed token");
+            return;
+        };
         if locked(&self.workers).contains_key(id) {
             self.fail(id, "worker is already running");
             return;
@@ -903,7 +916,7 @@ impl CodexHost {
             scheduled: request.scheduled,
         });
         match self.launch(id, &request, launch) {
-            Ok(worker) => self.adopt(id, worker),
+            Ok(worker) => self.adopt(&key, worker),
             Err(message) => {
                 fs::remove_file(&files.session).ok();
                 self.fail(id, &message);
@@ -936,13 +949,14 @@ impl CodexHost {
         started
     }
 
-    fn adopt(&self, id: &str, worker: CodexWorker) {
+    fn adopt(&self, key: &WorkerId, worker: CodexWorker) {
+        let id = key.as_str();
         let files = self.files(id);
         let claimed = !self.closed.load(Ordering::SeqCst)
             && fs::remove_file(&files.spawn).is_ok()
             && write_file(&ready_path(&self.store_dir, id), "").is_ok();
         if claimed {
-            locked(&self.workers).insert(id.to_string(), worker);
+            locked(&self.workers).insert(key.clone(), worker);
         } else {
             drop(worker);
             fs::remove_file(ready_path(&self.store_dir, id)).ok();

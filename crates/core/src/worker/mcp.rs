@@ -766,7 +766,7 @@ mod tests {
             .split(" | ")
             .find(|entry| entry.starts_with("codex"))
             .unwrap();
-        assert!(codex.contains("interrupt (outcome unknown after 30 s)"));
+        assert!(!codex.contains("interrupt ("));
         assert!(codex.contains("resume (needs saved history"));
         assert!(!codex.contains("close ("));
         assert!(codex.contains("heartbeat (app-server frames"));

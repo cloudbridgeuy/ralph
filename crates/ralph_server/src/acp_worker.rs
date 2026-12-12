@@ -2,11 +2,11 @@ use crate::acp_log::{drain_stderr, CappedLog};
 use crate::agent_pid::AgentPidFile;
 use crate::config::{configured_permission_mode, AppConfig};
 use crate::cursor_mcp_auth::seed_cursor_mcp_auth;
-use crate::cursor_owner::request_ids;
 use crate::cursor_owner::{
     claim_owner, now_secs, report_start_warning, sweep_owner, take_answer, write_file,
     write_interrupt_result, write_owner_record,
 };
+use crate::cursor_owner::{request_ids, worker_ids};
 use crate::subprocess::{exited_unreaped, signal_group, unregister_group};
 use crate::transport::stdio::{spawn_piped, stop_child, stop_groups};
 use crate::warn::{warn, warn_if_err};
@@ -35,9 +35,9 @@ use ralph_core::worker::{
     permission_content, probed_version, prompt_failure_report, ready_path, reduce, request_stale,
     scheduled_permission_mode, session_error, stop_problem, sweeps_permissions, turn_outcome,
     AcpAgent, AcpCall, AgyMode, BlockedContent, Capabilities, HandoffFiles, HarnessId,
-    HeadlessState, HeadlessWorker, Inbound, PermissionAnswer, PermissionMode, PromptQueue, Resume,
-    Scope, SessionRecord, SpawnRequest, Step, Sweep, TurnEnd, TurnOutcome, WorkerCommand,
-    WorkerEvent, WorkerMarkers, AGY_AGENT, AGY_GATE, AGY_SETTINGS_FILE, CURSOR_AGENT,
+    HeadlessState, HeadlessWorker, Inbound, Pending, PermissionAnswer, PermissionMode, PromptQueue,
+    Resume, Scope, SessionRecord, SpawnRequest, Step, Sweep, TurnEnd, TurnOutcome, WorkerCommand,
+    WorkerEvent, WorkerId, WorkerMarkers, AGY_AGENT, AGY_GATE, AGY_SETTINGS_FILE, CURSOR_AGENT,
     CURSOR_ANSWER_DIR, CURSOR_CLOSE_DIR, CURSOR_GATE, CURSOR_INTERRUPT_DIR,
     CURSOR_INTERRUPT_RESULT_DIR, CURSOR_OWNER_DIR, CURSOR_PROMPT_DIR, CURSOR_SESSION_DIR,
     CURSOR_SPAWN_DIR, REPORT_REMINDER,
@@ -57,6 +57,7 @@ pub(crate) mod agy_usage;
 mod agy_verify;
 mod cancel;
 mod cursor_worker;
+mod deadline;
 pub(crate) mod journal;
 pub(crate) mod live;
 mod model;
@@ -181,6 +182,8 @@ pub struct AcpWorker {
     prompts: queue::UnboundedSender<Inbound>,
     journal: Option<PathBuf>,
     generation: Arc<AtomicU64>,
+    cancellation: Arc<Mutex<cancel::Cancellation>>,
+    deadline: Option<Pending>,
     closing: Arc<AtomicBool>,
     done: bool,
     exit_seen: bool,
@@ -299,6 +302,7 @@ impl AcpWorker {
         let (finished_tx, finished_rx) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
         let generation = Arc::new(AtomicU64::new(0));
+        let cancellation = Arc::default();
         let mut worker = Self {
             agent,
             child,
@@ -309,6 +313,8 @@ impl AcpWorker {
             prompts: prompts.clone(),
             journal,
             generation: Arc::clone(&generation),
+            cancellation: Arc::clone(&cancellation),
+            deadline: None,
             closing: Arc::clone(&closing),
             done: false,
             exit_seen: false,
@@ -455,6 +461,7 @@ impl AcpWorker {
                                     changes,
                                     generation,
                                     group: child_id,
+                                    cancellation,
                                     heartbeat: in_turns,
                                     events,
                                 };
@@ -632,7 +639,7 @@ async fn authenticate(
 pub struct CursorHost {
     agy: bool,
     store_dir: PathBuf,
-    workers: Mutex<HashMap<String, CursorWorker>>,
+    workers: Mutex<HashMap<WorkerId, CursorWorker>>,
     starting: Mutex<HashMap<String, u32>>,
     closed: AtomicBool,
 }
@@ -668,7 +675,7 @@ impl CursorHost {
         })
     }
 
-    fn workers(&self) -> MutexGuard<'_, HashMap<String, CursorWorker>> {
+    fn workers(&self) -> MutexGuard<'_, HashMap<WorkerId, CursorWorker>> {
         locked(&self.workers)
     }
 
@@ -693,6 +700,7 @@ impl CursorHost {
 
     fn poll(&self) {
         self.reap_exits();
+        self.escalate_due();
         for id in request_ids(&self.store_dir, self.dir(CURSOR_CLOSE_DIR, "agy-close")) {
             if self.agy || self.handles(&id) {
                 self.close(&id);
@@ -704,7 +712,7 @@ impl CursorHost {
             }
         }
         for id in request_ids(&self.store_dir, self.dir(CURSOR_PROMPT_DIR, "agy-prompt")) {
-            if !self.handles(&id) || (self.agy && !self.workers().contains_key(&id)) {
+            if !self.handles(&id) || (self.agy && !self.workers().contains_key(id.as_str())) {
                 continue;
             }
             self.deliver_queued(
@@ -718,7 +726,7 @@ impl CursorHost {
             &self.store_dir,
             self.dir(CURSOR_INTERRUPT_DIR, "agy-interrupt"),
         ) {
-            if !self.handles(&id) || (self.agy && !self.workers().contains_key(&id)) {
+            if !self.handles(&id) || (self.agy && !self.workers().contains_key(id.as_str())) {
                 continue;
             }
             self.deliver_queued(
@@ -737,14 +745,14 @@ impl CursorHost {
 
     fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        let mut drained: Vec<(String, CursorWorker)> = self.workers().drain().collect();
+        let mut drained: Vec<(WorkerId, CursorWorker)> = self.workers().drain().collect();
         for (_, worker) in &mut drained {
             worker.begin_stop();
         }
         let deadline = Instant::now() + SHUTDOWN_GRACE;
         for (id, worker) in &mut drained {
             worker.finish_stop(deadline);
-            self.forget(id, false);
+            self.forget(id.as_str(), false);
         }
         let starting: Vec<(String, u32)> = locked(&self.starting).drain().collect();
         if starting.is_empty() {
@@ -793,6 +801,10 @@ impl CursorHost {
             fs::remove_file(&files.spawn).ok();
             return;
         };
+        let Ok(key) = WorkerId::parse(id) else {
+            self.fail(id, "worker id is not a dashed token");
+            return;
+        };
         if self.workers().contains_key(id) {
             self.fail(id, "worker is already running");
             return;
@@ -808,7 +820,7 @@ impl CursorHost {
                 .map(CursorWorker::Print)
         };
         match started {
-            Ok(worker) => self.adopt(id, worker, self.agy.then(|| request.prompt())),
+            Ok(worker) => self.adopt(&key, worker, self.agy.then(|| request.prompt())),
             Err(message) => {
                 if self.agy {
                     self.forget(id, true);
@@ -842,7 +854,8 @@ impl CursorHost {
         started
     }
 
-    fn adopt(&self, id: &str, mut worker: CursorWorker, task: Option<String>) {
+    fn adopt(&self, key: &WorkerId, mut worker: CursorWorker, task: Option<String>) {
+        let id = key.as_str();
         let files = self.files(id);
         let claimed = !self.closed.load(Ordering::SeqCst)
             && (!self.agy || recovery::owned(&files.owner))
@@ -861,7 +874,7 @@ impl CursorHost {
                     return;
                 }
             }
-            self.workers().insert(id.to_string(), worker);
+            self.workers().insert(key.clone(), worker);
         } else {
             drop(worker);
             if self.agy {

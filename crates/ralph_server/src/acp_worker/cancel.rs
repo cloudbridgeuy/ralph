@@ -1,16 +1,17 @@
-use ralph_core::worker::InterruptOutcome;
+use ralph_core::worker::{InterruptEntry, InterruptOutcome};
 
 const LIMIT: usize = 128;
 
 #[derive(Default)]
 pub(super) struct Cancellation {
-    entries: Vec<String>,
+    entries: Vec<InterruptEntry>,
+    held: Vec<(String, String)>,
 }
 
 impl Cancellation {
     pub(super) fn request(
         &mut self,
-        entry: String,
+        entry: InterruptEntry,
         target: u64,
         current: u64,
         send: impl FnOnce() -> bool,
@@ -31,6 +32,17 @@ impl Cancellation {
         None
     }
 
+    pub(super) fn hold(&mut self, text: String, receipt: String) {
+        self.held.push((text, receipt));
+    }
+
+    pub(super) fn take(&mut self) -> (Vec<InterruptEntry>, Vec<(String, String)>) {
+        (
+            std::mem::take(&mut self.entries),
+            std::mem::take(&mut self.held),
+        )
+    }
+
     pub(super) fn pending(&self) -> bool {
         !self.entries.is_empty()
     }
@@ -39,13 +51,14 @@ impl Cancellation {
         &mut self,
         reason: Result<&str, &str>,
         closing: bool,
-    ) -> Vec<(String, InterruptOutcome)> {
+    ) -> Vec<(InterruptEntry, InterruptOutcome)> {
         let outcome = match (closing, reason) {
             (true, _) => InterruptOutcome::Gone,
             (false, Ok("cancelled")) => InterruptOutcome::Cancelled,
             (false, Ok(_)) => InterruptOutcome::Completed,
             (false, Err(_)) => InterruptOutcome::Unknown,
         };
+        self.held.clear();
         self.entries
             .drain(..)
             .map(|entry| (entry, outcome))
@@ -57,6 +70,22 @@ impl Cancellation {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn take_returns_held_interrupts_and_leaves_nothing_to_finish() {
+        let mut pending = Cancellation::default();
+        assert_eq!(pending.request("a".into(), 1, 1, || true), None);
+        pending.hold("stop".into(), "r1".into());
+        assert_eq!(
+            pending.take(),
+            (
+                vec!["a".into()],
+                vec![("stop".to_string(), "r1".to_string())]
+            )
+        );
+        assert!(!pending.pending());
+        assert!(pending.finish(Ok("cancelled"), false).is_empty());
+    }
 
     #[test]
     fn cancellation_waits_for_terminal_result_and_deduplicates() {
@@ -127,7 +156,7 @@ mod tests {
     fn pending_receipts_are_bounded() {
         let mut pending = Cancellation::default();
         for i in 0..LIMIT {
-            assert_eq!(pending.request(i.to_string(), 1, 1, || true), None);
+            assert_eq!(pending.request(i.to_string().into(), 1, 1, || true), None);
         }
         assert_eq!(
             pending.request("overflow".into(), 1, 1, || false),

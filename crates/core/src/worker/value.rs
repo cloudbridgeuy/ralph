@@ -2,6 +2,7 @@ use super::{capabilities, is_dashed_token, Feature, HarnessId, Support};
 use serde::{Deserialize, Serialize};
 use std::borrow::Borrow;
 use std::fmt;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -61,6 +62,35 @@ impl From<WorkerId> for String {
 impl fmt::Display for WorkerId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InterruptEntry(String);
+
+impl InterruptEntry {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Deref for InterruptEntry {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for InterruptEntry {
+    fn from(entry: String) -> Self {
+        Self(entry)
+    }
+}
+
+impl From<&str> for InterruptEntry {
+    fn from(entry: &str) -> Self {
+        Self(entry.to_string())
     }
 }
 

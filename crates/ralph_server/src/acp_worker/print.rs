@@ -554,7 +554,8 @@ impl PrintWorker {
     }
 
     pub(super) fn interrupt(&self, text: String, entry: String) {
-        self.shared.drive(|turns| turns.interrupt(text, entry));
+        self.shared
+            .drive(|turns| turns.interrupt(text, entry.into()));
     }
 
     pub(super) fn apply_events(&mut self) {

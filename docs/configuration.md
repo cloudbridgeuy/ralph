@@ -479,7 +479,7 @@ Codex setup and limits:
 
 A `model` passed to `spawn_worker` wins over this key. A value that is empty or has whitespace warns in the spawn result and uses claude's default. A config that fails to load warns and uses claude's default. The key is read at each spawn.
 
-`claude` workers: `reply` with `interrupt` is partial. It denies pending permission requests, then sends a `control_request` interrupt. The reply says the turn was cancelled, that nothing was running, or that the worker exited. Only when claude ignores the interrupt for 30 s is the outcome unknown. Resume is partial: a restarted chat resumes each worker with `claude --resume` in its worktree, but a turn running when the chat exited is lost and reported as `blocked`; a moved or deleted worktree is not resumed.
+`claude` workers: `reply` with `interrupt` is full. It denies pending permission requests, then sends a `control_request` interrupt. The reply says the turn was cancelled, that nothing was running, or that the worker exited. If claude ignores the interrupt for 10 s, ralph stops the worker, resumes its session and runs the interrupt text first; the reply says the worker was stopped. Resume is partial: a restarted chat resumes each worker with `claude --resume` in its worktree, but a turn running when the chat exited is lost and reported as `blocked`; a moved or deleted worktree is not resumed.
 
 ### `[opencode]` - opencode Workers
 

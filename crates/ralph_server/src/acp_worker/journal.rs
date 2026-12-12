@@ -188,9 +188,9 @@ impl AcpWorker {
                 generation,
             );
             let receipt = journal::record(dir)?;
-            Inbound::TrackedInterrupt(message, entry.to_string(), receipt, target)
+            Inbound::TrackedInterrupt(message, entry.into(), receipt, target)
         } else {
-            Inbound::Interrupt(text.to_string(), entry.to_string())
+            Inbound::Interrupt(text.to_string(), entry.into())
         };
         self.prompts.unbounded_send(item).map_err(|e| e.to_string())
     }

@@ -437,6 +437,17 @@ pub(crate) fn request_ids(store_dir: &Path, dir: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+pub(crate) fn worker_ids(store_dir: &Path, dir: &str) -> Vec<WorkerId> {
+    request_ids(store_dir, dir)
+        .into_iter()
+        .filter_map(|id| {
+            WorkerId::parse(&id)
+                .inspect_err(|error| warn(format!("skipping worker {id}: {error}")))
+                .ok()
+        })
+        .collect()
+}
+
 pub(crate) fn take_answer(files: &HandoffFiles, handle: impl FnOnce(&str) -> Result<(), String>) {
     if fs::rename(&files.answer, &files.claim).is_err() {
         return;

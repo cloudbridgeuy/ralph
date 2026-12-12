@@ -30,6 +30,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod agy;
 mod close;
+pub(crate) mod escalation;
 mod guard;
 pub(crate) use guard::{common_dir, contained_write_paths};
 pub mod headless;
@@ -37,6 +38,7 @@ pub mod headless;
 mod interrupt_token_test;
 mod listing;
 mod reply;
+pub(crate) mod resume_error;
 #[cfg(test)]
 pub(crate) use listing::observe_exit;
 pub use listing::store_owners;

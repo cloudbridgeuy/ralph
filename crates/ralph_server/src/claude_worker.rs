@@ -3,10 +3,9 @@ use crate::chat::memory::usage_path;
 use crate::chat::skills::read_claude_config;
 use crate::codex_worker::pipes::pipe_lines;
 use crate::codex_worker::report_exit;
-use crate::codex_worker::resume::Resumed;
 use crate::config::{configured_permission_mode, save_grants, saved_grants, AppConfig};
 use crate::cursor_owner::{
-    now_secs, report_start_warning, request_ids, sweep_owner, take_answer, write_file,
+    now_secs, report_start_warning, request_ids, sweep_owner, take_answer, worker_ids, write_file,
     write_interrupt_result, write_owner_record,
 };
 use crate::permission_queue::{host_process_token, PermissionQueue};
@@ -40,7 +39,7 @@ use ralph_core::worker::{
     unattended_claude_answer, usage_seen_path, uuid_v4, worker_config_path, Action, ActivityState,
     ChildProbe, ChildWatch, Classes, ClaudeArgs, ClaudeLine, ClaudePermission, ClaudeSession,
     ExitEvidence, HandoffFiles, HarnessId, HeadlessState, InitSignal, Leftover, McptoolsDecision,
-    PermissionAnswer, PermissionMode, QueuedFacts, QueuedWorker, ReadyStep, SessionRecord,
+    Pending, PermissionAnswer, PermissionMode, QueuedFacts, QueuedWorker, ReadyStep, SessionRecord,
     ShutdownStep, SpawnRequest, StartFailure, StartFault, StartStep, StartupFacts, ThreadSignal,
     Turns, WorkerEvent, WorkerId, WorkerMarkers, ALLOW_ALWAYS, ATTACHMENTS_DIR, CLAUDE_ANSWER_DIR,
     CLAUDE_CLOSE_DIR, CLAUDE_COMMAND, CLAUDE_GATE, CLAUDE_INTERRUPT_DIR, CLAUDE_OWNER_DIR,
@@ -58,6 +57,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod deadline;
 mod verify;
 
 pub(crate) use verify::verify;
@@ -137,7 +137,7 @@ impl Shared {
     }
 
     fn interrupt(&self, text: String, entry: String) {
-        self.drive(|turns| turns.interrupt(text, entry));
+        self.drive(|turns| turns.interrupt(text, entry.into()));
     }
 
     fn signal(&self, signal: ThreadSignal) {
@@ -453,6 +453,7 @@ struct ClaudeWorker {
     state: HeadlessState,
     session: String,
     exit: ChildWatch,
+    deadline: Option<Pending>,
 }
 
 impl ClaudeWorker {
@@ -604,6 +605,7 @@ impl ClaudeWorker {
             state: HeadlessState::default(),
             session: String::new(),
             exit: ChildWatch::default(),
+            deadline: None,
         };
         let (ready_tx, ready) = mpsc::channel();
         let reader = Arc::clone(&shared);
@@ -702,7 +704,7 @@ impl Drop for ClaudeWorker {
 
 pub(crate) struct ClaudeHost {
     store_dir: PathBuf,
-    workers: Mutex<HashMap<String, ClaudeWorker>>,
+    workers: Mutex<HashMap<WorkerId, ClaudeWorker>>,
     starting: Mutex<HashMap<String, u32>>,
     closed: AtomicBool,
 }
@@ -799,12 +801,16 @@ impl ClaudeHost {
             fs::remove_file(&files.spawn).ok();
             return;
         };
+        let Ok(key) = WorkerId::parse(id) else {
+            self.fail(id, "worker id is not a dashed token");
+            return;
+        };
         if locked(&self.workers).contains_key(id) {
             self.fail(id, "worker is already running");
             return;
         }
         match self.launch(id, &request, None) {
-            Ok(worker) => self.adopt(id, worker, &request),
+            Ok(worker) => self.adopt(&key, worker, &request),
             Err(message) => self.fail(id, &message),
         }
     }
@@ -820,7 +826,8 @@ impl ClaudeHost {
         started
     }
 
-    fn adopt(&self, id: &str, worker: ClaudeWorker, request: &SpawnRequest) {
+    fn adopt(&self, key: &WorkerId, worker: ClaudeWorker, request: &SpawnRequest) {
+        let id = key.as_str();
         let files = self.files(id);
         let claimed = !self.closed.load(Ordering::SeqCst)
             && fs::remove_file(&files.spawn).is_ok()
@@ -833,7 +840,7 @@ impl ClaudeHost {
                 worker.shared.mode,
             );
             write_file(&files.session, &record.render()).ok();
-            locked(&self.workers).insert(id.to_string(), worker);
+            locked(&self.workers).insert(key.clone(), worker);
         } else {
             drop(worker);
             fs::remove_file(ready_path(&self.store_dir, id)).ok();
@@ -855,29 +862,18 @@ impl ClaudeHost {
 
 impl HeadlessHost for ClaudeHost {
     fn resume(&self) {
-        for id in request_ids(&self.store_dir, CLAUDE_SESSION_DIR) {
-            let files = self.files(&id);
-            let activity = fs::read_to_string(activity_path(&self.store_dir, &id)).ok();
+        for key in worker_ids(&self.store_dir, CLAUDE_SESSION_DIR) {
+            let activity = fs::read_to_string(activity_path(&self.store_dir, key.as_str())).ok();
             let tasks = scheduled_tasks(&self.store_dir);
-            let finishes = WorkerId::parse(&id).is_ok_and(|worker| has_open_run(&tasks, &worker));
+            let finishes = has_open_run(&tasks, &key);
             let lost = turn_lost_at_resume(activity.as_deref()) && !finishes;
-            let resumed = Resumed {
-                agent: HarnessId::Claude.as_str(),
-                id: &id,
-                store: &self.store_dir,
-                files: &files,
-            };
-            let worker =
-                resumed.launch(|record, request| self.launch(&id, &request, Some(&record)));
-            if let Some(worker) = worker {
-                if resumed.adopt(&self.closed) {
-                    if lost {
-                        worker
-                            .shared
-                            .perform(vec![Action::PostFailure(LOST_TURN.to_string())]);
-                    }
-                    locked(&self.workers).insert(id.clone(), worker);
+            if let Ok(worker) = self.resume_one(&key) {
+                if lost {
+                    worker
+                        .shared
+                        .perform(vec![Action::PostFailure(LOST_TURN.to_string())]);
                 }
+                locked(&self.workers).insert(key, worker);
             }
         }
     }
@@ -890,6 +886,7 @@ impl HeadlessHost for ClaudeHost {
             worker.observe_exit();
             worker.apply_events();
         }
+        self.escalate_due();
         for id in request_ids(&self.store_dir, CLAUDE_CLOSE_DIR) {
             self.close(&id);
         }
@@ -920,10 +917,10 @@ impl HeadlessHost for ClaudeHost {
 
     fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        let drained: Vec<(String, ClaudeWorker)> = locked(&self.workers).drain().collect();
+        let drained: Vec<(WorkerId, ClaudeWorker)> = locked(&self.workers).drain().collect();
         let tasks = scheduled_tasks(&self.store_dir);
         for (id, mut worker) in drained {
-            let finishes = WorkerId::parse(&id).is_ok_and(|worker| has_open_run(&tasks, &worker));
+            let finishes = has_open_run(&tasks, &id);
             let lost = worker.shared.heartbeat.running() && !finishes;
             for step in shutdown_steps(lost) {
                 match step {
@@ -932,7 +929,7 @@ impl HeadlessHost for ClaudeHost {
                         .perform(vec![Action::PostFailure(LOST_TURN.to_string())]),
                     ShutdownStep::ClearActivity => worker.shared.heartbeat.clear(),
                     ShutdownStep::Stop => worker.terminate(),
-                    ShutdownStep::Forget => self.forget(&id),
+                    ShutdownStep::Forget => self.forget(id.as_str()),
                 }
             }
         }

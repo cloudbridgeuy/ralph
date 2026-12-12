@@ -452,23 +452,20 @@ mod tests {
                             &mut server_write,
                             serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}}),
                         );
-                        // Delayed stale notification from set_mode would race if set_mode ran before set_model
-                        send(
-                            &mut server_write,
-                            serde_json::json!({
-                                "jsonrpc": "2.0", "method": "session/update",
-                                "params": {
-                                    "sessionId": "s1",
-                                    "update": {
-                                        "sessionUpdate": "config_option_update",
-                                        "configOptions": [
-                                            {"id": "model", "currentValue": "gemini-4-neon"},
-                                            {"id": "thought_level", "currentValue": "high"}
-                                        ]
-                                    }
+                        let stale = serde_json::json!({
+                            "jsonrpc": "2.0", "method": "session/update",
+                            "params": {
+                                "sessionId": "s1",
+                                "update": {
+                                    "sessionUpdate": "config_option_update",
+                                    "configOptions": [
+                                        {"id": "model", "currentValue": "gemini-4-neon"},
+                                        {"id": "thought_level", "currentValue": "high"}
+                                    ]
                                 }
-                            }),
-                        );
+                            }
+                        });
+                        writeln!(server_write, "{stale}").ok();
                         break;
                     }
                     _ => send(

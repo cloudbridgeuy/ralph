@@ -1,8 +1,8 @@
 use super::{MCP_STARTUP_STATUS, MODEL_REROUTED, SERVER_REQUEST_RESOLVED, TOKEN_USAGE_UPDATED};
 use crate::worker::acp::REPORT_TOOL;
 use crate::worker::{
-    cancels_turn, stop_problem, turn_outcome, turn_stop, HarnessId, Inbound, InterruptOutcome,
-    PromptQueue, TurnEnd, TurnOutcome, WorkerEvent, REPORT_REMINDER, SERVER_NAME,
+    cancels_turn, stop_problem, turn_outcome, turn_stop, HarnessId, Inbound, InterruptEntry,
+    InterruptOutcome, PromptQueue, TurnEnd, TurnOutcome, WorkerEvent, REPORT_REMINDER, SERVER_NAME,
 };
 use serde_json::Value;
 
@@ -80,7 +80,7 @@ pub enum Action {
     Start(String),
     Interrupt(String),
     InterruptResult {
-        entry: String,
+        entry: InterruptEntry,
         outcome: InterruptOutcome,
     },
     Emit(WorkerEvent),
@@ -95,7 +95,8 @@ pub struct Turns {
     running: Option<String>,
     turn_id: Option<String>,
     previous_turn: Option<String>,
-    interrupts: Vec<String>,
+    started: u64,
+    interrupts: Vec<InterruptEntry>,
     interrupt_sent: bool,
     in_grace: bool,
     close_requested: bool,
@@ -109,7 +110,7 @@ impl Turns {
         self.advance()
     }
 
-    pub fn interrupt(&mut self, text: String, entry: String) -> Vec<Action> {
+    pub fn interrupt(&mut self, text: String, entry: InterruptEntry) -> Vec<Action> {
         if self.gone {
             return vec![Action::InterruptResult {
                 entry,
@@ -133,6 +134,17 @@ impl Turns {
         }];
         actions.extend(self.advance());
         actions
+    }
+
+    pub fn interrupted_turn(&self) -> Option<u64> {
+        let interrupted = self.running.is_some() && !self.interrupts.is_empty();
+        interrupted.then_some(self.started)
+    }
+
+    pub fn escalate(&mut self) -> (Vec<InterruptEntry>, Vec<String>) {
+        self.running = None;
+        self.gone = true;
+        (std::mem::take(&mut self.interrupts), self.queue.drain())
     }
 
     pub fn interrupt_sent(&self) -> bool {
@@ -233,6 +245,7 @@ impl Turns {
         };
         self.reported = false;
         self.running = Some(text.clone());
+        self.started += 1;
         self.previous_turn = self.turn_id.take();
         self.interrupt_sent = false;
         self.in_grace = false;
@@ -358,6 +371,22 @@ mod tests {
             decode(json!({"id": "u", "status": "inProgress", "items": []})),
             None
         );
+    }
+
+    #[test]
+    fn escalate_drains_entries_so_process_gone_resolves_none() {
+        let mut turns = Turns::default();
+        turns.accept("task".into());
+        turns.accept("queued".into());
+        assert_eq!(turns.interrupted_turn(), None);
+        turns.bind_turn(Some("u".into()));
+        turns.interrupt("stop".into(), "e1".into());
+        assert_eq!(turns.interrupted_turn(), Some(1));
+        let (entries, texts) = turns.escalate();
+        assert_eq!(entries, vec![InterruptEntry::from("e1")]);
+        assert_eq!(texts, ["stop", "queued"]);
+        assert_eq!(turns.interrupted_turn(), None);
+        assert!(turns.process_gone().is_empty());
     }
 
     #[test]

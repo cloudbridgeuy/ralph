@@ -80,7 +80,9 @@ impl Capabilities {
                 "auto mode with a bash sandbox on the worktree and the git paths a commit needs; writes outside, to .git's config, hooks, ralph-schedule-hooks, info, HEAD and index, to the worktree's own config.worktree and to other worktrees' git dirs are blocked; the shell can still create new files in the shared .git root; the sandbox blocks network; git push, gh pr, gh api and mcptools escapes are refused",
             ),
             (HarnessId::Agy, Spawn | Prompt | Close | Model | Report | PermYolo | Resume) => Full,
-            (HarnessId::Agy, Interrupt) => Partial("outcome unknown after 30 s"),
+            (HarnessId::Agy, Interrupt) => Partial(
+                "an ignored cancel is stopped after 10 s and reloaded with session/load; reload after SIGKILL is stub-verified, not probed on real agy",
+            ),
             (HarnessId::Agy, PermAsk) => Partial("protocol-raised requests only"),
             (HarnessId::Agy, Heartbeat) => Partial("ACP traffic only"),
             (HarnessId::Cursor, Spawn | Prompt | PermAsk | PermYolo | Report | Model | Close) => Full,
@@ -104,8 +106,7 @@ impl Capabilities {
             (HarnessId::Opencode, Heartbeat) => {
                 Partial("per-session SSE activity; one alert per shared-server death")
             }
-            (HarnessId::Codex, Spawn | Prompt | Report | Model | Close) => Full,
-            (HarnessId::Codex, Interrupt) => Partial("outcome unknown after 30 s"),
+            (HarnessId::Codex, Spawn | Prompt | Report | Model | Close | Interrupt) => Full,
             (HarnessId::Codex, PermAsk) => Partial("protocol-raised requests only"),
             (HarnessId::Codex, PermYolo) => Partial(
                 "accepts commands, file changes and MCP tool calls that offer accept; grants and other elicitations wait",
@@ -118,7 +119,7 @@ impl Capabilities {
             ),
             (
                 HarnessId::Claude,
-                Spawn | Prompt | Report | Model | Close | PermAsk | PermYolo,
+                Spawn | Prompt | Report | Model | Close | PermAsk | PermYolo | Interrupt,
             ) => Full,
             (HarnessId::Claude, Resume) => Partial(
                 "same cwd is kept; a changed [claude] config_dir makes --resume miss the transcript",
@@ -126,9 +127,6 @@ impl Capabilities {
             (HarnessId::Claude, Heartbeat) => Partial(
                 "stream-json lines count as activity, not progress; silent long tools can yield false Quiet",
             ),
-            (HarnessId::Claude, Interrupt) => {
-                Partial("outcome unknown if claude ignores the interrupt for 30 s")
-            }
         }
     }
 }
@@ -365,6 +363,7 @@ mod tests {
         "same cwd is kept; a changed [claude] config_dir makes --resume miss the transcript";
     const CODEX_UNATTENDED: &str = "workspace-write sandbox on the worktree and the git paths a commit needs; shell writes outside and to the rest of the shared .git, its root included, are blocked; the worktree's own config.worktree, where the push-guard settings live, stays writable; approval requests are refused";
     const AGY_UNATTENDED: &str = "protocol-raised requests only; a scheduled spawn needs agy's enableTerminalSandbox; live containment of writes outside the worktree is unproven";
+    const AGY_INTERRUPT: &str = "an ignored cancel is stopped after 10 s and reloaded with session/load; reload after SIGKILL is stub-verified, not probed on real agy";
     const CODEX_YOLO: &str = "accepts commands, file changes and MCP tool calls that offer accept; grants and other elicitations wait";
 
     #[test]
@@ -376,8 +375,8 @@ mod tests {
                 | Feature::Prompt
                 | Feature::Report
                 | Feature::Model
-                | Feature::Close => Support::Full,
-                Feature::Interrupt => Support::Partial("outcome unknown after 30 s"),
+                | Feature::Close
+                | Feature::Interrupt => Support::Full,
                 Feature::PermAsk => Support::Partial("protocol-raised requests only"),
                 Feature::PermYolo => Support::Partial(CODEX_YOLO),
                 Feature::Resume => {
@@ -406,13 +405,11 @@ mod tests {
                 | Feature::Model
                 | Feature::Close
                 | Feature::PermAsk
-                | Feature::PermYolo => Support::Full,
+                | Feature::PermYolo
+                | Feature::Interrupt => Support::Full,
                 Feature::Resume => Support::Partial(CLAUDE_RESUME),
                 Feature::Heartbeat => Support::Partial(
                     "stream-json lines count as activity, not progress; silent long tools can yield false Quiet",
-                ),
-                Feature::Interrupt => Support::Partial(
-                    "outcome unknown if claude ignores the interrupt for 30 s",
                 ),
                 Feature::Unattended => Support::Partial(CLAUDE_UNATTENDED),
             };
@@ -459,7 +456,7 @@ mod tests {
                 | Feature::Model
                 | Feature::Report
                 | Feature::Close => Support::Full,
-                Feature::Interrupt => Support::Partial("outcome unknown after 30 s"),
+                Feature::Interrupt => Support::Partial(AGY_INTERRUPT),
                 Feature::PermAsk => Support::Partial("protocol-raised requests only"),
                 Feature::Unattended => Support::Partial(AGY_UNATTENDED),
                 Feature::Heartbeat => Support::Partial("ACP traffic only"),
@@ -546,6 +543,22 @@ mod tests {
             Support::Partial("edit, shell, external; saved opencode grants skip the ask")
         );
         assert_eq!(caps.support(Feature::Unattended), Support::None);
+    }
+
+    #[test]
+    fn interrupt_cells_claude_codex_full_agy_partial() {
+        for harness in [HarnessId::Claude, HarnessId::Codex] {
+            let caps = capabilities(harness);
+            assert_eq!(
+                caps.support(Feature::Interrupt),
+                Support::Full,
+                "{harness:?}"
+            );
+        }
+        assert_eq!(
+            capabilities(HarnessId::Agy).support(Feature::Interrupt),
+            Support::Partial(AGY_INTERRUPT)
+        );
     }
 
     #[test]

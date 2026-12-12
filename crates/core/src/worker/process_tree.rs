@@ -56,6 +56,23 @@ pub fn descendants(rows: &[(u32, u32)], root: u32) -> Vec<u32> {
     found
 }
 
+pub fn stray_groups(rows: &[GroupRow], root: u32, server_pgid: u32) -> Vec<u32> {
+    let tree: Vec<(u32, u32)> = rows.iter().map(|row| (row.pid, row.ppid)).collect();
+    let own = rows
+        .iter()
+        .find(|row| row.pid == root)
+        .map_or(root, |row| row.pgid);
+    let mut groups: Vec<u32> = descendants(&tree, root)
+        .into_iter()
+        .filter_map(|pid| rows.iter().find(|row| row.pid == pid))
+        .map(|row| row.pgid)
+        .filter(|group| *group != own && *group != server_pgid)
+        .collect();
+    groups.sort_unstable();
+    groups.dedup();
+    groups
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tracked {
     pub pid: u32,
@@ -75,6 +92,15 @@ mod tests {
     use super::*;
 
     const PS_OUTPUT: &str = "    1     0\n  100     1\n  200   100\n  300   200\n  301   200\n  400     1\n  500   300\nbogus line\n";
+
+    #[test]
+    fn stray_groups_skip_the_server_group_and_unrelated_trees() {
+        let rows = parse_group_rows(
+            "10 1 10 ralph\n100 10 100 codex\n200 100 200 sh\n201 200 200 sleep\n300 100 100 mcp\n400 100 10 helper\n500 1 500 other\n",
+        );
+        assert_eq!(stray_groups(&rows, 100, 10), vec![200]);
+        assert!(stray_groups(&rows, 999, 10).is_empty());
+    }
 
     #[test]
     fn parse_ps_reads_pid_and_parent_rows() {

@@ -1,77 +1,64 @@
 use super::*;
+use crate::workers::resume_error::ResumeError;
 
 impl CursorHost {
     pub(super) fn resume_all(&self) {
-        for id in request_ids(&self.store_dir, self.dir(CURSOR_SESSION_DIR, "agy-session")) {
-            self.resume(&id);
+        for key in worker_ids(&self.store_dir, self.dir(CURSOR_SESSION_DIR, "agy-session")) {
+            if let Ok(worker) = self.resume_one(&key) {
+                self.workers().insert(key, worker);
+            }
         }
     }
 
-    fn resume(&self, id: &str) {
+    pub(super) fn resume_one(&self, key: &WorkerId) -> Result<CursorWorker, ResumeError> {
+        let id = key.as_str();
         let files = self.files(id);
-        if files.owner.exists() && !self.agy {
-            warn(format!(
-                "{} session {id} not resumed: a running chat owns it",
-                CURSOR_AGENT.name
-            ));
-            return;
+        self.relaunch(id, &files)
+            .and_then(|worker| self.adopt_resumed(id, worker))
+            .inspect_err(|error| {
+                let message = match error {
+                    ResumeError::Launch(message) => message.clone(),
+                    other => other.report(self.agent().name, id),
+                };
+                warn(message.clone());
+                if error.writes_error_file(true) {
+                    write_file(&files.error, &message).ok();
+                }
+            })
+    }
+
+    fn agent(&self) -> &'static AcpAgent {
+        if self.agy {
+            &AGY_AGENT
+        } else {
+            &CURSOR_AGENT
         }
-        let Some(record) = fs::read_to_string(&files.session)
+    }
+
+    fn relaunch(&self, id: &str, files: &HandoffFiles) -> Result<CursorWorker, ResumeError> {
+        if files.owner.exists() && !self.agy {
+            return Err(ResumeError::OwnedElsewhere);
+        }
+        let record = fs::read_to_string(&files.session)
             .ok()
             .and_then(|text| SessionRecord::parse(&text))
-        else {
-            warn(format!(
-                "{} session {id} not resumed: its record is unreadable",
-                CURSOR_AGENT.name
-            ));
-            return;
-        };
-        if let Resume::Skip(message) = recovery::resume(
-            if self.agy { &AGY_AGENT } else { &CURSOR_AGENT },
-            id,
-            &record,
-            &self.store_dir,
-            true,
-        ) {
-            warn(message);
-            return;
+            .ok_or(ResumeError::UnreadableRecord)?;
+        if let Resume::Skip(message) =
+            recovery::resume(self.agent(), id, &record, &self.store_dir, true)
+        {
+            let owned = files.owner.exists();
+            return Err(ResumeError::Skipped { message, owned });
         }
         if self.agy {
-            let Ok(_lock) = recovery::lock(&files.owner) else {
-                return;
-            };
+            let _lock = recovery::lock(&files.owner).map_err(|_| ResumeError::Locked)?;
             if files.owner.exists() && !crate::cursor_owner::reclaim_agy(&files.owner) {
-                return;
+                return Err(ResumeError::OwnerNotReclaimed);
             }
-            if let Err(error) = journal::recover(&self.store_dir, id) {
-                warn(format!(
-                    "agy session {id} not resumed: could not report unfinished work: {error}"
-                ));
-                return;
-            }
+            journal::recover(&self.store_dir, id).map_err(ResumeError::Journal)?;
         }
-        let Ok(exe) = std::env::current_exe() else {
-            warn(format!(
-                "{} session {id} not resumed: could not find the ralph executable",
-                CURSOR_AGENT.name
-            ));
-            return;
-        };
+        let exe = std::env::current_exe().map_err(|_| ResumeError::NoExecutable)?;
         if !record.cwd.is_dir() {
-            let message = format!(
-                "{} session {id} not resumed: its worktree {} is gone",
-                if self.agy {
-                    AGY_AGENT.name
-                } else {
-                    CURSOR_AGENT.name
-                },
-                record.cwd.display()
-            );
-            warn(message.clone());
-            if self.agy {
-                write_file(&files.error, &message).ok();
-            }
-            return;
+            return Err(ResumeError::WorktreeGone(record.cwd));
         }
         let request = SpawnRequest {
             worktree: record.cwd.clone(),
@@ -85,46 +72,40 @@ impl CursorHost {
             model: record.model.clone(),
             scheduled: record.scheduled,
         };
-        if self.agy && !recovery::claim_saved(&files, &record) {
-            return;
+        if self.agy && !recovery::claim_saved(files, &record) {
+            return Err(ResumeError::SavedClaimRefused);
         }
-        let started = if !self.agy && record.permissions.is_some() {
-            let Some(mode) = record.permissions else {
-                return;
-            };
-            PrintWorker::start(id, &request, &files, Some(&record), mode).map(CursorWorker::Print)
-        } else {
-            let launch = Launch::Resume {
-                record,
-                store: self.store_dir.clone(),
-            };
-            self.launch(id, &request, launch)
-                .map(|worker| CursorWorker::Acp(Box::new(worker)))
-        };
-        match started {
-            Ok(worker) => self.adopt_resumed(id, worker),
-            Err(message) => {
-                if self.agy {
-                    recovery::remove_owned(&files.owner);
-                }
-                warn(message.clone());
-                write_file(&files.error, &message).ok();
+        let started = match (self.agy, record.permissions) {
+            (false, Some(mode)) => PrintWorker::start(id, &request, files, Some(&record), mode)
+                .map(CursorWorker::Print),
+            _ => {
+                let launch = Launch::Resume {
+                    record,
+                    store: self.store_dir.clone(),
+                };
+                self.launch(id, &request, launch)
+                    .map(|worker| CursorWorker::Acp(Box::new(worker)))
             }
-        }
+        };
+        started.map_err(|message| {
+            if self.agy {
+                recovery::remove_owned(&files.owner);
+            }
+            ResumeError::Launch(message)
+        })
     }
 
-    fn adopt_resumed(&self, id: &str, worker: CursorWorker) {
+    fn adopt_resumed(&self, id: &str, worker: CursorWorker) -> Result<CursorWorker, ResumeError> {
         let ready = ready_path(&self.store_dir, id);
         if !self.closed.load(Ordering::SeqCst) && write_file(&ready, "").is_ok() {
-            self.workers().insert(id.to_string(), worker);
-        } else {
-            drop(worker);
-            if self.agy {
-                self.forget(id, false);
-            }
-            if !self.agy {
-                fs::remove_file(ready).ok();
-            }
+            return Ok(worker);
         }
+        drop(worker);
+        if self.agy {
+            self.forget(id, false);
+        } else {
+            fs::remove_file(ready).ok();
+        }
+        Err(ResumeError::NotAdopted)
     }
 }
