@@ -1,9 +1,12 @@
-use crate::acp_worker::live::{AcpEvent, AcpLive, AcpOpen, AnswerSender, PermissionPolicy};
+use crate::acp_worker::live::{AcpEvent, AcpLive, AcpOpen, PermissionPolicy};
+#[cfg(test)]
+use crate::chat::acp::{answer_asks, PendingAsk, CANCEL_GRACE};
+use crate::chat::acp::{cancel_step, ApprovalGate, CancelStep};
 use crate::chat::backend::{ChatBackend, ChatLaunch, ChatSession, TurnIo};
 use crate::chat::skills::write_agy_addons;
 use crate::subprocess::{
-    Display, Invocation, OutputGate, Pump, SpinnerSubprocessConfig, StreamingSubprocessResult,
-    SubprocessError, EXIT_CODE_INTERRUPTED,
+    Display, Invocation, Pump, SpinnerSubprocessConfig, StreamingSubprocessResult, SubprocessError,
+    EXIT_CODE_INTERRUPTED,
 };
 use agent_client_protocol::schema::v1::McpServer;
 use ralph_core::cancel::CancelToken;
@@ -14,10 +17,7 @@ use ralph_core::chat_tools::ToolPolicy;
 use ralph_core::claude_md::append_claude_md;
 use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::{extract_response_text, VerboseToolsConfig};
-use ralph_core::worker::{
-    acp_answer_choice, agy_ask_action, agy_notice, AgyAskAction, AgyEvent, AgyLaunchMode,
-    AgyStream, Choice, Classes, ClaudePermission, Grants, PermissionMode,
-};
+use ralph_core::worker::{agy_notice, AgyEvent, AgyLaunchMode, AgyStream};
 use serde_json::{json, Value};
 use std::io;
 use std::path::PathBuf;
@@ -25,7 +25,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(100);
-const CANCEL_GRACE: Duration = Duration::from_secs(3);
 
 pub struct AgySlot {
     pub cwd: PathBuf,
@@ -43,16 +42,7 @@ pub struct AgySession {
     live: Option<AcpLive>,
     opening: Option<String>,
     config: SpinnerSubprocessConfig,
-    permissions: PermissionMode,
-    asks: u64,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum CancelStep {
-    Idle,
-    Send,
-    Wait,
-    Kill,
+    approvals: ApprovalGate,
 }
 
 enum Ended {
@@ -113,15 +103,6 @@ fn settled(mut result: StreamingSubprocessResult) -> StreamingSubprocessResult {
     result
 }
 
-fn cancel_step(requested: bool, since_sent: Option<Duration>) -> CancelStep {
-    match (requested, since_sent) {
-        (false, _) => CancelStep::Idle,
-        (true, None) => CancelStep::Send,
-        (true, Some(elapsed)) if elapsed >= CANCEL_GRACE => CancelStep::Kill,
-        (true, Some(_)) => CancelStep::Wait,
-    }
-}
-
 impl ChatBackend for AgySlot {
     fn capabilities(&self) -> Caps {
         AGY
@@ -169,69 +150,12 @@ impl ChatBackend for AgySlot {
                 interrupt: None,
                 stdin: None,
             },
-            permissions: self.launch_mode.process_permissions(),
-            asks: 0,
+            approvals: ApprovalGate::new(self.launch_mode.process_permissions()),
         }))
     }
 }
 
-struct PendingAsk {
-    id: String,
-    missing: Classes,
-    sender: AnswerSender,
-}
-
-fn answer_asks(gate: Option<&OutputGate>, pending: &mut Vec<PendingAsk>, deny: bool) {
-    let Some(gate) = gate else { return };
-    while let Some((ask, choice)) = gate.take_answer(deny) {
-        if let Some(index) = pending
-            .iter()
-            .position(|entry| entry.id == ask.content.request_id)
-        {
-            let entry = pending.remove(index);
-            entry
-                .sender
-                .send(acp_answer_choice(choice, entry.missing))
-                .ok();
-        }
-    }
-}
-
 impl AgySession {
-    fn handle_ask(
-        &mut self,
-        mut ask: ClaudePermission,
-        sender: AnswerSender,
-        pending: &mut Vec<PendingAsk>,
-        cancelled: bool,
-    ) {
-        let gate = self.config.gate.as_deref();
-        let grants = gate.map_or_else(Grants::default, OutputGate::grants);
-        match agy_ask_action(self.permissions, grants, &ask, cancelled) {
-            AgyAskAction::AllowOnce => {
-                sender.send(Choice::AllowOnce).ok();
-            }
-            AgyAskAction::Deny => {
-                sender.send(Choice::Deny).ok();
-            }
-            AgyAskAction::Prompt(missing) => {
-                self.asks += 1;
-                let id = format!("acp-{}", self.asks);
-                ask.content.request_id.clone_from(&id);
-                let shown = gate.is_some_and(|gate| gate.request_permission(ask, missing));
-                if shown {
-                    pending.push(PendingAsk {
-                        id,
-                        missing,
-                        sender,
-                    });
-                } else {
-                    sender.send(Choice::Deny).ok();
-                }
-            }
-        }
-    }
-
     fn drive(
         &mut self,
         text: &str,
@@ -240,14 +164,13 @@ impl AgySession {
     ) -> Result<Ended, SubprocessError> {
         let live = self.live.as_mut().ok_or(SubprocessError::Stale)?;
         live.prompt(text).map_err(|_| SubprocessError::Stale)?;
-        let gate = self.config.gate.clone();
-        let mut pending: Vec<PendingAsk> = Vec::new();
         let mut cancel_sent: Option<Instant> = None;
         let mut stream = AgyStream::for_model(live.model());
         loop {
             let requested = cancel.is_cancelled() || (self.config.terminated)();
             match cancel_step(requested, cancel_sent.map(|at| at.elapsed())) {
                 CancelStep::Send => {
+                    self.approvals.answer(self.config.gate.as_deref(), true);
                     if let Some(live) = self.live.as_ref() {
                         live.cancel();
                     }
@@ -274,7 +197,12 @@ impl AgySession {
                     }
                 }
                 Some(AcpEvent::Ask(ask, sender)) => {
-                    self.handle_ask(ask, sender, &mut pending, cancel_sent.is_some());
+                    self.approvals.handle(
+                        self.config.gate.as_deref(),
+                        ask,
+                        sender,
+                        cancel_sent.is_some(),
+                    );
                 }
                 Some(AcpEvent::Done { stop_reason, usage }) => {
                     for event in stream.events(&AgyEvent::Done {
@@ -292,7 +220,8 @@ impl AgySession {
                 }
                 Some(AcpEvent::Failed(message)) => return Ok(Ended::Failed(message)),
             }
-            answer_asks(gate.as_deref(), &mut pending, cancel_sent.is_some());
+            self.approvals
+                .answer(self.config.gate.as_deref(), cancel_sent.is_some());
         }
     }
 }
@@ -306,6 +235,7 @@ impl ChatSession for AgySession {
         let text = next_prompt(&mut self.opening, prompt);
         let mut pump = Pump::start(&self.config, Display::Shown);
         let ended = self.drive(&text, cancel, &mut pump);
+        self.approvals.answer(self.config.gate.as_deref(), true);
         if let Some(gate) = &self.config.gate {
             gate.cancel_permission(None);
         }
@@ -353,11 +283,14 @@ impl ChatSession for AgySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::subprocess::OutputGate;
     use agent_client_protocol::schema::v1::McpServer;
     use ralph_core::chat_tools::{chat_tool_policy, tool_verdict, ToolVerdict};
     use ralph_core::retry::{classify, FailureInput, FailureKind};
     use ralph_core::turn_event::{TurnEvent, TurnSink};
-    use ralph_core::worker::{claude_tool_name, StopReason};
+    use ralph_core::worker::{
+        claude_tool_name, Choice, Classes, ClaudePermission, Grants, PermissionMode, StopReason,
+    };
     use std::path::Path;
 
     struct Quiet;
@@ -425,6 +358,54 @@ mod tests {
             exit_code: 1,
             text: message,
         })
+    }
+
+    #[test]
+    fn shared_approval_denies_without_a_client() {
+        use crate::chat::acp::ApprovalGate;
+        use futures::channel::oneshot;
+        use ralph_core::worker::BlockedContent;
+
+        let mut gate = ApprovalGate::new(PermissionMode::Ask);
+        let ask = ClaudePermission {
+            content: BlockedContent {
+                request_id: String::new(),
+                tool: "run_command".into(),
+                summary: "git status".into(),
+                options: Vec::new(),
+                pending: Vec::new(),
+            },
+            input: json!({}),
+        };
+        let (sender, mut receiver) = oneshot::channel();
+        gate.handle(None, ask, sender, false);
+        assert_eq!(receiver.try_recv().unwrap(), Some(Choice::Deny));
+    }
+
+    #[test]
+    fn cancellation_denies_a_pending_approval() {
+        use futures::channel::oneshot;
+        use ralph_core::worker::BlockedContent;
+
+        let gate = OutputGate::new();
+        gate.listen(true);
+        gate.pause();
+        let mut approvals = ApprovalGate::new(PermissionMode::Ask);
+        let ask = ClaudePermission {
+            content: BlockedContent {
+                request_id: String::new(),
+                tool: "run_command".into(),
+                summary: "git status".into(),
+                options: Vec::new(),
+                pending: Vec::new(),
+            },
+            input: json!({}),
+        };
+        let (sender, mut receiver) = oneshot::channel();
+        approvals.handle(Some(&gate), ask, sender, false);
+        gate.cancel_permission(None);
+        approvals.answer(Some(&gate), true);
+        assert_eq!(receiver.try_recv().unwrap(), Some(Choice::Deny));
     }
 
     #[test]
@@ -614,8 +595,7 @@ mod tests {
                     interrupt: None,
                     stdin: None,
                 },
-                permissions,
-                asks: 0,
+                approvals: ApprovalGate::new(permissions),
             };
             let ask = ClaudePermission {
                 content: BlockedContent {
@@ -638,10 +618,10 @@ mod tests {
                 },
                 input: json!({"CommandLine": "git status"}),
             };
-            let mut pending = Vec::new();
             let (tx, mut rx) = oneshot::channel();
-            session.handle_ask(ask, tx, &mut pending, false);
-            assert!(pending.is_empty());
+            session
+                .approvals
+                .handle(session.config.gate.as_deref(), ask, tx, false);
             (
                 rx.try_recv().unwrap().unwrap(),
                 pushes.load(Ordering::SeqCst),
