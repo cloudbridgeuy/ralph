@@ -1,6 +1,5 @@
-use crate::chat::memory::list_threads;
+use crate::list_rows::scopes;
 use ralph_core::chat_memory::parse_log;
-use ralph_core::chat_thread::THREADS_DIR;
 use ralph_core::worker::{
     activity_path, blocked_path, decode_spawn_record, gone_path, spawn_record_path,
     unreported_path, waiting_path, ActivityMark, ActivityState, ExitMark, WorkerId, AGY_OWNER_DIR,
@@ -131,17 +130,8 @@ fn scope_facts(root: &Path, store: &Path, thread: &WorkerThread) -> io::Result<V
 }
 
 pub fn worker_facts(root: &Path) -> io::Result<Vec<WorkerFacts>> {
-    let main = WorkerThread {
-        name: "main".into(),
-        label: "main".into(),
-    };
-    let mut found = scope_facts(root, root, &main)?;
-    for info in list_threads(root)? {
-        let store = root.join(THREADS_DIR).join(&info.name);
-        let thread = WorkerThread {
-            name: info.name,
-            label: info.label.to_string(),
-        };
+    let mut found = Vec::new();
+    for (store, thread) in scopes(root)? {
         found.extend(scope_facts(root, &store, &thread)?);
     }
     Ok(found)

@@ -25,6 +25,7 @@ pub mod hook_bridge;
 pub mod invoke;
 pub(crate) mod json_file;
 pub mod ledger;
+pub mod list_rows;
 pub(crate) mod opencode_usage;
 pub mod opencode_worker;
 pub(crate) mod outcome_log;

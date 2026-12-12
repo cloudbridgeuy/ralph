@@ -118,7 +118,7 @@ fn schedules_200_shape_and_order() {
     assert_eq!(
         rows[0],
         json!({
-            "id": "review", "kind": "worker", "status": "running",
+            "thread": {"name": "main", "label": "main"}, "id": "review", "kind": "worker", "status": "running",
             "at": "2026-03-01T01:00:00Z", "late": true,
             "deadline": "2026-03-01T03:00:00Z", "timeout_secs": 7200,
             "repeat": null, "has_follow_up": true,
@@ -197,7 +197,14 @@ fn schedules_wrong_host_is_403() {
 
 #[test]
 fn schedules_body_matches_the_golden_and_leaks_nothing() {
-    let server = TestServer::start_with_store(|dir| save_all(dir, &tasks()));
+    let server = TestServer::start_with_store(|dir| {
+        save_all(dir, &tasks());
+        touch(
+            &dir.join("threads/t1/thread.json"),
+            r#"{"base":0,"created":"t","name":"Release"}"#,
+        );
+        save_all(&dir.join("threads/t1"), &tasks()[..1]);
+    });
     let reply = get(&server);
     let name = store_name(&server);
     let leaks = [
@@ -286,7 +293,7 @@ fn watches_200_shape_and_order() {
     assert_eq!(
         rows[0],
         json!({
-            "id": "w1", "kind": "normal", "started_at": "2026-03-01T09:00:00Z",
+            "thread": {"name": "main", "label": "main"}, "id": "w1", "kind": "normal", "started_at": "2026-03-01T09:00:00Z",
             "timeout_secs": 3600, "timeout_deadline": "2026-03-01T10:00:00Z",
             "wake_deadline": null, "has_follow_up": true,
         })
@@ -365,7 +372,14 @@ fn watches_wrong_host_is_403() {
 
 #[test]
 fn watches_body_matches_the_golden_and_leaks_nothing() {
-    let server = TestServer::start_with_store(|dir| save_watches(dir, &watches()));
+    let server = TestServer::start_with_store(|dir| {
+        save_watches(dir, &watches());
+        touch(
+            &dir.join("threads/t1/thread.json"),
+            r#"{"base":0,"created":"t","name":"Release"}"#,
+        );
+        save_watches(&dir.join("threads/t1"), &watches()[..1]);
+    });
     let reply = get_watches(&server);
     let name = store_name(&server);
     let leaks = [
