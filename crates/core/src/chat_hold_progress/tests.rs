@@ -5,8 +5,9 @@ use crate::worker::{ChildState, HarnessId, WorkerId};
 
 fn full() -> HoldProgress {
     HoldProgress {
-        id: "GUZ-1162".to_string(),
-        elapsed_secs: 14 * 60 + 5,
+        id: WorkerId::parse("GUZ-1162").unwrap(),
+        harness: HarnessId::Codex,
+        model: crate::worker::parse_display_model("openai/gpt-6"),
         activity: Some(ActivityState::Running),
         rebase: Some((9, 15)),
         commits: Some(3),
@@ -16,8 +17,11 @@ fn full() -> HoldProgress {
 const FULL_LINE: &str = "GUZ-1162 · held 14m · busy · rebase 9/15 · 3 commits";
 
 #[test]
-fn the_line_ends_at_the_commits() {
-    assert_eq!(line(&full(), 120, false), FULL_LINE);
+fn wide_line_includes_model() {
+    assert_eq!(
+        line(&full(), 845, 120, false),
+        format!("{FULL_LINE} · codex · openai/gpt-6")
+    );
 }
 
 #[test]
@@ -25,19 +29,22 @@ fn elapsed_uses_seconds_minutes_and_hours() {
     let at = |secs| {
         line(
             &HoldProgress {
-                elapsed_secs: secs,
                 activity: None,
                 rebase: None,
                 commits: None,
                 ..full()
             },
+            secs,
             80,
             false,
         )
     };
-    assert_eq!(at(45), "GUZ-1162 · held 45s");
-    assert_eq!(at(14 * 60), "GUZ-1162 · held 14m");
-    assert_eq!(at(3600 + 5 * 60), "GUZ-1162 · held 1h05m");
+    assert_eq!(at(45), "GUZ-1162 · held 45s · codex · openai/gpt-6");
+    assert_eq!(at(14 * 60), "GUZ-1162 · held 14m · codex · openai/gpt-6");
+    assert_eq!(
+        at(3600 + 5 * 60),
+        "GUZ-1162 · held 1h05m · codex · openai/gpt-6"
+    );
 }
 
 #[test]
@@ -50,27 +57,28 @@ fn activity_words_map_and_none_is_omitted() {
                 commits: None,
                 ..full()
             },
+            845,
             80,
             false,
         )
     };
     assert_eq!(
         with(Some(ActivityState::Running)),
-        "GUZ-1162 · held 14m · busy"
+        "GUZ-1162 · held 14m · busy · codex · openai/gpt-6"
     );
     assert_eq!(
         with(Some(ActivityState::Background)),
-        "GUZ-1162 · held 14m · busy"
+        "GUZ-1162 · held 14m · busy · codex · openai/gpt-6"
     );
     assert_eq!(
         with(Some(ActivityState::Idle)),
-        "GUZ-1162 · held 14m · idle"
+        "GUZ-1162 · held 14m · idle · codex · openai/gpt-6"
     );
     assert_eq!(
         with(Some(ActivityState::Failed)),
-        "GUZ-1162 · held 14m · failed"
+        "GUZ-1162 · held 14m · failed · codex · openai/gpt-6"
     );
-    assert_eq!(with(None), "GUZ-1162 · held 14m");
+    assert_eq!(with(None), "GUZ-1162 · held 14m · codex · openai/gpt-6");
 }
 
 #[test]
@@ -81,14 +89,21 @@ fn one_commit_is_singular() {
         ..full()
     };
     assert_eq!(
-        line(&one, 80, false),
-        "GUZ-1162 · held 14m · busy · 1 commit"
+        line(&one, 845, 80, false),
+        "GUZ-1162 · held 14m · busy · 1 commit · codex · openai/gpt-6"
     );
 }
 
 #[test]
 fn narrow_widths_drop_segments_right_to_left() {
     let no_commits = "GUZ-1162 · held 14m · busy · rebase 9/15";
+    let with_harness = format!("{FULL_LINE} · codex");
+    let with_model = format!("{with_harness} · openai/gpt-6");
+    let width = unicode_width::UnicodeWidthStr::width(with_model.as_str());
+    assert_eq!(line(&full(), 845, width, false), with_model);
+    assert_eq!(line(&full(), 845, width - 1, false), with_harness);
+    let width = unicode_width::UnicodeWidthStr::width(with_harness.as_str());
+    assert_eq!(line(&full(), 845, width - 1, false), FULL_LINE);
     let cases = [
         (53, FULL_LINE),
         (52, FULL_LINE),
@@ -102,32 +117,40 @@ fn narrow_widths_drop_segments_right_to_left() {
         (8, "GUZ-1162"),
     ];
     for (width, expected) in cases {
-        let shown = line(&full(), width, false);
+        let shown = line(&full(), 845, width, false);
         assert_eq!(shown, expected, "width {width}");
     }
 }
 
 #[test]
 fn the_id_truncates_with_an_ellipsis_only_when_it_cannot_fit() {
-    assert_eq!(line(&full(), 5, false), "GUZ-…");
-    assert_eq!(line(&full(), 1, false), "…");
-    assert_eq!(line(&full(), 0, false), "");
+    assert_eq!(line(&full(), 845, 5, false), "GUZ-…");
+    assert_eq!(line(&full(), 845, 1, false), "…");
+    assert_eq!(line(&full(), 845, 0, false), "");
 }
 
 #[test]
 fn width_counts_display_columns() {
     let wide = HoldProgress {
-        id: "漢字漢字".to_string(),
+        model: crate::worker::parse_display_model("漢字漢字"),
         ..full()
     };
-    assert_eq!(line(&wide, 8, false), "漢字漢字");
-    assert_eq!(line(&wide, 7, false), "漢字漢…");
+    let text = "GUZ-1162 · held 14m · busy · rebase 9/15 · 3 commits · codex · 漢字漢字";
+    let width = unicode_width::UnicodeWidthStr::width(text);
+    assert_eq!(line(&wide, 845, width, false), text);
+    assert_eq!(
+        line(&wide, 845, width - 1, false),
+        format!("{FULL_LINE} · codex")
+    );
 }
 
 #[test]
 fn color_off_is_plain_and_color_on_is_dim() {
-    assert!(!line(&full(), 120, false).contains('\x1b'));
-    assert_eq!(line(&full(), 120, true), format!("{DIM}{FULL_LINE}{RESET}"));
+    assert!(!line(&full(), 845, 120, false).contains('\x1b'));
+    assert_eq!(
+        line(&full(), 845, 120, true),
+        format!("{DIM}{FULL_LINE} · codex · openai/gpt-6{RESET}")
+    );
 }
 
 #[test]
@@ -142,7 +165,8 @@ fn rebase_progress_parses_trimmed_numbers() {
 fn lines_cap_at_three_then_count_the_rest() {
     let many: Vec<HoldProgress> = (0..5)
         .map(|n| HoldProgress {
-            id: format!("W{n}"),
+            id: WorkerId::parse(&format!("W{n}")).unwrap(),
+            model: None,
             activity: None,
             rebase: None,
             commits: None,
@@ -150,13 +174,18 @@ fn lines_cap_at_three_then_count_the_rest() {
         })
         .collect();
     assert_eq!(
-        lines(&many, 80, false),
-        ["W0 · held 14m", "W1 · held 14m", "W2 · held 14m", "+2 more"]
+        lines(&many, 845, 80, false),
+        [
+            "W0 · held 14m · codex",
+            "W1 · held 14m · codex",
+            "W2 · held 14m · codex",
+            "+2 more"
+        ]
     );
-    assert_eq!(lines(&many[..3], 80, false).len(), 3);
-    assert!(lines(&[], 80, false).is_empty());
+    assert_eq!(lines(&many[..3], 845, 80, false).len(), 3);
+    assert!(lines(&[], 845, 80, false).is_empty());
     assert_eq!(
-        lines(&many, 80, true).last().unwrap(),
+        lines(&many, 845, 80, true).last().unwrap(),
         &format!("{DIM}+2 more{RESET}")
     );
 }

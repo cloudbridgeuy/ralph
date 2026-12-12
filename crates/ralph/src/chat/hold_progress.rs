@@ -4,7 +4,11 @@ use ralph_core::chat_hold_progress::{
     hold_state, lines, rebase_progress, redraw, HoldProgress, HoldState,
 };
 use ralph_core::chat_status::{parsed_workers, RunningWorker};
-use ralph_core::worker::{activity_path, branch_name, worktree_for_branch, ActivityMark};
+use ralph_core::stream::ModelName;
+use ralph_core::worker::{
+    activity_path, branch_name, decode_spawn_record, parse_display_model, spawn_record_path,
+    worktree_for_branch, ActivityMark, HandoffFiles, HarnessId, OpencodeRecord, SessionRecord,
+};
 use ralph_server::config::AppConfig;
 use ralph_server::snapshot::{base_with, ORIGIN_HEAD_ARGS};
 use ralph_server::tool_path::tool_command;
@@ -59,16 +63,12 @@ impl HoldPanel {
     }
 
     fn rendered(&self, width: usize) -> Vec<String> {
-        let elapsed_secs = self.started.elapsed().as_secs();
-        let facts: Vec<HoldProgress> = self
-            .facts
-            .iter()
-            .map(|fact| HoldProgress {
-                elapsed_secs,
-                ..fact.clone()
-            })
-            .collect();
-        lines(&facts, width, self.color)
+        lines(
+            &self.facts,
+            self.started.elapsed().as_secs(),
+            width,
+            self.color,
+        )
     }
 
     pub(super) fn stale(&self, width: usize) -> bool {
@@ -156,8 +156,9 @@ fn progress_of(
     base: &str,
 ) -> HoldProgress {
     HoldProgress {
-        id: worker.id.to_string(),
-        elapsed_secs: 0,
+        id: worker.id.clone(),
+        harness: worker.kind,
+        model: model_of(store_dir, worker),
         activity: std::fs::read_to_string(activity_path(store_dir, worker.id.as_str()))
             .ok()
             .and_then(|text| ActivityMark::parse(&text))
@@ -165,6 +166,33 @@ fn progress_of(
         rebase: tree.and_then(rebase_of),
         commits: tree.and_then(|tree| commits_since(tree, base)),
     }
+}
+
+fn model_of(store_dir: &Path, worker: &RunningWorker) -> Option<ModelName> {
+    let id = worker.id.as_str();
+    let files = match worker.kind {
+        HarnessId::Agy => HandoffFiles::agy(store_dir, id),
+        HarnessId::Cursor => HandoffFiles::cursor(store_dir, id),
+        HarnessId::Codex => HandoffFiles::codex(store_dir, id),
+        HarnessId::Claude => HandoffFiles::claude(store_dir, id),
+        HarnessId::Opencode => HandoffFiles::opencode(store_dir, id),
+    };
+    let session = std::fs::read_to_string(files.session)
+        .ok()
+        .and_then(|text| {
+            let model = match worker.kind {
+                HarnessId::Opencode => OpencodeRecord::parse(&text).map(|record| record.model),
+                _ => SessionRecord::parse(&text).and_then(|record| record.model),
+            };
+            model.as_deref().and_then(parse_display_model)
+        });
+    session.or_else(|| {
+        let raw = std::fs::read_to_string(spawn_record_path(store_dir, id)).ok()?;
+        let record = decode_spawn_record(&raw)?;
+        (record.harness == Some(worker.kind))
+            .then_some(record.model)
+            .flatten()
+    })
 }
 
 fn rebase_of(tree: &Path) -> Option<(u32, u32)> {
@@ -196,12 +224,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn model_prefers_valid_session_then_matching_spawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path();
+        let id = ralph_core::worker::WorkerId::parse("A").unwrap();
+        for (kind, files) in [
+            (
+                HarnessId::Agy,
+                HandoffFiles::agy as fn(&Path, &str) -> HandoffFiles,
+            ),
+            (HarnessId::Cursor, HandoffFiles::cursor),
+            (HarnessId::Codex, HandoffFiles::codex),
+            (HarnessId::Claude, HandoffFiles::claude),
+            (HarnessId::Opencode, HandoffFiles::opencode),
+        ] {
+            let worker = RunningWorker::headless(id.clone(), kind);
+            let session = files(store, "A").session;
+            let spawn = spawn_record_path(store, "A");
+            std::fs::create_dir_all(session.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(spawn.parent().unwrap()).unwrap();
+            std::fs::write(
+                &spawn,
+                format!(r#"{{"harness":"{}","model":"launch"}}"#, kind.as_str()),
+            )
+            .unwrap();
+            assert_eq!(model_of(store, &worker).unwrap().as_str(), "launch");
+            std::fs::write(
+                &session,
+                r#"{"session_id":"s","cwd":"/w","inbox":"/i","model":"session"}"#,
+            )
+            .unwrap();
+            assert_eq!(model_of(store, &worker).unwrap().as_str(), "session");
+            std::fs::write(
+                &session,
+                r#"{"session_id":"s","cwd":"/w","inbox":"/i","model":"bad\nname"}"#,
+            )
+            .unwrap();
+            assert_eq!(model_of(store, &worker).unwrap().as_str(), "launch");
+            std::fs::write(&spawn, r#"{"harness":"future","model":"launch"}"#).unwrap();
+            assert_eq!(model_of(store, &worker), None);
+        }
+    }
+
+    #[test]
     fn paint_then_clear_write_the_redraw_frames_at_the_given_terminal_width() {
         let dir = tempfile::tempdir().unwrap();
         let mut panel = HoldPanel::new(false, &HoldFilter::Any, false, dir.path());
         panel.facts = vec![HoldProgress {
-            id: "w1".to_string(),
-            elapsed_secs: 0,
+            id: ralph_core::worker::WorkerId::parse("w1").unwrap(),
+            harness: HarnessId::Codex,
+            model: None,
             activity: None,
             rebase: None,
             commits: Some(2),

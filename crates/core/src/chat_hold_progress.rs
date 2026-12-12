@@ -2,7 +2,8 @@ use crate::ansi::{DIM, RESET};
 use crate::chat_hold::{redraw as hold_redraw, HoldFilter};
 use crate::chat_status::RunningWorker;
 use crate::schedule_worker::source_matches_worker;
-use crate::worker::ActivityState;
+use crate::stream::ModelName;
+use crate::worker::{ActivityState, HarnessId, WorkerId};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const SEPARATOR: &str = " · ";
@@ -11,8 +12,9 @@ const MAX_LINES: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoldProgress {
-    pub id: String,
-    pub elapsed_secs: u64,
+    pub id: WorkerId,
+    pub harness: HarnessId,
+    pub model: Option<ModelName>,
     pub activity: Option<ActivityState>,
     pub rebase: Option<(u32, u32)>,
     pub commits: Option<u32>,
@@ -39,9 +41,9 @@ fn commits_label(count: u32) -> String {
     format!("{count} {noun}")
 }
 
-fn fixed_segments(progress: &HoldProgress) -> Vec<String> {
+fn fixed_segments(progress: &HoldProgress, elapsed_secs: u64) -> Vec<String> {
     [
-        Some(format!("held {}", elapsed_label(progress.elapsed_secs))),
+        Some(format!("held {}", elapsed_label(elapsed_secs))),
         progress
             .activity
             .map(|state| activity_word(state).to_string()),
@@ -49,6 +51,8 @@ fn fixed_segments(progress: &HoldProgress) -> Vec<String> {
             .rebase
             .map(|(done, total)| format!("rebase {done}/{total}")),
         progress.commits.map(commits_label),
+        Some(progress.harness.as_str().to_string()),
+        progress.model.as_ref().map(ToString::to_string),
     ]
     .into_iter()
     .flatten()
@@ -74,9 +78,9 @@ fn ellipsize(text: &str, width: usize) -> Option<String> {
     (!kept.is_empty()).then(|| format!("{kept}{ELLIPSIS}"))
 }
 
-fn plain_line(progress: &HoldProgress, width: usize) -> String {
-    let mut parts = vec![progress.id.clone()];
-    parts.extend(fixed_segments(progress));
+fn plain_line(progress: &HoldProgress, elapsed_secs: u64, width: usize) -> String {
+    let mut parts = vec![progress.id.to_string()];
+    parts.extend(fixed_segments(progress, elapsed_secs));
     while parts.len() > 1 {
         let joined = parts.join(SEPARATOR);
         if joined.width() <= width {
@@ -84,7 +88,8 @@ fn plain_line(progress: &HoldProgress, width: usize) -> String {
         }
         parts.pop();
     }
-    ellipsize(&progress.id, width).unwrap_or_else(|| ELLIPSIS.repeat(usize::from(width > 0)))
+    ellipsize(progress.id.as_str(), width)
+        .unwrap_or_else(|| ELLIPSIS.repeat(usize::from(width > 0)))
 }
 
 fn styled(text: String, color: bool) -> String {
@@ -95,8 +100,8 @@ fn styled(text: String, color: bool) -> String {
     }
 }
 
-pub fn line(progress: &HoldProgress, width: usize, color: bool) -> String {
-    styled(plain_line(progress, width), color)
+pub fn line(progress: &HoldProgress, elapsed_secs: u64, width: usize, color: bool) -> String {
+    styled(plain_line(progress, elapsed_secs, width), color)
 }
 
 pub fn rebase_progress(msgnum: &str, end: &str) -> Option<(u32, u32)> {
@@ -135,11 +140,16 @@ pub fn hold_state<'a>(filter: &HoldFilter, running: &'a [RunningWorker]) -> Hold
     }
 }
 
-pub fn lines(progress: &[HoldProgress], width: usize, color: bool) -> Vec<String> {
+pub fn lines(
+    progress: &[HoldProgress],
+    elapsed_secs: u64,
+    width: usize,
+    color: bool,
+) -> Vec<String> {
     let mut shown: Vec<String> = progress
         .iter()
         .take(MAX_LINES)
-        .map(|item| line(item, width, color))
+        .map(|item| line(item, elapsed_secs, width, color))
         .collect();
     let hidden = progress.len().saturating_sub(MAX_LINES);
     if hidden > 0 {
