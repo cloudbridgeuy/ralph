@@ -125,7 +125,11 @@ fn handle_line(
     if reads_inbox {
         let (thread, line) = (remote.attached.borrow().clone(), line.to_string());
         return remote.report_turn(match holds {
-            true => ClientMsg::Hold { thread, line },
+            true => ClientMsg::Hold {
+                thread,
+                line,
+                progress: remote.stdout_is_tty,
+            },
             false => ClientMsg::Inbox { thread, line },
         });
     }

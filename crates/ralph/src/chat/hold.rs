@@ -1,5 +1,5 @@
 use crate::chat::hold_progress::HoldPanel;
-use crate::chat::prompt::{screen_columns, terminal_columns};
+use crate::chat::prompt::hold_size;
 use crate::chat::statusbar::StatusBar;
 use crate::chat::terminal::{poll_input, read_input, Input, PartialMode, POLL_MS};
 use crate::signal;
@@ -69,13 +69,13 @@ pub(super) fn run(filter: &HoldFilter, monitor: &Monitor, bar: &StatusBar) -> He
     let outcome = {
         let _line = LineEnd;
         let mut panel = HoldPanel::new(
-            monitor.hold_progress,
+            monitor.hold_progress && io::stdout().is_terminal(),
             filter,
             bar.colored(),
             &monitor.store_dir,
         );
         let outcome = wait(filter, monitor, bar, &mut panel);
-        panel.clear(terminal_columns(), &mut io::stdout());
+        panel.clear(hold_size(), &mut io::stdout());
         outcome
     };
     monitor.set_hold(None);
@@ -101,14 +101,9 @@ fn wait(
         let mut status = monitor.status();
         status.hold = Some(filter.clone());
         panel.tick();
-        let width = screen_columns();
-        if shown.as_ref() != Some(&status) || width != panel.painted || panel.stale(width) {
-            panel.paint(
-                &bar.line(&status, width),
-                width,
-                terminal_columns(),
-                &mut io::stdout(),
-            );
+        let size = hold_size();
+        if shown.as_ref() != Some(&status) || panel.stale(size) {
+            panel.paint(&bar.line(&status, size.width), size, &mut io::stdout());
             shown = Some(status.clone());
         }
         if signal::is_terminated() {

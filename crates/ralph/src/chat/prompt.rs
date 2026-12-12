@@ -63,6 +63,22 @@ pub(super) fn dim_line(line: &str, color: bool) -> String {
 
 pub(super) type Columns = fn() -> usize;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct HoldSize {
+    pub width: usize,
+    pub dimensions: ralph_core::chat_hold_progress::Dimensions,
+}
+
+pub(super) fn hold_size() -> HoldSize {
+    let (columns, height) = crossterm::terminal::size()
+        .map(|(width, height)| (usize::from(width), std::num::NonZeroU16::new(height)))
+        .unwrap_or((DEFAULT_TERMINAL_WIDTH, None));
+    HoldSize {
+        width: wrap_width(columns),
+        dimensions: ralph_core::chat_hold_progress::Dimensions { columns, height },
+    }
+}
+
 pub(super) fn terminal_columns() -> usize {
     crossterm::terminal::size()
         .map(|(w, _)| usize::from(w))

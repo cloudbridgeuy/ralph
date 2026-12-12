@@ -260,11 +260,56 @@ fn the_commands_of_the_client_ask_serve_only_for_the_store() {
 const HOLD: [&str; 4] = ["/hold", " /hold a", "/hold a b", "/hold on, check it"];
 
 #[test]
+fn tty_hold_requests_progress() {
+    let (mut session, server) = pair_session(Duration::from_secs(5));
+    session.stdout_is_tty = true;
+    let typed = typed_on((session, server), &[ServerMsg::TurnDone], "/hold", None);
+    assert!(matches!(
+        &typed.sent[..],
+        [ClientMsg::Hold { progress: true, .. }]
+    ));
+}
+
+#[test]
+fn snapshots_and_pushes_do_not_change_the_hold_request() {
+    let (mut session, server) = pair_session(Duration::from_secs(5));
+    session.stdout_is_tty = true;
+    let worker = ralph_core::chat_hold_progress::HoldProgress {
+        id: ralph_core::worker::WorkerId::parse("W1").unwrap(),
+        harness: ralph_core::worker::HarnessId::Codex,
+        model: ralph_core::worker::parse_display_model("gpt-6"),
+        activity: None,
+        rebase: None,
+        commits: None,
+    };
+    let typed = typed_on(
+        (session, server),
+        &[
+            ServerMsg::HoldProgress {
+                workers: vec![worker],
+            },
+            ServerMsg::Notice {
+                text: "notice".into(),
+            },
+            ServerMsg::HoldProgress { workers: vec![] },
+            ServerMsg::TurnDone,
+        ],
+        "/hold",
+        None,
+    );
+    assert!(matches!(
+        &typed.sent[..],
+        [ClientMsg::Hold { progress: true, .. }]
+    ));
+}
+
+#[test]
 fn a_hold_line_is_never_sent_as_a_message() {
     for line in HOLD {
         let (session, server) = pair_session(Duration::from_secs(5));
         *session.attached.borrow_mut() = Some(fix());
         let request = ClientMsg::Hold {
+            progress: false,
             thread: Some(fix()),
             line: line.into(),
         };
@@ -296,6 +341,7 @@ fn a_suggested_hold_starts_by_itself_only_when_serve_asks_for_it() {
     let line = "/hold w1".to_string();
     let auto = ServerMsg::Hold { line: line.clone() };
     let hold = ClientMsg::Hold {
+        progress: false,
         thread: None,
         line: line.clone(),
     };
