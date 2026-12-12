@@ -5,8 +5,8 @@ use crate::workers::headless::Heartbeat;
 use crate::workers::observe_exit;
 use ralph_core::chat_status::{parsed_workers, Listed, RunningWorker};
 use ralph_core::worker::{
-    activity_path, agent_pid_path, blocked_path, gone_path, ready_path, ChildState, ExitMark,
-    HarnessId, Notice, Scope, WorkerId, CODEX_OWNER_DIR, INBOX_DIR, UNMARKED_EXIT_GRACE,
+    activity_path, agent_pid_path, blocked_path, gone_path, ready_path, tool_path, ChildState,
+    ExitMark, HarnessId, Notice, Scope, WorkerId, CODEX_OWNER_DIR, INBOX_DIR, UNMARKED_EXIT_GRACE,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -329,4 +329,16 @@ fn a_quiet_claude_worker_posts_the_quiet_alert() {
     let texts = posted(&monitor);
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].starts_with("quiet "), "{texts:?}");
+}
+
+#[test]
+fn a_quiet_worker_with_an_open_tool_names_the_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&activity_path(dir.path(), "A"), "1 running");
+    write(&tool_path(dir.path(), "A"), "1 0 Bash\n");
+    let monitor = monitor(dir.path());
+    monitor.check_workers(vec![claude_worker()], Instant::now());
+    let texts = posted(&monitor);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].starts_with("tool Bash running "), "{texts:?}");
 }

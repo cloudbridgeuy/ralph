@@ -657,3 +657,41 @@ fn a_resume_launches_in_the_record_worktree() {
     assert_eq!(request.worktree, worktree.path());
     assert_eq!(record.session_id, "sid");
 }
+
+const CLAUDE_STUB: &str = "#!/bin/sh\nD=\"$(dirname \"$0\")\"\nsed -n 1,6p \"$D/claude.jsonl\"\necho -\nsed -n 7,8p \"$D/claude.jsonl\"\necho -\n";
+
+#[test]
+fn claude_stub_on_the_child_path_drives_the_tool_mark() {
+    use std::io::BufRead;
+    let fixture = include_str!("../../core/src/worker/headless/tools/fixtures/claude.jsonl");
+    let mut run = run(PermissionMode::Ask, &[]);
+    let store = run.dir.path().to_path_buf();
+    let markers = WorkerMarkers::new(&store, "w");
+    run.shared.heartbeat = Heartbeat::new(markers.activity, markers.gone);
+    let path = crate::workers::headless::install_stub(&store, CLAUDE_COMMAND, CLAUDE_STUB, fixture);
+    let mut stub = Command::new(CLAUDE_COMMAND)
+        .env("PATH", path)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = std::io::BufReader::new(stub.stdout.take().unwrap());
+    let open_tool = || {
+        let text = fs::read_to_string(&markers.tool).ok()?;
+        ralph_core::worker::ToolMark::parse(&text).map(|mark| (mark.others, mark.label()))
+    };
+    let mut seen = Vec::new();
+    std::thread::scope(|scope| {
+        let (lines, rx) = mpsc::sync_channel(0);
+        scope.spawn(|| run.shared.read(rx, None));
+        for line in stdout.lines() {
+            let line = line.unwrap();
+            let barrier = line == "-";
+            lines.send(line).unwrap();
+            if barrier {
+                seen.push(open_tool());
+            }
+        }
+    });
+    stub.wait().unwrap();
+    assert_eq!(seen, [Some((1, "Bash".to_string())), None]);
+}
