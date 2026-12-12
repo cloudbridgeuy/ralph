@@ -5,8 +5,8 @@ use ralph_server::chat::serve_proto::{ThreadCmd, VERSION};
 #[test]
 fn answer_maps_hello_and_refusals() {
     assert!(matches!(
-        answer(&[Effect::Answer { proto: 11 }]),
-        ServerMsg::Hello { proto: 11 }
+        answer(&[Effect::Answer { proto: 12 }]),
+        ServerMsg::Hello { proto: 12 }
     ));
     assert!(matches!(
         answer(&[Effect::Answer { proto: 1 }]),

@@ -5,10 +5,42 @@ use super::output_block::{
 };
 use super::types::{GrepParams, VerboseToolsConfig, WriteSnapshot};
 use super::utils::extract_key_argument_for_tool;
+use super::{CallToolInvocation, CallToolPermissions, CatalogToolName};
 use crate::stream::{BuiltinTool, ToolInvocation, ToolName};
 
 pub fn input_str<'a>(invocation: Option<&'a ToolInvocation>, key: &str) -> Option<&'a str> {
     invocation?.input.get(key)?.as_str()
+}
+
+pub(super) struct AgyCommand<'a> {
+    command: &'a str,
+    description: Option<&'a str>,
+}
+
+impl<'a> AgyCommand<'a> {
+    pub(super) fn from_invocation(invocation: &'a ToolInvocation) -> Option<Self> {
+        if !matches!(&invocation.name, ToolName::Other(name) if name == "run_command") {
+            return None;
+        }
+        let input = Some(invocation);
+        let command = input_str(input, "CommandLine")
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| input_str(input, "command").filter(|value| !value.trim().is_empty()))?;
+        let description =
+            input_str(input, "toolSummary").or_else(|| input_str(input, "description"));
+        Some(Self {
+            command,
+            description,
+        })
+    }
+}
+
+pub(super) fn catalog_target(invocation: &ToolInvocation) -> Option<CatalogToolName> {
+    invocation
+        .name
+        .is_mcp("mcptools", "call_tool")
+        .then_some(())?;
+    CatalogToolName::parse(input_str(Some(invocation), "name")?)
 }
 
 fn input_flag(invocation: &ToolInvocation, key: &str) -> bool {
@@ -23,11 +55,43 @@ pub fn build_tool_invocation_block(
     invocation: &ToolInvocation,
     verbose: &VerboseToolsConfig,
 ) -> OutputBlock {
+    if let Some(shell) = AgyCommand::from_invocation(invocation) {
+        return OutputBlock::tool_invocation(
+            invocation.name.as_wire_name(),
+            ToolInvocationVariant::Bash {
+                command: shell.command.to_string(),
+                description: shell.description.map(String::from),
+            },
+        );
+    }
     let input = Some(invocation);
     let variant = match &invocation.name {
         ToolName::Builtin(BuiltinTool::Bash) => ToolInvocationVariant::Bash {
             command: input_str(input, "command").unwrap_or("").to_string(),
             description: input_str(input, "description").map(String::from),
+        },
+        name if name.is_mcp("mcptools", "call_tool") => match catalog_target(invocation) {
+            Some(target) => ToolInvocationVariant::CallTool(CallToolInvocation {
+                target,
+                permissions: CallToolPermissions {
+                    allow_writes: input_flag(invocation, "allowWrites"),
+                    allow_spend: input_flag(invocation, "allowSpend"),
+                },
+                summary: input_str(input, "toolSummary").and_then(|text| {
+                    let cleaned: String = text
+                        .trim()
+                        .chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .take(100)
+                        .collect();
+                    let trimmed = cleaned.trim();
+                    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+                }),
+            }),
+            None => ToolInvocationVariant::Default {
+                key_argument: None,
+                is_path: false,
+            },
         },
         name if name.is_mcp("mcptools", "execute") => ToolInvocationVariant::Script {
             code: input_str(input, "code").unwrap_or("").to_string(),

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use super::find_tools::FindToolsFound;
+use super::{CallToolInvocation, CallToolResult};
 
 /// A single block of output from an LLM interaction.
 ///
@@ -65,6 +66,8 @@ pub struct ToolInvocationBlock {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "invocation_type", rename_all = "snake_case")]
 pub enum ToolInvocationVariant {
+    CallTool(CallToolInvocation),
+
     /// Bash command invocation.
     Bash {
         /// The command being executed.
@@ -159,6 +162,8 @@ pub struct ToolResultBlock {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "result_type", rename_all = "snake_case")]
 pub enum ToolResultVariant {
+    CallTool(CallToolResult),
+
     /// Bash command result.
     Bash {
         /// The output content (stdout or stderr).
@@ -440,6 +445,69 @@ fn fenced(language: &str, content: &str) -> String {
 mod tests {
     use super::super::test_helpers::assert_toml_roundtrip;
     use super::*;
+
+    #[test]
+    fn catalog_name_rejects_blank_control_and_over_100_on_decode() {
+        use crate::stream::blocks::CatalogToolName;
+        for name in [
+            "",
+            "   ",
+            "\nname",
+            "name\t",
+            " linear_issue_get ",
+            " linear_issue_get",
+            "linear_issue_get ",
+            "linear\u{1b}issue",
+            &"é".repeat(101),
+        ] {
+            assert!(CatalogToolName::parse(name).is_none(), "{name:?}");
+            assert!(serde_json::from_value::<CatalogToolName>(serde_json::json!(name)).is_err());
+            let block = serde_json::json!({"type":"tool_result", "tool_name":"mcp__mcptools__call_tool", "is_error":false, "result_type":"call_tool", "target":name, "content":null, "truncated":false});
+            assert!(serde_json::from_value::<OutputBlock>(block).is_err());
+        }
+        assert!(
+            serde_json::from_value::<CatalogToolName>(serde_json::json!("é".repeat(100))).is_ok()
+        );
+    }
+
+    #[test]
+    fn call_tool_output_blocks_round_trip_json() {
+        use crate::stream::blocks::{
+            CallToolInvocation, CallToolPermissions, CallToolResult, CatalogToolName,
+        };
+        let target = CatalogToolName::parse("linear_issue_get").unwrap();
+        let blocks = vec![
+            OutputBlock::tool_invocation(
+                "mcp__mcptools__call_tool",
+                ToolInvocationVariant::CallTool(CallToolInvocation {
+                    target: target.clone(),
+                    permissions: CallToolPermissions {
+                        allow_writes: true,
+                        allow_spend: false,
+                    },
+                    summary: Some("Lookup".into()),
+                }),
+            ),
+            OutputBlock::tool_result(
+                "mcp__mcptools__call_tool",
+                false,
+                ToolResultVariant::CallTool(CallToolResult {
+                    target,
+                    content: Some("done".into()),
+                    truncated: false,
+                }),
+            ),
+        ];
+        let expected = serde_json::json!([
+            {"type":"tool_invocation", "tool_name":"mcp__mcptools__call_tool", "invocation_type":"call_tool", "target":"linear_issue_get", "permissions":{"allow_writes":true,"allow_spend":false}, "summary":"Lookup"},
+            {"type":"tool_result", "tool_name":"mcp__mcptools__call_tool", "is_error":false, "result_type":"call_tool", "target":"linear_issue_get", "content":"done", "truncated":false}
+        ]);
+        assert_eq!(serde_json::to_value(&blocks).unwrap(), expected);
+        assert_eq!(
+            serde_json::from_value::<Vec<OutputBlock>>(expected).unwrap(),
+            blocks
+        );
+    }
 
     #[test]
     fn test_output_block_text_serialization() {

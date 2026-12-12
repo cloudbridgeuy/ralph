@@ -1,4 +1,5 @@
 mod block_builders;
+mod call_tool;
 mod collector;
 mod diff;
 mod files;
@@ -14,6 +15,7 @@ mod utils;
 mod test_helpers;
 
 pub use block_builders::input_str;
+pub use call_tool::{CallToolInvocation, CallToolPermissions, CallToolResult, CatalogToolName};
 pub use collector::StreamCollector;
 pub use diff::edit_diff;
 pub use files::Files;

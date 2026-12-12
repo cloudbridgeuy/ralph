@@ -24,7 +24,7 @@ mod stage;
 pub use bar::{Bar, BarLabel};
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -438,6 +438,10 @@ fn cut_result(block: &mut OutputBlock, cap: usize) {
 
 fn result_text(variant: &mut ToolResultVariant) -> (Vec<&mut String>, Option<&mut bool>) {
     match variant {
+        ToolResultVariant::CallTool(result) => (
+            result.content.iter_mut().collect(),
+            Some(&mut result.truncated),
+        ),
         ToolResultVariant::Bash { content, truncated } => {
             (content.iter_mut().collect(), Some(truncated))
         }

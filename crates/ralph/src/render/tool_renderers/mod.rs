@@ -20,6 +20,7 @@
 //! let output = render_bash_invocation(&ctx, "ls -la", false);
 //! ```
 
+mod call_tool;
 mod context;
 mod invocations;
 mod memory;
@@ -41,6 +42,9 @@ pub use invocations::{
     render_grep_invocation, render_read_invocation, render_script_invocation,
     render_todowrite_invocation,
 };
+
+pub(crate) use call_tool::{render_call_result, render_call_tool};
+pub(crate) use invocations::{render_shell, ShellKind};
 
 pub use memory::{render_memory_invocation, render_memory_result};
 
