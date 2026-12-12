@@ -4,7 +4,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-test("duplicate workers link to distinct memory scopes", () => {
+for (const route of ["/workers", "/schedules", "/watches"]) test(`${route} links to distinct memory scopes`, () => {
   const node = (tag) => ({
     tag, textContent: "", attrs: {}, children: [],
     setAttribute(name, value) { this.attrs[name] = value; },
@@ -18,9 +18,9 @@ test("duplicate workers link to distinct memory scopes", () => {
   const asset = (name) => readFileSync(path.join(__dirname, "../../assets", name), "utf8");
   const app = asset("app.js").split('document.addEventListener("click", onSkip);')[0];
   vm.runInContext(asset("memory.js") + "\n" + app, context);
-  const spec = vm.runInContext('LISTS["/workers"]', context);
-  const worker = (name, label) => ({ id: "same", thread: { name, label }, harness: "claude", state: "running", tone: "ok", pending_count: 0 });
-  const rows = [worker("main", "main"), worker("legacy", "legacy"), worker("t1", "<b>same</b>"), worker("t2", "<b>same</b>")];
+  const spec = vm.runInContext(`LISTS["${route}"]`, context);
+  const row = (name, label) => ({ id: "same", thread: { name, label }, harness: "claude", state: "running", tone: "ok", pending_count: 0, kind: "normal", status: "pending", at: "now", started_at: "now" });
+  const rows = [row("main", "main"), row("legacy", "legacy"), row("t1", "<b>same</b>"), row("t2", "<b>same</b>")];
   const table = context.listTable(spec, rows);
   const body = table.children[0].children[1];
   assert.equal(body.children.length, 4);

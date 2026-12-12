@@ -247,26 +247,27 @@ Each primitive is a hyphenated tag that the server renders as plain HTML. A brow
 
 | Route | Row fields |
 |-------|------------|
-| `/api/schedules` | `id`, `kind` (`command` or `worker`), `status` (`proposed`, `pending` or `running`), `at`, `late`, `deadline`, `timeout_secs`, `repeat`, `has_follow_up`; sorted by `at`, then `id` |
-| `/api/watches` | `id`, `kind` (`normal` or `persistent`), `started_at`, `timeout_secs`, `timeout_deadline`, `wake_deadline`, `has_follow_up`; sorted like `/watch` |
+| `/api/schedules` | `thread: {name, label}`, `id`, `kind` (`command` or `worker`), `status` (`proposed`, `pending` or `running`), `at`, `late`, `deadline`, `timeout_secs`, `repeat`, `has_follow_up`; sorted by UTC `at`, `id`, then thread `name` |
+| `/api/watches` | `thread: {name, label}`, `id`, `kind` (`normal` or `persistent`), `started_at`, `timeout_secs`, `timeout_deadline`, `wake_deadline`, `has_follow_up`; sorted by UTC `started_at`, `id`, then thread `name` |
 | `/api/workers` | `id`, `thread: {name, label}`, `harness`, `state`, `tone`, `pending_count`, `ticket`, `last_report_status`, `last_report_at`; sorted by `id`, thread `name`, then `harness` |
 
 Free text in a stored field is dropped, not masked. `ticket` is returned only in the shape `^[A-Z][A-Z0-9]*-[0-9]+$` with a project of at most 10 characters and a number of at most 8 digits, and `repeat` only for a valid `daily HH:MM` or an `every` span; both are `null` otherwise. `last_report_status` is always `done`, `blocked` or `question`, because the report reader keeps no other status, `last_report_at` is a canonical UTC time or `null`, and `harness` comes from a fixed list of owner directories.
 
 Ids and thread display labels are exceptions. `GET /api/schedules` and `GET /api/watches` return each `id` exactly as stored, with no hashing and no filtering, and `GET /api/workers` does the same for worker ids. Thread labels expose the parsed display label, with surrounding whitespace trimmed; a missing label falls back to the thread ID. An id or label is a name that the model or the user chose, so it may contain text they put there. The per-run token is the only guard. With `--tailscale`, these routes reach every tailnet device that holds the token.
 
-Worker state comes from the marker files, in this order: `gone`, `blocked`, `waiting`, `unreported`, then the activity label (`running`, `background`, `idle`, `failed`), then `running`. `tone` is chosen on the server: `running` and `background` are `ok`, `blocked` is `warn`, `waiting` is `info`, `unreported` is `accent`, `idle` and `gone` are `neutral`, `failed` is `bad`. Workers come from main and all valid retained threads, including closed, parked and merged threads. Each owner gives a row identified by worker id, thread name and harness. Main has `name` and `label` both set to `main`; legacy threads use their ID as the label. Workers are listed from the store files only. There is no git, monitor or network lookup.
+Worker state comes from the marker files, in this order: `gone`, `blocked`, `waiting`, `unreported`, then the activity label (`running`, `background`, `idle`, `failed`), then `running`. `tone` is chosen on the server: `running` and `background` are `ok`, `blocked` is `warn`, `waiting` is `info`, `unreported` is `accent`, `idle` and `gone` are `neutral`, `failed` is `bad`. All three routes include main and all valid retained threads, including closed, parked and merged threads. Watches include saved records only. Each owner gives a row identified by worker id, thread name and harness. Main has `name` and `label` both set to `main`; legacy threads use their ID as the label. Workers are listed from the store files only. There is no git, monitor or network lookup.
 
 | Answer | When |
 |--------|------|
 | 200 with `"rows":[]` | the store exists and schedules or watches have no records, or no workers exist in any scanned scope |
 | 404 `{"error":"store not found"}` | the store directory is missing |
 | 405 with `Allow: GET` | other method |
+| 500 `{"error":"schedules unavailable"}` or `{"error":"watches unavailable"}` | Cannot enumerate threads |
 | 500 `{"error":"workers unavailable"}` | Workers cannot enumerate a directory |
 
-An unreadable or corrupt record is skipped and the good rows are returned. A missing worker directory is skipped while other scopes are scanned. `GET /api/schedules` and `GET /api/watches` use `ScheduleStore::read_all` and `WatchStore::read_all`, which never write: a corrupt file stays on disk. The chat uses the `load_all` readers, which still delete a corrupt record. These readers warn on stderr only, never in the body, and return no error for these routes. Workers return 500 on an enumeration I/O error.
+Missing or linked `threads/` is skipped. Invalid threads, linked directories, linked metadata and records, multiply linked metadata and records on Unix, hidden files, and unreadable or corrupt records are skipped; good rows are returned. A missing worker directory is skipped while other scopes are scanned. `GET /api/schedules` and `GET /api/watches` use `ScheduleStore::read_all` and `WatchStore::read_all`, which never write: a corrupt file stays on disk. The chat uses the `load_all` readers, which still delete a corrupt record. These readers warn on stderr only, never in the body, and return no error for per-store read failures. Thread enumeration errors return 500 and discard partial results. Workers return 500 on an enumeration I/O error.
 
-The shell shows the routes as tabs 3 to 5: `#/workers`, `#/schedules` and `#/watches`; config is tab 6 and Catalogue is tab 7. Each screen is an `r-table`. State, status, kind and late cells are `r-pill` marks. Workers use the `tone` from the API. Schedules: `pending` is `info`, `running` is `ok`, `proposed` is `neutral`, and a late task has a `bad` pill. Watches: `normal` is `neutral` and `persistent` is `accent`. An empty list gives an `r-empty` ("No live workers", "No scheduled tasks" or "No active watches"). A failed load gives an `r-error` with a retry button. There is no live refresh. The contracts are `crates/ralph_api/tests/lists_contract.rs` and `lists_screen_contract.rs`.
+The shell shows the routes as tabs 3 to 5: `#/workers`, `#/schedules` and `#/watches`; config is tab 6 and Catalogue is tab 7. Each screen is an `r-table`. The second column links to the owning thread in Memory: main opens `#/memory`, and other threads open `#/memory?thread=<id>`. A distinct label is shown with its ID. State, status, kind and late cells are `r-pill` marks. Workers use the `tone` from the API. Schedules: `pending` is `info`, `running` is `ok`, `proposed` is `neutral`, and a late task has a `bad` pill. Watches: `normal` is `neutral` and `persistent` is `accent`. An empty list gives an `r-empty` ("No live workers", "No scheduled tasks" or "No active watches"). A failed load gives an `r-error` with a retry button. There is no live refresh. The contracts are `crates/ralph_api/tests/lists_contract.rs` and `lists_screen_contract.rs`.
 
 Workers show Thread second at every width. The native link opens `#/memory` for main or `#/memory?thread=<id>` for a thread. It displays the label and, when different, the ID in parentheses. Labels render as text. Narrow tables scroll horizontally.
 
@@ -292,8 +293,8 @@ Subcommands:
 - Memory: 40 log entries on 20 topics and 6 summary nodes.
 - Threads: 5 threads, one in each state (open, parked, merged, closed, auto-merge).
 - Workers: 8 workers, one in each state (running, background, idle, failed, blocked, waiting, unreported, gone). The blocked worker is in `retry-backoff`; the other seven are in main.
-- Schedules: 8 tasks, one of each kind.
-- Watches: 4 watches (plain, timeout, wake, persistent).
+- Schedules: 8 tasks, one of each kind; 7 in main and the late task in open `retry-backoff`.
+- Watches: 4 watches (plain, timeout, wake, persistent); 3 in main and the persistent watch in parked `docs-outline`.
 - Config: a `config.toml` with the `tokyo-night` theme, `wrap_width = 100` and `cell_output_limit = 40`.
 - Catalogue: no store data.
 

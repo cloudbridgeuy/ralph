@@ -60,8 +60,8 @@ fn the_tables_have_the_agreed_columns() {
     let js = fetch("/app.js");
     for columns in [
         "[\"Worker\", \"Thread\", \"Harness\", \"State\", \"Pending\", \"Ticket\", \"Last report\"]",
-        "[\"Task\", \"Kind\", \"Status\", \"Runs at\", \"Repeat\", \"Late\"]",
-        "[\"Watch\", \"Kind\", \"Started\", \"Wakes\", \"Expires\"]",
+        "[\"Task\", \"Thread\", \"Kind\", \"Status\", \"Runs at\", \"Repeat\", \"Late\"]",
+        "[\"Watch\", \"Thread\", \"Kind\", \"Started\", \"Wakes\", \"Expires\"]",
     ] {
         assert!(js.contains(columns), "{columns}");
     }
