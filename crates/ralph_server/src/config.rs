@@ -49,7 +49,7 @@ pub use capabilities::ChatCapabilitiesSection;
 pub use changes::ChangesSection;
 pub use chat_harness::{
     claude_model_args, ignored_extras, memory_pass_notes, resolve_chat_model, ChatAgySection,
-    ChatClaudeSection, ChatModel,
+    ChatClaudeSection, ChatHarness, ChatModel, FxChat,
 };
 pub use chat_settings::PromptFiles;
 pub use claude::ClaudeSection;
@@ -352,8 +352,10 @@ impl AskSection {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatSection {
-    #[serde(default = "chat_harness::default_chat_harness")]
-    pub harness: String,
+    #[serde(default)]
+    pub harness: ChatHarness,
+    #[serde(default)]
+    pub fx: FxChat,
     #[serde(default)]
     pub claude: ChatClaudeSection,
     #[serde(default)]
@@ -480,7 +482,8 @@ fn default_mcp_servers() -> Vec<String> {
 impl Default for ChatSection {
     fn default() -> Self {
         Self {
-            harness: chat_harness::default_chat_harness(),
+            harness: ChatHarness::default(),
+            fx: FxChat::default(),
             claude: ChatClaudeSection::default(),
             agy: ChatAgySection::default(),
             capabilities: ChatCapabilitiesSection::default(),
@@ -645,12 +648,26 @@ impl AppConfig {
         flag: Option<&str>,
         env: Option<&str>,
     ) -> Result<ChatPermissionMode, ChatPermissionModeError> {
-        match self.chat.harness_kind() {
-            MemoryHarness::Agy => self
+        match self.chat.harness {
+            ChatHarness::Fx => {
+                let explicit = flag.map(|v| ("--permission-mode", v)).or_else(|| {
+                    env.filter(|v| !v.is_empty())
+                        .map(|v| (CHAT_PERMISSION_MODE_ENV, v))
+                });
+                match explicit {
+                    Some((_, "ask")) => Ok(ChatPermissionMode::Fx(PermissionMode::Ask)),
+                    Some((origin, value)) => Err(ChatPermissionModeError::Fx {
+                        origin,
+                        value: value.to_string(),
+                    }),
+                    None => Ok(ChatPermissionMode::Fx(self.chat.permissions_setting().0)),
+                }
+            }
+            ChatHarness::Agy => self
                 .chat_agy_launch(flag, env)
                 .map(ChatPermissionMode::Agy)
                 .map_err(ChatPermissionModeError::from),
-            _ => self
+            ChatHarness::Claude => self
                 .chat_permission_mode(flag, env)
                 .map(ChatPermissionMode::Claude)
                 .map_err(ChatPermissionModeError::from),

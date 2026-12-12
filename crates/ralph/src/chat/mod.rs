@@ -250,7 +250,7 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
         args.recent_history_tokens,
     )?;
     let config = &settings.loaded.config;
-    let flags = config::flag_settings(&args, config.chat.harness_kind());
+    let flags = config::flag_settings(&args, config.chat.harness);
     let tuning = &settings.tuning;
     let cwd = settings.cwd.clone();
     let wrap_cap = resolve_wrap_width(

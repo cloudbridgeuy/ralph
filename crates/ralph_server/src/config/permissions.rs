@@ -19,6 +19,7 @@ pub const CHAT_AGY_DEFAULT_PERMISSION_MODE: AgyMode = AgyMode::Auto;
 pub enum ChatPermissionMode {
     Claude(ClaudeMode),
     Agy(AgyLaunchMode),
+    Fx(PermissionMode),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -43,6 +44,8 @@ pub struct AgyModeError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChatPermissionModeError {
+    #[error("{origin}: unsupported fx permission mode {value}; use ask")]
+    Fx { origin: &'static str, value: String },
     #[error(transparent)]
     Claude(#[from] PermissionModeError),
     #[error(transparent)]

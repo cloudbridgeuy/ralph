@@ -52,14 +52,14 @@ impl Settings {
     fn claude_permission_mode(&self) -> ClaudeMode {
         match self.permission_mode {
             ChatPermissionMode::Claude(mode) => mode,
-            ChatPermissionMode::Agy(_) => CHAT_DEFAULT_PERMISSION_MODE,
+            ChatPermissionMode::Agy(_) | ChatPermissionMode::Fx(_) => CHAT_DEFAULT_PERMISSION_MODE,
         }
     }
 
     fn agy_launch_mode(&self) -> AgyLaunchMode {
         match self.permission_mode {
             ChatPermissionMode::Agy(mode) => mode,
-            ChatPermissionMode::Claude(_) => {
+            ChatPermissionMode::Claude(_) | ChatPermissionMode::Fx(_) => {
                 AgyLaunchMode::Interactive(CHAT_AGY_DEFAULT_PERMISSION_MODE)
             }
         }
@@ -159,6 +159,7 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
                 }),
                 model_args,
             ),
+            ChatModel::Fx(_) => return Err("fx chat backend is not available yet".into()),
             ChatModel::Agy { model, effort } => {
                 let mcp_config: serde_json::Value =
                     serde_json::from_slice(&wiring.runtime_files.mcp_config_bytes)?;
@@ -221,7 +222,7 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
         .into_iter()
         .chain(agy_ignored_warning(&ignored_extras(
             config,
-            chat_config.harness_kind(),
+            chat_config.harness,
         )))
         .chain(memory_pass_notes(config))
         .collect();
