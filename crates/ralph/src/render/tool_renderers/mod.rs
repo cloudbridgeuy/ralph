@@ -42,6 +42,8 @@ pub use invocations::{
     render_todowrite_invocation,
 };
 
+pub(crate) use invocations::{render_shell, ShellKind};
+
 pub use memory::{render_memory_invocation, render_memory_result};
 
 // Re-export result renderers

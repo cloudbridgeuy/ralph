@@ -11,6 +11,29 @@ pub fn input_str<'a>(invocation: Option<&'a ToolInvocation>, key: &str) -> Optio
     invocation?.input.get(key)?.as_str()
 }
 
+pub(super) struct AgyCommand<'a> {
+    command: &'a str,
+    description: Option<&'a str>,
+}
+
+impl<'a> AgyCommand<'a> {
+    pub(super) fn from_invocation(invocation: &'a ToolInvocation) -> Option<Self> {
+        if !matches!(&invocation.name, ToolName::Other(name) if name == "run_command") {
+            return None;
+        }
+        let input = Some(invocation);
+        let command = input_str(input, "CommandLine")
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| input_str(input, "command").filter(|value| !value.trim().is_empty()))?;
+        let description =
+            input_str(input, "toolSummary").or_else(|| input_str(input, "description"));
+        Some(Self {
+            command,
+            description,
+        })
+    }
+}
+
 fn input_flag(invocation: &ToolInvocation, key: &str) -> bool {
     invocation
         .input
@@ -23,6 +46,15 @@ pub fn build_tool_invocation_block(
     invocation: &ToolInvocation,
     verbose: &VerboseToolsConfig,
 ) -> OutputBlock {
+    if let Some(shell) = AgyCommand::from_invocation(invocation) {
+        return OutputBlock::tool_invocation(
+            invocation.name.as_wire_name(),
+            ToolInvocationVariant::Bash {
+                command: shell.command.to_string(),
+                description: shell.description.map(String::from),
+            },
+        );
+    }
     let input = Some(invocation);
     let variant = match &invocation.name {
         ToolName::Builtin(BuiltinTool::Bash) => ToolInvocationVariant::Bash {

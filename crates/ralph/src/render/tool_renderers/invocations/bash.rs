@@ -5,13 +5,36 @@ use crate::render::code_frame::{body_width, framed, without_line_end};
 use crate::render::tool_renderers::context::{ansi, RenderContext};
 
 pub fn render_bash_invocation(ctx: &RenderContext, command: &str) -> String {
+    render_shell(ctx, ShellKind::Bash, command)
+}
+
+pub(crate) enum ShellKind {
+    Bash,
+    Agy,
+}
+
+impl ShellKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Bash => "Bash",
+            Self::Agy => "Shell",
+        }
+    }
+}
+
+pub(crate) fn render_shell(ctx: &RenderContext, kind: ShellKind, command: &str) -> String {
+    let label = kind.label();
     let formatted = format_command(command, body_width(ctx));
     let command = formatted.as_deref().unwrap_or(command);
     let is_multiline = command.contains('\n');
 
     if ctx.terminal {
         let mut output = String::new();
-        output.push_str(&format!("{}▶ Bash{}\n", ctx.tools.name_fg(), ansi::RESET));
+        output.push_str(&format!(
+            "{}▶ {label}{}\n",
+            ctx.tools.name_fg(),
+            ansi::RESET
+        ));
 
         if is_multiline {
             let highlighted = ctx
@@ -29,7 +52,7 @@ pub fn render_bash_invocation(ctx: &RenderContext, command: &str) -> String {
         output
     } else if is_multiline {
         let mut output = String::new();
-        output.push_str("> Bash\n```sh\n");
+        output.push_str(&format!("> {label}\n```sh\n"));
         output.push_str(command);
         if !command.ends_with('\n') {
             output.push('\n');
@@ -37,7 +60,7 @@ pub fn render_bash_invocation(ctx: &RenderContext, command: &str) -> String {
         output.push_str("```\n");
         output
     } else {
-        format!("> Bash\n  {}\n", command)
+        format!("> {label}\n  {}\n", command)
     }
 }
 

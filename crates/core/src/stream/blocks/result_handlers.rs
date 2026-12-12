@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::chunk::is_unfenced_diff;
 use crate::stream::{BuiltinTool, ToolInvocation, ToolName, ToolResult};
 
-use super::block_builders::{input_str, write_result_variant};
+use super::block_builders::{input_str, write_result_variant, AgyCommand};
 use super::diff::{edit_diff, notebook_diff};
 use super::find_tools::found_tools;
 use super::utils::{count_non_empty_lines, is_content_truncated};
@@ -111,6 +111,12 @@ fn plain_variant(
             truncated: is_content_truncated(text),
             content,
         },
+        _ if invocation.and_then(AgyCommand::from_invocation).is_some() => {
+            ToolResultVariant::Bash {
+                truncated: is_content_truncated(text),
+                content,
+            }
+        }
         Some(ToolName::Builtin(BuiltinTool::Read | BuiltinTool::Grep | BuiltinTool::Glob))
             if verbose_tool && is_error =>
         {
