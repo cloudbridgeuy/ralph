@@ -54,6 +54,8 @@ mod requests;
 pub(crate) mod resume;
 mod sandbox;
 mod tool_groups;
+#[cfg(test)]
+mod tool_stub_tests;
 mod verify;
 
 use pipes::{logged_stdin, pipe_lines};

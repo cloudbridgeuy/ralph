@@ -11,6 +11,7 @@ use crate::watches::Watches;
 use ralph_core::worker::{
     lost_marker_name, queued_disposition, tool_path, ActivityMark, ActivityState, ExitMark,
     InterruptOutcome, Notice, Queued, QueuedFacts, QueuedOwner, Scope, ToolSignal, ToolsInFlight,
+    ACTIVITY_DIR,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,13 +39,8 @@ pub(crate) struct Heartbeat {
 
 impl Heartbeat {
     pub(crate) fn new(activity: PathBuf, gone: PathBuf) -> Arc<Self> {
-        let store = activity
-            .parent()
-            .and_then(Path::parent)
-            .unwrap_or(&activity);
-        let id = activity.file_name().unwrap_or_default().to_string_lossy();
         Arc::new(Self {
-            tool: tool_path(store, &id),
+            tool: tool_beside(&activity),
             activity,
             gone,
             last: Mutex::new(ActivityMark {
@@ -135,6 +131,29 @@ impl Heartbeat {
             *last = next;
         }
     }
+}
+
+fn tool_beside(activity: &Path) -> PathBuf {
+    let filed = activity
+        .parent()
+        .filter(|dir| dir.ends_with(ACTIVITY_DIR))
+        .and_then(Path::parent);
+    match (filed, activity.file_name()) {
+        (Some(store), Some(id)) => tool_path(store, &id.to_string_lossy()),
+        _ => activity.with_extension("tool"),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn install_stub(dir: &Path, name: &str, script: &str, fixture: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).ok();
+    let stub = bin.join(name);
+    fs::write(&stub, script).ok();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).ok();
+    fs::write(bin.join(format!("{name}.jsonl")), fixture).ok();
+    format!("{}:/usr/bin:/bin", bin.display())
 }
 
 pub(crate) fn queued_owner(owner: &Path) -> QueuedOwner {
@@ -470,5 +489,15 @@ mod tests {
         }]);
         assert!(!tool.exists());
         assert!(activity.exists());
+    }
+
+    #[test]
+    fn tool_mark_stays_beside_an_unfiled_activity_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store");
+        let heartbeat = Heartbeat::new(store.join("activity"), store.join("gone"));
+        heartbeat.touch_tools(vec![bash_started("t1")]);
+        assert!(store.join("activity.tool").exists());
+        assert!(!dir.path().join("tool").exists());
     }
 }
