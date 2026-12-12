@@ -184,7 +184,7 @@ fn blocked_frames_carry_the_label_and_keep_the_id() {
 #[test]
 fn a_blocked_frame_without_a_label_still_parses() {
     let line =
-        r#"{"v":11,"id":0,"body":{"type":"blocked","thread":"t4","worker":"w1","content":null}}"#;
+        r#"{"v":12,"id":0,"body":{"type":"blocked","thread":"t4","worker":"w1","content":null}}"#;
     let frame = decode_frame::<ServerMsg>(line).unwrap();
     assert!(matches!(
         frame.body,
@@ -421,7 +421,7 @@ fn status_frame_reports_sorted_blocked_workers_and_unread() {
     let line = encode_frame(5, &status_frame(&status, 3, Phase::Prompt));
     assert_eq!(
         line.trim_end(),
-        r#"{"v":11,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0,"bar":{"label":{"name":"","thread":null,"alias":null,"resolved":null},"unread":2,"stage":0,"napping":false,"workers":[{"id":"b","state":{"Live":"Permission"}},{"id":"c","state":{"Live":"Running"}},{"id":"a","state":{"Live":"Permission"}}],"watches":[],"schedule":[],"process":null}}}"#
+        r#"{"v":12,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0,"bar":{"label":{"name":"","thread":null,"alias":null,"resolved":null},"unread":2,"stage":0,"napping":false,"workers":[{"id":"b","state":{"Live":"Permission"}},{"id":"c","state":{"Live":"Running"}},{"id":"a","state":{"Live":"Permission"}}],"watches":[],"schedule":[],"process":null}}}"#
     );
 }
 
@@ -444,11 +444,11 @@ fn a_watch_frame_decodes() {
 }
 
 #[test]
-fn thread_live_frames_round_trip_on_version_11() {
+fn thread_live_frames_round_trip_on_version_12() {
     let req = encode_frame(2, &ClientMsg::ThreadLive);
     assert_eq!(
         req.trim_end(),
-        r#"{"v":11,"id":2,"body":{"type":"thread_live"}}"#
+        r#"{"v":12,"id":2,"body":{"type":"thread_live"}}"#
     );
     assert_eq!(
         decode_frame::<ClientMsg>(&req).unwrap().body,
@@ -462,7 +462,7 @@ fn thread_live_frames_round_trip_on_version_11() {
     let line = encode_frame(2, &reply);
     assert_eq!(
         line.trim_end(),
-        r#"{"v":11,"id":2,"body":{"type":"thread_live","open":["t1"],"busy":["t1"],"attached":[]}}"#
+        r#"{"v":12,"id":2,"body":{"type":"thread_live","open":["t1"],"busy":["t1"],"attached":[]}}"#
     );
     assert!(matches!(
         decode_frame::<ServerMsg>(&line).unwrap().body,
@@ -492,13 +492,13 @@ fn a_cancel_travels_under_the_cancel_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":11,"id":4,"body":{"type":"cancel","thread":"side"}}"#
+        r#"{"v":12,"id":4,"body":{"type":"cancel","thread":"side"}}"#
     );
 }
 
 #[test]
 fn a_question_and_its_reply_survive_the_wire() {
-    let ask = r#"{"v":11,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
+    let ask = r#"{"v":12,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
     let decoded = decode_frame::<ServerMsg>(ask).unwrap();
     let ServerMsg::Ask {
         ask: AskKind::Line { prompt },
@@ -519,7 +519,7 @@ fn a_question_and_its_reply_survive_the_wire() {
         );
         assert_eq!(
             line.trim_end(),
-            format!(r#"{{"v":11,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
+            format!(r#"{{"v":12,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
         );
         let back = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
         assert_eq!(back.body, ClientMsg::Reply { answer: reply });
@@ -532,7 +532,7 @@ fn a_question_and_its_reply_survive_the_wire() {
     );
     assert_eq!(
         notice.trim_end(),
-        r#"{"v":11,"id":5,"body":{"type":"notice","text":"armed"}}"#
+        r#"{"v":12,"id":5,"body":{"type":"notice","text":"armed"}}"#
     );
 }
 
@@ -546,16 +546,16 @@ fn a_turn_event_travels_under_the_turn_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":11,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
+        r#"{"v":12,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
     );
 }
 
 #[test]
 fn a_close_ask_survives_the_wire() {
-    let ask = r#"{"v":11,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
+    let ask = r#"{"v":12,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
     let decoded = decode_frame::<ServerMsg>(ask).unwrap();
     assert_eq!(encode_frame(8, &decoded.body).trim_end(), ask);
-    let settle = r#"{"v":11,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
+    let settle = r#"{"v":12,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
     let ClientMsg::Thread(cmd) = decode_frame::<ClientMsg>(settle).unwrap().body else {
         panic!("not a thread frame");
     };
@@ -586,7 +586,7 @@ fn a_thread_command_travels_under_the_thread_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":11,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
+        r#"{"v":12,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
     );
 }
 
@@ -663,9 +663,9 @@ fn hello_with_another_version_is_an_error_naming_both() {
 
 #[test]
 fn another_version_is_refused_even_with_an_unknown_body() {
-    let line = r#"{"v":12,"id":1,"body":{"type":"from_the_future"}}"#;
+    let line = r#"{"v":13,"id":1,"body":{"type":"from_the_future"}}"#;
     let error = decode_frame::<ClientMsg>(line).unwrap_err();
-    assert!(error.contains("12"), "{error}");
+    assert!(error.contains("13"), "{error}");
 }
 
 #[test]
@@ -714,7 +714,7 @@ fn a_wire_report_keeps_every_field_and_writes_the_status_string() {
 
 #[test]
 fn an_inbox_frame_with_an_unknown_status_decodes() {
-    let line = r#"{"v":11,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
+    let line = r#"{"v":12,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
     let body = decode_frame::<ServerMsg>(line).unwrap().body;
     assert!(matches!(
         body,
@@ -812,4 +812,98 @@ fn the_status_frame_carries_the_session_cost() {
         frame["body"]["bar"]["process"]["cost"],
         json!([1.5, 0.25, false])
     );
+}
+
+#[test]
+fn v11_hello_and_envelopes_are_rejected() {
+    assert!(matches!(hello_reply(11), ServerMsg::Error { .. }));
+    assert!(
+        decode_frame::<ClientMsg>(r#"{"v":11,"id":1,"body":{"type":"hello","proto":11}}"#).is_err()
+    );
+    assert!(
+        decode_frame::<ServerMsg>(r#"{"v":11,"id":1,"body":{"type":"hello","proto":11}}"#).is_err()
+    );
+}
+
+#[test]
+fn call_tool_turn_frame_round_trips_json() {
+    use ralph_core::stream::blocks::{
+        CallToolInvocation, CallToolPermissions, CallToolResult, CatalogToolName,
+        ToolInvocationVariant,
+    };
+    let target = CatalogToolName::parse("linear_issue_get").unwrap();
+    let blocks = vec![
+        OutputBlock::tool_invocation(
+            "mcp__mcptools__call_tool",
+            ToolInvocationVariant::CallTool(CallToolInvocation {
+                target: target.clone(),
+                permissions: CallToolPermissions {
+                    allow_writes: true,
+                    allow_spend: false,
+                },
+                summary: Some("Lookup".into()),
+            }),
+        ),
+        OutputBlock::tool_result(
+            "mcp__mcptools__call_tool",
+            false,
+            ToolResultVariant::CallTool(CallToolResult {
+                target,
+                content: Some("done".into()),
+                truncated: false,
+            }),
+        ),
+    ];
+    let line = encode_frame(
+        3,
+        &ServerMsg::Turn {
+            event: TurnEvent::Blocks(blocks.clone()),
+        },
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"v":12,"id":3,"body":{"type":"turn","event":{"Blocks":[
+            {"type":"tool_invocation", "tool_name":"mcp__mcptools__call_tool", "invocation_type":"call_tool", "target":"linear_issue_get", "permissions":{"allow_writes":true,"allow_spend":false}, "summary":"Lookup"},
+            {"type":"tool_result", "tool_name":"mcp__mcptools__call_tool", "is_error":false, "result_type":"call_tool", "target":"linear_issue_get", "content":"done", "truncated":false}
+        ]}}})
+    );
+    let ServerMsg::Turn {
+        event: TurnEvent::Blocks(decoded),
+    } = decode_frame::<ServerMsg>(&line).unwrap().body
+    else {
+        panic!("expected blocks")
+    };
+    assert_eq!(decoded, blocks);
+}
+
+#[test]
+fn call_tool_frame_clips_utf8_and_keeps_target() {
+    use ralph_core::stream::blocks::{CallToolResult, CatalogToolName};
+    let target = CatalogToolName::parse("linear_issue_get").unwrap();
+    let block = OutputBlock::tool_result(
+        "mcp__mcptools__call_tool",
+        false,
+        ToolResultVariant::CallTool(CallToolResult {
+            target: target.clone(),
+            content: Some("é".repeat(MAX_FRAME_BYTES)),
+            truncated: false,
+        }),
+    );
+    let line = encode_frame(4, &turn_frame(TurnEvent::Blocks(vec![block])));
+    assert!(line.len() <= MAX_FRAME_BYTES);
+    let ServerMsg::Turn {
+        event: TurnEvent::Blocks(blocks),
+    } = decode_frame::<ServerMsg>(&line).unwrap().body
+    else {
+        panic!("expected blocks")
+    };
+    let OutputBlock::ToolResult(result) = &blocks[0] else {
+        panic!("expected result")
+    };
+    let ToolResultVariant::CallTool(result) = &result.variant else {
+        panic!("expected catalog result")
+    };
+    assert_eq!(result.target, target);
+    assert!(result.truncated);
+    assert!(result.content.as_deref().unwrap().ends_with('…'));
 }

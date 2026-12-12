@@ -7,8 +7,9 @@ use super::tool_results::{
 use crate::markdown::MarkdownTheme;
 use crate::render::image::lookup_in;
 use crate::render::tool_renderers::{
-    render_find_tools_result, render_memory_invocation, render_memory_result,
-    render_script_invocation, render_script_result, render_shell, ScriptResultParams, ShellKind,
+    render_call_result, render_call_tool, render_find_tools_result, render_memory_invocation,
+    render_memory_result, render_script_invocation, render_script_result, render_shell,
+    ScriptResultParams, ShellKind,
 };
 use crate::render::{
     render_bash_invocation, render_bash_result, render_default_invocation, render_default_result,
@@ -55,6 +56,7 @@ fn render_invocation(
     memory_ref: Option<Color>,
 ) -> String {
     match &block.variant {
+        ToolInvocationVariant::CallTool(call) => render_call_tool(ctx, call),
         ToolInvocationVariant::Bash { command, .. } if block.tool_name == "run_command" => {
             render_shell(ctx, ShellKind::Agy, command)
         }
@@ -130,6 +132,7 @@ fn render_result(
 ) -> String {
     let is_error = block.is_error;
     match &block.variant {
+        ToolResultVariant::CallTool(result) => render_call_result(ctx, result, is_error),
         ToolResultVariant::Bash { content, .. } => {
             let shown = content
                 .as_deref()
