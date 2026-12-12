@@ -875,3 +875,37 @@ fn web_mcp_help_explains_access_and_risk() {
         }
     }
 }
+
+#[test]
+fn web_guide_covers_access_and_lifetime() {
+    let guide = include_str!("../../../../docs/guide/ralph-web.md");
+    let generated = include_str!("../../../../docs/slash-commands.md");
+    let terminal = local_help(
+        Some(&Topic::Section(Section::Command(Command::Web))),
+        2000,
+        Path::new("/store"),
+        Path::new("/config"),
+    );
+    assert!(guide.contains("survives same-root thread switches and closes"));
+    assert!(guide.contains("client exit stops it"));
+    for text in [generated, &terminal] {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(text.contains(
+            "survives thread switches until /web stop, root store change or client exit"
+        ));
+    }
+    for text in [guide, generated, &terminal] {
+        let text = text.replace("&lt;", "<").replace("&gt;", ">");
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for term in [
+            "/web --tailscale",
+            "/web --lan <IP>",
+            "/web stop",
+            "plaintext",
+            "thread",
+            "client",
+        ] {
+            assert!(text.contains(term), "missing {term}");
+        }
+    }
+}

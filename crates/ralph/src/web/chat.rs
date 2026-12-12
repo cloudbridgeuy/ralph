@@ -285,4 +285,99 @@ mod tests {
         web.retain_root(other.path(), None);
         assert!(!web.active());
     }
+    #[test]
+    fn chat_web_loopback_auth_and_drop() {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        fn request(port: u16, path: &str, host: &str, cookie: &str) -> String {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n").unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        }
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("config.toml"), "[web]\nport = 0\n").unwrap();
+        let thread = root.path().join("threads/side");
+        std::fs::create_dir_all(&thread).unwrap();
+        std::fs::write(thread.join("thread.json"), r#"{"base":0,"created":"t"}"#).unwrap();
+        std::fs::write(root.path().join("log.jsonl"), "").unwrap();
+        std::fs::write(thread.join("log.jsonl"), "").unwrap();
+        let id = ThreadId::parse("side").unwrap();
+        let show = WebCommand::Show(WebAccess::default());
+        let mut web = Web::default();
+        let mut out = Vec::new();
+        web.command(show, (&thread, Some(&id)), true, &mut out)
+            .unwrap();
+        let url = String::from_utf8(out).unwrap();
+        let (authority, path) = url
+            .trim()
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        let port: u16 = authority.rsplit_once(':').unwrap().1.parse().unwrap();
+        let login = request(port, &format!("/{path}"), authority, "");
+        assert!(login.starts_with("HTTP/1.1 302"));
+        let cookie = login
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("Set-Cookie: ")
+                    .or_else(|| line.strip_prefix("set-cookie: "))
+            })
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        assert!(request(port, "/api/threads", authority, "").starts_with("HTTP/1.1 401"));
+        assert!(request(port, "/api/threads", "invalid", cookie).starts_with("HTTP/1.1 403"));
+        let threads = request(port, "/api/threads", authority, cookie);
+        assert!(threads.starts_with("HTTP/1.1 200"));
+        assert!(threads.contains("side"));
+        let token = path.strip_prefix("?token=").unwrap();
+        let mut dirs = vec![root.path().to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    let contents = std::fs::read(path).unwrap();
+                    assert!(!contents
+                        .windows(token.len())
+                        .any(|window| window == token.as_bytes()));
+                    assert!(!contents
+                        .windows(url.trim().len())
+                        .any(|window| window == url.trim().as_bytes()));
+                }
+            }
+        }
+        web.stop();
+        let mut next = Vec::new();
+        web.command(show, (root.path(), None), true, &mut next)
+            .unwrap();
+        let next = String::from_utf8(next).unwrap();
+        let next_authority = next
+            .trim()
+            .strip_prefix("http://")
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap();
+        let next_port: u16 = next_authority.rsplit_once(':').unwrap().1.parse().unwrap();
+        assert!(
+            request(next_port, &format!("/{path}"), next_authority, "").starts_with("HTTP/1.1 401")
+        );
+        drop(web);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while TcpListener::bind(("127.0.0.1", next_port)).is_err() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
