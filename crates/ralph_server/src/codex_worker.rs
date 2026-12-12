@@ -163,7 +163,8 @@ impl Wire {
                 })?,
             None => self.lines.recv().map_err(|_| Stop::Gone)?,
         };
-        self.heartbeat.touch();
+        let tools = ralph_core::worker::codex_tool_signals(&line, now_secs());
+        self.heartbeat.touch_tools(tools);
         let incoming = self
             .rpc
             .receive(&line)
