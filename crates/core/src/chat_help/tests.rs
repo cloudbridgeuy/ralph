@@ -846,4 +846,12 @@ fn agy_chat_help_resolves_chat_agy_and_lists_unique_sections() {
     assert!(claude.contains("model"), "{claude}");
     let ask_claude = config_help(path, None, Some("ask.claude")).unwrap();
     assert!(ask_claude.starts_with("### `[ask.claude]`"), "{ask_claude}");
+    for (topic, value) in [(None, "chat.fx"), (Some("chat"), "fx")] {
+        assert!(config_help(path, None, topic).unwrap().contains(value));
+    }
+    let fx = config_help(path, None, Some("chat.fx")).unwrap();
+    assert!(fx.starts_with("### `[chat.fx]`"), "{fx}");
+    for value in "provider google model gemini-4-hydrogen effort low".split_whitespace() {
+        assert!(fx.contains(value), "{value}: {fx}");
+    }
 }

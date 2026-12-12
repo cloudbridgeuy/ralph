@@ -5,7 +5,7 @@ use super::*;
 use crate::config::FxChat;
 use agent_client_protocol::schema::v1::PromptResponse;
 use agent_client_protocol::JsonRpcNotification;
-use ralph_core::chat_tools::{tool_verdict, ToolPolicy, ToolVerdict};
+use ralph_core::chat_tools::{tool_verdict, ToolPolicy, ToolRule, ToolVerdict};
 use ralph_core::stream::Usage;
 use ralph_core::worker::AgyUsage;
 use ralph_core::worker::{
@@ -215,14 +215,24 @@ fn option_of_kind<'a>(options: &'a [PermissionOption], kind: &str) -> Option<&'a
 }
 
 pub fn decide(policy: &PermissionPolicy, request: &Value) -> Option<Decision> {
-    let content = permission_content(request);
+    let mut content = permission_content(request);
     match policy {
         PermissionPolicy::RejectAll => refusal(&content)
             .option_id()
             .map(|option| Decision::Select(option.to_string())),
         PermissionPolicy::Chat(tools) => {
-            let allowed =
-                tool_verdict(tools, &claude_tool_name(&content.tool)) == ToolVerdict::Allow;
+            let ambiguous = tools.allow.iter().chain(&tools.ask).any(|rule| match rule {
+                ToolRule::Server(server) if server.contains('_') => content
+                    .tool
+                    .strip_prefix(&format!("mcp_{server}_"))
+                    .is_some_and(|tool| !tool.is_empty()),
+                _ => false,
+            });
+            let allowed = !ambiguous
+                && tool_verdict(tools, &claude_tool_name(&content.tool)) == ToolVerdict::Allow;
+            if ambiguous {
+                content.tool = format!("ambiguous MCP tool {}", content.tool);
+            }
             let allow_once = option_of_kind(&content.options, "allow_once").filter(|_| allowed);
             Some(match allow_once {
                 Some(option) => Decision::Select(option.option_id.clone()),
@@ -619,6 +629,35 @@ mod tests {
                 stop_reason: StopReason::EndTurn,
                 usage: Some(TurnUsage::Agy(_)),
             }
+        ));
+    }
+
+    #[test]
+    fn ambiguous_mcp_names_require_an_unclassified_approval() {
+        let policy = PermissionPolicy::Chat(chat_tool_policy([
+            "foo",
+            "foo_bar",
+            "mcptools",
+            "mcptools_call",
+        ]));
+        for name in ["mcp_foo_bar_baz", "mcp_mcptools_call_tool"] {
+            let Some(Decision::Ask(ask)) =
+                decide(&policy, &request(name, &["allow_once", "reject_once"]))
+            else {
+                panic!("expected approval for {name}");
+            };
+            assert_eq!(ask.content.tool, format!("ambiguous MCP tool {name}"));
+        }
+        assert!(matches!(
+            decide(&policy, &request("mcp_foo_other", &["allow_once"])),
+            Some(Decision::Select(_))
+        ));
+        assert!(matches!(
+            decide(
+                &policy,
+                &request("mcp_mcptools_find_tools", &["allow_once"])
+            ),
+            Some(Decision::Select(_))
         ));
     }
 

@@ -8,7 +8,7 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::stream::blocks::VerboseToolsConfig;
 use ralph_core::worker::{
     acp_answer_choice, agy_ask_action, AgyAskAction, AgyEvent, AgyStream, Choice, Classes,
-    ClaudePermission, Grants, PermissionMode,
+    ClaudePermission, Grants, PermissionMode, StopReason,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -177,7 +177,13 @@ impl AcpChatSession {
                     }
                     cancel_sent = Some(Instant::now());
                 }
-                CancelStep::Kill => return Ok(Ended::Interrupted { kill: true }),
+                CancelStep::Kill => {
+                    for event in stream.finish(StopReason::Cancelled, None) {
+                        pump.event(event);
+                        pump.flush_prose();
+                    }
+                    return Ok(Ended::Interrupted { kill: true });
+                }
                 CancelStep::Idle | CancelStep::Wait => {}
             }
             let event = match self.live.as_mut() {

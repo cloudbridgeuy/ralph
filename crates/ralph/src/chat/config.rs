@@ -61,6 +61,16 @@ pub(super) fn flag_settings(args: &ChatArgs, harness: ChatHarness) -> Vec<Settin
         args.store
             .as_deref()
             .map(|dir| flag("--store", path_value(dir), None)),
+        args.model
+            .as_ref()
+            .filter(|_| harness == ChatHarness::Fx)
+            .map(|model| {
+                flag(
+                    "--model",
+                    Value::String(model.as_str().to_string()),
+                    Some("chat.fx.model"),
+                )
+            }),
         args.name
             .clone()
             .map(|name| flag("--name", Value::String(name), Some("chat.name"))),
@@ -194,6 +204,23 @@ mod tests {
     fn no_flags_give_no_settings() {
         assert!(flag_settings(&args(), ChatHarness::Claude).is_empty());
         assert!(flag_settings(&args(), ChatHarness::Agy).is_empty());
+    }
+
+    #[test]
+    fn fx_flag_settings_show_model_and_permission_overrides() {
+        let args = ChatArgs {
+            model: Some(ralph_core::chat_memory::FxModel::parse("gpt-5").unwrap()),
+            permission_mode: Some("ask".into()),
+            ..args()
+        };
+        assert_eq!(
+            flag_settings(&args, ChatHarness::Fx),
+            [
+                ("--model", "gpt-5", "chat.fx.model"),
+                ("--permission-mode", "ask", "chat.permissions"),
+            ]
+            .map(|(name, value, key)| setting(name, value.into(), Some(key)))
+        );
     }
 
     #[test]
