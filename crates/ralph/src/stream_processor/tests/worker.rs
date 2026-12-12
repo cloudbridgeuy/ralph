@@ -144,3 +144,122 @@ fn acp_worker_names_equal_claude() {
         );
     }
 }
+
+fn worker_lines(lines: &[Value]) -> (Vec<Value>, String) {
+    let mut processor = StreamProcessor::with_options(false, true);
+    for line in lines {
+        processor.process_line(&line.to_string());
+    }
+    let blocks = processor.output_blocks();
+    let shown = blocks
+        .iter()
+        .map(|b| render_block(&processor.render_context(), b, None))
+        .collect();
+    (
+        blocks
+            .iter()
+            .map(|b| serde_json::to_value(b).unwrap())
+            .collect(),
+        shown,
+    )
+}
+
+fn call(id: &str, name: &str, input: Value) -> Value {
+    json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":format!("mcp__ralph-chat__{name}"),"input":input}]}})
+}
+
+fn result(id: &str, content: Value, is_error: bool) -> Value {
+    json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":content,"is_error":is_error}]}})
+}
+
+#[test]
+fn reversed_worker_results_keep_ids() {
+    let (blocks, shown) = worker_lines(&[
+        call("a", "spawn_worker", json!({"id":"w1","task":"Build"})),
+        call("b", "close_worker", json!({"id":"w2"})),
+        result("b", json!("Closed worker w2: removed its worktree."), false),
+        result(
+            "a",
+            json!("Worker w1 started in /repo on branch worker/w1."),
+            false,
+        ),
+    ]);
+    assert_eq!(
+        blocks[2],
+        json!({"type":"tool_result","tool_name":"mcp__ralph-chat__close_worker","is_error":false,"result_type":"worker","reply":{"op":"close","id":"w2","content":"Closed worker w2: removed its worktree."}})
+    );
+    assert_eq!(blocks[3]["reply"]["op"], "spawn");
+    assert_eq!(blocks[3]["reply"]["id"], "w1");
+    assert!(shown.contains("OK worker w2 closed"), "{shown}");
+    assert!(shown.contains("OK worker w1 started"), "{shown}");
+}
+
+#[test]
+fn worker_errors_keep_refusal_and_warnings() {
+    for (name, text, label) in [
+        (
+            "close_worker",
+            "Worker w1 has uncommitted changes. Merge first.",
+            "ERR close worker w1",
+        ),
+        (
+            "spawn_worker",
+            "Worker w1 started in /repo. Warning: launch failed.",
+            "ERR spawn worker w1",
+        ),
+    ] {
+        let (blocks, shown) = worker_lines(&[
+            call("a", name, json!({"id":"w1","task":"Build"})),
+            result("a", json!(text), true),
+        ]);
+        assert_eq!(blocks[1]["is_error"], true);
+        assert_eq!(blocks[1]["reply"]["content"], text);
+        assert!(shown.contains(label) && shown.contains(text), "{shown}");
+    }
+    let (_, shown) = worker_lines(&[
+        call("a", "spawn_worker", json!({"id":"w1","task":"Build"})),
+        result(
+            "a",
+            json!("Worker w1 started in /repo. Warning: retry."),
+            false,
+        ),
+    ]);
+    assert!(shown.contains("Warning: retry."), "{shown}");
+}
+
+#[test]
+fn worker_empty_invalid_and_unmatched_results() {
+    let (blocks, shown) = worker_lines(&[
+        call("a", "close_worker", json!({"id":"bad id"})),
+        result("a", json!("refused"), true),
+        call("b", "close_worker", json!({"id":"w2"})),
+        result("b", json!(""), false),
+        result("unknown", json!("orphan"), false),
+    ]);
+    assert_eq!(blocks[1]["reply"]["id"], Value::Null);
+    assert_eq!(blocks[1]["reply"]["op"], "close");
+    assert!(shown.contains("(no output)"), "{shown}");
+    assert_eq!(blocks[4]["tool_name"], "Unknown");
+    assert_eq!(blocks[4]["result_type"], "default");
+}
+
+#[test]
+fn worker_success_requires_exact_prefix_and_detail() {
+    for text in [
+        "Worker w2 started in /repo",
+        "Worker w1 started in ",
+        "arbitrary output",
+    ] {
+        let (_, shown) = worker_lines(&[
+            call("a", "spawn_worker", json!({"id":"w1","task":"Build"})),
+            result("a", json!(text), false),
+        ]);
+        assert!(!shown.contains("OK worker"), "{shown}");
+        assert!(shown.contains(text.trim()), "{shown}");
+    }
+    let (_, shown) = worker_lines(&[
+        call("a", "close_worker", json!({"id":"w1"})),
+        result("a", json!("bad\u{1b}[31mreason"), true),
+    ]);
+    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+}

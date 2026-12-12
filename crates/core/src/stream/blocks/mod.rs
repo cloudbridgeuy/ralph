@@ -37,5 +37,6 @@ pub use types::{
 };
 pub use utils::{extract_key_argument, truncate_multiline, truncate_string};
 pub use worker_view::{
-    worker_call, worker_op, CloseMode, Preview, TicketKey, WorkerCall, WorkerOp,
+    worker_call, worker_op, worker_reply, CloseMode, Preview, TicketKey, WorkerCall, WorkerOp,
+    WorkerReply,
 };

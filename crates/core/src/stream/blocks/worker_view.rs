@@ -1,4 +1,4 @@
-use crate::stream::{ModelName, ToolInvocation, ToolName};
+use crate::stream::{ModelName, ToolInvocation, ToolName, ToolResult};
 use crate::worker::{self, Command, HarnessId, WorkPhase, WorkerId};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
@@ -57,12 +57,42 @@ impl fmt::Display for TicketKey {
     }
 }
 
+fn parse_id(raw: &str) -> Option<WorkerId> {
+    (raw.len() <= 256)
+        .then(|| WorkerId::parse(raw).ok())
+        .flatten()
+}
+
 fn bounded_id<'de, D: Deserializer<'de>>(d: D) -> Result<WorkerId, D::Error> {
-    let id = WorkerId::deserialize(d)?;
-    if id.as_str().len() > 256 {
-        return Err(serde::de::Error::custom("worker id too long"));
-    }
-    Ok(id)
+    let raw = String::deserialize(d)?;
+    parse_id(&raw).ok_or_else(|| serde::de::Error::custom("invalid worker id"))
+}
+
+fn optional_id<'de, D: Deserializer<'de>>(d: D) -> Result<Option<WorkerId>, D::Error> {
+    Option::<String>::deserialize(d)?
+        .map(|raw| parse_id(&raw).ok_or_else(|| serde::de::Error::custom("invalid worker id")))
+        .transpose()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerReply {
+    pub op: WorkerOp,
+    #[serde(deserialize_with = "optional_id")]
+    pub id: Option<WorkerId>,
+    pub content: Option<String>,
+}
+
+pub fn worker_reply(invocation: &ToolInvocation, result: &ToolResult) -> Option<WorkerReply> {
+    Some(WorkerReply {
+        op: worker_op(&invocation.name)?,
+        id: invocation
+            .input
+            .get("id")
+            .and_then(|id| id.as_str())
+            .and_then(parse_id),
+        content: result.output().map(str::to_string),
+    })
 }
 
 fn parse_model(model: String) -> Result<ModelName, &'static str> {
@@ -126,7 +156,6 @@ fn preview(text: String) -> Result<Preview, &'static str> {
 }
 
 fn project(command: Command) -> Option<WorkerCall> {
-    let id = |s: String| (s.len() <= 256).then(|| WorkerId::parse(&s).ok()).flatten();
     match command {
         Command::Spawn {
             id: raw,
@@ -138,7 +167,7 @@ fn project(command: Command) -> Option<WorkerCall> {
             repo,
             lane,
         } => Some(WorkerCall::Spawn {
-            id: id(raw)?,
+            id: parse_id(&raw)?,
             harness,
             model: model.map(parse_model).transpose().ok()?,
             phase,
@@ -148,7 +177,7 @@ fn project(command: Command) -> Option<WorkerCall> {
             lane: lane.map(preview).transpose().ok()?,
         }),
         Command::Close { id: raw, abandon } => Some(WorkerCall::Close {
-            id: id(raw)?,
+            id: parse_id(&raw)?,
             mode: if abandon {
                 CloseMode::Abandon
             } else {
