@@ -84,7 +84,7 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
             .deprecations()
             .into_iter()
             .chain(
-                ignored_extras(&config, chat.harness_kind())
+                ignored_extras(&config, chat.harness)
                     .into_iter()
                     .map(|extra| format!("chat.harness agy ignores {extra}")),
             )

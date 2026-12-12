@@ -4,12 +4,12 @@ use crate::cli::ChatArgs;
 use crate::config::{
     config_view, effective_now, env_settings, ConfigSnapshot, FileState, Origin, Setting,
 };
-use ralph_core::chat_backend::MemoryHarness;
 use ralph_core::chat_draft::editor_argv;
 use ralph_core::chat_skills::{resolve_skills, SkillSources};
 use ralph_core::claude_leftovers::claude_dir;
 use ralph_server::chat::memory::usage_path;
 use ralph_server::chat::skills::env_skills;
+use ralph_server::config::ChatHarness;
 use ralph_server::config::ChatSection;
 use ralph_server::paths::{absolute_from, RALPH_CONFIG_DIR_ENV};
 use std::io::{self, Write};
@@ -45,22 +45,32 @@ fn count_value(count: usize) -> Value {
     Value::Integer(i64::try_from(count).unwrap_or(i64::MAX))
 }
 
-pub(super) fn flag_settings(args: &ChatArgs, harness: MemoryHarness) -> Vec<Setting> {
+pub(super) fn flag_settings(args: &ChatArgs, harness: ChatHarness) -> Vec<Setting> {
     let flag = |name: &'static str, value: Value, key: Option<&'static str>| Setting {
         origin: Origin::Flag(name),
         value,
         key,
     };
-    let permission_mode_key = if harness == MemoryHarness::Agy {
-        "chat.agy.permission_mode"
-    } else {
-        "chat.claude.permission_mode"
+    let permission_mode_key = match harness {
+        ChatHarness::Agy => "chat.agy.permission_mode",
+        ChatHarness::Fx => "chat.permissions",
+        ChatHarness::Claude => "chat.claude.permission_mode",
     };
     let skills = Value::Array(args.skills.iter().map(|dir| path_value(dir)).collect());
     [
         args.store
             .as_deref()
             .map(|dir| flag("--store", path_value(dir), None)),
+        args.model
+            .as_ref()
+            .filter(|_| harness == ChatHarness::Fx)
+            .map(|model| {
+                flag(
+                    "--model",
+                    Value::String(model.as_str().to_string()),
+                    Some("chat.fx.model"),
+                )
+            }),
         args.name
             .clone()
             .map(|name| flag("--name", Value::String(name), Some("chat.name"))),
@@ -192,8 +202,25 @@ mod tests {
 
     #[test]
     fn no_flags_give_no_settings() {
-        assert!(flag_settings(&args(), MemoryHarness::Claude).is_empty());
-        assert!(flag_settings(&args(), MemoryHarness::Agy).is_empty());
+        assert!(flag_settings(&args(), ChatHarness::Claude).is_empty());
+        assert!(flag_settings(&args(), ChatHarness::Agy).is_empty());
+    }
+
+    #[test]
+    fn fx_flag_settings_show_model_and_permission_overrides() {
+        let args = ChatArgs {
+            model: Some(ralph_core::chat_memory::FxModel::parse("gpt-5").unwrap()),
+            permission_mode: Some("ask".into()),
+            ..args()
+        };
+        assert_eq!(
+            flag_settings(&args, ChatHarness::Fx),
+            [
+                ("--model", "gpt-5", "chat.fx.model"),
+                ("--permission-mode", "ask", "chat.permissions"),
+            ]
+            .map(|(name, value, key)| setting(name, value.into(), Some(key)))
+        );
     }
 
     #[test]
@@ -203,7 +230,7 @@ mod tests {
             ..args()
         };
         assert_eq!(
-            flag_settings(&args, MemoryHarness::Agy),
+            flag_settings(&args, ChatHarness::Agy),
             [setting(
                 "--permission-mode",
                 Value::String("accept-edits".into()),
@@ -233,7 +260,7 @@ mod tests {
         };
         let text = |s: &str| Value::String(s.into());
         assert_eq!(
-            flag_settings(&args, MemoryHarness::Claude),
+            flag_settings(&args, ChatHarness::Claude),
             [
                 setting("--store", text("rel/store"), None),
                 setting("--name", text("review"), Some("chat.name")),

@@ -15,6 +15,7 @@ use ralph_core::worker::{AgyLaunchMode, ClaudeMode, ATTACHMENTS_DIR};
 use ralph_server::chat::agy::{acp_servers, AgySlot};
 use ralph_server::chat::backend::{ChatBackend, ClaudeSlot};
 use ralph_server::chat::fork::Fork;
+use ralph_server::chat::fx::FxSlot;
 use ralph_server::chat::keepalive::Stamp;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::send_it::SendIt;
@@ -26,8 +27,8 @@ use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::chat::turn::Turn;
 use ralph_server::config::{
-    ignored_extras, memory_pass_notes, resolve_chat_model, ChatModel, ChatPermissionMode,
-    CHAT_AGY_DEFAULT_PERMISSION_MODE, CHAT_DEFAULT_PERMISSION_MODE,
+    ignored_extras, memory_pass_notes, resolve_chat_model, ChatHarness, ChatModel,
+    ChatPermissionMode, CHAT_AGY_DEFAULT_PERMISSION_MODE, CHAT_DEFAULT_PERMISSION_MODE,
 };
 use ralph_server::invoke::Isolation;
 use ralph_server::paths::{absolute_from, config_path};
@@ -52,14 +53,14 @@ impl Settings {
     fn claude_permission_mode(&self) -> ClaudeMode {
         match self.permission_mode {
             ChatPermissionMode::Claude(mode) => mode,
-            ChatPermissionMode::Agy(_) => CHAT_DEFAULT_PERMISSION_MODE,
+            ChatPermissionMode::Agy(_) | ChatPermissionMode::Fx(_) => CHAT_DEFAULT_PERMISSION_MODE,
         }
     }
 
     fn agy_launch_mode(&self) -> AgyLaunchMode {
         match self.permission_mode {
             ChatPermissionMode::Agy(mode) => mode,
-            ChatPermissionMode::Claude(_) => {
+            ChatPermissionMode::Claude(_) | ChatPermissionMode::Fx(_) => {
                 AgyLaunchMode::Interactive(CHAT_AGY_DEFAULT_PERMISSION_MODE)
             }
         }
@@ -146,6 +147,22 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
     });
     let run = run_id(std::process::id(), &key, chrono::Utc::now());
     let last_ping: Stamp = Arc::default();
+    let acp_setup = || -> Result<_, Box<dyn std::error::Error>> {
+        let config: serde_json::Value =
+            serde_json::from_slice(&wiring.runtime_files.mcp_config_bytes)?;
+        if chat_config.harness == ChatHarness::Fx {
+            validate_fx_mcptools(&config)?;
+        }
+        let names = config["mcpServers"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, entry)| {
+                chat_config.harness != ChatHarness::Fx || entry["command"].is_string()
+            })
+            .map(|(name, _)| name.as_str());
+        Ok((acp_servers(&config)?, chat_tool_policy(names)))
+    };
     let (backend, model_args): (Arc<dyn ChatBackend>, Vec<String>) =
         match resolve_chat_model(chat_config, options.model_args)? {
             ChatModel::Claude(model_args) => (
@@ -159,13 +176,27 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
                 }),
                 model_args,
             ),
+            ChatModel::Fx(selection) => {
+                let (servers, policy) = acp_setup()?;
+                let permissions = match settings.permission_mode {
+                    ChatPermissionMode::Fx(mode) => mode,
+                    _ => return Err("fx chat requires fx permissions".into()),
+                };
+                let model_args = build_model_args(Some(selection.model.as_str()));
+                (
+                    Arc::new(FxSlot {
+                        cwd: settings.cwd.clone(),
+                        selection,
+                        permissions,
+                        servers,
+                        policy,
+                        claude_md: acp_claude_md(config, &settings.cwd),
+                    }),
+                    model_args,
+                )
+            }
             ChatModel::Agy { model, effort } => {
-                let mcp_config: serde_json::Value =
-                    serde_json::from_slice(&wiring.runtime_files.mcp_config_bytes)?;
-                let names = mcp_config["mcpServers"]
-                    .as_object()
-                    .into_iter()
-                    .flat_map(|servers| servers.keys().map(String::as_str));
+                let (servers, policy) = acp_setup()?;
                 let model_args = build_model_args(model.as_deref());
                 (
                     Arc::new(AgySlot {
@@ -175,9 +206,9 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
                         model,
                         effort,
                         launch_mode: settings.agy_launch_mode(),
-                        servers: acp_servers(&mcp_config)?,
-                        policy: chat_tool_policy(names),
-                        claude_md: agy_claude_md(config, &settings.cwd),
+                        servers,
+                        policy,
+                        claude_md: acp_claude_md(config, &settings.cwd),
                     }),
                     model_args,
                 )
@@ -221,7 +252,7 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
         .into_iter()
         .chain(agy_ignored_warning(&ignored_extras(
             config,
-            chat_config.harness_kind(),
+            chat_config.harness,
         )))
         .chain(memory_pass_notes(config))
         .collect();
@@ -281,7 +312,28 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
     })
 }
 
-fn agy_claude_md(config: &ralph_server::config::AppConfig, cwd: &Path) -> String {
+fn validate_fx_mcptools(config: &serde_json::Value) -> Result<(), String> {
+    let Some(server) = config["mcpServers"].get("mcptools") else {
+        return Ok(());
+    };
+    let command = server["command"].as_str().map(Path::new);
+    let args = server["args"].as_array();
+    let valid = command
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == "mcptools")
+        && args.is_some_and(|args| {
+            args.first().and_then(|v| v.as_str()) == Some("mcp")
+                && args.get(1).and_then(|v| v.as_str()) == Some("stdio")
+                && args.iter().any(|arg| arg.as_str() == Some("--code-mode"))
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err("fx requires mcptools mcp stdio --code-mode".into())
+    }
+}
+
+fn acp_claude_md(config: &ralph_server::config::AppConfig, cwd: &Path) -> String {
     let home = dirs::home_dir();
     let user_dir = home
         .as_deref()
@@ -311,8 +363,263 @@ fn agy_ignored_warning(extras: &[String]) -> Option<String> {
 }
 
 #[cfg(test)]
+mod fx_replays {
+    use clap::Parser;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    #[test]
+    fn fx_chat_cli_replays_custom_model() {
+        replay("chat");
+    }
+
+    #[test]
+    fn fx_serve_replays_two_turns() {
+        replay("serve");
+    }
+
+    fn replay(mode: &str) {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        if std::env::var("RALPH_FX_REPLAY_CHILD").as_deref() == Ok(test) {
+            let store = std::env::current_dir().unwrap().join("store");
+            if mode == "serve" {
+                crate::serve::run(crate::cli::ServeArgs { store }).unwrap();
+            } else {
+                let Some(crate::cli::Commands::Chat(args)) = crate::cli::Cli::try_parse_from([
+                    "ralph",
+                    "chat",
+                    "--store",
+                    store.to_str().unwrap(),
+                    "--model",
+                    "gpt-5",
+                    "--no-inbox-sound",
+                    "--no-inbox-notification",
+                ])
+                .unwrap()
+                .command
+                else {
+                    panic!("expected chat")
+                };
+                crate::chat::run(args, &mut crate::web::chat::Web::default()).unwrap();
+            }
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for path in ["bin", "home", "config", "store"] {
+            std::fs::create_dir(root.join(path)).unwrap();
+        }
+        std::fs::write(
+            root.join("config/config.toml"),
+            "[workers]\nshell = 'none'\n[chat]\nharness = 'fx'\nmcp_servers = ['mcptools']\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("home/.claude.json"),
+            r#"{"mcpServers":{"mcptools":{"command":"mcptools","args":["mcp","stdio","--code-mode"]}}}"#).unwrap();
+        let fx = root.join("bin/fx");
+        std::fs::write(&fx, FX_REPLAY).unwrap();
+        std::fs::set_permissions(&fx, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let output = Command::new("/usr/bin/python3")
+            .args(["-c", CONTROLLER])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                test,
+                mode,
+                &ralph_server::chat::serve_proto::VERSION.to_string(),
+            ])
+            .env_clear()
+            .env("RALPH_FX_REPLAY_CHILD", test)
+            .env("HOME", root.join("home"))
+            .env("RALPH_CONFIG_DIR", root.join("config"))
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", root.join("bin").display()),
+            )
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+            std::fs::read_to_string(root.join("stderr")).unwrap_or_default()
+        );
+    }
+
+    const FX_REPLAY: &str = r##"#!/usr/bin/python3
+import json, os, sys
+root = os.getcwd()
+with open(root + '/argv', 'a') as f: f.write(json.dumps(sys.argv[1:]) + '\n')
+def send(x): print(json.dumps(x), flush=True)
+pending = None
+mode = None
+def ask(name, ident):
+    send({'jsonrpc':'2.0','id':ident,'method':'session/request_permission','params':{'sessionId':'replay','toolCall':{'toolCallId':str(ident),'name':name,'title':name,'kind':'other','status':'pending','rawInput':{'code':'return 2+2','allowWrites':True}},'options':[{'optionId':'allow_once','name':'Allow once','kind':'allow_once'},{'optionId':'reject_once','name':'Reject','kind':'reject_once'}]}})
+for line in sys.stdin:
+    msg = json.loads(line)
+    with open(root + '/wire', 'a') as f: f.write(json.dumps(msg) + '\n')
+    method = msg.get('method')
+    if method == 'initialize':
+        result = {'protocolVersion': 1, 'agentCapabilities': {'sessionCapabilities': {'systemPrompt': {}}}}
+    elif method == 'session/new':
+        result = {'sessionId': 'replay', 'configOptions':[{'id':'model','currentValue':'actual-replay-model'}]}
+    elif method == 'session/prompt':
+        text = msg['params']['prompt'][0]['text']
+        if text.endswith('EXIT'): os._exit(0)
+        send({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'replay','update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'REPLAY-ANSWER'}}}})
+        if 'CANCEL-GRACEFUL' in text or 'CANCEL-HUNG' in text:
+            pending = msg['id']
+            mode = 'hung' if 'CANCEL-HUNG' in text else 'graceful'
+            ask('mcp_mcptools_execute', 90)
+            continue
+        if text.endswith('first'):
+            pending = msg['id']
+            ask('mcp_ralph-chat_probe_echo', 91)
+            continue
+        result = {'stopReason':'end_turn','usage':{'inputTokens':7042,'outputTokens':52,'cacheReadTokens':4913,'reasoningTokens':33}}
+    elif method == 'session/cancel':
+        if mode == 'graceful':
+            send({'jsonrpc':'2.0','id':pending,'result':{'stopReason':'cancelled'}})
+        continue
+    elif msg.get('id') == 91:
+        send({'jsonrpc':'2.0','id':pending,'result':{'stopReason':'end_turn','usage':{'inputTokens':7042,'outputTokens':52,'cacheReadTokens':4913,'reasoningTokens':33}}})
+        continue
+    else:
+        continue
+    send({'jsonrpc':'2.0','id':msg['id'],'result':result})
+"##;
+
+    const CONTROLLER: &str = r#"
+import fcntl, json, os, pathlib, pty, select, signal, socket, struct, subprocess, sys, termios, time
+exe, test, mode, version = sys.argv[1:]
+root = pathlib.Path.cwd()
+def rows(name): return [json.loads(line) for line in (root / name).read_text().splitlines()]
+def expired(*args): raise TimeoutError('replay exceeded 35 seconds: ' + repr(globals().get('text', b'')))
+signal.signal(signal.SIGALRM, expired)
+signal.alarm(35)
+p = None
+try:
+    if mode == 'chat':
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 100, 0, 0))
+        def setup():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        p = subprocess.Popen([exe, '--exact', test, '--nocapture'], stdin=slave, stdout=slave, stderr=slave, preexec_fn=setup)
+        os.close(slave)
+        text, sent, quit_sent = b'', False, False
+        while p.poll() is None:
+            if not sent and b'Ctrl+D quit' in text:
+                os.write(master, b'hello\r')
+                sent = True
+            if not quit_sent and b'REPLAY-ANSWER' in text and b'Ctrl+D quit' in text.split(b'REPLAY-ANSWER', 1)[1]:
+                os.write(master, b'\x04')
+                quit_sent = True
+            if select.select([master], [], [], 0.05)[0]:
+                try: chunk = os.read(master, 65536)
+                except OSError: break
+                text += chunk
+                if b'\x1b[6n' in chunk: os.write(master, b'\x1b[24;1R' * chunk.count(b'\x1b[6n'))
+        assert p.wait(timeout=3) == 0 and b'REPLAY-ANSWER' in text, text.decode(errors='replace')
+        os.close(master)
+    else:
+        with open('stderr', 'w') as err:
+            p = subprocess.Popen([exe, '--exact', test, '--nocapture'], stdout=subprocess.DEVNULL, stderr=err, start_new_session=True)
+        address = None
+        while address is None:
+            assert p.poll() is None, (root / 'stderr').read_text()
+            address = next((line.split('listening on ')[1] for line in (root / 'stderr').read_text().splitlines() if 'listening on ' in line), None)
+            if address is None: time.sleep(0.025)
+        def connect():
+            sock = socket.socket(socket.AF_UNIX)
+            sock.settimeout(10)
+            sock.connect(address)
+            return sock, sock.makefile('r')
+        def send(sock, ident, body):
+            sock.sendall((json.dumps({'v':int(version), 'id':ident, 'body':body}) + '\n').encode())
+        sock, reader = connect()
+        send(sock, 1, {'type':'hello', 'proto':int(version)})
+        assert json.loads(reader.readline())['body']['type'] == 'hello'
+        for ident, prompt in enumerate(['first', 'second', 'CANCEL-GRACEFUL', 'CANCEL-HUNG', 'after', 'EXIT', 'recovered'], 2):
+            send(sock, ident, {'type':'send', 'thread':None, 'text':prompt})
+            replies, started = [], None
+            while True:
+                reply = json.loads(reader.readline())
+                assert reply['id'] == ident, reply
+                replies.append(reply['body'])
+                if reply['body']['type'] == 'blocked':
+                    assert prompt.startswith('CANCEL-'), replies
+                    assert sum(m.get('id') == 90 for m in rows('wire')) == int(prompt == 'CANCEL-HUNG')
+                    control, control_reader = connect()
+                    started = time.monotonic()
+                    for cid, body in [(1, {'type':'hello', 'proto':int(version)}), (2, {'type':'cancel', 'thread':None})]:
+                        send(control, cid, body)
+                        assert json.loads(control_reader.readline())['body']['type'] != 'error'
+                    control_reader.close()
+                    control.close()
+                if reply['body']['type'] in ['turn_done', 'error']: break
+            if prompt == 'EXIT':
+                assert replies[-1]['type'] == 'turn_done' and 'REPLAY-ANSWER' not in json.dumps(replies), replies
+                assert any(isinstance(r.get('event'), dict) and 'Warning' in r['event'] for r in replies), replies
+                continue
+            assert replies[-1]['type'] == 'turn_done', replies
+            assert json.dumps(replies).count('REPLAY-ANSWER') == 1, replies
+            if prompt.startswith('CANCEL-'):
+                assert started is not None and any(r['type'] == 'unanswered' for r in replies), replies
+            if prompt == 'CANCEL-HUNG': assert time.monotonic() - started >= 3
+        send(sock, 9, {'type':'shutdown'})
+        assert p.wait(timeout=5) == 0
+        reader.close()
+        sock.close()
+    expected_model = 'gpt-5' if mode == 'chat' else 'gemini-4-hydrogen'
+    for argv in rows('argv'):
+        assert argv == ['acp', '--provider', 'google', '--model', expected_model, '--effort', 'low', '--ask'], argv
+    wire = rows('wire')
+    def method(name): return [m for m in wire if m.get('method') == name]
+    assert len(method('session/prompt')) == (1 if mode == 'chat' else 7), wire
+    assert not method('session/ping'), wire
+    if mode == 'serve':
+        opens = method('session/new')
+        assert len(opens) == 4, opens
+        assert all(len(m['params']['systemPrompt']) == 1 for m in opens), opens
+        assert {'ralph-chat', 'mcptools'} <= {m['name'] for m in opens[0]['params']['mcpServers']}, opens
+        assert len(method('session/cancel')) == 2, wire
+        assert sum(m.get('id') == 91 and m.get('result', {}).get('outcome', {}).get('optionId') == 'allow_once' for m in wire) == 1, wire
+        assert sum(m.get('id') == 90 and m.get('result', {}).get('outcome', {}).get('optionId') == 'reject_once' for m in wire) == 2, wire
+    ledger = rows('config/usage.jsonl')
+    assert len(ledger) == (1 if mode == 'chat' else 4), ledger
+    for row in ledger:
+        for key, value in {'input_tokens':2129, 'cache_read_input_tokens':4913, 'output_tokens':52, 'reasoning_tokens':33, 'cost_usd':None, 'model':'actual-replay-model'}.items():
+            assert row[key] == value, row
+finally:
+    if p is not None and p.poll() is None:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait(timeout=5)
+"#;
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fx_mcptools_requires_stdio_code_mode_when_present() {
+        use serde_json::json;
+        assert!(validate_fx_mcptools(&json!({"mcpServers": {}})).is_ok());
+        assert!(validate_fx_mcptools(&json!({"mcpServers": {"mcptools": {
+            "command": "/usr/bin/mcptools", "args": ["mcp", "stdio", "--code-mode"]
+        }}}))
+        .is_ok());
+        for entry in [
+            json!({"command": "mcptools", "args": ["mcp", "stdio"]}),
+            json!({"command": "mcptools", "args": ["mcp", "--code-mode"]}),
+            json!({"type": "http", "url": "https://example.test"}),
+        ] {
+            assert!(validate_fx_mcptools(&json!({"mcpServers": {"mcptools": entry}})).is_err());
+        }
+    }
 
     #[test]
     fn no_extras_means_no_warning() {

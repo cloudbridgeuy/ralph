@@ -119,6 +119,18 @@ pub const AGY: Caps = Caps {
     tool_blocks: Support::Partial("raw output only on some tools"),
 };
 
+pub const FX_CHAT: Caps = Caps {
+    harness: "fx",
+    cost: Support::None,
+    cache_tokens: Support::Full,
+    cache_ttl: Support::None,
+    context_tokens: Support::Full,
+    cancel: Support::Partial("session cancel only"),
+    mcp_tools: Support::Partial("stdio servers only"),
+    system_prompt: Support::Full,
+    tool_blocks: Support::Partial("raw output only on some tools"),
+};
+
 pub fn cache_ttl_secs(caps: &Caps) -> Option<i64> {
     match caps.cache_ttl {
         Support::None => None,
@@ -129,6 +141,20 @@ pub fn cache_ttl_secs(caps: &Caps) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fx_chat_reports_native_prompt_counts_and_partial_tools() {
+        assert_eq!(FX_CHAT.harness, "fx");
+        assert_eq!(FX_CHAT.system_prompt, Support::Full);
+        assert_eq!(FX_CHAT.cache_tokens, Support::Full);
+        assert_eq!(FX_CHAT.context_tokens, Support::Full);
+        assert_eq!(FX_CHAT.cost, Support::None);
+        assert_eq!(FX_CHAT.cache_ttl, Support::None);
+        assert!(matches!(FX_CHAT.cancel, Support::Partial(_)));
+        assert!(matches!(FX_CHAT.mcp_tools, Support::Partial(_)));
+        assert!(matches!(FX_CHAT.tool_blocks, Support::Partial(_)));
+        assert_eq!(cache_ttl_secs(&FX_CHAT), None);
+    }
 
     #[test]
     fn claude_supports_every_capability_in_full() {

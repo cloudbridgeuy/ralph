@@ -64,7 +64,7 @@ fn section_field_keys(source: &str) -> Vec<String> {
             .filter(|(name, _)| name.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
         if let Some((name, ty)) = field {
             let ty = ty.trim_end_matches(',');
-            if !ty.ends_with("Section") && !ty.ends_with("Theme") {
+            if !ty.ends_with("Section") && !ty.ends_with("Theme") && ty != "FxChat" {
                 keys.push(format!("{section}.{name}"));
             }
         }
@@ -84,6 +84,9 @@ fn every_declared_section_field_has_a_listing() {
         .filter(|key| listing(key) == Listing::Unlisted)
         .collect();
     assert!(missing.is_empty(), "fields with no listing: {missing:?}");
+    for key in ["chat.fx.provider", "chat.fx.model", "chat.fx.effort"] {
+        assert_ne!(listing(key), Listing::Unlisted, "{key}");
+    }
 }
 
 #[test]

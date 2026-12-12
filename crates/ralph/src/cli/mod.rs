@@ -4,8 +4,8 @@
 //! It provides the main CLI struct and all subcommand definitions.
 
 use clap::{Parser, Subcommand};
+use ralph_core::chat_memory::FxModel;
 use ralph_core::chat_thread::ThreadRef;
-use ralph_core::chat_thread_model::parse_thread_model;
 use ralph_core::inbox_post::validate_source;
 use std::path::PathBuf;
 
@@ -18,6 +18,10 @@ mod tests;
 pub const NAP_TIMEOUT_SECS: u64 = 240;
 pub const MERGE_TIMEOUT_SECS: u64 = 600;
 pub const TAG_TIMEOUT_SECS: u64 = 600;
+
+fn parse_chat_model(value: &str) -> Result<FxModel, String> {
+    FxModel::parse(value).map_err(|error| error.to_string())
+}
 
 #[derive(Parser, Debug)]
 #[command(author, version = crate::version::current())]
@@ -572,10 +576,10 @@ pub struct ChatArgs {
     #[arg(
         long,
         value_name = "MODEL",
-        value_parser = parse_thread_model,
-        help = "Model the chat runs on: sonnet, opus, haiku, a claude-* or a gemini-* id (stored on a thread)"
+        value_parser = parse_chat_model,
+        help = "Model or alias for the selected chat harness (stored on a thread)"
     )]
-    pub model: Option<String>,
+    pub model: Option<FxModel>,
 
     #[arg(
         long,

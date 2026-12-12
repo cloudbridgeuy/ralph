@@ -1,8 +1,12 @@
+mod fx;
+
 use super::permissions::{respond_cancelled, respond_selected, RawPermissionRequest};
 use super::*;
+use crate::config::FxChat;
 use agent_client_protocol::schema::v1::PromptResponse;
 use agent_client_protocol::JsonRpcNotification;
-use ralph_core::chat_tools::{tool_verdict, ToolPolicy, ToolVerdict};
+use ralph_core::chat_tools::{tool_verdict, ToolPolicy, ToolRule, ToolVerdict};
+use ralph_core::stream::Usage;
 use ralph_core::worker::AgyUsage;
 use ralph_core::worker::{
     claude_tool_name, refusal, AgyLaunchMode, Choice, ClaudePermission, PermissionOption,
@@ -24,12 +28,17 @@ pub enum Decision {
     Ask(ClaudePermission),
 }
 
+pub enum TurnUsage {
+    Agy(AgyUsage),
+    Fx(Result<Usage, String>),
+}
+
 pub enum AcpEvent {
     Update(Value),
     Ask(ClaudePermission, AnswerSender),
     Done {
         stop_reason: StopReason,
-        usage: Option<AgyUsage>,
+        usage: Option<TurnUsage>,
     },
     Failed(String),
 }
@@ -42,6 +51,150 @@ pub struct AcpOpen<'a> {
     pub effort: Option<&'a str>,
     pub launch: AgyLaunchMode,
     pub policy: PermissionPolicy,
+}
+
+pub struct SystemPrompt(String);
+
+impl SystemPrompt {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let text = ralph_core::sanitize::strip_controls(text);
+        if text.trim().is_empty() {
+            Err("system prompt must not be blank".into())
+        } else {
+            Ok(Self(text.into_owned()))
+        }
+    }
+}
+
+pub enum LiveLaunch<'a> {
+    Agy(AcpOpen<'a>),
+    Fx {
+        cwd: &'a Path,
+        selection: &'a FxChat,
+        system: SystemPrompt,
+        servers: Vec<McpServer>,
+        policy: PermissionPolicy,
+    },
+}
+
+enum LiveOpening {
+    Agy(Box<Opening>),
+    Fx(fx::FxOpening),
+}
+
+enum LiveObserver {
+    Agy(agy_settings::Updates),
+    Fx,
+}
+
+impl LiveLaunch<'_> {
+    fn prepare(self) -> (std::process::Command, LiveOpening, PermissionPolicy) {
+        match self {
+            Self::Fx {
+                cwd,
+                selection,
+                system,
+                servers,
+                policy,
+            } => {
+                let mut command = std::process::Command::new("fx");
+                command
+                    .args([
+                        "acp",
+                        "--provider",
+                        selection.provider.as_str(),
+                        "--model",
+                        selection.model.as_str(),
+                        "--effort",
+                        selection.effort.as_str(),
+                        "--ask",
+                    ])
+                    .current_dir(cwd);
+                (
+                    command,
+                    LiveOpening::Fx(fx::FxOpening {
+                        cwd: cwd.to_path_buf(),
+                        model: selection.model.as_str().to_string(),
+                        system,
+                        servers,
+                    }),
+                    policy,
+                )
+            }
+            Self::Agy(open) => {
+                let process_mode = open.launch.process_permissions();
+                let mut command = agy_settings::command_with_dirs(
+                    AGY_AGENT.command,
+                    process_mode,
+                    &open.add_dirs,
+                );
+                command.current_dir(open.cwd);
+                let opening = Opening {
+                    agent: AGY_AGENT,
+                    launch: Launch::Fresh,
+                    cwd: open.cwd.to_path_buf(),
+                    servers: open.servers,
+                    worker_id: "live".to_string(),
+                    model: open.model.map(str::to_string),
+                    permission_mode: process_mode,
+                    session_mode: open.launch.session_mode(),
+                    effort: open.effort.map(str::to_string),
+                    updates: Arc::new(Mutex::new(None)),
+                    inbox: PathBuf::new(),
+                    scheduled: false,
+                };
+                (command, LiveOpening::Agy(Box::new(opening)), open.policy)
+            }
+        }
+    }
+}
+
+impl LiveOpening {
+    fn observer(&self) -> LiveObserver {
+        match self {
+            Self::Agy(opening) => LiveObserver::Agy(Arc::clone(&opening.updates)),
+            Self::Fx(_) => LiveObserver::Fx,
+        }
+    }
+
+    async fn open(&self, connection: &ConnectionTo<Agent>) -> Result<(SessionId, String), String> {
+        match self {
+            Self::Fx(opening) => fx::open(connection, opening).await,
+            Self::Agy(opening) => match initialize(connection, &opening.agent).await {
+                Ok(Ok(_)) => agy_settings::open(connection, opening)
+                    .await
+                    .map(|(session, selection)| (session, selection.model)),
+                Ok(Err(message)) => Err(message),
+                Err(error) => Err(format!("ACP initialize failed: {error}")),
+            },
+        }
+    }
+
+    async fn prompt(
+        &self,
+        connection: &ConnectionTo<Agent>,
+        session: &SessionId,
+        text: String,
+    ) -> AcpEvent {
+        match self {
+            Self::Agy(_) => finished(
+                connection
+                    .send_request(PromptRequest::new(session.clone(), vec![text.into()]))
+                    .block_task()
+                    .await,
+            ),
+            Self::Fx(_) => fx::prompt(connection, session, text).await,
+        }
+    }
+}
+
+impl LiveObserver {
+    fn observe(&self, session: &str, update: &Value) {
+        match self {
+            Self::Agy(updates) => agy_settings::observe(updates, session, update),
+            Self::Fx => {}
+        }
+    }
 }
 
 enum Command {
@@ -62,14 +215,24 @@ fn option_of_kind<'a>(options: &'a [PermissionOption], kind: &str) -> Option<&'a
 }
 
 pub fn decide(policy: &PermissionPolicy, request: &Value) -> Option<Decision> {
-    let content = permission_content(request);
+    let mut content = permission_content(request);
     match policy {
         PermissionPolicy::RejectAll => refusal(&content)
             .option_id()
             .map(|option| Decision::Select(option.to_string())),
         PermissionPolicy::Chat(tools) => {
-            let allowed =
-                tool_verdict(tools, &claude_tool_name(&content.tool)) == ToolVerdict::Allow;
+            let ambiguous = tools.allow.iter().chain(&tools.ask).any(|rule| match rule {
+                ToolRule::Server(server) if server.contains('_') => content
+                    .tool
+                    .strip_prefix(&format!("mcp_{server}_"))
+                    .is_some_and(|tool| !tool.is_empty()),
+                _ => false,
+            });
+            let allowed = !ambiguous
+                && tool_verdict(tools, &claude_tool_name(&content.tool)) == ToolVerdict::Allow;
+            if ambiguous {
+                content.tool = format!("ambiguous MCP tool {}", content.tool);
+            }
             let allow_once = option_of_kind(&content.options, "allow_once").filter(|_| allowed);
             Some(match allow_once {
                 Some(option) => Decision::Select(option.option_id.clone()),
@@ -125,7 +288,7 @@ fn answer(
             };
             if connection.spawn(waiting).is_err() {
                 events
-                    .send(AcpEvent::Failed("agy connection is closed".to_string()))
+                    .send(AcpEvent::Failed("ACP connection is closed".to_string()))
                     .ok();
             }
         }
@@ -136,17 +299,15 @@ fn answer(
 async fn prompt(
     connection: &ConnectionTo<Agent>,
     session: &SessionId,
+    opening: &LiveOpening,
     text: String,
     commands: &mut queue::UnboundedReceiver<Command>,
 ) -> Option<AcpEvent> {
-    let request = connection
-        .send_request(PromptRequest::new(session.clone(), vec![text.into()]))
-        .block_task()
-        .fuse();
+    let request = opening.prompt(connection, session, text).fuse();
     futures::pin_mut!(request);
     loop {
         select! {
-            response = request => return Some(finished(response)),
+            response = request => return Some(response),
             command = commands.next() => match command {
                 Some(Command::Cancel) => {
                     connection.send_notification(CancelNotification::new(session.clone())).ok();
@@ -168,35 +329,35 @@ fn finished(response: Result<PromptResponse, agent_client_protocol::Error>) -> A
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
             ),
-            usage: response.usage.as_ref().map(agy_usage::raw_usage),
+            usage: response
+                .usage
+                .as_ref()
+                .map(agy_usage::raw_usage)
+                .map(TurnUsage::Agy),
         },
-        Err(error) => AcpEvent::Failed(format!("agy prompt failed: {}", error.message)),
+        Err(error) => AcpEvent::Failed(format!("ACP prompt failed: {}", error.message)),
     }
 }
 
 async fn converse(
     connection: &ConnectionTo<Agent>,
-    opening: &Opening,
+    opening: &LiveOpening,
     ready: mpsc::Sender<Result<String, String>>,
     mut commands: queue::UnboundedReceiver<Command>,
     events: &mpsc::Sender<AcpEvent>,
 ) -> Result<(), agent_client_protocol::Error> {
-    let opened = match initialize(connection, &opening.agent).await? {
-        Ok(_) => agy_settings::open(connection, opening).await,
-        Err(message) => Err(message),
-    };
-    let (session, selection) = match opened {
+    let (session, model) = match opening.open(connection).await {
         Ok(opened) => opened,
         Err(message) => {
             ready.send(Err(message)).ok();
             return Ok(());
         }
     };
-    ready.send(Ok(selection.model)).ok();
+    ready.send(Ok(model)).ok();
     while let Some(command) = commands.next().await {
         match command {
             Command::Prompt(text) => {
-                match prompt(connection, &session, text, &mut commands).await {
+                match prompt(connection, &session, opening, text, &mut commands).await {
                     Some(event) => events.send(event).ok(),
                     None => break,
                 };
@@ -218,35 +379,17 @@ async fn converse(
 }
 
 impl AcpLive {
-    pub fn open(open: AcpOpen) -> Result<Self, String> {
-        let process_mode = open.launch.process_permissions();
-        let mut command =
-            agy_settings::command_with_dirs(AGY_AGENT.command, process_mode, &open.add_dirs);
-        command.current_dir(open.cwd);
+    pub fn open(launch: LiveLaunch<'_>) -> Result<Self, String> {
+        let (command, opening, policy) = launch.prepare();
         let (mut child, stdin, stdout, stderr) = spawn_in_shell(command)
-            .map_err(|error| format!("could not start `{} acp`: {error}", AGY_AGENT.command))?;
+            .map_err(|error| format!("could not start ACP process: {error}"))?;
         let log = CappedLog::new(None, "live");
         drain_stderr(stderr, Arc::clone(&log));
         let (events, receiver) = mpsc::channel();
         let (commands, command_rx) = queue::unbounded();
         let (ready, ready_rx) = mpsc::channel();
-        let opening = Opening {
-            agent: AGY_AGENT,
-            launch: Launch::Fresh,
-            cwd: open.cwd.to_path_buf(),
-            servers: open.servers,
-            worker_id: "live".to_string(),
-            model: open.model.map(str::to_string),
-            permission_mode: process_mode,
-            session_mode: open.launch.session_mode(),
-            effort: open.effort.map(str::to_string),
-            updates: Arc::new(Mutex::new(None)),
-            inbox: PathBuf::new(),
-            scheduled: false,
-        };
-        let policy = open.policy;
         thread::spawn(move || {
-            let on_update = Arc::clone(&opening.updates);
+            let observer = opening.observer();
             let update_events = events.clone();
             let request_events = events.clone();
             let converse_events = events.clone();
@@ -264,7 +407,7 @@ impl AcpLive {
                         async move |notification: RawUpdate, _cx| {
                             let session = notification.0["sessionId"].as_str().unwrap_or_default();
                             let update = &notification.0["update"];
-                            agy_settings::observe(&on_update, session, update);
+                            observer.observe(session, update);
                             update_events.send(AcpEvent::Update(update.clone())).ok();
                             Ok(())
                         },
@@ -280,7 +423,7 @@ impl AcpLive {
             );
             if let Err(error) = outcome {
                 events
-                    .send(AcpEvent::Failed(format!("agy connection failed: {error}")))
+                    .send(AcpEvent::Failed(format!("ACP connection failed: {error}")))
                     .ok();
             }
         });
@@ -298,7 +441,7 @@ impl AcpLive {
             Err(_) => {
                 stop_child(&mut child);
                 Err(format!(
-                    "agy did not become ready within {}s",
+                    "ACP process did not become ready within {}s",
                     READY_TIMEOUT.as_secs()
                 ))
             }
@@ -312,7 +455,7 @@ impl AcpLive {
     pub fn prompt(&self, text: &str) -> Result<(), String> {
         self.commands
             .unbounded_send(Command::Prompt(text.to_string()))
-            .map_err(|_| "agy session is closed".to_string())
+            .map_err(|_| "ACP session is closed".to_string())
     }
 
     pub fn next(&self, wait: Duration) -> Option<AcpEvent> {
@@ -356,6 +499,166 @@ mod tests {
 
     fn chat() -> PermissionPolicy {
         PermissionPolicy::Chat(chat_tool_policy(["ralph-chat"]))
+    }
+
+    #[test]
+    fn fx_native_capability_and_system_prompt() {
+        assert!(SystemPrompt::parse("\u{0001} ").is_err());
+        let system = SystemPrompt::parse("rules\u{0001}").unwrap();
+        assert!(fx::check_capability(&json!({"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"systemPrompt": {}}}})).is_ok());
+        assert!(
+            fx::check_capability(&json!({"protocolVersion": 1, "agentCapabilities": {}})).is_err()
+        );
+        assert!(fx::check_capability(&json!({"protocolVersion": 2, "agentCapabilities": {"sessionCapabilities": {"systemPrompt": {}}}})).is_err());
+        let request = fx::new_request(Path::new("/tmp"), &system, &[]);
+        assert_eq!(
+            request["systemPrompt"],
+            json!([{"type":"text", "text":"rules"}])
+        );
+        assert_eq!(request["mcpServers"], json!([]));
+    }
+
+    #[test]
+    fn fx_launch_and_completion_preserve_custom_model_and_reject_bad_usage() {
+        let selection: crate::config::FxChat =
+            serde_json::from_value(json!({"provider":"custom", "model":"alias", "effort":"high"}))
+                .unwrap();
+        let launch = LiveLaunch::Fx {
+            cwd: Path::new("/tmp"),
+            selection: &selection,
+            system: SystemPrompt::parse("rules").unwrap(),
+            servers: vec![],
+            policy: PermissionPolicy::RejectAll,
+        };
+        let (command, _, _) = launch.prepare();
+        assert_eq!(command.get_program(), "fx");
+        assert_eq!(
+            command
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            [
+                "acp",
+                "--provider",
+                "custom",
+                "--model",
+                "alias",
+                "--effort",
+                "high",
+                "--ask"
+            ]
+        );
+        assert_eq!(
+            fx::model(
+                &json!({"configOptions":[{"id":"model","currentValue":"actual"}]}),
+                "alias"
+            ),
+            "actual"
+        );
+        assert!(matches!(
+            fx::finished(
+                json!({"stopReason":"end_turn", "usage":{"inputTokens":2, "outputTokens":3, "cacheReadTokens":4}})
+            ),
+            AcpEvent::Done {
+                stop_reason: StopReason::EndTurn,
+                usage: Some(TurnUsage::Fx(Err(_)))
+            }
+        ));
+    }
+
+    #[test]
+    fn fx_usage_keeps_reply_completion_when_counts_are_missing_or_invalid() {
+        for usage in [
+            json!(null),
+            json!({"inputTokens": "bad", "outputTokens": 3}),
+            json!({"inputTokens": 3, "outputTokens": 1, "reasoningTokens": 2}),
+        ] {
+            assert!(matches!(
+                fx::finished(json!({"stopReason":"end_turn", "usage":usage})),
+                AcpEvent::Done {
+                    stop_reason: StopReason::EndTurn,
+                    usage: Some(TurnUsage::Fx(Err(_)))
+                }
+            ));
+        }
+        assert!(matches!(
+            fx::finished(
+                json!({"stopReason":"end_turn", "usage":{"inputTokens":7, "outputTokens":3, "cacheReadTokens":4}})
+            ),
+            AcpEvent::Done {
+                usage: Some(TurnUsage::Fx(Ok(_))),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn agy_launch_owns_opening_and_preserves_settings() {
+        let cwd = PathBuf::from("/tmp");
+        let model = String::from("model");
+        let launch = LiveLaunch::Agy(AcpOpen {
+            cwd: &cwd,
+            add_dirs: vec![PathBuf::from("/tmp/addon")],
+            servers: Vec::new(),
+            model: Some(&model),
+            effort: Some("high"),
+            launch: AgyLaunchMode::Interactive(AgyMode::Default),
+            policy: PermissionPolicy::RejectAll,
+        });
+        let (command, opening, policy) = launch.prepare();
+        assert_eq!(command.get_current_dir(), Some(cwd.as_path()));
+        assert!(command.get_args().any(|arg| arg == "/tmp/addon"));
+        let LiveOpening::Agy(opening) = opening else {
+            panic!("expected agy opening")
+        };
+        assert_eq!(opening.model.as_deref(), Some("model"));
+        assert_eq!(opening.effort.as_deref(), Some("high"));
+        assert_eq!(policy, PermissionPolicy::RejectAll);
+    }
+
+    #[test]
+    fn agy_completion_routes_stop_and_usage() {
+        let response: PromptResponse = serde_json::from_value(json!({
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 7, "outputTokens": 3, "totalTokens": 10}
+        }))
+        .unwrap();
+        assert!(matches!(
+            finished(Ok(response)),
+            AcpEvent::Done {
+                stop_reason: StopReason::EndTurn,
+                usage: Some(TurnUsage::Agy(_)),
+            }
+        ));
+    }
+
+    #[test]
+    fn ambiguous_mcp_names_require_an_unclassified_approval() {
+        let policy = PermissionPolicy::Chat(chat_tool_policy([
+            "foo",
+            "foo_bar",
+            "mcptools",
+            "mcptools_call",
+        ]));
+        for name in ["mcp_foo_bar_baz", "mcp_mcptools_call_tool"] {
+            let Some(Decision::Ask(ask)) =
+                decide(&policy, &request(name, &["allow_once", "reject_once"]))
+            else {
+                panic!("expected approval for {name}");
+            };
+            assert_eq!(ask.content.tool, format!("ambiguous MCP tool {name}"));
+        }
+        assert!(matches!(
+            decide(&policy, &request("mcp_foo_other", &["allow_once"])),
+            Some(Decision::Select(_))
+        ));
+        assert!(matches!(
+            decide(
+                &policy,
+                &request("mcp_mcptools_find_tools", &["allow_once"])
+            ),
+            Some(Decision::Select(_))
+        ));
     }
 
     #[test]

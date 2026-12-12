@@ -69,11 +69,12 @@ use ralph_core::chat::{resolve_wrap_width, ReplyImages};
 use ralph_core::chat_cell::resolve_cell_limits;
 use ralph_core::chat_close::LoopExit;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
-use ralph_core::chat_memory::store_in_use_message;
+use ralph_core::chat_memory::{store_in_use_message, FxModel};
 use ralph_core::chat_recap::live_count;
 use ralph_core::chat_status::orphan_hint;
 use ralph_core::chat_switch::SwitchArgv;
 use ralph_core::chat_thread::ThreadId;
+use ralph_core::chat_thread_model::build_model_args;
 use ralph_core::chat_view::{resolve_view_target, view_host};
 use ralph_core::claude_leftovers::claude_dir;
 use ralph_core::inbox_alert::AlertConfig;
@@ -88,7 +89,7 @@ use ralph_server::chat::monitor::ready_ids;
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::chat::workers_remote::RemoteStatus;
 use ralph_server::chat::{memory, name};
-use ralph_server::config::{AppConfig, ChatSection, ThemeSection};
+use ralph_server::config::{resolve_chat_model, AppConfig, ChatHarness, ChatSection, ThemeSection};
 use ralph_server::cursor_owner::{acp_alive_ids, resumable_ids};
 use ralph_server::paths::absolute_from;
 use ralph_server::warn::warn;
@@ -222,6 +223,24 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
     Ok(ChatExit::Quit)
 }
 
+fn validated_model_args(
+    chat: &mut ChatSection,
+    store: &Path,
+    thread: Option<&ThreadId>,
+    model: Option<&FxModel>,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    if let Some(model) = model.filter(|_| chat.harness != ChatHarness::Fx) {
+        resolve_chat_model(chat, build_model_args(Some(model.as_str())))?;
+    }
+    let args = thread::open::model_args(store, thread, model.map(FxModel::as_str))?;
+    if let Some(model) = model.filter(|_| chat.harness == ChatHarness::Fx) {
+        chat.fx.model = model.clone();
+        Ok(Vec::new())
+    } else {
+        Ok(args)
+    }
+}
+
 pub fn run(
     args: ChatArgs,
     web: &mut crate::web::chat::Web,
@@ -244,16 +263,20 @@ pub fn run(
     let _chat = store
         .claim_chat()?
         .map_err(|holder| store_in_use_message(&store_root, holder))?;
-    let model_args =
-        thread::open::model_args(&store_dir, resolved_thread.as_ref(), args.model.as_deref())?;
-    let fork = thread::open_fork(&store_dir)?;
-    let settings = load_settings(
+    let mut settings = load_settings(
         &store_dir,
         args.permission_mode.as_deref(),
         args.recent_history_tokens,
     )?;
+    let model_args = validated_model_args(
+        &mut settings.loaded.config.chat,
+        &store_dir,
+        resolved_thread.as_ref(),
+        args.model.as_ref(),
+    )?;
     let config = &settings.loaded.config;
-    let flags = config::flag_settings(&args, config.chat.harness_kind());
+    let fork = thread::open_fork(&store_dir)?;
+    let flags = config::flag_settings(&args, config.chat.harness);
     let tuning = &settings.tuning;
     let cwd = settings.cwd.clone();
     let wrap_cap = resolve_wrap_width(
@@ -371,7 +394,7 @@ pub fn run(
     let resumer = Resumer::from_env(ResumeSetting::from_bool(chat_config.program_resume));
     resumer.publish(&resume_target(
         thread.clone(),
-        args.model.clone(),
+        args.model.as_ref().map(|model| model.as_str().to_string()),
         ChatFlags {
             switch: SwitchArgv {
                 store: canonical_store(switch_argv.store.clone()),
@@ -643,6 +666,42 @@ pub fn run(
         exit
     })?;
     Ok((exit, resolved_thread))
+}
+
+#[cfg(test)]
+mod model_persistence_tests {
+    use super::*;
+    use crate::cli::{Cli, Commands};
+    use clap::Parser;
+    use ralph_core::chat_thread::ThreadRef;
+    use ralph_core::chat_thread_cmd::OpenOpts;
+
+    #[test]
+    fn rejected_thread_model_does_not_change_stored_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let opts = OpenOpts {
+            name: ThreadRef::parse("auth").unwrap(),
+            new: false,
+            auto: None,
+            model: Some("haiku".into()),
+        };
+        let (_, id) = thread::open::prepare_open(root.path(), &opts).unwrap();
+        let dir = thread::thread_dir(root.path(), &id);
+        let Some(Commands::Chat(args)) =
+            Cli::try_parse_from(["ralph", "chat", "--thread", "auth", "--model", "gpt-5"])
+                .unwrap()
+                .command
+        else {
+            panic!("expected chat")
+        };
+        let before = thread::read_meta(&dir).unwrap().model;
+        assert_eq!(before.as_deref(), Some("haiku"));
+        let mut chat = ChatSection::default();
+        let error = validated_model_args(&mut chat, root.path(), Some(&id), args.model.as_ref())
+            .unwrap_err();
+        assert!(error.to_string().contains("claude"));
+        assert_eq!(thread::read_meta(&dir).unwrap().model, before);
+    }
 }
 
 #[cfg(test)]

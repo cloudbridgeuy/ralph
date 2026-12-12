@@ -1,4 +1,4 @@
-use super::live::{AcpEvent, AcpLive, AcpOpen, PermissionPolicy};
+use super::live::{AcpEvent, AcpLive, AcpOpen, LiveLaunch, PermissionPolicy, TurnUsage};
 use super::*;
 use ralph_core::stream::{ContentBlock, StreamEvent};
 use ralph_core::worker::{agy_stream_events, AgyEvent, AgyLaunchMode, AgyUsage};
@@ -59,6 +59,16 @@ fn silence_error(expired: bool, timeout: Duration) -> OneShotError {
     }
 }
 
+fn agy_turn_usage(usage: Option<TurnUsage>) -> Result<Option<AgyUsage>, OneShotError> {
+    match usage {
+        None => Ok(None),
+        Some(TurnUsage::Agy(usage)) => Ok(Some(usage)),
+        Some(TurnUsage::Fx(_)) => Err(OneShotError::Failed(
+            "unexpected fx usage in agy one-shot".into(),
+        )),
+    }
+}
+
 pub struct OneShotRequest<'a> {
     pub cwd: &'a Path,
     pub prompt: &'a str,
@@ -69,7 +79,7 @@ pub struct OneShotRequest<'a> {
 
 pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
     let deadline = Instant::now() + request.timeout;
-    let live = AcpLive::open(AcpOpen {
+    let live = AcpLive::open(LiveLaunch::Agy(AcpOpen {
         cwd: request.cwd,
         add_dirs: Vec::new(),
         servers: Vec::new(),
@@ -77,7 +87,7 @@ pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
         effort: request.effort,
         launch: AgyLaunchMode::Interactive(AgyMode::Default),
         policy: PermissionPolicy::RejectAll,
-    })
+    }))
     .map_err(OneShotError::Failed)?;
     live.prompt(request.prompt).map_err(OneShotError::Failed)?;
     let mut collected = Collected::default();
@@ -91,7 +101,7 @@ pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
                 break Ok(AcpOneShot {
                     text,
                     tool_calls,
-                    usage,
+                    usage: agy_turn_usage(usage)?,
                     stop_reason: stop_reason.as_str().to_string(),
                     model: live.model().to_string(),
                 });
@@ -108,6 +118,26 @@ pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn one_shot_accepts_absent_or_agy_usage() {
+        assert!(agy_turn_usage(None).unwrap().is_none());
+        assert!(agy_turn_usage(Some(TurnUsage::Agy(AgyUsage {
+            total: 10,
+            input: 7,
+            output: 3,
+            read: None,
+            write: None,
+            thought: None
+        })))
+        .unwrap()
+        .is_some());
+    }
+
+    #[test]
+    fn one_shot_rejects_fx_usage() {
+        assert!(agy_turn_usage(Some(TurnUsage::Fx(Err("bad usage".into())))).is_err());
+    }
 
     #[test]
     fn a_receive_timeout_is_a_timed_out_error() {

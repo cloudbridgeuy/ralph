@@ -1,5 +1,5 @@
 use super::*;
-use ralph_core::chat_backend::MemoryHarness;
+
 use ralph_core::worker::{AgyLaunchMode, AgyMode};
 
 #[test]
@@ -83,7 +83,7 @@ fn agy_chat_permission_mode_precedence_and_unknown_error_sources() {
 #[test]
 fn active_chat_permission_mode_dispatches_by_harness() {
     let claude = AppConfig::new();
-    assert_eq!(claude.chat.harness_kind(), MemoryHarness::Claude);
+    assert_eq!(claude.chat.harness, ChatHarness::Claude);
     assert_eq!(
         claude
             .active_chat_permission_mode(Some("acceptEdits"), None)
@@ -95,7 +95,7 @@ fn active_chat_permission_mode_dispatches_by_harness() {
         .is_err());
 
     let agy: AppConfig = toml::from_str("[chat]\nharness = 'agy'\n").unwrap();
-    assert_eq!(agy.chat.harness_kind(), MemoryHarness::Agy);
+    assert_eq!(agy.chat.harness, ChatHarness::Agy);
     assert_eq!(
         agy.active_chat_permission_mode(None, None).unwrap(),
         ChatPermissionMode::Agy(AgyLaunchMode::Interactive(AgyMode::Auto))

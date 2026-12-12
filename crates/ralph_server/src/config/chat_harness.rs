@@ -23,13 +23,77 @@ pub struct ChatAgySection {
     pub permission_mode: Option<String>,
 }
 
-pub fn default_chat_harness() -> String {
-    "claude".to_string()
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatHarness {
+    #[default]
+    Claude,
+    Agy,
+    Fx,
 }
 
-impl ChatSection {
-    pub fn harness_kind(&self) -> MemoryHarness {
-        MemoryHarness::parse(&self.harness).unwrap_or(MemoryHarness::Claude)
+impl ChatHarness {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Agy => "agy",
+            Self::Fx => "fx",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FxChat {
+    #[serde(
+        serialize_with = "serialize_provider",
+        deserialize_with = "deserialize_provider"
+    )]
+    pub provider: FxProvider,
+    #[serde(
+        serialize_with = "serialize_model",
+        deserialize_with = "deserialize_model"
+    )]
+    pub model: FxModel,
+    #[serde(
+        serialize_with = "serialize_effort",
+        deserialize_with = "deserialize_effort"
+    )]
+    pub effort: FxEffort,
+}
+
+macro_rules! token_serde {
+    ($serialize:ident, $deserialize:ident, $ty:ty) => {
+        fn $serialize<S: serde::Serializer>(value: &$ty, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.serialize_str(value.as_str())
+        }
+        fn $deserialize<'de, D: serde::Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<$ty, D::Error> {
+            let value = String::deserialize(deserializer)?;
+            <$ty>::parse(&value).map_err(serde::de::Error::custom)
+        }
+    };
+}
+token_serde!(serialize_provider, deserialize_provider, FxProvider);
+token_serde!(serialize_model, deserialize_model, FxModel);
+token_serde!(serialize_effort, deserialize_effort, FxEffort);
+
+impl Default for FxChat {
+    fn default() -> Self {
+        Self {
+            provider: FxProvider::parse("google")
+                .unwrap_or_else(|_| unreachable!("invalid fx default")),
+            model: FxModel::parse("gemini-4-hydrogen")
+                .unwrap_or_else(|_| unreachable!("invalid fx default")),
+            effort: FxEffort::parse("low").unwrap_or_else(|_| unreachable!("invalid fx default")),
+        }
+    }
+}
+
+impl FxChat {
+    pub fn with_model(self, model: FxModel) -> Self {
+        Self { model, ..self }
     }
 }
 
@@ -41,17 +105,12 @@ fn model_error(name: &str, model: &str) -> Option<String> {
 }
 
 pub fn harness_error(chat: &ChatSection) -> Option<String> {
-    let harness = MemoryHarness::parse(&chat.harness)
-        .filter(|harness| matches!(harness, MemoryHarness::Claude | MemoryHarness::Agy));
-    let Some(harness) = harness else {
-        return Some("chat.harness must be claude or agy".to_string());
-    };
     let claude = chat
         .claude
         .model
         .as_deref()
         .and_then(|model| model_error("chat.claude.model", model));
-    if claude.is_some() || harness == MemoryHarness::Claude {
+    if claude.is_some() || chat.harness != ChatHarness::Agy {
         return claude;
     }
     let agy_model = chat.agy.model.as_deref().and_then(|model| {
@@ -80,6 +139,7 @@ pub fn claude_model_args(chat: &ChatSection, model_args: Vec<String>) -> Vec<Str
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatModel {
     Claude(Vec<String>),
+    Fx(FxChat),
     Agy {
         model: Option<String>,
         effort: Option<String>,
@@ -97,32 +157,55 @@ pub fn resolve_chat_model(
     chat: &ChatSection,
     model_args: Vec<String>,
 ) -> Result<ChatModel, String> {
-    if chat.harness_kind() != MemoryHarness::Agy {
-        if let Some(model) = cli_model(&model_args).filter(|model| is_gemini_model(model)) {
-            return Err(format!(
-                "--model {model} is a Gemini model; chat.harness is claude, so use a Claude model"
-            ));
+    match chat.harness {
+        ChatHarness::Fx => {
+            let selection = match cli_model(&model_args) {
+                Some(model) => chat
+                    .fx
+                    .clone()
+                    .with_model(FxModel::parse(model).map_err(|e| format!("--model {e}"))?),
+                None => chat.fx.clone(),
+            };
+            Ok(ChatModel::Fx(selection))
         }
-        return Ok(ChatModel::Claude(claude_model_args(chat, model_args)));
+        ChatHarness::Claude => {
+            if let Some(model) = cli_model(&model_args).filter(|model| is_gemini_model(model)) {
+                return Err(format!("--model {model} is a Gemini model; chat.harness is claude, so use a Claude model"));
+            }
+            if let Some(model) = cli_model(&model_args).filter(|model| !is_claude_model(model)) {
+                return Err(format!(
+                    "--model {model} is not a Claude model; chat.harness is claude"
+                ));
+            }
+            Ok(ChatModel::Claude(claude_model_args(chat, model_args)))
+        }
+        ChatHarness::Agy => {
+            let model = match cli_model(&model_args) {
+                Some(model) if is_claude_model(model) => {
+                    return Err(format!(
+                    "--model {model} is a claude model; chat.harness is agy, so use a Gemini model"
+                ))
+                }
+                Some(model) if !is_gemini_model(model) => {
+                    return Err(format!(
+                        "--model {model} is not a Gemini model; chat.harness is agy"
+                    ));
+                }
+                Some(model) => Some(model.to_string()),
+                None => chat.agy.model.clone(),
+            };
+            Ok(ChatModel::Agy {
+                model,
+                effort: chat.agy.effort.clone(),
+            })
+        }
     }
-    let model = match cli_model(&model_args) {
-        Some(model) if is_claude_model(model) => {
-            return Err(format!(
-                "--model {model} is a claude model; chat.harness is agy, so use a Gemini model"
-            ))
-        }
-        Some(model) => Some(model.to_string()),
-        None => chat.agy.model.clone(),
-    };
-    Ok(ChatModel::Agy {
-        model,
-        effort: chat.agy.effort.clone(),
-    })
 }
 
-pub fn ignored_extras(config: &AppConfig, harness: MemoryHarness) -> Vec<String> {
-    if harness != MemoryHarness::Agy {
-        return Vec::new();
+pub fn ignored_extras(config: &AppConfig, harness: ChatHarness) -> Vec<String> {
+    match harness {
+        ChatHarness::Claude | ChatHarness::Fx => return Vec::new(),
+        ChatHarness::Agy => {}
     }
     let chat = &config.chat;
     [
@@ -167,11 +250,17 @@ fn parse_fx_selection(
 
 impl AppConfig {
     pub fn nap_harness(&self) -> &str {
-        self.nap.harness.as_deref().unwrap_or(&self.chat.harness)
+        self.nap
+            .harness
+            .as_deref()
+            .unwrap_or(self.chat.harness.as_str())
     }
 
     pub fn tag_harness(&self) -> &str {
-        self.tag.harness.as_deref().unwrap_or(&self.chat.harness)
+        self.tag
+            .harness
+            .as_deref()
+            .unwrap_or(self.chat.harness.as_str())
     }
 
     pub fn fx_nap_selection(&self) -> Result<FxSelection, String> {
@@ -245,15 +334,111 @@ mod tests {
     }
 
     #[test]
+    fn fx_defaults_and_custom_provider_model_effort_round_trip() {
+        let defaults = parse("[chat]\nharness = 'fx'").unwrap();
+        assert_eq!(
+            (defaults.nap_harness(), defaults.tag_harness()),
+            ("fx", "fx")
+        );
+        assert_eq!(
+            (
+                defaults.chat.fx.provider.as_str(),
+                defaults.chat.fx.model.as_str(),
+                defaults.chat.fx.effort.as_str()
+            ),
+            ("google", "gemini-4-hydrogen", "low")
+        );
+        let serialized = toml::to_string(&defaults.chat).unwrap();
+        assert_eq!(
+            toml::from_str::<ChatSection>(&serialized).unwrap().fx,
+            defaults.chat.fx
+        );
+        let custom = parse("[chat]\nharness = 'fx'\n[chat.fx]\nprovider = 'custom'\nmodel = 'alias'\neffort = 'extra'").unwrap();
+        let ChatModel::Fx(selection) =
+            resolve_chat_model(&custom.chat, cli("other-alias")).unwrap()
+        else {
+            panic!("fx expected")
+        };
+        assert_eq!(
+            (
+                selection.provider.as_str(),
+                selection.model.as_str(),
+                selection.effort.as_str()
+            ),
+            ("custom", "other-alias", "extra")
+        );
+        for value in ["", "bad model", "-bad", "bad\u{1b}"] {
+            assert!(resolve_chat_model(&custom.chat, cli(value)).is_err());
+        }
+        for key in ["provider", "model", "effort"] {
+            for value in [
+                "",
+                "two words",
+                "-option",
+                "tab\tvalue",
+                "control\u{1b}value",
+            ] {
+                let encoded = format!("{value:?}").replace("\\u{1b}", "\\u001B");
+                let text = format!("[chat.fx]\n{key} = {encoded}");
+                assert!(parse(&text).is_err(), "{key}: {value:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn gpt_model_is_accepted_only_by_fx_chat() {
+        for harness in ["claude", "agy", "fx"] {
+            let config = parse(&format!("[chat]\nharness = '{harness}'")).unwrap();
+            assert_eq!(
+                resolve_chat_model(&config.chat, cli("gpt-5")).is_ok(),
+                harness == "fx",
+                "{harness}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_harness_accepts_only_claude_agy_fx() {
+        for name in ["claude", "agy", "fx"] {
+            assert!(parse(&format!("[chat]\nharness = '{name}'")).is_ok());
+        }
+        for name in ["", "codex", "cursor", "opencode"] {
+            assert!(parse(&format!("[chat]\nharness = '{name}'")).is_err());
+        }
+    }
+
+    #[test]
+    fn fx_permission_overrides_take_precedence_and_reject_other_modes() {
+        let config = parse("[chat]\nharness = 'fx'\npermissions = 'yolo'").unwrap();
+        assert_eq!(
+            config.active_chat_permission_mode(None, None).unwrap(),
+            super::super::ChatPermissionMode::Fx(PermissionMode::Yolo)
+        );
+        assert_eq!(
+            config
+                .active_chat_permission_mode(Some("ask"), Some("yolo"))
+                .unwrap(),
+            super::super::ChatPermissionMode::Fx(PermissionMode::Ask)
+        );
+        for value in ["plan", "yolo", ""] {
+            assert!(config
+                .active_chat_permission_mode(Some(value), None)
+                .is_err());
+        }
+        assert!(config
+            .active_chat_permission_mode(None, Some("yolo"))
+            .is_err());
+    }
+
+    #[test]
     fn chat_harness_defaults_to_claude() {
         let config = parse("").unwrap();
-        assert_eq!(config.chat.harness, "claude");
-        assert_eq!(config.chat.harness_kind(), MemoryHarness::Claude);
+        assert_eq!(config.chat.harness, ChatHarness::Claude);
     }
 
     #[test]
     fn unknown_chat_harness_is_refused() {
-        assert!(refused("[chat]\nharness = 'codex'").contains("chat.harness must be claude or agy"));
+        assert!(refused("[chat]\nharness = 'codex'").contains("unknown variant"));
     }
 
     #[test]
@@ -287,7 +472,7 @@ mod tests {
     #[test]
     fn good_agy_chat_is_accepted() {
         let text = "[chat]\nharness = 'agy'\n[chat.agy]\nmodel = 'gemini-3-flash'\neffort = 'high'";
-        assert_eq!(parse(text).unwrap().chat.harness_kind(), MemoryHarness::Agy);
+        assert_eq!(parse(text).unwrap().chat.harness, ChatHarness::Agy);
     }
 
     #[test]
@@ -352,15 +537,15 @@ mod tests {
         let config =
             parse("[chat]\nuser_settings = true\nskills = ['/s']\n[claude]\nconfig_dir = '/c'")
                 .unwrap();
-        assert!(ignored_extras(&config, MemoryHarness::Claude).is_empty());
-        let agy = ignored_extras(&config, MemoryHarness::Agy);
+        assert!(ignored_extras(&config, ChatHarness::Claude).is_empty());
+        let agy = ignored_extras(&config, ChatHarness::Agy);
         assert_eq!(agy.len(), 2);
         assert!(agy[0].starts_with("chat.user_settings"));
         assert!(agy[1].starts_with("claude.config_dir"));
-        let bare = ignored_extras(&AppConfig::new(), MemoryHarness::Agy);
+        let bare = ignored_extras(&AppConfig::new(), ChatHarness::Agy);
         assert!(bare.is_empty());
         let skills_only = parse("[chat]\nskills = ['/s']").unwrap();
-        assert!(ignored_extras(&skills_only, MemoryHarness::Agy).is_empty());
+        assert!(ignored_extras(&skills_only, ChatHarness::Agy).is_empty());
     }
 
     #[test]
@@ -369,7 +554,7 @@ mod tests {
             "[chat]\nharness = 'agy'\npermissions = 'yolo'\n[chat.agy]\npermission_mode = 'plan'",
         )
         .unwrap();
-        let notes = ignored_extras(&config, MemoryHarness::Agy);
+        let notes = ignored_extras(&config, ChatHarness::Agy);
         assert!(
             notes
                 .iter()
@@ -380,8 +565,8 @@ mod tests {
             "[chat]\nharness = 'agy'\npermissions = 'ask'\n[chat.agy]\npermission_mode = 'plan'",
         )
         .unwrap();
-        assert!(ignored_extras(&ask_config, MemoryHarness::Agy).is_empty());
-        assert!(ignored_extras(&config, MemoryHarness::Claude).is_empty());
+        assert!(ignored_extras(&ask_config, ChatHarness::Agy).is_empty());
+        assert!(ignored_extras(&config, ChatHarness::Claude).is_empty());
     }
 
     #[test]

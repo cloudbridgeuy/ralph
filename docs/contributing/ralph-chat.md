@@ -17,7 +17,7 @@ ralph thread <ls|drop <NAME>|merge <NAME> [--view]|park <NAME>|revive <NAME>|pul
 - `ralph chat history` prints what the model's `read`, `zoom`, `recall` or `search` tool returns for the same input, then exits. It starts no chat, turn or model call, and works while a chat runs on the store. See [History commands](#history-commands).
 
 - `--skill <PATH>` (repeatable) adds a skill directory. See Skills.
-- `--permission-mode <MODE>` sets the claude permission mode for turns. Precedence: flag, `RALPH_CHAT_PERMISSION_MODE`, `[chat.claude] permission_mode` in the ralph config, then `auto`. An unknown value stops chat at start. Resolved once at chat start. `ralph ask` has its own setting.
+- `--permission-mode <MODE>` sets the active harness permission mode for turns. For fx only `ask` is accepted. It overrides `[chat] permissions = "yolo"`. For claude it sets the claude permission mode. Precedence: flag, `RALPH_CHAT_PERMISSION_MODE`, `[chat.claude] permission_mode` in the ralph config, then `auto`. An unknown value stops chat at start. Resolved once at chat start. `ralph ask` has its own setting.
 - `--worktree-dir <DIR>` sets where spawned workers get their worktrees. Precedence: flag, `RALPH_WORKTREE_DIR`, `[chat] worktree_dir`, then `.worktrees`. A leading `~` expands to home; a relative path resolves against the repo root of each spawn, not the chat's cwd. The chat process resolves the rest on each spawn and close.
 - `--wrap-width <N>` caps the wrap width of rendered replies, worker reports and the prompt area (status line, draft, footer). Precedence: flag, `RALPH_WRAP_WIDTH`, `[chat] wrap_width`; `0` or unset = terminal width. The smaller of the cap and the terminal width wins, read at each render. A value that is not a whole number stops chat start with an error. See [configuration](../configuration.md).
 - Markdown tables in replies, reports, `/view` and `/rerender` keep their grid when every column can get at least min(its widest cell, 18 columns) within the wrap width (`READABLE_COLUMN` in `crates/core/src/table_fit.rs`); the spare width goes to the wider columns and cells wrap between words. Otherwise each row prints as one block of `• Header: value` bullets, long values indented under the bullet; an empty cell has no line and a row with no text prints a bare `•`. A resize or `/rerender` can switch a table between the two.
@@ -911,7 +911,28 @@ A harness is the agent CLI a chat runs on. Each harness has one slot: its `ChatB
 - `ClaudeSlot` builds the `claude -p` command and keeps the system prompt in a private file.
 - `AgySlot` (`ralph_server/src/chat/agy.rs`) runs `agy acp` through the long-lived `AcpLive` client. It holds the working dir, model, effort, MCP servers, tool policy and the inlined CLAUDE.md text.
 
-`[chat] harness = "claude"` (default) or `"agy"` picks the slot. Any other value is a config error. To swap: change the key, set `[chat.agy] model` for agy, and restart chat. The memory store carries over. No harness session is resumed: the new slot starts a fresh session from the memory view. See [`[chat]`](../configuration.md#chat---persistent-chat) for the keys.
+`[chat] harness = "claude"` (default), `"agy"` or `"fx"` picks the slot. Any other value is a config error. To swap: change the key, set `[chat.agy] model` for agy, and restart chat. The memory store carries over. No harness session is resumed: the new slot starts a fresh session from the memory view. See [`[chat]`](../configuration.md#chat---persistent-chat) for the keys.
+
+#### fx chat
+
+`FxSlot` uses the shared ACP session for chat and serve. `[chat.fx]` defaults to
+provider `google`, model `gemini-4-hydrogen` and effort `low`. Tokens must be
+nonempty, have no whitespace or controls, and not start with `-`. fx decides which
+providers, models and efforts it supports. `--model` overrides the model and
+persists for a thread. Claude and agy CLI model overrides remain restricted to
+their respective families.
+
+The launch uses `--ask`. Ralph applies `chat.permissions` locally. An explicit flag
+or environment override must be `ask`. It binds the store's `ralph-chat` MCP server
+and imports configured stdio servers. Configured mcptools must use
+`mcptools mcp stdio --code-mode`. The session opens with the system prompt and
+memory, and reopens from memory after a reset. fx must advertise native
+`systemPrompt` support. Without it, the session fails before opening. There is no
+first-turn fallback.
+
+fx has no keepalive ping or price, so a dollar cap cannot enforce unknown spend.
+Non-Google cache token semantics remain unverified. Markdown images remain
+supported. Binary image input is deferred.
 
 #### Agy parity
 

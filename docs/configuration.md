@@ -338,7 +338,7 @@ An unknown value, from this key, the flag or the environment variable, stops the
 |-------|------|---------|-------------|
 | `mcp_servers` | list of strings | `["mcptools"]` | Servers from `~/.claude.json` to load in chat turns and in claude workers |
 | `permissions` | `"ask"` or `"yolo"` | `"ask"` | Approval for elevated mcptools `execute`/`call_tool` calls (`allowWrites` or `allowSpend` true) and, on `harness = "agy"`, plain `agy` ACP tools (such as `run_command`). `"ask"` waits for `y`, `n`, `a` or `/answer @chat <token> allow_once\|deny\|allow_always`; `"yolo"` runs them with no prompt (on `agy`, passes `--dangerously-skip-permissions`, skips `session/set_mode`, and auto-accepts protocol asks offering `allow_once` unless overridden by `chat --permission-mode` or `RALPH_CHAT_PERMISSION_MODE`). Reads are unchanged; malformed mcptools flags are always denied. Claude chat keeps mode `auto` unless `[chat.claude] permission_mode`, the flag or the environment sets one. `a` saves mcptools grants to `mcptools-grants.json` in the main store. Over `--connect` and serve, asks in `"ask"` push to attached clients and deny at once when no client is attached. A wrong value warns and uses `"ask"` |
-| `harness` | `"claude"` or `"agy"` | `"claude"` | Agent CLI chat runs on. Unset `[chat.agy] model` uses agy's own default. A wrong value is a config error. Change it and restart chat; the memory store carries over and no harness session is resumed |
+| `harness` | `"claude"`, `"agy"` or `"fx"` | `"claude"` | Agent CLI chat runs on. Unset `[chat.agy] model` uses agy's own default. A wrong value is a config error. Change it and restart chat; the memory store carries over and no harness session is resumed |
 | `skills` | list of paths | `[]` | Skill directories exposed to chat |
 | `prompt_file` | path | unset | Text file of reply and behaviour rules for the chat system prompt, such as reply format, ask-first, verify and development roles. Unset adds no such rules; [`docs/examples/chat-behaviour.md`](examples/chat-behaviour.md) holds the rules earlier versions built in. The file cannot remove ralph's own rules: memory and recall, the Next step line, the tool contract (`help`, `config`), the worker, watch, inbox and stage rules, and the forget and logging rules. A file that is empty or only whitespace prints a warning and counts as unset |
 | `append_prompt_files` | list of paths | `[]` | Text files appended, in order, after the system prompt and before the older chat lines |
@@ -408,6 +408,31 @@ An unknown `permission_mode`, from this key, the flag or the environment variabl
 | `permission_mode` | `default`, `accept-edits`, `auto` or `plan` | unset (`auto`) | ACP session mode for agy chat turns when `[chat] permissions = "ask"`, or when explicitly overridden by `chat --permission-mode` or `RALPH_CHAT_PERMISSION_MODE`. When `[chat] permissions = "yolo"` and neither the flag nor environment is set, agy chat runs with `--dangerously-skip-permissions`, skips `session/set_mode` (noting this key as skipped), and auto-accepts protocol asks offering `allow_once`. An unknown value stops chat start |
 
 On agy, a claude model (an alias such as `haiku`, or a claude model ID) is refused, from `--model` or from the key.
+
+### `[chat.fx]` - fx Chat Settings
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `provider` | token | `"google"` | Provider passed to fx |
+| `model` | token | `"gemini-4-hydrogen"` | Model or alias passed to fx. `chat --model` overrides it |
+| `effort` | token | `"low"` | Effort passed to fx |
+
+Each token must be nonempty, contain no whitespace or control characters, and not
+start with `-`. Any provider, model or effort token is accepted. fx decides support.
+Claude chat accepts Claude model aliases or `claude-*` IDs for `--model`. agy
+accepts `gemini-*` IDs. Thread model overrides are stored with the thread.
+
+fx starts with `--ask`. Ralph applies `[chat] permissions` locally to ACP asks and
+gates elevated mcptools `execute` and `call_tool` calls. An explicit
+`chat --permission-mode` or `RALPH_CHAT_PERMISSION_MODE` must be `ask` and overrides
+`yolo`. Ralph imports configured stdio MCP servers and adds the store-bound chat
+server. Configured mcptools must use `mcptools mcp stdio --code-mode`. Chat memory
+and serve use the same backend. fx must advertise native `systemPrompt` support.
+Without it, the session fails before opening. There is no first-turn fallback.
+
+fx sends no keepalive ping and reports no price, so a dollar cap cannot enforce
+unknown spend. Cache token semantics for non-Google providers are unverified. Text
+and markdown images remain available. Binary image input is not supported.
 
 ### `[chat.capabilities]` - Chat Tools and Reply Capabilities
 
