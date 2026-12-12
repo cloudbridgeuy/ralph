@@ -74,6 +74,7 @@ impl RemoteSession {
                 id,
             } => {
                 self.attached.take();
+                self.refresh_web();
                 Ok(Closed::Offer {
                     name,
                     thread,
@@ -102,6 +103,7 @@ impl RemoteSession {
             None => Ok(None),
             Some(ServerMsg::Done { message }) => {
                 self.attached.take();
+                self.refresh_web();
                 Ok(Some(message))
             }
             Some(ServerMsg::Error { message }) => Err(super::Refused(message).into()),

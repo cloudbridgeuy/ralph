@@ -31,7 +31,7 @@ impl Web {
     }
     pub(crate) fn retain_root(&mut self, store: &Path, thread: Option<&ThreadId>) {
         if self.0.as_ref().is_some_and(|running| {
-            validated_root(store, thread).ok().as_ref() != Some(&running.store)
+            running.failed() || validated_root(store, thread).ok().as_ref() != Some(&running.store)
         }) {
             self.stop();
         }
@@ -131,5 +131,50 @@ mod tests {
         slot.command(WebCommand::Stop, at, false, &mut Vec::new())
             .unwrap();
         assert!(!slot.active());
+    }
+    #[test]
+    fn web_requires_terminal_and_rolls_back_on_output_failure() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("closed"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("config.toml"), "[web]\nport = 0\n").unwrap();
+        let mut web = Web::default();
+        let show = WebCommand::Show(WebAccess::default());
+        web.command(show, (root.path(), None), false, &mut Vec::new())
+            .unwrap();
+        assert!(!web.active());
+        assert!(web
+            .command(show, (root.path(), None), true, &mut Broken)
+            .is_err());
+        assert!(!web.active());
+    }
+    #[test]
+    fn web_survives_valid_thread_and_stops_on_root_change() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let thread = root.path().join("threads/side");
+        let id = ThreadId::parse("side").unwrap();
+        std::fs::write(root.path().join("config.toml"), "[web]\nport = 0\n").unwrap();
+        std::fs::create_dir_all(&thread).unwrap();
+        std::fs::write(thread.join("thread.json"), r#"{"base":0,"created":"t"}"#).unwrap();
+        let mut web = Web::default();
+        let show = WebCommand::Show(WebAccess::default());
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        web.command(show, (&thread, Some(&id)), true, &mut first)
+            .unwrap();
+        web.command(show, (root.path(), None), true, &mut second)
+            .unwrap();
+        assert!(first == second);
+        assert!(web.active());
+        web.retain_root(other.path(), None);
+        assert!(!web.active());
     }
 }
