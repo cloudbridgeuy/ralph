@@ -31,13 +31,21 @@ pub fn seed(out: &Path) -> Result<usize, BoxError> {
     for file in &files {
         write_file(file)?;
     }
-    let schedules = ScheduleStore::new(out.join(SCHEDULE_DIR));
     for spec in schedule_specs() {
-        schedules.save(&spec.task)?;
+        let dir = if spec.task.id == "schedule:demo-late" {
+            out.join("threads/retry-backoff")
+        } else {
+            out.to_path_buf()
+        };
+        ScheduleStore::new(dir.join(SCHEDULE_DIR)).save(&spec.task)?;
     }
-    let watches = WatchStore::new(out.join(WATCHES_DIR));
     for entry in watch_specs() {
-        watches.save(&entry.saved)?;
+        let dir = if entry.saved.id == "watch-persistent" {
+            out.join("threads/docs-outline")
+        } else {
+            out.to_path_buf()
+        };
+        WatchStore::new(dir.join(WATCHES_DIR)).save(&entry.saved)?;
     }
     Ok(files.len() + schedule_specs().len() + watch_specs().len())
 }
@@ -52,6 +60,7 @@ mod tests {
     use ralph_core::watch_command::watch_rows;
     use ralph_core::workers_view::worker_state_rows;
     use ralph_server::chat::memory::{list_threads, peek};
+    use ralph_server::list_rows::{saved_watch_rows, schedule_rows};
     use ralph_server::worker_facts::worker_facts;
 
     #[test]
@@ -61,11 +70,14 @@ mod tests {
         let written = seed(&store).unwrap();
         assert!(written > 40);
 
-        let tasks = ScheduleStore::new(store.join(SCHEDULE_DIR)).read_all();
-        assert_eq!(task_rows(&tasks).len(), ScheduleKind::ALL.len());
-
-        let saved = WatchStore::new(store.join(WATCHES_DIR)).read_all();
-        assert_eq!(watch_rows(&saved).len(), WatchShape::ALL.len());
+        assert_eq!(
+            schedule_rows(&store).unwrap().len(),
+            ScheduleKind::ALL.len()
+        );
+        assert_eq!(
+            saved_watch_rows(&store).unwrap().len(),
+            WatchShape::ALL.len()
+        );
 
         let rows = worker_state_rows(&worker_facts(&store).unwrap());
         let mut states: Vec<&str> = rows.iter().map(|row| row.state).collect();
@@ -91,6 +103,82 @@ mod tests {
         assert_eq!(data.entries.len(), 40);
         assert!(!data.tree.is_empty());
         assert_eq!(list_threads(&store).unwrap().len(), thread_specs().len());
+    }
+
+    #[test]
+    fn schedule_fixture_keeps_records_and_places_late_in_thread() {
+        let out = tempfile::tempdir().unwrap();
+        seed(out.path()).unwrap();
+        let threads = list_threads(out.path()).unwrap();
+        let thread = threads
+            .iter()
+            .find(|thread| thread.name == "retry-backoff")
+            .unwrap();
+        assert!(!thread.parked && !thread.merged);
+        let rows = schedule_rows(out.path()).unwrap();
+        let late = rows
+            .iter()
+            .find(|row| row.row.id == "schedule:demo-late")
+            .unwrap();
+        assert_eq!(late.thread.name, "retry-backoff");
+        assert_eq!(
+            rows.iter().filter(|row| row.thread.name == "main").count(),
+            7
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.thread.name == "retry-backoff")
+                .count(),
+            1
+        );
+        let mut actual: Vec<_> = rows.into_iter().map(|row| row.row).collect();
+        let mut expected = task_rows(
+            &schedule_specs()
+                .into_iter()
+                .map(|spec| spec.task)
+                .collect::<Vec<_>>(),
+        );
+        actual.sort_by(|a, b| a.id.cmp(&b.id));
+        expected.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn watch_fixture_keeps_records_and_places_persistent_in_thread() {
+        let out = tempfile::tempdir().unwrap();
+        seed(out.path()).unwrap();
+        let threads = list_threads(out.path()).unwrap();
+        let thread = threads
+            .iter()
+            .find(|thread| thread.name == "docs-outline")
+            .unwrap();
+        assert!(thread.parked && !thread.merged);
+        let rows = saved_watch_rows(out.path()).unwrap();
+        let persistent = rows
+            .iter()
+            .find(|row| row.row.id == "watch-persistent")
+            .unwrap();
+        assert_eq!(persistent.thread.name, "docs-outline");
+        assert_eq!(
+            rows.iter().filter(|row| row.thread.name == "main").count(),
+            3
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.thread.name == "docs-outline")
+                .count(),
+            1
+        );
+        let mut actual: Vec<_> = rows.into_iter().map(|row| row.row).collect();
+        let mut expected = watch_rows(
+            &watch_specs()
+                .into_iter()
+                .map(|entry| entry.saved)
+                .collect::<Vec<_>>(),
+        );
+        actual.sort_by(|a, b| a.id.cmp(&b.id));
+        expected.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(actual, expected);
     }
 
     #[test]

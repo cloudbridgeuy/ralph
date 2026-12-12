@@ -293,8 +293,8 @@ Subcommands:
 - Memory: 40 log entries on 20 topics and 6 summary nodes.
 - Threads: 5 threads, one in each state (open, parked, merged, closed, auto-merge).
 - Workers: 8 workers, one in each state (running, background, idle, failed, blocked, waiting, unreported, gone). The blocked worker is in `retry-backoff`; the other seven are in main.
-- Schedules: 8 tasks, one of each kind.
-- Watches: 4 watches (plain, timeout, wake, persistent).
+- Schedules: 8 tasks, one of each kind; 7 in main and the late task in open `retry-backoff`.
+- Watches: 4 watches (plain, timeout, wake, persistent); 3 in main and the persistent watch in parked `docs-outline`.
 - Config: a `config.toml` with the `tokyo-night` theme, `wrap_width = 100` and `cell_output_limit = 40`.
 - Catalogue: no store data.
 
