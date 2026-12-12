@@ -3,7 +3,9 @@ use super::{
 };
 
 mod liveness;
+mod tools;
 pub use liveness::*;
+pub use tools::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Feature {
