@@ -263,3 +263,89 @@ fn worker_success_requires_exact_prefix_and_detail() {
     ]);
     assert!(!shown.contains('\u{1b}'), "{shown:?}");
 }
+
+#[test]
+fn narrow_worker_output_keeps_abandon_and_warning_tail() {
+    use crate::frame::{display_width, strip_ansi};
+    use crate::render::{RenderContext, Viewport};
+    for terminal in [false, true] {
+        for width in 32..=100 {
+            let mut processor = StreamProcessor::with_options(terminal, true);
+            for line in [
+                call("a", "close_worker", json!({"id":"GUZ-2088","abandon":true})),
+                result(
+                    "a",
+                    json!(format!(
+                        "Closed worker GUZ-2088: start {} Warning: tail",
+                        "界".repeat(160)
+                    )),
+                    false,
+                ),
+                call(
+                    "b",
+                    "spawn_worker",
+                    json!({"id":"w2","task":format!("first {}", "界".repeat(120)),"repo":"/long/path/with/a/long/name","lane":"feature-long-name"}),
+                ),
+            ] {
+                processor.process_line(&line.to_string());
+            }
+            let mut ctx = RenderContext::new(&processor.renderer.code_highlighter, terminal)
+                .with_tools(processor.renderer.tool_colors)
+                .with_viewport(Viewport::fixed(width, 24));
+            ctx.width = usize::from(width);
+            let shown: String = processor
+                .output_blocks()
+                .iter()
+                .map(|b| {
+                    let rendered = render_block(&ctx, b, None);
+                    assert!(strip_ansi(&rendered).lines().count() <= 5, "{rendered:?}");
+                    rendered
+                })
+                .collect();
+            let plain = strip_ansi(&shown);
+            for part in ["[ABANDON] GUZ-2088", "start", "Warning: tail", "…", "first"] {
+                assert!(plain.contains(part), "{part:?}: {plain:?}");
+            }
+            for line in plain.lines() {
+                assert!(display_width(line) <= width as usize, "{line:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn megabyte_worker_error_keeps_bounded_details_and_tail() {
+    use crate::frame::strip_ansi;
+    let block: OutputBlock = serde_json::from_value(json!({"type":"tool_result","tool_name":"mcp__ralph-chat__close_worker","is_error":true,"result_type":"worker","reply":{"op":"close","id":"w1","content":format!("first {} Warning: tail", "x".repeat(1_048_576))}})).unwrap();
+    let processor = StreamProcessor::with_options(false, true);
+    let mut ctx = processor.render_context();
+    ctx.width = 32;
+    let rendered = render_block(&ctx, &block, None);
+    let shown = strip_ansi(&rendered);
+    assert!(
+        shown.contains("first") && shown.contains("Warning: tail"),
+        "{shown:?}"
+    );
+    assert!(shown.lines().count() <= 5 && shown.len() < 256, "{shown:?}");
+}
+
+#[test]
+fn worker_output_fits_tiny_widths() {
+    use crate::frame::{display_width, strip_ansi};
+    let block = invocation(
+        "mcp__ralph-chat__spawn_worker",
+        json!({"id":"w1","task":"界界"}),
+    );
+    let processor = StreamProcessor::with_options(false, true);
+    for width in 0..=2 {
+        let mut ctx = processor.render_context();
+        ctx.width = width;
+        let shown = render_block(&ctx, &block, None);
+        assert!(
+            strip_ansi(&shown)
+                .lines()
+                .all(|line| display_width(line) <= width),
+            "{shown:?}"
+        );
+    }
+}
