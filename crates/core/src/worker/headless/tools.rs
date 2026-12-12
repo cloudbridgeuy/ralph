@@ -1,6 +1,8 @@
+mod acp;
 mod claude;
 mod codex;
 
+pub use acp::acp_tool_signals;
 pub use claude::claude_tool_signals;
 pub use codex::codex_tool_signals;
 

@@ -385,7 +385,13 @@ impl AcpWorker {
                     )
                     .on_receive_notification(
                         async move |notification: SessionNotification, _cx| {
-                            on_notification.touch();
+                            on_notification.touch_tools(
+                                serde_json::to_value(&notification.update)
+                                    .map(|update| {
+                                        ralph_core::worker::acp_tool_signals(&update, now_secs())
+                                    })
+                                    .unwrap_or_default(),
+                            );
                             if agent == AGY_AGENT && locked(&on_update).is_some() {
                                 if let Ok(update) = serde_json::to_value(&notification.update) {
                                     agy_settings::observe(
