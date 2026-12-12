@@ -628,4 +628,6 @@ pub fn decode_frame<B: DeserializeOwned>(line: &str) -> Result<Envelope<B>, Stri
 }
 
 #[cfg(test)]
+mod subagent_tests;
+#[cfg(test)]
 mod tests;
