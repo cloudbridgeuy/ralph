@@ -2,7 +2,7 @@
 
 Spec: [docs/contributing/ralph-serve.md](../contributing/ralph-serve.md).
 
-A connected `/web` runs in the client. It requests the attached path with `Store`, validates its root and keeps the view across same-root switches and reconnects. The token does not enter socket frames. Protocol v11 needs no server changes.
+A connected `/web` runs in the client. It requests the attached path with `Store`, validates its root and keeps the view across same-root switches and reconnects. The token does not enter socket frames. This requires no change to the serve protocol or server.
 
 ## Socket
 

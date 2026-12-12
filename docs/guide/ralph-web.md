@@ -22,7 +22,7 @@ LAN HTTP is plaintext. Wi-Fi and LAN observers can see the token, cookie and sto
 
 Links print only on a terminal. No browser opens automatically. Open a link in a browser. The login redirects to `/` and sets a cookie. The view serves the root store and its threads even when started from a thread. Repeat the same network scope to show the same links. To change scope, use `/web stop` first. A restart makes a new token and may choose a new port. The root store’s `[web] port` sets the port. Zero or an unset port selects a free port. An occupied fixed port makes the start fail.
 
-The client owns the view. It survives same-root thread switches and closes. In direct chat, closing a thread returns to main while the view is active. A root change, listener failure, `/web stop` or client exit stops it. A same-store reconnect retains it. With `--connect`, the client requests the attached store through `Store` and serves it on the client host. No token goes to chat memory or the serve socket. Protocol v11 needs no server changes.
+The client owns the view. It survives same-root thread switches and closes. In direct chat, closing a thread returns to main while the view is active. A root change, listener failure, `/web stop` or client exit stops it. A same-store reconnect retains it. With `--connect`, the client requests the attached store through `Store` and serves it on the client host. No token goes to chat memory or the serve socket. This requires no change to the serve protocol or server.
 
 The standalone `ralph web` command below runs separately in the foreground and uses its own store and options.
 
