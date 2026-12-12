@@ -1,6 +1,9 @@
 use super::one_key;
-use super::{deliver, Departure, RemoteSession};
+use super::*;
+use crate::chat::hold_progress::HoldPanel;
+use crate::chat::prompt::hold_size;
 use crate::chat::send_it::prefill_commands;
+use ralph_core::chat_hold_progress::HoldProgress;
 use reedline::Reedline;
 use std::error::Error;
 
@@ -35,5 +38,140 @@ pub(super) fn converse(
 pub(super) fn fill_prompt(editor: &mut Reedline, line: Option<&str>) {
     if editor.current_buffer_contents().is_empty() {
         editor.run_edit_commands(&prefill_commands(line));
+    }
+}
+
+impl RemoteSession {
+    pub(super) fn exchange_frames(
+        &self,
+        request: &ClientMsg,
+        cancel: &CancelToken,
+    ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
+        self.write(request)?;
+        let mut progress = Progress::new(
+            matches!(request, ClientMsg::Hold { progress: true, .. }),
+            self.stdout_is_tty,
+        );
+        let mut sent = false;
+        loop {
+            let Some(msg) = self.read_frame_with_tick(
+                Some((cancel, &mut sent)),
+                signal::is_terminated,
+                || {
+                    if cancel.is_cancelled() {
+                        progress.finish();
+                    } else {
+                        progress.paint();
+                    }
+                },
+            )?
+            else {
+                return Ok(None);
+            };
+            if let ServerMsg::HoldProgress { workers } = msg {
+                progress.update(workers);
+                continue;
+            }
+            match on_frame(msg) {
+                Step::Render(event) => {
+                    progress.finish();
+                    self.sink.emit(remote_event(event, self.stdout_is_tty));
+                }
+                Step::Finished => {
+                    self.turns.set(self.turns.get() + 1);
+                    return Ok(Some(None));
+                }
+                Step::Screen(screen) => return Ok(Some(Some(screen))),
+                Step::Prefill(line) => {
+                    *self.prefill.borrow_mut() = self.stash.displace(Some(line));
+                }
+                Step::Hold(line) => *self.auto_hold.borrow_mut() = Some(line),
+                Step::Unanswered => self.unanswered.set(true),
+                Step::Failed(message) => return Err(Refused(message).into()),
+                Step::Push(push) => {
+                    progress.clear();
+                    show(&self.alert, push);
+                    progress.paint();
+                }
+                Step::Report(report) => {
+                    progress.finish();
+                    inbox::show(self, &report);
+                }
+                Step::ChatAsk(content) => {
+                    progress.finish();
+                    let ask = || self.answer_chat_ask(&content);
+                    self.asking((request, cancel), &mut sent, ask);
+                }
+                Step::Question(prompt) => {
+                    progress.finish();
+                    let ask = || Keyboard { editor: &[] }.answer(&prompt);
+                    let answer = self.asking((request, cancel), &mut sent, ask);
+                    let reply =
+                        answer.and_then(|line| question_reply(line, signal::is_terminated()));
+                    if let Some(answer) = reply {
+                        self.write(&ClientMsg::Reply { answer })?;
+                    }
+                }
+                Step::Edit(path) => {
+                    progress.finish();
+                    let ask = || open_in_editor(&self.editor, &path).map_err(|e| e.to_string());
+                    let edited = self.asking((request, cancel), &mut sent, ask);
+                    if let Some(edited) = edited.filter(|_| !signal::is_terminated()) {
+                        self.write(&ClientMsg::Reply {
+                            answer: AskReply::Edited(edited),
+                        })?;
+                    }
+                }
+                Step::Ignored => {}
+            }
+        }
+    }
+}
+
+struct Progress {
+    panel: Option<HoldPanel>,
+}
+
+impl Progress {
+    fn new(enabled: bool, tty: bool) -> Self {
+        Self {
+            panel: enabled.then(|| HoldPanel::remote(local::colored(tty))),
+        }
+    }
+
+    fn update(&mut self, workers: Vec<HoldProgress>) {
+        if workers.is_empty() {
+            self.clear();
+        }
+        if let Some(panel) = &mut self.panel {
+            panel.set_facts(workers);
+        }
+        self.paint();
+    }
+
+    fn paint(&mut self) {
+        if let Some(panel) = &mut self.panel {
+            let size = hold_size();
+            if panel.has_facts() && panel.stale(size) {
+                panel.paint("", size, &mut io::stdout());
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        if let Some(panel) = &mut self.panel {
+            panel.clear(hold_size(), &mut io::stdout());
+        }
+    }
+
+    fn finish(&mut self) {
+        self.clear();
+        self.panel = None;
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        self.clear();
     }
 }

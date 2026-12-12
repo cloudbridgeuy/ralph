@@ -128,7 +128,7 @@ fn handle_line(
             true => ClientMsg::Hold {
                 thread,
                 line,
-                progress: false,
+                progress: remote.stdout_is_tty,
             },
             false => ClientMsg::Inbox { thread, line },
         });

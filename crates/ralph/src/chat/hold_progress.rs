@@ -38,11 +38,16 @@ pub(super) struct HoldPanel {
 
 impl HoldPanel {
     pub(super) fn new(enabled: bool, filter: &HoldFilter, color: bool, store_dir: &Path) -> Self {
-        let gathered = enabled.then(|| Collector::new(store_dir, filter));
+        let mut panel = Self::remote(color);
+        panel.gathered = enabled.then(|| Collector::new(store_dir, filter));
+        panel
+    }
+
+    pub(super) fn remote(color: bool) -> Self {
         Self {
             color,
             started: Instant::now(),
-            gathered,
+            gathered: None,
             facts: Vec::new(),
             shown: Vec::new(),
             bar: String::new(),
@@ -58,6 +63,14 @@ impl HoldPanel {
                 self.facts = latest;
             }
         }
+    }
+
+    pub(super) fn set_facts(&mut self, facts: Vec<HoldProgress>) {
+        self.facts = facts;
+    }
+
+    pub(super) fn has_facts(&self) -> bool {
+        !self.facts.is_empty()
     }
 
     fn rendered(&self, size: HoldSize) -> Vec<String> {
@@ -248,6 +261,40 @@ fn commits_since(tree: &Path, base: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_snapshots_resize_clear_and_repaint_after_push() {
+        let mut panel = HoldPanel::remote(false);
+        let fact = HoldProgress {
+            id: ralph_core::worker::WorkerId::parse("W1").unwrap(),
+            harness: HarnessId::Codex,
+            model: parse_display_model("gpt-6"),
+            activity: None,
+            rebase: None,
+            commits: None,
+        };
+        let size = |height| HoldSize {
+            width: 80,
+            dimensions: ralph_core::chat_hold_progress::Dimensions {
+                columns: 80,
+                height: std::num::NonZeroU16::new(height),
+            },
+        };
+        let mut output = Vec::new();
+        panel.set_facts(vec![fact; 5]);
+        panel.paint("", size(6), &mut output);
+        assert_eq!(panel.shown.len(), 5);
+        assert!(panel.stale(size(5)));
+        panel.paint("", size(5), &mut output);
+        assert_eq!(panel.shown.last().unwrap(), "+2 more");
+        panel.clear(size(5), &mut output);
+        assert!(panel.stale(size(5)));
+        panel.paint("", size(5), &mut output);
+        panel.set_facts(Vec::new());
+        panel.clear(size(5), &mut output);
+        assert!(!panel.has_facts());
+        assert!(panel.shown.is_empty());
+    }
 
     #[test]
     fn model_prefers_valid_session_then_matching_spawn() {
