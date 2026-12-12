@@ -11,6 +11,7 @@ mod snapshot_capture;
 mod subagent;
 mod types;
 mod utils;
+mod worker_view;
 
 #[cfg(test)]
 mod subagent_tests;
@@ -35,3 +36,7 @@ pub use types::{
     WriteSnapshot,
 };
 pub use utils::{extract_key_argument, truncate_multiline, truncate_string};
+pub use worker_view::{
+    worker_call, worker_op, worker_reply, CloseMode, Preview, TicketKey, WorkerCall, WorkerOp,
+    WorkerReply,
+};

@@ -444,6 +444,7 @@ fn cut_result(block: &mut OutputBlock, cap: usize) {
 
 fn result_text(variant: &mut ToolResultVariant) -> (Vec<&mut String>, Option<&mut bool>) {
     match variant {
+        ToolResultVariant::Worker { reply } => (reply.content.iter_mut().collect(), None),
         ToolResultVariant::CallTool(result) => (
             result.content.iter_mut().collect(),
             Some(&mut result.truncated),

@@ -94,6 +94,9 @@ fn plain_variant(
     result: &ToolResult,
     invocation: Option<&ToolInvocation>,
 ) -> ToolResultVariant {
+    if let Some(reply) = invocation.and_then(|inv| super::worker_reply(inv, result)) {
+        return ToolResultVariant::Worker { reply };
+    }
     let content = result.output().map(str::to_string);
     let is_error = result.is_error();
     let text = content.as_deref().unwrap_or("");

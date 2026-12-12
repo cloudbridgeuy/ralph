@@ -945,3 +945,5 @@ fn call_tool_frame_clips_utf8_and_keeps_target() {
     assert!(result.truncated);
     assert!(result.content.as_deref().unwrap().ends_with('…'));
 }
+
+mod worker;
