@@ -348,7 +348,7 @@ An unknown value, from this key, the flag or the environment variable, stops the
 | `recent_history_tokens` | integer | `8192` | Token budget for the newest chat messages shown verbatim in the memory view; `0` turns it off |
 | `worker_check_secs` | integer | `60` | Seconds between worker checks while chat is open; `0` turns the check off |
 | `keepalive_hours` | integer | `4` | Hours after the last real turn during which an idle chat pings claude every 50 min to keep the 1 h prompt cache warm; `0` turns it off |
-| `worker_quiet_secs` | integer | `300` | Seconds a running Cursor, opencode or Codex worker may send no activity (ACP traffic, session SSE events or Codex app-server frames) before one inbox alert; must be above 0, else a warning and `300`. The 300 s default is measured for Cursor and opencode, not for Codex: silences outside tool calls reached 132 s, and a tool call is silent for its whole run, so a tool call over 300 s alerts once ([Quiet periods](guide/headless-workers.md#quiet-periods-2026-10-22)). Runs on the worker check, so `worker_check_secs = 0` turns it off too |
+| `worker_quiet_secs` | integer | `300` | Seconds a running Cursor, opencode or Codex worker may send no activity (ACP traffic, session SSE events or Codex app-server frames) before one inbox alert; must be above 0, else a warning and `300`. The 300 s default is measured for Cursor and opencode, not for Codex: silences outside tool calls reached 132 s, and a tool call is silent for its whole run, so a tool call over 300 s alerts once ([Quiet periods](guide/headless-workers.md#quiet-periods-2026-10-22)). With a tool open, the alert reads `tool <name> running N s` ([Tool in flight](guide/headless-workers.md#tool-in-flight-guz-2047)). Runs on the worker check, so `worker_check_secs = 0` turns it off too |
 | `reset_turns` | integer | `30` | Turns one `claude` process serves before chat drops it and respawns from the store; must be above 0, else a warning and `30` |
 | `reset_tokens` | integer | `140000` | Context tokens of the last assistant message at which chat drops the process and respawns from the store; must be above 0, else a warning and `140000` |
 | `watch_timeout_secs` | integer | `3600` | Seconds before a watch is killed and reports that it timed out; applies to every watch without its own `timeout_secs`; `0` is an error |
@@ -464,7 +464,7 @@ Codex setup and limits:
 - Permissions: only requests that Codex raises are handled (`ask`), and `yolo` accepts one request at a time. Nothing is granted for a session.
 - Resume: needs the saved Codex history, the worktree and a Codex login.
 - Trust: ralph passes an in-memory `projects."<cwd>".trust_level = "trusted"` override on `thread/start` and `thread/resume`, so Codex writes no trust entry to `~/.codex/config.toml` (GUZ-847).
-- Quiet: Codex frames count as activity, not progress. A tool that is silent for longer than `worker_quiet_secs` gives a false Quiet alert.
+- Quiet: Codex frames count as activity, not progress. A tool that is silent for longer than `worker_quiet_secs` gives one `tool <name> running N s` alert, not a false Quiet alert.
 - Resume failure: a worker that cannot resume (for example, its history is gone) is not resumed. Chat warns `codex session <id> not resumed: ` followed by the start error, writes `codex-error/<id>` and keeps the session record.
 
 ### `[claude]` - Claude Workers

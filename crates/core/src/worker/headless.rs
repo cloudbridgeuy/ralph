@@ -86,7 +86,9 @@ impl Capabilities {
                 "an ignored cancel is stopped after 10 s and reloaded with session/load; reload after SIGKILL is stub-verified, not probed on real agy",
             ),
             (HarnessId::Agy, PermAsk) => Partial("protocol-raised requests only"),
-            (HarnessId::Agy, Heartbeat) => Partial("ACP traffic only"),
+            (HarnessId::Agy, Heartbeat) => Partial(
+                "tool in flight from a recorded ACP fixture through the typed handler; no stub agy process check",
+            ),
             (HarnessId::Cursor, Spawn | Prompt | PermAsk | PermYolo | Report | Model | Close) => Full,
             (HarnessId::Cursor, Interrupt) => Partial(
                 "print mode stops the turn within 3.5 s; resumed legacy ACP workers: outcome unknown after 30 s",
@@ -95,7 +97,7 @@ impl Capabilities {
                 "print mode passes --resume <chat id>, not live verified; legacy ACP records need session/load",
             ),
             (HarnessId::Cursor, Heartbeat) => Partial(
-                "stream-json lines count as activity, not progress; silent long tools can yield false Quiet",
+                "tool in flight from hand-built stream-json shapes; not recorded from a real agent run",
             ),
             (HarnessId::Opencode, Spawn | Prompt | Resume | Model | Report | Interrupt) => Full,
             (HarnessId::Opencode, PermAsk) => {
@@ -106,9 +108,11 @@ impl Capabilities {
                 Partial("snapshot history stays in opencode's data dir")
             }
             (HarnessId::Opencode, Heartbeat) => {
-                Partial("per-session SSE activity; one alert per shared-server death")
+                Partial("per-session SSE activity; one alert per shared-server death; no tool-state event; a silent tool can yield false Quiet")
             }
-            (HarnessId::Codex, Spawn | Prompt | Report | Model | Close | Interrupt) => Full,
+            (HarnessId::Codex, Spawn | Prompt | Report | Model | Close | Interrupt | Heartbeat) => {
+                Full
+            }
             (HarnessId::Codex, PermAsk) => Partial("protocol-raised requests only"),
             (HarnessId::Codex, PermYolo) => Partial(
                 "accepts commands, file changes and MCP tool calls that offer accept; grants and other elicitations wait",
@@ -116,18 +120,12 @@ impl Capabilities {
             (HarnessId::Codex, Resume) => {
                 Partial("needs saved history, worktree and codex login")
             }
-            (HarnessId::Codex, Heartbeat) => Partial(
-                "app-server frames count as activity, not progress; silent long tools can yield false Quiet; 300 s default",
-            ),
             (
                 HarnessId::Claude,
-                Spawn | Prompt | Report | Model | Close | PermAsk | PermYolo | Interrupt,
+                Spawn | Prompt | Report | Model | Close | PermAsk | PermYolo | Interrupt | Heartbeat,
             ) => Full,
             (HarnessId::Claude, Resume) => Partial(
                 "same cwd is kept; a changed [claude] config_dir makes --resume miss the transcript",
-            ),
-            (HarnessId::Claude, Heartbeat) => Partial(
-                "stream-json lines count as activity, not progress; silent long tools can yield false Quiet",
             ),
         }
     }
@@ -379,15 +377,13 @@ mod tests {
                 | Feature::Report
                 | Feature::Model
                 | Feature::Close
-                | Feature::Interrupt => Support::Full,
+                | Feature::Interrupt
+                | Feature::Heartbeat => Support::Full,
                 Feature::PermAsk => Support::Partial("protocol-raised requests only"),
                 Feature::PermYolo => Support::Partial(CODEX_YOLO),
                 Feature::Resume => {
                     Support::Partial("needs saved history, worktree and codex login")
                 }
-                Feature::Heartbeat => Support::Partial(
-                    "app-server frames count as activity, not progress; silent long tools can yield false Quiet; 300 s default",
-                ),
                 Feature::Unattended => Support::Partial(CODEX_UNATTENDED),
             };
             assert_eq!(caps.support(feature), expected, "{feature:?}");
@@ -409,11 +405,9 @@ mod tests {
                 | Feature::Close
                 | Feature::PermAsk
                 | Feature::PermYolo
-                | Feature::Interrupt => Support::Full,
+                | Feature::Interrupt
+                | Feature::Heartbeat => Support::Full,
                 Feature::Resume => Support::Partial(CLAUDE_RESUME),
-                Feature::Heartbeat => Support::Partial(
-                    "stream-json lines count as activity, not progress; silent long tools can yield false Quiet",
-                ),
                 Feature::Unattended => Support::Partial(CLAUDE_UNATTENDED),
             };
             assert_eq!(caps.support(feature), expected, "{feature:?}");
@@ -439,7 +433,7 @@ mod tests {
                     "print mode passes --resume <chat id>, not live verified; legacy ACP records need session/load",
                 ),
                 Feature::Heartbeat => Support::Partial(
-                    "stream-json lines count as activity, not progress; silent long tools can yield false Quiet",
+                    "tool in flight from hand-built stream-json shapes; not recorded from a real agent run",
                 ),
                 Feature::Unattended => Support::None,
             };
@@ -462,7 +456,9 @@ mod tests {
                 Feature::Interrupt => Support::Partial(AGY_INTERRUPT),
                 Feature::PermAsk => Support::Partial("protocol-raised requests only"),
                 Feature::Unattended => Support::Partial(AGY_UNATTENDED),
-                Feature::Heartbeat => Support::Partial("ACP traffic only"),
+                Feature::Heartbeat => Support::Partial(
+                    "tool in flight from a recorded ACP fixture through the typed handler; no stub agy process check",
+                ),
             };
             assert_eq!(caps.support(feature), expected, "{feature:?}");
         }
@@ -546,6 +542,16 @@ mod tests {
             Support::Partial("edit, shell, external; saved opencode grants skip the ask")
         );
         assert_eq!(caps.support(Feature::Unattended), Support::None);
+    }
+
+    #[test]
+    fn opencode_heartbeat_names_the_missing_tool_event() {
+        assert_eq!(
+            capabilities(HarnessId::Opencode).support(Feature::Heartbeat),
+            Support::Partial(
+                "per-session SSE activity; one alert per shared-server death; no tool-state event; a silent tool can yield false Quiet"
+            )
+        );
     }
 
     #[test]
