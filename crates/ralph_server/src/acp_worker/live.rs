@@ -24,12 +24,16 @@ pub enum Decision {
     Ask(ClaudePermission),
 }
 
+pub enum TurnUsage {
+    Agy(AgyUsage),
+}
+
 pub enum AcpEvent {
     Update(Value),
     Ask(ClaudePermission, AnswerSender),
     Done {
         stop_reason: StopReason,
-        usage: Option<AgyUsage>,
+        usage: Option<TurnUsage>,
     },
     Failed(String),
 }
@@ -42,6 +46,83 @@ pub struct AcpOpen<'a> {
     pub effort: Option<&'a str>,
     pub launch: AgyLaunchMode,
     pub policy: PermissionPolicy,
+}
+
+pub enum LiveLaunch<'a> {
+    Agy(AcpOpen<'a>),
+}
+
+enum LiveOpening {
+    Agy(Opening),
+}
+
+enum LiveObserver {
+    Agy(agy_settings::Updates),
+}
+
+impl LiveLaunch<'_> {
+    fn prepare(self) -> (std::process::Command, LiveOpening, PermissionPolicy) {
+        match self {
+            Self::Agy(open) => {
+                let process_mode = open.launch.process_permissions();
+                let mut command = agy_settings::command_with_dirs(
+                    AGY_AGENT.command,
+                    process_mode,
+                    &open.add_dirs,
+                );
+                command.current_dir(open.cwd);
+                let opening = Opening {
+                    agent: AGY_AGENT,
+                    launch: Launch::Fresh,
+                    cwd: open.cwd.to_path_buf(),
+                    servers: open.servers,
+                    worker_id: "live".to_string(),
+                    model: open.model.map(str::to_string),
+                    permission_mode: process_mode,
+                    session_mode: open.launch.session_mode(),
+                    effort: open.effort.map(str::to_string),
+                    updates: Arc::new(Mutex::new(None)),
+                    inbox: PathBuf::new(),
+                    scheduled: false,
+                };
+                (command, LiveOpening::Agy(opening), open.policy)
+            }
+        }
+    }
+}
+
+impl LiveOpening {
+    fn observer(&self) -> LiveObserver {
+        match self {
+            Self::Agy(opening) => LiveObserver::Agy(Arc::clone(&opening.updates)),
+        }
+    }
+
+    async fn open(&self, connection: &ConnectionTo<Agent>) -> Result<(SessionId, String), String> {
+        match self {
+            Self::Agy(opening) => match initialize(connection, &opening.agent).await {
+                Ok(Ok(_)) => agy_settings::open(connection, opening)
+                    .await
+                    .map(|(session, selection)| (session, selection.model)),
+                Ok(Err(message)) => Err(message),
+                Err(error) => Err(format!("ACP initialize failed: {error}")),
+            },
+        }
+    }
+
+    fn finished(&self, response: Result<PromptResponse, agent_client_protocol::Error>) -> AcpEvent {
+        match self {
+            Self::Agy(_) => finished(response),
+        }
+    }
+}
+
+impl LiveObserver {
+    fn observe(&self, session: &str, update: &Value) {
+        match self {
+            Self::Agy(updates) => agy_settings::observe(updates, session, update),
+        }
+    }
 }
 
 enum Command {
@@ -125,7 +206,7 @@ fn answer(
             };
             if connection.spawn(waiting).is_err() {
                 events
-                    .send(AcpEvent::Failed("agy connection is closed".to_string()))
+                    .send(AcpEvent::Failed("ACP connection is closed".to_string()))
                     .ok();
             }
         }
@@ -136,6 +217,7 @@ fn answer(
 async fn prompt(
     connection: &ConnectionTo<Agent>,
     session: &SessionId,
+    opening: &LiveOpening,
     text: String,
     commands: &mut queue::UnboundedReceiver<Command>,
 ) -> Option<AcpEvent> {
@@ -146,7 +228,7 @@ async fn prompt(
     futures::pin_mut!(request);
     loop {
         select! {
-            response = request => return Some(finished(response)),
+            response = request => return Some(opening.finished(response)),
             command = commands.next() => match command {
                 Some(Command::Cancel) => {
                     connection.send_notification(CancelNotification::new(session.clone())).ok();
@@ -168,35 +250,35 @@ fn finished(response: Result<PromptResponse, agent_client_protocol::Error>) -> A
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
             ),
-            usage: response.usage.as_ref().map(agy_usage::raw_usage),
+            usage: response
+                .usage
+                .as_ref()
+                .map(agy_usage::raw_usage)
+                .map(TurnUsage::Agy),
         },
-        Err(error) => AcpEvent::Failed(format!("agy prompt failed: {}", error.message)),
+        Err(error) => AcpEvent::Failed(format!("ACP prompt failed: {}", error.message)),
     }
 }
 
 async fn converse(
     connection: &ConnectionTo<Agent>,
-    opening: &Opening,
+    opening: &LiveOpening,
     ready: mpsc::Sender<Result<String, String>>,
     mut commands: queue::UnboundedReceiver<Command>,
     events: &mpsc::Sender<AcpEvent>,
 ) -> Result<(), agent_client_protocol::Error> {
-    let opened = match initialize(connection, &opening.agent).await? {
-        Ok(_) => agy_settings::open(connection, opening).await,
-        Err(message) => Err(message),
-    };
-    let (session, selection) = match opened {
+    let (session, model) = match opening.open(connection).await {
         Ok(opened) => opened,
         Err(message) => {
             ready.send(Err(message)).ok();
             return Ok(());
         }
     };
-    ready.send(Ok(selection.model)).ok();
+    ready.send(Ok(model)).ok();
     while let Some(command) = commands.next().await {
         match command {
             Command::Prompt(text) => {
-                match prompt(connection, &session, text, &mut commands).await {
+                match prompt(connection, &session, opening, text, &mut commands).await {
                     Some(event) => events.send(event).ok(),
                     None => break,
                 };
@@ -218,35 +300,17 @@ async fn converse(
 }
 
 impl AcpLive {
-    pub fn open(open: AcpOpen) -> Result<Self, String> {
-        let process_mode = open.launch.process_permissions();
-        let mut command =
-            agy_settings::command_with_dirs(AGY_AGENT.command, process_mode, &open.add_dirs);
-        command.current_dir(open.cwd);
+    pub fn open(launch: LiveLaunch<'_>) -> Result<Self, String> {
+        let (command, opening, policy) = launch.prepare();
         let (mut child, stdin, stdout, stderr) = spawn_in_shell(command)
-            .map_err(|error| format!("could not start `{} acp`: {error}", AGY_AGENT.command))?;
+            .map_err(|error| format!("could not start ACP process: {error}"))?;
         let log = CappedLog::new(None, "live");
         drain_stderr(stderr, Arc::clone(&log));
         let (events, receiver) = mpsc::channel();
         let (commands, command_rx) = queue::unbounded();
         let (ready, ready_rx) = mpsc::channel();
-        let opening = Opening {
-            agent: AGY_AGENT,
-            launch: Launch::Fresh,
-            cwd: open.cwd.to_path_buf(),
-            servers: open.servers,
-            worker_id: "live".to_string(),
-            model: open.model.map(str::to_string),
-            permission_mode: process_mode,
-            session_mode: open.launch.session_mode(),
-            effort: open.effort.map(str::to_string),
-            updates: Arc::new(Mutex::new(None)),
-            inbox: PathBuf::new(),
-            scheduled: false,
-        };
-        let policy = open.policy;
         thread::spawn(move || {
-            let on_update = Arc::clone(&opening.updates);
+            let observer = opening.observer();
             let update_events = events.clone();
             let request_events = events.clone();
             let converse_events = events.clone();
@@ -264,7 +328,7 @@ impl AcpLive {
                         async move |notification: RawUpdate, _cx| {
                             let session = notification.0["sessionId"].as_str().unwrap_or_default();
                             let update = &notification.0["update"];
-                            agy_settings::observe(&on_update, session, update);
+                            observer.observe(session, update);
                             update_events.send(AcpEvent::Update(update.clone())).ok();
                             Ok(())
                         },
@@ -280,7 +344,7 @@ impl AcpLive {
             );
             if let Err(error) = outcome {
                 events
-                    .send(AcpEvent::Failed(format!("agy connection failed: {error}")))
+                    .send(AcpEvent::Failed(format!("ACP connection failed: {error}")))
                     .ok();
             }
         });
@@ -298,7 +362,7 @@ impl AcpLive {
             Err(_) => {
                 stop_child(&mut child);
                 Err(format!(
-                    "agy did not become ready within {}s",
+                    "ACP process did not become ready within {}s",
                     READY_TIMEOUT.as_secs()
                 ))
             }
@@ -312,7 +376,7 @@ impl AcpLive {
     pub fn prompt(&self, text: &str) -> Result<(), String> {
         self.commands
             .unbounded_send(Command::Prompt(text.to_string()))
-            .map_err(|_| "agy session is closed".to_string())
+            .map_err(|_| "ACP session is closed".to_string())
     }
 
     pub fn next(&self, wait: Duration) -> Option<AcpEvent> {
@@ -356,6 +420,44 @@ mod tests {
 
     fn chat() -> PermissionPolicy {
         PermissionPolicy::Chat(chat_tool_policy(["ralph-chat"]))
+    }
+
+    #[test]
+    fn agy_launch_owns_opening_and_preserves_settings() {
+        let cwd = PathBuf::from("/tmp");
+        let model = String::from("model");
+        let launch = LiveLaunch::Agy(AcpOpen {
+            cwd: &cwd,
+            add_dirs: vec![PathBuf::from("/tmp/addon")],
+            servers: Vec::new(),
+            model: Some(&model),
+            effort: Some("high"),
+            launch: AgyLaunchMode::Interactive(AgyMode::Default),
+            policy: PermissionPolicy::RejectAll,
+        });
+        let (command, opening, policy) = launch.prepare();
+        assert_eq!(command.get_current_dir(), Some(cwd.as_path()));
+        assert!(command.get_args().any(|arg| arg == "/tmp/addon"));
+        let LiveOpening::Agy(opening) = opening;
+        assert_eq!(opening.model.as_deref(), Some("model"));
+        assert_eq!(opening.effort.as_deref(), Some("high"));
+        assert_eq!(policy, PermissionPolicy::RejectAll);
+    }
+
+    #[test]
+    fn agy_completion_routes_stop_and_usage() {
+        let response: PromptResponse = serde_json::from_value(json!({
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 7, "outputTokens": 3, "totalTokens": 10}
+        }))
+        .unwrap();
+        assert!(matches!(
+            finished(Ok(response)),
+            AcpEvent::Done {
+                stop_reason: StopReason::EndTurn,
+                usage: Some(TurnUsage::Agy(_)),
+            }
+        ));
     }
 
     #[test]

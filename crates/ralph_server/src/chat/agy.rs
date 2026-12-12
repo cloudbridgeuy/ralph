@@ -1,4 +1,4 @@
-use crate::acp_worker::live::{AcpLive, AcpOpen, PermissionPolicy};
+use crate::acp_worker::live::{AcpLive, AcpOpen, LiveLaunch, PermissionPolicy};
 use crate::chat::acp::AcpChatSession;
 use crate::chat::backend::{ChatBackend, ChatLaunch, ChatSession, TurnIo};
 use crate::chat::skills::write_agy_addons;
@@ -105,7 +105,7 @@ impl ChatBackend for AgySlot {
             .unwrap_or_else(|_| launch.store_dir.to_path_buf());
         let addons = std::path::absolute(&addons).unwrap_or(addons);
         let add_dirs = agy_add_dirs(&store_dir, &addons, &self.skills);
-        let live = AcpLive::open(AcpOpen {
+        let live = AcpLive::open(LiveLaunch::Agy(AcpOpen {
             cwd: &self.cwd,
             add_dirs,
             servers: self.servers.clone(),
@@ -113,7 +113,7 @@ impl ChatBackend for AgySlot {
             effort: self.effort.as_deref(),
             launch: self.launch_mode,
             policy: PermissionPolicy::Chat(self.policy.clone()),
-        })
+        }))
         .map_err(|message| SubprocessError::SpawnFailed(io::Error::other(message)))?;
         Ok(Box::new(AgySession {
             opening: Some(append_claude_md(

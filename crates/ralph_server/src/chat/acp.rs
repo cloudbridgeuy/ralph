@@ -1,4 +1,4 @@
-use crate::acp_worker::live::{AcpEvent, AcpLive, AnswerSender};
+use crate::acp_worker::live::{AcpEvent, AcpLive, AnswerSender, TurnUsage};
 use crate::chat::backend::ChatSession;
 use crate::subprocess::{
     Display, OutputGate, Pump, SpinnerSubprocessConfig, StreamingSubprocessResult, SubprocessError,
@@ -188,10 +188,10 @@ impl AcpChatSession {
                     );
                 }
                 Some(AcpEvent::Done { stop_reason, usage }) => {
-                    for event in stream.events(&AgyEvent::Done {
-                        stop_reason,
-                        usage: usage.as_ref(),
-                    }) {
+                    let usage = usage.as_ref().map(|usage| match usage {
+                        TurnUsage::Agy(usage) => usage,
+                    });
+                    for event in stream.events(&AgyEvent::Done { stop_reason, usage }) {
                         pump.event(event);
                         pump.flush_prose();
                     }
