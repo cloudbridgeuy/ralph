@@ -71,6 +71,12 @@ pub fn build_tool_invocation_block(
             },
         );
     }
+    if let Some(call) = super::worker_call(invocation) {
+        return OutputBlock::tool_invocation(
+            invocation.name.as_wire_name(),
+            ToolInvocationVariant::Worker { call },
+        );
+    }
     let input = Some(invocation);
     let variant = match &invocation.name {
         ToolName::Builtin(BuiltinTool::Bash) => ToolInvocationVariant::Bash {

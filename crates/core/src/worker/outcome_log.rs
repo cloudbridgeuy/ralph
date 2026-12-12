@@ -3,7 +3,7 @@ use super::ticket::Tracker;
 use super::ReportStatus;
 use crate::workers_view::Diff;
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const WORKERS_LOG_VERSION: u32 = 1;
@@ -14,7 +14,7 @@ pub fn workers_log_path(store: &Path) -> PathBuf {
     store.join(ANALYTICS_DIR).join(WORKERS_LOG_FILE)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WorkPhase {
     Plan,
