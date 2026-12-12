@@ -4,15 +4,17 @@ use crate::chat_status::RunningWorker;
 use crate::schedule_worker::source_matches_worker;
 use crate::stream::ModelName;
 use crate::worker::{ActivityState, HarnessId, WorkerId};
+use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const SEPARATOR: &str = " · ";
 const ELLIPSIS: &str = "…";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HoldProgress {
     pub id: WorkerId,
     pub harness: HarnessId,
+    #[serde(default, deserialize_with = "crate::worker::lenient_model")]
     pub model: Option<ModelName>,
     pub activity: Option<ActivityState>,
     pub rebase: Option<(u32, u32)>,

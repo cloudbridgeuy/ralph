@@ -27,8 +27,7 @@ const COMMAND_LIMIT: Duration = Duration::from_secs(3);
 pub(super) struct HoldPanel {
     color: bool,
     started: Instant,
-    gathered: Option<Receiver<Vec<HoldProgress>>>,
-    _stop: Sender<()>,
+    gathered: Option<Collector>,
     facts: Vec<HoldProgress>,
     shown: Vec<String>,
     bar: String,
@@ -39,18 +38,11 @@ pub(super) struct HoldPanel {
 
 impl HoldPanel {
     pub(super) fn new(enabled: bool, filter: &HoldFilter, color: bool, store_dir: &Path) -> Self {
-        let (stop, stopped) = mpsc::channel();
-        let gathered = enabled.then(|| {
-            let (sender, receiver) = mpsc::channel();
-            let (store_dir, filter) = (store_dir.to_path_buf(), filter.clone());
-            thread::spawn(move || gather_loop(&store_dir, &filter, &sender, &stopped));
-            receiver
-        });
+        let gathered = enabled.then(|| Collector::new(store_dir, filter));
         Self {
             color,
             started: Instant::now(),
             gathered,
-            _stop: stop,
             facts: Vec::new(),
             shown: Vec::new(),
             bar: String::new(),
@@ -62,7 +54,7 @@ impl HoldPanel {
 
     pub(super) fn tick(&mut self) {
         if let Some(gathered) = &self.gathered {
-            if let Some(latest) = gathered.try_iter().last() {
+            if let Some(latest) = gathered.latest() {
                 self.facts = latest;
             }
         }
@@ -108,6 +100,28 @@ impl HoldPanel {
         let frame = redraw(rendered, &self.widths, bar, self.bar_width, size.dimensions);
         let _ = write!(out, "{frame}");
         let _ = out.flush();
+    }
+}
+
+pub(crate) struct Collector {
+    gathered: Receiver<Vec<HoldProgress>>,
+    _stop: Sender<()>,
+}
+
+impl Collector {
+    pub(crate) fn new(store_dir: &Path, filter: &HoldFilter) -> Self {
+        let (stop, stopped) = mpsc::channel();
+        let (sender, gathered) = mpsc::channel();
+        let (store_dir, filter) = (store_dir.to_path_buf(), filter.clone());
+        thread::spawn(move || gather_loop(&store_dir, &filter, &sender, &stopped));
+        Self {
+            gathered,
+            _stop: stop,
+        }
+    }
+
+    pub(crate) fn latest(&self) -> Option<Vec<HoldProgress>> {
+        self.gathered.try_iter().last()
     }
 }
 

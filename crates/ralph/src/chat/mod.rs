@@ -9,7 +9,7 @@ mod diff;
 mod direct;
 mod editor;
 pub(crate) mod hold;
-mod hold_progress;
+pub(crate) mod hold_progress;
 mod inbox;
 mod keys;
 mod nudge;

@@ -107,7 +107,7 @@ pub fn parse_display_model(raw: &str) -> Option<ModelName> {
         .flatten()
 }
 
-fn lenient_model<'de, D: Deserializer<'de>>(
+pub fn lenient_model<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<ModelName>, D::Error> {
     let value = Option::<serde_json::Value>::deserialize(deserializer)?;

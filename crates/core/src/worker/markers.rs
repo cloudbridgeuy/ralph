@@ -2,6 +2,7 @@ use super::{
     Scope, ACTIVITY_DIR, BLOCKED_DIR, GONE_DIR, READY_DIR, REPORTED_DIR, SENT_DIR, UNREPORTED_DIR,
     WAITING_DIR,
 };
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub fn ready_path(store: &Path, id: &str) -> PathBuf {
@@ -108,7 +109,8 @@ impl ExitMark {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ActivityState {
     Running,
     Background,

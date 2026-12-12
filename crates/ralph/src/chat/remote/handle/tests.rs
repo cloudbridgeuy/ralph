@@ -265,6 +265,7 @@ fn a_hold_line_is_never_sent_as_a_message() {
         let (session, server) = pair_session(Duration::from_secs(5));
         *session.attached.borrow_mut() = Some(fix());
         let request = ClientMsg::Hold {
+            progress: false,
             thread: Some(fix()),
             line: line.into(),
         };
@@ -296,6 +297,7 @@ fn a_suggested_hold_starts_by_itself_only_when_serve_asks_for_it() {
     let line = "/hold w1".to_string();
     let auto = ServerMsg::Hold { line: line.clone() };
     let hold = ClientMsg::Hold {
+        progress: false,
         thread: None,
         line: line.clone(),
     };

@@ -48,6 +48,13 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, PartialEq, Eq)]
+pub(super) enum InboxMode {
+    Read,
+    Hold,
+    Progress,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Hello(u32),
     Send {
@@ -57,7 +64,7 @@ pub(super) enum Action {
     Inbox {
         thread: Option<ThreadRef>,
         line: String,
-        holds: bool,
+        mode: InboxMode,
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
@@ -169,12 +176,7 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::Inbox {
-                thread,
-                line,
-                holds,
-            } => {
-                let read = if holds { hold } else { read_inbox };
+            Action::Inbox { thread, line, mode } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                     Ok(key) => {
                         let mut wire = Wire {
@@ -182,8 +184,11 @@ fn converse(
                             reader: &mut reader,
                             writer,
                         };
-                        let (reply, effects) =
-                            slot(host, &key, |key| read(host, key, &line, &mut wire));
+                        let (reply, effects) = slot(host, &key, |key| match mode {
+                            InboxMode::Read => read_inbox(host, key, &line, &mut wire),
+                            InboxMode::Hold => hold(host, key, &line, false, &mut wire),
+                            InboxMode::Progress => hold(host, key, &line, true, &mut wire),
+                        });
                         after = effects;
                         reply
                     }
@@ -798,12 +803,20 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Inbox { thread, line }) => Action::Inbox {
             thread,
             line,
-            holds: false,
+            mode: InboxMode::Read,
         },
-        Ok(ClientMsg::Hold { thread, line }) => Action::Inbox {
+        Ok(ClientMsg::Hold {
             thread,
             line,
-            holds: true,
+            progress,
+        }) => Action::Inbox {
+            thread,
+            line,
+            mode: if progress {
+                InboxMode::Progress
+            } else {
+                InboxMode::Hold
+            },
         },
         Ok(ClientMsg::Watch { thread, request }) => Action::Watch { thread, request },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
