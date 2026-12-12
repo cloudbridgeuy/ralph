@@ -24,6 +24,8 @@ For worker status call `workers`. Never inspect system processes (ps, pgrep) to 
 const PROMPT_WAITING_ALL: &str = "\
 Waiting: when the next step is waiting and nothing waits on the person, suggest `/hold <id>` for a worker (under /hold, its next report starts a turn). For an outside event, propose a watch (for example `gh run watch <id>`, then `/hold watch:wN`); for a set time, use the `schedule` tool. Never say \"check back in N minutes\". When a decision waits on the person (merge, push, Done, cleanup, a worker's question), the suggested reply is that decision, not /hold; the worker's report still lands in the inbox. Otherwise the suggested reply is the /hold command itself. With one pending target, suggest `/hold <id>`; when several are pending and any report matters, suggest a bare `/hold`; when several are pending but some are irrelevant, such as a noisy watch, suggest `/hold <a> <b>` naming only the relevant ones. A suggestion is never approval. Call `help` for these commands.";
 
+const PROMPT_STAGE: &str = "Stage: call `stage_add` for open items across turns: a decision awaiting the person, a question owed to a worker, or a deferred followup. Skip trivial single-turn prompts. Call `stage_done` when settled. Name an open decision's sN or ref in `Next step:`.";
+
 const PROMPT_CONTRACT: &str = "\
 End the reply with a final line `Next step: <the exact words the person can say, on one line>`. Write the reply once; ralph pre-fills that line as the person's next prompt.
 
@@ -122,6 +124,9 @@ pub(super) fn prompt_head(caps: &ChatCapabilities) -> String {
     if let Some(waiting) = waiting.as_deref() {
         parts.push(waiting);
     }
+    if caps.stage {
+        parts.push(PROMPT_STAGE);
+    }
     parts.join("\n\n")
 }
 
@@ -182,6 +187,33 @@ mod tests {
 
     const DEFAULT_FIXTURE: &str = include_str!("../chat_default_prompt.txt");
     const TEXT_FIXTURE: &str = include_str!("../chat_default_prompt_text.txt");
+
+    #[test]
+    fn stage_enabled_includes_stage_guidance() {
+        let caps = ChatCapabilities {
+            stage: true,
+            ..ChatCapabilities::default()
+        };
+        let prompt = turn_system_prompt(&CustomPrompt::default(), ReplyImages::Inline, &caps, &[]);
+        let stage = prompt.split("\n\n").find(|part| part.contains("Stage:"));
+        let stage = stage.expect("stage guidance");
+        assert!(stage.contains("stage_add"), "{stage}");
+        assert!(stage.contains("stage_done"), "{stage}");
+        assert!(stage.contains("Next step:"), "{stage}");
+        assert!(stage.contains("sN") || stage.contains("ref"), "{stage}");
+    }
+
+    #[test]
+    fn stage_disabled_omits_stage_guidance() {
+        let caps = ChatCapabilities {
+            stage: false,
+            ..ChatCapabilities::default()
+        };
+        let prompt = turn_system_prompt(&CustomPrompt::default(), ReplyImages::Inline, &caps, &[]);
+        for marker in ["Stage:", "stage_add", "stage_done"] {
+            assert!(!prompt.contains(marker), "unexpected {marker} in {prompt}");
+        }
+    }
 
     #[test]
     fn default_capabilities_match_existing_prompt_fixtures_byte_for_byte() {
