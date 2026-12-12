@@ -400,7 +400,9 @@ impl Shared {
                 ReadPlan::Stop => None,
             };
             let Some(line) = next else { break };
-            self.heartbeat.touch();
+            let tools =
+                ralph_core::worker::cursor_tool_signals(&line, crate::cursor_owner::now_secs());
+            self.heartbeat.touch_tools(tools);
             self.log.append("stdout", line.as_bytes());
             let event = decode_print_line(&line, &self.run.model);
             self.remember_chat(&event);
