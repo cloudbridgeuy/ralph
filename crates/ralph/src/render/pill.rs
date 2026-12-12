@@ -187,7 +187,7 @@ pub fn pill_prompt_rule() -> String {
     format!(
         "Status pills: the terminal draws [[Word]] or [[Word detail]] as a coloured pill. \
 The text inside the brackets is 1 to {MAX_INNER} characters. Words: {words}. \
-Use pills sparingly, only to flag status. Never put them inside code."
+Use only for brief status flags in plain prose. Never put them inside code."
     )
 }
 

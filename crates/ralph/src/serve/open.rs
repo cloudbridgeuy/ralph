@@ -6,7 +6,7 @@ use super::sink::{inbox_sink, session_events, SocketSink};
 use super::{drive, step, Host};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless;
-use crate::chat::session::load_custom_prompt;
+use crate::chat::session::{load_custom_prompt, PromptOutput};
 use crate::chat::statusbar::model_alias;
 use crate::chat::thread::open::prepare_open;
 use crate::chat::thread::{label_in, thread_dir};
@@ -303,7 +303,7 @@ pub(super) fn open_session(
         .config
         .chat
         .prompt_files(dirs::home_dir().as_deref());
-    let (custom_prompt, warnings) = load_custom_prompt(&files);
+    let (custom_prompt, warnings) = load_custom_prompt(&files, PromptOutput::Serve);
     let (empty, warning) = settings.loaded.config.chat.empty_submit_setting();
     warnings.iter().chain(&warning).for_each(warn);
     let sink = Arc::new(SocketSink::default());
@@ -531,9 +531,28 @@ mod tests {
     use super::*;
     use crate::chat::thread::open::model_args;
     use crate::chat::thread::{claim_closed, ensure, write_meta};
+    use ralph_core::chat::turn_system_prompt;
+    use ralph_core::chat_capabilities::ChatCapabilities;
     use ralph_core::chat_thread::{ThreadId, ThreadMeta, ThreadRef};
     use ralph_core::serve_supervisor::Supervisor;
+    use ralph_server::config::PromptFiles;
     use std::cell::RefCell;
+
+    #[test]
+    fn serve_loaded_prompt_contains_status_rule_without_a_terminal() {
+        let (custom, warnings) = load_custom_prompt(
+            &PromptFiles {
+                emphasis: true,
+                ..PromptFiles::default()
+            },
+            PromptOutput::Serve,
+        );
+        assert!(warnings.is_empty());
+        let prompt =
+            turn_system_prompt(&custom, ReplyImages::Off, &ChatCapabilities::default(), &[]);
+        assert!(prompt.contains("Status pills:"));
+        assert!(prompt.contains("Use only for brief status flags in plain prose."));
+    }
 
     fn side() -> ThreadId {
         ThreadId::parse("side").unwrap()

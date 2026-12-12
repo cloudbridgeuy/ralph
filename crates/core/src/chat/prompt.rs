@@ -34,6 +34,8 @@ Ralph config: when the person asks about ralph's settings or asks to change how 
 const PROMPT_SPEC_UI_HINT: &str = "\
 Spec UI: to render structured cards, tables, metrics, progress bars, or sparklines in a reply, emit a fenced `spec` block; call `help` with topic `spec` first for the closed catalog and schema.";
 
+const PROMPT_PILL_SPEC: &str = "Reserve `spec` for multi-field summaries, never a lone badge. Use `Pill` and tones there. Never repeat card status or embed [[Word]] in JSON (prints literally).";
+
 pub(super) const PROMPT_TAIL: &str = "\
 Forget requests: you have no erase tool. Say so plainly; never summarize the item as resolved.
 
@@ -43,6 +45,7 @@ The chat is logged automatically. Never claim to save, store, or remember anythi
 pub struct CustomPrompt {
     pub behaviour: Option<String>,
     pub appends: Vec<String>,
+    pub pill_rule: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +153,8 @@ pub fn turn_system_prompt(
     ]
     .into_iter()
     .chain(custom.appends.iter().map(|text| text.trim_end()))
+    .chain(custom.pill_rule.as_deref().map(str::trim_end))
+    .chain((caps.spec_ui && custom.pill_rule.is_some()).then_some(PROMPT_PILL_SPEC))
     .filter(|section| !section.is_empty())
     .collect::<Vec<_>>()
     .join("\n\n");
