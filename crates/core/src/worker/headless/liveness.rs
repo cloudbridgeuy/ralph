@@ -1,4 +1,4 @@
-use super::{HeadlessState, Liveness, Phase, Scope, WorkerEvent};
+use super::{HeadlessState, Liveness, Phase, Scope, ToolMark, WorkerEvent};
 use crate::worker::{ActivityMark, ChildState, ExitMark, Notice, NoticeSender, WorkerId};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -43,6 +43,7 @@ impl ExitView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AlertKind {
     Quiet,
+    ToolRunning,
     Dead { scope: Scope, reason: String },
 }
 
@@ -167,10 +168,7 @@ pub fn liveness(
         };
         return (next, None);
     }
-    let alert = (!state.alerted).then(|| Alert {
-        kind: AlertKind::Quiet,
-        text: format!("quiet {quiet_for} s; may be stuck on a prompt"),
-    });
+    let alert = (!state.alerted).then(|| quiet_alert(state.tool.as_deref(), now, quiet_for));
     let next = HeadlessState {
         liveness: Liveness::Quiet {
             since: state.last_activity,
@@ -179,6 +177,24 @@ pub fn liveness(
         ..state.clone()
     };
     (next, alert)
+}
+
+fn quiet_alert(tool: Option<&ToolMark>, now: u64, quiet_for: u64) -> Alert {
+    let Some(tool) = tool else {
+        return Alert {
+            kind: AlertKind::Quiet,
+            text: format!("quiet {quiet_for} s; may be stuck on a prompt"),
+        };
+    };
+    let running = now.saturating_sub(tool.since);
+    let more = match tool.others {
+        0 => String::new(),
+        others => format!(", {others} more"),
+    };
+    Alert {
+        kind: AlertKind::ToolRunning,
+        text: format!("tool {} running {running} s{more}", tool.label()),
+    }
 }
 
 pub fn restore_notice(state: HeadlessState, notice: Notice) -> HeadlessState {
@@ -281,6 +297,72 @@ mod tests {
             Some("quiet 300 s; may be stuck on a prompt")
         );
         assert_eq!(liveness(&quiet, 500, 300).1, None);
+    }
+
+    fn running_with_tool(last_activity: u64, others: usize) -> HeadlessState {
+        HeadlessState {
+            tool: Some(Box::new(ToolMark {
+                since: 90,
+                others,
+                name: crate::stream::ToolName::parse_wire("Bash"),
+            })),
+            ..state(Phase::Running, last_activity)
+        }
+    }
+
+    #[test]
+    fn quiet_with_open_tool_names_the_tool() {
+        let (quiet, alert) = liveness(&running_with_tool(100, 1), 400, 300);
+        assert_eq!(quiet.liveness, Liveness::Quiet { since: 100 });
+        assert_eq!(
+            alert,
+            Some(Alert {
+                kind: AlertKind::ToolRunning,
+                text: "tool Bash running 310 s, 1 more".into(),
+            })
+        );
+        let (_, single) = liveness(&running_with_tool(100, 0), 400, 300);
+        assert_eq!(
+            single.map(|alert| alert.text).as_deref(),
+            Some("tool Bash running 310 s")
+        );
+    }
+
+    #[test]
+    fn tool_alert_posts_once_per_episode() {
+        let (quiet, alert) = liveness(&running_with_tool(100, 0), 400, 300);
+        assert_eq!(alert.map(|alert| alert.kind), Some(AlertKind::ToolRunning));
+        assert_eq!(liveness(&quiet, 900, 300).1, None);
+    }
+
+    #[test]
+    fn quiet_after_a_tool_ends_alerts_again() {
+        let (quiet, alert) = liveness(&running_with_tool(100, 0), 400, 300);
+        assert_eq!(alert.map(|alert| alert.kind), Some(AlertKind::ToolRunning));
+        let ended = HeadlessState {
+            tool: None,
+            ..feed(&quiet, WorkerEvent::Activity { at: 450 })
+        };
+        assert!(!ended.alerted);
+        let (_, again) = liveness(&ended, 800, 300);
+        assert_eq!(
+            again,
+            Some(Alert {
+                kind: AlertKind::Quiet,
+                text: "quiet 350 s; may be stuck on a prompt".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn stale_tool_mark_ignored_when_idle() {
+        for phase in [Phase::Idle, Phase::Blocked] {
+            let stale = HeadlessState {
+                phase,
+                ..running_with_tool(100, 0)
+            };
+            assert_eq!(liveness(&stale, 10_000, 300).1, None);
+        }
     }
 
     #[test]

@@ -255,6 +255,7 @@ pub struct HeadlessState {
     pub last_activity: u64,
     pub liveness: Liveness,
     pub alerted: bool,
+    pub tool: Option<Box<ToolMark>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
