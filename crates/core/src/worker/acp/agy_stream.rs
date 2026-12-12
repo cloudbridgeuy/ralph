@@ -8,6 +8,8 @@ use crate::worker::{agy_turn_usage, AgyUsage};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+mod fx_mcp;
+
 pub enum AgyEvent<'a> {
     Update(&'a Value),
     Done {
@@ -241,6 +243,7 @@ impl AcpToolOutput {
 struct ToolPayload {
     output: Option<AcpToolOutput>,
     is_error: bool,
+    fx_mcp: Option<ToolName>,
 }
 
 impl ToolPayload {
@@ -248,17 +251,19 @@ impl ToolPayload {
         Self {
             output: AcpToolOutput::parse(update),
             is_error: update["rawOutput"]["isError"].as_bool() == Some(true),
+            fx_mcp: fx_mcp::identity(update),
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.output.is_none() && !self.is_error
+        self.output.is_none() && !self.is_error && self.fx_mcp.is_none()
     }
 
     fn merge(self, newer: Self) -> Self {
         Self {
             output: newer.output.or(self.output),
             is_error: self.is_error || newer.is_error,
+            fx_mcp: newer.fx_mcp.or(self.fx_mcp),
         }
     }
 }
@@ -287,6 +292,7 @@ impl ParsedToolUpdate {
             Some(prior) => prior.merge(self.payload),
             None => self.payload,
         };
+        let payload = fx_mcp::unwrap_payload(payload);
         let outcome = to_stream_outcome(status, payload.is_error);
         let output = payload
             .output
