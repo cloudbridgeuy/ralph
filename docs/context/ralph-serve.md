@@ -2,6 +2,8 @@
 
 Spec: [docs/contributing/ralph-serve.md](../contributing/ralph-serve.md).
 
+A connected `/web` runs in the client. It requests the attached path with `Store`, validates its root and keeps the view across same-root switches and reconnects. The token does not enter socket frames. This requires no change to the serve protocol or server.
+
 ## Socket
 
 - Path: `<home>/.ralph/run/serve-<key12>/serve.sock` (`<home>` from `getpwuid_r(geteuid())`, no environment variables), where `<key12>` is the first 12 hex characters of the SHA-256 of the canonical store path (`StoreKey`).

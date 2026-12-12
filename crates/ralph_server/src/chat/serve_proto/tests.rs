@@ -8,6 +8,43 @@ use ralph_core::worker::ReportKind;
 use ralph_core::workers_view::RowState;
 use serde_json::json;
 
+#[test]
+fn hold_snapshot_round_trips() {
+    let frame = ServerMsg::HoldProgress {
+        workers: vec![ralph_core::chat_hold_progress::HoldProgress {
+            id: WorkerId::parse("W1").unwrap(),
+            harness: ralph_core::worker::HarnessId::Codex,
+            model: ralph_core::worker::parse_display_model("openai/gpt-6"),
+            activity: Some(ralph_core::worker::ActivityState::Running),
+            rebase: Some((1, 2)),
+            commits: Some(3),
+        }],
+    };
+    let raw = encode_frame(9, &frame);
+    let decoded = decode_frame::<ServerMsg>(&raw).unwrap();
+    assert_eq!(
+        serde_json::to_value(decoded.body).unwrap(),
+        serde_json::to_value(&frame).unwrap()
+    );
+    let old = r#"{"v":12,"id":1,"body":{"type":"hold","thread":null,"line":"/hold"}}"#;
+    assert!(matches!(
+        decode_frame::<ClientMsg>(old).unwrap().body,
+        ClientMsg::Hold {
+            progress: false,
+            ..
+        }
+    ));
+    let mut value = serde_json::to_value(&frame).unwrap();
+    value["workers"][0]["model"] = json!("bad\nmodel");
+    let decoded: ServerMsg = serde_json::from_value(value.clone()).unwrap();
+    let ServerMsg::HoldProgress { workers } = decoded else {
+        panic!()
+    };
+    assert_eq!(workers[0].model, None);
+    value["workers"][0]["id"] = json!("bad/id");
+    assert!(serde_json::from_value::<ServerMsg>(value).is_err());
+}
+
 fn bash_result(content: String) -> OutputBlock {
     OutputBlock::tool_result(
         "Bash",
@@ -367,6 +404,7 @@ fn client_messages() -> Vec<ClientMsg> {
         ClientMsg::Hold {
             thread: None,
             line: "/hold w1".into(),
+            progress: false,
         },
         ClientMsg::Shutdown,
         ClientMsg::Standing,

@@ -12,6 +12,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Help,
+    Web,
     Inbox,
     Watch,
     Schedule,
@@ -34,8 +35,9 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 20] = [
+    pub const ALL: [Command; 21] = [
         Command::Help,
+        Command::Web,
         Command::Inbox,
         Command::Watch,
         Command::Schedule,
@@ -60,6 +62,7 @@ impl Command {
     pub fn name(self) -> &'static str {
         match self {
             Command::Help => "/help",
+            Command::Web => "/web",
             Command::Inbox => "/inbox",
             Command::Watch => "/watch",
             Command::Schedule => "/schedule",
@@ -91,6 +94,7 @@ impl Command {
     fn usage(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Command::Help => &[("/help", "print this help; starts no turn")],
+            Command::Web => &[("/web", WEB_HELP)],
             Command::Inbox => &[
                 (
                     "/inbox",
@@ -811,10 +815,12 @@ fn topic_list() -> String {
     Command::ALL.map(topic_name).join(", ")
 }
 
+pub const WEB_HELP: &str = "/web prints a login link for the root store on 127.0.0.1. /web --tailscale adds Tailscale. /web --lan lists private IPv4 addresses without binding. /web --lan <IP> adds that IP; --tailscale can be combined. /web stop stops the view. LAN HTTP is plaintext and exposes the token, cookie and store data. The view survives thread switches until /web stop, root store change or client exit. No browser opens.";
+
 pub fn help_tool() -> Value {
     json!({
         "name": "help",
-        "description": format!("ralph chat's own /help: its commands, cells, keys and status bar legend. Call it when the user asks how ralph itself works, then answer from its text. Without topic it returns the full help; topic returns one command's section: {}. Topic `config` explains ralph's settings file (path, precedence, sections); `config <section>` returns one section such as `config chat`. Topic `images` explains how a reply shows an image. Topic `spec` explains the closed catalog and schema for fenced `spec` blocks. Topics `keys`, `cells` and `status` return the key tables, the cell shorthands and the status bar legend.", topic_list()),
+        "description": format!("ralph chat's own /help: its commands, cells, keys and status bar legend. Call it when the user asks how ralph itself works, then answer from its text. Without topic it returns the full help; topic returns one command's section: {}. Topic `config` explains ralph's settings file (path, precedence, sections); `config <section>` returns one section such as `config chat`. Topic `images` explains how a reply shows an image. Topic `spec` explains the closed catalog and schema for fenced `spec` blocks. Topics `keys`, `cells` and `status` return the key tables, the cell shorthands and the status bar legend. {}", topic_list(), WEB_HELP),
         "inputSchema": {
             "type": "object",
             "properties": {

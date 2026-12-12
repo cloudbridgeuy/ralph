@@ -2,7 +2,10 @@ use super::{
     Scope, ACTIVITY_DIR, BLOCKED_DIR, GONE_DIR, READY_DIR, REPORTED_DIR, SENT_DIR, UNREPORTED_DIR,
     WAITING_DIR,
 };
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+const TOOL_DIR: &str = "tool";
 
 pub fn ready_path(store: &Path, id: &str) -> PathBuf {
     store.join(READY_DIR).join(id)
@@ -34,6 +37,10 @@ pub fn activity_path(store: &Path, id: &str) -> PathBuf {
 
 pub fn gone_path(store: &Path, id: &str) -> PathBuf {
     store.join(GONE_DIR).join(id)
+}
+
+pub fn tool_path(store: &Path, id: &str) -> PathBuf {
+    store.join(TOOL_DIR).join(id)
 }
 
 const SERVER_GONE_PREFIX: &str = "scope server ";
@@ -108,7 +115,8 @@ impl ExitMark {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ActivityState {
     Running,
     Background,
@@ -175,6 +183,7 @@ pub struct WorkerMarkers {
     pub sent: PathBuf,
     pub activity: PathBuf,
     pub gone: PathBuf,
+    pub tool: PathBuf,
 }
 
 impl WorkerMarkers {
@@ -188,11 +197,12 @@ impl WorkerMarkers {
             sent: sent_path(store, id),
             activity: activity_path(store, id),
             gone: gone_path(store, id),
+            tool: tool_path(store, id),
         }
     }
 }
 
-pub fn marker_paths(store: &Path, id: &str) -> [PathBuf; 8] {
+pub fn marker_paths(store: &Path, id: &str) -> [PathBuf; 9] {
     let WorkerMarkers {
         ready,
         reported,
@@ -202,9 +212,10 @@ pub fn marker_paths(store: &Path, id: &str) -> [PathBuf; 8] {
         sent,
         activity,
         gone,
+        tool,
     } = WorkerMarkers::new(store, id);
     [
-        ready, reported, blocked, waiting, unreported, sent, activity, gone,
+        ready, reported, blocked, waiting, unreported, sent, activity, gone, tool,
     ]
 }
 
@@ -246,6 +257,7 @@ mod tests {
                 PathBuf::from("/s/sent/A"),
                 PathBuf::from("/s/activity/A"),
                 PathBuf::from("/s/gone/A"),
+                PathBuf::from("/s/tool/A"),
             ]
         );
     }

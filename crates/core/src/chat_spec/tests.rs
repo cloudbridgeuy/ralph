@@ -377,3 +377,12 @@ fn tab_after_help_offers_the_topics() {
         assert!(found.iter().any(|text| text == topic), "{topic}: {found:?}");
     }
 }
+
+#[test]
+fn web_help_and_completion_agree() {
+    let found = texts(spec_completions("/web ", 5, &CompletionFacts::default()));
+    for word in ["--tailscale", "--lan", "stop"] {
+        assert!(found.contains(&word.to_string()), "missing {word}");
+    }
+    assert!(crate::chat_help::help_topic(Some("web")).is_ok());
+}

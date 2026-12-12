@@ -116,22 +116,40 @@ fn main() -> ExitCode {
     }
 }
 
-fn execute_chat(args: ChatArgs) -> Result<(), Box<dyn std::error::Error>> {
-    let store = args.store.clone();
-    let closes = chat::thread::close::closes_on_exit(args.command.as_ref());
-    let (exit, thread) = chat::run(args)?;
-    if closes {
-        chat::thread::close::record_exit(store, thread.as_ref(), &exit);
+fn execute_chat(mut args: ChatArgs) -> Result<(), Box<dyn std::error::Error>> {
+    if args.connect.is_none() && args.command.is_none() {
+        warn_if_err(signal::init(), "Failed to initialize signal handler");
     }
-    match exit {
-        chat::ChatExit::Quit | chat::ChatExit::Closed => Ok(()),
-        chat::ChatExit::Switch(target, opts) => {
+    let mut web = web::chat::Web::default();
+    loop {
+        let store = args.store.clone();
+        let closes = chat::thread::close::closes_on_exit(args.command.as_ref());
+        let (exit, thread) = chat::run(args, &mut web)?;
+        if closes {
+            chat::thread::close::record_exit(store, thread.as_ref(), &exit);
+        }
+        let (target, opts) = match exit {
+            chat::ChatExit::Quit | chat::ChatExit::Closed => return Ok(()),
+            chat::ChatExit::ClosedToMain(opts) => {
+                (ralph_core::chat_switch::SwitchTarget::Main, opts)
+            }
+            chat::ChatExit::Switch(target, opts) => (target, opts),
+        };
+        let argv = ralph_core::chat_switch::switch_argv(&opts, &target);
+        if web.active() {
+            let cli = Cli::try_parse_from(
+                std::iter::once(std::ffi::OsString::from("ralph")).chain(argv),
+            )?;
+            let Some(Commands::Chat(next)) = cli.command else {
+                return Err("invalid chat switch".into());
+            };
+            args = next;
+        } else {
             use std::os::unix::process::CommandExt;
-            let exe = std::env::current_exe()?;
-            let failed = std::process::Command::new(exe)
-                .args(ralph_core::chat_switch::switch_argv(&opts, &target))
+            let failed = std::process::Command::new(std::env::current_exe()?)
+                .args(argv)
                 .exec();
-            Err(format!("could not start the new chat: {failed}").into())
+            return Err(format!("could not start the new chat: {failed}").into());
         }
     }
 }

@@ -1,10 +1,16 @@
 use crate::chat::bounded::stdout_within;
+use crate::chat::prompt::HoldSize;
+use crate::frame::display_width;
 use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_hold_progress::{
-    hold_state, lines, rebase_progress, redraw, HoldProgress, HoldState,
+    hold_state, lines, rebase_progress, redraw, HoldProgress, HoldState, Layout,
 };
 use ralph_core::chat_status::{parsed_workers, RunningWorker};
-use ralph_core::worker::{activity_path, branch_name, worktree_for_branch, ActivityMark};
+use ralph_core::stream::ModelName;
+use ralph_core::worker::{
+    activity_path, branch_name, decode_spawn_record, parse_display_model, spawn_record_path,
+    worktree_for_branch, ActivityMark, HandoffFiles, HarnessId, OpencodeRecord, SessionRecord,
+};
 use ralph_server::config::AppConfig;
 use ralph_server::snapshot::{base_with, ORIGIN_HEAD_ARGS};
 use ralph_server::tool_path::tool_command;
@@ -21,81 +27,114 @@ const COMMAND_LIMIT: Duration = Duration::from_secs(3);
 pub(super) struct HoldPanel {
     color: bool,
     started: Instant,
-    gathered: Option<Receiver<Vec<HoldProgress>>>,
-    _stop: Sender<()>,
+    gathered: Option<Collector>,
     facts: Vec<HoldProgress>,
     shown: Vec<String>,
     bar: String,
-    pub(super) painted: usize,
+    painted: Option<HoldSize>,
+    widths: Vec<usize>,
+    bar_width: usize,
 }
 
 impl HoldPanel {
     pub(super) fn new(enabled: bool, filter: &HoldFilter, color: bool, store_dir: &Path) -> Self {
-        let (stop, stopped) = mpsc::channel();
-        let gathered = enabled.then(|| {
-            let (sender, receiver) = mpsc::channel();
-            let (store_dir, filter) = (store_dir.to_path_buf(), filter.clone());
-            thread::spawn(move || gather_loop(&store_dir, &filter, &sender, &stopped));
-            receiver
-        });
+        let mut panel = Self::remote(color);
+        panel.gathered = enabled.then(|| Collector::new(store_dir, filter));
+        panel
+    }
+
+    pub(super) fn remote(color: bool) -> Self {
         Self {
             color,
             started: Instant::now(),
-            gathered,
-            _stop: stop,
+            gathered: None,
             facts: Vec::new(),
             shown: Vec::new(),
             bar: String::new(),
-            painted: 0,
+            painted: None,
+            widths: Vec::new(),
+            bar_width: 0,
         }
     }
 
     pub(super) fn tick(&mut self) {
         if let Some(gathered) = &self.gathered {
-            if let Some(latest) = gathered.try_iter().last() {
+            if let Some(latest) = gathered.latest() {
                 self.facts = latest;
             }
         }
     }
 
-    fn rendered(&self, width: usize) -> Vec<String> {
-        let elapsed_secs = self.started.elapsed().as_secs();
-        let facts: Vec<HoldProgress> = self
-            .facts
-            .iter()
-            .map(|fact| HoldProgress {
-                elapsed_secs,
-                ..fact.clone()
-            })
-            .collect();
-        lines(&facts, width, self.color)
+    pub(super) fn set_facts(&mut self, facts: Vec<HoldProgress>) {
+        self.facts = facts;
     }
 
-    pub(super) fn stale(&self, width: usize) -> bool {
-        self.rendered(width) != self.shown
+    pub(super) fn has_facts(&self) -> bool {
+        !self.facts.is_empty()
     }
 
-    pub(super) fn paint(&mut self, bar: &str, width: usize, terminal: usize, out: &mut dyn Write) {
-        let rendered = self.rendered(width);
-        self.write(&rendered, bar, terminal, out);
+    fn rendered(&self, size: HoldSize) -> Vec<String> {
+        lines(
+            &self.facts,
+            self.started.elapsed().as_secs(),
+            Layout {
+                width: size.width,
+                slots: size.dimensions.slots(),
+                color: self.color,
+            },
+        )
+    }
+
+    pub(super) fn stale(&self, size: HoldSize) -> bool {
+        self.painted != Some(size) || self.rendered(size) != self.shown
+    }
+
+    pub(super) fn paint(&mut self, bar: &str, size: HoldSize, out: &mut dyn Write) {
+        let rendered = self.rendered(size);
+        self.write(&rendered, bar, size, out);
+        self.widths = rendered.iter().map(|line| display_width(line)).collect();
+        self.bar_width = display_width(bar.trim_end_matches('\n'));
         self.shown = rendered;
         self.bar = bar.to_string();
-        self.painted = width;
+        self.painted = Some(size);
     }
 
-    pub(super) fn clear(&mut self, terminal: usize, out: &mut dyn Write) {
+    pub(super) fn clear(&mut self, size: HoldSize, out: &mut dyn Write) {
         if self.shown.is_empty() {
             return;
         }
-        let bar = self.bar.clone();
-        self.write(&[], &bar, terminal, out);
+        self.write(&[], &self.bar, size, out);
         self.shown.clear();
+        self.widths.clear();
+        self.painted = Some(size);
     }
 
-    fn write(&self, rendered: &[String], bar: &str, terminal: usize, out: &mut dyn Write) {
-        let frame = redraw(rendered, self.shown.len(), bar, self.painted, terminal);
+    fn write(&self, rendered: &[String], bar: &str, size: HoldSize, out: &mut dyn Write) {
+        let frame = redraw(rendered, &self.widths, bar, self.bar_width, size.dimensions);
         let _ = write!(out, "{frame}");
         let _ = out.flush();
+    }
+}
+
+pub(crate) struct Collector {
+    gathered: Receiver<Vec<HoldProgress>>,
+    _stop: Sender<()>,
+}
+
+impl Collector {
+    pub(crate) fn new(store_dir: &Path, filter: &HoldFilter) -> Self {
+        let (stop, stopped) = mpsc::channel();
+        let (sender, gathered) = mpsc::channel();
+        let (store_dir, filter) = (store_dir.to_path_buf(), filter.clone());
+        thread::spawn(move || gather_loop(&store_dir, &filter, &sender, &stopped));
+        Self {
+            gathered,
+            _stop: stop,
+        }
+    }
+
+    pub(crate) fn latest(&self) -> Option<Vec<HoldProgress>> {
+        self.gathered.try_iter().last()
     }
 }
 
@@ -156,8 +195,9 @@ fn progress_of(
     base: &str,
 ) -> HoldProgress {
     HoldProgress {
-        id: worker.id.to_string(),
-        elapsed_secs: 0,
+        id: worker.id.clone(),
+        harness: worker.kind,
+        model: model_of(store_dir, worker),
         activity: std::fs::read_to_string(activity_path(store_dir, worker.id.as_str()))
             .ok()
             .and_then(|text| ActivityMark::parse(&text))
@@ -165,6 +205,33 @@ fn progress_of(
         rebase: tree.and_then(rebase_of),
         commits: tree.and_then(|tree| commits_since(tree, base)),
     }
+}
+
+fn model_of(store_dir: &Path, worker: &RunningWorker) -> Option<ModelName> {
+    let id = worker.id.as_str();
+    let files = match worker.kind {
+        HarnessId::Agy => HandoffFiles::agy(store_dir, id),
+        HarnessId::Cursor => HandoffFiles::cursor(store_dir, id),
+        HarnessId::Codex => HandoffFiles::codex(store_dir, id),
+        HarnessId::Claude => HandoffFiles::claude(store_dir, id),
+        HarnessId::Opencode => HandoffFiles::opencode(store_dir, id),
+    };
+    let session = std::fs::read_to_string(files.session)
+        .ok()
+        .and_then(|text| {
+            let model = match worker.kind {
+                HarnessId::Opencode => OpencodeRecord::parse(&text).map(|record| record.model),
+                _ => SessionRecord::parse(&text).and_then(|record| record.model),
+            };
+            model.as_deref().and_then(parse_display_model)
+        });
+    session.or_else(|| {
+        let raw = std::fs::read_to_string(spawn_record_path(store_dir, id)).ok()?;
+        let record = decode_spawn_record(&raw)?;
+        (record.harness == Some(worker.kind))
+            .then_some(record.model)
+            .flatten()
+    })
 }
 
 fn rebase_of(tree: &Path) -> Option<(u32, u32)> {
@@ -196,26 +263,111 @@ mod tests {
     use super::*;
 
     #[test]
-    fn paint_then_clear_write_the_redraw_frames_at_the_given_terminal_width() {
+    fn remote_snapshots_resize_clear_and_repaint_after_push() {
+        let mut panel = HoldPanel::remote(false);
+        let fact = HoldProgress {
+            id: ralph_core::worker::WorkerId::parse("W1").unwrap(),
+            harness: HarnessId::Codex,
+            model: parse_display_model("gpt-6"),
+            activity: None,
+            rebase: None,
+            commits: None,
+        };
+        let size = |height| HoldSize {
+            width: 80,
+            dimensions: ralph_core::chat_hold_progress::Dimensions {
+                columns: 80,
+                height: std::num::NonZeroU16::new(height),
+            },
+        };
+        let mut output = Vec::new();
+        panel.set_facts(vec![fact; 5]);
+        panel.paint("", size(6), &mut output);
+        assert_eq!(panel.shown.len(), 5);
+        assert!(panel.stale(size(5)));
+        panel.paint("", size(5), &mut output);
+        assert_eq!(panel.shown.last().unwrap(), "+2 more");
+        panel.clear(size(5), &mut output);
+        assert!(panel.stale(size(5)));
+        panel.paint("", size(5), &mut output);
+        panel.set_facts(Vec::new());
+        panel.clear(size(5), &mut output);
+        assert!(!panel.has_facts());
+        assert!(panel.shown.is_empty());
+    }
+
+    #[test]
+    fn model_prefers_valid_session_then_matching_spawn() {
         let dir = tempfile::tempdir().unwrap();
-        let mut panel = HoldPanel::new(false, &HoldFilter::Any, false, dir.path());
+        let store = dir.path();
+        let id = ralph_core::worker::WorkerId::parse("A").unwrap();
+        for (kind, files) in [
+            (
+                HarnessId::Agy,
+                HandoffFiles::agy as fn(&Path, &str) -> HandoffFiles,
+            ),
+            (HarnessId::Cursor, HandoffFiles::cursor),
+            (HarnessId::Codex, HandoffFiles::codex),
+            (HarnessId::Claude, HandoffFiles::claude),
+            (HarnessId::Opencode, HandoffFiles::opencode),
+        ] {
+            let worker = RunningWorker::headless(id.clone(), kind);
+            let session = files(store, "A").session;
+            let spawn = spawn_record_path(store, "A");
+            std::fs::create_dir_all(session.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(spawn.parent().unwrap()).unwrap();
+            std::fs::write(
+                &spawn,
+                format!(r#"{{"harness":"{}","model":"launch"}}"#, kind.as_str()),
+            )
+            .unwrap();
+            assert_eq!(model_of(store, &worker).unwrap().as_str(), "launch");
+            std::fs::write(
+                &session,
+                r#"{"session_id":"s","cwd":"/w","inbox":"/i","model":"session"}"#,
+            )
+            .unwrap();
+            assert_eq!(model_of(store, &worker).unwrap().as_str(), "session");
+            std::fs::write(
+                &session,
+                r#"{"session_id":"s","cwd":"/w","inbox":"/i","model":"bad\nname"}"#,
+            )
+            .unwrap();
+            assert_eq!(model_of(store, &worker).unwrap().as_str(), "launch");
+            std::fs::write(&spawn, r#"{"harness":"future","model":"launch"}"#).unwrap();
+            assert_eq!(model_of(store, &worker), None);
+        }
+    }
+
+    #[test]
+    fn resize_and_clear_use_saved_display_widths() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut panel = HoldPanel::new(false, &HoldFilter::Any, true, dir.path());
         panel.facts = vec![HoldProgress {
-            id: "w1".to_string(),
-            elapsed_secs: 0,
+            id: ralph_core::worker::WorkerId::parse("w1").unwrap(),
+            harness: HarnessId::Codex,
+            model: None,
             activity: None,
             rebase: None,
             commits: Some(2),
         }];
+        let size = |columns, height| HoldSize {
+            width: columns,
+            dimensions: ralph_core::chat_hold_progress::Dimensions {
+                columns,
+                height: std::num::NonZeroU16::new(height),
+            },
+        };
         let mut out = Vec::new();
-        panel.paint("bar", 60, 80, &mut out);
-        let shown = panel.shown.clone();
-        assert!(!shown.is_empty());
-        panel.clear(80, &mut out);
-        let painted = redraw(&shown, 0, "bar", 0, 80);
-        let cleared = redraw(&[], shown.len(), "bar", 60, 80);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            format!("{painted}{cleared}")
-        );
+        panel.paint("bar", size(60, 5), &mut out);
+        assert_eq!(panel.widths, vec![display_width(&panel.shown[0])]);
+        assert!(panel.stale(size(60, 4)));
+        panel.paint("bar", size(10, 3), &mut out);
+        panel.clear(size(10, 3), &mut out);
+        assert!(panel.shown.is_empty());
+        assert!(panel.widths.is_empty());
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .ends_with("\x1b[1A\r\x1b[Jbar"));
     }
 }

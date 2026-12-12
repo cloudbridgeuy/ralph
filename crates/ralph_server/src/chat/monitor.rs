@@ -27,9 +27,9 @@ use ralph_core::program_status::{self, report_for, Phase};
 use ralph_core::schedule_resume::LostTurn;
 use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
-    marker_state, posted_step, rearm, reduce, restore_notice, sent_path, waiting_path, AlertPost,
-    ChildState, ExitMark, ExitView, HarnessId, MarkWrite, Notice, NoticeSender, ObservedAlert,
-    Report, ReportKind, SessionId, WorkerId, READY_DIR,
+    marker_state, posted_step, rearm, reduce, restore_notice, sent_path, tool_path, waiting_path,
+    AlertPost, ChildState, ExitMark, ExitView, HarnessId, MarkWrite, Notice, NoticeSender,
+    ObservedAlert, Report, ReportKind, SessionId, ToolMark, WorkerId, READY_DIR,
 };
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, NUDGE_TEXT,
@@ -269,6 +269,11 @@ impl Monitor {
         if let Some(mark) = &mark {
             current = restore_notice(current, mark.notice);
         }
+        current.tool = std::fs::read_to_string(tool_path(&self.store_dir, id))
+            .ok()
+            .as_deref()
+            .and_then(ToolMark::parse)
+            .map(Box::new);
         let (next, alert) = liveness(&current, now_secs(), self.worker_quiet_secs);
         if gone_acknowledged(&next) {
             std::fs::remove_file(gone_path(&self.store_dir, id)).ok();

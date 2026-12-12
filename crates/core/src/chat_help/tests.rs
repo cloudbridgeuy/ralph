@@ -91,6 +91,7 @@ fn lists_hold_every_variant() {
         Command::ALL,
         Command {
             Help,
+            Web,
             Inbox,
             Watch,
             Schedule,
@@ -626,6 +627,7 @@ fn listed<K: Keyword>() -> Vec<&'static str> {
 
 fn keywords(command: Command) -> Vec<&'static str> {
     match command {
+        Command::Web => vec!["--tailscale", "--lan", "stop"],
         Command::Inbox => listed::<InboxSub>(),
         Command::Watch => [listed::<WatchSub>(), listed::<WatchFlag>()].concat(),
         Command::Schedule => listed::<ScheduleSub>(),
@@ -853,5 +855,65 @@ fn agy_chat_help_resolves_chat_agy_and_lists_unique_sections() {
     assert!(fx.starts_with("### `[chat.fx]`"), "{fx}");
     for value in "provider google model gemini-4-hydrogen effort low".split_whitespace() {
         assert!(fx.contains(value), "{value}: {fx}");
+    }
+}
+
+#[test]
+fn web_mcp_help_explains_access_and_risk() {
+    for text in [
+        help_tool()["description"].as_str().unwrap().to_string(),
+        help_topic(None).unwrap(),
+        help_topic(Some("web")).unwrap_or_default(),
+    ] {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for term in [
+            "/web",
+            "/web --tailscale",
+            "/web --lan",
+            "/web --lan <IP>",
+            "/web stop",
+            "HTTP",
+            "token",
+            "cookie",
+            "store",
+            "client",
+            "browser",
+        ] {
+            assert!(text.contains(term), "missing {term}");
+        }
+    }
+}
+
+#[test]
+fn web_guide_covers_access_and_lifetime() {
+    let guide = include_str!("../../../../docs/guide/ralph-web.md");
+    let generated = include_str!("../../../../docs/slash-commands.md");
+    let terminal = local_help(
+        Some(&Topic::Section(Section::Command(Command::Web))),
+        2000,
+        Path::new("/store"),
+        Path::new("/config"),
+    );
+    assert!(guide.contains("survives same-root thread switches and closes"));
+    assert!(guide.contains("client exit stops it"));
+    for text in [generated, &terminal] {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(text.contains(
+            "survives thread switches until /web stop, root store change or client exit"
+        ));
+    }
+    for text in [guide, generated, &terminal] {
+        let text = text.replace("&lt;", "<").replace("&gt;", ">");
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for term in [
+            "/web --tailscale",
+            "/web --lan <IP>",
+            "/web stop",
+            "plaintext",
+            "thread",
+            "client",
+        ] {
+            assert!(text.contains(term), "missing {term}");
+        }
     }
 }

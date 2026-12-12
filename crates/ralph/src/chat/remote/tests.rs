@@ -473,6 +473,7 @@ pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
         lost: Cell::default(),
         turns: Cell::new(0),
         attached: RefCell::new(None),
+        web: RefCell::default(),
         sink: Box::new(NoopSink),
         stdout_is_tty: false,
         alert: AlertConfig {

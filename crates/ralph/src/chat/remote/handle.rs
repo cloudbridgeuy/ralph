@@ -14,7 +14,7 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_runs::{malformed, not_served, runs, Runs};
-use ralph_core::chat_status::{route_input, EmptySubmit, Route};
+use ralph_core::chat_status::{route_input, EmptySubmit, Route, WebCommand};
 use ralph_core::chat_thread::{Accepts, AutoMode, ThreadRef};
 use ralph_core::chat_thread_auto::settle_ask;
 use ralph_core::chat_thread_cmd::{drop_question, ThreadOp};
@@ -107,6 +107,11 @@ fn handle_line(
     ask: &mut dyn Ask,
 ) -> Result<Flow, Box<dyn Error>> {
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+    if let Route::Web(command) = route {
+        if !matches!(command, WebCommand::Show(_)) {
+            return local::web(remote, command);
+        }
+    }
     let holds = Command::Hold.args(line.trim()).is_some();
     let reads_inbox = holds || matches!(route, Route::ReadInbox(_) | Route::Ignore);
     let settled = remote.settle_redial().map_err(|error| match reads_inbox {
@@ -125,7 +130,11 @@ fn handle_line(
     if reads_inbox {
         let (thread, line) = (remote.attached.borrow().clone(), line.to_string());
         return remote.report_turn(match holds {
-            true => ClientMsg::Hold { thread, line },
+            true => ClientMsg::Hold {
+                thread,
+                line,
+                progress: remote.stdout_is_tty,
+            },
             false => ClientMsg::Inbox { thread, line },
         });
     }
@@ -149,6 +158,9 @@ fn handle_line(
             return Ok(Flow::Continue);
         }
         Runs::OwnFrame | Runs::Turn | Runs::Client => {}
+    }
+    if let Route::Web(command) = route {
+        return local::web(remote, command);
     }
     if let Route::Send(text) = &route {
         return send(remote, text);

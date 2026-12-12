@@ -282,7 +282,8 @@ impl Shared {
 
     fn read(&self, lines: mpsc::Receiver<String>, mut ready: Option<mpsc::Sender<InitSignal>>) {
         for line in lines {
-            self.heartbeat.touch();
+            let tools = ralph_core::worker::claude_tool_signals(&line, now_secs());
+            self.heartbeat.touch_tools(tools);
             match decode_line(&line) {
                 ClaudeLine::Init(status) => {
                     let status = status

@@ -1,5 +1,6 @@
 use crate::chat::send_it::Screen;
 use ralph_core::chat_answer::CHAT_TARGET;
+use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::{decode_line, encode_line, MAX_FRAME_BYTES};
@@ -169,6 +170,8 @@ pub enum ClientMsg {
     Hold {
         thread: Option<ThreadRef>,
         line: String,
+        #[serde(default)]
+        progress: bool,
     },
     Store {
         thread: Option<ThreadRef>,
@@ -295,6 +298,9 @@ pub enum ServerMsg {
     },
     Hold {
         line: String,
+    },
+    HoldProgress {
+        workers: Vec<HoldProgress>,
     },
     Unanswered,
     Done {

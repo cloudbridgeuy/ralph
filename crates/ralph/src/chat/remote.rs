@@ -479,6 +479,7 @@ struct RemoteSession {
     lost: Cell<Option<u64>>,
     turns: Cell<u64>,
     attached: RefCell<Option<ThreadRef>>,
+    web: RefCell<crate::web::chat::Web>,
     sink: Box<dyn TurnSink>,
     stdout_is_tty: bool,
     alert: AlertConfig,
@@ -519,6 +520,7 @@ impl RemoteSession {
             lost: Cell::default(),
             turns: Cell::new(0),
             attached: RefCell::new(None),
+            web: RefCell::default(),
             sink,
             stdout_is_tty: io::stdout().is_terminal(),
             alert,
@@ -593,21 +595,6 @@ impl RemoteSession {
         }
     }
 
-    fn thread(&self, cmd: ThreadCmd) -> Result<Option<String>, Box<dyn Error>> {
-        let Some(reply) = self.ask(&ClientMsg::Thread(cmd.clone()))? else {
-            return Ok(None);
-        };
-        match reply {
-            ServerMsg::Done { message } => {
-                let current = self.attached.take();
-                *self.attached.borrow_mut() = attached_after(current, &cmd);
-                Ok(Some(message))
-            }
-            ServerMsg::Error { message } => Err(Refused(message).into()),
-            _ => Err("ralph serve did not answer the thread request".into()),
-        }
-    }
-
     fn send_it_screen(&self, request: ClientMsg) -> Result<Option<String>, Box<dyn Error>> {
         let cancel = CancelToken::default();
         let _armed = signal::arm(&cancel);
@@ -641,59 +628,6 @@ impl RemoteSession {
         ended
     }
 
-    fn exchange_frames(
-        &self,
-        request: &ClientMsg,
-        cancel: &CancelToken,
-    ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
-        self.write(request)?;
-        let mut sent = false;
-        loop {
-            let Some(msg) = self.read_frame(Some((cancel, &mut sent)))? else {
-                return Ok(None);
-            };
-            match on_frame(msg) {
-                Step::Render(event) => self.sink.emit(remote_event(event, self.stdout_is_tty)),
-                Step::Finished => {
-                    self.turns.set(self.turns.get() + 1);
-                    return Ok(Some(None));
-                }
-                Step::Screen(screen) => return Ok(Some(Some(screen))),
-                Step::Prefill(line) => {
-                    *self.prefill.borrow_mut() = self.stash.displace(Some(line));
-                }
-                Step::Hold(line) => *self.auto_hold.borrow_mut() = Some(line),
-                Step::Unanswered => self.unanswered.set(true),
-                Step::Failed(message) => return Err(Refused(message).into()),
-                Step::Push(push) => show(&self.alert, push),
-                Step::Report(report) => inbox::show(self, &report),
-                Step::ChatAsk(content) => {
-                    let ask = || self.answer_chat_ask(&content);
-                    self.asking((request, cancel), &mut sent, ask);
-                }
-                Step::Question(prompt) => {
-                    let ask = || Keyboard { editor: &[] }.answer(&prompt);
-                    let answer = self.asking((request, cancel), &mut sent, ask);
-                    let reply =
-                        answer.and_then(|line| question_reply(line, signal::is_terminated()));
-                    if let Some(answer) = reply {
-                        self.write(&ClientMsg::Reply { answer })?;
-                    }
-                }
-                Step::Edit(path) => {
-                    let ask = || open_in_editor(&self.editor, &path).map_err(|e| e.to_string());
-                    let edited = self.asking((request, cancel), &mut sent, ask);
-                    if let Some(edited) = edited.filter(|_| !signal::is_terminated()) {
-                        self.write(&ClientMsg::Reply {
-                            answer: AskReply::Edited(edited),
-                        })?;
-                    }
-                }
-                Step::Ignored => {}
-            }
-        }
-    }
-
     pub(super) fn answer(&self, args: AnswerArgs) -> Result<Option<String>, Box<dyn Error>> {
         let thread = self.attached.borrow().clone();
         let Some(reply) = self.ask(&ClientMsg::Answer {
@@ -717,23 +651,26 @@ impl RemoteSession {
         lock(&self.stream).send(&encode_frame(id, msg))
     }
 
-    fn read_frame(
-        &self,
-        cancel: Option<(&CancelToken, &mut bool)>,
-    ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
-        self.read_frame_with(cancel, signal::is_terminated)
-    }
-
     fn read_frame_with(
         &self,
         cancel: Option<(&CancelToken, &mut bool)>,
         terminated: impl Fn() -> bool,
+    ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
+        self.read_frame_with_tick(cancel, terminated, || {})
+    }
+
+    fn read_frame_with_tick(
+        &self,
+        cancel: Option<(&CancelToken, &mut bool)>,
+        terminated: impl Fn() -> bool,
+        mut tick: impl FnMut(),
     ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
         let mut cancel = cancel;
         loop {
             if terminated() {
                 return Ok(None);
             }
+            tick();
             self.quiet_spinner();
             let read = lock(&self.stream).next()?;
             if let Some(msg) = read {

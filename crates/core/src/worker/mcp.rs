@@ -769,7 +769,7 @@ mod tests {
         assert!(!codex.contains("interrupt ("));
         assert!(codex.contains("resume (needs saved history"));
         assert!(!codex.contains("close ("));
-        assert!(codex.contains("heartbeat (app-server frames"));
+        assert!(!codex.contains("heartbeat ("));
         assert!(!codex.contains("unsupported"));
         assert!(!text.contains("partial or unsupported"));
     }

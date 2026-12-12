@@ -13,6 +13,7 @@ use std::path::Path;
 pub(crate) enum ChatExit {
     Quit,
     Closed,
+    ClosedToMain(SwitchArgv),
     Switch(SwitchTarget, SwitchArgv),
 }
 

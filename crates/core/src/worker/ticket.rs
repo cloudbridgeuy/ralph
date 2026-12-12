@@ -1,5 +1,6 @@
 use super::kind::HarnessId;
 use super::target::SpawnTarget;
+use crate::stream::ModelName;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -88,10 +89,32 @@ pub struct SpawnRecord {
         skip_serializing_if = "Option::is_none"
     )]
     pub harness: Option<HarnessId>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_model",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model: Option<ModelName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane: Option<String>,
+}
+
+pub fn parse_display_model(raw: &str) -> Option<ModelName> {
+    (!raw.trim().is_empty() && !raw.chars().any(char::is_control))
+        .then(|| ModelName::parse(raw))
+        .flatten()
+}
+
+pub fn lenient_model<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ModelName>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        .and_then(parse_display_model))
 }
 
 fn lenient_harness<'de, D: Deserializer<'de>>(
@@ -114,6 +137,7 @@ impl SpawnRecord {
             at,
             base_sha,
             harness: Some(harness),
+            model: None,
             repo: None,
             lane: None,
         }
@@ -165,6 +189,36 @@ pub fn decode_spawn_record(raw: &str) -> Option<SpawnRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_model_metadata_is_lenient() {
+        for value in [
+            serde_json::json!(""),
+            serde_json::json!("  "),
+            serde_json::json!("x\ny"),
+            serde_json::json!("x\ty"),
+            serde_json::json!("x\u{1b}y"),
+            serde_json::json!(7),
+            serde_json::json!({}),
+        ] {
+            let raw = serde_json::json!({"model": value, "ticket": "GUZ-1", "repo": "/repo", "lane": "/lane"}).to_string();
+            let record = decode_spawn_record(&raw).unwrap();
+            assert_eq!(record.model, None);
+            assert_eq!(record.ticket.as_deref(), Some("GUZ-1"));
+            assert_eq!(record.repo.as_deref(), Some("/repo"));
+            assert_eq!(record.lane.as_deref(), Some("/lane"));
+        }
+        let record = decode_spawn_record(r#"{"model":"openai/gpt-6"}"#).unwrap();
+        assert_eq!(
+            record.model.as_ref().map(|model| model.as_str()),
+            Some("openai/gpt-6")
+        );
+        assert_eq!(
+            decode_spawn_record(&encode_spawn_record(&record).unwrap()),
+            Some(record)
+        );
+        assert_eq!(decode_spawn_record("{}").unwrap().model, None);
+    }
 
     fn keys() -> TicketKeys {
         TicketKeys {
@@ -313,6 +367,7 @@ mod tests {
                 at: 0,
                 base_sha: None,
                 harness: None,
+                model: None,
                 repo: None,
                 lane: None
             })

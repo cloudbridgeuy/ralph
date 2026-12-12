@@ -1,4 +1,4 @@
-use super::{Flow, Refused, RemoteSession};
+use super::{Flow, Loss, Refused, RemoteSession};
 use crate::chat::diff::{self, DiffContext};
 use crate::chat::inbox::Display;
 use crate::chat::prompt::screen_columns;
@@ -7,7 +7,7 @@ use crate::highlight::{Highlighter, ThemeConfig};
 use crate::markdown::MarkdownTheme;
 use crate::render::RenderContext;
 use ralph_core::chat_help::local_help;
-use ralph_core::chat_status::Route;
+use ralph_core::chat_status::{Route, WebCommand};
 use ralph_core::chat_view::{resolve_view_target, view_host, ViewHost};
 use ralph_core::diff_command::{DiffArgs, UNCLOSED_DIFF_QUOTE};
 use ralph_core::mermaid_file::DIAGRAMS_DIR;
@@ -105,12 +105,97 @@ fn host(remote: &RemoteSession, store: &Path) -> Option<ViewHost> {
 
 pub(super) fn served_store(remote: &RemoteSession) -> Result<Option<PathBuf>, Box<dyn Error>> {
     let thread = remote.attached.borrow().clone();
-    match remote.ask(&ClientMsg::Store { thread })? {
-        None => Ok(None),
-        Some(ServerMsg::Store { path }) => Ok(Some(path)),
-        Some(ServerMsg::Error { message }) => Err(Refused(message).into()),
-        Some(_) => Err("ralph serve did not answer the store request".into()),
+    match remote.ask(&ClientMsg::Store {
+        thread: thread.clone(),
+    }) {
+        Err(error) => {
+            if !error.is::<Loss>() {
+                remote.web.borrow_mut().stop();
+            }
+            Err(error)
+        }
+        Ok(reply) => match reply {
+            None => Ok(None),
+            Some(ServerMsg::Store { path }) => {
+                if remote.web.borrow().active() {
+                    let id = thread
+                        .as_ref()
+                        .and_then(|_| ralph_core::chat_thread::fork_of(&path).map(|(_, id)| id));
+                    if thread.is_some() && id.is_none() {
+                        remote.web.borrow_mut().stop();
+                    } else {
+                        remote.web.borrow_mut().retain_root(&path, id.as_ref());
+                    }
+                }
+                Ok(Some(path))
+            }
+            Some(ServerMsg::Error { message }) => {
+                remote.web.borrow_mut().stop();
+                Err(Refused(message).into())
+            }
+            Some(_) => {
+                remote.web.borrow_mut().stop();
+                Err("ralph serve did not answer the store request".into())
+            }
+        },
     }
+}
+
+impl RemoteSession {
+    pub(super) fn refresh_web(&self) {
+        if self.web.borrow().active() {
+            match served_store(self) {
+                Ok(Some(_)) => {}
+                Err(error) if error.is::<Loss>() => {}
+                _ => self.web.borrow_mut().stop(),
+            }
+        }
+    }
+}
+
+pub(super) fn web(remote: &RemoteSession, command: WebCommand) -> Result<Flow, Box<dyn Error>> {
+    web_to(
+        remote,
+        command,
+        remote.stdout_is_tty,
+        &mut std::io::stdout(),
+    )
+}
+
+pub(super) fn web_to(
+    remote: &RemoteSession,
+    command: WebCommand,
+    tty: bool,
+    out: &mut dyn std::io::Write,
+) -> Result<Flow, Box<dyn Error>> {
+    let needs_store = matches!(command, WebCommand::Show(_));
+    let was_active = remote.web.borrow().active();
+    let store = if needs_store {
+        let Some(store) = served_store(remote)? else {
+            return Ok(Flow::Exit);
+        };
+        if was_active && !remote.web.borrow().active() {
+            println!("Web stopped because the store changed.");
+            return Ok(Flow::Continue);
+        }
+        store
+    } else {
+        PathBuf::new()
+    };
+    let attached = remote.attached.borrow().is_some();
+    let id = attached
+        .then(|| ralph_core::chat_thread::fork_of(&store).map(|(_, id)| id))
+        .flatten();
+    if needs_store && attached && id.is_none() {
+        remote.web.borrow_mut().stop();
+        println!("Could not start web for this store.");
+        return Ok(Flow::Continue);
+    }
+    remote
+        .web
+        .borrow_mut()
+        .command(command, (&store, id.as_ref()), tty, out)?;
+    Ok(Flow::Continue)
 }
 
 pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn Error>> {

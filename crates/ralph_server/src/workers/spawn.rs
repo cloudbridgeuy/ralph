@@ -14,7 +14,7 @@ use crate::worker_changes::WorkerChanges;
 use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
 use ralph_core::worker::{
     branch_name, close_clear_paths, encode_spawn_record, exclude_lines, fetch_env,
-    fetch_origin_args, fetch_ssh_command, fetch_timeout_text, opencode_config,
+    fetch_origin_args, fetch_ssh_command, fetch_timeout_text, opencode_config, parse_display_model,
     resolve_claude_model, resolve_codex_warning, resolve_cursor_model, resolve_opencode_model,
     resolve_scheduled_base, resolve_ticket, rollback_plan, rollback_report, scheduled_support,
     set_origin_head_args, set_origin_head_timeout_text, spawn_base_sha, spawn_event, spawn_handoff,
@@ -323,13 +323,14 @@ impl Workers {
         let dir = path.parent().unwrap_or(&self.store_dir);
         fs::create_dir_all(dir)?;
         let tmp = dir.join(format!(".{id}.{}.tmp", std::process::id()));
-        let record = SpawnRecord::new(
+        let mut record = SpawnRecord::new(
             launch.ticket.clone(),
             launch.base_sha.clone(),
             launch.harness,
             now_secs(),
         )
         .with_target(launch.target);
+        record.model = launch.model.and_then(parse_display_model);
         fs::write(&tmp, encode_spawn_record(&record)?)?;
         fs::rename(tmp, path)
     }
@@ -715,6 +716,35 @@ mod scheduled_base_tests;
 mod tests {
     use super::*;
     use crate::workers::tests::workers_in;
+
+    #[test]
+    fn explicit_model_survives_before_session_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = SpawnTarget::Cwd {
+            repo: dir.path().to_path_buf(),
+        };
+        let launch = Launch {
+            id: "A",
+            task: "task",
+            harness: HarnessId::Codex,
+            model: Some("openai/gpt-6"),
+            scheduled: false,
+            worktree: dir.path(),
+            site: None,
+            ticket: None,
+            base_sha: None,
+            phase: None,
+            started: String::new(),
+            target: &target,
+        };
+        workers_in(dir.path()).write_spawn_record(&launch).unwrap();
+        let raw = fs::read_to_string(spawn_record_path(dir.path(), "A")).unwrap();
+        let record = ralph_core::worker::decode_spawn_record(&raw).unwrap();
+        assert_eq!(
+            record.model.as_ref().map(|model| model.as_str()),
+            Some("openai/gpt-6")
+        );
+    }
 
     #[test]
     fn files_of_each_headless_harness_put_its_id_in_use() {
