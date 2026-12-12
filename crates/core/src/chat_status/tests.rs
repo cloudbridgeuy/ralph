@@ -749,3 +749,29 @@ fn route_input_parses_view_commands() {
         Route::Send("/viewer a.md".to_string())
     );
 }
+
+#[test]
+fn web_parser_rejects_duplicates_invalid_and_combinations() {
+    use super::{WebAccess, WebCommand};
+    let parse = |line| route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new());
+    assert_eq!(
+        parse("/web"),
+        Route::Web(WebCommand::Show(WebAccess::default()))
+    );
+    assert_eq!(parse("/web --lan"), Route::Web(WebCommand::ListLan));
+    assert_eq!(parse("/web stop"), Route::Web(WebCommand::Stop));
+    assert!(matches!(
+        parse("/web --lan 192.168.1.2 --tailscale"),
+        Route::Web(WebCommand::Show(_))
+    ));
+    for line in [
+        "/web --lan --tailscale",
+        "/web --lan bad",
+        "/web --tailscale --tailscale",
+        "/web --lan 1.2.3.4 --lan 1.2.3.5",
+        "/web stop --lan",
+        "/web unknown",
+    ] {
+        assert_eq!(parse(line), Route::Web(WebCommand::Usage), "{line}");
+    }
+}

@@ -57,6 +57,10 @@ impl Running {
         })
     }
 
+    pub(super) fn failed(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
     pub(super) fn wait(&mut self) -> Result<(), ApiError> {
         while !self.stop.load(Ordering::SeqCst) && !crate::signal::is_terminated() {
             thread::sleep(Duration::from_millis(100));

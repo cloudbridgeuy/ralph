@@ -1,3 +1,4 @@
+pub(crate) mod chat;
 mod running;
 
 use self::running::Running;
@@ -263,8 +264,8 @@ mod tests {
     fn bind_all_rolls_back_on_third_failure() {
         let ips = ["127.0.0.1".parse().unwrap(); 3];
         let mut addresses = Vec::new();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let actual = listener.local_addr().unwrap();
+        let listener = std::rc::Rc::new(());
+        let actual = addr("127.0.0.1:4000");
         let result = bind_all_with(&ips, 0, |address| {
             addresses.push(address);
             if addresses.len() == 3 {
@@ -273,14 +274,13 @@ mod tests {
                     reason: "injected".to_string(),
                 });
             }
-            Ok((listener.try_clone().unwrap(), actual))
+            Ok((listener.clone(), actual))
         });
-        drop(listener);
         assert!(matches!(result, Err(BindFailure::Second(_, _))));
         assert_eq!(addresses.len(), 3);
         assert_eq!(addresses[1].port(), actual.port());
         assert_eq!(addresses[2].port(), actual.port());
-        assert!(std::net::TcpListener::bind(actual).is_ok());
+        assert_eq!(std::rc::Rc::strong_count(&listener), 1);
     }
 
     #[test]

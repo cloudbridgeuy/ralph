@@ -91,6 +91,7 @@ fn lists_hold_every_variant() {
         Command::ALL,
         Command {
             Help,
+            Web,
             Inbox,
             Watch,
             Schedule,
@@ -626,6 +627,7 @@ fn listed<K: Keyword>() -> Vec<&'static str> {
 
 fn keywords(command: Command) -> Vec<&'static str> {
     match command {
+        Command::Web => vec!["--tailscale", "--lan", "stop"],
         Command::Inbox => listed::<InboxSub>(),
         Command::Watch => [listed::<WatchSub>(), listed::<WatchFlag>()].concat(),
         Command::Schedule => listed::<ScheduleSub>(),
@@ -846,4 +848,30 @@ fn agy_chat_help_resolves_chat_agy_and_lists_unique_sections() {
     assert!(claude.contains("model"), "{claude}");
     let ask_claude = config_help(path, None, Some("ask.claude")).unwrap();
     assert!(ask_claude.starts_with("### `[ask.claude]`"), "{ask_claude}");
+}
+
+#[test]
+fn web_mcp_help_explains_access_and_risk() {
+    for text in [
+        help_tool()["description"].as_str().unwrap().to_string(),
+        help_topic(None).unwrap(),
+        help_topic(Some("web")).unwrap_or_default(),
+    ] {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for term in [
+            "/web",
+            "/web --tailscale",
+            "/web --lan",
+            "/web --lan <IP>",
+            "/web stop",
+            "HTTP",
+            "token",
+            "cookie",
+            "store",
+            "client",
+            "browser",
+        ] {
+            assert!(text.contains(term), "missing {term}");
+        }
+    }
 }

@@ -353,6 +353,7 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
             )
         )?,
         Route::Config => config::print(ctx.config, out)?,
+        Route::Web(_) => writeln!(out, "{}", ralph_core::chat_help::WEB_HELP)?,
         Route::View(args) => view::run(&args, ctx.display, ctx.view_host),
         Route::Rerender(n) => rerender::run(&n, ctx.store, ctx.reply_display, ctx.resize),
         Route::Switch {

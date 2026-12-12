@@ -91,7 +91,7 @@ use ralph_server::chat::{memory, name};
 use ralph_server::config::{AppConfig, ChatSection, ThemeSection};
 use ralph_server::cursor_owner::{acp_alive_ids, resumable_ids};
 use ralph_server::paths::absolute_from;
-use ralph_server::warn::{warn, warn_if_err};
+use ralph_server::warn::warn;
 use ralph_server::workers::headless::ExitCleanup;
 use ralph_server::workers::{canonical_store, running_workers};
 use reedline::ExternalPrinter;
@@ -176,7 +176,7 @@ fn resume_target(
 
 fn departure(exit: &Result<ChatExit, Box<dyn std::error::Error>>, terminated: bool) -> Departure {
     match exit {
-        Ok(ChatExit::Closed) if !terminated => Departure::UserQuit,
+        Ok(ChatExit::Closed | ChatExit::ClosedToMain(..)) if !terminated => Departure::UserQuit,
         Ok(ChatExit::Switch(..)) => Departure::Switch,
         _ => Departure::Restart,
     }
@@ -222,7 +222,10 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
     Ok(ChatExit::Quit)
 }
 
-pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::error::Error>> {
+pub fn run(
+    args: ChatArgs,
+    web: &mut crate::web::chat::Web,
+) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::error::Error>> {
     if let Some(socket) = &args.connect {
         return Ok((run_connected(&args, socket)?, None));
     }
@@ -230,11 +233,11 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
         print_history(&history_dir(args.store, args.thread.as_ref())?, &history)?;
         return Ok((chat_exit(LoopExit::History), None));
     }
-    warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
     let (store_dir, resolved_thread) =
         open_chat_dir(args.store.clone(), args.thread.as_ref(), args.new_thread)?;
     std::fs::create_dir_all(&store_dir)?;
+    web.retain_root(&store_dir, resolved_thread.as_ref());
     let store_root = canonical_store(store_dir.clone());
     ralph_server::config::set_store_layer(&store_dir);
     let store = Store::new(store_dir.clone());
@@ -598,6 +601,7 @@ pub fn run(args: ChatArgs) -> Result<(ChatExit, Option<ThreadId>), Box<dyn std::
         idle: &idle,
         store_dir: &store_dir,
         thread: resolved_thread.as_ref(),
+        web,
         switch_argv,
         shell: cell::ShellState::default(),
         keys: &keys,

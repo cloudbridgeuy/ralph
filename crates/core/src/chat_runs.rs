@@ -81,7 +81,7 @@ pub fn runs(route: &Route) -> Runs {
         | Route::Rerender(_)
         | Route::Help(_)
         | Route::Ignore => Runs::Client,
-        Route::Nudge(_) => Runs::Refused,
+        Route::Nudge(_) | Route::Web(_) => Runs::Refused,
     }
 }
 

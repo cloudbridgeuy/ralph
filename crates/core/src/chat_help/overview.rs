@@ -76,7 +76,11 @@ impl Entry {
                 | Command::Recall
                 | Command::Search
                 | Command::Rules => Group::Memory,
-                Command::Help | Command::Config | Command::View | Command::Rerender => Group::Look,
+                Command::Help
+                | Command::Config
+                | Command::View
+                | Command::Rerender
+                | Command::Web => Group::Look,
             },
         }
     }
@@ -108,6 +112,7 @@ impl Entry {
             Command::Recall => brief("find raw messages by regex", "/recall timeout"),
             Command::Search => brief("rank messages by words", "/search GUZ-709"),
             Command::Rules => brief("list the messages tagged rule", "/rules"),
+            Command::Web => brief("open the root store view", "/web"),
             Command::Help => brief("this screen, or one topic", "/help keys"),
             Command::Config => brief("the settings this chat resolved", "/config"),
             Command::View => brief("render a markdown file", "/view plan.md"),
@@ -130,6 +135,14 @@ pub fn overview_text(width: usize) -> String {
             })
             .collect();
         section(&mut out, group.title(), rows, width);
+    }
+    out.push('\n');
+    for line in wrap(
+        "/web: local login link; /web --tailscale: add Tailscale. /web --lan: list IPs only; /web --lan <IP>: add LAN. LAN HTTP is plaintext: exposes token, cookie and store data. /web stop or client exit stops the view.",
+        width,
+    ) {
+        out.push_str(&line);
+        out.push('\n');
     }
     let topics = format!(
         "Topics: /help <command>, {} [<section>]",

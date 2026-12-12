@@ -68,6 +68,7 @@ pub(super) struct TerminalLoop<'a> {
     pub(super) idle: &'a AtomicBool,
     pub(super) store_dir: &'a Path,
     pub(super) thread: Option<&'a ThreadId>,
+    pub(super) web: &'a mut crate::web::chat::Web,
     pub(super) switch_argv: SwitchArgv,
     pub(super) shell: ShellState,
     pub(super) keys: &'a Keys<'a>,
@@ -210,6 +211,17 @@ impl TerminalLoop<'_> {
             }
             let record = CommandRecord::for_route(&route, &typed_line);
             let ending = match route {
+                Route::Web(command) => {
+                    use std::io::IsTerminal;
+                    let _ = self.web.command(
+                        command,
+                        (self.store_dir, self.thread),
+                        io::stdout().is_terminal(),
+                        &mut io::stdout(),
+                    );
+                    self.queue_next();
+                    continue;
+                }
                 Route::Ignore => continue,
                 Route::Shell(line) => match self.shell(&line)? {
                     Flow::Next => continue,
@@ -460,7 +472,11 @@ impl TerminalLoop<'_> {
         }
         print_exit_notice(unsent, true);
         warn_if_err(self.editor.sync_history(), "Failed to save chat history");
-        self.leaving = Some(chat_exit(LoopExit::ThreadClose));
+        self.leaving = Some(if self.web.active() {
+            ChatExit::ClosedToMain(self.switch_argv.clone())
+        } else {
+            chat_exit(LoopExit::ThreadClose)
+        });
         Ok(Flow::Stop)
     }
 
