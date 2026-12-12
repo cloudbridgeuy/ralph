@@ -1,6 +1,5 @@
 use super::*;
 use crate::ansi::{DIM, RESET};
-use crate::chat_hold::redraw as hold_redraw;
 use crate::worker::{ChildState, HarnessId, WorkerId};
 
 fn full() -> HoldProgress {
@@ -162,6 +161,24 @@ fn rebase_progress_parses_trimmed_numbers() {
 }
 
 #[test]
+fn five_fit_without_summary() {
+    let workers = vec![full(); 5];
+    assert_eq!(
+        lines(
+            &workers,
+            0,
+            Layout {
+                width: 80,
+                slots: 5,
+                color: false
+            }
+        )
+        .len(),
+        5
+    );
+}
+
+#[test]
 fn lines_cap_at_three_then_count_the_rest() {
     let many: Vec<HoldProgress> = (0..5)
         .map(|n| HoldProgress {
@@ -174,7 +191,15 @@ fn lines_cap_at_three_then_count_the_rest() {
         })
         .collect();
     assert_eq!(
-        lines(&many, 845, 80, false),
+        lines(
+            &many,
+            845,
+            Layout {
+                width: 80,
+                slots: 4,
+                color: false
+            }
+        ),
         [
             "W0 · held 14m · codex",
             "W1 · held 14m · codex",
@@ -182,28 +207,97 @@ fn lines_cap_at_three_then_count_the_rest() {
             "+2 more"
         ]
     );
-    assert_eq!(lines(&many[..3], 845, 80, false).len(), 3);
-    assert!(lines(&[], 845, 80, false).is_empty());
     assert_eq!(
-        lines(&many, 845, 80, true).last().unwrap(),
+        lines(
+            &many[..3],
+            845,
+            Layout {
+                width: 80,
+                slots: 4,
+                color: false
+            }
+        )
+        .len(),
+        3
+    );
+    assert!(lines(
+        &[],
+        845,
+        Layout {
+            width: 80,
+            slots: 4,
+            color: false
+        }
+    )
+    .is_empty());
+    assert_eq!(
+        lines(
+            &many,
+            845,
+            Layout {
+                width: 80,
+                slots: 4,
+                color: true
+            }
+        )
+        .last()
+        .unwrap(),
         &format!("{DIM}+2 more{RESET}")
     );
 }
 
 #[test]
-fn redraw_climbs_over_the_old_lines_then_the_bar_rows() {
-    let shown = lines_of(&["a", "b"]);
-    assert_eq!(redraw(&shown, 0, "BAR\n", 10, 80), "\r\x1b[Ja\nb\nBAR");
+fn layout_handles_small_and_unknown_heights() {
+    let many = vec![full(); 5];
+    let layout = |width, slots| Layout {
+        width,
+        slots,
+        color: false,
+    };
+    assert_eq!(lines(&many, 0, layout(80, 4)).last().unwrap(), "+2 more");
+    assert_eq!(lines(&many, 0, layout(80, 1)), ["+5 more"]);
+    assert_eq!(lines(&many[..1], 0, layout(80, 1)).len(), 1);
+    assert!(lines(&many, 0, layout(80, 0)).is_empty());
+    assert!(lines(&many, 0, layout(0, 5)).is_empty());
+    assert_eq!(lines(&many, 0, layout(2, 1)), ["+5"]);
     assert_eq!(
-        redraw(&shown, 2, "BAR\n", 100, 80),
-        "\x1b[2A\r\x1b[1A\x1b[Ja\nb\nBAR"
+        Dimensions {
+            columns: 80,
+            height: None
+        }
+        .slots(),
+        4
     );
-    assert_eq!(redraw(&[], 2, "BAR", 10, 80), "\x1b[2A\r\x1b[JBAR");
-    assert_eq!(redraw(&[], 0, "BAR", 10, 80), hold_redraw("BAR", 10, 80));
+    assert_eq!(
+        Dimensions {
+            columns: 80,
+            height: std::num::NonZeroU16::new(1)
+        }
+        .slots(),
+        0
+    );
 }
 
-fn lines_of(items: &[&str]) -> Vec<String> {
-    items.iter().map(|item| (*item).to_string()).collect()
+#[test]
+fn redraw_accounts_for_old_wraps_and_clamps_to_height() {
+    let shown = vec!["new".to_string()];
+    let size = Dimensions {
+        columns: 5,
+        height: None,
+    };
+    assert_eq!(
+        redraw(&shown, &[10, 3], "BAR\n", 12, size),
+        "\x1b[5A\r\x1b[Jnew\nBAR"
+    );
+    let small = Dimensions {
+        columns: 5,
+        height: std::num::NonZeroU16::new(3),
+    };
+    assert_eq!(
+        redraw(&[], &[10, 3], "BAR", 12, small),
+        "\x1b[2A\r\x1b[JBAR"
+    );
+    assert_eq!(redraw(&[], &[], "BAR", 0, size), "\r\x1b[JBAR");
 }
 
 #[test]

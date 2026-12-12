@@ -1,7 +1,9 @@
 use crate::chat::bounded::stdout_within;
+use crate::chat::prompt::HoldSize;
+use crate::frame::display_width;
 use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_hold_progress::{
-    hold_state, lines, rebase_progress, redraw, HoldProgress, HoldState,
+    hold_state, lines, rebase_progress, redraw, HoldProgress, HoldState, Layout,
 };
 use ralph_core::chat_status::{parsed_workers, RunningWorker};
 use ralph_core::stream::ModelName;
@@ -30,7 +32,9 @@ pub(super) struct HoldPanel {
     facts: Vec<HoldProgress>,
     shown: Vec<String>,
     bar: String,
-    pub(super) painted: usize,
+    painted: Option<HoldSize>,
+    widths: Vec<usize>,
+    bar_width: usize,
 }
 
 impl HoldPanel {
@@ -50,7 +54,9 @@ impl HoldPanel {
             facts: Vec::new(),
             shown: Vec::new(),
             bar: String::new(),
-            painted: 0,
+            painted: None,
+            widths: Vec::new(),
+            bar_width: 0,
         }
     }
 
@@ -62,38 +68,44 @@ impl HoldPanel {
         }
     }
 
-    fn rendered(&self, width: usize) -> Vec<String> {
+    fn rendered(&self, size: HoldSize) -> Vec<String> {
         lines(
             &self.facts,
             self.started.elapsed().as_secs(),
-            width,
-            self.color,
+            Layout {
+                width: size.width,
+                slots: size.dimensions.slots(),
+                color: self.color,
+            },
         )
     }
 
-    pub(super) fn stale(&self, width: usize) -> bool {
-        self.rendered(width) != self.shown
+    pub(super) fn stale(&self, size: HoldSize) -> bool {
+        self.painted != Some(size) || self.rendered(size) != self.shown
     }
 
-    pub(super) fn paint(&mut self, bar: &str, width: usize, terminal: usize, out: &mut dyn Write) {
-        let rendered = self.rendered(width);
-        self.write(&rendered, bar, terminal, out);
+    pub(super) fn paint(&mut self, bar: &str, size: HoldSize, out: &mut dyn Write) {
+        let rendered = self.rendered(size);
+        self.write(&rendered, bar, size, out);
+        self.widths = rendered.iter().map(|line| display_width(line)).collect();
+        self.bar_width = display_width(bar.trim_end_matches('\n'));
         self.shown = rendered;
         self.bar = bar.to_string();
-        self.painted = width;
+        self.painted = Some(size);
     }
 
-    pub(super) fn clear(&mut self, terminal: usize, out: &mut dyn Write) {
+    pub(super) fn clear(&mut self, size: HoldSize, out: &mut dyn Write) {
         if self.shown.is_empty() {
             return;
         }
-        let bar = self.bar.clone();
-        self.write(&[], &bar, terminal, out);
+        self.write(&[], &self.bar, size, out);
         self.shown.clear();
+        self.widths.clear();
+        self.painted = Some(size);
     }
 
-    fn write(&self, rendered: &[String], bar: &str, terminal: usize, out: &mut dyn Write) {
-        let frame = redraw(rendered, self.shown.len(), bar, self.painted, terminal);
+    fn write(&self, rendered: &[String], bar: &str, size: HoldSize, out: &mut dyn Write) {
+        let frame = redraw(rendered, &self.widths, bar, self.bar_width, size.dimensions);
         let _ = write!(out, "{frame}");
         let _ = out.flush();
     }
@@ -267,9 +279,9 @@ mod tests {
     }
 
     #[test]
-    fn paint_then_clear_write_the_redraw_frames_at_the_given_terminal_width() {
+    fn resize_and_clear_use_saved_display_widths() {
         let dir = tempfile::tempdir().unwrap();
-        let mut panel = HoldPanel::new(false, &HoldFilter::Any, false, dir.path());
+        let mut panel = HoldPanel::new(false, &HoldFilter::Any, true, dir.path());
         panel.facts = vec![HoldProgress {
             id: ralph_core::worker::WorkerId::parse("w1").unwrap(),
             harness: HarnessId::Codex,
@@ -278,16 +290,23 @@ mod tests {
             rebase: None,
             commits: Some(2),
         }];
+        let size = |columns, height| HoldSize {
+            width: columns,
+            dimensions: ralph_core::chat_hold_progress::Dimensions {
+                columns,
+                height: std::num::NonZeroU16::new(height),
+            },
+        };
         let mut out = Vec::new();
-        panel.paint("bar", 60, 80, &mut out);
-        let shown = panel.shown.clone();
-        assert!(!shown.is_empty());
-        panel.clear(80, &mut out);
-        let painted = redraw(&shown, 0, "bar", 0, 80);
-        let cleared = redraw(&[], shown.len(), "bar", 60, 80);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            format!("{painted}{cleared}")
-        );
+        panel.paint("bar", size(60, 5), &mut out);
+        assert_eq!(panel.widths, vec![display_width(&panel.shown[0])]);
+        assert!(panel.stale(size(60, 4)));
+        panel.paint("bar", size(10, 3), &mut out);
+        panel.clear(size(10, 3), &mut out);
+        assert!(panel.shown.is_empty());
+        assert!(panel.widths.is_empty());
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .ends_with("\x1b[1A\r\x1b[Jbar"));
     }
 }

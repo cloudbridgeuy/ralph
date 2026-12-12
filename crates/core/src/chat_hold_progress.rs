@@ -1,5 +1,5 @@
 use crate::ansi::{DIM, RESET};
-use crate::chat_hold::{redraw as hold_redraw, HoldFilter};
+use crate::chat_hold::HoldFilter;
 use crate::chat_status::RunningWorker;
 use crate::schedule_worker::source_matches_worker;
 use crate::stream::ModelName;
@@ -8,7 +8,6 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const SEPARATOR: &str = " · ";
 const ELLIPSIS: &str = "…";
-const MAX_LINES: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoldProgress {
@@ -140,22 +139,45 @@ pub fn hold_state<'a>(filter: &HoldFilter, running: &'a [RunningWorker]) -> Hold
     }
 }
 
-pub fn lines(
-    progress: &[HoldProgress],
-    elapsed_secs: u64,
-    width: usize,
-    color: bool,
-) -> Vec<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    pub width: usize,
+    pub slots: usize,
+    pub color: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dimensions {
+    pub columns: usize,
+    pub height: Option<std::num::NonZeroU16>,
+}
+
+impl Dimensions {
+    pub fn slots(self) -> usize {
+        self.height
+            .map_or(4, |height| usize::from(height.get()).saturating_sub(1))
+    }
+}
+
+pub fn lines(progress: &[HoldProgress], elapsed_secs: u64, layout: Layout) -> Vec<String> {
+    if layout.width == 0 || layout.slots == 0 {
+        return Vec::new();
+    }
+    let count = if progress.len() <= layout.slots {
+        progress.len()
+    } else {
+        layout.slots.saturating_sub(1)
+    };
     let mut shown: Vec<String> = progress
         .iter()
-        .take(MAX_LINES)
-        .map(|item| line(item, elapsed_secs, width, color))
+        .take(count)
+        .map(|item| line(item, elapsed_secs, layout.width, layout.color))
         .collect();
-    let hidden = progress.len().saturating_sub(MAX_LINES);
+    let hidden = progress.len() - count;
     if hidden > 0 {
         shown.push(styled(
-            truncate_to_width(&format!("+{hidden} more"), width),
-            color,
+            truncate_to_width(&format!("+{hidden} more"), layout.width),
+            layout.color,
         ));
     }
     shown
@@ -163,20 +185,28 @@ pub fn lines(
 
 pub fn redraw(
     lines: &[String],
-    previous_lines: usize,
+    previous_widths: &[usize],
     bar: &str,
-    painted: usize,
-    columns: usize,
+    bar_width: usize,
+    dimensions: Dimensions,
 ) -> String {
-    let climb = match previous_lines {
-        0 => String::new(),
-        rows => format!("\x1b[{rows}A"),
+    let columns = dimensions.columns.max(1);
+    let rows: usize = previous_widths
+        .iter()
+        .map(|width| width.div_ceil(columns).max(1))
+        .sum();
+    let bar_rows = bar_width.div_ceil(columns).saturating_sub(1);
+    let climb = rows.saturating_add(bar_rows);
+    let climb = dimensions.height.map_or(climb, |height| {
+        climb.min(usize::from(height.get()).saturating_sub(1))
+    });
+    let up = if climb == 0 {
+        String::new()
+    } else {
+        format!("\x1b[{climb}A")
     };
     let above: String = lines.iter().map(|line| format!("{line}\n")).collect();
-    format!(
-        "{climb}{}",
-        hold_redraw(&format!("{above}{bar}"), painted, columns)
-    )
+    format!("{up}\r\x1b[J{above}{}", bar.trim_end_matches('\n'))
 }
 
 #[cfg(test)]
