@@ -2,6 +2,8 @@
 
 User manual: [docs/guide/ralph-web.md](../guide/ralph-web.md).
 
+Chat `/web` owns a listener per client and validates the root store, including when started from a thread. It retains the view across same-root switches and closes and drops it on stop, root change or client exit. LAN access requires an explicit eligible private IPv4 address. LAN HTTP exposes the token, cookie and store data to network observers. Tailscale uses WireGuard. See [chat web](../guide/ralph-web.md#open-a-view-from-chat).
+
 ## Token
 
 - A browser sends every `ralph_token_<port>` cookie to every port on 127.0.0.1. Cookies are not scoped by port. Any other local HTTP service on 127.0.0.1 can read the token of a running `ralph web`. The token ends when `ralph web` stops.

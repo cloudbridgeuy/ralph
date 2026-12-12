@@ -189,6 +189,16 @@ impl RemoteSession {
         &self,
         stop: impl Fn() -> bool,
     ) -> Result<Option<Reattach>, Box<dyn Error>> {
+        let result = self.reattach_inner(stop);
+        if matches!(result, Ok(Some(_))) {
+            self.refresh_web();
+        } else if !matches!(&result, Err(error) if error.is::<Loss>()) {
+            self.web.borrow_mut().stop();
+        }
+        result
+    }
+
+    fn reattach_inner(&self, stop: impl Fn() -> bool) -> Result<Option<Reattach>, Box<dyn Error>> {
         let Some(name) = self.attached.borrow().clone() else {
             return Ok(Some(Reattach::Restored));
         };

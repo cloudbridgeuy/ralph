@@ -2,6 +2,30 @@
 
 `ralph web [--store <DIR>] [--port <N>] [--tailscale]` serves a local HTTP API on 127.0.0.1. With `--tailscale` it also serves on the Tailscale IP of the machine. It runs in the foreground until Ctrl-C. It serves the embedded shell, its stylesheet and font, `GET /api/health`, `GET /api/config`, `GET /api/threads`, `POST /api/render` and `GET /tokens.css`.
 
+## Open a view from chat
+
+| Chat command | Action |
+| --- | --- |
+| `/web` | Print a loopback login link |
+| `/web --tailscale` | Add the Tailscale IPv4 address |
+| `/web --lan` | Warn and list eligible addresses without binding |
+| `/web --lan <IP>` | Add one listed address, for example `/web --lan 192.168.1.20` |
+| `/web --lan <IP> --tailscale` | Add both networks |
+| `/web --tailscale --lan <IP>` | Add both networks in the other order |
+| `/web stop` | Stop this client’s view |
+
+Tailscale discovery needs a running Tailscale client and an IPv4 address. If discovery or any bind fails, the start fails without partial listeners.
+
+The list includes active broadcast-capable private IPv4 interfaces, including virtual bridges. It excludes loopback, point-to-point, public, link-local, Tailscale and IPv6 addresses. Select a current address explicitly. A private address does not restrict who can reach it.
+
+LAN HTTP is plaintext. Wi-Fi and LAN observers can see the token, cookie and store data. Tailscale uses WireGuard encryption, though authorized peers still need the token. Links can remain in terminal scrollback, recordings and browser history. Treat each link as a secret.
+
+Links print only on a terminal. No browser opens automatically. Open a link in a browser. The login redirects to `/` and sets a cookie. The view serves the root store and its threads even when started from a thread. Repeat the same network scope to show the same links. To change scope, use `/web stop` first. A restart makes a new token and may choose a new port. The root store’s `[web] port` sets the port. Zero or an unset port selects a free port. An occupied fixed port makes the start fail.
+
+The client owns the view. It survives same-root thread switches and closes. In direct chat, closing a thread returns to main while the view is active. A root change, listener failure, `/web stop` or client exit stops it. A same-store reconnect retains it. With `--connect`, the client requests the attached store through `Store` and serves it on the client host. No token goes to chat memory or the serve socket. This requires no change to the serve protocol or server.
+
+The standalone `ralph web` command below runs separately in the foreground and uses its own store and options.
+
 ## Code Locations
 
 | Component | File | Description |

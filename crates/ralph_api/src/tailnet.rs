@@ -90,7 +90,17 @@ pub fn parse_ip_output(stdout: &str) -> Result<Ipv4Addr, TailnetError> {
 fn self_field(root: &Value, key: &str) -> Option<String> {
     let value = root.get("Self")?.get(key)?.as_str()?;
     let trimmed = value.trim().trim_end_matches('.').to_lowercase();
-    (!trimmed.is_empty() && !trimmed.starts_with('.')).then_some(trimmed)
+    (trimmed.len() <= 253
+        && trimmed.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label.as_bytes()[0].is_ascii_alphanumeric()
+                && label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }))
+    .then_some(trimmed)
 }
 
 fn first_label(fqdn: &str) -> Option<String> {
@@ -270,6 +280,20 @@ mod tests {
             classify(SpawnOutcome::Missing),
             Err(TailnetError::NotFound)
         ));
+    }
+
+    #[test]
+    fn status_json_rejects_unsafe_names() {
+        for dns in [
+            "evil:80",
+            "bad name.ts.net",
+            "bad..ts.net",
+            "-bad.ts.net",
+            "bad\u{1b}.ts.net",
+        ] {
+            let json = serde_json::json!({"Self": {"DNSName": dns}}).to_string();
+            assert_eq!(parse_status_json(&json), TailnetNames::default());
+        }
     }
 
     #[test]

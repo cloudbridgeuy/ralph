@@ -216,6 +216,8 @@ ralph wire sessions [--dir PATH] [--json]
 
 ## ralph web
 
+In chat, `/web` prints a login link for a client-owned root store view. Use `/web --tailscale`, `/web --lan`, `/web --lan <IP>` or `/web stop` for network access and control. See the [chat web guide](guide/ralph-web.md#open-a-view-from-chat).
+
 Serve a local HTTP API on 127.0.0.1, and on the Tailscale IP with `--tailscale`. It runs in the foreground until Ctrl-C. Details: [ralph web](guide/ralph-web.md).
 
 ```bash

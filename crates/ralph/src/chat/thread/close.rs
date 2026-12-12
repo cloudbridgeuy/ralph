@@ -46,7 +46,7 @@ pub(crate) fn close_update(
 pub(crate) fn record_exit(store: Option<PathBuf>, thread: Option<&ThreadId>, exit: &ChatExit) {
     let Some(name) = thread else { return };
     let event = match exit {
-        ChatExit::Closed => CloseEvent::Closed,
+        ChatExit::Closed | ChatExit::ClosedToMain(..) => CloseEvent::Closed,
         ChatExit::Switch(..) => CloseEvent::Switched,
         ChatExit::Quit => CloseEvent::Other,
     };

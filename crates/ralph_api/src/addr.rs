@@ -13,6 +13,8 @@ pub struct BindPolicy {
 pub enum BindError {
     #[error("refusing to bind {0}: only loopback addresses are allowed")]
     NotAllowed(SocketAddr),
+    #[error("refusing private address {0}")]
+    BadPrivateAddress(Ipv4Addr),
     #[error("refusing tailnet address {0}: it must be a unicast, specific address")]
     BadTailnetAddress(IpAddr),
     #[error("refusing tailnet address {0}: it is not in the Tailscale range 100.64.0.0/10")]
@@ -31,6 +33,14 @@ impl BindPolicy {
                 IpAddr::V6(Ipv6Addr::LOCALHOST),
             ],
         }
+    }
+
+    pub fn add_private(&mut self, ip: Ipv4Addr) -> Result<(), BindError> {
+        if !ip.is_private() {
+            return Err(BindError::BadPrivateAddress(ip));
+        }
+        self.allowed.push(IpAddr::V4(ip));
+        Ok(())
     }
 
     pub fn loopback_and(ip: IpAddr) -> Result<BindPolicy, BindError> {
@@ -104,6 +114,19 @@ mod tests {
 
     fn addr(text: &str) -> SocketAddr {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn combined_policy_allows_only_selected_addresses() {
+        let mut policy = BindPolicy::loopback_and("100.64.0.1".parse().unwrap()).unwrap();
+        policy.add_private("192.168.1.2".parse().unwrap()).unwrap();
+        for address in ["127.0.0.1:80", "100.64.0.1:80", "192.168.1.2:80"] {
+            assert!(check_bind(addr(address), &policy).is_ok());
+        }
+        for address in ["0.0.0.0:80", "192.168.1.3:80", "100.64.0.2:80"] {
+            assert!(check_bind(addr(address), &policy).is_err());
+        }
+        assert!(policy.add_private("100.64.0.1".parse().unwrap()).is_err());
     }
 
     #[test]

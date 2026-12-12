@@ -32,9 +32,14 @@ Memory
 
 Look and settings
   /help      this screen, or one topic, e.g. /help keys
+  /web       open the root store view, e.g. /web
   /config    the settings this chat resolved, e.g. /config
   /view      render a markdown file, e.g. /view plan.md
   /rerender  print a reply again, e.g. /rerender 2
+
+/web: local login link; /web --tailscale: add Tailscale. /web --lan: list IPs
+only; /web --lan <IP>: add LAN. LAN HTTP is plaintext: exposes token, cookie and
+store data. /web stop or client exit stops the view.
 
 Topics: /help <command>, keys, cells, status, images, config, spec [<section>]
 ```
@@ -81,6 +86,7 @@ Topics: /help <command>, keys, cells, status, images, config, spec [<section>]
 | Command | What it does | Example |
 | --- | --- | --- |
 | `/help` | this screen, or one topic | `/help keys` |
+| `/web` | open the root store view | `/web` |
 | `/config` | the settings this chat resolved | `/config` |
 | `/view` | render a markdown file | `/view plan.md` |
 | `/rerender` | print a reply again | `/rerender 2` |
@@ -90,6 +96,10 @@ Topics: /help <command>, keys, cells, status, images, config, spec [<section>]
 ### `/help`
 
 - `/help`: print this help; starts no turn
+
+### `/web`
+
+- `/web`: /web prints a login link for the root store on 127.0.0.1. /web --tailscale adds Tailscale. /web --lan lists private IPv4 addresses without binding. /web --lan &lt;IP&gt; adds that IP; --tailscale can be combined. /web stop stops the view. LAN HTTP is plaintext and exposes the token, cookie and store data. The view survives thread switches until /web stop, root store change or client exit. No browser opens.
 
 ### `/inbox`
 

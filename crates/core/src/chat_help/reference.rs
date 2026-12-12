@@ -34,6 +34,7 @@ fn group_table(out: &mut String, group: Group) {
 fn entry_forms(out: &mut String, entry: Entry) {
     out.push_str(&format!("\n### `{}`\n\n", entry.name()));
     for (form, text) in forms(entry) {
+        let text = text.replace("<IP>", "&lt;IP&gt;");
         out.push_str(&format!("- `{form}`: {text}\n"));
     }
 }

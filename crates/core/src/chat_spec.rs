@@ -134,6 +134,12 @@ fn command_offers(
     facts: &CompletionFacts,
 ) -> Offers {
     match command {
+        Command::Web => Offers::keywords(match args {
+            [] => vec!["--tailscale", "--lan", "stop"],
+            ["--tailscale"] => vec!["--lan"],
+            ["--lan", _] => vec!["--tailscale"],
+            _ => vec![],
+        }),
         Command::Thread => thread_offers(args, partial, facts),
         Command::Inbox => first_word::<InboxSub>(args),
         Command::Watch => watch_offers(args),

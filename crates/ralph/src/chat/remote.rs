@@ -479,6 +479,7 @@ struct RemoteSession {
     lost: Cell<Option<u64>>,
     turns: Cell<u64>,
     attached: RefCell<Option<ThreadRef>>,
+    web: RefCell<crate::web::chat::Web>,
     sink: Box<dyn TurnSink>,
     stdout_is_tty: bool,
     alert: AlertConfig,
@@ -519,6 +520,7 @@ impl RemoteSession {
             lost: Cell::default(),
             turns: Cell::new(0),
             attached: RefCell::new(None),
+            web: RefCell::default(),
             sink,
             stdout_is_tty: io::stdout().is_terminal(),
             alert,
@@ -590,21 +592,6 @@ impl RemoteSession {
             }
             ServerMsg::Error { message } => Err(Refused(message).into()),
             _ => Err("ralph serve did not answer the status request".into()),
-        }
-    }
-
-    fn thread(&self, cmd: ThreadCmd) -> Result<Option<String>, Box<dyn Error>> {
-        let Some(reply) = self.ask(&ClientMsg::Thread(cmd.clone()))? else {
-            return Ok(None);
-        };
-        match reply {
-            ServerMsg::Done { message } => {
-                let current = self.attached.take();
-                *self.attached.borrow_mut() = attached_after(current, &cmd);
-                Ok(Some(message))
-            }
-            ServerMsg::Error { message } => Err(Refused(message).into()),
-            _ => Err("ralph serve did not answer the thread request".into()),
         }
     }
 

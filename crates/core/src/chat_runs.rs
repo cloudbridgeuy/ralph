@@ -80,7 +80,8 @@ pub fn runs(route: &Route) -> Runs {
         | Route::View(_)
         | Route::Rerender(_)
         | Route::Help(_)
-        | Route::Ignore => Runs::Client,
+        | Route::Ignore
+        | Route::Web(_) => Runs::Client,
         Route::Nudge(_) => Runs::Refused,
     }
 }

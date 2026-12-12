@@ -235,6 +235,44 @@ pub struct Status {
     pub stage: usize,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WebAccess {
+    pub tailscale: bool,
+    pub lan: Option<std::net::Ipv4Addr>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebCommand {
+    Show(WebAccess),
+    ListLan,
+    Stop,
+    Usage,
+}
+
+impl WebCommand {
+    pub fn parse(args: &str) -> Self {
+        let words: Vec<_> = args.split_whitespace().collect();
+        match words.as_slice() {
+            [] => Self::Show(WebAccess::default()),
+            ["--lan"] => Self::ListLan,
+            ["stop"] => Self::Stop,
+            ["--tailscale"] => Self::Show(WebAccess {
+                tailscale: true,
+                lan: None,
+            }),
+            ["--lan", ip] | ["--lan", ip, "--tailscale"] | ["--tailscale", "--lan", ip] => {
+                ip.parse().map_or(Self::Usage, |ip| {
+                    Self::Show(WebAccess {
+                        tailscale: words.len() == 3,
+                        lan: Some(ip),
+                    })
+                })
+            }
+            _ => Self::Usage,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     Send(String),
@@ -276,6 +314,7 @@ pub enum Route {
     Rerender(Result<usize, String>),
     Help(Option<Topic>),
     Config,
+    Web(WebCommand),
     Ignore,
 }
 
@@ -370,7 +409,8 @@ impl Route {
             | Route::ThreadOp { op: Err(_), .. }
             | Route::CloseThread { parsed: Err(_), .. } => true,
             Route::ThreadOp { op: Ok(op), .. } => !matches!(op, ThreadOp::Merge { .. }),
-            Route::Send(_)
+            Route::Web(_)
+            | Route::Send(_)
             | Route::Shell(_)
             | Route::ReadInbox(_)
             | Route::DropInbox(_)
@@ -419,6 +459,7 @@ pub fn route_input(
         if let Some(args) = command.args(line) {
             return match command {
                 Command::Help => help_route(args, line),
+                Command::Web => Route::Web(WebCommand::parse(args)),
                 Command::Inbox => inbox_route(args),
                 Command::Watch => Route::Watch(parse_watch_args(args)),
                 Command::Schedule => Route::Schedule(parse_schedule_args(args)),

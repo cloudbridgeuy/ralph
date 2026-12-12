@@ -169,6 +169,7 @@ Served:
 
 - On the client, with its own config, terminal and current directory:
   - `/help`, `/view`, `/rerender` and `/diff`. The client first asks `serve` for the store path with a `store` frame, so both must be on the same host. `/diff` diffs the directory the client was started in.
+  - `/web` uses the existing `Store` request for its attached session. The client owns and drops the listener and token locally. This requires no change to the serve protocol or server.
   - Shell cells: `!cmd` and a message with a `!` fence run the cell, then send the message with its output. `!!cmd` sends nothing. A cell that is cancelled or cannot run sends nothing and puts the line back at the prompt. If the message is sent again after a lost connection, it carries the output of the first run. A cell typed for a thread that is gone does not run.
 
 Type during a turn: as in the local chat ([queued messages](ralph-chat.md#queued-messages)), a line typed during a message or inbox turn waits in the client and is sent when the reply ends.

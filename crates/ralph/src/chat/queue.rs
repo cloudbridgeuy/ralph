@@ -180,7 +180,9 @@ pub(super) fn draft_with_typed(draft: Option<String>, typed: &str) -> Option<Str
 
 fn is_cell(entry: &str) -> bool {
     let line = entry.trim();
-    matches!(bang(line), Bang::Send(_) | Bang::Local(_)) || is_cell_command(line)
+    matches!(bang(line), Bang::Send(_) | Bang::Local(_))
+        || is_cell_command(line)
+        || ralph_core::chat_help::Command::Web.args(line).is_some()
 }
 
 pub(super) fn next_batch(mut entries: Vec<String>) -> Option<(String, Vec<String>)> {
@@ -646,5 +648,20 @@ mod tests {
                 "{outcome:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod web_queue_tests {
+    use super::next_batch;
+
+    #[test]
+    fn queued_web_preserves_both_messages() {
+        let entries = vec!["before".into(), "/web".into(), "after".into()];
+        let (first, rest) = next_batch(entries).unwrap();
+        assert_eq!(first, "before");
+        let (web, rest) = next_batch(rest).unwrap();
+        assert_eq!(web, "/web");
+        assert_eq!(rest, ["after"]);
     }
 }

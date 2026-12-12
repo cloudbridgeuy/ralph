@@ -627,3 +627,137 @@ fn a_refused_switch_does_not_watch() {
     let typed = typed_on(session, &[refused], "/thread switch fix", None);
     assert_eq!(typed.sent, [switch_to_fix()]);
 }
+
+#[test]
+fn connected_web_only_requests_attached_store() {
+    let root = tempfile::tempdir().unwrap();
+    let session = pair_session(Duration::from_secs(5));
+    *session.0.attached.borrow_mut() = Some(fix());
+    let result = typed_on(
+        session,
+        &[ServerMsg::Store {
+            path: root.path().to_path_buf(),
+        }],
+        "/web",
+        None,
+    );
+    assert_eq!(
+        result.sent,
+        [ClientMsg::Store {
+            thread: Some(fix())
+        }]
+    );
+    let mut flagged_session = pair_session(Duration::from_secs(5));
+    flagged_session.0.stdout_is_tty = false;
+    let flagged = typed_on(
+        flagged_session,
+        &[ServerMsg::Store {
+            path: root.path().to_path_buf(),
+        }],
+        "/web --tailscale",
+        None,
+    );
+    assert_eq!(flagged.sent, [ClientMsg::Store { thread: None }]);
+    for line in ["/web stop", "/web nonsense", "/web --lan"] {
+        assert!(typed(line, None).sent.is_empty());
+    }
+}
+
+#[test]
+fn web_survives_same_root_and_stops_on_mismatch() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let thread = root.path().join("threads/side");
+    std::fs::write(root.path().join("config.toml"), "[web]\nport = 0\n").unwrap();
+    std::fs::create_dir_all(&thread).unwrap();
+    std::fs::write(thread.join("thread.json"), r#"{"base":0,"created":"t"}"#).unwrap();
+    let (session, mut server) = pair_session(Duration::from_secs(5));
+    let show = ralph_core::chat_status::WebCommand::Show(Default::default());
+    let mut links = Vec::new();
+    *session.attached.borrow_mut() = Some(fix());
+    server
+        .write_all(encode_frame(1, &ServerMsg::Store { path: thread }).as_bytes())
+        .unwrap();
+    local::web_to(&session, show, true, &mut links).unwrap();
+    assert!(session.web.borrow().active());
+    server
+        .write_all(encode_frame(2, &done()).as_bytes())
+        .unwrap();
+    server
+        .write_all(
+            encode_frame(
+                3,
+                &ServerMsg::Store {
+                    path: root.path().to_path_buf(),
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    session.thread(ThreadCmd::Main).unwrap();
+    assert!(session.web.borrow().active());
+    server
+        .write_all(
+            encode_frame(
+                4,
+                &ServerMsg::Store {
+                    path: root.path().to_path_buf(),
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    session.reattach(|| false).unwrap();
+    assert!(session.web.borrow().active());
+    server
+        .write_all(
+            encode_frame(
+                5,
+                &ServerMsg::Store {
+                    path: root.path().to_path_buf(),
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let mut same = Vec::new();
+    local::web_to(&session, show, true, &mut same).unwrap();
+    assert!(links == same);
+    assert!(session.web.borrow().active());
+    server
+        .write_all(
+            encode_frame(
+                2,
+                &ServerMsg::Store {
+                    path: other.path().to_path_buf(),
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    local::served_store(&session).unwrap();
+    assert!(!session.web.borrow().active());
+    drop(session);
+    let mut frames = String::new();
+    server.read_to_string(&mut frames).unwrap();
+    let link = std::str::from_utf8(&links).unwrap().trim();
+    let token = link.split_once("token=").unwrap().1;
+    assert!(!frames.contains(token));
+}
+
+#[test]
+fn web_survives_lost_store_refresh() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("config.toml"), "[web]\nport = 0\n").unwrap();
+    let (session, server) = pair_session(Duration::from_secs(5));
+    let show = ralph_core::chat_status::WebCommand::Show(Default::default());
+    session
+        .web
+        .borrow_mut()
+        .command(show, (root.path(), None), true, &mut Vec::new())
+        .unwrap();
+    assert!(session.web.borrow().active());
+    server.shutdown(Shutdown::Write).unwrap();
+    session.refresh_web();
+    assert!(session.web.borrow().active());
+}
