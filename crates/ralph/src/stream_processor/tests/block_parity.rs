@@ -407,3 +407,15 @@ fn notebook_results_render_the_same_from_their_blocks() {
         reply("n5", Some("bad cell"), true),
     ]);
 }
+
+impl StreamProcessor {
+    pub(crate) fn render_test_blocks(&self, blocks: &[OutputBlock], width: u16) -> String {
+        let ctx = self
+            .render_context()
+            .with_viewport(crate::render::Viewport::fixed(width, 24));
+        blocks
+            .iter()
+            .map(|block| render_block(&ctx, block, None))
+            .collect()
+    }
+}

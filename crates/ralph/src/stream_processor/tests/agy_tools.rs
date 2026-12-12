@@ -162,3 +162,125 @@ fn agy_command_falls_back_to_lowercase_fields() {
     assert!(invocation.contains("> Shell\n```sh\n"), "{invocation}");
     assert!(result.contains("failure detail"), "{result}");
 }
+
+#[test]
+fn catalog_calls_keep_targets_when_reversed() {
+    let mut second = call(
+        "mcp_mcptools_call_tool",
+        json!({"name":"second", "allowWrites":"true", "allowSpend":true, "toolSummary":"  Lookup  ", "input":"secret"}),
+    );
+    second["toolCallId"] = json!("c2");
+    let mut second_done = update("failed", Some("bad"));
+    second_done["toolCallId"] = json!("c2");
+    let blocks = agy(&[
+        call(
+            "mcp_mcptools_call_tool",
+            json!({"name":"first", "allowWrites":true, "input":"secret"}),
+        ),
+        second,
+        second_done,
+        update("completed", None),
+    ]);
+    let values = serde_json::to_value(&blocks).unwrap();
+    assert_eq!(values[0]["target"], "first");
+    assert_eq!(
+        values[0]["permissions"],
+        json!({"allow_writes":true,"allow_spend":false})
+    );
+    assert_eq!(
+        values[1]["permissions"],
+        json!({"allow_writes":false,"allow_spend":true})
+    );
+    assert_eq!(values[1]["summary"], "Lookup");
+    assert_eq!(values[2]["target"], "second");
+    assert_eq!(values[2]["is_error"], true);
+    assert_eq!(values[2]["content"], "bad");
+    assert_eq!(values[3]["target"], "first");
+    assert!(values[3]["content"].is_null());
+    assert!(!values.to_string().contains("secret"));
+    assert!(ralph_core::stream::blocks::extract_response_text(&blocks).is_none());
+    let processor = StreamProcessor::with_options(false, true);
+    let shown: String = blocks
+        .iter()
+        .map(|block| render_block(&processor.render_context(), block, None))
+        .collect();
+    assert!(
+        shown.contains("> Call first [writes]") && shown.contains("> Call second [spend]"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("ERR second") && shown.contains("OK first"),
+        "{shown}"
+    );
+    assert!(!shown.contains("secret"));
+}
+
+#[test]
+fn malformed_catalog_call_hides_string_input() {
+    for input in [
+        json!({"input":"secret"}),
+        json!({"name":" bad ","input":"secret"}),
+    ] {
+        let blocks = agy(&[
+            call("mcp_mcptools_call_tool", input),
+            update("completed", Some("done")),
+        ]);
+        assert!(
+            matches!(&blocks[0], OutputBlock::ToolInvocation(b) if matches!(&b.variant, ToolInvocationVariant::Default { key_argument: None, .. }))
+        );
+        assert!(!serde_json::to_string(&blocks).unwrap().contains("secret"));
+    }
+    let blocks = agy(&[
+        call("mcp_other_call_tool", json!({"name":"target"})),
+        update("completed", Some("done")),
+    ]);
+    assert!(
+        matches!(&blocks[0], OutputBlock::ToolInvocation(b) if matches!(&b.variant, ToolInvocationVariant::Default { .. }))
+    );
+}
+
+#[test]
+fn catalog_summary_is_trimmed_neutralized_and_capped() {
+    let blocks = agy(&[call(
+        "mcp_mcptools_call_tool",
+        json!({"name":"target", "toolSummary":format!("  a\u{1b}{}  ", "x".repeat(120))}),
+    )]);
+    let value = serde_json::to_value(&blocks[0]).unwrap();
+    let summary = value["summary"].as_str().unwrap();
+    assert_eq!(summary.chars().count(), 100);
+    assert!(summary.starts_with("a "));
+    assert!(!summary.chars().any(char::is_control));
+}
+
+#[test]
+fn normalized_execute_and_find_tools_keep_special_results() {
+    for (tool, input, output, kind) in [
+        (
+            "execute",
+            json!({"code":"return 1"}),
+            json!({"result":1}).to_string(),
+            "script",
+        ),
+        (
+            "find_tools",
+            json!({"task":"search"}),
+            json!({"kind":"domains","domains":["linear"]}).to_string(),
+            "find_tools",
+        ),
+    ] {
+        let agy_blocks = agy(&[
+            call(&format!("mcp_mcptools_{tool}"), input.clone()),
+            update("completed", Some(&output)),
+        ]);
+        let mut collector = StreamCollector::new(true, VerboseToolsConfig::default());
+        let invocation = json!({"type":"assistant", "message":{"content":[{"type":"tool_use", "id":"c1", "name":format!("mcp__mcptools__{tool}"), "input":input}]}});
+        let result = json!({"type":"user", "message":{"content":[{"type":"tool_result", "tool_use_id":"c1", "content":output}]}});
+        let mut claude = collector.process_line(&invocation.to_string(), &NoFiles);
+        claude.extend(collector.process_line(&result.to_string(), &NoFiles));
+        assert_eq!(agy_blocks, claude);
+        assert_eq!(
+            serde_json::to_value(&agy_blocks[1]).unwrap()["result_type"],
+            kind
+        );
+    }
+}

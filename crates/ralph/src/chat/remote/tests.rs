@@ -981,3 +981,5 @@ fn a_hello_refused_while_serve_shuts_down_is_retried() {
         Some(DialStep::Retry(DIAL_FIRST_DELAY))
     );
 }
+
+mod catalog;

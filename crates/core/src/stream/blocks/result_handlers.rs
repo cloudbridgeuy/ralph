@@ -4,13 +4,13 @@ use std::path::Path;
 use crate::chunk::is_unfenced_diff;
 use crate::stream::{BuiltinTool, ToolInvocation, ToolName, ToolResult};
 
-use super::block_builders::{input_str, write_result_variant, AgyCommand};
+use super::block_builders::{catalog_target, input_str, write_result_variant, AgyCommand};
 use super::diff::{edit_diff, notebook_diff};
 use super::find_tools::found_tools;
 use super::utils::{count_non_empty_lines, is_content_truncated};
 use super::{
-    EditSnapshot, Files, NotebookSnapshot, OutputBlock, ToolResultVariant, VerboseToolsConfig,
-    WriteSnapshot,
+    CallToolResult, EditSnapshot, Files, NotebookSnapshot, OutputBlock, ToolResultVariant,
+    VerboseToolsConfig, WriteSnapshot,
 };
 
 pub enum Snapshot {
@@ -142,6 +142,16 @@ fn plain_variant(
         },
         Some(ToolName::Builtin(BuiltinTool::TodoWrite)) if verbose_tool => {
             ToolResultVariant::TodoWrite { message: content }
+        }
+        Some(name) if name.is_mcp("mcptools", "call_tool") => {
+            match invocation.and_then(catalog_target) {
+                Some(target) => ToolResultVariant::CallTool(CallToolResult {
+                    target,
+                    truncated: is_content_truncated(text),
+                    content,
+                }),
+                None => ToolResultVariant::Default { content },
+            }
         }
         Some(name) if name.is_mcp("mcptools", "execute") => {
             script_result(text).unwrap_or(ToolResultVariant::Default { content })
