@@ -226,7 +226,10 @@ impl StreamCollector {
                     }
                 }
             }
-            StreamEvent::System(_) | StreamEvent::Result(_) => {}
+            StreamEvent::SubagentAssistant { .. }
+            | StreamEvent::SubagentUser { .. }
+            | StreamEvent::System(_)
+            | StreamEvent::Result(_) => {}
         }
 
         self.events.push(event);

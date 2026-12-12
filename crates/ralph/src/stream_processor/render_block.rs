@@ -20,8 +20,8 @@ use crate::render::{
 };
 use ralph_core::stream::blocks::{truncate_multiline, truncate_string};
 use ralph_core::stream::blocks::{
-    MemoryCall, MemoryTool, OutputBlock, ToolInvocationBlock, ToolInvocationVariant,
-    ToolResultBlock, ToolResultVariant,
+    MemoryCall, MemoryTool, OutputBlock, SubagentInvocation, SubagentResult, ToolInvocationBlock,
+    ToolInvocationVariant, ToolResultBlock, ToolResultVariant,
 };
 use termimad::crossterm::style::Color;
 
@@ -104,6 +104,14 @@ fn render_invocation(
             allow_spend,
             timeout_secs,
         } => render_script_invocation(ctx, code, *allow_writes, *allow_spend, *timeout_secs),
+        ToolInvocationVariant::Subagent { call } => {
+            let arg = match call {
+                SubagentInvocation::Spawn { description, .. } => description.as_deref(),
+                SubagentInvocation::Message { preview, .. } => preview.as_deref(),
+            }
+            .map(|text| truncate_string(text, MAX_ARGUMENT_CHARS));
+            render_default_invocation(ctx, &block.tool_name, arg.as_deref())
+        }
         ToolInvocationVariant::Default {
             key_argument,
             is_path,
@@ -226,6 +234,17 @@ fn render_result(
             },
         ),
         ToolResultVariant::FindTools(found) => render_find_tools_result(ctx, found),
+        ToolResultVariant::Subagent { outcome } => {
+            let summary = match outcome {
+                SubagentResult::Completed { summary, .. }
+                | SubagentResult::MessageDelivered { summary, .. }
+                | SubagentResult::Failed { summary, .. } => summary
+                    .as_deref()
+                    .map(|s| truncate_string(s, MAX_INLINE_CHARS)),
+                SubagentResult::Launched { .. } => None,
+            };
+            render_default_result(ctx, is_error, summary.as_deref())
+        }
         ToolResultVariant::Default { content } => {
             if let Some(call) = MemoryCall::from_result_name(&block.tool_name) {
                 return render_memory_result(ctx, &call, is_error, content.as_deref(), memory_ref);

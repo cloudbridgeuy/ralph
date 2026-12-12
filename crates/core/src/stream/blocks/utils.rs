@@ -26,7 +26,7 @@ pub fn extract_key_argument_for_tool(tool_name: &ToolName, input: &Value) -> Opt
         ToolName::Builtin(BuiltinTool::Glob | BuiltinTool::Grep) => ("pattern", true),
         ToolName::Builtin(BuiltinTool::Bash) => ("command", false),
         ToolName::Builtin(BuiltinTool::WebFetch) => ("url", true),
-        ToolName::Builtin(BuiltinTool::Task) => ("prompt", false),
+        ToolName::Builtin(BuiltinTool::Agent | BuiltinTool::Task) => ("prompt", false),
         ToolName::Builtin(BuiltinTool::NotebookEdit) => ("notebook_path", true),
         _ => {
             // For unknown tools, try common field names

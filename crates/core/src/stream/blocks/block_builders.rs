@@ -3,6 +3,7 @@ use super::memory_view::MemoryCall;
 use super::output_block::{
     GrepInvocationBuilder, OutputBlock, TodoItem, ToolInvocationVariant, ToolResultVariant,
 };
+use super::subagent::classify_subagent;
 use super::types::{GrepParams, VerboseToolsConfig, WriteSnapshot};
 use super::utils::extract_key_argument_for_tool;
 use super::{CallToolInvocation, CallToolPermissions, CatalogToolName};
@@ -55,6 +56,12 @@ pub fn build_tool_invocation_block(
     invocation: &ToolInvocation,
     verbose: &VerboseToolsConfig,
 ) -> OutputBlock {
+    if let Some(call) = classify_subagent(invocation) {
+        return OutputBlock::tool_invocation(
+            invocation.name.as_wire_name(),
+            ToolInvocationVariant::Subagent { call },
+        );
+    }
     if let Some(shell) = AgyCommand::from_invocation(invocation) {
         return OutputBlock::tool_invocation(
             invocation.name.as_wire_name(),

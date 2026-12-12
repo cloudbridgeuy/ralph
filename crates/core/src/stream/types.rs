@@ -87,6 +87,14 @@ non_empty_id!(/// Unique identifier for a CLI session.
     SessionId, "session id");
 non_empty_id!(/// Model identifier reported by the harness.
     ModelName, "model name");
+non_empty_id!(/// Non-empty subagent type, role label, or recipient identifier.
+    SubagentName, "subagent name");
+
+impl SubagentName {
+    pub fn fallback() -> Self {
+        Self("subagent".to_string())
+    }
+}
 
 /// Non-empty text payload returned by a tool execution.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -185,6 +193,7 @@ builtin_tools! {
     Grep => "Grep",
     TodoWrite => "TodoWrite",
     WebFetch => "WebFetch",
+    Agent => "Agent",
     Task => "Task",
     NotebookEdit => "NotebookEdit",
 }

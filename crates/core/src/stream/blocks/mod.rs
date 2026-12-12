@@ -8,6 +8,7 @@ mod memory_view;
 mod output_block;
 mod result_handlers;
 mod snapshot_capture;
+mod subagent;
 mod types;
 mod utils;
 
@@ -26,6 +27,7 @@ pub use output_block::{
     ToolInvocationVariant, ToolResultBlock, ToolResultVariant,
 };
 pub use result_handlers::Snapshot;
+pub use subagent::{classify_subagent, LaunchMode, SubagentInvocation, SubagentResult};
 pub use types::{
     EditSnapshot, KeyArgument, NotebookSnapshot, StreamProcessorResult, VerboseToolsConfig,
     WriteSnapshot,
