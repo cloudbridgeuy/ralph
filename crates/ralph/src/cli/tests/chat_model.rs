@@ -22,16 +22,26 @@ fn test_cli_chat_model_accepts_claude_and_gemini_on_main_and_thread() {
             ][..],
             "gemini-4-neon-high",
         ),
+        (&["ralph", "chat", "--model", "gpt-5"][..], "gpt-5"),
+        (
+            &["ralph", "chat", "--thread", "auth", "--model", "gpt-5"][..],
+            "gpt-5",
+        ),
     ] {
         let Some(Commands::Chat(chat)) = Cli::try_parse_from(argv).unwrap().command else {
             panic!("expected chat");
         };
-        assert_eq!(chat.model.as_deref(), Some(expected));
+        assert_eq!(
+            chat.model.as_ref().map(|model| model.as_str()),
+            Some(expected)
+        );
     }
     for args in [
-        &["ralph", "chat", "--model", "gpt-5"][..],
-        &["ralph", "chat", "--thread", "auth", "--model", "gpt-5"][..],
         &["ralph", "chat", "--thread", "auth", "--model"][..],
+        &["ralph", "chat", "--model="][..],
+        &["ralph", "chat", "--model", "bad model"][..],
+        &["ralph", "chat", "--model", "bad\u{1b}model"][..],
+        &["ralph", "chat", "--model=-bad"][..],
     ] {
         assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
     }

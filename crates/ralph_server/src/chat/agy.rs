@@ -1,10 +1,8 @@
 use crate::acp_worker::live::{AcpLive, AcpOpen, LiveLaunch, PermissionPolicy};
-use crate::chat::acp::AcpChatSession;
+use crate::chat::acp::{spinner_config, AcpChatSession};
 use crate::chat::backend::{ChatBackend, ChatLaunch, ChatSession, TurnIo};
 use crate::chat::skills::write_agy_addons;
-use crate::subprocess::{
-    Invocation, SpinnerSubprocessConfig, StreamingSubprocessResult, SubprocessError,
-};
+use crate::subprocess::{StreamingSubprocessResult, SubprocessError};
 use agent_client_protocol::schema::v1::McpServer;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_backend::{Caps, AGY};
@@ -13,12 +11,11 @@ use ralph_core::chat_skills::{agy_add_dirs, ChatSkill};
 use ralph_core::chat_tools::ToolPolicy;
 use ralph_core::claude_md::append_claude_md;
 use ralph_core::sanitize::strip_controls;
-use ralph_core::stream::blocks::{extract_response_text, VerboseToolsConfig};
+use ralph_core::stream::blocks::extract_response_text;
 use ralph_core::worker::{agy_notice, AgyLaunchMode};
 use serde_json::{json, Value};
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 pub struct AgySlot {
@@ -122,22 +119,7 @@ impl ChatBackend for AgySlot {
             )),
             session: AcpChatSession::new(
                 Some(live),
-                SpinnerSubprocessConfig {
-                    command: Invocation {
-                        program: "agy",
-                        args: Vec::new(),
-                        env: Vec::new(),
-                        cwd: None,
-                    },
-                    timeout_secs: None,
-                    verbose_tools: VerboseToolsConfig::new(),
-                    show_tools: io.show_tools,
-                    terminated: io.terminated,
-                    sink: Arc::clone(&io.sink),
-                    gate: io.gate.clone(),
-                    interrupt: None,
-                    stdin: None,
-                },
+                spinner_config("agy", io),
                 self.launch_mode.process_permissions(),
             ),
         }))
@@ -185,15 +167,18 @@ mod tests {
     };
     use crate::subprocess::OutputGate;
     use crate::subprocess::{Display, Pump};
+    use crate::subprocess::{Invocation, SpinnerSubprocessConfig};
     use agent_client_protocol::schema::v1::McpServer;
     use ralph_core::chat_tools::{chat_tool_policy, tool_verdict, ToolVerdict};
     use ralph_core::retry::{classify, FailureInput, FailureKind};
+    use ralph_core::stream::blocks::VerboseToolsConfig;
     use ralph_core::turn_event::{TurnEvent, TurnSink};
     use ralph_core::worker::{
         claude_tool_name, Choice, Classes, ClaudePermission, Grants, PermissionMode, StopReason,
     };
     use ralph_core::worker::{AgyEvent, AgyStream};
     use std::path::Path;
+    use std::sync::Arc;
 
     struct Quiet;
 

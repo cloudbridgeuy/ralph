@@ -7,6 +7,7 @@ pub mod check;
 pub mod claim;
 mod cut_off;
 pub mod fork;
+pub mod fx;
 pub mod host;
 pub mod index_files;
 pub mod keepalive;

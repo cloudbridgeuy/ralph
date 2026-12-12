@@ -1,15 +1,36 @@
 use crate::acp_worker::live::{AcpEvent, AcpLive, AnswerSender, TurnUsage};
-use crate::chat::backend::ChatSession;
+use crate::chat::backend::{ChatSession, TurnIo};
 use crate::subprocess::{
-    Display, OutputGate, Pump, SpinnerSubprocessConfig, StreamingSubprocessResult, SubprocessError,
-    EXIT_CODE_INTERRUPTED,
+    Display, Invocation, OutputGate, Pump, SpinnerSubprocessConfig, StreamingSubprocessResult,
+    SubprocessError, EXIT_CODE_INTERRUPTED,
 };
 use ralph_core::cancel::CancelToken;
+use ralph_core::stream::blocks::VerboseToolsConfig;
 use ralph_core::worker::{
     acp_answer_choice, agy_ask_action, AgyAskAction, AgyEvent, AgyStream, Choice, Classes,
     ClaudePermission, Grants, PermissionMode,
 };
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+pub(super) fn spinner_config(program: &'static str, io: &TurnIo) -> SpinnerSubprocessConfig {
+    SpinnerSubprocessConfig {
+        command: Invocation {
+            program,
+            args: Vec::new(),
+            env: Vec::new(),
+            cwd: None,
+        },
+        timeout_secs: None,
+        verbose_tools: VerboseToolsConfig::new(),
+        show_tools: io.show_tools,
+        terminated: io.terminated,
+        sink: Arc::clone(&io.sink),
+        gate: io.gate.clone(),
+        interrupt: None,
+        stdin: None,
+    }
+}
 
 const POLL: Duration = Duration::from_millis(100);
 

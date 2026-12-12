@@ -172,6 +172,11 @@ pub fn resolve_chat_model(
             if let Some(model) = cli_model(&model_args).filter(|model| is_gemini_model(model)) {
                 return Err(format!("--model {model} is a Gemini model; chat.harness is claude, so use a Claude model"));
             }
+            if let Some(model) = cli_model(&model_args).filter(|model| !is_claude_model(model)) {
+                return Err(format!(
+                    "--model {model} is not a Claude model; chat.harness is claude"
+                ));
+            }
             Ok(ChatModel::Claude(claude_model_args(chat, model_args)))
         }
         ChatHarness::Agy => {
@@ -180,6 +185,11 @@ pub fn resolve_chat_model(
                     return Err(format!(
                     "--model {model} is a claude model; chat.harness is agy, so use a Gemini model"
                 ))
+                }
+                Some(model) if !is_gemini_model(model) => {
+                    return Err(format!(
+                        "--model {model} is not a Gemini model; chat.harness is agy"
+                    ));
                 }
                 Some(model) => Some(model.to_string()),
                 None => chat.agy.model.clone(),
@@ -372,6 +382,18 @@ mod tests {
                 let text = format!("[chat.fx]\n{key} = {encoded}");
                 assert!(parse(&text).is_err(), "{key}: {value:?}");
             }
+        }
+    }
+
+    #[test]
+    fn gpt_model_is_accepted_only_by_fx_chat() {
+        for harness in ["claude", "agy", "fx"] {
+            let config = parse(&format!("[chat]\nharness = '{harness}'")).unwrap();
+            assert_eq!(
+                resolve_chat_model(&config.chat, cli("gpt-5")).is_ok(),
+                harness == "fx",
+                "{harness}"
+            );
         }
     }
 
