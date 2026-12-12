@@ -1,9 +1,12 @@
+mod running;
+
+use self::running::Running;
 use crate::chat::session::store_dir;
 use crate::cli::WebArgs;
 use crate::web_tailscale::{discover, Tailnet};
 use crate::web_tokens::render_tokens;
 use ralph_api::{
-    allowed_hosts, bind, bind_hosts, cookie_name, serve, ApiConfig, ApiError, BindPolicy, Token,
+    allowed_hosts, bind, bind_hosts, cookie_name, ApiConfig, ApiError, BindPolicy, Token,
 };
 use ralph_api::{tailnet_hosts, TailnetNames};
 use ralph_server::config::{config_path, AppConfig};
@@ -11,33 +14,33 @@ use ralph_server::workers::canonical_store;
 use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use tiny_http::Server;
 
 pub fn run(args: WebArgs) -> Result<(), Box<dyn Error>> {
     let (store, app, tokens_css) = prepare_store(args.store)?;
     crate::signal::init_serve()?;
-    let Prepared {
-        servers,
+    let mut running = Running::start(prepare(store, app, tokens_css, args.port, args.tailscale)?)?;
+    let Running {
         bound,
-        config,
         token,
         tailnet,
-    } = prepare(store, app, tokens_css, args.port, args.tailscale)?;
+        store,
+        ..
+    } = &running;
     match &tailnet {
         None => println!(
             "ralph web listening on {}",
-            listen_url(bound, token.as_str())
+            listen_url(*bound, token.as_str())
         ),
         Some(found) => {
             println!("ralph web listening on:");
-            for url in listen_urls(bound, Some((found.ip, &found.names)), token.as_str()) {
+            for url in listen_urls(*bound, Some((found.ip, &found.names)), token.as_str()) {
                 println!("  {url}");
             }
         }
     }
-    println!("store: {}", config.store.display());
-    serve_all(servers, &config, &token)?;
+    println!("store: {}", store.display());
+    running.wait()?;
     Ok(())
 }
 
@@ -216,49 +219,44 @@ fn listen_urls(
     urls
 }
 
-fn should_stop(terminated: bool, failed: bool) -> bool {
-    terminated || failed
-}
-
-fn serve_all(servers: Vec<Server>, config: &ApiConfig, token: &Token) -> Result<(), ApiError> {
-    let failed = AtomicBool::new(false);
-    let stop = || {
-        should_stop(
-            crate::signal::is_terminated(),
-            failed.load(Ordering::SeqCst),
-        )
-    };
-    let results = std::thread::scope(|scope| {
-        let handles = servers
-            .into_iter()
-            .map(|server| {
-                scope.spawn(|| {
-                    let result = serve(server, config, token, &stop);
-                    if result.is_err() {
-                        failed.store(true, Ordering::SeqCst);
-                    }
-                    result
-                })
-            })
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .map(|handle| {
-                handle
-                    .join()
-                    .unwrap_or_else(|_| Err(ApiError::Recv("a server thread panicked".to_string())))
-            })
-            .collect::<Vec<_>>()
-    });
-    results.into_iter().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn addr(text: &str) -> SocketAddr {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn stopping_web_releases_port_and_rotates_token_on_restart() {
+        let start = || {
+            let policy = BindPolicy::loopback();
+            let (servers, bound) = bind_all(&["127.0.0.1".parse().unwrap()], 0, &policy)
+                .ok()
+                .unwrap();
+            Running::start(Prepared {
+                servers,
+                bound,
+                config: api_config(PathBuf::from("/tmp"), bound, "test", String::new()),
+                token: Token::generate().unwrap(),
+                tailnet: None,
+            })
+            .unwrap()
+        };
+        let running = start();
+        let address = running.bound;
+        let token = running.token.as_str().to_owned();
+        drop(running);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if std::net::TcpListener::bind(address).is_ok() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let next = start();
+        assert_ne!(token, next.token.as_str());
     }
 
     #[test]
@@ -381,14 +379,6 @@ mod tests {
             "t",
         );
         assert_eq!(urls.len(), 2);
-    }
-
-    #[test]
-    fn should_stop_on_either_flag() {
-        assert!(!should_stop(false, false));
-        assert!(should_stop(true, false));
-        assert!(should_stop(false, true));
-        assert!(should_stop(true, true));
     }
 
     #[test]
