@@ -33,12 +33,16 @@ impl WatchStore {
             .collect()
     }
 
-    /// Reads every readable record and never writes: a corrupt file is
-    /// skipped with a warning and stays on disk. A symlink is never followed.
     pub fn read_all(&self) -> Vec<SavedWatch> {
-        self.record_paths()
+        if !fs::symlink_metadata(&self.dir).is_ok_and(|meta| meta.is_dir()) {
+            return Vec::new();
+        }
+        let mut paths = self.record_paths();
+        paths.sort();
+        paths
             .into_iter()
             .filter(|path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()))
+            .filter(|path| crate::private_file::check_path(path).is_ok())
             .filter_map(|path| match decode(&path) {
                 Ok(saved) => Some(saved),
                 Err(e) => {
@@ -195,5 +199,59 @@ mod tests {
         assert_eq!(store.read_all(), vec![record]);
         assert!(dir.path().join("link.json").exists());
         assert_eq!(store.load_all().len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_all_rejects_symlinked_collection() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let store = WatchStore::new(target.clone());
+        store.save(&saved("linked")).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let linked = WatchStore::new(link.clone());
+        assert!(linked.read_all().is_empty());
+        assert_eq!(linked.load_all().len(), 1);
+        assert!(link.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_all_rejects_hardlinks_and_keeps_bad_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = WatchStore::new(dir.path().to_path_buf());
+        let record = saved("real");
+        store.save(&record).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("target");
+        fs::write(&target, serde_json::to_vec(&saved("linked")).unwrap()).unwrap();
+        let link = dir.path().join("link.json");
+        fs::hard_link(&target, &link).unwrap();
+        let bad = dir.path().join("bad.json");
+        fs::write(&bad, "{").unwrap();
+        assert_eq!(store.read_all(), vec![record]);
+        assert!(link.exists());
+        assert!(bad.exists());
+        assert_eq!(store.load_all().len(), 2);
+    }
+
+    #[test]
+    fn read_all_sorts_by_filename() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = WatchStore::new(dir.path().to_path_buf());
+        let first = saved("first");
+        let last = saved("last");
+        fs::write(
+            dir.path().join("z.json"),
+            serde_json::to_vec(&last).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("a.json"),
+            serde_json::to_vec(&first).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(store.read_all(), vec![first, last]);
     }
 }
