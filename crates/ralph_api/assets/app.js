@@ -406,6 +406,10 @@ function listPill(text, tone) {
   return append(el("r-pill", null, { tone, shape: "square" }), el("span", text));
 }
 
+function listThreadLink({ name, label }) {
+  return threadLink(name, null, null, label === name ? name : label + " (" + name + ")");
+}
+
 const SCHEDULE_TONES = { pending: "info", running: "ok", proposed: "neutral" };
 const WATCH_TONES = { persistent: "accent", normal: "neutral" };
 
@@ -417,7 +421,7 @@ const LISTS = {
     columns: ["Worker", "Thread", "Harness", "State", "Pending", "Ticket", "Last report"],
     cells: (row) => [
       row.id,
-      threadLink(row.thread.name, null, null, row.thread.label === row.thread.name ? row.thread.name : row.thread.label + " (" + row.thread.name + ")"),
+      listThreadLink(row.thread),
       row.harness,
       listPill(row.state, row.tone),
       String(row.pending_count),
@@ -429,9 +433,10 @@ const LISTS = {
     name: "Schedules",
     path: "/api/schedules",
     empty: "No scheduled tasks",
-    columns: ["Task", "Kind", "Status", "Runs at", "Repeat", "Late"],
+    columns: ["Task", "Thread", "Kind", "Status", "Runs at", "Repeat", "Late"],
     cells: (row) => [
       row.id,
+      listThreadLink(row.thread),
       row.kind,
       listPill(row.status, SCHEDULE_TONES[row.status] || "neutral"),
       row.at,
@@ -443,9 +448,10 @@ const LISTS = {
     name: "Watches",
     path: "/api/watches",
     empty: "No active watches",
-    columns: ["Watch", "Kind", "Started", "Wakes", "Expires"],
+    columns: ["Watch", "Thread", "Kind", "Started", "Wakes", "Expires"],
     cells: (row) => [
       row.id,
+      listThreadLink(row.thread),
       listPill(row.kind, WATCH_TONES[row.kind] || "neutral"),
       row.started_at,
       row.wake_deadline || "-",
