@@ -27,6 +27,7 @@
 
 use crate::ansi::{fg, CLEAR_EOL, CR, RESET};
 use crate::ui_theme::UiColors;
+use std::borrow::Cow;
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -54,6 +55,8 @@ pub enum SpinnerContext {
     Thinking,
     /// Waiting for a tool to complete execution.
     WaitingForTool,
+    /// Waiting on one or more active in-turn subagents.
+    RunningSubagent(usize),
     /// Buffering output (e.g., waiting for code block to close).
     Buffering,
     /// Summarizing the progress file.
@@ -63,14 +66,16 @@ pub enum SpinnerContext {
 
 impl SpinnerContext {
     /// Get the display message for this context.
-    pub fn message(&self) -> &'static str {
+    pub fn message(&self) -> Cow<'static, str> {
         match self {
-            Self::WaitingForResponse => "Waiting for response...",
-            Self::Thinking => "Thinking...",
-            Self::WaitingForTool => "Running tool...",
-            Self::Buffering => "Buffering code...",
-            Self::Summarizing => "Summarizing progress file...",
-            Self::WaitingForMemory => "Waiting for memory...",
+            Self::WaitingForResponse => Cow::Borrowed("Waiting for response..."),
+            Self::Thinking => Cow::Borrowed("Thinking..."),
+            Self::WaitingForTool => Cow::Borrowed("Running tool..."),
+            Self::RunningSubagent(n) if *n > 1 => Cow::Owned(format!("Running {n} subagents...")),
+            Self::RunningSubagent(_) => Cow::Borrowed("Running subagent..."),
+            Self::Buffering => Cow::Borrowed("Buffering code..."),
+            Self::Summarizing => Cow::Borrowed("Summarizing progress file..."),
+            Self::WaitingForMemory => Cow::Borrowed("Waiting for memory..."),
         }
     }
 }
@@ -365,7 +370,7 @@ fn run_spinner(config: SpinnerThreadConfig) {
         let message = context
             .lock()
             .map(|ctx| ctx.message())
-            .unwrap_or("Working...");
+            .unwrap_or(Cow::Borrowed("Working..."));
 
         // Format session info if available
         let session_display = format_session_info(&session_info);
@@ -376,7 +381,7 @@ fn run_spinner(config: SpinnerThreadConfig) {
         // (e.g., "59s" → "1m 0s" or context message changes)
         let spinner_line = spinner_line(
             spinner_char,
-            message,
+            &message,
             &session_display,
             &time_display,
             color,

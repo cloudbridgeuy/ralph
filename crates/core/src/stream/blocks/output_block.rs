@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use super::find_tools::FindToolsFound;
+use super::subagent::{SubagentInvocation, SubagentResult};
 use super::{CallToolInvocation, CallToolResult};
 
 /// A single block of output from an LLM interaction.
@@ -121,6 +122,10 @@ pub enum ToolInvocationVariant {
         allow_writes: bool,
         allow_spend: bool,
         timeout_secs: Option<u64>,
+    },
+
+    Subagent {
+        call: SubagentInvocation,
     },
 
     /// Default invocation for other tools.
@@ -285,6 +290,10 @@ pub enum ToolResultVariant {
     },
 
     FindTools(FindToolsFound),
+
+    Subagent {
+        outcome: SubagentResult,
+    },
 
     /// Default result for other tools.
     Default {

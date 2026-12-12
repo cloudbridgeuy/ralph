@@ -14,19 +14,118 @@ use super::types::{
 /// Each line of the stream output is a JSON object that deserializes to one of these variants.
 /// The `type` field determines which variant is used.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(from = "RawStreamEvent", into = "RawStreamEvent")]
 pub enum StreamEvent {
     /// System event containing initialization metadata.
     System(SystemEvent),
 
-    /// Assistant event containing LLM response with text and/or tool calls.
+    /// Main-thread assistant event containing LLM response with text and/or tool calls.
     Assistant(AssistantEvent),
 
-    /// User event containing tool execution results.
+    /// Main-thread user event containing tool execution results.
     User(UserEvent),
+
+    /// Nested assistant event emitted inside a running subagent (`parent_tool_use_id` present).
+    SubagentAssistant {
+        parent_tool_use_id: ToolCallId,
+        event: AssistantEvent,
+    },
+
+    /// Nested user event emitted inside a running subagent (`parent_tool_use_id` present).
+    SubagentUser {
+        parent_tool_use_id: ToolCallId,
+        event: UserEvent,
+    },
 
     /// Result event containing final costs, usage, and duration.
     Result(ResultEvent),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum RawStreamEvent {
+    System(SystemEvent),
+    Assistant {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_opt_id"
+        )]
+        parent_tool_use_id: Option<ToolCallId>,
+        message: AssistantMessage,
+    },
+    User {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_opt_id"
+        )]
+        parent_tool_use_id: Option<ToolCallId>,
+        message: UserMessage,
+    },
+    Result(ResultEvent),
+}
+
+impl From<RawStreamEvent> for StreamEvent {
+    fn from(raw: RawStreamEvent) -> Self {
+        match raw {
+            RawStreamEvent::System(event) => Self::System(event),
+            RawStreamEvent::Assistant {
+                parent_tool_use_id: Some(parent_tool_use_id),
+                message,
+            } => Self::SubagentAssistant {
+                parent_tool_use_id,
+                event: AssistantEvent { message },
+            },
+            RawStreamEvent::Assistant {
+                parent_tool_use_id: None,
+                message,
+            } => Self::Assistant(AssistantEvent { message }),
+            RawStreamEvent::User {
+                parent_tool_use_id: Some(parent_tool_use_id),
+                message,
+            } => Self::SubagentUser {
+                parent_tool_use_id,
+                event: UserEvent { message },
+            },
+            RawStreamEvent::User {
+                parent_tool_use_id: None,
+                message,
+            } => Self::User(UserEvent { message }),
+            RawStreamEvent::Result(event) => Self::Result(event),
+        }
+    }
+}
+
+impl From<StreamEvent> for RawStreamEvent {
+    fn from(event: StreamEvent) -> Self {
+        match event {
+            StreamEvent::System(sys) => Self::System(sys),
+            StreamEvent::Assistant(assistant) => Self::Assistant {
+                parent_tool_use_id: None,
+                message: assistant.message,
+            },
+            StreamEvent::User(user) => Self::User {
+                parent_tool_use_id: None,
+                message: user.message,
+            },
+            StreamEvent::SubagentAssistant {
+                parent_tool_use_id,
+                event,
+            } => Self::Assistant {
+                parent_tool_use_id: Some(parent_tool_use_id),
+                message: event.message,
+            },
+            StreamEvent::SubagentUser {
+                parent_tool_use_id,
+                event,
+            } => Self::User {
+                parent_tool_use_id: Some(parent_tool_use_id),
+                message: event.message,
+            },
+            StreamEvent::Result(res) => Self::Result(res),
+        }
+    }
 }
 
 /// System event for session initialization and other system messages.

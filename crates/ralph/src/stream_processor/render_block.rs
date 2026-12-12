@@ -9,7 +9,7 @@ use crate::render::image::lookup_in;
 use crate::render::tool_renderers::{
     render_call_result, render_call_tool, render_find_tools_result, render_memory_invocation,
     render_memory_result, render_script_invocation, render_script_result, render_shell,
-    ScriptResultParams, ShellKind,
+    render_subagent_invocation, render_subagent_result, ScriptResultParams, ShellKind,
 };
 use crate::render::{
     render_bash_invocation, render_bash_result, render_default_invocation, render_default_result,
@@ -104,6 +104,7 @@ fn render_invocation(
             allow_spend,
             timeout_secs,
         } => render_script_invocation(ctx, code, *allow_writes, *allow_spend, *timeout_secs),
+        ToolInvocationVariant::Subagent { call } => render_subagent_invocation(ctx, call),
         ToolInvocationVariant::Default {
             key_argument,
             is_path,
@@ -226,6 +227,7 @@ fn render_result(
             },
         ),
         ToolResultVariant::FindTools(found) => render_find_tools_result(ctx, found),
+        ToolResultVariant::Subagent { outcome } => render_subagent_result(ctx, outcome),
         ToolResultVariant::Default { content } => {
             if let Some(call) = MemoryCall::from_result_name(&block.tool_name) {
                 return render_memory_result(ctx, &call, is_error, content.as_deref(), memory_ref);

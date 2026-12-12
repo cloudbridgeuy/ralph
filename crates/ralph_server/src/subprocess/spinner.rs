@@ -9,7 +9,7 @@ use crate::disk_files::DiskFiles;
 use ralph_core::cancel::CancelToken;
 use ralph_core::stream::blocks::StreamCollector;
 use ralph_core::stream::blocks::{OutputBlock, VerboseToolsConfig};
-use ralph_core::stream::{is_main_assistant_line, result_is_error, ContentBlock, StreamEvent};
+use ralph_core::stream::{is_main_assistant_line, result_is_error, StreamEvent};
 use ralph_core::turn_event::{TurnEvent, TurnSink, Wait};
 use ralph_core::worker::{OneShotStream, PrintStream};
 use std::io::{self, BufRead, BufReader, Write};
@@ -176,7 +176,6 @@ pub struct Pump {
     collector: StreamCollector,
     stream: Option<OneShotStream>,
     last_output_time: Instant,
-    pending_tool_count: usize,
     stderr: String,
     gate: Option<Arc<OutputGate>>,
     request_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -198,7 +197,6 @@ impl Pump {
             collector,
             stream: None,
             last_output_time: Instant::now(),
-            pending_tool_count: 0,
             stderr: String::new(),
             gate: config.gate.clone(),
             request_at: None,
@@ -218,27 +216,23 @@ impl Pump {
         }
     }
 
-    pub fn event(&mut self, event: StreamEvent) {
-        match &event {
-            StreamEvent::Assistant(assistant) => {
-                self.request_at = Some(chrono::Utc::now());
-                let tool_uses = assistant
-                    .message
-                    .content
-                    .iter()
-                    .filter(|block| matches!(block, ContentBlock::ToolUse { .. }))
-                    .count();
-                self.pending_tool_count += tool_uses;
+    fn maybe_resume_subagent(&mut self, before: usize) {
+        let after = self.collector.pending_subagent_count();
+        if after > before {
+            if let Some(shown) = self.shown.as_mut() {
+                shown.wait(TurnEvent::Resume(Wait::Subagent { count: after }));
             }
-            StreamEvent::User(user) => {
-                self.pending_tool_count = self
-                    .pending_tool_count
-                    .saturating_sub(user.message.content.len());
-            }
-            _ => {}
         }
+    }
+
+    pub fn event(&mut self, event: StreamEvent) {
+        if matches!(&event, StreamEvent::Assistant(_)) {
+            self.request_at = Some(chrono::Utc::now());
+        }
+        let before = self.collector.pending_subagent_count();
         let blocks = self.collector.process_event(event, &DiskFiles);
         self.show(blocks);
+        self.maybe_resume_subagent(before);
     }
 
     pub fn flush_prose(&mut self) {
@@ -269,8 +263,30 @@ impl Pump {
         }
     }
 
-    pub(super) fn gate_paused(&self) -> bool {
+    pub fn gate_paused(&self) -> bool {
         self.gate.as_ref().is_some_and(|gate| gate.is_paused())
+    }
+
+    pub fn tick_gap(&mut self, paused: bool) {
+        if paused {
+            self.stop_spinner();
+            if let Some(gate) = &self.gate {
+                gate.settle();
+            }
+            return;
+        }
+        let gap_threshold = Duration::from_millis(DEFAULT_GAP_THRESHOLD_MS);
+        let gap = self.last_output_time.elapsed() >= gap_threshold;
+        let pending_tools = self.collector.pending_tool_count();
+        let pending_subagents = self.collector.pending_subagent_count();
+        if let Some(shown) = self.shown.as_mut() {
+            if !shown.waiting && gap {
+                shown.wait(TurnEvent::Resume(Wait::after_gap(
+                    pending_tools,
+                    pending_subagents,
+                )));
+            }
+        }
     }
 
     pub(super) fn step(
@@ -300,14 +316,10 @@ impl Pump {
                 if is_main_assistant_line(&line) {
                     self.request_at = Some(chrono::Utc::now());
                 }
-                if line.contains("\"type\":\"tool_use\"") {
-                    self.pending_tool_count += 1;
-                }
-                if line.contains("\"type\":\"user\"") && line.contains("\"type\":\"tool_result\"") {
-                    self.pending_tool_count = self.pending_tool_count.saturating_sub(1);
-                }
+                let before = self.collector.pending_subagent_count();
                 let blocks = self.collector.process_line(&line, &DiskFiles);
                 self.show(blocks);
+                self.maybe_resume_subagent(before);
                 if let Some(is_error) = result_is_error(&line) {
                     return Ok(Step::Result { is_error });
                 }
@@ -327,14 +339,7 @@ impl Pump {
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let sink = self.shown.as_ref().map(|shown| shown.sink.as_ref());
                 drain_stderr(readers, &mut self.stderr, sink);
-                let gap_threshold = Duration::from_millis(DEFAULT_GAP_THRESHOLD_MS);
-                let gap = self.last_output_time.elapsed() >= gap_threshold;
-                let pending_tools = self.pending_tool_count;
-                if let Some(shown) = self.shown.as_mut() {
-                    if !paused && !shown.waiting && gap {
-                        shown.wait(TurnEvent::Resume(Wait::after_gap(pending_tools)));
-                    }
-                }
+                self.tick_gap(paused);
                 Ok(Step::Pending)
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Ok(Step::Closed),
@@ -673,9 +678,9 @@ mod tests {
     #[test]
     fn pump_event_counts_tools_and_finishes_without_readers() {
         use ralph_core::stream::{
-            AssistantEvent, AssistantMessage, BuiltinTool, ResultEvent, ResultSubtype,
-            TerminalReason, ToolCallId, ToolName, ToolOutcome, ToolOutput, ToolResult, UserEvent,
-            UserMessage,
+            AssistantEvent, AssistantMessage, BuiltinTool, ContentBlock, ResultEvent,
+            ResultSubtype, TerminalReason, ToolCallId, ToolName, ToolOutcome, ToolOutput,
+            ToolResult, UserEvent, UserMessage,
         };
         let assistant = |content| {
             StreamEvent::Assistant(AssistantEvent {
@@ -695,7 +700,7 @@ mod tests {
             name: ToolName::Builtin(BuiltinTool::Read),
             input: serde_json::json!({}),
         }));
-        assert_eq!(pump.pending_tool_count, 1);
+        assert_eq!(pump.collector.pending_tool_count(), 1);
         assert!(pump.request_at.is_some());
         pump.event(StreamEvent::User(UserEvent {
             message: UserMessage {
@@ -707,7 +712,7 @@ mod tests {
                 )],
             },
         }));
-        assert_eq!(pump.pending_tool_count, 0);
+        assert_eq!(pump.collector.pending_tool_count(), 0);
         pump.event(assistant(ContentBlock::Text {
             text: "done\n".into(),
         }));
@@ -799,5 +804,32 @@ mod tests {
         let panicked: PromptWrite = thread::spawn(|| -> io::Result<()> { panic!("boom") }).join();
         let message = prompt_write_warning(&panicked).unwrap();
         assert!(message.contains("panicked"), "{message}");
+    }
+
+    #[test]
+    fn pump_resumes_with_subagent_wait_and_ticks_gap() {
+        let sink = Arc::new(Recording::default());
+        let mut cfg = config(&sink);
+        cfg.show_tools = true;
+        let mut pump = Pump::start(&cfg, Display::Shown);
+        let spawn_a = r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"a1","name":"Agent","input":{"subagent_type":"evidence-collector","description":"Inspect"}}]}}"#;
+        let spawn_b = r#"{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"a2","name":"Agent","input":{"subagent_type":"reviser","description":"Check"}}]}}"#;
+        let (readers, _feed) = feed(&[spawn_a, spawn_b], &[]);
+        pump.step(&readers, false).unwrap();
+        pump.step(&readers, false).unwrap();
+        assert!(sink
+            .events()
+            .contains(&TurnEvent::Resume(Wait::Subagent { count: 1 })));
+        assert!(sink
+            .events()
+            .contains(&TurnEvent::Resume(Wait::Subagent { count: 2 })));
+        pump.stop_spinner();
+        pump.last_output_time =
+            Instant::now() - Duration::from_millis(DEFAULT_GAP_THRESHOLD_MS + 50);
+        pump.tick_gap(false);
+        assert_eq!(
+            sink.events().last(),
+            Some(&TurnEvent::Resume(Wait::Subagent { count: 2 }))
+        );
     }
 }

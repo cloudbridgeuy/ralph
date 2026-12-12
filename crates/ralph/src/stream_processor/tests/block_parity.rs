@@ -246,6 +246,64 @@ fn memory_calls_and_results_render_the_same_from_their_blocks() {
 }
 
 #[test]
+fn subagent_calls_render_distinctly_with_parity() {
+    let nested_tool = json!({
+        "type":"assistant","parent_tool_use_id":"a1",
+        "message":{"id":"s1","content":[{"type":"tool_use","id":"r1","name":"Read","input":{"file_path":"a.rs"}}]}
+    })
+    .to_string();
+    let nested_result = json!({
+        "type":"user","parent_tool_use_id":"a1",
+        "message":{"content":[{"type":"tool_result","tool_use_id":"r1","content":"ok"}]}
+    })
+    .to_string();
+    let steps = [
+        call(
+            "a1",
+            "Agent",
+            json!({"subagent_type":"evidence-collector","model":"haiku","description":"Inspect stream"}),
+        ),
+        Step::Line(nested_tool),
+        Step::Line(nested_result),
+        reply("a1", Some("Found 1 hit"), false),
+        call(
+            "a2",
+            "invoke_subagent",
+            json!({"TypeName":"research","Role":"Ping","Model":"flash_lite","Prompt":"Reply PONG."}),
+        ),
+        reply("a2", None, false),
+        call(
+            "a3",
+            "send_message",
+            json!({"Recipient":"conv-1","Message":"Check line 10"}),
+        ),
+        reply("a3", Some("delivered"), false),
+        call(
+            "a4",
+            "Agent",
+            json!({"subagent_type":"reviser","description":"Fix"}),
+        ),
+        reply("a4", Some("timed out"), true),
+    ];
+    assert_parity_everywhere(&steps);
+
+    let mut proc = StreamProcessor::with_options(true, true);
+    let mut out = String::new();
+    for step in &steps {
+        if let Step::Line(line) = step {
+            out.push_str(&proc.process_line(line).unwrap_or_default());
+        }
+    }
+    assert!(out.contains("◈ subagent"), "{out}");
+    assert!(out.contains("evidence-collector"), "{out}");
+    assert!(out.contains("[haiku]"), "{out}");
+    assert!(out.contains("done (1 tool)"), "{out}");
+    assert!(out.contains("launched"), "{out}");
+    assert!(out.contains("failed: timed out"), "{out}");
+    assert!(!out.to_lowercase().contains("worker"), "{out}");
+}
+
+#[test]
 fn execute_code_shows_as_one_plain_line_per_code_line() {
     let mut processor =
         StreamProcessor::with_options_and_verbose(false, true, VerboseToolsConfig::new());

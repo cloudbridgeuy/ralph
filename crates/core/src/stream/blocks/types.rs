@@ -26,6 +26,7 @@ const KNOWN_TOOLS: &[&str] = &[
     "glob",
     "grep",
     "bash",
+    "agent",
     "task",
     "webfetch",
     "notebookedit",
