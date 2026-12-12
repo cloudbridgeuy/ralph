@@ -1,10 +1,17 @@
-use crate::acp_worker::live::AnswerSender;
-use crate::subprocess::OutputGate;
-use ralph_core::worker::{
-    acp_answer_choice, agy_ask_action, AgyAskAction, Choice, Classes, ClaudePermission, Grants,
-    PermissionMode,
+use crate::acp_worker::live::{AcpEvent, AcpLive, AnswerSender};
+use crate::chat::backend::ChatSession;
+use crate::subprocess::{
+    Display, OutputGate, Pump, SpinnerSubprocessConfig, StreamingSubprocessResult, SubprocessError,
+    EXIT_CODE_INTERRUPTED,
 };
-use std::time::Duration;
+use ralph_core::cancel::CancelToken;
+use ralph_core::worker::{
+    acp_answer_choice, agy_ask_action, AgyAskAction, AgyEvent, AgyStream, Choice, Classes,
+    ClaudePermission, Grants, PermissionMode,
+};
+use std::time::{Duration, Instant};
+
+const POLL: Duration = Duration::from_millis(100);
 
 pub(super) const CANCEL_GRACE: Duration = Duration::from_secs(3);
 
@@ -101,5 +108,157 @@ impl ApprovalGate {
                 entry.sender.send(Choice::Deny).ok();
             }
         }
+    }
+}
+
+pub(super) struct AcpChatSession {
+    live: Option<AcpLive>,
+    config: SpinnerSubprocessConfig,
+    approvals: ApprovalGate,
+}
+
+enum Ended {
+    Done,
+    Interrupted { kill: bool },
+    Failed(String),
+}
+
+impl AcpChatSession {
+    pub(super) fn new(
+        live: Option<AcpLive>,
+        config: SpinnerSubprocessConfig,
+        permissions: PermissionMode,
+    ) -> Self {
+        Self {
+            live,
+            config,
+            approvals: ApprovalGate::new(permissions),
+        }
+    }
+
+    fn drive(
+        &mut self,
+        text: &str,
+        cancel: &CancelToken,
+        pump: &mut Pump,
+    ) -> Result<Ended, SubprocessError> {
+        let live = self.live.as_mut().ok_or(SubprocessError::Stale)?;
+        live.prompt(text).map_err(|_| SubprocessError::Stale)?;
+        let mut cancel_sent: Option<Instant> = None;
+        let mut stream = AgyStream::for_model(live.model());
+        loop {
+            let requested = cancel.is_cancelled() || (self.config.terminated)();
+            match cancel_step(requested, cancel_sent.map(|at| at.elapsed())) {
+                CancelStep::Send => {
+                    self.approvals.answer(self.config.gate.as_deref(), true);
+                    if let Some(live) = self.live.as_ref() {
+                        live.cancel();
+                    }
+                    cancel_sent = Some(Instant::now());
+                }
+                CancelStep::Kill => return Ok(Ended::Interrupted { kill: true }),
+                CancelStep::Idle | CancelStep::Wait => {}
+            }
+            let event = match self.live.as_mut() {
+                Some(live) => match live.next(POLL) {
+                    None if !live.is_alive() => {
+                        return Ok(Ended::Failed(format!(
+                            "{} exited during the turn",
+                            self.config.command.program
+                        )))
+                    }
+                    other => other,
+                },
+                None => return Err(SubprocessError::Stale),
+            };
+            match event {
+                None => {}
+                Some(AcpEvent::Update(update)) => {
+                    for event in stream.events(&AgyEvent::Update(&update)) {
+                        pump.event(event);
+                        pump.flush_prose();
+                    }
+                }
+                Some(AcpEvent::Ask(ask, sender)) => {
+                    self.approvals.handle(
+                        self.config.gate.as_deref(),
+                        ask,
+                        sender,
+                        cancel_sent.is_some(),
+                    );
+                }
+                Some(AcpEvent::Done { stop_reason, usage }) => {
+                    for event in stream.events(&AgyEvent::Done {
+                        stop_reason,
+                        usage: usage.as_ref(),
+                    }) {
+                        pump.event(event);
+                        pump.flush_prose();
+                    }
+                    return Ok(if cancel_sent.is_some() {
+                        Ended::Interrupted { kill: false }
+                    } else {
+                        Ended::Done
+                    });
+                }
+                Some(AcpEvent::Failed(message)) => return Ok(Ended::Failed(message)),
+            }
+            self.approvals
+                .answer(self.config.gate.as_deref(), cancel_sent.is_some());
+        }
+    }
+}
+
+impl ChatSession for AcpChatSession {
+    fn turn(
+        &mut self,
+        prompt: &str,
+        cancel: &CancelToken,
+    ) -> Result<StreamingSubprocessResult, SubprocessError> {
+        let mut pump = Pump::start(&self.config, Display::Shown);
+        let ended = self.drive(prompt, cancel, &mut pump);
+        self.approvals.answer(self.config.gate.as_deref(), true);
+        if let Some(gate) = &self.config.gate {
+            gate.cancel_permission(None);
+        }
+        match ended? {
+            Ended::Done => Ok(pump.finish_events(0)),
+            Ended::Interrupted { kill } => {
+                if kill {
+                    self.live = None;
+                }
+                let partial = pump.finish_events(EXIT_CODE_INTERRUPTED);
+                if cancel.is_cancelled() {
+                    Ok(partial)
+                } else {
+                    Err(SubprocessError::Interrupted {
+                        partial_result: Box::new(partial),
+                    })
+                }
+            }
+            Ended::Failed(message) => {
+                self.live = None;
+                Err(SubprocessError::OutputCaptureFailed(message))
+            }
+        }
+    }
+
+    fn ping(
+        &mut self,
+        _prompt: &str,
+        _timeout: Duration,
+    ) -> Result<StreamingSubprocessResult, SubprocessError> {
+        Err(SubprocessError::OutputCaptureFailed(format!(
+            "{} sessions have no keepalive ping",
+            self.config.command.program
+        )))
+    }
+
+    fn is_alive(&mut self) -> bool {
+        self.live.as_mut().is_some_and(AcpLive::is_alive)
+    }
+
+    fn discard(&mut self) {
+        self.live = None;
     }
 }
