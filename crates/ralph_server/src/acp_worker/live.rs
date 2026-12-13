@@ -13,6 +13,7 @@ use ralph_core::worker::{
     claude_tool_name, refusal, AgyLaunchMode, Choice, ClaudePermission, PermissionOption,
     StopReason,
 };
+use serde::Deserialize;
 use serde_json::Value;
 
 pub type AnswerSender = oneshot::Sender<Choice>;
@@ -205,11 +206,23 @@ impl LiveOpening {
 }
 
 impl LiveObserver {
-    fn observe(&self, session: &str, update: &Value) {
+    fn route(&self, notification: RawUpdate) -> Option<AcpEvent> {
         match self {
-            Self::Agy(updates) => agy_settings::observe(updates, session, update),
-            Self::Fx => {}
+            Self::Agy(updates) => {
+                agy_settings::observe(updates, &notification.session_id.0, &notification.update);
+            }
+            Self::Fx => {
+                if matches!(
+                    FxUpdateEnvelope::deserialize(&notification.update),
+                    Ok(FxUpdateEnvelope {
+                        session_update: FxUpdateKind::Notice
+                    })
+                ) {
+                    return None;
+                }
+            }
         }
+        Some(AcpEvent::Update(notification.update))
     }
 }
 
@@ -273,10 +286,40 @@ fn option_for(choice: Choice, options: &[PermissionOption]) -> Option<String> {
         .map(|option| option.option_id.clone())
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, JsonRpcNotification)]
-#[serde(transparent)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize, JsonRpcNotification)]
+#[serde(rename_all = "camelCase")]
 #[notification(method = "session/update")]
-struct RawUpdate(Value);
+struct RawUpdate {
+    #[serde(default = "empty_id", deserialize_with = "read_id")]
+    session_id: SessionId,
+    #[serde(default)]
+    update: Value,
+}
+
+fn empty_id() -> SessionId {
+    SessionId::new("")
+}
+
+fn read_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<SessionId, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::String(id) => SessionId::new(id),
+        _ => empty_id(),
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FxUpdateEnvelope {
+    session_update: FxUpdateKind,
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum FxUpdateKind {
+    Notice,
+    #[serde(other)]
+    Other,
+}
 
 fn answer(
     policy: &PermissionPolicy,
@@ -421,10 +464,9 @@ impl AcpLive {
                     )
                     .on_receive_notification(
                         async move |notification: RawUpdate, _cx| {
-                            let session = notification.0["sessionId"].as_str().unwrap_or_default();
-                            let update = &notification.0["update"];
-                            observer.observe(session, update);
-                            update_events.send(AcpEvent::Update(update.clone())).ok();
+                            if let Some(event) = observer.route(notification) {
+                                update_events.send(event).ok();
+                            }
                             Ok(())
                         },
                         agent_client_protocol::on_receive_notification!(),
@@ -515,6 +557,75 @@ mod tests {
 
     fn chat() -> PermissionPolicy {
         PermissionPolicy::Chat(chat_tool_policy(["ralph-chat"]))
+    }
+
+    #[test]
+    fn fx_raw_update_tolerates_bad_ids() {
+        let update = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hello"}});
+        for id in [json!("session"), json!("")] {
+            let input = json!({"sessionId": id, "update": update});
+            let raw: RawUpdate = serde_json::from_value(input.clone()).unwrap();
+            assert_eq!(serde_json::to_value(raw).unwrap(), input);
+        }
+        for id in [json!(null), json!(42), json!(true), json!([]), json!({})] {
+            let raw: RawUpdate =
+                serde_json::from_value(json!({"sessionId": id, "update": update})).unwrap();
+            assert_eq!(
+                serde_json::to_value(raw).unwrap(),
+                json!({"sessionId": "", "update": update})
+            );
+        }
+        let raw: RawUpdate = serde_json::from_value(json!({"update": update})).unwrap();
+        assert_eq!(
+            serde_json::to_value(raw).unwrap(),
+            json!({"sessionId": "", "update": update})
+        );
+        let raw: RawUpdate = serde_json::from_value(json!({"sessionId": "session"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(raw).unwrap(),
+            json!({"sessionId": "session", "update": null})
+        );
+    }
+
+    #[test]
+    fn fx_notices_never_enter_the_queue() {
+        assert!(matches!(
+            FxUpdateEnvelope::deserialize(&json!({"sessionUpdate": "future_update"})),
+            Ok(FxUpdateEnvelope {
+                session_update: FxUpdateKind::Other
+            })
+        ));
+        for update in [
+            json!({"sessionUpdate": "notice", "severity": "info", "title": "info"}),
+            json!({"sessionUpdate": "notice", "severity": "warning", "title": "warning"}),
+            json!({"sessionUpdate": "notice", "severity": "future", "title": "future"}),
+            json!({"sessionUpdate": "notice", "severity": "info"}),
+            json!({"sessionUpdate": "notice", "severity": "info", "title": "extra", "content": {"type": "text", "text": "hidden"}}),
+        ] {
+            let notification: RawUpdate =
+                serde_json::from_value(json!({"sessionId": "s", "update": update})).unwrap();
+            assert!(LiveObserver::Fx.route(notification).is_none());
+        }
+        for update in [
+            json!({"sessionUpdate": "future_update", "value": 1}),
+            json!({"value": 1}),
+            json!({"sessionUpdate": null}),
+            json!({"sessionUpdate": 42}),
+            json!({"sessionUpdate": 0}),
+            json!({"sessionUpdate": {"notice": null}}),
+            json!(null),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "[context] genuine reply"}}),
+            json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thought"}}),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "tool"}),
+            json!({"sessionUpdate": "usage_update", "used": 1, "size": 2}),
+        ] {
+            let notification: RawUpdate =
+                serde_json::from_value(json!({"sessionId": "s", "update": update})).unwrap();
+            match LiveObserver::Fx.route(notification) {
+                Some(AcpEvent::Update(forwarded)) => assert_eq!(forwarded, update),
+                _ => panic!("expected unchanged update"),
+            }
+        }
     }
 
     #[test]
