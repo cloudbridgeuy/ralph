@@ -12,7 +12,7 @@ pub(crate) mod hold;
 pub(crate) mod hold_progress;
 mod inbox;
 mod keys;
-mod mute;
+pub(crate) mod mute;
 mod nudge;
 mod prompt;
 mod queue;

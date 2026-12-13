@@ -1,11 +1,13 @@
 use chrono::{DateTime, Local, Utc};
 use ralph_core::chat_mute::{
-    apply, effective, encode, live, marker, mute_path, persist, restore, Mute, MuteCommand,
-    MuteMarker, Persist, Restored,
+    apply, decide, effective, encode, live, marker, mute_path, persist, restore, Mute, MuteAction,
+    MuteCommand, MuteError, MuteMarker, MuteOutcome, Persist, Restored,
 };
 use ralph_core::inbox_alert::AlertConfig;
+use ralph_server::config::ChatSection;
 use ralph_server::cursor_owner::write_file_atomic;
 use ralph_server::warn::warn;
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -93,6 +95,51 @@ impl Alerts {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum MuteRunError {
+    Domain(MuteError),
+    Save { path: PathBuf, source: io::Error },
+}
+
+impl fmt::Display for MuteRunError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Domain(error) => error.fmt(f),
+            Self::Save { path, source } => {
+                write!(f, "Could not save {}: {source}", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for MuteRunError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Domain(error) => Some(error),
+            Self::Save { source, .. } => Some(source),
+        }
+    }
+}
+
+pub(crate) fn configured_alerts(chat: &ChatSection) -> AlertConfig {
+    AlertConfig {
+        sound: chat.inbox_alert_sound,
+        notification: chat.inbox_alert_notification,
+        unknown_focus: chat.inbox_alert_unknown_focus,
+        terminal_status: None,
+    }
+}
+
+pub(crate) fn run_once(store: &Path, action: MuteAction) -> Result<MuteOutcome, MuteRunError> {
+    let now = Utc::now();
+    let path = mute_path(store);
+    let before = read_mute(&path, now);
+    let decision = decide(action, before, now, &Local).map_err(MuteRunError::Domain)?;
+    save_mute(&path, persist(before, decision.mute))
+        .map_err(|source| MuteRunError::Save { path, source })?;
+    Ok(decision.outcome)
+}
+
 fn latest(slot: &Slot, now: DateTime<Utc>) -> Option<Mute> {
     match slot.file.as_deref() {
         Some(file) => read_mute(file, now),
@@ -108,7 +155,7 @@ fn restored(file: &Path, now: DateTime<Utc>) -> io::Result<Option<Restored>> {
     }
 }
 
-fn read_mute(file: &Path, now: DateTime<Utc>) -> Option<Mute> {
+pub(crate) fn read_mute(file: &Path, now: DateTime<Utc>) -> Option<Mute> {
     match restored(file, now) {
         Ok(Some(Restored::Live(mute))) => Some(mute),
         _ => None,
@@ -152,7 +199,10 @@ fn save_mute(file: &Path, action: Persist) -> io::Result<()> {
 mod tests {
     use super::*;
     use chrono::TimeZone;
-    use ralph_core::chat_mute::{encode, mute_path, parse_mute_args, MuteEnd, MuteScope};
+    use ralph_core::chat_mute::{
+        encode, mute_path, parse_mute_args, MuteAction, MuteEnd, MuteError, MuteOutcome, MuteScope,
+        MuteSpan,
+    };
     use std::path::Path;
     use tempfile::TempDir;
 
@@ -334,6 +384,56 @@ mod tests {
         let alerts = Alerts::stored(config(), &thread);
         alerts.run(parse_mute_args(""));
         assert!(dir.path().join("mute.json").exists());
+    }
+
+    fn sound_mute() -> MuteAction {
+        MuteAction::Start {
+            scope: MuteScope::Sound,
+            span: MuteSpan::Open,
+        }
+    }
+
+    #[test]
+    fn run_once_writes_then_removes_the_root_file() {
+        let dir = store();
+        let thread = dir.path().join("threads").join("t3");
+        let started = run_once(&thread, sound_mute()).unwrap();
+        assert_eq!(started, MuteOutcome::Started(open()));
+        let text = std::fs::read_to_string(mute_path(dir.path())).unwrap();
+        assert_eq!(text, encode(open()));
+        assert_eq!(
+            run_once(&thread, MuteAction::Status).unwrap(),
+            MuteOutcome::Status(Some(open()))
+        );
+        assert_eq!(
+            run_once(&thread, MuteAction::Stop).unwrap(),
+            MuteOutcome::Unmuted
+        );
+        assert!(!mute_path(dir.path()).exists());
+    }
+
+    #[test]
+    fn run_once_reports_a_save_failure_as_save() {
+        let dir = store();
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "").unwrap();
+        let error = run_once(&blocker, sound_mute()).unwrap_err();
+        assert!(
+            matches!(&error, MuteRunError::Save { path, .. } if *path == mute_path(&blocker)),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn run_once_reports_a_huge_duration_as_domain() {
+        let dir = store();
+        let huge = MuteAction::Start {
+            scope: MuteScope::All,
+            span: MuteSpan::For(std::time::Duration::from_secs(u64::MAX)),
+        };
+        let error = run_once(dir.path(), huge).unwrap_err();
+        assert!(matches!(error, MuteRunError::Domain(MuteError::TooLong)));
+        assert!(!mute_path(dir.path()).exists());
     }
 
     #[test]

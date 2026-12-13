@@ -755,3 +755,22 @@ fn view_takes_a_file_and_an_optional_store() {
     assert_eq!(stored.store, Some(std::path::PathBuf::from("/s")));
     assert!(Cli::try_parse_from(["ralph", "view"]).is_err());
 }
+
+#[test]
+fn test_cli_mute_parses_words_store_and_sound() {
+    let parse = |argv: &[&str]| match Cli::try_parse_from(argv).unwrap().command {
+        Some(Commands::Mute(args)) => args,
+        other => panic!("expected mute, got {other:?}"),
+    };
+    let bare = parse(&["ralph", "mute"]);
+    assert!(bare.words.is_empty());
+    assert!(!bare.sound);
+    assert!(bare.store.is_none());
+    let until = parse(&[
+        "ralph", "mute", "until", "14:30", "--sound", "--store", "/s",
+    ]);
+    assert_eq!(until.words, ["until", "14:30"]);
+    assert!(until.sound);
+    assert_eq!(until.store, Some(std::path::PathBuf::from("/s")));
+    assert!(Cli::try_parse_from(["ralph", "mute", "--bogus"]).is_err());
+}
