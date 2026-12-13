@@ -1,5 +1,6 @@
 mod block_builders;
 mod call_tool;
+mod chat_tools;
 mod collector;
 mod diff;
 mod files;
@@ -20,6 +21,7 @@ mod test_helpers;
 
 pub use block_builders::input_str;
 pub use call_tool::{CallToolInvocation, CallToolPermissions, CallToolResult, CatalogToolName};
+pub use chat_tools::{chat_op, ChatOp, ChatReply};
 pub use collector::StreamCollector;
 pub use diff::edit_diff;
 pub use files::Files;

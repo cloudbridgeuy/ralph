@@ -46,3 +46,5 @@ mod find_tools;
 mod agy_tools;
 
 mod worker;
+
+mod chat_tools;

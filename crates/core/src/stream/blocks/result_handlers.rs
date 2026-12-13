@@ -99,6 +99,11 @@ fn plain_variant(
     }
     let content = result.output().map(str::to_string);
     let is_error = result.is_error();
+    if let Some(op) = tool_name.and_then(super::chat_op) {
+        return ToolResultVariant::ChatTool {
+            reply: super::ChatReply::Detail { op, content },
+        };
+    }
     let text = content.as_deref().unwrap_or("");
     let verbose_tool = matches!(
         tool_name,

@@ -7,10 +7,10 @@ use super::tool_results::{
 use crate::markdown::MarkdownTheme;
 use crate::render::image::lookup_in;
 use crate::render::tool_renderers::{
-    render_call_result, render_call_tool, render_find_tools_result, render_memory_invocation,
-    render_memory_result, render_script_invocation, render_script_result, render_shell,
-    render_subagent_invocation, render_subagent_result, render_worker_call, render_worker_reply,
-    ScriptResultParams, ShellKind,
+    render_call_result, render_call_tool, render_chat_reply, render_find_tools_result,
+    render_memory_invocation, render_memory_result, render_script_invocation, render_script_result,
+    render_shell, render_subagent_invocation, render_subagent_result, render_worker_call,
+    render_worker_reply, ScriptResultParams, ShellKind,
 };
 use crate::render::{
     render_bash_invocation, render_bash_result, render_default_invocation, render_default_result,
@@ -135,6 +135,7 @@ fn render_result(
 ) -> String {
     let is_error = block.is_error;
     match &block.variant {
+        ToolResultVariant::ChatTool { reply } => render_chat_reply(ctx, reply, is_error),
         ToolResultVariant::Worker { reply } => render_worker_reply(ctx, reply, is_error),
         ToolResultVariant::CallTool(result) => render_call_result(ctx, result, is_error),
         ToolResultVariant::Bash { content, .. } => {

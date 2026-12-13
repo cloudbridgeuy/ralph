@@ -21,6 +21,7 @@
 //! ```
 
 mod call_tool;
+mod chat_tools;
 mod context;
 mod invocations;
 mod memory;
@@ -46,6 +47,7 @@ pub use invocations::{
 };
 
 pub(crate) use call_tool::{render_call_result, render_call_tool};
+pub(crate) use chat_tools::render_chat_reply;
 pub(crate) use invocations::{render_shell, ShellKind};
 pub(crate) use subagent::{render_subagent_invocation, render_subagent_result};
 pub(crate) use worker::{render_worker_call, render_worker_reply};
