@@ -3,16 +3,49 @@ use super::marker::{
     MEMORY_START, URL_END, URL_START,
 };
 
+use ralph_core::program_status::MarkdownLinks;
+
+use super::hyperlink::{push_link_safe, push_safe, Target};
+
 const LINK_SYMBOL: &str = "↗";
 
-pub fn mark_links(text: &str) -> String {
-    let chars: Vec<char> = text.chars().filter(|ch| !MARKERS.contains(ch)).collect();
+pub(super) enum Destination {
+    Visible,
+    Click(Target),
+}
+
+pub(super) struct Marked {
+    pub(super) text: String,
+}
+
+pub(super) fn plain_links(text: &str) -> String {
+    safe_mark_links(text)
+        .chars()
+        .filter(|ch| !MARKERS.contains(ch))
+        .collect()
+}
+
+pub(super) fn safe_mark_links(text: &str) -> String {
+    scan_links(text, MarkdownLinks::Visible, drop).text
+}
+
+#[cfg(test)]
+pub(super) fn mark_links(text: &str) -> String {
+    safe_mark_links(text)
+}
+
+pub(super) fn scan_links(
+    text: &str,
+    mode: MarkdownLinks,
+    mut on_click: impl FnMut(Target),
+) -> Marked {
+    let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < chars.len() {
         match chars[i] {
             '\\' => {
-                out.extend(&chars[i..(i + 2).min(chars.len())]);
+                push_safe(&chars[i..(i + 2).min(chars.len())], &mut out);
                 i += 2;
             }
             '`' => {
@@ -26,21 +59,38 @@ pub fn mark_links(text: &str) -> String {
                     i = stat.end;
                 }
                 None => {
-                    out.push(chars[i]);
+                    push_safe(&chars[i..i + 1], &mut out);
                     i += 1;
                 }
             },
             '[' if i == 0 || chars[i - 1] != '!' => match parse_link(&chars, i) {
                 Some(link) => {
+                    let raw: String = chars[link.url.0..link.url.1].iter().collect();
+                    let destination = match mode {
+                        MarkdownLinks::Rex => {
+                            Target::parse(&raw).map_or(Destination::Visible, Destination::Click)
+                        }
+                        MarkdownLinks::Visible => Destination::Visible,
+                    };
                     out.push(LABEL_START);
-                    out.extend(&chars[link.label.0..link.label.1]);
-                    out.push(LABEL_END);
-                    out.push(' ');
-                    out.push_str(LINK_SYMBOL);
-                    out.push(' ');
-                    out.push(URL_START);
-                    out.extend(&chars[link.url.0..link.url.1]);
-                    out.push(URL_END);
+                    push_link_safe(&chars[link.label.0..link.label.1], &mut out);
+                    match destination {
+                        Destination::Visible => {
+                            out.push(LABEL_END);
+                            out.push(' ');
+                            out.push_str(LINK_SYMBOL);
+                            out.push(' ');
+                            out.push(URL_START);
+                            push_link_safe(&chars[link.url.0..link.url.1], &mut out);
+                            out.push(URL_END);
+                        }
+                        Destination::Click(target) => {
+                            out.push(' ');
+                            out.push_str(LINK_SYMBOL);
+                            out.push(LABEL_END);
+                            on_click(target);
+                        }
+                    }
                     i = link.end;
                 }
                 None => {
@@ -51,7 +101,7 @@ pub fn mark_links(text: &str) -> String {
             '#' if is_memory_boundary(&chars, i) => match memory_ref_end(&chars, i) {
                 Some(end) => {
                     out.push(MEMORY_START);
-                    out.extend(&chars[i..end]);
+                    push_safe(&chars[i..end], &mut out);
                     out.push(MEMORY_END);
                     i = end;
                 }
@@ -60,13 +110,13 @@ pub fn mark_links(text: &str) -> String {
                     i += 1;
                 }
             },
-            ch => {
-                out.push(ch);
+            _ => {
+                push_safe(&chars[i..i + 1], &mut out);
                 i += 1;
             }
         }
     }
-    out
+    Marked { text: out }
 }
 
 struct Link {
@@ -91,7 +141,7 @@ fn push_marked_diffs(span: &[char], offset: usize, chars: &[char], out: &mut Str
                 j = stat.end - offset;
             }
             None => {
-                out.push(span[j]);
+                push_safe(&span[j..j + 1], out);
                 j += 1;
             }
         }
@@ -106,13 +156,13 @@ struct DiffStat {
 fn push_diff_stat(chars: &[char], start: usize, stat: &DiffStat, close: char, out: &mut String) {
     let mut at = start;
     for &(part_start, part_end, add) in &stat.parts {
-        out.extend(&chars[at..part_start]);
+        push_safe(&chars[at..part_start], out);
         out.push(if add { ADD_START } else { DEL_START });
-        out.extend(&chars[part_start..part_end]);
+        push_safe(&chars[part_start..part_end], out);
         out.push(close);
         at = part_end;
     }
-    out.extend(&chars[at..stat.end]);
+    push_safe(&chars[at..stat.end], out);
 }
 
 fn diff_stat(chars: &[char], start: usize) -> Option<DiffStat> {

@@ -13,7 +13,9 @@ use ralph_core::stream::blocks::ImageFile;
 
 use super::code_frame::{block_kind, body_width, framed, framed_diff};
 use super::image::{disk_image, render_with_markers, ImageBounds};
+#[cfg(test)]
 use super::link::mark_links;
+use super::link::{plain_links, safe_mark_links};
 use super::marker::paint_links;
 use super::pill::mark_pills;
 pub(crate) use super::wrap::render_prose;
@@ -41,7 +43,7 @@ pub fn render_text_block_with(
             let width = wrap_width(ctx.viewport.termimad_size().0.into());
             match ctx.images {
                 None => styled.map_or_else(
-                    || chunk.content.clone(),
+                    || plain_links(&chunk.content),
                     |theme| render_styled_prose(theme, &chunk.content, width),
                 ),
                 Some(images) => {
@@ -54,7 +56,7 @@ pub fn render_text_block_with(
                     apc_in_place(&content, |piece| {
                         render_with_markers(piece, images, bounds, lookup, |text| {
                             styled.map_or_else(
-                                || text.to_string(),
+                                || plain_links(text),
                                 |theme| render_styled_prose(theme, text, width),
                             )
                         })
@@ -99,7 +101,7 @@ fn apc_in_place(content: &str, render_text: impl Fn(&str) -> String) -> String {
 }
 
 fn render_styled_prose(theme: &MarkdownTheme, text: &str, width: usize) -> String {
-    let marked = mark_links(text);
+    let marked = safe_mark_links(text);
     let marked = if theme.emphasis {
         mark_pills(&marked, theme.pill_style)
     } else {

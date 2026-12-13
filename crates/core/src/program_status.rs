@@ -136,6 +136,21 @@ impl Stdout {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MarkdownLinks {
+    #[default]
+    Visible,
+    Rex,
+}
+
+pub fn resolve_links(stdout: Stdout, block: Option<&RexBlock>) -> MarkdownLinks {
+    if matches!((stdout, block), (Stdout::Tty, Some(_))) {
+        MarkdownLinks::Rex
+    } else {
+        MarkdownLinks::Visible
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RexPane(());
 

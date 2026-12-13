@@ -17,6 +17,9 @@
 //! 4. **Data-Centric**: Renderers accept structured data, not processor references
 
 pub(crate) mod code_frame;
+mod hyperlink;
+#[cfg(test)]
+mod hyperlink_tests;
 pub mod image;
 mod link;
 mod marker;
