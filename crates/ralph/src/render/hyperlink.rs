@@ -1,4 +1,5 @@
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
 use ralph_core::file_link::file_url;
@@ -129,4 +130,194 @@ pub(super) fn push_link_safe(chars: &[char], out: &mut String) {
             out.push(ch);
         }
     }
+}
+
+use std::ops::Range;
+use termimad::minimad::Compound;
+use termimad::FmtComposite;
+
+use super::link::{Destination, Marked};
+use super::marker::{LABEL_END, LABEL_START, MARKERS};
+
+pub(super) struct Span {
+    bytes: Range<usize>,
+    open: String,
+    close: String,
+}
+
+pub(super) fn index_labels(marked: Marked, styled: bool) -> Option<(String, Vec<Span>)> {
+    let mut text = String::with_capacity(marked.text.len());
+    let mut spans = Vec::new();
+    let mut decisions = marked.destinations.into_iter();
+    let mut active = None;
+    for ch in marked.text.chars() {
+        if ch == LABEL_START {
+            if active.is_some() {
+                return None;
+            }
+            let decision = decisions.next()?;
+            match decision {
+                Destination::Visible => {
+                    if styled {
+                        text.push(ch);
+                    }
+                    active = Some(None);
+                }
+                Destination::Click(target) => active = Some(Some((text.len(), target))),
+            }
+        } else if ch == LABEL_END {
+            match active.take()? {
+                None => {
+                    if styled {
+                        text.push(ch);
+                    }
+                }
+                Some((start, target)) => {
+                    let mut hash = DefaultHasher::new();
+                    target.0.hash(&mut hash);
+                    let hash = hash.finish();
+                    let label_start = if styled {
+                        LABEL_START.to_string()
+                    } else {
+                        String::new()
+                    };
+                    let label_end = if styled {
+                        format!("{LABEL_END}\x1b[39m")
+                    } else {
+                        String::new()
+                    };
+                    spans.push(Span {
+                        bytes: start..text.len(),
+                        open: format!(
+                            "\x1b]8;id=ralph-{hash:x}-{:x};{}\x1b\\{label_start}",
+                            spans.len(),
+                            target
+                        ),
+                        close: format!("{label_end}\x1b]8;;\x1b\\"),
+                    });
+                }
+            }
+        } else if styled || !MARKERS.contains(&ch) {
+            text.push(ch);
+        }
+    }
+    if active.is_some() || decisions.next().is_some() {
+        return None;
+    }
+    Some((text, spans))
+}
+
+fn switch_span<'s>(
+    out: &mut Vec<Compound<'s>>,
+    active: &mut Option<usize>,
+    next: Option<usize>,
+    spans: &'s [Span],
+) {
+    if *active == next {
+        return;
+    }
+    if let Some(index) = active.take() {
+        out.push(Compound::raw_str(&spans[index].close));
+    }
+    if let Some(index) = next {
+        out.push(Compound::raw_str(&spans[index].open));
+    }
+    *active = next;
+}
+
+pub(super) fn decorate<'s>(line: &mut FmtComposite<'s>, source: &'s str, spans: &'s [Span]) {
+    let mut out = Vec::new();
+    let mut active = None;
+    for compound in &line.compounds {
+        if compound.src.is_empty() {
+            continue;
+        }
+        let range = compound
+            .src
+            .as_ptr()
+            .addr()
+            .checked_sub(source.as_ptr().addr())
+            .and_then(|start| {
+                start
+                    .checked_add(compound.src.len())
+                    .filter(|&end| end <= source.len())
+                    .map(|end| (start, end))
+            });
+        let Some((start, end)) = range else {
+            switch_span(&mut out, &mut active, None, spans);
+            out.push(compound.clone());
+            continue;
+        };
+        let mut at = start;
+        let first = spans.partition_point(|span| span.bytes.end <= start);
+        for (index, span) in spans
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take_while(|(_, span)| span.bytes.start < end)
+        {
+            let low = span.bytes.start.max(start);
+            let high = span.bytes.end.min(end);
+            if at < low {
+                switch_span(&mut out, &mut active, None, spans);
+                out.push(compound.sub(at - start, low - start));
+            }
+            switch_span(&mut out, &mut active, Some(index), spans);
+            out.push(compound.sub(low - start, high - start));
+            at = high;
+        }
+        if at < end {
+            switch_span(&mut out, &mut active, None, spans);
+            out.push(compound.sub(at - start, end - start));
+        }
+    }
+    switch_span(&mut out, &mut active, None, spans);
+    line.compounds = out;
+}
+
+pub(super) fn plain(source: &str, spans: &[Span], width: usize) -> String {
+    let mut out = String::new();
+    let mut offset = 0;
+    for line in source.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let first = spans.partition_point(|span| span.bytes.end <= offset);
+        if spans
+            .get(first)
+            .is_none_or(|span| span.bytes.start >= offset + body.len())
+        {
+            out.push_str(line);
+            offset += line.len();
+            continue;
+        }
+        let ranges = super::wrap::break_lines(body, width, width);
+        for (i, range) in ranges.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            let mut at = offset + range.start;
+            let end = offset + range.end;
+            let first = spans.partition_point(|span| span.bytes.end <= at);
+            for span in spans[first..]
+                .iter()
+                .take_while(|span| span.bytes.start < end)
+            {
+                let low = span.bytes.start.max(at);
+                let high = span.bytes.end.min(end);
+                if low >= high {
+                    continue;
+                }
+                out.push_str(&source[at..low]);
+                out.push_str(&span.open);
+                out.push_str(&source[low..high]);
+                out.push_str(&span.close);
+                at = high;
+            }
+            out.push_str(&source[at..end]);
+        }
+        if line.ends_with('\n') {
+            out.push('\n');
+        }
+        offset += line.len();
+    }
+    out
 }

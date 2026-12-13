@@ -12,16 +12,18 @@ use ralph_core::shell_format::{format_fence, is_shell_fence};
 use ralph_core::stream::blocks::ImageFile;
 
 use super::code_frame::{block_kind, body_width, framed, framed_diff};
+use super::hyperlink::{index_labels, plain};
 use super::image::{disk_image, render_with_markers, ImageBounds};
 #[cfg(test)]
 use super::link::mark_links;
-use super::link::{plain_links, safe_mark_links};
+use super::link::{plain_links, scan_links, Destination, Marked};
 use super::marker::paint_links;
 use super::pill::mark_pills;
 pub(crate) use super::wrap::render_prose;
 use super::wrap::wrap_width;
 use super::RenderContext;
 use crate::markdown::MarkdownTheme;
+use ralph_core::program_status::MarkdownLinks;
 
 pub fn render_text_block(
     ctx: &RenderContext<'_>,
@@ -43,8 +45,8 @@ pub fn render_text_block_with(
             let width = wrap_width(ctx.viewport.termimad_size().0.into());
             match ctx.images {
                 None => styled.map_or_else(
-                    || plain_links(&chunk.content),
-                    |theme| render_styled_prose(theme, &chunk.content, width),
+                    || render_plain_prose(&chunk.content, ctx.links, width),
+                    |theme| render_styled_prose(theme, &chunk.content, width, ctx.links),
                 ),
                 Some(images) => {
                     let bounds = ImageBounds::from(ctx.viewport);
@@ -56,8 +58,8 @@ pub fn render_text_block_with(
                     apc_in_place(&content, |piece| {
                         render_with_markers(piece, images, bounds, lookup, |text| {
                             styled.map_or_else(
-                                || plain_links(text),
-                                |theme| render_styled_prose(theme, text, width),
+                                || render_plain_prose(text, ctx.links, width),
+                                |theme| render_styled_prose(theme, text, width, ctx.links),
                             )
                         })
                     })
@@ -100,14 +102,49 @@ fn apc_in_place(content: &str, render_text: impl Fn(&str) -> String) -> String {
     out
 }
 
-fn render_styled_prose(theme: &MarkdownTheme, text: &str, width: usize) -> String {
-    let marked = safe_mark_links(text);
-    let marked = if theme.emphasis {
-        mark_pills(&marked, theme.pill_style)
+fn render_plain_prose(text: &str, links: MarkdownLinks, width: usize) -> String {
+    if links == MarkdownLinks::Visible {
+        return plain_links(text);
+    }
+    index_labels(scan_links(text, links), false).map_or_else(
+        || plain_links(text),
+        |(source, spans)| plain(&source, &spans, width),
+    )
+}
+
+fn marked_prose(theme: &MarkdownTheme, text: &str, links: MarkdownLinks) -> Marked {
+    let mut marked = scan_links(text, links);
+    if theme.emphasis {
+        marked.text = mark_pills(&marked.text, theme.pill_style);
+    }
+    marked
+}
+
+fn render_styled_prose(
+    theme: &MarkdownTheme,
+    text: &str,
+    width: usize,
+    links: MarkdownLinks,
+) -> String {
+    let marked = marked_prose(theme, text, links);
+    let rendered = if marked
+        .destinations
+        .iter()
+        .any(|destination| matches!(destination, Destination::Click(_)))
+    {
+        index_labels(marked, true).map_or_else(
+            || {
+                render_prose(
+                    &theme.skin,
+                    &marked_prose(theme, text, MarkdownLinks::Visible).text,
+                    width,
+                )
+            },
+            |(source, spans)| super::wrap::render_linked_prose(&theme.skin, &source, width, &spans),
+        )
     } else {
-        marked
+        render_prose(&theme.skin, &marked.text, width)
     };
-    let rendered = render_prose(&theme.skin, &marked, width);
     paint_links(&enhance_tables(&rendered), &theme.palette)
 }
 

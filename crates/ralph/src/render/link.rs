@@ -16,6 +16,7 @@ pub(super) enum Destination {
 
 pub(super) struct Marked {
     pub(super) text: String,
+    pub(super) destinations: Vec<Destination>,
 }
 
 pub(super) fn plain_links(text: &str) -> String {
@@ -26,7 +27,7 @@ pub(super) fn plain_links(text: &str) -> String {
 }
 
 pub(super) fn safe_mark_links(text: &str) -> String {
-    scan_links(text, MarkdownLinks::Visible, drop).text
+    scan_links(text, MarkdownLinks::Visible).text
 }
 
 #[cfg(test)]
@@ -34,13 +35,10 @@ pub(super) fn mark_links(text: &str) -> String {
     safe_mark_links(text)
 }
 
-pub(super) fn scan_links(
-    text: &str,
-    mode: MarkdownLinks,
-    mut on_click: impl FnMut(Target),
-) -> Marked {
+pub(super) fn scan_links(text: &str, mode: MarkdownLinks) -> Marked {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
+    let mut destinations = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         match chars[i] {
@@ -74,7 +72,7 @@ pub(super) fn scan_links(
                     };
                     out.push(LABEL_START);
                     push_link_safe(&chars[link.label.0..link.label.1], &mut out);
-                    match destination {
+                    match &destination {
                         Destination::Visible => {
                             out.push(LABEL_END);
                             out.push(' ');
@@ -84,13 +82,13 @@ pub(super) fn scan_links(
                             push_link_safe(&chars[link.url.0..link.url.1], &mut out);
                             out.push(URL_END);
                         }
-                        Destination::Click(target) => {
+                        Destination::Click(_) => {
                             out.push(' ');
                             out.push_str(LINK_SYMBOL);
                             out.push(LABEL_END);
-                            on_click(target);
                         }
                     }
+                    destinations.push(destination);
                     i = link.end;
                 }
                 None => {
@@ -116,7 +114,10 @@ pub(super) fn scan_links(
             }
         }
     }
-    Marked { text: out }
+    Marked {
+        text: out,
+        destinations,
+    }
 }
 
 struct Link {

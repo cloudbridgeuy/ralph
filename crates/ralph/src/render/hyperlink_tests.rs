@@ -75,13 +75,11 @@ fn hostile_labels_and_fallbacks_cannot_emit_osc() {
 
 #[test]
 fn scanner_emits_checked_targets_before_escaping() {
-    let mut targets = Vec::new();
     let marked = scan_links(
         "[ok](https://a) [bad](https://a/\u{200b})",
         MarkdownLinks::Rex,
-        |target| targets.push(target.to_string()),
     );
-    assert_eq!(targets, ["https://a"]);
+    assert_eq!(marked.destinations.len(), 2);
     let visible: String = marked
         .text
         .chars()
@@ -107,10 +105,85 @@ fn link_labels_and_fallbacks_escape_bidi_and_tabs() {
         plain_links(text),
         "a\\u{61c}\\u{200f}\\u{2066}\\u{2069}\\u{202a}\\u{202c}\\t ↗ bad\\u{61c}\\u{200f}"
     );
-    let mut targets = Vec::new();
-    let marked = scan_links("[x](https://a/\u{061c})", MarkdownLinks::Rex, |target| {
-        targets.push(target)
-    });
-    assert!(targets.is_empty());
+    let marked = scan_links("[x](https://a/\u{061c})", MarkdownLinks::Rex);
+    assert!(matches!(
+        marked.destinations.as_slice(),
+        [super::link::Destination::Visible]
+    ));
     assert!(marked.text.contains("https://a/\\u{61c}"));
+}
+
+#[test]
+fn rex_wraps_each_label_and_arrow_without_linking_padding() {
+    use super::{render_text_block_with, RenderContext, Viewport};
+    use crate::highlight::Highlighter;
+    use crate::markdown::MarkdownTheme;
+    use ralph_core::chunk::ParsedChunk;
+    let highlighter = Highlighter::new();
+    let theme = MarkdownTheme::default();
+    for (text, visible) in [
+        (
+            "[日本語 emoji 📬 words](https://a)",
+            "日本語 emoji 📬 words ↗",
+        ),
+        (
+            "* [bold **words** here](https://a)",
+            "* bold **words** here ↗",
+        ),
+        (
+            "| a | b |\n|-|-|\n|[first long label](https://a)|[second label](https://b)|\n",
+            "| a | b |\n|-|-|\n|first long label ↗|second label ↗|\n",
+        ),
+        (
+            "[12345678901234567890](https://a) [fallback](relative)",
+            "12345678901234567890 ↗ fallback ↗ relative",
+        ),
+    ] {
+        let ctx = RenderContext::terminal(&highlighter)
+            .with_viewport(Viewport::fixed(20, 24))
+            .with_links(MarkdownLinks::Rex);
+        let chunk = ParsedChunk::prose(text.to_string());
+        let result = render_text_block_with(&ctx, &chunk, Some(&theme), &|_| None);
+        assert!(result.contains("\x1b]8;id=ralph-"), "{result:?}");
+        assert!(result.contains(";https://a\x1b\\"), "{result:?}");
+        if text.contains("https://b") {
+            assert!(result.contains(";https://b\x1b\\"), "{result:?}");
+        }
+        let baseline = ParsedChunk::prose(visible.to_string());
+        let expected = render_text_block_with(&ctx, &baseline, Some(&theme), &|_| None);
+        let clean =
+            |s: &str| ralph_core::chat_cell_stream::Sanitizer::new(false).feed(s.as_bytes());
+        assert_eq!(clean(&result), clean(&expected), "{result:?}");
+        for line in result.lines() {
+            assert!(line.matches(";https://a\x1b\\").count() <= 1, "{line:?}");
+            assert_eq!(
+                line.matches("\x1b]8;id=").count(),
+                line.matches("\x1b]8;;\x1b\\").count(),
+                "{line:?}"
+            );
+        }
+        assert!(!result.contains("\x1b]8;id=ralph-https"));
+    }
+}
+
+#[test]
+fn rex_unstyled_links_wrap_and_close_at_line_boundaries() {
+    use super::{render_text_block_with, RenderContext, Viewport};
+    use crate::highlight::Highlighter;
+    use ralph_core::chunk::ParsedChunk;
+    let highlighter = Highlighter::new();
+    let ctx = RenderContext::plain(&highlighter)
+        .with_viewport(Viewport::fixed(8, 24))
+        .with_links(MarkdownLinks::Rex);
+    let chunk = ParsedChunk::prose("[long linked label](https://a)".to_string());
+    let result = render_text_block_with(&ctx, &chunk, None, &|_| None);
+    assert!(result.lines().count() > 1, "{result:?}");
+    for line in result.lines() {
+        assert_eq!(
+            line.matches("\x1b]8;id=").count(),
+            line.matches("\x1b]8;;\x1b\\").count(),
+            "{line:?}"
+        );
+    }
+    assert!(!result.contains("\x1b["));
 }
