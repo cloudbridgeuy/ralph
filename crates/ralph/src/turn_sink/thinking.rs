@@ -38,7 +38,7 @@ impl TerminalSink {
                 rail.reset();
                 (String::new(), false, false)
             }
-            TurnEvent::Resume(_) => (rail.pause(), false, false),
+            TurnEvent::Resume(_) => (rail.pause((self.columns)()), false, false),
             TurnEvent::Blocks(_)
             | TurnEvent::Warning(_)
             | TurnEvent::Rule
