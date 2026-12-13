@@ -321,3 +321,83 @@ pub(super) fn plain(source: &str, spans: &[Span], width: usize) -> String {
     }
     out
 }
+
+fn scan_prompt(text: &str, links: ralph_core::program_status::MarkdownLinks) -> Marked {
+    let mut marked = Marked {
+        text: String::new(),
+        destinations: Vec::new(),
+    };
+    let mut prose = String::new();
+    let mut fence = 0;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        let ticks = trimmed.bytes().take_while(|&byte| byte == b'`').count();
+        if fence == 0 && ticks >= 3 {
+            let part = super::link::scan_links(&prose, links);
+            marked.text.push_str(&part.text);
+            marked.destinations.extend(part.destinations);
+            prose.clear();
+            fence = ticks;
+            push_safe(&line.chars().collect::<Vec<_>>(), &mut marked.text);
+        } else if fence > 0 {
+            push_safe(&line.chars().collect::<Vec<_>>(), &mut marked.text);
+            if ticks >= fence && ticks == trimmed.len() {
+                fence = 0;
+            }
+        } else {
+            prose.push_str(line);
+        }
+    }
+    let part = super::link::scan_links(&prose, links);
+    marked.text.push_str(&part.text);
+    marked.destinations.extend(part.destinations);
+    marked
+}
+
+pub(crate) fn prompt_plain(
+    text: &str,
+    links: ralph_core::program_status::MarkdownLinks,
+    width: usize,
+) -> String {
+    let marked = scan_prompt(text, links);
+    index_labels(marked, false).map_or_else(
+        || {
+            let marked = scan_prompt(text, ralph_core::program_status::MarkdownLinks::Visible);
+            marked
+                .text
+                .chars()
+                .filter(|ch| !MARKERS.contains(ch))
+                .collect()
+        },
+        |(source, spans)| plain(&source, &spans, super::wrap::wrap_width(width)),
+    )
+}
+
+pub(crate) fn prompt_styled(
+    skin: &termimad::MadSkin,
+    text: &str,
+    links: ralph_core::program_status::MarkdownLinks,
+    width: usize,
+) -> String {
+    use ralph_core::program_status::MarkdownLinks;
+    let marked = scan_prompt(text, links);
+    let rendered = if links == MarkdownLinks::Rex {
+        index_labels(marked, true).map_or_else(
+            || {
+                skin.text(&scan_prompt(text, MarkdownLinks::Visible).text, None)
+                    .to_string()
+            },
+            |(source, spans)| {
+                super::wrap::render_linked_prose(
+                    skin,
+                    &source,
+                    super::wrap::wrap_width(width),
+                    &spans,
+                )
+            },
+        )
+    } else {
+        skin.text(&marked.text, None).to_string()
+    };
+    super::marker::paint_links(&rendered, &crate::markdown::Palette::default())
+}

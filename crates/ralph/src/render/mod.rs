@@ -48,6 +48,7 @@ pub use utils::{
     highlight_grep_match, normalize_cat_n_format,
 };
 
+pub(crate) use hyperlink::{prompt_plain, prompt_styled};
 pub use image::ImageSettings;
 pub(crate) use marker::COLOR_OFF;
 pub use wrap::{cap_wrap_width, wrap_width};
