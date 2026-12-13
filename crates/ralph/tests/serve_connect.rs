@@ -39,6 +39,7 @@ while IFS= read -r line; do
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$D/turns.log"
       case "$line" in *HALFWAY*) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"HALFREPLY-ZK9Q\n```\ncode\n```"}]}}';; esac
+      case "$line" in *THINKTURN*) printf '%s\n' '{"type":"assistant","message":{"id":"thinking-m","content":[{"type":"thinking","thinking":"","signature":"synthetic"}]}}' '{"type":"assistant","message":{"id":"thinking-m","content":[{"type":"thinking","thinking":"PRIVATE-THOUGHT-J7Q"}]}}';; esac
       case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
       case "$line" in *ASKTURN*) printf '%s\n' '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true}}}'; continue;; esac
       case "$line" in *SUBAGENT*) printf '%s\n' '{"type":"assistant","message":{"id":"sa1","content":[{"type":"tool_use","id":"ag1","name":"Agent","input":{"subagent_type":"evidence-collector","model":"haiku","description":"Check logs"}}]}}' '{"type":"assistant","parent_tool_use_id":"ag1","message":{"id":"sa2","content":[{"type":"text","text":"NESTED-SECRET-ZK9Q"},{"type":"tool_use","id":"rd1","name":"Read","input":{"file_path":"a.rs"}}]}}' '{"type":"user","parent_tool_use_id":"ag1","message":{"content":[{"type":"tool_result","tool_use_id":"rd1","content":"ok"}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"ag1","content":"Checked 1 file"}]}}';; esac
@@ -938,6 +939,8 @@ mod editing;
 mod hold;
 #[path = "serve_connect/one_key.rs"]
 mod one_key;
+#[path = "serve_connect/thinking.rs"]
+mod thinking;
 #[path = "serve_connect/thread_ls.rs"]
 mod thread_ls;
 #[path = "serve_connect/typing.rs"]

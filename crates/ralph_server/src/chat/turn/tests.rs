@@ -9,6 +9,17 @@ use ralph_core::stream::blocks::{StreamCollector, StreamProcessorResult, Verbose
 use std::time::Duration;
 
 #[test]
+fn thinking_is_excluded_from_recorded_reply() {
+    let mut processor = StreamCollector::new(false, VerboseToolsConfig::new());
+    processor.process_line(r#"{"type":"assistant","message":{"id":"m","content":[{"type":"thinking","thinking":"PRIVATE-THOUGHT-J7Q"},{"type":"text","text":"normal reply"}]}}"#, &DiskFiles);
+    let (_, result) = processor.finish(&DiskFiles);
+    assert_eq!(result.unreadable_lines, 0);
+    let reply = ralph_core::stream::blocks::extract_response_text(&result.output_blocks);
+    assert_eq!(reply.as_deref(), Some("normal reply"));
+    assert!(!format!("{:?}", result.output_blocks).contains("PRIVATE-THOUGHT-J7Q"));
+}
+
+#[test]
 fn background_runs_use_the_executable_the_client_gave() {
     let store = std::env::temp_dir();
     let command =
