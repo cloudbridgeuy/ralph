@@ -3,6 +3,7 @@ use crate::chat::config;
 use crate::chat::diff::{self, DiffContext};
 use crate::chat::direct;
 use crate::chat::inbox::{self, Display};
+use crate::chat::mute::Alerts;
 use crate::chat::nudge;
 use crate::chat::prompt::Columns;
 use crate::chat::rerender;
@@ -62,6 +63,7 @@ pub struct LocalRoute<'a> {
     pub columns: Columns,
     pub(super) resize: &'a Resize,
     pub view_host: Option<&'a ViewHost>,
+    pub(super) mute: &'a Alerts,
 }
 
 pub(super) struct Shared<'a> {
@@ -354,6 +356,7 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         )?,
         Route::Config => config::print(ctx.config, out)?,
         Route::Web(_) => writeln!(out, "{}", ralph_core::chat_help::WEB_HELP)?,
+        Route::Mute(command) => writeln!(out, "{}", ctx.mute.run(command))?,
         Route::View(args) => view::run(&args, ctx.display, ctx.view_host),
         Route::Rerender(n) => rerender::run(&n, ctx.store, ctx.reply_display, ctx.resize),
         Route::Switch {
@@ -517,6 +520,7 @@ mod tests {
             columns,
             resize: &Resize::default(),
             view_host: None,
+            mute: &Alerts::off(),
         };
         run(&ctx)
     }

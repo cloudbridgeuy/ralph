@@ -18,6 +18,7 @@ impl From<BarLabel> for Context {
             thread: label.thread,
             alias: label.alias,
             resolved: label.resolved,
+            mute: None,
         }
     }
 }

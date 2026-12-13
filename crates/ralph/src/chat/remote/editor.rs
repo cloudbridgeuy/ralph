@@ -128,7 +128,7 @@ impl<'a> PromptEditor<'a> {
         let printer = ExternalPrinter::new(PROMPT_ROWS);
         let above = printer.sender();
         let wire = Arc::clone(&remote.stream);
-        let (socket, alert) = (remote.socket.clone(), remote.alert);
+        let (socket, alert) = (remote.socket.clone(), remote.alert.clone());
         let mut line = build_editor(
             FileBackedHistory::default(),
             connect_edit_mode(mode),
@@ -152,7 +152,8 @@ impl<'a> PromptEditor<'a> {
             let before = lock(&wire).bar().cloned();
             idle::listen(&wire, &socket, &alert);
             term.follow(lock(&wire).fresh_bar());
-            if lock(&wire).bar() != before.as_ref() {
+            let ended = alert.expire();
+            if ended || lock(&wire).bar() != before.as_ref() {
                 repaint.request_repaint();
             }
         }));

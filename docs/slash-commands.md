@@ -36,6 +36,7 @@ Look and settings
   /config    the settings this chat resolved, e.g. /config
   /view      render a markdown file, e.g. /view plan.md
   /rerender  print a reply again, e.g. /rerender 2
+  /mute      silence inbox alerts, e.g. /mute 30m
 
 /web: local login link; /web --tailscale: add Tailscale. /web --lan: list IPs
 only; /web --lan <IP>: add LAN. LAN HTTP is plaintext: exposes token, cookie and
@@ -90,6 +91,7 @@ Topics: /help <command>, keys, cells, status, images, config, spec [<section>]
 | `/config` | the settings this chat resolved | `/config` |
 | `/view` | render a markdown file | `/view plan.md` |
 | `/rerender` | print a reply again | `/rerender 2` |
+| `/mute` | silence inbox alerts | `/mute 30m` |
 
 ## Forms
 
@@ -219,6 +221,12 @@ Topics: /help <command>, keys, cells, status, images, config, spec [<section>]
 ### `/rules`
 
 - `/rules [--cursor <c>]`: list the entries the tagging pass labelled rule, newest first, with ids and dates; the same text as search with tag rule; tags exist only for messages written after tagging began, older messages are not listed; lists this chat's own scope, in a thread use `ralph chat history search --tag rule --in main` for main-era rules; more hits end with `next cursor:`, pass it as --cursor; starts no turn
+
+### `/mute`
+
+- `/mute [sound] [<duration> | until HH:MM]`: silence inbox alerts in this chat: sound and notification, or with sound only the sound; no end, a duration like 30m or 2h, or until a local time; never turns on an alert that config or a flag turned off; starts no turn
+- `/mute status`: print the mute and whether sound and notification are on
+- `/unmute`: end the mute; starts no turn
 
 ## Help topics
 

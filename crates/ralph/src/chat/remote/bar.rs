@@ -119,6 +119,7 @@ impl RemoteBar {
             thread: None,
             model_args: &[],
             identity: Arc::default(),
+            alerts: remote.alert.clone(),
         };
         Self {
             wire: Arc::clone(&remote.stream),
@@ -136,7 +137,7 @@ impl RemoteBar {
         let context = facts.label.clone().into();
         Some(
             self.style
-                .line_for(&Status::from(facts), &context, screen_columns()),
+                .line_for(&Status::from(facts), context, screen_columns()),
         )
     }
 }

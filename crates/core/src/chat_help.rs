@@ -32,10 +32,11 @@ pub enum Command {
     Recall,
     Search,
     Rules,
+    Mute,
 }
 
 impl Command {
-    pub const ALL: [Command; 21] = [
+    pub const ALL: [Command; 22] = [
         Command::Help,
         Command::Web,
         Command::Inbox,
@@ -57,6 +58,7 @@ impl Command {
         Command::Recall,
         Command::Search,
         Command::Rules,
+        Command::Mute,
     ];
 
     pub fn name(self) -> &'static str {
@@ -82,6 +84,7 @@ impl Command {
             Command::Recall => "/recall",
             Command::Search => "/search",
             Command::Rules => "/rules",
+            Command::Mute => "/mute",
         }
     }
 
@@ -330,6 +333,14 @@ impl Command {
                 "/rules [--cursor <c>]",
                 "list the entries the tagging pass labelled rule, newest first, with ids and dates; the same text as search with tag rule; tags exist only for messages written after tagging began, older messages are not listed; lists this chat's own scope, in a thread use `ralph chat history search --tag rule --in main` for main-era rules; more hits end with `next cursor:`, pass it as --cursor; starts no turn",
             )],
+            Command::Mute => &[
+                (
+                    "/mute [sound] [<duration> | until HH:MM]",
+                    "silence inbox alerts in this chat: sound and notification, or with sound only the sound; no end, a duration like 30m or 2h, or until a local time; never turns on an alert that config or a flag turned off; starts no turn",
+                ),
+                ("/mute status", "print the mute and whether sound and notification are on"),
+                ("/unmute", "end the mute; starts no turn"),
+            ],
         }
     }
 }
@@ -476,7 +487,7 @@ pub const HOLD_KEYS: &[KeyHelp] = &[KeyHelp {
 }];
 
 /// Status bar segments in the order they are explained.
-pub const SEGMENTS: [Kind; 13] = [
+pub const SEGMENTS: [Kind; 14] = [
     Kind::Mode(Mode::Idle),
     Kind::Name,
     Kind::Thread,
@@ -488,6 +499,7 @@ pub const SEGMENTS: [Kind; 13] = [
     Kind::Watches,
     Kind::Schedule,
     Kind::Stage,
+    Kind::Mute,
     Kind::Process(Mode::Idle),
     Kind::Cost(Mode::Idle),
 ];
@@ -523,6 +535,7 @@ fn segment_help(kind: Kind) -> (&'static str, &'static str) {
             "armed scheduled tasks: the one task and its time, N scheduled, or SN",
         ),
         Kind::Stage => ("stage N", "open stage items the model tracks; /stage prints them"),
+        Kind::Mute => ("muted until HH:MM", "inbox alerts muted by /mute; sound off when only the sound is"),
         Kind::Process(_) => ("process cell", "the live claude process (below)"),
         Kind::Cost(_) => (
             "$4.12 (+0.31)",

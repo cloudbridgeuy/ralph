@@ -14,6 +14,7 @@ const WORKERS_PRIORITY: u8 = 8;
 const WATCHES_PRIORITY: u8 = 9;
 const SCHEDULE_PRIORITY: u8 = 10;
 const STAGE_PRIORITY: u8 = 11;
+const MUTE_PRIORITY: u8 = 12;
 
 fn known(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|v| !v.is_empty())
@@ -172,6 +173,9 @@ pub fn segments(status: &Status, context: &Context) -> Vec<Segment> {
             vec![format!("stage {}", status.stage)],
         )
     });
+    let mute = context
+        .mute
+        .map(|marker| Segment::new(Side::Right, Kind::Mute, MUTE_PRIORITY, marker.variants()));
     let process = status.process.as_ref().map(|cell| {
         Segment::new(
             Side::Right,
@@ -204,6 +208,7 @@ pub fn segments(status: &Status, context: &Context) -> Vec<Segment> {
         watches,
         schedule,
         stage,
+        mute,
         process,
         cost,
     ]
@@ -217,9 +222,11 @@ mod tests {
     use super::super::fixtures::*;
     use super::*;
     use crate::chat_hold::HoldFilter;
+    use crate::chat_mute::{MuteMarker, MuteScope};
     use crate::chat_process::ProcessCell;
     use crate::status_queue::QueueCell;
     use crate::workers_view::RowState;
+    use chrono::NaiveTime;
 
     #[test]
     fn full_width_shows_every_segment_in_long_form() {
@@ -611,5 +618,70 @@ mod tests {
                 assert!(kinds.contains(&Kind::Schedule), "{width}: {kinds:?}");
             }
         }
+    }
+
+    fn muted(until: Option<&str>) -> Context {
+        Context {
+            mute: Some(MuteMarker {
+                scope: MuteScope::All,
+                until: until.and_then(|clock| NaiveTime::parse_from_str(clock, "%H:%M").ok()),
+            }),
+            ..named_context()
+        }
+    }
+
+    fn kinds_at(all: &[Segment], width: usize) -> Vec<Kind> {
+        layout(all, width, Separator::Block)
+            .iter()
+            .map(|placed| all[placed.segment].kind)
+            .collect()
+    }
+
+    #[test]
+    fn the_mute_marker_sits_right_with_the_top_priority() {
+        let all = segments(&status(), &muted(Some("14:30")));
+        let mute = all.iter().find(|s| s.kind == Kind::Mute).unwrap();
+        assert_eq!(mute.variants, ["muted until 14:30", "muted"]);
+        assert_eq!((mute.priority, mute.side), (12, Side::Right));
+        assert!(text(&bar(&status(), &muted(None), 200, Separator::Block)).contains("muted"));
+    }
+
+    #[test]
+    fn no_mute_has_no_marker() {
+        let all = segments(&with_process(), &named_context());
+        assert!(all.iter().all(|s| s.kind != Kind::Mute));
+    }
+
+    #[test]
+    fn the_mute_marker_drops_before_every_other_segment() {
+        let full = Status {
+            stage: 3,
+            ..with_schedule(1)
+        };
+        let all = segments(&full, &muted(Some("14:30")));
+        let every = kinds_at(&all, 400);
+        assert!(every.contains(&Kind::Mute));
+        for width in 1..=400 {
+            let kinds = kinds_at(&all, width);
+            if kinds.len() < every.len() {
+                assert!(!kinds.contains(&Kind::Mute), "{width}: {kinds:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_timed_marker_shortens_before_it_drops() {
+        let all = segments(&with_schedule(1), &muted(Some("14:30")));
+        let short = (1..=400).find(|width| {
+            let shown = text(&bar(
+                &with_schedule(1),
+                &muted(Some("14:30")),
+                *width,
+                Separator::Block,
+            ));
+            shown.contains("muted") && !shown.contains("until")
+        });
+        assert!(short.is_some());
+        assert!(kinds_at(&all, 400).contains(&Kind::Mute));
     }
 }

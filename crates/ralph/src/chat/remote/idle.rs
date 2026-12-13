@@ -2,7 +2,7 @@ use super::bar::Live;
 use super::one_key::Shown;
 use super::redial::{tick, Redial};
 use super::{read_push, show, Loss, Push};
-use ralph_core::inbox_alert::AlertConfig;
+use crate::chat::mute::Alerts;
 use ralph_server::chat::serve_proto::{decode_frame, encode_frame, Bar, BlockedMap, ServerMsg};
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
@@ -145,7 +145,7 @@ pub(super) fn lock(wire: &Mutex<Wire>) -> MutexGuard<'_, Wire> {
     wire.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(super) fn listen(wire: &Mutex<Wire>, socket: &Path, alert: &AlertConfig) {
+pub(super) fn listen(wire: &Mutex<Wire>, socket: &Path, alert: &Alerts) {
     let steps = {
         let (mut wire, now) = (lock(wire), Instant::now());
         let steps = tick(&mut wire, socket, now);

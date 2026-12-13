@@ -80,7 +80,8 @@ impl Entry {
                 | Command::Config
                 | Command::View
                 | Command::Rerender
-                | Command::Web => Group::Look,
+                | Command::Web
+                | Command::Mute => Group::Look,
             },
         }
     }
@@ -117,6 +118,7 @@ impl Entry {
             Command::Config => brief("the settings this chat resolved", "/config"),
             Command::View => brief("render a markdown file", "/view plan.md"),
             Command::Rerender => brief("print a reply again", "/rerender 2"),
+            Command::Mute => brief("silence inbox alerts", "/mute 30m"),
         }
     }
 }

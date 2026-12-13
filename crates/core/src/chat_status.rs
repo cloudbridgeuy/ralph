@@ -5,6 +5,7 @@ use crate::chat_edit_mode::PromptMode;
 use crate::chat_help::{Command, Topic};
 use crate::chat_hold::HoldFilter;
 use crate::chat_memory::{history_tool, HistoryTool, Label, MemoryCall};
+use crate::chat_mute::{parse_mute_args, parse_unmute_args, MuteCommand, UNMUTE};
 use crate::chat_nudge::{parse_nudge_args, NudgeCommand};
 use crate::chat_process::ProcessCell;
 use crate::chat_rerender::parse_rerender_args;
@@ -315,6 +316,7 @@ pub enum Route {
     Help(Option<Topic>),
     Config,
     Web(WebCommand),
+    Mute(MuteCommand),
     Ignore,
 }
 
@@ -397,6 +399,7 @@ impl Route {
             | Route::ListInbox
             | Route::Help(_)
             | Route::Config
+            | Route::Mute(_)
             | Route::Stage(StageCommand::Show | StageCommand::Raw | StageCommand::Usage)
             | Route::Answer(_)
             | Route::History(_)
@@ -498,8 +501,15 @@ pub fn route_input(
                 Command::Rules => rules_route(args),
                 Command::Zoom => history_route(HistoryTool::Zoom, args, None),
                 Command::Recall => history_route(HistoryTool::Recall, args, None),
+                Command::Mute => Route::Mute(parse_mute_args(args)),
             };
         }
+    }
+    if let Some(args) = line
+        .strip_prefix(UNMUTE)
+        .filter(|args| args.is_empty() || args.starts_with(char::is_whitespace))
+    {
+        return Route::Mute(parse_unmute_args(args));
     }
     match (line, parse_direct(line)) {
         (_, Some(DirectLine::Message(direct))) => Route::Direct(direct),
