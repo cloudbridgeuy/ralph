@@ -4,6 +4,7 @@ use super::prompt::ConnectPrompt;
 use super::{cancel_sent_after_question, Refused, RemoteSession};
 use crate::chat::editor::{build_queue_editor, edit_queue_draft};
 use crate::chat::keys::{drain_input, exit_for, read_whole_input, wait_settled, Step};
+use crate::chat::mute::Alerts;
 use crate::chat::prompt::{dim_line, retry_interrupted, screen_columns, sent_echo};
 use crate::chat::queue::{
     draft_with_queue, draft_with_typed, next_batch, on_exit, queued_marker, unsent, Action,
@@ -52,6 +53,7 @@ pub(super) struct Desk {
     prefixes: bool,
     editor: Vec<String>,
     socket: PathBuf,
+    alerts: Alerts,
 }
 
 #[derive(Clone)]
@@ -176,18 +178,21 @@ impl Desk {
         let Ok(exit) = exit.map_err(|draft| queue.typed = draft) else {
             return (queue, true);
         };
-        let request = match &exit {
+        let (muted, request) = match &exit {
             EditorExit::Submitted(line) if !watch.done.load(Ordering::SeqCst) => {
-                self.at_once(line, watch.thread.clone())
+                match route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new()) {
+                    Route::Mute(command) => (Some(self.alerts.run(command)), None),
+                    _ => (None, self.at_once(line, watch.thread.clone())),
+                }
             }
-            _ => None,
+            _ => (None, None),
         };
         let closed = exit == EditorExit::Closed;
         let submitted = matches!(exit, EditorExit::Submitted(_));
         let waiting = queue.entries.len();
-        let (queue, action) = match request {
-            Some(_) => (queue, Action::Resume),
-            None => on_exit(queue, exit),
+        let (queue, action) = match request.is_some() || muted.is_some() {
+            true => (queue, Action::Resume),
+            false => on_exit(queue, exit),
         };
         if let Some(marker) = queued_marker(waiting, &queue).filter(|_| submitted) {
             warn_if_err(editor.erase_suspended_prompt(), DRAFT_ROWS_FAILED);
@@ -197,6 +202,9 @@ impl Desk {
         }
         if let Some(request) = request {
             self.print(RemoteSession::side(&self.socket, &request));
+        }
+        if let Some(reply) = muted {
+            println!("{reply}");
         }
         self.gate.resume();
         if action == Action::Cancel {
@@ -323,6 +331,7 @@ impl RemoteSession {
             prefixes,
             editor: self.editor.clone(),
             socket: self.socket.clone(),
+            alerts: self.alert.clone(),
         }
     }
 

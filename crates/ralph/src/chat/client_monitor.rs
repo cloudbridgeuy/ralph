@@ -1,3 +1,4 @@
+use crate::chat::mute::Alerts;
 use crate::chat::term_status::TermStatus;
 use crate::chat::thread::{label_in, thread_dir};
 use crate::inbox_alert;
@@ -6,7 +7,7 @@ use ralph_core::chat_input::{input_lost_at_prompt, InputWatch};
 use ralph_core::chat_keepalive::lock_wait_continues;
 use ralph_core::chat_send_it::{blocked_alert, blocked_report};
 use ralph_core::chat_thread::config_root;
-use ralph_core::inbox_alert::{inbox_alert, AlertConfig};
+use ralph_core::inbox_alert::inbox_alert;
 use ralph_core::worker::{Report, HANDOFF_POLL};
 use ralph_server::chat::backend::ChatSession;
 use ralph_server::chat::host::HostEvent;
@@ -26,14 +27,20 @@ const INPUT_LOST_EXIT: i32 = 129;
 
 pub(super) fn client_sink(
     monitor: Arc<Core>,
-    alert: AlertConfig,
+    alerts: Alerts,
     term: Arc<TermStatus>,
     repaint: impl Fn() + Send + 'static,
 ) -> impl Fn(HostEvent) + Send + 'static {
     move |event| match event {
         HostEvent::Repaint => repaint(),
-        HostEvent::Status(report) => term.send(&report),
+        HostEvent::Status(report) => {
+            term.send(&report);
+            if alerts.expire() {
+                repaint();
+            }
+        }
         HostEvent::Fresh { fresh, unread } => {
+            let alert = alerts.current();
             if !alert.enabled() {
                 return;
             }
@@ -57,11 +64,11 @@ fn print_line(line: &str) {
     );
 }
 
-pub(super) fn client_events(alert: AlertConfig, term: Arc<TermStatus>) -> Emit {
+pub(super) fn client_events(alerts: Alerts, term: Arc<TermStatus>) -> Emit {
     Arc::new(move |event| match event {
         Event::Notice(line) => print_line(&line),
         Event::Blocked(notice) => {
-            if let Some(alert) = blocked_alert(&notice, &alert) {
+            if let Some(alert) = blocked_alert(&notice, &alerts.current()) {
                 inbox_alert::deliver(&alert);
             }
             term.send(&blocked_report(&notice));

@@ -1,5 +1,6 @@
 use crate::chat::cell::ShellState;
 use crate::chat::editor::open_in_editor;
+use crate::chat::mute::Alerts;
 use crate::chat::schedule::Keyboard;
 use crate::chat::stash::DraftStash;
 use crate::inbox_alert;
@@ -482,7 +483,7 @@ struct RemoteSession {
     web: RefCell<crate::web::chat::Web>,
     sink: Box<dyn TurnSink>,
     stdout_is_tty: bool,
-    alert: AlertConfig,
+    alert: Alerts,
     editor: Vec<String>,
     prefill: RefCell<Option<String>>,
     stash: DraftStash,
@@ -495,12 +496,13 @@ struct RemoteSession {
     shown: display::Shown,
 }
 
-fn show(alert: &AlertConfig, push: Push) {
+fn show(alerts: &Alerts, push: Push) {
     notice(push.line);
+    let alert = alerts.current();
     let Some(report) = push.needs_user.filter(|_| alert.enabled()) else {
         return;
     };
-    if let Some(alert) = inbox_alert(&[&report], State::Idle, alert, &ThreadLabel::of) {
+    if let Some(alert) = inbox_alert(&[&report], State::Idle, &alert, &ThreadLabel::of) {
         inbox_alert::deliver(&alert);
     }
 }
@@ -523,7 +525,7 @@ impl RemoteSession {
             web: RefCell::default(),
             sink,
             stdout_is_tty: io::stdout().is_terminal(),
-            alert,
+            alert: Alerts::new(alert),
             prefill: RefCell::new(None),
             stash: DraftStash::default(),
             auto_hold: RefCell::default(),

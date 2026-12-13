@@ -1,4 +1,5 @@
 use crate::ansi::{bg, fg, BOLD, RESET};
+use crate::chat::mute::Alerts;
 use crate::status_theme::StatusColors;
 use crate::theme_slots::ResolveColors;
 use ralph_core::chat_status::Status;
@@ -15,6 +16,7 @@ pub struct StatusBar {
     separator: Separator,
     color: bool,
     identity: Arc<Mutex<IterationMetadata>>,
+    alerts: Alerts,
 }
 
 fn separator_for(color: bool, powerline: bool) -> Separator {
@@ -49,6 +51,7 @@ pub struct BarContext<'a> {
     pub thread: Option<&'a str>,
     pub model_args: &'a [String],
     pub identity: Arc<Mutex<IterationMetadata>>,
+    pub(crate) alerts: Alerts,
 }
 
 pub(crate) fn model_alias(model_args: &[String]) -> Option<String> {
@@ -71,6 +74,7 @@ impl StatusBar {
             separator: separator_for(color, chat.status_powerline),
             color,
             identity: context.identity.clone(),
+            alerts: context.alerts.clone(),
         }
     }
 
@@ -86,11 +90,15 @@ impl StatusBar {
                 .map(|m| m.as_str().to_string()),
             ..self.context.clone()
         };
-        self.line_for(status, &context, width)
+        self.line_for(status, context, width)
     }
 
-    pub fn line_for(&self, status: &Status, context: &Context, width: usize) -> String {
-        let spans = bar(status, context, width, self.separator);
+    pub fn line_for(&self, status: &Status, context: Context, width: usize) -> String {
+        let context = Context {
+            mute: self.alerts.marker(),
+            ..context
+        };
+        let spans = bar(status, &context, width, self.separator);
         format!("{}\n", render_spans(&self.colors, &spans, self.color))
     }
 }
@@ -122,6 +130,7 @@ mod tests {
             thread,
             model_args,
             identity: Arc::default(),
+            alerts: Alerts::off(),
         }
     }
 

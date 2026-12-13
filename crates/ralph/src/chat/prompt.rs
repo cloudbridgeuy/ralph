@@ -375,6 +375,7 @@ mod tests {
                 thread: None,
                 model_args: &[],
                 identity: Arc::default(),
+                alerts: crate::chat::mute::Alerts::off(),
             },
         )
     }

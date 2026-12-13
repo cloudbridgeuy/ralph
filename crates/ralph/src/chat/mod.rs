@@ -12,6 +12,7 @@ pub(crate) mod hold;
 pub(crate) mod hold_progress;
 mod inbox;
 mod keys;
+mod mute;
 mod nudge;
 mod prompt;
 mod queue;
@@ -45,6 +46,7 @@ use crate::chat::config::editor_command;
 use crate::chat::editor::{build_editor, edit_mode as local_edit_mode, history, ChatCompleter};
 pub(crate) use crate::chat::inbox::Display;
 use crate::chat::keys::Keys;
+use crate::chat::mute::Alerts;
 use crate::chat::prompt::ChatPrompt;
 use crate::chat::resize::{Resize, Watch};
 use crate::chat::route::LocalRoute;
@@ -350,7 +352,7 @@ pub fn run(
         Stdout::from_is_terminal(std::io::stdout().is_terminal()),
         |key| std::env::var(key).ok(),
     );
-    let alert = alert_config(&args, chat_config, rex);
+    let alerts = Alerts::new(alert_config(&args, chat_config, rex));
     let term = Arc::new(TermStatus::new(
         rex,
         chat_config.terminal_title && std::io::stdout().is_terminal(),
@@ -370,7 +372,7 @@ pub fn run(
             reply_images,
             show_tools: io::stdout().is_terminal(),
         },
-        events: client_events(alert, Arc::clone(&term)),
+        events: client_events(alerts.clone(), Arc::clone(&term)),
     })?;
     let Assembled {
         session,
@@ -482,9 +484,12 @@ pub fn run(
         tuning.keepalive_hours,
         Arc::clone(&idle),
         true,
-        client_sink(Arc::clone(&monitor), alert, Arc::clone(&term), move || {
-            repaint.request_repaint()
-        }),
+        client_sink(
+            Arc::clone(&monitor),
+            alerts.clone(),
+            Arc::clone(&term),
+            move || repaint.request_repaint(),
+        ),
     );
     crate::render::image::enable_images(image_settings);
     let (editor_cmd, editor_warnings) = editor_command(
@@ -542,6 +547,7 @@ pub fn run(
                 thread: thread_name,
                 model_args: &model_args,
                 identity: Arc::clone(&turn.identity),
+                alerts: alerts.clone(),
             },
         ),
         notice: RefCell::new(None),
@@ -590,6 +596,7 @@ pub fn run(
         columns: prompt::screen_columns,
         resize: &resize,
         view_host: view_host.as_ref(),
+        mute: &alerts,
     };
     let keys = Keys {
         gate: &turn.gate,

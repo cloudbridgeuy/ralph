@@ -4,7 +4,6 @@ use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::{route_input, EmptySubmit};
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
-use ralph_core::inbox_alert::UnknownFocus;
 use ralph_core::program_status::{Report, State};
 use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::stream::blocks::{
@@ -476,12 +475,7 @@ pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
         web: RefCell::default(),
         sink: Box::new(NoopSink),
         stdout_is_tty: false,
-        alert: AlertConfig {
-            sound: false,
-            notification: false,
-            unknown_focus: UnknownFocus::Silent,
-            terminal_status: None,
-        },
+        alert: Alerts::off(),
         editor: Vec::new(),
         prefill: RefCell::new(None),
         stash: DraftStash::default(),
