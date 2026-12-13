@@ -7,13 +7,13 @@ use crate::workers::{exit_scope, running_workers, SpawnArgs, Workers};
 use ralph_core::chat_status::{parsed_workers, RunningWorker};
 use ralph_core::schedule::{Task, TaskStatus};
 use ralph_core::schedule_resume::{
-    finish_step, resume_failed_text, FinishStep, Message, FINISH_TURN_MESSAGE,
+    finish_step, resume_failed_text, resumed_child, FinishStep, Message, FINISH_TURN_MESSAGE,
 };
 use ralph_core::schedule_worker::{
     begin_run, chat_report, is_still_running, is_worker_task, plan_worker_tick, start_failure_text,
     timed_out_text, vanished_text, worker_brief, worker_id, EndInput, WorkerEnd, WorkerFire,
 };
-use ralph_core::worker::{AgentProcess, ChildState, Ownership, TargetRequest, Worker, WorkerId};
+use ralph_core::worker::{TargetRequest, Worker, WorkerId};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -39,6 +39,7 @@ impl Drop for Starting {
 pub fn stored_workers(store_dir: &Path) -> Vec<Worker> {
     parsed_workers(running_workers(store_dir))
         .into_iter()
+        .filter(RunningWorker::is_live)
         .map(|worker| Worker::running(worker.id, worker.kind))
         .chain(saved_workers(store_dir))
         .collect()
@@ -113,16 +114,8 @@ fn finish_lost_turns(
             return false;
         };
         let worker = worker_id(&task.id);
-        let held = running
-            .iter()
-            .any(|held| held.id.as_str() == worker && held.is_live());
-        let ownership = if held {
-            Ownership::Held
-        } else {
-            Ownership::Unheld
-        };
         let exit = exit_scope(&monitor.store_dir, &worker);
-        let child = ChildState::observed(ownership, exit.as_ref(), AgentProcess::Unknown);
+        let child = resumed_child(&worker, running, exit.as_ref());
         match finish_step(turn, child, now) {
             FinishStep::Wait => return true,
             FinishStep::Send => match monitor.workers.nudge(&worker, FINISH_TURN_MESSAGE) {
@@ -271,7 +264,7 @@ pub(in crate::chat) mod tests {
     use ralph_core::program_status::Phase;
     use ralph_core::schedule::TaskKind;
     use ralph_core::schedule_resume::LostTurn;
-    use ralph_core::worker::{gone_path, SessionRef};
+    use ralph_core::worker::{gone_path, ChildState, SessionRef};
     use std::collections::{HashMap, HashSet};
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
@@ -361,5 +354,67 @@ pub(in crate::chat) mod tests {
         assert!(locked(&monitor.resuming).is_empty());
         let reports = monitor.inbox.peek().unwrap();
         assert!(reports[0].text.contains("needs you"), "{reports:?}");
+    }
+
+    #[test]
+    fn a_resumed_worker_dead_without_a_gone_mark_fails_before_grace() {
+        let dir = tempfile::tempdir().unwrap();
+        let monitor = monitor(dir.path());
+        let now = chrono::Utc::now();
+        let task = Task {
+            id: "a".to_string(),
+            kind: TaskKind::Worker {
+                brief: "do it".to_string(),
+            },
+            follow_up: None,
+            at: now,
+            timeout_secs: Some(3600),
+            status: TaskStatus::Running,
+            late: false,
+            started: None,
+            deadline: None,
+            repeat: None,
+        };
+        monitor.schedule.save(&task).unwrap();
+        locked(&monitor.resuming).push(LostTurn {
+            task: task.id.clone(),
+            since: now,
+            message: Message::Unsent,
+            session: SessionRef::new(dir.path().join("claude-session/sched-a")),
+            limit: None,
+        });
+        let dead = RunningWorker {
+            child: ChildState::Exited,
+            ..RunningWorker::headless(
+                WorkerId::parse("sched-a").unwrap(),
+                ralph_core::worker::HarnessId::Claude,
+            )
+        };
+        finish_lost_turns(&monitor, &[dead], now);
+        assert!(
+            locked(&monitor.resuming).is_empty(),
+            "unmarked dead resumed worker should fail immediately, not wait out grace"
+        );
+        let reports = monitor.inbox.peek().unwrap();
+        assert!(reports[0].text.contains("needs you"), "{reports:?}");
+    }
+
+    #[test]
+    fn stored_workers_skips_an_exited_worker_without_a_gone_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = dir
+            .path()
+            .join(ralph_core::worker::OPENCODE_OWNER_DIR)
+            .join("sched-a");
+        std::fs::create_dir_all(owner.parent().unwrap()).unwrap();
+        std::fs::write(owner, "").unwrap();
+        let pid = ralph_core::worker::agent_pid_path(dir.path(), "sched-a");
+        std::fs::create_dir_all(pid.parent().unwrap()).unwrap();
+        std::fs::write(pid, "2147483646").unwrap();
+        let found = stored_workers(dir.path());
+        assert!(
+            found.is_empty(),
+            "dead unmarked worker should not be returned as running: {found:?}"
+        );
     }
 }

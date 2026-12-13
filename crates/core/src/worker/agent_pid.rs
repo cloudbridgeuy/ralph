@@ -1,4 +1,4 @@
-use crate::worker::AgentProcess;
+use crate::worker::{AgentProcess, OwnerRecord};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -100,6 +100,18 @@ impl AgentPidRecord {
     }
 }
 
+pub fn observed_agent_record(owner_text: Option<&str>, pid_text: Option<&str>) -> AgentPidRecord {
+    let owned = owner_text
+        .and_then(OwnerRecord::parse)
+        .map(|record| record.agent_pid_record());
+    match owned {
+        Some(recorded @ AgentPidRecord::Recorded { .. }) => recorded,
+        Some(AgentPidRecord::Cleared) | None => {
+            pid_text.map_or(AgentPidRecord::Cleared, AgentPidRecord::parse)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +155,32 @@ mod tests {
         );
         assert_eq!(ProcessStart::from_proc_stat(head), None);
         assert_eq!(ProcessStart::from_proc_stat("7 comm S 1"), None);
+    }
+
+    #[test]
+    fn observed_agent_record_prefers_owner_then_pid_file() {
+        let owned =
+            r#"{"chat_pid":1,"chat_start":"x","group":42,"group_start":"y","agent_start":9}"#;
+        let placeholder = r#"{"chat_pid":1,"chat_start":"x","group":1,"group_start":"x"}"#;
+        assert_eq!(
+            observed_agent_record(Some(owned), Some("99 7")),
+            AgentPidRecord::parse("42 9")
+        );
+        assert_eq!(
+            observed_agent_record(Some(placeholder), Some("99 7")),
+            AgentPidRecord::parse("99 7")
+        );
+        assert_eq!(
+            observed_agent_record(None, Some("99")),
+            AgentPidRecord::parse("99")
+        );
+        assert_eq!(
+            observed_agent_record(Some("not-json"), Some("99")),
+            AgentPidRecord::parse("99")
+        );
+        assert_eq!(
+            observed_agent_record(Some(placeholder), None),
+            AgentPidRecord::Cleared
+        );
     }
 }

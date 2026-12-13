@@ -662,6 +662,7 @@ impl CodexWorker {
                 &exit_reason(status),
             );
         }
+        self.heartbeat.retry_gone();
     }
 
     fn apply_events(&mut self) {
