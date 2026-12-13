@@ -873,7 +873,7 @@ pub(super) fn run(
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
     let gate = Arc::new(OutputGate::new());
-    let (sink, shown) = display::open(&gate)?;
+    let (sink, shown) = display::open(&gate, setup.thinking)?;
     let wire = match dial(socket, |stop| greet(socket, stop))? {
         Dialed::Up(wire) => wire,
         Dialed::UserQuit => return Ok(Departure::UserQuit),

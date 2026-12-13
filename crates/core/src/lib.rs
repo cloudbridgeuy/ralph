@@ -50,6 +50,7 @@ pub mod chat_stash;
 pub mod chat_status;
 pub mod chat_suggestion;
 pub mod chat_switch;
+pub mod chat_thinking;
 pub mod chat_thread;
 pub mod chat_thread_auto;
 pub mod chat_thread_cmd;

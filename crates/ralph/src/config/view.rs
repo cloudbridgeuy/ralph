@@ -255,6 +255,24 @@ mod tests {
     use super::*;
     use ralph_server::config::{Source, RALPH_THEME_ENV, WRAP_WIDTH_ENV};
 
+    #[test]
+    fn thinking_show_includes_default_and_store_source() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let global = dir.path().join("global.toml");
+        let store = dir.path().join("store.toml");
+        let default = load_for_chat(&global, &store)?;
+        assert!(merged_rows(&default.rows, &[])
+            .iter()
+            .any(|line| line == "chat.thinking = \"preview\"  [default]"));
+        std::fs::write(&global, "[chat]\nthinking = \"off\"\n")?;
+        std::fs::write(&store, "[chat]\nthinking = \"full\"\n")?;
+        let loaded = load_for_chat(&global, &store)?;
+        assert!(merged_rows(&loaded.rows, &[])
+            .iter()
+            .any(|line| line == "chat.thinking = \"full\"  [store; global = \"off\"]"));
+        Ok(())
+    }
+
     fn env(name: &'static str, value: &str, key: Option<&'static str>) -> Setting {
         Setting {
             origin: Origin::Env(name),

@@ -22,6 +22,9 @@ use super::subagent::{classify_subagent, SubagentTracker};
 use super::types::{StreamProcessorResult, VerboseToolsConfig};
 use super::Files;
 
+mod live;
+pub use live::LiveOutput;
+
 pub struct StreamCollector {
     events: Vec<StreamEvent>,
     chunk_buffer: StreamingChunkBuffer,
@@ -94,6 +97,17 @@ impl StreamCollector {
     }
 
     pub fn process_line(&mut self, line: &str, files: &dyn Files) -> Vec<OutputBlock> {
+        self.process_live_line(line, files)
+            .into_iter()
+            .filter_map(|output| match output {
+                LiveOutput::Blocks(blocks) => Some(blocks),
+                LiveOutput::Thinking(_) => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    fn process_plain_line(&mut self, line: &str, files: &dyn Files) -> Vec<OutputBlock> {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             return Vec::new();
@@ -163,9 +177,15 @@ impl StreamCollector {
     }
 
     pub fn process_event(&mut self, event: StreamEvent, files: &dyn Files) -> Vec<OutputBlock> {
+        let out = self.process_event_ref(&event, files);
+        self.events.push(event);
+        out
+    }
+
+    fn process_event_ref(&mut self, event: &StreamEvent, files: &dyn Files) -> Vec<OutputBlock> {
         let mut out = Vec::new();
 
-        match &event {
+        match event {
             StreamEvent::Assistant(assistant_event) => {
                 let new_message_id = assistant_event.message.id.clone();
                 let is_new_response =
@@ -275,7 +295,6 @@ impl StreamCollector {
             StreamEvent::SubagentUser { .. } | StreamEvent::System(_) | StreamEvent::Result(_) => {}
         }
 
-        self.events.push(event);
         out
     }
 
@@ -325,17 +344,21 @@ impl StreamCollector {
     }
 
     pub fn flush_streamed(&mut self, files: &dyn Files) -> Vec<OutputBlock> {
+        self.flush_streamed_from(files, 0)
+    }
+
+    fn flush_streamed_from(&mut self, files: &dyn Files, start: usize) -> Vec<OutputBlock> {
         let chunks = self.chunk_buffer.finish();
         let shown = self.emit_chunks(chunks, files);
         for block in self.output_blocks.split_off(self.streamed_len) {
-            self.append_streamed(block);
+            self.append_streamed(block, start);
         }
         self.streamed_len = self.output_blocks.len();
         shown.into_iter().filter_map(trim_streamed).collect()
     }
 
-    fn append_streamed(&mut self, mut block: OutputBlock) {
-        if let Some(prev) = self.output_blocks.last_mut().and_then(prose_mut) {
+    fn append_streamed(&mut self, mut block: OutputBlock, start: usize) {
+        if let Some(prev) = self.output_blocks[start..].last_mut().and_then(prose_mut) {
             match prose_mut(&mut block) {
                 Some(next) => return prev.push_str(next),
                 None => prev.truncate(prev.trim_end_matches('\n').len()),
@@ -497,8 +520,7 @@ mod tests {
 
     #[test]
     fn an_assistant_line_that_fails_to_parse_is_an_unreadable_line() {
-        let lines =
-            [r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"x"}]}}"#];
+        let lines = [r#"{"type":"assistant","message":{"content":[{"type":"text","text":4}]}}"#];
         assert_eq!(unreadable_lines(&lines), 1);
     }
 

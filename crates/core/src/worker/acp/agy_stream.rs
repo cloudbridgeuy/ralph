@@ -1,3 +1,4 @@
+use crate::chat_thinking::{Thought, ThoughtText};
 pub use crate::stream::StopReason;
 use crate::stream::{
     AssistantEvent, AssistantMessage, ContentBlock, ModelName, ResultEvent, ResultSubtype,
@@ -9,6 +10,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 mod fx_mcp;
+#[cfg(test)]
+mod thinking_tests;
 
 pub enum AgyEvent<'a> {
     Update(&'a Value),
@@ -42,6 +45,7 @@ pub struct AgyStream {
     held: String,
     init: Option<ModelName>,
     pending_tools: HashMap<ToolCallId, ToolPayload>,
+    thinking: bool,
 }
 
 pub fn acp_init_event(model: &str) -> StreamEvent {
@@ -58,6 +62,7 @@ impl AgyStream {
             held: String::new(),
             init: ModelName::parse(model),
             pending_tools: HashMap::new(),
+            thinking: false,
         }
     }
 
@@ -70,6 +75,38 @@ impl AgyStream {
             .collect();
         events.extend(self.turn_events(event));
         events
+    }
+
+    pub fn chat_update(&mut self, update: &Value) -> (Vec<StreamEvent>, Option<Thought>) {
+        let kind = update["sessionUpdate"].as_str();
+        if kind == Some("agent_thought_chunk") {
+            let text = (update["content"]["type"].as_str() == Some("text"))
+                .then(|| {
+                    update["content"]["text"]
+                        .as_str()
+                        .and_then(ThoughtText::parse)
+                })
+                .flatten();
+            let mut events: Vec<_> = self
+                .init
+                .take()
+                .map(|model| acp_init_event(model.as_str()))
+                .into_iter()
+                .collect();
+            if text.is_some() {
+                events.extend(self.release());
+                self.thinking = true;
+            }
+            return (events, text.map(Thought::Chunk));
+        }
+        let end = matches!(
+            kind,
+            Some("agent_message_chunk" | "tool_call" | "tool_call_update")
+        ) && std::mem::take(&mut self.thinking);
+        (
+            self.events(&AgyEvent::Update(update)),
+            end.then_some(Thought::End),
+        )
     }
 
     pub fn finish(&mut self, stop_reason: StopReason, usage: Option<Usage>) -> Vec<StreamEvent> {

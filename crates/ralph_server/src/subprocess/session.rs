@@ -301,6 +301,7 @@ impl Session {
             }
             let cancelled = interrupts.cancelled();
             if interrupt.is_none() && interrupt_requested(interrupts, (self.config.terminated)()) {
+                pump.close_thinking();
                 let _ = self.send(&interrupt_line(INTERRUPT_REQUEST_ID));
                 interrupt = Some((Instant::now(), cancelled));
             }

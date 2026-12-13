@@ -1,3 +1,4 @@
+use crate::chat_thinking::Thought;
 use crate::stream::blocks::OutputBlock;
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,7 @@ pub enum TurnEvent {
     Idle,
     Blocks(Vec<OutputBlock>),
     Stderr(String),
+    Thinking(Thought),
 }
 
 pub trait TurnSink: Send + Sync {

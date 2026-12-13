@@ -97,6 +97,31 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn thinking_defaults_merges_and_rejects_typos() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let global = dir.path().join("global.toml");
+        let store = dir.path().join("store.toml");
+        let default = toml::Value::try_from(AppConfig::new())?;
+        assert_eq!(default["chat"]["thinking"].as_str(), Some("preview"));
+        std::fs::write(&global, "[chat]\nthinking = \"off\"\n")?;
+        std::fs::write(&store, "[chat]\nthinking = \"full\"\n")?;
+        let merged = toml::Value::try_from(AppConfig::load_layers(&global, Some(&store))?)?;
+        assert_eq!(merged["chat"]["thinking"].as_str(), Some("full"));
+        for value in ["off", "preview", "full"] {
+            let report = check(&format!("[chat]\nthinking = \"{value}\"\n"), "c")?;
+            assert!(report.errors.is_empty(), "{report:?}");
+        }
+        assert!(check("[chat]\nthinking = \"previe\"\n", "c").is_err());
+        assert!(check("[chat]\nthinking = true\n", "c").is_err());
+        std::fs::write(&store, "[chat]\nthinking = \"previe\"\n")?;
+        let (fallback, notices) = AppConfig::load_from(&global, Some(&store));
+        let fallback = toml::Value::try_from(fallback?)?;
+        assert_eq!(fallback["chat"]["thinking"].as_str(), Some("off"));
+        assert_eq!(notices.len(), 1);
+        Ok(())
+    }
+
     fn errors(content: &str) -> Vec<String> {
         check(content, "config.toml").unwrap().errors
     }

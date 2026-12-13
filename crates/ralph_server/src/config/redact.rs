@@ -54,6 +54,7 @@ const SAFE_KEYS: &[&str] = &[
     "chat.status_powerline",
     "chat.prompt_prefixes",
     "chat.tag_entries",
+    "chat.thinking",
     "chat.terminal_status",
     "chat.terminal_title",
     "chat.user_claude_md",

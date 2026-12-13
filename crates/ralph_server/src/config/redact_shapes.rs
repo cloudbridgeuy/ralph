@@ -6,6 +6,7 @@ use charset::{FONT, PLAIN};
 use serde_json::Value;
 
 const VIEW_VALUES: &[&str] = &["table", "list"];
+const THINKING_VALUES: &[&str] = &["off", "preview", "full"];
 const PR_PROVIDER_VALUES: &[&str] = &["github", "none"];
 const WORD_MAX: usize = 24;
 const NAME_MAX: usize = 40;
@@ -39,6 +40,7 @@ pub enum Class {
 
 pub fn key_class(key: &str) -> Class {
     match key {
+        "chat.thinking" => Class::Enum(THINKING_VALUES),
         "workers.view" => Class::Enum(VIEW_VALUES),
         "workers.pr_provider" => Class::Enum(PR_PROVIDER_VALUES),
         "theme.name" | "theme.agent" | "theme.assistant.code" | "theme.agent.code" => Class::Name,
@@ -169,6 +171,22 @@ pub fn key_shape_ok(key: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn thinking_redaction_accepts_only_known_values() {
+        for value in ["off", "preview", "full"] {
+            assert!(!super::super::redact::redacts(
+                "chat.thinking",
+                &json!(value),
+                false
+            ));
+        }
+        assert!(super::super::redact::redacts(
+            "chat.thinking",
+            &json!("secret"),
+            false
+        ));
+    }
 
     #[test]
     fn key_class_maps_tight_and_loose_fields() {

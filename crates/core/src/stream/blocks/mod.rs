@@ -23,7 +23,7 @@ mod test_helpers;
 pub use block_builders::input_str;
 pub use call_tool::{CallToolInvocation, CallToolPermissions, CallToolResult, CatalogToolName};
 pub use chat_tools::{chat_call, chat_op, chat_reply, ChatCall, ChatOp, ChatReply, StageNumber};
-pub use collector::StreamCollector;
+pub use collector::{LiveOutput, StreamCollector};
 pub use diff::edit_diff;
 pub use files::Files;
 pub use find_tools::{FindToolsFound, FoundTool, MAX_ROWS as MAX_FIND_TOOLS_ROWS};

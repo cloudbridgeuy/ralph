@@ -215,6 +215,7 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
         prefixes: chat.prompt_prefixes,
         recap: chat.resume_summary && !args.skip_summary,
         wrap_cap,
+        thinking: chat.thinking,
     };
     resumer.leave(remote::run(
         socket,
@@ -346,6 +347,7 @@ pub fn run(
         Arc::clone(&resize),
         ralph_server::config::effective_grants(&config.chat, &store_dir),
         caps.spec_ui,
+        chat_config.thinking,
     )?;
     let rex = resolve_rex_pane(
         StatusSetting::from_bool(chat_config.terminal_status),

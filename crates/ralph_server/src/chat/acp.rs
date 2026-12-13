@@ -5,6 +5,7 @@ use crate::subprocess::{
     SubprocessError, EXIT_CODE_INTERRUPTED,
 };
 use ralph_core::cancel::CancelToken;
+use ralph_core::chat_thinking::Thought;
 use ralph_core::stream::blocks::VerboseToolsConfig;
 use ralph_core::worker::{
     acp_answer_choice, agy_ask_action, AgyAskAction, AgyEvent, AgyStream, Choice, Classes,
@@ -171,6 +172,7 @@ impl AcpChatSession {
             let requested = cancel.is_cancelled() || (self.config.terminated)();
             match cancel_step(requested, cancel_sent.map(|at| at.elapsed())) {
                 CancelStep::Send => {
+                    pump.close_thinking();
                     self.approvals.answer(self.config.gate.as_deref(), true);
                     if let Some(live) = self.live.as_ref() {
                         live.cancel();
@@ -201,12 +203,20 @@ impl AcpChatSession {
             match event {
                 None => pump.tick_gap(pump.gate_paused()),
                 Some(AcpEvent::Update(update)) => {
-                    for event in stream.events(&AgyEvent::Update(&update)) {
+                    let (events, thought) = stream.chat_update(&update);
+                    if matches!(thought, Some(Thought::End)) {
+                        pump.thinking(Thought::End);
+                    }
+                    for event in events {
                         pump.event(event);
                         pump.flush_prose();
                     }
+                    if let Some(Thought::Chunk(text)) = thought {
+                        pump.thinking(Thought::Chunk(text));
+                    }
                 }
                 Some(AcpEvent::Ask(ask, sender)) => {
+                    pump.close_thinking();
                     self.approvals.handle(
                         self.config.gate.as_deref(),
                         ask,
@@ -215,6 +225,7 @@ impl AcpChatSession {
                     );
                 }
                 Some(AcpEvent::Done { stop_reason, usage }) => {
+                    pump.close_thinking();
                     let events = match usage {
                         Some(TurnUsage::Fx(usage)) => {
                             let usage = match usage {
