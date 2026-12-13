@@ -2,8 +2,8 @@ use super::cache_saving::saving_rates;
 use super::cache_text::sections;
 use super::chart::{bars_svg, daily_svg, pad_days, Heading};
 use super::{
-    admits, daily, group_by, parse, priced, weekday, Dim, Entry, Filter, Group, Ledger, Report,
-    Role, NO_DATA,
+    admits, daily, group_by, harness_report, parse, priced, weekday, Dim, Entry, Filter, Group,
+    Ledger, Report, Role, NO_DATA, NO_PRICE,
 };
 use crate::chat_process::UsageLine;
 use crate::wire::view::Pricing;
@@ -64,7 +64,7 @@ fn width(texts: impl Iterator<Item = String>) -> usize {
     texts.map(|text| text.chars().count()).max().unwrap_or(0)
 }
 
-fn columns(groups: &[&Group], extra: impl Fn(&Group) -> Option<String>) -> Vec<String> {
+fn columns(groups: &[&Group], extra: impl Fn(&Group) -> String) -> Vec<String> {
     let rows: Vec<&&Group> = groups
         .iter()
         .filter(|group| group.state().is_none())
@@ -73,25 +73,28 @@ fn columns(groups: &[&Group], extra: impl Fn(&Group) -> Option<String>) -> Vec<S
     let cost_width = width(rows.iter().map(|group| group.cost_label()));
     groups
         .iter()
-        .map(|group| match (group.state(), extra(group)) {
-            (None, Some(tail)) => format!(
-                "{:<key_width$}{GAP}{:<cost_width$}{GAP}{tail}",
+        .map(|group| match group.state() {
+            None => format!(
+                "{:<key_width$}{GAP}{:<cost_width$}{GAP}{}",
                 group.key,
-                group.cost_label()
+                group.cost_label(),
+                extra(group)
             ),
-            (None, None) => format!("{}: {NO_DATA}", group.key),
-            (Some(_), _) => group.line(),
+            Some(NO_PRICE) => format!("{}{GAP}{}", group.line(), extra(group)),
+            Some(_) => group.line(),
         })
         .collect()
 }
 
-fn tokens(group: &Group) -> Option<String> {
+pub(super) fn tokens(group: &Group) -> String {
     let tokens = group.tokens;
-    Some(format!(
-        "in {}{GAP}out {}",
+    format!(
+        "in {}{GAP}out {}{GAP}read {}{GAP}write {}",
         count(tokens.input),
-        count(tokens.output)
-    ))
+        count(tokens.output),
+        count(tokens.cache_read),
+        count(tokens.cache_write)
+    )
 }
 
 fn page(title: String, body: Vec<String>, malformed: usize) -> String {
@@ -103,7 +106,7 @@ fn page(title: String, body: Vec<String>, malformed: usize) -> String {
     lines.join("\n")
 }
 
-fn table_body(report: &Report, extra: impl Fn(&Group) -> Option<String>) -> Vec<String> {
+fn table_body(report: &Report, extra: impl Fn(&Group) -> String) -> Vec<String> {
     if report.groups.is_empty() {
         return vec![NO_USAGE.to_string()];
     }
@@ -111,7 +114,7 @@ fn table_body(report: &Report, extra: impl Fn(&Group) -> Option<String>) -> Vec<
     columns(&all, extra)
 }
 
-fn table(report: &Report, title: String, extra: impl Fn(&Group) -> Option<String>) -> String {
+fn table(report: &Report, title: String, extra: impl Fn(&Group) -> String) -> String {
     page(title, table_body(report, extra), report.malformed)
 }
 
@@ -140,17 +143,17 @@ fn daily_text(report: &Report) -> String {
     page(title, body, report.malformed)
 }
 
-fn cache(group: &Group) -> Option<String> {
+fn cache(group: &Group) -> String {
     let tokens = group.tokens;
-    group.cache_hit_rate().map(|rate| {
-        format!(
-            "hit {:.0}%{GAP}read {}{GAP}write {}{GAP}input {}",
-            rate * 100.0,
-            count(tokens.cache_read),
-            count(tokens.cache_write),
-            count(tokens.input)
-        )
-    })
+    format!(
+        "hit {}{GAP}read {}{GAP}write {}{GAP}input {}",
+        group
+            .cache_hit_rate()
+            .map_or_else(|| "–".to_string(), |rate| format!("{:.0}%", rate * 100.0)),
+        count(tokens.cache_read),
+        count(tokens.cache_write),
+        count(tokens.input)
+    )
 }
 
 fn ledger_of(inputs: &Inputs) -> (Vec<WorkerWindow>, Ledger) {
@@ -169,6 +172,7 @@ fn report_of<Tz: TimeZone>(
     let (ledger, windows) = scope;
     match view {
         View::Daily => daily(ledger, windows, filter, zone, pricing),
+        View::By(Dim::Harness) => harness_report(ledger, windows, filter, pricing),
         View::By(dim) => group_by(dim, ledger, windows, filter, pricing),
         View::Cache => group_by(Dim::Model, ledger, windows, filter, pricing),
     }
@@ -222,11 +226,10 @@ pub fn chart<Tz: TimeZone>(
 ) -> Option<String> {
     let (windows, ledger) = ledger_of(inputs);
     let report = report_of(view, (&ledger, &windows), filter, zone, pricing);
-    let subtitle = if report.malformed > 0 {
-        format!("malformed lines skipped: {}", report.malformed)
-    } else {
-        String::new()
-    };
+    let mut subtitle = tokens(&report.total);
+    if report.malformed > 0 {
+        subtitle.push_str(&format!("  malformed lines skipped: {}", report.malformed));
+    }
     match view {
         View::Daily => Some(daily_svg(
             &report.groups,

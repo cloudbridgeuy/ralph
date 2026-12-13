@@ -9,6 +9,7 @@ pub mod text;
 use super::tickets::{window_position, WorkerWindow};
 use super::window::instant;
 use super::{builtin_prices, computed_usd, Source, Tokens, Usd, UNKNOWN};
+use crate::chat_backend::MemoryHarness;
 use crate::chat_process::{normalize_costs, UsageLine};
 use crate::wire::price::{strip_openai_prefix, PriceTable};
 use crate::wire::view::Pricing;
@@ -311,11 +312,34 @@ fn wants(wanted: Option<&str>, actual: Option<&str>) -> bool {
     wanted.is_none_or(|wanted| actual == Some(wanted))
 }
 
+pub(super) fn chat_harness(harness: Option<&str>) -> &str {
+    let name = harness
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(UNKNOWN);
+    MemoryHarness::parse(name).map_or(name, |known| known.caps().harness)
+}
+
+fn wants_harness(entry: &Entry, filter: &Filter) -> bool {
+    let Some(wanted) = filter.harness.as_deref() else {
+        return true;
+    };
+    if wanted == entry.source.label() {
+        return true;
+    }
+    if entry.role != Role::Main {
+        return false;
+    }
+    let harness = chat_harness(entry.line.harness.as_deref());
+    wanted.strip_prefix("main/") == Some(harness)
+        || (filter.kind.as_deref() == Some("main") && wanted == harness)
+}
+
 pub(super) fn admits(entry: &Entry, filter: &Filter, windows: &[WorkerWindow]) -> bool {
     filter.since.is_none_or(|since| entry.at >= since)
         && filter.until.is_none_or(|until| entry.at < until)
         && wants(filter.store.as_deref(), entry.line.store.as_deref())
-        && wants(filter.harness.as_deref(), Some(entry.source.label()))
+        && wants_harness(entry, filter)
         && wants(
             filter.model.as_deref().map(strip_openai_prefix),
             entry.line.model.as_deref().map(strip_openai_prefix),
@@ -474,6 +498,30 @@ pub fn group_by(
         unmetered_keys(dim, ledger, windows, filter),
         |entry| admits(entry, filter, windows),
         |entry| key_of(dim, entry, windows),
+    )
+}
+
+pub(super) fn harness_report(
+    ledger: &Ledger,
+    windows: &[WorkerWindow],
+    filter: &Filter,
+    pricing: &Pricing,
+) -> Report {
+    report(
+        ledger,
+        pricing,
+        unmetered_keys(Dim::Harness, ledger, windows, filter),
+        |entry| admits(entry, filter, windows),
+        |entry| {
+            if entry.role == Role::Main {
+                (
+                    0,
+                    format!("main/{}", chat_harness(entry.line.harness.as_deref())),
+                )
+            } else {
+                source_key(&entry.source)
+            }
+        },
     )
 }
 

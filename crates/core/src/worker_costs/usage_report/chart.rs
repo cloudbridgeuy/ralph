@@ -1,3 +1,4 @@
+use super::text::tokens;
 use super::{weekday, Group, EST, NO_DATA, NO_PRICE};
 use crate::worker_costs::NO_USAGE;
 use chrono::{Duration, NaiveDate};
@@ -273,6 +274,14 @@ pub fn bars_svg(groups: &[Group], heading: &Heading) -> String {
                 Style(MUTED, 12, "end"),
                 &group.line(),
             );
+            if group.state() == Some(NO_PRICE) {
+                svg += &text(
+                    BAR_START_X + VALUE_GAP,
+                    baseline,
+                    Style(MUTED, VALUE_SIZE, "start"),
+                    &tokens(group),
+                );
+            }
             continue;
         }
         svg += &text(BAR_LABEL_X, baseline, Style(TEXT, 12, "end"), &group.key);
