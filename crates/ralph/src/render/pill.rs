@@ -63,7 +63,6 @@ pub const PILL_WORDS: &[PillWord] = &[
 pub(super) const CAP_LEFT: char = '\u{E0B6}';
 pub(super) const CAP_RIGHT: char = '\u{E0B4}';
 const NBSP: char = '\u{00A0}';
-const MAX_INNER: usize = 32;
 const INNER_MARKERS: [char; 5] = [ADD_START, DEL_START, DIFF_END, MEMORY_START, MEMORY_END];
 
 fn inner_text(chars: &[char]) -> Vec<char> {
@@ -114,7 +113,6 @@ fn parse_pill(chars: &[char], open: usize) -> Option<Pill> {
         return None;
     }
     if inner.is_empty()
-        || inner.len() > MAX_INNER
         || inner
             .iter()
             .any(|ch| MARKERS.contains(ch) || ch.is_control() || matches!(ch, '*' | '_' | '`'))
@@ -186,7 +184,7 @@ pub fn pill_prompt_rule() -> String {
         .join(", ");
     format!(
         "Status pills: the terminal draws [[Word]] or [[Word detail]] as a coloured pill. \
-The text inside the brackets is 1 to {MAX_INNER} characters. Words: {words}. \
+Words: {words}. \
 Use only for brief status flags in plain prose. Never put them inside code."
     )
 }
@@ -296,17 +294,6 @@ mod tests {
         assert_eq!(mark_pills("[[blocked x]]"), pill(PILL_BAD, "blocked x"));
         assert_eq!(mark_pills("[[Risk]]"), pill(PILL_WARN, "Risk"));
         assert_eq!(mark_pills("[[info]]"), pill(PILL_INFO, "info"));
-    }
-
-    #[test]
-    fn inner_text_is_one_to_thirty_two_chars() {
-        let ok = format!("Done {}", "x".repeat(27));
-        assert_eq!(ok.chars().count(), 32);
-        assert_eq!(mark_pills(&format!("[[{ok}]]")), pill(PILL_OK, &ok));
-        let long = format!("Done {}", "x".repeat(28));
-        assert_eq!(long.chars().count(), 33);
-        let text = format!("[[{long}]]");
-        assert_eq!(mark_pills(&text), text);
     }
 
     #[test]
@@ -560,18 +547,6 @@ mod tests {
     }
 
     #[test]
-    fn the_inner_limit_ignores_the_icon() {
-        let inner = format!("Done {}", "x".repeat(27));
-        let text = format!("[[{inner}]]");
-        assert_eq!(
-            super::mark_pills(&text, icon_style(false)),
-            icon_pill(PILL_OK, '\u{F00C}', &inner, false)
-        );
-        let long = format!("[[Done {}]]", "x".repeat(28));
-        assert_eq!(super::mark_pills(&long, icon_style(false)), long);
-    }
-
-    #[test]
     fn icons_do_not_touch_marks_or_near_misses() {
         assert_eq!(
             super::mark_pills("✓ [[Nope]]", icon_style(true)),
@@ -609,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_rule_lists_every_word_and_synonym_and_the_limit() {
+    fn prompt_rule_lists_every_word_and_synonym() {
         let rule = pill_prompt_rule();
         for entry in PILL_WORDS {
             assert!(rule.contains(entry.word), "{}", entry.word);
@@ -619,6 +594,43 @@ mod tests {
         }
         assert!(rule.contains("[[Word]]"));
         assert!(rule.contains("[[Word detail]]"));
-        assert!(rule.contains(&MAX_INNER.to_string()));
+        assert!(!rule.contains("characters"));
+    }
+
+    const LONG: &str = "Blocked No format choice on asset route";
+
+    #[test]
+    fn inner_text_past_thirty_two_chars_still_makes_a_pill() {
+        assert_eq!(LONG.chars().count(), 39);
+        assert_eq!(mark_pills(&format!("[[{LONG}]]")), pill(PILL_BAD, LONG));
+    }
+
+    #[test]
+    fn a_pill_wider_than_the_width_breaks_within_it_and_closes_its_styles() {
+        use crate::markdown::markdown_skin;
+        use crate::render::text::render_prose;
+        let palette = Palette::default();
+        let skin = markdown_skin(&palette);
+        for style in [
+            PillStyle::default(),
+            round(),
+            icon_style(false),
+            icon_style(true),
+        ] {
+            let marked = super::mark_pills(&format!("a [[{LONG}]] b"), style);
+            let painted = paint_links(&render_prose(&skin, &marked, 20), &palette);
+            let plain: String = painted
+                .split('\x1b')
+                .map(|part| part.split_once('m').map_or(part, |(_, text)| text))
+                .collect();
+            let lines: Vec<&str> = plain.lines().collect();
+            assert!(lines.len() > 1, "{painted:?}");
+            assert!(
+                lines.iter().all(|line| line.chars().count() <= 20),
+                "{painted:?}"
+            );
+            let last = painted.trim_end().rsplit('\n').next().unwrap_or_default();
+            assert!(last.contains("\x1b[49m"), "{painted:?}");
+        }
     }
 }
