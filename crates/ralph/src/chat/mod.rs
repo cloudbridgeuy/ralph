@@ -352,7 +352,7 @@ pub fn run(
         Stdout::from_is_terminal(std::io::stdout().is_terminal()),
         |key| std::env::var(key).ok(),
     );
-    let alerts = Alerts::new(alert_config(&args, chat_config, rex));
+    let alerts = Alerts::stored(alert_config(&args, chat_config, rex), &store_dir);
     let term = Arc::new(TermStatus::new(
         rex,
         chat_config.terminal_title && std::io::stdout().is_terminal(),

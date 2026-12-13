@@ -881,6 +881,9 @@ pub(super) fn run(
     };
     let mut remote = RemoteSession::greeted(socket, wire, sink, alert, editor);
     remote.shown = shown;
+    if let Ok(Some(store)) = local::served_store(&remote) {
+        remote.alert.attach(&store);
+    }
     remote.typing.desk = Some(remote.desk(gate, setup.prefixes));
     if let Some(departure) = arrive(&remote, setup.recap)?.departure() {
         remote.end_session();
