@@ -8,9 +8,9 @@ use crate::markdown::MarkdownTheme;
 use crate::render::image::lookup_in;
 use crate::render::tool_renderers::{
     render_call_result, render_call_tool, render_chat_reply, render_find_tools_result,
-    render_memory_invocation, render_memory_result, render_script_invocation, render_script_result,
-    render_shell, render_subagent_invocation, render_subagent_result, render_worker_call,
-    render_worker_reply, ScriptResultParams, ShellKind,
+    render_memory_invocation, render_memory_result, render_operation_call, render_operation_result,
+    render_script_invocation, render_script_result, render_shell, render_subagent_invocation,
+    render_subagent_result, render_worker_call, render_worker_reply, ScriptResultParams, ShellKind,
 };
 use crate::render::{
     render_bash_invocation, render_bash_result, render_default_invocation, render_default_result,
@@ -111,6 +111,9 @@ fn render_invocation(
             key_argument,
             is_path,
         } => {
+            if block.tool_name == "mcp__mcptools__find_tools" {
+                return render_operation_call(ctx, "Find tools", key_argument.as_deref());
+            }
             if let Some(tool) = MemoryTool::from_name(&block.tool_name) {
                 let call = MemoryCall {
                     tool,
@@ -233,6 +236,9 @@ fn render_result(
         ToolResultVariant::FindTools(found) => render_find_tools_result(ctx, found),
         ToolResultVariant::Subagent { outcome } => render_subagent_result(ctx, outcome),
         ToolResultVariant::Default { content } => {
+            if block.tool_name == "mcp__mcptools__find_tools" && content.is_none() {
+                return render_operation_result(ctx, "Find tools", is_error);
+            }
             if let Some(call) = MemoryCall::from_result_name(&block.tool_name) {
                 return render_memory_result(ctx, &call, is_error, content.as_deref(), memory_ref);
             }
