@@ -12,8 +12,12 @@ pub(super) enum CursorWorker {
 
 impl CursorWorker {
     pub(super) fn reap_exit(&mut self) {
-        if let Self::Acp(worker) = self {
-            worker.reap_exit();
+        match self {
+            Self::Acp(worker) => {
+                worker.reap_exit();
+                worker.permissions.heartbeat.retry_gone();
+            }
+            Self::Print(worker) => worker.retry_gone(),
         }
     }
 

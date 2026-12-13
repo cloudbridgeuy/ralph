@@ -560,6 +560,10 @@ impl PrintWorker {
             .drive(|turns| turns.interrupt(text, entry.into()));
     }
 
+    pub(super) fn retry_gone(&self) {
+        self.shared.heartbeat.retry_gone();
+    }
+
     pub(super) fn apply_events(&mut self) {
         let events = std::mem::take(&mut *locked(&self.shared.events));
         for event in events {

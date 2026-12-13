@@ -3,7 +3,7 @@ use crate::chat::socket::SocketFiles;
 use crate::claude_worker::ClaudeHost;
 use crate::codex_worker::CodexHost;
 use crate::cursor_owner::{
-    now_secs, queued_entries, write_file, write_interrupt_result, SessionOwner,
+    now_secs, queued_entries, write_file, write_file_atomic, write_interrupt_result, SessionOwner,
 };
 use crate::opencode_worker::OpencodeHost;
 use crate::warn::warn;
@@ -35,6 +35,7 @@ pub(crate) struct Heartbeat {
     tool: PathBuf,
     last: Mutex<ActivityMark>,
     tools: Mutex<ToolsInFlight>,
+    pending_gone: Mutex<Option<ExitMark>>,
 }
 
 impl Heartbeat {
@@ -48,10 +49,15 @@ impl Heartbeat {
                 state: ActivityState::Idle,
             }),
             tools: Mutex::default(),
+            pending_gone: Mutex::default(),
         })
     }
 
     pub(crate) fn clear(&self) {
+        *self
+            .pending_gone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         fs::remove_file(&self.activity).ok();
         fs::remove_file(&self.gone).ok();
         self.close_tools();
@@ -89,7 +95,33 @@ impl Heartbeat {
             reason: reason.to_string(),
             notice: Notice::Pending,
         };
-        write_file(&self.gone, &mark.render()).ok();
+        let mut pending = self
+            .pending_gone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match write_file_atomic(&self.gone, &mark.render()) {
+            Ok(()) => *pending = None,
+            Err(error) => {
+                warn(format!(
+                    "writing exit mark {}: {error}",
+                    self.gone.display()
+                ));
+                *pending = Some(mark);
+            }
+        }
+    }
+
+    pub(crate) fn retry_gone(&self) {
+        let mut pending = self
+            .pending_gone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if pending
+            .as_ref()
+            .is_some_and(|mark| write_file_atomic(&self.gone, &mark.render()).is_ok())
+        {
+            *pending = None;
+        }
     }
 
     pub(crate) fn touch_tools(&self, signals: Vec<ToolSignal>) {
@@ -117,6 +149,10 @@ impl Heartbeat {
     }
 
     pub(crate) fn clear_gone(&self) {
+        *self
+            .pending_gone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         fs::remove_file(&self.gone).ok();
     }
 
@@ -414,6 +450,55 @@ mod tests {
         assert!(gone.exists());
         heartbeat.clear_gone();
         assert!(!gone.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn heartbeat_retries_a_failed_gone_write_until_it_lands() {
+        use std::fs::Permissions;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let gone_dir = dir.path().join("gone");
+        fs::create_dir_all(&gone_dir).unwrap();
+        let gone = gone_dir.join("A");
+        let heartbeat = Heartbeat::new(dir.path().join("activity").join("A"), gone.clone());
+        fs::set_permissions(&gone_dir, Permissions::from_mode(0o500)).unwrap();
+        heartbeat.gone(&Scope::Worker, "agent exited");
+        heartbeat.retry_gone();
+        let written_while_blocked = gone.exists();
+        fs::set_permissions(&gone_dir, Permissions::from_mode(0o700)).unwrap();
+        assert!(!written_while_blocked);
+        heartbeat.retry_gone();
+        assert_eq!(fs::read_to_string(&gone).unwrap(), "agent exited");
+        fs::remove_file(&gone).unwrap();
+        heartbeat.retry_gone();
+        assert!(!gone.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_and_clear_gone_cancel_a_pending_gone_retry() {
+        use std::fs::Permissions;
+        use std::os::unix::fs::PermissionsExt;
+
+        for use_clear in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let gone_dir = dir.path().join("gone");
+            fs::create_dir_all(&gone_dir).unwrap();
+            let gone = gone_dir.join("A");
+            let heartbeat = Heartbeat::new(dir.path().join("activity").join("A"), gone.clone());
+            fs::set_permissions(&gone_dir, Permissions::from_mode(0o500)).unwrap();
+            heartbeat.gone(&Scope::Worker, "agent exited");
+            fs::set_permissions(&gone_dir, Permissions::from_mode(0o700)).unwrap();
+            if use_clear {
+                heartbeat.clear();
+            } else {
+                heartbeat.clear_gone();
+            }
+            heartbeat.retry_gone();
+            assert!(!gone.exists(), "use_clear={use_clear}");
+        }
     }
 
     #[test]

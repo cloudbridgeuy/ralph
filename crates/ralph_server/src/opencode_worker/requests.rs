@@ -55,6 +55,9 @@ fn session_gone_at_send(reported_outcome: Option<bool>) -> Result<(), String> {
 
 impl OpencodeHost {
     pub(super) fn poll(&self) {
+        for session in self.sessions().values() {
+            session.heartbeat.retry_gone();
+        }
         for id in worker_ids(&self.store_dir, OPENCODE_CLOSE_DIR) {
             self.close(&id);
         }
@@ -585,5 +588,25 @@ pub(super) mod tests {
                 .as_deref(),
             Some("gone")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opencode_poll_retries_a_failed_give_up_gone_mark() {
+        use std::fs::Permissions;
+        use std::os::unix::fs::PermissionsExt;
+
+        let store = tempfile::tempdir().unwrap();
+        let record = r#"{"session_id":"s","cwd":"/w","model":"m","inbox":"/i"}"#;
+        write_file(&HandoffFiles::opencode(store.path(), "A").session, record).unwrap();
+        let host = OpencodeHost::new(store.path().to_path_buf());
+        let gone_dir = store.path().join(ralph_core::worker::GONE_DIR);
+        fs::create_dir_all(&gone_dir).unwrap();
+        fs::set_permissions(&gone_dir, Permissions::from_mode(0o500)).unwrap();
+        host.give_up();
+        fs::set_permissions(&gone_dir, Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(exit_scope(store.path(), "A"), None);
+        host.poll();
+        assert_eq!(exit_scope(store.path(), "A"), Some(Scope::Worker));
     }
 }

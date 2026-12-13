@@ -665,6 +665,7 @@ impl ClaudeWorker {
         if let Some(evidence) = self.child_evidence() {
             self.shared.finish(evidence);
         }
+        self.shared.heartbeat.retry_gone();
     }
 
     fn apply_events(&mut self) {
