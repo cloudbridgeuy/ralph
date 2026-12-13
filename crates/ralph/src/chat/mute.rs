@@ -1,6 +1,6 @@
 use chrono::{DateTime, Local, Utc};
 use ralph_core::chat_mute::{
-    apply, effective, encode, lapsed, marker, mute_path, persist, restore, Mute, MuteCommand,
+    apply, effective, encode, live, marker, mute_path, persist, restore, Mute, MuteCommand,
     MuteMarker, Persist, Restored,
 };
 use ralph_core::inbox_alert::AlertConfig;
@@ -63,8 +63,9 @@ impl Alerts {
 
     pub(crate) fn run(&self, command: MuteCommand) -> String {
         let mut slot = self.slot();
-        let before = slot.mute;
-        let applied = apply(command, &self.base, before, Utc::now(), &Local);
+        let now = Utc::now();
+        let before = latest(&slot, now);
+        let applied = apply(command, &self.base, before, now, &Local);
         slot.mute = applied.mute;
         let saved = slot.file.as_deref().map_or(Ok(()), |file| {
             save_mute(file, persist(before, applied.mute))
@@ -79,30 +80,51 @@ impl Alerts {
         marker(self.slot().mute, Utc::now(), &Local)
     }
 
-    pub(crate) fn expire(&self) -> bool {
-        self.expire_at(Utc::now())
+    pub(crate) fn sync(&self) -> bool {
+        self.sync_at(Utc::now())
     }
 
-    fn expire_at(&self, now: DateTime<Utc>) -> bool {
+    fn sync_at(&self, now: DateTime<Utc>) -> bool {
         let mut slot = self.slot();
-        let ended = lapsed(slot.mute, now);
-        if ended {
-            slot.mute = slot.file.as_deref().and_then(|file| load_mute(file, now));
-        }
-        ended
+        let next = latest(&slot, now);
+        let changed = slot.mute != next;
+        slot.mute = next;
+        changed
+    }
+}
+
+fn latest(slot: &Slot, now: DateTime<Utc>) -> Option<Mute> {
+    match slot.file.as_deref() {
+        Some(file) => read_mute(file, now),
+        None => live(slot.mute, now),
+    }
+}
+
+fn restored(file: &Path, now: DateTime<Utc>) -> io::Result<Option<Restored>> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => Ok(Some(restore(&text, now))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn read_mute(file: &Path, now: DateTime<Utc>) -> Option<Mute> {
+    match restored(file, now) {
+        Ok(Some(Restored::Live(mute))) => Some(mute),
+        _ => None,
     }
 }
 
 fn load_mute(file: &Path, now: DateTime<Utc>) -> Option<Mute> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+    let restored = match restored(file, now) {
+        Ok(Some(restored)) => restored,
+        Ok(None) => return None,
         Err(error) => {
             warn(format!("Could not read {}: {error}", file.display()));
             return None;
         }
     };
-    match restore(&text, now) {
+    match restored {
         Restored::Live(mute) => return Some(mute),
         Restored::Lapsed => {}
         Restored::Unreadable(error) => {
@@ -173,15 +195,90 @@ mod tests {
         std::fs::write(mute_path(store), text).unwrap();
     }
 
+    fn ancient() -> Mute {
+        Mute {
+            end: MuteEnd::At(Utc.timestamp_opt(0, 0).unwrap()),
+            ..timed()
+        }
+    }
+
     #[test]
-    fn expire_reports_a_lapsed_mute_once() {
+    fn unattached_alerts_still_lapse_in_memory() {
         let alerts = Alerts::new(config());
         alerts.slot().mute = Some(timed());
-        assert!(!alerts.expire_at(end() - chrono::Duration::seconds(1)));
+        assert!(!alerts.sync_at(end() - chrono::Duration::seconds(1)));
         assert!(alerts.slot().mute.is_some());
-        assert!(alerts.expire_at(end()));
+        assert!(alerts.sync_at(end()));
         assert!(alerts.slot().mute.is_none());
-        assert!(!alerts.expire_at(end() + chrono::Duration::seconds(1)));
+        assert!(!alerts.sync_at(end() + chrono::Duration::seconds(1)));
+    }
+
+    #[test]
+    fn sync_picks_up_an_external_write() {
+        let dir = store();
+        let alerts = Alerts::stored(config(), dir.path());
+        write(dir.path(), &encode(open()));
+        assert!(alerts.sync_at(end()));
+        assert_eq!(alerts.slot().mute, Some(open()));
+        assert!(!alerts.current().sound);
+        assert!(alerts.marker().is_some());
+        assert!(!alerts.sync_at(end()));
+    }
+
+    #[test]
+    fn sync_picks_up_an_external_removal() {
+        let dir = store();
+        write(dir.path(), &encode(open()));
+        let alerts = Alerts::stored(config(), dir.path());
+        std::fs::remove_file(mute_path(dir.path())).unwrap();
+        assert!(alerts.sync_at(end()));
+        assert!(alerts.marker().is_none());
+        assert!(alerts.current().sound);
+    }
+
+    #[test]
+    fn sync_never_deletes_a_lapsed_or_unreadable_file() {
+        let dir = store();
+        let alerts = Alerts::stored(config(), dir.path());
+        alerts.slot().mute = Some(timed());
+        write(dir.path(), &encode(timed()));
+        assert!(alerts.sync_at(end()));
+        assert!(alerts.slot().mute.is_none());
+        assert!(mute_path(dir.path()).exists());
+
+        write(dir.path(), "{");
+        assert!(!alerts.sync_at(end()));
+        assert!(mute_path(dir.path()).exists());
+    }
+
+    #[test]
+    fn status_after_a_lapse_keeps_a_newer_external_file() {
+        let dir = store();
+        let alerts = Alerts::stored(config(), dir.path());
+        alerts.slot().mute = Some(ancient());
+        write(dir.path(), &encode(open()));
+        let reply = alerts.run(MuteCommand::Status);
+        assert!(reply.starts_with("Sound muted"), "{reply}");
+        let text = std::fs::read_to_string(mute_path(dir.path())).unwrap();
+        assert_eq!(text, encode(open()));
+    }
+
+    #[test]
+    fn status_reads_the_file_not_memory() {
+        let dir = store();
+        let alerts = Alerts::stored(config(), dir.path());
+        write(dir.path(), &encode(open()));
+        let reply = alerts.run(MuteCommand::Status);
+        assert!(reply.starts_with("Sound muted"), "{reply}");
+    }
+
+    #[test]
+    fn unmute_removes_an_external_mute() {
+        let dir = store();
+        let alerts = Alerts::stored(config(), dir.path());
+        write(dir.path(), &encode(open()));
+        assert_eq!(alerts.run(MuteCommand::Stop), "Unmuted.");
+        assert!(!mute_path(dir.path()).exists());
     }
 
     #[test]
@@ -204,11 +301,7 @@ mod tests {
     #[test]
     fn stored_alerts_remove_a_lapsed_file() {
         let dir = store();
-        let lapsed = Mute {
-            end: MuteEnd::At(Utc.timestamp_opt(0, 0).unwrap()),
-            ..timed()
-        };
-        write(dir.path(), &encode(lapsed));
+        write(dir.path(), &encode(ancient()));
         let alerts = Alerts::stored(config(), dir.path());
         assert!(alerts.slot().mute.is_none());
         assert!(!mute_path(dir.path()).exists());
@@ -241,22 +334,6 @@ mod tests {
         let alerts = Alerts::stored(config(), &thread);
         alerts.run(parse_mute_args(""));
         assert!(dir.path().join("mute.json").exists());
-    }
-
-    #[test]
-    fn expiry_removes_the_file_only_when_it_still_holds_a_lapsed_mute() {
-        let dir = store();
-        let alerts = Alerts::stored(config(), dir.path());
-        alerts.slot().mute = Some(timed());
-        write(dir.path(), &encode(timed()));
-        assert!(alerts.expire_at(end()));
-        assert!(!mute_path(dir.path()).exists());
-
-        alerts.slot().mute = Some(timed());
-        write(dir.path(), &encode(open()));
-        assert!(alerts.expire_at(end()));
-        assert!(mute_path(dir.path()).exists());
-        assert_eq!(alerts.slot().mute, Some(open()));
     }
 
     #[test]

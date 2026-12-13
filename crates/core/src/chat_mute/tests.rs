@@ -113,7 +113,6 @@ fn a_mute_holds_one_second_before_its_end() {
         parts(effective(&config(true, true), mute, before)),
         (false, false)
     );
-    assert!(!lapsed(mute, before));
 }
 
 #[test]
@@ -125,7 +124,6 @@ fn a_mute_ends_exactly_at_its_end() {
         parts(effective(&config(true, true), mute, end)),
         (true, true)
     );
-    assert!(lapsed(mute, end));
 }
 
 #[test]
@@ -137,15 +135,12 @@ fn a_mute_stays_ended_after_its_end() {
         parts(effective(&config(true, true), mute, after)),
         (true, true)
     );
-    assert!(lapsed(mute, after));
 }
 
 #[test]
 fn an_open_mute_never_lapses() {
     let mute = Some(open(MuteScope::All));
     assert_eq!(live(mute, at("2099-01-01T00:00:00Z")), mute);
-    assert!(!lapsed(mute, now()));
-    assert!(!lapsed(None, now()));
 }
 
 #[test]

@@ -272,10 +272,6 @@ pub fn live(mute: Option<Mute>, now: DateTime<Utc>) -> Option<Mute> {
     })
 }
 
-pub fn lapsed(mute: Option<Mute>, now: DateTime<Utc>) -> bool {
-    mute.is_some() && live(mute, now).is_none()
-}
-
 pub fn effective(config: &AlertConfig, mute: Option<Mute>, now: DateTime<Utc>) -> AlertConfig {
     let scope = live(mute, now).map(|mute| mute.scope);
     AlertConfig {
