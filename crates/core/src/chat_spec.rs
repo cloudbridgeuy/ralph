@@ -163,7 +163,8 @@ fn command_offers(
         | Command::Zoom
         | Command::Recall
         | Command::Search
-        | Command::Rules => Offers::default(),
+        | Command::Rules
+        | Command::Mute => Offers::default(),
     }
 }
 

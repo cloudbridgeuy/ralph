@@ -1,7 +1,9 @@
 use super::*;
 use crate::chat_hold::HoldFilter;
 use crate::chat_memory::Mode as ReadMode;
+use crate::chat_mute::{parse_mute_args, parse_unmute_args, MuteCommand};
 use crate::chat_process::SessionCost;
+use crate::chat_runs::{runs, Runs};
 use crate::chat_send_it::SendItSub;
 use crate::chat_spec::Keyword;
 use crate::chat_stage::{Kind as StageKind, StageVerb};
@@ -110,7 +112,8 @@ fn lists_hold_every_variant() {
             Zoom,
             Recall,
             Search,
-            Rules
+            Rules,
+            Mute
         }
     );
     assert_lists_every!(
@@ -253,6 +256,29 @@ fn every_command_routes_locally_and_has_help() {
             command.name()
         );
     }
+}
+
+#[test]
+fn mute_routes_run_in_the_client() {
+    let route = |line| route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new());
+    for (line, command) in [
+        ("/mute 30m", parse_mute_args(" 30m")),
+        ("/mute", parse_mute_args("")),
+        (
+            "/mute sound until 01:30",
+            parse_mute_args(" sound until 01:30"),
+        ),
+        ("/mute status", MuteCommand::Status),
+        ("/unmute", MuteCommand::Stop),
+        ("/unmute now", parse_unmute_args(" now")),
+    ] {
+        let routed = route(line);
+        assert_eq!(routed, Route::Mute(command), "{line}");
+        assert_eq!(runs(&routed), Runs::Client, "{line}");
+        assert!(routed.runs_mid_turn(), "{line}");
+    }
+    assert_eq!(route("/muted"), Route::Send("/muted".into()));
+    assert_eq!(route("/unmuted"), Route::Send("/unmuted".into()));
 }
 
 #[test]
@@ -654,7 +680,8 @@ fn keywords(command: Command) -> Vec<&'static str> {
         | Command::Rerender
         | Command::Answer
         | Command::Zoom
-        | Command::Recall => Vec::new(),
+        | Command::Recall
+        | Command::Mute => Vec::new(),
     }
 }
 

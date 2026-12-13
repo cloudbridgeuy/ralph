@@ -375,6 +375,7 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         | Route::Watch(_)
         | Route::Schedule(_)
         | Route::Nudge(_)
+        | Route::Mute(_)
         | Route::Ignore => {}
     }
     Ok(())

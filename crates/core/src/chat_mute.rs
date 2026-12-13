@@ -6,6 +6,8 @@ use std::time::Duration;
 pub const MUTE_USAGE: &str =
     "Usage: /mute [sound] [<duration> | until HH:MM], /mute status, /unmute";
 
+pub const UNMUTE: &str = "/unmute";
+
 const STATUS: &str = "status";
 const SOUND: &str = "sound";
 const UNTIL: &str = "until";
