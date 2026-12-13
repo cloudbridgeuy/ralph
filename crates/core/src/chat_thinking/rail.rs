@@ -98,7 +98,6 @@ pub struct Rail {
     rows: u8,
     run: bool,
     row: Row,
-    columns: usize,
     capped: bool,
 }
 
@@ -109,7 +108,6 @@ impl Rail {
             rows: 0,
             run: false,
             row: Row::default(),
-            columns: 0,
             capped: false,
         }
     }
@@ -126,7 +124,6 @@ impl Rail {
         if self.mode == ThinkingMode::Off || columns < 5 || self.capped {
             return out;
         }
-        self.columns = columns;
         for grapheme in text.as_str().graphemes(true) {
             if self.capped {
                 break;
@@ -244,8 +241,8 @@ impl Rail {
         out
     }
 
-    pub fn pause(&mut self) -> String {
-        self.finish(self.columns, Boundary::Pause)
+    pub fn pause(&mut self, columns: usize) -> String {
+        self.finish(columns, Boundary::Pause)
     }
 }
 
@@ -284,13 +281,13 @@ mod tests {
             out,
             "┄ thinking\n  │ one\n  │ two\n  │ three\n  │ four\n  │ five\n  │ six\n  │ …\n"
         );
-        assert!(rail.pause().is_empty());
+        assert!(rail.pause(80).is_empty());
         assert!(rail.push(chunk("hidden")?, 80).is_empty());
         assert!(rail.push(Thought::End, 80).is_empty());
         assert!(rail.push(chunk("still hidden")?, 80).is_empty());
         rail.reset();
         assert_eq!(rail.push(chunk("one")?, 80), "┄ thinking\n  │ one");
-        assert_eq!(rail.pause(), "\n");
+        assert_eq!(rail.pause(80), "\n");
         assert_eq!(
             rail.push(chunk("two\nthree\nfour\nfive\nsix")?, 80),
             "  │ two\n  │ three\n  │ four\n  │ five\n  │ six"
@@ -396,7 +393,7 @@ mod tests {
         let mut out = rail.push(chunk("e")?, 5);
         out.push_str(&rail.push(chunk("\u{301}x")?, 5));
         out.push_str(&rail.push(Thought::End, 5));
-        assert_eq!(out, "┄ thi\n  │ e\u{301}\n  │ x\n");
+        assert_eq!(out, format!("{:.5}\n  │ e\u{301}\n  │ x\n", "┄ thinking"));
         let mut rail = Rail::new(ThinkingMode::Full);
         let mut out = rail.push(chunk("a\u{a0}b")?, 6);
         out.push_str(&rail.push(Thought::End, 6));
@@ -452,7 +449,7 @@ mod tests {
             let mut rail = Rail::new(ThinkingMode::Full);
             let mut out = rail.push(chunk(text)?, 5);
             out.push_str(&rail.push(Thought::End, 5));
-            assert_eq!(out, "┄ thi\n  │ x\n");
+            assert_eq!(out, format!("{:.5}\n  │ x\n", "┄ thinking"));
         }
         let text = "👩‍💻x";
         for split in text
@@ -464,8 +461,66 @@ mod tests {
             let mut out = rail.push(chunk(&text[..split])?, 5);
             out.push_str(&rail.push(chunk(&text[split..])?, 5));
             out.push_str(&rail.push(Thought::End, 5));
-            assert_eq!(out, "┄ thi\n  │ x\n");
+            assert_eq!(out, format!("{:.5}\n  │ x\n", "┄ thinking"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn pause_refits_pending_text_after_shrink() -> Result<(), &'static str> {
+        let mut rail = Rail::new(ThinkingMode::Full);
+        assert_eq!(rail.push(chunk("red pl")?, 20), "┄ thinking\n  │ red");
+        assert_eq!(rail.pause(7), "\n  │ pl\n");
+        assert!(rail.pause(7).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn pause_discards_pending_text_at_tiny_width() -> Result<(), &'static str> {
+        let mut rail = Rail::new(ThinkingMode::Full);
+        assert_eq!(rail.push(chunk("red pl")?, 20), "┄ thinking\n  │ red");
+        assert_eq!(rail.pause(4), "\n");
+        assert!(rail.pause(4).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn pause_keeps_run_and_flushes_once() -> Result<(), &'static str> {
+        let mut rail = Rail::new(ThinkingMode::Full);
+        assert_eq!(rail.push(chunk("red pl")?, 20), "┄ thinking\n  │ red");
+        assert_eq!(rail.pause(20), " pl\n");
+        assert!(rail.pause(20).is_empty());
+        assert_eq!(rail.push(chunk("anet")?, 20), "  │ anet");
+        assert_eq!(rail.push(Thought::End, 20), "\n");
+        assert!(rail.push(Thought::End, 20).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn preview_pause_shrink_caps_once() -> Result<(), &'static str> {
+        let mut rail = Rail::new(ThinkingMode::Preview);
+        assert_eq!(
+            rail.push(chunk("a\nb\nc\nd\ne\nred pl")?, 20),
+            "┄ thinking\n  │ a\n  │ b\n  │ c\n  │ d\n  │ e\n  │ red"
+        );
+        assert_eq!(rail.pause(7), "\n  │ …\n");
+        assert!(rail.pause(7).is_empty());
+        assert!(rail.push(chunk("hidden")?, 20).is_empty());
+        assert!(rail.push(Thought::End, 20).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_flushes_pending_text_and_preserves_blank_lines() -> Result<(), &'static str> {
+        let mut rail = Rail::new(ThinkingMode::Full);
+        assert_eq!(rail.push(chunk("red pl")?, 20), "┄ thinking\n  │ red");
+        assert!(rail.push(chunk("ignored")?, 4).is_empty());
+        assert_eq!(rail.pause(20), " pl\n");
+        assert_eq!(
+            rail.push(chunk("abcdef\n\nx")?, 7),
+            "  │ abc\n  │ def\n  │ \n  │ x"
+        );
+        assert_eq!(rail.push(Thought::End, 7), "\n");
         Ok(())
     }
 }
