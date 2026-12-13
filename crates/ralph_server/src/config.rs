@@ -3,6 +3,7 @@ use crate::paths;
 use crate::warn::warn_once;
 use ralph_core::chat::WORKER_QUIET_SECS;
 use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
+use ralph_core::chat_thinking::ThinkingMode;
 use ralph_core::chat_thread::config_root;
 use ralph_core::inbox_alert::UnknownFocus;
 use ralph_core::worker::{AgyLaunchMode, AgyMode, ClaudeMode, PermissionMode, TicketKeys};
@@ -353,6 +354,8 @@ impl AskSection {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatSection {
     #[serde(default)]
+    pub thinking: ThinkingMode,
+    #[serde(default)]
     pub harness: ChatHarness,
     #[serde(default)]
     pub fx: FxChat,
@@ -482,6 +485,7 @@ fn default_mcp_servers() -> Vec<String> {
 impl Default for ChatSection {
     fn default() -> Self {
         Self {
+            thinking: ThinkingMode::default(),
             harness: ChatHarness::default(),
             fx: FxChat::default(),
             claude: ChatClaudeSection::default(),
