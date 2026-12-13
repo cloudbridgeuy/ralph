@@ -1,6 +1,9 @@
+use crate::chat_thread::config_root;
 use crate::inbox_alert::AlertConfig;
 use crate::schedule::{parse_after, parse_at};
 use chrono::{DateTime, Duration as ChronoDuration, NaiveTime, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const MUTE_USAGE: &str =
@@ -8,12 +11,15 @@ pub const MUTE_USAGE: &str =
 
 pub const UNMUTE: &str = "/unmute";
 
+pub const MUTE_FILE: &str = "mute.json";
+
 const STATUS: &str = "status";
 const SOUND: &str = "sound";
 const UNTIL: &str = "until";
 const CLOCK: &str = "%H:%M";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum MuteScope {
     All,
     Sound,
@@ -56,6 +62,27 @@ pub struct Applied {
 pub struct MuteMarker {
     pub scope: MuteScope,
     pub until: Option<NaiveTime>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct MuteRecord {
+    scope: MuteScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    until: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Restored {
+    Live(Mute),
+    Lapsed,
+    Unreadable(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Persist {
+    Keep,
+    Write(Mute),
+    Remove,
 }
 
 impl MuteMarker {
@@ -251,6 +278,71 @@ pub fn marker<Tz: TimeZone>(
             MuteEnd::At(end) => Some(end.with_timezone(zone).time()),
         },
     })
+}
+
+pub fn mute_path(store: &Path) -> PathBuf {
+    config_root(store).join(MUTE_FILE)
+}
+
+pub fn encode(mute: Mute) -> String {
+    let record = MuteRecord {
+        scope: mute.scope,
+        until: match mute.end {
+            MuteEnd::Never => None,
+            MuteEnd::At(end) => Some(end),
+        },
+    };
+    let text = serde_json::to_string(&record).unwrap_or_default();
+    format!("{text}\n")
+}
+
+pub fn restore(text: &str, now: DateTime<Utc>) -> Restored {
+    match serde_json::from_str::<MuteRecord>(text) {
+        Err(error) => Restored::Unreadable(error.to_string()),
+        Ok(record) => {
+            let mute = Mute {
+                scope: record.scope,
+                end: record.until.map_or(MuteEnd::Never, MuteEnd::At),
+            };
+            live(Some(mute), now).map_or(Restored::Lapsed, Restored::Live)
+        }
+    }
+}
+
+pub fn persist(before: Option<Mute>, after: Option<Mute>) -> Persist {
+    match (before, after) {
+        (None, None) => Persist::Keep,
+        (Some(_), None) => Persist::Remove,
+        (before, Some(after)) if before == Some(after) => Persist::Keep,
+        (_, Some(after)) => Persist::Write(after),
+    }
+}
+
+pub fn mute_summary<Tz: TimeZone>(
+    config: &AlertConfig,
+    mute: Option<Mute>,
+    now: DateTime<Utc>,
+    zone: &Tz,
+) -> String {
+    let mute = live(mute, now);
+    let after = effective(config, mute, now);
+    let runtime = match mute.map(|mute| mute.end) {
+        Some(MuteEnd::At(end)) => format!("runtime until {}", local_end(end, now, zone)),
+        _ => "runtime".to_string(),
+    };
+    let part = |name: &str, configured: bool, kept: bool| match (configured, kept) {
+        (false, _) => format!("{name} off [config]"),
+        (true, true) => format!("{name} on [config]"),
+        (true, false) => format!("{name} muted [{runtime}]"),
+    };
+    match (after.sound, after.notification) {
+        (true, true) => "mute: none".to_string(),
+        _ => format!(
+            "mute: {}, {}",
+            part("sound", config.sound, after.sound),
+            part("notification", config.notification, after.notification)
+        ),
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,12 @@
 use super::view::{env_settings, merged_rows};
 use super::{hard_errors, missing_config_dir};
-use ralph_server::config::{config_path, leaf_sources, read_layer, AppConfig, ConfigError};
+use crate::chat::session::store_dir;
+use chrono::{DateTime, Local, TimeZone, Utc};
+use ralph_core::chat_mute::{mute_path, mute_summary, restore, Restored};
+use ralph_core::inbox_alert::AlertConfig;
+use ralph_server::config::{
+    config_path, leaf_sources, read_layer, AppConfig, ChatSection, ConfigError,
+};
 use std::path::{Path, PathBuf};
 use toml::Table;
 
@@ -113,8 +119,33 @@ pub fn run_check(path: Option<PathBuf>, store: Option<PathBuf>) -> CommandResult
     }
 }
 
+fn mute_line<Tz: TimeZone>(
+    store: &Path,
+    chat: &ChatSection,
+    now: DateTime<Utc>,
+    zone: &Tz,
+) -> String {
+    let mute = std::fs::read_to_string(mute_path(store))
+        .ok()
+        .and_then(|text| match restore(&text, now) {
+            Restored::Live(mute) => Some(mute),
+            Restored::Lapsed | Restored::Unreadable(_) => None,
+        });
+    let alerts = AlertConfig {
+        sound: chat.inbox_alert_sound,
+        notification: chat.inbox_alert_notification,
+        unknown_focus: chat.inbox_alert_unknown_focus,
+        terminal_status: None,
+    };
+    mute_summary(&alerts, mute, now, zone)
+}
+
 pub fn run_show(store: Option<PathBuf>) -> CommandResult<()> {
     let global = config_path();
+    let mute_store = match &store {
+        Some(dir) => Ok(dir.clone()),
+        None => store_dir(None),
+    };
     let store_file = store.map(|dir| dir.join("config.toml"));
     let config = AppConfig::load_layers(&global, store_file.as_deref())?;
     let effective = Table::try_from(&config).map_err(ConfigError::from)?;
@@ -129,6 +160,15 @@ pub fn run_show(store: Option<PathBuf>) -> CommandResult<()> {
     merged_rows(&rows, &env)
         .iter()
         .for_each(|row| println!("{row}"));
+    match mute_store {
+        Ok(dir) => {
+            if store_file.is_none() {
+                println!("mute store: {}", dir.display());
+            }
+            println!("{}", mute_line(&dir, &config.chat, Utc::now(), &Local));
+        }
+        Err(error) => println!("mute: unknown ({error})"),
+    }
     Ok(())
 }
 
@@ -150,5 +190,56 @@ mod tests {
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains(&dir.path().join("gone.md").display().to_string()));
         assert!(prompt_file_errors(&dir.path().join("none.toml")).is_empty());
+    }
+
+    fn now() -> chrono::DateTime<chrono::Utc> {
+        "2026-12-12T13:00:00Z".parse().unwrap()
+    }
+
+    fn zone() -> chrono::FixedOffset {
+        chrono::FixedOffset::east_opt(3600).unwrap()
+    }
+
+    #[test]
+    fn mute_line_shows_a_runtime_mute_from_the_store() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("mute.json");
+        std::fs::write(
+            &file,
+            "{\"scope\":\"all\",\"until\":\"2026-12-12T13:30:00Z\"}",
+        )
+        .unwrap();
+        let chat = ralph_server::config::ChatSection::default();
+        assert_eq!(
+            mute_line(dir.path(), &chat, now(), &zone()),
+            "mute: sound muted [runtime until 14:30], notification off [config]"
+        );
+    }
+
+    #[test]
+    fn mute_line_never_removes_a_lapsed_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("mute.json");
+        std::fs::write(
+            &file,
+            "{\"scope\":\"all\",\"until\":\"2026-12-12T12:00:00Z\"}",
+        )
+        .unwrap();
+        let chat = ralph_server::config::ChatSection::default();
+        assert_eq!(
+            mute_line(dir.path(), &chat, now(), &zone()),
+            "mute: sound on [config], notification off [config]"
+        );
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn mute_line_without_a_file_shows_the_config() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let chat = ralph_server::config::ChatSection {
+            inbox_alert_notification: true,
+            ..Default::default()
+        };
+        assert_eq!(mute_line(dir.path(), &chat, now(), &zone()), "mute: none");
     }
 }
