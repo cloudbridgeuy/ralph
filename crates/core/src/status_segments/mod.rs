@@ -1,3 +1,4 @@
+use crate::chat_mute::MuteMarker;
 use crate::chat_status::Status;
 use crate::status_mode::{mode, Mode};
 use crate::status_queue::queue_variants;
@@ -32,6 +33,7 @@ pub enum Kind {
     Stage,
     Process(Mode),
     Cost(Mode),
+    Mute,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +89,7 @@ pub struct Context {
     pub thread: Option<String>,
     pub alias: Option<String>,
     pub resolved: Option<String>,
+    pub mute: Option<MuteMarker>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +133,8 @@ impl Kind {
             | Kind::Workers
             | Kind::Watches
             | Kind::Schedule
-            | Kind::Stage => Shade::BaseBg,
+            | Kind::Stage
+            | Kind::Mute => Shade::BaseBg,
         }
     }
 
@@ -143,7 +147,7 @@ impl Kind {
             | Kind::Process(mode)
             | Kind::Cost(mode) => mode_fg(mode),
             Kind::Name | Kind::Thread | Kind::Model => Shade::StoreFg,
-            Kind::Workers => Shade::WorkersFg,
+            Kind::Workers | Kind::Mute => Shade::WorkersFg,
             Kind::Watches | Kind::Schedule | Kind::Stage => Shade::WatchesFg,
         }
     }

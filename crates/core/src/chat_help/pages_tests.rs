@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat_hold::HoldFilter;
+use crate::chat_mute::{MuteMarker, MuteScope};
 use crate::chat_process::SessionCost;
 use crate::chat_status::{ScheduleState, Status, WatchState, WorkerActivity, WorkerState};
 use crate::status_queue::QueueCell;
@@ -47,6 +48,10 @@ fn help_status_lists_fields_in_the_order_the_bar_draws_them() {
         thread: Some("spike".into()),
         alias: Some("haiku".into()),
         resolved: None,
+        mute: Some(MuteMarker {
+            scope: MuteScope::All,
+            until: None,
+        }),
     };
     let drawn: Vec<&str> = segments(&every_field_status(), &context)
         .iter()

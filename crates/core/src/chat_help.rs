@@ -487,7 +487,7 @@ pub const HOLD_KEYS: &[KeyHelp] = &[KeyHelp {
 }];
 
 /// Status bar segments in the order they are explained.
-pub const SEGMENTS: [Kind; 13] = [
+pub const SEGMENTS: [Kind; 14] = [
     Kind::Mode(Mode::Idle),
     Kind::Name,
     Kind::Thread,
@@ -499,6 +499,7 @@ pub const SEGMENTS: [Kind; 13] = [
     Kind::Watches,
     Kind::Schedule,
     Kind::Stage,
+    Kind::Mute,
     Kind::Process(Mode::Idle),
     Kind::Cost(Mode::Idle),
 ];
@@ -534,6 +535,7 @@ fn segment_help(kind: Kind) -> (&'static str, &'static str) {
             "armed scheduled tasks: the one task and its time, N scheduled, or SN",
         ),
         Kind::Stage => ("stage N", "open stage items the model tracks; /stage prints them"),
+        Kind::Mute => ("muted until HH:MM", "inbox alerts muted by /mute; sound off when only the sound is"),
         Kind::Process(_) => ("process cell", "the live claude process (below)"),
         Kind::Cost(_) => (
             "$4.12 (+0.31)",
