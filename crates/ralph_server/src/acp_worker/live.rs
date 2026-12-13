@@ -2,6 +2,7 @@ mod fx;
 
 use super::permissions::{respond_cancelled, respond_selected, RawPermissionRequest};
 use super::*;
+use crate::chat::fx::FxChatMcp;
 use crate::config::FxChat;
 use agent_client_protocol::schema::v1::PromptResponse;
 use agent_client_protocol::JsonRpcNotification;
@@ -72,8 +73,7 @@ pub enum LiveLaunch<'a> {
         cwd: &'a Path,
         selection: &'a FxChat,
         system: SystemPrompt,
-        servers: Vec<McpServer>,
-        policy: PermissionPolicy,
+        mcp: FxChatMcp,
     },
 }
 
@@ -94,8 +94,7 @@ impl LiveLaunch<'_> {
                 cwd,
                 selection,
                 system,
-                servers,
-                policy,
+                mcp,
             } => {
                 let mut command = std::process::Command::new("fx");
                 command
@@ -110,13 +109,14 @@ impl LiveLaunch<'_> {
                         "--ask",
                     ])
                     .current_dir(cwd);
+                let policy = PermissionPolicy::Chat(mcp.policy());
                 (
                     command,
                     LiveOpening::Fx(fx::FxOpening {
                         cwd: cwd.to_path_buf(),
                         model: selection.model.as_str().to_string(),
                         system,
-                        servers,
+                        mcp,
                     }),
                     policy,
                 )
@@ -510,7 +510,8 @@ mod tests {
             fx::check_capability(&json!({"protocolVersion": 1, "agentCapabilities": {}})).is_err()
         );
         assert!(fx::check_capability(&json!({"protocolVersion": 2, "agentCapabilities": {"sessionCapabilities": {"systemPrompt": {}}}})).is_err());
-        let request = fx::new_request(Path::new("/tmp"), &system, &[]);
+        let mcp = FxChatMcp::from_claude_config(b"{}").unwrap();
+        let request = fx::new_request(Path::new("/tmp"), &system, &mcp);
         assert_eq!(
             request["systemPrompt"],
             json!([{"type":"text", "text":"rules"}])
@@ -528,8 +529,7 @@ mod tests {
             cwd: Path::new("/tmp"),
             selection: &selection,
             system: SystemPrompt::parse("rules").unwrap(),
-            servers: vec![],
-            policy: PermissionPolicy::RejectAll,
+            mcp: FxChatMcp::from_claude_config(b"{}").unwrap(),
         };
         let (command, _, _) = launch.prepare();
         assert_eq!(command.get_program(), "fx");

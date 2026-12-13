@@ -3,17 +3,18 @@ use crate::chat::acp::{spinner_config, AcpChatSession};
 use crate::chat::backend::{ChatBackend, ChatLaunch, ChatSession, TurnIo};
 use crate::chat::skills::write_agy_addons;
 use crate::subprocess::{StreamingSubprocessResult, SubprocessError};
-use agent_client_protocol::schema::v1::McpServer;
+use agent_client_protocol::schema::v1::{EnvVariable, McpServer, McpServerStdio};
 use ralph_core::cancel::CancelToken;
+use ralph_core::chat::MCPTOOLS_SERVER;
 use ralph_core::chat_backend::{Caps, AGY};
 use ralph_core::chat_memory::AgyNapError;
 use ralph_core::chat_skills::{agy_add_dirs, ChatSkill};
-use ralph_core::chat_tools::ToolPolicy;
+use ralph_core::chat_tools::{chat_tool_policy, ToolPolicy};
 use ralph_core::claude_md::append_claude_md;
 use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::extract_response_text;
 use ralph_core::worker::{agy_notice, AgyLaunchMode};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -46,32 +47,149 @@ fn next_prompt(opening: &mut Option<String>, prompt: &str) -> String {
     }
 }
 
-fn env_entries(entry: &Value) -> Vec<Value> {
-    entry["env"]
+#[derive(Debug)]
+pub struct McpServerName(Box<str>);
+
+impl TryFrom<Box<str>> for McpServerName {
+    type Error = McpConfigError;
+
+    fn try_from(name: Box<str>) -> Result<Self, Self::Error> {
+        if name.trim().is_empty() {
+            Err(McpConfigError::EmptyName)
+        } else {
+            Ok(Self(name))
+        }
+    }
+}
+
+impl McpServerName {
+    pub(super) fn is_mcptools(&self) -> bool {
+        &*self.0 == MCPTOOLS_SERVER
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum McpConfigError {
+    #[error("could not decode Claude MCP config")]
+    Json(#[from] serde_json::Error),
+    #[error("MCP server name must not be empty")]
+    EmptyName,
+    #[error("MCP server {server:?} has a non-string argument at index {index}")]
+    InvalidArgument { server: McpServerName, index: usize },
+}
+
+pub(super) enum StdioEnv {
+    FromConfig,
+    Empty,
+}
+
+pub(super) struct ClaudeStdioServer {
+    name: McpServerName,
+    command: PathBuf,
+    args: Vec<String>,
+    env: Vec<EnvVariable>,
+}
+
+impl ClaudeStdioServer {
+    pub(super) fn into_acp(self) -> McpServerStdio {
+        McpServerStdio::new(self.name.0, self.command)
+            .args(self.args)
+            .env(self.env)
+    }
+}
+
+pub(super) enum ClaudeMcpServer {
+    Stdio(ClaudeStdioServer),
+    Other(McpServerName),
+}
+
+impl ClaudeMcpServer {
+    fn name(&self) -> &str {
+        match self {
+            Self::Stdio(server) => &server.name.0,
+            Self::Other(name) => &name.0,
+        }
+    }
+
+    pub(super) fn into_stdio(self) -> Option<ClaudeStdioServer> {
+        match self {
+            Self::Stdio(server) => Some(server),
+            Self::Other(_) => None,
+        }
+    }
+}
+
+pub(super) fn parse_claude_mcp(
+    bytes: &[u8],
+    env: StdioEnv,
+    include: impl Fn(&McpServerName) -> bool,
+) -> Result<Vec<ClaudeMcpServer>, McpConfigError> {
+    let config: Value = serde_json::from_slice(bytes)?;
+    config["mcpServers"]
         .as_object()
         .into_iter()
         .flatten()
-        .map(|(name, value)| json!({"name": name, "value": value.as_str().unwrap_or_default()}))
+        .filter_map(|(name, entry)| {
+            let name = match McpServerName::try_from(name.clone().into_boxed_str()) {
+                Ok(name) => name,
+                Err(error) => return Some(Err(error)),
+            };
+            if !include(&name) {
+                return None;
+            }
+            let Some(command) = entry["command"].as_str() else {
+                return Some(Ok(ClaudeMcpServer::Other(name)));
+            };
+            let args = entry["args"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .map(|(index, arg)| arg.as_str().map(str::to_string).ok_or(index))
+                .collect::<Result<Vec<_>, _>>();
+            let args = match args {
+                Ok(args) => args,
+                Err(index) => {
+                    return Some(Err(McpConfigError::InvalidArgument {
+                        server: name,
+                        index,
+                    }))
+                }
+            };
+            let variables = match env {
+                StdioEnv::FromConfig => entry["env"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(key, value)| {
+                        EnvVariable::new(
+                            key.clone(),
+                            value.as_str().unwrap_or_default().to_string(),
+                        )
+                    })
+                    .collect(),
+                StdioEnv::Empty => Vec::new(),
+            };
+            Some(Ok(ClaudeMcpServer::Stdio(ClaudeStdioServer {
+                name,
+                command: PathBuf::from(command),
+                args,
+                env: variables,
+            })))
+        })
         .collect()
 }
 
-pub fn acp_servers(mcp_config: &Value) -> Result<Vec<McpServer>, String> {
-    mcp_config["mcpServers"]
-        .as_object()
+pub fn acp_servers(bytes: &[u8]) -> Result<(Vec<McpServer>, ToolPolicy), McpConfigError> {
+    let entries = parse_claude_mcp(bytes, StdioEnv::FromConfig, |_| true)?;
+    let policy = chat_tool_policy(entries.iter().map(ClaudeMcpServer::name));
+    let servers = entries
         .into_iter()
-        .flatten()
-        .filter(|(_, entry)| entry["command"].is_string())
-        .map(|(name, entry)| {
-            let args = entry["args"].as_array().cloned().unwrap_or_default();
-            serde_json::from_value(json!({
-                "name": name,
-                "command": entry["command"],
-                "args": args,
-                "env": env_entries(entry),
-            }))
-            .map_err(|error| format!("could not build the MCP server {name}: {error}"))
-        })
-        .collect()
+        .filter_map(ClaudeMcpServer::into_stdio)
+        .map(ClaudeStdioServer::into_acp)
+        .map(McpServer::Stdio)
+        .collect();
+    Ok((servers, policy))
 }
 
 fn notice_failure(text: &str) -> Option<String> {
@@ -177,6 +295,7 @@ mod tests {
         claude_tool_name, Choice, Classes, ClaudePermission, Grants, PermissionMode, StopReason,
     };
     use ralph_core::worker::{AgyEvent, AgyStream};
+    use serde_json::json;
     use std::path::Path;
     use std::sync::Arc;
 
@@ -340,7 +459,7 @@ mod tests {
             "command": "/bin/ralph",
             "args": ["chat-mcp", "--store", "/s", "--socket", "/k"]
         }}});
-        let servers = acp_servers(&config).unwrap();
+        let (servers, _) = acp_servers(&serde_json::to_vec(&config).unwrap()).unwrap();
         let (name, command, args, env) = stdio(&servers[0]);
         assert_eq!(name, "ralph-chat");
         assert_eq!(command, Path::new("/bin/ralph"));
@@ -354,11 +473,34 @@ mod tests {
             "linear": {"command": "npx", "args": ["linear"], "env": {"TOKEN": "t"}},
             "web": {"type": "http", "url": "https://x"}
         }});
-        let servers = acp_servers(&config).unwrap();
+        let (servers, policy) = acp_servers(&serde_json::to_vec(&config).unwrap()).unwrap();
         assert_eq!(servers.len(), 1);
         let (name, _, _, env) = stdio(&servers[0]);
         assert_eq!(name, "linear");
         assert_eq!(env, [("TOKEN", "t")]);
+        assert_eq!(verdict(&policy, "mcp_web_search"), ToolVerdict::Allow);
+    }
+
+    #[test]
+    fn invalid_configs_report_typed_errors() {
+        use std::error::Error;
+        let error = acp_servers(b"{").unwrap_err();
+        assert!(matches!(error, McpConfigError::Json(_)));
+        assert!(error.source().is_some());
+        for name in ["", "  "] {
+            let config = json!({"mcpServers": {name: {"command": "x"}}});
+            assert!(matches!(
+                acp_servers(&serde_json::to_vec(&config).unwrap()),
+                Err(McpConfigError::EmptyName)
+            ));
+        }
+        let error =
+            acp_servers(br#"{"mcpServers":{"x":{"command":"x","args":["ok",42]}}}"#).unwrap_err();
+        assert!(matches!(
+            error,
+            McpConfigError::InvalidArgument { index: 1, .. }
+        ));
+        assert!(!error.to_string().contains("42"));
     }
 
     #[test]
