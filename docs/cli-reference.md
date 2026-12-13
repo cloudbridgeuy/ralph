@@ -280,6 +280,7 @@ Parse failures and invalid `[workers]` or `[wire.prices]` values also fail the c
 ralph usage [daily] [FILTERS] [--text | --png PATH]
 ralph usage by <kind|store|harness|model|ticket|run> [FILTERS] [--text | --png PATH]
 ralph usage cache [FILTERS] [--text]
+ralph usage compare [--ledger FILE] [--against FILE] [FILTERS] [--text]
 ```
 
 Prints cost reports from the usage ledger (`<config dir>/usage.jsonl`, or the file `[usage] ledger` names). It only reads, calls no model and costs $0. Dollars are list price times tokens (`est.`), never the cost a harness reports. `+ no price` and `$X*` mark a lower bound; `excluded` (old codex rows without the `per_thread_usage` marker), `no data` (a cursor spawn with no usage row) and `(model missing)` are states, not `$0`.
@@ -289,6 +290,8 @@ Prints cost reports from the usage ledger (`<config dir>/usage.jsonl`, or the fi
 | `daily` (default) | One row per local day (date and weekday), a trend line and a total |
 | `by <DIM>` | Group by kind, store, harness, model, ticket or run |
 | `cache` | Cache hit rate per model; has no chart |
+| `compare` | Compare chat turns and process phases. Has no chart |
+| `--against FILE` | Compare a second ledger, resolved from the current directory |
 | `--since`, `--until` | A local day (`YYYY-MM-DD`) or an RFC 3339 time. `--since` is inclusive, `--until` is exclusive |
 | `--ledger FILE` | Read this ledger instead of `[usage] ledger` or `<config dir>/usage.jsonl`. A relative path is read from the current directory. It moves only this read; chats and workers keep writing where the config says |
 | `--store DIR` | Only this store's rows, and only its workers log for tickets. Without it, tickets come from the log of every store in the ledger |
@@ -297,6 +300,46 @@ Prints cost reports from the usage ledger (`<config dir>/usage.jsonl`, or the fi
 | `--png PATH` | Write the chart to a PNG file and print `Wrote PATH`. Conflicts with `--text` |
 
 With neither `--text` nor `--png`, a terminal that can draw images shows the chart inline; otherwise (piped output, no image support) the command prints text. `ralph usage cache` prints the per-model hit table, then sections for cost per claude process, keepalive idle periods, the first turn after a reset, cache misses by cause and a labelled saving estimate. `ralph usage cache --png` exits 1 with `the cache view has no chart` and writes no file. A missing ledger prints `No usage ledger at <path>.` and exits 0.
+
+`by harness` separates chat as `main/agy`, `main/fx`, and `main/claude` from workers.
+`--harness main` selects all chat. `--harness main/agy` selects agy chat. With `--kind main` or `compare`, a
+bare chat harness also matches chat. Bare names otherwise match workers.
+
+`compare` includes named and legacy chat turns. It excludes workers and pings and does not read
+worker logs. Ticket filters use only recorded ticket fields. Cold means `process_turn == 1`, which
+marks a new process even with a cache hit. Warm means `process_turn > 1`. Missing or zero counters
+have unknown phase. Unknown harnesses and missing models remain visible. The unknown phase panel
+appears only when counters are missing or zero.
+
+Input, writes, read percentage, output, thinking and estimated USD show means, medians and valid
+sample counts `n/N`. Read percentage is `100 * reads / (input + reads + writes)`. Zero denominators
+omit that metric. Thinking is a subset of output and is not charged twice. Missing thinking or
+thinking above output is omitted. Historical agy rows without thinking stay missing. Incomplete or
+excluded prices omit only USD metrics.
+
+Process samples have equal weight. Each phase sums its tokens and uses the ratio of summed reads to
+summed prompt tokens. USD shows both the phase total and USD per phase turn. A missing run, a start
+above 1, a zero or missing counter, a gap, or a partly filtered process excludes that process from
+process statistics. Its selected turns still count in turn statistics. Segmentation occurs before
+time and model filters. A final contiguous prefix is observed usage, not proof that the process
+ended.
+
+For a two-file comparison, record the same prompts, model, effort and restart schedule in isolated
+ledgers, then run `ralph usage compare --ledger a.jsonl --against b.jsonl`. Labeled sections A and B
+are independent. Matching run IDs do not join processes. Compatible panels print in side-by-side
+columns. Different layouts print as separate sections. Turns are not paired.
+
+A missing single ledger prints `No usage ledger at <path>.` and exits 0. With `--against`, either
+missing file fails with its path and prints no partial report. Other read errors fail with the
+affected path. Compare refuses `--png` before reading inputs and writes no file.
+
+Gemini estimates require explicit `[wire.prices."gemini-4-neon"]` rates. Set finite nonnegative
+`input`, `cache_read` and `output` in USD per million tokens. Only explicit `cache_write_5m`,
+`cache_write_1h`, `cache_write_30m` and `cache_write_12h` rates apply. No provider multipliers or
+built-in Neon tariff are assumed. The `gemini-4-neon-high` and `gemini-4-neon-low` aliases use the
+base rate unless an exact effort override exists. An exact override takes precedence over the base
+override. Unknown suffixes do not alias the base. Unknown cache-write tiers and missing reliable
+tier information remain unpriced. Agy worker prices remain unavailable.
 
 ---
 

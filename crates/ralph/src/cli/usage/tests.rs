@@ -21,6 +21,16 @@ fn bare_usage_parses_with_no_subcommand() {
 }
 
 #[test]
+fn compare_parses_both_ledger_paths() {
+    let args = parsed(&["compare", "--ledger", "a", "--against", "b"]).unwrap();
+    assert_eq!(args.ledger.as_deref(), Some(std::path::Path::new("a")));
+    assert!(matches!(
+        args.command,
+        Some(UsageCommand::Compare { against: Some(path) }) if path == std::path::Path::new("b")
+    ));
+}
+
+#[test]
 fn daily_and_cache_parse() {
     let daily = parsed(&["daily"]);
     assert!(matches!(

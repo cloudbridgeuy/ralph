@@ -60,7 +60,7 @@ pub struct UsageFilters {
     #[arg(
         long,
         global = true,
-        help = "Only this harness (main, nap, ask, subagent, claude, cursor, ...)"
+        help = "Only this harness (main, main/agy, main/fx, nap, claude, cursor, ...)"
     )]
     pub harness: Option<String>,
     #[arg(long, global = true, help = "Only this model")]
@@ -75,7 +75,7 @@ pub struct UsageFilters {
     pub kind: Option<String>,
 }
 
-#[derive(Subcommand, Debug, Clone, Copy)]
+#[derive(Subcommand, Debug, Clone)]
 pub enum UsageCommand {
     #[command(about = "Spend per local day with a trend line.")]
     Daily,
@@ -86,6 +86,11 @@ pub enum UsageCommand {
     },
     #[command(about = "Cache hit rate per model.")]
     Cache,
+    #[command(about = "Compare recorded chat turns and processes.")]
+    Compare {
+        #[arg(long, value_name = "FILE", help = "Compare with a second ledger")]
+        against: Option<PathBuf>,
+    },
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy)]
