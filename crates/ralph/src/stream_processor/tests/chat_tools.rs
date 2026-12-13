@@ -1,3 +1,4 @@
+use ralph_core::stream::blocks::ToolInvocationBlock;
 use ralph_core::stream::{ContentBlock, StreamEvent};
 use ralph_core::worker::{AgyEvent, AgyStream};
 use serde_json::{json, Value};
@@ -18,7 +19,11 @@ fn show(lines: &[Value]) -> String {
 }
 
 fn call(tool: &str) -> Value {
-    json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"call1","name":format!("mcp__ralph-chat__{tool}"),"input":{}}]}})
+    named_call(&format!("mcp__ralph-chat__{tool}"), json!({}))
+}
+
+fn named_call(name: &str, input: Value) -> Value {
+    json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"call1","name":name,"input":input}]}})
 }
 
 fn result(id: &str, content: Value, is_error: bool) -> Value {
@@ -79,4 +84,99 @@ fn sparse_chat_detail_survives_and_unmatched_results_stay_generic() {
     let shown = show(&[result("missing", json!("unmatched detail"), false)]);
     assert!(shown.contains("unmatched detail"), "{shown:?}");
     assert!(!shown.contains("OK Workers"), "{shown:?}");
+}
+
+#[test]
+fn stage_shows_text_and_ref() {
+    for kind in ["decision", "owed", "followup"] {
+        let shown = show(&[named_call(
+            "mcp__ralph-chat__stage_add",
+            json!({"kind":kind, "text":"Check build", "ref":"GUZ-2083", "extra":"hidden extra"}),
+        )]);
+        assert!(shown.contains(&format!("Stage {kind}")), "{shown:?}");
+        assert!(
+            shown.contains("GUZ-2083") && shown.contains("Check build"),
+            "{shown:?}"
+        );
+        assert!(
+            !shown.contains("mcp__ralph-chat__stage_add") && !shown.contains("hidden extra"),
+            "{shown:?}"
+        );
+    }
+}
+
+#[test]
+fn workers_ignore_extra_arguments() {
+    let shown = show(&[named_call(
+        "mcp__ralph-chat__workers",
+        json!({"toolSummary":"Check live status", "secret":"must not appear"}),
+    )]);
+    assert!(
+        shown.contains("Workers") && shown.contains("Check live status"),
+        "{shown:?}"
+    );
+    assert!(
+        !shown.contains("must not appear") && !shown.contains("mcp__ralph-chat__workers"),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn invalid_stage_input_does_not_show_raw_values() {
+    for input in [
+        json!({"kind":"unknown", "text":"secret"}),
+        json!({"kind":"decision", "text":""}),
+        json!({"kind":"owed", "text":"secret\nvalue"}),
+    ] {
+        let shown = show(&[named_call("mcp__ralph-chat__stage_add", input)]);
+        assert!(shown.contains("Stage add (invalid input)"), "{shown:?}");
+        assert!(
+            !shown.contains("secret") && !shown.contains("unknown"),
+            "{shown:?}"
+        );
+    }
+}
+
+#[test]
+fn workers_purpose_is_sanitized_and_bounded() {
+    let purpose = format!("start\u{1b}[31m{}", "x".repeat(200));
+    let shown = show(&[named_call(
+        "mcp__ralph-chat__workers",
+        json!({"toolSummary":purpose}),
+    )]);
+    assert!(
+        shown.contains("Workers") && shown.contains("start"),
+        "{shown:?}"
+    );
+    assert!(
+        !shown.contains('\u{1b}') && !shown.contains(&"x".repeat(121)),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn chat_calls_reject_invalid_wire_previews() {
+    let valid = json!({"tool_name":"mcp__ralph-chat__workers", "invocation_type":"chat_tool", "call":{"action":"workers", "purpose":"status"}});
+    assert!(serde_json::from_value::<ToolInvocationBlock>(valid.clone()).is_ok());
+    for purpose in [json!("bad\ntext"), json!("x".repeat(121))] {
+        let mut invalid = valid.clone();
+        invalid["call"]["purpose"] = purpose;
+        assert!(serde_json::from_value::<ToolInvocationBlock>(invalid).is_err());
+    }
+    let mut extra = valid;
+    extra["call"]["extra"] = json!(true);
+    assert!(serde_json::from_value::<ToolInvocationBlock>(extra).is_err());
+}
+
+#[test]
+fn similar_names_and_other_servers_stay_generic() {
+    for name in [
+        "mcp__other__workers",
+        "mcp__ralph-chat__workers_extra",
+        "mcp__ralph-chat__stage_done",
+        "mcp__other__stage_add",
+    ] {
+        let shown = show(&[named_call(name, json!({}))]);
+        assert!(shown.contains(name), "{shown:?}");
+    }
 }

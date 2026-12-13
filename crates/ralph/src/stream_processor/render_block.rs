@@ -7,10 +7,11 @@ use super::tool_results::{
 use crate::markdown::MarkdownTheme;
 use crate::render::image::lookup_in;
 use crate::render::tool_renderers::{
-    render_call_result, render_call_tool, render_chat_reply, render_find_tools_result,
-    render_memory_invocation, render_memory_result, render_operation_call, render_operation_result,
-    render_script_invocation, render_script_result, render_shell, render_subagent_invocation,
-    render_subagent_result, render_worker_call, render_worker_reply, ScriptResultParams, ShellKind,
+    render_call_result, render_call_tool, render_chat_call, render_chat_reply,
+    render_find_tools_result, render_memory_invocation, render_memory_result,
+    render_operation_call, render_operation_result, render_script_invocation, render_script_result,
+    render_shell, render_subagent_invocation, render_subagent_result, render_worker_call,
+    render_worker_reply, ScriptResultParams, ShellKind,
 };
 use crate::render::{
     render_bash_invocation, render_bash_result, render_default_invocation, render_default_result,
@@ -57,6 +58,7 @@ fn render_invocation(
     memory_ref: Option<Color>,
 ) -> String {
     match &block.variant {
+        ToolInvocationVariant::ChatTool { call } => render_chat_call(ctx, call),
         ToolInvocationVariant::Worker { call } => render_worker_call(ctx, call),
         ToolInvocationVariant::CallTool(call) => render_call_tool(ctx, call),
         ToolInvocationVariant::Bash { command, .. } if block.tool_name == "run_command" => {

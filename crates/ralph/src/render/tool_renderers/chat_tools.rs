@@ -1,4 +1,5 @@
-use ralph_core::stream::blocks::{ChatOp, ChatReply};
+use ralph_core::chat_spec::Keyword;
+use ralph_core::stream::blocks::{ChatCall, ChatOp, ChatReply};
 use ralph_core::workers_view::cut;
 
 use super::context::{ansi, RenderContext};
@@ -40,6 +41,32 @@ pub(crate) fn render_operation_result(ctx: &RenderContext, name: &str, is_error:
         format!("{color}{header}{}\n", ansi::RESET)
     } else {
         format!("{header}\n")
+    }
+}
+
+pub(crate) fn render_chat_call(ctx: &RenderContext, call: &ChatCall) -> String {
+    match call {
+        ChatCall::Workers { purpose } => render_operation_call(
+            ctx,
+            "Workers",
+            purpose
+                .as_ref()
+                .map(|value| format!("· {value}"))
+                .as_deref(),
+        ),
+        ChatCall::StageAdd {
+            kind,
+            reference,
+            text,
+        } => {
+            let name = format!("Stage {}", kind.word());
+            let argument = match reference {
+                Some(reference) => format!("· {reference} · {text}"),
+                None => format!("· {text}"),
+            };
+            render_operation_call(ctx, &name, Some(&argument))
+        }
+        ChatCall::InvalidStageAdd => render_operation_call(ctx, "Stage add (invalid input)", None),
     }
 }
 

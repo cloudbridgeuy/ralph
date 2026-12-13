@@ -144,7 +144,7 @@ pub fn worker_op(name: &ToolName) -> Option<WorkerOp> {
     }
 }
 
-fn preview(text: String) -> Result<Preview, &'static str> {
+pub(super) fn preview(text: String) -> Result<Preview, &'static str> {
     let cleaned = crate::sanitize::strip_controls(&text);
     let joined = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let value = if joined.chars().count() > 120 {

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::find_tools::FindToolsFound;
 use super::subagent::{SubagentInvocation, SubagentResult};
-use super::{CallToolInvocation, CallToolResult, ChatReply, WorkerCall, WorkerReply};
+use super::{CallToolInvocation, CallToolResult, ChatCall, ChatReply, WorkerCall, WorkerReply};
 
 /// A single block of output from an LLM interaction.
 ///
@@ -67,6 +67,9 @@ pub struct ToolInvocationBlock {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "invocation_type", rename_all = "snake_case")]
 pub enum ToolInvocationVariant {
+    ChatTool {
+        call: ChatCall,
+    },
     Worker {
         call: WorkerCall,
     },

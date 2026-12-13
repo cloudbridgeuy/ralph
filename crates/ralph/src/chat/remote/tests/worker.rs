@@ -1,7 +1,9 @@
 use super::*;
 use crate::frame::{display_width, strip_ansi};
 use crate::stream_processor::StreamProcessor;
-use ralph_core::stream::blocks::{extract_response_text, StreamCollector, VerboseToolsConfig};
+use ralph_core::stream::blocks::{
+    extract_response_text, ChatCall, StreamCollector, VerboseToolsConfig,
+};
 use ralph_core::worker::{AgyEvent, AgyStream};
 use ralph_server::chat::serve_proto::{encode_frame, turn_frame};
 use ralph_server::disk_files::DiskFiles;
@@ -95,7 +97,7 @@ fn unrelated_worker_tools_keep_generic_blocks() {
     for name in [
         "mcp__other__spawn_worker",
         "mcp__ralph-chat__reply",
-        "mcp__ralph-chat__workers",
+        "mcp__other__workers",
     ] {
         let line = json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":name,"input":{"id":"w1","task":"task"}}]}});
         let blocks = collector.process_line(&line.to_string(), &DiskFiles);
@@ -103,4 +105,9 @@ fn unrelated_worker_tools_keep_generic_blocks() {
             matches!(&blocks[0], OutputBlock::ToolInvocation(b) if matches!(b.variant, ToolInvocationVariant::Default { .. }))
         );
     }
+    let line = json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"mcp__ralph-chat__workers","input":{"id":"w1","task":"task"}}]}});
+    let blocks = collector.process_line(&line.to_string(), &DiskFiles);
+    assert!(
+        matches!(&blocks[0], OutputBlock::ToolInvocation(b) if matches!(b.variant, ToolInvocationVariant::ChatTool { call: ChatCall::Workers { purpose: None } }))
+    );
 }
