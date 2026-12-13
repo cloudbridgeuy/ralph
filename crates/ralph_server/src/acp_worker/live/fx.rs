@@ -1,4 +1,6 @@
 use super::*;
+use agent_client_protocol::schema::v1::{ClientSessionCapabilities, NoticeCapabilities};
+use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{RawJsonRpcMessage, UntypedMessage};
 use ralph_core::worker::{fx_usage, FxUsage};
 use serde_json::json;
@@ -33,6 +35,47 @@ pub(super) fn model<'a>(response: &'a Value, fallback: &'a str) -> &'a str {
         .unwrap_or(fallback)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FxInitializeRequest {
+    protocol_version: ProtocolVersion,
+    client_capabilities: FxClientCapabilities,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FxClientCapabilities {
+    session: ClientSessionCapabilities,
+}
+
+impl FxInitializeRequest {
+    fn new() -> Self {
+        Self {
+            protocol_version: ProtocolVersion::V1,
+            client_capabilities: FxClientCapabilities {
+                session: ClientSessionCapabilities::new().notices(NoticeCapabilities::new()),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FxMethod {
+    Initialize,
+    SessionNew,
+    SessionPrompt,
+}
+
+impl FxMethod {
+    fn wire_name(self) -> &'static str {
+        match self {
+            Self::Initialize => "initialize",
+            Self::SessionNew => "session/new",
+            Self::SessionPrompt => "session/prompt",
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("fx request frame is too large: {bytes} bytes (maximum 8388608)")]
 struct FxFrameTooLarge {
@@ -41,10 +84,11 @@ struct FxFrameTooLarge {
 
 async fn request(
     connection: &ConnectionTo<Agent>,
-    method: &str,
-    value: Value,
+    method: FxMethod,
+    params: impl serde::Serialize,
 ) -> Result<Value, String> {
-    let request = UntypedMessage::new(method, value).map_err(|error| error.to_string())?;
+    let method = method.wire_name();
+    let request = UntypedMessage::new(method, params).map_err(|error| error.to_string())?;
     let pending = connection.prepare_request(request.clone());
     let (name, params) = request.into_parts();
     let frame = RawJsonRpcMessage::request(name, params, pending.id().clone())
@@ -65,16 +109,11 @@ pub(super) async fn open(
     connection: &ConnectionTo<Agent>,
     opening: &FxOpening,
 ) -> Result<(SessionId, String), String> {
-    let init = request(
-        connection,
-        "initialize",
-        json!({"protocolVersion": 1, "clientCapabilities": {}}),
-    )
-    .await?;
+    let init = request(connection, FxMethod::Initialize, FxInitializeRequest::new()).await?;
     check_capability(&init)?;
     let response = request(
         connection,
-        "session/new",
+        FxMethod::SessionNew,
         new_request(&opening.cwd, &opening.system, &opening.mcp),
     )
     .await?;
@@ -95,7 +134,7 @@ pub(super) async fn prompt(
 ) -> AcpEvent {
     match request(
         connection,
-        "session/prompt",
+        FxMethod::SessionPrompt,
         json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
     )
     .await
@@ -122,6 +161,21 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
     use std::time::Duration;
+
+    #[test]
+    fn fx_methods_match_the_wire() {
+        assert_eq!(FxMethod::Initialize.wire_name(), "initialize");
+        assert_eq!(FxMethod::SessionNew.wire_name(), "session/new");
+        assert_eq!(FxMethod::SessionPrompt.wire_name(), "session/prompt");
+    }
+
+    #[test]
+    fn fx_initialize_advertises_only_notices() {
+        assert_eq!(
+            serde_json::to_value(FxInitializeRequest::new()).unwrap(),
+            json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}}}})
+        );
+    }
 
     #[test]
     fn fx_frame_counts_json_and_id() {
@@ -167,8 +221,9 @@ mod tests {
         let result = futures::executor::block_on(Client.builder().connect_with(
             streams,
             move |conn: ConnectionTo<Agent>| async move {
-                let method = "session/prompt";
-                let sample = UntypedMessage::new(method, json!({"text": "\"\\\n"})).unwrap();
+                let method = FxMethod::SessionPrompt;
+                let sample =
+                    UntypedMessage::new(method.wire_name(), json!({"text": "\"\\\n"})).unwrap();
                 let pending = conn.prepare_request(sample.clone());
                 let (name, params) = sample.into_parts();
                 let frame = RawJsonRpcMessage::request(name, params, pending.id().clone()).unwrap();

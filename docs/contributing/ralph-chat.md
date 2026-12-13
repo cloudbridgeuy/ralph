@@ -931,7 +931,8 @@ A reset rebuilds this view. fx must
 advertise native `systemPrompt` support or the session fails before opening. Native
 instructions, including configured CLAUDE.md files, must fit within 64 KiB. Ralph
 does not truncate memory or fall back to another instruction location. Each encoded
-ACP JSON line has a separate 8 MiB limit.
+ACP JSON line has a separate 8 MiB limit. Ralph opts in to fx notices and silently
+discards them in chat and serve, so they do not enter replies or saved history.
 
 fx has no keepalive ping or price, so a dollar cap cannot enforce unknown spend.
 Non-Google cache token semantics remain unverified. Markdown images remain

@@ -662,6 +662,10 @@ mod fx_replays {
             ));
         }
         let (saved, _) = store.load().unwrap();
+        for entry in &saved {
+            assert!(!entry.text.contains("FX-CONTEXT-MARKER"), "{}", entry.text);
+            assert!(!entry.text.contains("FX-STARTUP-MARKER"), "{}", entry.text);
+        }
         assert_eq!(
             saved
                 .iter()
@@ -688,7 +692,27 @@ mod fx_replays {
             .collect();
         assert_eq!(prompts[0]["params"]["prompt"][0]["text"], expected_first);
         assert_eq!(prompts[1]["params"]["prompt"][0]["text"], "second");
-        assert_eq!(prompts[2]["params"]["prompt"][0]["text"], expected_reopen);
+        let reopened_prompt = prompts[2]["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert!(
+            !reopened_prompt.contains("FX-CONTEXT-MARKER"),
+            "{reopened_prompt}"
+        );
+        assert!(
+            !reopened_prompt.contains("FX-STARTUP-MARKER"),
+            "{reopened_prompt}"
+        );
+        assert_eq!(reopened_prompt, expected_reopen);
+        let initializations: Vec<_> = wire
+            .iter()
+            .filter(|msg| msg["method"] == "initialize")
+            .collect();
+        assert_eq!(initializations.len(), 2);
+        for init in initializations {
+            assert_eq!(
+                init["params"],
+                serde_json::json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}}}})
+            );
+        }
     }
 
     #[test]
@@ -773,52 +797,7 @@ mod fx_replays {
         );
     }
 
-    const FX_REPLAY: &str = r##"#!/usr/bin/python3
-import json, os, sys
-root = os.getcwd()
-with open(root + '/argv', 'a') as f: f.write(json.dumps(sys.argv[1:]) + '\n')
-def send(x): print(json.dumps(x), flush=True)
-pending = None
-mode = None
-def ask(name, ident):
-    send({'jsonrpc':'2.0','id':ident,'method':'session/request_permission','params':{'sessionId':'replay','toolCall':{'toolCallId':str(ident),'name':name,'title':name,'kind':'other','status':'pending','rawInput':{'code':'return 2+2','allowWrites':True}},'options':[{'optionId':'allow_once','name':'Allow once','kind':'allow_once'},{'optionId':'reject_once','name':'Reject','kind':'reject_once'}]}})
-for line in sys.stdin:
-    msg = json.loads(line)
-    with open(root + '/wire', 'a') as f: f.write(json.dumps(msg) + '\n')
-    method = msg.get('method')
-    if method == 'initialize':
-        result = {'protocolVersion': 1, 'agentCapabilities': {'sessionCapabilities': {'systemPrompt': {}}}}
-    elif method == 'session/new':
-        size = len('\n\n'.join(block['text'] for block in msg['params']['systemPrompt']).encode('utf-8'))
-        if size > 65536:
-            send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32602,'message':f'systemPrompt exceeds the 64 KiB limit: {size} bytes'}})
-            continue
-        result = {'sessionId': 'replay', 'configOptions':[{'id':'model','currentValue':'actual-replay-model'}]}
-    elif method == 'session/prompt':
-        text = msg['params']['prompt'][0]['text']
-        if text.endswith('EXIT'): os._exit(0)
-        send({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'replay','update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'REPLAY-ANSWER'}}}})
-        if 'CANCEL-GRACEFUL' in text or 'CANCEL-HUNG' in text:
-            pending = msg['id']
-            mode = 'hung' if 'CANCEL-HUNG' in text else 'graceful'
-            ask('mcp_mcptools_execute', 90)
-            continue
-        if text.endswith('first'):
-            pending = msg['id']
-            ask('mcp_ralph-chat_probe_echo', 91)
-            continue
-        result = {'stopReason':'end_turn','usage':{'inputTokens':7042,'outputTokens':52,'cacheReadTokens':4913,'reasoningTokens':33}}
-    elif method == 'session/cancel':
-        if mode == 'graceful':
-            send({'jsonrpc':'2.0','id':pending,'result':{'stopReason':'cancelled'}})
-        continue
-    elif msg.get('id') == 91:
-        send({'jsonrpc':'2.0','id':pending,'result':{'stopReason':'end_turn','usage':{'inputTokens':7042,'outputTokens':52,'cacheReadTokens':4913,'reasoningTokens':33}}})
-        continue
-    else:
-        continue
-    send({'jsonrpc':'2.0','id':msg['id'],'result':result})
-"##;
+    const FX_REPLAY: &str = include_str!("assemble/fx_replay.py");
 
     const CONTROLLER: &str = r#"
 import fcntl, json, os, pathlib, pty, select, signal, socket, struct, subprocess, sys, termios, time
@@ -852,6 +831,7 @@ try:
                 text += chunk
                 if b'\x1b[6n' in chunk: os.write(master, b'\x1b[24;1R' * chunk.count(b'\x1b[6n'))
         assert p.wait(timeout=3) == 0 and b'REPLAY-ANSWER' in text, text.decode(errors='replace')
+        assert b'FX-CONTEXT-MARKER' not in text and b'FX-STARTUP-MARKER' not in text, text.decode(errors='replace')
         os.close(master)
     else:
         with open('stderr', 'w') as err:
@@ -889,12 +869,14 @@ try:
                     control_reader.close()
                     control.close()
                 if reply['body']['type'] in ['turn_done', 'error']: break
+            encoded = json.dumps(replies)
+            assert 'FX-CONTEXT-MARKER' not in encoded and 'FX-STARTUP-MARKER' not in encoded, replies
             if prompt == 'EXIT':
-                assert replies[-1]['type'] == 'turn_done' and 'REPLAY-ANSWER' not in json.dumps(replies), replies
+                assert replies[-1]['type'] == 'turn_done' and 'REPLAY-ANSWER' not in encoded, replies
                 assert any(isinstance(r.get('event'), dict) and 'Warning' in r['event'] for r in replies), replies
                 continue
             assert replies[-1]['type'] == 'turn_done', replies
-            assert json.dumps(replies).count('REPLAY-ANSWER') == 1, replies
+            assert encoded.count('REPLAY-ANSWER') == 1, replies
             if prompt.startswith('CANCEL-'):
                 assert started is not None and any(r['type'] == 'unanswered' for r in replies), replies
             if prompt == 'CANCEL-HUNG': assert time.monotonic() - started >= 3
@@ -905,10 +887,14 @@ try:
     expected_model = 'gpt-5' if mode == 'chat' else 'gemini-4-hydrogen'
     for argv in rows('argv'):
         assert argv == ['acp', '--provider', 'google', '--model', expected_model, '--effort', 'low', '--ask'], argv
+    saved = (root / 'store/log.jsonl').read_text()
+    assert 'FX-CONTEXT-MARKER' not in saved and 'FX-STARTUP-MARKER' not in saved, saved
     wire = rows('wire')
     def method(name): return [m for m in wire if m.get('method') == name]
     assert len(method('session/prompt')) == (1 if mode == 'chat' else 7), wire
     assert not method('session/ping'), wire
+    for prompt in method('session/prompt'):
+        assert 'FX-CONTEXT-MARKER' not in json.dumps(prompt) and 'FX-STARTUP-MARKER' not in json.dumps(prompt), prompt
     opens = method('session/new')
     assert len(opens) == (1 if mode == 'chat' else 4), opens
     for opening in opens:
@@ -926,6 +912,9 @@ try:
         assert len(method('session/cancel')) == 2, wire
         assert sum(m.get('id') == 91 and m.get('result', {}).get('outcome', {}).get('optionId') == 'allow_once' for m in wire) == 1, wire
         assert sum(m.get('id') == 90 and m.get('result', {}).get('outcome', {}).get('optionId') == 'reject_once' for m in wire) == 2, wire
+    initializations = method('initialize')
+    assert len(initializations) == len(opens), initializations
+    assert all(m['params'] == {'protocolVersion':1, 'clientCapabilities':{'session':{'notices':{}}}} for m in initializations), initializations
     ledger = rows('config/usage.jsonl')
     assert len(ledger) == (1 if mode == 'chat' else 4), ledger
     for row in ledger:
