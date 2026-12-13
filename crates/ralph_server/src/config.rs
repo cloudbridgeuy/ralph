@@ -1,6 +1,5 @@
 use crate::invoke::{ASK_PERMISSION_MODE_ENV, CHAT_PERMISSION_MODE_ENV};
 use crate::paths;
-use crate::warn::warn_once;
 use ralph_core::chat::WORKER_QUIET_SECS;
 use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
 use ralph_core::chat_thinking::ThinkingMode;
@@ -76,20 +75,6 @@ pub use usage::{configured_ledger, ledger_path, UsageSection};
 pub use web::{parse_ansi_table, WebSection};
 pub use wire::WireSection;
 pub use workers::{PrProvider, WorkersSection};
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct Notice {
-    pub key: String,
-    pub message: String,
-}
-
-const STORE_FALLBACK_KEY: &str = "store-fallback:";
-
-impl Notice {
-    pub fn is_store_fallback(&self) -> bool {
-        self.key.starts_with(STORE_FALLBACK_KEY)
-    }
-}
 
 static STORE_LAYER: OnceLock<PathBuf> = OnceLock::new();
 
@@ -703,42 +688,8 @@ impl AppConfig {
     }
 
     pub fn load() -> Result<Self, ConfigError> {
-        let (result, notices) = Self::load_with_notices();
-        for notice in &notices {
-            warn_once(&notice.key, &notice.message);
-        }
-        result
-    }
-
-    /// `load` without the warnings: the result and the notices it would show.
-    /// A caller can tell from `Notice::is_store_fallback` that the store's
-    /// config was ignored.
-    pub fn load_with_notices() -> (Result<Self, ConfigError>, Vec<Notice>) {
         let store_file = STORE_LAYER.get().map(|dir| dir.join("config.toml"));
-        Self::load_from(&config_path(), store_file.as_deref())
-    }
-
-    pub fn load_from(
-        global: &Path,
-        store: Option<&Path>,
-    ) -> (Result<Self, ConfigError>, Vec<Notice>) {
-        match (Self::load_layers(global, store), store) {
-            (Err(error @ ConfigError::RemovedPermissionMode { .. }), _) => (Err(error), Vec::new()),
-            (Err(store_error), Some(store_path)) => match Self::load_layers(global, None) {
-                Ok(config) => {
-                    let notice = Notice {
-                        key: format!("{STORE_FALLBACK_KEY}{}", store_path.display()),
-                        message: format!(
-                            "ignoring store config {}: {store_error}; using the global config only",
-                            store_path.display()
-                        ),
-                    };
-                    (Ok(config), vec![notice])
-                }
-                Err(global_error) => (Err(global_error), Vec::new()),
-            },
-            (result, _) => (result, Vec::new()),
-        }
+        Self::load_layers(&config_path(), store_file.as_deref())
     }
 
     pub fn load_layers(global: &Path, store: Option<&Path>) -> Result<Self, ConfigError> {

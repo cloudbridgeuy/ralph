@@ -509,13 +509,7 @@ pub fn run(
         .collect();
     late_warnings.iter().for_each(warn);
     let config_snapshot = ConfigSnapshot {
-        warnings: [
-            settings.loaded.warnings,
-            setting_warnings,
-            prompt_warnings,
-            late_warnings,
-        ]
-        .concat(),
+        warnings: [setting_warnings, prompt_warnings, late_warnings].concat(),
         global: FileState::of(settings.global_config.clone()),
         store_file: FileState::of(settings.store_config.clone()),
         store_dir: store_root,
