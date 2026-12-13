@@ -459,3 +459,108 @@ fn a_fixed_zone_shifts_the_end_time() {
         })
     );
 }
+
+#[test]
+fn encoded_mutes_restore_to_the_same_mute() {
+    for mute in [
+        open(MuteScope::All),
+        open(MuteScope::Sound),
+        timed(MuteScope::All, "2026-12-12T14:30:00Z"),
+        timed(MuteScope::Sound, "2026-12-13T08:00:00Z"),
+    ] {
+        assert_eq!(restore(&encode(mute), now()), Restored::Live(mute));
+    }
+}
+
+#[test]
+fn encoded_mutes_use_the_documented_shape() {
+    assert_eq!(encode(open(MuteScope::All)), "{\"scope\":\"all\"}\n");
+    assert_eq!(
+        encode(timed(MuteScope::Sound, "2026-12-12T14:30:00Z")),
+        "{\"scope\":\"sound\",\"until\":\"2026-12-12T14:30:00Z\"}\n"
+    );
+}
+
+#[test]
+fn a_lapsed_file_restores_as_lapsed() {
+    let text = "{\"scope\":\"all\",\"until\":\"2026-12-12T13:00:00Z\"}";
+    assert_eq!(restore(text, now()), Restored::Lapsed);
+}
+
+#[test]
+fn bad_json_restores_as_unreadable() {
+    for text in [
+        "",
+        "not json",
+        "{\"scope\":\"loud\"}",
+        "{\"until\":\"2026-12-12T14:30:00Z\"}",
+    ] {
+        assert!(
+            matches!(restore(text, now()), Restored::Unreadable(_)),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn unknown_fields_are_ignored() {
+    let text = "{\"scope\":\"sound\",\"by\":\"cli\"}";
+    assert_eq!(restore(text, now()), Restored::Live(open(MuteScope::Sound)));
+}
+
+#[test]
+fn persist_writes_only_a_changed_mute() {
+    let first = open(MuteScope::All);
+    let second = open(MuteScope::Sound);
+    assert_eq!(persist(None, None), Persist::Keep);
+    assert_eq!(persist(Some(first), Some(first)), Persist::Keep);
+    assert_eq!(persist(None, Some(first)), Persist::Write(first));
+    assert_eq!(persist(Some(first), Some(second)), Persist::Write(second));
+}
+
+#[test]
+fn persist_removes_when_the_mute_ends() {
+    assert_eq!(persist(Some(open(MuteScope::All)), None), Persist::Remove);
+}
+
+#[test]
+fn mute_path_uses_the_root_store_for_a_thread() {
+    let root = std::path::Path::new("/repo/.ralph");
+    assert_eq!(mute_path(root), root.join(MUTE_FILE));
+    assert_eq!(mute_path(&root.join("threads/t3")), root.join(MUTE_FILE));
+}
+
+#[test]
+fn summary_says_none_without_a_mute() {
+    assert_eq!(
+        mute_summary(&config(true, true), None, now(), &zone()),
+        "mute: none"
+    );
+}
+
+#[test]
+fn summary_shows_config_off_over_a_runtime_mute() {
+    let mute = Some(open(MuteScope::All));
+    assert_eq!(
+        mute_summary(&config(false, true), mute, now(), &zone()),
+        "mute: sound off [config], notification muted [runtime]"
+    );
+}
+
+#[test]
+fn summary_names_the_runtime_end() {
+    let mute = Some(timed(MuteScope::Sound, "2026-12-12T13:30:00Z"));
+    assert_eq!(
+        mute_summary(&config(true, true), mute, now(), &zone()),
+        "mute: sound muted [runtime until 14:30], notification on [config]"
+    );
+}
+
+#[test]
+fn summary_ignores_a_lapsed_mute() {
+    let mute = Some(timed(MuteScope::All, "2026-12-12T13:00:00Z"));
+    assert_eq!(
+        mute_summary(&config(true, false), mute, now(), &zone()),
+        "mute: sound on [config], notification off [config]"
+    );
+}
