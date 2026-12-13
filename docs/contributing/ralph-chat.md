@@ -925,10 +925,13 @@ their respective families.
 The launch uses `--ask`. Ralph applies `chat.permissions` locally. An explicit flag
 or environment override must be `ask`. It binds the store's `ralph-chat` MCP server
 and imports configured stdio servers. Configured mcptools must use
-`mcptools mcp stdio --code-mode`. The session opens with the system prompt and
-memory, and reopens from memory after a reset. fx must advertise native
-`systemPrompt` support. Without it, the session fails before opening. There is no
-first-turn fallback.
+`mcptools mcp stdio --code-mode`. The session opens with the system prompt. Its
+first turn carries older, middle and tail memory in order before the new message.
+A reset rebuilds this view. fx must
+advertise native `systemPrompt` support or the session fails before opening. Native
+instructions, including configured CLAUDE.md files, must fit within 64 KiB. Ralph
+does not truncate memory or fall back to another instruction location. Each encoded
+ACP JSON line has a separate 8 MiB limit.
 
 fx has no keepalive ping or price, so a dollar cap cannot enforce unknown spend.
 Non-Google cache token semantics remain unverified. Markdown images remain

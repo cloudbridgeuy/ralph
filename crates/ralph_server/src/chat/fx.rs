@@ -7,8 +7,9 @@ use crate::chat::backend::{ChatBackend, ChatLaunch, ChatSession, TurnIo};
 use crate::config::FxChat;
 use crate::subprocess::SubprocessError;
 use agent_client_protocol::schema::v1::McpServerStdio;
-use ralph_core::chat::MCPTOOLS_SERVER;
+use ralph_core::chat::{OpeningMemory, MCPTOOLS_SERVER};
 use ralph_core::chat_backend::{Caps, FX_CHAT};
+use ralph_core::chat_memory::ViewSplit;
 use ralph_core::chat_tools::{chat_tool_policy, ToolPolicy};
 use ralph_core::claude_md::append_claude_md;
 use ralph_core::worker::PermissionMode;
@@ -55,6 +56,10 @@ pub struct FxSlot {
 impl ChatBackend for FxSlot {
     fn capabilities(&self) -> Caps {
         FX_CHAT
+    }
+
+    fn opening_memory<'a>(&self, view: &'a ViewSplit) -> OpeningMemory<'a> {
+        OpeningMemory::FirstTurn(view)
     }
 
     fn spawn(
