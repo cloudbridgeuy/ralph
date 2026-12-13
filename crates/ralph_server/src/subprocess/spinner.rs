@@ -7,7 +7,8 @@ use super::types::{
 use super::{default_sigttou_in, kill_process_group, Invocation};
 use crate::disk_files::DiskFiles;
 use ralph_core::cancel::CancelToken;
-use ralph_core::stream::blocks::StreamCollector;
+use ralph_core::chat_thinking::Thought;
+use ralph_core::stream::blocks::{LiveOutput, StreamCollector};
 use ralph_core::stream::blocks::{OutputBlock, VerboseToolsConfig};
 use ralph_core::stream::{is_main_assistant_line, result_is_error, StreamEvent};
 use ralph_core::turn_event::{TurnEvent, TurnSink, Wait};
@@ -22,6 +23,9 @@ use std::time::{Duration, Instant};
 
 const PRINT_GRACE: Duration = Duration::from_millis(1500);
 const GRACE_POLL: Duration = Duration::from_millis(10);
+
+#[cfg(test)]
+mod thinking_tests;
 
 #[derive(Clone)]
 pub struct SpinnerSubprocessConfig {
@@ -144,6 +148,8 @@ pub enum Display {
 struct Shown {
     sink: Arc<dyn TurnSink>,
     waiting: bool,
+    thinking: bool,
+    thought_gap: bool,
 }
 
 impl Shown {
@@ -163,10 +169,17 @@ impl Shown {
         self.stop();
         self.sink.emit(TurnEvent::Blocks(blocks));
     }
+
+    fn close_thinking(&mut self) {
+        if std::mem::take(&mut self.thinking) {
+            self.sink.emit(TurnEvent::Thinking(Thought::End));
+        }
+    }
 }
 
 impl Drop for Shown {
     fn drop(&mut self) {
+        self.close_thinking();
         self.stop();
     }
 }
@@ -179,6 +192,7 @@ pub struct Pump {
     stderr: String,
     gate: Option<Arc<OutputGate>>,
     request_at: Option<chrono::DateTime<chrono::Utc>>,
+    live_thinking: bool,
 }
 
 impl Pump {
@@ -188,6 +202,8 @@ impl Pump {
             let mut shown = Shown {
                 sink: Arc::clone(&config.sink),
                 waiting: false,
+                thinking: false,
+                thought_gap: false,
             };
             shown.wait(TurnEvent::Busy(Wait::Response));
             shown
@@ -200,6 +216,7 @@ impl Pump {
             stderr: String::new(),
             gate: config.gate.clone(),
             request_at: None,
+            live_thinking: true,
         }
     }
 
@@ -235,12 +252,47 @@ impl Pump {
         self.maybe_resume_subagent(before);
     }
 
+    pub fn thinking(&mut self, thought: Thought) {
+        if let Some(shown) = self.shown.as_mut() {
+            match thought {
+                Thought::Chunk(text) => {
+                    shown.thinking = true;
+                    shown.thought_gap = true;
+                    shown.sink.emit(TurnEvent::Thinking(Thought::Chunk(text)));
+                    self.last_output_time = Instant::now();
+                }
+                Thought::End => shown.close_thinking(),
+            }
+        }
+    }
+
+    pub fn close_thinking(&mut self) {
+        if let Some(shown) = self.shown.as_mut() {
+            shown.close_thinking();
+        }
+    }
+
+    fn line(&mut self, line: &str) {
+        if self.live_thinking && self.shown.is_some() {
+            for output in self.collector.process_live_line(line, &DiskFiles) {
+                match output {
+                    LiveOutput::Blocks(blocks) => self.show(blocks),
+                    LiveOutput::Thinking(thought) => self.thinking(thought),
+                }
+            }
+        } else {
+            let blocks = self.collector.process_line(line, &DiskFiles);
+            self.show(blocks);
+        }
+    }
+
     pub fn flush_prose(&mut self) {
         let blocks = self.collector.flush_streamed(&DiskFiles);
         self.show(blocks);
     }
 
     pub fn finish_events(mut self, exit_code: i32) -> StreamingSubprocessResult {
+        self.close_thinking();
         self.stop_spinner();
         let (flushed, stream_result) = self.collector.finish(&DiskFiles);
         if let (false, Some(shown)) = (flushed.is_empty(), self.shown.as_mut()) {
@@ -280,7 +332,8 @@ impl Pump {
         let pending_tools = self.collector.pending_tool_count();
         let pending_subagents = self.collector.pending_subagent_count();
         if let Some(shown) = self.shown.as_mut() {
-            if !shown.waiting && gap {
+            if (!shown.waiting || shown.thought_gap) && gap {
+                shown.thought_gap = false;
                 shown.wait(TurnEvent::Resume(Wait::after_gap(
                     pending_tools,
                     pending_subagents,
@@ -311,14 +364,14 @@ impl Pump {
                 | ralph_core::worker::ClaudeLine::Cancel(_)) =
                     ralph_core::worker::decode_line(&line)
                 {
+                    self.close_thinking();
                     return Ok(Step::Control(Box::new(control), line));
                 }
                 if is_main_assistant_line(&line) {
                     self.request_at = Some(chrono::Utc::now());
                 }
                 let before = self.collector.pending_subagent_count();
-                let blocks = self.collector.process_line(&line, &DiskFiles);
-                self.show(blocks);
+                self.line(&line);
                 self.maybe_resume_subagent(before);
                 if let Some(is_error) = result_is_error(&line) {
                     return Ok(Step::Result { is_error });
@@ -352,6 +405,7 @@ impl Pump {
         exit_code: i32,
         show_stderr: bool,
     ) -> StreamingSubprocessResult {
+        self.close_thinking();
         self.stop_spinner();
         if let Some(stream) = self.stream.as_mut() {
             for line in readers.line_rx.try_iter() {
@@ -359,11 +413,9 @@ impl Pump {
             }
         }
         for line in readers.take_queued() {
-            let blocks = self.collector.process_line(&line, &DiskFiles);
-            if let (false, Some(shown)) = (blocks.is_empty(), self.shown.as_mut()) {
-                shown.show(blocks);
-            }
+            self.line(&line);
         }
+        self.close_thinking();
         let sink = self.shown.as_ref().map(|shown| shown.sink.as_ref());
         drain_stderr(readers, &mut self.stderr, sink.filter(|_| show_stderr));
         let (flushed, stream_result) = self.collector.finish(&DiskFiles);
@@ -434,6 +486,7 @@ fn run_subprocess_with_spinner(
     };
     let mut readers = Readers::start(&mut child)?;
     let mut pump = Pump::start(config, display);
+    pump.live_thinking = false;
     pump.stream = stream;
     let grace = pump.print_stream().map(|_| PRINT_GRACE);
     let start = Instant::now();
