@@ -127,14 +127,23 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
     let (store_dir, settings) = (options.store_dir, options.settings);
     std::fs::create_dir_all(store_dir.join(ATTACHMENTS_DIR))?;
     let config = &settings.loaded.config;
-    let chat_config = &config.chat;
-    let mut wiring = Wiring::open(&WiringConfig {
+    let wiring = Wiring::open(&WiringConfig {
         store_dir,
         exe: &settings.exe,
         config,
         cli_skills: options.skills,
         home: dirs::home_dir().as_deref(),
     })?;
+    assemble_with_wiring(options, wiring)
+}
+
+fn assemble_with_wiring(
+    options: AssembleOptions,
+    mut wiring: Wiring,
+) -> Result<Assembled, Box<dyn std::error::Error>> {
+    let (store_dir, settings) = (options.store_dir, options.settings);
+    let config = &settings.loaded.config;
+    let chat_config = &config.chat;
     let isolation = Isolation::for_chat(
         chat_config,
         &settings.cwd,
@@ -329,6 +338,359 @@ mod fx_replays {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
+    #[derive(Clone, Copy)]
+    enum Case {
+        Legacy(usize),
+        Static(usize),
+        Switches,
+    }
+
+    const CASES: [Case; 8] = [
+        Case::Legacy(65_535),
+        Case::Legacy(65_536),
+        Case::Legacy(65_537),
+        Case::Legacy(90_000),
+        Case::Static(65_535),
+        Case::Static(65_536),
+        Case::Static(65_537),
+        Case::Switches,
+    ];
+
+    #[test]
+    fn fx_replays_long_history() {
+        let test = std::thread::current().name().unwrap().to_string();
+        if let Ok(index) = std::env::var("RALPH_LONG_CASE") {
+            long_replay_child(CASES[index.parse::<usize>().unwrap()]);
+            return;
+        }
+        for index in 0..CASES.len() {
+            let dir = tempfile::Builder::new()
+                .prefix("rf-")
+                .tempdir_in("/tmp")
+                .unwrap();
+            let root = dir.path();
+            for name in ["bin", "home", "config", "store", "run"] {
+                std::fs::create_dir(root.join(name)).unwrap();
+            }
+            std::fs::create_dir(root.join("store").join(ralph_core::worker::ATTACHMENTS_DIR))
+                .unwrap();
+            std::fs::set_permissions(root.join("run"), std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+            let fx = root.join("bin/fx");
+            std::fs::write(&fx, FX_REPLAY).unwrap();
+            std::fs::set_permissions(&fx, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &test, "--nocapture"])
+                .env_clear()
+                .env("RALPH_LONG_CASE", index.to_string())
+                .env("HOME", root.join("home"))
+                .env("RALPH_CONFIG_DIR", root.join("config"))
+                .env(
+                    "PATH",
+                    format!("{}:/usr/bin:/bin", root.join("bin").display()),
+                )
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "case {index}:\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    fn seed_history(root: &std::path::Path) {
+        use ralph_core::chat_memory::{encode_entry, NewEntry, Role};
+        let log: String = (0..256)
+            .map(|i| {
+                encode_entry(&NewEntry {
+                    role: Role::User,
+                    at: "2026-01-01T00:00:00Z".into(),
+                    text: format!("entry {i}"),
+                })
+                .unwrap()
+            })
+            .collect();
+        std::fs::write(root.join("store/log.jsonl"), log).unwrap();
+    }
+
+    fn write_tree(root: &std::path::Path, padding: usize) {
+        use ralph_core::chat::VIEW_LINES;
+        use ralph_core::chat_memory::{cover, encode_record, Node};
+        let selected = *cover(256, VIEW_LINES)
+            .iter()
+            .find(|node| node.hi - node.lo > 1)
+            .unwrap();
+        let mut records = String::new();
+        for size in [2, 4, 8, 16, 32, 64, 128, 256] {
+            for lo in (0..256).step_by(size) {
+                let node = Node::new(lo, lo + size).unwrap();
+                let summary = if node == selected {
+                    format!("MEMORY-😀{}", "x".repeat(padding))
+                } else {
+                    format!("summary {lo}-{size}")
+                };
+                records.push_str(&encode_record(node, &summary).unwrap());
+            }
+        }
+        std::fs::write(root.join("store/tree.jsonl"), records).unwrap();
+    }
+
+    fn long_replay_child(case: Case) {
+        use super::*;
+        use ralph_core::cancel::CancelToken;
+        use ralph_core::chat::{OpeningMemory, VIEW_LINES};
+        use ralph_core::chat_memory::{split_view, Trigger};
+        use ralph_core::claude_md::append_claude_md;
+        use ralph_core::turn_event::TurnEvent;
+        use ralph_server::chat::skills::write_mcp_config;
+        use ralph_server::chat::socket::serve::ChatSocket;
+        use ralph_server::chat::turn::TurnOutcome;
+        use serde_json::Value;
+
+        #[derive(Default)]
+        struct Sink(Mutex<Vec<TurnEvent>>);
+        impl TurnSink for Sink {
+            fn emit(&self, event: TurnEvent) {
+                self.0.lock().unwrap().push(event);
+            }
+        }
+        let root = std::env::current_dir().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("bin/fx")).unwrap(),
+            FX_REPLAY
+        );
+        assert_eq!(
+            std::fs::canonicalize(std::env::var_os("HOME").unwrap()).unwrap(),
+            root.join("home")
+        );
+        assert_eq!(
+            std::fs::canonicalize(std::env::var_os("RALPH_CONFIG_DIR").unwrap()).unwrap(),
+            root.join("config")
+        );
+        let switches = matches!(case, Case::Switches);
+        std::fs::write(root.join("config/config.toml"), format!("[workers]\nshell = 'none'\n[chat]\nharness = 'fx'\nrecent_history_tokens = 0\nuser_claude_md = {}\nproject_claude_md = {}\n", !switches, !switches)).unwrap();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        std::fs::create_dir(root.join("home/.claude")).unwrap();
+        std::fs::write(root.join("home/.claude/CLAUDE.md"), "USER-RULE").unwrap();
+        std::fs::write(root.join("CLAUDE.md"), "PROJECT-RULE\n@import.md").unwrap();
+        std::fs::write(root.join("import.md"), "IMPORT-RULE😀").unwrap();
+        let settings = load_settings(&root.join("store"), None, Some(0)).unwrap();
+        let custom = CustomPrompt {
+            behaviour: Some("CUSTOM-RULE".into()),
+            ..Default::default()
+        };
+        let images = ReplyImages::Off;
+        let caps = settings.loaded.config.chat.capabilities.into();
+        seed_history(&root);
+        write_tree(&root, 0);
+        let store = Store::new(root.join("store"));
+        let (entries, tree) = store.load().unwrap();
+        let split = split_view(&entries, &tree, VIEW_LINES, 0);
+        assert_eq!(entries.len(), 256);
+        assert!(split.older.iter().any(|line| line.contains("MEMORY-😀")));
+        let claude = acp_claude_md(&settings.loaded.config, &root);
+        if let Case::Legacy(target) = case {
+            let base = append_claude_md(
+                &ralph_core::chat::turn_system_prompt(&custom, images, &caps, &split.older),
+                &claude,
+            )
+            .len();
+            write_tree(&root, target.checked_sub(base).unwrap());
+        }
+        if let Case::Static(target) = case {
+            let base = append_claude_md(
+                OpeningMemory::FirstTurn(&split)
+                    .render(&custom, images, &caps)
+                    .system
+                    .as_str(),
+                &claude,
+            )
+            .len();
+            let pad = target.checked_sub(base).unwrap();
+            std::fs::write(
+                root.join("import.md"),
+                format!("IMPORT-RULE😀{}", "x".repeat(pad)),
+            )
+            .unwrap();
+        }
+        let (entries, tree) = store.load().unwrap();
+        let split = split_view(&entries, &tree, VIEW_LINES, 0);
+        let claude = acp_claude_md(&settings.loaded.config, &root);
+        let parts = OpeningMemory::FirstTurn(&split).render(&custom, images, &caps);
+        let expected_system = append_claude_md(parts.system.as_str(), &claude);
+        if let Case::Legacy(target) = case {
+            assert_eq!(
+                append_claude_md(
+                    &ralph_core::chat::turn_system_prompt(&custom, images, &caps, &split.older),
+                    &claude
+                )
+                .len(),
+                target
+            );
+        }
+        if let Case::Static(target) = case {
+            assert_eq!(expected_system.len(), target);
+        }
+        if switches {
+            assert!(claude.is_empty());
+        } else {
+            assert!(claude.find("USER-RULE").unwrap() < claude.find("PROJECT-RULE").unwrap());
+            assert!(claude.find("PROJECT-RULE").unwrap() < claude.find("IMPORT-RULE😀").unwrap());
+        }
+        let expected_history = std::iter::once("Older chat, compressed, oldest first:".to_string())
+            .chain(
+                split
+                    .older
+                    .iter()
+                    .map(|line| ralph_core::sanitize::strip_controls(line).into_owned()),
+            )
+            .chain(split.middle.iter().cloned())
+            .chain(split.tail.iter().cloned())
+            .collect::<Vec<_>>();
+        assert_eq!(parts.history.as_slice(), expected_history);
+        let expected_first = format!("{}\n\nNew message:\nfirst", expected_history.join("\n"));
+        let socket = ChatSocket::bind(&root.join("store"), &root.join("run")).unwrap();
+        let guard = SocketGuard(socket.files().clone());
+        let imported = ralph_core::chat::select_servers(&serde_json::json!({}), &[]);
+        let mcp = write_mcp_config(
+            &root.join("store"),
+            socket.files_dir(),
+            socket.path(),
+            &settings.exe,
+            &imported,
+        )
+        .unwrap();
+        let wiring = Wiring {
+            socket,
+            guard,
+            mcp_args: mcp.args,
+            runtime_files: mcp.files,
+            system_prompt_file: root.join("unused"),
+            skill_dirs: vec![],
+            skills: vec![],
+            plugin_args: vec![],
+        };
+        let sink = Arc::new(Sink::default());
+        let cancel = CancelToken::default();
+        let on_blocked = cancel.clone();
+        let gate = OutputGate::pushing(
+            Default::default(),
+            Arc::new(move |content| {
+                assert!(content.tool.contains("mcptools"));
+                on_blocked.cancel();
+                true
+            }),
+        );
+        let mut assembled = assemble_with_wiring(
+            AssembleOptions {
+                store_dir: &root.join("store"),
+                store_root: root.join("store"),
+                settings: &settings,
+                fork: None,
+                model_args: vec![],
+                skills: &[],
+                worktree_dir: None,
+                custom_prompt: custom.clone(),
+                output: TurnOutput {
+                    gate: Arc::new(gate),
+                    sink: sink.clone(),
+                    reply_images: images,
+                    show_tools: false,
+                },
+                events: Arc::new(|_| {}),
+            },
+            wiring,
+        )
+        .unwrap();
+        assembled.session.turn.exe = None;
+        let turn = &assembled.session.turn;
+        let run = |message: &str| {
+            turn.run(Trigger::User, &[message.into()], message, &cancel)
+                .unwrap()
+        };
+        let outcome = run("first");
+        if matches!(case, Case::Static(65_537)) {
+            assert_eq!(outcome, TurnOutcome::Unanswered);
+            assert!(!root.join("argv").exists());
+            assert!(sink.0.lock().unwrap().iter().any(|event| matches!(event, TurnEvent::Warning(message) if message.contains("65537 bytes") && message.contains("65,536 bytes"))));
+            return;
+        }
+        assert_eq!(outcome, TurnOutcome::Replied);
+        assert_eq!(run("second"), TurnOutcome::Replied);
+        turn.session.lock().unwrap().take();
+        let (entries, tree) = store.load().unwrap();
+        let reopened = split_view(&entries, &tree, VIEW_LINES, 0);
+        let history = OpeningMemory::FirstTurn(&reopened)
+            .render(&custom, images, &caps)
+            .history;
+        let expected_reopen = format!("{}\n\nNew message:\nthird", history.as_slice().join("\n"));
+        assert_eq!(run("third"), TurnOutcome::Replied);
+        if matches!(case, Case::Legacy(90_000)) {
+            assert_eq!(run("CANCEL-GRACEFUL"), TurnOutcome::Unanswered);
+        }
+        let wire: Vec<Value> = std::fs::read_to_string(root.join("wire"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let opening = wire
+            .iter()
+            .find(|msg| msg["method"] == "session/new")
+            .unwrap();
+        assert_eq!(
+            opening["params"]["systemPrompt"][0]["text"],
+            expected_system
+        );
+        assert_eq!(opening["params"]["_meta"]["fx"]["profileMcpServers"], true);
+        assert_eq!(opening["params"]["mcpServers"][0]["name"], "ralph-chat");
+        assert_eq!(
+            wire.iter()
+                .filter(|msg| msg["method"] == "session/new")
+                .count(),
+            2
+        );
+        assert!(wire
+            .iter()
+            .any(|msg| msg["id"] == 91 && msg["result"]["outcome"]["optionId"] == "allow_once"));
+        if matches!(case, Case::Legacy(90_000)) {
+            assert!(wire.iter().any(|msg| msg["method"] == "session/cancel"));
+            assert!(wire.iter().any(
+                |msg| msg["id"] == 90 && msg["result"]["outcome"]["optionId"] == "reject_once"
+            ));
+        }
+        let (saved, _) = store.load().unwrap();
+        assert_eq!(
+            saved
+                .iter()
+                .filter(|entry| entry.text == "REPLAY-ANSWER")
+                .count(),
+            3
+        );
+        let ledger = std::fs::read_to_string(root.join("config/usage.jsonl")).unwrap();
+        let rows: Vec<Value> = ledger
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 3);
+        for row in rows {
+            assert_eq!(row["input_tokens"], 2129);
+            assert_eq!(row["cache_read_input_tokens"], 4913);
+            assert_eq!(row["output_tokens"], 52);
+            assert_eq!(row["reasoning_tokens"], 33);
+            assert_eq!(row["model"], "actual-replay-model");
+        }
+        let prompts: Vec<_> = wire
+            .iter()
+            .filter(|msg| msg["method"] == "session/prompt")
+            .collect();
+        assert_eq!(prompts[0]["params"]["prompt"][0]["text"], expected_first);
+        assert_eq!(prompts[1]["params"]["prompt"][0]["text"], "second");
+        assert_eq!(prompts[2]["params"]["prompt"][0]["text"], expected_reopen);
+    }
+
     #[test]
     fn fx_chat_cli_replays_custom_model() {
         replay("chat");
@@ -427,6 +789,10 @@ for line in sys.stdin:
     if method == 'initialize':
         result = {'protocolVersion': 1, 'agentCapabilities': {'sessionCapabilities': {'systemPrompt': {}}}}
     elif method == 'session/new':
+        size = len('\n\n'.join(block['text'] for block in msg['params']['systemPrompt']).encode('utf-8'))
+        if size > 65536:
+            send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32602,'message':f'systemPrompt exceeds the 64 KiB limit: {size} bytes'}})
+            continue
         result = {'sessionId': 'replay', 'configOptions':[{'id':'model','currentValue':'actual-replay-model'}]}
     elif method == 'session/prompt':
         text = msg['params']['prompt'][0]['text']
