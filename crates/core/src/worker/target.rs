@@ -109,12 +109,23 @@ pub fn resolve_target(request: &TargetRequest, facts: &TargetFacts) -> Result<Sp
             repo: repo_top(repo, facts)?,
         }),
         (Some(repo), Some(lane)) => lane_target(repo_top(repo, facts)?, lane, facts),
-        (None, Some(lane)) => match (Path::new(lane).is_absolute(), facts.repo_top.as_deref()) {
-            (true, Some(top)) => lane_target(inside_cwd(top, facts)?, lane, facts),
-            _ => Err(format!(
-                "lane {lane} needs repo=<path> unless it is the absolute path of a worktree."
-            )),
-        },
+        (None, Some(lane)) => lane_without_repo(lane, facts),
+    }
+}
+
+fn lane_without_repo(lane: &str, facts: &TargetFacts) -> Result<SpawnTarget, String> {
+    let by_path = Path::new(lane).is_absolute();
+    if let Some(cwd_repo) = facts.cwd_repo_top.as_deref() {
+        let cwd_owns_entries = facts.entries.iter().any(|entry| entry.path == cwd_repo);
+        if !by_path || cwd_owns_entries || facts.repo_top.is_none() {
+            return lane_target(cwd_repo.to_path_buf(), lane, facts);
+        }
+    }
+    match (by_path, facts.repo_top.as_deref()) {
+        (true, Some(top)) => lane_target(inside_cwd(top, facts)?, lane, facts),
+        _ => Err(format!(
+            "lane {lane} needs repo=<path> unless it is the absolute path of a worktree."
+        )),
     }
 }
 
@@ -314,9 +325,64 @@ mod tests {
 
     #[test]
     fn lane_name_without_repo_needs_repo() {
-        let error =
-            resolve_target(&request(None, Some("feat")), &facts("/p", Some("/p/r"))).unwrap_err();
+        let mut facts = facts("/p", Some("/p/r"));
+        facts.cwd_repo_top = None;
+        let error = resolve_target(&request(None, Some("feat")), &facts).unwrap_err();
         assert!(error.contains("repo"), "{error}");
+    }
+
+    #[test]
+    fn lane_by_branch_uses_cwd_repo_when_repo_omitted() {
+        assert_eq!(
+            resolve_target(&request(None, Some("feat")), &facts("/p/r", None)),
+            Ok(SpawnTarget::Lane {
+                repo: PathBuf::from("/p/r"),
+                worktree: PathBuf::from("/p/r/.worktrees/feat"),
+                branch: Some("feat".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn lane_by_absolute_path_in_external_worktree_dir_uses_cwd_repo() {
+        let mut facts = facts("/p/r", Some("/p/wt/feat"));
+        facts.entries = parse_worktree_entries(
+            "worktree /p/r\nHEAD abc\nbranch refs/heads/main\n\nworktree /p/wt/feat\nHEAD def\nbranch refs/heads/feat\n",
+        );
+        assert_eq!(
+            resolve_target(&request(None, Some("/p/wt/feat")), &facts),
+            Ok(SpawnTarget::Lane {
+                repo: PathBuf::from("/p/r"),
+                worktree: PathBuf::from("/p/wt/feat"),
+                branch: Some("feat".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn lane_by_absolute_path_in_cwd_repo_records_cwd_repo() {
+        assert_eq!(
+            resolve_target(
+                &request(None, Some("/p/r/.worktrees/feat")),
+                &facts("/p/r", Some("/p/r/.worktrees/feat"))
+            ),
+            Ok(SpawnTarget::Lane {
+                repo: PathBuf::from("/p/r"),
+                worktree: PathBuf::from("/p/r/.worktrees/feat"),
+                branch: Some("feat".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn lane_by_absolute_path_in_unrelated_repo_outside_cwd_is_refused() {
+        let mut facts = facts("/p/r", Some("/other/r/.worktrees/x"));
+        facts.entries = parse_worktree_entries(
+            "worktree /other/r\nHEAD abc\nbranch refs/heads/main\n\nworktree /other/r/.worktrees/x\nHEAD def\nbranch refs/heads/x\n",
+        );
+        let error =
+            resolve_target(&request(None, Some("/other/r/.worktrees/x")), &facts).unwrap_err();
+        assert!(error.contains("outside the chat cwd"), "{error}");
     }
 
     #[test]

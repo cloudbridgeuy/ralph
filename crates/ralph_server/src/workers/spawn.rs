@@ -102,7 +102,7 @@ impl Workers {
             .and_then(|(_, branch)| branch)
             .map_or_else(|| branch_name(id), str::to_string);
         let created_worktree = !worktree.join(".git").exists();
-        let created_branch = !branch_exists(&repo, &branch)?;
+        let created_branch = target.lane().is_none() && !branch_exists(&repo, &branch)?;
         let (via, base_warning) = ensure_worktree(&repo, &worktree, &branch, scheduled, &config)?;
         let branch_ref = format!("refs/heads/{branch}");
         let tip = git_value(&repo, &["rev-parse", "--verify", "--quiet", &branch_ref])
