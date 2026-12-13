@@ -22,7 +22,7 @@ mod test_helpers;
 
 pub use block_builders::input_str;
 pub use call_tool::{CallToolInvocation, CallToolPermissions, CallToolResult, CatalogToolName};
-pub use chat_tools::{chat_call, chat_op, ChatCall, ChatOp, ChatReply};
+pub use chat_tools::{chat_call, chat_op, chat_reply, ChatCall, ChatOp, ChatReply, StageNumber};
 pub use collector::StreamCollector;
 pub use diff::edit_diff;
 pub use files::Files;

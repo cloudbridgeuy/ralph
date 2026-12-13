@@ -180,3 +180,67 @@ fn similar_names_and_other_servers_stay_generic() {
         assert!(shown.contains(name), "{shown:?}");
     }
 }
+
+#[test]
+fn reversed_replies_keep_their_operations() {
+    let calls = json!({"type":"assistant","message":{"content":[
+        {"type":"tool_use","id":"workers","name":"mcp__ralph-chat__workers","input":{}},
+        {"type":"tool_use","id":"stage","name":"mcp__ralph-chat__stage_add","input":{"kind":"owed","text":"Check"}}
+    ]}});
+    let shown = show(&[
+        calls,
+        result("stage", json!("s4 added"), false),
+        result("workers", json!("no workers"), false),
+    ]);
+    assert!(shown.contains("OK Stage s4 added"), "{shown:?}");
+    assert!(shown.contains("OK No workers"), "{shown:?}");
+}
+
+#[test]
+fn canonical_stage_number_is_required() {
+    let shown = show(&[
+        call("stage_add"),
+        result("call1", json!("s42 added"), false),
+    ]);
+    assert!(shown.contains("OK Stage s42 added"), "{shown:?}");
+    for text in [
+        "s0 added",
+        "s01 added",
+        "s+1 added",
+        "s1 added ",
+        "s184467440737095516160 added",
+    ] {
+        let shown = show(&[call("stage_add"), result("call1", json!(text), false)]);
+        assert!(
+            shown.contains("OK Stage add") && shown.contains(text),
+            "{shown:?}"
+        );
+        assert!(!shown.contains("OK Stage s"), "{shown:?}");
+    }
+}
+
+#[test]
+fn errors_never_claim_added_or_empty_roster() {
+    for (tool, text, label) in [
+        ("stage_add", "s4 added", "ERR Stage add"),
+        ("workers", "no workers", "ERR Workers"),
+    ] {
+        let shown = show(&[call(tool), result("call1", json!(text), true)]);
+        assert!(shown.contains(label) && shown.contains(text), "{shown:?}");
+        assert!(
+            !shown.contains("OK Stage s4") && !shown.contains("OK No workers"),
+            "{shown:?}"
+        );
+    }
+}
+
+#[test]
+fn malformed_roster_stays_detail() {
+    let text = "A claude idle worker/A -\nB unknown idle worker/B ?";
+    let shown = show(&[call("workers"), result("call1", json!(text), false)]);
+    assert!(
+        shown.contains("OK Workers") && shown.contains("B unknown"),
+        "{shown:?}"
+    );
+    assert!(!shown.contains("OK 2 workers"), "{shown:?}");
+}

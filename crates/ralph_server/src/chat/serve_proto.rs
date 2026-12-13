@@ -447,6 +447,7 @@ fn result_text(variant: &mut ToolResultVariant) -> (Vec<&mut String>, Option<&mu
         ToolResultVariant::ChatTool {
             reply: ralph_core::stream::blocks::ChatReply::Detail { content, .. },
         } => (content.iter_mut().collect(), None),
+        ToolResultVariant::ChatTool { .. } => (Vec::new(), None),
         ToolResultVariant::Worker { reply } => (reply.content.iter_mut().collect(), None),
         ToolResultVariant::CallTool(result) => (
             result.content.iter_mut().collect(),
