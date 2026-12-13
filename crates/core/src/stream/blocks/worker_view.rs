@@ -57,13 +57,13 @@ impl fmt::Display for TicketKey {
     }
 }
 
-fn parse_id(raw: &str) -> Option<WorkerId> {
+pub(super) fn parse_id(raw: &str) -> Option<WorkerId> {
     (raw.len() <= 256)
         .then(|| WorkerId::parse(raw).ok())
         .flatten()
 }
 
-fn bounded_id<'de, D: Deserializer<'de>>(d: D) -> Result<WorkerId, D::Error> {
+pub(super) fn bounded_id<'de, D: Deserializer<'de>>(d: D) -> Result<WorkerId, D::Error> {
     let raw = String::deserialize(d)?;
     parse_id(&raw).ok_or_else(|| serde::de::Error::custom("invalid worker id"))
 }
