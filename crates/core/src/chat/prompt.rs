@@ -1,9 +1,11 @@
 use crate::chat_capabilities::ChatCapabilities;
+use crate::chat_memory::ViewSplit;
+use crate::sanitize::strip_controls;
 
-const PROMPT_HEAD: &str = "\
-You are in a long-running chat with one person. The chat so far is compressed, oldest first. The older lines are at the end of this system prompt. The most recent lines start the message you receive, then the new message.
+const PROMPT_HEAD_START: &str =
+    "You are in a long-running chat with one person. The chat so far is compressed, oldest first. ";
 
-Lines that start with #<id> are summaries of older parts of the chat. The zoom tool opens one into its two halves. The recall tool searches the full chat by regex, newest first. The search tool ranks messages for words, \"quoted phrases\", and identifiers like GUZ-709, and can filter by role and date. The read tool pages through a range of ids in order, as original text or leaf summaries. A line `--- YYYY-MM-DD` starts the messages of that UTC day; read, zoom and search show each message's full time.
+const PROMPT_HEAD_END: &str = "\n\nLines that start with #<id> are summaries of older parts of the chat. The zoom tool opens one into its two halves. The recall tool searches the full chat by regex, newest first. The search tool ranks messages for words, \"quoted phrases\", and identifiers like GUZ-709, and can filter by role and date. The read tool pages through a range of ids in order, as original text or leaf summaries. A line `--- YYYY-MM-DD` starts the messages of that UTC day; read, zoom and search show each message's full time.
 
 Before you guess or ask the person for a fact, use zoom, recall, and search until the facts are whole.
 
@@ -108,9 +110,17 @@ fn waiting_paragraph(caps: &ChatCapabilities) -> Option<String> {
     Some(parts.join(" "))
 }
 
+const SPLIT_LOCATION: &str = "The older lines are at the end of this system prompt. The most recent lines start the message you receive, then the new message.";
+const FIRST_TURN_LOCATION: &str = "The chat history precedes the new message you receive.";
+
 pub(super) fn prompt_head(caps: &ChatCapabilities) -> String {
+    prompt_head_with_location(caps, SPLIT_LOCATION)
+}
+
+fn prompt_head_with_location(caps: &ChatCapabilities, location: &str) -> String {
+    let head = format!("{PROMPT_HEAD_START}{location}{PROMPT_HEAD_END}");
     let waiting = waiting_paragraph(caps);
-    let mut parts: Vec<&str> = vec![PROMPT_HEAD];
+    let mut parts: Vec<&str> = vec![&head];
     if caps.workers {
         parts.push(PROMPT_WORKERS);
     }
@@ -130,13 +140,94 @@ pub(super) fn prompt_head(caps: &ChatCapabilities) -> String {
     parts.join("\n\n")
 }
 
+pub enum OpeningMemory<'a> {
+    Split(&'a ViewSplit),
+    FirstTurn(&'a ViewSplit),
+}
+
+pub struct ChatSystem(Box<str>);
+
+impl ChatSystem {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub struct OpeningHistory(Vec<String>);
+
+impl OpeningHistory {
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+}
+
+pub struct OpeningParts {
+    pub system: ChatSystem,
+    pub history: OpeningHistory,
+}
+
+impl OpeningMemory<'_> {
+    pub fn render(
+        self,
+        custom: &CustomPrompt,
+        images: ReplyImages,
+        caps: &ChatCapabilities,
+    ) -> OpeningParts {
+        let (system, history) = match self {
+            Self::Split(view) => (
+                turn_system_prompt(custom, images, caps, &view.older),
+                [view.middle.as_slice(), view.tail.as_slice()].concat(),
+            ),
+            Self::FirstTurn(view) => {
+                let system = system_prompt(custom, images, caps, SystemHistory::FirstTurn);
+                let mut history = Vec::new();
+                if !view.older.is_empty() {
+                    history.push("Older chat, compressed, oldest first:".to_string());
+                    history.extend(
+                        view.older
+                            .iter()
+                            .map(|line| strip_controls(line).into_owned()),
+                    );
+                }
+                history.extend(view.middle.iter().cloned());
+                history.extend(view.tail.iter().cloned());
+                (system, history)
+            }
+        };
+        OpeningParts {
+            system: ChatSystem(system.into_boxed_str()),
+            history: OpeningHistory(history),
+        }
+    }
+}
+
 pub fn turn_system_prompt(
     custom: &CustomPrompt,
     images: ReplyImages,
     caps: &ChatCapabilities,
     older: &[String],
 ) -> String {
-    let head = prompt_head(caps);
+    system_prompt(custom, images, caps, SystemHistory::Split(older))
+}
+
+enum SystemHistory<'a> {
+    Split(&'a [String]),
+    FirstTurn,
+}
+
+fn system_prompt(
+    custom: &CustomPrompt,
+    images: ReplyImages,
+    caps: &ChatCapabilities,
+    history: SystemHistory<'_>,
+) -> String {
+    let (head, older) = match history {
+        SystemHistory::Split(older) => (prompt_head(caps), older),
+        SystemHistory::FirstTurn => (
+            prompt_head_with_location(caps, FIRST_TURN_LOCATION),
+            &[][..],
+        ),
+    };
     let images = if caps.images {
         images_paragraph(images)
     } else {
@@ -187,6 +278,78 @@ mod tests {
 
     const DEFAULT_FIXTURE: &str = include_str!("../chat_default_prompt.txt");
     const TEXT_FIXTURE: &str = include_str!("../chat_default_prompt_text.txt");
+
+    #[test]
+    fn opening_memory_preserves_every_line() {
+        let custom = CustomPrompt {
+            behaviour: Some("Custom rule".into()),
+            appends: vec!["Append rule".into()],
+            pill_rule: None,
+        };
+        let caps = ChatCapabilities::default();
+        for view in [
+            ViewSplit::default(),
+            ViewSplit {
+                older: vec![
+                    "--- 2026-01-01".into(),
+                    "duplicate\u{1}line".into(),
+                    "duplicate\u{1}line".into(),
+                ],
+                middle: vec!["middle".into()],
+                tail: vec!["tail".into()],
+            },
+            ViewSplit {
+                older: vec![
+                    "main header".into(),
+                    "main line".into(),
+                    "thread header".into(),
+                    "thread line".into(),
+                ],
+                middle: vec![],
+                tail: vec!["thread tail".into()],
+            },
+        ] {
+            let split = OpeningMemory::Split(&view).render(&custom, ReplyImages::Inline, &caps);
+            assert_eq!(
+                split.system.as_str(),
+                turn_system_prompt(&custom, ReplyImages::Inline, &caps, &view.older)
+            );
+            assert_eq!(
+                split.history.as_slice(),
+                [view.middle.as_slice(), view.tail.as_slice()].concat()
+            );
+            let first = OpeningMemory::FirstTurn(&view).render(&custom, ReplyImages::Inline, &caps);
+            let mut expected = Vec::new();
+            if !view.older.is_empty() {
+                expected.push("Older chat, compressed, oldest first:".to_string());
+                expected.extend(
+                    view.older
+                        .iter()
+                        .map(|line| crate::sanitize::strip_controls(line).into_owned()),
+                );
+            }
+            expected.extend(view.middle.iter().cloned());
+            expected.extend(view.tail.iter().cloned());
+            assert_eq!(first.history.as_slice(), expected);
+            assert_eq!(
+                first.system.as_str(),
+                turn_system_prompt(&custom, ReplyImages::Inline, &caps, &[]).replacen(
+                    SPLIT_LOCATION,
+                    FIRST_TURN_LOCATION,
+                    1
+                )
+            );
+            assert!(first.system.as_str().contains("Custom rule"));
+            assert!(first.system.as_str().contains("Append rule"));
+            assert_eq!(
+                turn_prompt(first.history.as_slice(), "Stage:\nready", "new message"),
+                format!(
+                    "{}\n\nStage:\nready\n\nNew message:\nnew message",
+                    expected.join("\n")
+                )
+            );
+        }
+    }
 
     #[test]
     fn stage_enabled_includes_stage_guidance() {

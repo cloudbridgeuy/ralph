@@ -429,7 +429,10 @@ gates elevated mcptools `execute` and `call_tool` calls. An explicit
 `yolo`. Ralph imports configured stdio MCP servers and adds the store-bound chat
 server. Configured mcptools must use `mcptools mcp stdio --code-mode`. Chat memory
 and serve use the same backend. fx must advertise native `systemPrompt` support.
-Without it, the session fails before opening. There is no first-turn fallback.
+Without it, the session fails before opening. Native instructions, including
+configured CLAUDE.md files, must fit within 64 KiB. Memory enters the first turn
+before the new message. Ralph does not truncate it or fall back to another
+instruction location. Each encoded ACP JSON line has a separate 8 MiB limit.
 
 fx sends no keepalive ping and reports no price, so a dollar cap cannot enforce
 unknown spend. Cache token semantics for non-Google providers are unverified. Text

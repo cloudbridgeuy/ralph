@@ -5,8 +5,9 @@ use crate::subprocess::{
     SubprocessError,
 };
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat::{build_agents_args, build_attachments_args};
+use ralph_core::chat::{build_agents_args, build_attachments_args, OpeningMemory};
 use ralph_core::chat_backend::{Caps, CLAUDE};
+use ralph_core::chat_memory::ViewSplit;
 use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::VerboseToolsConfig;
 use ralph_core::turn_event::TurnSink;
@@ -71,6 +72,9 @@ pub struct TurnIo {
 
 pub trait ChatBackend: Send + Sync {
     fn capabilities(&self) -> Caps;
+    fn opening_memory<'a>(&self, view: &'a ViewSplit) -> OpeningMemory<'a> {
+        OpeningMemory::Split(view)
+    }
     fn spawn(
         &self,
         launch: &ChatLaunch,

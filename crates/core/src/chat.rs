@@ -5,7 +5,10 @@ use crate::chat_process::ResetReason;
 use crate::chat_tools::{chat_tool_policy, mcptools_ask_rules, ToolRule};
 use crate::stream::{IterationCosts, TerminalReason};
 use crate::worker::ATTACHMENTS_DIR;
-pub use prompt::{prompt_text, turn_prompt, turn_system_prompt, CustomPrompt, ReplyImages};
+pub use prompt::{
+    prompt_text, turn_prompt, turn_system_prompt, ChatSystem, CustomPrompt, OpeningHistory,
+    OpeningMemory, OpeningParts, ReplyImages,
+};
 use serde_json::{json, Map, Value};
 use std::ffi::OsString;
 use std::path::Path;

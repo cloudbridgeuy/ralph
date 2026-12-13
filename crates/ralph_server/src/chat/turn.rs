@@ -17,8 +17,8 @@ use crate::workers::usage_store;
 use chrono::{DateTime, Utc};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat::{
-    build_nap_args, build_tag_args, hit_blocking_limit, reset_reason, turn_prompt,
-    turn_system_prompt, CustomPrompt, ReplyImages, ResetLimits, VIEW_LINES,
+    build_nap_args, build_tag_args, hit_blocking_limit, reset_reason, turn_prompt, ChatSystem,
+    CustomPrompt, ReplyImages, ResetLimits, VIEW_LINES,
 };
 use ralph_core::chat_capabilities::ChatCapabilities;
 use ralph_core::chat_cut_off::{CutTurn, Leftover};
@@ -225,7 +225,7 @@ struct TurnRequest<'a> {
 }
 
 struct Launch {
-    system: String,
+    system: ChatSystem,
     split: ViewSplit,
     first_prompt: String,
     reset: Option<ResetReason>,
@@ -727,7 +727,7 @@ impl Turn {
         let live = self.backend.spawn(
             &ChatLaunch {
                 store_dir: &self.store_dir,
-                system: &spawned.system,
+                system: spawned.system.as_str(),
             },
             &io,
         )?;
@@ -759,17 +759,13 @@ impl Turn {
             Some(fork) => fork_view(fork, split)?,
             None => split,
         };
-        let first_prompt = turn_prompt(
-            &[split.middle.as_slice(), split.tail.as_slice()].concat(),
-            input.stage,
-            input.sent,
-        );
-        let system = turn_system_prompt(
+        let opening = self.backend.opening_memory(&split).render(
             &self.custom_prompt,
             self.reply_images,
             &self.capabilities,
-            &split.older,
         );
+        let first_prompt = turn_prompt(opening.history.as_slice(), input.stage, input.sent);
+        let system = opening.system;
         Ok(Launch {
             system,
             split,
