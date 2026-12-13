@@ -32,6 +32,7 @@ pub mod chat_input;
 pub mod chat_keepalive;
 pub mod chat_local;
 pub mod chat_memory;
+pub mod chat_mute;
 pub mod chat_name;
 pub mod chat_nudge;
 pub mod chat_path;
