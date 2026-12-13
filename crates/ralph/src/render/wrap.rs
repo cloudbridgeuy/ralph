@@ -45,7 +45,16 @@ fn pieces(lines: Vec<FmtLine<'_>>) -> Vec<Piece<'_>> {
 }
 
 pub fn render_prose(skin: &MadSkin, src: &str, width: usize) -> String {
-    let lines = pieces(skin.text(src, None).lines)
+    render_linked_prose(skin, src, width, &[])
+}
+
+pub(super) fn render_linked_prose(
+    skin: &MadSkin,
+    src: &str,
+    width: usize,
+    spans: &[super::hyperlink::Span],
+) -> String {
+    let mut lines: Vec<_> = pieces(skin.text(src, None).lines)
         .into_iter()
         .flat_map(|piece| match piece {
             Piece::Text(composite) => wrap_composite(composite, width, skin)
@@ -55,6 +64,20 @@ pub fn render_prose(skin: &MadSkin, src: &str, width: usize) -> String {
             Piece::Table(run) => fit_table(run, width, skin),
         })
         .collect();
+    for line in &mut lines {
+        if spans.is_empty() {
+            break;
+        }
+        match line {
+            FmtLine::Normal(composite) => super::hyperlink::decorate(composite, src, spans),
+            FmtLine::TableRow(row) => {
+                for cell in &mut row.cells {
+                    super::hyperlink::decorate(cell, src, spans);
+                }
+            }
+            _ => {}
+        }
+    }
     FmtText {
         skin,
         lines,

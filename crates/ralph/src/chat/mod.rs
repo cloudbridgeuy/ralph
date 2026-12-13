@@ -543,8 +543,10 @@ pub fn run(
         prompt_prefixes: chat_config.prompt_prefixes,
     };
     let diagrams_dir = store_dir.join(DIAGRAMS_DIR);
+    let links = crate::render::stdout_links(std::io::stdout().is_terminal());
     let inbox_display = |color| Display {
         ctx: RenderContext::new(&agent_highlighter, color)
+            .with_links(links)
             .with_diff(diff_colors)
             .with_tools(tool_colors)
             .with_diagrams(&diagrams_dir, *theme_config.ui()),
@@ -554,6 +556,7 @@ pub fn run(
     };
     let reply_display = Display {
         ctx: RenderContext::new(&reply_highlighter, color)
+            .with_links(links)
             .with_spec_ui(caps.spec_ui)
             .with_diff(diff_colors)
             .with_tools(tool_colors)

@@ -103,6 +103,7 @@ pub(crate) struct TypedCommand<'a> {
     pub(crate) thread: Option<&'a ThreadId>,
     pub(crate) live: Option<&'a ServeLive>,
     pub(crate) width: u16,
+    pub(crate) links: ralph_core::program_status::MarkdownLinks,
     pub(crate) line: &'a str,
 }
 
@@ -116,6 +117,7 @@ pub(crate) fn run_typed(
     let colors = ThemeConfig::from_config_and_env();
     let theme = MarkdownTheme::from_config(Some(&colors));
     let render = RenderContext::new(&highlighter, true)
+        .with_links(typed.links)
         .with_viewport(Viewport::fixed(typed.width, UNUSED_ROWS));
     let display = Display {
         ctx: RenderContext {
@@ -699,6 +701,7 @@ mod tests {
                     thread: None,
                     live: None,
                     width,
+                    links: Default::default(),
                     line,
                 };
                 let route = route_input(line, 0, &EmptySubmit::Inbox, &Default::default());
@@ -772,6 +775,7 @@ mod tests {
                     thread: None,
                     live: None,
                     width: 80,
+                    links: Default::default(),
                     line: "/help",
                 };
                 run_typed(Route::Help(None), &typed, &mut out, || {})

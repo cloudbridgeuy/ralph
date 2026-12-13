@@ -29,6 +29,7 @@ struct PaintTarget<'a> {
     color: bool,
     store: Option<&'a Path>,
     spec_ui: bool,
+    links: ralph_core::program_status::MarkdownLinks,
 }
 
 pub(super) fn paint(
@@ -47,6 +48,7 @@ pub(super) fn paint(
         style,
         PaintTarget {
             color: colored(remote.stdout_is_tty),
+            links: crate::render::stdout_links(remote.stdout_is_tty),
             store,
             spec_ui,
         },
@@ -61,6 +63,9 @@ pub(super) fn paint_reply(color: bool, store: &Path, spec_ui: bool, draw: impl F
         reply_style(&theme),
         PaintTarget {
             color,
+            links: crate::render::stdout_links(
+                std::io::IsTerminal::is_terminal(&std::io::stdout()),
+            ),
             store: Some(store),
             spec_ui,
         },
@@ -77,6 +82,7 @@ fn render(
     let ui = *theme.ui();
     let diagrams = target.store.map(|store| store.join(DIAGRAMS_DIR));
     let ctx = RenderContext::new(&highlighter, target.color)
+        .with_links(target.links)
         .with_spec_ui(target.spec_ui)
         .with_diff(*theme.diff())
         .with_tools(*theme.tools());

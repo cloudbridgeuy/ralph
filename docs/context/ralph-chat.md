@@ -28,6 +28,8 @@ The system prompt tells the model that the message starts with the compressed ch
 
 With `[chat] emphasis` on and colour on (a terminal, `NO_COLOR` unset), chat appends one more text to `CustomPrompt.appends`: the pill rule from `pill_prompt_rule`. It tells the model to write `[[Word]]` for status; see [Pills and marks](stream-processor-architecture.md#pills-and-marks).
 
+Markdown links show `label ↗ url` by default. When client stdout is a TTY and `REX_BLOCK` is nonempty, checked `http://`, `https://`, `file://` destinations and absolute local paths show a clickable `label ↗`. Fragments are kept. Unsupported or unsafe destinations stay visible. Images, escaped links, inline code and fenced code keep their existing behavior. `NO_COLOR` and terminal status do not change this gate. Connected commands send the client mode to the server. Old clients default to visible destinations. Pipes receive plain output.
+
 ## Nap
 
 `ralph chat-nap` takes the exclusive `NAP` lock for its whole run, snapshots the store under a shared `LOCK`, and for each node from `pending` (long leaves, then complete parent blocks by increasing size) asks the configured curator for a summary with no `LOCK` held. Each result is committed under a short exclusive `LOCK` (see [Nap consistency](#nap-consistency)).

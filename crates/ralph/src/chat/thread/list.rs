@@ -191,7 +191,8 @@ pub(in crate::chat) fn default_listing(
     let highlighter = Highlighter::new();
     let theme = MarkdownTheme::default();
     let display = Display {
-        ctx: RenderContext::new(&highlighter, color),
+        ctx: RenderContext::new(&highlighter, color)
+            .with_links(crate::render::stdout_links(io::stdout().is_terminal())),
         theme: &theme,
         color,
         ui: UiColors::default(),

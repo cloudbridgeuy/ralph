@@ -396,8 +396,20 @@ impl MarkdownRenderer {
     /// // rendered contains ANSI escape sequences for bold and italic
     /// ```
     pub fn render(&self, text: &str) -> String {
-        // termimad's text method renders markdown to a string with ANSI codes
-        self.skin.text(text, None).to_string()
+        self.render_with_links(
+            text,
+            ralph_core::program_status::MarkdownLinks::Visible,
+            usize::MAX,
+        )
+    }
+
+    pub(crate) fn render_with_links(
+        &self,
+        text: &str,
+        links: ralph_core::program_status::MarkdownLinks,
+        width: usize,
+    ) -> String {
+        crate::render::prompt_styled(&self.skin, text, links, width)
     }
 }
 
@@ -615,6 +627,49 @@ mod tests {
         };
         let rendered = render_skin_inline(&markdown_skin(&palette), "`x`", true);
         assert!(rendered.contains("38;2;1;2;3"));
+    }
+
+    #[test]
+    fn prompt_links_follow_stdout() {
+        let rendered = MarkdownRenderer::new().render("see [docs](https://example.com)");
+        let text = crate::frame::strip_ansi(&rendered);
+        assert!(text.contains("docs ↗ https://example.com"), "{text:?}");
+    }
+
+    #[test]
+    fn prompt_rex_and_plain_keep_code_literal() {
+        use ralph_core::program_status::MarkdownLinks;
+        let text = "[docs](https://a) `[inline](https://b)`\n```text\n[fenced](https://c)\n```\n[relative](local)";
+        let renderer = MarkdownRenderer::new();
+        let rex = renderer.render_with_links(text, MarkdownLinks::Rex, 80);
+        let styled = crate::frame::strip_ansi(&rex);
+        assert!(rex.contains(";https://a\x1b\\"));
+        assert!(!rex.contains(";https://b\x1b\\") && !rex.contains(";https://c\x1b\\"));
+        assert!(styled.contains("[inline](https://b)"));
+        assert!(styled.contains("[fenced](https://c)"));
+        assert!(styled.contains("relative ↗ local"));
+        let plain = crate::render::prompt_plain(text, MarkdownLinks::Rex, 80);
+        assert!(!plain.contains("\x1b["));
+        assert!(plain.contains(";https://a\x1b\\"));
+        assert!(plain.contains("`[inline](https://b)`"));
+        assert!(plain.contains("```text\n[fenced](https://c)\n```"));
+        let visible = crate::render::prompt_plain(text, MarkdownLinks::Visible, 80);
+        assert!(visible.contains("docs ↗ https://a"));
+        assert!(!visible.contains("\x1b]8;"));
+        let unclosed =
+            crate::render::prompt_plain("```\n[fenced](https://c)", MarkdownLinks::Rex, 80);
+        assert_eq!(unclosed, "```\n[fenced](https://c)");
+    }
+
+    #[test]
+    fn prompt_four_tick_fence_closes_after_shorter_ticks() {
+        use ralph_core::program_status::MarkdownLinks;
+        let text = "````text\n```\n[inside](https://a)\n````\n[after](https://b)";
+        let rendered = crate::render::prompt_plain(text, MarkdownLinks::Visible, 80);
+        assert_eq!(
+            rendered,
+            "````text\n```\n[inside](https://a)\n````\nafter ↗ https://b"
+        );
     }
 
     #[test]

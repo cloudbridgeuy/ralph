@@ -85,6 +85,7 @@ pub(super) enum Action {
         thread: Option<ThreadRef>,
         line: String,
         width: u16,
+        links: ralph_core::program_status::MarkdownLinks,
     },
     Thread(ThreadOp, Consent),
     Close {
@@ -246,10 +247,12 @@ fn converse(
                 thread,
                 line,
                 width,
+                links,
             } => match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                 Ok(key) => {
                     let caller = Caller {
                         width,
+                        links,
                         remote: &remote,
                     };
                     let (reply, effects) = command(host, &key, &line, &caller);
@@ -775,10 +778,12 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             thread,
             line,
             width,
+            links,
         }) => Action::Command {
             thread,
             line,
             width,
+            links,
         },
         Ok(ClientMsg::Thread(cmd)) => match cmd.into_request() {
             ThreadRequest::Op(op, consent) => Action::Thread(op, consent),

@@ -21,6 +21,7 @@ pub struct Diagrams<'a> {
 pub struct RenderContext<'a> {
     pub highlighter: &'a Highlighter,
     pub terminal: bool,
+    pub links: ralph_core::program_status::MarkdownLinks,
     pub width: usize,
     pub viewport: Viewport,
     pub mermaid: fn(&str, usize) -> Result<String, Miss>,
@@ -75,6 +76,7 @@ impl<'a> RenderContext<'a> {
         Self {
             highlighter,
             terminal,
+            links: ralph_core::program_status::MarkdownLinks::Visible,
             width: viewport.width(terminal),
             viewport,
             mermaid: crate::mermaid_guard::render,
@@ -84,6 +86,11 @@ impl<'a> RenderContext<'a> {
             diff: DiffColors::default(),
             tools: ToolColors::default(),
         }
+    }
+
+    pub fn with_links(mut self, links: ralph_core::program_status::MarkdownLinks) -> Self {
+        self.links = links;
+        self
     }
 
     pub fn with_viewport(mut self, viewport: Viewport) -> Self {

@@ -58,9 +58,15 @@ pub(super) fn display_prompt_terminal(prompt: &PromptDisplay, ui: &UiColors) {
 
     println!();
 
-    // Render the prompt with markdown formatting (strip @/path references from display)
     let renderer = MarkdownRenderer::new();
-    let rendered = renderer.render(&prompt.stripped_prompt());
+    let text = prompt.stripped_prompt();
+    let links = crate::render::stdout_links(std::io::IsTerminal::is_terminal(&std::io::stdout()));
+    let rendered = match links {
+        ralph_core::program_status::MarkdownLinks::Visible => renderer.render(&text),
+        ralph_core::program_status::MarkdownLinks::Rex => {
+            renderer.render_with_links(&text, links, usize::from(term_width))
+        }
+    };
     println!("{}", rendered);
 
     // Closing separator

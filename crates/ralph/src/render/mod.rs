@@ -17,6 +17,9 @@
 //! 4. **Data-Centric**: Renderers accept structured data, not processor references
 
 pub(crate) mod code_frame;
+mod hyperlink;
+#[cfg(test)]
+mod hyperlink_tests;
 pub mod image;
 mod link;
 mod marker;
@@ -45,6 +48,7 @@ pub use utils::{
     highlight_grep_match, normalize_cat_n_format,
 };
 
+pub(crate) use hyperlink::{prompt_plain, prompt_styled};
 pub use image::ImageSettings;
 pub(crate) use marker::COLOR_OFF;
 pub use wrap::{cap_wrap_width, wrap_width};
@@ -63,3 +67,11 @@ pub use tool_renderers::{
     render_todowrite_result, GrepInvocationParams, NotebookEditParams, RenderContext,
     TodoDisplayItem, Viewport,
 };
+
+pub(crate) fn stdout_links(is_tty: bool) -> ralph_core::program_status::MarkdownLinks {
+    use ralph_core::program_status::{resolve_links, RexBlock, Stdout, REX_BLOCK_ENV};
+    let block = std::env::var(REX_BLOCK_ENV)
+        .ok()
+        .and_then(|raw| RexBlock::parse(&raw));
+    resolve_links(Stdout::from_is_terminal(is_tty), block.as_ref())
+}

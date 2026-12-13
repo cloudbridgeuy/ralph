@@ -24,8 +24,12 @@ pub(super) fn display_prompt_plain(prompt: &PromptDisplay) {
 
     println!();
 
-    // Print the prompt with file references stripped (no markdown rendering)
-    println!("{}", prompt.stripped_prompt());
+    let links = crate::render::stdout_links(std::io::IsTerminal::is_terminal(&std::io::stdout()));
+    let columns = crossterm::terminal::size().map_or(80, |(width, _)| usize::from(width));
+    println!(
+        "{}",
+        crate::render::prompt_plain(&prompt.stripped_prompt(), links, columns)
+    );
 
     // Closing separator
     println!("{}", "-".repeat(width));
