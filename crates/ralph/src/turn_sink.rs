@@ -100,14 +100,26 @@ impl TerminalSink {
         theme: &ThemeConfig,
         columns: fn() -> usize,
     ) -> Result<Self, ThemeError> {
-        Self::with_highlighting(gate, theme, columns, std::io::stdout().is_terminal())
+        let tty = std::io::stdout().is_terminal();
+        Self::configured(gate, theme, columns, tty, crate::render::stdout_links(tty))
     }
 
+    #[cfg(test)]
     pub(crate) fn with_highlighting(
         gate: Option<Arc<OutputGate>>,
         theme: &ThemeConfig,
         columns: fn() -> usize,
         highlighting: bool,
+    ) -> Result<Self, ThemeError> {
+        Self::configured(gate, theme, columns, highlighting, Default::default())
+    }
+
+    fn configured(
+        gate: Option<Arc<OutputGate>>,
+        theme: &ThemeConfig,
+        columns: fn() -> usize,
+        highlighting: bool,
+        links: ralph_core::program_status::MarkdownLinks,
     ) -> Result<Self, ThemeError> {
         Ok(TerminalSink {
             gate,
@@ -115,7 +127,9 @@ impl TerminalSink {
             columns,
             session: SpinnerSessionInfo::default(),
             spinner: Mutex::new(None),
-            renderer: Mutex::new(BlockRenderer::new(Some(theme.clone()), highlighting)?),
+            renderer: Mutex::new(
+                BlockRenderer::new(Some(theme.clone()), highlighting)?.with_links(links),
+            ),
             reply_width: None,
             thinking: Mutex::new(None),
         })

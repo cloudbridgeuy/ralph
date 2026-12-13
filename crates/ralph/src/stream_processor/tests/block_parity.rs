@@ -477,3 +477,59 @@ impl StreamProcessor {
             .collect()
     }
 }
+
+#[test]
+fn live_replay_resize_and_image_pieces_match() -> Result<(), crate::highlight::ThemeError> {
+    use crate::render::{render_text_block_with, Viewport};
+    use crate::stream_processor::BlockRenderer;
+    use ralph_core::chunk::{ChunkType, ParsedChunk};
+    use ralph_core::program_status::MarkdownLinks;
+
+    let mut renderer = BlockRenderer::new(None, false)?.with_links(MarkdownLinks::Rex);
+    let chunk = ParsedChunk {
+        chunk_type: ChunkType::Prose,
+        content: "[first long link](https://a) [second](https://a)".to_string(),
+    };
+    let live = renderer.render(&[OutputBlock::text(chunk.clone())]);
+    let render = |width| {
+        let ctx = renderer
+            .render_context()
+            .with_viewport(Viewport::fixed(width, 24));
+        render_text_block_with(&ctx, &chunk, None, &|_| None)
+    };
+    let narrow = render(8);
+    let replay = render(8);
+    let wide = render(40);
+    assert_eq!(narrow, replay);
+    assert!(!narrow.contains("\x1b["));
+    assert!(narrow.lines().count() > 1);
+    let ids = |s: &str| {
+        s.split("\x1b]8;id=")
+            .skip(1)
+            .filter_map(|part| part.split_once(';').map(|(id, _)| id.to_string()))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(ids(&narrow), ids(&wide));
+    assert_eq!(ids(&narrow).len(), 2);
+    assert!(narrow.ends_with("\x1b]8;;\x1b\\"));
+    assert_eq!(ids(&live), ids(&wide));
+    let mut image_ctx = renderer
+        .render_context()
+        .with_viewport(Viewport::fixed(40, 24));
+    image_ctx.images = Some(crate::render::ImageSettings {
+        placement: ralph_core::kitty::Placement::Direct,
+        cell_px: None,
+    });
+    let image_chunk = ParsedChunk {
+        chunk_type: ChunkType::Prose,
+        content: "[before](https://a)\n![image](/missing.png)\n[after](https://b)".to_string(),
+    };
+    let image_pieces = render_text_block_with(&image_ctx, &image_chunk, None, &|_| None);
+    let image_replay = render_text_block_with(&image_ctx, &image_chunk, None, &|_| None);
+    assert_eq!(image_pieces, image_replay);
+    assert_eq!(ids(&image_pieces).len(), 2);
+    let default = BlockRenderer::new(None, false)?;
+    let visible = render_text_block_with(&default.render_context(), &chunk, None, &|_| None);
+    assert!(visible.contains("https://a") && !visible.contains("\x1b]8;"));
+    Ok(())
+}

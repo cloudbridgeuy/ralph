@@ -15,6 +15,7 @@ pub struct BlockRenderer {
     pub(super) tool_colors: ToolColors,
     pub(super) highlighting_enabled: bool,
     spec_ui: bool,
+    links: ralph_core::program_status::MarkdownLinks,
     has_emitted_output: bool,
     spacing: Spacing,
 }
@@ -48,9 +49,15 @@ impl BlockRenderer {
             tool_colors,
             highlighting_enabled,
             spec_ui: true,
+            links: ralph_core::program_status::MarkdownLinks::Visible,
             has_emitted_output: false,
             spacing: Spacing::default(),
         })
+    }
+
+    pub fn with_links(mut self, links: ralph_core::program_status::MarkdownLinks) -> Self {
+        self.links = links;
+        self
     }
 
     pub fn is_highlighting_enabled(&self) -> bool {
@@ -71,6 +78,7 @@ impl BlockRenderer {
 
     pub fn render_context(&self) -> RenderContext<'_> {
         RenderContext::new(&self.code_highlighter, self.highlighting_enabled)
+            .with_links(self.links)
             .with_spec_ui(self.spec_ui)
             .with_diff(self.diff_colors)
             .with_tools(self.tool_colors)

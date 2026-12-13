@@ -66,3 +66,11 @@ pub use tool_renderers::{
     render_todowrite_result, GrepInvocationParams, NotebookEditParams, RenderContext,
     TodoDisplayItem, Viewport,
 };
+
+pub(crate) fn stdout_links(is_tty: bool) -> ralph_core::program_status::MarkdownLinks {
+    use ralph_core::program_status::{resolve_links, RexBlock, Stdout, REX_BLOCK_ENV};
+    let block = std::env::var(REX_BLOCK_ENV)
+        .ok()
+        .and_then(|raw| RexBlock::parse(&raw));
+    resolve_links(Stdout::from_is_terminal(is_tty), block.as_ref())
+}

@@ -49,6 +49,7 @@ fn open(args: &ViewCommandArgs) -> Result<(String, ViewPager), String> {
     let (highlighter, markdown) = agent_style(&theme_config, &config.theme);
     let display = Display {
         ctx: RenderContext::new(&highlighter, color)
+            .with_links(crate::render::stdout_links(io::stdout().is_terminal()))
             .with_diff(*theme_config.diff())
             .with_tools(*theme_config.tools()),
         theme: &markdown,

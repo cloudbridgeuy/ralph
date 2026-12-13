@@ -88,7 +88,6 @@ impl<'a> RenderContext<'a> {
         }
     }
 
-    #[cfg(test)]
     pub fn with_links(mut self, links: ralph_core::program_status::MarkdownLinks) -> Self {
         self.links = links;
         self
