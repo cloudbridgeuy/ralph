@@ -2,6 +2,8 @@ use super::clients::{write_frame, Clients, Writer};
 use super::recording::Recording;
 use crate::chat::thread::label_in;
 use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_socket::MAX_FRAME_BYTES;
+use ralph_core::chat_thinking::{Thought, ThoughtText};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_server::chat::host::HostEvent;
 use ralph_server::chat::serve_proto::{inbox_frame, turn_frame, ServerMsg};
@@ -124,7 +126,26 @@ impl SocketSink {
 
 impl TurnSink for SocketSink {
     fn emit(&self, event: TurnEvent) {
-        self.record(turn_frame(event));
+        match event {
+            TurnEvent::Thinking(Thought::Chunk(text))
+                if text.as_str().len() > MAX_FRAME_BYTES / 8 =>
+            {
+                let mut remaining = text.as_str();
+                while !remaining.is_empty() {
+                    let end =
+                        remaining.floor_char_boundary((MAX_FRAME_BYTES / 8).min(remaining.len()));
+                    let (chunk, rest) = remaining.split_at(end);
+                    if let Some(chunk) = ThoughtText::parse(chunk) {
+                        self.send(&turn_frame(TurnEvent::Thinking(Thought::Chunk(chunk))));
+                    }
+                    remaining = rest;
+                }
+            }
+            TurnEvent::Thinking(thought) => {
+                self.send(&turn_frame(TurnEvent::Thinking(thought)));
+            }
+            event => self.record(turn_frame(event)),
+        }
     }
 }
 
@@ -137,6 +158,59 @@ mod tests {
     use ralph_core::worker::Report;
     use ralph_server::chat::serve_proto::{decode_frame, hello_reply, VERSION};
     use std::cell::RefCell;
+
+    #[test]
+    fn thinking_frames_fit_and_bypass_replay() -> Result<(), Box<dyn std::error::Error>> {
+        use ralph_core::chat_socket::MAX_FRAME_BYTES;
+        use ralph_core::chat_thinking::{Thought, ThoughtText};
+
+        let sink = SocketSink::default();
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writer: Writer = buffer.clone();
+        sink.bind(9, writer);
+        sink.start(9, "request");
+        let original = "世\"\\".repeat(MAX_FRAME_BYTES / 6);
+        let text = ThoughtText::parse(&original).ok_or("empty thought")?;
+        sink.emit(TurnEvent::Thinking(Thought::Chunk(text)));
+        sink.emit(TurnEvent::Thinking(Thought::End));
+        let bytes = buffer.lock().map_err(|_| "poisoned buffer")?.clone();
+        let mut joined = String::new();
+        let mut ends = 0;
+        for line in std::str::from_utf8(&bytes)?.lines() {
+            assert!(line.len() <= MAX_FRAME_BYTES);
+            let frame = decode_frame::<ServerMsg>(line)?;
+            match frame.body {
+                ServerMsg::Turn {
+                    event: TurnEvent::Thinking(Thought::Chunk(text)),
+                } => {
+                    assert!(text.as_str().len() <= MAX_FRAME_BYTES / 8);
+                    joined.push_str(text.as_str());
+                }
+                ServerMsg::Turn {
+                    event: TurnEvent::Thinking(Thought::End),
+                } => ends += 1,
+                _ => panic!("unexpected frame"),
+            }
+        }
+        assert_eq!(joined, original);
+        assert_eq!(ends, 1);
+        sink.emit(TurnEvent::Stderr("normal sentinel".into()));
+        sink.unbind();
+        let dropped = ThoughtText::parse("disconnected sentinel").ok_or("empty thought")?;
+        sink.emit(TurnEvent::Thinking(Thought::Chunk(dropped)));
+        sink.emit(TurnEvent::Thinking(Thought::End));
+        super::super::recording::end_turn(Some(&sink), || Ok(()), Ok(ServerMsg::TurnDone));
+        let replay = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let replay_writer: Writer = replay.clone();
+        super::super::recording::watch(&sink, Some(9), 10, &replay_writer, Vec::new)?;
+        let replay = replay.lock().map_err(|_| "poisoned replay")?;
+        let replay = std::str::from_utf8(&replay)?;
+        assert!(!replay.contains("disconnected sentinel"));
+        assert!(!replay.contains("Thinking"));
+        assert!(!replay.contains('世'));
+        assert!(replay.contains("normal sentinel"));
+        Ok(())
+    }
 
     fn frames(buffer: &Mutex<Vec<u8>>) -> Vec<(u64, serde_json::Value)> {
         let bytes = buffer.lock().unwrap();

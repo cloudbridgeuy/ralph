@@ -42,7 +42,9 @@ pub(crate) fn written(
         TurnEvent::Warning(message) => Some((Stream::Stderr, warning_line(message))),
         TurnEvent::Blocks(blocks) => Some((Stream::Stdout, renderer.render(blocks))),
         TurnEvent::Stderr(text) => Some((Stream::Stderr, text.clone())),
-        TurnEvent::Busy(_) | TurnEvent::Resume(_) | TurnEvent::Idle => None,
+        TurnEvent::Busy(_) | TurnEvent::Resume(_) | TurnEvent::Idle | TurnEvent::Thinking(_) => {
+            None
+        }
     }
 }
 
