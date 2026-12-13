@@ -14,6 +14,9 @@ pub const UNMUTE: &str = "/unmute";
 pub const MUTE_FILE: &str = "mute.json";
 
 const STATUS: &str = "status";
+const ON: &str = "on";
+const OFF: &str = "off";
+const CLI_UNMUTE: &str = "ralph mute off";
 const SOUND: &str = "sound";
 const UNTIL: &str = "until";
 const CLOCK: &str = "%H:%M";
@@ -42,6 +45,46 @@ pub enum MuteSpan {
     Open,
     For(Duration),
     Until(NaiveTime),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MuteAction {
+    Start { scope: MuteScope, span: MuteSpan },
+    Stop,
+    Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MuteError {
+    SoundNeedsStart,
+    UseSoundFlag,
+    ExtraWords(String),
+    MissingUntilTime,
+    BadDuration(String),
+    BadClock(String),
+    NotAMute(String),
+    TooLong,
+    NoSuchClock(NaiveTime),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MuteOutcome {
+    Started(Mute),
+    Unmuted,
+    AlreadyUnmuted,
+    Status(Option<Mute>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MuteDecision {
+    pub mute: Option<Mute>,
+    pub outcome: MuteOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MuteSurface {
+    Chat,
+    Cli,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +128,46 @@ pub enum Persist {
     Remove,
 }
 
+impl std::fmt::Display for MuteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SoundNeedsStart => write!(f, "--sound only goes with a mute, not off or status."),
+            Self::UseSoundFlag => write!(f, "Use --sound to mute sound only."),
+            Self::ExtraWords(words) => write!(f, "'{words}' is not expected here."),
+            Self::MissingUntilTime => write!(f, "until needs a time like 14:30."),
+            Self::BadDuration(word) => {
+                write!(f, "'{word}' is not a duration like 30m, 2h or 1h30m.")
+            }
+            Self::BadClock(word) => write!(f, "'{word}' is not a time like 14:30."),
+            Self::NotAMute(words) => write!(f, "'{words}' is not a mute."),
+            Self::TooLong => write!(f, "That mute is too long."),
+            Self::NoSuchClock(clock) => write!(
+                f,
+                "{} does not exist in the local time zone today or tomorrow.",
+                clock.format(CLOCK)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for MuteError {}
+
+impl MuteSurface {
+    fn unmute_hint(self) -> &'static str {
+        match self {
+            Self::Chat => UNMUTE,
+            Self::Cli => CLI_UNMUTE,
+        }
+    }
+
+    fn config_off(self) -> &'static str {
+        match self {
+            Self::Chat => "off (config or flag)",
+            Self::Cli => "off (config)",
+        }
+    }
+}
+
 impl MuteMarker {
     pub fn variants(self) -> Vec<String> {
         let short = match self.scope {
@@ -117,21 +200,41 @@ pub fn parse_mute_args(args: &str) -> MuteCommand {
     };
     match parse_span(rest) {
         Ok(span) => MuteCommand::Start { scope, span },
-        Err(reason) => refused(&reason),
+        Err(error) => refused(&error.to_string()),
     }
 }
 
-fn parse_span(words: &[&str]) -> Result<MuteSpan, String> {
+pub fn parse_cli_mute(words: &[&str], sound: bool) -> Result<MuteAction, MuteError> {
+    match words {
+        [OFF | STATUS, ..] if sound => Err(MuteError::SoundNeedsStart),
+        [OFF] => Ok(MuteAction::Stop),
+        [STATUS] => Ok(MuteAction::Status),
+        [OFF | STATUS, rest @ ..] => Err(MuteError::ExtraWords(rest.join(" "))),
+        _ => {
+            let words = words.strip_prefix(&[ON]).unwrap_or(words);
+            if words.contains(&SOUND) {
+                return Err(MuteError::UseSoundFlag);
+            }
+            let scope = match sound {
+                true => MuteScope::Sound,
+                false => MuteScope::All,
+            };
+            parse_span(words).map(|span| MuteAction::Start { scope, span })
+        }
+    }
+}
+
+fn parse_span(words: &[&str]) -> Result<MuteSpan, MuteError> {
     match words {
         [] => Ok(MuteSpan::Open),
         [UNTIL, clock] => NaiveTime::parse_from_str(clock, CLOCK)
             .map(MuteSpan::Until)
-            .map_err(|_| format!("'{clock}' is not a time like 14:30.")),
-        [UNTIL] => Err("until needs a time like 14:30.".to_string()),
+            .map_err(|_| MuteError::BadClock(clock.to_string())),
+        [UNTIL] => Err(MuteError::MissingUntilTime),
         [length] => parse_after(length)
             .map(MuteSpan::For)
-            .map_err(|_| format!("'{length}' is not a duration like 30m, 2h or 1h30m.")),
-        _ => Err(format!("'{}' is not a mute.", words.join(" "))),
+            .map_err(|_| MuteError::BadDuration(length.to_string())),
+        _ => Err(MuteError::NotAMute(words.join(" "))),
     }
 }
 
@@ -147,20 +250,17 @@ pub fn begin<Tz: TimeZone>(
     span: MuteSpan,
     now: DateTime<Utc>,
     zone: &Tz,
-) -> Result<Mute, String> {
+) -> Result<Mute, MuteError> {
     let end = match span {
         MuteSpan::Open => MuteEnd::Never,
         MuteSpan::For(length) => ChronoDuration::from_std(length)
             .ok()
             .and_then(|length| now.checked_add_signed(length))
             .map(MuteEnd::At)
-            .ok_or_else(|| "That mute is too long.".to_string())?,
-        MuteSpan::Until(clock) => {
-            let clock = clock.format(CLOCK).to_string();
-            parse_at(&clock, now, zone).map(MuteEnd::At).map_err(|_| {
-                format!("{clock} does not exist in the local time zone today or tomorrow.")
-            })?
-        }
+            .ok_or(MuteError::TooLong)?,
+        MuteSpan::Until(clock) => parse_at(&clock.format(CLOCK).to_string(), now, zone)
+            .map(MuteEnd::At)
+            .map_err(|_| MuteError::NoSuchClock(clock))?,
     };
     Ok(Mute { scope, end })
 }
@@ -185,6 +285,36 @@ pub fn effective(config: &AlertConfig, mute: Option<Mute>, now: DateTime<Utc>) -
     }
 }
 
+pub fn decide<Tz: TimeZone>(
+    action: MuteAction,
+    mute: Option<Mute>,
+    now: DateTime<Utc>,
+    zone: &Tz,
+) -> Result<MuteDecision, MuteError> {
+    let mute = live(mute, now);
+    let decision = match action {
+        MuteAction::Start { scope, span } => {
+            let started = begin(scope, span, now, zone)?;
+            MuteDecision {
+                mute: Some(started),
+                outcome: MuteOutcome::Started(started),
+            }
+        }
+        MuteAction::Stop => MuteDecision {
+            mute: None,
+            outcome: match mute {
+                Some(_) => MuteOutcome::Unmuted,
+                None => MuteOutcome::AlreadyUnmuted,
+            },
+        },
+        MuteAction::Status => MuteDecision {
+            mute,
+            outcome: MuteOutcome::Status(mute),
+        },
+    };
+    Ok(decision)
+}
+
 pub fn apply<Tz: TimeZone>(
     command: MuteCommand,
     config: &AlertConfig,
@@ -193,40 +323,51 @@ pub fn apply<Tz: TimeZone>(
     zone: &Tz,
 ) -> Applied {
     let mute = live(mute, now);
-    match command {
-        MuteCommand::Start { scope, span } => match begin(scope, span, now, zone) {
-            Ok(started) => Applied {
-                mute: Some(started),
-                reply: describe(started, now, zone),
-            },
-            Err(reason) => Applied {
-                mute,
-                reply: format!("{reason}\n{MUTE_USAGE}"),
-            },
+    let action = match command {
+        MuteCommand::Start { scope, span } => MuteAction::Start { scope, span },
+        MuteCommand::Stop => MuteAction::Stop,
+        MuteCommand::Status => MuteAction::Status,
+        MuteCommand::Refused(reply) => return Applied { mute, reply },
+    };
+    match decide(action, mute, now, zone) {
+        Ok(decision) => Applied {
+            mute: decision.mute,
+            reply: format_outcome(&decision.outcome, config, MuteSurface::Chat, now, zone),
         },
-        MuteCommand::Stop => Applied {
-            mute: None,
-            reply: match mute {
-                Some(_) => "Unmuted.",
-                None => "Not muted.",
-            }
-            .to_string(),
-        },
-        MuteCommand::Status => Applied {
+        Err(error) => Applied {
             mute,
-            reply: status_text(config, mute, now, zone),
+            reply: format!("{error}\n{MUTE_USAGE}"),
         },
-        MuteCommand::Refused(reply) => Applied { mute, reply },
     }
 }
 
-fn describe<Tz: TimeZone>(mute: Mute, now: DateTime<Utc>, zone: &Tz) -> String {
+pub fn format_outcome<Tz: TimeZone>(
+    outcome: &MuteOutcome,
+    config: &AlertConfig,
+    surface: MuteSurface,
+    now: DateTime<Utc>,
+    zone: &Tz,
+) -> String {
+    match *outcome {
+        MuteOutcome::Started(mute) => describe(mute, surface, now, zone),
+        MuteOutcome::Unmuted => "Unmuted.".to_string(),
+        MuteOutcome::AlreadyUnmuted => "Not muted.".to_string(),
+        MuteOutcome::Status(mute) => status_text(config, mute, surface, now, zone),
+    }
+}
+
+fn describe<Tz: TimeZone>(
+    mute: Mute,
+    surface: MuteSurface,
+    now: DateTime<Utc>,
+    zone: &Tz,
+) -> String {
     let what = match mute.scope {
         MuteScope::All => "Muted",
         MuteScope::Sound => "Sound muted",
     };
     match mute.end {
-        MuteEnd::Never => format!("{what}; /unmute to end it."),
+        MuteEnd::Never => format!("{what}; {} to end it.", surface.unmute_hint()),
         MuteEnd::At(end) => format!("{what} until {}.", local_end(end, now, zone)),
     }
 }
@@ -245,17 +386,18 @@ fn local_end<Tz: TimeZone>(end: DateTime<Utc>, now: DateTime<Utc>, zone: &Tz) ->
 pub fn status_text<Tz: TimeZone>(
     config: &AlertConfig,
     mute: Option<Mute>,
+    surface: MuteSurface,
     now: DateTime<Utc>,
     zone: &Tz,
 ) -> String {
     let mute = live(mute, now);
     let head = mute.map_or_else(
         || "Not muted.".to_string(),
-        |mute| describe(mute, now, zone),
+        |mute| describe(mute, surface, now, zone),
     );
     let after = effective(config, mute, now);
     let part = |configured: bool, kept: bool| match (configured, kept) {
-        (false, _) => "off (config or flag)",
+        (false, _) => surface.config_off(),
         (true, true) => "on",
         (true, false) => "muted",
     };
