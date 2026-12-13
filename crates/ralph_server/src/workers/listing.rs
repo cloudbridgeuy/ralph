@@ -1,13 +1,13 @@
 use super::exit_scope;
-use crate::agent_pid::AgentPidFile;
 use crate::cursor_owner::owner_facts;
 use crate::opencode_worker::entry_ids;
 use crate::subprocess::probe_agent;
 use ralph_core::chat_status::{Listed, RunningWorker};
 use ralph_core::chat_thread::StoreOwner;
 use ralph_core::worker::{
-    AgentPid, AgentPidRecord, AgentProcess, ChildState, HarnessId, OwnerRecord, Ownership,
-    ProcessStart, AGY_OWNER_DIR, CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR,
+    agent_pid_path, observed_agent_record, AgentPid, AgentPidRecord, AgentProcess, ChildState,
+    HarnessId, Ownership, ProcessStart, AGY_OWNER_DIR, CLAUDE_OWNER_DIR, CODEX_OWNER_DIR,
+    CURSOR_OWNER_DIR,
 };
 use std::fs;
 use std::path::Path;
@@ -60,16 +60,12 @@ fn agent_process(
 
 fn agent_record(store_dir: &Path, worker: &RunningWorker) -> AgentPidRecord {
     let id = worker.id.as_str();
-    let owned = OWNER_DIRS
+    let owner = OWNER_DIRS
         .iter()
         .find(|(harness, _)| *harness == worker.kind)
-        .and_then(|(_, dir)| fs::read_to_string(store_dir.join(dir).join(id)).ok())
-        .and_then(|text| OwnerRecord::parse(&text))
-        .map(|record| record.agent_pid_record());
-    match owned {
-        Some(recorded @ AgentPidRecord::Recorded { .. }) => recorded,
-        Some(AgentPidRecord::Cleared) | None => AgentPidFile::new(store_dir, id).read(),
-    }
+        .and_then(|(_, dir)| fs::read_to_string(store_dir.join(dir).join(id)).ok());
+    let pid = fs::read_to_string(agent_pid_path(store_dir, id)).ok();
+    observed_agent_record(owner.as_deref(), pid.as_deref())
 }
 
 #[cfg(test)]

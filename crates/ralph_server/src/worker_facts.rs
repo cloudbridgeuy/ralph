@@ -1,9 +1,12 @@
 use crate::list_rows::scopes;
+use crate::subprocess::probe_agent;
 use ralph_core::chat_memory::parse_log;
 use ralph_core::worker::{
-    activity_path, blocked_path, decode_spawn_record, gone_path, spawn_record_path,
-    unreported_path, waiting_path, ActivityMark, ActivityState, ExitMark, WorkerId, AGY_OWNER_DIR,
-    CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR, OPENCODE_OWNER_DIR,
+    activity_path, agent_pid_path, blocked_path, decode_spawn_record, gone_path,
+    observed_agent_record, spawn_record_path, unreported_path, waiting_path, ActivityMark,
+    ActivityState, AgentPidRecord, AgentProcess, ChildState, ExitMark, HarnessId, Ownership,
+    WorkerId, AGY_OWNER_DIR, CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR,
+    OPENCODE_OWNER_DIR,
 };
 use ralph_core::workers_view::{group_reports, ReportLine, WorkerFacts, WorkerThread};
 use std::collections::HashMap;
@@ -11,12 +14,12 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-const OWNER_DIRS: [(&str, &str); 5] = [
-    ("agy", AGY_OWNER_DIR),
-    ("cursor", CURSOR_OWNER_DIR),
-    ("claude", CLAUDE_OWNER_DIR),
-    ("codex", CODEX_OWNER_DIR),
-    ("opencode", OPENCODE_OWNER_DIR),
+const OWNER_DIRS: [(HarnessId, &str); 5] = [
+    (HarnessId::Agy, AGY_OWNER_DIR),
+    (HarnessId::Cursor, CURSOR_OWNER_DIR),
+    (HarnessId::Claude, CLAUDE_OWNER_DIR),
+    (HarnessId::Codex, CODEX_OWNER_DIR),
+    (HarnessId::Opencode, OPENCODE_OWNER_DIR),
 ];
 
 fn is_file(store: &Path, path: &Path) -> bool {
@@ -41,37 +44,61 @@ fn single_link(_: &fs::Metadata) -> bool {
     true
 }
 
-fn read_file(store: &Path, path: &Path) -> Option<String> {
-    is_file(store, path).then(|| fs::read_to_string(path).ok())?
+struct ScopeReader<'a> {
+    root: &'a Path,
+    store: &'a Path,
 }
 
-fn ticket_of(root: &Path, store: &Path, id: &str) -> Option<String> {
-    decode_spawn_record(&read_file(root, &spawn_record_path(store, id))?)?.ticket
-}
+impl ScopeReader<'_> {
+    fn is_file(&self, path: &Path) -> bool {
+        is_file(self.root, path)
+    }
 
-fn activity_of(root: &Path, store: &Path, id: &str) -> Option<ActivityState> {
-    ActivityMark::parse(&read_file(root, &activity_path(store, id))?).map(|mark| mark.state)
-}
+    fn read(&self, path: &Path) -> Option<String> {
+        self.is_file(path).then(|| fs::read_to_string(path).ok())?
+    }
 
-fn is_exited(root: &Path, store: &Path, id: &str) -> bool {
-    WorkerId::parse(id).is_ok()
-        && read_file(root, &gone_path(store, id))
-            .is_some_and(|text| ExitMark::parse(&text).scope.ends_worker())
-}
+    fn ticket_of(&self, id: &str) -> Option<String> {
+        decode_spawn_record(&self.read(&spawn_record_path(self.store, id))?)?.ticket
+    }
 
-fn last_reports(root: &Path, store: &Path) -> HashMap<String, ReportLine> {
-    let path = store.join("log.jsonl");
-    let Some(bytes) = is_file(root, &path).then(|| fs::read(path).ok()).flatten() else {
-        return HashMap::new();
-    };
-    let (entries, _) = parse_log(&bytes);
-    group_reports(&entries, &[])
-        .into_iter()
-        .filter_map(|(id, reports)| reports.into_iter().next().map(|report| (id, report)))
-        .collect()
+    fn activity_of(&self, id: &str) -> Option<ActivityState> {
+        ActivityMark::parse(&self.read(&activity_path(self.store, id))?).map(|mark| mark.state)
+    }
+
+    fn is_exited(&self, harness: HarnessId, dir: &str, id: &str) -> bool {
+        if WorkerId::parse(id).is_err() {
+            return false;
+        }
+        let exit = self
+            .read(&gone_path(self.store, id))
+            .map(|text| ExitMark::parse(&text).scope);
+        let owner = (harness != HarnessId::Opencode)
+            .then(|| self.read(&self.store.join(dir).join(id)))
+            .flatten();
+        let pid = self.read(&agent_pid_path(self.store, id));
+        let process = match observed_agent_record(owner.as_deref(), pid.as_deref()) {
+            AgentPidRecord::Recorded { pid, started } => probe_agent(pid, started),
+            AgentPidRecord::Cleared => AgentProcess::Unknown,
+        };
+        ChildState::observed(Ownership::Held, exit.as_ref(), process) == ChildState::Exited
+    }
+
+    fn last_reports(&self) -> HashMap<String, ReportLine> {
+        let path = self.store.join("log.jsonl");
+        let Some(bytes) = self.is_file(&path).then(|| fs::read(path).ok()).flatten() else {
+            return HashMap::new();
+        };
+        let (entries, _) = parse_log(&bytes);
+        group_reports(&entries, &[])
+            .into_iter()
+            .filter_map(|(id, reports)| reports.into_iter().next().map(|report| (id, report)))
+            .collect()
+    }
 }
 
 fn scope_facts(root: &Path, store: &Path, thread: &WorkerThread) -> io::Result<Vec<WorkerFacts>> {
+    let reader = ScopeReader { root, store };
     let mut owners = Vec::new();
     for (harness, dir) in OWNER_DIRS {
         let path = store.join(dir);
@@ -101,28 +128,28 @@ fn scope_facts(root: &Path, store: &Path, thread: &WorkerThread) -> io::Result<V
         let mut ids = Vec::new();
         for entry in fs::read_dir(&path)? {
             let id = entry?.file_name().to_string_lossy().into_owned();
-            if !id.starts_with('.') && is_file(root, &path.join(&id)) {
+            if !id.starts_with('.') && reader.is_file(&path.join(&id)) {
                 ids.push(id);
             }
         }
         ids.sort();
-        owners.extend(ids.into_iter().map(|id| (harness, id)));
+        owners.extend(ids.into_iter().map(|id| (harness, dir, id)));
     }
     if owners.is_empty() {
         return Ok(Vec::new());
     }
-    let reports = last_reports(root, store);
+    let reports = reader.last_reports();
     Ok(owners
         .into_iter()
-        .map(|(harness, id)| WorkerFacts {
-            harness: harness.to_string(),
+        .map(|(harness, dir, id)| WorkerFacts {
+            harness: harness.as_str().to_string(),
             thread: thread.clone(),
-            blocked: read_file(root, &blocked_path(store, &id)),
-            waiting: is_file(root, &waiting_path(store, &id)),
-            unreported: is_file(root, &unreported_path(store, &id)),
-            gone: is_exited(root, store, &id),
-            activity: activity_of(root, store, &id),
-            ticket: ticket_of(root, store, &id),
+            blocked: reader.read(&blocked_path(store, &id)),
+            waiting: reader.is_file(&waiting_path(store, &id)),
+            unreported: reader.is_file(&unreported_path(store, &id)),
+            gone: reader.is_exited(harness, dir, &id),
+            activity: reader.activity_of(&id),
+            ticket: reader.ticket_of(&id),
             last_report: reports.get(&id).cloned(),
             id,
         })
@@ -452,5 +479,114 @@ mod tests {
         fs::hard_link(&target, blocked_path(root, "real")).unwrap();
         let facts = worker_facts(root).unwrap();
         assert!(find(&facts, "real").blocked.is_none());
+    }
+
+    #[test]
+    fn worker_facts_marks_dead_unmarked_owner_and_pid_workers_gone() {
+        let store = tempfile::tempdir().unwrap();
+        let root = store.path();
+        let dead = 2_147_483_646u32;
+        let reused = std::process::id();
+        for (dir, id) in [
+            (AGY_OWNER_DIR, "a1"),
+            (CURSOR_OWNER_DIR, "c1"),
+            (CLAUDE_OWNER_DIR, "k1"),
+            (CODEX_OWNER_DIR, "x1"),
+        ] {
+            touch(
+                &root.join(dir).join(id),
+                &format!(r#"{{"chat_pid":1,"chat_start":"x","group":{dead},"group_start":"y"}}"#),
+            );
+            let reused_id = format!("{id}-reused");
+            touch(
+                &root.join(dir).join(&reused_id),
+                &format!(
+                    r#"{{"chat_pid":1,"chat_start":"x","group":{reused},"group_start":"y","agent_start":1}}"#
+                ),
+            );
+        }
+        touch(
+            &root.join(CURSOR_OWNER_DIR).join("cu-print"),
+            r#"{"chat_pid":1,"chat_start":"x","group":1,"group_start":"x"}"#,
+        );
+        touch(
+            &ralph_core::worker::agent_pid_path(root, "cu-print"),
+            &dead.to_string(),
+        );
+        owner(root, OPENCODE_OWNER_DIR, "oc1");
+        touch(
+            &ralph_core::worker::agent_pid_path(root, "oc1"),
+            &dead.to_string(),
+        );
+        owner(root, OPENCODE_OWNER_DIR, "oc-reused");
+        touch(
+            &ralph_core::worker::agent_pid_path(root, "oc-reused"),
+            &format!("{reused} 1"),
+        );
+        let facts = worker_facts(root).unwrap();
+        for id in [
+            "a1",
+            "a1-reused",
+            "c1",
+            "c1-reused",
+            "k1",
+            "k1-reused",
+            "x1",
+            "x1-reused",
+            "cu-print",
+            "oc1",
+            "oc-reused",
+        ] {
+            assert!(find(&facts, id).gone, "{id} should be gone");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worker_facts_ignores_symlinked_and_hard_linked_agent_pid() {
+        use std::os::unix::fs::symlink;
+        let outside = tempfile::tempdir().unwrap();
+        let dead_file = outside.path().join("dead-pid");
+        touch(&dead_file, "2147483646");
+        let store = tempfile::tempdir().unwrap();
+        let root = store.path();
+        owner(root, OPENCODE_OWNER_DIR, "sym");
+        owner(root, OPENCODE_OWNER_DIR, "hard");
+        let sym_path = ralph_core::worker::agent_pid_path(root, "sym");
+        let hard_path = ralph_core::worker::agent_pid_path(root, "hard");
+        fs::create_dir_all(sym_path.parent().unwrap()).unwrap();
+        symlink(&dead_file, &sym_path).unwrap();
+        fs::hard_link(&dead_file, &hard_path).unwrap();
+        let facts = worker_facts(root).unwrap();
+        assert!(!find(&facts, "sym").gone);
+        assert!(!find(&facts, "hard").gone);
+    }
+
+    #[test]
+    fn worker_facts_keeps_server_exit_mark_and_unparsed_id_not_gone() {
+        let store = tempfile::tempdir().unwrap();
+        let root = store.path();
+        owner(root, OPENCODE_OWNER_DIR, "oc");
+        touch(
+            &ralph_core::worker::agent_pid_path(root, "oc"),
+            "2147483646",
+        );
+        let mark = ExitMark {
+            scope: Scope::Server("pid 7".to_string()),
+            reason: "server exited".to_string(),
+            notice: Notice::Pending,
+        };
+        touch(&gone_path(root, "oc"), &mark.render());
+        touch(
+            &root.join(CLAUDE_OWNER_DIR).join("bad_id"),
+            r#"{"chat_pid":1,"chat_start":"x","group":2147483646,"group_start":"y"}"#,
+        );
+        touch(
+            &ralph_core::worker::agent_pid_path(root, "bad_id"),
+            "2147483646",
+        );
+        let facts = worker_facts(root).unwrap();
+        assert!(!find(&facts, "oc").gone);
+        assert!(!find(&facts, "bad_id").gone);
     }
 }
