@@ -186,21 +186,15 @@ fn departure(exit: &Result<ChatExit, Box<dyn std::error::Error>>, terminated: bo
 }
 
 fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std::error::Error>> {
-    let chat = AppConfig::load().map_or_else(
-        |error| {
-            warn(format!("Using the default chat settings: {error}"));
-            ChatSection::default()
-        },
-        |config| config.chat,
-    );
-    let resumer = Resumer::from_env(ResumeSetting::from_bool(chat.program_resume));
+    let config = AppConfig::load()?;
+    let resumer = Resumer::from_env(ResumeSetting::from_bool(config.chat.program_resume));
     resumer.publish(&ResumeTarget::Connect {
         socket: std::path::absolute(socket).unwrap_or_else(|_| socket.to_path_buf()),
         no_inbox_sound: args.no_inbox_sound,
         no_inbox_notification: args.no_inbox_notification,
     });
     let (editor, editor_warnings) = editor_command(
-        &chat,
+        &config.chat,
         std::env::var("VISUAL").ok().as_deref(),
         std::env::var("EDITOR").ok().as_deref(),
     );
@@ -208,21 +202,17 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
     let wrap_cap = resolve_wrap_width(
         args.wrap_width,
         std::env::var(WRAP_WIDTH_ENV).ok().as_deref(),
-        chat.wrap_width,
+        config.chat.wrap_width,
     )?;
     cap_wrap_width(wrap_cap);
     let setup = remote::PromptSetup {
-        prefixes: chat.prompt_prefixes,
-        recap: chat.resume_summary && !args.skip_summary,
+        prefixes: config.chat.prompt_prefixes,
+        recap: config.chat.resume_summary && !args.skip_summary,
         wrap_cap,
-        thinking: chat.thinking,
+        thinking: config.chat.thinking,
     };
-    resumer.leave(remote::run(
-        socket,
-        alert_config(args, &chat, None),
-        editor,
-        setup,
-    )?);
+    let alert = alert_config(args, &config.chat, None);
+    resumer.leave(remote::run(socket, config, alert, editor, setup)?);
     Ok(ChatExit::Quit)
 }
 

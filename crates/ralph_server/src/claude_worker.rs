@@ -476,7 +476,7 @@ impl ClaudeWorker {
             &files.owner,
             request.snapshots.then_some(request.worktree.as_path()),
         );
-        let config = AppConfig::load().unwrap_or_default();
+        let config = AppConfig::load().map_err(|e| format!("could not load config: {e}"))?;
         let imported = import_servers(
             &read_claude_config(config.claude.config_dir.as_deref()),
             &config.chat.mcp_servers,

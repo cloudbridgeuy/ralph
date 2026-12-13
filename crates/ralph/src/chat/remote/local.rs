@@ -54,11 +54,8 @@ pub(super) fn paint(
     );
 }
 
-pub(super) fn paint_reply(color: bool, store: &Path, draw: impl FnOnce(&Display)) {
+pub(super) fn paint_reply(color: bool, store: &Path, spec_ui: bool, draw: impl FnOnce(&Display)) {
     let theme = ThemeConfig::from_config_and_env();
-    let spec_ui = ralph_server::config::AppConfig::load()
-        .map(|config| config.chat.capabilities.spec_ui)
-        .unwrap_or(false);
     render(
         &theme,
         reply_style(&theme),

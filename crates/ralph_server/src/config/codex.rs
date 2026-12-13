@@ -1,8 +1,8 @@
 use super::permissions::permission_setting;
-use super::AppConfig;
-use crate::warn::warn;
-use ralph_core::worker::{codex_config_warning, PermissionMode, SandboxMode};
+use super::{config_path, AppConfig, ConfigError, STORE_LAYER};
+use ralph_core::worker::{PermissionMode, SandboxMode};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CodexSection {
@@ -37,15 +37,13 @@ impl CodexSection {
     }
 }
 
-pub fn configured_codex() -> CodexSection {
-    AppConfig::load()
-        .map(|config| config.codex)
-        .unwrap_or_else(|e| {
-            if let Some(text) = codex_config_warning(Err(&e.to_string())) {
-                warn(text);
-            }
-            CodexSection::default()
-        })
+pub fn configured_codex() -> Result<CodexSection, ConfigError> {
+    let store_file = STORE_LAYER.get().map(|dir| dir.join("config.toml"));
+    codex_from(&config_path(), store_file.as_deref())
+}
+
+pub fn codex_from(global: &Path, store: Option<&Path>) -> Result<CodexSection, ConfigError> {
+    AppConfig::load_layers(global, store).map(|config| config.codex)
 }
 
 #[cfg(test)]
@@ -103,5 +101,28 @@ mod tests {
             let error = parse(&format!("[codex]\nsandbox = {bad}\n")).unwrap_err();
             assert!(error.starts_with("[codex]"), "{error}");
         }
+    }
+
+    #[test]
+    fn codex_from_refuses_broken_config_instead_of_dropping_sandbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let global = dir.path().join("global.toml");
+        let store = dir.path().join("store.toml");
+        std::fs::write(
+            &global,
+            "[codex]\nsandbox = \"read-only\"\n[chat]\nwrap_width = \"wide\"\n",
+        )
+        .unwrap();
+        let err = codex_from(&global, None).unwrap_err();
+        assert!(err.to_string().contains("global.toml"), "{err}");
+
+        std::fs::write(&global, "[codex]\nsandbox = \"danger-full-access\"\n").unwrap();
+        std::fs::write(
+            &store,
+            "[codex]\nsandbox = \"read-only\"\n[chat]\nwrap_width = \"wide\"\n",
+        )
+        .unwrap();
+        let err = codex_from(&global, Some(&store)).unwrap_err();
+        assert!(err.to_string().contains("store.toml"), "{err}");
     }
 }

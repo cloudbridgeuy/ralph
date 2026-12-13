@@ -530,7 +530,7 @@ impl RemoteSession {
             stash: DraftStash::default(),
             auto_hold: RefCell::default(),
             unanswered: Cell::default(),
-            config: AppConfig::load().unwrap_or_default(),
+            config: AppConfig::default(),
             shell: RefCell::default(),
             prepared: RefCell::default(),
             typing: typing::Typing::default(),
@@ -866,6 +866,7 @@ fn arrive(remote: &RemoteSession, recap: bool) -> Result<Flow, Box<dyn Error>> {
 
 pub(super) fn run(
     socket: &Path,
+    config: AppConfig,
     alert: AlertConfig,
     editor: Vec<String>,
     setup: PromptSetup,
@@ -873,13 +874,14 @@ pub(super) fn run(
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
     let gate = Arc::new(OutputGate::new());
-    let (sink, shown) = display::open(&gate, setup.thinking)?;
+    let (sink, shown) = display::open(&gate, setup.thinking, &config.chat)?;
     let wire = match dial(socket, |stop| greet(socket, stop))? {
         Dialed::Up(wire) => wire,
         Dialed::UserQuit => return Ok(Departure::UserQuit),
         Dialed::Terminated => return Ok(Departure::Restart),
     };
     let mut remote = RemoteSession::greeted(socket, wire, sink, alert, editor);
+    remote.config = config;
     remote.shown = shown;
     if let Ok(Some(store)) = local::served_store(&remote) {
         remote.alert.attach(&store);

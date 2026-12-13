@@ -17,7 +17,7 @@ use ralph_core::program_status::{
 use ralph_core::stream::blocks::OutputBlock;
 use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_server::chat::serve_proto::Bar;
-use ralph_server::config::AppConfig;
+use ralph_server::config::ChatSection;
 use ralph_server::subprocess::OutputGate;
 use ralph_server::watches::locked;
 use std::io::IsTerminal;
@@ -48,8 +48,7 @@ impl Term {
         }
     }
 
-    fn from_config() -> Self {
-        let chat = AppConfig::load().unwrap_or_default().chat;
+    fn from_chat(chat: &ChatSection) -> Self {
         let tty = std::io::stdout().is_terminal();
         let rex = resolve_rex_pane(
             StatusSetting::from_bool(chat.terminal_status),
@@ -122,6 +121,7 @@ pub(super) struct Shown {
     pub(super) resize: Arc<Resize>,
     resized: Arc<AtomicBool>,
     at_prompt: Arc<AtomicBool>,
+    spec_ui: bool,
     _winch: Option<Armed>,
 }
 
@@ -156,12 +156,14 @@ fn load_images(blocks: &mut [OutputBlock]) {
 pub(super) fn open(
     gate: &Arc<OutputGate>,
     thinking: ralph_core::chat_thinking::ThinkingMode,
+    chat: &ChatSection,
 ) -> Result<(Box<dyn TurnSink>, Shown), ThemeError> {
     let resized = Arc::default();
     let shown = Shown {
         _winch: signal::arm_resize(&resized),
         resized,
-        term: Arc::new(Term::from_config()),
+        term: Arc::new(Term::from_chat(chat)),
+        spec_ui: chat.capabilities.spec_ui,
         ..Shown::default()
     };
     enable_images(detect(colored(std::io::stdout().is_terminal())));
@@ -191,8 +193,9 @@ impl Shown {
         let done = Arc::new(AtomicBool::new(false));
         let (stop, state) = (Arc::clone(&done), Arc::clone(&self.resize));
         let (resized, at_prompt) = (Arc::clone(&self.resized), Arc::clone(&self.at_prompt));
+        let spec_ui = self.spec_ui;
         let watch = thread::spawn(move || {
-            paint_reply(color, &store, |display| {
+            paint_reply(color, &store, spec_ui, |display| {
                 let watch = Watch {
                     resized: &resized,
                     done: &stop,

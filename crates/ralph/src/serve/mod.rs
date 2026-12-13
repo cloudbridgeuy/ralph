@@ -35,7 +35,7 @@ use ralph_server::chat::memory::Store;
 use ralph_server::chat::serve_proto::BlockedMap;
 use ralph_server::chat::serve_socket::ServeSocket;
 use ralph_server::chat::session::PeerUid;
-use ralph_server::config::{AppConfig, ChatSection};
+use ralph_server::config::AppConfig;
 use ralph_server::warn::warn;
 use ralph_server::wire::store::default_runtime_root;
 use ralph_server::workers::canonical_store;
@@ -100,13 +100,7 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let root = default_runtime_root()?;
     let path = serve_socket_path(&root, &StoreKey::of(&store_dir));
     let socket = ServeSocket::bind(&root, &path)?;
-    let chat = AppConfig::load().map_or_else(
-        |error| {
-            warn(format!("Using the default chat settings: {error}"));
-            ChatSection::default()
-        },
-        |config| config.chat,
-    );
+    let chat = AppConfig::load()?.chat;
     let resumer = Resumer::from_env(ResumeSetting::from_bool(chat.program_resume));
     resumer.publish(&ResumeTarget::Serve { store: store_dir });
     eprintln!("ralph serve: listening on {}", path.display());

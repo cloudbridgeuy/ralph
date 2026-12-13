@@ -550,9 +550,9 @@ impl CodexWorker {
         let deadline = Instant::now() + READY_TIMEOUT;
         let configured_mode =
             || configured_permission_mode("codex", |config| config.codex.permissions_setting());
+        let codex = configured_codex().map_err(|e| format!("could not load config: {e}"))?;
         let (selection, open, mode) = match &launch {
             Launch::Fresh(_) => {
-                let codex = configured_codex();
                 let sandbox = configured_sandbox(&codex, &request.worktree, request.scheduled)?;
                 let selection = resolve_selection(
                     request.model.as_deref(),
@@ -566,8 +566,7 @@ impl CodexWorker {
                 (selection, open, configured_mode())
             }
             Launch::Resume(record) => {
-                let sandbox =
-                    configured_sandbox(&configured_codex(), &record.cwd, request.scheduled)?;
+                let sandbox = configured_sandbox(&codex, &record.cwd, request.scheduled)?;
                 (
                     record_selection(record),
                     (
