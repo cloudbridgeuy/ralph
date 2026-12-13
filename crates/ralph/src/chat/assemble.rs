@@ -415,8 +415,10 @@ mod fx_replays {
             "[workers]\nshell = 'none'\n[chat]\nharness = 'fx'\nmcp_servers = ['mcptools']\n",
         )
         .unwrap();
-        std::fs::write(root.join("home/.claude.json"),
-            r#"{"mcpServers":{"mcptools":{"command":"mcptools","args":["mcp","stdio","--code-mode"]}}}"#).unwrap();
+        if mode == "serve" {
+            std::fs::write(root.join("home/.claude.json"),
+                r#"{"mcpServers":{"mcptools":{"command":"mcptools","args":["mcp","stdio","--code-mode"]}}}"#).unwrap();
+        }
         let fx = root.join("bin/fx");
         std::fs::write(&fx, FX_REPLAY).unwrap();
         std::fs::set_permissions(&fx, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -580,11 +582,20 @@ try:
     def method(name): return [m for m in wire if m.get('method') == name]
     assert len(method('session/prompt')) == (1 if mode == 'chat' else 7), wire
     assert not method('session/ping'), wire
+    opens = method('session/new')
+    assert len(opens) == (1 if mode == 'chat' else 4), opens
+    for opening in opens:
+        params = opening['params']
+        assert params.get('_meta', {}).get('fx', {}).get('profileMcpServers') is True, opening
+        servers = params['mcpServers']
+        assert [server['name'] for server in servers] == ['ralph-chat'], servers
+        server = servers[0]
+        assert server['command'] == exe, server
+        args = server['args']
+        assert len(args) == 5 and args[:2] == ['chat-mcp', '--store'] and args[3] == '--socket', server
+        assert pathlib.Path(args[2]) == root / 'store' and pathlib.Path(args[4]).is_absolute(), server
     if mode == 'serve':
-        opens = method('session/new')
-        assert len(opens) == 4, opens
         assert all(len(m['params']['systemPrompt']) == 1 for m in opens), opens
-        assert {'ralph-chat', 'mcptools'} <= {m['name'] for m in opens[0]['params']['mcpServers']}, opens
         assert len(method('session/cancel')) == 2, wire
         assert sum(m.get('id') == 91 and m.get('result', {}).get('outcome', {}).get('optionId') == 'allow_once' for m in wire) == 1, wire
         assert sum(m.get('id') == 90 and m.get('result', {}).get('outcome', {}).get('optionId') == 'reject_once' for m in wire) == 2, wire

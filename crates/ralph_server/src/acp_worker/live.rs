@@ -516,6 +516,7 @@ mod tests {
             json!([{"type":"text", "text":"rules"}])
         );
         assert_eq!(request["mcpServers"], json!([]));
+        assert_eq!(request["_meta"]["fx"]["profileMcpServers"], json!(true));
     }
 
     #[test]
