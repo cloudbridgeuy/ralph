@@ -134,10 +134,21 @@ fn an_unpriced_group_reads_its_line_never_zero_dollars() {
             estimate: true,
             ..Usd::default()
         },
+        tokens: crate::worker_costs::Tokens {
+            input: 100,
+            output: 10,
+            cache_read: 400,
+            cache_write: 50,
+            ..Default::default()
+        },
         ..Group::default()
     };
     let svg = bars_svg(&[unpriced], &HEADING);
     assert!(svg.contains(">(model missing): no price<"), "{svg}");
+    assert!(
+        svg.contains(">in 100  out 10  read 400  write 50</text>"),
+        "{svg}"
+    );
     assert!(!svg.contains("$0"), "{svg}");
 }
 

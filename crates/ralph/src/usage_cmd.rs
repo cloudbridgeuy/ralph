@@ -6,10 +6,11 @@ use chrono::Local;
 use ralph_core::wire::provider::{provider, ProviderId};
 use ralph_core::wire::view::Pricing;
 use ralph_core::worker::workers_log_path;
+use ralph_core::worker::TicketKeys;
 use ralph_core::worker_costs::usage_report::text::{
     chart, choose, render, stores_to_read, Inputs, Output, View,
 };
-use ralph_core::worker_costs::usage_report::{Dim, Filter};
+use ralph_core::worker_costs::usage_report::{compare::compare, parse, Dim, Filter};
 use ralph_server::chat::memory::read_optional;
 use ralph_server::config::{configured_ledger, ledger_path, AppConfig};
 use ralph_server::paths::{absolute_from, config_dir};
@@ -19,13 +20,86 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+use unicode_width::UnicodeWidthStr;
 
-fn view_of(command: Option<UsageCommand>) -> View {
-    match command {
-        None | Some(UsageCommand::Daily) => View::Daily,
-        Some(UsageCommand::By { dim }) => View::By(Dim::from(dim)),
-        Some(UsageCommand::Cache) => View::Cache,
+enum Request {
+    Standard(View),
+    Compare(Option<PathBuf>),
+}
+
+fn request_of(
+    command: Option<UsageCommand>,
+    png: Option<&Path>,
+) -> Result<Request, Box<dyn Error>> {
+    let request = match command {
+        None | Some(UsageCommand::Daily) => Request::Standard(View::Daily),
+        Some(UsageCommand::By { dim }) => Request::Standard(View::By(Dim::from(dim))),
+        Some(UsageCommand::Cache) => Request::Standard(View::Cache),
+        Some(UsageCommand::Compare { against }) => Request::Compare(against),
+    };
+    if matches!(request, Request::Compare(_)) && png.is_some() {
+        return Err("the compare view has no chart".into());
     }
+    Ok(request)
+}
+
+type ComparisonFiles = (String, Option<String>);
+
+fn comparison_files(
+    path: &Path,
+    against: Option<&Path>,
+) -> Result<Option<ComparisonFiles>, Box<dyn Error>> {
+    let Some(against) = against else {
+        return Ok(read_ledger(path)?.map(|first| (first, None)));
+    };
+    Ok(Some((read_required(path)?, Some(read_required(against)?))))
+}
+
+fn read_required(path: &Path) -> Result<String, Box<dyn Error>> {
+    read_ledger(path)?.ok_or_else(|| format!("No usage ledger at {}.", path.display()).into())
+}
+
+fn comparison_text(
+    files: &ComparisonFiles,
+    filter: &Filter,
+    pricing: &Pricing,
+    tickets: &TicketKeys,
+) -> String {
+    let first = compare(&parse(&files.0, &[], tickets), filter, pricing);
+    match &files.1 {
+        None => first,
+        Some(second) => {
+            let second = compare(&parse(second, &[], tickets), filter, pricing);
+            comparison_columns(&first, &second)
+        }
+    }
+}
+
+fn comparison_columns(first: &str, second: &str) -> String {
+    let left: Vec<_> = first.lines().collect();
+    let right: Vec<_> = second.lines().collect();
+    let compatible = left.len() == right.len()
+        && left.iter().zip(&right).all(|(a, b)| {
+            (a.starts_with("model ") && b.starts_with("model "))
+                || a.split_once(':').map(|(key, _)| key) == b.split_once(':').map(|(key, _)| key)
+                    && (a.contains(':') || a == b)
+        });
+    if !compatible {
+        return format!("A\n{first}\n\nB\n{second}");
+    }
+    let width = left
+        .iter()
+        .map(|line| line.width())
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let mut lines = vec![format!("A{}  B", " ".repeat(width - 1))];
+    lines.extend(
+        left.iter()
+            .zip(right)
+            .map(|(a, b)| format!("{a}{}  {b}", " ".repeat(width - a.width()))),
+    );
+    lines.join("\n")
 }
 
 fn read_ledger(path: &Path) -> Result<Option<String>, Box<dyn Error>> {
@@ -49,20 +123,26 @@ fn usage_ledger(
 }
 
 pub fn run(args: UsageArgs) -> Result<(), Box<dyn Error>> {
+    let request = request_of(args.command, args.png.as_deref())?;
+    let cwd = std::env::current_dir()?;
     let path = usage_ledger(
         args.ledger.as_deref(),
-        &std::env::current_dir()?,
+        &cwd,
         configured_ledger(),
         &config_dir(),
     );
-    let Some(usage) = read_ledger(&path)? else {
+    let against = match &request {
+        Request::Compare(against) => against.as_deref().map(|path| absolute_from(path, &cwd)),
+        Request::Standard(_) => None,
+    };
+    let Some(files) = comparison_files(&path, against.as_deref())? else {
         println!("No usage ledger at {}.", path.display());
         return Ok(());
     };
+    let usage = &files.0;
     let filters = args.filters;
     let only = filters
         .store
-        .clone()
         .map(|flag| {
             store_dir(Some(flag)).map(|dir| {
                 resolve_recorded_store(&dir, |path| fs::canonicalize(path).ok())
@@ -71,14 +151,6 @@ pub fn run(args: UsageArgs) -> Result<(), Box<dyn Error>> {
             })
         })
         .transpose()?;
-    let workers = stores_to_read(&usage, only.as_deref())
-        .iter()
-        .map(|store| read_optional(&workers_log_path(Path::new(store))))
-        .collect::<Result<Vec<_>, _>>()?
-        .iter()
-        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-        .collect::<Vec<_>>()
-        .join("\n");
     let config = AppConfig::load()?;
     let provider = provider(ProviderId::Anthropic);
     let pricing = Pricing {
@@ -94,12 +166,29 @@ pub fn run(args: UsageArgs) -> Result<(), Box<dyn Error>> {
         ticket: filters.ticket,
         kind: filters.kind,
     };
+    let view = match request {
+        Request::Compare(_) => {
+            println!(
+                "{}",
+                comparison_text(&files, &filter, &pricing, &config.tickets)
+            );
+            return Ok(());
+        }
+        Request::Standard(view) => view,
+    };
+    let workers = stores_to_read(usage, filter.store.as_deref())
+        .iter()
+        .map(|store| read_optional(&workers_log_path(Path::new(store))))
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
     let inputs = Inputs {
-        usage: &usage,
+        usage,
         workers: &workers,
         tickets: &config.tickets,
     };
-    let view = view_of(args.command);
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let mut settings = None;
     let output = choose(view, args.text, args.png, || {
@@ -228,5 +317,99 @@ mod tests {
             usage_ledger(None, cwd, None, dir),
             PathBuf::from("/cfg/ralph/usage.jsonl")
         );
+    }
+
+    #[test]
+    fn compare_keeps_equal_run_ids_in_two_files_separate() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.jsonl");
+        let b = dir.path().join("b.jsonl");
+        let row = |input| {
+            format!(
+                r#"{{"kind":"turn","at":"2026-11-05T10:00:00Z","run":"same","harness":"fx","model":"m","process_turn":1,"input_tokens":{input},"output_tokens":1}}"#
+            )
+        };
+        fs::write(&a, row(2)).unwrap();
+        fs::write(&b, row(12)).unwrap();
+        let files = comparison_files(&a, Some(&b)).unwrap().unwrap();
+        let provider = provider(ProviderId::Anthropic);
+        let overrides = Default::default();
+        let pricing = Pricing {
+            provider: provider.as_ref(),
+            overrides: &overrides,
+        };
+        let filter = Filter {
+            harness: Some("fx".into()),
+            model: Some("m".into()),
+            ..Filter::default()
+        };
+        let text = comparison_text(&files, &filter, &pricing, &TicketKeys::default());
+        assert!(
+            text.starts_with("A ") && text.lines().next().unwrap().ends_with('B'),
+            "{text}"
+        );
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("cold process input:"))
+            .unwrap();
+        assert!(
+            line.contains("mean 2.00") && line.contains("mean 12.00"),
+            "{line}"
+        );
+        let none = Filter {
+            model: Some("other".into()),
+            ..filter
+        };
+        let text = comparison_text(&files, &none, &pricing, &TicketKeys::default());
+        assert_eq!(text.matches("No usage recorded.").count(), 2);
+        let different = (files.0.clone(), Some(String::new()));
+        let fallback = comparison_text(
+            &different,
+            &Filter::default(),
+            &pricing,
+            &TicketKeys::default(),
+        );
+        assert!(
+            fallback.starts_with("A\n") && fallback.contains("\n\nB\n"),
+            "{fallback}"
+        );
+        let single = (files.0, None);
+        assert_eq!(
+            comparison_text(
+                &single,
+                &Filter::default(),
+                &pricing,
+                &TicketKeys::default()
+            ),
+            compare(
+                &parse(&single.0, &[], &TicketKeys::default()),
+                &Filter::default(),
+                &pricing
+            )
+        );
+    }
+
+    #[test]
+    fn usage_compare_rejects_missing_pair_and_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        assert!(comparison_files(&a, None).unwrap().is_none());
+        assert!(comparison_files(&a, Some(&b))
+            .unwrap_err()
+            .to_string()
+            .contains(&a.display().to_string()));
+        fs::write(&a, "").unwrap();
+        assert!(comparison_files(&a, Some(&b))
+            .err()
+            .unwrap()
+            .to_string()
+            .contains(&b.display().to_string()));
+        assert!(request_of(Some(UsageCommand::Compare { against: None }), Some(&b)).is_err());
+        assert!(!b.exists());
+        assert!(read_ledger(dir.path())
+            .unwrap_err()
+            .to_string()
+            .contains(&dir.path().display().to_string()));
     }
 }

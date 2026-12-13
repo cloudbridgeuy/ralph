@@ -818,3 +818,43 @@ fn claude_fable_5_2_row_is_priced_in_usage_report() {
     let cost = known(group.est).expect("estimated cost should be present");
     assert!((cost - 16.0).abs() < 1e-9, "got {cost}");
 }
+
+#[test]
+fn neon_override_prices_both_turns_once() {
+    let overrides = BTreeMap::from([(
+        "gemini-4-neon".to_string(),
+        PriceOverride {
+            input: 2.0,
+            cache_read: Some(1.0),
+            output: Some(4.0),
+            ..Default::default()
+        },
+    )]);
+    let provider = provider(ProviderId::Anthropic);
+    let pricing = Pricing {
+        provider: provider.as_ref(),
+        overrides: &overrides,
+    };
+    let table = builtin_prices(provider.as_ref());
+    for (harness, model) in [("agy", "gemini-4-neon-high"), ("fx", "gemini-4-neon")] {
+        let mut line = UsageLine {
+            kind: "turn".into(),
+            at: "2026-11-05T10:00:00Z".into(),
+            harness: Some(harness.into()),
+            model: Some(model.into()),
+            input_tokens: 1_000_000,
+            output_tokens: 500_000,
+            reasoning_tokens: Some(200_000),
+            cache_read_input_tokens: 1_000_000,
+            ..Default::default()
+        };
+        assert_eq!(computed_usd(&line, &pricing, &table).known, Some(5.0));
+        line.cache_creation_input_tokens = 1;
+        assert!(computed_usd(&line, &pricing, &table).known.is_none());
+        line.cache_creation_input_tokens = 0;
+        line.kind = "worker".into();
+        if harness == "agy" {
+            assert!(computed_usd(&line, &pricing, &table).known.is_none());
+        }
+    }
+}

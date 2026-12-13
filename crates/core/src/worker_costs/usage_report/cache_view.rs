@@ -72,7 +72,7 @@ fn sorted<T: PartialOrd + Copy>(values: impl Iterator<Item = T>) -> Vec<T> {
     values
 }
 
-fn median(costs: &[f64]) -> Option<f64> {
+pub(super) fn median(costs: &[f64]) -> Option<f64> {
     let middle = costs.len() / 2;
     match costs.len() {
         0 => None,

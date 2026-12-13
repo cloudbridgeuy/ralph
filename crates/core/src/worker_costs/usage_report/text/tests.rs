@@ -400,3 +400,81 @@ fn agy_reported_cost_is_not_used() {
     assert!(text.contains("agy: no price"), "{text}");
     assert!(!text.contains("$2.50"), "{text}");
 }
+
+#[test]
+fn harness_view_separates_chat_and_workers() {
+    let at = "2026-11-05T10:00:00Z";
+    let rows = [
+        with(row("turn", at), "harness", json!("agy")),
+        with(row("ping", at), "harness", json!("fx")),
+        with(worker("w", at), "harness", json!("agy")),
+    ];
+    let text = shown(View::By(Dim::Harness), &rows, &[]);
+    assert!(
+        text.contains("main/agy") && text.contains("main/fx") && text.contains("agy: no price"),
+        "{text}"
+    );
+    let usage = jsonl(&rows);
+    let inputs = Inputs {
+        usage: &usage,
+        workers: "",
+        tickets: &TicketKeys::default(),
+    };
+    let overrides = BTreeMap::new();
+    let provider = provider(ProviderId::Anthropic);
+    let pricing = Pricing {
+        provider: provider.as_ref(),
+        overrides: &overrides,
+    };
+    for (harness, kind, present, absent) in [
+        ("main/agy", None, "main/agy", "main/fx"),
+        ("agy", Some("main"), "main/agy", "\nagy: no price"),
+        ("agy", None, "agy: no price", "main/agy"),
+    ] {
+        let filter = Filter {
+            harness: Some(harness.into()),
+            kind: kind.map(str::to_string),
+            ..Filter::default()
+        };
+        let text = render(View::By(Dim::Harness), &inputs, &filter, &Utc, &pricing);
+        assert!(text.contains(present) && !text.contains(absent), "{text}");
+    }
+}
+
+#[test]
+fn unpriced_text_and_svg_keep_tokens() {
+    let usage = jsonl(&[with(
+        row("turn", "2026-11-05T10:00:00Z"),
+        "model",
+        Value::Null,
+    )]);
+    let text = shown_raw(View::By(Dim::Model), &usage, &[]);
+    assert!(
+        text.contains("no price  in 100  out 10  read 400  write 50"),
+        "{text}"
+    );
+    let svg = chart_of(View::By(Dim::Model), &usage).unwrap();
+    assert_eq!(
+        svg.matches("in 100  out 10  read 400  write 50").count(),
+        2,
+        "{svg}"
+    );
+}
+
+#[test]
+fn zero_prompt_unpriced_cache_rows_keep_counts_without_a_hit_rate() {
+    let mut line = row("turn", "2026-11-05T10:00:00Z");
+    line["model"] = Value::Null;
+    line["input_tokens"] = json!(0);
+    line["cache_read_input_tokens"] = json!(0);
+    line["cache_creation_input_tokens"] = json!(0);
+    let text = shown(View::Cache, &[line], &[]);
+    assert!(
+        text.contains("(model missing): no price  hit –  read 0  write 0  input 0"),
+        "{text}"
+    );
+    assert!(
+        text.contains("total: no price  hit –  read 0  write 0  input 0"),
+        "{text}"
+    );
+}

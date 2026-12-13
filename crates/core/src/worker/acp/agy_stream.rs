@@ -1,9 +1,9 @@
 use crate::chat_thinking::{Thought, ThoughtText};
 pub use crate::stream::StopReason;
 use crate::stream::{
-    AssistantEvent, AssistantMessage, ContentBlock, ModelName, ResultEvent, ResultSubtype,
-    StreamEvent, SystemEvent, SystemSubtype, TerminalReason, ToolCallId, ToolName, ToolOutcome,
-    ToolOutput, ToolResult, Usage, UserEvent, UserMessage,
+    AssistantEvent, AssistantMessage, ContentBlock, ModelName, OutputTokensDetails, ResultEvent,
+    ResultSubtype, StreamEvent, SystemEvent, SystemSubtype, TerminalReason, ToolCallId, ToolName,
+    ToolOutcome, ToolOutput, ToolResult, Usage, UserEvent, UserMessage,
 };
 use crate::worker::{agy_turn_usage, AgyUsage};
 use serde_json::{json, Value};
@@ -525,7 +525,9 @@ fn claude_usage(raw: &AgyUsage) -> Option<Usage> {
         cache_read_input_tokens: Some(usage.cache_read),
         cache_creation_input_tokens: Some(usage.cache_writes.iter().map(|w| w.tokens).sum()),
         cache_creation: None,
-        output_tokens_details: None,
+        output_tokens_details: usage.reasoning.map(|n| OutputTokensDetails {
+            thinking_tokens: Some(n),
+        }),
     })
 }
 
@@ -623,14 +625,14 @@ mod tests {
     }
 
     #[test]
-    fn done_with_usage_becomes_a_result_without_cost() {
+    fn agy_done_preserves_thought_inside_output() {
         let usage = AgyUsage {
             total: 120,
             input: 100,
             output: 20,
             read: None,
             write: None,
-            thought: None,
+            thought: Some(5),
         };
         let events = agy_stream_events(&AgyEvent::Done {
             stop_reason: StopReason::EndTurn,
@@ -646,6 +648,14 @@ mod tests {
             .as_ref()
             .map(|u| (u.input_tokens, u.output_tokens));
         assert_eq!(tokens, Some((100, 20)));
+        assert_eq!(
+            result
+                .usage
+                .as_ref()
+                .and_then(|u| u.output_tokens_details.as_ref())
+                .and_then(|d| d.thinking_tokens),
+            Some(5)
+        );
     }
 
     #[test]
