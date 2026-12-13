@@ -1,9 +1,9 @@
 use super::view::{env_settings, merged_rows};
 use super::{hard_errors, missing_config_dir};
+use crate::chat::mute::{configured_alerts, read_mute};
 use crate::chat::session::store_dir;
 use chrono::{DateTime, Local, TimeZone, Utc};
-use ralph_core::chat_mute::{mute_path, mute_summary, restore, Restored};
-use ralph_core::inbox_alert::AlertConfig;
+use ralph_core::chat_mute::{mute_path, mute_summary};
 use ralph_server::config::{
     config_path, leaf_sources, read_layer, AppConfig, ChatSection, ConfigError,
 };
@@ -125,19 +125,8 @@ fn mute_line<Tz: TimeZone>(
     now: DateTime<Utc>,
     zone: &Tz,
 ) -> String {
-    let mute = std::fs::read_to_string(mute_path(store))
-        .ok()
-        .and_then(|text| match restore(&text, now) {
-            Restored::Live(mute) => Some(mute),
-            Restored::Lapsed | Restored::Unreadable(_) => None,
-        });
-    let alerts = AlertConfig {
-        sound: chat.inbox_alert_sound,
-        notification: chat.inbox_alert_notification,
-        unknown_focus: chat.inbox_alert_unknown_focus,
-        terminal_status: None,
-    };
-    mute_summary(&alerts, mute, now, zone)
+    let mute = read_mute(&mute_path(store), now);
+    mute_summary(&configured_alerts(chat), mute, now, zone)
 }
 
 pub fn run_show(store: Option<PathBuf>) -> CommandResult<()> {

@@ -113,7 +113,6 @@ fn a_mute_holds_one_second_before_its_end() {
         parts(effective(&config(true, true), mute, before)),
         (false, false)
     );
-    assert!(!lapsed(mute, before));
 }
 
 #[test]
@@ -125,7 +124,6 @@ fn a_mute_ends_exactly_at_its_end() {
         parts(effective(&config(true, true), mute, end)),
         (true, true)
     );
-    assert!(lapsed(mute, end));
 }
 
 #[test]
@@ -137,15 +135,12 @@ fn a_mute_stays_ended_after_its_end() {
         parts(effective(&config(true, true), mute, after)),
         (true, true)
     );
-    assert!(lapsed(mute, after));
 }
 
 #[test]
 fn an_open_mute_never_lapses() {
     let mute = Some(open(MuteScope::All));
     assert_eq!(live(mute, at("2099-01-01T00:00:00Z")), mute);
-    assert!(!lapsed(mute, now()));
-    assert!(!lapsed(None, now()));
 }
 
 #[test]
@@ -378,6 +373,7 @@ fn status_shows_config_off_over_a_mute() {
     let text = status_text(
         &config(false, true),
         Some(open(MuteScope::All)),
+        MuteSurface::Chat,
         now(),
         &zone(),
     );
@@ -563,4 +559,192 @@ fn summary_ignores_a_lapsed_mute() {
         mute_summary(&config(true, false), mute, now(), &zone()),
         "mute: sound on [config], notification off [config]"
     );
+}
+
+fn cli(words: &[&str], sound: bool) -> Result<MuteAction, MuteError> {
+    parse_cli_mute(words, sound)
+}
+
+fn begin_action(scope: MuteScope, span: MuteSpan) -> MuteAction {
+    MuteAction::Start { scope, span }
+}
+
+#[test]
+fn cli_mute_words_map_to_actions() {
+    let half_hour = MuteSpan::For(Duration::from_secs(1800));
+    let until = MuteSpan::Until(time("14:30"));
+    let cases: [(&[&str], bool, MuteAction); 11] = [
+        (&[], false, begin_action(MuteScope::All, MuteSpan::Open)),
+        (&[], true, begin_action(MuteScope::Sound, MuteSpan::Open)),
+        (&["on"], false, begin_action(MuteScope::All, MuteSpan::Open)),
+        (
+            &["on"],
+            true,
+            begin_action(MuteScope::Sound, MuteSpan::Open),
+        ),
+        (&["30m"], false, begin_action(MuteScope::All, half_hour)),
+        (
+            &["on", "30m"],
+            true,
+            begin_action(MuteScope::Sound, half_hour),
+        ),
+        (
+            &["until", "14:30"],
+            false,
+            begin_action(MuteScope::All, until),
+        ),
+        (
+            &["on", "until", "14:30"],
+            true,
+            begin_action(MuteScope::Sound, until),
+        ),
+        (&["off"], false, MuteAction::Stop),
+        (&["status"], false, MuteAction::Status),
+        (
+            &["until", "14:30"],
+            true,
+            begin_action(MuteScope::Sound, until),
+        ),
+    ];
+    for (words, sound, action) in cases {
+        assert_eq!(cli(words, sound), Ok(action), "{words:?} sound={sound}");
+    }
+}
+
+#[test]
+fn cli_mute_errors_are_typed() {
+    let cases: [(&[&str], bool, MuteError); 11] = [
+        (&["off"], true, MuteError::SoundNeedsStart),
+        (&["status"], true, MuteError::SoundNeedsStart),
+        (&["sound"], false, MuteError::UseSoundFlag),
+        (&["on", "sound"], false, MuteError::UseSoundFlag),
+        (&["off", "now"], false, MuteError::ExtraWords("now".into())),
+        (
+            &["status", "a", "b"],
+            false,
+            MuteError::ExtraWords("a b".into()),
+        ),
+        (&["until"], false, MuteError::MissingUntilTime),
+        (
+            &["until", "25:00"],
+            false,
+            MuteError::BadClock("25:00".into()),
+        ),
+        (&["30x"], false, MuteError::BadDuration("30x".into())),
+        (&["30m", "2h"], false, MuteError::NotAMute("30m 2h".into())),
+        (&["on", "on"], false, MuteError::BadDuration("on".into())),
+    ];
+    for (words, sound, error) in cases {
+        assert_eq!(cli(words, sound), Err(error), "{words:?} sound={sound}");
+    }
+}
+
+#[test]
+fn mute_errors_keep_the_chat_wording() {
+    let cases = [
+        (
+            MuteError::MissingUntilTime,
+            "until needs a time like 14:30.",
+        ),
+        (
+            MuteError::BadClock("2pm".into()),
+            "'2pm' is not a time like 14:30.",
+        ),
+        (
+            MuteError::BadDuration("5x".into()),
+            "'5x' is not a duration like 30m, 2h or 1h30m.",
+        ),
+        (MuteError::NotAMute("a b".into()), "'a b' is not a mute."),
+        (MuteError::TooLong, "That mute is too long."),
+        (
+            MuteError::NoSuchClock(time("02:30")),
+            "02:30 does not exist in the local time zone today or tomorrow.",
+        ),
+    ];
+    for (error, text) in cases {
+        assert_eq!(error.to_string(), text);
+    }
+}
+
+#[test]
+fn decide_reports_a_huge_duration_as_too_long() {
+    let span = MuteSpan::For(Duration::from_secs(u64::MAX));
+    let decided = decide(begin_action(MuteScope::All, span), None, now(), &zone());
+    assert_eq!(decided, Err(MuteError::TooLong));
+}
+
+#[test]
+fn decide_names_each_outcome() {
+    let live = Some(open(MuteScope::All));
+    let lapsed = Some(timed(MuteScope::All, "2026-12-12T12:00:00Z"));
+    let cases = [
+        (
+            begin_action(MuteScope::Sound, MuteSpan::Open),
+            None,
+            Some(open(MuteScope::Sound)),
+            MuteOutcome::Started(open(MuteScope::Sound)),
+        ),
+        (MuteAction::Stop, live, None, MuteOutcome::Unmuted),
+        (MuteAction::Stop, lapsed, None, MuteOutcome::AlreadyUnmuted),
+        (MuteAction::Status, live, live, MuteOutcome::Status(live)),
+        (MuteAction::Status, lapsed, None, MuteOutcome::Status(None)),
+    ];
+    for (action, before, mute, outcome) in cases {
+        assert_eq!(
+            decide(action, before, now(), &zone()),
+            Ok(MuteDecision { mute, outcome })
+        );
+    }
+}
+
+fn shown(outcome: MuteOutcome, config: AlertConfig, surface: MuteSurface) -> String {
+    format_outcome(&outcome, &config, surface, now(), &zone())
+}
+
+#[test]
+fn chat_surface_replies_are_unchanged() {
+    let all = open(MuteScope::All);
+    let on = config(true, true);
+    let cases = [
+        (MuteOutcome::Started(all), on, "Muted; /unmute to end it."),
+        (MuteOutcome::Unmuted, on, "Unmuted."),
+        (MuteOutcome::AlreadyUnmuted, on, "Not muted."),
+        (
+            MuteOutcome::Status(Some(all)),
+            config(false, true),
+            "Muted; /unmute to end it. Sound: off (config or flag). Notification: muted.",
+        ),
+    ];
+    for (outcome, config, text) in cases {
+        assert_eq!(shown(outcome, config, MuteSurface::Chat), text);
+    }
+}
+
+#[test]
+fn cli_surface_names_ralph_mute_off_and_config() {
+    let sound = open(MuteScope::Sound);
+    let timed = timed(MuteScope::All, "2026-12-12T13:30:00Z");
+    let on = config(true, true);
+    let cases = [
+        (
+            MuteOutcome::Started(sound),
+            on,
+            "Sound muted; ralph mute off to end it.",
+        ),
+        (MuteOutcome::Started(timed), on, "Muted until 14:30."),
+        (MuteOutcome::Unmuted, on, "Unmuted."),
+        (
+            MuteOutcome::Status(Some(sound)),
+            config(true, false),
+            "Sound muted; ralph mute off to end it. Sound: muted. Notification: off (config).",
+        ),
+        (
+            MuteOutcome::Status(None),
+            on,
+            "Not muted. Sound: on. Notification: on.",
+        ),
+    ];
+    for (outcome, config, text) in cases {
+        assert_eq!(shown(outcome, config, MuteSurface::Cli), text);
+    }
 }

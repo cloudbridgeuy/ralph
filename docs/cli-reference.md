@@ -37,6 +37,7 @@ Commands:
   thread    Manage chat threads: ls, drop, merge, park, revive, pull.
   inbox     Deliver a report from an outside program to a chat inbox.
   config    Inspect ralph's config file.
+  mute      Mute chat alerts from outside a chat.
   worker    Check a worker agent against ralph's local spec.
   upgrade   Install the latest ralph release from GitHub.
   usage     Report what ralph spent: daily, by kind, store, harness, model, ticket or run, and cache hits.

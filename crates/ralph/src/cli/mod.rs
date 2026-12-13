@@ -9,7 +9,9 @@ use ralph_core::chat_thread::ThreadRef;
 use ralph_core::inbox_post::validate_source;
 use std::path::PathBuf;
 
+mod mute;
 mod usage;
+pub use mute::MuteArgs;
 pub use usage::{UsageArgs, UsageCommand};
 
 #[cfg(test)]
@@ -103,6 +105,12 @@ creates or opens it under <store>/threads/<NAME>; add `--model <MODEL>` to run i
         long_about = "Subcommands inspect config.toml without starting a chat."
     )]
     Config(ConfigArgs),
+
+    #[command(
+        about = "Mute chat alerts from outside a chat.",
+        long_about = "Writes or removes the store's mute.json; running chats pick it up on their next poll."
+    )]
+    Mute(MuteArgs),
 
     #[command(
         about = "Check a worker agent against ralph's local spec.",

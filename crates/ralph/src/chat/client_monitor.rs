@@ -35,7 +35,7 @@ pub(super) fn client_sink(
         HostEvent::Repaint => repaint(),
         HostEvent::Status(report) => {
             term.send(&report);
-            if alerts.expire() {
+            if alerts.sync() {
                 repaint();
             }
         }

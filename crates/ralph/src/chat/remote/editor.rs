@@ -153,8 +153,8 @@ impl<'a> PromptEditor<'a> {
             let before = lock(&wire).bar().cloned();
             idle::listen(&wire, &socket, &alert);
             term.follow(lock(&wire).fresh_bar());
-            let ended = alert.expire();
-            if ended || lock(&wire).bar() != before.as_ref() {
+            let changed = alert.sync();
+            if changed || lock(&wire).bar() != before.as_ref() {
                 repaint.request_repaint();
             }
         }));

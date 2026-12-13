@@ -20,6 +20,7 @@ mod licenses;
 pub mod markdown;
 mod memory_pass;
 mod mermaid_guard;
+mod mute_cmd;
 mod program_resume;
 pub mod prompt_source;
 pub mod render;
@@ -94,6 +95,7 @@ fn main() -> ExitCode {
         Commands::Thread(args) => chat::thread::run(args),
         Commands::Inbox(args) => inbox_post::run(args),
         Commands::Config(args) => execute_config(args),
+        Commands::Mute(args) => mute_cmd::run(args),
         Commands::Worker(args) => execute_worker(args),
         Commands::Upgrade(args) => upgrade::run(args),
         Commands::Usage(args) => usage_cmd::run(args),
