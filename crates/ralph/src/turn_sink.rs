@@ -12,6 +12,8 @@ use std::io::IsTerminal;
 use std::sync::{Arc, Mutex};
 use termimad::crossterm::style::{Color, Colored};
 
+mod thinking;
+
 fn rendered_width() -> usize {
     wrap_width(termimad::terminal_size().0.into())
 }
@@ -89,6 +91,7 @@ pub(crate) struct TerminalSink {
     spinner: Mutex<Option<Spinner>>,
     renderer: Mutex<BlockRenderer>,
     reply_width: Option<Arc<dyn ReplyWidth>>,
+    thinking: Mutex<Option<ralph_core::chat_thinking::rail::Rail>>,
 }
 
 impl TerminalSink {
@@ -114,6 +117,7 @@ impl TerminalSink {
             spinner: Mutex::new(None),
             renderer: Mutex::new(BlockRenderer::new(Some(theme.clone()), highlighting)?),
             reply_width: None,
+            thinking: Mutex::new(None),
         })
     }
 
@@ -177,6 +181,9 @@ impl TerminalSink {
 
 impl TurnSink for TerminalSink {
     fn emit(&self, event: TurnEvent) {
+        if self.thinking_event(&event) {
+            return;
+        }
         self.track(&event);
         if let Some(step) = spin(&event) {
             self.turn(step);

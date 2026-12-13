@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub mod rail;
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThinkingMode {

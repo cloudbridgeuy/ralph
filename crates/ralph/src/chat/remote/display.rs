@@ -153,7 +153,10 @@ fn load_images(blocks: &mut [OutputBlock]) {
     }
 }
 
-pub(super) fn open(gate: &Arc<OutputGate>) -> Result<(Box<dyn TurnSink>, Shown), ThemeError> {
+pub(super) fn open(
+    gate: &Arc<OutputGate>,
+    thinking: ralph_core::chat_thinking::ThinkingMode,
+) -> Result<(Box<dyn TurnSink>, Shown), ThemeError> {
     let resized = Arc::default();
     let shown = Shown {
         _winch: signal::arm_resize(&resized),
@@ -163,9 +166,12 @@ pub(super) fn open(gate: &Arc<OutputGate>) -> Result<(Box<dyn TurnSink>, Shown),
     };
     enable_images(detect(colored(std::io::stdout().is_terminal())));
     let theme = ThemeConfig::from_config_and_env();
-    let sink = TerminalSink::new(Some(Arc::clone(gate)), &theme, screen_columns)?.with_reply_width(
-        Arc::new(Tracker(Arc::clone(&shown.resize), Arc::clone(&shown.term))),
-    );
+    let sink = TerminalSink::new(Some(Arc::clone(gate)), &theme, screen_columns)?
+        .with_thinking(thinking)
+        .with_reply_width(Arc::new(Tracker(
+            Arc::clone(&shown.resize),
+            Arc::clone(&shown.term),
+        )));
     Ok((Box::new(Pictured(sink)), shown))
 }
 

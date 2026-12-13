@@ -48,6 +48,7 @@ pub(in crate::chat) struct PromptSetup {
     pub(in crate::chat) prefixes: bool,
     pub(in crate::chat) recap: bool,
     pub(in crate::chat) wrap_cap: Option<usize>,
+    pub(in crate::chat) thinking: ralph_core::chat_thinking::ThinkingMode,
 }
 
 pub(super) struct PromptEditor<'a> {
