@@ -986,3 +986,5 @@ fn a_hello_refused_while_serve_shuts_down_is_retried() {
 mod catalog;
 
 mod worker;
+
+mod chat_tools;
