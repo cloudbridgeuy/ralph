@@ -28,13 +28,9 @@ pub(crate) fn execute_chat_nap(args: ChatNapArgs) -> Result<(), Box<dyn std::err
 pub(crate) fn execute_chat_tag(args: ChatTagArgs) -> Result<(), Box<dyn std::error::Error>> {
     ralph_server::config::set_store_layer(&args.store);
     let store = chat::tag_store::TagStore::new(args.store.clone());
-    let (loaded, notices) = ralph_server::config::AppConfig::load_with_notices();
-    let store_failed = notices
-        .iter()
-        .any(ralph_server::config::Notice::is_store_fallback);
+    let loaded = ralph_server::config::AppConfig::load();
     match ralph_core::chat_memory::tag_plan(
         loaded.as_ref().map(|c| c.chat.tag_entries),
-        store_failed,
         loaded
             .as_ref()
             .map_or(ralph_core::chat_backend::MemorySlot::Unknown, |c| {

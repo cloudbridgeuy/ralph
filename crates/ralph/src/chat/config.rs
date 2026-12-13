@@ -150,7 +150,7 @@ pub(super) fn served(settings: Settings, store: &Path) -> ConfigSnapshot {
             .iter()
             .map(|dir| file(dir))
             .collect(),
-        warnings: settings.loaded.warnings,
+        warnings: Vec::new(),
         global: FileState::of(settings.global_config),
         store_file: FileState::of(settings.store_config),
         store_dir: store.to_path_buf(),

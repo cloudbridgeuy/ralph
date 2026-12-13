@@ -1,8 +1,7 @@
 pub use ralph_server::config::{env_settings, Origin, Setting};
 use ralph_server::config::{
-    leaf_sources, read_layer, winning_override, AppConfig, ConfigError, Notice, Row,
+    leaf_sources, read_layer, winning_override, AppConfig, ConfigError, Row,
 };
-use ralph_server::warn::{warn, warn_once};
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 
@@ -57,7 +56,6 @@ impl ConfigSnapshot {
 
 pub struct ChatLoad {
     pub config: AppConfig,
-    pub warnings: Vec<String>,
     pub rows: Vec<Row>,
     pub effective: Option<Table>,
 }
@@ -196,57 +194,19 @@ pub fn config_view(snapshot: &ConfigSnapshot, changed_on_disk: bool) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-struct StartLayers {
-    global: Table,
-    store: Table,
-    loaded: bool,
-    fell_back: bool,
-}
-
-fn chat_rows(effective: &Table, layers: StartLayers) -> Vec<Row> {
-    let (global, store) = match (layers.loaded, layers.fell_back) {
-        (false, _) => (Table::new(), Table::new()),
-        (true, true) => (layers.global, Table::new()),
-        (true, false) => (layers.global, layers.store),
-    };
-    leaf_sources(effective, &global, &store)
-}
-
 pub fn load_for_chat(global: &Path, store: &Path) -> Result<ChatLoad, ConfigError> {
-    let (result, notices) = AppConfig::load_from(global, Some(store));
-    notices
-        .iter()
-        .for_each(|notice| warn_once(&notice.key, &notice.message));
-    let fell_back = notices.iter().any(Notice::is_store_fallback);
-    let mut warnings: Vec<String> = notices.into_iter().map(|notice| notice.message).collect();
-    let (config, loaded) = match result {
-        Ok(config) => (config, true),
-        Err(e @ ConfigError::RemovedPermissionMode { .. }) => return Err(e),
-        Err(e) => {
-            let message = format!("Failed to load config: {e}");
-            warn(&message);
-            warnings.push(message);
-            (AppConfig::default(), false)
-        }
-    };
+    let config = AppConfig::load_layers(global, Some(store))?;
     let table = Table::try_from(&config).unwrap_or_default();
-    let layers = StartLayers {
-        global: read_layer(global).unwrap_or_default(),
-        store: read_layer(store).unwrap_or_default(),
-        loaded,
-        fell_back,
-    };
-    let rows = chat_rows(&table, layers);
+    let rows = leaf_sources(&table, &read_layer(global)?, &read_layer(store)?);
     Ok(ChatLoad {
         config,
-        warnings,
         rows,
-        effective: loaded.then_some(table),
+        effective: Some(table),
     })
 }
 
 pub fn effective_now(global: &Path, store: &Path) -> Option<Table> {
-    let config = AppConfig::load_from(global, Some(store)).0.ok()?;
+    let config = AppConfig::load_layers(global, Some(store)).ok()?;
     Table::try_from(&config).ok()
 }
 
@@ -302,71 +262,19 @@ mod tests {
         Table::try_from(AppConfig::default()).unwrap()
     }
 
-    fn sound_layer(value: bool) -> Table {
-        let mut chat = Table::new();
-        chat.insert("inbox_alert_sound".into(), Value::Boolean(value));
-        let mut table = Table::new();
-        table.insert("chat".into(), Value::Table(chat));
-        table
-    }
-
-    fn sound_row(rows: &[Row]) -> &Row {
-        rows.iter()
-            .find(|row| row.key == "chat.inbox_alert_sound")
-            .unwrap()
-    }
-
-    #[test]
-    fn failed_load_tags_no_row_global() {
-        let layers = StartLayers {
-            global: sound_layer(false),
-            store: Table::new(),
-            loaded: false,
-            fell_back: false,
-        };
-        let rows = chat_rows(&default_table(), layers);
-        assert_eq!(sound_row(&rows).source, Source::Default);
-        assert_eq!(sound_row(&rows).shadowed_global, None);
-    }
-
-    #[test]
-    fn failed_load_tags_no_row_store() {
-        let layers = StartLayers {
-            global: Table::new(),
-            store: sound_layer(false),
-            loaded: false,
-            fell_back: false,
-        };
-        let rows = chat_rows(&default_table(), layers);
-        assert!(rows.iter().all(|row| row.source != Source::Store));
-    }
-
     #[test]
     fn emphasis_row_shows_its_value_and_source() {
         let mut chat = Table::new();
         chat.insert("emphasis".into(), Value::Boolean(true));
         let mut global = Table::new();
         global.insert("chat".into(), Value::Table(chat));
-        let layers = StartLayers {
-            global,
-            store: Table::new(),
-            loaded: true,
-            fell_back: false,
-        };
         let mut effective = default_table();
+        let empty = Table::new();
         assert_eq!(
-            chat_rows(
-                &effective,
-                StartLayers {
-                    global: Table::new(),
-                    store: Table::new(),
-                    loaded: true,
-                    fell_back: false
-                }
-            )
-            .iter()
-            .find(|row| row.key == "chat.emphasis")
-            .map(|row| (row.value.clone(), row.source)),
+            leaf_sources(&effective, &empty, &empty)
+                .iter()
+                .find(|row| row.key == "chat.emphasis")
+                .map(|row| (row.value.clone(), row.source)),
             Some((Value::Boolean(false), Source::Default))
         );
         effective
@@ -374,7 +282,7 @@ mod tests {
             .and_then(Value::as_table_mut)
             .unwrap()
             .insert("emphasis".into(), Value::Boolean(true));
-        let rows = chat_rows(&effective, layers);
+        let rows = leaf_sources(&effective, &global, &empty);
         let row = rows.iter().find(|row| row.key == "chat.emphasis").unwrap();
         assert_eq!(row.value, Value::Boolean(true));
         assert_eq!(row.source, Source::Global);
@@ -382,15 +290,8 @@ mod tests {
 
     #[test]
     fn pill_style_rows_show_default_and_source() {
-        let defaults = chat_rows(
-            &default_table(),
-            StartLayers {
-                global: Table::new(),
-                store: Table::new(),
-                loaded: true,
-                fell_back: false,
-            },
-        );
+        let empty = Table::new();
+        let defaults = leaf_sources(&default_table(), &empty, &empty);
         for key in ["chat.emphasis_round", "chat.emphasis_icons"] {
             let row = defaults.iter().find(|row| row.key == key).unwrap();
             assert_eq!(row.value, Value::Boolean(false));
@@ -406,34 +307,13 @@ mod tests {
             .and_then(Value::as_table_mut)
             .unwrap()
             .insert("emphasis_round".into(), Value::Boolean(true));
-        let rows = chat_rows(
-            &effective,
-            StartLayers {
-                global,
-                store: Table::new(),
-                loaded: true,
-                fell_back: false,
-            },
-        );
+        let rows = leaf_sources(&effective, &global, &empty);
         let row = rows
             .iter()
             .find(|row| row.key == "chat.emphasis_round")
             .unwrap();
         assert_eq!(row.value, Value::Boolean(true));
         assert_eq!(row.source, Source::Global);
-    }
-
-    #[test]
-    fn store_fallback_tags_no_row_store() {
-        let layers = StartLayers {
-            global: sound_layer(false),
-            store: sound_layer(true),
-            loaded: true,
-            fell_back: true,
-        };
-        let rows = chat_rows(&default_table(), layers);
-        assert!(rows.iter().all(|row| row.source != Source::Store));
-        assert_eq!(sound_row(&rows).source, Source::Global);
     }
 
     fn file(path: &str) -> FileState {
@@ -617,13 +497,10 @@ mod tests {
     #[test]
     fn warnings_and_the_changed_note_come_first() {
         let mut snapshot = snapshot();
-        snapshot.warnings = vec!["ignoring store config /s/config.toml: bad".into()];
+        snapshot.warnings = vec!["bad theme color".into()];
         let view = config_view(&snapshot, true);
         let lines = lines(&view);
-        assert_eq!(
-            lines[0],
-            "warning: ignoring store config /s/config.toml: bad"
-        );
+        assert_eq!(lines[0], "warning: bad theme color");
         assert_eq!(
             lines[1],
             "config files changed on disk since start; restart the chat to apply"
@@ -652,24 +529,53 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_store_file_falls_back_and_its_keys_are_not_store_rows() {
+    fn effective_now_tracks_valid_edits_and_breaks_after_start() {
         let dir = tempfile::TempDir::new().unwrap();
         let global = dir.path().join("global.toml");
         let store = dir.path().join("config.toml");
         std::fs::write(&global, "[chat]\nwrap_width = 80\n").unwrap();
-        std::fs::write(&store, "[chat]\nwrap_width = \"wide\"\n").unwrap();
+        std::fs::write(&store, "[chat]\nwrap_width = 100\n").unwrap();
         let loaded = load_for_chat(&global, &store).unwrap();
-        assert_eq!(loaded.config.chat.wrap_width, Some(80));
-        assert_eq!(loaded.warnings.len(), 1);
-        assert!(loaded.warnings[0].starts_with("ignoring store config"));
+        assert_eq!(loaded.config.chat.wrap_width, Some(100));
         let wrap = loaded
             .rows
             .iter()
             .find(|row| row.key == "chat.wrap_width")
             .map(|row| row.source);
-        assert_eq!(wrap, Some(Source::Global));
+        assert_eq!(wrap, Some(Source::Store));
         assert_eq!(effective_now(&global, &store), loaded.effective);
-        std::fs::write(&global, "[chat]\nwrap_width = 70\n").unwrap();
+        std::fs::write(&store, "[chat]\nwrap_width = 90\n").unwrap();
         assert_ne!(effective_now(&global, &store), loaded.effective);
+        std::fs::write(&store, "[chat]\nwrap_width = \"wide\"\n").unwrap();
+        assert_eq!(effective_now(&global, &store), None);
+    }
+
+    #[test]
+    fn load_for_chat_refuses_broken_global_config_with_strict_permission_mode() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let global = dir.path().join("global.toml");
+        let store = dir.path().join("store.toml");
+        std::fs::write(
+            &global,
+            "[chat.claude]\npermission_mode = \"plan\"\n[chat]\nwrap_width = \"wide\"\n",
+        )
+        .unwrap();
+        let err = load_for_chat(&global, &store).err().expect("must fail");
+        assert!(err.to_string().contains("global.toml"), "{err}");
+    }
+
+    #[test]
+    fn load_for_chat_refuses_broken_store_config_instead_of_dropping_to_global() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let global = dir.path().join("global.toml");
+        let store = dir.path().join("store.toml");
+        std::fs::write(&global, "[chat]\npermissions = \"yolo\"\n").unwrap();
+        std::fs::write(
+            &store,
+            "[chat]\npermissions = \"ask\"\nwrap_width = \"wide\"\n",
+        )
+        .unwrap();
+        let err = load_for_chat(&global, &store).err().expect("must fail");
+        assert!(err.to_string().contains("store.toml"), "{err}");
     }
 }

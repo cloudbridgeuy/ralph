@@ -372,15 +372,10 @@ fn resolve_ask_prompt(prompt_arg: Option<&str>) -> Result<String, Box<dyn std::e
 
 fn execute_chat_mcp(args: ChatMcpArgs) -> Result<(), Box<dyn std::error::Error>> {
     ralph_server::config::set_store_layer(&args.store);
-    let capabilities = match ralph_server::config::AppConfig::load() {
-        Ok(config) => config.chat.capabilities.into(),
-        Err(error) => {
-            ralph_server::warn::warn(format!(
-                "chat-mcp could not load config ({error}); using default capabilities"
-            ));
-            ralph_core::chat_capabilities::ChatCapabilities::default()
-        }
-    };
+    let capabilities = ralph_server::config::AppConfig::load()?
+        .chat
+        .capabilities
+        .into();
     let memory = ralph_server::chat::thread::Memory::open(&args.store)?;
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();

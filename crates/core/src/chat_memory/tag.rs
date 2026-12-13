@@ -238,17 +238,11 @@ pub enum TagPlan {
     Skip,
 }
 
-pub fn tag_plan<E>(
-    tag_entries: Result<bool, E>,
-    store_layer_failed: bool,
-    slot: MemorySlot,
-) -> TagPlan {
+pub fn tag_plan<E>(tag_entries: Result<bool, E>, slot: MemorySlot) -> TagPlan {
     match tag_entries {
-        _ if store_layer_failed => TagPlan::Skip,
         Ok(true) if matches!(slot, MemorySlot::Ready(_)) => TagPlan::Run,
-        Ok(true) => TagPlan::Skip,
+        Ok(true) | Err(_) => TagPlan::Skip,
         Ok(false) => TagPlan::SkipAhead,
-        Err(_) => TagPlan::Skip,
     }
 }
 

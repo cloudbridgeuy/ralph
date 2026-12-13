@@ -108,7 +108,17 @@ pub fn configured_permission_mode(
     harness: &str,
     pick: fn(&AppConfig) -> (PermissionMode, Option<String>),
 ) -> PermissionMode {
-    match AppConfig::load() {
+    let store_file = super::STORE_LAYER.get().map(|dir| dir.join("config.toml"));
+    configured_permission_mode_from(&super::config_path(), store_file.as_deref(), harness, pick)
+}
+
+pub fn configured_permission_mode_from(
+    global: &Path,
+    store: Option<&Path>,
+    harness: &str,
+    pick: fn(&AppConfig) -> (PermissionMode, Option<String>),
+) -> PermissionMode {
+    match AppConfig::load_layers(global, store) {
         Ok(config) => {
             let (mode, warning) = pick(&config);
             if let Some(warning) = warning {
@@ -210,5 +220,22 @@ mod tests {
         let msg = confirm_answer(dir.path(), Choice::AllowAlways, Classes::default());
         assert_eq!(msg, "Always allowed.");
         assert!(!dir.path().join(GRANTS_FILE).exists());
+    }
+
+    #[test]
+    fn worker_permissions_fall_back_to_ask_when_store_config_is_broken() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let global = dir.path().join("global.toml");
+        let store = dir.path().join("store.toml");
+        fs::write(&global, "[claude]\npermissions = \"yolo\"\n").unwrap();
+        fs::write(
+            &store,
+            "[claude]\npermissions = \"ask\"\n[chat]\nwrap_width = \"wide\"\n",
+        )
+        .unwrap();
+        let mode = configured_permission_mode_from(&global, Some(&store), "claude", |config| {
+            config.claude.permissions_setting()
+        });
+        assert_eq!(mode, PermissionMode::Ask);
     }
 }

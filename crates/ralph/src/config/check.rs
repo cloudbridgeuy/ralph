@@ -115,10 +115,8 @@ mod tests {
         assert!(check("[chat]\nthinking = \"previe\"\n", "c").is_err());
         assert!(check("[chat]\nthinking = true\n", "c").is_err());
         std::fs::write(&store, "[chat]\nthinking = \"previe\"\n")?;
-        let (fallback, notices) = AppConfig::load_from(&global, Some(&store));
-        let fallback = toml::Value::try_from(fallback?)?;
-        assert_eq!(fallback["chat"]["thinking"].as_str(), Some("off"));
-        assert_eq!(notices.len(), 1);
+        let err = AppConfig::load_layers(&global, Some(&store)).unwrap_err();
+        assert!(err.to_string().contains("store.toml"), "{err}");
         Ok(())
     }
 

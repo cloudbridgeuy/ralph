@@ -596,14 +596,13 @@ fn a_removed_permission_mode_key_is_refused_and_names_the_claude_table() {
         let content = format!("[{section}]\npermission_mode = \"plan\"\n");
         let old = write_layer(&dir, "old.toml", &content);
         for (global, store) in [(&old, None), (&empty, Some(old.as_path()))] {
-            let (result, notices) = AppConfig::load_from(global, store);
+            let result = AppConfig::load_layers(global, store);
             let message = result.unwrap_err().to_string();
             assert!(
                 message.contains(&format!("[{section}.claude]")),
                 "{message}"
             );
             assert!(message.contains("old.toml"), "{message}");
-            assert!(notices.is_empty());
         }
     }
 }
@@ -710,47 +709,38 @@ fn layer_files(global: &str, store: &str) -> (TempDir, PathBuf, PathBuf) {
 }
 
 #[test]
-fn broken_store_falls_back_to_global_with_a_notice() {
+fn broken_store_fails_instead_of_falling_back_to_global() {
     let (_dir, global, store) = layer_files("[theme]\nname = \"global\"\n", "[chat\n");
-    let (result, notices) = AppConfig::load_from(&global, Some(&store));
-    assert_eq!(result.unwrap().theme.name.as_deref(), Some("global"));
-    assert_eq!(notices.len(), 1);
-    assert_eq!(
-        notices[0].key,
-        format!("store-fallback:{}", store.display())
-    );
-    assert!(notices[0].message.contains(&store.display().to_string()));
-    assert!(notices[0].message.ends_with("using the global config only"));
+    let err = AppConfig::load_layers(&global, Some(&store)).unwrap_err();
+    assert!(matches!(err, ConfigError::ParseConfig { .. }));
+    assert!(err.to_string().contains(&store.display().to_string()));
 }
 
 #[test]
 fn broken_global_still_fails() {
     let (_dir, global, store) = layer_files("[chat\n", "[theme]\nname = \"store\"\n");
-    let (result, notices) = AppConfig::load_from(&global, Some(&store));
+    let result = AppConfig::load_layers(&global, Some(&store));
     assert!(matches!(result, Err(ConfigError::ParseConfig { .. })));
-    assert!(notices.is_empty());
 }
 
 #[test]
-fn valid_store_has_no_notice() {
+fn valid_store_overrides_global() {
     let (_dir, global, store) = layer_files(
         "[theme]\nname = \"global\"\n",
         "[theme]\nname = \"store\"\n",
     );
-    let (result, notices) = AppConfig::load_from(&global, Some(&store));
-    assert_eq!(result.unwrap().theme.name.as_deref(), Some("store"));
-    assert!(notices.is_empty());
+    let config = AppConfig::load_layers(&global, Some(&store)).unwrap();
+    assert_eq!(config.theme.name.as_deref(), Some("store"));
 }
 
 #[test]
-fn store_prompt_files_and_skills_yield_no_notice() {
+fn store_prompt_files_and_skills_load_cleanly() {
     let (_dir, global, store) = layer_files(
         "",
         "[chat]\nappend_prompt_files = [\"a.md\"]\nskills = [\"s\"]\n",
     );
-    let (result, notices) = AppConfig::load_from(&global, Some(&store));
-    assert_eq!(result.unwrap().chat.skills.len(), 1);
-    assert_eq!(notices, []);
+    let config = AppConfig::load_layers(&global, Some(&store)).unwrap();
+    assert_eq!(config.chat.skills.len(), 1);
 }
 
 #[test]
@@ -781,11 +771,9 @@ fn a_leftover_claude_shell_key_still_loads_the_other_keys() {
         "[claude]\nshell = \"fish\"\nmodel = \"x\"\n",
         "[claude]\nshell = \"bash\"\n[theme]\nname = \"store\"\n",
     );
-    let (result, notices) = AppConfig::load_from(&global, Some(&store));
-    let config = result.unwrap();
+    let config = AppConfig::load_layers(&global, Some(&store)).unwrap();
     assert_eq!(config.claude.model.as_deref(), Some("x"));
     assert_eq!(config.theme.name.as_deref(), Some("store"));
-    assert!(notices.is_empty());
 }
 
 #[test]

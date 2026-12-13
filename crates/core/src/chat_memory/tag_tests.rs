@@ -478,13 +478,10 @@ fn a_local_command_record_never_keeps_the_decision_flag() {
 #[test]
 fn a_config_layer_that_cannot_be_read_skips_the_pass_without_touching_the_store() {
     let ready = MemorySlot::Ready(crate::chat_backend::MemoryHarness::Claude);
-    let plan = |setting: Result<bool, &str>, store_failed| tag_plan(setting, store_failed, ready);
-    assert_eq!(plan(Err("bad toml"), false), TagPlan::Skip);
-    assert_eq!(plan(Err("bad toml"), true), TagPlan::Skip);
-    assert_eq!(plan(Ok(true), true), TagPlan::Skip);
-    assert_eq!(plan(Ok(false), true), TagPlan::Skip);
-    assert_eq!(plan(Ok(true), false), TagPlan::Run);
-    assert_eq!(plan(Ok(false), false), TagPlan::SkipAhead);
+    let plan = |setting: Result<bool, &str>| tag_plan(setting, ready);
+    assert_eq!(plan(Err("bad toml")), TagPlan::Skip);
+    assert_eq!(plan(Ok(true)), TagPlan::Run);
+    assert_eq!(plan(Ok(false)), TagPlan::SkipAhead);
 }
 
 #[test]
@@ -502,11 +499,8 @@ fn an_entry_with_a_failed_row_and_a_later_tag_is_not_excluded_from_context() {
 #[test]
 fn tag_plan_skips_a_harness_without_a_memory_slot() {
     for slot in [MemorySlot::NoSlot, MemorySlot::Unknown] {
-        assert_eq!(tag_plan(Ok::<_, &str>(true), false, slot), TagPlan::Skip);
-        assert_eq!(
-            tag_plan(Ok::<_, &str>(false), false, slot),
-            TagPlan::SkipAhead
-        );
+        assert_eq!(tag_plan(Ok::<_, &str>(true), slot), TagPlan::Skip);
+        assert_eq!(tag_plan(Ok::<_, &str>(false), slot), TagPlan::SkipAhead);
     }
 }
 
