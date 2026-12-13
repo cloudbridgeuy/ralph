@@ -4,7 +4,6 @@ use crate::signal;
 use ralph_core::chat::{CustomPrompt, ReplyImages};
 use ralph_core::chat_process::{run_id, SessionKey};
 use ralph_core::chat_thread_model::build_model_args;
-use ralph_core::chat_tools::chat_tool_policy;
 use ralph_core::claude_leftovers::claude_dir;
 use ralph_core::claude_md::{
     chat_project_excludes, claude_md_paths, git_root, inline_claude_md, Layout, Loaded,
@@ -15,7 +14,7 @@ use ralph_core::worker::{AgyLaunchMode, ClaudeMode, ATTACHMENTS_DIR};
 use ralph_server::chat::agy::{acp_servers, AgySlot};
 use ralph_server::chat::backend::{ChatBackend, ClaudeSlot};
 use ralph_server::chat::fork::Fork;
-use ralph_server::chat::fx::FxSlot;
+use ralph_server::chat::fx::{FxChatMcp, FxSlot};
 use ralph_server::chat::keepalive::Stamp;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::send_it::SendIt;
@@ -27,8 +26,8 @@ use ralph_server::chat::socket::serve::SocketGuard;
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::chat::turn::Turn;
 use ralph_server::config::{
-    ignored_extras, memory_pass_notes, resolve_chat_model, ChatHarness, ChatModel,
-    ChatPermissionMode, CHAT_AGY_DEFAULT_PERMISSION_MODE, CHAT_DEFAULT_PERMISSION_MODE,
+    ignored_extras, memory_pass_notes, resolve_chat_model, ChatModel, ChatPermissionMode,
+    CHAT_AGY_DEFAULT_PERMISSION_MODE, CHAT_DEFAULT_PERMISSION_MODE,
 };
 use ralph_server::invoke::Isolation;
 use ralph_server::paths::{absolute_from, config_path};
@@ -147,22 +146,6 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
     });
     let run = run_id(std::process::id(), &key, chrono::Utc::now());
     let last_ping: Stamp = Arc::default();
-    let acp_setup = || -> Result<_, Box<dyn std::error::Error>> {
-        let config: serde_json::Value =
-            serde_json::from_slice(&wiring.runtime_files.mcp_config_bytes)?;
-        if chat_config.harness == ChatHarness::Fx {
-            validate_fx_mcptools(&config)?;
-        }
-        let names = config["mcpServers"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, entry)| {
-                chat_config.harness != ChatHarness::Fx || entry["command"].is_string()
-            })
-            .map(|(name, _)| name.as_str());
-        Ok((acp_servers(&config)?, chat_tool_policy(names)))
-    };
     let (backend, model_args): (Arc<dyn ChatBackend>, Vec<String>) =
         match resolve_chat_model(chat_config, options.model_args)? {
             ChatModel::Claude(model_args) => (
@@ -177,7 +160,7 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
                 model_args,
             ),
             ChatModel::Fx(selection) => {
-                let (servers, policy) = acp_setup()?;
+                let mcp = FxChatMcp::from_claude_config(&wiring.runtime_files.mcp_config_bytes)?;
                 let permissions = match settings.permission_mode {
                     ChatPermissionMode::Fx(mode) => mode,
                     _ => return Err("fx chat requires fx permissions".into()),
@@ -188,15 +171,14 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
                         cwd: settings.cwd.clone(),
                         selection,
                         permissions,
-                        servers,
-                        policy,
+                        mcp,
                         claude_md: acp_claude_md(config, &settings.cwd),
                     }),
                     model_args,
                 )
             }
             ChatModel::Agy { model, effort } => {
-                let (servers, policy) = acp_setup()?;
+                let (servers, policy) = acp_servers(&wiring.runtime_files.mcp_config_bytes)?;
                 let model_args = build_model_args(model.as_deref());
                 (
                     Arc::new(AgySlot {
@@ -312,27 +294,6 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
     })
 }
 
-fn validate_fx_mcptools(config: &serde_json::Value) -> Result<(), String> {
-    let Some(server) = config["mcpServers"].get("mcptools") else {
-        return Ok(());
-    };
-    let command = server["command"].as_str().map(Path::new);
-    let args = server["args"].as_array();
-    let valid = command
-        .and_then(Path::file_name)
-        .is_some_and(|name| name == "mcptools")
-        && args.is_some_and(|args| {
-            args.first().and_then(|v| v.as_str()) == Some("mcp")
-                && args.get(1).and_then(|v| v.as_str()) == Some("stdio")
-                && args.iter().any(|arg| arg.as_str() == Some("--code-mode"))
-        });
-    if valid {
-        Ok(())
-    } else {
-        Err("fx requires mcptools mcp stdio --code-mode".into())
-    }
-}
-
 fn acp_claude_md(config: &ralph_server::config::AppConfig, cwd: &Path) -> String {
     let home = dirs::home_dir();
     let user_dir = home
@@ -415,8 +376,10 @@ mod fx_replays {
             "[workers]\nshell = 'none'\n[chat]\nharness = 'fx'\nmcp_servers = ['mcptools']\n",
         )
         .unwrap();
-        std::fs::write(root.join("home/.claude.json"),
-            r#"{"mcpServers":{"mcptools":{"command":"mcptools","args":["mcp","stdio","--code-mode"]}}}"#).unwrap();
+        if mode == "serve" {
+            std::fs::write(root.join("home/.claude.json"),
+                r#"{"mcpServers":{"mcptools":{"command":"mcptools","args":["mcp","stdio","--code-mode"]}}}"#).unwrap();
+        }
         let fx = root.join("bin/fx");
         std::fs::write(&fx, FX_REPLAY).unwrap();
         std::fs::set_permissions(&fx, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -580,11 +543,20 @@ try:
     def method(name): return [m for m in wire if m.get('method') == name]
     assert len(method('session/prompt')) == (1 if mode == 'chat' else 7), wire
     assert not method('session/ping'), wire
+    opens = method('session/new')
+    assert len(opens) == (1 if mode == 'chat' else 4), opens
+    for opening in opens:
+        params = opening['params']
+        assert params.get('_meta', {}).get('fx', {}).get('profileMcpServers') is True, opening
+        servers = params['mcpServers']
+        assert [server['name'] for server in servers] == ['ralph-chat'], servers
+        server = servers[0]
+        assert server['command'] == exe, server
+        args = server['args']
+        assert len(args) == 5 and args[:2] == ['chat-mcp', '--store'] and args[3] == '--socket', server
+        assert pathlib.Path(args[2]) == root / 'store' and pathlib.Path(args[4]).is_absolute(), server
     if mode == 'serve':
-        opens = method('session/new')
-        assert len(opens) == 4, opens
         assert all(len(m['params']['systemPrompt']) == 1 for m in opens), opens
-        assert {'ralph-chat', 'mcptools'} <= {m['name'] for m in opens[0]['params']['mcpServers']}, opens
         assert len(method('session/cancel')) == 2, wire
         assert sum(m.get('id') == 91 and m.get('result', {}).get('outcome', {}).get('optionId') == 'allow_once' for m in wire) == 1, wire
         assert sum(m.get('id') == 90 and m.get('result', {}).get('outcome', {}).get('optionId') == 'reject_once' for m in wire) == 2, wire
@@ -603,23 +575,6 @@ finally:
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn fx_mcptools_requires_stdio_code_mode_when_present() {
-        use serde_json::json;
-        assert!(validate_fx_mcptools(&json!({"mcpServers": {}})).is_ok());
-        assert!(validate_fx_mcptools(&json!({"mcpServers": {"mcptools": {
-            "command": "/usr/bin/mcptools", "args": ["mcp", "stdio", "--code-mode"]
-        }}}))
-        .is_ok());
-        for entry in [
-            json!({"command": "mcptools", "args": ["mcp", "stdio"]}),
-            json!({"command": "mcptools", "args": ["mcp", "--code-mode"]}),
-            json!({"type": "http", "url": "https://example.test"}),
-        ] {
-            assert!(validate_fx_mcptools(&json!({"mcpServers": {"mcptools": entry}})).is_err());
-        }
-    }
 
     #[test]
     fn no_extras_means_no_warning() {

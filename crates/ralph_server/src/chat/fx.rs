@@ -1,22 +1,54 @@
-use crate::acp_worker::live::{AcpLive, LiveLaunch, PermissionPolicy, SystemPrompt};
+use crate::acp_worker::live::{AcpLive, LiveLaunch, SystemPrompt};
 use crate::chat::acp::{spinner_config, AcpChatSession};
+use crate::chat::agy::{
+    parse_claude_mcp, ClaudeMcpServer, ClaudeStdioServer, McpConfigError, StdioEnv,
+};
 use crate::chat::backend::{ChatBackend, ChatLaunch, ChatSession, TurnIo};
 use crate::config::FxChat;
 use crate::subprocess::SubprocessError;
-use agent_client_protocol::schema::v1::McpServer;
+use agent_client_protocol::schema::v1::McpServerStdio;
+use ralph_core::chat::MCPTOOLS_SERVER;
 use ralph_core::chat_backend::{Caps, FX_CHAT};
-use ralph_core::chat_tools::ToolPolicy;
+use ralph_core::chat_tools::{chat_tool_policy, ToolPolicy};
 use ralph_core::claude_md::append_claude_md;
 use ralph_core::worker::PermissionMode;
 use std::io;
 use std::path::PathBuf;
 
+#[derive(Clone)]
+pub struct FxChatMcp(Vec<McpServerStdio>);
+
+impl FxChatMcp {
+    pub fn from_claude_config(bytes: &[u8]) -> Result<Self, McpConfigError> {
+        let entries = parse_claude_mcp(bytes, StdioEnv::Empty, |name| !name.is_mcptools())?;
+        Ok(Self(
+            entries
+                .into_iter()
+                .filter_map(ClaudeMcpServer::into_stdio)
+                .map(ClaudeStdioServer::into_acp)
+                .collect(),
+        ))
+    }
+
+    pub(crate) fn servers(&self) -> &[McpServerStdio] {
+        &self.0
+    }
+
+    pub(crate) fn policy(&self) -> ToolPolicy {
+        chat_tool_policy(
+            self.0
+                .iter()
+                .map(|server| server.name.as_str())
+                .chain([MCPTOOLS_SERVER]),
+        )
+    }
+}
+
 pub struct FxSlot {
     pub cwd: PathBuf,
     pub selection: FxChat,
     pub permissions: PermissionMode,
-    pub servers: Vec<McpServer>,
-    pub policy: ToolPolicy,
+    pub mcp: FxChatMcp,
     pub claude_md: String,
 }
 
@@ -36,8 +68,7 @@ impl ChatBackend for FxSlot {
             cwd: &self.cwd,
             selection: &self.selection,
             system,
-            servers: self.servers.clone(),
-            policy: PermissionPolicy::Chat(self.policy.clone()),
+            mcp: self.mcp.clone(),
         })
         .map_err(|message| SubprocessError::SpawnFailed(io::Error::other(message)))?;
         Ok(Box::new(AcpChatSession::new(
@@ -51,10 +82,62 @@ impl ChatBackend for FxSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::chat_tools::chat_tool_policy;
+    use ralph_core::chat_tools::{tool_verdict, ToolVerdict};
     use ralph_core::turn_event::{TurnEvent, TurnSink};
+    use ralph_core::worker::claude_tool_name;
     use std::path::Path;
     use std::sync::Arc;
+
+    #[test]
+    fn profile_mcptools_is_skipped_and_other_stdio_env_is_empty() {
+        for mcptools in [
+            None,
+            Some(serde_json::json!({"command":"mcptools","args":["mcp","stdio","--code-mode"]})),
+            Some(serde_json::json!({"command":"x","args":[42]})),
+            Some(serde_json::json!(null)),
+        ] {
+            let mut config = serde_json::json!({"mcpServers": {
+                "ralph-chat": {"command":"ralph", "args":["chat-mcp"], "env":{"SECRET":"value"}},
+                "other": {"command":"npx", "args":["connector", "--stdio"], "env":{"TOKEN":"secret"}},
+                "remote": {"type":"http"}
+            }});
+            if let Some(mcptools) = mcptools {
+                config["mcpServers"]["mcptools"] = mcptools;
+            }
+            let mcp = FxChatMcp::from_claude_config(&serde_json::to_vec(&config).unwrap()).unwrap();
+            let servers = mcp.servers();
+            assert_eq!(servers.len(), 2);
+            let other = servers
+                .iter()
+                .find(|server| server.name == "other")
+                .unwrap();
+            assert_eq!(other.command, Path::new("npx"));
+            assert_eq!(other.args, ["connector", "--stdio"]);
+            let chat = servers
+                .iter()
+                .find(|server| server.name == "ralph-chat")
+                .unwrap();
+            assert_eq!(chat.command, Path::new("ralph"));
+            assert_eq!(chat.args, ["chat-mcp"]);
+            assert!(servers.iter().all(|server| server.env.is_empty()));
+            let policy = mcp.policy();
+            for (name, expected) in [
+                ("mcp_mcptools_find_tools", ToolVerdict::Allow),
+                ("mcp_mcptools_call_tool", ToolVerdict::Ask),
+                ("mcp_mcptools_execute", ToolVerdict::Ask),
+                ("mcp_ralph-chat_report", ToolVerdict::Allow),
+                ("mcp_other_search", ToolVerdict::Allow),
+                ("mcp_remote_search", ToolVerdict::Ask),
+            ] {
+                assert_eq!(tool_verdict(&policy, &claude_tool_name(name)), expected);
+            }
+        }
+        assert!(FxChatMcp::from_claude_config(
+            br#"{"mcpServers":{"other":{"command":"x","args":[null]}}}"#
+        )
+        .is_err());
+        assert!(FxChatMcp::from_claude_config(b"{").is_err());
+    }
 
     struct Quiet;
 
@@ -68,8 +151,7 @@ mod tests {
             cwd: PathBuf::from("/tmp"),
             selection: FxChat::default(),
             permissions: PermissionMode::Ask,
-            servers: vec![],
-            policy: chat_tool_policy([]),
+            mcp: FxChatMcp::from_claude_config(b"{}").unwrap(),
             claude_md: String::new(),
         };
         let io = TurnIo {

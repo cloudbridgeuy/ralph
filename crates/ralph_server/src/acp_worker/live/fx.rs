@@ -7,7 +7,7 @@ pub(super) struct FxOpening {
     pub cwd: PathBuf,
     pub model: String,
     pub system: SystemPrompt,
-    pub servers: Vec<McpServer>,
+    pub mcp: FxChatMcp,
 }
 
 pub(super) fn check_capability(response: &Value) -> Result<(), String> {
@@ -20,8 +20,8 @@ pub(super) fn check_capability(response: &Value) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn new_request(cwd: &Path, system: &SystemPrompt, servers: &[McpServer]) -> Value {
-    json!({"cwd": cwd, "mcpServers": servers, "systemPrompt": [{"type": "text", "text": system.0}]})
+pub(super) fn new_request(cwd: &Path, system: &SystemPrompt, mcp: &FxChatMcp) -> Value {
+    json!({"cwd": cwd, "mcpServers": mcp.servers(), "systemPrompt": [{"type": "text", "text": system.0}], "_meta": {"fx": {"profileMcpServers": true}}})
 }
 
 pub(super) fn model<'a>(response: &'a Value, fallback: &'a str) -> &'a str {
@@ -60,7 +60,7 @@ pub(super) async fn open(
     let response = request(
         connection,
         "session/new",
-        new_request(&opening.cwd, &opening.system, &opening.servers),
+        new_request(&opening.cwd, &opening.system, &opening.mcp),
     )
     .await?;
     let id = response["sessionId"]
