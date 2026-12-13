@@ -1,5 +1,5 @@
 use super::*;
-use agent_client_protocol::UntypedMessage;
+use agent_client_protocol::{RawJsonRpcMessage, UntypedMessage};
 use ralph_core::worker::{fx_usage, FxUsage};
 use serde_json::json;
 
@@ -33,14 +33,29 @@ pub(super) fn model<'a>(response: &'a Value, fallback: &'a str) -> &'a str {
         .unwrap_or(fallback)
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("fx request frame is too large: {bytes} bytes (maximum 8388608)")]
+struct FxFrameTooLarge {
+    bytes: usize,
+}
+
 async fn request(
     connection: &ConnectionTo<Agent>,
     method: &str,
     value: Value,
 ) -> Result<Value, String> {
     let request = UntypedMessage::new(method, value).map_err(|error| error.to_string())?;
-    connection
-        .send_request(request)
+    let pending = connection.prepare_request(request.clone());
+    let (name, params) = request.into_parts();
+    let frame = RawJsonRpcMessage::request(name, params, pending.id().clone())
+        .map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(&frame)
+        .map_err(|error| error.to_string())?
+        .len();
+    if bytes > 8 * 1024 * 1024 {
+        return Err(format!("fx {method} failed: {}", FxFrameTooLarge { bytes }));
+    }
+    pending
         .block_task()
         .await
         .map_err(|error| format!("fx {method} failed: {}", error.message))
@@ -97,5 +112,103 @@ pub(super) fn finished(response: Value) -> AcpEvent {
     AcpEvent::Done {
         stop_reason: StopReason::parse(response["stopReason"].as_str().unwrap_or_default()),
         usage: Some(TurnUsage::Fx(usage)),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use agent_client_protocol::{ByteStreams, Client};
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    #[test]
+    fn fx_frame_counts_json_and_id() {
+        const LIMIT: usize = 8 * 1024 * 1024;
+        let (client_sock, server_sock) = UnixStream::pair().unwrap();
+        let client_read = client_sock.try_clone().unwrap();
+        let client_shutdown = client_sock.try_clone().unwrap();
+        server_sock
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        server_sock
+            .set_write_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        let mut server_write = server_sock.try_clone().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut reader = BufReader::new(server_sock);
+            let mut frames = Vec::new();
+            loop {
+                let mut line = Vec::new();
+                match reader.read_until(b'\n', &mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        let value: Value = serde_json::from_slice(&line).unwrap();
+                        let id = value["id"].clone();
+                        frames.push(line);
+                        writeln!(
+                            server_write,
+                            "{}",
+                            json!({"jsonrpc": "2.0", "id": id, "result": {}})
+                        )
+                        .unwrap();
+                    }
+                    Err(error) => panic!("peer read failed: {error}"),
+                }
+            }
+            frames
+        });
+        let streams = ByteStreams::new(
+            blocking::Unblock::new(client_sock),
+            blocking::Unblock::new(client_read),
+        );
+        let (results_tx, results_rx) = std::sync::mpsc::channel();
+        let result = futures::executor::block_on(Client.builder().connect_with(
+            streams,
+            move |conn: ConnectionTo<Agent>| async move {
+                let method = "session/prompt";
+                let sample = UntypedMessage::new(method, json!({"text": "\"\\\n"})).unwrap();
+                let pending = conn.prepare_request(sample.clone());
+                let (name, params) = sample.into_parts();
+                let frame = RawJsonRpcMessage::request(name, params, pending.id().clone()).unwrap();
+                let base = serde_json::to_vec(&frame).unwrap().len();
+                drop(pending);
+                let mut results = Vec::new();
+                for size in [LIMIT - 1, LIMIT, LIMIT + 1] {
+                    let value = json!({"text": format!("\"\\\n{}", "x".repeat(size - base))});
+                    results.push(request(&conn, method, value).await);
+                }
+                results_tx.send(results).unwrap();
+                client_shutdown.shutdown(std::net::Shutdown::Write).unwrap();
+                Ok(())
+            },
+        ));
+        let frames = server.join().unwrap();
+        assert!(result.is_ok());
+        assert_eq!(frames.len(), 2, "oversized frame reached peer");
+        let mut results = results_rx.recv().unwrap().into_iter();
+        assert!(results.next().unwrap().is_ok());
+        assert!(results.next().unwrap().is_ok());
+        let error = results
+            .next()
+            .unwrap()
+            .expect_err("oversized request was sent");
+        assert!(
+            error.contains(&(LIMIT + 1).to_string()),
+            "error omitted frame byte count"
+        );
+        assert!(error.contains("session/prompt"), "error omitted method");
+        assert!(!error.contains("xxx"), "error exposed request content");
+        for (frame, size) in frames.iter().zip([LIMIT - 1, LIMIT]) {
+            assert_eq!(frame.len() - 1, size);
+            let value: Value = serde_json::from_slice(frame).unwrap();
+            assert_eq!(value["method"], "session/prompt");
+            assert!(value["id"].is_string());
+            assert!(value["params"]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("\"\\\n"));
+        }
     }
 }
