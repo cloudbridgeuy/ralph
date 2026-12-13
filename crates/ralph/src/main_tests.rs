@@ -90,3 +90,17 @@ fn cli_reference_help_capture_matches_the_clap_long_help() {
         Some(help.trim_end())
     );
 }
+
+#[test]
+fn cli_reference_has_a_ralph_mute_section() {
+    let missing: Vec<&str> = [
+        "## ralph mute",
+        "| `mute` |",
+        "mute store: <dir>",
+        "mute: none",
+    ]
+    .into_iter()
+    .filter(|fact| !CLI_REFERENCE.contains(fact))
+    .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}

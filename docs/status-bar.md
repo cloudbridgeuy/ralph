@@ -19,7 +19,7 @@ Generated from the `/help` table by `cargo xtask docs`. Edit the table, not this
 | watch \<id> \<left> | running watches and their time left |
 | sched \<id> \<HH:MM> | armed scheduled tasks: the one task and its time, N scheduled, or SN |
 | stage N | open stage items the model tracks; /stage prints them |
-| muted until HH:MM | inbox alerts muted by /mute; sound off when only the sound is |
+| muted until HH:MM | inbox alerts muted by /mute or ralph mute; sound off when only the sound is |
 | process cell | the live claude process (below) |
 | $4.12 (+0.31) | session total over the claude processes since this chat started; the delta is the last turn's cost; nap cost is not included |
 

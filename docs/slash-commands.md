@@ -224,7 +224,7 @@ Topics: /help <command>, keys, cells, status, images, config, spec [<section>]
 
 ### `/mute`
 
-- `/mute [sound] [<duration> | until HH:MM]`: silence inbox alerts in this chat: sound and notification, or with sound only the sound; no end, a duration like 30m or 2h, or until a local time; never turns on an alert that config or a flag turned off; starts no turn
+- `/mute [sound] [<duration> | until HH:MM]`: silence inbox alerts: sound and notification, or with sound only the sound; no end, a duration like 30m or 2h, or until a local time; never turns on an alert that config or a flag turned off; one mute.json in the root store serves main, its threads, --connect chats and `ralph mute`, and a running chat sees a change on its next poll; starts no turn
 - `/mute status`: print the mute and whether sound and notification are on
 - `/unmute`: end the mute; starts no turn
 

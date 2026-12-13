@@ -336,7 +336,7 @@ impl Command {
             Command::Mute => &[
                 (
                     "/mute [sound] [<duration> | until HH:MM]",
-                    "silence inbox alerts in this chat: sound and notification, or with sound only the sound; no end, a duration like 30m or 2h, or until a local time; never turns on an alert that config or a flag turned off; starts no turn",
+                    "silence inbox alerts: sound and notification, or with sound only the sound; no end, a duration like 30m or 2h, or until a local time; never turns on an alert that config or a flag turned off; one mute.json in the root store serves main, its threads, --connect chats and `ralph mute`, and a running chat sees a change on its next poll; starts no turn",
                 ),
                 ("/mute status", "print the mute and whether sound and notification are on"),
                 ("/unmute", "end the mute; starts no turn"),
@@ -535,7 +535,7 @@ fn segment_help(kind: Kind) -> (&'static str, &'static str) {
             "armed scheduled tasks: the one task and its time, N scheduled, or SN",
         ),
         Kind::Stage => ("stage N", "open stage items the model tracks; /stage prints them"),
-        Kind::Mute => ("muted until HH:MM", "inbox alerts muted by /mute; sound off when only the sound is"),
+        Kind::Mute => ("muted until HH:MM", "inbox alerts muted by /mute or ralph mute; sound off when only the sound is"),
         Kind::Process(_) => ("process cell", "the live claude process (below)"),
         Kind::Cost(_) => (
             "$4.12 (+0.31)",

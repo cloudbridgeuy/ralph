@@ -193,3 +193,48 @@ fn chat_spec_leaves_the_status_fields_to_the_status_bar_page() {
     .collect();
     assert_eq!(copies, Vec::<&str>::new());
 }
+
+const WORKERS_GUIDE: &str = include_str!("../../../../docs/guide/workers.md");
+
+fn mute_help() -> String {
+    help_topic(Some("mute"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn mute_help_names_the_shared_file_and_the_cli() {
+    let help = mute_help();
+    let missing: Vec<&str> = [
+        "mute.json",
+        "ralph mute",
+        "threads",
+        "--connect",
+        "next poll",
+    ]
+    .into_iter()
+    .filter(|fact| !help.contains(fact))
+    .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn mute_help_no_longer_says_this_chat() {
+    assert!(!mute_help().contains("in this chat"));
+}
+
+#[test]
+fn status_legend_names_ralph_mute() {
+    assert!(segment_help(Kind::Mute).1.contains("ralph mute"));
+}
+
+#[test]
+fn workers_guide_explains_mute_precedence() {
+    let missing: Vec<&str> = ["`ralph mute`", "`mute.json`", "next poll", "stays off"]
+        .into_iter()
+        .filter(|fact| !WORKERS_GUIDE.contains(fact))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}

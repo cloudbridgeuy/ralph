@@ -66,6 +66,7 @@ Options:
 | `wire` | Record harness-to-provider traffic through a local proxy ([details](guide/ralph-wire.md)) |
 | `web` | Serve a local HTTP API on 127.0.0.1 behind a per-run token ([details](guide/ralph-web.md)) |
 | `inbox` | Post a report from an outside program to a chat inbox |
+| `mute` | Mute or unmute inbox alerts from outside a chat ([details](#ralph-mute)) |
 | `config` | `check` finds errors and unknown keys in `config.toml`; `show` prints the merged config with the source of each value ([details](#ralph-config)) |
 | `worker` | Verify an installed worker agent against ralph's local spec ([details](guide/headless-workers.md#verify-an-agent-version)) |
 | `usage` | Cost reports from the usage ledger, as text or a PNG chart ([details](#ralph-usage)) |
@@ -237,6 +238,16 @@ The command prints `ralph web listening on http://127.0.0.1:<port>/?token=<token
 
 ---
 
+## ralph mute
+
+```bash
+ralph mute [on | off | status | <DURATION> | until HH:MM] [--sound] [--store DIR]
+```
+
+Writes or removes the root store's `mute.json`, the same file `/mute` and `/unmute` use. The main chat, its threads and `ralph chat --connect` chats on that store share it, and a running chat picks up a change on its next poll. No word or `on` mutes with no end; a duration such as `30m` or `2h`, or `until HH:MM` (local time), sets an end; `off` ends the mute; `status` prints it. `--sound` mutes the sound only and keeps notifications; it does not go with `off` or `status`. A mute never turns on an alert that a `[chat] inbox_alert_*` key turned off; the reply names such an alert as `off (config)`. The store is `--store`, else `RALPH_CHAT_STORE`, else `./.ralph`; a thread store uses its root store's file and config.
+
+---
+
 ## ralph config
 
 ```bash
@@ -248,7 +259,7 @@ Parses the config file and reports every problem on stderr. Without `--path` it 
 
 With `--store DIR` it also checks `DIR/config.toml` on its own, then the merged result of both files for errors only the combination causes. Each line from a file is prefixed with that file's path. A missing store file is fine.
 
-`config show` prints the merged config, one `key = value  [source]` line per value, where source is `default`, `global` or `store`. A store value that hides a global one adds it, as `key = value  [store; global = file value]`. When an environment variable for that key is set and not empty, the line shows its value instead, then every file value it hides, as `key = "value"  [env NAME; store = file value, global = file value]`, and such a key with no file value gets its own `[env NAME]` line. Flags do not apply to `config show`; in a chat, `/config` also shows the start flags and every source path (see [slash commands: /config](slash-commands.md#config)).
+`config show` prints the merged config, one `key = value  [source]` line per value, where source is `default`, `global` or `store`. A store value that hides a global one adds it, as `key = value  [store; global = file value]`. When an environment variable for that key is set and not empty, the line shows its value instead, then every file value it hides, as `key = "value"  [env NAME; store = file value, global = file value]`, and such a key with no file value gets its own `[env NAME]` line. Flags do not apply to `config show`; in a chat, `/config` also shows the start flags and every source path (see [slash commands: /config](slash-commands.md#config)). After the values, `config show` prints the inbox alert mute of the store: `mute store: <dir>` (only without `--store`, when the store comes from `RALPH_CHAT_STORE` or `./.ralph`), then `mute: none` when sound and notification are both on and not muted, else `mute: sound <state> [source], notification <state> [source]`, where each part is `on [config]`, `off [config]` or `muted [runtime]` (`muted [runtime until HH:MM]` for a mute with an end). A store it cannot resolve prints `mute: unknown (<error>)`.
 
 | Line | Meaning |
 |------|---------|

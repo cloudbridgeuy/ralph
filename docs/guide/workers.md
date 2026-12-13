@@ -72,6 +72,12 @@ the report is a `blocked` question, Rex shows the alert and ralph stays silent; 
 turn, a cell or `/hold`, ralph still alerts. The keys and the flags that turn an alert off
 are on [Configuration](../configuration.md#chat---persistent-chat).
 
+`/mute` or `ralph mute` silences alerts for a while without a restart. The mute lives in
+the root store's `mute.json`, so the main chat, its threads, `--connect` chats and
+`ralph mute` share it, and a running chat sees a change on its next poll. A mute only
+silences more: an alert that a config key or `--no-inbox-sound` / `--no-inbox-notification`
+turned off stays off, and `/unmute` or `ralph mute off` does not turn it on.
+
 ## Worker check
 
 Every `worker_check_secs` seconds (default 60) chat looks at each running worker. A
