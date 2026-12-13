@@ -28,18 +28,18 @@ pub fn build_result_block(
 ) -> OutputBlock {
     let tool_name = invocation.map(|inv| &inv.name);
     let display_name = invocation.map_or(Cow::Borrowed("Unknown"), |inv| inv.name.as_wire_name());
-    let content = result.output().map(str::to_string);
+    let content = result.output();
     let is_error = result.is_error();
     let variant = match snapshot {
         _ if tool_name == Some(&ToolName::Builtin(BuiltinTool::Edit))
             && !is_error
-            && content.as_deref().is_some_and(is_unfenced_diff) =>
+            && content.is_some_and(is_unfenced_diff) =>
         {
             ToolResultVariant::EditDiff {
                 file_path: input_str(invocation, "file_path")
                     .unwrap_or("unknown file")
                     .to_string(),
-                diff_content: content.unwrap_or_default(),
+                diff_content: content.unwrap_or_default().to_string(),
             }
         }
         Some(snapshot) if !is_error => snapshot_variant(snapshot, files),
@@ -97,8 +97,13 @@ fn plain_variant(
     if let Some(reply) = invocation.and_then(|inv| super::worker_reply(inv, result)) {
         return ToolResultVariant::Worker { reply };
     }
-    let content = result.output().map(str::to_string);
     let is_error = result.is_error();
+    if let Some(op) = tool_name.and_then(super::chat_op) {
+        return ToolResultVariant::ChatTool {
+            reply: super::chat_reply(op, result),
+        };
+    }
+    let content = result.output().map(str::to_string);
     let text = content.as_deref().unwrap_or("");
     let verbose_tool = matches!(
         tool_name,

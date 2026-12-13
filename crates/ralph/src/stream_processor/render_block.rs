@@ -7,10 +7,11 @@ use super::tool_results::{
 use crate::markdown::MarkdownTheme;
 use crate::render::image::lookup_in;
 use crate::render::tool_renderers::{
-    render_call_result, render_call_tool, render_find_tools_result, render_memory_invocation,
-    render_memory_result, render_script_invocation, render_script_result, render_shell,
-    render_subagent_invocation, render_subagent_result, render_worker_call, render_worker_reply,
-    ScriptResultParams, ShellKind,
+    render_call_result, render_call_tool, render_chat_call, render_chat_reply,
+    render_find_tools_result, render_memory_invocation, render_memory_result,
+    render_operation_call, render_operation_result, render_script_invocation, render_script_result,
+    render_shell, render_subagent_invocation, render_subagent_result, render_worker_call,
+    render_worker_reply, ScriptResultParams, ShellKind,
 };
 use crate::render::{
     render_bash_invocation, render_bash_result, render_default_invocation, render_default_result,
@@ -57,6 +58,7 @@ fn render_invocation(
     memory_ref: Option<Color>,
 ) -> String {
     match &block.variant {
+        ToolInvocationVariant::ChatTool { call } => render_chat_call(ctx, call),
         ToolInvocationVariant::Worker { call } => render_worker_call(ctx, call),
         ToolInvocationVariant::CallTool(call) => render_call_tool(ctx, call),
         ToolInvocationVariant::Bash { command, .. } if block.tool_name == "run_command" => {
@@ -111,6 +113,9 @@ fn render_invocation(
             key_argument,
             is_path,
         } => {
+            if block.tool_name == "mcp__mcptools__find_tools" {
+                return render_operation_call(ctx, "Find tools", key_argument.as_deref());
+            }
             if let Some(tool) = MemoryTool::from_name(&block.tool_name) {
                 let call = MemoryCall {
                     tool,
@@ -135,6 +140,7 @@ fn render_result(
 ) -> String {
     let is_error = block.is_error;
     match &block.variant {
+        ToolResultVariant::ChatTool { reply } => render_chat_reply(ctx, reply, is_error),
         ToolResultVariant::Worker { reply } => render_worker_reply(ctx, reply, is_error),
         ToolResultVariant::CallTool(result) => render_call_result(ctx, result, is_error),
         ToolResultVariant::Bash { content, .. } => {
@@ -232,6 +238,9 @@ fn render_result(
         ToolResultVariant::FindTools(found) => render_find_tools_result(ctx, found),
         ToolResultVariant::Subagent { outcome } => render_subagent_result(ctx, outcome),
         ToolResultVariant::Default { content } => {
+            if block.tool_name == "mcp__mcptools__find_tools" && content.is_none() {
+                return render_operation_result(ctx, "Find tools", is_error);
+            }
             if let Some(call) = MemoryCall::from_result_name(&block.tool_name) {
                 return render_memory_result(ctx, &call, is_error, content.as_deref(), memory_ref);
             }

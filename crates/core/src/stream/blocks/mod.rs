@@ -1,5 +1,6 @@
 mod block_builders;
 mod call_tool;
+mod chat_tools;
 mod collector;
 mod diff;
 mod files;
@@ -7,6 +8,7 @@ mod find_tools;
 mod memory_view;
 mod output_block;
 mod result_handlers;
+mod roster;
 mod snapshot_capture;
 mod subagent;
 mod types;
@@ -20,6 +22,7 @@ mod test_helpers;
 
 pub use block_builders::input_str;
 pub use call_tool::{CallToolInvocation, CallToolPermissions, CallToolResult, CatalogToolName};
+pub use chat_tools::{chat_call, chat_op, chat_reply, ChatCall, ChatOp, ChatReply, StageNumber};
 pub use collector::StreamCollector;
 pub use diff::edit_diff;
 pub use files::Files;
@@ -30,6 +33,7 @@ pub use output_block::{
     ToolInvocationVariant, ToolResultBlock, ToolResultVariant,
 };
 pub use result_handlers::Snapshot;
+pub use roster::{parse_roster, PendingIds, Roster, RosterRow};
 pub use subagent::{classify_subagent, LaunchMode, SubagentInvocation, SubagentResult};
 pub use types::{
     EditSnapshot, KeyArgument, NotebookSnapshot, StreamProcessorResult, VerboseToolsConfig,

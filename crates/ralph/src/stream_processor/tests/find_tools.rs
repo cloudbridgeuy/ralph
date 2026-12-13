@@ -5,7 +5,11 @@ use crate::stream_processor::render_block::render_block;
 use crate::stream_processor::StreamProcessor;
 
 fn call(input: Value) -> Value {
-    json!({"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"a","name":"mcp__mcptools__find_tools","input":input}]}})
+    named_call("mcp__mcptools__find_tools", input)
+}
+
+fn named_call(name: &str, input: Value) -> Value {
+    json!({"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"a","name":name,"input":input}]}})
 }
 
 fn reply(text: &str) -> Value {
@@ -55,7 +59,7 @@ fn a_ranked_result_prints_rows_and_no_declarations() {
     ]);
     assert_eq!(
         shown,
-        "> mcp__mcptools__find_tools get linear issue  k:2
+        "> Find tools get linear issue  k:2
   2 tools
     linear_issue_get     1.00  Get a Linear issue by id.
     linear_issue_update  0.41  Update a Linear issue
@@ -77,4 +81,50 @@ fn a_domain_result_is_a_few_lines_however_many_tools_it_lists() {
     assert!(shown.contains("38 tools"), "{shown}");
     assert!(shown.contains("… 33 more"), "{shown}");
     assert!(!shown.contains("interface"), "{shown}");
+}
+
+#[test]
+fn empty_search_names_the_operation() {
+    for (is_error, expected) in [(false, "OK Find tools"), (true, "ERR Find tools")] {
+        let result = json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":[],"is_error":is_error}]}});
+        let shown = show(&[call(json!({})), result]);
+        assert!(shown.contains(expected), "{shown}");
+        assert!(!shown.contains("(no output)"), "{shown}");
+    }
+}
+
+#[test]
+fn search_flags_and_domains_remain_visible() {
+    let shown = show(&[
+        call(json!({"domain": "linear", "namesOnly": true, "listDomains": true})),
+        reply(&json!({"kind": "domains", "domains": ["linear", "slack"]}).to_string()),
+    ]);
+    assert!(
+        shown.contains("Find tools linear  namesOnly  domains"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("linear") && shown.contains("slack"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn other_servers_keep_generic_search_rendering() {
+    let shown = show(&[
+        named_call("mcp__other__find_tools", json!({"task": "lookup"})),
+        reply("unfamiliar result"),
+    ]);
+    assert!(shown.contains("mcp__other__find_tools"), "{shown}");
+    assert!(shown.contains("unfamiliar result"), "{shown}");
+    assert!(!shown.contains("Find tools"), "{shown}");
+}
+
+#[test]
+fn nonempty_search_fallback_and_errors_remain_visible() {
+    let fallback = show(&[call(json!({})), reply("unrecognized response")]);
+    assert!(fallback.contains("unrecognized response"), "{fallback}");
+    let error = json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"search failed","is_error":true}]}});
+    let shown = show(&[call(json!({})), error]);
+    assert!(shown.contains("search failed"), "{shown}");
 }

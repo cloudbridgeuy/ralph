@@ -947,3 +947,5 @@ fn call_tool_frame_clips_utf8_and_keeps_target() {
 }
 
 mod worker;
+
+mod chat_tools;
