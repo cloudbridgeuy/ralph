@@ -57,6 +57,17 @@ pub fn normalize_model(model: &str) -> &str {
     model.split('[').next().unwrap_or(model)
 }
 
+pub fn is_gemini(model: &str) -> bool {
+    normalize_model(model).starts_with("gemini-")
+}
+
+fn price_base(model: &str) -> &str {
+    match normalize_model(model) {
+        "gemini-4-neon-high" | "gemini-4-neon-low" => "gemini-4-neon",
+        other => other,
+    }
+}
+
 /// A listed id matches exactly, or with one `-YYYYMMDD` or `-YYYY-MM-DD` suffix.
 /// `claude-opus-5-6` does not match `claude-opus-5`.
 pub fn matches_prefix(model: &str, prefix: &str) -> bool {
@@ -83,24 +94,11 @@ fn dashed_date(text: &str) -> bool {
     )
 }
 
-/// Rejects a negative override price. Zero is allowed.
 pub fn validate_price_overrides(overrides: &BTreeMap<String, PriceOverride>) -> Result<(), String> {
     for (prefix, price) in overrides {
-        for (name, value) in [
-            ("input", Some(price.input)),
-            ("cache_read", price.cache_read),
-            ("cache_write_5m", price.cache_write_5m),
-            ("cache_write_1h", price.cache_write_1h),
-            ("cache_write_30m", price.cache_write_30m),
-            ("cache_write_12h", price.cache_write_12h),
-            ("output", price.output),
-        ] {
-            if value.is_some_and(|amount| amount < 0.0) {
-                return Err(format!(
-                    "wire price for '{prefix}' {name} must be zero or positive"
-                ));
-            }
-        }
+        price
+            .validate(is_gemini(prefix))
+            .map_err(|error| format!("wire price for '{prefix}' {error}"))?;
     }
     Ok(())
 }
@@ -116,8 +114,15 @@ impl PriceTable {
         self.entry(model, prompt).map(|entry| &entry.price)
     }
 
+    fn has_tiers(&self, model: &str) -> bool {
+        let model = price_base(model);
+        self.entries
+            .iter()
+            .any(|entry| matches_prefix(model, &entry.model) && entry.above_prompt_tokens.is_some())
+    }
+
     fn entry(&self, model: &str, prompt: u64) -> Option<&PriceEntry> {
-        let model = normalize_model(model);
+        let model = price_base(model);
         let longest = self
             .entries
             .iter()
@@ -156,6 +161,48 @@ fn derived_write(
 }
 
 impl PriceOverride {
+    fn validate(&self, gemini: bool) -> Result<(), String> {
+        for (name, value) in [
+            ("input", Some(self.input)),
+            ("cache_read", self.cache_read),
+            ("output", self.output),
+            ("cache_write_5m", self.cache_write_5m),
+            ("cache_write_1h", self.cache_write_1h),
+            ("cache_write_30m", self.cache_write_30m),
+            ("cache_write_12h", self.cache_write_12h),
+        ] {
+            if gemini && value.is_none() && matches!(name, "cache_read" | "output") {
+                return Err(format!("requires {name}"));
+            }
+            if value.is_some_and(|amount| amount < 0.0) {
+                return Err(format!("{name} must be zero or positive"));
+            }
+            if gemini && value.is_some_and(|amount| !amount.is_finite()) {
+                return Err(format!("{name} must be finite"));
+            }
+        }
+        Ok(())
+    }
+
+    fn gemini_price(&self) -> Option<ModelPrice> {
+        self.validate(true).ok()?;
+        let cache_writes = [
+            (FIVE_MIN, self.cache_write_5m),
+            (ONE_HOUR, self.cache_write_1h),
+            (THIRTY_MIN, self.cache_write_30m),
+            (TWELVE_HOURS, self.cache_write_12h),
+        ]
+        .into_iter()
+        .filter_map(|(tier, rate)| rate.map(|usd_per_mtok| TierPrice { tier, usd_per_mtok }))
+        .collect();
+        Some(ModelPrice {
+            input: self.input,
+            cache_read: self.cache_read?,
+            cache_writes,
+            output: self.output?,
+        })
+    }
+
     fn to_price(&self, rates: &BillingRates) -> ModelPrice {
         ModelPrice {
             input: self.input,
@@ -181,13 +228,28 @@ pub fn resolve_price(
     model: &str,
     prompt: u64,
 ) -> Option<ModelPrice> {
+    resolve_price_for_usage(table, overrides, rates, model, Some(prompt))
+}
+
+pub fn resolve_price_for_usage(
+    table: &PriceTable,
+    overrides: &BTreeMap<String, PriceOverride>,
+    rates: &BillingRates,
+    model: &str,
+    prompt: Option<u64>,
+) -> Option<ModelPrice> {
     let normalized = normalize_model(model);
-    overrides
+    let base = price_base(model);
+    let selected = overrides
         .iter()
-        .filter(|(prefix, _)| matches_prefix(normalized, prefix))
-        .max_by_key(|(prefix, _)| prefix.len())
-        .map(|(_, over)| over.to_price(rates))
-        .or_else(|| table.lookup(model, prompt).cloned())
+        .filter(|(prefix, _)| matches_prefix(normalized, prefix) || matches_prefix(base, prefix))
+        .max_by_key(|(prefix, _)| (matches_prefix(normalized, prefix), prefix.len()));
+    match selected {
+        Some((_, over)) if is_gemini(model) => over.gemini_price(),
+        Some((_, over)) => Some(over.to_price(rates)),
+        None if prompt.is_none() && table.has_tiers(model) => None,
+        None => table.lookup(model, prompt.unwrap_or(0)).cloned(),
+    }
 }
 
 pub fn usd(usage: &Usage, price: &ModelPrice) -> Option<f64> {
@@ -512,6 +574,78 @@ mod tests {
         over.get_mut("claude-haiku-5-5").unwrap().input = 0.0;
         over.get_mut("claude-haiku-5-5").unwrap().output = Some(0.0);
         assert!(validate_price_overrides(&over).is_ok());
+    }
+
+    #[test]
+    fn gemini_requires_explicit_rates_and_respects_tier_edges() {
+        let mut over = BTreeMap::from([(
+            "gemini-4-neon".to_string(),
+            PriceOverride {
+                input: 2.0,
+                ..Default::default()
+            },
+        )]);
+        assert!(validate_price_overrides(&over).is_err());
+        assert!(resolve_price(&table(), &over, &rates(), "gemini-4-neon-high", 0).is_none());
+        let rate = over.get_mut("gemini-4-neon").unwrap();
+        rate.cache_read = Some(0.2);
+        assert!(validate_price_overrides(&over)
+            .unwrap_err()
+            .contains("output"));
+        let rate = over.get_mut("gemini-4-neon").unwrap();
+        rate.output = Some(4.0);
+        assert!(validate_price_overrides(&over).is_ok());
+        let p = resolve_price(&table(), &over, &rates(), "gemini-4-neon-high", 0).unwrap();
+        assert_eq!((p.input, p.cache_read, p.output), (2.0, 0.2, 4.0));
+        assert!(p.cache_writes.is_empty());
+        assert!(resolve_price(&table(), &over, &rates(), "gemini-4-neon-unknown", 0).is_none());
+        over.insert(
+            "gemini-4-neon-high".into(),
+            PriceOverride {
+                input: 7.0,
+                ..over["gemini-4-neon"].clone()
+            },
+        );
+        for prompt in [0, u64::MAX] {
+            let p = resolve_price(&table(), &over, &rates(), "gemini-4-neon-high", prompt).unwrap();
+            assert_eq!(p.input, 7.0);
+            let p = resolve_price(&table(), &over, &rates(), "gemini-4-neon-low", prompt).unwrap();
+            assert_eq!(p.input, 2.0);
+        }
+        over.get_mut("gemini-4-neon-high").unwrap().cache_read = None;
+        assert!(resolve_price(&table(), &over, &rates(), "gemini-4-neon-high", 0).is_none());
+        over.remove("gemini-4-neon-high");
+        over.get_mut("gemini-4-neon").unwrap().output = Some(f64::NAN);
+        assert!(validate_price_overrides(&over)
+            .unwrap_err()
+            .contains("output"));
+        let t = PriceTable {
+            as_of: "test",
+            entries: vec![
+                entry("gemini-4-neon", None, 1.0),
+                entry("gemini-4-neon", Some(100), 5.0),
+            ],
+        };
+        assert_eq!(t.lookup("gemini-4-neon-high", 100).unwrap().input, 1.0);
+        assert_eq!(t.lookup("gemini-4-neon-high", 101).unwrap().input, 5.0);
+        assert!(!long_prompt(&t, "gemini-4-neon-high", 100));
+        assert!(long_prompt(&t, "gemini-4-neon-high", 101));
+        let no_overrides = BTreeMap::new();
+        assert!(
+            resolve_price_for_usage(&t, &no_overrides, &rates(), "gemini-4-neon-high", None)
+                .is_none()
+        );
+        for (prompt, expected) in [(0, 1.0), (u64::MAX, 5.0)] {
+            let p = resolve_price_for_usage(
+                &t,
+                &no_overrides,
+                &rates(),
+                "gemini-4-neon-high",
+                Some(prompt),
+            )
+            .unwrap();
+            assert_eq!(p.input, expected);
+        }
     }
 
     #[test]

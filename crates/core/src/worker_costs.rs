@@ -6,7 +6,9 @@ pub mod window;
 
 use crate::chat_memory::MAIN_HARNESS;
 use crate::chat_process::UsageLine;
-use crate::wire::price::{long_prompt, prompt_tokens, resolve_price, usd, PriceTable};
+use crate::wire::price::{
+    is_gemini, long_prompt, prompt_tokens, resolve_price_for_usage, usd, PriceTable,
+};
 use crate::wire::provider::{provider, Provider, ProviderId};
 use crate::wire::usage::{CacheWrite, Usage, FIVE_MIN, ONE_HOUR};
 use crate::wire::view::Pricing;
@@ -219,21 +221,40 @@ fn tier_prompt(long: Option<bool>, summed: u64) -> u64 {
 }
 
 fn computed_usd(line: &UsageLine, pricing: &Pricing, table: &PriceTable) -> Usd {
-    if let Some(usd) = Usd::agy(line) {
+    if let Some(usd) = Usd::agy(line)
+        .filter(|_| line.kind != "turn" || !line.model.as_deref().is_some_and(is_gemini))
+    {
         return usd;
     }
     let untiered = untiered_writes(line);
     let priced = line.model.as_deref().and_then(|model| {
         let mut usage = tiered_usage(line);
-        let price = resolve_price(
+        let prompt = if is_gemini(model) {
+            usage
+                .cache_writes
+                .iter()
+                .try_fold(
+                    usage.input_uncached.checked_add(usage.cache_read)?,
+                    |sum, write| sum.checked_add(write.tokens),
+                )?
+                .checked_add(untiered)?
+        } else {
+            prompt_tokens(&usage).saturating_add(untiered)
+        };
+        if is_gemini(model) && untiered > 0 {
+            return None;
+        }
+        let reliable_prompt = if is_gemini(model) {
+            line.long_prompt.map(|long| tier_prompt(Some(long), prompt))
+        } else {
+            Some(tier_prompt(line.long_prompt, prompt))
+        };
+        let price = resolve_price_for_usage(
             table,
             pricing.overrides,
             &pricing.provider.rates(model),
             model,
-            tier_prompt(
-                line.long_prompt,
-                prompt_tokens(&usage).saturating_add(untiered),
-            ),
+            reliable_prompt,
         )?;
         let assumed = if line.harness.as_deref() == Some(MAIN_HARNESS) {
             ONE_HOUR
