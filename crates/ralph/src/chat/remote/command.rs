@@ -29,6 +29,7 @@ impl RemoteSession {
             thread: self.attached.borrow().clone(),
             line: line.to_string(),
             width: u16::try_from(width).unwrap_or(u16::MAX),
+            links: crate::render::stdout_links(self.stdout_is_tty),
         };
         let reply = self
             .ask(&request)

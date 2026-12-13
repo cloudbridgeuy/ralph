@@ -162,6 +162,8 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         line: String,
         width: u16,
+        #[serde(default)]
+        links: ralph_core::program_status::MarkdownLinks,
     },
     Inbox {
         thread: Option<ThreadRef>,

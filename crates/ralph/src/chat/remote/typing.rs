@@ -127,6 +127,7 @@ impl Desk {
                     thread,
                     line: line.to_string(),
                     width: u16::try_from(screen_columns()).unwrap_or(u16::MAX),
+                    links: crate::render::stdout_links(self.tty),
                 })
             }
             _ => None,
@@ -426,6 +427,20 @@ impl RemoteSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mid_turn_command_uses_client_links() {
+        for tty in [true, false] {
+            let (mut session, _server) = super::super::tests::pair_session(Duration::from_secs(5));
+            session.stdout_is_tty = tty;
+            let desk = session.desk(Arc::new(OutputGate::new()), false);
+            let request = desk.at_once("/workers", None);
+            assert!(
+                matches!(request, Some(ClientMsg::Command { thread: None, line, links, .. })
+                if line == "/workers" && links == crate::render::stdout_links(tty))
+            );
+        }
+    }
 
     #[test]
     fn a_command_is_a_batch_of_its_own() {

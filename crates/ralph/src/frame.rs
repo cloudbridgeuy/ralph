@@ -10,12 +10,29 @@ const STATUS_DOT: &str = "●";
 
 pub fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut in_escape = false;
-    for ch in text.chars() {
-        match (in_escape, ch) {
-            (false, '\x1b') => in_escape = true,
-            (true, ch) if ch.is_ascii_alphabetic() => in_escape = false,
-            (false, ch) => out.push(ch),
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\x1b' {
+            out.push(ch);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                let _ = chars.by_ref().find(|ch| ('\x40'..='\x7e').contains(ch));
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(ch) = chars.next() {
+                    if ch == '\x07' {
+                        break;
+                    }
+                    if ch == '\x1b' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -104,6 +121,35 @@ mod tests {
 
     fn colored(worker: &str, status: ReportKind, width: usize) -> String {
         worker_header(worker, status, width, Some(&Palette::default()))
+    }
+
+    #[test]
+    fn osc_contributes_zero_columns() {
+        for text in [
+            "a\x1b]8;;https://a/日本\x1b\\b\x1b]8;;\x1b\\c",
+            "a\x1b]8;;https://a\x07b\x1b]8;;\x07c",
+            "\x1b[31ma\x1b]0;title\x07b\x1b[0mc",
+        ] {
+            assert_eq!(strip_ansi(text), "abc");
+            assert_eq!(display_width(text), 3);
+        }
+    }
+
+    #[test]
+    fn strip_ansi_drops_unknown_and_truncated_escapes() {
+        for (text, expected) in [
+            ("a\x1bqb", "aqb"),
+            ("a\x1b", "a"),
+            ("a\x1b[31", "a"),
+            ("a\x1b]8;;https://a", "a"),
+            ("a\x1b\\b", "a\\b"),
+            ("a\x07b", "a\x07b"),
+            ("a\x1b]0;title\x1b\\b", "ab"),
+            ("a\x1b]0;title\x07b", "ab"),
+        ] {
+            assert_eq!(strip_ansi(text), expected, "{text:?}");
+            assert!(!strip_ansi(text).contains('\x1b'));
+        }
     }
 
     #[test]

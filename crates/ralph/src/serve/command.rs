@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 
 pub(super) struct Caller<'a> {
     pub(super) width: u16,
+    pub(super) links: ralph_core::program_status::MarkdownLinks,
     pub(super) remote: &'a RemoteStatus,
 }
 
@@ -72,6 +73,7 @@ fn run_command(
         },
         live: live.as_ref(),
         width: caller.width,
+        links: caller.links,
         line,
     };
     let mut out = Vec::new();
@@ -102,5 +104,41 @@ fn fitting(reply: ServerMsg) -> ServerMsg {
         message: format!(
             "{length} byte command reply is over the {MAX_FRAME_BYTES} byte frame limit"
         ),
+    }
+}
+
+#[cfg(test)]
+mod hyperlink_tests {
+    use super::screen;
+    use crate::highlight::Highlighter;
+    use crate::markdown::MarkdownTheme;
+    use crate::render::{render_markdown, RenderContext, Viewport};
+    use ralph_core::program_status::MarkdownLinks;
+    use ralph_server::chat::serve_proto::ServerMsg;
+
+    #[test]
+    fn command_screen_preserves_links_only_in_styled_output() {
+        let highlighter = Highlighter::new();
+        let theme = MarkdownTheme::default();
+        for links in [MarkdownLinks::Visible, MarkdownLinks::Rex] {
+            let ctx = RenderContext::terminal(&highlighter)
+                .with_viewport(Viewport::fixed(80, 24))
+                .with_links(links);
+            let rendered = render_markdown(&ctx, "[docs](https://example.com)", &theme);
+            let ServerMsg::Screen(screen) = screen(rendered.as_bytes()) else {
+                panic!("screen");
+            };
+            assert_eq!(
+                screen.styled.contains("\x1b]8;id="),
+                links == MarkdownLinks::Rex
+            );
+            assert!(!screen.text.contains('\x1b'));
+            assert_eq!(
+                screen.text.contains("https://example.com"),
+                links == MarkdownLinks::Visible
+            );
+            assert_eq!(screen.for_terminal(true), screen.styled);
+            assert_eq!(screen.for_terminal(false), screen.text);
+        }
     }
 }

@@ -761,3 +761,66 @@ fn web_survives_lost_store_refresh() {
     session.refresh_web();
     assert!(session.web.borrow().active());
 }
+
+#[test]
+fn command_uses_client_links_and_defaults_visible() -> Result<(), Box<dyn std::error::Error>> {
+    use ralph_core::program_status::MarkdownLinks;
+    let mut legacy = None;
+    for links in [MarkdownLinks::Visible, MarkdownLinks::Rex] {
+        let request = ClientMsg::Command {
+            thread: None,
+            line: "/workers".to_string(),
+            width: 40,
+            links,
+        };
+        let frame = encode_frame(1, &request);
+        let decoded = decode_frame::<ClientMsg>(&frame).map_err(io::Error::other)?;
+        assert_eq!(decoded.body, request);
+        if links == MarkdownLinks::Rex {
+            let mut value: serde_json::Value = serde_json::from_str(&frame)?;
+            if let Some(body) = value
+                .get_mut("body")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                body.remove("links");
+            }
+            legacy = Some(serde_json::to_string(&value)?);
+        }
+    }
+    let frame = legacy.ok_or_else(|| io::Error::other("missing legacy frame"))?;
+    let decoded = decode_frame::<ClientMsg>(&frame).map_err(io::Error::other)?;
+    assert!(matches!(
+        decoded.body,
+        ClientMsg::Command {
+            links: MarkdownLinks::Visible,
+            ..
+        }
+    ));
+    let screen = ralph_server::chat::serve_proto::WireScreen {
+        styled: "\x1b]8;;https://a\x1b\\link\x1b]8;;\x1b\\".to_string(),
+        text: "link".to_string(),
+    };
+    for tty in [true, false] {
+        let (mut session, mut server) = pair_session(Duration::from_secs(5));
+        session.stdout_is_tty = tty;
+        server.write_all(encode_frame(1, &ServerMsg::Screen(screen.clone())).as_bytes())?;
+        assert_eq!(
+            session.command("/workers", 40)?.as_deref(),
+            Some(screen.for_terminal(tty))
+        );
+        drop(session);
+        let mut sent = String::new();
+        server.read_to_string(&mut sent)?;
+        let decoded = decode_frame::<ClientMsg>(&sent).map_err(io::Error::other)?;
+        assert_eq!(
+            decoded.body,
+            ClientMsg::Command {
+                thread: None,
+                line: "/workers".to_string(),
+                width: 40,
+                links: crate::render::stdout_links(tty),
+            }
+        );
+    }
+    Ok(())
+}
