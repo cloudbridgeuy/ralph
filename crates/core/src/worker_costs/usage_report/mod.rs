@@ -3,6 +3,7 @@ pub mod cache_saving;
 pub mod cache_text;
 pub mod cache_view;
 pub mod chart;
+pub mod compare;
 pub mod model_view;
 pub mod text;
 
