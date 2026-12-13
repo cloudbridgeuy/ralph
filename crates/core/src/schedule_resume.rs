@@ -1,8 +1,12 @@
+use crate::chat_status::RunningWorker;
 use crate::schedule::{Task, TaskStatus};
 use crate::schedule_worker::{
     is_worker_task, run_start, worker_deadline, worker_id, STARTUP_GRACE_SECS,
 };
-use crate::worker::{branch_name, ChildState, SessionRef, Worker, WorkerId, WorkerState};
+use crate::worker::{
+    branch_name, AgentProcess, ChildState, Ownership, Scope, SessionRef, Worker, WorkerId,
+    WorkerState,
+};
 use chrono::{DateTime, Duration, Utc};
 
 pub const FINISH_TURN_MESSAGE: &str =
@@ -76,6 +80,15 @@ fn lost_turn(task: &Task, workers: &[Worker], now: DateTime<Utc>) -> Option<Lost
 
 fn is_open_run(task: &Task) -> bool {
     is_worker_task(task) && task.status == TaskStatus::Running
+}
+
+pub fn resumed_child(worker: &str, running: &[RunningWorker], exit: Option<&Scope>) -> ChildState {
+    let mut matching = running.iter().filter(|held| held.id.as_str() == worker);
+    match matching.next() {
+        None => ChildState::observed(Ownership::Unheld, exit, AgentProcess::Unknown),
+        Some(first) if first.is_live() || matching.any(RunningWorker::is_live) => ChildState::Alive,
+        Some(first) => first.child,
+    }
 }
 
 pub fn finish_step(turn: &LostTurn, child: ChildState, now: DateTime<Utc>) -> FinishStep {
@@ -284,6 +297,34 @@ mod tests {
                 FinishStep::Fail
             );
         }
+    }
+
+    #[test]
+    fn resumed_child_preserves_an_unmarked_exited_worker() {
+        let exited = RunningWorker {
+            child: ChildState::Exited,
+            ..RunningWorker::headless(id(), HarnessId::Claude)
+        };
+        let live = RunningWorker::headless(id(), HarnessId::Claude);
+        let server = Scope::Server("pid 7".to_string());
+        assert_eq!(
+            resumed_child("sched-a", std::slice::from_ref(&exited), None),
+            ChildState::Exited
+        );
+        assert_eq!(
+            resumed_child("sched-a", &[exited.clone(), live.clone()], None),
+            ChildState::Alive
+        );
+        assert_eq!(resumed_child("sched-a", &[live], None), ChildState::Alive);
+        assert_eq!(
+            resumed_child("sched-a", &[], Some(&Scope::Worker)),
+            ChildState::Exited
+        );
+        assert_eq!(
+            resumed_child("sched-a", &[], Some(&server)),
+            ChildState::NotSeen
+        );
+        assert_eq!(resumed_child("sched-a", &[], None), ChildState::NotSeen);
     }
 
     #[test]
