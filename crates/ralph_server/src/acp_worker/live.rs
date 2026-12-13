@@ -54,18 +54,34 @@ pub struct AcpOpen<'a> {
     pub policy: PermissionPolicy,
 }
 
-pub struct SystemPrompt(String);
+mod system_prompt {
+    #[derive(serde::Serialize)]
+    #[serde(transparent)]
+    pub struct SystemPrompt(Box<str>);
 
-impl SystemPrompt {
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let text = ralph_core::sanitize::strip_controls(text);
-        if text.trim().is_empty() {
-            Err("system prompt must not be blank".into())
-        } else {
-            Ok(Self(text.into_owned()))
+    #[derive(Debug, thiserror::Error)]
+    pub enum SystemPromptError {
+        #[error("system prompt must not be blank")]
+        Blank,
+        #[error("system prompt is {bytes} bytes. Maximum is 65,536 bytes")]
+        TooLarge { bytes: usize },
+    }
+
+    impl TryFrom<String> for SystemPrompt {
+        type Error = SystemPromptError;
+
+        fn try_from(raw: String) -> Result<Self, Self::Error> {
+            let text = ralph_core::sanitize::strip_controls(&raw);
+            match text.len() {
+                _ if text.trim().is_empty() => Err(SystemPromptError::Blank),
+                bytes if bytes > 64 * 1024 => Err(SystemPromptError::TooLarge { bytes }),
+                _ => Ok(Self(text.into_owned().into_boxed_str())),
+            }
         }
     }
 }
+
+pub use system_prompt::SystemPrompt;
 
 pub enum LiveLaunch<'a> {
     Agy(AcpOpen<'a>),
@@ -502,9 +518,48 @@ mod tests {
     }
 
     #[test]
+    fn fx_system_bytes_after_cleanup() {
+        for bytes in [65_535, 65_536, 65_537] {
+            for text in ["a".repeat(bytes), format!("{}😀", "a".repeat(bytes - 4))] {
+                assert_eq!(
+                    SystemPrompt::try_from(text).is_ok(),
+                    bytes <= 65_536,
+                    "{bytes}"
+                );
+            }
+        }
+        assert!(SystemPrompt::try_from(format!("{}\u{1}", "a".repeat(65_536))).is_ok());
+        assert!(matches!(
+            SystemPrompt::try_from(format!("{}\u{1}a", "a".repeat(65_536))),
+            Err(system_prompt::SystemPromptError::TooLarge { bytes: 65_537 })
+        ));
+        assert!(matches!(
+            SystemPrompt::try_from(" \n\u{1}\t".to_string()),
+            Err(system_prompt::SystemPromptError::Blank)
+        ));
+        let quotes = "\"".repeat(65_536);
+        let system = SystemPrompt::try_from(quotes.clone()).unwrap();
+        assert_eq!(serde_json::to_value(system).unwrap(), json!(quotes));
+        assert!(
+            SystemPrompt::try_from(ralph_core::claude_md::append_claude_md(
+                &"a".repeat(65_533),
+                "b"
+            ))
+            .is_ok()
+        );
+        assert!(
+            SystemPrompt::try_from(ralph_core::claude_md::append_claude_md(
+                &"a".repeat(65_534),
+                "b"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
     fn fx_native_capability_and_system_prompt() {
-        assert!(SystemPrompt::parse("\u{0001} ").is_err());
-        let system = SystemPrompt::parse("rules\u{0001}").unwrap();
+        assert!(SystemPrompt::try_from("\u{0001} ".to_string()).is_err());
+        let system = SystemPrompt::try_from("rules\u{0001}".to_string()).unwrap();
         assert!(fx::check_capability(&json!({"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"systemPrompt": {}}}})).is_ok());
         assert!(
             fx::check_capability(&json!({"protocolVersion": 1, "agentCapabilities": {}})).is_err()
@@ -528,7 +583,7 @@ mod tests {
         let launch = LiveLaunch::Fx {
             cwd: Path::new("/tmp"),
             selection: &selection,
-            system: SystemPrompt::parse("rules").unwrap(),
+            system: SystemPrompt::try_from("rules".to_string()).unwrap(),
             mcp: FxChatMcp::from_claude_config(b"{}").unwrap(),
         };
         let (command, _, _) = launch.prepare();

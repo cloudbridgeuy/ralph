@@ -62,7 +62,7 @@ impl ChatBackend for FxSlot {
         launch: &ChatLaunch,
         io: &TurnIo,
     ) -> Result<Box<dyn ChatSession>, SubprocessError> {
-        let system = SystemPrompt::parse(&append_claude_md(launch.system, &self.claude_md))
+        let system = SystemPrompt::try_from(append_claude_md(launch.system, &self.claude_md))
             .map_err(|message| SubprocessError::SpawnFailed(io::Error::other(message)))?;
         let live = AcpLive::open(LiveLaunch::Fx {
             cwd: &self.cwd,

@@ -21,7 +21,7 @@ pub(super) fn check_capability(response: &Value) -> Result<(), String> {
 }
 
 pub(super) fn new_request(cwd: &Path, system: &SystemPrompt, mcp: &FxChatMcp) -> Value {
-    json!({"cwd": cwd, "mcpServers": mcp.servers(), "systemPrompt": [{"type": "text", "text": system.0}], "_meta": {"fx": {"profileMcpServers": true}}})
+    json!({"cwd": cwd, "mcpServers": mcp.servers(), "systemPrompt": [{"type": "text", "text": system}], "_meta": {"fx": {"profileMcpServers": true}}})
 }
 
 pub(super) fn model<'a>(response: &'a Value, fallback: &'a str) -> &'a str {
