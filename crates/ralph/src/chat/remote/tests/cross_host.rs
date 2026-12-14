@@ -235,3 +235,197 @@ fn cross_host_ctrl_g_edits_local_temp_file_with_server_prefill() {
     crate::chat::editor::edit_queue_draft_temp(&mut queued, &script).unwrap();
     assert_eq!(queued.current_buffer_contents(), "Edited remote draft");
 }
+
+#[test]
+fn cross_host_history_persists_across_reconnect_and_enables_ctrl_q() {
+    use ralph_server::chat::serve_proto::{HistoryOp, ServerMsg};
+    use reedline::EditCommand;
+    use std::io::BufRead;
+    use std::os::unix::net::UnixListener;
+
+    let server_store = tempfile::tempdir().unwrap();
+    let saved = crate::serve::remote_ops::history_for(
+        server_store.path(),
+        HistoryOp::Append {
+            lines: vec!["first\nline".to_string(), "second".to_string()],
+        },
+    );
+    assert!(matches!(saved, ServerMsg::History { .. }));
+    let loaded = crate::serve::remote_ops::history_for(server_store.path(), HistoryOp::Load);
+    let ServerMsg::History { lines } = loaded else {
+        panic!("expected History reply");
+    };
+    assert_eq!(lines, vec!["first\nline".to_string(), "second".to_string()]);
+
+    let sock_dir = tempfile::tempdir().unwrap();
+    let socket = sock_dir.path().join("serve.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let side_store = server_store.path().to_path_buf();
+    let side_server = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(conn.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        conn.write_all(
+            encode_frame(
+                1,
+                &ServerMsg::Hello {
+                    proto: VERSION,
+                    meta: None,
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let frame = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
+        let reply = match frame.body {
+            ClientMsg::History { op, .. } => crate::serve::remote_ops::history_for(&side_store, op),
+            other => panic!("unexpected side frame: {other:?}"),
+        };
+        conn.write_all(encode_frame(frame.id, &reply).as_bytes())
+            .unwrap();
+    });
+
+    let (mut session, mut server) = pair_session(Duration::from_secs(2));
+    session.socket = socket;
+    server
+        .write_all(
+            encode_frame(
+                1,
+                &ServerMsg::History {
+                    lines: vec!["prior prompt".to_string()],
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    server.shutdown(Shutdown::Write).unwrap();
+    let setup = super::super::editor::PromptSetup {
+        prefixes: false,
+        recap: false,
+        wrap_cap: None,
+        thinking: ralph_core::chat_thinking::ThinkingMode::Off,
+    };
+    let break_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut prompt = super::super::editor::PromptEditor::new(&session, &setup, &break_flag);
+    assert!(prompt.saves_history());
+    prompt
+        .buffer_mut()
+        .run_edit_commands(&[EditCommand::InsertString("stashed draft".to_string())]);
+    prompt.trigger_key(crate::chat::editor::STASH_DRAFT);
+    assert_eq!(prompt.buffer_mut().current_buffer_contents(), "");
+    prompt.save_unsent();
+    drop(prompt);
+    side_server.join().unwrap();
+    drop(session);
+
+    let mut sent = String::new();
+    server.read_to_string(&mut sent).unwrap();
+    let frames: Vec<ClientMsg> = sent
+        .lines()
+        .map(|line| decode_frame::<ClientMsg>(line).unwrap().body)
+        .collect();
+    assert_eq!(
+        frames,
+        vec![ClientMsg::History {
+            thread: None,
+            op: HistoryOp::Load,
+        }]
+    );
+    let after = crate::serve::remote_ops::history_for(server_store.path(), HistoryOp::Load);
+    let ServerMsg::History { lines } = after else {
+        panic!("expected History reply");
+    };
+    assert!(
+        lines.iter().any(|line| line == "stashed draft"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn cross_host_tab_completion_lists_server_workers_and_threads() {
+    use ralph_core::chat_status::{Status, WorkerState};
+    use ralph_core::chat_thread::{RowState, ThreadId, ThreadLabel};
+    use ralph_core::chat_thread_id::ThreadRow;
+    use ralph_core::program_status::Phase;
+    use ralph_server::chat::serve_proto::{status_frame, ServerMsg};
+    use reedline::Completer;
+    use std::io::BufRead;
+    use std::os::unix::net::UnixListener;
+
+    let sock_dir = tempfile::tempdir().unwrap();
+    let socket = sock_dir.path().join("serve.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(conn.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        conn.write_all(
+            encode_frame(
+                1,
+                &ServerMsg::Hello {
+                    proto: VERSION,
+                    meta: None,
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let frame = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
+        assert_eq!(frame.body, ClientMsg::Threads);
+        let rows = vec![ThreadRow {
+            id: ThreadId::parse("t1").unwrap(),
+            label: ThreadLabel::parse("side").unwrap(),
+            state: RowState::Open,
+        }];
+        conn.write_all(encode_frame(frame.id, &ServerMsg::Threads { rows }).as_bytes())
+            .unwrap();
+    });
+
+    let (session, _pair) = pair_session(Duration::from_secs(2));
+    let status = Status {
+        workers: vec![WorkerState {
+            id: "w1".to_string(),
+            state: ralph_core::workers_view::RowState::Live(
+                ralph_core::chat_status::WorkerActivity::Running,
+            ),
+        }],
+        ..Status::default()
+    };
+    let bar = status_frame(&status, 0, Phase::Prompt);
+    super::super::idle::lock(&session.stream)
+        .live
+        .takes(1, &bar);
+
+    let mut completer = super::super::editor::remote_completer(
+        std::sync::Arc::clone(&session.stream),
+        socket,
+        None,
+    );
+    let worker_hits: Vec<String> = completer
+        .complete("@w", 2)
+        .suggestions()
+        .iter()
+        .map(|s| s.value.clone())
+        .collect();
+    assert!(
+        worker_hits.iter().any(|v| v == "w1"),
+        "expected w1 from Bar status, got: {worker_hits:?}"
+    );
+    let thread_hits: Vec<String> = completer
+        .complete("/thread switch si", 17)
+        .suggestions()
+        .iter()
+        .map(|s| s.value.clone())
+        .collect();
+    server.join().unwrap();
+    assert!(
+        thread_hits.iter().any(|v| v == "side"),
+        "expected remote thread completion without local store, got: {thread_hits:?}"
+    );
+}

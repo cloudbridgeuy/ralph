@@ -244,6 +244,58 @@ fn a_cell_that_cannot_run_is_put_back_on_the_prompt_and_not_sent() {
 }
 
 #[test]
+fn remote_merge_prompt_resolves_thread_label_without_local_store() {
+    use std::io::BufRead;
+    use std::os::unix::net::UnixListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("serve.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::<ClientMsg>::new()));
+    let seen_server = Arc::clone(&seen);
+    let server = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(conn.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        conn.write_all(
+            encode_frame(
+                1,
+                &ServerMsg::Hello {
+                    proto: ralph_server::chat::serve_proto::VERSION,
+                    meta: None,
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let frame = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
+        seen_server.lock().unwrap().push(frame.body);
+        let rows = vec![ralph_core::chat_thread_id::ThreadRow {
+            id: ralph_core::chat_thread::ThreadId::parse("t1").unwrap(),
+            label: ralph_core::chat_thread::ThreadLabel::parse("bugfix").unwrap(),
+            state: ralph_core::chat_thread::RowState::Open,
+        }];
+        conn.write_all(encode_frame(frame.id, &ServerMsg::Threads { rows }).as_bytes())
+            .unwrap();
+    });
+    let (mut session, _pair) = pair_session(Duration::from_secs(2));
+    session.socket = socket;
+    let resolved = merge_named(&session, &ThreadRef::parse("t1").unwrap());
+    server.join().unwrap();
+    let sent = seen.lock().unwrap().clone();
+    assert!(
+        !sent
+            .iter()
+            .any(|msg| matches!(msg, ClientMsg::Store { .. })),
+        "merge_named must not send ClientMsg::Store; sent: {sent:?}"
+    );
+    assert_eq!(resolved, "bugfix (t1)");
+}
+
+#[test]
 fn the_commands_of_the_client_ask_serve_only_for_the_store() {
     let store = ThreadRef::parse("side").ok();
     for line in ["/view no-such-file", "/diff"] {
