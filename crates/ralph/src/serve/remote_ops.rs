@@ -1,7 +1,17 @@
+use super::open::OpenSession;
+use super::Host;
 use crate::chat::mute::{read_mute, write_root_mute};
+use crate::chat::recap::unpushed_commits_in;
+use crate::chat::rerender::reprint_of;
 use chrono::Utc;
 use ralph_core::chat_mute::{live, mute_path};
-use ralph_server::chat::serve_proto::{MuteOp, ServerMsg};
+use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_recap::{extract_recap, live_count};
+use ralph_core::chat_socket::MAX_FRAME_BYTES;
+use ralph_server::chat::memory::Store;
+use ralph_server::chat::serve_proto::{encode_frame, MuteOp, ServerMsg};
+use ralph_server::workers::running_workers;
+use std::num::NonZeroUsize;
 use std::path::Path;
 
 pub(crate) fn mute(store_dir: &Path, op: MuteOp) -> ServerMsg {
@@ -21,5 +31,55 @@ pub(crate) fn mute(store_dir: &Path, op: MuteOp) -> ServerMsg {
     ServerMsg::Mute {
         mute: after,
         was_muted: before.is_some(),
+    }
+}
+
+pub(super) fn recap(host: &Host, key: &SessionKey) -> ServerMsg {
+    let Some(open) = host.sessions.get(key) else {
+        return ServerMsg::Error {
+            message: format!("{key} is not open"),
+        };
+    };
+    recap_for(&open)
+}
+
+pub(super) fn recap_for(open: &OpenSession) -> ServerMsg {
+    let Ok((entries, _)) = Store::new(open.store.clone()).load_log_quiet() else {
+        return ServerMsg::Recap { data: None };
+    };
+    if entries.is_empty() {
+        return ServerMsg::Recap { data: None };
+    }
+    let workers = live_count(&running_workers(&open.store));
+    let unpushed = unpushed_commits_in(&open.cwd).unwrap_or(0);
+    ServerMsg::Recap {
+        data: extract_recap(&entries, workers, unpushed),
+    }
+}
+
+pub(super) fn reprint(host: &Host, key: &SessionKey, nth: NonZeroUsize) -> ServerMsg {
+    let Some(open) = host.sessions.get(key) else {
+        return ServerMsg::Error {
+            message: format!("{key} is not open"),
+        };
+    };
+    reprint_for(&open.store, nth)
+}
+
+pub(crate) fn reprint_for(store: &Path, nth: NonZeroUsize) -> ServerMsg {
+    match reprint_of(nth.get(), store) {
+        Ok(reprint) => {
+            let reply = ServerMsg::Reprint { reprint };
+            let length = encode_frame(u64::MAX, &reply).len();
+            if length > MAX_FRAME_BYTES {
+                return ServerMsg::Error {
+                    message: format!(
+                        "{length} byte reprint reply is over the {MAX_FRAME_BYTES} byte frame limit"
+                    ),
+                };
+            }
+            reply
+        }
+        Err(message) => ServerMsg::Error { message },
     }
 }

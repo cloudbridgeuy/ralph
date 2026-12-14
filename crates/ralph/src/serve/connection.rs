@@ -40,6 +40,7 @@ use ralph_server::warn::{warn, warn_if_err};
 use std::cell::RefCell;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read};
+use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -107,6 +108,11 @@ pub(super) enum Action {
         request: Option<u64>,
     },
     Mute(MuteOp),
+    Recap(Option<ThreadRef>),
+    Reprint {
+        thread: Option<ThreadRef>,
+        nth: NonZeroUsize,
+    },
     Shutdown,
     Ignore,
     Refuse(String),
@@ -314,6 +320,18 @@ fn converse(
                 }
             }
             Action::Mute(op) => remote_ops::mute(&host.store_dir, op),
+            Action::Recap(thread) => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => remote_ops::recap(host, &key),
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
+            Action::Reprint { thread, nth } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => remote_ops::reprint(host, &key, nth),
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
             Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
                 .and_then(|key| attach(host, &key, &req).map(|()| key))
             {
@@ -693,6 +711,8 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Attach(_)
             | Action::Watch { .. }
             | Action::Mute(_)
+            | Action::Recap(_)
+            | Action::Reprint { .. }
     )
 }
 
@@ -841,6 +861,8 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         },
         Ok(ClientMsg::Watch { thread, request }) => Action::Watch { thread, request },
         Ok(ClientMsg::Mute { op }) => Action::Mute(op),
+        Ok(ClientMsg::Recap { thread }) => Action::Recap(thread),
+        Ok(ClientMsg::Reprint { thread, nth }) => Action::Reprint { thread, nth },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }

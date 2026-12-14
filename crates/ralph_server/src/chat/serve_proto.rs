@@ -3,6 +3,8 @@ use ralph_core::chat_answer::CHAT_TARGET;
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_mute::Mute;
 use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_recap::RecapData;
+use ralph_core::chat_rerender::Reprint;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::{decode_line, encode_line, MAX_FRAME_BYTES};
 use ralph_core::chat_status::Status;
@@ -19,6 +21,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 mod bar;
@@ -190,6 +193,13 @@ pub enum ClientMsg {
     },
     Mute {
         op: MuteOp,
+    },
+    Recap {
+        thread: Option<ThreadRef>,
+    },
+    Reprint {
+        thread: Option<ThreadRef>,
+        nth: NonZeroUsize,
     },
 }
 
@@ -368,6 +378,12 @@ pub enum ServerMsg {
         mute: Option<Mute>,
         #[serde(default)]
         was_muted: bool,
+    },
+    Recap {
+        data: Option<RecapData>,
+    },
+    Reprint {
+        reprint: Reprint,
     },
 }
 
