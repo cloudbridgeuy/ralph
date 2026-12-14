@@ -371,7 +371,6 @@ mod tests {
         let mut ctx = RenderContext::plain(&highlighter);
         ctx.images = images.then_some(crate::render::ImageSettings {
             placement: Placement::Direct,
-            cell_px: None,
         });
         crate::render::image::render_cell_display(&ctx, text, &skin)
     }
@@ -419,7 +418,6 @@ mod tests {
         let mut ctx = RenderContext::plain(&highlighter);
         ctx.images = Some(crate::render::ImageSettings {
             placement: Placement::Direct,
-            cell_px: None,
         });
         let chunk = ParsedChunk {
             chunk_type: ChunkType::Prose,

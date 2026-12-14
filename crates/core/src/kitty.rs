@@ -1,3 +1,6 @@
+mod grid;
+pub use grid::{cell_grid, Axis, Grid, Metrics};
+
 use crate::kitty_image::KittyImage;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -450,33 +453,6 @@ pub fn parse_image_markers(text: &str) -> Vec<Segment> {
     segments
 }
 
-pub fn cell_grid(
-    png: (u32, u32),
-    cell_px: Option<(u32, u32)>,
-    wrap_cols: u32,
-    max_rows: u32,
-) -> (u32, u32) {
-    let (cell_w, cell_h) = cell_px
-        .filter(|(w, h)| *w > 0 && *h > 0)
-        .unwrap_or(ASSUMED_CELL_PX);
-    let (cell_w, cell_h) = (u128::from(cell_w), u128::from(cell_h));
-    let (width, height) = (u128::from(png.0), u128::from(png.1));
-    let natural = width.div_ceil(cell_w);
-    let cols = natural.min(u128::from(wrap_cols)).max(1);
-    let rows = (cols * cell_w * height).div_ceil(width * cell_h).max(1);
-    let max_rows = u128::from(max_rows.max(1));
-    let (cols, rows) = if rows > max_rows {
-        let fit = (max_rows * cell_h * width) / (height * cell_w);
-        (fit.clamp(1, cols), max_rows)
-    } else {
-        (cols, rows)
-    };
-    (
-        u32::try_from(cols).unwrap_or(u32::MAX),
-        u32::try_from(rows).unwrap_or(u32::MAX),
-    )
-}
-
 fn encode_chunks(png: &[u8], first_keys: &str, later_keys: &str) -> Vec<String> {
     let encoded = STANDARD.encode(png);
     let chunks: Vec<&[u8]> = encoded.as_bytes().chunks(CHUNK_BYTES).collect();
@@ -724,25 +700,6 @@ mod tests {
             keys: "f=100,".to_string(),
             payload: payload.to_vec(),
         }
-    }
-
-    #[test]
-    fn grid_uses_cell_size_and_caps_at_wrap() {
-        assert_eq!(cell_grid((160, 160), Some((8, 16)), 80, 50), (20, 10));
-        assert_eq!(cell_grid((1600, 800), Some((10, 20)), 40, 50), (40, 10));
-        assert_eq!(cell_grid((1, 1), Some((10, 20)), 40, 50), (1, 1));
-        assert_eq!(cell_grid((160, 160), None, 80, 50), (20, 10));
-        assert_eq!(cell_grid((160, 160), Some((0, 0)), 80, 50), (20, 10));
-        assert_eq!(cell_grid((160, 160), None, 0, 50), (1, 1));
-    }
-
-    #[test]
-    fn grid_clamps_rows_to_max_and_keeps_aspect() {
-        assert_eq!(cell_grid((1600, 3200), Some((8, 16)), 200, 40), (40, 40));
-        assert_eq!(cell_grid((160, 160), Some((8, 16)), 80, 10), (20, 10));
-        assert_eq!(cell_grid((160, 160), Some((8, 16)), 80, 5), (10, 5));
-        assert_eq!(cell_grid((1, 1_000_000), None, 80, 50), (1, 50));
-        assert_eq!(cell_grid((160, 160), Some((8, 16)), 80, 0), (2, 1));
     }
 
     fn payload_len(apc: &str) -> usize {

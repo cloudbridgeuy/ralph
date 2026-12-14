@@ -92,7 +92,12 @@ fn picture(ctx: &RenderContext<'_>, chunk: &ParsedChunk, ui: &UiColors) -> Optio
         .filter(|_| ctx.terminal && language == "mermaid")?;
     let bounds = ImageBounds::current();
     let room = Room {
-        cell_px: images.cell_px.unwrap_or(ASSUMED_CELL_PX),
+        cell_px: bounds.metrics.map_or(ASSUMED_CELL_PX, |m| {
+            (
+                (u32::from(m.x.get()) / u32::from(m.columns.get())).max(1),
+                (u32::from(m.y.get()) / u32::from(m.rows.get())).max(1),
+            )
+        }),
         cols: bounds.cols,
         rows: bounds.rows,
     };
