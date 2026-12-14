@@ -4,6 +4,7 @@ use ralph_core::chat_recap::{recap, RecapFacts};
 use ralph_server::chat::memory::Store;
 use ralph_server::tool_path::tool_command;
 use std::io::{self, Write};
+use std::path::Path;
 use std::time::Duration;
 
 const GIT_LIMIT: Duration = Duration::from_secs(2);
@@ -31,7 +32,11 @@ pub(super) fn print_recap(
     write_lines(&recap(&facts), style, out)
 }
 
-fn write_lines(lines: &[String], style: SentStyle, out: &mut dyn Write) -> io::Result<()> {
+pub(super) fn write_lines(
+    lines: &[String],
+    style: SentStyle,
+    out: &mut dyn Write,
+) -> io::Result<()> {
     lines
         .iter()
         .try_for_each(|line| writeln!(out, "{}", paint_recap_line(line, style)))
@@ -47,6 +52,14 @@ fn paint_recap_line(line: &str, style: SentStyle) -> String {
 fn unpushed_commits() -> Option<usize> {
     let mut command = tool_command("git");
     command.args(["--no-optional-locks", "rev-list", "--count", "@{u}..HEAD"]);
+    stdout_within(&mut command, GIT_LIMIT)?.parse().ok()
+}
+
+pub(crate) fn unpushed_commits_in(cwd: &Path) -> Option<usize> {
+    let mut command = tool_command("git");
+    command
+        .current_dir(cwd)
+        .args(["--no-optional-locks", "rev-list", "--count", "@{u}..HEAD"]);
     stdout_within(&mut command, GIT_LIMIT)?.parse().ok()
 }
 

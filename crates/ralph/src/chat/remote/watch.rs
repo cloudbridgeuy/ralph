@@ -150,7 +150,7 @@ impl RemoteSession {
                 | Step::Hold(_)
                 | Step::Unanswered
                 | Step::Question(_)
-                | Step::Edit(_)
+                | Step::Edit { .. }
                 | Step::Ignored => {}
             }
         }

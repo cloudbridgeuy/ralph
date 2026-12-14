@@ -1,6 +1,7 @@
 use crate::chat_memory::{Entry, Role};
 use crate::chunk::{is_fence_close, parse_fence_open};
 use crate::directive::normalize_verb;
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 pub const RERENDER_USAGE: &str = "Usage: /rerender [N] (N is 1 or more; 1 is the last reply)";
@@ -123,7 +124,7 @@ pub fn strip_directive_tags(text: &str) -> String {
     out
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reprint {
     pub header: String,
     pub markdown: String,

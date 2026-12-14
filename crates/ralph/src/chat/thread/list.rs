@@ -418,4 +418,27 @@ mod tests {
         assert_eq!(probe_live(&main, Some(&served), &auth), ThreadLive::Idle);
         drop(held);
     }
+
+    #[test]
+    fn probe_serve_falls_back_cleanly_on_version_mismatch() {
+        use std::os::unix::net::UnixListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("serve.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let older = VERSION.saturating_sub(1);
+        let serve = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            let reply = serde_json::json!({
+                "v": older,
+                "id": 0,
+                "body": { "type": "error", "message": "mismatch" }
+            });
+            let _ = writeln!(stream, "{reply}");
+        });
+        assert_eq!(probe_serve(&sock), None);
+        serve.join().unwrap();
+    }
 }

@@ -65,7 +65,7 @@ fn show(viewed: &Viewed, display: &Display, host: Option<&ViewHost>) {
     print!("{}", render(display, &viewed.text));
 }
 
-fn open(host: &ViewHost, file: &Path) -> Result<&'static str, String> {
+pub(super) fn open(host: &ViewHost, file: &Path) -> Result<&'static str, String> {
     match host.placement {
         RexPlacement::Pane => {
             rex::split(&view_split_argv(&host.site, file)).map(|()| "a new Rex block")

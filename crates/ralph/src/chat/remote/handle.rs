@@ -8,21 +8,19 @@ use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
 use crate::chat::schedule::Keyboard;
 use crate::chat::term_loop::run_turn;
-use crate::chat::thread::{config_root, label_in, thread_dir};
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_runs::{malformed, not_served, runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, WebCommand};
-use ralph_core::chat_thread::{Accepts, AutoMode, ThreadRef};
+use ralph_core::chat_thread::{resolve, Accepts, AutoMode, ThreadRef};
 use ralph_core::chat_thread_auto::settle_ask;
 use ralph_core::chat_thread_cmd::{drop_question, ThreadOp};
 use ralph_core::serve_close::Consent;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::TurnCall;
 use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, ThreadCmd};
-use ralph_server::chat::thread::find;
 use ralph_server::chat::turn::{draft_after, TurnOutcome};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -76,13 +74,13 @@ fn gate(route: &Route, merge_named: impl FnOnce(&ThreadRef) -> String) -> Gate {
 }
 
 fn merge_named(remote: &RemoteSession, name: &ThreadRef) -> String {
-    let store = RemoteSession::side(&remote.socket, &ClientMsg::Store { thread: None });
-    let resolved = match store {
-        Ok(ServerMsg::Store { path }) => {
-            let main = config_root(&path);
-            find(&main, name, Accepts::OPEN)
-                .ok()
-                .map(|id| label_in(&thread_dir(&main, &id), &id).with_id(id.as_str()))
+    let resolved = match RemoteSession::side(&remote.socket, &ClientMsg::Threads) {
+        Ok(ServerMsg::Threads { rows }) => {
+            resolve(name, &rows, Accepts::OPEN).ok().and_then(|id| {
+                rows.iter()
+                    .find(|row| row.id == id)
+                    .map(|row| row.label.with_id(row.id.as_str()))
+            })
         }
         _ => None,
     };
@@ -108,8 +106,7 @@ fn handle_line(
 ) -> Result<Flow, Box<dyn Error>> {
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
     if let Route::Mute(command) = route {
-        println!("{}", remote.alert.run(command));
-        return Ok(Flow::Continue);
+        return local::run_mute(remote, command);
     }
     if let Route::Web(command) = route {
         if !matches!(command, WebCommand::Show(_)) {

@@ -55,6 +55,8 @@ pub(super) struct OpenSession {
     idle: Arc<AtomicBool>,
     pub(super) session: Session,
     pub(super) store: PathBuf,
+    pub(super) cwd: PathBuf,
+    pub(super) global_config: PathBuf,
     pub(super) empty: EmptySubmit,
     pub(super) auto_hold: bool,
     pub(super) sink: Arc<SocketSink>,
@@ -159,7 +161,21 @@ impl OpenSession {
         } else {
             Phase::Turn
         };
-        let mut frame = status_frame(&self.session.status(), self.session.turns(), phase);
+        let mut status = self.session.status();
+        let now = chrono::Utc::now();
+        status.watches = ralph_core::chat_status::watch_states(
+            &ralph_server::watch_store::WatchStore::new(
+                self.store.join(ralph_core::watch_store::WATCHES_DIR),
+            )
+            .load_all(),
+            now,
+        );
+        status.schedule = ralph_core::chat_status::schedule_states(
+            &ralph_server::schedule_store::scheduled_tasks(&self.store),
+            now,
+            *chrono::Local::now().offset(),
+        );
+        let mut frame = status_frame(&status, self.session.turns(), phase);
         if let ServerMsg::Status { bar: Some(bar), .. } = &mut frame {
             bar.label = BarLabel {
                 resolved: locked(&self.session.turn.identity)
@@ -168,6 +184,8 @@ impl OpenSession {
                     .map(|m| m.as_str().to_string()),
                 ..self.label.clone()
             };
+            let mute_file = ralph_core::chat_mute::mute_path(&self.store);
+            bar.mute = crate::chat::mute::read_mute(&mute_file, chrono::Utc::now());
         }
         frame
     }
@@ -372,6 +390,8 @@ pub(super) fn open_session(
         idle,
         session,
         store: store_dir.to_path_buf(),
+        cwd: settings.cwd,
+        global_config: settings.global_config,
         empty,
         auto_hold: settings.loaded.config.chat.auto_hold,
         sink,

@@ -1,7 +1,8 @@
 use chrono::{DateTime, Local, Utc};
 use ralph_core::chat_mute::{
-    apply, decide, effective, encode, live, marker, mute_path, persist, restore, Mute, MuteAction,
-    MuteCommand, MuteError, MuteMarker, MuteOutcome, Persist, Restored,
+    apply, decide, effective, encode, format_outcome, live, marker, mute_path, persist, restore,
+    Mute, MuteAction, MuteCommand, MuteError, MuteMarker, MuteOutcome, MuteSurface, Persist,
+    Restored,
 };
 use ralph_core::inbox_alert::AlertConfig;
 use ralph_server::config::ChatSection;
@@ -84,6 +85,18 @@ impl Alerts {
 
     pub(crate) fn sync(&self) -> bool {
         self.sync_at(Utc::now())
+    }
+
+    pub(crate) fn sync_remote(&self, mute: Option<Mute>) -> bool {
+        let mut slot = self.slot();
+        let next = live(mute, Utc::now());
+        let changed = slot.mute != next;
+        slot.mute = next;
+        changed
+    }
+
+    pub(crate) fn format_remote_reply(&self, outcome: &MuteOutcome) -> String {
+        format_outcome(outcome, &self.base, MuteSurface::Chat, Utc::now(), &Local)
     }
 
     fn sync_at(&self, now: DateTime<Utc>) -> bool {
@@ -182,6 +195,14 @@ fn load_mute(file: &Path, now: DateTime<Utc>) -> Option<Mute> {
         warn(format!("Could not remove {}: {error}", file.display()));
     }
     None
+}
+
+pub(crate) fn write_root_mute(
+    store: &Path,
+    before: Option<Mute>,
+    after: Option<Mute>,
+) -> io::Result<()> {
+    save_mute(&mute_path(store), persist(before, after))
 }
 
 fn save_mute(file: &Path, action: Persist) -> io::Result<()> {
@@ -445,6 +466,20 @@ mod tests {
         alerts.attach(dir.path());
         assert_eq!(early.slot().mute, Some(open()));
         early.run(MuteCommand::Stop);
+        assert!(!mute_path(dir.path()).exists());
+        assert!(alerts.marker().is_none());
+    }
+
+    #[test]
+    fn local_chat_mute_file_sync_unchanged() {
+        let dir = store();
+        let alerts = Alerts::stored(config(), dir.path());
+        alerts.run(parse_mute_args("30m"));
+        assert!(mute_path(dir.path()).exists());
+        assert!(alerts.marker().is_some());
+        assert!(!alerts.sync());
+        assert!(alerts.marker().is_some());
+        alerts.run(MuteCommand::Stop);
         assert!(!mute_path(dir.path()).exists());
         assert!(alerts.marker().is_none());
     }

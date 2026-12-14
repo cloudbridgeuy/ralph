@@ -59,7 +59,7 @@ pub fn decode_line<T: DeserializeOwned>(line: &str) -> Result<T, String> {
     serde_json::from_str(line.trim()).map_err(|e| format!("Malformed chat socket message: {e}"))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreKey(String);
 
 impl StoreKey {
@@ -72,6 +72,10 @@ impl StoreKey {
                 .collect::<String>()[..STORE_KEY_HEX_CHARS]
                 .to_string(),
         )
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 

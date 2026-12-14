@@ -96,6 +96,7 @@ pub mod schedule_worker;
 pub mod semver;
 pub mod serve;
 pub mod serve_close;
+pub mod serve_remote;
 pub mod serve_reopen;
 pub mod serve_supervisor;
 pub mod shell_format;

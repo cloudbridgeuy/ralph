@@ -1,15 +1,22 @@
 use crate::chat::send_it::Screen;
 use ralph_core::chat_answer::CHAT_TARGET;
 use ralph_core::chat_hold_progress::HoldProgress;
+use ralph_core::chat_mute::Mute;
 use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_recap::RecapData;
+use ralph_core::chat_rerender::Reprint;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::{decode_line, encode_line, MAX_FRAME_BYTES};
 use ralph_core::chat_status::Status;
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::chat_thread_id::ThreadRow;
+use ralph_core::chat_view::ViewPath;
+use ralph_core::diff_command::DiffTarget;
 use ralph_core::program_status::{report_for, Phase, Report};
 use ralph_core::serve_close::{CloseId, Consent};
+use ralph_core::serve_remote::{version_mismatch_server, BlobChunk, FrameError, RemotePath};
 use ralph_core::stream::blocks::{FindToolsFound, OutputBlock, SubagentResult, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
 use ralph_core::worker::{BlockedContent, Report as InboxReport, WorkerId};
@@ -17,15 +24,18 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 mod bar;
+mod remote;
 mod stage;
 
 pub use bar::{Bar, BarLabel};
+pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -184,6 +194,34 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         request: Option<u64>,
     },
+    Mute {
+        op: MuteOp,
+    },
+    Recap {
+        thread: Option<ThreadRef>,
+    },
+    Reprint {
+        thread: Option<ThreadRef>,
+        nth: NonZeroUsize,
+    },
+    History {
+        thread: Option<ThreadRef>,
+        op: HistoryOp,
+    },
+    Threads,
+    Diff {
+        thread: Option<ThreadRef>,
+        target: DiffTarget,
+    },
+    View {
+        thread: Option<ThreadRef>,
+        path: ViewPath,
+    },
+    ReadImage {
+        thread: Option<ThreadRef>,
+        path: RemotePath,
+    },
+    Attachment(AttachmentMsg),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,14 +254,14 @@ pub struct StandingAsk {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AskKind {
     Line { prompt: String },
-    Edit { path: PathBuf },
+    Edit { name: String, content: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskReply {
     Line(Option<String>),
-    Edited(Result<(), String>),
+    Edited(EditOutcome),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +327,8 @@ pub enum ServerMsg {
     },
     Hello {
         proto: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        meta: Option<SessionMeta>,
     },
     Turn {
         event: TurnEvent,
@@ -353,6 +393,38 @@ pub enum ServerMsg {
     },
     Watching {
         sent: String,
+    },
+    BlobChunk(BlobChunk),
+    Mute {
+        mute: Option<Mute>,
+        #[serde(default)]
+        was_muted: bool,
+    },
+    Recap {
+        data: Option<RecapData>,
+    },
+    Reprint {
+        reprint: Reprint,
+    },
+    History {
+        lines: Vec<String>,
+    },
+    Threads {
+        rows: Vec<ThreadRow>,
+    },
+    DiffDone {
+        note: Option<String>,
+        empty: bool,
+    },
+    ViewDone {
+        shown: RemotePath,
+        base_dir: RemotePath,
+    },
+    ImageDone {
+        shown: RemotePath,
+    },
+    Attachment {
+        path: RemotePath,
     },
 }
 
@@ -609,11 +681,18 @@ pub fn status_frame(status: &Status, turns: u64, phase: Phase) -> ServerMsg {
 }
 
 pub fn hello_reply(proto: u32) -> ServerMsg {
+    hello_reply_with_meta(proto, None)
+}
+
+pub fn hello_reply_with_meta(proto: u32, meta: Option<SessionMeta>) -> ServerMsg {
     if proto == VERSION {
-        ServerMsg::Hello { proto: VERSION }
+        ServerMsg::Hello {
+            proto: VERSION,
+            meta,
+        }
     } else {
         ServerMsg::Error {
-            message: format!("Unsupported serve protocol {proto}, expected {VERSION}"),
+            message: version_mismatch_server(proto, VERSION),
         }
     }
 }
@@ -626,17 +705,22 @@ pub fn encode_frame<B: Serialize>(id: u64, body: &B) -> String {
     })
 }
 
-pub fn decode_frame<B: DeserializeOwned>(line: &str) -> Result<Envelope<B>, String> {
+pub fn decode_frame<B: DeserializeOwned>(line: &str) -> Result<Envelope<B>, FrameError> {
     if line.len() > MAX_FRAME_BYTES {
-        return Err(format!("Frame exceeds {MAX_FRAME_BYTES} bytes"));
+        return Err(FrameError::TooLarge {
+            bytes: line.len(),
+            limit: MAX_FRAME_BYTES,
+        });
     }
-    let Envelope { v, id, body } = decode_line::<Envelope<Value>>(line)?;
+    let Envelope { v, id, body } =
+        decode_line::<Envelope<Value>>(line).map_err(FrameError::Malformed)?;
     if v != VERSION {
-        return Err(format!(
-            "Unsupported protocol version {v}, expected {VERSION}"
-        ));
+        return Err(FrameError::VersionMismatch {
+            got: v,
+            expected: VERSION,
+        });
     }
-    let body = serde_json::from_value(body).map_err(|e| format!("Malformed frame body: {e}"))?;
+    let body = serde_json::from_value(body).map_err(|e| FrameError::BadBody(e.to_string()))?;
     Ok(Envelope { v, id, body })
 }
 

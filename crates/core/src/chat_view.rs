@@ -1,6 +1,7 @@
 use crate::chat_hold::{command_args, HoldCompletion};
 use crate::kitty::{parse_image_markers, Segment};
 use crate::program_status::{rex_split_argv, RexBlock, RexSplit, Stdout};
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::Path;
 
@@ -24,12 +25,35 @@ pub enum ViewMode {
     Inline,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct ViewPath(String);
 
 impl ViewPath {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(VIEW_USAGE.to_string());
+        }
+        Ok(Self(trimmed.to_string()))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl TryFrom<String> for ViewPath {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value)
+    }
+}
+
+impl From<ViewPath> for String {
+    fn from(value: ViewPath) -> Self {
+        value.0
     }
 }
 

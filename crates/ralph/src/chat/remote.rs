@@ -1,5 +1,5 @@
 use crate::chat::cell::ShellState;
-use crate::chat::editor::open_in_editor;
+use crate::chat::editor::edit_temp_file;
 use crate::chat::mute::Alerts;
 use crate::chat::schedule::Keyboard;
 use crate::chat::stash::DraftStash;
@@ -21,6 +21,7 @@ use ralph_core::program_resume::Departure;
 use ralph_core::program_status::{Phase, State};
 use ralph_core::sanitize::strip_controls;
 use ralph_core::serve_close::Consent;
+use ralph_core::serve_remote::{version_mismatch_client, FrameError};
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::stream::blocks::{truncate_string, OutputBlock};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
@@ -29,8 +30,8 @@ use ralph_server::backoff::wait_unless;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::serve_proto::{
-    encode_frame, AskKind, AskReply, ClientMsg, ServerMsg, ThreadCmd, WireReport, WireScreen,
-    VERSION,
+    encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, WireReport,
+    WireScreen, VERSION,
 };
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::AppConfig;
@@ -65,7 +66,7 @@ enum Step {
     Report(Report),
     ChatAsk(BlockedContent),
     Question(String),
-    Edit(PathBuf),
+    Edit { name: String, content: String },
     Ignored,
 }
 
@@ -84,8 +85,8 @@ fn on_frame(msg: ServerMsg) -> Step {
             ask: AskKind::Line { prompt },
         } => Step::Question(prompt),
         ServerMsg::Ask {
-            ask: AskKind::Edit { path },
-        } => Step::Edit(path),
+            ask: AskKind::Edit { name, content },
+        } => Step::Edit { name, content },
         ServerMsg::Screen(screen) => Step::Screen(screen),
         ServerMsg::Prefill { line } => Step::Prefill(line),
         ServerMsg::Hold { line } => Step::Hold(line),
@@ -413,8 +414,22 @@ fn greet(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Wire>, Box<dyn
     stream.write_all(encode_frame(1, &ClientMsg::Hello { proto: VERSION }).as_bytes())?;
     let mut wire = Wire::new(stream);
     while !stop() {
-        match next_frame(&mut wire.reader, &mut wire.partial)? {
-            Some(ServerMsg::Hello { .. }) => return Ok(Some(wire)),
+        let frame = match next_frame(&mut wire.reader, &mut wire.partial) {
+            Ok(frame) => frame,
+            Err(error) => {
+                if let Some(FrameError::VersionMismatch { got, expected }) =
+                    error.downcast_ref::<FrameError>()
+                {
+                    return Err(version_mismatch_client(*got, *expected).into());
+                }
+                return Err(error);
+            }
+        };
+        match frame {
+            Some(ServerMsg::Hello { meta, .. }) => {
+                wire.meta = meta;
+                return Ok(Some(wire));
+            }
             Some(ServerMsg::Error { message }) if message == SHUTTING_DOWN => {
                 return Err(io::Error::new(io::ErrorKind::ConnectionRefused, message).into());
             }
@@ -552,7 +567,10 @@ impl RemoteSession {
         self.read_reply(stop)
     }
 
-    fn read_reply(&self, stop: impl Fn() -> bool) -> Result<Option<ServerMsg>, Box<dyn Error>> {
+    pub(super) fn read_reply(
+        &self,
+        stop: impl Fn() -> bool,
+    ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
         loop {
             let Some(msg) = self.read_frame_with(None, &stop)? else {
                 return Ok(None);
@@ -580,9 +598,12 @@ impl RemoteSession {
                 blocked,
                 turns,
                 stage,
-                ..
+                bar,
             } => {
                 self.turns.set(turns);
+                if let Some(bar) = bar {
+                    self.alert.sync_remote(bar.mute);
+                }
                 let label = attached.as_ref().map(ToString::to_string);
                 Ok(Some(status_summary(
                     label.as_deref(),
@@ -874,7 +895,7 @@ pub(super) fn run(
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
     let gate = Arc::new(OutputGate::new());
-    let (sink, shown) = display::open(&gate, setup.thinking, &config.chat)?;
+    let (sink, shown) = display::open(&gate, setup.thinking, &config.chat, socket.to_path_buf())?;
     let wire = match dial(socket, |stop| greet(socket, stop))? {
         Dialed::Up(wire) => wire,
         Dialed::UserQuit => return Ok(Departure::UserQuit),
@@ -883,9 +904,6 @@ pub(super) fn run(
     let mut remote = RemoteSession::greeted(socket, wire, sink, alert, editor);
     remote.config = config;
     remote.shown = shown;
-    if let Ok(Some(store)) = local::served_store(&remote) {
-        remote.alert.attach(&store);
-    }
     remote.typing.desk = Some(remote.desk(gate, setup.prefixes));
     if let Some(departure) = arrive(&remote, setup.recap)?.departure() {
         remote.end_session();
@@ -928,6 +946,7 @@ mod display;
 mod early;
 mod editor;
 mod handle;
+mod history;
 mod hold;
 mod idle;
 mod inbox;

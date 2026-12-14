@@ -105,7 +105,9 @@ fn inbox_step(status: &str) -> Result<Step, String> {
         "type": "inbox", "thread": null, "unread": 1,
         "report": {"worker": "w1", "status": status, "at": "1970-01-01T00:00:00Z", "text": "hi"}
     }});
-    decode_frame::<ServerMsg>(&frame.to_string()).map(|frame| on_frame(frame.body))
+    decode_frame::<ServerMsg>(&frame.to_string())
+        .map(|frame| on_frame(frame.body))
+        .map_err(|e| e.to_string())
 }
 
 #[test]
@@ -160,7 +162,10 @@ fn frames_that_do_not_belong_mid_turn_are_ignored() {
         bar: None,
     };
     for msg in [
-        ServerMsg::Hello { proto: 1 },
+        ServerMsg::Hello {
+            proto: 1,
+            meta: None,
+        },
         ServerMsg::Done {
             message: "ok".into(),
         },
@@ -700,37 +705,6 @@ fn a_remote_send_it_line_becomes_a_send_it_frame() {
 }
 
 #[test]
-fn an_edit_question_and_its_reply_survive_the_wire() {
-    let ask = ServerMsg::Ask {
-        ask: AskKind::Edit {
-            path: "/store/run.toml".into(),
-        },
-    };
-    assert_eq!(
-        on_frame(ask),
-        Step::Edit(std::path::PathBuf::from("/store/run.toml"))
-    );
-    let reply = |edited| {
-        encode_frame(
-            3,
-            &ClientMsg::Reply {
-                answer: AskReply::Edited(edited),
-            },
-        )
-    };
-    for edited in [Ok(()), Err("editor exited".to_string())] {
-        let line = reply(edited.clone());
-        let decoded = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
-        assert_eq!(
-            decoded.body,
-            ClientMsg::Reply {
-                answer: AskReply::Edited(edited)
-            }
-        );
-    }
-}
-
-#[test]
 fn a_prefill_is_skipped_when_the_prompt_buffer_is_not_empty() {
     let mut editor = Reedline::create();
     editor.run_edit_commands(&[reedline::EditCommand::InsertString("my draft".to_string())]);
@@ -982,3 +956,4 @@ mod catalog;
 mod worker;
 
 mod chat_tools;
+mod cross_host;

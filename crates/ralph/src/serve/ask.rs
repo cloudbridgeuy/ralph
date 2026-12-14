@@ -4,7 +4,7 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::serve_proto::{
-    decode_frame, encode_frame, AskKind, AskReply, ClientMsg, Envelope, ServerMsg,
+    decode_frame, encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, Envelope, ServerMsg,
 };
 use ralph_server::chat::turn::TurnOutcome;
 use std::error::Error;
@@ -119,7 +119,7 @@ impl<R: BufRead, W: Write> WireAsk<R, W> {
                     ..
                 }) => return Some(answer),
                 Ok(Envelope { id, .. }) => (id, "a question is open".to_string()),
-                Err(message) => (0, message),
+                Err(error) => (0, error.to_string()),
             };
             if !self.send(id, &ServerMsg::Error { message }) {
                 self.lost = true;
@@ -140,10 +140,25 @@ impl<R: BufRead, W: Write> Ask for WireAsk<R, W> {
     }
 
     fn edit(&mut self, path: &Path) -> io::Result<()> {
+        let original = std::fs::read_to_string(path)?;
+        if original.len() > MAX_FRAME_BYTES / 2 {
+            return Err(io::Error::other(format!(
+                "{} is too large to edit over the socket",
+                path.display()
+            )));
+        }
+        let name = path
+            .file_name()
+            .and_then(|part| part.to_str())
+            .unwrap_or("plan.toml")
+            .to_string();
         match self.exchange(AskKind::Edit {
-            path: path.to_path_buf(),
+            name,
+            content: original,
         }) {
-            Some(AskReply::Edited(edited)) => edited.map_err(io::Error::other),
+            Some(AskReply::Edited(EditOutcome::Saved { content })) => atomic_write(path, &content),
+            Some(AskReply::Edited(EditOutcome::Unchanged)) => Ok(()),
+            Some(AskReply::Edited(EditOutcome::Failed { reason })) => Err(io::Error::other(reason)),
             Some(AskReply::Line(_)) => Err(io::Error::other("the client did not open the editor")),
             None => Err(io::Error::other("the client went away")),
         }
@@ -152,6 +167,18 @@ impl<R: BufRead, W: Write> Ask for WireAsk<R, W> {
     fn lost(&self) -> bool {
         self.lost
     }
+}
+
+fn atomic_write(path: &Path, content: &str) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(content.as_bytes())?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|err| err.error)?;
+    Ok(())
 }
 
 pub(super) fn asks_after(outcome: &Result<TurnOutcome, Box<dyn Error>>) -> bool {
@@ -346,7 +373,10 @@ mod tests {
 
     #[test]
     fn an_edit_question_returns_the_client_editor_result() {
-        let edited = |result: Result<(), String>| {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("run.toml");
+        std::fs::write(&file, "name = \"before\"\n").unwrap();
+        let edited = |result: EditOutcome| {
             let input = encode_frame(
                 5,
                 &ClientMsg::Reply {
@@ -361,7 +391,7 @@ mod tests {
                 5,
                 CancelToken::default(),
             );
-            let outcome = ask.edit(Path::new("/store/run.toml"));
+            let outcome = ask.edit(&file);
             let lost = ask.lost();
             let asked =
                 decode_frame::<ServerMsg>(std::str::from_utf8(&written).unwrap().trim_end())
@@ -369,16 +399,35 @@ mod tests {
             assert_eq!(asked.id, 5);
             assert!(matches!(
                 asked.body,
-                ServerMsg::Ask { ask: AskKind::Edit { path } } if path == Path::new("/store/run.toml")
+                ServerMsg::Ask {
+                    ask: AskKind::Edit { name, content }
+                } if name == "run.toml" && content == "name = \"before\"\n"
             ));
             (outcome, lost)
         };
-        let (done, lost) = edited(Ok(()));
-        assert!(done.is_ok() && !lost);
-        let (failed, _) = edited(Err("editor exited".into()));
+        let (unchanged, lost) = edited(EditOutcome::Unchanged);
+        assert!(unchanged.is_ok() && !lost);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "name = \"before\"\n"
+        );
+
+        let (failed, _) = edited(EditOutcome::Failed {
+            reason: "editor exited".into(),
+        });
         assert_eq!(failed.unwrap_err().to_string(), "editor exited");
+
+        let (saved, lost) = edited(EditOutcome::Saved {
+            content: "name = \"after\"\n".into(),
+        });
+        assert!(saved.is_ok() && !lost);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "name = \"after\"\n"
+        );
+
         let mut gone = WireAsk::new(reader(vec![]), Vec::new(), 5, CancelToken::default());
-        assert!(gone.edit(Path::new("/x")).is_err());
+        assert!(gone.edit(&file).is_err());
         assert!(gone.lost());
     }
 }

@@ -1,12 +1,13 @@
 use super::*;
 use crate::chat::thread::open::prepare_open;
-use ralph_server::chat::serve_proto::{ThreadCmd, VERSION};
+use ralph_core::chat_thread_cmd::OpenOpts;
+use ralph_server::chat::serve_proto::{hello_reply, ThreadCmd, VERSION};
 
 #[test]
 fn answer_maps_hello_and_refusals() {
     assert!(matches!(
-        answer(&[Effect::Answer { proto: 12 }]),
-        ServerMsg::Hello { proto: 12 }
+        answer(&[Effect::Answer { proto: VERSION }]),
+        ServerMsg::Hello { proto, .. } if proto == VERSION
     ));
     assert!(matches!(
         answer(&[Effect::Answer { proto: 1 }]),
@@ -355,7 +356,9 @@ fn a_turn_that_did_not_exit_keeps_its_own_end() {
 fn a_watch_that_ends_in_an_error_keeps_the_connection() {
     let body = serde_json::json!({"type": "watch", "thread": null, "request": null});
     let line = serde_json::json!({"v": VERSION, "id": 1, "body": body}).to_string();
-    let frame = decode_frame::<ClientMsg>(&line).map(|frame| frame.body);
+    let frame = decode_frame::<ClientMsg>(&line)
+        .map(|frame| frame.body)
+        .map_err(|e| e.to_string());
     assert!(!closes_on_error(&classify(true, frame)));
 }
 

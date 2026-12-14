@@ -929,6 +929,8 @@ fn an_inbox_request_runs_only_an_inbox_line() {
     assert_eq!(fixture.read("turns.log"), "");
 }
 
+#[path = "serve_connect/cross_host.rs"]
+mod cross_host;
 #[path = "serve_connect/display.rs"]
 mod display;
 #[path = "serve_connect/early.rs"]
