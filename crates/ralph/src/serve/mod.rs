@@ -10,6 +10,7 @@ pub(crate) mod files;
 mod held;
 mod hold;
 mod inbox;
+mod liveness;
 mod open;
 mod recording;
 pub(crate) mod remote_ops;
@@ -26,13 +27,14 @@ use crate::program_resume::Resumer;
 use crate::signal;
 use blocked::poll_blocked;
 use clients::Clients;
+use liveness::BootIdentity;
 use open::{open_session, Sessions};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::{check_socket_path, serve_socket_path, StoreKey};
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::program_resume::{Departure, ResumeSetting, ResumeTarget};
 use ralph_core::serve::{serve_refusal, serve_store_gate};
-use ralph_core::serve_event_log::LivenessConfig;
+use ralph_core::serve_event_log::{LivenessConfig, ServeId};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::memory::Store;
@@ -62,6 +64,7 @@ struct Host {
     clients: Arc<Clients>,
     store_dir: PathBuf,
     claim: Mutex<Option<ChatClaim>>,
+    identity: BootIdentity,
     liveness: LivenessConfig,
     stop: AtomicBool,
     exited: AtomicBool,
@@ -73,13 +76,22 @@ impl Host {
         signal::is_terminated() || self.stop.load(Ordering::SeqCst)
     }
 
+    fn serve_id(&self) -> ServeId {
+        self.identity.serve_id()
+    }
+
     fn over(store_dir: PathBuf, supervisor: Supervisor) -> Self {
+        Self::with_identity(store_dir, supervisor, BootIdentity::fallback())
+    }
+
+    fn with_identity(store_dir: PathBuf, supervisor: Supervisor, identity: BootIdentity) -> Self {
         Self {
             supervisor: Mutex::new(supervisor),
             sessions: Sessions::default(),
             clients: Arc::default(),
             store_dir,
             claim: Mutex::new(None),
+            identity,
             liveness: LivenessConfig::default(),
             stop: AtomicBool::new(false),
             exited: AtomicBool::new(false),
@@ -105,7 +117,8 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let store_dir = canonical_store(requested);
     ralph_server::config::set_store_layer(&store_dir);
     let (supervisor, effects) = Supervisor::start();
-    let host = Arc::new(Host::over(store_dir.clone(), supervisor));
+    let identity = BootIdentity::fresh().map_err(|e| format!("boot nonce failed: {e}"))?;
+    let host = Arc::new(Host::with_identity(store_dir.clone(), supervisor, identity));
     drive(&host, effects)?;
     reopen_threads(&host, signal::is_terminated, &SessionDoor)
         .iter()
@@ -254,6 +267,7 @@ fn drive(host: &Host, effects: Vec<Effect>) -> Result<(), Box<dyn std::error::Er
                 let held = store
                     .claim_chat()?
                     .map_err(|holder| serve_refusal(store.dir(), holder))?;
+                host.identity.set_generation(held.generation());
                 *host
                     .claim
                     .lock()
