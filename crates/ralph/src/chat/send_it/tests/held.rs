@@ -20,6 +20,7 @@ pub(crate) fn monitor(dir: &Path) -> Monitor {
         inbox,
         store_dir: dir.to_path_buf(),
         status: Mutex::new(Status::default()),
+        refresh_gate: Default::default(),
         seen: Mutex::new(HashMap::new()),
         active: Mutex::new(None),
         recent_history_tokens: 0,

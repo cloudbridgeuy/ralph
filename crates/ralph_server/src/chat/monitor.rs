@@ -68,6 +68,21 @@ struct Sighting {
 }
 
 #[derive(Default)]
+pub struct RefreshGate(Mutex<()>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshScope {
+    Fast,
+    Full,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshOutcome {
+    Changed,
+    Unchanged,
+}
+
+#[derive(Default)]
 pub struct ProcessMemo {
     usage: Option<ProcessUsage>,
     shift: Option<usize>,
@@ -80,6 +95,7 @@ pub struct Monitor {
     pub store: Store,
     pub store_dir: PathBuf,
     pub status: Mutex<Status>,
+    pub refresh_gate: RefreshGate,
     pub seen: Mutex<HashMap<WorkerId, ReportKind>>,
     pub active: Mutex<Option<HashSet<SessionId>>>,
     pub recent_history_tokens: usize,
@@ -136,10 +152,10 @@ impl Monitor {
         report_for(*locked(&self.phase), &status)
     }
 
-    pub fn tick_events(&self, changed: bool) -> Vec<HostEvent> {
+    pub fn tick_events(&self, outcome: RefreshOutcome) -> Vec<HostEvent> {
         let (fresh, unread) = std::mem::take(&mut *locked(&self.fresh));
         tick_events(
-            changed,
+            outcome,
             self.terminal_report(self.status().unread),
             fresh,
             unread,
@@ -436,8 +452,14 @@ impl Monitor {
         *known = pending.to_vec();
     }
 
-    pub fn refresh(&self, with_memory: bool) -> bool {
+    pub fn refresh(&self, scope: RefreshScope) -> RefreshOutcome {
+        self.refresh_with(scope, || ())
+    }
+
+    fn refresh_with(&self, scope: RefreshScope, after_peek: impl FnOnce()) -> RefreshOutcome {
+        let _guard = locked(&self.refresh_gate.0);
         let peeked = self.scheduled_reports.ingest(|| self.inbox.peek());
+        after_peek();
         if let Ok(pending) = &peeked {
             self.alert_fresh(pending);
         }
@@ -452,7 +474,7 @@ impl Monitor {
         self.post_unmarked_exits(&parsed_workers(listed.clone()), Instant::now());
         let active = {
             let mut active = locked(&self.active);
-            if with_memory {
+            if scope == RefreshScope::Full {
                 *active = listed
                     .iter()
                     .any(|entry| entry.harness() == HarnessId::Opencode)
@@ -474,7 +496,7 @@ impl Monitor {
             .map(|worker| worker.id.to_string())
             .collect();
         let workers = worker_states(&listed, &seen, &sent, active.as_ref(), &blocked);
-        if with_memory {
+        if scope == RefreshScope::Full {
             self.reload_process();
         }
         let process = {
@@ -510,7 +532,11 @@ impl Monitor {
         };
         let changed = *status != next;
         *status = next;
-        changed
+        if changed {
+            RefreshOutcome::Changed
+        } else {
+            RefreshOutcome::Unchanged
+        }
     }
 }
 

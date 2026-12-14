@@ -12,6 +12,7 @@ use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_status::{route_input, Route};
 use ralph_core::inbox::{Pick, Selection};
+use ralph_server::chat::monitor::RefreshScope;
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
@@ -63,7 +64,7 @@ fn wait_for_with(
         stop,
         || {
             tick()?;
-            monitor.refresh(false);
+            monitor.refresh(RefreshScope::Fast);
             let mut status = monitor.status();
             status.hold = Some(filter.clone());
             check_inbox(monitor, filter, &status)

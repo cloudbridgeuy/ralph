@@ -16,7 +16,7 @@ use ralph_core::chat_suggestion::driven_fill;
 use ralph_core::inbox::{InboxId, Pick, Selection};
 use ralph_core::program_status::Phase;
 use ralph_core::worker::Report;
-use ralph_server::chat::monitor::Monitor;
+use ralph_server::chat::monitor::{Monitor, RefreshScope};
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::send_it::SendIt;
 use ralph_server::chat::turn::TurnOutcome;
@@ -127,7 +127,7 @@ pub(crate) fn held_item(
         return Ok(read);
     };
     let reports = monitor.drain(Selection::One(Pick::Id(id)))?;
-    monitor.refresh(true);
+    monitor.refresh(RefreshScope::Full);
     let Some(active) = sending.take() else {
         return Ok(read);
     };

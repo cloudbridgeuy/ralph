@@ -693,7 +693,8 @@ mod tests {
             dir,
             || 80,
             |ctx| {
-                ctx.monitor.refresh(false);
+                ctx.monitor
+                    .refresh(ralph_server::chat::monitor::RefreshScope::Fast);
                 let typed = TypedCommand {
                     monitor: ctx.monitor,
                     remote: ctx.remote,

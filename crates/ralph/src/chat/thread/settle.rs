@@ -331,10 +331,10 @@ mod tests {
     fn refresh_clears_closes_after_settle() {
         let (_root, main, _dir) = closed_auth(AutoMode::Drop);
         let monitor = monitor(&main);
-        monitor.refresh(false);
+        monitor.refresh(ralph_server::chat::monitor::RefreshScope::Fast);
         assert_eq!(monitor.status().closes.len(), 1);
         run(&main, Some("y"), &[]);
-        monitor.refresh(false);
+        monitor.refresh(ralph_server::chat::monitor::RefreshScope::Fast);
         assert!(monitor.status().closes.is_empty());
     }
 
