@@ -3,6 +3,7 @@ use super::one_key::Shown;
 use super::redial::{tick, Redial};
 use super::{read_push, show, Loss, Push};
 use crate::chat::mute::Alerts;
+use ralph_core::serve_event_log::{EventSeq, LivenessConfig, PingToken, ServeId};
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, Bar, BlockedMap, ServerMsg, SessionMeta,
 };
@@ -26,6 +27,11 @@ pub(super) struct Wire {
     pub(super) thread_unsure: bool,
     pub(super) live: Live,
     pub(super) meta: Option<SessionMeta>,
+    pub(super) serve_id: Option<ServeId>,
+    pub(super) last_seq: EventSeq,
+    pub(super) last_rx: Instant,
+    pub(super) liveness: LivenessConfig,
+    pub(super) next_ping: PingToken,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -45,7 +51,31 @@ impl Wire {
             thread_unsure: false,
             live: Live::default(),
             meta: None,
+            serve_id: None,
+            last_seq: EventSeq::ZERO,
+            last_rx: Instant::now(),
+            liveness: LivenessConfig::default(),
+            next_ping: PingToken(1),
         }
+    }
+
+    pub(super) fn touch(&mut self) {
+        self.last_rx = Instant::now();
+    }
+
+    pub(super) fn liveness_expired(&self, now: Instant) -> bool {
+        self.liveness
+            .expired(now.saturating_duration_since(self.last_rx))
+    }
+
+    pub(super) fn mark_dead(&mut self) {
+        self.listening = Listening::Ended;
+    }
+
+    pub(super) fn next_ping_token(&mut self) -> PingToken {
+        let token = self.next_ping;
+        self.next_ping = token.next();
+        token
     }
 
     pub(super) fn heard(&self) -> &BlockedMap {
@@ -101,13 +131,30 @@ impl Wire {
     }
 
     pub(super) fn replace(&mut self, next: Wire) {
-        let shown = std::mem::take(&mut self.shown);
+        let same_boot =
+            self.serve_id.is_none() || next.serve_id.is_none() || self.serve_id == next.serve_id;
+        let shown = if same_boot {
+            std::mem::take(&mut self.shown)
+        } else {
+            Shown::default()
+        };
+        let last_seq = if same_boot {
+            self.last_seq.max(next.last_seq)
+        } else {
+            next.last_seq
+        };
         let live = std::mem::take(&mut self.live).over_a_new_wire();
         let meta = next.meta.or_else(|| self.meta.take());
+        let liveness = self.liveness;
+        let serve_id = next.serve_id.or(self.serve_id);
         *self = Wire {
             shown,
             live,
             meta,
+            serve_id,
+            last_seq,
+            liveness,
+            last_rx: Instant::now(),
             ..next
         };
     }
@@ -133,14 +180,30 @@ impl Wire {
         }
     }
 
-    pub(super) fn next(&mut self) -> Result<Option<ServerMsg>, Box<dyn Error>> {
+    pub(super) fn next_envelope_filtered(
+        &mut self,
+    ) -> Result<Option<(u64, ServerMsg)>, Box<dyn Error>> {
         let Some((id, msg)) = next_envelope(&mut self.reader, &mut self.partial)? else {
             return Ok(None);
         };
+        self.last_rx = Instant::now();
         if self.live.takes(id, &msg)
             || matches!(msg, ServerMsg::Heartbeat { .. } | ServerMsg::Pong { .. })
         {
             return Ok(None);
+        }
+        Ok(Some((id, msg)))
+    }
+
+    pub(super) fn next(&mut self) -> Result<Option<ServerMsg>, Box<dyn Error>> {
+        let Some((_, msg)) = self.next_envelope_filtered()? else {
+            return Ok(None);
+        };
+        if let ServerMsg::Push { seq, .. } = &msg {
+            if *seq <= self.last_seq {
+                return Ok(None);
+            }
+            self.last_seq = *seq;
         }
         self.hear(&msg);
         Ok(Some(msg))
@@ -178,7 +241,9 @@ impl Wire {
     }
 
     pub(super) fn end_on_bar_timeout(&mut self, now: Instant) -> Option<IdleStep> {
-        if self.listening == Listening::Open && self.live.timed_out(now) {
+        if self.listening == Listening::Open
+            && (self.live.timed_out(now) || self.liveness_expired(now))
+        {
             self.listening = Listening::Ended;
             return Some(IdleStep::End(Ended::ServeClosed));
         }

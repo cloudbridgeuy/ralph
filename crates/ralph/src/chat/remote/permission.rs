@@ -175,12 +175,25 @@ impl RemoteSession {
         }
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
-        reader.read_line(&mut line)?;
-        line.clear();
-        reader.read_line(&mut line)?;
-        decode_frame::<ServerMsg>(&line)
-            .map(|frame| frame.body)
-            .map_err(io::Error::other)
+        let mut greeted = false;
+        loop {
+            line.clear();
+            if reader.read_line(&mut line)? == 0 {
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+            }
+            let frame = decode_frame::<ServerMsg>(&line).map_err(io::Error::other)?;
+            if !greeted {
+                if frame.id != 1 || !matches!(frame.body, ServerMsg::Hello { .. }) {
+                    return Err(io::Error::other("ralph serve did not answer hello"));
+                }
+                greeted = true;
+                continue;
+            }
+            if frame.id == 0 {
+                continue;
+            }
+            return Ok(frame.body);
+        }
     }
 }
 

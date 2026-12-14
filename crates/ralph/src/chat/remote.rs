@@ -461,8 +461,16 @@ fn greet(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Wire>, Box<dyn
             }
         };
         match frame {
-            Some(ServerMsg::Hello { meta, .. }) => {
+            Some(ServerMsg::Hello {
+                meta,
+                serve_id,
+                head_seq,
+                ..
+            }) => {
                 wire.meta = meta;
+                wire.serve_id = Some(serve_id);
+                wire.last_seq = head_seq;
+                wire.touch();
                 return Ok(Some(wire));
             }
             Some(ServerMsg::Error { message }) if message == SHUTTING_DOWN => {
@@ -717,40 +725,6 @@ impl RemoteSession {
         self.read_frame_with_tick(cancel, terminated, || {})
     }
 
-    fn read_frame_with_tick(
-        &self,
-        cancel: Option<(&CancelToken, &mut bool)>,
-        terminated: impl Fn() -> bool,
-        mut tick: impl FnMut(),
-    ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
-        let mut cancel = cancel;
-        loop {
-            if terminated() {
-                return Ok(None);
-            }
-            tick();
-            self.quiet_spinner();
-            let read = lock(&self.stream).next()?;
-            if let Some(msg) = read {
-                return Ok(Some(msg));
-            }
-            let (cancelled, sent) = match cancel.as_ref() {
-                Some((token, sent)) => (token.is_cancelled(), **sent),
-                None => (false, false),
-            };
-            match wait_step(terminated(), cancelled, sent) {
-                WaitStep::Exit => return Ok(None),
-                WaitStep::SendCancel => {
-                    if let Some((_, sent)) = cancel.as_mut() {
-                        **sent = true;
-                    }
-                    warn_if_err(self.cancel_remote(), "Failed to cancel the turn");
-                }
-                WaitStep::Continue => {}
-            }
-        }
-    }
-
     fn cancel_remote(&self) -> io::Result<()> {
         let thread = self.attached.borrow().clone();
         Self::side(&self.socket, &ClientMsg::Cancel { thread }).map(|_| ())
@@ -847,20 +821,7 @@ fn print_or_exit(reply: Option<String>) -> Flow {
 
 type Reconnected = (Reattach, Vec<ServerMsg>);
 
-fn reconnect(remote: &RemoteSession) -> Result<Dialed<Reconnected>, Box<dyn Error>> {
-    let mut fell_back = false;
-    dial(&remote.socket, |stop| {
-        let Some(wire) = greet(&remote.socket, stop)? else {
-            return Ok(None);
-        };
-        lock(&remote.stream).replace(wire);
-        let Some(reattach) = remote.reattach(stop)? else {
-            return Ok(None);
-        };
-        let reattach = across_attempts(&mut fell_back, reattach);
-        Ok(remote.missed(stop)?.map(|missed| (reattach, missed)))
-    })
-}
+use liveness::reconnect;
 
 fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<dyn Error>> {
     let mut resent = false;
@@ -985,6 +946,7 @@ mod history;
 mod hold;
 mod idle;
 mod inbox;
+mod liveness;
 mod local;
 mod one_key;
 pub(super) mod permission;

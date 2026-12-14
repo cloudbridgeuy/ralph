@@ -1,10 +1,12 @@
 use super::idle::{idle_step, lock, Ended, IdleStep, Wire};
+use super::liveness::replay_after_hello;
 use super::{
     dial_step, error_kind, greet, DialStep, Loss, Reattach, RemoteSession, DIAL_DELAY_CAP,
     DIAL_FIRST_DELAY, SHUTTING_DOWN,
 };
 use crate::signal;
 use ralph_core::chat_thread::ThreadRef;
+use ralph_core::serve_event_log::{EventSeq, LivenessConfig, ServeId};
 use ralph_server::chat::serve_proto::{
     catch_up, encode_frame, ClientMsg, ServerMsg, Standing, ThreadCmd,
 };
@@ -88,12 +90,20 @@ pub(super) fn failed(error: &(dyn Error + 'static)) -> Failed {
     }
 }
 
-fn dial_once(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Dialed>, Box<dyn Error>> {
+fn dial_once(
+    socket: &Path,
+    prev: Option<(ServeId, EventSeq)>,
+    liveness: LivenessConfig,
+    stop: impl Fn() -> bool,
+) -> Result<Option<Dialed>, Box<dyn Error>> {
     let Some(mut wire) = greet(socket, &stop)? else {
         return Ok(None);
     };
-    wire.send(&encode_frame(2, &ClientMsg::Standing))?;
-    let mut before = Vec::new();
+    wire.liveness = liveness;
+    let Some(mut before) = replay_after_hello(&mut wire, prev, 2, &stop)? else {
+        return Ok(None);
+    };
+    wire.send(&encode_frame(3, &ClientMsg::Standing))?;
     while !stop() {
         match wire.next()? {
             Some(ServerMsg::Standing(standing)) => {
@@ -111,11 +121,15 @@ fn dial_once(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Dialed>, B
     Ok(None)
 }
 
-fn dial_in_background(socket: PathBuf) -> Receiver<Landed> {
+fn dial_in_background(
+    socket: PathBuf,
+    prev: Option<(ServeId, EventSeq)>,
+    liveness: LivenessConfig,
+) -> Receiver<Landed> {
     let (sender, landed) = mpsc::channel();
     thread::spawn(move || {
         let deadline = Instant::now() + DIAL_LIMIT;
-        let result = match dial_once(&socket, || Instant::now() >= deadline) {
+        let result = match dial_once(&socket, prev, liveness, || Instant::now() >= deadline) {
             Ok(Some(dialed)) => Ok(dialed),
             Ok(None) => Err(Failed::Retry),
             Err(error) => Err(failed(&*error)),
@@ -170,10 +184,13 @@ pub(super) fn tick(wire: &mut Wire, socket: &Path, now: Instant) -> Vec<IdleStep
             }
             Ok(Err(Failed::Retry)) | Err(TryRecvError::Disconnected) => retry_after(failures, now),
         },
-        (RedialStep::Spawn, Redial::Due { failures, .. }) => Redial::InFlight {
-            failures,
-            landed: dial_in_background(socket.to_path_buf()),
-        },
+        (RedialStep::Spawn, Redial::Due { failures, .. }) => {
+            let prev = wire.serve_id.map(|id| (id, wire.last_seq));
+            Redial::InFlight {
+                failures,
+                landed: dial_in_background(socket.to_path_buf(), prev, wire.liveness),
+            }
+        }
         (_, other) => other,
     };
     steps
