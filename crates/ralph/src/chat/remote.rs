@@ -595,9 +595,12 @@ impl RemoteSession {
                 blocked,
                 turns,
                 stage,
-                ..
+                bar,
             } => {
                 self.turns.set(turns);
+                if let Some(bar) = bar {
+                    self.alert.sync_remote(bar.mute);
+                }
                 let label = attached.as_ref().map(ToString::to_string);
                 Ok(Some(status_summary(
                     label.as_deref(),
@@ -898,9 +901,6 @@ pub(super) fn run(
     let mut remote = RemoteSession::greeted(socket, wire, sink, alert, editor);
     remote.config = config;
     remote.shown = shown;
-    if let Ok(Some(store)) = local::served_store(&remote) {
-        remote.alert.attach(&store);
-    }
     remote.typing.desk = Some(remote.desk(gate, setup.prefixes));
     if let Some(departure) = arrive(&remote, setup.recap)?.departure() {
         remote.end_session();

@@ -169,6 +169,8 @@ impl OpenSession {
                     .map(|m| m.as_str().to_string()),
                 ..self.label.clone()
             };
+            let mute_file = ralph_core::chat_mute::mute_path(&self.store);
+            bar.mute = crate::chat::mute::read_mute(&mute_file, chrono::Utc::now());
         }
         frame
     }

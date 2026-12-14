@@ -1,18 +1,22 @@
+use super::idle::lock;
 use super::{Flow, Loss, Refused, RemoteSession};
 use crate::chat::diff::{self, DiffContext};
 use crate::chat::inbox::Display;
+use crate::chat::mute::Alerts;
 use crate::chat::prompt::screen_columns;
 use crate::chat::{agent_style, reply_style, rerender, rex_block, view};
 use crate::highlight::{Highlighter, ThemeConfig};
 use crate::markdown::MarkdownTheme;
 use crate::render::RenderContext;
-use ralph_core::chat_help::local_help;
+use chrono::{Local, Utc};
+use ralph_core::chat_help::{local_help, Topic};
+use ralph_core::chat_mute::{begin, MuteCommand, MuteOutcome, MUTE_USAGE};
 use ralph_core::chat_status::{Route, WebCommand};
 use ralph_core::chat_view::{resolve_view_target, view_host, ViewHost};
 use ralph_core::diff_command::{DiffArgs, UNCLOSED_DIFF_QUOTE};
 use ralph_core::mermaid_file::DIAGRAMS_DIR;
 use ralph_core::program_status::Stdout;
-use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg};
+use ralph_server::chat::serve_proto::{ClientMsg, MuteOp, ServerMsg, SessionMeta};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -201,22 +205,73 @@ pub(super) fn web_to(
     Ok(Flow::Continue)
 }
 
+pub(super) fn help_text(topic: Option<&Topic>, meta: Option<&SessionMeta>) -> String {
+    let store = meta.map_or("serve", |meta| meta.store.as_str());
+    let local_config = ralph_server::config::config_path();
+    let config = meta.map_or(local_config.as_path(), |meta| {
+        Path::new(meta.config_path.as_str())
+    });
+    local_help(topic, screen_columns(), Path::new(store), config)
+}
+
+pub(super) fn mute_request(command: MuteCommand) -> Result<MuteOp, String> {
+    match command {
+        MuteCommand::Refused(reply) => Err(reply),
+        MuteCommand::Stop => Ok(MuteOp::Clear),
+        MuteCommand::Status => Ok(MuteOp::Status),
+        MuteCommand::Start { scope, span } => begin(scope, span, Utc::now(), &Local)
+            .map(|mute| MuteOp::Set { mute })
+            .map_err(|error| format!("{error}\n{MUTE_USAGE}")),
+    }
+}
+
+pub(super) fn apply_mute_reply(alerts: &Alerts, op: MuteOp, reply: ServerMsg) -> String {
+    match reply {
+        ServerMsg::Mute { mute, was_muted } => {
+            alerts.sync_remote(mute);
+            let outcome = match op {
+                MuteOp::Set { mute: started } => MuteOutcome::Started(mute.unwrap_or(started)),
+                MuteOp::Clear if was_muted => MuteOutcome::Unmuted,
+                MuteOp::Clear => MuteOutcome::AlreadyUnmuted,
+                MuteOp::Status => MuteOutcome::Status(mute),
+            };
+            alerts.format_remote_reply(&outcome)
+        }
+        ServerMsg::Error { message } => message,
+        _ => "ralph serve did not answer the mute request".to_string(),
+    }
+}
+
+pub(super) fn run_mute(
+    remote: &RemoteSession,
+    command: MuteCommand,
+) -> Result<Flow, Box<dyn Error>> {
+    let op = match mute_request(command) {
+        Ok(op) => op,
+        Err(reply) => {
+            println!("{reply}");
+            return Ok(Flow::Continue);
+        }
+    };
+    let Some(reply) = remote.ask(&ClientMsg::Mute { op })? else {
+        return Ok(Flow::Exit);
+    };
+    println!("{}", apply_mute_reply(&remote.alert, op, reply));
+    Ok(Flow::Continue)
+}
+
 pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn Error>> {
+    if let Route::Help(topic) = route {
+        let meta = lock(&remote.stream).meta.clone();
+        print!("{}", help_text(topic.as_ref(), meta.as_ref()));
+        return Ok(Flow::Continue);
+    }
     let Some(store) = served_store(remote)? else {
         return Ok(Flow::Exit);
     };
     let changes = &remote.config.changes;
     let store = store.as_path();
     match route {
-        Route::Help(topic) => print!(
-            "{}",
-            local_help(
-                topic.as_ref(),
-                screen_columns(),
-                store,
-                &ralph_server::config::config_path(),
-            )
-        ),
         Route::View(args) => paint(remote, Role::Agent, Some(store), |display| {
             view::run(&args, display, host(remote, store).as_ref());
         }),

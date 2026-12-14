@@ -10,6 +10,7 @@ mod hold;
 mod inbox;
 mod open;
 mod recording;
+pub(crate) mod remote_ops;
 mod reopen;
 mod send_it;
 mod sink;

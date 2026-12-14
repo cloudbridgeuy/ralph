@@ -1,3 +1,4 @@
+use ralph_core::chat_mute::Mute;
 use ralph_core::chat_socket::StoreKey;
 use ralph_core::serve_remote::RemotePath;
 use serde::{Deserialize, Serialize};
@@ -7,4 +8,12 @@ pub struct SessionMeta {
     pub store: RemotePath,
     pub store_key: StoreKey,
     pub config_path: RemotePath,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum MuteOp {
+    Set { mute: Mute },
+    Clear,
+    Status,
 }

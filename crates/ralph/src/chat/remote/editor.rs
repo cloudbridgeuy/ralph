@@ -152,8 +152,12 @@ impl<'a> PromptEditor<'a> {
             painted.collect_once_painted();
             let before = lock(&wire).bar().cloned();
             idle::listen(&wire, &socket, &alert);
-            term.follow(lock(&wire).fresh_bar());
-            let changed = alert.sync();
+            let fresh = lock(&wire).fresh_bar().cloned();
+            term.follow(fresh.as_ref());
+            let mut changed = alert.sync();
+            if let Some(bar) = fresh {
+                changed |= alert.sync_remote(bar.mute);
+            }
             if changed || lock(&wire).bar() != before.as_ref() {
                 repaint.request_repaint();
             }

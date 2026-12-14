@@ -108,8 +108,7 @@ fn handle_line(
 ) -> Result<Flow, Box<dyn Error>> {
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
     if let Route::Mute(command) = route {
-        println!("{}", remote.alert.run(command));
-        return Ok(Flow::Continue);
+        return local::run_mute(remote, command);
     }
     if let Route::Web(command) = route {
         if !matches!(command, WebCommand::Show(_)) {

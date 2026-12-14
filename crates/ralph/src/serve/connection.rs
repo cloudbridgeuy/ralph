@@ -9,6 +9,7 @@ use super::hold::hold;
 use super::inbox::read_inbox;
 use super::open::{attach, chat_ask, open_thread, OpenSession};
 use super::recording::{end_turn, watch};
+use super::remote_ops;
 use super::send_it::{run, Shown};
 use super::sink::SocketSink;
 use super::turn_end::finish;
@@ -28,7 +29,7 @@ use ralph_core::serve_remote::{version_mismatch_server, FrameError, RemotePath};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, hello_reply_with_meta, ClientMsg, ServerMsg, SessionMeta, StageForm,
+    decode_frame, hello_reply_with_meta, ClientMsg, MuteOp, ServerMsg, SessionMeta, StageForm,
     ThreadRequest,
 };
 use ralph_server::chat::session::PeerUid;
@@ -105,6 +106,7 @@ pub(super) enum Action {
         thread: Option<ThreadRef>,
         request: Option<u64>,
     },
+    Mute(MuteOp),
     Shutdown,
     Ignore,
     Refuse(String),
@@ -311,6 +313,7 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::Mute(op) => remote_ops::mute(&host.store_dir, op),
             Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
                 .and_then(|key| attach(host, &key, &req).map(|()| key))
             {
@@ -689,6 +692,7 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Answer(_)
             | Action::Attach(_)
             | Action::Watch { .. }
+            | Action::Mute(_)
     )
 }
 
@@ -836,6 +840,7 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
             },
         },
         Ok(ClientMsg::Watch { thread, request }) => Action::Watch { thread, request },
+        Ok(ClientMsg::Mute { op }) => Action::Mute(op),
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }

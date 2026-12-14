@@ -1,6 +1,7 @@
 use crate::chat::send_it::Screen;
 use ralph_core::chat_answer::CHAT_TARGET;
 use ralph_core::chat_hold_progress::HoldProgress;
+use ralph_core::chat_mute::Mute;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::{decode_line, encode_line, MAX_FRAME_BYTES};
@@ -25,7 +26,7 @@ mod remote;
 mod stage;
 
 pub use bar::{Bar, BarLabel};
-pub use remote::SessionMeta;
+pub use remote::{MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
 pub const VERSION: u32 = 13;
@@ -186,6 +187,9 @@ pub enum ClientMsg {
     Watch {
         thread: Option<ThreadRef>,
         request: Option<u64>,
+    },
+    Mute {
+        op: MuteOp,
     },
 }
 
@@ -360,6 +364,11 @@ pub enum ServerMsg {
         sent: String,
     },
     BlobChunk(BlobChunk),
+    Mute {
+        mute: Option<Mute>,
+        #[serde(default)]
+        was_muted: bool,
+    },
 }
 
 pub fn inbox_frame(key: &SessionKey, report: InboxReport, unread: usize) -> ServerMsg {

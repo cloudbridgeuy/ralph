@@ -1,3 +1,4 @@
+use ralph_core::chat_mute::Mute;
 use ralph_core::chat_process::{Cache, Ctx, ProcessCell, ResetReason, SessionCost};
 use ralph_core::chat_status::{ScheduleState, Status, WatchState, WorkerState};
 use ralph_core::status_segments::Context;
@@ -33,6 +34,8 @@ pub struct Bar {
     watches: Vec<WatchState>,
     schedule: Vec<ScheduleState>,
     process: Option<Process>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mute: Option<Mute>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,6 +86,7 @@ impl From<&Status> for Bar {
                 shift: cell.shift,
                 cost: cell.cost.map(|cost| (cost.total, cost.delta, cost.missing)),
             }),
+            mute: None,
         }
     }
 }
