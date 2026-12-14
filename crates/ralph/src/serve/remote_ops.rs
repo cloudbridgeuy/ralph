@@ -7,11 +7,13 @@ use chrono::Utc;
 use ralph_core::chat_mute::{live, mute_path};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_recap::{extract_recap, live_count};
-use ralph_core::chat_socket::MAX_FRAME_BYTES;
-use ralph_core::chat_thread::config_root;
+use ralph_core::chat_socket::{StoreKey, MAX_FRAME_BYTES};
+use ralph_core::chat_thread::{config_root, Accepts, ThreadId, ThreadRef};
+use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::serve_remote::RemotePath;
 use ralph_server::chat::memory::Store;
-use ralph_server::chat::serve_proto::{encode_frame, HistoryOp, MuteOp, ServerMsg};
-use ralph_server::chat::thread::rows as thread_rows;
+use ralph_server::chat::serve_proto::{encode_frame, HistoryOp, MuteOp, ServerMsg, SessionMeta};
+use ralph_server::chat::thread::{find, rows as thread_rows};
 use ralph_server::workers::running_workers;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -166,5 +168,43 @@ fn append_history_lines(path: &Path, lines: &[String]) -> std::io::Result<()> {
 pub(super) fn threads(host: &Host) -> ServerMsg {
     ServerMsg::Threads {
         rows: thread_rows(&config_root(&host.store_dir)),
+    }
+}
+
+pub(super) fn session_meta(host: &Host) -> Option<SessionMeta> {
+    let config_path = host
+        .sessions
+        .get(&SessionKey::Main)
+        .map(|open| open.global_config.clone())
+        .unwrap_or_else(ralph_server::config::config_path);
+    Some(SessionMeta {
+        store: RemotePath::from_path(&host.store_dir).ok()?,
+        store_key: StoreKey::of(&host.store_dir),
+        config_path: RemotePath::from_path(&config_path).ok()?,
+    })
+}
+
+pub(super) fn resolve_op(store: &Path, op: &ThreadOp) -> Result<ThreadOp<ThreadId>, String> {
+    let main = config_root(store);
+    let lookup = |typed: &ThreadRef, accepts: Accepts| {
+        find(&main, typed, accepts).map_err(|e| e.to_string())
+    };
+    match op {
+        ThreadOp::Ls { merged } => Ok(ThreadOp::Ls { merged: *merged }),
+        ThreadOp::Pull(name) => lookup(name, Accepts::OPEN).map(ThreadOp::Pull),
+        ThreadOp::Park(name) => lookup(name, Accepts::OPEN).map(ThreadOp::Park),
+        ThreadOp::Revive(name) => lookup(name, Accepts::PARKED).map(ThreadOp::Revive),
+        ThreadOp::Drop(name) => lookup(name, Accepts::OPEN_OR_PARKED).map(ThreadOp::Drop),
+        ThreadOp::Merge { name, view } => {
+            lookup(name, Accepts::OPEN).map(|name| ThreadOp::Merge { name, view: *view })
+        }
+        ThreadOp::Open(opts) => lookup(&opts.name, Accepts::OPEN).map(|name| {
+            ThreadOp::Open(OpenOpts {
+                name,
+                new: opts.new,
+                auto: opts.auto,
+                model: opts.model.clone(),
+            })
+        }),
     }
 }

@@ -21,15 +21,15 @@ use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, T
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
-use ralph_core::chat_socket::{StoreKey, MAX_FRAME_BYTES};
+use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, Accepts, AutoMode, ThreadId, ThreadRef};
-use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::chat_thread_table::ThreadLive;
 use ralph_core::chat_view::ViewPath;
 use ralph_core::diff_command::DiffTarget;
 use ralph_core::serve_close::{CloseId, Consent};
-use ralph_core::serve_remote::{version_mismatch_server, FrameError, RemotePath};
+use ralph_core::serve_remote::{version_mismatch_server, FrameError};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
@@ -196,7 +196,7 @@ fn converse(
                 &config_root(&host.store_dir),
                 Input::Hello { proto },
             ) {
-                Ok(effects) => answer_with(&effects, session_meta(host)),
+                Ok(effects) => answer_with(&effects, remote_ops::session_meta(host)),
                 Err(message) => ServerMsg::Error { message },
             },
             Action::Send { thread, text } => {
@@ -254,31 +254,15 @@ fn converse(
                 }
                 Err(message) => ServerMsg::Error { message },
             },
-            Action::Cancel(thread) => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => cancel(host, &key),
-                    Err(message) => ServerMsg::Error { message },
-                }
+            Action::Cancel(t) => on_session(host, t.as_ref(), &attached, |k| cancel(host, k)),
+            Action::Status(t) | Action::Bar(t) => {
+                on_session(host, t.as_ref(), &attached, |k| status(host, k))
             }
-            Action::Status(thread) | Action::Bar(thread) => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => status(host, &key),
-                    Err(message) => ServerMsg::Error { message },
-                }
-            }
-            Action::Store(thread) => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => store(host, &key),
-                    Err(message) => ServerMsg::Error { message },
-                }
-            }
+            Action::Store(t) => on_session(host, t.as_ref(), &attached, |k| store(host, k)),
             Action::Standing => standing_reply(host, writer),
             Action::ThreadLive => thread_live_reply(host),
-            Action::Stage { thread, form } => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => stage(host, &key, form),
-                    Err(message) => ServerMsg::Error { message },
-                }
+            Action::Stage { thread: t, form } => {
+                on_session(host, t.as_ref(), &attached, |k| stage(host, k, form))
             }
             Action::Command {
                 thread,
@@ -324,50 +308,31 @@ fn converse(
                 }
                 Err(message) => ServerMsg::Error { message },
             },
-            Action::Answer(answer) => {
-                match resolve_session(&host.store_dir, answer.thread.as_ref(), &attached) {
-                    Ok(key) => answer_permission(host, &key, &answer),
-                    Err(message) => ServerMsg::Error { message },
-                }
-            }
-            Action::Watch { thread, request } => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => watch_turn(host, &key, request, id, writer)?,
-                    Err(message) => ServerMsg::Error { message },
-                }
+            Action::Answer(answer) => on_session(host, answer.thread.as_ref(), &attached, |k| {
+                answer_permission(host, k, &answer)
+            }),
+            Action::Watch { thread: t, request } => {
+                try_session(host, t.as_ref(), &attached, |k| {
+                    watch_turn(host, k, request, id, writer)
+                })?
             }
             Action::Mute(op) => remote_ops::mute(&host.store_dir, op),
-            Action::Recap(thread) => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => remote_ops::recap(host, &key),
-                    Err(message) => ServerMsg::Error { message },
-                }
+            Action::Recap(t) => {
+                on_session(host, t.as_ref(), &attached, |k| remote_ops::recap(host, k))
             }
-            Action::Reprint { thread, nth } => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => remote_ops::reprint(host, &key, nth),
-                    Err(message) => ServerMsg::Error { message },
-                }
-            }
-            Action::History { thread, op } => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => remote_ops::history(host, &key, op),
-                    Err(message) => ServerMsg::Error { message },
-                }
-            }
+            Action::Reprint { thread: t, nth } => on_session(host, t.as_ref(), &attached, |k| {
+                remote_ops::reprint(host, k, nth)
+            }),
+            Action::History { thread: t, op } => on_session(host, t.as_ref(), &attached, |k| {
+                remote_ops::history(host, k, op)
+            }),
             Action::Threads => remote_ops::threads(host),
-            Action::Diff { thread, target } => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => run_diff(host, &key, target, id, writer)?,
-                    Err(message) => ServerMsg::Error { message },
-                }
-            }
-            Action::View { thread, path } => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => run_view(host, &key, &path, id, writer)?,
-                    Err(message) => ServerMsg::Error { message },
-                }
-            }
+            Action::Diff { thread: t, target } => try_session(host, t.as_ref(), &attached, |k| {
+                run_diff(host, k, target, id, writer)
+            })?,
+            Action::View { thread: t, path } => try_session(host, t.as_ref(), &attached, |k| {
+                run_view(host, k, &path, id, writer)
+            })?,
             Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
                 .and_then(|key| attach(host, &key, &req).map(|()| key))
             {
@@ -576,7 +541,7 @@ fn thread(host: &Host, op: ThreadOp, consent: Consent) -> ServerMsg {
     }
     let result = match op {
         ThreadOp::Open(opts) => open_thread(host, &opts),
-        op => resolve_op(&host.store_dir, &op)
+        op => remote_ops::resolve_op(&host.store_dir, &op)
             .and_then(|resolved| {
                 step(
                     &host.supervisor,
@@ -769,6 +734,30 @@ fn read_frame(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
     Ok((read > 0).then_some(line))
 }
 
+fn on_session(
+    host: &Host,
+    thread: Option<&ThreadRef>,
+    attached: &SessionKey,
+    run: impl FnOnce(&SessionKey) -> ServerMsg,
+) -> ServerMsg {
+    match resolve_session(&host.store_dir, thread, attached) {
+        Ok(key) => run(&key),
+        Err(message) => ServerMsg::Error { message },
+    }
+}
+
+fn try_session(
+    host: &Host,
+    thread: Option<&ThreadRef>,
+    attached: &SessionKey,
+    run: impl FnOnce(&SessionKey) -> std::io::Result<ServerMsg>,
+) -> std::io::Result<ServerMsg> {
+    match resolve_session(&host.store_dir, thread, attached) {
+        Ok(key) => run(&key),
+        Err(message) => Ok(ServerMsg::Error { message }),
+    }
+}
+
 fn resolve_session(
     store: &Path,
     thread: Option<&ThreadRef>,
@@ -800,31 +789,6 @@ fn resolve_attach(store: &Path, req: SwitchRequest) -> Result<SessionKey, String
         SwitchRequest::Thread(typed) => find(&config_root(store), &typed, Accepts::OPEN)
             .map(SessionKey::Thread)
             .map_err(|e| e.to_string()),
-    }
-}
-
-fn resolve_op(store: &Path, op: &ThreadOp) -> Result<ThreadOp<ThreadId>, String> {
-    let main = config_root(store);
-    let lookup = |typed: &ThreadRef, accepts: Accepts| {
-        find(&main, typed, accepts).map_err(|e| e.to_string())
-    };
-    match op {
-        ThreadOp::Ls { merged } => Ok(ThreadOp::Ls { merged: *merged }),
-        ThreadOp::Pull(name) => lookup(name, Accepts::OPEN).map(ThreadOp::Pull),
-        ThreadOp::Park(name) => lookup(name, Accepts::OPEN).map(ThreadOp::Park),
-        ThreadOp::Revive(name) => lookup(name, Accepts::PARKED).map(ThreadOp::Revive),
-        ThreadOp::Drop(name) => lookup(name, Accepts::OPEN_OR_PARKED).map(ThreadOp::Drop),
-        ThreadOp::Merge { name, view } => {
-            lookup(name, Accepts::OPEN).map(|name| ThreadOp::Merge { name, view: *view })
-        }
-        ThreadOp::Open(opts) => lookup(&opts.name, Accepts::OPEN).map(|name| {
-            ThreadOp::Open(OpenOpts {
-                name,
-                new: opts.new,
-                auto: opts.auto,
-                model: opts.model.clone(),
-            })
-        }),
     }
 }
 
@@ -942,19 +906,6 @@ fn permit(effects: &[Effect]) -> Result<SessionKey, String> {
             _ => None,
         })
         .unwrap_or_else(|| Err(POISONED.to_string()))
-}
-
-fn session_meta(host: &Host) -> Option<SessionMeta> {
-    let config_path = host
-        .sessions
-        .get(&SessionKey::Main)
-        .map(|open| open.global_config.clone())
-        .unwrap_or_else(ralph_server::config::config_path);
-    Some(SessionMeta {
-        store: RemotePath::from_path(&host.store_dir).ok()?,
-        store_key: StoreKey::of(&host.store_dir),
-        config_path: RemotePath::from_path(&config_path).ok()?,
-    })
 }
 
 fn answer_with(effects: &[Effect], meta: Option<SessionMeta>) -> ServerMsg {
