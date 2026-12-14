@@ -1,14 +1,14 @@
-# ralph serve Command (experimental, hidden)
+# ralph serve Command
 
-Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md).
+Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md). User guide: [docs/guide/ralph-serve.md](../guide/ralph-serve.md).
 
-`ralph serve --store <DIR>` keeps one chat store open in a long-lived process and listens on a private Unix socket. It does not show in `ralph --help`. A client greets it, sends text to the main chat or to thread sessions, runs thread operations, and asks it to stop.
+`ralph serve --store <DIR>` keeps one chat store open in a long-lived process and listens on a private Unix socket (`--print-socket` prints the path and exits). A client greets it, sends text to the main chat or to thread sessions, runs thread operations, and asks it to stop.
 
 ## Code Locations
 
 | Component | File | Description |
 |-----------|------|-------------|
-| CLI args | `crates/ralph/src/cli/mod.rs` | hidden `Serve(ServeArgs)`, required `--store <DIR>` |
+| CLI args | `crates/ralph/src/cli/serve.rs`, `crates/ralph/src/cli/mod.rs` | `Serve(ServeArgs)`, required `--store <DIR>`, optional `--print-socket` |
 | Shell | `crates/ralph/src/serve/` | `run()`, accept loop, `connection.rs` (`classify()`, thread ops), `open.rs` (sessions), `reopen.rs` (startup reopen), `sink.rs` (socket sink) |
 | Signals | `crates/ralph/src/signal.rs` | `init_serve()`: SIGINT, SIGTERM and SIGHUP set the stop flag |
 | Store gate, refusal | `crates/core/src/serve.rs` | `serve_store_gate()`, `serve_refusal()` |
@@ -16,7 +16,7 @@ Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md).
 | Startup rule | `crates/core/src/serve_reopen.rs` | `startup()`: which threads open at startup |
 | Socket path | `crates/core/src/chat_socket.rs` | `serve_socket_path()` |
 | Socket | `crates/ralph_server/src/chat/serve_socket.rs` | `ServeSocket::bind()`, `accept()` with the peer uid check |
-| CLI arg | `crates/ralph/src/cli/mod.rs` | hidden `ralph chat --connect <SOCK>` |
+| CLI arg | `crates/ralph/src/cli/mod.rs` | `ralph chat --connect <SOCK>` |
 | Client | `crates/ralph/src/chat/remote.rs` | `RemoteSession` (`SessionPort` over the socket), `run()`, `thread_request()`, `status_summary()` |
 | Client line | `crates/ralph/src/chat/remote/handle.rs` | `handle()`, `gate()` (ask, refuse or send) |
 | Frames | `crates/ralph_server/src/chat/serve_proto.rs` | `Envelope`, `ClientMsg`, `ThreadCmd`, `ServerMsg`, `hello_reply()`, `turn_frame()` |
@@ -121,7 +121,7 @@ When stdout is a terminal, `serve` reports `ralph serve --store <store>` with OS
 - Each fresh report stays unread. Serve sends one `inbox` frame with envelope id `0` to every greeted client, regardless of the client's attached session. The body carries `thread` (null for main), `report` (`WireReport`: worker, status, timestamp `at`, and text, all strings), and the session's total `unread` count. Reports that fit the frame travel in full. If a frame would exceed 1 MiB, serve caps the report's worker, `at` and text at 32 KiB each for transport. The inbox retains the original report.
 - `ralph chat --connect` opts in. It displays the session, worker, status, unread count, and report text on one line of up to 240 characters. A push can arrive between replies, during a turn, or at the idle prompt. At the idle prompt the client reads the socket every 100 ms and prints the line above the prompt; what you typed stays. `blocked`, `alert` and `notice` frames print there too. A `blocked` or `question` report also raises the inbox alert. Any other status, one the client does not know included, prints the line only.
 
-## Client (`ralph chat --connect <SOCK>`, hidden)
+## Client (`ralph chat --connect <SOCK>`)
 
 Input starts at column zero by default. Set `[chat] prompt_prefixes = true` in the client's global config to restore the working directory, `> ` and hard/soft continuation markers (`::: `). The served store's setting does not affect this client. Both settings keep the submitted text and history search. Hidden markers take no columns, so with the default a draft row is as wide as a reply row; shown markers take their own width.
 

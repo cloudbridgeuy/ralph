@@ -1,0 +1,182 @@
+# ralph serve
+
+Keep one chat store and its open threads running in a long-lived foreground process so workers, watches, schedules and chats survive terminals closing, with several `ralph chat --connect` clients attaching.
+
+```bash
+ralph serve --store /path/to/project/.ralph
+ralph serve --store /path/to/project/.ralph --print-socket
+ralph chat --connect "$(ralph serve --store /path/to/project/.ralph --print-socket)"
+```
+
+## Starting serve and finding the socket
+
+`ralph serve --store <DIR>` claims the store's `CHAT` lock (only one `ralph chat` or `ralph serve` may own a store at a time), reopens every thread that is not closed, parked or merged, and listens on a private Unix socket in the foreground until `SIGINT` (Ctrl-C), `SIGTERM` or `SIGHUP`.
+
+- `--store <DIR>` is required. Relative paths resolve from the working directory, and the directory is created if missing.
+- `RALPH_CHAT_STORE` must be unset or empty; `serve` refuses to start when it is set so a shell variable cannot silently pick the wrong store.
+- At startup `serve` prints `ralph serve: listening on <path>` on stderr.
+- On signal shutdown `serve` cancels active turns and waits up to 5 s for sessions to close (longer only while a thread close is settling), then removes the socket directory and releases the `CHAT` lock.
+
+The socket path is deterministic per canonical store path:
+
+```text
+<home>/.ralph/run/serve-<key12>/serve.sock
+```
+
+`<home>` comes from `getpwuid_r(geteuid())` (never `$HOME`), and `<key12>` is the first 12 lowercase hex characters of the SHA-256 of the canonical store path. The full path must stay within the 103-byte Unix socket limit.
+
+Use `--print-socket` to print the exact socket path to stdout without starting `serve`, creating directories, or claiming locks:
+
+```bash
+ralph serve --store /path/to/project/.ralph --print-socket
+```
+
+## Attaching with `ralph chat --connect`
+
+Attach locally from any terminal (several clients can attach to one `serve` at once):
+
+```bash
+ralph chat --connect "$(ralph serve --store /path/to/project/.ralph --print-socket)"
+```
+
+Each client tracks its own attached thread (starting on `main`), renders with its own global `config.toml` (theme, `edit_mode`, `editor`, `[chat] wrap_width`, `[chat] prompt_prefixes`, alert settings), and receives live inbox, worker-block and alert pushes. Press `Ctrl-D` to detach without stopping `serve`. `Ctrl-C` clears the draft at the prompt, cancels your own running turn, or stops watching someone else's turn without cancelling it.
+
+Server-side startup flags (`--store`, `--thread`, `--name`, `--new`, `--model`, `--recent-history-tokens`, `--skill`, `--permission-mode`, `--worktree-dir`) are rejected with `--connect`. Client-side flags (`--wrap-width`, `--no-inbox-sound`, `--no-inbox-notification`, `--skip-summary`) apply as usual.
+
+### Attaching across hosts over SSH
+
+Protocol v13 supports cross-host `--connect` parity (turns, threads, `/send-it` including `/send-it edit`, `/stage`, `/workers`, `/watch`, `/schedule`, memory lookups, `/config`, `/mute`, `/help`, `/view`, `/rerender`, `/diff`, inline reply images, Ctrl-V clipboard image uploads, Ctrl-G drafts, history and Tab completion).
+
+Forward the remote Unix socket with SSH keepalives enabled, then connect locally:
+
+```bash
+SOCK="$(ssh you@serve-host ralph serve --store /path/to/project/.ralph --print-socket)"
+rm -f /tmp/ralph-remote.sock
+ssh -N -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes \
+  -L /tmp/ralph-remote.sock:"$SOCK" you@serve-host &
+ralph chat --connect /tmp/ralph-remote.sock
+```
+
+For multi-user client machines, place the forwarded local socket inside a `0700` directory (such as `~/.ralph/run/remote.sock`) rather than `/tmp`.
+
+## Running at login
+
+Because `ralph serve` stays in the foreground and exits cleanly on `SIGTERM`, `launchd` and `systemd` supervise it directly. Set `WorkingDirectory` to your repository root so relative `--store` paths, git worktrees, `/diff`, `/view` and startup recap unpushed-commit counts resolve against the right repo.
+
+### macOS (`launchd` LaunchAgent)
+
+Save `~/Library/LaunchAgents/com.ralph.serve.project.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.ralph.serve.project</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/you/.local/bin/ralph</string>
+    <string>serve</string>
+    <string>--store</string>
+    <string>/Users/you/Projects/project/.ralph</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/you/Projects/project</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/you/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/you/Library/Logs/ralph-serve-project.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/you/Library/Logs/ralph-serve-project.err.log</string>
+</dict>
+</plist>
+```
+
+Load, check and unload:
+
+```bash
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.ralph.serve.project.plist
+launchctl print "gui/$(id -u)/com.ralph.serve.project"
+launchctl bootout "gui/$(id -u)/com.ralph.serve.project"
+```
+
+### Linux (`systemd` user unit)
+
+Save `~/.config/systemd/user/ralph-serve-project.service`:
+
+```ini
+[Unit]
+Description=ralph serve for project
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/project
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.config/ralph/serve.env
+ExecStart=%h/.local/bin/ralph serve --store %h/projects/project/.ralph
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target
+```
+
+Enable, start and inspect logs:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now ralph-serve-project.service
+journalctl --user -u ralph-serve-project.service -f
+```
+
+To keep `serve` running after you log out (or after reboot before first login), enable lingering once: `loginctl enable-linger "$USER"`.
+
+## Environment and `PATH`
+
+Login managers launch with a minimal `PATH` and do not source `.zshrc` or `.bashrc`:
+
+- Include directories for `ralph`, `git`, and every harness binary you use (`claude`, and for workers: `agy`, `agent` for Cursor, `codex`, `opencode`) — for example `~/.local/bin`, `/opt/homebrew/bin`, and any Node/version-manager shim bin directory.
+- Provide API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc.) or OAuth credentials expected by your harnesses. On Linux, store secrets in a `0600` file referenced by `EnvironmentFile=`. On macOS, a `gui/$(id -u)` LaunchAgent can read your unlocked login keychain, whereas an SSH-only session with a locked keychain cannot.
+- Set `RALPH_CONFIG_DIR` only if you use a non-default config directory.
+- Never set `RALPH_CHAT_STORE` in the service environment; `ralph serve` refuses to start when it is set.
+
+## Running alongside `ralph web`
+
+- **Standalone `ralph web --store <DIR>`** takes no lock and writes nothing, so it runs safely alongside `ralph serve --store <DIR>` on the same store (including with `--tailscale` or over an SSH port forward for remote browsers).
+- **In-chat `/web` over `--connect`** runs inside the client process and only works on the host where the store directory lives: bearer tokens never enter socket frames. From a remote host where the store path is absent, `/web` prints a refusal explaining that `/web` must run on the host running `ralph serve`.
+
+## Security
+
+- The runtime directory (`~/.ralph/run/serve-<key12>`) is mode `0700` under a verified `0700` non-symlink `~/.ralph/run` owned by your UID; `serve.sock` is mode `0600`.
+- `serve` checks the connecting peer's effective UID on every `accept()` (`getpeereid` / `LOCAL_PEERCRED` on macOS and BSDs, `SO_PEERCRED` on Linux) and drops non-matching UIDs before reading any frame.
+- Any process running as your UID can connect, send turns, approve `/send-it go` after viewing the plan, or answer `@chat` permission asks.
+- `/web` bearer tokens never traverse the serve socket.
+
+## Current limits
+
+- **Protocol version parity**: client and server must speak the same protocol version (v13). A mismatch fails fast on `hello` with a version mismatch error; restart `ralph serve` after `ralph upgrade`.
+- **Dead-tunnel detection**: at the idle prompt, an unanswered `Bar` poll times out after 5 s and starts background reconnect. Mid-turn, during `/hold`, or while waiting on a `WireAsk` prompt, silently dropped tunnels rely on SSH keepalives (`ServerAliveInterval` / `ServerAliveCountMax`).
+- **`/web` is same-host-only**: remote clients must use standalone `ralph web --store <DIR>` on the serve host.
+- **Shell cells run on the client host**: `!cmd`, `!!cmd` and ```` ```!sh ```` fences execute locally on the `--connect` client host rather than the `serve` host.
+- **`/nudge` is not served over `--connect`**: prints `<line> is not served over --connect`.
+- **No turn re-bind**: a reconnecting client watches an in-flight turn rather than re-binding as its sender, and `/hold` does not resume after disconnect.
+
+## See also
+
+- [CLI Reference: `ralph serve`](../cli-reference.md#ralph-serve)
+- [ralph web](ralph-web.md)
+- [Threads](threads.md)
+- [Workers](workers.md)
+- [Slash commands](../slash-commands.md)
+- [Configuration](../configuration.md)

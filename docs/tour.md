@@ -146,6 +146,19 @@ ralph wire ls
 
 See also: [ralph wire](guide/ralph-wire.md).
 
+## Long-lived chat server
+
+`ralph serve --store <DIR>` keeps a chat store and its open threads alive in the foreground
+on a private Unix socket, so workers, watches and schedules survive closing terminals and
+several `ralph chat --connect` clients can attach locally or over SSH.
+
+```bash
+ralph serve --store ./.ralph
+ralph chat --connect "$(ralph serve --store ./.ralph --print-socket)"
+```
+
+See also: [ralph serve](guide/ralph-serve.md).
+
 ## Web view
 
 `ralph web` serves a web shell and a local HTTP API for a chat store on 127.0.0.1.

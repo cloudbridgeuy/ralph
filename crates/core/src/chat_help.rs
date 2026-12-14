@@ -833,11 +833,11 @@ pub const WEB_HELP: &str = "/web prints a login link for the root store on 127.0
 pub fn help_tool() -> Value {
     json!({
         "name": "help",
-        "description": format!("ralph chat's own /help: its commands, cells, keys and status bar legend. Call it when the user asks how ralph itself works, then answer from its text. Without topic it returns the full help; topic returns one command's section: {}. Topic `config` explains ralph's settings file (path, precedence, sections); `config <section>` returns one section such as `config chat`. Topic `images` explains how a reply shows an image. Topic `spec` explains the closed catalog and schema for fenced `spec` blocks. Topics `keys`, `cells` and `status` return the key tables, the cell shorthands and the status bar legend. {}", topic_list(), WEB_HELP),
+        "description": format!("ralph chat's own /help: its commands, cells, keys and status bar legend. Call it when the user asks how ralph itself works, then answer from its text. Without topic it returns the full help; topic returns one command's section: {}. Topic `config` explains ralph's settings file (path, precedence, sections); `config <section>` returns one section such as `config chat`. Topic `images` explains how a reply shows an image. Topic `spec` explains the closed catalog and schema for fenced `spec` blocks. Topic `serve` explains `ralph serve`, `--print-socket`, and `ralph chat --connect`. Topics `keys`, `cells` and `status` return the key tables, the cell shorthands and the status bar legend. {}", topic_list(), WEB_HELP),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "topic": {"type": "string", "description": "A command name such as diff or /diff, `keys`, `cells`, `status`, `images`, `spec`, `config`, or `config <section>`. Omit it for the full help."}
+                "topic": {"type": "string", "description": "A command name such as diff or /diff, `keys`, `cells`, `status`, `images`, `spec`, `serve`, `config`, or `config <section>`. Omit it for the full help."}
             }
         }
     })
@@ -862,6 +862,7 @@ mod config;
 mod overview;
 mod pages;
 mod reference;
+mod serve;
 mod terminal;
 mod topic;
 
@@ -870,6 +871,7 @@ use config::{config_sections, CONFIG_DOC};
 pub use overview::{overview_text, Brief, Entry, Group};
 pub use pages::{keys_page_text, status_bar_page_text};
 pub use reference::reference_text;
+use serve::serve_help;
 use topic::section_text;
 pub use topic::{local_help, topic_names, Section, Topic, TOPIC_NAMES};
 

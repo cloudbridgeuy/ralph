@@ -1,4 +1,4 @@
-# ralph serve Command (experimental, hidden)
+# ralph serve Command
 
 Spec: [docs/contributing/ralph-serve.md](../contributing/ralph-serve.md).
 

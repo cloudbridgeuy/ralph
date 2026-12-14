@@ -10,8 +10,10 @@ use ralph_core::inbox_post::validate_source;
 use std::path::PathBuf;
 
 mod mute;
+mod serve;
 mod usage;
 pub use mute::MuteArgs;
+pub use serve::ServeArgs;
 pub use usage::{UsageArgs, UsageCommand};
 
 #[cfg(test)]
@@ -37,7 +39,8 @@ summaries, kept small by a background nap pass. From chat, Claude can start work
 cursor, codex or opencode), each in its own git worktree, and watch \
 long-running commands. Their reports land in the chat inbox.
 
-`ralph ask` sends one prompt and stores only a usage row. `ralph thread` manages side chats, `ralph wire` \
+`ralph ask` sends one prompt and stores only a usage row. `ralph serve` keeps a chat store open \
+on a Unix socket for `ralph chat --connect`, `ralph thread` manages side chats, `ralph wire` \
 records harness traffic, `ralph worker verify` checks a worker agent, and `ralph upgrade` \
 installs the latest release."
 )]
@@ -139,7 +142,15 @@ from source) unless --force. Running chats and workers keep the old build until 
     )]
     View(ViewCommandArgs),
 
-    #[command(hide = true)]
+    #[command(
+        about = "Keep one chat store open on a private Unix socket for `ralph chat --connect`.",
+        long_about = "Keeps one chat store and its open threads running in a long-lived foreground \
+process so workers, watches, schedules and chats survive terminals closing, with several \
+`ralph chat --connect` clients attaching. Requires `--store <DIR>` (refuses when RALPH_CHAT_STORE \
+is set). Listens on `~/.ralph/run/serve-<key12>/serve.sock` (where `<key12>` is the first 12 hex \
+of SHA-256 of the canonical store path; `--print-socket` prints the path and exits). Runs in the \
+foreground until Ctrl-C, SIGTERM or SIGHUP. Guide: https://cloudbridgeuy.github.io/ralph/guide/ralph-serve.html"
+    )]
     Serve(ServeArgs),
 
     #[command(hide = true)]
@@ -548,13 +559,16 @@ pub struct ChatArgs {
 
     #[arg(
         long,
-        hide = true,
         value_name = "SOCK",
         conflicts_with_all = [
             "thread", "store", "name", "new_thread", "model", "recent_history_tokens",
             "skills", "permission_mode", "worktree_dir",
         ],
-        help = "Attach to a running ralph serve on the Unix socket SOCK"
+        help = "Attach to a running `ralph serve` on the Unix socket SOCK",
+        long_help = "Attach to a running `ralph serve` on the Unix socket SOCK (default on the \
+serve host: `~/.ralph/run/serve-<key12>/serve.sock`, printed by `ralph serve --store <DIR> --print-socket`; \
+also works over an SSH-forwarded Unix socket). Several clients may attach to one serve; Ctrl-D \
+detaches without stopping serve. Conflicts with local store, thread, model and harness flags."
     )]
     pub connect: Option<PathBuf>,
 
@@ -793,12 +807,6 @@ pub struct ChatNapArgs {
 
     #[arg(long, default_value_t = NAP_TIMEOUT_SECS)]
     pub timeout: u64,
-}
-
-#[derive(clap::Args, Debug)]
-pub struct ServeArgs {
-    #[arg(long, value_name = "DIR")]
-    pub store: std::path::PathBuf,
 }
 
 #[derive(clap::Args, Debug, Clone)]

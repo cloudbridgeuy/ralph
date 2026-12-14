@@ -731,7 +731,11 @@ mod fx_replays {
         if std::env::var("RALPH_FX_REPLAY_CHILD").as_deref() == Ok(test) {
             let store = std::env::current_dir().unwrap().join("store");
             if mode == "serve" {
-                crate::serve::run(crate::cli::ServeArgs { store }).unwrap();
+                crate::serve::run(crate::cli::ServeArgs {
+                    store,
+                    print_socket: false,
+                })
+                .unwrap();
             } else {
                 let Some(crate::cli::Commands::Chat(args)) = crate::cli::Cli::try_parse_from([
                     "ralph",

@@ -42,7 +42,7 @@ Look and settings
 only; /web --lan <IP>: add LAN. LAN HTTP is plaintext: exposes token, cookie and
 store data. /web stop or client exit stops the view.
 
-Topics: /help <command>, keys, cells, status, images, config, spec [<section>]
+Topics: /help <command>, keys, cells, status, images, config, spec, serve
 ```
 
 ## Talk to workers
@@ -230,4 +230,4 @@ Topics: /help <command>, keys, cells, status, images, config, spec [<section>]
 
 ## Help topics
 
-`/help <command>` or `/help <topic>`, where a topic is `keys`, `cells`, `status`, `images`, `config`, `spec`.
+`/help <command>` or `/help <topic>`, where a topic is `keys`, `cells`, `status`, `images`, `config`, `spec`, `serve`.
