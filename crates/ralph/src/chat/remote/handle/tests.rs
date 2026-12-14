@@ -296,17 +296,44 @@ fn remote_merge_prompt_resolves_thread_label_without_local_store() {
 }
 
 #[test]
-fn the_commands_of_the_client_ask_serve_only_for_the_store() {
+fn the_commands_of_the_client_use_dedicated_frames_not_store() {
     let store = ThreadRef::parse("side").ok();
-    for line in ["/view no-such-file", "/diff"] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_path_buf();
-        let (session, server) = pair_session(Duration::from_secs(5));
-        *session.attached.borrow_mut() = store.clone();
-        let typed = typed_on((session, server), &[ServerMsg::Store { path }], line, None);
-        let thread = store.clone();
-        assert_eq!(typed.sent, [ClientMsg::Store { thread }], "{line}");
-    }
+    let (session, server) = pair_session(Duration::from_secs(5));
+    *session.attached.borrow_mut() = store.clone();
+    let typed = typed_on(
+        (session, server),
+        &[ServerMsg::DiffDone {
+            note: None,
+            empty: true,
+        }],
+        "/diff now",
+        None,
+    );
+    assert_eq!(
+        typed.sent,
+        [ClientMsg::Diff {
+            thread: store.clone(),
+            target: ralph_core::diff_command::DiffTarget::Now(Vec::new()),
+        }]
+    );
+
+    let (session, server) = pair_session(Duration::from_secs(5));
+    *session.attached.borrow_mut() = store.clone();
+    let typed = typed_on(
+        (session, server),
+        &[ServerMsg::Error {
+            message: "missing".into(),
+        }],
+        "/view no-such-file.md",
+        None,
+    );
+    assert_eq!(
+        typed.sent,
+        [ClientMsg::View {
+            thread: store,
+            path: ralph_core::chat_view::ViewPath::parse("no-such-file.md").unwrap(),
+        }]
+    );
 }
 
 const HOLD: [&str; 4] = ["/hold", " /hold a", "/hold a b", "/hold on, check it"];

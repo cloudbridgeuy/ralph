@@ -1,8 +1,11 @@
 use ralph_core::changes::NO_CHANGES;
-use ralph_core::diff_command::{diff_command, diff_quiet_command, range_is_empty, DiffTarget};
+use ralph_core::diff_command::{
+    diff_command, diff_quiet_command, range_is_empty, DiffPager, DiffTarget,
+};
 use ralph_server::chat::changes::resolve_diff;
 use ralph_server::config::ChangesSection;
 use ralph_server::warn::warn;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -87,4 +90,41 @@ fn spawn(
     if let Err(error) = run {
         warn(format!("failed to run git diff: {error}"));
     }
+}
+
+pub(super) fn page_bytes(changes: &ChangesSection, bytes: &[u8], tty: bool) {
+    if bytes.is_empty() {
+        return;
+    }
+    if !tty {
+        let _ = std::io::stdout().write_all(bytes);
+        return;
+    }
+    let argv: Vec<String> = match changes.pager() {
+        DiffPager::Delta => vec!["delta".to_string()],
+        DiffPager::Hunk => vec!["hunk".to_string(), "pager".to_string()],
+        DiffPager::Git => std::env::var("PAGER")
+            .ok()
+            .map(|value| value.split_whitespace().map(str::to_string).collect())
+            .filter(|parts: &Vec<String>| !parts.is_empty())
+            .unwrap_or_else(|| vec!["less".to_string(), "-FRX".to_string()]),
+    };
+    let Some((program, args)) = argv.split_first() else {
+        let _ = std::io::stdout().write_all(bytes);
+        return;
+    };
+    let spawned = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .spawn();
+    let Ok(mut child) = spawned else {
+        let _ = std::io::stdout().write_all(bytes);
+        return;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(bytes);
+    }
+    let _ = child.wait();
 }

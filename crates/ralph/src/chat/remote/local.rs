@@ -1,6 +1,6 @@
 use super::idle::lock;
 use super::{Flow, Loss, Refused, RemoteSession};
-use crate::chat::diff::{self, DiffContext};
+use crate::chat::diff;
 use crate::chat::inbox::Display;
 use crate::chat::mute::Alerts;
 use crate::chat::prompt::screen_columns;
@@ -8,12 +8,16 @@ use crate::chat::{agent_style, reply_style, rerender, rex_block, view};
 use crate::highlight::{Highlighter, ThemeConfig};
 use crate::markdown::MarkdownTheme;
 use crate::render::RenderContext;
+use crate::signal;
 use chrono::{Local, Utc};
+use ralph_core::changes::NO_CHANGES;
 use ralph_core::chat_help::{local_help, Topic};
 use ralph_core::chat_mute::{begin, MuteCommand, MuteOutcome, MUTE_USAGE};
 use ralph_core::chat_status::{Route, WebCommand};
-use ralph_core::chat_view::{resolve_view_target, view_host, ViewHost};
-use ralph_core::diff_command::{DiffArgs, UNCLOSED_DIFF_QUOTE};
+use ralph_core::chat_view::{
+    resolve_view_target, view_host, view_split_notice, ViewHost, ViewMode, ViewRequest, ViewUsage,
+};
+use ralph_core::diff_command::{DiffArgs, DiffTarget, UNCLOSED_DIFF_QUOTE};
 use ralph_core::mermaid_file::DIAGRAMS_DIR;
 use ralph_core::program_status::Stdout;
 use ralph_server::chat::serve_proto::{ClientMsg, MuteOp, ServerMsg, SessionMeta};
@@ -30,11 +34,14 @@ pub(super) fn colored(stdout_is_tty: bool) -> bool {
     stdout_is_tty && std::env::var_os("NO_COLOR").is_none()
 }
 
-pub(super) fn client_diagrams_dir() -> PathBuf {
+pub(super) fn client_cache_dir() -> PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("ralph")
-        .join(DIAGRAMS_DIR)
+}
+
+pub(super) fn client_diagrams_dir() -> PathBuf {
+    client_cache_dir().join(DIAGRAMS_DIR)
 }
 
 struct PaintTarget<'a> {
@@ -298,30 +305,137 @@ pub(super) fn run_rerender(
     Ok(Flow::Continue)
 }
 
+fn ask_utf8_blob(
+    remote: &RemoteSession,
+    request: &ClientMsg,
+) -> Result<Option<(String, ServerMsg)>, Box<dyn Error>> {
+    remote.write(request)?;
+    let mut text = String::new();
+    loop {
+        let Some(msg) = remote.read_reply(signal::is_terminated)? else {
+            return Ok(None);
+        };
+        match msg {
+            ServerMsg::BlobChunk(chunk) => match chunk {
+                ralph_core::serve_remote::BlobChunk::Utf8(part) => text.push_str(&part),
+                ralph_core::serve_remote::BlobChunk::Base64(_) => {
+                    return Err("expected UTF-8 blob chunk".into());
+                }
+            },
+            terminal => return Ok(Some((text, terminal))),
+        }
+    }
+}
+
+fn run_diff(remote: &RemoteSession, target: DiffTarget) -> Result<Flow, Box<dyn Error>> {
+    let thread = remote.attached.borrow().clone();
+    let Some((text, reply)) = ask_utf8_blob(remote, &ClientMsg::Diff { thread, target })? else {
+        return Ok(Flow::Exit);
+    };
+    match reply {
+        ServerMsg::DiffDone { note, empty } => {
+            if let Some(note) = note {
+                println!("{note}");
+            }
+            if empty {
+                println!("{NO_CHANGES}");
+            } else {
+                diff::page_bytes(
+                    &remote.config.changes,
+                    text.as_bytes(),
+                    remote.stdout_is_tty,
+                );
+            }
+        }
+        ServerMsg::Error { message } => println!("{message}"),
+        _ => println!("ralph serve did not answer the diff request"),
+    }
+    Ok(Flow::Continue)
+}
+
+fn write_view_cache(shown: &str, text: &str) -> std::io::Result<PathBuf> {
+    let dir = client_cache_dir().join("views");
+    std::fs::create_dir_all(&dir)?;
+    let stem = Path::new(shown)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty() && !name.contains(['/', '\\']))
+        .unwrap_or("view.md");
+    let path = dir.join(format!("{}-{stem}", std::process::id()));
+    std::fs::write(&path, text)?;
+    Ok(path)
+}
+
+fn run_view(
+    remote: &RemoteSession,
+    args: Result<ViewRequest, ViewUsage>,
+) -> Result<Flow, Box<dyn Error>> {
+    let request = match args {
+        Ok(request) => request,
+        Err(usage) => {
+            println!("{usage}");
+            return Ok(Flow::Continue);
+        }
+    };
+    let thread = remote.attached.borrow().clone();
+    let Some((text, reply)) = ask_utf8_blob(
+        remote,
+        &ClientMsg::View {
+            thread,
+            path: request.path,
+        },
+    )?
+    else {
+        return Ok(Flow::Exit);
+    };
+    match reply {
+        ServerMsg::ViewDone { shown, .. } => {
+            let cache_store = client_cache_dir();
+            let view_host = match request.mode {
+                ViewMode::Default => host(remote, &cache_store),
+                ViewMode::Inline => None,
+            };
+            if let Some(view_host) = view_host {
+                match write_view_cache(shown.as_str(), &text)
+                    .map_err(|error| error.to_string())
+                    .and_then(|cached| view::open(&view_host, &cached))
+                {
+                    Ok(place) => {
+                        println!("opened {} in {place}", shown.as_str());
+                        return Ok(Flow::Continue);
+                    }
+                    Err(error) => println!("{}", view_split_notice(&error)),
+                }
+            }
+            let diagrams = client_diagrams_dir();
+            paint(remote, Role::Agent, Some(diagrams.as_path()), |display| {
+                print!("{}", view::render(display, &text));
+            });
+        }
+        ServerMsg::Error { message } => println!("{message}"),
+        _ => println!("ralph serve did not answer the view request"),
+    }
+    Ok(Flow::Continue)
+}
+
 pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn Error>> {
     match route {
         Route::Help(topic) => {
             let meta = lock(&remote.stream).meta.clone();
             print!("{}", help_text(topic.as_ref(), meta.as_ref()));
-            return Ok(Flow::Continue);
+            Ok(Flow::Continue)
         }
-        Route::Rerender(n) => return run_rerender(remote, n),
-        _ => {}
+        Route::Rerender(n) => run_rerender(remote, n),
+        Route::View(args) => run_view(remote, args),
+        Route::Diff(DiffArgs::Target(target)) => run_diff(remote, target),
+        Route::Diff(DiffArgs::Usage(usage)) => {
+            println!("{usage}");
+            Ok(Flow::Continue)
+        }
+        Route::Diff(DiffArgs::UnclosedQuote) => {
+            println!("{UNCLOSED_DIFF_QUOTE}");
+            Ok(Flow::Continue)
+        }
+        _ => Ok(Flow::Continue),
     }
-    let Some(store) = served_store(remote)? else {
-        return Ok(Flow::Exit);
-    };
-    let changes = &remote.config.changes;
-    let store = store.as_path();
-    let diagrams = client_diagrams_dir();
-    match route {
-        Route::View(args) => paint(remote, Role::Agent, Some(diagrams.as_path()), |display| {
-            view::run(&args, display, host(remote, store).as_ref());
-        }),
-        Route::Diff(DiffArgs::Target(target)) => diff::run(&DiffContext { changes, store }, target),
-        Route::Diff(DiffArgs::Usage(usage)) => println!("{usage}"),
-        Route::Diff(DiffArgs::UnclosedQuote) => println!("{UNCLOSED_DIFF_QUOTE}"),
-        _ => {}
-    }
-    Ok(Flow::Continue)
 }
