@@ -161,7 +161,21 @@ impl OpenSession {
         } else {
             Phase::Turn
         };
-        let mut frame = status_frame(&self.session.status(), self.session.turns(), phase);
+        let mut status = self.session.status();
+        let now = chrono::Utc::now();
+        status.watches = ralph_core::chat_status::watch_states(
+            &ralph_server::watch_store::WatchStore::new(
+                self.store.join(ralph_core::watch_store::WATCHES_DIR),
+            )
+            .load_all(),
+            now,
+        );
+        status.schedule = ralph_core::chat_status::schedule_states(
+            &ralph_server::schedule_store::scheduled_tasks(&self.store),
+            now,
+            *chrono::Local::now().offset(),
+        );
+        let mut frame = status_frame(&status, self.session.turns(), phase);
         if let ServerMsg::Status { bar: Some(bar), .. } = &mut frame {
             bar.label = BarLabel {
                 resolved: locked(&self.session.turn.identity)
