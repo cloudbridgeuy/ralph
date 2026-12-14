@@ -454,13 +454,13 @@ pub fn run(
     let printer = ExternalPrinter::new(PROMPT_ROWS);
     let prompt_sink = printer.sender();
     let resize_sink = printer.sender();
-    let completer = ChatCompleter {
-        status: Box::new({
+    let completer = ChatCompleter::local(
+        Box::new({
             let monitor = Arc::clone(&monitor);
             move || monitor.status()
         }),
-        store: Some(store_dir.clone()),
-    };
+        Some(store_dir.clone()),
+    );
     let mut editor = build_editor(
         history(&store_dir)?,
         local_edit_mode(edit_mode),

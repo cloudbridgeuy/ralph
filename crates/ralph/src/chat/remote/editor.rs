@@ -1,14 +1,14 @@
 use super::bar::RemoteBar;
 use super::display::Redraw;
 use super::early::EarlyKeys;
+use super::history::RemoteHistory;
 use super::hold::fill_prompt;
-use super::idle::{self, lock};
+use super::idle::{self, lock, Wire};
 use super::local::{colored, served_store};
 use super::prompt::ConnectPrompt;
 use super::RemoteSession;
 use crate::chat::editor::{
-    build_editor, connect_edit_mode, edit_draft_with_reply, history, ChatCompleter, OPEN_EDITOR,
-    STASH_DRAFT,
+    build_editor, connect_edit_mode, edit_draft_with_reply, ChatCompleter, OPEN_EDITOR, STASH_DRAFT,
 };
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::draft_with_typed;
@@ -25,25 +25,20 @@ use crate::warn::print_above_prompt;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_help::Command;
 use ralph_core::chat_recap::render_recap;
-use ralph_core::chat_status::{schedule_states, watch_states, worker_states, Status};
-use ralph_core::chat_thread::ThreadRef;
-use ralph_core::watch_store::WATCHES_DIR;
+use ralph_core::chat_status::Status;
+use ralph_core::chat_thread::{resolve, Accepts, ThreadRef};
 use ralph_core::worker::ATTACHMENTS_DIR;
-use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg};
+use ralph_server::chat::serve_proto::{ClientMsg, HistoryOp, ServerMsg};
 use ralph_server::chat::suggestion::SuggestionCell;
-use ralph_server::schedule_store::scheduled_tasks;
 use ralph_server::warn::{notice, warn, warn_if_err, warn_once};
-use ralph_server::watch_store::WatchStore;
-use ralph_server::workers::running_workers;
-use reedline::{EditCommand, ExternalPrinter, FileBackedHistory, Reedline, Signal};
-use std::collections::{HashMap, HashSet};
+use reedline::{EditCommand, ExternalPrinter, FileBackedHistory, History, Reedline, Signal};
 use std::error::Error;
 use std::io;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::SyncSender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 pub(in crate::chat) struct PromptSetup {
@@ -60,33 +55,56 @@ pub(super) struct PromptEditor<'a> {
     early: EarlyKeys,
     above: SyncSender<String>,
     thread: Option<ThreadRef>,
-    store: Option<PathBuf>,
     saves_history: bool,
     submitted: bool,
     redraw: Option<Redraw>,
 }
 
-fn completion_status(store: &Path) -> Status {
-    let now = chrono::Utc::now();
-    Status {
-        workers: worker_states(
-            &running_workers(store),
-            &HashMap::new(),
-            &HashSet::new(),
-            None,
-            &HashSet::new(),
-        ),
-        watches: watch_states(&WatchStore::new(store.join(WATCHES_DIR)).load_all(), now),
-        schedule: schedule_states(&scheduled_tasks(store), now, *chrono::Local::now().offset()),
-        ..Status::default()
+pub(super) fn remote_completer(
+    wire: Arc<Mutex<Wire>>,
+    socket: PathBuf,
+    thread: Option<ThreadRef>,
+) -> ChatCompleter {
+    ChatCompleter {
+        status: Box::new(move || {
+            lock(&wire)
+                .bar()
+                .cloned()
+                .map(Status::from)
+                .unwrap_or_default()
+        }),
+        threads: Box::new(move || {
+            let rows = match RemoteSession::side(&socket, &ClientMsg::Threads) {
+                Ok(ServerMsg::Threads { rows }) => rows,
+                _ => Vec::new(),
+            };
+            let current = thread
+                .as_ref()
+                .and_then(|typed| resolve(typed, &rows, Accepts::OPEN).ok());
+            (current, rows)
+        }),
     }
 }
 
-fn completer(store: Option<PathBuf>) -> ChatCompleter {
-    let facts = store.clone();
-    ChatCompleter {
-        status: Box::new(move || facts.as_deref().map(completion_status).unwrap_or_default()),
-        store,
+fn load_remote_history(
+    remote: &RemoteSession,
+    thread: Option<ThreadRef>,
+) -> Result<RemoteHistory, Box<dyn Error>> {
+    let request = ClientMsg::History {
+        thread: thread.clone(),
+        op: HistoryOp::Load,
+    };
+    let Some(reply) = remote.ask(&request)? else {
+        return Err("the client is stopping".into());
+    };
+    match reply {
+        ServerMsg::History { lines } => Ok(RemoteHistory::for_socket(
+            remote.socket.clone(),
+            thread,
+            lines,
+        )),
+        ServerMsg::Error { message } => Err(message.into()),
+        _ => Err("ralph serve did not answer the history request".into()),
     }
 }
 
@@ -153,7 +171,7 @@ impl<'a> PromptEditor<'a> {
             FileBackedHistory::default(),
             connect_edit_mode(mode),
             highlighter,
-            completer(None),
+            remote_completer(Arc::clone(&remote.stream), remote.socket.clone(), None),
         )
         .with_submit_highlighter(Box::new(sent))
         .with_wrap_width(
@@ -188,7 +206,6 @@ impl<'a> PromptEditor<'a> {
             early,
             above,
             thread: None,
-            store: None,
             saves_history: false,
             submitted: false,
             redraw: None,
@@ -198,9 +215,8 @@ impl<'a> PromptEditor<'a> {
     }
 
     fn open_store(&mut self) {
+        let _ = self.line.sync_history();
         self.thread = self.remote.attached.borrow().clone();
-        let store = store_dir(self.remote);
-        self.store = store.as_ref().ok().cloned();
         let color = colored(self.remote.stdout_is_tty);
         self.redraw = Some(self.remote.shown.redraw(
             self.remote.socket.clone(),
@@ -208,17 +224,23 @@ impl<'a> PromptEditor<'a> {
             color,
             self.above.clone(),
         ));
-        let opened = store.and_then(|store| history(&store));
+        let opened = load_remote_history(self.remote, self.thread.clone());
         self.saves_history = opened.is_ok();
-        let saved = opened.unwrap_or_else(|error| {
-            let text = format!("Using a prompt without saved history: {error}");
-            warn_once("connect-history", text);
-            FileBackedHistory::default()
-        });
+        let saved: Box<dyn History> = match opened {
+            Ok(history) => Box::new(history),
+            Err(error) => {
+                let text = format!("Using a prompt without saved history: {error}");
+                warn_once("connect-history", text);
+                Box::new(FileBackedHistory::default())
+            }
+        };
+        let completer = remote_completer(
+            Arc::clone(&self.remote.stream),
+            self.remote.socket.clone(),
+            self.thread.clone(),
+        );
         let line = std::mem::replace(&mut self.line, Reedline::create());
-        self.line = line
-            .with_history(Box::new(saved))
-            .with_completer(Box::new(completer(self.store.clone())));
+        self.line = line.with_history(saved).with_completer(Box::new(completer));
     }
 
     pub(super) fn read(&mut self) -> io::Result<Signal> {
@@ -288,9 +310,9 @@ impl<'a> PromptEditor<'a> {
                 self.remote.stash.push(&mut self.line);
                 None
             }
-            PASTE_IMAGE => match &self.store {
-                Some(store) => paste_image(&mut self.line, &store.join(ATTACHMENTS_DIR)),
-                None => Some("This key needs the store of ralph serve.".to_string()),
+            PASTE_IMAGE => match store_dir(self.remote) {
+                Ok(store) => paste_image(&mut self.line, &store.join(ATTACHMENTS_DIR)),
+                Err(_) => Some("This key needs the store of ralph serve.".to_string()),
             },
             _ => None,
         };
@@ -302,5 +324,21 @@ impl<'a> PromptEditor<'a> {
         if let Some(saved) = self.remote.stash.save(self.line.history_mut()) {
             notice(saved);
         }
+        warn_if_err(self.line.sync_history(), "Failed to save chat history");
+    }
+
+    #[cfg(test)]
+    pub(super) fn saves_history(&self) -> bool {
+        self.saves_history
+    }
+
+    #[cfg(test)]
+    pub(super) fn trigger_key(&mut self, command: &str) {
+        self.run_key(command);
+    }
+
+    #[cfg(test)]
+    pub(super) fn buffer_mut(&mut self) -> &mut Reedline {
+        &mut self.line
     }
 }

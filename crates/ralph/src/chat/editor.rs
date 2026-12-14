@@ -13,6 +13,8 @@ use ralph_core::chat_spec::{
     spec_completions, thread_completion_names, CompletionFacts, SpecCompletion,
 };
 use ralph_core::chat_status::Status;
+use ralph_core::chat_thread::ThreadId;
+use ralph_core::chat_thread_id::ThreadRow;
 use ralph_core::chat_view::{view_path_completion, view_path_query, DirEntry};
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::suggestion::SuggestionCell;
@@ -40,9 +42,29 @@ const EDITOR_FILE: &str = "editor.md";
 const HISTORY_CAPACITY: usize = 1000;
 const COMPLETION_MENU: &str = "completion_menu";
 
+pub(super) type ThreadSource = Box<dyn Fn() -> (Option<ThreadId>, Vec<ThreadRow>) + Send>;
+
 pub(super) struct ChatCompleter {
     pub(super) status: Box<dyn Fn() -> Status + Send>,
-    pub(super) store: Option<PathBuf>,
+    pub(super) threads: ThreadSource,
+}
+
+impl ChatCompleter {
+    pub(super) fn local(status: Box<dyn Fn() -> Status + Send>, store: Option<PathBuf>) -> Self {
+        Self {
+            status,
+            threads: Box::new(move || {
+                let (main, current) = match store.as_deref().and_then(fork_of) {
+                    Some((main, name)) => (Some(main), Some(name)),
+                    None => (store.clone(), None),
+                };
+                let rows = main
+                    .map(|main| ralph_server::chat::thread::rows(&main))
+                    .unwrap_or_default();
+                (current, rows)
+            }),
+        }
+    }
 }
 
 impl Completer for ChatCompleter {
@@ -80,13 +102,11 @@ impl ChatCompleter {
         pos: usize,
         status: &Status,
     ) -> Option<SpecCompletion> {
-        let (main, current) = match self.store.as_deref().and_then(fork_of) {
-            Some((main, name)) => (Some(main), Some(name)),
-            None => (self.store.clone(), None),
-        };
-        let rows = main
-            .map(|main| ralph_server::chat::thread::rows(&main))
-            .unwrap_or_default();
+        let before = line.get(..pos)?.trim_start();
+        if !before.starts_with('/') {
+            return None;
+        }
+        let (current, rows) = (self.threads)();
         let threads = thread_completion_names(&rows, current.as_ref());
         let facts = CompletionFacts {
             current: current.as_ref(),

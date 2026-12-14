@@ -943,6 +943,7 @@ mod display;
 mod early;
 mod editor;
 mod handle;
+mod history;
 mod hold;
 mod idle;
 mod inbox;
