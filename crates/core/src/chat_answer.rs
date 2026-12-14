@@ -11,7 +11,7 @@ pub struct AnswerArgs {
     pub option: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AnswerTarget {
     Chat,
     Worker(WorkerId),
