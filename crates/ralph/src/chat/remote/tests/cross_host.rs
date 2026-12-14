@@ -110,3 +110,128 @@ fn remote_help_works_when_store_path_is_absent_on_client() {
         "expected /help to send zero Store frames, sent: {sent:?}"
     );
 }
+
+#[test]
+fn cross_host_recap_reads_server_log_and_repo_unpushed() {
+    let data = ralph_core::chat_recap::RecapData {
+        last_at: (chrono::Utc::now() - chrono::Duration::minutes(12)).to_rfc3339(),
+        asked: Some("deploy fix".to_string()),
+        next: Some("Check logs.".to_string()),
+        workers: 1,
+        unpushed: 2,
+    };
+    let (session, mut server) = pair_session(Duration::from_secs(2));
+    server
+        .write_all(
+            encode_frame(
+                1,
+                &ralph_server::chat::serve_proto::ServerMsg::Recap { data: Some(data) },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    server.shutdown(Shutdown::Write).unwrap();
+    let mut rendered = Vec::new();
+    let result = super::super::editor::recap_to(&session, &mut rendered);
+    drop(session);
+    let mut sent = String::new();
+    server.read_to_string(&mut sent).unwrap();
+    let frames: Vec<ClientMsg> = sent
+        .lines()
+        .map(|line| decode_frame::<ClientMsg>(line).unwrap().body)
+        .collect();
+    assert!(result.is_ok(), "recap failed: {result:?}");
+    assert_eq!(frames, vec![ClientMsg::Recap { thread: None }]);
+    let text = String::from_utf8(rendered).unwrap();
+    assert!(text.contains("deploy fix"), "{text:?}");
+    assert!(text.contains("2 unpushed"), "{text:?}");
+}
+
+#[test]
+fn cross_host_rerender_and_resize_reprint_without_local_store() {
+    let reprint = ralph_core::chat_rerender::Reprint {
+        header: "reply #1".to_string(),
+        markdown: "Hello **world**".to_string(),
+    };
+    let (session, mut server) = pair_session(Duration::from_secs(2));
+    server
+        .write_all(
+            encode_frame(
+                1,
+                &ralph_server::chat::serve_proto::ServerMsg::Reprint { reprint },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    server.shutdown(Shutdown::Write).unwrap();
+    let flow = handle(&session, "/rerender 1");
+    drop(session);
+    let mut sent = String::new();
+    server.read_to_string(&mut sent).unwrap();
+    let frames: Vec<ClientMsg> = sent
+        .lines()
+        .map(|line| decode_frame::<ClientMsg>(line).unwrap().body)
+        .collect();
+    assert!(flow.is_ok(), "rerender failed: {flow:?}");
+    assert_eq!(
+        frames,
+        vec![ClientMsg::Reprint {
+            thread: None,
+            nth: std::num::NonZeroUsize::MIN,
+        }]
+    );
+
+    let state = crate::chat::resize::Resize::default();
+    state.reprinted(80);
+    let (sink, printer) = std::sync::mpsc::sync_channel(16);
+    let idle = std::sync::atomic::AtomicBool::new(true);
+    let resized = std::sync::atomic::AtomicBool::new(false);
+    let done = std::sync::atomic::AtomicBool::new(false);
+    super::super::local::paint_reply(false, false, |display| {
+        crate::chat::resize::RemoteWatch {
+            resized: &resized,
+            done: &done,
+            at_prompt: &idle,
+            state: &state,
+            display,
+            sink,
+            fetch: || Some("Remote reply.".to_string()),
+        }
+        .settle(48);
+    });
+    let printed = printer.try_recv().unwrap();
+    assert!(printed.contains("48 cols"), "{printed:?}");
+    assert!(printed.contains("Remote reply."), "{printed:?}");
+}
+
+#[test]
+fn cross_host_ctrl_g_edits_local_temp_file_with_server_prefill() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut line = reedline::Reedline::create();
+    let script = vec![
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        "printf 'Edited remote draft\\n' >> \"$1\"".to_string(),
+        "sh".to_string(),
+    ];
+    crate::chat::editor::edit_draft_with_reply(&mut line, "Last server reply", &script).unwrap();
+    assert_eq!(line.current_buffer_contents(), "Edited remote draft");
+
+    let mode_check = vec![
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        "stat -f '%Lp' \"$1\" 2>/dev/null || stat -c '%a' \"$1\"".to_string(),
+        "sh".to_string(),
+    ];
+    let edited = crate::chat::editor::edit_temp_file(&mode_check, ".md", "seed").unwrap();
+    assert_eq!(edited, "seed");
+    let mut temp = tempfile::Builder::new().suffix(".md").tempfile().unwrap();
+    std::io::Write::write_all(&mut temp, b"seed").unwrap();
+    let mode = temp.as_file().metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    let mut queued = reedline::Reedline::create();
+    crate::chat::editor::edit_queue_draft_temp(&mut queued, &script).unwrap();
+    assert_eq!(queued.current_buffer_contents(), "Edited remote draft");
+}
