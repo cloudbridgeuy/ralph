@@ -429,3 +429,253 @@ fn cross_host_tab_completion_lists_server_workers_and_threads() {
         "expected remote thread completion without local store, got: {thread_hits:?}"
     );
 }
+
+#[test]
+fn cross_host_diff_runs_on_server_repo_and_snapshots() {
+    use ralph_core::diff_command::DiffTarget;
+    use ralph_core::serve_remote::BlobChunk;
+    use ralph_server::chat::serve_proto::ServerMsg;
+
+    // 1. Server-side git diff in open.cwd + --output/--ext-diff guard.
+    let repo = tempfile::tempdir().unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    std::fs::write(repo.path().join("a.txt"), "one\n").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-q", "-m", "init"]);
+    std::fs::write(repo.path().join("a.txt"), "one\ntwo\n").unwrap();
+
+    let mut chunks = Vec::new();
+    let reply = crate::serve::diff::diff_in(
+        store.path(),
+        repo.path(),
+        DiffTarget::Now(Vec::new()),
+        |chunk| {
+            chunks.push(chunk);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(matches!(reply, ServerMsg::DiffDone { empty: false, .. }));
+    let diff_text = ralph_core::serve_remote::reassemble_utf8(&chunks).unwrap();
+    assert!(diff_text.contains("+two"), "{diff_text:?}");
+
+    for forbidden in ["--output=/tmp/x", "--output", "--ext-diff"] {
+        let refused = crate::serve::diff::diff_in(
+            store.path(),
+            repo.path(),
+            DiffTarget::Now(vec![forbidden.to_string()]),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(
+            matches!(refused, ServerMsg::Error { .. }),
+            "expected refusal for {forbidden}"
+        );
+    }
+
+    // 2. Client /diff sends ClientMsg::Diff and streams BlobChunk + DiffDone.
+    let (session, mut server) = pair_session(Duration::from_secs(2));
+    server
+        .write_all(
+            encode_frame(
+                1,
+                &ServerMsg::BlobChunk(BlobChunk::Utf8("diff --git a/a.txt b/a.txt\n+two\n".into())),
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    server
+        .write_all(
+            encode_frame(
+                1,
+                &ServerMsg::DiffDone {
+                    note: None,
+                    empty: false,
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    server.shutdown(Shutdown::Write).unwrap();
+    let flow = handle(&session, "/diff now");
+    drop(session);
+    let mut sent = String::new();
+    server.read_to_string(&mut sent).unwrap();
+    let frames: Vec<ClientMsg> = sent
+        .lines()
+        .map(|line| decode_frame::<ClientMsg>(line).unwrap().body)
+        .collect();
+    assert!(flow.is_ok(), "diff failed: {flow:?}");
+    assert_eq!(
+        frames,
+        vec![ClientMsg::Diff {
+            thread: None,
+            target: DiffTarget::Now(Vec::new()),
+        }]
+    );
+}
+
+#[test]
+fn cross_host_view_fetches_server_markdown_over_socket() {
+    use ralph_core::chat_view::ViewPath;
+    use ralph_core::serve_remote::{BlobChunk, RemotePath};
+    use ralph_server::chat::serve_proto::ServerMsg;
+
+    let server_cwd = tempfile::tempdir().unwrap();
+    std::fs::write(server_cwd.path().join("README.md"), "# Remote doc\n").unwrap();
+    let mut chunks = Vec::new();
+    let done = crate::serve::files::view_in(
+        server_cwd.path(),
+        &ViewPath::parse("README.md").unwrap(),
+        |chunk| {
+            chunks.push(chunk);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(matches!(done, ServerMsg::ViewDone { .. }));
+    let text = ralph_core::serve_remote::reassemble_utf8(&chunks).unwrap();
+    assert_eq!(text, "# Remote doc\n");
+
+    let (session, mut server) = pair_session(Duration::from_secs(2));
+    server
+        .write_all(
+            encode_frame(
+                1,
+                &ServerMsg::BlobChunk(BlobChunk::Utf8("# Remote\n".into())),
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    server
+        .write_all(
+            encode_frame(
+                1,
+                &ServerMsg::ViewDone {
+                    shown: RemotePath::parse("/remote/README.md").unwrap(),
+                    base_dir: RemotePath::parse("/remote").unwrap(),
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    server.shutdown(Shutdown::Write).unwrap();
+    let flow = handle(&session, "/view --inline README.md");
+    drop(session);
+    let mut sent = String::new();
+    server.read_to_string(&mut sent).unwrap();
+    let frames: Vec<ClientMsg> = sent
+        .lines()
+        .map(|line| decode_frame::<ClientMsg>(line).unwrap().body)
+        .collect();
+    assert!(flow.is_ok(), "view failed: {flow:?}");
+    assert_eq!(
+        frames,
+        vec![ClientMsg::View {
+            thread: None,
+            path: ViewPath::parse("README.md").unwrap(),
+        }]
+    );
+}
+
+#[test]
+fn cross_host_send_it_edit_round_trips_plan_content() {
+    use ralph_server::chat::serve_proto::{AskKind, AskReply, EditOutcome, ServerMsg};
+
+    let (mut session, mut server) = pair_session(Duration::from_secs(2));
+    session.editor = vec![
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        "test -f \"$1\" && printf 'edited = true\\n' >> \"$1\"".to_string(),
+        "sh".to_string(),
+    ];
+    server
+        .write_all(
+            encode_frame(
+                1,
+                &ServerMsg::Ask {
+                    ask: AskKind::Edit {
+                        name: "run.toml".to_string(),
+                        content: "name = \"plan\"\n".to_string(),
+                    },
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    server
+        .write_all(encode_frame(1, &ServerMsg::TurnDone).as_bytes())
+        .unwrap();
+    server.shutdown(Shutdown::Write).unwrap();
+    let cancel = ralph_core::cancel::CancelToken::default();
+    let _ = session.exchange_frames(&ClientMsg::Status { thread: None }, &cancel);
+    drop(session);
+    let mut sent = String::new();
+    server.read_to_string(&mut sent).unwrap();
+    let frames: Vec<ClientMsg> = sent
+        .lines()
+        .map(|line| decode_frame::<ClientMsg>(line).unwrap().body)
+        .collect();
+    assert!(
+        frames.iter().any(|msg| matches!(
+            msg,
+            ClientMsg::Reply {
+                answer: AskReply::Edited(EditOutcome::Saved { content })
+            } if content == "name = \"plan\"\nedited = true\n"
+        )),
+        "expected /send-it edit to round-trip edited content; sent: {frames:?}"
+    );
+}
+
+#[test]
+fn an_edit_question_and_its_reply_survive_the_wire() {
+    use ralph_server::chat::serve_proto::{AskKind, AskReply, EditOutcome, ServerMsg};
+
+    let ask = ServerMsg::Ask {
+        ask: AskKind::Edit {
+            name: "run.toml".into(),
+            content: "name = \"plan\"\n".into(),
+        },
+    };
+    assert_eq!(
+        super::super::on_frame(ask),
+        super::super::Step::Edit {
+            name: "run.toml".into(),
+            content: "name = \"plan\"\n".into(),
+        }
+    );
+    for edited in [
+        EditOutcome::Saved {
+            content: "updated".into(),
+        },
+        EditOutcome::Unchanged,
+        EditOutcome::Failed {
+            reason: "editor exited".into(),
+        },
+    ] {
+        let line = encode_frame(
+            3,
+            &ClientMsg::Reply {
+                answer: AskReply::Edited(edited.clone()),
+            },
+        );
+        let decoded = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
+        assert_eq!(
+            decoded.body,
+            ClientMsg::Reply {
+                answer: AskReply::Edited(edited)
+            }
+        );
+    }
+}
