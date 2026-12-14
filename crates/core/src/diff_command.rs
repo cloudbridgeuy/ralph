@@ -2,6 +2,7 @@
 
 use crate::changes::{ScopeQuery, TurnWindow};
 use crate::chat_spec::Keyword;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffPager {
@@ -12,13 +13,50 @@ pub enum DiffPager {
 
 /// What `/diff` shows: the working tree (`now`) or a snapshot range, plus
 /// the typed git diff args.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DiffTarget {
     Now(Vec<String>),
     Range {
         scope: ScopeQuery,
         extra: Vec<String>,
     },
+}
+
+impl DiffTarget {
+    pub fn extra_args(&self) -> &[String] {
+        match self {
+            Self::Now(extra) | Self::Range { extra, .. } => extra,
+        }
+    }
+}
+
+/// Reject git diff arguments that can write arbitrary server files or run
+/// external diff helpers when executed on `ralph serve`.
+pub fn validate_remote_diff_args(args: &[String]) -> Result<(), String> {
+    for arg in args {
+        if arg == "--output" || arg.starts_with("--output=") {
+            return Err("/diff: --output is not allowed over --connect".to_string());
+        }
+        if arg == "--ext-diff" {
+            return Err("/diff: --ext-diff is not allowed over --connect".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Non-paged, no-ext-diff `git diff` argv for server-side execution.
+pub fn remote_diff_command(revs: &[String], diff_args: &[String], extra: &[String]) -> Vec<String> {
+    let mut command = Vec::with_capacity(5 + revs.len() + diff_args.len() + extra.len());
+    command.extend(
+        ["git", "--no-pager", "diff", "--no-ext-diff"]
+            .into_iter()
+            .map(str::to_string),
+    );
+    command.extend(revs.iter().cloned());
+    command.extend(diff_args.iter().cloned());
+    command.extend(extra.iter().cloned());
+    command
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

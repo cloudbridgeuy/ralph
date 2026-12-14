@@ -1,6 +1,7 @@
 use crate::snapshot::{
     chat_ref, parse_turns, parse_worker_turns, worker_ref, worker_ref_prefix, Edge, CHAT_REF_PREFIX,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -21,13 +22,15 @@ pub enum ChangeScope {
     ChatSince(usize),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "n", rename_all = "snake_case")]
 pub enum TurnWindow {
     Last(usize),
     Ago(usize),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ScopeQuery {
     Chat(TurnWindow),
     Worker {
