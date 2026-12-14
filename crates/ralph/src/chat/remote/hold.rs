@@ -112,9 +112,19 @@ impl RemoteSession {
                         self.write(&ClientMsg::Reply { answer })?;
                     }
                 }
-                Step::Edit(path) => {
+                Step::Edit { name, content } => {
                     progress.finish();
-                    let ask = || open_in_editor(&self.editor, &path).map_err(|e| e.to_string());
+                    let suffix = Path::new(&name)
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .map_or_else(|| ".toml".to_string(), |ext| format!(".{ext}"));
+                    let ask = || match edit_temp_file(&self.editor, &suffix, &content) {
+                        Ok(edited) if edited == content => EditOutcome::Unchanged,
+                        Ok(edited) => EditOutcome::Saved { content: edited },
+                        Err(error) => EditOutcome::Failed {
+                            reason: error.to_string(),
+                        },
+                    };
                     let edited = self.asking((request, cancel), &mut sent, ask);
                     if let Some(edited) = edited.filter(|_| !signal::is_terminated()) {
                         self.write(&ClientMsg::Reply {

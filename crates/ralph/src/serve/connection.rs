@@ -4,6 +4,8 @@ use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::command::{command, Caller};
+use super::diff::run_diff;
+use super::files::run_view;
 use super::held::{held_asks, held_reach, reply_then, reshow};
 use super::hold::hold;
 use super::inbox::read_inbox;
@@ -24,6 +26,8 @@ use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, Accepts, AutoMode, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::chat_thread_table::ThreadLive;
+use ralph_core::chat_view::ViewPath;
+use ralph_core::diff_command::DiffTarget;
 use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::serve_remote::{version_mismatch_server, FrameError, RemotePath};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
@@ -118,6 +122,14 @@ pub(super) enum Action {
         op: HistoryOp,
     },
     Threads,
+    Diff {
+        thread: Option<ThreadRef>,
+        target: DiffTarget,
+    },
+    View {
+        thread: Option<ThreadRef>,
+        path: ViewPath,
+    },
     Shutdown,
     Ignore,
     Refuse(String),
@@ -344,6 +356,18 @@ fn converse(
                 }
             }
             Action::Threads => remote_ops::threads(host),
+            Action::Diff { thread, target } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => run_diff(host, &key, target, id, writer)?,
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
+            Action::View { thread, path } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => run_view(host, &key, &path, id, writer)?,
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
             Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
                 .and_then(|key| attach(host, &key, &req).map(|()| key))
             {
@@ -727,6 +751,8 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Reprint { .. }
             | Action::History { .. }
             | Action::Threads
+            | Action::Diff { .. }
+            | Action::View { .. }
     )
 }
 
@@ -879,6 +905,8 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Reprint { thread, nth }) => Action::Reprint { thread, nth },
         Ok(ClientMsg::History { thread, op }) => Action::History { thread, op },
         Ok(ClientMsg::Threads) => Action::Threads,
+        Ok(ClientMsg::Diff { thread, target }) => Action::Diff { thread, target },
+        Ok(ClientMsg::View { thread, path }) => Action::View { thread, path },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }

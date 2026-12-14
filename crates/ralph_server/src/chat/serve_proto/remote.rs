@@ -24,3 +24,11 @@ pub enum HistoryOp {
     Load,
     Append { lines: Vec<String> },
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum EditOutcome {
+    Saved { content: String },
+    Unchanged,
+    Failed { reason: String },
+}

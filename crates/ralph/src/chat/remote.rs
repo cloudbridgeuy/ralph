@@ -1,5 +1,5 @@
 use crate::chat::cell::ShellState;
-use crate::chat::editor::open_in_editor;
+use crate::chat::editor::edit_temp_file;
 use crate::chat::mute::Alerts;
 use crate::chat::schedule::Keyboard;
 use crate::chat::stash::DraftStash;
@@ -30,8 +30,8 @@ use ralph_server::backoff::wait_unless;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::serve_proto::{
-    encode_frame, AskKind, AskReply, ClientMsg, ServerMsg, ThreadCmd, WireReport, WireScreen,
-    VERSION,
+    encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, WireReport,
+    WireScreen, VERSION,
 };
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::AppConfig;
@@ -66,7 +66,7 @@ enum Step {
     Report(Report),
     ChatAsk(BlockedContent),
     Question(String),
-    Edit(PathBuf),
+    Edit { name: String, content: String },
     Ignored,
 }
 
@@ -85,8 +85,8 @@ fn on_frame(msg: ServerMsg) -> Step {
             ask: AskKind::Line { prompt },
         } => Step::Question(prompt),
         ServerMsg::Ask {
-            ask: AskKind::Edit { path },
-        } => Step::Edit(path),
+            ask: AskKind::Edit { name, content },
+        } => Step::Edit { name, content },
         ServerMsg::Screen(screen) => Step::Screen(screen),
         ServerMsg::Prefill { line } => Step::Prefill(line),
         ServerMsg::Hold { line } => Step::Hold(line),
@@ -567,7 +567,10 @@ impl RemoteSession {
         self.read_reply(stop)
     }
 
-    fn read_reply(&self, stop: impl Fn() -> bool) -> Result<Option<ServerMsg>, Box<dyn Error>> {
+    pub(super) fn read_reply(
+        &self,
+        stop: impl Fn() -> bool,
+    ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
         loop {
             let Some(msg) = self.read_frame_with(None, &stop)? else {
                 return Ok(None);

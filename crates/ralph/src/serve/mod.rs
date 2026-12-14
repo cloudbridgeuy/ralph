@@ -5,6 +5,8 @@ mod clients;
 mod close;
 mod command;
 mod connection;
+pub(crate) mod diff;
+pub(crate) mod files;
 mod held;
 mod hold;
 mod inbox;

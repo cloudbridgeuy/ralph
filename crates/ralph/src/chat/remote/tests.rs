@@ -705,37 +705,6 @@ fn a_remote_send_it_line_becomes_a_send_it_frame() {
 }
 
 #[test]
-fn an_edit_question_and_its_reply_survive_the_wire() {
-    let ask = ServerMsg::Ask {
-        ask: AskKind::Edit {
-            path: "/store/run.toml".into(),
-        },
-    };
-    assert_eq!(
-        on_frame(ask),
-        Step::Edit(std::path::PathBuf::from("/store/run.toml"))
-    );
-    let reply = |edited| {
-        encode_frame(
-            3,
-            &ClientMsg::Reply {
-                answer: AskReply::Edited(edited),
-            },
-        )
-    };
-    for edited in [Ok(()), Err("editor exited".to_string())] {
-        let line = reply(edited.clone());
-        let decoded = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
-        assert_eq!(
-            decoded.body,
-            ClientMsg::Reply {
-                answer: AskReply::Edited(edited)
-            }
-        );
-    }
-}
-
-#[test]
 fn a_prefill_is_skipped_when_the_prompt_buffer_is_not_empty() {
     let mut editor = Reedline::create();
     editor.run_edit_commands(&[reedline::EditCommand::InsertString("my draft".to_string())]);

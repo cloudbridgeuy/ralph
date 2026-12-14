@@ -12,9 +12,11 @@ use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::chat_thread_id::ThreadRow;
+use ralph_core::chat_view::ViewPath;
+use ralph_core::diff_command::DiffTarget;
 use ralph_core::program_status::{report_for, Phase, Report};
 use ralph_core::serve_close::{CloseId, Consent};
-use ralph_core::serve_remote::{version_mismatch_server, BlobChunk, FrameError};
+use ralph_core::serve_remote::{version_mismatch_server, BlobChunk, FrameError, RemotePath};
 use ralph_core::stream::blocks::{FindToolsFound, OutputBlock, SubagentResult, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
 use ralph_core::worker::{BlockedContent, Report as InboxReport, WorkerId};
@@ -30,7 +32,7 @@ mod remote;
 mod stage;
 
 pub use bar::{Bar, BarLabel};
-pub use remote::{HistoryOp, MuteOp, SessionMeta};
+pub use remote::{EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
 pub const VERSION: u32 = 13;
@@ -207,6 +209,14 @@ pub enum ClientMsg {
         op: HistoryOp,
     },
     Threads,
+    Diff {
+        thread: Option<ThreadRef>,
+        target: DiffTarget,
+    },
+    View {
+        thread: Option<ThreadRef>,
+        path: ViewPath,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,14 +249,14 @@ pub struct StandingAsk {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AskKind {
     Line { prompt: String },
-    Edit { path: PathBuf },
+    Edit { name: String, content: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskReply {
     Line(Option<String>),
-    Edited(Result<(), String>),
+    Edited(EditOutcome),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -396,6 +406,14 @@ pub enum ServerMsg {
     },
     Threads {
         rows: Vec<ThreadRow>,
+    },
+    DiffDone {
+        note: Option<String>,
+        empty: bool,
+    },
+    ViewDone {
+        shown: RemotePath,
+        base_dir: RemotePath,
     },
 }
 
