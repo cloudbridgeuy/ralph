@@ -28,7 +28,6 @@ fn render(text: &str, cols: u16, theme: &MarkdownTheme, terminal: bool, images: 
     let mut ctx = base.with_viewport(Viewport::fixed(cols, 24));
     ctx.images = images.then_some(ImageSettings {
         placement: Placement::Direct,
-        cell_px: None,
     });
     render_text_block(&ctx, &ParsedChunk::prose(text.to_string()), Some(theme))
 }

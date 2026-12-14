@@ -8,7 +8,8 @@ use ralph_core::file_link::path_line;
 use ralph_core::kitty::{
     cell_grid, clamp_placeholder_grid, encode_animation, encode_apc, encode_virtual,
     graphics_probe, graphics_query, graphics_reply, parse_image_markers, placeholder_rows,
-    strip_kitty_apc, GraphicsReply, Placement, Segment, TerminalSnapshot, GRAPHICS_QUERY_TIMEOUT,
+    strip_kitty_apc, GraphicsReply, Metrics, Placement, Segment, TerminalSnapshot,
+    GRAPHICS_QUERY_TIMEOUT,
 };
 
 use ralph_core::kitty_image::{prepare, prepare_animation};
@@ -34,7 +35,6 @@ fn next_image_id() -> u8 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageSettings {
     pub placement: Placement,
-    pub cell_px: Option<(u32, u32)>,
 }
 
 static IMAGES: OnceLock<Option<ImageSettings>> = OnceLock::new();
@@ -84,17 +84,7 @@ pub fn detect(color: bool) -> Option<ImageSettings> {
         tmux: std::env::var_os("TMUX").is_some(),
     };
     let placement = graphics_probe(&snapshot)?;
-    (query_graphics(placement)? == GraphicsReply::Supported).then(|| ImageSettings {
-        placement,
-        cell_px: crossterm::terminal::window_size()
-            .ok()
-            .and_then(|size| {
-                let width = u32::from(size.width).checked_div(u32::from(size.columns))?;
-                let height = u32::from(size.height).checked_div(u32::from(size.rows))?;
-                Some((width, height))
-            })
-            .filter(|(width, height)| *width > 0 && *height > 0),
-    })
+    (query_graphics(placement)? == GraphicsReply::Supported).then_some(ImageSettings { placement })
 }
 
 pub(crate) fn disk_image(path: &str) -> Option<ImageFile> {
@@ -113,6 +103,7 @@ fn fallback(alt: &str, path: &str) -> String {
 pub struct ImageBounds {
     pub cols: u32,
     pub rows: u32,
+    pub metrics: Option<Metrics>,
 }
 
 impl ImageBounds {
@@ -121,12 +112,33 @@ impl ImageBounds {
     }
 }
 
+fn metrics_from_sample(sample: Option<crossterm::terminal::WindowSize>) -> Option<Metrics> {
+    let sample = sample?;
+    Some(Metrics {
+        x: std::num::NonZeroU16::new(sample.width)?,
+        y: std::num::NonZeroU16::new(sample.height)?,
+        columns: std::num::NonZeroU16::new(sample.columns)?,
+        rows: std::num::NonZeroU16::new(sample.rows)?,
+    })
+}
+
 impl From<Viewport> for ImageBounds {
     fn from(viewport: Viewport) -> Self {
-        let (cols, rows) = viewport.termimad_size();
+        let sample = match viewport {
+            Viewport::Live => crossterm::terminal::window_size().ok(),
+            Viewport::Measured(_) => None,
+        };
+        let (cols, rows) = match (viewport, sample.as_ref()) {
+            (Viewport::Live, Some(size)) if size.columns > 0 && size.rows > 0 => {
+                (size.columns, size.rows)
+            }
+            (Viewport::Live, _) => Viewport::unmeasured().termimad_size(),
+            _ => viewport.termimad_size(),
+        };
         Self {
             cols: wrap_width(cols.into()).try_into().unwrap_or(u32::MAX),
             rows: u32::from(rows.max(1)),
+            metrics: metrics_from_sample(sample),
         }
     }
 }
@@ -163,32 +175,34 @@ pub fn draw_png(bytes: &[u8], images: ImageSettings, bounds: ImageBounds) -> Opt
     if let Some(frames) = prepare_animation(bytes) {
         let grid = cell_grid(
             frames[0].image.size,
-            images.cell_px,
+            bounds.metrics,
             bounds.cols,
             bounds.rows,
         );
-        let (cols, rows) = match images.placement {
+        let grid = match images.placement {
             Placement::Direct => grid,
-            Placement::Tmux => clamp_placeholder_grid(grid),
+            Placement::Tmux => {
+                let (cols, rows) = clamp_placeholder_grid((grid.cols, grid.rows));
+                ralph_core::kitty::Grid { cols, rows, ..grid }
+            }
         };
         let id = next_image_id();
-        let encoded = encode_animation(&frames, id, cols, rows, images.placement);
+        let encoded = encode_animation(&frames, id, grid, images.placement);
         let suffix = match images.placement {
-            Placement::Direct => "\n".repeat(rows as usize),
-            Placement::Tmux => placeholder_rows(id, cols, rows),
+            Placement::Direct => "\n".repeat(grid.rows as usize),
+            Placement::Tmux => placeholder_rows(id, grid.cols, grid.rows),
         };
         return Some(encoded + &suffix);
     }
     let image = prepare(bytes)?;
-    let grid = cell_grid(image.size, images.cell_px, bounds.cols, bounds.rows);
+    let grid = cell_grid(image.size, bounds.metrics, bounds.cols, bounds.rows);
     Some(match images.placement {
         Placement::Direct => {
-            let (cols, rows) = grid;
-            let newlines = (0..rows).map(|_| '\n').collect::<String>();
-            format!("{}{newlines}", encode_apc(&image, cols, rows))
+            let newlines = (0..grid.rows).map(|_| '\n').collect::<String>();
+            format!("{}{newlines}", encode_apc(&image, grid))
         }
         Placement::Tmux => {
-            let (cols, rows) = clamp_placeholder_grid(grid);
+            let (cols, rows) = clamp_placeholder_grid((grid.cols, grid.rows));
             let id = next_image_id();
             format!(
                 "{}{}",
@@ -256,9 +270,186 @@ mod tests {
 
     const SETTINGS: ImageSettings = ImageSettings {
         placement: Placement::Direct,
-        cell_px: None,
     };
-    const BOUNDS: ImageBounds = ImageBounds { cols: 80, rows: 50 };
+    const BOUNDS: ImageBounds = ImageBounds {
+        cols: 80,
+        rows: 50,
+        metrics: None,
+    };
+
+    fn sample(width: u16, height: u16, columns: u16, rows: u16) -> crossterm::terminal::WindowSize {
+        crossterm::terminal::WindowSize {
+            width,
+            height,
+            columns,
+            rows,
+        }
+    }
+
+    fn png_bytes(width: u32, height: u32) -> Vec<u8> {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&width.to_be_bytes());
+        png.extend_from_slice(&height.to_be_bytes());
+        png
+    }
+
+    fn measured_bounds(cols: u32, rows: u32) -> ImageBounds {
+        ImageBounds {
+            cols,
+            rows,
+            metrics: metrics_from_sample(Some(sample(1778, 2030, 127, 58))),
+        }
+    }
+
+    #[test]
+    fn direct_png_reserves_five_rows_before_the_path() {
+        let file = ImageFile {
+            path: "/probe.png".into(),
+            shown: "/probe.png".into(),
+            bytes: Some(png_bytes(842, 260)),
+        };
+        let out = draw_image(&file, SETTINGS, measured_bounds(37, 50)).unwrap();
+        let image = out
+            .strip_suffix(&path_line(std::path::Path::new("/probe.png")))
+            .unwrap();
+        let keys: Vec<_> = image.split(';').next().unwrap().split(',').collect();
+        assert!(keys.contains(&"c=37"));
+        assert!(keys.contains(&"C=1"));
+        assert_eq!(image.matches('\n').count(), 5);
+        assert!(image.ends_with("\x1b\\\n\n\n\n\n"));
+        assert!(!keys.iter().any(|key| key.starts_with("r=")));
+    }
+
+    #[test]
+    fn a_height_cap_never_forces_a_column() {
+        let out = draw_png(&png_bytes(1, 1_000_000), SETTINGS, measured_bounds(80, 50)).unwrap();
+        let keys: Vec<_> = out.split(';').next().unwrap().split(',').collect();
+        assert!(keys.contains(&"r=50"));
+        assert!(keys.contains(&"C=1"));
+        assert_eq!(out.matches('\n').count(), 50);
+        assert!(!keys.iter().any(|key| key.starts_with("c=")));
+    }
+
+    #[test]
+    fn direct_gif_sizes_only_its_root() {
+        let bytes = include_bytes!("../../tests/fixtures/guz1408-fox.gif");
+        for (bounds, present, absent) in [
+            (measured_bounds(37, 50), "c=37", "r="),
+            (measured_bounds(80, 2), "r=2", "c="),
+        ] {
+            let out = draw_png(bytes, SETTINGS, bounds).unwrap();
+            let controls: Vec<Vec<_>> = out
+                .split("\x1b_G")
+                .skip(1)
+                .map(|command| command.split(';').next().unwrap().split(',').collect())
+                .collect();
+            let root = controls.iter().find(|keys| keys.contains(&"a=T")).unwrap();
+            assert!(root.contains(&present));
+            assert!(root.contains(&"C=1"));
+            assert!(controls.iter().any(|keys| keys.contains(&"a=a")
+                && keys.contains(&"r=1")
+                && keys.contains(&"z=200")));
+            assert_eq!(
+                controls
+                    .iter()
+                    .filter(|keys| keys.contains(&"a=f") && keys.contains(&"z=200"))
+                    .count(),
+                5
+            );
+            assert!(!root.iter().any(|key| key.starts_with(absent)));
+        }
+    }
+
+    #[test]
+    fn measured_tmux_png_keeps_both_grid_dimensions() {
+        for bounds in [measured_bounds(37, 50), measured_bounds(80, 2)] {
+            let grid = cell_grid((842, 260), bounds.metrics, bounds.cols, bounds.rows);
+            let (cols, rows) = clamp_placeholder_grid((grid.cols, grid.rows));
+            let out = draw_png(
+                &png_bytes(842, 260),
+                ImageSettings {
+                    placement: Placement::Tmux,
+                },
+                bounds,
+            )
+            .unwrap();
+            assert!(out.contains(&format!("c={cols},r={rows}")));
+            assert_eq!(out.matches('\u{10EEEE}').count(), (cols * rows) as usize);
+            assert_eq!(out.matches('\n').count(), rows as usize);
+        }
+    }
+
+    #[test]
+    fn a_second_sample_replaces_startup_geometry() {
+        let first = ImageBounds {
+            cols: 37,
+            rows: 50,
+            metrics: metrics_from_sample(Some(sample(640, 384, 80, 24))),
+        };
+        let second = ImageBounds {
+            metrics: metrics_from_sample(Some(sample(1778, 2030, 127, 58))),
+            ..first
+        };
+        assert_eq!(
+            cell_grid((842, 260), first.metrics, first.cols, first.rows).rows,
+            6
+        );
+        assert_eq!(
+            cell_grid((842, 260), second.metrics, second.cols, second.rows).rows,
+            5
+        );
+    }
+
+    #[test]
+    fn a_padding_pixel_can_change_the_limiting_axis() {
+        use ralph_core::kitty::Axis;
+        let padded = cell_grid(
+            (1400, 350),
+            metrics_from_sample(Some(sample(1401, 350, 100, 10))),
+            100,
+            10,
+        );
+        let exact = cell_grid(
+            (1400, 350),
+            metrics_from_sample(Some(sample(1400, 350, 100, 10))),
+            100,
+            10,
+        );
+        assert_eq!((padded.rows, padded.axis), (10, Axis::Height));
+        assert_eq!((exact.cols, exact.axis), (100, Axis::Width));
+    }
+
+    #[test]
+    fn natural_width_uses_the_full_window_ratio() {
+        let metrics = metrics_from_sample(Some(sample(1401, 700, 100, 20)));
+        assert_eq!(cell_grid((1401, 350), metrics, 110, 20).cols, 100);
+    }
+
+    #[test]
+    fn only_failed_or_zero_samples_use_both_axes() {
+        use ralph_core::kitty::Axis;
+        for sample in [
+            None,
+            Some(sample(0, 350, 100, 10)),
+            Some(sample(1400, 0, 100, 10)),
+            Some(sample(1400, 350, 0, 10)),
+            Some(sample(1400, 350, 100, 0)),
+        ] {
+            let metrics = metrics_from_sample(sample);
+            assert!(metrics.is_none());
+            assert_eq!(cell_grid((1400, 350), metrics, 100, 10).axis, Axis::Both);
+        }
+        for sample in [
+            sample(1, 1, 100, 10),
+            sample(u16::MAX, u16::MAX, u16::MAX, u16::MAX),
+        ] {
+            let metrics = metrics_from_sample(Some(sample));
+            assert!(metrics.is_some());
+            assert_ne!(cell_grid((1400, 350), metrics, 100, 10).axis, Axis::Both);
+        }
+    }
 
     #[test]
     fn bounds_come_from_the_viewport() {
@@ -272,10 +463,7 @@ mod tests {
 
     fn assert_fox_animation(placement: Placement) {
         let bytes = include_bytes!("../../tests/fixtures/guz1408-fox.gif");
-        let settings = ImageSettings {
-            placement,
-            ..SETTINGS
-        };
+        let settings = ImageSettings { placement };
         let out = draw_png(bytes, settings, BOUNDS).unwrap();
         let normalized = if placement == Placement::Tmux {
             assert_eq!(
@@ -310,7 +498,8 @@ mod tests {
             assert!(keys.contains(&"a=f") && keys.contains(&"z=200"));
         }
         assert!(keys[8].contains(&"a=a") && keys[8].contains(&"s=3") && keys[8].contains(&"v=1"));
-        let (cols, rows) = cell_grid((512, 512), settings.cell_px, BOUNDS.cols, BOUNDS.rows);
+        let grid = cell_grid((512, 512), BOUNDS.metrics, BOUNDS.cols, BOUNDS.rows);
+        let (cols, rows) = (grid.cols, grid.rows);
         if placement == Placement::Tmux {
             let (cols, rows) = clamp_placeholder_grid((cols, rows));
             assert_eq!(out.matches('\u{10EEEE}').count(), (cols * rows) as usize);
@@ -341,15 +530,7 @@ mod tests {
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect();
         for placement in [Placement::Direct, Placement::Tmux] {
-            let out = draw_png(
-                &bytes,
-                ImageSettings {
-                    placement,
-                    ..SETTINGS
-                },
-                BOUNDS,
-            )
-            .unwrap();
+            let out = draw_png(&bytes, ImageSettings { placement }, BOUNDS).unwrap();
             assert!(
                 out.contains("a=f"),
                 "{placement:?} must transmit animation frames"
@@ -380,12 +561,7 @@ mod tests {
 
     fn tall_png(dir: &std::path::Path) -> PathBuf {
         let path = dir.join("tall.png");
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        png.extend_from_slice(&13u32.to_be_bytes());
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&16u32.to_be_bytes());
-        png.extend_from_slice(&64u32.to_be_bytes());
-        std::fs::write(&path, &png).unwrap();
+        std::fs::write(&path, png_bytes(16, 64)).unwrap();
         path
     }
 
@@ -474,7 +650,8 @@ mod tests {
         let shown = std::fs::canonicalize(&path).unwrap();
         let out = render_image("t", &path.to_string_lossy(), &disk_image, SETTINGS, BOUNDS);
         std::fs::remove_dir_all(&dir).unwrap();
-        let (cols, rows) = cell_grid((16, 64), None, BOUNDS.cols, BOUNDS.rows);
+        let grid = cell_grid((16, 64), None, BOUNDS.cols, BOUNDS.rows);
+        let (cols, rows) = (grid.cols, grid.rows);
         assert!(out.starts_with("\x1b_G"));
         for key in ["f=100", "C=1", &format!("c={cols}"), &format!("r={rows}")] {
             assert!(out.contains(key), "{key} missing in {out:?}");
@@ -494,11 +671,10 @@ mod tests {
         let shown = std::fs::canonicalize(&path).unwrap();
         let tmux = ImageSettings {
             placement: Placement::Tmux,
-            ..SETTINGS
         };
         let out = render_image("t", &path.to_string_lossy(), &disk_image, tmux, BOUNDS);
         std::fs::remove_dir_all(&dir).unwrap();
-        let (_, rows) = cell_grid((16, 64), None, BOUNDS.cols, BOUNDS.rows);
+        let rows = cell_grid((16, 64), None, BOUNDS.cols, BOUNDS.rows).rows;
         assert!(out.starts_with("\x1bPtmux;"));
         assert!(out.contains("U=1"));
         let image = out

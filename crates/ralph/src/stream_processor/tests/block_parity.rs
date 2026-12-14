@@ -518,7 +518,6 @@ fn live_replay_resize_and_image_pieces_match() -> Result<(), crate::highlight::T
         .with_viewport(Viewport::fixed(40, 24));
     image_ctx.images = Some(crate::render::ImageSettings {
         placement: ralph_core::kitty::Placement::Direct,
-        cell_px: None,
     });
     let image_chunk = ParsedChunk {
         chunk_type: ChunkType::Prose,
