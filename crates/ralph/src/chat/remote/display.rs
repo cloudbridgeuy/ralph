@@ -225,6 +225,7 @@ pub(super) fn open(
     let sink = TerminalSink::new(Some(Arc::clone(gate)), &theme, screen_columns)?
         .with_thinking(thinking)
         .with_spec_ui(chat.capabilities.spec_ui)
+        .with_diagrams(super::local::client_diagrams_dir())
         .with_reply_width(Arc::new(Tracker(
             Arc::clone(&shown.resize),
             Arc::clone(&shown.term),

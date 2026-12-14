@@ -155,6 +155,13 @@ impl TerminalSink {
         self
     }
 
+    pub(crate) fn with_diagrams(mut self, dir: std::path::PathBuf) -> Self {
+        if let Ok(renderer) = self.renderer.get_mut() {
+            renderer.set_diagrams(dir, self.ui);
+        }
+        self
+    }
+
     fn track(&self, event: &TurnEvent) {
         let Some(reply_width) = &self.reply_width else {
             return;
@@ -427,5 +434,36 @@ mod tests {
         assert!(!rendered.contains("\x1b["), "{rendered:?}");
         assert!(rendered.contains("```spec\n"), "{rendered:?}");
         assert!(rendered.contains("\"elements\""), "{rendered:?}");
+    }
+
+    #[test]
+    fn with_diagrams_configures_renderer_and_plain_omits_diagrams() {
+        let dir = tempfile::tempdir().unwrap();
+        let configured = TerminalSink::for_surface(
+            None,
+            &ThemeConfig::default(),
+            || 80,
+            TerminalSurface::NotTty,
+        )
+        .unwrap()
+        .with_diagrams(dir.path().to_path_buf());
+        assert_eq!(
+            configured
+                .renderer
+                .lock()
+                .unwrap()
+                .render_context()
+                .diagrams
+                .map(|d| d.dir),
+            Some(dir.path())
+        );
+        let plain = TerminalSink::plain(&ThemeConfig::default()).unwrap();
+        assert!(plain
+            .renderer
+            .lock()
+            .unwrap()
+            .render_context()
+            .diagrams
+            .is_none());
     }
 }

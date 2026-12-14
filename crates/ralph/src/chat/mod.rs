@@ -331,6 +331,7 @@ pub fn run(
         color,
         surface.links(),
     );
+    let diagrams_dir = store_dir.join(DIAGRAMS_DIR);
     let resize = Arc::new(Resize::default());
     let (gate, sink) = prompt::turn_output(
         &theme_config,
@@ -339,6 +340,7 @@ pub fn run(
         caps.spec_ui,
         chat_config.thinking,
     )?;
+    let sink = Arc::new(sink.with_diagrams(diagrams_dir.clone()));
     let rex = resolve_rex_pane(
         StatusSetting::from_bool(chat_config.terminal_status),
         Stdout::from_is_terminal(surface.is_tty()),
@@ -542,7 +544,6 @@ pub fn run(
         sent_style,
         prompt_prefixes: chat_config.prompt_prefixes,
     };
-    let diagrams_dir = store_dir.join(DIAGRAMS_DIR);
     let links = surface.links();
     let inbox_display = |color| Display {
         ctx: RenderContext::new(&agent_highlighter, color)
