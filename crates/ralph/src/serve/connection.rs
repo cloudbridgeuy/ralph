@@ -5,7 +5,7 @@ use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::command::{command, Caller};
 use super::diff::run_diff;
-use super::files::run_view;
+use super::files::{run_attachment, run_read_image, run_view, UploadState};
 use super::held::{held_asks, held_reach, reply_then, reshow};
 use super::hold::hold;
 use super::inbox::read_inbox;
@@ -29,12 +29,12 @@ use ralph_core::chat_thread_table::ThreadLive;
 use ralph_core::chat_view::ViewPath;
 use ralph_core::diff_command::DiffTarget;
 use ralph_core::serve_close::{CloseId, Consent};
-use ralph_core::serve_remote::{version_mismatch_server, FrameError};
+use ralph_core::serve_remote::{version_mismatch_server, FrameError, RemotePath};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, hello_reply_with_meta, ClientMsg, HistoryOp, MuteOp, ServerMsg, SessionMeta,
-    StageForm, ThreadRequest,
+    decode_frame, hello_reply_with_meta, AttachmentMsg, ClientMsg, HistoryOp, MuteOp, ServerMsg,
+    SessionMeta, StageForm, ThreadRequest,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
@@ -130,6 +130,11 @@ pub(super) enum Action {
         thread: Option<ThreadRef>,
         path: ViewPath,
     },
+    ReadImage {
+        thread: Option<ThreadRef>,
+        path: RemotePath,
+    },
+    Attachment(AttachmentMsg),
     Shutdown,
     Ignore,
     Refuse(String),
@@ -165,6 +170,7 @@ fn converse(
     let mut shown = Shown::default();
     let remote = RemoteStatus::default();
     let mut attached = SessionKey::Main;
+    let mut upload: Option<UploadState> = None;
     while let Some(line) = read_frame(&mut reader)? {
         let frame = decode_frame::<ClientMsg>(line.trim_end());
         let id = frame.as_ref().map_or(0, |envelope| envelope.id);
@@ -333,6 +339,26 @@ fn converse(
             Action::View { thread: t, path } => try_session(host, t.as_ref(), &attached, |k| {
                 run_view(host, k, &path, id, writer)
             })?,
+            Action::ReadImage { thread: t, path } => {
+                try_session(host, t.as_ref(), &attached, |k| {
+                    run_read_image(host, k, &path, id, writer)
+                })?
+            }
+            Action::Attachment(msg) => {
+                let target = match &msg {
+                    AttachmentMsg::Begin { thread, .. } => {
+                        resolve_session(&host.store_dir, thread.as_ref(), &attached).map(Some)
+                    }
+                    _ => Ok(None),
+                };
+                match target {
+                    Ok(key) => run_attachment(host, key.as_ref(), &mut upload, msg),
+                    Err(message) => {
+                        upload = None;
+                        ServerMsg::Error { message }
+                    }
+                }
+            }
             Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
                 .and_then(|key| attach(host, &key, &req).map(|()| key))
             {
@@ -718,6 +744,8 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Threads
             | Action::Diff { .. }
             | Action::View { .. }
+            | Action::ReadImage { .. }
+            | Action::Attachment(_)
     )
 }
 
@@ -871,6 +899,8 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Threads) => Action::Threads,
         Ok(ClientMsg::Diff { thread, target }) => Action::Diff { thread, target },
         Ok(ClientMsg::View { thread, path }) => Action::View { thread, path },
+        Ok(ClientMsg::ReadImage { thread, path }) => Action::ReadImage { thread, path },
+        Ok(ClientMsg::Attachment(msg)) => Action::Attachment(msg),
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }

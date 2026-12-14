@@ -32,7 +32,7 @@ mod remote;
 mod stage;
 
 pub use bar::{Bar, BarLabel};
-pub use remote::{EditOutcome, HistoryOp, MuteOp, SessionMeta};
+pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
 pub const VERSION: u32 = 13;
@@ -217,6 +217,11 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         path: ViewPath,
     },
+    ReadImage {
+        thread: Option<ThreadRef>,
+        path: RemotePath,
+    },
+    Attachment(AttachmentMsg),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,6 +419,12 @@ pub enum ServerMsg {
     ViewDone {
         shown: RemotePath,
         base_dir: RemotePath,
+    },
+    ImageDone {
+        shown: RemotePath,
+    },
+    Attachment {
+        path: RemotePath,
     },
 }
 

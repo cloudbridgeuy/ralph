@@ -1,6 +1,7 @@
 use ralph_core::chat_mute::Mute;
 use ralph_core::chat_socket::StoreKey;
-use ralph_core::serve_remote::RemotePath;
+use ralph_core::chat_thread::ThreadRef;
+use ralph_core::serve_remote::{RemotePath, Sha256Hex};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,4 +32,18 @@ pub enum EditOutcome {
     Saved { content: String },
     Unchanged,
     Failed { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum AttachmentMsg {
+    Begin {
+        thread: Option<ThreadRef>,
+        bytes: usize,
+        sha256: Sha256Hex,
+    },
+    Chunk {
+        data_b64: String,
+    },
+    Commit,
 }
