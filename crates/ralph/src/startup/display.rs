@@ -1,14 +1,13 @@
 //! Public display functions with terminal detection.
 
-use std::io::IsTerminal;
-
 use super::plain;
 use super::terminal;
 use super::types::{AskSummary, PromptDisplay};
+use crate::render::TerminalSurface;
 use crate::ui_theme::UiColors;
 
 fn colored_stdout() -> bool {
-    std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+    TerminalSurface::stdout().has_color()
 }
 
 /// Display the prompt before iterations begin.

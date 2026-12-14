@@ -5,7 +5,7 @@ use crate::chat::inbox::Display;
 use crate::chat::workers::shown;
 use crate::highlight::Highlighter;
 use crate::markdown::MarkdownTheme;
-use crate::render::RenderContext;
+use crate::render::{RenderContext, TerminalSurface};
 use crate::ui_theme::UiColors;
 use ralph_core::chat_socket::{serve_socket_path, StoreKey};
 use ralph_core::chat_thread::{ThreadId, THREADS_DIR};
@@ -22,7 +22,7 @@ use ralph_server::worker_mcp::Inbox;
 use ralph_server::workers::canonical_store;
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, BufRead, BufReader, IsTerminal, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
@@ -187,12 +187,12 @@ pub(in crate::chat) fn default_listing(
     empty: &str,
     merged: bool,
 ) -> String {
-    let color = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let surface = TerminalSurface::stdout();
+    let color = surface.has_color();
     let highlighter = Highlighter::new();
     let theme = MarkdownTheme::default();
     let display = Display {
-        ctx: RenderContext::new(&highlighter, color)
-            .with_links(crate::render::stdout_links(io::stdout().is_terminal())),
+        ctx: RenderContext::new(&highlighter, color).with_links(surface.links()),
         theme: &theme,
         color,
         ui: UiColors::default(),

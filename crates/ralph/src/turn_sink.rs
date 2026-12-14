@@ -1,5 +1,5 @@
 use crate::highlight::{ThemeConfig, ThemeError};
-use crate::render::wrap_width;
+use crate::render::{wrap_width, TerminalSurface};
 use crate::spinner::{Spinner, SpinnerContext, SpinnerSessionInfo};
 use crate::stream_processor::{BlockRenderer, OutputBlock};
 use crate::ui_theme::UiColors;
@@ -8,7 +8,6 @@ use ralph_core::chunk::ChunkType;
 use ralph_core::turn_event::{TurnEvent, TurnSink, Wait};
 use ralph_server::subprocess::{write_to, OutputGate, Stream};
 use ralph_server::watches::locked;
-use std::io::IsTerminal;
 use std::sync::{Arc, Mutex};
 use termimad::crossterm::style::{Color, Colored};
 
@@ -100,26 +99,24 @@ impl TerminalSink {
         theme: &ThemeConfig,
         columns: fn() -> usize,
     ) -> Result<Self, ThemeError> {
-        let tty = std::io::stdout().is_terminal();
-        Self::configured(gate, theme, columns, tty, crate::render::stdout_links(tty))
+        Self::configured(gate, theme, columns, TerminalSurface::stdout())
     }
 
     #[cfg(test)]
-    pub(crate) fn with_highlighting(
+    pub(crate) fn for_surface(
         gate: Option<Arc<OutputGate>>,
         theme: &ThemeConfig,
         columns: fn() -> usize,
-        highlighting: bool,
+        surface: TerminalSurface,
     ) -> Result<Self, ThemeError> {
-        Self::configured(gate, theme, columns, highlighting, Default::default())
+        Self::configured(gate, theme, columns, surface)
     }
 
     fn configured(
         gate: Option<Arc<OutputGate>>,
         theme: &ThemeConfig,
         columns: fn() -> usize,
-        highlighting: bool,
-        links: ralph_core::program_status::MarkdownLinks,
+        surface: TerminalSurface,
     ) -> Result<Self, ThemeError> {
         Ok(TerminalSink {
             gate,
@@ -128,7 +125,8 @@ impl TerminalSink {
             session: SpinnerSessionInfo::default(),
             spinner: Mutex::new(None),
             renderer: Mutex::new(
-                BlockRenderer::new(Some(theme.clone()), highlighting)?.with_links(links),
+                BlockRenderer::new(Some(theme.clone()), surface.has_color())?
+                    .with_links(surface.links()),
             ),
             reply_width: None,
             thinking: Mutex::new(None),
@@ -262,9 +260,14 @@ mod tests {
     #[test]
     fn code_only_reply_records_width() {
         let widths = Arc::new(Widths::default());
-        let sink = TerminalSink::with_highlighting(None, &ThemeConfig::default(), || 77, false)
-            .unwrap()
-            .with_reply_width(widths.clone());
+        let sink = TerminalSink::for_surface(
+            None,
+            &ThemeConfig::default(),
+            || 77,
+            TerminalSurface::NotTty,
+        )
+        .unwrap()
+        .with_reply_width(widths.clone());
         for chunk in [
             ParsedChunk::code("a", None),
             ParsedChunk::diff("+a"),
@@ -399,5 +402,30 @@ mod tests {
             SpinnerContext::RunningSubagent(2).message(),
             "Running 2 subagents..."
         );
+    }
+
+    #[test]
+    fn rex_tty_with_no_color_keeps_osc8_links_and_disables_sgr_and_spec_ui() {
+        use crate::render::AnsiColor;
+        use ralph_core::program_status::{RexBlock, Stdout};
+        let block = RexBlock::parse("blk-1");
+        let surface = TerminalSurface::resolve(Stdout::Tty, AnsiColor::Disabled, block.as_ref());
+        let sink = TerminalSink::for_surface(None, &ThemeConfig::default(), || 80, surface)
+            .unwrap()
+            .with_spec_ui(true);
+        let spec = r#"{"root":"c","elements":{"c":{"type":"Card","props":{"title":"Status","tone":"ok"},"children":[]}}}"#;
+        let event = TurnEvent::Blocks(vec![
+            prose("See [docs](https://example.com) now"),
+            OutputBlock::text(ParsedChunk::code(spec, Some("spec".into()))),
+        ]);
+        let (_, rendered) = written(&event, None, 80, &mut sink.renderer.lock().unwrap()).unwrap();
+        assert!(rendered.contains("\x1b]8;id=ralph-"), "{rendered:?}");
+        assert!(
+            rendered.contains(";https://example.com\x1b\\"),
+            "{rendered:?}"
+        );
+        assert!(!rendered.contains("\x1b["), "{rendered:?}");
+        assert!(rendered.contains("```spec\n"), "{rendered:?}");
+        assert!(rendered.contains("\"elements\""), "{rendered:?}");
     }
 }

@@ -31,7 +31,13 @@ pub(super) enum Role {
 }
 
 pub(super) fn colored(stdout_is_tty: bool) -> bool {
-    stdout_is_tty && std::env::var_os("NO_COLOR").is_none()
+    use crate::render::{AnsiColor, TerminalSurface};
+    TerminalSurface::resolve(
+        Stdout::from_is_terminal(stdout_is_tty),
+        AnsiColor::from_env(),
+        None,
+    )
+    .has_color()
 }
 
 pub(super) fn client_cache_dir() -> PathBuf {

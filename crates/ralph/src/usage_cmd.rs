@@ -2,6 +2,7 @@ use crate::chat::session::store_dir;
 use crate::cli::{UsageArgs, UsageCommand};
 use crate::render::image::{detect, draw_png, ImageBounds};
 use crate::render::svg_picture::rasterize_svg;
+use crate::render::TerminalSurface;
 use chrono::Local;
 use ralph_core::wire::provider::{provider, ProviderId};
 use ralph_core::wire::view::Pricing;
@@ -15,7 +16,7 @@ use ralph_server::chat::memory::read_optional;
 use ralph_server::config::{configured_ledger, ledger_path, AppConfig};
 use ralph_server::paths::{absolute_from, config_dir};
 use std::error::Error;
-use std::io::{ErrorKind, IsTerminal};
+use std::io::ErrorKind;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -189,7 +190,7 @@ pub fn run(args: UsageArgs) -> Result<(), Box<dyn Error>> {
         workers: &workers,
         tickets: &config.tickets,
     };
-    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let color = TerminalSurface::stdout().has_color();
     let mut settings = None;
     let output = choose(view, args.text, args.png, || {
         settings = detect(color);

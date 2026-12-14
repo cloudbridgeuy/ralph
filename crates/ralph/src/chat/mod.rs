@@ -64,7 +64,7 @@ use crate::highlight::{Highlighter, ThemeConfig};
 use crate::input_theme::suggestion_color;
 use crate::markdown::{MarkdownTheme, RolePalette, ThemeRole};
 use crate::program_resume::Resumer;
-use crate::render::{cap_wrap_width, RenderContext};
+use crate::render::{cap_wrap_width, RenderContext, TerminalSurface};
 use crate::signal;
 use crate::theme_slots::ResolveColors;
 use ralph_core::chat::{resolve_wrap_width, ReplyDisplay};
@@ -312,7 +312,8 @@ pub fn run(
     let (agent_highlighter, agent_theme) = agent_style(&theme_config, &config.theme);
     let (reply_highlighter, reply_theme) = reply_style(&theme_config);
     let prompt_files = chat_config.prompt_files(dirs::home_dir().as_deref());
-    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let surface = TerminalSurface::stdout();
+    let color = surface.has_color();
     let (custom_prompt, prompt_warnings) =
         load_custom_prompt(&prompt_files, PromptOutput::Terminal { color });
     prompt_warnings.iter().for_each(warn);
@@ -328,7 +329,7 @@ pub fn run(
         &caps.into(),
         image_settings.is_some(),
         color,
-        crate::render::stdout_links(std::io::stdout().is_terminal()),
+        surface.links(),
     );
     let resize = Arc::new(Resize::default());
     let (gate, sink) = prompt::turn_output(
@@ -340,13 +341,13 @@ pub fn run(
     )?;
     let rex = resolve_rex_pane(
         StatusSetting::from_bool(chat_config.terminal_status),
-        Stdout::from_is_terminal(std::io::stdout().is_terminal()),
+        Stdout::from_is_terminal(surface.is_tty()),
         |key| std::env::var(key).ok(),
     );
     let alerts = Alerts::stored(alert_config(&args, chat_config, rex), &store_dir);
     let term = Arc::new(TermStatus::new(
         rex,
-        chat_config.terminal_title && std::io::stdout().is_terminal(),
+        chat_config.terminal_title && surface.is_tty(),
     ));
     let assembled = assemble(AssembleOptions {
         store_dir: &store_dir,
@@ -361,7 +362,7 @@ pub fn run(
             gate,
             sink,
             reply_display,
-            show_tools: io::stdout().is_terminal(),
+            show_tools: surface.is_tty(),
         },
         events: client_events(alerts.clone(), Arc::clone(&term)),
     })?;
@@ -542,7 +543,7 @@ pub fn run(
         prompt_prefixes: chat_config.prompt_prefixes,
     };
     let diagrams_dir = store_dir.join(DIAGRAMS_DIR);
-    let links = crate::render::stdout_links(std::io::stdout().is_terminal());
+    let links = surface.links();
     let inbox_display = |color| Display {
         ctx: RenderContext::new(&agent_highlighter, color)
             .with_links(links)
