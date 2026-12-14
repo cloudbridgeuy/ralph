@@ -860,9 +860,10 @@ try:
             replies, started = [], None
             while True:
                 reply = json.loads(reader.readline())
+                if reply['id'] == 0: continue
                 assert reply['id'] == ident, reply
                 replies.append(reply['body'])
-                if reply['body']['type'] == 'blocked':
+                if reply['body']['type'] == 'chat_ask':
                     assert prompt.startswith('CANCEL-'), replies
                     assert sum(m.get('id') == 90 for m in rows('wire')) == int(prompt == 'CANCEL-HUNG')
                     control, control_reader = connect()
