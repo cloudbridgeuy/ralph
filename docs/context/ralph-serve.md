@@ -2,7 +2,7 @@
 
 Spec: [docs/contributing/ralph-serve.md](../contributing/ralph-serve.md).
 
-A connected `/web` runs in the client. It requests the attached path with `Store`, validates its root and keeps the view across same-root switches and reconnects. The token does not enter socket frames. This requires no change to the serve protocol or server.
+A connected `/web` runs in the client on the host where the store lives. It requests the attached path with `Store`, validates its root and keeps the view across same-root switches and reconnects; from a remote host where the store directory is absent, `/web` prints a refusal explaining that `/web` must run on the host running `ralph serve`. The token never enters socket frames.
 
 ## Socket
 
@@ -33,7 +33,7 @@ A connected `/web` runs in the client. It requests the attached path with `Store
 - `thread_live` returns `{open, busy, attached}` thread ids from `serve`'s open sessions, `Supervisor::busy_threads`, and `Clients::attached_threads` (tracked per greeted client and cleared across all clients when a thread closes or settles). Short-lived side connections never send `switch` so they stay on `Main`. CLI `ralph thread ls` and standalone chats probe `thread_live` (500 ms timeout) and fall back to read-only `CHAT` lock probing if `serve` is absent or an older server returns an error.
 - A push is sent once, so a client that was away or just attached asks with `standing`. The reply covers the open sessions: `covered` lists them with their labels, `blocked` holds one entry per readable marker and `asks` holds each held `@chat` ask. It prompts for nothing. A marker whose name is not a worker id is left out; `serve` logs it and sends the client a `notice` naming it before the reply. A reply over `MAX_FRAME_BYTES` becomes an `error`.
 - `notice`: a line of session text, sent to the connection that holds the bound sink. A block event goes to every client.
-- `ask`: a question the server needs answered. `{"kind":"line","prompt":"..."}` is a y/n or text line. `{"kind":"edit","path":"..."}` asks the client to open that server path in an editor. The client answers with `reply`. A `reply` with no open question is ignored, with no frame back. Another frame while a question is open gets `error` for its id and the server keeps waiting.
+- `ask`: a question the server needs answered. `{"kind":"line","prompt":"..."}` is a y/n or text line. `{"kind":"edit","name":"...","content":"..."}` sends the plan text so the client edits a private `0600` local temp file and replies with `EditOutcome` (`saved`, `unchanged`, or `failed`); `serve` writes saved content back atomically. The client answers with `reply`. A `reply` with no open question is ignored, with no frame back. Another frame while a question is open gets `error` for its id and the server keeps waiting.
 - `alert`: `{thread, notice}`, where `thread` is the thread label (`null` for main), pushed with id `0` to every client, the one that runs the turn included, when a worker blocks.
 - `screen`: `{text, styled}`, a rendered view: `/send-it`, a `command`, or an `inbox` or `hold` request that ran no turn. The client prints `styled` when stdout is a terminal, else `text`.
 - `prefill`: `{line}`, the next prompt text after a run or a turn ends. The client inserts it only when the prompt buffer is empty, as local chat does.
@@ -52,7 +52,7 @@ The client turns a `/send-it` line into one `send_it` frame. The server runs it 
 - Over `--connect`, any process that runs as your uid can connect and approve a plan with `go`. This is intended.
 - The server keeps `shown` per connection as the session key and plan hash. `go` is accepted only for the plan this connection was shown by a proposal, `status` or `edit`. After a reconnect `shown` is lost: `go` is refused until `status`. The run state is unchanged.
 - The frame carries no `shown` and no `typed_at_prompt`. The server sets the latter to true. The peer uid of the connection signs the approval.
-- `edit` sends an `ask` of kind `edit` with the plan path on the server. The client opens it, so the client must run on the same host as `serve`.
+- `edit` sends an `ask` of kind `edit` with the plan name and text. The client edits a private local temp file and returns the edited text, so `/send-it edit` works across hosts.
 - A run drives its steps on the connection that sent `go`, inside one busy slot. A hold polls the inbox and the cancel token and marks the session idle.
 - Take-over is Ctrl-C only. In a turn it ends the turn; in a hold it takes over.
 - Detach does not stop a run. It continues, notices to that connection are dropped, and alerts reach the other clients. Serve shutdown cancels the run.

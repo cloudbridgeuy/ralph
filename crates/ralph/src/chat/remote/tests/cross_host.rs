@@ -679,3 +679,166 @@ fn an_edit_question_and_its_reply_survive_the_wire() {
         );
     }
 }
+
+#[test]
+fn cross_host_ctrl_v_uploads_image_to_server_attachments() {
+    use ralph_server::chat::serve_proto::{AttachmentMsg, ServerMsg};
+    use std::io::BufRead;
+    use std::os::unix::net::UnixListener;
+
+    let png: Vec<u8> = vec![
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D',
+        b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, b'I', b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x60,
+        0x60, 0x60, 0xf8, 0x0f, 0x00, 0x01, 0x04, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb4, 0x00, 0x00,
+        0x00, 0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+    ];
+    let server_store = tempfile::tempdir().unwrap();
+    let sock_dir = tempfile::tempdir().unwrap();
+    let socket = sock_dir.path().join("serve.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let store_path = server_store.path().to_path_buf();
+    let server = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(conn.try_clone().unwrap());
+        let mut upload = None;
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 0 {
+            let frame = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
+            let reply = match frame.body {
+                ClientMsg::Hello { .. } => ServerMsg::Hello {
+                    proto: VERSION,
+                    meta: None,
+                },
+                ClientMsg::Attachment(AttachmentMsg::Begin { bytes, sha256, .. }) => {
+                    crate::serve::files::begin_upload(&store_path, bytes, sha256, &mut upload)
+                }
+                ClientMsg::Attachment(other) => {
+                    crate::serve::files::step_upload(&mut upload, other)
+                }
+                other => panic!("unexpected frame: {other:?}"),
+            };
+            conn.write_all(encode_frame(frame.id, &reply).as_bytes())
+                .unwrap();
+            line.clear();
+        }
+    });
+
+    let remote_path = super::super::editor::upload_image_bytes(&socket, None, &png).unwrap();
+    server.join().unwrap();
+    let saved = Path::new(remote_path.as_str());
+    assert!(saved.starts_with(server_store.path().join("attachments")));
+    assert_eq!(std::fs::read(saved).unwrap(), png);
+}
+
+#[test]
+fn cross_host_reply_renders_server_image_inline() {
+    use ralph_server::chat::serve_proto::ServerMsg;
+    use std::io::BufRead;
+    use std::os::unix::net::UnixListener;
+
+    let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
+    let server_cwd = tempfile::tempdir().unwrap();
+    std::fs::write(server_cwd.path().join("pic.png"), png).unwrap();
+    let sock_dir = tempfile::tempdir().unwrap();
+    let socket = sock_dir.path().join("serve.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let cwd = server_cwd.path().to_path_buf();
+    let server = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(conn.try_clone().unwrap());
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 0 {
+            let frame = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
+            match frame.body {
+                ClientMsg::Hello { .. } => {
+                    conn.write_all(
+                        encode_frame(
+                            frame.id,
+                            &ServerMsg::Hello {
+                                proto: VERSION,
+                                meta: None,
+                            },
+                        )
+                        .as_bytes(),
+                    )
+                    .unwrap();
+                }
+                ClientMsg::ReadImage { path, .. } => {
+                    let done = crate::serve::files::read_image_in(&cwd, &path, |chunk| {
+                        conn.write_all(
+                            encode_frame(frame.id, &ServerMsg::BlobChunk(chunk)).as_bytes(),
+                        )
+                    })
+                    .unwrap();
+                    conn.write_all(encode_frame(frame.id, &done).as_bytes())
+                        .unwrap();
+                }
+                other => panic!("unexpected frame: {other:?}"),
+            }
+            line.clear();
+        }
+    });
+
+    let image = super::super::display::fetch_remote_image(&socket, "pic.png");
+    server.join().unwrap();
+    assert_eq!(image.bytes.as_deref(), Some(png.as_slice()));
+}
+
+#[test]
+fn dead_tunnel_unanswered_bar_triggers_redial() {
+    use super::super::idle::{Ended, IdleStep, Wire};
+    use super::super::redial::tick;
+    use std::os::unix::net::UnixStream;
+    use std::time::Instant;
+
+    let (client, _silent_server) = UnixStream::pair().unwrap();
+    let mut wire = Wire::new(client);
+    let start = Instant::now();
+    wire.live.watch(None, start);
+    let _frame = wire.live.request(start).unwrap();
+    let steps = tick(
+        &mut wire,
+        Path::new("/no-such-socket"),
+        start + Duration::from_secs(6),
+    );
+    assert!(
+        steps
+            .iter()
+            .any(|step| matches!(step, IdleStep::End(Ended::ServeClosed))),
+        "expected unanswered Bar after 5s to end wire and trigger Redial, got {} steps",
+        steps.len()
+    );
+}
+
+#[test]
+fn cross_host_web_prints_clear_same_host_message() {
+    use ralph_core::chat_status::WebCommand;
+    use ralph_server::chat::serve_proto::ServerMsg;
+
+    let (session, mut server) = pair_session(Duration::from_secs(2));
+    server
+        .write_all(
+            encode_frame(
+                1,
+                &ServerMsg::Store {
+                    path: "/no-such-remote-host/store".into(),
+                },
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    server.shutdown(Shutdown::Write).unwrap();
+    let mut out = Vec::new();
+    let result = super::super::local::web_to(
+        &session,
+        WebCommand::Show(Default::default()),
+        true,
+        &mut out,
+    );
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        result.is_ok() && text.contains("host running ralph serve"),
+        "expected clear same-host /web refusal, got result={result:?}, out={text:?}"
+    );
+}

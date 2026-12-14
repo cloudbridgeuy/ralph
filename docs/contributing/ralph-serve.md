@@ -29,11 +29,11 @@ Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md).
 
 ## Protocol
 
-One JSON frame per line: `{"v":12,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` is an error. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
+One JSON frame per line: `{"v":13,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` returns an error naming both versions and closes the connection. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
 
 | Client body | Reply |
 |---|---|
-| `{"type":"hello","proto":12}` (must be first) | `{"type":"hello","proto":12}` |
+| `{"type":"hello","proto":13}` (must be first) | `{"type":"hello","proto":13,"meta":{store,store_key,config_path}}` |
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"inbox","thread":null\|"name","line":"<as typed>"}` | `notice` and `turn` frames, then `turn_done`; or `screen` (empty text: nothing to do) when no turn runs; or `error` |
 | `{"type":"hold","thread":null\|"name","line":"<as typed>"}` | one `notice` when the wait starts, then as `inbox`; `screen` when the hold ends with no turn |
@@ -54,7 +54,16 @@ One JSON frame per line: `{"v":12,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BY
 | `{"type":"standing"}` | `{"type":"standing","covered":[{"thread","label"}],"blocked":[{"thread","worker","content"}],"asks":[{"thread","content"}]}` or `error` |
 | `{"type":"send_it","thread":null\|"name","command":{...},"width":80}` | `screen`, or a run: `notice`, `ask`, `alert` and `turn` frames, then one `screen` |
 | `{"type":"command","thread":null\|"name","line":"<as typed>","width":80}` | `screen`, or `error` |
-| `{"type":"reply","answer":{"line":"y"\|null}\|{"edited":{"Ok":null}\|{"Err":"msg"}}}` | none; answers the open `ask` |
+| `{"type":"reply","answer":{"line":"y"\|null}\|{"edited":{"outcome":"saved"\|"unchanged"\|"failed",...}}}` | none; answers the open `ask` |
+| `{"type":"mute","op":"set"\|"clear"\|"status",...}` | `{"type":"mute","mute":...,"was_muted":bool}` |
+| `{"type":"recap","thread":null\|"name"}` | `{"type":"recap","data":{...}\|null}` |
+| `{"type":"reprint","thread":null\|"name","nth":1}` | `{"type":"reprint","reprint":{"header":"...","markdown":"..."}}` |
+| `{"type":"history","thread":null\|"name","op":"load"\|"append",...}` | `{"type":"history","lines":[...]}` |
+| `{"type":"threads"}` | `{"type":"threads","rows":[{"id","label","state"}]}` |
+| `{"type":"diff","thread":null\|"name","target":{...}}` | zero or more `blob_chunk` frames, then `diff_done` `{note, empty}` |
+| `{"type":"view","thread":null\|"name","path":"..."}` | zero or more `blob_chunk` frames, then `view_done` `{shown, base_dir}` |
+| `{"type":"read_image","thread":null\|"name","path":"..."}` | zero or more `blob_chunk` frames, then `image_done` `{shown}` |
+| `{"type":"attachment","step":"begin"\|"chunk"\|"commit",...}` | `done` per begin/chunk, then `{"type":"attachment","path":"..."}` on commit |
 | `{"type":"shutdown"}` after hello | none; `serve` stops |
 
 A `send`, `inbox` or `hold` turn can also give one frame before its end: `prefill`, `hold` or `unanswered`, see [Turns](../context/ralph-serve.md#turns).
@@ -122,16 +131,16 @@ The status bar of the local chat shows above the input, with the theme and the b
 
 The terminal status (OSC) and title follow the attached session, with `terminal_status` and `terminal_title` of the client's config and the name that `serve` gives the session. Exit, SIGTERM and SIGHUP clear them. A finished reply shows `done`. A turn that this client cancels shows `idle`, even after some text. A worker block does not change the status.
 
-`serve` always tells the model that images draw, whatever clients are attached. On a terminal that draws images, `![alt](../../../../../../../../../path)` in a reply draws inline; a client that can't draw shows the raw `![alt](../../../../../../../../../path)`. Each client reads the file from its own disk: a client on another machine may print `[image: alt (path)]` for a missing file, or draw a different file at the same path.
+`serve` always tells the model that images draw, whatever clients are attached. On a terminal that draws images, `![alt](../../../../../../../../../path)` in a reply draws inline by fetching image bytes over `read_image` from `serve`'s host; a client that can't draw shows the raw `![alt](../../../../../../../../../path)` and skips `read_image`.
 
-After a terminal resize the client prints the last reply again at the new width, as the [local chat](ralph-chat.md) does, and keeps the draft. A resize during a turn does this at the next prompt. With no reply on screen since the attach or the last thread change, nothing is printed.
+After a terminal resize the client fetches the last reply over `reprint` and prints it again at the new width, as the [local chat](ralph-chat.md) does, and keeps the draft. A resize during a turn does this at the next prompt. With no reply on screen since the attach or the last thread change, nothing is printed.
 
 A `ralph chat` flag that the client does not use is a usage error: `--name`, `--new`, `--model`, `--recent-history-tokens`, `--skill`, `--permission-mode`, `--worktree-dir`, `--thread` and `--store`. Values from the environment or a config file are not errors.
 
-- History is `history.txt` in the store of the attached session, the file of the local chat; a `/thread switch` changes it. The client gets the path with a `store` frame. If it cannot get the path or open the file, it warns once and keeps no saved history. Answers at a question are not saved.
-- Tab completes commands, paths, threads, and the workers, watches and schedules in that store.
-- Ctrl-G opens the draft in the editor. Ctrl-V pastes an image into the store. Esc Esc clears the draft in emacs mode.
-- Ctrl-Q stashes the draft until the next line is sent. A stash left at exit goes to the history. Without saved history Ctrl-Q is refused; without the store path, so are Ctrl-G and Ctrl-V.
+- History is `history.txt` in the store of the attached session on `serve`, loaded and appended over `history` frames; a `/thread switch` reloads it. If `serve` cannot read or save history, the client warns once and keeps no saved history. Answers at a question are not saved.
+- Tab completes commands, paths, threads (via `threads`), and the workers, watches and schedules from the cached `bar` status.
+- Ctrl-G opens the draft in the client's editor using a private `0600` local temp file prefilled via `reprint`. Ctrl-V uploads a clipboard image in chunks (`attachment`) to `serve`'s `attachments/` directory. Esc Esc clears the draft in emacs mode.
+- Ctrl-Q stashes the draft until the next line is sent. A stash left at exit goes to the history. Without saved history Ctrl-Q is refused.
 - Ctrl-C clears the draft and stays attached.
 
 Served:
@@ -147,9 +156,9 @@ Served:
 - Ctrl-D: detach. The client closes its connection. `shutdown` is never sent. This is a user quit: it clears the resume record.
 - SIGTERM / SIGHUP: detach and exit 0 at the prompt or mid-request; neither `cancel` nor `shutdown` is sent.
 - Tool blocks: `serve` runs every turn with tool blocks on, so `turn` frames carry `ToolInvocation` and `ToolResult` blocks. The client prints them only when its stdout is a terminal, the same gate as the terminal chat. Piped, it drops them and prints the rest.
-- Inbox alerts: the sound and the notification of [Inbox alerts](ralph-chat.md#worker-inbox), with the same rule and the idle terminal state. The client reads the `[chat] inbox_alert_*` keys from its own config and obeys `--no-inbox-sound` and `--no-inbox-notification`. When the served store is local (`local::served_store`), the client attaches its root `mute.json` and reads it the same way, on every poll. If the config does not load, it warns and uses the defaults. The Edit ask opens `[chat] editor` from that config, then `$VISUAL`, `$EDITOR`, then `vi`.
-- Dial: while the socket is missing, refuses connections, closes before the `hello` reply or refuses `hello` because it is shutting down, the client tries again, from 250 ms doubling to 5 s. It prints one waiting notice. Ctrl-C quits and clears the resume record. SIGTERM / SIGHUP quits and keeps it. Any other dial error, any other `error` reply to `hello` included, ends the client.
-- Attach: the client sends `status` and prints `<key>: <state>, <n> unread[, blocked: <ids>]`. Once, not after a reconnect, it then prints the [startup recap](ralph-chat.md#startup-recap) of the served store; `--skip-summary` and `[chat] resume_summary = false` in the client's config turn it off. It counts unpushed commits in the directory of the client. Then it sends `standing` and prints each worker block that serve already holds, one time; a held `@chat` ask it got with `status` does not print again. Last it watches main.
+- Inbox alerts: the sound and the notification of [Inbox alerts](ralph-chat.md#worker-inbox), with the same rule and the idle terminal state. The client reads the `[chat] inbox_alert_*` keys from its own config and obeys `--no-inbox-sound` and `--no-inbox-notification`. `/mute` and `/unmute` send `mute` frames to `serve`, which persists root `mute.json` and reflects active mute state in `bar` polls. If the config does not load, it warns and uses the defaults. The Edit ask opens `[chat] editor` from that config, then `$VISUAL`, `$EDITOR`, then `vi` on a private local temp file and sends edited content back to `serve`.
+- Dial: while the socket is missing, refuses connections, closes before the `hello` reply or refuses `hello` because it is shutting down, the client tries again, from 250 ms doubling to 5 s. It prints one waiting notice. Ctrl-C quits and clears the resume record. SIGTERM / SIGHUP quits and keeps it. Any other dial error, including a protocol version mismatch or any other `error` reply to `hello`, ends the client immediately.
+- Attach: the client sends `status` and prints `<key>: <state>, <n> unread[, blocked: <ids>]`. Once, not after a reconnect, it then fetches `recap` from `serve` (which reads the served store log and counts unpushed commits in `serve`'s working directory) and prints the [startup recap](ralph-chat.md#startup-recap); `--skip-summary` and `[chat] resume_summary = false` in the client's config turn it off. Then it sends `standing` and prints each worker block that serve already holds, one time; a held `@chat` ask it got with `status` does not print again. Last it watches main.
 - Watch: at attach, and after `/thread switch` or `/thread main`, the client asks for the turn it missed. If there is one, it prints `watching <key>: <message>`, the turn from its start, and what still comes. When the client watches its own turn after a lost connection, Ctrl-C cancels it, as in a turn it sent. Else Ctrl-C prints `stopped watching, the turn goes on` and does not cancel the turn; watch again with `/thread main`, `/thread switch` or a new client. If the connection is lost, it prints `connection lost, stopped watching. The turn may still be running.`, reconnects and sends nothing again.
 - Held `@chat` asks: if the client that got an ask is gone, the ask waits with no timeout. A new client that watches the turn gets the `Allow?` prompt; Ctrl-C there stops watching and the ask still waits. A client also prints one `@chat blocked:` line with the token when it attaches. Answer with `/answer @chat <token> allow_once` (or `deny`, `allow_always`). Or type any message: the `Allow?` prompt shows, then `main is busy`. A client that was already attached sees the ask at its next message, and after a reconnect if it had not read it. For a thread ask, run `/thread switch <name>` first.
 
@@ -167,9 +176,13 @@ Served:
 
   A malformed one prints its usage or error and never goes to the model. `serve` checks the line itself and refuses any other. During a turn of that session, `/inbox drop`, `/watch start`, `/watch stop`, `/schedule cancel`, `@<worker>` and the three `/stage` commands get `<key> is busy` and do not run. If the connection is lost, the client prints `connection lost, <line> may or may not have run` and never sends the command again: look before you retype it.
 
-- On the client, with its own config, terminal and current directory:
-  - `/help`, `/view`, `/rerender` and `/diff`. The client first asks `serve` for the store path with a `store` frame, so both must be on the same host. `/diff` diffs the directory the client was started in.
-  - `/web` uses the existing `Store` request for its attached session. The client owns and drops the listener and token locally. This requires no change to the serve protocol or server.
+- Cross-host client commands (rendered with the client's own config and terminal, using data fetched over the socket):
+  - `/help` renders locally using `SessionMeta` from `hello`.
+  - `/view` fetches server markdown over `view` + `blob_chunk` (resolved against `serve`'s working directory) and renders inline or opens a local cache file in Rex.
+  - `/rerender` fetches the reply over `reprint` and caches rendered diagrams in the client's cache directory.
+  - `/diff` runs `git --no-pager --no-ext-diff diff` on `serve` (rejecting `--output` and `--ext-diff`), streams `blob_chunk` frames, and pipes to the client's configured `[changes] pager`.
+  - `/web` remains same-host-only (bearer tokens never enter socket frames): if the served store directory is not present on the client host, `/web` prints an explicit refusal.
+  - Over SSH port/socket forwarding (`ssh -L`), enable `ServerAliveInterval 15` and `ServerAliveCountMax 3`. At the idle prompt, an unanswered `bar` poll times out after 5 s and starts background redial.
   - Shell cells: `!cmd` and a message with a `!` fence run the cell, then send the message with its output. `!!cmd` sends nothing. A cell that is cancelled or cannot run sends nothing and puts the line back at the prompt. If the message is sent again after a lost connection, it carries the output of the first run. A cell typed for a thread that is gone does not run.
 
 Type during a turn: as in the local chat ([queued messages](ralph-chat.md#queued-messages)), a line typed during a message or inbox turn waits in the client and is sent when the reply ends.
