@@ -67,7 +67,7 @@ use crate::program_resume::Resumer;
 use crate::render::{cap_wrap_width, RenderContext};
 use crate::signal;
 use crate::theme_slots::ResolveColors;
-use ralph_core::chat::{resolve_wrap_width, ReplyImages};
+use ralph_core::chat::{resolve_wrap_width, ReplyDisplay};
 use ralph_core::chat_cell::resolve_cell_limits;
 use ralph_core::chat_close::LoopExit;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
@@ -324,13 +324,12 @@ pub fn run(
     } else {
         None
     };
-    let reply_images = if !caps.images {
-        ReplyImages::Off
-    } else if image_settings.is_some() {
-        ReplyImages::Inline
-    } else {
-        ReplyImages::Text
-    };
+    let reply_display = ReplyDisplay::for_terminal(
+        &caps.into(),
+        image_settings.is_some(),
+        color,
+        crate::render::stdout_links(std::io::stdout().is_terminal()),
+    );
     let resize = Arc::new(Resize::default());
     let (gate, sink) = prompt::turn_output(
         &theme_config,
@@ -361,7 +360,7 @@ pub fn run(
         output: TurnOutput {
             gate,
             sink,
-            reply_images,
+            reply_display,
             show_tools: io::stdout().is_terminal(),
         },
         events: client_events(alerts.clone(), Arc::clone(&term)),

@@ -371,6 +371,19 @@ fn a_served_model_is_told_that_images_draw() {
 }
 
 #[test]
+fn a_served_model_is_told_about_rex_links() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.attach();
+    fixture.enter(&pty, "hello", REPLY);
+    let prompts = launched_system_prompts(&fixture);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let links = prompts[0].lines().find(|line| line.starts_with("Links: "));
+    let links = links.expect("links paragraph");
+    assert!(links.contains("this session is in Rex"), "{links}");
+    assert!(links.contains("clickable `label ↗`"), "{links}");
+}
+
+#[test]
 fn a_second_client_does_not_change_the_system_prompt() {
     let fixture = Fixture::start();
     let (_plain, pty) = fixture.attach();

@@ -3,11 +3,12 @@ mod prompt;
 use crate::chat_memory::SERVER_NAME;
 use crate::chat_process::ResetReason;
 use crate::chat_tools::{chat_tool_policy, mcptools_ask_rules, ToolRule};
+pub use crate::program_status::MarkdownLinks;
 use crate::stream::{IterationCosts, TerminalReason};
 use crate::worker::ATTACHMENTS_DIR;
 pub use prompt::{
     prompt_text, turn_prompt, turn_system_prompt, ChatSystem, CustomPrompt, OpeningHistory,
-    OpeningMemory, OpeningParts, ReplyImages,
+    OpeningMemory, OpeningParts, ReplyDisplay, ReplyImages,
 };
 use serde_json::{json, Map, Value};
 use std::ffi::OsString;
@@ -376,7 +377,11 @@ mod tests {
     const TEXT_DEFAULT_PROMPT_FIXTURE: &str = include_str!("chat_default_prompt_text.txt");
 
     fn prompt_with(custom: &CustomPrompt, images: ReplyImages, older: &[String]) -> String {
-        turn_system_prompt(custom, images, &ChatCapabilities::default(), older)
+        let display = ReplyDisplay {
+            images,
+            ..ReplyDisplay::default()
+        };
+        turn_system_prompt(custom, display, &ChatCapabilities::default(), older)
     }
 
     fn default_prompt() -> String {

@@ -1,7 +1,7 @@
 use crate::chat::thread;
 use crate::config::{load_for_chat, ChatLoad};
 use crate::signal;
-use ralph_core::chat::{CustomPrompt, ReplyImages};
+use ralph_core::chat::{CustomPrompt, ReplyDisplay};
 use ralph_core::chat_process::{run_id, SessionKey};
 use ralph_core::chat_thread_model::build_model_args;
 use ralph_core::claude_leftovers::claude_dir;
@@ -97,7 +97,7 @@ pub(crate) fn load_settings(
 pub(crate) struct TurnOutput {
     pub gate: Arc<OutputGate>,
     pub sink: Arc<dyn TurnSink>,
-    pub reply_images: ReplyImages,
+    pub reply_display: ReplyDisplay,
     pub show_tools: bool,
 }
 
@@ -259,7 +259,7 @@ fn assemble_with_wiring(
         socket,
         skills: std::mem::take(&mut wiring.skills),
         custom_prompt: options.custom_prompt,
-        reply_images: options.output.reply_images,
+        reply_display: options.output.reply_display,
         capabilities: chat_config.capabilities.into(),
         backend,
         session: Arc::new(Mutex::new(None)),
@@ -441,7 +441,7 @@ mod fx_replays {
     fn long_replay_child(case: Case) {
         use super::*;
         use ralph_core::cancel::CancelToken;
-        use ralph_core::chat::{OpeningMemory, VIEW_LINES};
+        use ralph_core::chat::{OpeningMemory, ReplyImages, VIEW_LINES};
         use ralph_core::chat_memory::{split_view, Trigger};
         use ralph_core::claude_md::append_claude_md;
         use ralph_core::turn_event::TurnEvent;
@@ -482,7 +482,7 @@ mod fx_replays {
             behaviour: Some("CUSTOM-RULE".into()),
             ..Default::default()
         };
-        let images = ReplyImages::Off;
+        let images = ReplyDisplay::default().with_images(ReplyImages::Off);
         let caps = settings.loaded.config.chat.capabilities.into();
         seed_history(&root);
         write_tree(&root, 0);
@@ -597,7 +597,7 @@ mod fx_replays {
                 output: TurnOutput {
                     gate: Arc::new(gate),
                     sink: sink.clone(),
-                    reply_images: images,
+                    reply_display: images,
                     show_tools: false,
                 },
                 events: Arc::new(|_| {}),
