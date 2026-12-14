@@ -179,15 +179,18 @@ pub fn draw_png(bytes: &[u8], images: ImageSettings, bounds: ImageBounds) -> Opt
             bounds.cols,
             bounds.rows,
         );
-        let (cols, rows) = match images.placement {
-            Placement::Direct => (grid.cols, grid.rows),
-            Placement::Tmux => clamp_placeholder_grid((grid.cols, grid.rows)),
+        let grid = match images.placement {
+            Placement::Direct => grid,
+            Placement::Tmux => {
+                let (cols, rows) = clamp_placeholder_grid((grid.cols, grid.rows));
+                ralph_core::kitty::Grid { cols, rows, ..grid }
+            }
         };
         let id = next_image_id();
-        let encoded = encode_animation(&frames, id, cols, rows, images.placement);
+        let encoded = encode_animation(&frames, id, grid, images.placement);
         let suffix = match images.placement {
-            Placement::Direct => "\n".repeat(rows as usize),
-            Placement::Tmux => placeholder_rows(id, cols, rows),
+            Placement::Direct => "\n".repeat(grid.rows as usize),
+            Placement::Tmux => placeholder_rows(id, grid.cols, grid.rows),
         };
         return Some(encoded + &suffix);
     }
@@ -195,9 +198,8 @@ pub fn draw_png(bytes: &[u8], images: ImageSettings, bounds: ImageBounds) -> Opt
     let grid = cell_grid(image.size, bounds.metrics, bounds.cols, bounds.rows);
     Some(match images.placement {
         Placement::Direct => {
-            let (cols, rows) = (grid.cols, grid.rows);
-            let newlines = (0..rows).map(|_| '\n').collect::<String>();
-            format!("{}{newlines}", encode_apc(&image, cols, rows))
+            let newlines = (0..grid.rows).map(|_| '\n').collect::<String>();
+            format!("{}{newlines}", encode_apc(&image, grid))
         }
         Placement::Tmux => {
             let (cols, rows) = clamp_placeholder_grid((grid.cols, grid.rows));
@@ -281,6 +283,101 @@ mod tests {
             height,
             columns,
             rows,
+        }
+    }
+
+    fn png_bytes(width: u32, height: u32) -> Vec<u8> {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&width.to_be_bytes());
+        png.extend_from_slice(&height.to_be_bytes());
+        png
+    }
+
+    fn measured_bounds(cols: u32, rows: u32) -> ImageBounds {
+        ImageBounds {
+            cols,
+            rows,
+            metrics: metrics_from_sample(Some(sample(1778, 2030, 127, 58))),
+        }
+    }
+
+    #[test]
+    fn direct_png_reserves_five_rows_before_the_path() {
+        let file = ImageFile {
+            path: "/probe.png".into(),
+            shown: "/probe.png".into(),
+            bytes: Some(png_bytes(842, 260)),
+        };
+        let out = draw_image(&file, SETTINGS, measured_bounds(37, 50)).unwrap();
+        let image = out
+            .strip_suffix(&path_line(std::path::Path::new("/probe.png")))
+            .unwrap();
+        let keys: Vec<_> = image.split(';').next().unwrap().split(',').collect();
+        assert!(keys.contains(&"c=37"));
+        assert!(keys.contains(&"C=1"));
+        assert_eq!(image.matches('\n').count(), 5);
+        assert!(image.ends_with("\x1b\\\n\n\n\n\n"));
+        assert!(!keys.iter().any(|key| key.starts_with("r=")));
+    }
+
+    #[test]
+    fn a_height_cap_never_forces_a_column() {
+        let out = draw_png(&png_bytes(1, 1_000_000), SETTINGS, measured_bounds(80, 50)).unwrap();
+        let keys: Vec<_> = out.split(';').next().unwrap().split(',').collect();
+        assert!(keys.contains(&"r=50"));
+        assert!(keys.contains(&"C=1"));
+        assert_eq!(out.matches('\n').count(), 50);
+        assert!(!keys.iter().any(|key| key.starts_with("c=")));
+    }
+
+    #[test]
+    fn direct_gif_sizes_only_its_root() {
+        let bytes = include_bytes!("../../tests/fixtures/guz1408-fox.gif");
+        for (bounds, present, absent) in [
+            (measured_bounds(37, 50), "c=37", "r="),
+            (measured_bounds(80, 2), "r=2", "c="),
+        ] {
+            let out = draw_png(bytes, SETTINGS, bounds).unwrap();
+            let controls: Vec<Vec<_>> = out
+                .split("\x1b_G")
+                .skip(1)
+                .map(|command| command.split(';').next().unwrap().split(',').collect())
+                .collect();
+            let root = controls.iter().find(|keys| keys.contains(&"a=T")).unwrap();
+            assert!(root.contains(&present));
+            assert!(root.contains(&"C=1"));
+            assert!(controls.iter().any(|keys| keys.contains(&"a=a")
+                && keys.contains(&"r=1")
+                && keys.contains(&"z=200")));
+            assert_eq!(
+                controls
+                    .iter()
+                    .filter(|keys| keys.contains(&"a=f") && keys.contains(&"z=200"))
+                    .count(),
+                5
+            );
+            assert!(!root.iter().any(|key| key.starts_with(absent)));
+        }
+    }
+
+    #[test]
+    fn measured_tmux_png_keeps_both_grid_dimensions() {
+        for bounds in [measured_bounds(37, 50), measured_bounds(80, 2)] {
+            let grid = cell_grid((842, 260), bounds.metrics, bounds.cols, bounds.rows);
+            let (cols, rows) = clamp_placeholder_grid((grid.cols, grid.rows));
+            let out = draw_png(
+                &png_bytes(842, 260),
+                ImageSettings {
+                    placement: Placement::Tmux,
+                },
+                bounds,
+            )
+            .unwrap();
+            assert!(out.contains(&format!("c={cols},r={rows}")));
+            assert_eq!(out.matches('\u{10EEEE}').count(), (cols * rows) as usize);
+            assert_eq!(out.matches('\n').count(), rows as usize);
         }
     }
 
@@ -464,12 +561,7 @@ mod tests {
 
     fn tall_png(dir: &std::path::Path) -> PathBuf {
         let path = dir.join("tall.png");
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        png.extend_from_slice(&13u32.to_be_bytes());
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&16u32.to_be_bytes());
-        png.extend_from_slice(&64u32.to_be_bytes());
-        std::fs::write(&path, &png).unwrap();
+        std::fs::write(&path, png_bytes(16, 64)).unwrap();
         path
     }
 

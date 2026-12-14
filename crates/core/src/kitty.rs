@@ -469,10 +469,22 @@ fn encode_chunks(png: &[u8], first_keys: &str, later_keys: &str) -> Vec<String> 
         .collect()
 }
 
-pub fn encode_apc(image: &KittyImage, cols: u32, rows: u32) -> String {
+fn size_keys(grid: Grid, placement: Placement) -> String {
+    match (placement, grid.axis) {
+        (Placement::Direct, Axis::Width) => format!("c={}", grid.cols),
+        (Placement::Direct, Axis::Height) => format!("r={}", grid.rows),
+        _ => format!("c={},r={}", grid.cols, grid.rows),
+    }
+}
+
+pub fn encode_apc(image: &KittyImage, grid: Grid) -> String {
     encode_chunks(
         &image.payload,
-        &format!("a=T,{}c={cols},r={rows},C=1,q=2,", image.keys),
+        &format!(
+            "a=T,{}{size},C=1,q=2,",
+            image.keys,
+            size = size_keys(grid, Placement::Direct)
+        ),
         "",
     )
     .concat()
@@ -494,8 +506,7 @@ pub fn encode_virtual(image: &KittyImage, id: u8, cols: u32, rows: u32) -> Strin
 pub fn encode_animation(
     frames: &[crate::kitty_image::AnimationFrame],
     id: u8,
-    cols: u32,
-    rows: u32,
+    grid: Grid,
     placement: Placement,
 ) -> String {
     let wrap = |command: &str| match placement {
@@ -512,8 +523,9 @@ pub fn encode_animation(
     for chunk in encode_chunks(
         &root.image.payload,
         &format!(
-            "a=T,i={id},{place},{}c={cols},r={rows},q=2,",
-            root.image.keys
+            "a=T,i={id},{place},{}{size},q=2,",
+            root.image.keys,
+            size = size_keys(grid, placement)
         ),
         "",
     ) {
@@ -702,6 +714,10 @@ mod tests {
         }
     }
 
+    fn grid(cols: u32, rows: u32, axis: Axis) -> Grid {
+        Grid { cols, rows, axis }
+    }
+
     fn payload_len(apc: &str) -> usize {
         apc.split_once(';').map_or(0, |(_, rest)| {
             rest.strip_suffix(APC_END).map_or(0, str::len)
@@ -710,13 +726,13 @@ mod tests {
 
     #[test]
     fn single_chunk_carries_all_keys_and_finishes() {
-        let apc = encode_apc(&png(b"abc"), 3, 2);
+        let apc = encode_apc(&png(b"abc"), grid(3, 2, Axis::Both));
         assert_eq!(apc, "\x1b_Ga=T,f=100,c=3,r=2,C=1,q=2,m=0;YWJj\x1b\\");
     }
 
     #[test]
     fn chunk_boundary_at_4096_stays_single() {
-        let apc = encode_apc(&png(&[7u8; 3072]), 1, 1);
+        let apc = encode_apc(&png(&[7u8; 3072]), grid(1, 1, Axis::Both));
         assert_eq!(apc.matches(APC_START).count(), 1);
         assert_eq!(payload_len(&apc), 4096);
         assert!(apc.contains("m=0;"));
@@ -724,14 +740,14 @@ mod tests {
 
     #[test]
     fn multi_chunk_puts_keys_only_on_first() {
-        let apc = encode_apc(&png(&[7u8; 3073]), 5, 4);
+        let apc = encode_apc(&png(&[7u8; 3073]), grid(5, 4, Axis::Both));
         let parts: Vec<&str> = apc.split_inclusive(APC_END).collect();
         assert_eq!(parts.len(), 2);
         assert!(parts[0].starts_with("\x1b_Ga=T,f=100,c=5,r=4,C=1,q=2,m=1;"));
         assert_eq!(payload_len(parts[0]), 4096);
         assert!(parts[1].starts_with("\x1b_Gm=0;"));
         assert!(!parts[1].contains("a=T"));
-        let long = encode_apc(&png(&[7u8; 9000]), 1, 1);
+        let long = encode_apc(&png(&[7u8; 9000]), grid(1, 1, Axis::Both));
         let marks: Vec<&str> = long
             .split_inclusive(APC_END)
             .map(|p| &p[APC_START.len()..p.find(';').unwrap_or(0)])
@@ -881,7 +897,7 @@ mod tests {
     fn direct_animation_places_the_root_and_appends_frames() {
         let frames = [frame(b"abc", 40), frame(b"de", 60)];
         assert_eq!(
-            encode_animation(&frames, 7, 3, 2, Placement::Direct),
+            encode_animation(&frames, 7, grid(3, 2, Axis::Both), Placement::Direct),
             animation_commands("C=1").concat()
         );
     }
@@ -893,10 +909,12 @@ mod tests {
             .iter()
             .map(|command| tmux_wrap(command))
             .collect();
-        assert_eq!(
-            encode_animation(&frames, 7, 3, 2, Placement::Tmux),
-            expected
-        );
+        for axis in [Axis::Width, Axis::Height, Axis::Both] {
+            assert_eq!(
+                encode_animation(&frames, 7, grid(3, 2, axis), Placement::Tmux),
+                expected
+            );
+        }
     }
 
     #[test]
