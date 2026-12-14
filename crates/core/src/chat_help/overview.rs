@@ -146,7 +146,7 @@ pub fn overview_text(width: usize) -> String {
         out.push_str(&line);
         out.push('\n');
     }
-    let topics = format!("Topics: /help <cmd>, {}", TOPIC_NAMES.join(", "));
+    let topics = format!("Topics: /help <command>, {}", TOPIC_NAMES.join(", "));
     out.push('\n');
     for line in wrap(&topics, width) {
         out.push_str(&line);

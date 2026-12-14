@@ -42,7 +42,7 @@ Look and settings
 only; /web --lan <IP>: add LAN. LAN HTTP is plaintext: exposes token, cookie and
 store data. /web stop or client exit stops the view.
 
-Topics: /help <cmd>, keys, cells, status, images, config, spec, serve
+Topics: /help <command>, keys, cells, status, images, config, spec, serve
 ```
 
 ## Talk to workers
