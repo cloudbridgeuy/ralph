@@ -51,6 +51,29 @@ pub fn save_image(dir: &Path) -> io::Result<Option<PathBuf>> {
     Ok(Some(path))
 }
 
+pub fn read_image_bytes() -> io::Result<Option<Vec<u8>>> {
+    let temp = tempfile::Builder::new()
+        .prefix("ralph-clipboard-")
+        .suffix(".tmp")
+        .tempfile()?;
+    let path = temp.into_temp_path();
+    let mut command = Command::new("osascript");
+    for line in SCRIPT_LINES.iter() {
+        command.arg("-e").arg(line);
+    }
+    let status = command
+        .arg(&path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Ok(None);
+    }
+    let bytes = fs::read(&path)?;
+    parse_image(bytes.clone()).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    Ok(Some(bytes))
+}
+
 pub fn paste_image(editor: &mut Reedline, dir: &Path) -> Option<String> {
     match save_image(dir) {
         Ok(Some(path)) => {

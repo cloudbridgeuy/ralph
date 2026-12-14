@@ -148,6 +148,11 @@ fn land(wire: &mut Wire, dialed: Dialed) -> Vec<IdleStep> {
 
 pub(super) fn tick(wire: &mut Wire, socket: &Path, now: Instant) -> Vec<IdleStep> {
     let mut steps = wire.drain_idle();
+    if !matches!(steps.last(), Some(IdleStep::End(_))) {
+        if let Some(ended) = wire.end_on_bar_timeout(now) {
+            steps.push(ended);
+        }
+    }
     if let Some(IdleStep::End(ended)) = steps.last() {
         wire.redial = after_end(ended, now);
     }

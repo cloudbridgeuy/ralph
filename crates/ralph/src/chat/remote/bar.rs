@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 const POLL_ID: u64 = u64::MAX;
 const POLL_EVERY: Duration = Duration::from_secs(1);
+pub(super) const BAR_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 enum CachedBar {
@@ -47,7 +48,7 @@ impl CachedBar {
 pub(super) struct Live {
     poll: Option<Poll>,
     facts: CachedBar,
-    asked: bool,
+    asked_at: Option<Instant>,
 }
 
 struct Poll {
@@ -84,11 +85,16 @@ impl Live {
         let poll = self
             .poll
             .as_mut()
-            .filter(|poll| !self.asked && now >= poll.due)?;
+            .filter(|poll| self.asked_at.is_none() && now >= poll.due)?;
         poll.due = now + POLL_EVERY;
-        self.asked = true;
+        self.asked_at = Some(now);
         let thread = poll.thread.clone();
         Some(encode_frame(POLL_ID, &ClientMsg::Bar { thread }))
+    }
+
+    pub(super) fn timed_out(&self, now: Instant) -> bool {
+        self.asked_at
+            .is_some_and(|asked| now.saturating_duration_since(asked) >= BAR_TIMEOUT)
     }
 
     pub(super) fn takes(&mut self, id: u64, msg: &ServerMsg) -> bool {
@@ -101,7 +107,9 @@ impl Live {
             _ if polled => self.facts = CachedBar::Empty,
             _ => {}
         }
-        self.asked &= !polled;
+        if polled {
+            self.asked_at = None;
+        }
         polled
     }
 }

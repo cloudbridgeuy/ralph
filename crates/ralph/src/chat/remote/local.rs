@@ -200,6 +200,14 @@ pub(super) fn web_to(
             println!("Web stopped because the store changed.");
             return Ok(Flow::Continue);
         }
+        if !store.is_dir() {
+            writeln!(
+                out,
+                "Cannot start /web from a remote host: store {} is not present locally. Run /web on the host running ralph serve.",
+                store.display()
+            )?;
+            return Ok(Flow::Continue);
+        }
         store
     } else {
         PathBuf::new()

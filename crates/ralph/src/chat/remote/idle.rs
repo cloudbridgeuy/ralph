@@ -145,6 +145,14 @@ impl Wire {
         }
         steps
     }
+
+    pub(super) fn end_on_bar_timeout(&mut self, now: Instant) -> Option<IdleStep> {
+        if self.listening == Listening::Open && self.live.timed_out(now) {
+            self.listening = Listening::Ended;
+            return Some(IdleStep::End(Ended::ServeClosed));
+        }
+        None
+    }
 }
 
 pub(super) fn lock(wire: &Mutex<Wire>) -> MutexGuard<'_, Wire> {

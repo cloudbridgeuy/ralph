@@ -4,9 +4,9 @@ use super::early::EarlyKeys;
 use super::history::RemoteHistory;
 use super::hold::fill_prompt;
 use super::idle::{self, lock, Wire};
-use super::local::{colored, served_store};
+use super::local::colored;
 use super::prompt::ConnectPrompt;
-use super::RemoteSession;
+use super::{greet, RemoteSession};
 use crate::chat::editor::{
     build_editor, connect_edit_mode, edit_draft_with_reply, ChatCompleter, OPEN_EDITOR, STASH_DRAFT,
 };
@@ -16,26 +16,29 @@ use crate::chat::recap::write_lines;
 use crate::chat::sent::SentStyle;
 use crate::chat::suggestion::SuggestionHighlighter;
 use crate::chat::PROMPT_ROWS;
-use crate::clipboard::{paste_image, PASTE_IMAGE};
+use crate::clipboard::{read_image_bytes, PASTE_IMAGE};
 use crate::highlight::ThemeConfig;
 use crate::input_theme::{suggestion_color, to_reedline};
 use crate::signal;
 use crate::theme_slots::ResolveColors;
 use crate::warn::print_above_prompt;
+use ralph_core::attachment::{next_number, placeholder};
 use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_help::Command;
 use ralph_core::chat_recap::render_recap;
 use ralph_core::chat_status::Status;
 use ralph_core::chat_thread::{resolve, Accepts, ThreadRef};
-use ralph_core::worker::ATTACHMENTS_DIR;
-use ralph_server::chat::serve_proto::{ClientMsg, HistoryOp, ServerMsg};
+use ralph_core::serve_remote::{chunk_bytes, BlobChunk, RemotePath, Sha256Hex};
+use ralph_server::chat::serve_proto::{
+    encode_frame, AttachmentMsg, ClientMsg, HistoryOp, ServerMsg,
+};
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::warn::{notice, warn, warn_if_err, warn_once};
 use reedline::{EditCommand, ExternalPrinter, FileBackedHistory, History, Reedline, Signal};
 use std::error::Error;
 use std::io;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
@@ -141,12 +144,64 @@ pub(super) fn recap_to(
     )?)
 }
 
-fn store_dir(remote: &RemoteSession) -> Result<PathBuf, Box<dyn Error>> {
-    let store = served_store(remote)?.ok_or("the client is stopping")?;
-    if !store.is_dir() {
-        return Err(format!("{} is not a directory", store.display()).into());
+pub(super) fn upload_image_bytes(
+    socket: &Path,
+    thread: Option<ThreadRef>,
+    bytes: &[u8],
+) -> Result<RemotePath, String> {
+    let mut wire = greet(socket, signal::is_terminated)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "upload cancelled".to_string())?;
+    let mut next_id = 2u64;
+    let mut exchange = |msg: &ClientMsg| -> Result<ServerMsg, String> {
+        let id = next_id;
+        next_id += 1;
+        wire.send(&encode_frame(id, msg))
+            .map_err(|error| error.to_string())?;
+        loop {
+            match wire.next().map_err(|error| error.to_string())? {
+                Some(ServerMsg::Error { message }) => return Err(message),
+                Some(reply) if super::read_push(&reply).is_none() => return Ok(reply),
+                Some(_) | None => {}
+            }
+        }
+    };
+    let begin = ClientMsg::Attachment(AttachmentMsg::Begin {
+        thread,
+        bytes: bytes.len(),
+        sha256: Sha256Hex::of_bytes(bytes),
+    });
+    exchange(&begin)?;
+    for chunk in chunk_bytes(bytes) {
+        let BlobChunk::Base64(data_b64) = chunk else {
+            continue;
+        };
+        exchange(&ClientMsg::Attachment(AttachmentMsg::Chunk { data_b64 }))?;
     }
-    Ok(store)
+    match exchange(&ClientMsg::Attachment(AttachmentMsg::Commit))? {
+        ServerMsg::Attachment { path } => Ok(path),
+        _ => Err("ralph serve did not return an attachment path".to_string()),
+    }
+}
+
+fn paste_remote_image(
+    line: &mut Reedline,
+    socket: &Path,
+    thread: Option<ThreadRef>,
+) -> Option<String> {
+    match read_image_bytes() {
+        Ok(Some(bytes)) => match upload_image_bytes(socket, thread, &bytes) {
+            Ok(path) => {
+                let number = next_number(line.current_buffer_contents());
+                let text = placeholder(number, path.as_str());
+                line.run_edit_commands(&[EditCommand::InsertString(text)]);
+                None
+            }
+            Err(error) => Some(format!("Image paste failed: {error}")),
+        },
+        Ok(None) => Some("No image on the clipboard.".into()),
+        Err(error) => Some(format!("Image paste failed: {error}")),
+    }
 }
 
 impl<'a> PromptEditor<'a> {
@@ -310,10 +365,9 @@ impl<'a> PromptEditor<'a> {
                 self.remote.stash.push(&mut self.line);
                 None
             }
-            PASTE_IMAGE => match store_dir(self.remote) {
-                Ok(store) => paste_image(&mut self.line, &store.join(ATTACHMENTS_DIR)),
-                Err(_) => Some("This key needs the store of ralph serve.".to_string()),
-            },
+            PASTE_IMAGE => {
+                paste_remote_image(&mut self.line, &self.remote.socket, self.thread.clone())
+            }
             _ => None,
         };
         refusal.iter().for_each(notice);

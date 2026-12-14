@@ -895,7 +895,7 @@ pub(super) fn run(
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
     let gate = Arc::new(OutputGate::new());
-    let (sink, shown) = display::open(&gate, setup.thinking, &config.chat)?;
+    let (sink, shown) = display::open(&gate, setup.thinking, &config.chat, socket.to_path_buf())?;
     let wire = match dial(socket, |stop| greet(socket, stop))? {
         Dialed::Up(wire) => wire,
         Dialed::UserQuit => return Ok(Departure::UserQuit),
