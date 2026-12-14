@@ -122,10 +122,7 @@ fn serve(stream: UnixStream, mut watches: Vec<Vec<ServerMsg>>) -> Vec<(u64, Clie
     for line in BufReader::new(&stream).lines() {
         let frame = decode_frame::<ClientMsg>(&line.unwrap()).unwrap();
         let reply = match &frame.body {
-            ClientMsg::Hello { .. } => vec![ServerMsg::Hello {
-                proto: VERSION,
-                meta: None,
-            }],
+            ClientMsg::Hello { .. } => vec![ralph_server::chat::serve_proto::hello_reply(VERSION)],
             ClientMsg::Standing => vec![ServerMsg::Standing(Standing::default())],
             ClientMsg::Status { .. } => vec![ServerMsg::Status {
                 report: Report {

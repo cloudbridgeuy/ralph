@@ -902,7 +902,9 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::ReadImage { thread, path }) => Action::ReadImage { thread, path },
         Ok(ClientMsg::Attachment(msg)) => Action::Attachment(msg),
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
-        Ok(ClientMsg::Reply { .. }) => Action::Ignore,
+        Ok(ClientMsg::Reply { .. } | ClientMsg::Ping { .. } | ClientMsg::Replay { .. }) => {
+            Action::Ignore
+        }
     }
 }
 

@@ -554,10 +554,7 @@ mod tests {
                 ClientMsg::Hello { .. } => {
                     vec![encode_frame(
                         frame_id,
-                        &ServerMsg::Hello {
-                            proto: VERSION,
-                            meta: None,
-                        },
+                        &ralph_server::chat::serve_proto::hello_reply(VERSION),
                     )]
                 }
                 ClientMsg::Standing => before

@@ -162,10 +162,7 @@ fn frames_that_do_not_belong_mid_turn_are_ignored() {
         bar: None,
     };
     for msg in [
-        ServerMsg::Hello {
-            proto: 1,
-            meta: None,
-        },
+        ralph_server::chat::serve_proto::hello_reply(VERSION),
         ServerMsg::Done {
             message: "ok".into(),
         },

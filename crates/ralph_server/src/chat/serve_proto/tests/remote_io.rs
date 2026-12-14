@@ -1,4 +1,6 @@
-use super::super::{decode_frame, encode_frame, ServerMsg, SessionMeta, VERSION};
+use super::super::{
+    decode_frame, encode_frame, EventSeq, ServeId, ServerMsg, SessionMeta, VERSION,
+};
 use ralph_core::chat_socket::{StoreKey, MAX_FRAME_BYTES};
 use ralph_core::serve_remote::{
     chunk_bytes, chunk_utf8, reassemble_bytes, reassemble_utf8, BlobChunk, RemotePath, Sha256Hex,
@@ -25,10 +27,13 @@ fn remote_path_has_no_local_path_conversion() {
         &ServerMsg::Hello {
             proto: VERSION,
             meta: Some(meta.clone()),
+            serve_id: ServeId::default(),
+            head_seq: EventSeq::ZERO,
         },
     );
-    let ServerMsg::Hello { proto, meta: got } =
-        decode_frame::<ServerMsg>(line.trim_end()).unwrap().body
+    let ServerMsg::Hello {
+        proto, meta: got, ..
+    } = decode_frame::<ServerMsg>(line.trim_end()).unwrap().body
     else {
         panic!("expected hello");
     };
