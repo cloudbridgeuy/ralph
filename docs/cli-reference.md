@@ -23,7 +23,7 @@ Chat with Claude from the terminal: persistent memory, background workers, rich 
 
 Bare `ralph` runs `ralph chat`: one long-running chat whose memory is a compressed tree of summaries, kept small by a background nap pass. From chat, Claude can start workers (claude, cursor, codex or opencode), each in its own git worktree, and watch long-running commands. Their reports land in the chat inbox.
 
-`ralph ask` sends one prompt and stores only a usage row. `ralph thread` manages side chats, `ralph wire` records harness traffic, `ralph worker verify` checks a worker agent, and `ralph upgrade` installs the latest release.
+`ralph ask` sends one prompt and stores only a usage row. `ralph serve` keeps a chat store open on a Unix socket for `ralph chat --connect`, `ralph thread` manages side chats, `ralph wire` records harness traffic, `ralph worker verify` checks a worker agent, and `ralph upgrade` installs the latest release.
 
 Usage: ralph [COMMAND]
 
@@ -42,6 +42,7 @@ Commands:
   upgrade   Install the latest ralph release from GitHub.
   usage     Report what ralph spent: daily, by kind, store, harness, model, ticket or run, and cache hits.
   view      Show a markdown file with chat rendering, in a pager.
+  serve     Keep one chat store open on a private Unix socket for `ralph chat --connect`.
   help      Print this message or the help of the given subcommand(s)
 
 Options:

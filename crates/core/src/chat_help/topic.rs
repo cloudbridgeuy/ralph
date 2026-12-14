@@ -1,12 +1,14 @@
 use super::{
     cells_sections, config_help, config_sections, config_topic, help_with_store, keys_sections,
-    pairs, section, status_sections, topic_name, Command, CONFIG_DOC, IMAGES_HELP,
+    pairs, section, serve_help, status_sections, topic_name, Command, CONFIG_DOC, IMAGES_HELP,
 };
 use crate::chat_thread::config_root;
 use crate::spec::SPEC_HELP;
 use std::path::Path;
 
-pub const TOPIC_NAMES: [&str; 6] = ["keys", "cells", "status", "images", "config", "spec"];
+pub const TOPIC_NAMES: [&str; 7] = [
+    "keys", "cells", "status", "images", "config", "spec", "serve",
+];
 
 pub fn topic_names() -> impl Iterator<Item = &'static str> {
     Command::ALL.into_iter().map(topic_name).chain(TOPIC_NAMES)
@@ -20,15 +22,17 @@ pub enum Section {
     Status,
     Images,
     Spec,
+    Serve,
 }
 
 impl Section {
-    const NAMED: [(&'static str, Section); 5] = [
+    const NAMED: [(&'static str, Section); 6] = [
         ("keys", Section::Keys),
         ("cells", Section::Cells),
         ("status", Section::Status),
         ("images", Section::Images),
         ("spec", Section::Spec),
+        ("serve", Section::Serve),
     ];
 
     pub(super) fn parse(text: &str) -> Option<Section> {
@@ -81,6 +85,7 @@ pub(super) fn section_text(topic: Section, width: usize) -> String {
         Section::Status => status_sections(&mut out, width),
         Section::Images => out.push_str(IMAGES_HELP),
         Section::Spec => out.push_str(SPEC_HELP),
+        Section::Serve => out.push_str(&serve_help(width)),
     }
     out
 }

@@ -45,7 +45,7 @@ fn test_cli_chat_tag_takes_store_run_and_timeout() {
 }
 
 #[test]
-fn test_cli_serve_requires_store_and_is_hidden() {
+fn test_cli_serve_is_visible_and_documented() {
     use clap::CommandFactory;
     let Some(Commands::Serve(serve)) = Cli::try_parse_from(["ralph", "serve", "--store", "/x"])
         .unwrap()
@@ -55,10 +55,66 @@ fn test_cli_serve_requires_store_and_is_hidden() {
     };
     assert_eq!(serve.store, std::path::PathBuf::from("/x"));
     assert!(Cli::try_parse_from(["ralph", "serve"]).is_err());
-    assert!(Cli::command()
-        .find_subcommand("serve")
+    let mut cmd = Cli::command();
+    let serve_cmd = cmd.find_subcommand_mut("serve").unwrap();
+    assert!(!serve_cmd.is_hide_set());
+    let help = serve_cmd.render_long_help().to_string();
+    for want in ["foreground", "--store", "serve.sock", "--print-socket"] {
+        assert!(help.contains(want), "missing {want:?} in:\n{help}");
+    }
+}
+
+#[test]
+fn test_cli_chat_connect_is_visible_and_documented() {
+    use clap::CommandFactory;
+    let Some(Commands::Chat(chat)) =
+        Cli::try_parse_from(["ralph", "chat", "--connect", "/run/serve.sock"])
+            .unwrap()
+            .command
+    else {
+        panic!("expected chat");
+    };
+    assert_eq!(
+        chat.connect,
+        Some(std::path::PathBuf::from("/run/serve.sock"))
+    );
+    assert!(Cli::try_parse_from([
+        "ralph",
+        "chat",
+        "--connect",
+        "/run/serve.sock",
+        "--store",
+        "/x"
+    ])
+    .is_err());
+    let mut cmd = Cli::command();
+    let chat_cmd = cmd.find_subcommand_mut("chat").unwrap();
+    let connect = chat_cmd
+        .get_arguments()
+        .find(|arg| arg.get_id().as_str() == "connect")
+        .unwrap();
+    assert!(!connect.is_hide_set());
+    let help = chat_cmd.render_long_help().to_string();
+    assert!(help.contains("--connect <SOCK>"), "{help}");
+}
+
+#[test]
+fn test_cli_serve_parses_print_socket() {
+    let Some(Commands::Serve(bare)) = Cli::try_parse_from(["ralph", "serve", "--store", "/x"])
         .unwrap()
-        .is_hide_set());
+        .command
+    else {
+        panic!("expected serve");
+    };
+    assert!(!bare.print_socket);
+    let Some(Commands::Serve(printed)) =
+        Cli::try_parse_from(["ralph", "serve", "--store", "/x", "--print-socket"])
+            .unwrap()
+            .command
+    else {
+        panic!("expected serve");
+    };
+    assert!(printed.print_socket);
 }
 
 #[test]
@@ -509,10 +565,11 @@ fn test_cli_thread_about_names_every_subcommand() {
 
 #[test]
 fn test_cli_chat_inbox_and_thread_arguments_have_help() {
-    let paths: [&[&str]; 9] = [
+    let paths: [&[&str]; 10] = [
         &["chat"],
         &["chat", "history"],
         &["inbox", "post"],
+        &["serve"],
         &["thread"],
         &["thread", "drop"],
         &["thread", "merge"],

@@ -238,3 +238,23 @@ fn workers_guide_explains_mute_precedence() {
         .collect();
     assert_eq!(missing, Vec::<&str>::new());
 }
+
+#[test]
+fn help_topic_serve_covers_cli_and_guide() {
+    let overview = overview_text(80);
+    assert!(overview.contains("serve"), "{overview}");
+    let tool = help_tool();
+    let description = tool["description"].as_str().unwrap_or_default();
+    assert!(description.contains("`serve`"), "{description}");
+    let text = help_topic(Some("serve")).unwrap();
+    for want in [
+        "ralph serve --store",
+        "--print-socket",
+        "ralph chat --connect",
+        "Ctrl-D",
+        "/web",
+        "ralph-serve.html",
+    ] {
+        assert!(text.contains(want), "missing {want:?} in:\n{text}");
+    }
+}

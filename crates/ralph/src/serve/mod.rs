@@ -28,7 +28,7 @@ use blocked::poll_blocked;
 use clients::Clients;
 use open::{open_session, Sessions};
 use ralph_core::chat_process::SessionKey;
-use ralph_core::chat_socket::{serve_socket_path, StoreKey};
+use ralph_core::chat_socket::{check_socket_path, serve_socket_path, StoreKey};
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::program_resume::{Departure, ResumeSetting, ResumeTarget};
 use ralph_core::serve::{serve_refusal, serve_store_gate};
@@ -86,6 +86,13 @@ impl Host {
 }
 
 pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
+    if args.print_socket {
+        let requested = std::env::current_dir()?.join(&args.store);
+        let root = default_runtime_root()?;
+        let path = socket_path_for(&root, &requested)?;
+        println!("{}", path.display());
+        return Ok(());
+    }
     serve_store_gate(std::env::var(STORE_ENV).ok().as_deref())?;
     signal::init_serve()?;
     let hangup = Arc::new(AtomicBool::new(false));
@@ -164,6 +171,40 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         Departure::Restart
     });
     Ok(())
+}
+
+fn resolve_store_without_creating(requested: &Path) -> std::io::Result<PathBuf> {
+    let abs = std::path::absolute(requested)?;
+    let mut cur = abs.as_path();
+    let mut tail = Vec::new();
+    loop {
+        match std::fs::canonicalize(cur) {
+            Ok(mut canon) => {
+                for component in tail.into_iter().rev() {
+                    canon.push(component);
+                }
+                return Ok(canon);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let (Some(name), Some(parent)) = (cur.file_name(), cur.parent()) else {
+                    return Ok(abs);
+                };
+                tail.push(name.to_os_string());
+                cur = parent;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+pub(crate) fn socket_path_for(
+    root: &Path,
+    requested: &Path,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let store_dir = resolve_store_without_creating(requested)?;
+    let path = serve_socket_path(root, &StoreKey::of(&store_dir));
+    check_socket_path(root, &path)?;
+    Ok(path)
 }
 
 fn drain_expired(elapsed: Duration, settling: bool) -> bool {
@@ -288,5 +329,22 @@ mod tests {
         assert!(!drain_expired(late, true));
         assert!(drain_expired(late, false));
         assert!(!drain_expired(DRAIN_BOUND, false));
+    }
+
+    #[test]
+    fn socket_path_for_matches_canonical_without_creating_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("run");
+        let missing = tmp.path().join("nested").join("store");
+        let before = socket_path_for(&root, &missing).unwrap();
+        assert!(!missing.exists(), "must not create store directory");
+        assert!(!root.exists(), "must not create runtime root");
+        std::fs::create_dir_all(&missing).unwrap();
+        let after = socket_path_for(&root, &missing).unwrap();
+        assert_eq!(before, after);
+        let canonical = canonical_store(missing);
+        assert_eq!(after, serve_socket_path(&root, &StoreKey::of(&canonical)));
+        let long_root = PathBuf::from(format!("/{}", "a".repeat(100)));
+        assert!(socket_path_for(&long_root, tmp.path()).is_err());
     }
 }
