@@ -124,7 +124,7 @@ See [Configuration](docs/configuration.md) for complete documentation.
 
 ## Documentation
 
-Read the [documentation site](https://cloudbridgeuy.github.io/ralph/), or its source in [docs/SUMMARY.md](docs/SUMMARY.md).
+Read the [documentation site](https://cloudbridgeuy.github.io/ralph/), or its source in [docs/SUMMARY.md](docs/SUMMARY.md). For long-lived chats and multi-client or SSH-forwarded sessions, see the [ralph serve guide](docs/guide/ralph-serve.md).
 
 ## Contributing
 

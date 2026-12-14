@@ -104,3 +104,29 @@ fn cli_reference_has_a_ralph_mute_section() {
     .collect();
     assert_eq!(missing, Vec::<&str>::new());
 }
+
+#[test]
+fn cli_reference_has_a_ralph_serve_section() {
+    let missing: Vec<&str> = [
+        "## ralph serve",
+        "| `serve` |",
+        "guide/ralph-serve.md",
+        "--print-socket",
+        "ralph chat --connect",
+    ]
+    .into_iter()
+    .filter(|fact| !CLI_REFERENCE.contains(fact))
+    .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+}
+
+#[test]
+fn serve_specs_drop_hidden_and_experimental_labels() {
+    let context = include_str!("../../../docs/context/ralph-serve.md");
+    let spec = include_str!("../../../docs/contributing/ralph-serve.md");
+    for text in [context, spec] {
+        assert!(!text.contains("(experimental, hidden)"), "{text}");
+    }
+    assert!(!spec.contains("It does not show in `ralph --help`"));
+    assert!(!spec.contains(", hidden)"));
+}

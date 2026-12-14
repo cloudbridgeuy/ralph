@@ -65,6 +65,7 @@ Options:
 | `chat` | Chat with a persistent, compressed memory; default when no command is given |
 | `thread` | List, log, pull, merge, park, revive or drop chat threads ([threads guide](guide/threads.md)) |
 | `wire` | Record harness-to-provider traffic through a local proxy ([details](guide/ralph-wire.md)) |
+| `serve` | Keep one chat store open on a private Unix socket for `ralph chat --connect` ([details](guide/ralph-serve.md)) |
 | `web` | Serve a local HTTP API on 127.0.0.1 behind a per-run token ([details](guide/ralph-web.md)) |
 | `inbox` | Post a report from an outside program to a chat inbox |
 | `mute` | Mute or unmute inbox alerts from outside a chat ([details](#ralph-mute)) |
@@ -80,6 +81,8 @@ Options:
 `ralph chat history <read|zoom|recall|search> <WORDS>... [--cursor <C>] [--in <THREAD>]` prints the chat memory as the model's tools see it, with no model and no turn; tagged leaf entries show a mark such as `[rule]` after the role; it works while a chat runs on the store ([slash commands: memory](slash-commands.md#memory)). `ralph chat history stats [--gap <SECS>] [--few-hits <N>]` reports how the model used these tools, with no model and no cost. `ralph chat history decay [--max-anchors <N>]` tests whether compression makes old decisions harder to find.
 
 `ralph chat --skip-summary` skips the startup recap of the previous session for one run; `[chat] resume_summary = false` turns it off for good.
+
+`ralph chat --connect <SOCK>` attaches to a running `ralph serve` on the Unix socket `<SOCK>` (locally or over SSH socket forwarding). Several clients may attach to one `serve`; `Ctrl-D` detaches without stopping `serve`. Conflicts with local store, thread, model and harness flags ([ralph serve guide](guide/ralph-serve.md)).
 
 ---
 
@@ -214,6 +217,21 @@ ralph wire sessions [--dir PATH] [--json]
 | `N` | `show` | Call number (`seq`) from `ls` |
 | `A`, `B` | `diff` | Call numbers (`seq`); with only `A`, diff `A` against the earlier call sharing its longest prompt prefix |
 | `--json` | `ls`, `show`, `diff`, `sessions` | Print JSON instead of a table |
+
+---
+
+## ralph serve
+
+Keep one chat store and its open threads alive in a long-lived foreground process on a private Unix socket for `ralph chat --connect`. Runs in the foreground until Ctrl-C, SIGTERM or SIGHUP. Details: [ralph serve](guide/ralph-serve.md).
+
+```bash
+ralph serve --store <DIR> [--print-socket]
+```
+
+| Flag | Description |
+|------|-------------|
+| `--store <DIR>` | Required. Chat store directory to serve (relative to cwd; created if missing). `RALPH_CHAT_STORE` must be unset or empty |
+| `--print-socket` | Print `<home>/.ralph/run/serve-<key12>/serve.sock` to stdout and exit without starting `serve`, creating directories, or claiming locks |
 
 ---
 

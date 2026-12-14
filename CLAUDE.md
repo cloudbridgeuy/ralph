@@ -20,7 +20,7 @@ ralph wraps `claude -p` with rich terminal rendering. Commands: [user guide](doc
 
 - [ralph chat](docs/context/ralph-chat.md) - turn loop, nap, MCP tools, approvals, repo and lane
 - [Headless workers](docs/context/headless-workers.md) - hosts, permissions, per-harness hosting, report protocol
-- [ralph serve](docs/context/ralph-serve.md) - socket, turns, `/send-it`, limits
+- [ralph serve](docs/context/ralph-serve.md) - socket, turns, `/send-it`, limits ([user guide](docs/guide/ralph-serve.md))
 - [ralph web](docs/context/ralph-web.md) - token, bind, redaction limits, server limits, contract tests
 - [ralph wire](docs/context/ralph-wire.md) - recording proxy behaviour
 - [Worker leftovers](docs/context/worker-leftovers.md) - what close cleans up
