@@ -1,5 +1,6 @@
 use crate::chat_capabilities::ChatCapabilities;
 use crate::chat_memory::ViewSplit;
+use crate::program_status::MarkdownLinks;
 use crate::sanitize::strip_controls;
 
 const PROMPT_HEAD_START: &str =
@@ -59,11 +60,71 @@ pub enum ReplyImages {
     Off,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplyDisplay {
+    pub images: ReplyImages,
+    pub links: MarkdownLinks,
+    pub spec_ui: bool,
+}
+
+impl Default for ReplyDisplay {
+    fn default() -> Self {
+        Self {
+            images: ReplyImages::Inline,
+            links: MarkdownLinks::Visible,
+            spec_ui: false,
+        }
+    }
+}
+
+impl ReplyDisplay {
+    pub fn for_terminal(
+        caps: &ChatCapabilities,
+        has_images: bool,
+        color: bool,
+        links: MarkdownLinks,
+    ) -> Self {
+        let images = match (caps.images, has_images) {
+            (false, _) => ReplyImages::Off,
+            (true, true) => ReplyImages::Inline,
+            (true, false) => ReplyImages::Text,
+        };
+        Self {
+            images,
+            links,
+            spec_ui: caps.spec_ui && color,
+        }
+    }
+
+    pub fn with_images(self, images: ReplyImages) -> Self {
+        Self { images, ..self }
+    }
+
+    pub fn for_serve(caps: &ChatCapabilities) -> Self {
+        Self {
+            images: if caps.images {
+                ReplyImages::Inline
+            } else {
+                ReplyImages::Off
+            },
+            links: MarkdownLinks::Rex,
+            spec_ui: caps.spec_ui,
+        }
+    }
+}
+
 pub(super) fn images_paragraph(images: ReplyImages) -> &'static str {
     match images {
         ReplyImages::Inline => "Images: to show a local image file, write `![alt](/absolute/path)` in the reply; it draws inline. Only local files draw: http(s) and data: URLs stay text. Don't open images in another app unless the user asks. ralph draws it, or prints `[image: alt (path)]` if the file is missing or can't be read, so don't add caveats about whether it exists or drew.",
         ReplyImages::Text => "Images: images are off in this session. Don't use image markdown, and don't open images in another app unless the user asks; give the path or describe the image instead.",
         ReplyImages::Off => "",
+    }
+}
+
+pub(super) fn links_paragraph(links: MarkdownLinks) -> &'static str {
+    match links {
+        MarkdownLinks::Rex => "Links: this session is in Rex, where `[label](target)` with `http(s)://`, `file://`, or `/absolute/path` (`#fragment` is kept) renders as clickable `label ↗`. Write `[label](target)` in prose instead of bare or backticked URLs/paths, and don't repeat the target beside the link. Relative and `~/` targets aren't clickable; bare URLs or paths and code spans stay plain text.",
+        MarkdownLinks::Visible => "Links: this terminal formats `[label](target)` as `label ↗ target` (not clickable). Use markdown links for web URLs without repeating the URL beside the link; keep routine local file paths plain instead of turning them into `/absolute/path` links.",
     }
 }
 
@@ -170,16 +231,16 @@ impl OpeningMemory<'_> {
     pub fn render(
         self,
         custom: &CustomPrompt,
-        images: ReplyImages,
+        display: ReplyDisplay,
         caps: &ChatCapabilities,
     ) -> OpeningParts {
         let (system, history) = match self {
             Self::Split(view) => (
-                turn_system_prompt(custom, images, caps, &view.older),
+                turn_system_prompt(custom, display, caps, &view.older),
                 [view.middle.as_slice(), view.tail.as_slice()].concat(),
             ),
             Self::FirstTurn(view) => {
-                let system = system_prompt(custom, images, caps, SystemHistory::FirstTurn);
+                let system = system_prompt(custom, display, caps, SystemHistory::FirstTurn);
                 let mut history = Vec::new();
                 if !view.older.is_empty() {
                     history.push("Older chat, compressed, oldest first:".to_string());
@@ -203,11 +264,11 @@ impl OpeningMemory<'_> {
 
 pub fn turn_system_prompt(
     custom: &CustomPrompt,
-    images: ReplyImages,
+    display: ReplyDisplay,
     caps: &ChatCapabilities,
     older: &[String],
 ) -> String {
-    system_prompt(custom, images, caps, SystemHistory::Split(older))
+    system_prompt(custom, display, caps, SystemHistory::Split(older))
 }
 
 enum SystemHistory<'a> {
@@ -217,7 +278,7 @@ enum SystemHistory<'a> {
 
 fn system_prompt(
     custom: &CustomPrompt,
-    images: ReplyImages,
+    display: ReplyDisplay,
     caps: &ChatCapabilities,
     history: SystemHistory<'_>,
 ) -> String {
@@ -229,11 +290,13 @@ fn system_prompt(
         ),
     };
     let images = if caps.images {
-        images_paragraph(images)
+        images_paragraph(display.images)
     } else {
         ""
     };
-    let spec_ui = if caps.spec_ui {
+    let links = links_paragraph(display.links);
+    let spec_ui_active = caps.spec_ui && display.spec_ui;
+    let spec_ui = if spec_ui_active {
         PROMPT_SPEC_UI_HINT
     } else {
         ""
@@ -244,13 +307,14 @@ fn system_prompt(
         behaviour,
         PROMPT_CONTRACT,
         images,
+        links,
         spec_ui,
         PROMPT_TAIL,
     ]
     .into_iter()
     .chain(custom.appends.iter().map(|text| text.trim_end()))
     .chain(custom.pill_rule.as_deref().map(str::trim_end))
-    .chain((caps.spec_ui && custom.pill_rule.is_some()).then_some(PROMPT_PILL_SPEC))
+    .chain((spec_ui_active && custom.pill_rule.is_some()).then_some(PROMPT_PILL_SPEC))
     .filter(|section| !section.is_empty())
     .collect::<Vec<_>>()
     .join("\n\n");
@@ -309,16 +373,17 @@ mod tests {
                 tail: vec!["thread tail".into()],
             },
         ] {
-            let split = OpeningMemory::Split(&view).render(&custom, ReplyImages::Inline, &caps);
+            let display = ReplyDisplay::default();
+            let split = OpeningMemory::Split(&view).render(&custom, display, &caps);
             assert_eq!(
                 split.system.as_str(),
-                turn_system_prompt(&custom, ReplyImages::Inline, &caps, &view.older)
+                turn_system_prompt(&custom, display, &caps, &view.older)
             );
             assert_eq!(
                 split.history.as_slice(),
                 [view.middle.as_slice(), view.tail.as_slice()].concat()
             );
-            let first = OpeningMemory::FirstTurn(&view).render(&custom, ReplyImages::Inline, &caps);
+            let first = OpeningMemory::FirstTurn(&view).render(&custom, display, &caps);
             let mut expected = Vec::new();
             if !view.older.is_empty() {
                 expected.push("Older chat, compressed, oldest first:".to_string());
@@ -333,7 +398,7 @@ mod tests {
             assert_eq!(first.history.as_slice(), expected);
             assert_eq!(
                 first.system.as_str(),
-                turn_system_prompt(&custom, ReplyImages::Inline, &caps, &[]).replacen(
+                turn_system_prompt(&custom, display, &caps, &[]).replacen(
                     SPLIT_LOCATION,
                     FIRST_TURN_LOCATION,
                     1
@@ -357,7 +422,12 @@ mod tests {
             stage: true,
             ..ChatCapabilities::default()
         };
-        let prompt = turn_system_prompt(&CustomPrompt::default(), ReplyImages::Inline, &caps, &[]);
+        let prompt = turn_system_prompt(
+            &CustomPrompt::default(),
+            ReplyDisplay::default(),
+            &caps,
+            &[],
+        );
         let stage = prompt.split("\n\n").find(|part| part.contains("Stage:"));
         let stage = stage.expect("stage guidance");
         assert!(stage.contains("stage_add"), "{stage}");
@@ -372,7 +442,12 @@ mod tests {
             stage: false,
             ..ChatCapabilities::default()
         };
-        let prompt = turn_system_prompt(&CustomPrompt::default(), ReplyImages::Inline, &caps, &[]);
+        let prompt = turn_system_prompt(
+            &CustomPrompt::default(),
+            ReplyDisplay::default(),
+            &caps,
+            &[],
+        );
         for marker in ["Stage:", "stage_add", "stage_done"] {
             assert!(!prompt.contains(marker), "unexpected {marker} in {prompt}");
         }
@@ -382,11 +457,21 @@ mod tests {
     fn default_capabilities_match_existing_prompt_fixtures_byte_for_byte() {
         let caps = ChatCapabilities::default();
         assert_eq!(
-            turn_system_prompt(&CustomPrompt::default(), ReplyImages::Inline, &caps, &[]),
+            turn_system_prompt(
+                &CustomPrompt::default(),
+                ReplyDisplay::for_terminal(&caps, true, true, MarkdownLinks::Visible),
+                &caps,
+                &[],
+            ),
             DEFAULT_FIXTURE
         );
         assert_eq!(
-            turn_system_prompt(&CustomPrompt::default(), ReplyImages::Text, &caps, &[]),
+            turn_system_prompt(
+                &CustomPrompt::default(),
+                ReplyDisplay::for_terminal(&caps, false, true, MarkdownLinks::Visible),
+                &caps,
+                &[],
+            ),
             TEXT_FIXTURE
         );
     }
@@ -398,9 +483,14 @@ mod tests {
             ..ChatCapabilities::default()
         };
         for mode in [ReplyImages::Inline, ReplyImages::Text, ReplyImages::Off] {
-            let prompt = turn_system_prompt(&CustomPrompt::default(), mode, &caps, &[]);
+            let display = ReplyDisplay {
+                images: mode,
+                ..ReplyDisplay::default()
+            };
+            let prompt = turn_system_prompt(&CustomPrompt::default(), display, &caps, &[]);
             assert!(!prompt.contains("Images:"), "{prompt}");
             assert!(!prompt.contains("![alt]"), "{prompt}");
+            assert!(prompt.contains("Links:"), "{prompt}");
         }
     }
 
@@ -412,7 +502,12 @@ mod tests {
             schedule: false,
             ..ChatCapabilities::default()
         };
-        let prompt = turn_system_prompt(&CustomPrompt::default(), ReplyImages::Inline, &caps, &[]);
+        let prompt = turn_system_prompt(
+            &CustomPrompt::default(),
+            ReplyDisplay::default(),
+            &caps,
+            &[],
+        );
         for omitted in [
             "spawn_worker",
             "close_worker",
@@ -434,15 +529,24 @@ mod tests {
     #[test]
     fn enabled_spec_ui_adds_hint_and_serves_help_spec_topic() {
         let off = ChatCapabilities::default();
-        let prompt_off =
-            turn_system_prompt(&CustomPrompt::default(), ReplyImages::Inline, &off, &[]);
+        let prompt_off = turn_system_prompt(
+            &CustomPrompt::default(),
+            ReplyDisplay::for_terminal(&off, true, true, MarkdownLinks::Visible),
+            &off,
+            &[],
+        );
         assert!(!prompt_off.contains("Spec UI:"), "{prompt_off}");
 
         let on = ChatCapabilities {
             spec_ui: true,
             ..ChatCapabilities::default()
         };
-        let prompt_on = turn_system_prompt(&CustomPrompt::default(), ReplyImages::Inline, &on, &[]);
+        let prompt_on = turn_system_prompt(
+            &CustomPrompt::default(),
+            ReplyDisplay::for_terminal(&on, true, true, MarkdownLinks::Visible),
+            &on,
+            &[],
+        );
         assert!(prompt_on.contains("Spec UI:"), "{prompt_on}");
         assert!(prompt_on.contains("topic `spec`"), "{prompt_on}");
 
@@ -450,5 +554,87 @@ mod tests {
         assert!(help.contains("Card"), "{help}");
         assert!(help.contains("Spark"), "{help}");
         assert!(help.contains("neutral"), "{help}");
+    }
+
+    #[test]
+    fn rex_and_visible_links_paragraphs_are_unhedged_and_mutually_exclusive() {
+        let caps = ChatCapabilities::default();
+        let rex = turn_system_prompt(
+            &CustomPrompt::default(),
+            ReplyDisplay::for_terminal(
+                &caps,
+                true,
+                true,
+                crate::program_status::MarkdownLinks::Rex,
+            ),
+            &caps,
+            &[],
+        );
+        let visible = turn_system_prompt(
+            &CustomPrompt::default(),
+            ReplyDisplay::for_terminal(
+                &caps,
+                true,
+                true,
+                crate::program_status::MarkdownLinks::Visible,
+            ),
+            &caps,
+            &[],
+        );
+        let rex_line = rex.lines().find(|l| l.starts_with("Links: ")).unwrap();
+        let vis_line = visible.lines().find(|l| l.starts_with("Links: ")).unwrap();
+        assert!(rex_line.contains("this session is in Rex"), "{rex_line}");
+        assert!(rex_line.contains("clickable `label ↗`"), "{rex_line}");
+        assert!(!rex_line.contains("when supported"), "{rex_line}");
+        assert!(!rex_line.contains("elsewhere"), "{rex_line}");
+        assert!(
+            vis_line.contains("`label ↗ target` (not clickable)"),
+            "{vis_line}"
+        );
+        assert!(
+            vis_line.contains("keep routine local file paths plain"),
+            "{vis_line}"
+        );
+        assert!(!vis_line.contains("in Rex"), "{vis_line}");
+        assert_ne!(rex_line, vis_line);
+        assert!(rex.find("Images:").unwrap() < rex.find("Links:").unwrap());
+        assert!(rex.find("Links:").unwrap() < rex.find("Forget requests:").unwrap());
+    }
+
+    #[test]
+    fn for_terminal_disables_spec_ui_hint_without_color_and_serve_keeps_it() {
+        let caps = ChatCapabilities {
+            spec_ui: true,
+            ..ChatCapabilities::default()
+        };
+        let custom = CustomPrompt {
+            pill_rule: Some("Status pills: rule".into()),
+            ..CustomPrompt::default()
+        };
+        let no_color = ReplyDisplay::for_terminal(
+            &caps,
+            false,
+            false,
+            crate::program_status::MarkdownLinks::Rex,
+        );
+        let prompt_no_color = turn_system_prompt(&custom, no_color, &caps, &[]);
+        assert!(!prompt_no_color.contains("Spec UI:"), "{prompt_no_color}");
+        assert!(
+            !prompt_no_color.contains("Reserve `spec` for multi-field summaries"),
+            "{prompt_no_color}"
+        );
+        assert!(prompt_no_color.contains("Links: this session is in Rex"));
+
+        let served = ReplyDisplay::for_serve(&caps);
+        assert_eq!(served.links, crate::program_status::MarkdownLinks::Rex);
+        assert_eq!(served.images, ReplyImages::Inline);
+        assert!(served.spec_ui);
+        let prompt_served = turn_system_prompt(&custom, served, &caps, &[]);
+        assert!(prompt_served.contains("Spec UI:"), "{prompt_served}");
+        assert!(
+            prompt_served.contains("Reserve `spec` for multi-field summaries"),
+            "{prompt_served}"
+        );
+        assert!(prompt_served.contains("Links: this session is in Rex"));
     }
 }

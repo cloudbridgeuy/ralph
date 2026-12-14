@@ -1,4 +1,4 @@
-use super::local::{colored, paint_reply};
+use super::local::paint_reply;
 use super::{greet, read_push, RemoteSession};
 use crate::chat::prompt::screen_columns;
 use crate::chat::resize::{RemoteWatch, Resize};
@@ -214,10 +214,18 @@ pub(super) fn open(
         spec_ui: chat.capabilities.spec_ui,
         ..Shown::default()
     };
-    enable_images(detect(colored(std::io::stdout().is_terminal())));
+    let surface = crate::render::TerminalSurface::stdout();
+    enable_images(
+        chat.capabilities
+            .images
+            .then(|| detect(surface.has_color()))
+            .flatten(),
+    );
     let theme = ThemeConfig::from_config_and_env();
     let sink = TerminalSink::new(Some(Arc::clone(gate)), &theme, screen_columns)?
         .with_thinking(thinking)
+        .with_spec_ui(chat.capabilities.spec_ui)
+        .with_diagrams(super::local::client_diagrams_dir())
         .with_reply_width(Arc::new(Tracker(
             Arc::clone(&shown.resize),
             Arc::clone(&shown.term),

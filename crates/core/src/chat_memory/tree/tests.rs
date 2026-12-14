@@ -472,7 +472,7 @@ fn turn_system_prompt_is_identical_for_every_length_inside_one_frozen_step() {
     let prompt = |older: &[String]| {
         crate::chat::turn_system_prompt(
             &crate::chat::CustomPrompt::default(),
-            crate::chat::ReplyImages::Inline,
+            crate::chat::ReplyDisplay::default(),
             &crate::chat_capabilities::ChatCapabilities::default(),
             older,
         )
@@ -655,7 +655,7 @@ fn turn_system_prompt_is_identical_when_appends_stay_in_one_step() {
     let prompt = |older: &[String]| {
         crate::chat::turn_system_prompt(
             &crate::chat::CustomPrompt::default(),
-            crate::chat::ReplyImages::Inline,
+            crate::chat::ReplyDisplay::default(),
             &crate::chat_capabilities::ChatCapabilities::default(),
             older,
         )

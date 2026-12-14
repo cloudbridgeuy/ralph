@@ -20,7 +20,6 @@ use ralph_core::chat_status::{
 };
 use ralph_core::chat_thread_auto::close_footer;
 use ralph_core::status_queue::QueueCell;
-use ralph_core::turn_event::TurnSink;
 use ralph_core::worker::{Choice, Grants, ATTACHMENTS_DIR};
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::subprocess::OutputGate;
@@ -101,14 +100,14 @@ pub(super) fn turn_output(
     grants: Grants,
     spec_ui: bool,
     thinking: ralph_core::chat_thinking::ThinkingMode,
-) -> Result<(Arc<OutputGate>, Arc<dyn TurnSink>), ThemeError> {
+) -> Result<(Arc<OutputGate>, TerminalSink), ThemeError> {
     let gate = Arc::new(OutputGate::with_grants(grants));
     let sink = TerminalSink::new(Some(Arc::clone(&gate)), theme, screen_columns)?
         .with_session(chat_session_info())
         .with_reply_width(reply_width)
         .with_thinking(thinking)
         .with_spec_ui(spec_ui);
-    Ok((gate, Arc::new(sink)))
+    Ok((gate, sink))
 }
 
 impl ChatPrompt {

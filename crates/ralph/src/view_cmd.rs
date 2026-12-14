@@ -3,7 +3,7 @@ use crate::chat::{agent_style, view, Display};
 use crate::cli::ViewCommandArgs;
 use crate::highlight::ThemeConfig;
 use crate::render::image::{detect, enable_images};
-use crate::render::{cap_wrap_width, RenderContext};
+use crate::render::{cap_wrap_width, RenderContext, TerminalSurface};
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat::resolve_wrap_width;
@@ -43,13 +43,14 @@ fn open(args: &ViewCommandArgs) -> Result<(String, ViewPager), String> {
     crate::warn::set_warning_color(theme_config.ui().warning);
     let (pager, pager_warning) = resolve_view_pager(config.chat.view_pager.as_deref());
     pager_warning.iter().for_each(warn);
-    let color = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let surface = TerminalSurface::stdout();
+    let color = surface.has_color();
     enable_images(detect(color));
     let viewed = view::load(&resolve(&args.file))?;
     let (highlighter, markdown) = agent_style(&theme_config, &config.theme);
     let display = Display {
         ctx: RenderContext::new(&highlighter, color)
-            .with_links(crate::render::stdout_links(io::stdout().is_terminal()))
+            .with_links(surface.links())
             .with_diff(*theme_config.diff())
             .with_tools(*theme_config.tools()),
         theme: &markdown,

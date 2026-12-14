@@ -1,14 +1,15 @@
 use super::{read_meta, thread_dir};
+use crate::render::TerminalSurface;
 use ralph_core::chat_thread::{ThreadId, ThreadMeta, THREADS_DIR};
 use ralph_core::chat_thread_graph::{graph_lines, graph_opts, lanes_from, GraphOpts};
 use ralph_core::chat_thread_log::{parse_tombstones, Tombstone, DROPPED_FILE};
 use ralph_server::chat::memory::Store;
 use std::fs;
-use std::io::{self, IsTerminal};
+use std::io;
 use std::path::Path;
 
 pub(in crate::chat) fn print_log(main: &Path, columns: usize) -> io::Result<()> {
-    let color = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let color = TerminalSurface::stdout().has_color();
     println!("{}", log_text(main, &graph_opts(color, columns))?);
     Ok(())
 }

@@ -371,6 +371,19 @@ fn a_served_model_is_told_that_images_draw() {
 }
 
 #[test]
+fn a_served_model_is_told_about_rex_links() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.attach();
+    fixture.enter(&pty, "hello", REPLY);
+    let prompts = launched_system_prompts(&fixture);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let links = prompts[0].lines().find(|line| line.starts_with("Links: "));
+    let links = links.expect("links paragraph");
+    assert!(links.contains("this session is in Rex"), "{links}");
+    assert!(links.contains("clickable `label ↗`"), "{links}");
+}
+
+#[test]
 fn a_second_client_does_not_change_the_system_prompt() {
     let fixture = Fixture::start();
     let (_plain, pty) = fixture.attach();
@@ -401,4 +414,60 @@ fn a_served_subagent_turn_renders_subagent_lines_and_keeps_rerender_clean() {
     let reprinted = fixture.screen_from(&pty.output, from);
     assert!(!reprinted.contains("◈ subagent"), "{reprinted}");
     assert!(!reprinted.contains("NESTED-SECRET-ZK9Q"), "{reprinted}");
+}
+
+#[test]
+fn connect_live_turn_respects_disabled_spec_ui_and_images_capabilities() {
+    let fixture = Fixture::start_with("[chat.capabilities]\nimages = false\nspec_ui = false\n");
+    fs::write(fixture.root().join("pic.png"), PNG).expect("picture");
+    let stub = fixture.root().join("bin/claude");
+    let original = fs::read_to_string(&stub).expect("read stub");
+    let patched = original.replace(
+        "*PICTURE*) next='\\n\\n![shot]('\"$D\"'/pic.png)\\n\\n![gone]('\"$D\"'/gone.png)';;",
+        r#"*PICTURE*) next='\n\n![shot]('"$D"'/pic.png)\n\n![gone]('"$D"'/gone.png)';; *SPECBADGE*) next='\n\n```spec\n{\"root\":\"c\",\"elements\":{\"c\":{\"type\":\"Card\",\"props\":{\"title\":\"Status\",\"tone\":\"ok\"},\"children\":[]}}}\n```';;"#,
+    );
+    assert_ne!(patched, original, "stub patch did not match");
+    fs::write(&stub, patched).expect("write stub");
+
+    let pty = Pty::open();
+    answer_the_graphics_probe(&pty);
+    let (_child, pty) = fixture.attach_with(pty, &[], &[("TERM", XTERM)]);
+    fixture.enter(&pty, "PICTURE", "gone.png");
+    let raw = String::from_utf8_lossy(&pty.output.lock().expect("output")).into_owned();
+    assert!(!raw.contains("\x1b_Ga=T"), "{raw:?}");
+
+    let from = pty.output.lock().expect("output").len();
+    fixture.enter(&pty, "SPECBADGE", "Status");
+    let screen = fixture.screen_from(&pty.output, from);
+    assert!(screen.contains("\"elements\""), "{screen}");
+}
+
+#[test]
+fn connect_rex_tty_with_no_color_keeps_osc8_without_sgr() {
+    let fixture = Fixture::start();
+    let stub = fixture.root().join("bin/claude");
+    let original = fs::read_to_string(&stub).expect("read stub");
+    let patched = original.replace(
+        "*PICTURE*) next='\\n\\n![shot]('\"$D\"'/pic.png)\\n\\n![gone]('\"$D\"'/gone.png)';;",
+        "*PICTURE*) next='\\n\\n![shot]('\"$D\"'/pic.png)\\n\\n![gone]('\"$D\"'/gone.png)';; *LINKCODE*) next='\\n\\nSee [docs](https://example.com) now\\n\\n```rust\\nlet x = 1;\\n```';;",
+    );
+    assert_ne!(patched, original, "stub patch did not match");
+    fs::write(&stub, patched).expect("write stub");
+
+    let (_child, pty) = fixture.attach_with(
+        Pty::open(),
+        &[],
+        &[
+            ("TERM", XTERM),
+            ("NO_COLOR", "1"),
+            ("REX_BLOCK", "block:test"),
+        ],
+    );
+    let from = pty.output.lock().expect("output").len();
+    fixture.enter(&pty, "LINKCODE", "let x = 1;");
+    let raw = String::from_utf8_lossy(&pty.output.lock().expect("output")[from..]).into_owned();
+    assert!(raw.contains("\x1b]8;id=ralph-"), "{raw:?}");
+    assert!(raw.contains(";https://example.com\x1b\\"), "{raw:?}");
+    assert!(raw.contains("```rust"), "{raw:?}");
+    assert!(!raw.contains("\x1b[38;"), "{raw:?}");
 }

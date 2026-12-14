@@ -31,6 +31,7 @@ pub(crate) mod pill_glyph;
 mod pill_render_tests;
 pub(crate) mod pill_style;
 mod spec;
+mod surface;
 pub mod svg_picture;
 mod table_records;
 #[cfg(test)]
@@ -51,6 +52,7 @@ pub use utils::{
 pub(crate) use hyperlink::{prompt_plain, prompt_styled};
 pub use image::ImageSettings;
 pub(crate) use marker::COLOR_OFF;
+pub(crate) use surface::{AnsiColor, TerminalSurface};
 pub use wrap::{cap_wrap_width, wrap_width};
 
 // Re-export text rendering

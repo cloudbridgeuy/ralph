@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat::{
     build_nap_args, build_tag_args, hit_blocking_limit, reset_reason, turn_prompt, ChatSystem,
-    CustomPrompt, ReplyImages, ResetLimits, VIEW_LINES,
+    CustomPrompt, ReplyDisplay, ResetLimits, VIEW_LINES,
 };
 use ralph_core::chat_capabilities::ChatCapabilities;
 use ralph_core::chat_cut_off::{CutTurn, Leftover};
@@ -247,7 +247,7 @@ pub struct Turn {
     pub socket: SocketHandle,
     pub skills: Vec<ChatSkill>,
     pub custom_prompt: CustomPrompt,
-    pub reply_images: ReplyImages,
+    pub reply_display: ReplyDisplay,
     pub capabilities: ChatCapabilities,
     pub backend: Arc<dyn ChatBackend>,
     pub session: Arc<Mutex<Option<Box<dyn ChatSession>>>>,
@@ -761,7 +761,7 @@ impl Turn {
         };
         let opening = self.backend.opening_memory(&split).render(
             &self.custom_prompt,
-            self.reply_images,
+            self.reply_display,
             &self.capabilities,
         );
         let first_prompt = turn_prompt(opening.history.as_slice(), input.stage, input.sent);

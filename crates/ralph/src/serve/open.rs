@@ -12,7 +12,8 @@ use crate::chat::thread::open::prepare_open;
 use crate::chat::thread::{label_in, thread_dir};
 use crate::chat::thread_cmd::append_row;
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat::ReplyImages;
+use ralph_core::chat::ReplyDisplay;
+use ralph_core::chat_capabilities::ChatCapabilities;
 use ralph_core::chat_local::CommandRecord;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
@@ -336,7 +337,8 @@ pub(super) fn open_session(
         effective_grants(&settings.loaded.config.chat, store_dir),
         chat_ask(key, store_dir),
     );
-    output.reply_images = serve_reply_images(settings.loaded.config.chat.capabilities.images);
+    output.reply_display =
+        ReplyDisplay::for_serve(&settings.loaded.config.chat.capabilities.into());
     let gate = Arc::clone(&output.gate);
     let Assembled {
         session,
@@ -470,21 +472,13 @@ pub(super) fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
     }
 }
 
-fn serve_reply_images(enabled: bool) -> ReplyImages {
-    if enabled {
-        ReplyImages::Inline
-    } else {
-        ReplyImages::Off
-    }
-}
-
 pub(super) fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) -> TurnOutput {
     let wire = Arc::clone(&sink);
     let push: AskPush = Arc::new(move |content| wire.ask(&chat_frame(&ask, content.clone())));
     TurnOutput {
         gate: Arc::new(OutputGate::pushing(grants, push)),
         sink,
-        reply_images: ReplyImages::Inline,
+        reply_display: ReplyDisplay::for_serve(&ChatCapabilities::default()),
         show_tools: true,
     }
 }
@@ -568,8 +562,15 @@ mod tests {
             PromptOutput::Serve,
         );
         assert!(warnings.is_empty());
-        let prompt =
-            turn_system_prompt(&custom, ReplyImages::Off, &ChatCapabilities::default(), &[]);
+        let prompt = turn_system_prompt(
+            &custom,
+            ReplyDisplay::for_serve(&ChatCapabilities {
+                images: false,
+                ..ChatCapabilities::default()
+            }),
+            &ChatCapabilities::default(),
+            &[],
+        );
         assert!(prompt.contains("Status pills:"));
         assert!(prompt.contains("Use only for brief status flags in plain prose."));
     }
@@ -667,15 +668,21 @@ mod tests {
     }
 
     #[test]
-    fn serve_tells_the_model_that_images_draw() {
+    fn serve_tells_the_model_that_images_draw_and_rex_links_apply() {
+        use ralph_core::chat::{MarkdownLinks, ReplyImages};
         let output = serve_output(
             Arc::new(SocketSink::default()),
             Grants::default(),
             chat_ask(&SessionKey::Main, Path::new("")),
         );
-        assert_eq!(output.reply_images, ReplyImages::Inline);
-        assert_eq!(serve_reply_images(true), ReplyImages::Inline);
-        assert_eq!(serve_reply_images(false), ReplyImages::Off);
+        assert_eq!(output.reply_display.images, ReplyImages::Inline);
+        assert_eq!(output.reply_display.links, MarkdownLinks::Rex);
+        let off = ReplyDisplay::for_serve(&ChatCapabilities {
+            images: false,
+            ..ChatCapabilities::default()
+        });
+        assert_eq!(off.images, ReplyImages::Off);
+        assert_eq!(off.links, MarkdownLinks::Rex);
     }
 
     #[test]

@@ -204,7 +204,7 @@ pub(super) fn print_exit_notice(count: usize, saved: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::chat::{turn_system_prompt, ReplyImages};
+    use ralph_core::chat::{turn_system_prompt, ReplyDisplay, ReplyImages};
     use ralph_core::chat_capabilities::ChatCapabilities;
 
     fn base() -> CustomPrompt {
@@ -244,9 +244,13 @@ mod tests {
         assert_eq!(out.pill_rule, Some(pill_prompt_rule()));
         out.behaviour = base().behaviour;
         out.appends = base().appends;
+        let display = ReplyDisplay {
+            images: ReplyImages::Off,
+            ..ReplyDisplay::default()
+        };
         let prompt = turn_system_prompt(
             &out,
-            ReplyImages::Off,
+            display,
             &ChatCapabilities::default(),
             &["older".to_string()],
         );
@@ -265,7 +269,12 @@ mod tests {
             spec_ui,
             ..ChatCapabilities::default()
         };
-        let prompt = turn_system_prompt(&custom, ReplyImages::Off, &caps, &[]);
+        let display = ReplyDisplay {
+            images: ReplyImages::Off,
+            spec_ui,
+            ..ReplyDisplay::default()
+        };
+        let prompt = turn_system_prompt(&custom, display, &caps, &[]);
         assert_eq!(prompt.contains("Status pills:"), emphasis);
         assert_eq!(prompt.contains("[[Word]]"), emphasis);
         assert_eq!(prompt.contains("Spec UI:"), spec_ui);
