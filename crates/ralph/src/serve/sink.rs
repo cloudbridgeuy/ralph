@@ -6,30 +6,26 @@ use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_thinking::{Thought, ThoughtText};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_server::chat::host::HostEvent;
-use ralph_server::chat::serve_proto::{inbox_frame, turn_frame, ServerMsg};
+use ralph_server::chat::serve_proto::{push_inbox_event, turn_frame, PushEvent, ServerMsg};
 use ralph_server::chat::session::{Emit, Event};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-#[derive(Debug, PartialEq, Eq)]
-enum Audience {
-    Bound,
-    All,
+enum Route {
+    Bound(ServerMsg),
+    All(PushEvent),
 }
 
-fn event_route(key: &SessionKey, dir: &Path, event: Event) -> (Audience, ServerMsg) {
+fn event_route(key: &SessionKey, dir: &Path, event: Event) -> Route {
     match event {
-        Event::Notice(text) => (Audience::Bound, ServerMsg::Notice { text }),
-        Event::Blocked(notice) => (
-            Audience::All,
-            ServerMsg::Alert {
-                thread: match key {
-                    SessionKey::Main => None,
-                    SessionKey::Thread(id) => Some(label_in(dir, id).to_string()),
-                },
-                notice,
+        Event::Notice(text) => Route::Bound(ServerMsg::Notice { text }),
+        Event::Blocked(notice) => Route::All(PushEvent::Alert {
+            thread: match key {
+                SessionKey::Main => None,
+                SessionKey::Thread(id) => Some(label_in(dir, id)),
             },
-        ),
+            notice,
+        }),
     }
 }
 
@@ -41,16 +37,18 @@ pub(super) fn session_events(
 ) -> Emit {
     let dir = dir.to_path_buf();
     Arc::new(move |event| match event_route(&key, &dir, event) {
-        (Audience::Bound, msg) => sink.notify(msg),
-        (Audience::All, msg) => clients.push(&msg),
+        Route::Bound(msg) => sink.notify(msg),
+        Route::All(event) => {
+            clients.push_event(event);
+        }
     })
 }
 
-pub(super) fn inbox_sink(key: SessionKey, deliver: impl Fn(ServerMsg)) -> impl Fn(HostEvent) {
+pub(super) fn inbox_sink(key: SessionKey, deliver: impl Fn(PushEvent)) -> impl Fn(HostEvent) {
     move |event| {
         if let HostEvent::Fresh { fresh, unread } = event {
             for report in fresh {
-                deliver(inbox_frame(&key, report, unread));
+                deliver(push_inbox_event(&key, report, unread));
             }
         }
     }
@@ -246,7 +244,9 @@ mod tests {
         emit(Event::Notice("run line".into()));
         emit(Event::Blocked("w1 is blocked".into()));
         let alert = serde_json::json!({
-            "type": "alert", "thread": "side", "notice": "w1 is blocked"
+            "type": "push",
+            "seq": 1,
+            "event": {"kind": "alert", "thread": "side", "notice": "w1 is blocked"}
         });
         assert_eq!(
             frames(&bound.0),
@@ -297,7 +297,7 @@ mod tests {
         let key = SessionKey::Thread(id);
         let emit = session_events(key, &dir, Arc::default(), clients);
         emit(Event::Blocked("w1 is blocked".into()));
-        assert_eq!(frames(&buffer)[0].1["thread"], "Auth work");
+        assert_eq!(frames(&buffer)[0].1["event"]["thread"], "Auth work");
     }
 
     #[test]
@@ -323,7 +323,7 @@ mod tests {
         assert_eq!(
             *delivered.borrow(),
             [serde_json::json!({
-                "type": "inbox", "thread": "side", "report": report, "unread": 3
+                "kind": "inbox", "thread": "side", "report": report, "unread": 3
             })]
         );
     }

@@ -53,21 +53,50 @@ impl Wire {
     }
 
     pub(super) fn hear(&mut self, msg: &ServerMsg) {
-        let ServerMsg::Blocked {
-            thread,
-            label,
-            worker,
-            content,
-        } = msg
-        else {
-            return;
-        };
-        let key = (thread.clone(), worker.clone());
-        self.shown.labels.extend(thread.clone().zip(label.clone()));
-        if let Some(content) = content {
-            self.shown.blocked.insert(key, content.clone());
-        } else if self.shown.blocked.remove(&key).is_some() {
-            self.shown.settled = Some(worker.clone());
+        use ralph_server::chat::serve_proto::PushEvent;
+        match msg {
+            ServerMsg::Push {
+                event:
+                    PushEvent::Blocked {
+                        thread,
+                        label,
+                        worker,
+                        content,
+                    },
+                ..
+            } => {
+                let key = (thread.clone(), worker.to_string());
+                self.shown.labels.extend(thread.clone().zip(label.clone()));
+                if let Some(content) = content {
+                    self.shown.blocked.insert(key, content.clone());
+                } else if self.shown.blocked.remove(&key).is_some() {
+                    self.shown.settled = Some(worker.to_string());
+                }
+            }
+            ServerMsg::ChatAsk {
+                thread,
+                label,
+                content,
+            } => {
+                let key = (thread.clone(), ralph_core::chat_answer::CHAT_TARGET.into());
+                self.shown.labels.extend(thread.clone().zip(label.clone()));
+                self.shown.blocked.insert(key, content.clone());
+            }
+            ServerMsg::Blocked {
+                thread,
+                label,
+                worker,
+                content,
+            } => {
+                let key = (thread.clone(), worker.clone());
+                self.shown.labels.extend(thread.clone().zip(label.clone()));
+                if let Some(content) = content {
+                    self.shown.blocked.insert(key, content.clone());
+                } else if self.shown.blocked.remove(&key).is_some() {
+                    self.shown.settled = Some(worker.clone());
+                }
+            }
+            _ => {}
         }
     }
 
@@ -108,7 +137,9 @@ impl Wire {
         let Some((id, msg)) = next_envelope(&mut self.reader, &mut self.partial)? else {
             return Ok(None);
         };
-        if self.live.takes(id, &msg) {
+        if self.live.takes(id, &msg)
+            || matches!(msg, ServerMsg::Heartbeat { .. } | ServerMsg::Pong { .. })
+        {
             return Ok(None);
         }
         self.hear(&msg);

@@ -91,6 +91,7 @@ fn on_frame(msg: ServerMsg) -> Step {
         ServerMsg::Prefill { line } => Step::Prefill(line),
         ServerMsg::Hold { line } => Step::Hold(line),
         ServerMsg::Unanswered => Step::Unanswered,
+        ServerMsg::ChatAsk { content, .. } => Step::ChatAsk(content),
         ServerMsg::Blocked {
             worker,
             content: Some(content),
@@ -140,52 +141,86 @@ fn needing_user(wire: &WireReport) -> Option<Report> {
     local_report(wire).filter(|report| report.status.attention() == Attention::NeedsUser)
 }
 
+fn format_blocked(
+    thread: &Option<ThreadId>,
+    label: &Option<ThreadLabel>,
+    worker: &str,
+    content: Option<&BlockedContent>,
+) -> Push {
+    Push {
+        line: blocked_notice(
+            label
+                .as_ref()
+                .map(ThreadLabel::as_str)
+                .or(thread.as_ref().map(ThreadId::as_str)),
+            worker,
+            content,
+        ),
+        needs_user: None,
+    }
+}
+
+fn format_inbox(thread: &Option<ThreadId>, report: &WireReport, unread: usize) -> Push {
+    let label = thread.as_ref().map_or("main", ThreadId::as_str);
+    let line = format!(
+        "{label}/{} {} ({unread} unread): {}",
+        report.worker, report.status, report.text
+    );
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    Push {
+        line: truncate_string(&strip_controls(&line), 240),
+        needs_user: needing_user(report),
+    }
+}
+
 fn read_push(msg: &ServerMsg) -> Option<Push> {
+    use ralph_server::chat::serve_proto::PushEvent;
+    let alert = |thread: Option<&str>, notice: &str| Push {
+        line: strip_controls(&match thread {
+            Some(thread) => format!("{thread}: {notice}"),
+            None => notice.to_string(),
+        })
+        .to_string(),
+        needs_user: None,
+    };
     match msg {
+        ServerMsg::Push { event, .. } => Some(match event {
+            PushEvent::Blocked {
+                thread,
+                label,
+                worker,
+                content,
+            } => format_blocked(thread, label, worker.as_str(), content.as_ref()),
+            PushEvent::Alert { thread, notice } => {
+                alert(thread.as_ref().map(ThreadLabel::as_str), notice)
+            }
+            PushEvent::Inbox {
+                thread,
+                report,
+                unread,
+            } => format_inbox(thread, report, *unread),
+        }),
+        ServerMsg::ChatAsk {
+            thread,
+            label,
+            content,
+        } => Some(format_blocked(thread, label, CHAT_TARGET, Some(content))),
         ServerMsg::Blocked {
             thread,
             label,
             worker,
             content,
-        } => Some(Push {
-            line: blocked_notice(
-                label
-                    .as_ref()
-                    .map(ThreadLabel::as_str)
-                    .or(thread.as_ref().map(ThreadId::as_str)),
-                worker,
-                content.as_ref(),
-            ),
-            needs_user: None,
-        }),
+        } => Some(format_blocked(thread, label, worker, content.as_ref())),
         ServerMsg::Notice { text } => Some(Push {
             line: strip_controls(text).to_string(),
             needs_user: None,
         }),
-        ServerMsg::Alert { thread, notice } => Some(Push {
-            line: strip_controls(&match thread {
-                Some(thread) => format!("{thread}: {notice}"),
-                None => notice.clone(),
-            })
-            .to_string(),
-            needs_user: None,
-        }),
+        ServerMsg::Alert { thread, notice } => Some(alert(thread.as_deref(), notice)),
         ServerMsg::Inbox {
             thread,
             report,
             unread,
-        } => {
-            let label = thread.as_ref().map_or("main", ThreadId::as_str);
-            let line = format!(
-                "{label}/{} {} ({unread} unread): {}",
-                report.worker, report.status, report.text
-            );
-            let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-            Some(Push {
-                line: truncate_string(&strip_controls(&line), 240),
-                needs_user: needing_user(report),
-            })
-        }
+        } => Some(format_inbox(thread, report, *unread)),
         _ => None,
     }
 }

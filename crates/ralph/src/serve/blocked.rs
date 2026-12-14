@@ -6,8 +6,8 @@ use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
 use ralph_core::worker::{BlockedContent, WorkerId, BLOCKED_DIR};
 use ralph_server::chat::serve_proto::{
-    blocked_pushes, encode_frame, BlockedMap, Covered, ServerMsg, Standing, StandingAsk,
-    StandingBlock,
+    encode_frame, worker_blocked_pushes, Covered, PushEvent, ServerMsg, Standing, StandingAsk,
+    StandingBlock, WorkerBlockedMap,
 };
 use ralph_server::warn::{warn, warn_if_err};
 use std::path::PathBuf;
@@ -22,35 +22,32 @@ fn thread_of(key: &SessionKey) -> Option<ThreadId> {
 }
 
 pub(super) fn poll_blocked(
-    seen: &mut BlockedMap,
+    seen: &mut WorkerBlockedMap,
     draining_since: Option<Instant>,
     stores: &[(SessionKey, PathBuf)],
     label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
-) -> Vec<ServerMsg> {
-    advance(
-        seen,
-        draining_since.is_some(),
-        read_blocked(stores),
-        label_of,
-    )
+) -> Vec<PushEvent> {
+    let (now, _) = read_blocked(stores);
+    advance(seen, draining_since.is_some(), now, label_of)
 }
 
 fn advance(
-    seen: &mut BlockedMap,
+    seen: &mut WorkerBlockedMap,
     draining: bool,
-    now: BlockedMap,
+    now: WorkerBlockedMap,
     label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
-) -> Vec<ServerMsg> {
+) -> Vec<PushEvent> {
     if draining {
         return Vec::new();
     }
-    let pushes = blocked_pushes(seen, &now, label_of);
+    let pushes = worker_blocked_pushes(seen, &now, label_of);
     *seen = now;
     pushes
 }
 
-fn read_blocked(stores: &[(SessionKey, PathBuf)]) -> BlockedMap {
-    let mut blocked = BlockedMap::new();
+fn read_blocked(stores: &[(SessionKey, PathBuf)]) -> (WorkerBlockedMap, Vec<String>) {
+    let mut blocked = WorkerBlockedMap::new();
+    let mut unlisted = Vec::new();
     for (key, store) in stores {
         let thread = thread_of(key);
         let Ok(entries) = std::fs::read_dir(store.join(BLOCKED_DIR)) else {
@@ -61,20 +58,30 @@ fn read_blocked(stores: &[(SessionKey, PathBuf)]) -> BlockedMap {
                 .ok()
                 .and_then(|marker| serde_json::from_str::<BlockedContent>(&marker).ok());
             if let Some(content) = parsed {
-                let worker = entry.file_name().to_string_lossy().into_owned();
-                blocked.insert((thread.clone(), worker), content);
+                let name = entry.file_name().to_string_lossy().into_owned();
+                match WorkerId::parse(&name) {
+                    Ok(worker) => {
+                        blocked.insert((thread.clone(), worker), content);
+                    }
+                    Err(error) => {
+                        let session = thread.as_ref().map_or("main", ThreadId::as_str);
+                        unlisted.push(format!(
+                            "blocked marker {name} in {session} is not listed: {error}"
+                        ));
+                    }
+                }
             }
         }
     }
-    blocked
+    (blocked, unlisted)
 }
 
 fn standing(
-    now: BlockedMap,
+    now: WorkerBlockedMap,
     stores: &[(SessionKey, PathBuf)],
     label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
     held: &dyn Fn(&SessionKey) -> Vec<BlockedContent>,
-) -> (Standing, Vec<String>) {
+) -> Standing {
     let mut standing = Standing::default();
     for (key, _) in stores {
         let thread = thread_of(key);
@@ -88,23 +95,14 @@ fn standing(
             thread,
         });
     }
-    let mut unlisted = Vec::new();
-    for ((thread, name), content) in now {
-        match WorkerId::parse(&name) {
-            Ok(worker) => standing.blocked.push(StandingBlock {
-                thread,
-                worker,
-                content,
-            }),
-            Err(error) => {
-                let session = thread.as_ref().map_or("main", ThreadId::as_str);
-                unlisted.push(format!(
-                    "blocked marker {name} in {session} is not listed: {error}"
-                ));
-            }
-        }
+    for ((thread, worker), content) in now {
+        standing.blocked.push(StandingBlock {
+            thread,
+            worker,
+            content,
+        });
     }
-    (standing, unlisted)
+    standing
 }
 
 fn fitted(standing: Standing) -> ServerMsg {
@@ -121,15 +119,15 @@ fn fitted(standing: Standing) -> ServerMsg {
 }
 
 fn standing_now(
-    seen: &mut BlockedMap,
+    seen: &mut WorkerBlockedMap,
     draining: bool,
     stores: &[(SessionKey, PathBuf)],
     label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
     held: &dyn Fn(&SessionKey) -> Vec<BlockedContent>,
-) -> (Standing, Vec<String>, Vec<ServerMsg>) {
-    let now = read_blocked(stores);
+) -> (Standing, Vec<String>, Vec<PushEvent>) {
+    let (now, unlisted) = read_blocked(stores);
     let pushes = advance(seen, draining, now.clone(), label_of);
-    let (standing, unlisted) = standing(now, stores, label_of, held);
+    let standing = standing(now, stores, label_of, held);
     (standing, unlisted, pushes)
 }
 
@@ -149,7 +147,9 @@ pub(super) fn standing_reply(host: &Host, writer: &Writer) -> ServerMsg {
                 .unwrap_or_default()
         },
     );
-    pushes.iter().for_each(|push| host.clients.push(push));
+    pushes.into_iter().for_each(|push| {
+        host.clients.push_event(push);
+    });
     for text in unlisted {
         warn(format!("ralph serve: {text}"));
         warn_if_err(
@@ -219,8 +219,9 @@ mod tests {
                 content: content("a1"),
             }],
         };
+        let (now, unlisted) = read_blocked(&stores);
         assert_eq!(
-            standing(read_blocked(&stores), &stores, &ThreadLabel::of, &held),
+            (standing(now, &stores, &ThreadLabel::of, &held), unlisted),
             (expected, Vec::new())
         );
     }
@@ -231,10 +232,8 @@ mod tests {
         let store = root.path().to_path_buf();
         mark(&store, "not_a_worker", &content("r1"));
         let stores = [(SessionKey::Main, store)];
-        let (standing, unlisted) =
-            standing(read_blocked(&stores), &stores, &ThreadLabel::of, &|_| {
-                Vec::new()
-            });
+        let (now, unlisted) = read_blocked(&stores);
+        let standing = standing(now, &stores, &ThreadLabel::of, &|_| Vec::new());
         assert_eq!(
             (standing.blocked, unlisted),
             (
@@ -253,7 +252,7 @@ mod tests {
         let store = root.path().to_path_buf();
         mark(&store, "w1", &content("r1"));
         let open = [(SessionKey::Main, store.clone())];
-        let mut seen = BlockedMap::new();
+        let mut seen = WorkerBlockedMap::new();
         let serving = poll_blocked(&mut seen, None, &open, &ThreadLabel::of);
         assert_eq!(serving.len(), 1);
         let draining = poll_blocked(&mut seen, Some(Instant::now()), &[], &ThreadLabel::of);
@@ -265,7 +264,7 @@ mod tests {
         assert_eq!(frames, Vec::<serde_json::Value>::new());
     }
 
-    fn frames(pushes: &[ServerMsg]) -> Vec<serde_json::Value> {
+    fn frames(pushes: &[PushEvent]) -> Vec<serde_json::Value> {
         pushes
             .iter()
             .map(|frame| serde_json::to_value(frame).unwrap())
@@ -273,22 +272,26 @@ mod tests {
     }
 
     fn pushed(worker: &str, content: Option<BlockedContent>) -> Vec<serde_json::Value> {
-        frames(&[ServerMsg::Blocked {
+        frames(&[PushEvent::Blocked {
             thread: None,
             label: None,
-            worker: worker.into(),
+            worker: WorkerId::parse(worker).unwrap(),
             content,
         }])
     }
 
-    fn reply(seen: &mut BlockedMap, draining: bool, store: &Path) -> (Standing, Vec<ServerMsg>) {
+    fn reply(
+        seen: &mut WorkerBlockedMap,
+        draining: bool,
+        store: &Path,
+    ) -> (Standing, Vec<PushEvent>) {
         let stores = [(SessionKey::Main, store.to_path_buf())];
         let (standing, _, pushes) =
             standing_now(seen, draining, &stores, &ThreadLabel::of, &|_| Vec::new());
         (standing, pushes)
     }
 
-    fn poll(seen: &mut BlockedMap, store: &Path) -> Vec<serde_json::Value> {
+    fn poll(seen: &mut WorkerBlockedMap, store: &Path) -> Vec<serde_json::Value> {
         let stores = [(SessionKey::Main, store.to_path_buf())];
         frames(&poll_blocked(seen, None, &stores, &ThreadLabel::of))
     }
@@ -301,7 +304,7 @@ mod tests {
     fn a_block_listed_in_a_standing_reply_is_pushed_settled_when_its_marker_goes() {
         let root = tempfile::tempdir().unwrap();
         mark(root.path(), "w1", &content("r1"));
-        let mut seen = BlockedMap::new();
+        let mut seen = WorkerBlockedMap::new();
         reply(&mut seen, false, root.path());
         settle(root.path(), "w1");
         assert_eq!(poll(&mut seen, root.path()), pushed("w1", None));
@@ -311,7 +314,7 @@ mod tests {
     fn a_block_listed_in_a_standing_reply_is_not_pushed_again_by_the_next_poll() {
         let root = tempfile::tempdir().unwrap();
         mark(root.path(), "w1", &content("r1"));
-        let mut seen = BlockedMap::new();
+        let mut seen = WorkerBlockedMap::new();
         reply(&mut seen, false, root.path());
         assert_eq!(
             poll(&mut seen, root.path()),
@@ -323,7 +326,7 @@ mod tests {
     fn a_standing_reply_pushes_a_block_raised_since_the_last_poll_to_every_client() {
         let root = tempfile::tempdir().unwrap();
         mark(root.path(), "w1", &content("r1"));
-        let (_, pushes) = reply(&mut BlockedMap::new(), false, root.path());
+        let (_, pushes) = reply(&mut WorkerBlockedMap::new(), false, root.path());
         assert_eq!(frames(&pushes), pushed("w1", Some(content("r1"))));
     }
 
@@ -331,7 +334,7 @@ mod tests {
     fn a_standing_reply_pushes_settled_for_a_block_gone_since_the_last_poll() {
         let root = tempfile::tempdir().unwrap();
         mark(root.path(), "w1", &content("r1"));
-        let mut seen = BlockedMap::new();
+        let mut seen = WorkerBlockedMap::new();
         poll(&mut seen, root.path());
         settle(root.path(), "w1");
         let (_, pushes) = reply(&mut seen, false, root.path());
@@ -342,7 +345,7 @@ mod tests {
     fn a_draining_standing_reply_pushes_nothing_and_keeps_the_seen_map() {
         let root = tempfile::tempdir().unwrap();
         mark(root.path(), "w1", &content("r1"));
-        let mut seen = BlockedMap::new();
+        let mut seen = WorkerBlockedMap::new();
         poll(&mut seen, root.path());
         let before = seen.clone();
         settle(root.path(), "w1");

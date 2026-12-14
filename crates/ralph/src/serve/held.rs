@@ -1,7 +1,6 @@
 use super::clients::{write_frame, Writer};
 use super::connection::Action;
 use super::open::{chat_ask, ChatAsk, Sessions};
-use ralph_core::chat_answer::CHAT_TARGET;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::worker::BlockedContent;
@@ -44,11 +43,10 @@ fn reached(
 }
 
 pub(super) fn chat_frame(ask: &ChatAsk, content: BlockedContent) -> ServerMsg {
-    ServerMsg::Blocked {
+    ServerMsg::ChatAsk {
         thread: ask.thread.clone(),
         label: ask.label.clone(),
-        worker: CHAT_TARGET.to_string(),
-        content: Some(content),
+        content,
     }
 }
 
@@ -181,10 +179,9 @@ mod tests {
         assert_eq!(
             frame,
             serde_json::json!({
-                "type": "blocked",
+                "type": "chat_ask",
                 "thread": "side",
                 "label": "side",
-                "worker": "@chat",
                 "content": content,
             })
         );

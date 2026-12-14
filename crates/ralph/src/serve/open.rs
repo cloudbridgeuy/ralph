@@ -369,7 +369,9 @@ pub(super) fn open_session(
                 settings.tuning.keepalive_hours,
                 Arc::clone(&idle),
                 daily_drift,
-                inbox_sink(key.clone(), move |msg| clients.push(&msg)),
+                inbox_sink(key.clone(), move |event| {
+                    clients.push_event(event);
+                }),
             )
         },
     );
@@ -712,7 +714,7 @@ mod tests {
         );
         assert!(matches!(
             frame.map(|frame| frame.body),
-            Ok(ServerMsg::Blocked { worker, content: Some(_), .. }) if worker == "@chat"
+            Ok(ServerMsg::ChatAsk { .. })
         ));
     }
 

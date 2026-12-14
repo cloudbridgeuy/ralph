@@ -32,10 +32,11 @@ use ralph_core::chat_socket::{check_socket_path, serve_socket_path, StoreKey};
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::program_resume::{Departure, ResumeSetting, ResumeTarget};
 use ralph_core::serve::{serve_refusal, serve_store_gate};
+use ralph_core::serve_event_log::LivenessConfig;
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::memory::Store;
-use ralph_server::chat::serve_proto::BlockedMap;
+use ralph_server::chat::serve_proto::WorkerBlockedMap;
 use ralph_server::chat::serve_socket::ServeSocket;
 use ralph_server::chat::session::PeerUid;
 use ralph_server::config::AppConfig;
@@ -61,9 +62,10 @@ struct Host {
     clients: Arc<Clients>,
     store_dir: PathBuf,
     claim: Mutex<Option<ChatClaim>>,
+    liveness: LivenessConfig,
     stop: AtomicBool,
     exited: AtomicBool,
-    blocked: Mutex<BlockedMap>,
+    blocked: Mutex<WorkerBlockedMap>,
 }
 
 impl Host {
@@ -78,6 +80,7 @@ impl Host {
             clients: Arc::default(),
             store_dir,
             claim: Mutex::new(None),
+            liveness: LivenessConfig::default(),
             stop: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             blocked: Mutex::default(),
@@ -116,6 +119,7 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("ralph serve: listening on {}", path.display());
     let mut draining_since = None;
     let mut polled = Instant::now();
+    let mut heartbeat_at = Instant::now();
     loop {
         if polled.elapsed() >= BLOCKED_POLL {
             polled = Instant::now();
@@ -123,8 +127,14 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             poll_blocked(&mut seen, draining_since, &host.sessions.stores(), &|id| {
                 label_in(&thread_dir(&config_root(&host.store_dir), id), id)
             })
-            .iter()
-            .for_each(|push| host.clients.push(push));
+            .into_iter()
+            .for_each(|push| {
+                host.clients.push_event(push);
+            });
+        }
+        if host.liveness.heartbeat_due(heartbeat_at.elapsed()) {
+            heartbeat_at = Instant::now();
+            host.clients.heartbeat();
         }
         if host.draining() {
             let since = draining_since.get_or_insert_with(Instant::now);
