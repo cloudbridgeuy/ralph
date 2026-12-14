@@ -119,7 +119,7 @@ impl<R: BufRead, W: Write> WireAsk<R, W> {
                     ..
                 }) => return Some(answer),
                 Ok(Envelope { id, .. }) => (id, "a question is open".to_string()),
-                Err(message) => (0, message),
+                Err(error) => (0, error.to_string()),
             };
             if !self.send(id, &ServerMsg::Error { message }) {
                 self.lost = true;

@@ -79,7 +79,7 @@ fn subagent_blocks_round_trip_through_server_msg_turn() {
         event: TurnEvent::Blocks(blocks.clone()),
     };
     let decoded = decode_frame::<ServerMsg>(&encode_frame(7, &frame)).unwrap();
-    assert_eq!(decoded.v, 12);
+    assert_eq!(decoded.v, super::VERSION);
     assert!(
         matches!(decoded.body, ServerMsg::Turn { event: TurnEvent::Blocks(rt) } if rt == blocks)
     );

@@ -12,7 +12,7 @@ fn worker_turn_round_trips_and_clips_utf8() {
     let line = encode_frame(3, &turn_frame(TurnEvent::Blocks(vec![block])));
     assert_eq!(
         serde_json::from_str::<Value>(&line).unwrap(),
-        json!({"v":12,"id":3,"body":{"type":"turn","event":{"Blocks":[value]}}})
+        json!({"v":13,"id":3,"body":{"type":"turn","event":{"Blocks":[value]}}})
     );
     let decoded = decode_frame::<ServerMsg>(&line).unwrap();
     assert_eq!(
@@ -48,7 +48,7 @@ fn worker_result_wire_rejects_invalid_nested_data() {
             "{field}"
         );
         let frame =
-            json!({"v":12,"id":3,"body":{"type":"turn","event":{"Blocks":[invalid]}}}).to_string();
+            json!({"v":13,"id":3,"body":{"type":"turn","event":{"Blocks":[invalid]}}}).to_string();
         assert!(decode_frame::<ServerMsg>(&frame).is_err(), "{field}");
     }
     for field in ["reply", "result_type"] {
@@ -59,14 +59,14 @@ fn worker_result_wire_rejects_invalid_nested_data() {
             "{field}"
         );
         let frame =
-            json!({"v":12,"id":3,"body":{"type":"turn","event":{"Blocks":[invalid]}}}).to_string();
+            json!({"v":13,"id":3,"body":{"type":"turn","event":{"Blocks":[invalid]}}}).to_string();
         assert!(decode_frame::<ServerMsg>(&frame).is_err(), "{field}");
     }
     let mut invalid = valid;
     invalid["result_type"] = json!("unknown");
     assert!(serde_json::from_value::<OutputBlock>(invalid.clone()).is_err());
     let frame =
-        json!({"v":12,"id":3,"body":{"type":"turn","event":{"Blocks":[invalid]}}}).to_string();
+        json!({"v":13,"id":3,"body":{"type":"turn","event":{"Blocks":[invalid]}}}).to_string();
     assert!(decode_frame::<ServerMsg>(&frame).is_err());
 }
 
@@ -85,7 +85,7 @@ fn worker_call_frame_rejects_invalid_nested_data() {
         invalid.as_object_mut().unwrap().remove(field);
         assert!(serde_json::from_value::<OutputBlock>(invalid.clone()).is_err());
         let frame =
-            json!({"v":12,"id":3,"body":{"type":"turn","event":{"Blocks":[invalid]}}}).to_string();
+            json!({"v":13,"id":3,"body":{"type":"turn","event":{"Blocks":[invalid]}}}).to_string();
         assert!(decode_frame::<ServerMsg>(&frame).is_err());
     }
     for (field, value) in [
@@ -97,7 +97,7 @@ fn worker_call_frame_rejects_invalid_nested_data() {
         invalid["call"][field] = value;
         assert!(serde_json::from_value::<OutputBlock>(invalid.clone()).is_err());
         let frame =
-            json!({"v":12,"id":3,"body":{"type":"turn","event":{"Blocks":[invalid]}}}).to_string();
+            json!({"v":13,"id":3,"body":{"type":"turn","event":{"Blocks":[invalid]}}}).to_string();
         assert!(decode_frame::<ServerMsg>(&frame).is_err());
     }
 }

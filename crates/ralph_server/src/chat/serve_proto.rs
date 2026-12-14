@@ -10,6 +10,7 @@ use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::program_status::{report_for, Phase, Report};
 use ralph_core::serve_close::{CloseId, Consent};
+use ralph_core::serve_remote::{version_mismatch_server, BlobChunk, FrameError};
 use ralph_core::stream::blocks::{FindToolsFound, OutputBlock, SubagentResult, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
 use ralph_core::worker::{BlockedContent, Report as InboxReport, WorkerId};
@@ -20,12 +21,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod bar;
+mod remote;
 mod stage;
 
 pub use bar::{Bar, BarLabel};
+pub use remote::SessionMeta;
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -289,6 +292,8 @@ pub enum ServerMsg {
     },
     Hello {
         proto: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        meta: Option<SessionMeta>,
     },
     Turn {
         event: TurnEvent,
@@ -354,6 +359,7 @@ pub enum ServerMsg {
     Watching {
         sent: String,
     },
+    BlobChunk(BlobChunk),
 }
 
 pub fn inbox_frame(key: &SessionKey, report: InboxReport, unread: usize) -> ServerMsg {
@@ -609,11 +615,18 @@ pub fn status_frame(status: &Status, turns: u64, phase: Phase) -> ServerMsg {
 }
 
 pub fn hello_reply(proto: u32) -> ServerMsg {
+    hello_reply_with_meta(proto, None)
+}
+
+pub fn hello_reply_with_meta(proto: u32, meta: Option<SessionMeta>) -> ServerMsg {
     if proto == VERSION {
-        ServerMsg::Hello { proto: VERSION }
+        ServerMsg::Hello {
+            proto: VERSION,
+            meta,
+        }
     } else {
         ServerMsg::Error {
-            message: format!("Unsupported serve protocol {proto}, expected {VERSION}"),
+            message: version_mismatch_server(proto, VERSION),
         }
     }
 }
@@ -626,17 +639,22 @@ pub fn encode_frame<B: Serialize>(id: u64, body: &B) -> String {
     })
 }
 
-pub fn decode_frame<B: DeserializeOwned>(line: &str) -> Result<Envelope<B>, String> {
+pub fn decode_frame<B: DeserializeOwned>(line: &str) -> Result<Envelope<B>, FrameError> {
     if line.len() > MAX_FRAME_BYTES {
-        return Err(format!("Frame exceeds {MAX_FRAME_BYTES} bytes"));
+        return Err(FrameError::TooLarge {
+            bytes: line.len(),
+            limit: MAX_FRAME_BYTES,
+        });
     }
-    let Envelope { v, id, body } = decode_line::<Envelope<Value>>(line)?;
+    let Envelope { v, id, body } =
+        decode_line::<Envelope<Value>>(line).map_err(FrameError::Malformed)?;
     if v != VERSION {
-        return Err(format!(
-            "Unsupported protocol version {v}, expected {VERSION}"
-        ));
+        return Err(FrameError::VersionMismatch {
+            got: v,
+            expected: VERSION,
+        });
     }
-    let body = serde_json::from_value(body).map_err(|e| format!("Malformed frame body: {e}"))?;
+    let body = serde_json::from_value(body).map_err(|e| FrameError::BadBody(e.to_string()))?;
     Ok(Envelope { v, id, body })
 }
 

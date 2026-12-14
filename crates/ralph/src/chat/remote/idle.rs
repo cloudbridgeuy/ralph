@@ -3,7 +3,9 @@ use super::one_key::Shown;
 use super::redial::{tick, Redial};
 use super::{read_push, show, Loss, Push};
 use crate::chat::mute::Alerts;
-use ralph_server::chat::serve_proto::{decode_frame, encode_frame, Bar, BlockedMap, ServerMsg};
+use ralph_server::chat::serve_proto::{
+    decode_frame, encode_frame, Bar, BlockedMap, ServerMsg, SessionMeta,
+};
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
@@ -23,6 +25,7 @@ pub(super) struct Wire {
     pub(super) redial: Redial,
     pub(super) thread_unsure: bool,
     pub(super) live: Live,
+    pub(super) meta: Option<SessionMeta>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +44,7 @@ impl Wire {
             redial: Redial::Off,
             thread_unsure: false,
             live: Live::default(),
+            meta: None,
         }
     }
 
@@ -70,9 +74,11 @@ impl Wire {
     pub(super) fn replace(&mut self, next: Wire) {
         let shown = std::mem::take(&mut self.shown);
         let live = std::mem::take(&mut self.live).over_a_new_wire();
+        let meta = next.meta.or_else(|| self.meta.take());
         *self = Wire {
             shown,
             live,
+            meta,
             ..next
         };
     }

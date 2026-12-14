@@ -105,7 +105,9 @@ fn inbox_step(status: &str) -> Result<Step, String> {
         "type": "inbox", "thread": null, "unread": 1,
         "report": {"worker": "w1", "status": status, "at": "1970-01-01T00:00:00Z", "text": "hi"}
     }});
-    decode_frame::<ServerMsg>(&frame.to_string()).map(|frame| on_frame(frame.body))
+    decode_frame::<ServerMsg>(&frame.to_string())
+        .map(|frame| on_frame(frame.body))
+        .map_err(|e| e.to_string())
 }
 
 #[test]
@@ -160,7 +162,10 @@ fn frames_that_do_not_belong_mid_turn_are_ignored() {
         bar: None,
     };
     for msg in [
-        ServerMsg::Hello { proto: 1 },
+        ServerMsg::Hello {
+            proto: 1,
+            meta: None,
+        },
         ServerMsg::Done {
             message: "ok".into(),
         },
@@ -982,3 +987,4 @@ mod catalog;
 mod worker;
 
 mod chat_tools;
+mod cross_host;

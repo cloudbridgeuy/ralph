@@ -547,7 +547,13 @@ mod tests {
         ) -> Vec<String> {
             match body {
                 ClientMsg::Hello { .. } => {
-                    vec![encode_frame(frame_id, &ServerMsg::Hello { proto: VERSION })]
+                    vec![encode_frame(
+                        frame_id,
+                        &ServerMsg::Hello {
+                            proto: VERSION,
+                            meta: None,
+                        },
+                    )]
                 }
                 ClientMsg::Standing => before
                     .iter()

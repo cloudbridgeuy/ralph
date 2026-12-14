@@ -21,6 +21,7 @@ use ralph_core::program_resume::Departure;
 use ralph_core::program_status::{Phase, State};
 use ralph_core::sanitize::strip_controls;
 use ralph_core::serve_close::Consent;
+use ralph_core::serve_remote::{version_mismatch_client, FrameError};
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::stream::blocks::{truncate_string, OutputBlock};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
@@ -413,8 +414,22 @@ fn greet(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Wire>, Box<dyn
     stream.write_all(encode_frame(1, &ClientMsg::Hello { proto: VERSION }).as_bytes())?;
     let mut wire = Wire::new(stream);
     while !stop() {
-        match next_frame(&mut wire.reader, &mut wire.partial)? {
-            Some(ServerMsg::Hello { .. }) => return Ok(Some(wire)),
+        let frame = match next_frame(&mut wire.reader, &mut wire.partial) {
+            Ok(frame) => frame,
+            Err(error) => {
+                if let Some(FrameError::VersionMismatch { got, expected }) =
+                    error.downcast_ref::<FrameError>()
+                {
+                    return Err(version_mismatch_client(*got, *expected).into());
+                }
+                return Err(error);
+            }
+        };
+        match frame {
+            Some(ServerMsg::Hello { meta, .. }) => {
+                wire.meta = meta;
+                return Ok(Some(wire));
+            }
             Some(ServerMsg::Error { message }) if message == SHUTTING_DOWN => {
                 return Err(io::Error::new(io::ErrorKind::ConnectionRefused, message).into());
             }

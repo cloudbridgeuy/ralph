@@ -18,16 +18,18 @@ use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, T
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
-use ralph_core::chat_socket::MAX_FRAME_BYTES;
+use ralph_core::chat_socket::{StoreKey, MAX_FRAME_BYTES};
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, Accepts, AutoMode, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::chat_thread_table::ThreadLive;
 use ralph_core::serve_close::{CloseId, Consent};
+use ralph_core::serve_remote::{version_mismatch_server, FrameError, RemotePath};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, hello_reply, ClientMsg, ServerMsg, StageForm, ThreadRequest,
+    decode_frame, hello_reply_with_meta, ClientMsg, ServerMsg, SessionMeta, StageForm,
+    ThreadRequest,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
@@ -141,7 +143,17 @@ fn converse(
     while let Some(line) = read_frame(&mut reader)? {
         let frame = decode_frame::<ClientMsg>(line.trim_end());
         let id = frame.as_ref().map_or(0, |envelope| envelope.id);
-        let action = classify(greeted, frame.map(|envelope| envelope.body));
+        let action = classify(
+            greeted,
+            frame
+                .map(|envelope| envelope.body)
+                .map_err(|error| match error {
+                    FrameError::VersionMismatch { got, expected } => {
+                        version_mismatch_server(got, expected)
+                    }
+                    other => other.to_string(),
+                }),
+        );
         let closes = closes_on_error(&action);
         let mut after = Vec::new();
         let reach = held_reach(&action, |thread| {
@@ -159,7 +171,7 @@ fn converse(
                 &config_root(&host.store_dir),
                 Input::Hello { proto },
             ) {
-                Ok(effects) => answer(&effects),
+                Ok(effects) => answer_with(&effects, session_meta(host)),
                 Err(message) => ServerMsg::Error { message },
             },
             Action::Send { thread, text } => {
@@ -861,11 +873,24 @@ fn permit(effects: &[Effect]) -> Result<SessionKey, String> {
         .unwrap_or_else(|| Err(POISONED.to_string()))
 }
 
-fn answer(effects: &[Effect]) -> ServerMsg {
+fn session_meta(host: &Host) -> Option<SessionMeta> {
+    let config_path = host
+        .sessions
+        .get(&SessionKey::Main)
+        .map(|open| open.global_config.clone())
+        .unwrap_or_else(ralph_server::config::config_path);
+    Some(SessionMeta {
+        store: RemotePath::from_path(&host.store_dir).ok()?,
+        store_key: StoreKey::of(&host.store_dir),
+        config_path: RemotePath::from_path(&config_path).ok()?,
+    })
+}
+
+fn answer_with(effects: &[Effect], meta: Option<SessionMeta>) -> ServerMsg {
     effects
         .iter()
         .find_map(|effect| match effect {
-            Effect::Answer { proto } => Some(hello_reply(*proto)),
+            Effect::Answer { proto } => Some(hello_reply_with_meta(*proto, meta.clone())),
             Effect::Refuse(message) => Some(ServerMsg::Error {
                 message: message.clone(),
             }),
@@ -874,6 +899,11 @@ fn answer(effects: &[Effect]) -> ServerMsg {
         .unwrap_or_else(|| ServerMsg::Error {
             message: POISONED.to_string(),
         })
+}
+
+#[cfg(test)]
+fn answer(effects: &[Effect]) -> ServerMsg {
+    answer_with(effects, None)
 }
 
 #[cfg(test)]
