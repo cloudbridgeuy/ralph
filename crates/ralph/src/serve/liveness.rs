@@ -24,6 +24,7 @@ impl BootIdentity {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn fallback() -> Self {
         Self::fresh().unwrap_or(Self {
             generation: AtomicU64::new(0),
@@ -145,6 +146,28 @@ fn is_would_block(kind: io::ErrorKind) -> bool {
         kind,
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
     )
+}
+
+#[cfg(test)]
+pub(crate) fn run_wire_ask_for_test(
+    server: std::os::unix::net::UnixStream,
+    timeout: Duration,
+) -> (Option<String>, bool) {
+    use super::ask::{SharedWriter, WireAsk};
+    use super::clients::client_writer;
+    use ralph_core::cancel::CancelToken;
+    use ralph_server::chat::ask::Ask;
+
+    let mut reader = io::BufReader::new(server.try_clone().unwrap());
+    let writer = client_writer(server);
+    let mut ask = WireAsk::with_timeout(
+        &mut reader,
+        SharedWriter(writer),
+        7,
+        CancelToken::default(),
+        timeout,
+    );
+    (ask.answer("Edit? "), ask.lost())
 }
 
 #[cfg(test)]

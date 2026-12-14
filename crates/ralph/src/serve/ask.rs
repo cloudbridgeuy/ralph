@@ -60,6 +60,7 @@ pub(super) struct WireAsk<R, W> {
 }
 
 impl<R: BufRead, W: Write> WireAsk<R, W> {
+    #[cfg(test)]
     pub(super) fn new(reader: R, writer: W, id: u64, cancel: CancelToken) -> Self {
         Self::with_timeout(reader, writer, id, cancel, LIVENESS_TIMEOUT)
     }

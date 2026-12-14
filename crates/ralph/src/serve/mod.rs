@@ -10,6 +10,9 @@ pub(crate) mod files;
 mod held;
 mod hold;
 mod inbox;
+#[cfg(test)]
+pub(crate) mod liveness;
+#[cfg(not(test))]
 mod liveness;
 mod open;
 mod recording;
@@ -80,6 +83,7 @@ impl Host {
         self.identity.serve_id()
     }
 
+    #[cfg(test)]
     fn over(store_dir: PathBuf, supervisor: Supervisor) -> Self {
         Self::with_identity(store_dir, supervisor, BootIdentity::fallback())
     }
