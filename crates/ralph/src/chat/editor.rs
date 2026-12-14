@@ -398,6 +398,40 @@ pub(super) fn edit_queue_draft(
     edit_text(editor, store_dir, argv, &draft)
 }
 
+pub(super) fn edit_draft_with_reply(
+    editor: &mut Reedline,
+    reply: &str,
+    argv: &[String],
+) -> io::Result<()> {
+    let prefill = editor_prefill(reply, editor.current_buffer_contents());
+    edit_temp_into(editor, argv, &prefill)
+}
+
+pub(super) fn edit_queue_draft_temp(editor: &mut Reedline, argv: &[String]) -> io::Result<()> {
+    let draft = editor.current_buffer_contents().to_string();
+    edit_temp_into(editor, argv, &draft)
+}
+
+pub(super) fn edit_temp_file(argv: &[String], suffix: &str, content: &str) -> io::Result<String> {
+    let mut temp = tempfile::Builder::new()
+        .prefix("ralph-edit-")
+        .suffix(suffix)
+        .tempfile()?;
+    io::Write::write_all(&mut temp, content.as_bytes())?;
+    let path = temp.into_temp_path();
+    open_in_editor(argv, &path)?;
+    std::fs::read_to_string(&path)
+}
+
+fn edit_temp_into(editor: &mut Reedline, argv: &[String], prefill: &str) -> io::Result<()> {
+    let edited = edit_temp_file(argv, ".md", prefill)?;
+    let draft = draft_below_separator(&edited);
+    if !draft.is_empty() {
+        editor.run_edit_commands(&[EditCommand::Clear, EditCommand::InsertString(draft)]);
+    }
+    Ok(())
+}
+
 fn edit_text(
     editor: &mut Reedline,
     store_dir: &Path,

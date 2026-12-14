@@ -18,6 +18,7 @@ use ralph_core::mermaid_file::DIAGRAMS_DIR;
 use ralph_core::program_status::Stdout;
 use ralph_server::chat::serve_proto::{ClientMsg, MuteOp, ServerMsg, SessionMeta};
 use std::error::Error;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 pub(super) enum Role {
@@ -29,9 +30,16 @@ pub(super) fn colored(stdout_is_tty: bool) -> bool {
     stdout_is_tty && std::env::var_os("NO_COLOR").is_none()
 }
 
+pub(super) fn client_diagrams_dir() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("ralph")
+        .join(DIAGRAMS_DIR)
+}
+
 struct PaintTarget<'a> {
     color: bool,
-    store: Option<&'a Path>,
+    diagrams: Option<&'a Path>,
     spec_ui: bool,
     links: ralph_core::program_status::MarkdownLinks,
 }
@@ -39,7 +47,7 @@ struct PaintTarget<'a> {
 pub(super) fn paint(
     remote: &RemoteSession,
     role: Role,
-    store: Option<&Path>,
+    diagrams: Option<&Path>,
     draw: impl FnOnce(&Display),
 ) {
     let theme = ThemeConfig::from_config_and_env();
@@ -53,15 +61,16 @@ pub(super) fn paint(
         PaintTarget {
             color: colored(remote.stdout_is_tty),
             links: crate::render::stdout_links(remote.stdout_is_tty),
-            store,
+            diagrams,
             spec_ui,
         },
         draw,
     );
 }
 
-pub(super) fn paint_reply(color: bool, store: &Path, spec_ui: bool, draw: impl FnOnce(&Display)) {
+pub(super) fn paint_reply(color: bool, spec_ui: bool, draw: impl FnOnce(&Display)) {
     let theme = ThemeConfig::from_config_and_env();
+    let diagrams = client_diagrams_dir();
     render(
         &theme,
         reply_style(&theme),
@@ -70,7 +79,7 @@ pub(super) fn paint_reply(color: bool, store: &Path, spec_ui: bool, draw: impl F
             links: crate::render::stdout_links(
                 std::io::IsTerminal::is_terminal(&std::io::stdout()),
             ),
-            store: Some(store),
+            diagrams: Some(diagrams.as_path()),
             spec_ui,
         },
         draw,
@@ -84,14 +93,13 @@ fn render(
     draw: impl FnOnce(&Display),
 ) {
     let ui = *theme.ui();
-    let diagrams = target.store.map(|store| store.join(DIAGRAMS_DIR));
     let ctx = RenderContext::new(&highlighter, target.color)
         .with_links(target.links)
         .with_spec_ui(target.spec_ui)
         .with_diff(*theme.diff())
         .with_tools(*theme.tools());
     draw(&Display {
-        ctx: match &diagrams {
+        ctx: match target.diagrams {
             Some(dir) => ctx.with_diagrams(dir, ui),
             None => ctx,
         },
@@ -260,23 +268,55 @@ pub(super) fn run_mute(
     Ok(Flow::Continue)
 }
 
+pub(super) fn run_rerender(
+    remote: &RemoteSession,
+    n: Result<usize, String>,
+) -> Result<Flow, Box<dyn Error>> {
+    let nth = match n.and_then(|n| {
+        NonZeroUsize::new(n).ok_or_else(|| "reply number must be at least 1".to_string())
+    }) {
+        Ok(nth) => nth,
+        Err(message) => {
+            println!("{message}");
+            return Ok(Flow::Continue);
+        }
+    };
+    let thread = remote.attached.borrow().clone();
+    let Some(reply) = remote.ask(&ClientMsg::Reprint { thread, nth })? else {
+        return Ok(Flow::Exit);
+    };
+    match reply {
+        ServerMsg::Reprint { reprint } => {
+            let diagrams = client_diagrams_dir();
+            paint(remote, Role::Reply, Some(diagrams.as_path()), |display| {
+                rerender::print_reprint(&reprint, display, &remote.shown.resize);
+            });
+        }
+        ServerMsg::Error { message } => println!("{message}"),
+        _ => println!("ralph serve did not answer the rerender request"),
+    }
+    Ok(Flow::Continue)
+}
+
 pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn Error>> {
-    if let Route::Help(topic) = route {
-        let meta = lock(&remote.stream).meta.clone();
-        print!("{}", help_text(topic.as_ref(), meta.as_ref()));
-        return Ok(Flow::Continue);
+    match route {
+        Route::Help(topic) => {
+            let meta = lock(&remote.stream).meta.clone();
+            print!("{}", help_text(topic.as_ref(), meta.as_ref()));
+            return Ok(Flow::Continue);
+        }
+        Route::Rerender(n) => return run_rerender(remote, n),
+        _ => {}
     }
     let Some(store) = served_store(remote)? else {
         return Ok(Flow::Exit);
     };
     let changes = &remote.config.changes;
     let store = store.as_path();
+    let diagrams = client_diagrams_dir();
     match route {
-        Route::View(args) => paint(remote, Role::Agent, Some(store), |display| {
+        Route::View(args) => paint(remote, Role::Agent, Some(diagrams.as_path()), |display| {
             view::run(&args, display, host(remote, store).as_ref());
-        }),
-        Route::Rerender(n) => paint(remote, Role::Reply, Some(store), |display| {
-            rerender::run(&n, store, display, &remote.shown.resize);
         }),
         Route::Diff(DiffArgs::Target(target)) => diff::run(&DiffContext { changes, store }, target),
         Route::Diff(DiffArgs::Usage(usage)) => println!("{usage}"),

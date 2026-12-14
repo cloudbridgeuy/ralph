@@ -246,7 +246,7 @@ fn a_cell_that_cannot_run_is_put_back_on_the_prompt_and_not_sent() {
 #[test]
 fn the_commands_of_the_client_ask_serve_only_for_the_store() {
     let store = ThreadRef::parse("side").ok();
-    for line in ["/view no-such-file", "/rerender", "/diff"] {
+    for line in ["/view no-such-file", "/diff"] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_path_buf();
         let (session, server) = pair_session(Duration::from_secs(5));

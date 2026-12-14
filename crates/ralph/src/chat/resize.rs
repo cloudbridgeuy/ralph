@@ -1,6 +1,6 @@
 use crate::chat::inbox::Display;
 use crate::chat::prompt::screen_columns;
-use crate::chat::rerender::redraw_text;
+use crate::chat::rerender::{format_redraw, redraw_text};
 use crate::turn_sink::ReplyWidth;
 use ralph_core::chat_resize::{
     debounce, next_width, should_redraw, Render, ResizeInput, DEBOUNCE_MS,
@@ -71,35 +71,74 @@ pub(super) struct Watch<'a> {
 
 impl Watch<'_> {
     pub(super) fn run(&self) {
-        let started = Instant::now();
-        let mut last = None;
-        while !self.done.load(Ordering::SeqCst) {
-            std::thread::sleep(TICK);
-            if !self.resized.swap(false, Ordering::SeqCst) {
-                continue;
-            }
-            let now = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            if !debounce(last, now, DEBOUNCE_MS) {
-                continue;
-            }
-            last = Some(now);
-            std::thread::sleep(Duration::from_millis(DEBOUNCE_MS));
-            self.resized.store(false, Ordering::SeqCst);
-            self.settle(screen_columns());
-        }
+        watch_loop(self.resized, self.done, || self.settle(screen_columns()));
     }
 
     fn settle(&self, cols: usize) {
-        if !self.at_prompt.load(Ordering::SeqCst) {
-            self.state.mark_pending();
-            return;
+        settle_with(self.at_prompt, self.state, &self.sink, cols, |cols| {
+            redraw_text(self.store, self.display, cols)
+        });
+    }
+}
+
+pub(super) struct RemoteWatch<'a, F> {
+    pub(super) resized: &'a AtomicBool,
+    pub(super) done: &'a AtomicBool,
+    pub(super) at_prompt: &'a AtomicBool,
+    pub(super) state: &'a Resize,
+    pub(super) display: &'a Display<'a>,
+    pub(super) sink: SyncSender<String>,
+    pub(super) fetch: F,
+}
+
+impl<F: Fn() -> Option<String>> RemoteWatch<'_, F> {
+    pub(super) fn run(&self) {
+        watch_loop(self.resized, self.done, || self.settle(screen_columns()));
+    }
+
+    pub(super) fn settle(&self, cols: usize) {
+        settle_with(self.at_prompt, self.state, &self.sink, cols, |cols| {
+            let markdown = (self.fetch)()?;
+            Some(format_redraw(&markdown, self.display, cols))
+        });
+    }
+}
+
+fn watch_loop(resized: &AtomicBool, done: &AtomicBool, settle: impl Fn()) {
+    let started = Instant::now();
+    let mut last = None;
+    while !done.load(Ordering::SeqCst) {
+        std::thread::sleep(TICK);
+        if !resized.swap(false, Ordering::SeqCst) {
+            continue;
         }
-        if !self.state.take_redraw(true, cols) {
-            return;
+        let now = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if !debounce(last, now, DEBOUNCE_MS) {
+            continue;
         }
-        if let Some(text) = redraw_text(self.store, self.display, cols) {
-            self.sink.send(text).ok();
-        }
+        last = Some(now);
+        std::thread::sleep(Duration::from_millis(DEBOUNCE_MS));
+        resized.store(false, Ordering::SeqCst);
+        settle();
+    }
+}
+
+fn settle_with(
+    at_prompt: &AtomicBool,
+    state: &Resize,
+    sink: &SyncSender<String>,
+    cols: usize,
+    render: impl FnOnce(usize) -> Option<String>,
+) {
+    if !at_prompt.load(Ordering::SeqCst) {
+        state.mark_pending();
+        return;
+    }
+    if !state.take_redraw(true, cols) {
+        return;
+    }
+    if let Some(text) = render(cols) {
+        sink.send(text).ok();
     }
 }
 

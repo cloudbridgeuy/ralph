@@ -1,6 +1,7 @@
 use super::local::{colored, paint_reply};
+use super::RemoteSession;
 use crate::chat::prompt::screen_columns;
-use crate::chat::resize::{Resize, Watch};
+use crate::chat::resize::{RemoteWatch, Resize};
 use crate::chat::resolve_rex_pane;
 use crate::chat::term_status::{ClearOnDrop, TermStatus};
 use crate::highlight::{ThemeConfig, ThemeError};
@@ -9,6 +10,7 @@ use crate::signal::{self, Armed};
 use crate::turn_sink::{ReplyWidth, TerminalSink};
 use ralph_core::chat_name::title_name;
 use ralph_core::chat_status::Status;
+use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chunk::ChunkType;
 use ralph_core::kitty::{parse_image_markers, Segment};
 use ralph_core::program_status::{
@@ -16,11 +18,12 @@ use ralph_core::program_status::{
 };
 use ralph_core::stream::blocks::OutputBlock;
 use ralph_core::turn_event::{TurnEvent, TurnSink};
-use ralph_server::chat::serve_proto::Bar;
+use ralph_server::chat::serve_proto::{Bar, ClientMsg, ServerMsg};
 use ralph_server::config::ChatSection;
 use ralph_server::subprocess::OutputGate;
 use ralph_server::watches::locked;
 use std::io::IsTerminal;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
@@ -189,21 +192,27 @@ impl Shown {
         out
     }
 
-    pub(super) fn redraw(&self, store: PathBuf, color: bool, sink: SyncSender<String>) -> Redraw {
+    pub(super) fn redraw(
+        &self,
+        socket: PathBuf,
+        thread: Option<ThreadRef>,
+        color: bool,
+        sink: SyncSender<String>,
+    ) -> Redraw {
         let done = Arc::new(AtomicBool::new(false));
         let (stop, state) = (Arc::clone(&done), Arc::clone(&self.resize));
         let (resized, at_prompt) = (Arc::clone(&self.resized), Arc::clone(&self.at_prompt));
         let spec_ui = self.spec_ui;
         let watch = thread::spawn(move || {
-            paint_reply(color, &store, spec_ui, |display| {
-                let watch = Watch {
+            paint_reply(color, spec_ui, |display| {
+                let watch = RemoteWatch {
                     resized: &resized,
                     done: &stop,
                     at_prompt: &at_prompt,
                     state: &state,
-                    store: &store,
                     display,
                     sink,
+                    fetch: || fetch_last_reply(&socket, thread.clone()),
                 };
                 watch.run();
             });
@@ -212,6 +221,17 @@ impl Shown {
             done,
             watch: Some(watch),
         }
+    }
+}
+
+fn fetch_last_reply(socket: &std::path::Path, thread: Option<ThreadRef>) -> Option<String> {
+    let request = ClientMsg::Reprint {
+        thread,
+        nth: NonZeroUsize::MIN,
+    };
+    match RemoteSession::side(socket, &request).ok()? {
+        ServerMsg::Reprint { reprint } => Some(reprint.markdown),
+        _ => None,
     }
 }
 

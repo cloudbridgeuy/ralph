@@ -3,7 +3,7 @@ use super::idle::lock;
 use super::local::{apply_mute_reply, colored, help_text, mute_request};
 use super::prompt::ConnectPrompt;
 use super::{cancel_sent_after_question, Refused, RemoteSession};
-use crate::chat::editor::{build_queue_editor, edit_queue_draft};
+use crate::chat::editor::{build_queue_editor, edit_queue_draft_temp};
 use crate::chat::keys::{drain_input, exit_for, read_whole_input, wait_settled, Step};
 use crate::chat::mute::Alerts;
 use crate::chat::prompt::{dim_line, retry_interrupted, screen_columns, sent_echo};
@@ -173,7 +173,7 @@ impl Desk {
             .with_break_signal(Arc::clone(&watch.interrupt))
             .with_external_printer(printer);
         editor.run_edit_commands(&[EditCommand::InsertString(seed)]);
-        let exit = self.read_exit(&mut editor, watch);
+        let exit = self.read_exit(&mut editor);
         print_above_prompt(None);
         let Ok(exit) = exit.map_err(|draft| queue.typed = draft) else {
             return (queue, true);
@@ -227,7 +227,7 @@ impl Desk {
         (queue, closed)
     }
 
-    fn read_exit(&self, editor: &mut Reedline, watch: &Watch) -> Result<EditorExit, String> {
+    fn read_exit(&self, editor: &mut Reedline) -> Result<EditorExit, String> {
         let prompt = ConnectPrompt::new(self.prefixes);
         loop {
             let signal = match retry_interrupted(|| editor.read_line(&prompt)) {
@@ -239,12 +239,8 @@ impl Desk {
                 Step::Exit(exit) => return Ok(exit),
                 Step::ClearDraft => editor.run_edit_commands(&[EditCommand::Clear]),
                 Step::OpenEditor => {
-                    let thread = watch.thread.clone();
-                    let store = RemoteSession::side(&self.socket, &ClientMsg::Store { thread });
-                    if let Ok(ServerMsg::Store { path }) = store {
-                        let edited = edit_queue_draft(editor, &path, &self.editor);
-                        warn_if_err(edited, "Editor failed");
-                    }
+                    let edited = edit_queue_draft_temp(editor, &self.editor);
+                    warn_if_err(edited, "Editor failed");
                 }
                 Step::Continue => {}
             }

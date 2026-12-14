@@ -7,11 +7,12 @@ use super::local::{colored, served_store};
 use super::prompt::ConnectPrompt;
 use super::RemoteSession;
 use crate::chat::editor::{
-    build_editor, connect_edit_mode, edit_draft, history, ChatCompleter, OPEN_EDITOR, STASH_DRAFT,
+    build_editor, connect_edit_mode, edit_draft_with_reply, history, ChatCompleter, OPEN_EDITOR,
+    STASH_DRAFT,
 };
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::draft_with_typed;
-use crate::chat::recap::print_recap;
+use crate::chat::recap::write_lines;
 use crate::chat::sent::SentStyle;
 use crate::chat::suggestion::SuggestionHighlighter;
 use crate::chat::PROMPT_ROWS;
@@ -23,12 +24,12 @@ use crate::theme_slots::ResolveColors;
 use crate::warn::print_above_prompt;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_help::Command;
-use ralph_core::chat_recap::live_count;
+use ralph_core::chat_recap::render_recap;
 use ralph_core::chat_status::{schedule_states, watch_states, worker_states, Status};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::watch_store::WATCHES_DIR;
 use ralph_core::worker::ATTACHMENTS_DIR;
-use ralph_server::chat::memory::Store;
+use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg};
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::schedule_store::scheduled_tasks;
 use ralph_server::warn::{notice, warn, warn_if_err, warn_once};
@@ -38,6 +39,7 @@ use reedline::{EditCommand, ExternalPrinter, FileBackedHistory, Reedline, Signal
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::io;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::SyncSender;
@@ -93,14 +95,31 @@ pub(super) fn sent_style(theme: &ThemeConfig, color: bool) -> SentStyle {
 }
 
 pub(super) fn recap(remote: &RemoteSession) -> Result<(), Box<dyn Error>> {
+    recap_to(remote, &mut io::stdout())
+}
+
+pub(super) fn recap_to(
+    remote: &RemoteSession,
+    out: &mut dyn io::Write,
+) -> Result<(), Box<dyn Error>> {
+    let thread = remote.attached.borrow().clone();
+    let Some(reply) = remote.ask(&ClientMsg::Recap { thread })? else {
+        return Ok(());
+    };
+    let data = match reply {
+        ServerMsg::Recap { data } => data,
+        ServerMsg::Error { message } => return Err(message.into()),
+        _ => return Err("ralph serve did not answer the recap request".into()),
+    };
+    let Some(data) = data else {
+        return Ok(());
+    };
     let theme = ThemeConfig::from_config_and_env();
-    let dir = store_dir(remote)?;
-    Ok(print_recap(
-        &Store::new(dir.clone()),
-        live_count(&running_workers(&dir)),
+    let lines = render_recap(&data, chrono::Utc::now(), screen_columns());
+    Ok(write_lines(
+        &lines,
         sent_style(&theme, colored(remote.stdout_is_tty)),
-        screen_columns(),
-        &mut io::stdout(),
+        out,
     )?)
 }
 
@@ -182,10 +201,13 @@ impl<'a> PromptEditor<'a> {
         self.thread = self.remote.attached.borrow().clone();
         let store = store_dir(self.remote);
         self.store = store.as_ref().ok().cloned();
-        self.redraw = self.store.clone().map(|store| {
-            let color = colored(self.remote.stdout_is_tty);
-            self.remote.shown.redraw(store, color, self.above.clone())
-        });
+        let color = colored(self.remote.stdout_is_tty);
+        self.redraw = Some(self.remote.shown.redraw(
+            self.remote.socket.clone(),
+            self.thread.clone(),
+            color,
+            self.above.clone(),
+        ));
         let opened = store.and_then(|store| history(&store));
         self.saves_history = opened.is_ok();
         let saved = opened.unwrap_or_else(|error| {
@@ -247,19 +269,29 @@ impl<'a> PromptEditor<'a> {
     }
 
     fn run_key(&mut self, command: &str) {
-        let Some(store) = &self.store else {
-            return notice("This key needs the store of ralph serve.");
-        };
         let refusal = match command {
+            OPEN_EDITOR => {
+                let thread = self.thread.clone();
+                let reply = match self.remote.ask(&ClientMsg::Reprint {
+                    thread,
+                    nth: NonZeroUsize::MIN,
+                }) {
+                    Ok(Some(ServerMsg::Reprint { reprint })) => reprint.markdown,
+                    _ => String::new(),
+                };
+                edit_draft_with_reply(&mut self.line, &reply, &self.remote.editor)
+                    .err()
+                    .map(|error| format!("Editor failed: {error}"))
+            }
             STASH_DRAFT if !self.saves_history => Some("Ctrl-Q needs saved history.".to_string()),
             STASH_DRAFT => {
                 self.remote.stash.push(&mut self.line);
                 None
             }
-            PASTE_IMAGE => paste_image(&mut self.line, &store.join(ATTACHMENTS_DIR)),
-            OPEN_EDITOR => edit_draft(&mut self.line, store, &self.remote.editor)
-                .err()
-                .map(|error| format!("Editor failed: {error}")),
+            PASTE_IMAGE => match &self.store {
+                Some(store) => paste_image(&mut self.line, &store.join(ATTACHMENTS_DIR)),
+                None => Some("This key needs the store of ralph serve.".to_string()),
+            },
             _ => None,
         };
         refusal.iter().for_each(notice);
