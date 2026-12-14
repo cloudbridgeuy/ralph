@@ -1,5 +1,5 @@
 use crate::chat::send_it::Screen;
-use ralph_core::chat_answer::{AnswerTarget, CHAT_TARGET};
+use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_mute::Mute;
 use ralph_core::chat_process::SessionKey;
@@ -364,10 +364,6 @@ pub enum ServerMsg {
     Ask {
         ask: AskKind,
     },
-    Alert {
-        thread: Option<String>,
-        notice: String,
-    },
     Error {
         message: String,
     },
@@ -425,18 +421,6 @@ pub enum ServerMsg {
         stage: usize,
         #[serde(default)]
         bar: Option<Box<Bar>>,
-    },
-    Blocked {
-        thread: Option<ThreadId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        label: Option<ThreadLabel>,
-        worker: String,
-        content: Option<BlockedContent>,
-    },
-    Inbox {
-        thread: Option<ThreadId>,
-        report: WireReport,
-        unread: usize,
     },
     Report {
         report: WireReport,
@@ -532,35 +516,6 @@ pub fn push_inbox_event(key: &SessionKey, report: InboxReport, unread: usize) ->
         }
     }
     event
-}
-
-pub fn inbox_frame(key: &SessionKey, report: InboxReport, unread: usize) -> ServerMsg {
-    let report = WireReport::from(report);
-    let bytes = report.worker.len() + report.status.len() + report.at.len() + report.text.len();
-    let thread = match key {
-        SessionKey::Main => None,
-        SessionKey::Thread(name) => Some(name.clone()),
-    };
-    let mut frame = ServerMsg::Inbox {
-        thread,
-        report,
-        unread,
-    };
-    if bytes <= MAX_FRAME_BYTES / 8
-        || (bytes < MAX_FRAME_BYTES && encode_frame(0, &frame).len() <= MAX_FRAME_BYTES)
-    {
-        return frame;
-    }
-    if let ServerMsg::Inbox { report, .. } = &mut frame {
-        const MAX_FIELD_BYTES: usize = MAX_FRAME_BYTES / 32;
-        for field in [&mut report.worker, &mut report.at, &mut report.text] {
-            if field.len() > MAX_FIELD_BYTES {
-                field.truncate(field.floor_char_boundary(MAX_FIELD_BYTES - '…'.len_utf8()));
-                field.push('…');
-            }
-        }
-    }
-    frame
 }
 
 pub fn turn_frame(event: TurnEvent) -> ServerMsg {
@@ -697,8 +652,6 @@ fn result_text(variant: &mut ToolResultVariant) -> (Vec<&mut String>, Option<&mu
     }
 }
 
-pub type BlockedKey = (Option<ThreadId>, String);
-pub type BlockedMap = BTreeMap<BlockedKey, BlockedContent>;
 pub type WorkerBlockedMap = BTreeMap<(Option<ThreadId>, WorkerId), BlockedContent>;
 pub type HeardBlockedMap = BTreeMap<(Option<ThreadId>, AnswerTarget), BlockedContent>;
 
@@ -725,7 +678,7 @@ pub fn worker_blocked_pushes(
     raised.chain(settled).collect()
 }
 
-pub fn catch_up_v14(heard: &HeardBlockedMap, standing: &Standing) -> Vec<CaughtUp> {
+pub fn catch_up(heard: &HeardBlockedMap, standing: &Standing) -> Vec<CaughtUp> {
     let label_of = |id: &ThreadId| {
         standing
             .covered
@@ -789,74 +742,6 @@ pub fn catch_up_v14(heard: &HeardBlockedMap, standing: &Standing) -> Vec<CaughtU
     events
 }
 
-pub fn blocked_pushes(
-    prev: &BlockedMap,
-    now: &BlockedMap,
-    label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
-) -> Vec<ServerMsg> {
-    let push =
-        |(thread, worker): &BlockedKey, content: Option<&BlockedContent>| ServerMsg::Blocked {
-            thread: thread.clone(),
-            label: thread.as_ref().map(label_of),
-            worker: worker.clone(),
-            content: content.cloned(),
-        };
-    let raised = now
-        .iter()
-        .filter(|(key, content)| prev.get(*key) != Some(content))
-        .map(|(key, content)| push(key, Some(content)));
-    let settled = prev
-        .keys()
-        .filter(|key| !now.contains_key(*key))
-        .map(|key| push(key, None));
-    raised.chain(settled).collect()
-}
-
-pub fn catch_up(heard: &BlockedMap, standing: &Standing) -> Vec<ServerMsg> {
-    let label_of = |id: &ThreadId| {
-        standing
-            .covered
-            .iter()
-            .find(|session| session.thread.as_ref() == Some(id))
-            .and_then(|session| session.label.clone())
-            .unwrap_or_else(|| ThreadLabel::of(id))
-    };
-    let covered = |thread: &Option<ThreadId>| {
-        standing
-            .covered
-            .iter()
-            .any(|session| session.thread == *thread)
-    };
-    let prev: BlockedMap = heard
-        .iter()
-        .filter(|((thread, worker), _)| worker != CHAT_TARGET && covered(thread))
-        .map(|(key, content)| (key.clone(), content.clone()))
-        .collect();
-    let now: BlockedMap = standing
-        .blocked
-        .iter()
-        .map(|block| {
-            let key = (block.thread.clone(), block.worker.to_string());
-            (key, block.content.clone())
-        })
-        .collect();
-    let asks = standing
-        .asks
-        .iter()
-        .filter(|ask| {
-            heard.get(&(ask.thread.clone(), CHAT_TARGET.to_string())) != Some(&ask.content)
-        })
-        .map(|ask| ServerMsg::Blocked {
-            thread: ask.thread.clone(),
-            label: ask.thread.as_ref().map(label_of),
-            worker: CHAT_TARGET.to_string(),
-            content: Some(ask.content.clone()),
-        });
-    let mut frames = blocked_pushes(&prev, &now, &label_of);
-    frames.extend(asks);
-    frames
-}
-
 pub fn status_frame(status: &Status, turns: u64, phase: Phase) -> ServerMsg {
     let mut blocked: Vec<String> = status
         .workers
@@ -877,10 +762,6 @@ pub fn status_frame(status: &Status, turns: u64, phase: Phase) -> ServerMsg {
 
 pub fn hello_reply(proto: u32) -> ServerMsg {
     hello_reply_with_identity(proto, None, ServeId::default(), EventSeq::ZERO)
-}
-
-pub fn hello_reply_with_meta(proto: u32, meta: Option<SessionMeta>) -> ServerMsg {
-    hello_reply_with_identity(proto, meta, ServeId::default(), EventSeq::ZERO)
 }
 
 pub fn hello_reply_with_identity(

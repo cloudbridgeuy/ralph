@@ -1,3 +1,4 @@
+use super::catch_up::Missed;
 use super::idle::{lock, Wire};
 use super::{
     across_attempts, dial, greet, wait_step, Dialed, Loss, Reconnected, RemoteSession, WaitStep,
@@ -72,17 +73,18 @@ pub(super) fn reconnect(remote: &RemoteSession) -> Result<Dialed<Reconnected>, B
             return Ok(None);
         };
         wire.liveness = liveness;
-        let Some(mut replayed) = replay_after_hello(&mut wire, prev, 2, stop)? else {
+        let Some(replayed) = replay_after_hello(&mut wire, prev, 2, stop)? else {
             return Ok(None);
         };
+        let mut combined: Vec<Missed> = replayed.into_iter().map(Missed::Frame).collect();
         lock(&remote.stream).replace(wire);
         let Some(reattach) = remote.reattach(stop)? else {
             return Ok(None);
         };
         let reattach = across_attempts(&mut fell_back, reattach);
         Ok(remote.missed(stop)?.map(|missed| {
-            replayed.extend(missed);
-            (reattach, replayed)
+            combined.extend(missed);
+            (reattach, combined)
         }))
     })
 }

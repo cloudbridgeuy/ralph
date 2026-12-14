@@ -6,11 +6,14 @@ use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
 use ralph_core::program_status::{Report, State};
 use ralph_core::serve_close::{CloseId, Consent};
+use ralph_core::serve_event_log::EventSeq;
 use ralph_core::stream::blocks::{
     OutputBlock, ToolInvocationBlock, ToolInvocationVariant, ToolResultBlock, ToolResultVariant,
 };
-use ralph_core::worker::{BlockedContent, PermissionOption, Report as WorkerReport, ReportStatus};
-use ralph_server::chat::serve_proto::decode_frame;
+use ralph_core::worker::{
+    BlockedContent, PermissionOption, Report as WorkerReport, ReportStatus, WorkerId,
+};
+use ralph_server::chat::serve_proto::{decode_frame, PushEvent};
 use reedline::Reedline;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
@@ -82,8 +85,10 @@ fn turn_done_finishes_the_turn() {
 fn inbox_push_displays_the_session_report_as_a_notice() {
     for (thread, label) in [(None, "main"), (Some("side"), "side")] {
         let frame = serde_json::json!({"v": VERSION, "id": 0, "body": {
-            "type": "inbox", "thread": thread, "unread": 3,
-            "report": {"worker": "w1", "status": "done", "at": "now", "text": "tests\npassed"}
+            "type": "push", "seq": 1, "event": {
+                "kind": "inbox", "thread": thread, "unread": 3,
+                "report": {"worker": "w1", "status": "done", "at": "now", "text": "tests\npassed"}
+            }
         }});
         let step = decode_frame::<ServerMsg>(&frame.to_string()).map(|frame| on_frame(frame.body));
         assert_eq!(
@@ -102,8 +107,10 @@ fn plain(line: &str) -> Step {
 
 fn inbox_step(status: &str) -> Result<Step, String> {
     let frame = serde_json::json!({"v": VERSION, "id": 0, "body": {
-        "type": "inbox", "thread": null, "unread": 1,
-        "report": {"worker": "w1", "status": status, "at": "1970-01-01T00:00:00Z", "text": "hi"}
+        "type": "push", "seq": 1, "event": {
+            "kind": "inbox", "thread": null, "unread": 1,
+            "report": {"worker": "w1", "status": status, "at": "1970-01-01T00:00:00Z", "text": "hi"}
+        }
     }});
     decode_frame::<ServerMsg>(&frame.to_string())
         .map(|frame| on_frame(frame.body))
@@ -192,43 +199,66 @@ fn a_blocked_push_becomes_a_notice() {
         ],
         pending: Vec::new(),
     };
-    let raised = on_frame(ServerMsg::Blocked {
-        thread: Some(ThreadId::parse("side").unwrap()),
-        label: None,
-        worker: "w1".into(),
-        content: Some(content),
+    let raised = on_frame(ServerMsg::Push {
+        seq: EventSeq(1),
+        event: PushEvent::Blocked {
+            thread: Some(ThreadId::parse("side").unwrap()),
+            label: None,
+            worker: WorkerId::parse("w1").unwrap(),
+            content: Some(content),
+        },
     });
     assert_eq!(
         raised,
         plain("\u{2502} Permission (side/w1 \u{b7} Bash): ls\n\u{2502}   /answer w1 r1 a|b")
     );
-    let settled = on_frame(ServerMsg::Blocked {
-        thread: None,
-        label: None,
-        worker: "w1".into(),
-        content: None,
+    let settled = on_frame(ServerMsg::Push {
+        seq: EventSeq(2),
+        event: PushEvent::Blocked {
+            thread: None,
+            label: None,
+            worker: WorkerId::parse("w1").unwrap(),
+            content: None,
+        },
     });
     assert_eq!(settled, plain("w1 permission settled"));
 }
 
 fn blocked_by(worker: &str) -> ServerMsg {
-    ServerMsg::Blocked {
+    ServerMsg::Push {
+        seq: EventSeq(1),
+        event: PushEvent::Blocked {
+            thread: None,
+            label: None,
+            worker: WorkerId::parse(worker).unwrap(),
+            content: Some(BlockedContent {
+                request_id: "r1".into(),
+                tool: "mcp__mcptools__execute".into(),
+                summary: "run".into(),
+                options: Vec::new(),
+                pending: Vec::new(),
+            }),
+        },
+    }
+}
+
+fn chat_ask_frame() -> ServerMsg {
+    ServerMsg::ChatAsk {
         thread: None,
         label: None,
-        worker: worker.into(),
-        content: Some(BlockedContent {
+        content: BlockedContent {
             request_id: "r1".into(),
             tool: "mcp__mcptools__execute".into(),
             summary: "run".into(),
             options: Vec::new(),
             pending: Vec::new(),
-        }),
+        },
     }
 }
 
 #[test]
 fn an_at_chat_blocked_frame_is_not_a_plain_push() {
-    assert!(!matches!(on_frame(blocked_by("@chat")), Step::Push(_)));
+    assert!(!matches!(on_frame(chat_ask_frame()), Step::Push(_)));
 }
 
 #[test]
@@ -238,11 +268,14 @@ fn a_worker_blocked_frame_stays_a_push() {
 
 #[test]
 fn a_blocked_line_prefers_the_label() {
-    let pushed = on_frame(ServerMsg::Blocked {
-        thread: Some(ThreadId::parse("t4").unwrap()),
-        label: Some(ralph_core::chat_thread::ThreadLabel::parse("Auth work").unwrap()),
-        worker: "w1".into(),
-        content: None,
+    let pushed = on_frame(ServerMsg::Push {
+        seq: EventSeq(1),
+        event: PushEvent::Blocked {
+            thread: Some(ThreadId::parse("t4").unwrap()),
+            label: Some(ThreadLabel::parse("Auth work").unwrap()),
+            worker: WorkerId::parse("w1").unwrap(),
+            content: None,
+        },
     });
     assert_eq!(pushed, plain("Auth work/w1 permission settled"));
 }

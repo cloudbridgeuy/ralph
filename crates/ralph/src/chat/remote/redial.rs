@@ -1,8 +1,8 @@
 use super::idle::{idle_step, lock, Ended, IdleStep, Wire};
 use super::liveness::replay_after_hello;
 use super::{
-    dial_step, error_kind, greet, DialStep, Loss, Reattach, RemoteSession, DIAL_DELAY_CAP,
-    DIAL_FIRST_DELAY, SHUTTING_DOWN,
+    dial_step, error_kind, greet, read_caught_up, DialStep, Loss, Reattach, RemoteSession,
+    DIAL_DELAY_CAP, DIAL_FIRST_DELAY, SHUTTING_DOWN,
 };
 use crate::signal;
 use ralph_core::chat_thread::ThreadRef;
@@ -146,16 +146,20 @@ fn land(wire: &mut Wire, dialed: Dialed) -> Vec<IdleStep> {
         wire.hear(msg);
     }
     let missed = catch_up(wire.heard(), &dialed.standing);
-    for msg in &missed {
-        wire.hear(msg);
+    for item in &missed {
+        wire.hear_caught_up(item);
     }
     once(IdleStep::Reconnected)
         .chain(
             dialed
                 .before
                 .into_iter()
-                .chain(missed)
                 .map(|msg| idle_step(Ok(Some(msg)))),
+        )
+        .chain(
+            missed
+                .iter()
+                .map(|item| IdleStep::Show(read_caught_up(item))),
         )
         .collect()
 }
@@ -470,10 +474,11 @@ mod tests {
         use super::super::super::tests::{pair_session, BIGGER_THAN_ANY_SOCKET_BUFFER};
         use super::super::tick;
         use ralph_core::chat_thread::ThreadRef;
+        use ralph_core::serve_event_log::EventSeq;
         use ralph_core::worker::{BlockedContent, PermissionOption, WorkerId};
         use ralph_server::chat::serve_proto::{
-            decode_frame, encode_frame, ClientMsg, Covered, ServerMsg, Standing, StandingBlock,
-            ThreadCmd, VERSION,
+            decode_frame, encode_frame, ClientMsg, Covered, PushEvent, ServerMsg, Standing,
+            StandingBlock, ThreadCmd, VERSION,
         };
         use std::io::{BufRead, BufReader, Write};
         use std::os::unix::net::{UnixListener, UnixStream};
@@ -505,11 +510,14 @@ mod tests {
         }
 
         fn blocked(worker: &str, content: BlockedContent) -> ServerMsg {
-            ServerMsg::Blocked {
-                thread: None,
-                label: None,
-                worker: worker.into(),
-                content: Some(content),
+            ServerMsg::Push {
+                seq: EventSeq(1),
+                event: PushEvent::Blocked {
+                    thread: None,
+                    label: None,
+                    worker: WorkerId::parse(worker).unwrap(),
+                    content: Some(content),
+                },
             }
         }
 

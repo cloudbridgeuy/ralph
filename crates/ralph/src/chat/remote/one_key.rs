@@ -1,17 +1,17 @@
 use super::idle::lock;
 use super::permission::confirm_always;
 use super::RemoteSession;
-use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
+use ralph_core::chat_answer::{AnswerArgs, AnswerTarget};
 use ralph_core::chat_thread::{ThreadId, ThreadLabel, ThreadRef};
-use ralph_core::worker::{missing_from_options, Choice, Classes, ALLOW_ALWAYS};
-use ralph_server::chat::serve_proto::BlockedMap;
+use ralph_core::worker::{missing_from_options, Choice, Classes, WorkerId, ALLOW_ALWAYS};
+use ralph_server::chat::serve_proto::HeardBlockedMap;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Shown {
-    pub(super) blocked: BlockedMap,
+    pub(super) blocked: HeardBlockedMap,
     pub(super) labels: BTreeMap<ThreadId, ThreadLabel>,
-    pub(super) settled: Option<String>,
+    pub(super) settled: Option<WorkerId>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -36,10 +36,10 @@ impl Shown {
 fn decide(choice: Choice, shown: &Shown, attached: Option<&ThreadRef>) -> KeyLine {
     let mut lines = Vec::new();
     let mut ready = None;
-    for ((thread, worker), content) in &shown.blocked {
-        if worker == CHAT_TARGET {
+    for ((thread, target), content) in &shown.blocked {
+        let AnswerTarget::Worker(worker) = target else {
             continue;
-        }
+        };
         let offered: Vec<&str> = content
             .options
             .iter()
@@ -60,7 +60,7 @@ fn decide(choice: Choice, shown: &Shown, attached: Option<&ThreadRef>) -> KeyLin
         if is_offered {
             ready = Some((
                 AnswerArgs {
-                    worker: worker.clone(),
+                    worker: worker.to_string(),
                     request: content.request_id.clone(),
                     option: choice.option_id().to_string(),
                 },
@@ -111,6 +111,7 @@ pub(super) fn takes(remote: &RemoteSession, line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ralph_core::chat_answer::CHAT_TARGET;
     use ralph_core::worker::BlockedContent;
 
     fn shown(blocks: &[(Option<&str>, &str)]) -> Shown {
@@ -120,9 +121,16 @@ mod tests {
         }))
         .unwrap();
         let key = |thread: &str| ThreadId::parse(thread).unwrap();
+        let target = |worker: &str| {
+            if worker == CHAT_TARGET {
+                AnswerTarget::Chat
+            } else {
+                AnswerTarget::Worker(WorkerId::parse(worker).unwrap())
+            }
+        };
         Shown {
             blocked: (blocks.iter())
-                .map(|(thread, worker)| ((thread.map(key), worker.to_string()), content.clone()))
+                .map(|(thread, worker)| ((thread.map(key), target(worker)), content.clone()))
                 .collect(),
             labels: BTreeMap::from([(key("t2"), ThreadLabel::parse("side").unwrap())]),
             settled: None,

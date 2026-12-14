@@ -1,7 +1,6 @@
 use super::super::tests::pair_session;
 use super::super::{arrive, deliver};
 use super::*;
-use ralph_core::chat_answer::CHAT_TARGET;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::program_status::{Report, State};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
@@ -43,17 +42,16 @@ fn error(message: &str) -> ServerMsg {
 }
 
 fn ask() -> ServerMsg {
-    ServerMsg::Blocked {
+    ServerMsg::ChatAsk {
         thread: None,
         label: None,
-        worker: CHAT_TARGET.into(),
-        content: Some(BlockedContent {
+        content: BlockedContent {
             request_id: "r".into(),
             tool: "Bash".into(),
             summary: "ls".into(),
             options: Vec::new(),
             pending: Vec::new(),
-        }),
+        },
     }
 }
 

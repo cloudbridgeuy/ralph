@@ -148,17 +148,28 @@ fn server_messages() -> Vec<ServerMsg> {
             stage: 2,
             bar: None,
         },
-        ServerMsg::Blocked {
-            thread: Some(ThreadId::parse("side").unwrap()),
-            label: None,
-            worker: "w1".into(),
-            content: Some(content("r1", "Bash")),
+        ServerMsg::Push {
+            seq: EventSeq(1),
+            event: PushEvent::Blocked {
+                thread: Some(ThreadId::parse("side").unwrap()),
+                label: None,
+                worker: WorkerId::parse("w1").unwrap(),
+                content: Some(content("r1", "Bash")),
+            },
         },
-        ServerMsg::Blocked {
+        ServerMsg::Push {
+            seq: EventSeq(2),
+            event: PushEvent::Blocked {
+                thread: None,
+                label: None,
+                worker: WorkerId::parse("w1").unwrap(),
+                content: None,
+            },
+        },
+        ServerMsg::ChatAsk {
             thread: None,
             label: None,
-            worker: "w1".into(),
-            content: None,
+            content: content("r2", "tool"),
         },
         ServerMsg::Standing(standing(
             &[None, Some("side")],
@@ -186,25 +197,25 @@ fn content(request_id: &str, tool: &str) -> BlockedContent {
     }
 }
 
-fn key(thread: Option<&str>, worker: &str) -> BlockedKey {
+fn worker_key(thread: Option<&str>, worker: &str) -> (Option<ThreadId>, WorkerId) {
     (
         thread.map(|s| ThreadId::parse(s).unwrap()),
-        worker.to_string(),
+        WorkerId::parse(worker).unwrap(),
     )
 }
 
-fn pushes(prev: &BlockedMap, now: &BlockedMap) -> Vec<serde_json::Value> {
-    blocked_pushes(prev, now, &ThreadLabel::of)
+fn pushes(prev: &WorkerBlockedMap, now: &WorkerBlockedMap) -> Vec<serde_json::Value> {
+    worker_blocked_pushes(prev, now, &ThreadLabel::of)
         .iter()
-        .map(|msg| serde_json::to_value(msg).unwrap())
+        .map(|event| serde_json::to_value(event).unwrap())
         .collect()
 }
 
-fn blocked(thread: Option<&str>, worker: &str, content: Option<BlockedContent>) -> Value {
-    serde_json::to_value(ServerMsg::Blocked {
+fn blocked_event(thread: Option<&str>, worker: &str, content: Option<BlockedContent>) -> Value {
+    serde_json::to_value(PushEvent::Blocked {
         thread: thread.map(|s| ThreadId::parse(s).unwrap()),
         label: thread.map(|s| ThreadLabel::parse(s).unwrap()),
-        worker: worker.into(),
+        worker: WorkerId::parse(worker).unwrap(),
         content,
     })
     .unwrap()
@@ -212,8 +223,8 @@ fn blocked(thread: Option<&str>, worker: &str, content: Option<BlockedContent>) 
 
 #[test]
 fn blocked_frames_carry_the_label_and_keep_the_id() {
-    let now = BlockedMap::from([(key(Some("t4"), "w1"), content("r1", "Bash"))]);
-    let frames = blocked_pushes(&BlockedMap::new(), &now, &|_| {
+    let now = WorkerBlockedMap::from([(worker_key(Some("t4"), "w1"), content("r1", "Bash"))]);
+    let frames = worker_blocked_pushes(&WorkerBlockedMap::new(), &now, &|_| {
         ThreadLabel::parse("Auth work").unwrap()
     });
     let frame = serde_json::to_value(&frames[0]).unwrap();
@@ -225,15 +236,17 @@ fn blocked_frames_carry_the_label_and_keep_the_id() {
 
 #[test]
 fn a_blocked_frame_without_a_label_still_parses() {
-    let line =
-        r#"{"v":14,"id":0,"body":{"type":"blocked","thread":"t4","worker":"w1","content":null}}"#;
+    let line = r#"{"v":14,"id":0,"body":{"type":"push","seq":1,"event":{"kind":"blocked","thread":"t4","worker":"w1","content":null}}}"#;
     let frame = decode_frame::<ServerMsg>(line).unwrap();
     assert!(matches!(
         frame.body,
-        ServerMsg::Blocked {
-            thread: Some(_),
-            label: None,
-            ..
+        ServerMsg::Push {
+            seq: EventSeq(1),
+            event: PushEvent::Blocked {
+                thread: Some(_),
+                label: None,
+                ..
+            }
         }
     ));
 }
@@ -242,22 +255,22 @@ fn a_blocked_frame_without_a_label_still_parses() {
 fn blocked_pushes_report_new_changed_and_settled_requests() {
     let first = content("r1", "Bash");
     let second = content("r2", "Bash");
-    let none = BlockedMap::new();
-    let one = BlockedMap::from([(key(None, "w1"), first.clone())]);
+    let none = WorkerBlockedMap::new();
+    let one = WorkerBlockedMap::from([(worker_key(None, "w1"), first.clone())]);
     assert_eq!(
         pushes(&none, &one),
-        vec![blocked(None, "w1", Some(first.clone()))]
+        vec![blocked_event(None, "w1", Some(first.clone()))]
     );
     assert!(pushes(&one, &one).is_empty());
-    let changed = BlockedMap::from([(key(None, "w1"), second.clone())]);
+    let changed = WorkerBlockedMap::from([(worker_key(None, "w1"), second.clone())]);
     assert_eq!(
         pushes(&one, &changed),
-        vec![blocked(None, "w1", Some(second))]
+        vec![blocked_event(None, "w1", Some(second))]
     );
-    let side = BlockedMap::from([(key(Some("side"), "w1"), first)]);
+    let side = WorkerBlockedMap::from([(worker_key(Some("side"), "w1"), first)]);
     assert_eq!(
         pushes(&side, &none),
-        vec![blocked(Some("side"), "w1", None)]
+        vec![blocked_event(Some("side"), "w1", None)]
     );
 }
 
@@ -294,86 +307,6 @@ fn standing(
             })
             .collect(),
     }
-}
-
-fn caught_up(heard: &BlockedMap, standing: &Standing) -> Vec<Value> {
-    catch_up(heard, standing)
-        .iter()
-        .map(|msg| serde_json::to_value(msg).unwrap())
-        .collect()
-}
-
-#[test]
-fn a_block_raised_while_away_is_reported() {
-    let raised = content("r1", "Bash");
-    let held = content("r2", "tool");
-    let now = standing(
-        &[None, Some("side")],
-        &[(None, "w1", raised.clone())],
-        &[(Some("side"), held.clone())],
-    );
-    assert_eq!(
-        caught_up(&BlockedMap::new(), &now),
-        vec![
-            blocked(None, "w1", Some(raised)),
-            blocked(Some("side"), "@chat", Some(held)),
-        ]
-    );
-}
-
-#[test]
-fn a_changed_request_is_reported_again() {
-    let heard = BlockedMap::from([
-        (key(None, "w1"), content("r1", "Bash")),
-        (key(None, "@chat"), content("r2", "tool")),
-    ]);
-    let worker = content("r3", "Bash");
-    let ask = content("r4", "tool");
-    let now = standing(
-        &[None],
-        &[(None, "w1", worker.clone())],
-        &[(None, ask.clone())],
-    );
-    assert_eq!(
-        caught_up(&heard, &now),
-        vec![
-            blocked(None, "w1", Some(worker)),
-            blocked(None, "@chat", Some(ask)),
-        ]
-    );
-}
-
-#[test]
-fn a_worker_block_settled_while_away_is_reported() {
-    let heard = BlockedMap::from([(key(Some("side"), "w1"), content("r1", "Bash"))]);
-    assert_eq!(
-        caught_up(&heard, &standing(&[Some("side")], &[], &[])),
-        vec![blocked(Some("side"), "w1", None)]
-    );
-}
-
-#[test]
-fn a_block_already_heard_is_not_repeated() {
-    let worker = content("r1", "Bash");
-    let ask = content("r2", "tool");
-    let heard = BlockedMap::from([
-        (key(None, "w1"), worker.clone()),
-        (key(None, "@chat"), ask.clone()),
-    ]);
-    let now = standing(&[None], &[(None, "w1", worker)], &[(None, ask)]);
-    assert!(caught_up(&heard, &now).is_empty());
-}
-
-#[test]
-fn an_uncovered_session_is_never_reported_settled() {
-    let heard = BlockedMap::from([(key(Some("side"), "w1"), content("r1", "Bash"))]);
-    assert!(caught_up(&heard, &standing(&[None], &[], &[])).is_empty());
-}
-
-#[test]
-fn a_gone_chat_ask_is_dropped_without_a_line() {
-    let heard = BlockedMap::from([(key(None, "@chat"), content("r1", "tool"))]);
-    assert!(caught_up(&heard, &standing(&[None], &[], &[])).is_empty());
 }
 
 fn tref(s: &str) -> ThreadRef {
@@ -758,11 +691,14 @@ fn a_wire_report_keeps_every_field_and_writes_the_status_string() {
 
 #[test]
 fn an_inbox_frame_with_an_unknown_status_decodes() {
-    let line = r#"{"v":14,"id":0,"body":{"type":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}"#;
+    let line = r#"{"v":14,"id":0,"body":{"type":"push","seq":1,"event":{"kind":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}}"#;
     let body = decode_frame::<ServerMsg>(line).unwrap().body;
     assert!(matches!(
         body,
-        ServerMsg::Inbox { report, .. } if report.status == "from-the-future"
+        ServerMsg::Push {
+            event: PushEvent::Inbox { report, .. },
+            ..
+        } if report.status == "from-the-future"
     ));
 }
 
@@ -774,8 +710,8 @@ fn inbox_push_preserves_large_reports_that_fit_in_one_frame() {
         "a".repeat(MAX_FRAME_BYTES / 2),
     );
     let sent = WireReport::from(report.clone());
-    let frame = inbox_frame(&SessionKey::Main, report, 1);
-    assert!(matches!(frame, ServerMsg::Inbox { report: received, .. } if received == sent));
+    let event = push_inbox_event(&SessionKey::Main, report, 1);
+    assert!(matches!(event, PushEvent::Inbox { report: received, .. } if received == sent));
 }
 
 #[test]
@@ -787,10 +723,22 @@ fn inbox_push_stays_within_the_frame_limit_for_escaped_and_multibyte_text() {
         status: ReportKind::External,
         text: format!("{field}{}", "🦀".repeat(MAX_FRAME_BYTES / 4)),
     };
-    let line = encode_frame(0, &inbox_frame(&SessionKey::Main, report, 1));
+    let line = encode_frame(
+        0,
+        &ServerMsg::Push {
+            seq: EventSeq(1),
+            event: push_inbox_event(&SessionKey::Main, report, 1),
+        },
+    );
     assert!(line.len() <= MAX_FRAME_BYTES);
     let body = decode_frame::<ServerMsg>(&line).unwrap().body;
-    assert!(matches!(body, ServerMsg::Inbox { report, .. } if report.text.ends_with('…')));
+    assert!(matches!(
+        body,
+        ServerMsg::Push {
+            event: PushEvent::Inbox { report, .. },
+            ..
+        } if report.text.ends_with('…')
+    ));
 }
 
 #[test]
@@ -813,10 +761,10 @@ fn inbox_frame_thread_id_is_a_plain_string() {
         chrono::DateTime::UNIX_EPOCH,
         "ok".into(),
     );
-    let frame = inbox_frame(&SessionKey::Thread(id.clone()), report, 1);
-    let value = serde_json::to_value(&frame).unwrap();
+    let event = push_inbox_event(&SessionKey::Thread(id.clone()), report, 1);
+    let value = serde_json::to_value(&event).unwrap();
     assert_eq!(value["thread"], serde_json::json!("t1"));
-    assert!(matches!(frame, ServerMsg::Inbox { thread: Some(t), .. } if t == id));
+    assert!(matches!(event, PushEvent::Inbox { thread: Some(t), .. } if t == id));
 }
 
 #[test]

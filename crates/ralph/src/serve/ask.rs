@@ -2,6 +2,7 @@ use super::clients::Writer;
 use super::open::OpenSession;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
+#[cfg(test)]
 use ralph_core::serve_event_log::LIVENESS_TIMEOUT;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::serve_proto::{

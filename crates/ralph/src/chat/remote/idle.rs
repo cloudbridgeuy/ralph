@@ -3,9 +3,10 @@ use super::one_key::Shown;
 use super::redial::{tick, Redial};
 use super::{read_push, show, Loss, Push};
 use crate::chat::mute::Alerts;
+use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::serve_event_log::{EventSeq, LivenessConfig, PingToken, ServeId};
 use ralph_server::chat::serve_proto::{
-    decode_frame, encode_frame, Bar, BlockedMap, ServerMsg, SessionMeta,
+    decode_frame, encode_frame, Bar, CaughtUp, HeardBlockedMap, PushEvent, ServerMsg, SessionMeta,
 };
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
@@ -78,12 +79,11 @@ impl Wire {
         token
     }
 
-    pub(super) fn heard(&self) -> &BlockedMap {
+    pub(super) fn heard(&self) -> &HeardBlockedMap {
         &self.shown.blocked
     }
 
     pub(super) fn hear(&mut self, msg: &ServerMsg) {
-        use ralph_server::chat::serve_proto::PushEvent;
         match msg {
             ServerMsg::Push {
                 event:
@@ -95,30 +95,7 @@ impl Wire {
                     },
                 ..
             } => {
-                let key = (thread.clone(), worker.to_string());
-                self.shown.labels.extend(thread.clone().zip(label.clone()));
-                if let Some(content) = content {
-                    self.shown.blocked.insert(key, content.clone());
-                } else if self.shown.blocked.remove(&key).is_some() {
-                    self.shown.settled = Some(worker.to_string());
-                }
-            }
-            ServerMsg::ChatAsk {
-                thread,
-                label,
-                content,
-            } => {
-                let key = (thread.clone(), ralph_core::chat_answer::CHAT_TARGET.into());
-                self.shown.labels.extend(thread.clone().zip(label.clone()));
-                self.shown.blocked.insert(key, content.clone());
-            }
-            ServerMsg::Blocked {
-                thread,
-                label,
-                worker,
-                content,
-            } => {
-                let key = (thread.clone(), worker.clone());
+                let key = (thread.clone(), AnswerTarget::Worker(worker.clone()));
                 self.shown.labels.extend(thread.clone().zip(label.clone()));
                 if let Some(content) = content {
                     self.shown.blocked.insert(key, content.clone());
@@ -126,7 +103,44 @@ impl Wire {
                     self.shown.settled = Some(worker.clone());
                 }
             }
+            ServerMsg::ChatAsk {
+                thread,
+                label,
+                content,
+            } => {
+                let key = (thread.clone(), AnswerTarget::Chat);
+                self.shown.labels.extend(thread.clone().zip(label.clone()));
+                self.shown.blocked.insert(key, content.clone());
+            }
             _ => {}
+        }
+    }
+
+    pub(super) fn hear_caught_up(&mut self, item: &CaughtUp) {
+        match item {
+            CaughtUp::Blocked {
+                thread,
+                label,
+                worker,
+                content,
+            } => {
+                let key = (thread.clone(), AnswerTarget::Worker(worker.clone()));
+                self.shown.labels.extend(thread.clone().zip(label.clone()));
+                if let Some(content) = content {
+                    self.shown.blocked.insert(key, content.clone());
+                } else if self.shown.blocked.remove(&key).is_some() {
+                    self.shown.settled = Some(worker.clone());
+                }
+            }
+            CaughtUp::ChatAsk {
+                thread,
+                label,
+                content,
+            } => {
+                let key = (thread.clone(), AnswerTarget::Chat);
+                self.shown.labels.extend(thread.clone().zip(label.clone()));
+                self.shown.blocked.insert(key, content.clone());
+            }
         }
     }
 
@@ -361,7 +375,7 @@ fn drain(mut next: impl FnMut() -> IdleStep, batch: usize) -> Vec<IdleStep> {
 mod tests {
     use super::super::Loss;
     use super::*;
-    use ralph_core::worker::{BlockedContent, PermissionOption};
+    use ralph_core::worker::{BlockedContent, PermissionOption, WorkerId};
     use ralph_server::chat::serve_proto::{encode_frame, WireReport};
     use std::collections::VecDeque;
     use std::io::{self, BufRead, BufReader, Read};
@@ -412,11 +426,22 @@ mod tests {
         shown(idle_step(Ok(Some(msg))))
     }
 
-    fn blocked(worker: &str, content: Option<BlockedContent>) -> ServerMsg {
-        ServerMsg::Blocked {
+    fn blocked(seq: u64, worker: &str, content: Option<BlockedContent>) -> ServerMsg {
+        ServerMsg::Push {
+            seq: EventSeq(seq),
+            event: PushEvent::Blocked {
+                thread: None,
+                label: None,
+                worker: WorkerId::parse(worker).unwrap(),
+                content,
+            },
+        }
+    }
+
+    fn chat_ask(content: BlockedContent) -> ServerMsg {
+        ServerMsg::ChatAsk {
             thread: None,
             label: None,
-            worker: worker.into(),
             content,
         }
     }
@@ -445,23 +470,26 @@ mod tests {
         (wire, server)
     }
 
-    fn only(worker: &str) -> BlockedMap {
-        BlockedMap::from([((None, worker.to_string()), bash_ask())])
+    fn only(worker: &str) -> HeardBlockedMap {
+        HeardBlockedMap::from([(
+            (None, AnswerTarget::Worker(WorkerId::parse(worker).unwrap())),
+            bash_ask(),
+        )])
     }
 
     #[test]
     fn a_blocked_frame_read_at_idle_is_heard() {
         let (wire, _server) = heard_at_idle(&[
-            blocked("w1", Some(bash_ask())),
-            blocked("w2", Some(bash_ask())),
-            blocked("w1", None),
+            blocked(1, "w1", Some(bash_ask())),
+            blocked(2, "w2", Some(bash_ask())),
+            blocked(3, "w1", None),
         ]);
         assert_eq!(wire.heard(), &only("w2"));
     }
 
     #[test]
     fn a_new_wire_keeps_what_the_old_one_heard() {
-        let (mut wire, _server) = heard_at_idle(&[blocked("w1", Some(bash_ask()))]);
+        let (mut wire, _server) = heard_at_idle(&[blocked(1, "w1", Some(bash_ask()))]);
         let (client, _next) = UnixStream::pair().unwrap();
         wire.replace(Wire::new(client));
         assert_eq!(wire.heard(), &only("w1"));
@@ -469,15 +497,18 @@ mod tests {
 
     #[test]
     fn a_pushed_inbox_frame_at_the_idle_prompt_is_shown() {
-        let inbox = ServerMsg::Inbox {
-            thread: None,
-            report: WireReport {
-                worker: "external:stub".into(),
-                at: "2026-12-04T00:00:00Z".into(),
-                status: "report".into(),
-                text: "STUBREPORT\n".into(),
+        let inbox = ServerMsg::Push {
+            seq: EventSeq(1),
+            event: PushEvent::Inbox {
+                thread: None,
+                report: WireReport {
+                    worker: "external:stub".into(),
+                    at: "2026-12-04T00:00:00Z".into(),
+                    status: "report".into(),
+                    text: "STUBREPORT\n".into(),
+                },
+                unread: 1,
             },
-            unread: 1,
         };
         assert_eq!(
             pushed(inbox),
@@ -487,13 +518,16 @@ mod tests {
 
     #[test]
     fn a_settled_worker_ask_at_the_idle_prompt_is_shown() {
-        assert_eq!(pushed(blocked("w1", None)), line("w1 permission settled"));
+        assert_eq!(
+            pushed(blocked(1, "w1", None)),
+            line("w1 permission settled")
+        );
     }
 
     #[test]
     fn a_held_chat_ask_at_the_idle_prompt_is_shown_with_its_request_id() {
         assert_eq!(
-            pushed(blocked("@chat", Some(bash_ask()))),
+            pushed(chat_ask(bash_ask())),
             line(
                 "\u{2502} Permission (@chat \u{b7} Bash): ls\n\u{2502}   [y] allow once\n\u{2502}   /answer @chat r1 allow_once"
             )

@@ -92,11 +92,6 @@ fn on_frame(msg: ServerMsg) -> Step {
         ServerMsg::Hold { line } => Step::Hold(line),
         ServerMsg::Unanswered => Step::Unanswered,
         ServerMsg::ChatAsk { content, .. } => Step::ChatAsk(content),
-        ServerMsg::Blocked {
-            worker,
-            content: Some(content),
-            ..
-        } if worker == CHAT_TARGET => Step::ChatAsk(content),
         ServerMsg::Report { report } => match local_report(&report) {
             Some(report) => Step::Report(report),
             None => Step::Push(Push {
@@ -205,23 +200,28 @@ fn read_push(msg: &ServerMsg) -> Option<Push> {
             label,
             content,
         } => Some(format_blocked(thread, label, CHAT_TARGET, Some(content))),
-        ServerMsg::Blocked {
-            thread,
-            label,
-            worker,
-            content,
-        } => Some(format_blocked(thread, label, worker, content.as_ref())),
         ServerMsg::Notice { text } => Some(Push {
             line: strip_controls(text).to_string(),
             needs_user: None,
         }),
-        ServerMsg::Alert { thread, notice } => Some(alert(thread.as_deref(), notice)),
-        ServerMsg::Inbox {
-            thread,
-            report,
-            unread,
-        } => Some(format_inbox(thread, report, *unread)),
         _ => None,
+    }
+}
+
+fn read_caught_up(item: &ralph_server::chat::serve_proto::CaughtUp) -> Push {
+    use ralph_server::chat::serve_proto::CaughtUp;
+    match item {
+        CaughtUp::Blocked {
+            thread,
+            label,
+            worker,
+            content,
+        } => format_blocked(thread, label, worker.as_str(), content.as_ref()),
+        CaughtUp::ChatAsk {
+            thread,
+            label,
+            content,
+        } => format_blocked(thread, label, CHAT_TARGET, Some(content)),
     }
 }
 
@@ -819,7 +819,7 @@ fn print_or_exit(reply: Option<String>) -> Flow {
     }
 }
 
-type Reconnected = (Reattach, Vec<ServerMsg>);
+type Reconnected = (Reattach, Vec<catch_up::Missed>);
 
 use liveness::reconnect;
 
