@@ -3,11 +3,11 @@ use crate::worker_events::{push_event, Events};
 use crate::worker_mcp::Inbox;
 use ralph_core::worker::WorkerId;
 use ralph_core::worker::{
-    match_option, no_option_message, pending_position, permission_alert_report, process_request_id,
-    BlockedContent, PermissionOption, Unattended, WorkerEvent,
+    hex_encode, match_option, no_option_message, pending_position, permission_alert_report,
+    process_request_id, BlockedContent, PermissionOption, Unattended, WorkerEvent,
 };
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 struct Pending<R> {
@@ -15,12 +15,20 @@ struct Pending<R> {
     content: BlockedContent,
 }
 
+static FALLBACK_NONCE: AtomicU64 = AtomicU64::new(1);
+
+fn format_host_token(pid: u32, entropy: [u8; 8]) -> String {
+    format!("{pid}-{}", hex_encode(&entropy))
+}
+
 pub(crate) fn host_process_token() -> String {
-    format!(
-        "{}-{}",
-        std::process::id(),
-        chrono::Utc::now().timestamp_millis()
-    )
+    let mut bytes = [0u8; 8];
+    if getrandom::fill(&mut bytes).is_err() {
+        let fallback = (chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0) as u64)
+            ^ FALLBACK_NONCE.fetch_add(1, Ordering::Relaxed);
+        bytes = fallback.to_be_bytes();
+    }
+    format_host_token(std::process::id(), bytes)
 }
 
 fn post_denial(inbox: &Inbox, worker: &str, verdict: &Unattended, content: &BlockedContent) {

@@ -3,16 +3,23 @@ use crate::transport::http::HttpSse;
 use crate::warn::warn;
 use crate::worker_events::{push_event, Events};
 use ralph_core::worker::{
-    answer_decision, capabilities, decide, describe, parse_interrupted, permission_reply_body,
+    answer_decision_for, capabilities, decide, describe, parse_interrupted, permission_reply_body,
     permission_reply_path, session_missing, Capabilities, HarnessId, HeadlessWorker,
     PermissionAsked, SessionId, SessionNonce, WorkerCommand, WorkerEvent, WorkerId,
 };
 use serde_json::json;
 use std::sync::PoisonError;
 
+pub(super) struct SessionIdentity<'a> {
+    pub(super) id: &'a WorkerId,
+    pub(super) session_id: &'a SessionId,
+    pub(super) process: &'a str,
+}
+
 pub(super) struct OpencodeSession {
     pub(super) id: WorkerId,
     pub(super) session_id: SessionId,
+    pub(super) process: String,
     pub(super) api: Option<HttpSse>,
     pub(super) pending: Vec<PermissionAsked>,
     pub(super) caps: Capabilities,
@@ -31,15 +38,15 @@ pub(super) fn post_prompt(api: &HttpSse, session_id: &SessionId, text: &str) -> 
 
 impl OpencodeSession {
     pub(super) fn new(
-        id: &WorkerId,
-        session_id: &SessionId,
+        identity: SessionIdentity<'_>,
         api: Option<HttpSse>,
         pending: Vec<PermissionAsked>,
         events: Events,
     ) -> Self {
         Self {
-            id: id.clone(),
-            session_id: session_id.clone(),
+            id: identity.id.clone(),
+            session_id: identity.session_id.clone(),
+            process: identity.process.to_string(),
             api,
             pending,
             caps: capabilities(HarnessId::Opencode),
@@ -104,8 +111,12 @@ impl HeadlessWorker for OpencodeSession {
                 Ok(())
             }
             WorkerCommand::AnswerPermission(answer) => {
-                let (request_id, decision) =
-                    answer_decision(&self.pending, &answer.request_id, &answer.option_id)?;
+                let (request_id, decision) = answer_decision_for(
+                    &self.process,
+                    &self.pending,
+                    &answer.request_id,
+                    &answer.option_id,
+                )?;
                 self.api()?
                     .post_retrying(
                         &permission_reply_path(&self.session_id, &request_id),
