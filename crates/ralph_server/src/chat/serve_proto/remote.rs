@@ -17,3 +17,10 @@ pub enum MuteOp {
     Clear,
     Status,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum HistoryOp {
+    Load,
+    Append { lines: Vec<String> },
+}

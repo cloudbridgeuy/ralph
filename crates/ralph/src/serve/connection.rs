@@ -29,8 +29,8 @@ use ralph_core::serve_remote::{version_mismatch_server, FrameError, RemotePath};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, hello_reply_with_meta, ClientMsg, MuteOp, ServerMsg, SessionMeta, StageForm,
-    ThreadRequest,
+    decode_frame, hello_reply_with_meta, ClientMsg, HistoryOp, MuteOp, ServerMsg, SessionMeta,
+    StageForm, ThreadRequest,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
@@ -113,6 +113,11 @@ pub(super) enum Action {
         thread: Option<ThreadRef>,
         nth: NonZeroUsize,
     },
+    History {
+        thread: Option<ThreadRef>,
+        op: HistoryOp,
+    },
+    Threads,
     Shutdown,
     Ignore,
     Refuse(String),
@@ -332,6 +337,13 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::History { thread, op } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => remote_ops::history(host, &key, op),
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
+            Action::Threads => remote_ops::threads(host),
             Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
                 .and_then(|key| attach(host, &key, &req).map(|()| key))
             {
@@ -713,6 +725,8 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::Mute(_)
             | Action::Recap(_)
             | Action::Reprint { .. }
+            | Action::History { .. }
+            | Action::Threads
     )
 }
 
@@ -863,6 +877,8 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::Mute { op }) => Action::Mute(op),
         Ok(ClientMsg::Recap { thread }) => Action::Recap(thread),
         Ok(ClientMsg::Reprint { thread, nth }) => Action::Reprint { thread, nth },
+        Ok(ClientMsg::History { thread, op }) => Action::History { thread, op },
+        Ok(ClientMsg::Threads) => Action::Threads,
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }

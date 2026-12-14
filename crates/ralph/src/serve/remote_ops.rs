@@ -8,11 +8,19 @@ use ralph_core::chat_mute::{live, mute_path};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_recap::{extract_recap, live_count};
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
+use ralph_core::chat_thread::config_root;
 use ralph_server::chat::memory::Store;
-use ralph_server::chat::serve_proto::{encode_frame, MuteOp, ServerMsg};
+use ralph_server::chat::serve_proto::{encode_frame, HistoryOp, MuteOp, ServerMsg};
+use ralph_server::chat::thread::rows as thread_rows;
 use ralph_server::workers::running_workers;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::Path;
+
+const HISTORY_FILE: &str = "history.txt";
+const HISTORY_LIMIT: usize = 1000;
+const NEWLINE_ESCAPE: &str = "<\\n>";
 
 pub(crate) fn mute(store_dir: &Path, op: MuteOp) -> ServerMsg {
     let now = Utc::now();
@@ -81,5 +89,82 @@ pub(crate) fn reprint_for(store: &Path, nth: NonZeroUsize) -> ServerMsg {
             reply
         }
         Err(message) => ServerMsg::Error { message },
+    }
+}
+
+pub(super) fn history(host: &Host, key: &SessionKey, op: HistoryOp) -> ServerMsg {
+    let Some(open) = host.sessions.get(key) else {
+        return ServerMsg::Error {
+            message: format!("{key} is not open"),
+        };
+    };
+    history_for(&open.store, op)
+}
+
+pub(crate) fn history_for(store: &Path, op: HistoryOp) -> ServerMsg {
+    let path = store.join(HISTORY_FILE);
+    match op {
+        HistoryOp::Load => match load_history_lines(&path) {
+            Ok(lines) => ServerMsg::History { lines },
+            Err(error) => ServerMsg::Error {
+                message: format!("Could not read history: {error}"),
+            },
+        },
+        HistoryOp::Append { lines } => match append_history_lines(&path, &lines) {
+            Ok(()) => ServerMsg::History { lines: Vec::new() },
+            Err(error) => ServerMsg::Error {
+                message: format!("Could not save history: {error}"),
+            },
+        },
+    }
+}
+
+fn load_history_lines(path: &Path) -> std::io::Result<Vec<String>> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let budget = MAX_FRAME_BYTES / 2;
+    let mut kept = Vec::new();
+    let mut used = 0usize;
+    for line in raw.lines().rev().take(HISTORY_LIMIT) {
+        if line.is_empty() {
+            continue;
+        }
+        let decoded = line.replace(NEWLINE_ESCAPE, "\n");
+        let cost = decoded.len() + 8;
+        if used + cost > budget {
+            break;
+        }
+        used += cost;
+        kept.push(decoded);
+    }
+    kept.reverse();
+    Ok(kept)
+}
+
+fn append_history_lines(path: &Path, lines: &[String]) -> std::io::Result<()> {
+    let entries: Vec<String> = lines
+        .iter()
+        .filter(|line| !line.is_empty())
+        .map(|line| line.replace('\n', NEWLINE_ESCAPE))
+        .collect();
+    if entries.is_empty() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    for entry in entries {
+        writeln!(file, "{entry}")?;
+    }
+    Ok(())
+}
+
+pub(super) fn threads(host: &Host) -> ServerMsg {
+    ServerMsg::Threads {
+        rows: thread_rows(&config_root(&host.store_dir)),
     }
 }

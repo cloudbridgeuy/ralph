@@ -11,6 +11,7 @@ use ralph_core::chat_status::Status;
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::chat_thread_id::ThreadRow;
 use ralph_core::program_status::{report_for, Phase, Report};
 use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::serve_remote::{version_mismatch_server, BlobChunk, FrameError};
@@ -29,7 +30,7 @@ mod remote;
 mod stage;
 
 pub use bar::{Bar, BarLabel};
-pub use remote::{MuteOp, SessionMeta};
+pub use remote::{HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
 pub const VERSION: u32 = 13;
@@ -201,6 +202,11 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         nth: NonZeroUsize,
     },
+    History {
+        thread: Option<ThreadRef>,
+        op: HistoryOp,
+    },
+    Threads,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -384,6 +390,12 @@ pub enum ServerMsg {
     },
     Reprint {
         reprint: Reprint,
+    },
+    History {
+        lines: Vec<String>,
+    },
+    Threads {
+        rows: Vec<ThreadRow>,
     },
 }
 
