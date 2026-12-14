@@ -87,7 +87,7 @@ use ralph_core::program_status::{
 };
 use ralph_server::chat::host::spawn_session_host;
 use ralph_server::chat::memory::Store;
-use ralph_server::chat::monitor::ready_ids;
+use ralph_server::chat::monitor::{ready_ids, RefreshScope};
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::chat::workers_remote::RemoteStatus;
 use ralph_server::chat::{memory, name};
@@ -413,7 +413,7 @@ pub fn run(
     ));
     let _term_clear = ClearOnDrop(Arc::clone(&term));
     let turn = &session.turn;
-    monitor.refresh(true);
+    monitor.refresh(RefreshScope::Full);
     let running = running_workers(&monitor.store_dir);
     if let Some(hint) = orphan_hint(
         &ready_ids(&monitor.store_dir),

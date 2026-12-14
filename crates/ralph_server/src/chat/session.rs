@@ -2,7 +2,7 @@ use crate::chat::ask::Ask;
 use crate::chat::check::CheckState;
 use crate::chat::keepalive::Stamp;
 use crate::chat::memory::{self, Store};
-use crate::chat::monitor::{Monitor, ProcessMemo};
+use crate::chat::monitor::{Monitor, ProcessMemo, RefreshGate, RefreshScope};
 use crate::chat::port::{SessionPort, TurnCall};
 use crate::chat::schedule::restore_schedule;
 use crate::chat::schedule_worker::stored_workers;
@@ -173,6 +173,7 @@ pub fn open_core(parts: CoreParts) -> Monitor {
         store,
         store_dir: parts.store_root,
         status: Mutex::new(Status::default()),
+        refresh_gate: RefreshGate::default(),
         seen: Mutex::new(HashMap::new()),
         active: Mutex::new(None),
         recent_history_tokens: parts.tuning.recent_history_tokens,
@@ -394,7 +395,7 @@ impl SessionPort for Session {
     }
 
     fn refresh(&self) {
-        self.core.refresh(true);
+        self.core.refresh(RefreshScope::Full);
     }
 
     fn status(&self) -> Status {

@@ -1,4 +1,4 @@
-use super::Monitor;
+use super::{Monitor, RefreshScope};
 use crate::chat::schedule_worker::tests::monitor;
 use crate::subprocess::probe_agent;
 use crate::workers::headless::Heartbeat;
@@ -341,4 +341,50 @@ fn a_quiet_worker_with_an_open_tool_names_the_tool() {
     let texts = posted(&monitor);
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].starts_with("tool Bash running "), "{texts:?}");
+}
+
+#[test]
+fn concurrent_refresh_after_drain_does_not_clobber_unread_back_to_stale() {
+    use ralph_core::inbox::Selection;
+    use ralph_core::worker::{Report, ReportStatus};
+    use std::sync::{mpsc, Arc};
+
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = Arc::new(monitor(dir.path()));
+    let report = Report::from_worker(
+        &WorkerId::parse("w1").unwrap(),
+        chrono::DateTime::UNIX_EPOCH,
+        ReportStatus::Done,
+        "HALFWAY HOLDTURN".to_string(),
+    );
+    monitor.inbox.post(&report, 0).unwrap();
+
+    let (peeked_tx, peeked_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (second_done_tx, second_done_rx) = mpsc::channel();
+
+    let bg = Arc::clone(&monitor);
+    let bg_thread = std::thread::spawn(move || {
+        bg.refresh_with(RefreshScope::Fast, || {
+            peeked_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+    });
+
+    peeked_rx.recv().unwrap();
+    let drained = monitor.drain(Selection::All).unwrap();
+    assert_eq!(drained.len(), 1);
+
+    let fg = Arc::clone(&monitor);
+    let fg_thread = std::thread::spawn(move || {
+        fg.refresh(RefreshScope::Fast);
+        let _ = second_done_tx.send(());
+    });
+
+    let _ = second_done_rx.recv_timeout(Duration::from_millis(150));
+    release_tx.send(()).unwrap();
+
+    bg_thread.join().unwrap();
+    fg_thread.join().unwrap();
+    assert_eq!(monitor.status().unread, 0);
 }

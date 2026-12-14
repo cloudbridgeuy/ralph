@@ -1,5 +1,5 @@
 use crate::chat::keepalive::KeepaliveWatch;
-use crate::chat::monitor::{Monitor, POLL};
+use crate::chat::monitor::{Monitor, RefreshOutcome, RefreshScope, POLL};
 use crate::chat::schedule::fire_due;
 use crate::chat::schedule_worker::tick_workers;
 use crate::chat::session::Session;
@@ -107,8 +107,13 @@ fn run_ticks(monitor: &Monitor, sink: &impl Fn(HostEvent), stop: &Receiver<()>, 
         watch_requests::start_queued(&monitor.watches, &monitor.inbox, &monitor.store_dir);
         fire_due(&monitor.schedule, &monitor.watches, &monitor.inbox);
         tick_workers(monitor, &mut starts);
-        let changed = monitor.refresh(due.memory);
-        for event in monitor.tick_events(changed) {
+        let scope = if due.memory {
+            RefreshScope::Full
+        } else {
+            RefreshScope::Fast
+        };
+        let outcome = monitor.refresh(scope);
+        for event in monitor.tick_events(outcome) {
             sink(event);
         }
         if due.check {
@@ -128,7 +133,7 @@ pub enum HostEvent {
 }
 
 pub fn tick_events(
-    changed: bool,
+    outcome: RefreshOutcome,
     status: program_status::Report,
     fresh: Vec<Report>,
     unread: usize,
@@ -137,7 +142,7 @@ pub fn tick_events(
     if !fresh.is_empty() {
         events.push(HostEvent::Fresh { fresh, unread });
     }
-    if changed {
+    if outcome == RefreshOutcome::Changed {
         events.push(HostEvent::Repaint);
     }
     events.push(HostEvent::Status(status));
@@ -190,7 +195,7 @@ mod tests {
     #[test]
     fn tick_events_quiet_tick_emits_only_status() {
         assert_eq!(
-            tick_events(false, status(), Vec::new(), 0),
+            tick_events(RefreshOutcome::Unchanged, status(), Vec::new(), 0),
             vec![HostEvent::Status(status())]
         );
     }
@@ -198,7 +203,7 @@ mod tests {
     #[test]
     fn tick_events_changed_tick_repaints_before_status() {
         assert_eq!(
-            tick_events(true, status(), Vec::new(), 0),
+            tick_events(RefreshOutcome::Changed, status(), Vec::new(), 0),
             vec![HostEvent::Repaint, HostEvent::Status(status())]
         );
     }
@@ -207,7 +212,7 @@ mod tests {
     fn tick_events_fresh_reports_come_first() {
         let fresh = vec![report("w1")];
         assert_eq!(
-            tick_events(true, status(), fresh.clone(), 2),
+            tick_events(RefreshOutcome::Changed, status(), fresh.clone(), 2),
             vec![
                 HostEvent::Fresh { fresh, unread: 2 },
                 HostEvent::Repaint,

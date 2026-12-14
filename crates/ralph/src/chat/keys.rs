@@ -27,7 +27,7 @@ use ralph_core::worker::{
     HANDOFF_TIMEOUT,
 };
 use ralph_server::chat::memory::Store;
-use ralph_server::chat::monitor::Monitor;
+use ralph_server::chat::monitor::{Monitor, RefreshScope};
 use ralph_server::config::{saved_grants, GRANTS_FILE};
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::warn_if_err;
@@ -397,7 +397,7 @@ impl Keys<'_> {
                     warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
                     let record = mid_turn_record(&route, &text);
                     let ran = run_local(*route, self.local, &mut std::io::stdout(), || {
-                        self.monitor.refresh(true);
+                        self.monitor.refresh(RefreshScope::Full);
                     });
                     let output = ran.as_ref().ok().cloned().flatten();
                     queue.notes.extend(
