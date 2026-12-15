@@ -1,4 +1,6 @@
-use super::{parse_status, status_tool, ReportStatus, SERVER_NAME};
+use super::{
+    parse_status, parse_status_signal, status_tool, ReportStatus, StatusSignal, SERVER_NAME,
+};
 use crate::mcp::{dispatch, string_arg, tool_result, Dispatch};
 use crate::sanitize::strip_controls;
 use serde_json::{json, Value};
@@ -15,6 +17,7 @@ pub enum Outcome {
     Status {
         id: Value,
         text: String,
+        signal: StatusSignal,
     },
 }
 
@@ -51,6 +54,7 @@ fn parse_call(id: Value, name: &str, args: &Value) -> Result<Outcome, String> {
         "set_status" => Ok(Outcome::Status {
             id,
             text: parse_status(args)?,
+            signal: parse_status_signal(args)?,
         }),
         other => Err(format!("Unknown tool '{other}'.")),
     }
@@ -149,7 +153,8 @@ mod tests {
             call("set_status", json!({"text": " Reading\nthe tests\0 "})),
             Outcome::Status {
                 id: json!(4),
-                text: "Reading the tests".into()
+                text: "Reading the tests".into(),
+                signal: StatusSignal::Progress
             }
         );
     }

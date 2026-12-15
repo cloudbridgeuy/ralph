@@ -190,6 +190,7 @@ impl Workers {
             target: &target,
         };
         if let Some(changes) = site.as_ref().and_then(WorkerChanges::open) {
+            changes.prepare_fresh();
             changes.snapshot_turn_or_warn();
         }
         let launched = if scheduled {

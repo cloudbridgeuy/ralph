@@ -367,3 +367,64 @@ fn a_report_removes_the_sent_marker() {
     inbox.mark_reported("A").unwrap();
     assert!(!sent.exists());
 }
+
+#[test]
+fn failed_red_replies_error() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    let input = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_status","arguments":{"text":"failed","red":"assertion_failed"}}}"#;
+    let mut out = Vec::new();
+    run_stdio_server("A", &inbox, None, input.as_bytes(), &mut out)?;
+    let reply: Value = serde_json::from_slice(&out)?;
+    assert_eq!(reply["result"]["isError"], true);
+    Ok(())
+}
+
+#[test]
+fn bad_red_replies_error() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    let input = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_status","arguments":{"text":"failed","red":"build_failed"}}}"#;
+    let mut out = Vec::new();
+    run_stdio_server("A", &inbox, None, input.as_bytes(), &mut out)?;
+    let reply: Value = serde_json::from_slice(&out)?;
+    assert_eq!(reply["result"]["isError"], true);
+    Ok(())
+}
+
+#[test]
+fn repeated_red_signals_save_distinct_refs_after_dropped_reply() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("repo");
+    fs::create_dir(&repo)?;
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .status()?
+        .success());
+    let site = ralph_core::snapshot::WorkerSite {
+        store: dir.path().join("store"),
+        id: "A".into(),
+        worktree: repo,
+    };
+    let changes = WorkerChanges::open(&site).ok_or_else(|| io::Error::other("open failed"))?;
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    let input = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_status","arguments":{"text":"failed","red":"assertion_failed"}}}"#;
+    let mut dropped = Vec::new();
+    run_stdio_server("A", &inbox, Some(&changes), input.as_bytes(), &mut dropped)?;
+    let mut retry = Vec::new();
+    run_stdio_server("A", &inbox, Some(&changes), input.as_bytes(), &mut retry)?;
+    let reply: Value = serde_json::from_slice(&retry)?;
+    assert_eq!(reply["result"]["isError"], false);
+    assert!(reply["result"]["content"][0]["text"]
+        .as_str()
+        .is_some_and(|text| text.contains("red 2 saved")));
+    assert_eq!(
+        changes.reds()?,
+        [
+            ralph_core::snapshot::RedNumber(1),
+            ralph_core::snapshot::RedNumber(2)
+        ]
+    );
+    Ok(())
+}
