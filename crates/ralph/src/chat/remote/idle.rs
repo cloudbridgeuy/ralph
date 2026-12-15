@@ -7,6 +7,7 @@ use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::serve_event_log::{EventSeq, LivenessConfig, PingToken, ServeId};
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, Bar, CaughtUp, HeardBlockedMap, PushEvent, ServerMsg, SessionMeta,
+    TurnCursor,
 };
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
@@ -33,6 +34,13 @@ pub(super) struct Wire {
     pub(super) last_rx: Instant,
     pub(super) liveness: LivenessConfig,
     pub(super) next_ping: PingToken,
+    pub(super) seen: Seen,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Seen {
+    pub(super) request: u64,
+    pub(super) frames: TurnCursor,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -57,6 +65,7 @@ impl Wire {
             last_rx: Instant::now(),
             liveness: LivenessConfig::default(),
             next_ping: PingToken(1),
+            seen: Seen::default(),
         }
     }
 
@@ -210,9 +219,12 @@ impl Wire {
     }
 
     pub(super) fn next(&mut self) -> Result<Option<ServerMsg>, Box<dyn Error>> {
-        let Some((_, msg)) = self.next_envelope_filtered()? else {
+        let Some((id, msg)) = self.next_envelope_filtered()? else {
             return Ok(None);
         };
+        if id == self.seen.request && msg.counts() {
+            self.seen.frames.0 += 1;
+        }
         if let ServerMsg::Push { seq, .. } = &msg {
             if *seq <= self.last_seq {
                 return Ok(None);

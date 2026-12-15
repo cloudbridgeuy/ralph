@@ -10,7 +10,7 @@ use deliver::deliver;
 use editor::PromptEditor;
 pub(super) use editor::PromptSetup;
 use handle::handle;
-use idle::{lock, next_frame, Wire};
+use idle::{lock, next_frame, Seen, Wire};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
 use ralph_core::chat_status::{Route, Status};
@@ -31,8 +31,8 @@ use ralph_server::backoff::wait_unless;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::serve_proto::{
-    encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, WireReport,
-    WireScreen, VERSION,
+    encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, TurnCursor,
+    WireReport, WireScreen, VERSION,
 };
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::AppConfig;
@@ -536,7 +536,7 @@ struct RemoteSession {
     socket: PathBuf,
     stream: Arc<Mutex<Wire>>,
     next_id: Cell<u64>,
-    lost: Cell<Option<u64>>,
+    lost: Cell<Option<deliver::Lost>>,
     turns: Cell<u64>,
     attached: RefCell<Option<ThreadRef>>,
     web: RefCell<crate::web::chat::Web>,
@@ -679,7 +679,7 @@ impl RemoteSession {
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
         self.auto_hold.take();
         self.unanswered.take();
-        let id = self.next_id.get();
+        let request_id = self.count_from(TurnCursor(0));
         self.type_during(request, cancel);
         let ended = self.exchange_frames(request, cancel).inspect_err(|_| {
             self.auto_hold.take();
@@ -691,7 +691,12 @@ impl RemoteSession {
         self.typing
             .close(replied.then_some(typing::TURN_ENDED), || false);
         let lost = matches!(&ended, Err(error) if error.is::<Loss>());
-        self.lost.set(lost.then_some(id));
+        self.lost.set(lost.then(|| deliver::Lost {
+            request: request_id,
+            from: lock(&self.stream).seen.frames,
+            cancel: cancel.clone(),
+            gives_back: matches!(request, ClientMsg::Send { .. }),
+        }));
         ended
     }
 
@@ -711,6 +716,12 @@ impl RemoteSession {
             ServerMsg::Error { message } => Err(Refused(message).into()),
             _ => Err("ralph serve did not answer the answer request".into()),
         }
+    }
+
+    fn count_from(&self, frames: TurnCursor) -> u64 {
+        let request = self.next_id.get();
+        lock(&self.stream).seen = Seen { request, frames };
+        request
     }
 
     fn write(&self, msg: &ClientMsg) -> Result<(), Box<dyn Error>> {

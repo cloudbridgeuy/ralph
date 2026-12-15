@@ -488,6 +488,16 @@ pub enum ServerMsg {
     },
 }
 
+impl ServerMsg {
+    pub fn counts(&self) -> bool {
+        match self {
+            ServerMsg::Turn { event } => !matches!(event, TurnEvent::Thinking(_)),
+            ServerMsg::Report { .. } | ServerMsg::Notice { .. } => true,
+            _ => false,
+        }
+    }
+}
+
 pub fn push_inbox_event(key: &SessionKey, report: InboxReport, unread: usize) -> PushEvent {
     let report = WireReport::from(report);
     let bytes = report.worker.len() + report.status.len() + report.at.len() + report.text.len();

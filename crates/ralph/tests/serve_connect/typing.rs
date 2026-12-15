@@ -11,7 +11,7 @@ const CELL: &str = "!!touch ../began; until [ -e ../go ]; do sleep 0.05; done";
 const WAITING: &str = "A question is waiting. It shows when you leave this line.";
 
 #[derive(Clone, Default)]
-struct Links {
+pub(super) struct Links {
     open: Arc<Mutex<Vec<UnixStream>>>,
     sent: Output,
 }
@@ -45,7 +45,7 @@ fn relay(listener: UnixListener, serve: PathBuf) -> Links {
 }
 
 impl Fixture {
-    fn attach_by_relay(&mut self) -> (Reaped, Pty, Links) {
+    pub(super) fn attach_by_relay(&mut self) -> (Reaped, Pty, Links) {
         let relayed = self.root().join("relay.sock");
         let listener = UnixListener::bind(&relayed).expect("relay");
         let serve = std::mem::replace(&mut self.socket, relayed);
@@ -55,11 +55,11 @@ impl Fixture {
         (child, pty, links)
     }
 
-    fn cut(&self, pty: &Pty, links: &Links) {
+    pub(super) fn cut(&self, pty: &Pty, links: &Links) {
         for link in links.open.lock().expect("links").drain(..) {
             let _ = link.shutdown(Shutdown::Both);
         }
-        self.shows(pty, "watching main");
+        self.shows(pty, "reconnected");
     }
 
     fn asks(&self, pty: &Pty, question: &str) {

@@ -44,6 +44,17 @@ pub(super) fn fill_prompt(editor: &mut Reedline, line: Option<&str>) {
 }
 
 impl RemoteSession {
+    pub(super) fn obey(&self, next: Step) {
+        match next {
+            Step::Prefill(line) => {
+                *self.prefill.borrow_mut() = self.stash.displace(Some(line));
+            }
+            Step::Hold(line) => *self.auto_hold.borrow_mut() = Some(line),
+            Step::Unanswered => self.unanswered.set(true),
+            _ => {}
+        }
+    }
+
     pub(super) fn exchange_frames(
         &self,
         request: &ClientMsg,
@@ -94,11 +105,7 @@ impl RemoteSession {
                     return Ok(Some(None));
                 }
                 Step::Screen(screen) => return Ok(Some(Some(screen))),
-                Step::Prefill(line) => {
-                    *self.prefill.borrow_mut() = self.stash.displace(Some(line));
-                }
-                Step::Hold(line) => *self.auto_hold.borrow_mut() = Some(line),
-                Step::Unanswered => self.unanswered.set(true),
+                step @ (Step::Prefill(_) | Step::Hold(_) | Step::Unanswered) => self.obey(step),
                 Step::Failed(message) => return Err(Refused(message).into()),
                 Step::Push(push) => {
                     progress.clear();

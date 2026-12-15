@@ -1,5 +1,8 @@
+use super::deliver::Lost;
 use super::liveness::reconnect;
-use super::{inbox, on_frame, remote_event, show, Dialed, Flow, Loss, RemoteSession, Step};
+use super::{
+    inbox, lock, on_frame, remote_event, show, Dialed, Flow, Loss, Reattach, RemoteSession, Step,
+};
 use crate::signal;
 use crate::turn_sink::ReplyWidth;
 use ralph_core::cancel::CancelToken;
@@ -36,23 +39,51 @@ pub(super) fn first_id() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
-pub(super) fn watch(remote: &RemoteSession, lost: Option<u64>) -> Result<Flow, Box<dyn Error>> {
-    match watch_until_end(remote, lost)? {
-        Watched::Nothing | Watched::Played => Ok(Flow::Continue),
-        Watched::Exit => Ok(Flow::Exit),
-        Watched::Stopped | Watched::Dropped => Ok(match reconnect(remote)? {
-            Dialed::Up((_, missed)) => {
-                remote.report(&missed);
-                Flow::Continue
-            }
-            Dialed::UserQuit => Flow::Quit,
-            Dialed::Terminated => Flow::Exit,
-        }),
+pub(super) fn watch(
+    remote: &RemoteSession,
+    mut lost: Option<Lost>,
+) -> Result<Flow, Box<dyn Error>> {
+    loop {
+        match watch_until_end(remote, &mut lost)? {
+            Watched::Nothing | Watched::Played => return Ok(Flow::Continue),
+            Watched::Exit => return Ok(Flow::Exit),
+            Watched::Stopped | Watched::Dropped => {}
+        }
+        let (reattach, missed) = match reconnect(remote)? {
+            Dialed::Up(up) => up,
+            Dialed::UserQuit => return Ok(Flow::Quit),
+            Dialed::Terminated => return Ok(Flow::Exit),
+        };
+        remote.report(&missed);
+        if lost.is_none() {
+            return Ok(Flow::Continue);
+        }
+        if reattach == Reattach::FellBackToMain {
+            println!("{REPLY_LOST}");
+            return Ok(Flow::Continue);
+        }
     }
 }
 
-fn watch_until_end(remote: &RemoteSession, lost: Option<u64>) -> Result<Watched, Box<dyn Error>> {
-    let cancel = CancelToken::default();
+fn watch_until_end(
+    remote: &RemoteSession,
+    lost: &mut Option<Lost>,
+) -> Result<Watched, Box<dyn Error>> {
+    let (mode, cancel) = match &lost {
+        None => (WatchMode::Observe, CancelToken::default()),
+        Some(Lost {
+            request,
+            from,
+            cancel,
+            ..
+        }) => (
+            WatchMode::Rebind {
+                request: *request,
+                from: *from,
+            },
+            cancel.clone(),
+        ),
+    };
     let _armed = signal::arm(&cancel);
     if lost.is_none() {
         remote.shown.resize.begin();
@@ -66,22 +97,34 @@ fn watch_until_end(remote: &RemoteSession, lost: Option<u64>) -> Result<Watched,
             remote.asking_outside_a_turn(&cancel, || remote.answer_chat_ask(content));
         },
     };
-    match remote.follow(lost, &mut person)? {
-        Watched::Nothing if lost.is_some() => remote.follow(None, &mut person),
-        watched => Ok(watched),
+    match (remote.follow(mode, &mut person)?, &mut *lost) {
+        (Watched::Nothing, Some(_)) => {
+            lost.take();
+            watch_until_end(remote, lost)
+        }
+        (Watched::Dropped, Some(lost)) => {
+            lost.from = lock(&remote.stream).seen.frames;
+            Ok(Watched::Dropped)
+        }
+        (watched, _) => Ok(watched),
     }
 }
 
 impl RemoteSession {
-    fn follow(&self, request: Option<u64>, person: &mut Person) -> Result<Watched, Box<dyn Error>> {
-        let mut found = request.is_none();
-        let watched = match self.play(request, person, &mut found) {
+    fn follow(&self, mode: WatchMode, person: &mut Person) -> Result<Watched, Box<dyn Error>> {
+        let own = mode != WatchMode::Observe;
+        let mut found = !own;
+        let watched = match self.play(mode, person, &mut found) {
             Err(error) if error.is::<Loss>() => Watched::Dropped,
             played => played?,
         };
         let left = match watched {
             Watched::Stopped => Some(STOPPED),
-            Watched::Dropped => Some(DROPPED),
+            Watched::Dropped if !own => Some(DROPPED),
+            Watched::Dropped => {
+                self.sink.emit(TurnEvent::Idle);
+                return Ok(watched);
+            }
             Watched::Nothing | Watched::Played | Watched::Exit => None,
         };
         if let Some(line) = left {
@@ -96,21 +139,21 @@ impl RemoteSession {
 
     fn play(
         &self,
-        request: Option<u64>,
+        mode: WatchMode,
         person: &mut Person,
         found: &mut bool,
     ) -> Result<Watched, Box<dyn Error>> {
-        let mode = request.map_or(WatchMode::Observe, |request| WatchMode::Rebind {
-            request,
-            from: TurnCursor(0),
+        let own = mode != WatchMode::Observe;
+        self.count_from(match mode {
+            WatchMode::Observe => TurnCursor(0),
+            WatchMode::Rebind { from, .. } => from,
         });
         self.write(&ClientMsg::Watch { thread: None, mode })?;
         let mut prompted = BTreeSet::new();
         let mut sent = false;
         loop {
-            let own_turn = request.is_some() && *found;
-            let stop = || signal::is_terminated() || (!own_turn && person.cancel.is_cancelled());
-            let cancel = own_turn.then_some((person.cancel, &mut sent));
+            let stop = || signal::is_terminated() || (!own && person.cancel.is_cancelled());
+            let cancel = (own && *found).then_some((person.cancel, &mut sent));
             let Some(msg) = self.read_frame_with(cancel, stop)? else {
                 return Ok(match signal::is_terminated() {
                     true => Watched::Exit,
@@ -119,10 +162,12 @@ impl RemoteSession {
             };
             match msg {
                 ServerMsg::Watching { sent } => {
-                    if !std::mem::replace(found, true) {
+                    if own {
+                        *found = true;
                         (person.say)("reconnected");
+                    } else {
+                        (person.say)(&self.watching_line(&sent));
                     }
-                    (person.say)(&self.watching_line(&sent));
                     continue;
                 }
                 ServerMsg::Done { .. } => return Ok(Watched::Nothing),
@@ -130,7 +175,15 @@ impl RemoteSession {
             }
             match on_frame(msg) {
                 Step::Render(event) => self.sink.emit(remote_event(event, self.stdout_is_tty)),
-                Step::Finished => return Ok(Watched::Played),
+                Step::Finished => {
+                    if own {
+                        self.turns.set(self.turns.get() + 1);
+                    }
+                    return Ok(Watched::Played);
+                }
+                step @ (Step::Prefill(_) | Step::Hold(_) | Step::Unanswered) if own => {
+                    self.obey(step);
+                }
                 Step::Screen(screen) => {
                     (person.say)(screen.for_terminal(self.stdout_is_tty));
                     return Ok(Watched::Played);

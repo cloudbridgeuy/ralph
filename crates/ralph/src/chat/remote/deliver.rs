@@ -4,8 +4,17 @@ use super::{
     after_reconnect, handle, settle, watch, AfterReconnect, Dialed, Loss, Reattach, RemoteSession,
     NOT_SENT,
 };
+use ralph_core::cancel::CancelToken;
 use ralph_core::program_resume::Departure;
+use ralph_server::chat::serve_proto::TurnCursor;
 use std::error::Error;
+
+pub(super) struct Lost {
+    pub(super) request: u64,
+    pub(super) from: TurnCursor,
+    pub(super) cancel: CancelToken,
+    pub(super) gives_back: bool,
+}
 
 pub(super) type Reconnected = (Reattach, Vec<Missed>);
 
@@ -35,9 +44,17 @@ pub(super) fn deliver(
             false => after_reconnect(loss, reattach),
         };
         let lost = remote.lost.take().filter(|_| loss == Loss::Unanswered);
-        if let (Some(request), Reattach::Restored) = (lost, reattach) {
+        if let (Some(lost), Reattach::Restored) = (lost, reattach) {
             remote.report(&missed);
-            return Ok(watch::watch(remote, Some(request))?.departure());
+            let gives_back = lost.gives_back;
+            let flow = watch::watch(remote, Some(lost))?;
+            if remote.unanswered.take() {
+                remote.shown.term.unanswered();
+                if gives_back {
+                    remote.prefill.replace(Some(line.to_string()));
+                }
+            }
+            return Ok(flow.departure());
         }
         println!(
             "{}",
