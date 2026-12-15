@@ -55,6 +55,25 @@ impl RemoteSession {
         }
     }
 
+    pub(super) fn answer_question(
+        &self,
+        prompt: &str,
+        asked: (&ClientMsg, &CancelToken),
+        sent: &mut bool,
+    ) -> Result<(), Box<dyn Error>> {
+        let keepalive = AskKeepalive::start(Arc::clone(&self.stream));
+        let answer = self.asking(asked, sent, || Keyboard { editor: &[] }.answer(prompt));
+        for msg in keepalive.finish() {
+            if let Some(push) = read_push(&msg) {
+                show(&self.alert, push);
+            }
+        }
+        match answer.and_then(|line| question_reply(line, signal::is_terminated())) {
+            Some(answer) => self.write(&ClientMsg::Reply { answer }),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn exchange_frames(
         &self,
         request: &ClientMsg,
@@ -124,19 +143,7 @@ impl RemoteSession {
                 }
                 Step::Question(prompt) => {
                     progress.finish();
-                    let keepalive = AskKeepalive::start(Arc::clone(&self.stream));
-                    let ask = || Keyboard { editor: &[] }.answer(&prompt);
-                    let answer = self.asking((request, cancel), &mut sent, ask);
-                    for msg in keepalive.finish() {
-                        if let Some(push) = read_push(&msg) {
-                            show(&self.alert, push);
-                        }
-                    }
-                    let reply =
-                        answer.and_then(|line| question_reply(line, signal::is_terminated()));
-                    if let Some(answer) = reply {
-                        self.write(&ClientMsg::Reply { answer })?;
-                    }
+                    self.answer_question(&prompt, (request, cancel), &mut sent)?;
                 }
                 Step::Edit { name, content } => {
                     progress.finish();

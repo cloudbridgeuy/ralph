@@ -139,3 +139,43 @@ fn a_rebind_beside_a_live_old_socket_plays_once() {
     let (played, sent) = (back.until(&ENDS), old.until(&ENDS));
     assert_eq!(turns(&played), turns(&sent));
 }
+
+#[test]
+fn a_rebound_sender_gets_the_schedule_question() {
+    let mut fixture = Fixture::start();
+    let (_child, pty, links) = fixture.attach_by_relay();
+    fixture.press(&pty, "HOLDTURN\r");
+    fixture.turns_hold("HOLDTURN");
+    fixture.propose("p1");
+    fixture.cut(&pty, &links);
+    fixture.release();
+    fixture.shows(&pty, "Arm it?");
+    fixture.enter(&pty, "y", "Armed p1");
+    fixture.enter(&pty, "again", REPLY);
+}
+
+#[test]
+fn two_rebinds_ask_the_question_once() {
+    let fixture = Fixture::start();
+    fixture.sent_then_dropped(40, "HOLDTURN");
+    fixture.propose("p1");
+    let mut back = [fixture.raw(), fixture.raw()];
+    for raw in &mut back {
+        raw.ask(41, &rebind(40, 0));
+        raw.until(&["watching"]);
+    }
+    fixture.release();
+    let last = [&["ask"], &ENDS[..]].concat();
+    let asked = back.each_mut().map(|raw| {
+        let frames = raw.until(&last);
+        kinds(&frames).contains(&"ask")
+    });
+    assert_eq!(asked.iter().filter(|asked| **asked).count(), 1);
+    for (raw, _) in back.iter_mut().zip(asked).filter(|(_, asked)| *asked) {
+        raw.ask(41, &json!({"type": "reply", "answer": {"line": "y"}}));
+        let frames = raw.until(&ENDS);
+        assert_eq!(kinds(&frames), ["notice", "turn_done"]);
+        raw.ask(42, &rebind(40, 0));
+        assert!(!kinds(&raw.until(&last)).contains(&"ask"));
+    }
+}

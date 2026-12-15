@@ -1,5 +1,5 @@
 use super::answer::answer_permission;
-use super::ask::{ask_proposed, asking, asks_after, Wire};
+use super::ask::{ask_proposed, ask_rebound, asking, asks_after, Wire};
 use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
@@ -240,9 +240,22 @@ fn converse(
             Action::Answer(answer) => on_session(host, answer.thread.as_ref(), &attached, |k| {
                 answer_permission(host, k, &answer)
             }),
-            Action::Watch { thread: t, mode } => try_session(host, t.as_ref(), &attached, |k| {
-                watch_turn(host, k, mode, id, writer)
-            })?,
+            Action::Watch { thread, mode } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => {
+                        let mut wire = Wire {
+                            id,
+                            reader: &mut reader,
+                            writer,
+                            timeout: host.liveness.timeout,
+                        };
+                        let (reply, effects) = watch_turn(host, &key, mode, &mut wire)?;
+                        after = effects;
+                        reply
+                    }
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
             Action::Mute(op) => remote_ops::mute(&host.store_dir, op),
             Action::Recap(t) => {
                 on_session(host, t.as_ref(), &attached, |k| remote_ops::recap(host, k))
@@ -589,17 +602,20 @@ fn watch_turn(
     host: &Host,
     key: &SessionKey,
     mode: WatchMode,
-    id: u64,
-    writer: &Writer,
-) -> std::io::Result<ServerMsg> {
+    wire: &mut Wire,
+) -> std::io::Result<(ServerMsg, Vec<Effect>)> {
     let Some(open) = host.sessions.get(key) else {
         let message = format!("{key} is not open");
-        return Ok(ServerMsg::Error { message });
+        return Ok((ServerMsg::Error { message }, Vec::new()));
     };
     let (sink, gate) = (Arc::clone(&open.sink), Arc::clone(&open.gate));
     let ask = chat_ask(key, &open.store);
     drop(open);
-    watch(&sink, mode, id, writer, || held_asks(&gate, &ask))
+    let end = watch(&sink, mode, wire.id, wire.writer, || held_asks(&gate, &ask))?;
+    Ok(match mode {
+        WatchMode::Observe => (end, Vec::new()),
+        WatchMode::Rebind { .. } => ask_rebound(host, key, end, wire),
+    })
 }
 
 fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {

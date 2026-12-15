@@ -148,7 +148,8 @@ impl RemoteSession {
             WatchMode::Observe => TurnCursor(0),
             WatchMode::Rebind { from, .. } => from,
         });
-        self.write(&ClientMsg::Watch { thread: None, mode })?;
+        let request = ClientMsg::Watch { thread: None, mode };
+        self.write(&request)?;
         let mut prompted = BTreeSet::new();
         let mut sent = false;
         loop {
@@ -183,6 +184,9 @@ impl RemoteSession {
                 }
                 step @ (Step::Prefill(_) | Step::Hold(_) | Step::Unanswered) if own => {
                     self.obey(step);
+                }
+                Step::Question(prompt) if own => {
+                    self.answer_question(&prompt, (&request, person.cancel), &mut sent)?;
                 }
                 Step::Screen(screen) => {
                     (person.say)(screen.for_terminal(self.stdout_is_tty));

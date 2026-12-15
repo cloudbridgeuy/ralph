@@ -468,7 +468,7 @@ fn a_stopped_client_saves_the_queued_line() {
 }
 
 impl Fixture {
-    fn propose(&self, id: &str) {
+    pub(super) fn propose(&self, id: &str) {
         let task: Task = serde_json::from_value(json!({
             "id": id, "kind": "command", "command": "true", "follow_up": null,
             "at": "2099-01-01T00:00:00Z", "timeout_secs": null, "status": "proposed", "late": false
