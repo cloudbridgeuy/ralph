@@ -89,3 +89,53 @@ fn the_notice_of_a_hold_has_no_request_id() {
     assert!(notice.to_string().contains("holding for w1"), "{notice}");
     assert_eq!(notice["id"], 0);
 }
+
+#[test]
+fn rebound_sender_resumes_without_duplicate_output_and_receives_prefill() {
+    let mut fixture = Fixture::start();
+    let (_child, pty, links) = fixture.attach_by_relay();
+    fixture.press(&pty, "HALFWAY HOLDTURN NEXTSTEP\r");
+    fixture.shows(&pty, "HALFREPLY-ZK9Q");
+    fixture.cut(&pty, &links);
+    fixture.release();
+    fixture.enter(&pty, "", REPLY);
+    fixture.turns_hold("push origin main");
+    let screen = fixture.screen(&pty.output);
+    assert_eq!(screen.matches("HALFREPLY-ZK9Q").count(), 1, "{screen}");
+    assert_eq!(fixture.turn_count(), 2);
+}
+
+#[test]
+fn a_turn_that_ended_while_away_still_gives_its_next_step() {
+    let fixture = Fixture::start();
+    let mut raw = fixture.raw();
+    let send = json!({"type": "send", "thread": null, "text": "NEXTSTEP"});
+    raw.ask(40, &send);
+    let frames = raw.until(&ENDS);
+    let had = frames.iter().filter(|frame| kind(frame) == "turn").count();
+    raw.ask(41, &rebind(40, had));
+    let frames = raw.until(&ENDS);
+    let kinds = kinds(&frames).join(" ");
+    assert_eq!(kinds, "watching prefill turn_done");
+}
+
+#[test]
+fn a_rebind_beside_a_live_old_socket_plays_once() {
+    let fixture = Fixture::start();
+    let mut old = fixture.raw();
+    let send = json!({"type": "send", "thread": null, "text": "HOLDTURN"});
+    old.ask(40, &send);
+    fixture.turns_hold("HOLDTURN");
+    let mut back = fixture.raw();
+    back.ask(41, &rebind(40, 0));
+    back.until(&["watching"]);
+    fixture.release();
+    let turns = |frames: &[Value]| {
+        let bodies = frames.iter().filter(|frame| kind(frame) == "turn");
+        bodies
+            .map(|frame| frame["body"].clone())
+            .collect::<Vec<_>>()
+    };
+    let (played, sent) = (back.until(&ENDS), old.until(&ENDS));
+    assert_eq!(turns(&played), turns(&sent));
+}

@@ -479,6 +479,23 @@ fn a_second_rebind_after_a_cut_loses_no_frame() {
 }
 
 #[test]
+fn a_rebound_hold_suggestion_is_obeyed() {
+    let hold = ServerMsg::Hold {
+        line: "/hold w1".into(),
+    };
+    let play = vec![watching(), hold, ServerMsg::TurnDone];
+    let seen = rebound(vec![turn("a")], move |_| play.clone());
+    assert_eq!(seen.session.auto_hold.take().as_deref(), Some("/hold w1"));
+}
+
+#[test]
+fn a_rebound_sender_that_got_no_answer_gets_its_line_back() {
+    let play = vec![watching(), ServerMsg::Unanswered, ServerMsg::TurnDone];
+    let seen = rebound(vec![turn("a")], move |_| play.clone());
+    assert_eq!(seen.session.prefill.take().as_deref(), Some("go"));
+}
+
+#[test]
 fn a_cancel_before_the_drop_is_sent_after_the_rebind() {
     let dir = tempfile::tempdir().unwrap();
     let (mut session, mut server) = pair_session(LIMIT);
