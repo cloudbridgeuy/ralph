@@ -17,6 +17,7 @@ ralph wraps `claude -p` with rich terminal rendering. Commands: [user guide](doc
 `cargo xtask lint` enforces: formatting, clippy (max 5 arguments, no `.unwrap()`/`.expect()`, a reason on every `allow`, no global-state setters), tests, file length, the serial_test ban, core purity, and doc index, paths and symbols. Run it before each commit; `cargo xtask lint --install-hooks` adds the pre-commit hook.
 
 ## Docs
+- For a live development check on any harness, include “Read skills/verify/SKILL.md from your worktree root and follow it for this ticket.” in the worker task.
 
 - [ralph chat](docs/context/ralph-chat.md) - turn loop, nap, MCP tools, approvals, repo and lane
 - [Headless workers](docs/context/headless-workers.md) - hosts, permissions, per-harness hosting, report protocol

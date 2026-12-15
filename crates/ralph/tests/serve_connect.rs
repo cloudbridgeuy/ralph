@@ -273,7 +273,11 @@ impl Fixture {
 
     fn start_with(config: &str) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
-        let root = dir.path();
+        Self::prepare(dir.path(), config);
+        Self::start_prepared(dir)
+    }
+
+    fn prepare(root: &Path, config: &str) {
         for sub in ["bin", "home", "config", "repo", "store"] {
             fs::create_dir(root.join(sub)).expect("fixture dir");
         }
@@ -281,6 +285,10 @@ impl Fixture {
         let stub = root.join("bin/claude");
         fs::write(&stub, STUB).expect("stub");
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("stub mode");
+    }
+
+    fn start_prepared(dir: tempfile::TempDir) -> Self {
+        let root = dir.path();
         let store = root.join("store");
         let serve = Reaped(
             command(root, &["serve", "--store", &store.to_string_lossy()])
