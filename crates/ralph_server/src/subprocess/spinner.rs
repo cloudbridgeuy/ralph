@@ -23,8 +23,11 @@ use std::time::{Duration, Instant};
 
 const PRINT_GRACE: Duration = Duration::from_millis(1500);
 const GRACE_POLL: Duration = Duration::from_millis(10);
+const TICK: Duration = Duration::from_millis(100);
 const RESTARTED: &str = "the model started this reply again; the text above is not part of it";
 
+#[cfg(test)]
+mod partial_tests;
 #[cfg(test)]
 mod thinking_tests;
 
@@ -190,6 +193,7 @@ pub struct Pump {
     collector: StreamCollector,
     stream: Option<OneShotStream>,
     last_output_time: Instant,
+    last_tick: Instant,
     stderr: String,
     gate: Option<Arc<OutputGate>>,
     request_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -214,6 +218,7 @@ impl Pump {
             collector,
             stream: None,
             last_output_time: Instant::now(),
+            last_tick: Instant::now(),
             stderr: String::new(),
             gate: config.gate.clone(),
             request_at: None,
@@ -355,6 +360,13 @@ impl Pump {
         }
     }
 
+    fn tick(&mut self, readers: &Readers, paused: bool) {
+        self.last_tick = Instant::now();
+        let sink = self.shown.as_ref().map(|shown| shown.sink.as_ref());
+        drain_stderr(readers, &mut self.stderr, sink);
+        self.tick_gap(paused);
+    }
+
     pub(super) fn step(
         &mut self,
         readers: &Readers,
@@ -366,7 +378,7 @@ impl Pump {
                 gate.settle();
             }
         }
-        match readers.line_rx.recv_timeout(Duration::from_millis(100)) {
+        match readers.line_rx.recv_timeout(TICK) {
             Ok(Ok(line)) => {
                 if let Some(stream) = self.stream.as_mut() {
                     stream.observe(&line);
@@ -389,6 +401,9 @@ impl Pump {
                 if let Some(is_error) = result_is_error(&line) {
                     return Ok(Step::Result { is_error });
                 }
+                if self.last_tick.elapsed() >= TICK {
+                    self.tick(readers, paused);
+                }
                 Ok(Step::Pending)
             }
             Ok(Err(e)) => {
@@ -403,9 +418,7 @@ impl Pump {
                 )))
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let sink = self.shown.as_ref().map(|shown| shown.sink.as_ref());
-                drain_stderr(readers, &mut self.stderr, sink);
-                self.tick_gap(paused);
+                self.tick(readers, paused);
                 Ok(Step::Pending)
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Ok(Step::Closed),
