@@ -159,20 +159,6 @@ pub fn prefix_opencode_blocked(process: &str, content: BlockedContent) -> Blocke
     }
 }
 
-pub fn answer_decision(
-    pending: &[PermissionAsked],
-    request_id: &str,
-    text: &str,
-) -> Result<(String, PermissionDecision), String> {
-    let asked =
-        &pending[pending_position(pending.iter().map(|asked| asked.id.as_str()), request_id)?];
-    let options = opencode_blocked_content(asked).options;
-    let option = match_option(&options, text).ok_or_else(|| no_option_message(&options))?;
-    let decision =
-        permission_decision(&option.option_id).ok_or_else(|| no_option_message(&options))?;
-    Ok((asked.id.clone(), decision))
-}
-
 pub fn answer_decision_for(
     process: &str,
     pending: &[PermissionAsked],
@@ -509,15 +495,15 @@ mod tests {
             },
         ];
         assert_eq!(
-            answer_decision(&pending, " per_2 ", " once \n"),
+            answer_decision_for("p", &pending, " p.per_2 ", " once \n"),
             Ok(("per_2".to_string(), PermissionDecision::Once))
         );
         assert_eq!(
-            answer_decision(&pending, "per_1", "once"),
+            answer_decision_for("p", &pending, "p.per_1", "once"),
             Ok(("per_1".to_string(), PermissionDecision::Once))
         );
         assert_eq!(
-            answer_decision(&pending, "per_2", "reject"),
+            answer_decision_for("p", &pending, "p.per_2", "reject"),
             Ok(("per_2".to_string(), PermissionDecision::Reject))
         );
     }
@@ -525,15 +511,15 @@ mod tests {
     #[test]
     fn answer_decision_refuses_unknown_options_and_stale_requests() {
         let pending = [asked()];
-        let unknown = answer_decision(&pending, "per_1", "yes").unwrap_err();
+        let unknown = answer_decision_for("p", &pending, "p.per_1", "yes").unwrap_err();
         assert!(unknown.contains("once, reject"), "{unknown}");
         assert_eq!(
-            answer_decision(&pending, "per_9", "once").unwrap_err(),
-            "stale request per_9; pending: per_1"
+            answer_decision_for("p", &pending, "p.per_9", "once").unwrap_err(),
+            "stale request p.per_9; pending: p.per_1"
         );
         assert_eq!(
-            answer_decision(&[], "per_1", "once").unwrap_err(),
-            "stale request per_1; pending: none"
+            answer_decision_for("p", &[], "p.per_1", "once").unwrap_err(),
+            "stale request p.per_1; pending: none"
         );
     }
 
