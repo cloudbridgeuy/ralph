@@ -1,8 +1,7 @@
 use super::catch_up::Missed;
+use super::deliver::Reconnected;
 use super::idle::{lock, Wire};
-use super::{
-    across_attempts, dial, greet, wait_step, Dialed, Loss, Reconnected, RemoteSession, WaitStep,
-};
+use super::{across_attempts, dial, greet, wait_step, Dialed, Loss, RemoteSession, WaitStep};
 use ralph_core::cancel::CancelToken;
 use ralph_core::serve_event_log::{EventSeq, PingToken, ReplayOutcome, ServeId};
 use ralph_server::chat::serve_proto::{encode_frame, ClientMsg, ServerMsg};

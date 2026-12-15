@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::thread::open::prepare_open;
+use crate::serve::answer::Answer;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_server::chat::serve_proto::{hello_reply, ThreadCmd, VERSION};

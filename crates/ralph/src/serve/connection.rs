@@ -1,4 +1,4 @@
-use super::answer::{answer_permission, Answer};
+use super::answer::answer_permission;
 use super::ask::{ask_proposed, asking, asks_after, Wire};
 use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
@@ -19,23 +19,21 @@ use super::turn_end::finish;
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::{label_in, thread_dir, thread_workers, ServeLive};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
-use action::{classify, closes_on_error};
+use action::{classify, closes_on_error, Action, InboxMode};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_switch::SwitchRequest;
-use ralph_core::chat_thread::{config_root, Accepts, AutoMode, ThreadId, ThreadRef};
+use ralph_core::chat_thread::{config_root, Accepts, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::chat_thread_table::ThreadLive;
-use ralph_core::chat_view::ViewPath;
-use ralph_core::diff_command::DiffTarget;
-use ralph_core::serve_close::{CloseId, Consent};
-use ralph_core::serve_remote::{version_mismatch_server, FrameError, RemotePath};
+use ralph_core::serve_close::Consent;
+use ralph_core::serve_remote::{version_mismatch_server, FrameError};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, HistoryOp, MuteOp,
-    PingToken, ServeId, ServerMsg, SessionMeta, StageForm,
+    decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, ServeId,
+    ServerMsg, SessionMeta, StageForm,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
@@ -45,7 +43,6 @@ use ralph_server::warn::{warn, warn_if_err};
 use std::cell::RefCell;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read};
-use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -55,96 +52,6 @@ use std::time::Duration;
 const STOPPED_MID_TURN: &str = "ralph serve stopped during this turn. Not sent again.";
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum InboxMode {
-    Read,
-    Hold,
-    Progress,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Action {
-    Hello(u32),
-    Send {
-        thread: Option<ThreadRef>,
-        text: String,
-    },
-    Inbox {
-        thread: Option<ThreadRef>,
-        line: String,
-        mode: InboxMode,
-    },
-    Cancel(Option<ThreadRef>),
-    Status(Option<ThreadRef>),
-    Bar(Option<ThreadRef>),
-    Store(Option<ThreadRef>),
-    Standing,
-    ThreadLive,
-    Stage {
-        thread: Option<ThreadRef>,
-        form: StageForm,
-    },
-    SendIt {
-        thread: Option<ThreadRef>,
-        command: SendItCommand,
-        width: usize,
-    },
-    Command {
-        thread: Option<ThreadRef>,
-        line: String,
-        width: u16,
-        links: ralph_core::program_status::MarkdownLinks,
-    },
-    Thread(ThreadOp, Consent),
-    Close {
-        name: ThreadRef,
-        auto: Option<AutoMode>,
-    },
-    Settle {
-        name: ThreadRef,
-        id: CloseId,
-        consent: Consent,
-    },
-    Answer(Answer),
-    Attach(SwitchRequest),
-    Watch {
-        thread: Option<ThreadRef>,
-        request: Option<u64>,
-    },
-    Mute(MuteOp),
-    Recap(Option<ThreadRef>),
-    Reprint {
-        thread: Option<ThreadRef>,
-        nth: NonZeroUsize,
-    },
-    History {
-        thread: Option<ThreadRef>,
-        op: HistoryOp,
-    },
-    Threads,
-    Diff {
-        thread: Option<ThreadRef>,
-        target: DiffTarget,
-    },
-    View {
-        thread: Option<ThreadRef>,
-        path: ViewPath,
-    },
-    ReadImage {
-        thread: Option<ThreadRef>,
-        path: RemotePath,
-    },
-    Attachment(AttachmentMsg),
-    Ping(PingToken),
-    Replay {
-        serve_id: ServeId,
-        after: EventSeq,
-    },
-    Shutdown,
-    Ignore,
-    Refuse(String),
-}
 
 struct Link<'a> {
     wire: Wire<'a>,
@@ -865,6 +772,6 @@ fn answer(effects: &[Effect]) -> ServerMsg {
     answer_with(effects, None, ServeId::default(), EventSeq::ZERO)
 }
 
-mod action;
+pub(super) mod action;
 #[cfg(test)]
 mod tests;

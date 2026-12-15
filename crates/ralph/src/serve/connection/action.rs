@@ -1,7 +1,108 @@
-use super::{Action, InboxMode};
 use crate::serve::answer::Answer;
 use ralph_core::chat_answer::AnswerTarget;
-use ralph_server::chat::serve_proto::{ClientMsg, ThreadRequest};
+use ralph_core::chat_send_it::SendItCommand;
+use ralph_core::chat_switch::SwitchRequest;
+use ralph_core::chat_thread::{AutoMode, ThreadRef};
+use ralph_core::chat_thread_cmd::ThreadOp;
+use ralph_core::chat_view::ViewPath;
+use ralph_core::diff_command::DiffTarget;
+use ralph_core::serve_close::{CloseId, Consent};
+use ralph_core::serve_remote::RemotePath;
+use ralph_server::chat::serve_proto::{
+    AttachmentMsg, ClientMsg, EventSeq, HistoryOp, MuteOp, PingToken, ServeId, StageForm,
+    ThreadRequest,
+};
+use std::num::NonZeroUsize;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::serve) enum InboxMode {
+    Read,
+    Hold,
+    Progress,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::serve) enum Action {
+    Hello(u32),
+    Send {
+        thread: Option<ThreadRef>,
+        text: String,
+    },
+    Inbox {
+        thread: Option<ThreadRef>,
+        line: String,
+        mode: InboxMode,
+    },
+    Cancel(Option<ThreadRef>),
+    Status(Option<ThreadRef>),
+    Bar(Option<ThreadRef>),
+    Store(Option<ThreadRef>),
+    Standing,
+    ThreadLive,
+    Stage {
+        thread: Option<ThreadRef>,
+        form: StageForm,
+    },
+    SendIt {
+        thread: Option<ThreadRef>,
+        command: SendItCommand,
+        width: usize,
+    },
+    Command {
+        thread: Option<ThreadRef>,
+        line: String,
+        width: u16,
+        links: ralph_core::program_status::MarkdownLinks,
+    },
+    Thread(ThreadOp, Consent),
+    Close {
+        name: ThreadRef,
+        auto: Option<AutoMode>,
+    },
+    Settle {
+        name: ThreadRef,
+        id: CloseId,
+        consent: Consent,
+    },
+    Answer(Answer),
+    Attach(SwitchRequest),
+    Watch {
+        thread: Option<ThreadRef>,
+        request: Option<u64>,
+    },
+    Mute(MuteOp),
+    Recap(Option<ThreadRef>),
+    Reprint {
+        thread: Option<ThreadRef>,
+        nth: NonZeroUsize,
+    },
+    History {
+        thread: Option<ThreadRef>,
+        op: HistoryOp,
+    },
+    Threads,
+    Diff {
+        thread: Option<ThreadRef>,
+        target: DiffTarget,
+    },
+    View {
+        thread: Option<ThreadRef>,
+        path: ViewPath,
+    },
+    ReadImage {
+        thread: Option<ThreadRef>,
+        path: RemotePath,
+    },
+    Attachment(AttachmentMsg),
+    Ping(PingToken),
+    Replay {
+        serve_id: ServeId,
+        after: EventSeq,
+    },
+    Shutdown,
+    Ignore,
+    Refuse(String),
+}
 
 pub(super) fn closes_on_error(action: &Action) -> bool {
     !matches!(

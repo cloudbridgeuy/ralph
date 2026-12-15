@@ -1,6 +1,5 @@
-use super::{
-    inbox, on_frame, reconnect, remote_event, show, Dialed, Flow, Loss, RemoteSession, Step,
-};
+use super::liveness::reconnect;
+use super::{inbox, on_frame, remote_event, show, Dialed, Flow, Loss, RemoteSession, Step};
 use crate::signal;
 use crate::turn_sink::ReplyWidth;
 use ralph_core::cancel::CancelToken;
