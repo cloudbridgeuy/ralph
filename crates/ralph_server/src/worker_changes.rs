@@ -202,6 +202,48 @@ mod red_tests {
     }
 
     #[test]
+    fn signal_and_done_follow_input_order() -> io::Result<()> {
+        let red = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_status","arguments":{"text":"assertion failed","red":"assertion_failed"}}}"#;
+        let done = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"report","arguments":{"status":"done","text":"finished"}}}"#;
+        for (input, unknown) in [
+            (format!("{done}\n{red}\n"), true),
+            (format!("{red}\n{done}\n"), false),
+        ] {
+            let (dir, site) = setup()?;
+            fs::write(site.worktree.join("tests.rs"), "#[test]\nfn example() {}\n")?;
+            let changes = open(&site)?;
+            let inbox = crate::worker_mcp::Inbox::new(dir.path().join("inbox"));
+            let mut output = Vec::new();
+            crate::worker_mcp::run_stdio_server(
+                "A",
+                &inbox,
+                Some(&changes),
+                input.as_bytes(),
+                &mut output,
+            )?;
+            let replies: Vec<serde_json::Value> = String::from_utf8(output)
+                .map_err(io::Error::other)?
+                .lines()
+                .map(serde_json::from_str)
+                .collect::<Result<_, _>>()?;
+            assert_eq!(replies.len(), 2);
+            assert!(replies
+                .iter()
+                .all(|reply| reply["result"]["isError"] == false));
+            let reports = inbox.peek()?;
+            assert_eq!(reports.len(), 1);
+            assert_eq!(
+                reports[0].text.contains("no red run known"),
+                unknown,
+                "{}",
+                reports[0].text
+            );
+            assert_eq!(changes.reds()?, [RedNumber(1)]);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn red_saves_dirty_tree() -> io::Result<()> {
         let (_dir, site) = setup()?;
         fs::write(site.worktree.join("new_test.rs"), "assert!(false);")?;

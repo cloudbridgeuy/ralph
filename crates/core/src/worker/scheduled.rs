@@ -24,6 +24,7 @@ Never push, merge, open a pull request, or change Linear. Commit only on your ow
 Finish with one report tool call: status done when the task is finished, or status blocked with the reason when you cannot go on and only the person can unblock you. End the report text with an `assumptions:` line naming every decision you made where the task was ambiguous. Write `assumptions: none` when the task was clear. Then stop. Never wait for an answer and never send progress updates.
 
 Call set_status with one sentence about what you are doing when you start and whenever your current activity changes; it is not a report and costs no turn. If you are waiting on your own subagents, checks or builds, call set_status and keep waiting in this turn; that is not blocked.
+Immediately after a test assertion fails, before editing, call set_status with red=\"assertion_failed\" and wait for the result. Do not signal build errors.
 
 A reference like [Image #N: <path>] in a message is an image file: read it at that path.";
 
@@ -514,6 +515,13 @@ mod tests {
             set_origin_head_timeout_text(),
             "git remote set-head origin --auto timed out after 60s"
         );
+    }
+
+    #[test]
+    fn both_prompts_signal() {
+        for prompt in [WORKER_PROMPT, SCHEDULED_WORKER_PROMPT] {
+            assert!(prompt.contains("red=\"assertion_failed\""), "{prompt}");
+        }
     }
 
     #[test]
