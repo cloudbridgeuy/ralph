@@ -26,6 +26,14 @@ const CASES: &[&str] = &[
     "<ralph-ask to=\"a\n\n¦b¦\n```\nc\n```\n¦",
     "<ralph-a to=\"\n\n¦<ralph-ask to=\"u\">b\n\nc</ralph-ask>\n\n¦D",
     "```a\n1\n```\n¦\n\n```b\n2\n```\n¦",
+    "```\n```rust\nx\n  ```  \n¦b",
+    "<ralph-ask to=\"u\n\nB\n\nC\">q</ralph-ask>\n\n¦D",
+    "<ralph-x to=\"¦\n```",
+    "<ralph-x to=\"¦\n```\">\n```",
+    "<ralph-x to=\"¦\n```\">\n```\n¦<ralph-ask to=\"\">",
+    "<ralph-\u{0300}\n\nt",
+    "<ralph-\u{0300}\n\nto=\"\">",
+    "<ralph-²\n\n¦t",
 ];
 
 fn cut(deltas: &[&str]) -> (Vec<String>, Option<String>) {
@@ -132,6 +140,30 @@ fn backticks_with_a_language_do_not_close_a_fence() {
 }
 
 #[test]
+fn an_empty_delta_changes_nothing() {
+    let steps: &[(&str, &[&str])] = &[("a\n\n", &[]), ("", &[]), ("b", &["a\n\n"]), ("", &[])];
+    check_steps(steps, Some("b"));
+}
+
+#[test]
+fn an_indented_or_crlf_closing_line_ends_a_fence() {
+    for fence in ["```\n```rust\nx\n  ```  \n", "```\r\na\r\n```\r\n"] {
+        check_steps(&[(fence, &[fence]), ("b", &[])], Some("b"));
+    }
+}
+
+#[test]
+fn a_target_on_several_lines_stays_in_its_directive() {
+    let whole = "<ralph-ask to=\"u\n\nB\n\nC\">q</ralph-ask>\n\n";
+    let steps: &[(&str, &[&str])] = &[
+        ("<ralph-ask to=\"u\n\nB\n\nC", &[]),
+        ("\">q", &[]),
+        ("</ralph-ask>\n\nD", &[whole]),
+    ];
+    check_steps(steps, Some("D"));
+}
+
+#[test]
 fn a_directive_is_not_cut_before_its_close_tag() {
     for verb in ["ask", "unknown"] {
         let open = format!("<ralph-{verb} to=\"u\">a\n\nb\n\nc");
@@ -188,6 +220,28 @@ fn special_chunks(text: &str) -> Vec<ParsedChunk> {
         .collect()
 }
 
+fn special_chunks_of_pieces(text: &str) -> Vec<ParsedChunk> {
+    let (mut pieces, tail) = cut(&[text]);
+    pieces.extend(tail);
+    assert_eq!(pieces.concat(), text);
+    pieces
+        .iter()
+        .flat_map(|piece| special_chunks(piece))
+        .collect()
+}
+
+#[test]
+fn a_directive_after_a_target_that_spans_a_fence_stays_a_directive() {
+    let text = "<ralph-x to=\"\n```\">\n```\n<ralph-ask to=\"\">";
+    let chunks = special_chunks_of_pieces(text);
+    assert_eq!(chunks, special_chunks(text));
+    let last = chunks.last().map(|chunk| &chunk.chunk_type);
+    assert!(
+        matches!(last, Some(ChunkType::Directive { .. })),
+        "{chunks:?}"
+    );
+}
+
 #[test]
 fn every_order_of_tokens_keeps_code_and_directives_whole() {
     const TOKENS: [&str; 8] = [
@@ -204,13 +258,10 @@ fn every_order_of_tokens_keeps_code_and_directives_whole() {
         let text: String = (0..5)
             .map(|place| TOKENS[order / TOKENS.len().pow(place) % TOKENS.len()])
             .collect();
-        let (mut pieces, tail) = cut(&[&text]);
-        pieces.extend(tail);
-        assert_eq!(pieces.concat(), text);
-        let from_pieces: Vec<ParsedChunk> = pieces
-            .iter()
-            .flat_map(|piece| special_chunks(piece))
-            .collect();
-        assert_eq!(from_pieces, special_chunks(&text), "{text:?}");
+        assert_eq!(
+            special_chunks_of_pieces(&text),
+            special_chunks(&text),
+            "{text:?}"
+        );
     }
 }
