@@ -1,7 +1,7 @@
 use super::ask::Wire;
 use super::clients::write_frame;
 use super::inbox::read_selection;
-use super::liveness::HoldProbe;
+use super::liveness::{Contact, HoldProbe};
 use super::open::OpenSession;
 use super::Host;
 use crate::chat::hold::{check_inbox, Held};
@@ -129,7 +129,7 @@ pub(super) fn hold(
         cancel.is_cancelled()
             || host.stop.load(Ordering::SeqCst)
             || signal::is_terminated()
-            || probe.borrow_mut().should_stop(&mut wire_cell.borrow_mut())
+            || probe.borrow_mut().check(&mut wire_cell.borrow_mut()) != Contact::Up
     };
     let held = if progress && open.session.core.hold_progress {
         let collector = Collector::new(&open.session.core.store_dir, &filter);

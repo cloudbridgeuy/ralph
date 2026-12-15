@@ -4,8 +4,10 @@ use crate::private_file::check_path;
 use crate::warn::warn_if_err;
 use ralph_core::chat_memory::{holder_pid, next_lease};
 use ralph_core::serve_event_log::ServeId;
+use ralph_core::serve_hold_seat::HoldId;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::num::NonZeroU64;
 use std::path::Path;
 
 const CHAT_FILE: &str = "CHAT";
@@ -16,10 +18,18 @@ pub struct ChatClaim {
     generation: u64,
 }
 
-pub fn fresh_serve_id(generation: u64) -> Result<ServeId, getrandom::Error> {
+fn fresh_nonce() -> Result<u64, getrandom::Error> {
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes)?;
-    Ok(ServeId::new(generation, u64::from_le_bytes(bytes)))
+    Ok(u64::from_le_bytes(bytes))
+}
+
+pub fn fresh_serve_id(generation: u64) -> Result<ServeId, getrandom::Error> {
+    fresh_nonce().map(|nonce| ServeId::new(generation, nonce))
+}
+
+pub fn fresh_hold_id() -> Result<HoldId, getrandom::Error> {
+    fresh_nonce().map(|nonce| HoldId(NonZeroU64::new(nonce).unwrap_or(NonZeroU64::MIN)))
 }
 
 pub fn is_claimed(dir: &Path) -> bool {
