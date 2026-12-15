@@ -349,14 +349,25 @@ fn a_cursor_past_the_end_gets_only_newer_frames() {
     let (writer, seen) = client();
     let frames = thread::scope(|scope| {
         let sink = &sink;
-        scope.spawn(move || watch(sink, rebind(7, 9), 5, &writer, Vec::new).unwrap());
+        scope.spawn(move || watch(sink, rebind(7, 2), 5, &writer, Vec::new).unwrap());
         let mut frames: Vec<Value> = seen.iter().take(1).collect();
+        sink.emit(said("sent"));
         sink.emit(said("new"));
         end(sink);
         frames.extend(seen.iter());
         frames
     });
     assert_eq!(frames, [watching("go"), turn("new")]);
+}
+
+#[test]
+fn a_cursor_past_the_end_still_gets_the_end() {
+    let sink = SocketSink::default();
+    run(&sink, 7, sender_that_left());
+    assert_eq!(
+        played(&sink, rebind(7, 9)),
+        [watching("go"), json!({"type": "turn_done"})]
+    );
 }
 
 #[test]
