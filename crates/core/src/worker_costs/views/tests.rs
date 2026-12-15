@@ -675,3 +675,23 @@ fn agy_zero_tokens_and_mixed_costs_keep_missing_price() {
     let mixed = view_of(View::Role, &[agy, nap("claude-opus-5-5")], &[]);
     assert!(mixed.contains("+ no price"), "{mixed}");
 }
+
+#[test]
+fn every_cost_view_prices_an_agy_gemini_worker() {
+    let mut agy = worker("a", "2026-11-05T10:00:00Z", "gemini-4-neon-high");
+    agy["harness"] = json!("agy");
+    agy["input_tokens"] = json!(1_000_000);
+    for key in [
+        "output_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+        "cache_write_5m",
+        "cache_write_1h",
+    ] {
+        agy[key] = json!(0);
+    }
+    for view in [View::HarnessModel, View::Harness, View::Role, View::Ticket] {
+        let text = view_of(view, &[agy.clone()], &[]);
+        assert!(text.contains("~3.00"), "{view:?}: {text}");
+    }
+}

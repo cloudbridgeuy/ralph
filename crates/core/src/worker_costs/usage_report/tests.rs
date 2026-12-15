@@ -820,7 +820,7 @@ fn claude_fable_5_2_row_is_priced_in_usage_report() {
 }
 
 #[test]
-fn neon_override_prices_both_turns_once() {
+fn neon_override_prices_turns_and_workers_once() {
     let overrides = BTreeMap::from([(
         "gemini-4-neon".to_string(),
         PriceOverride {
@@ -853,8 +853,6 @@ fn neon_override_prices_both_turns_once() {
         assert!(computed_usd(&line, &pricing, &table).known.is_none());
         line.cache_creation_input_tokens = 0;
         line.kind = "worker".into();
-        if harness == "agy" {
-            assert!(computed_usd(&line, &pricing, &table).known.is_none());
-        }
+        assert_eq!(computed_usd(&line, &pricing, &table).known, Some(5.0));
     }
 }
