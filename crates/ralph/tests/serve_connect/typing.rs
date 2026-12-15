@@ -6,6 +6,9 @@ use ralph_server::schedule_store::ScheduleStore;
 use std::net::Shutdown;
 use std::os::unix::net::UnixListener;
 
+#[path = "verify.rs"]
+mod verify;
+
 const ALLOW: &str = "Allow? [y]es once";
 const CELL: &str = "!!touch ../began; until [ -e ../go ]; do sleep 0.05; done";
 const WAITING: &str = "A question is waiting. It shows when you leave this line.";
