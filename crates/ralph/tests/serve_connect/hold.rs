@@ -80,6 +80,7 @@ fn a_hold_whose_client_is_killed_starts_no_turn() {
     child.0.kill().expect("kill");
     child.0.wait().expect("wait");
     fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
+    fixture.frame(json!({"type": "cancel", "thread": null}));
     let none = shows("No report 9. /inbox list shows the queue.");
     fixture.wait_for("the end of the hold", |f| {
         (f.frame(inbox("/inbox 9")) == none).then_some(())

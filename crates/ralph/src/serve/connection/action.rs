@@ -7,6 +7,7 @@ use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::chat_view::ViewPath;
 use ralph_core::diff_command::DiffTarget;
 use ralph_core::serve_close::{CloseId, Consent};
+use ralph_core::serve_hold_seat::HoldId;
 use ralph_core::serve_remote::RemotePath;
 use ralph_server::chat::serve_proto::{
     AttachmentMsg, ClientMsg, EventSeq, HistoryOp, MuteOp, PingToken, ServeId, StageForm,
@@ -32,6 +33,10 @@ pub(in crate::serve) enum Action {
         thread: Option<ThreadRef>,
         line: String,
         mode: InboxMode,
+    },
+    HoldResume {
+        thread: Option<ThreadRef>,
+        hold_id: HoldId,
     },
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
@@ -109,6 +114,7 @@ pub(super) fn closes_on_error(action: &Action) -> bool {
         action,
         Action::Send { .. }
             | Action::Inbox { .. }
+            | Action::HoldResume { .. }
             | Action::Cancel(_)
             | Action::Status(_)
             | Action::Bar(_)
@@ -209,6 +215,7 @@ pub(super) fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Actio
                 InboxMode::Hold
             },
         },
+        Ok(ClientMsg::HoldResume { thread, hold_id }) => Action::HoldResume { thread, hold_id },
         Ok(ClientMsg::Watch { thread, mode }) => Action::Watch { thread, mode },
         Ok(ClientMsg::Mute { op }) => Action::Mute(op),
         Ok(ClientMsg::Recap { thread }) => Action::Recap(thread),

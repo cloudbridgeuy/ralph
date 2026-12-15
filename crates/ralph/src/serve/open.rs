@@ -1,6 +1,7 @@
 use super::clients::Clients;
 use super::connection::permit_open;
 use super::held::chat_frame;
+use super::hold::HoldJob;
 use super::send_it::RunControl;
 use super::sink::{inbox_sink, session_events, SocketSink};
 use super::{drive, step, Host};
@@ -24,6 +25,7 @@ use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
 use ralph_core::program_status::Phase;
 use ralph_core::schedule::proposed;
+use ralph_core::serve_hold_seat::HoldSeat;
 use ralph_core::serve_supervisor::{CloseMark, Effect, Input};
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
@@ -65,6 +67,7 @@ pub(super) struct OpenSession {
     pub(super) gate: Arc<OutputGate>,
     cancel: Mutex<CancelToken>,
     run: Mutex<Option<RunControl>>,
+    pub(super) seat: Mutex<HoldSeat<HoldJob>>,
     emit: Emit,
     watch_timeout: Duration,
     label: BarLabel,
@@ -407,6 +410,7 @@ pub(super) fn open_session(
         gate,
         cancel: Mutex::new(CancelToken::default()),
         run: Mutex::new(None),
+        seat: Mutex::default(),
         emit,
         watch_timeout: settings.tuning.watch_timeout,
         _claim: None,

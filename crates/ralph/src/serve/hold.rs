@@ -1,31 +1,36 @@
 use super::ask::Wire;
 use super::clients::write_frame;
+use super::connection::{movable_slot, occupy};
 use super::inbox::read_selection;
 use super::liveness::{Contact, HoldProbe};
 use super::open::OpenSession;
 use super::Host;
 use crate::chat::hold::{check_inbox, Held};
 use crate::chat::hold_progress::Collector;
-use crate::signal;
+use ralph_core::cancel::CancelToken;
 use ralph_core::chat_hold::{hold_targets, HoldCheck, HoldFilter};
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_status::{route_input, Route};
 use ralph_core::inbox::{Pick, Selection};
+use ralph_core::serve_hold_seat::{Claim, HoldId, HoldSeat, Parked, Sitter, HOLD_REBIND_GRACE};
+use ralph_core::serve_supervisor::Effect;
+use ralph_server::chat::claim::fresh_hold_id;
 use ralph_server::chat::monitor::RefreshScope;
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
 use ralph_server::warn::warn;
-use std::cell::RefCell;
+use ralph_server::watches::locked;
+use std::cell::{Cell, RefCell};
 use std::io;
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HOLD_POLL: Duration = Duration::from_millis(50);
+const HOLD_ENDED: &str = "hold ended; no turn ran";
 
 pub(super) fn wait_held(
     stop: impl Fn() -> bool,
@@ -45,7 +50,7 @@ pub(super) fn wait_held(
 }
 
 pub(super) fn wait_for(open: &OpenSession, filter: &HoldFilter, stop: impl Fn() -> bool) -> Held {
-    wait_for_with(open, filter, stop, || Ok(())).unwrap_or_else(|error| {
+    wait_for_with(open, filter, stop, || ()).unwrap_or_else(|error| {
         warn(format!("/hold cannot read the inbox ledger: {error}"));
         Held::Left
     })
@@ -55,7 +60,7 @@ fn wait_for_with(
     open: &OpenSession,
     filter: &HoldFilter,
     stop: impl Fn() -> bool,
-    mut tick: impl FnMut() -> io::Result<()>,
+    mut tick: impl FnMut(),
 ) -> io::Result<Held> {
     let monitor = &open.session.core;
     monitor.set_hold(Some(filter.clone()));
@@ -63,7 +68,7 @@ fn wait_for_with(
     let waited = wait_held(
         stop,
         || {
-            tick()?;
+            tick();
             monitor.refresh(RefreshScope::Fast);
             let mut status = monitor.status();
             status.hold = Some(filter.clone());
@@ -100,13 +105,36 @@ fn send_snapshot(
     Ok(())
 }
 
+pub(super) struct HoldJob {
+    filter: HoldFilter,
+    progress: bool,
+    cancel: CancelToken,
+}
+
+type Seated = (HoldId, Sitter);
+
 pub(super) fn hold(
     host: &Host,
     key: &SessionKey,
     line: &str,
     progress: bool,
     wire: &mut Wire,
-) -> Result<ServerMsg, String> {
+) -> (ServerMsg, Vec<Effect>) {
+    movable_slot(host, key, |key| {
+        match begin(host, key, line, progress, wire) {
+            Ok((open, job, seated)) => keep(host, &open, job, seated, wire),
+            Err(message) => Some(Err(message)),
+        }
+    })
+}
+
+fn begin(
+    host: &Host,
+    key: &SessionKey,
+    line: &str,
+    progress: bool,
+    wire: &Wire,
+) -> Result<(Arc<OpenSession>, HoldJob, Seated), String> {
     let open = host
         .sessions
         .get(key)
@@ -120,53 +148,158 @@ pub(super) fn hold(
             "{line}: not every name is listed; not held, not sent"
         ));
     };
+    let id = fresh_hold_id().map_err(|error| error.to_string())?;
     let label = filter.label();
     let text = format!("holding for {label}; Ctrl-C ends the hold");
     write_frame(wire.writer, 0, &ServerMsg::Notice { text }).map_err(|e| e.to_string())?;
+    let sitter = locked(&open.seat).sit(id);
+    let job = HoldJob {
+        filter,
+        progress,
+        cancel,
+    };
+    Ok((open, job, (id, sitter)))
+}
+
+pub(super) fn resume(
+    host: &Host,
+    key: &SessionKey,
+    id: HoldId,
+    wire: &mut Wire,
+) -> (ServerMsg, Vec<Effect>) {
+    let Some(open) = host.sessions.get(key) else {
+        let message = format!("{key} is not open");
+        return (ServerMsg::Error { message }, Vec::new());
+    };
+    match take(&open.seat, id, || host.draining()) {
+        Some((job, sitter)) => occupy(host, key.clone(), |_| {
+            keep(host, &open, job, (id, sitter), wire)
+        }),
+        None => {
+            let message = "that hold is not here; reports are kept".to_string();
+            (ServerMsg::Error { message }, Vec::new())
+        }
+    }
+}
+
+fn take<J>(seat: &Mutex<HoldSeat<J>>, id: HoldId, stop: impl Fn() -> bool) -> Option<(J, Sitter)> {
+    loop {
+        let claim = locked(seat).claim(id);
+        match claim {
+            Claim::Taken(job, sitter) => return Some((job, sitter)),
+            Claim::Yielding if !stop() => thread::sleep(HOLD_POLL),
+            Claim::Yielding | Claim::Unknown => return None,
+        }
+    }
+}
+
+fn keep(
+    host: &Host,
+    open: &OpenSession,
+    job: HoldJob,
+    seated: Seated,
+    wire: &mut Wire,
+) -> Option<Result<ServerMsg, String>> {
+    let sitter = seated.1;
+    if let Some(reply) = attend(host, open, &job, seated, wire) {
+        locked(&open.seat).leave(sitter);
+        return Some(reply);
+    }
+    let cancel = job.cancel.clone();
+    locked(&open.seat).park(sitter, job, Instant::now() + HOLD_REBIND_GRACE);
+    let stop = || cancel.is_cancelled() || host.draining();
+    let ended = wait_parked(&open.seat, sitter, stop, Instant::now, || {
+        thread::sleep(HOLD_POLL)
+    });
+    ended.then(|| Ok(ServerMsg::Screen(Screen::text(HOLD_ENDED).into())))
+}
+
+fn wait_parked<J>(
+    seat: &Mutex<HoldSeat<J>>,
+    sitter: Sitter,
+    stop: impl Fn() -> bool,
+    mut now: impl FnMut() -> Instant,
+    mut pause: impl FnMut(),
+) -> bool {
+    loop {
+        if stop() {
+            return locked(seat).leave(sitter);
+        }
+        let parked = locked(seat).parked(sitter, now());
+        match parked {
+            Parked::Wait => pause(),
+            Parked::Moved => return false,
+            Parked::Expired => return true,
+        }
+    }
+}
+
+fn attend(
+    host: &Host,
+    open: &OpenSession,
+    job: &HoldJob,
+    (hold_id, sitter): Seated,
+    wire: &mut Wire,
+) -> Option<Result<ServerMsg, String>> {
+    let HoldJob { filter, cancel, .. } = job;
+    let contact = Cell::new(Contact::Up);
+    if write_frame(wire.writer, wire.id, &ServerMsg::Holding { hold_id }).is_err() {
+        contact.set(Contact::Gone);
+    }
     let probe = RefCell::new(HoldProbe::new(wire.timeout));
     let wire_cell = RefCell::new(wire);
-    let stop = || {
-        cancel.is_cancelled()
-            || host.stop.load(Ordering::SeqCst)
-            || signal::is_terminated()
-            || probe.borrow_mut().check(&mut wire_cell.borrow_mut()) != Contact::Up
+    let look = || {
+        contact.set(match contact.get() {
+            _ if cancel.is_cancelled() || host.draining() => Contact::Ended,
+            Contact::Up if locked(&open.seat).wanted(sitter) => Contact::Gone,
+            Contact::Up => probe.borrow_mut().check(&mut wire_cell.borrow_mut()),
+            lost => lost,
+        });
+        contact.get()
     };
-    let held = if progress && open.session.core.hold_progress {
-        let collector = Collector::new(&open.session.core.store_dir, &filter);
+    let stop = || look() != Contact::Up;
+    let held = if job.progress && open.session.core.hold_progress {
+        let collector = Collector::new(&open.session.core.store_dir, filter);
         let mut last = None;
-        wait_for_with(&open, &filter, stop, || {
-            if let Some(workers) = collector.latest() {
-                send_snapshot(&wire_cell.borrow(), workers, &mut last)?;
+        wait_for_with(open, filter, stop, || {
+            let sent = collector.latest().map_or(Ok(()), |workers| {
+                send_snapshot(&wire_cell.borrow(), workers, &mut last)
+            });
+            if sent.is_err() {
+                contact.set(Contact::Gone);
             }
-            Ok(())
         })
     } else {
-        Ok(wait_for(&open, &filter, stop))
+        Ok(wait_for(open, filter, stop))
     };
     open.set_idle(true);
-    let held = held.map_err(|error| error.to_string())?;
-    let stopped = stop();
+    let seen = look();
     let wire = wire_cell.into_inner();
     let text = match held {
-        Held::Item(id) if !stopped => {
+        _ if seen == Contact::Gone => return None,
+        Err(error) => return Some(Err(error.to_string())),
+        Ok(Held::Item(id)) if seen == Contact::Up => {
             open.sink.bind(wire.id, Arc::clone(wire.writer));
-            let reply = read_selection(&open, Selection::One(Pick::Id(id)), &cancel, wire);
+            let selection = Selection::One(Pick::Id(id));
+            let reply = read_selection(open, selection, cancel, wire, || {
+                locked(&open.seat).leave(sitter);
+            });
             open.sink.unbind();
-            return reply;
+            return Some(reply);
         }
-        Held::Ended => format!("{label} exited; no report is pending"),
-        _ => "hold ended; no turn ran".to_string(),
+        Ok(Held::Ended) => format!("{} exited; no report is pending", filter.label()),
+        Ok(_) => HOLD_ENDED.to_string(),
     };
-    Ok(ServerMsg::Screen(Screen::text(text).into()))
+    Some(Ok(ServerMsg::Screen(Screen::text(text).into())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ralph_core::serve_supervisor::{Input, Supervisor};
     use ralph_core::worker::{parse_display_model, HarnessId, WorkerId};
     use std::io::BufReader;
     use std::os::unix::net::UnixStream;
-    use std::sync::Mutex;
 
     #[test]
     fn failed_snapshot_keeps_the_last_successful_snapshot() {
@@ -224,5 +357,53 @@ mod tests {
         assert!(
             matches!(&frames[1].body, ServerMsg::HoldProgress { workers } if workers.is_empty())
         );
+    }
+
+    fn test_host() -> (tempfile::TempDir, Host) {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::over(dir.path().to_path_buf(), Supervisor::start().0);
+        (dir, host)
+    }
+
+    fn is_free(host: &Host) -> bool {
+        let effects = locked(&host.supervisor).step(Input::Send(SessionKey::Main));
+        effects.contains(&Effect::Run(SessionKey::Main))
+    }
+
+    #[test]
+    fn an_abandoned_hold_keeps_the_slot_for_the_grace_time_and_then_frees_it() {
+        let (_dir, host) = test_host();
+        let start = Instant::now();
+        let waited = Cell::new(Duration::ZERO);
+        let (reply, _) = movable_slot(&host, &SessionKey::Main, |_| {
+            let seat = Mutex::new(HoldSeat::default());
+            let sitter = locked(&seat).sit(HoldId(std::num::NonZeroU64::MIN));
+            locked(&seat).park(sitter, (), start + HOLD_REBIND_GRACE);
+            let pause = || {
+                assert!(!is_free(&host));
+                waited.set(waited.get() + Duration::from_secs(1));
+            };
+            wait_parked(&seat, sitter, || false, || start + waited.get(), pause)
+                .then_some(Ok(ServerMsg::TurnDone))
+        });
+        assert_eq!(waited.get(), HOLD_REBIND_GRACE);
+        assert!(matches!(reply, ServerMsg::TurnDone));
+        assert!(is_free(&host));
+    }
+
+    #[test]
+    fn a_thread_that_lost_its_hold_does_not_free_the_slot() {
+        let (_dir, host) = test_host();
+        let (reply, _) = movable_slot(&host, &SessionKey::Main, |_| {
+            let seat = Mutex::new(HoldSeat::default());
+            let id = HoldId(std::num::NonZeroU64::MIN);
+            let sitter = locked(&seat).sit(id);
+            locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
+            assert!(take(&seat, id, || false).is_some());
+            wait_parked(&seat, sitter, || false, Instant::now, || ())
+                .then_some(Ok(ServerMsg::TurnDone))
+        });
+        assert!(matches!(reply, ServerMsg::Error { message } if message.contains("moved")));
+        assert!(!is_free(&host));
     }
 }

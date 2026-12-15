@@ -366,7 +366,7 @@ impl Fixture {
                 replies.read_line(&mut line).expect("read frame");
                 let got: Value = serde_json::from_str(&line).expect("frame");
                 let kind = got["body"]["type"].as_str();
-                let streamed = matches!(kind, Some("turn" | "notice" | "report"));
+                let streamed = matches!(kind, Some("turn" | "notice" | "report" | "holding"));
                 if got["id"] == id && !streamed {
                     return got["body"].clone();
                 }

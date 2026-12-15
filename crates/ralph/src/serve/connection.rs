@@ -7,7 +7,7 @@ use super::command::{command, Caller};
 use super::diff::run_diff;
 use super::files::{run_attachment, run_read_image, run_view, UploadState};
 use super::held::{held_asks, held_reach, reply_then, reshow};
-use super::hold::hold;
+use super::hold::{hold, resume};
 use super::inbox::read_inbox;
 use super::liveness::{greet_reply, handle_replay};
 use super::open::{attach, chat_ask, open_thread, OpenSession};
@@ -49,6 +49,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+const HOLD_MOVED: &str = "the hold moved to another connection";
 const STOPPED_MID_TURN: &str = "ralph serve stopped during this turn. Not sent again.";
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -150,11 +151,29 @@ fn converse(
                             writer,
                             timeout: host.liveness.timeout,
                         };
-                        let (reply, effects) = slot(host, &key, |key| match mode {
-                            InboxMode::Read => read_inbox(host, key, &line, &mut wire),
-                            InboxMode::Hold => hold(host, key, &line, false, &mut wire),
-                            InboxMode::Progress => hold(host, key, &line, true, &mut wire),
-                        });
+                        let (reply, effects) = match mode {
+                            InboxMode::Read => {
+                                slot(host, &key, |key| read_inbox(host, key, &line, &mut wire))
+                            }
+                            InboxMode::Hold => hold(host, &key, &line, false, &mut wire),
+                            InboxMode::Progress => hold(host, &key, &line, true, &mut wire),
+                        };
+                        after = effects;
+                        reply
+                    }
+                    Err(message) => ServerMsg::Error { message },
+                }
+            }
+            Action::HoldResume { thread, hold_id } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => {
+                        let mut wire = Wire {
+                            id,
+                            reader: &mut reader,
+                            writer,
+                            timeout: host.liveness.timeout,
+                        };
+                        let (reply, effects) = resume(host, &key, hold_id, &mut wire);
                         after = effects;
                         reply
                     }
@@ -575,12 +594,30 @@ pub(super) fn slot(
     key: &SessionKey,
     run: impl FnOnce(&SessionKey) -> Result<ServerMsg, String>,
 ) -> (ServerMsg, Vec<Effect>) {
-    let key = match claim(&host.supervisor, &config_root(&host.store_dir), key) {
-        Ok(key) => key,
-        Err(message) => return (ServerMsg::Error { message }, Vec::new()),
-    };
+    movable_slot(host, key, |key| Some(run(key)))
+}
+
+pub(super) fn movable_slot(
+    host: &Host,
+    key: &SessionKey,
+    run: impl FnOnce(&SessionKey) -> Option<Result<ServerMsg, String>>,
+) -> (ServerMsg, Vec<Effect>) {
+    match claim(&host.supervisor, &config_root(&host.store_dir), key) {
+        Ok(key) => occupy(host, key, run),
+        Err(message) => (ServerMsg::Error { message }, Vec::new()),
+    }
+}
+
+pub(super) fn occupy(
+    host: &Host,
+    key: SessionKey,
+    run: impl FnOnce(&SessionKey) -> Option<Result<ServerMsg, String>>,
+) -> (ServerMsg, Vec<Effect>) {
     let sink = session_sink(host, &key);
-    let outcome = run(&key);
+    let Some(outcome) = run(&key) else {
+        let message = HOLD_MOVED.to_string();
+        return (ServerMsg::Error { message }, Vec::new());
+    };
     let mut after = Vec::new();
     let free = || {
         after = step(

@@ -58,7 +58,7 @@ pub(super) fn read_inbox(
     match route_input(line, unread, &open.empty, &BTreeSet::new()) {
         Route::ReadInbox(selection) => {
             open.sink.bind(wire.id, Arc::clone(wire.writer));
-            let reply = read_selection(&open, selection, &open.begin_ask(), wire);
+            let reply = read_selection(&open, selection, &open.begin_ask(), wire, || ());
             open.sink.unbind();
             reply
         }
@@ -73,6 +73,7 @@ pub(super) fn read_selection(
     selection: Selection,
     cancel: &CancelToken,
     wire: &mut Wire,
+    started: impl FnOnce(),
 ) -> Result<ServerMsg, String> {
     let taken = take_reports(open, selection).map_err(|e| e.to_string())?;
     open.session.refresh();
@@ -86,6 +87,7 @@ pub(super) fn read_selection(
         sent: &unread.message,
     };
     open.sink.start(wire.id, &unread.message);
+    started();
     show_reports(open, &reports);
     finish(open, open.turn_call(&call, cancel), wire)
 }

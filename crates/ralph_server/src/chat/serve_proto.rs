@@ -19,6 +19,7 @@ use ralph_core::serve_close::{CloseId, Consent};
 pub use ralph_core::serve_event_log::{
     EventSeq, LivenessConfig, PingToken, ReplayOutcome, ServeId,
 };
+use ralph_core::serve_hold_seat::HoldId;
 use ralph_core::serve_remote::{version_mismatch_server, BlobChunk, FrameError, RemotePath};
 use ralph_core::stream::blocks::{FindToolsFound, OutputBlock, SubagentResult, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
@@ -188,6 +189,10 @@ pub enum ClientMsg {
         line: String,
         #[serde(default)]
         progress: bool,
+    },
+    HoldResume {
+        thread: Option<ThreadRef>,
+        hold_id: HoldId,
     },
     Store {
         thread: Option<ThreadRef>,
@@ -415,6 +420,9 @@ pub enum ServerMsg {
     },
     HoldProgress {
         workers: Vec<HoldProgress>,
+    },
+    Holding {
+        hold_id: HoldId,
     },
     Unanswered,
     Done {
