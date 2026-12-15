@@ -171,7 +171,7 @@ Login managers launch with a minimal `PATH` and do not source `.zshrc` or `.bash
 - **Shell cells run on the client host**: `!cmd`, `!!cmd` and ```` ```!sh ```` fences execute locally on the `--connect` client host rather than the `serve` host.
 - **`/nudge` is not served over `--connect`**: prints `<line> is not served over --connect`.
 - **A lost connection during a turn**: the turn runs on. The client reconnects, prints only the output it does not have, and gets the suggested reply, the auto-hold and the schedule question as if the connection had never dropped. Ctrl-C still cancels the turn.
-- **A lost connection during `/hold`**: `serve` keeps the hold for 30 s and the session stays busy for that time. A client that returns within 30 s continues the hold. After 30 s the hold ends, no turn runs and the reports stay unread; the client then prints `hold ended while disconnected; reports are kept` and does not start a new hold. If the report arrives in those 30 s, it stays unread until the client is back.
+- **A lost connection during `/hold`**: `serve` keeps the hold for 30 s and the session stays busy for that time. A client that returns within 30 s continues the hold. After 30 s the hold ends, no turn runs and the reports stay unread; the client then prints `hold ended while disconnected; reports are kept` and does not start a new hold. If the report turn ran and another turn came after it, the client prints `reply lost, not sent again`. If the report arrives in those 30 s, it stays unread until the client is back.
 - **A closed terminal during `/hold`**: the hold ends at once and the session is free. A report turn that has already started runs to its end. After a hard kill or a power loss, the 30 s above apply.
 
 ## See also

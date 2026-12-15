@@ -37,7 +37,7 @@ One JSON frame per line: `{"v":15,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BY
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"inbox","thread":null\|"name","line":"<as typed>"}` | `notice` and `turn` frames, then `turn_done`; or `screen` (empty text: nothing to do) when no turn runs; or `error` |
 | `{"type":"hold","thread":null\|"name","line":"<as typed>"}` | one `notice` and `{"type":"holding","hold_id":<id>}` when the wait starts, then as `inbox`; `screen` when the hold ends with no turn |
-| `{"type":"hold_resume","thread":null\|"name","hold_id":<id>}` | `holding`, then as `hold`; or `error`: that hold is not here. Send it with the envelope id of the first `hold` |
+| `{"type":"hold_resume","thread":null\|"name","hold_id":<id>}` | `holding`, then as `hold`; or `{"type":"hold_gone","report":"kept"\|"read"}`: that hold is over; `read` when its report turn started. `error` when a newer `hold_resume` has the hold. Send it with the envelope id of the first `hold` |
 | `{"type":"hold_end"}` | during a hold of this connection: the `screen` of the ended hold. At any other time: nothing |
 | `{"type":"thread","op":"pull\|park\|revive","name":"n"}` | `{"type":"done","message":"..."}` |
 | `{"type":"thread","op":"drop","name":"n","consent":"Yes"\|"No"}` | `done`, or `error` without `Yes` |
@@ -214,11 +214,12 @@ At the idle prompt a drop shows at once: the client prints `ralph serve closed t
 | the write failed | restored | sent once more, but never a queued line (it returns to the prompt), a command, an inbox request or a hold | `reconnected`; for those `reply lost, not sent again` |
 | the write failed | fell back to main | not sent | `reconnected, thread not open, not sent` |
 | closed or reset after the write, or second drop of the same line | restored | not sent; the client goes back to the turn of that line | `reconnected` and the rest of the turn; if serve does not have it, `reply lost, not sent again` |
-| the same, during a `/hold` | restored | not sent; the client resumes the hold, or goes back to its report turn | `reconnected`; if both are gone, `hold ended while disconnected; reports are kept` |
+| the same, during a `/hold` | restored | not sent; the client resumes the hold, or goes back to its report turn | `reconnected`; if both are gone, `hold ended while disconnected; reports are kept`, or `reply lost, not sent again` when the report turn ran |
 | as above | fell back to main | not sent | `reply lost, not sent again` |
 
 Limits:
 
 - `serve` keeps one turn per session. When another turn has started since, the lost one shows `reply lost, not sent again`.
+- `serve` remembers the last hold of a session that started a turn. If a later hold also started one, the client of the older hold is told that its reports are kept.
 - After a turn so long that its first frames were dropped, a second lost connection can print some output twice. It never leaves output out.
 - A new client always attaches to main. After a `serve` restart a connected thread client goes back to its thread, as above.

@@ -1,4 +1,5 @@
 use super::deliver::Lost;
+use super::hold::HoldGone;
 use super::liveness::reconnect;
 use super::{
     inbox, lock, on_frame, remote_event, show, Dialed, Flow, Loss, Reattach, Refused,
@@ -8,7 +9,7 @@ use crate::signal;
 use crate::turn_sink::ReplyWidth;
 use ralph_core::cancel::CancelToken;
 use ralph_core::sanitize::strip_controls;
-use ralph_core::serve_hold_seat::HoldId;
+use ralph_core::serve_hold_seat::{HoldId, HoldReport};
 use ralph_core::stream::blocks::truncate_string;
 use ralph_core::turn_event::TurnEvent;
 use ralph_core::worker::BlockedContent;
@@ -30,6 +31,12 @@ enum Watched {
     Stopped,
     Dropped,
     Exit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resumed {
+    Held(Watched),
+    Gone(HoldReport),
 }
 
 struct Person<'a> {
@@ -95,6 +102,9 @@ fn watch_until_end(
     if lost.is_none() {
         remote.shown.resize.begin();
     }
+    let resumed = held
+        .map(|(lost, hold_id)| remote.resume_hold(lost, hold_id))
+        .transpose()?;
     let mut person = Person {
         cancel: &cancel,
         say: &mut |line| println!("{line}"),
@@ -103,18 +113,14 @@ fn watch_until_end(
             remote.sink.emit(TurnEvent::Idle);
             remote.asking_outside_a_turn(&cancel, || remote.answer_chat_ask(content));
         },
-        gone: match held {
-            Some(_) => HOLD_LOST,
-            None => REPLY_LOST,
+        gone: match resumed {
+            Some(Resumed::Gone(HoldReport::Kept)) => HOLD_LOST,
+            _ => REPLY_LOST,
         },
     };
-    let resumed = match held {
-        Some((lost, hold_id)) => remote.resume_hold(lost, hold_id)?,
-        None => None,
-    };
     let watched = match resumed {
-        Some(watched) => watched,
-        None => remote.follow(mode, &mut person)?,
+        Some(Resumed::Held(watched)) => watched,
+        _ => remote.follow(mode, &mut person)?,
     };
     match (watched, &mut *lost) {
         (Watched::Nothing, Some(_)) => {
@@ -130,30 +136,33 @@ fn watch_until_end(
 }
 
 impl RemoteSession {
-    fn resume_hold(&self, lost: &Lost, hold_id: HoldId) -> Result<Option<Watched>, Box<dyn Error>> {
+    fn resume_hold(&self, lost: &Lost, hold_id: HoldId) -> Result<Resumed, Box<dyn Error>> {
         let request = ClientMsg::HoldResume {
             thread: self.attached.borrow().clone(),
             hold_id,
         };
         let error = match self.exchange_as((lost.request, lost.from), &request, &lost.cancel) {
-            Ok(None) => return Ok(Some(Watched::Exit)),
+            Ok(None) => return Ok(Resumed::Held(Watched::Exit)),
             Ok(Some(reply)) => {
                 self.show_screen(reply);
-                return Ok(Some(Watched::Played));
+                return Ok(Resumed::Held(Watched::Played));
             }
             Err(error) => error,
         };
         if error.is::<Loss>() {
-            return Ok(Some(Watched::Dropped));
+            return Ok(Resumed::Held(Watched::Dropped));
+        }
+        if let Some(HoldGone(report)) = error.downcast_ref() {
+            return Ok(Resumed::Gone(*report));
         }
         if !error.is::<Refused>() {
             return Err(error);
         }
         if lock(&self.stream).seen.hold.is_none() {
-            return Ok(None);
+            return Ok(Resumed::Gone(HoldReport::Kept));
         }
         println!("{error}");
-        Ok(Some(Watched::Played))
+        Ok(Resumed::Held(Watched::Played))
     }
 
     fn follow(&self, mode: WatchMode, person: &mut Person) -> Result<Watched, Box<dyn Error>> {

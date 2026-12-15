@@ -14,7 +14,9 @@ use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_status::{route_input, Route};
 use ralph_core::inbox::{Pick, Selection};
-use ralph_core::serve_hold_seat::{Claim, HoldId, HoldSeat, Parked, Sitter, HOLD_REBIND_GRACE};
+use ralph_core::serve_hold_seat::{
+    Claim, HoldId, HoldReport, HoldSeat, Parked, Sitter, HOLD_REBIND_GRACE,
+};
 use ralph_core::serve_supervisor::Effect;
 use ralph_server::chat::claim::fresh_hold_id;
 use ralph_server::chat::monitor::RefreshScope;
@@ -31,7 +33,6 @@ use std::time::{Duration, Instant};
 
 const HOLD_POLL: Duration = Duration::from_millis(50);
 const HOLD_ENDED: &str = "hold ended; no turn ran";
-const HOLD_UNKNOWN: &str = "that hold is not here; reports are kept";
 
 pub(super) fn wait_held(
     stop: impl Fn() -> bool,
@@ -172,30 +173,30 @@ pub(super) fn resume(
         let message = format!("{key} is not open");
         return (ServerMsg::Error { message }, Vec::new());
     };
-    match take(&open.seat, id, || host.draining()) {
-        Ok((job, sitter)) => occupy(host, key.clone(), |_| {
-            keep(host, &open, job, (id, sitter), wire)
-        }),
-        Err(message) => {
-            let message = message.to_string();
-            (ServerMsg::Error { message }, Vec::new())
+    let reply = match take(&open.seat, id, || host.draining()) {
+        Claim::Taken(job, sitter) => {
+            return occupy(host, key.clone(), |_| {
+                keep(host, &open, job, (id, sitter), wire)
+            })
         }
-    }
+        Claim::Moved => ServerMsg::Error {
+            message: HOLD_MOVED.to_string(),
+        },
+        Claim::Gone(report) => ServerMsg::HoldGone { report },
+        Claim::Yielding => ServerMsg::HoldGone {
+            report: HoldReport::Kept,
+        },
+    };
+    (reply, Vec::new())
 }
 
-fn take<J>(
-    seat: &Mutex<HoldSeat<J>>,
-    id: HoldId,
-    stop: impl Fn() -> bool,
-) -> Result<(J, Sitter), &'static str> {
+fn take<J>(seat: &Mutex<HoldSeat<J>>, id: HoldId, stop: impl Fn() -> bool) -> Claim<J> {
     let ticket = locked(seat).ticket();
     loop {
         let claim = locked(seat).claim(id, ticket);
         match claim {
-            Claim::Taken(job, sitter) => return Ok((job, sitter)),
             Claim::Yielding if !stop() => thread::sleep(HOLD_POLL),
-            Claim::Moved => return Err(HOLD_MOVED),
-            Claim::Yielding | Claim::Unknown => return Err(HOLD_UNKNOWN),
+            settled => return settled,
         }
     }
 }
@@ -289,7 +290,7 @@ fn attend(
             open.sink.bind(wire.id, Arc::clone(wire.writer));
             let selection = Selection::One(Pick::Id(id));
             let reply = read_selection(open, selection, cancel, wire, || {
-                locked(&open.seat).leave(sitter);
+                locked(&open.seat).start_turn(sitter);
             });
             open.sink.unbind();
             return Some(reply);
@@ -408,7 +409,7 @@ mod tests {
             assert_eq!(locked(&seat).claim(id, newer), Claim::Yielding);
             false
         };
-        assert_eq!(take(&seat, id, newer_asks), Err(HOLD_MOVED));
+        assert_eq!(take(&seat, id, newer_asks), Claim::Moved);
     }
 
     #[test]
@@ -419,7 +420,7 @@ mod tests {
             let id = HoldId(std::num::NonZeroU64::MIN);
             let sitter = locked(&seat).sit(id);
             locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
-            assert!(take(&seat, id, || false).is_ok());
+            assert!(matches!(take(&seat, id, || false), Claim::Taken(..)));
             wait_parked(&seat, sitter, || false, Instant::now, || ())
                 .then_some(Ok(ServerMsg::TurnDone))
         });

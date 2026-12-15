@@ -13,12 +13,19 @@ pub struct Sitter(u64);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ticket(u64);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoldReport {
+    Kept,
+    Read,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Claim<J> {
     Taken(J, Sitter),
     Yielding,
     Moved,
-    Unknown,
+    Gone(HoldReport),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +43,7 @@ pub struct HoldSeat<J> {
     parked: Option<(J, Instant)>,
     issued: Ticket,
     newest: Ticket,
+    read: Option<HoldId>,
 }
 
 impl<J> Default for HoldSeat<J> {
@@ -47,6 +55,7 @@ impl<J> Default for HoldSeat<J> {
             parked: None,
             issued: Ticket::default(),
             newest: Ticket::default(),
+            read: None,
         }
     }
 }
@@ -77,7 +86,10 @@ impl<J> HoldSeat<J> {
 
     pub fn claim(&mut self, id: HoldId, ticket: Ticket) -> Claim<J> {
         if self.hold != Some(id) {
-            return Claim::Unknown;
+            return Claim::Gone(match self.read == Some(id) {
+                true => HoldReport::Read,
+                false => HoldReport::Kept,
+            });
         }
         if ticket < self.newest {
             return Claim::Moved;
@@ -100,6 +112,13 @@ impl<J> HoldSeat<J> {
                 self.leave(who);
                 Parked::Expired
             }
+        }
+    }
+
+    pub fn start_turn(&mut self, who: Sitter) {
+        let hold = self.hold;
+        if self.leave(who) {
+            self.read = hold;
         }
     }
 
@@ -178,6 +197,19 @@ mod tests {
     }
 
     #[test]
+    fn a_claim_after_the_report_turn_says_the_report_was_read() {
+        let mut seat = HoldSeat::default();
+        let first = seat.sit(hold(7));
+        assert_eq!(resume(&mut seat, 7), Claim::Yielding);
+        seat.start_turn(first);
+        assert_eq!(resume(&mut seat, 7), Claim::Gone(HoldReport::Read));
+        let second = seat.sit(hold(8));
+        seat.leave(second);
+        assert_eq!(resume(&mut seat, 8), Claim::Gone(HoldReport::Kept));
+        assert_eq!(resume(&mut seat, 7), Claim::Gone(HoldReport::Read));
+    }
+
+    #[test]
     fn an_old_sitter_never_frees_a_newer_hold() {
         let now = Instant::now();
         let mut seat = HoldSeat::default();
@@ -192,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn a_parked_hold_expires_once_and_then_is_unknown() {
+    fn a_parked_hold_expires_once_and_then_is_gone() {
         let now = Instant::now();
         let mut seat = HoldSeat::default();
         let first = seat.sit(hold(7));
@@ -200,16 +232,16 @@ mod tests {
         let early = HOLD_REBIND_GRACE - Duration::from_millis(1);
         assert_eq!(seat.parked(first, now + early), Parked::Wait);
         assert_eq!(seat.parked(first, now + HOLD_REBIND_GRACE), Parked::Expired);
-        assert_eq!(resume(&mut seat, 7), Claim::Unknown);
+        assert_eq!(resume(&mut seat, 7), Claim::Gone(HoldReport::Kept));
     }
 
     #[test]
-    fn a_hold_that_ended_or_has_another_id_is_unknown() {
+    fn a_hold_that_ended_or_has_another_id_is_gone() {
         let mut seat = HoldSeat::<&str>::default();
         let first = seat.sit(hold(7));
-        assert_eq!(resume(&mut seat, 8), Claim::Unknown);
+        assert_eq!(resume(&mut seat, 8), Claim::Gone(HoldReport::Kept));
         assert!(!seat.wanted(first));
         assert!(seat.leave(first));
-        assert_eq!(resume(&mut seat, 7), Claim::Unknown);
+        assert_eq!(resume(&mut seat, 7), Claim::Gone(HoldReport::Kept));
     }
 }

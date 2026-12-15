@@ -94,7 +94,7 @@ impl Raw {
 
     fn reply(&mut self, id: u64, body: &Value) -> Value {
         self.ask(id, body);
-        self.last(&[&["holding"], &ENDS[..]].concat())
+        self.last(&[&["holding", "hold_gone"], &ENDS[..]].concat())
     }
 }
 
@@ -140,7 +140,8 @@ fn the_last_resume_takes_a_hold_from_a_live_connection() {
 fn an_unknown_hold_is_refused_and_the_connection_stays() {
     let fixture = Fixture::start();
     let mut raw = fixture.raw();
-    assert_eq!(kind(&raw.reply(40, &resume(&json!(7)))), "error");
+    let gone = json!({"type": "hold_gone", "report": "kept"});
+    assert_eq!(raw.reply(40, &resume(&json!(7)))["body"], gone);
     raw.hold(41);
 }
 
@@ -311,6 +312,27 @@ fn a_hold_that_ended_while_disconnected_is_said_and_not_started_again() {
     assert_eq!(fixture.queue(), [true, false]);
     let screen = fixture.screen(&pty.output);
     assert!(!screen.contains("reply lost"), "{screen}");
+}
+
+#[test]
+fn a_report_read_by_a_lost_turn_is_not_called_kept() {
+    let mut fixture = Fixture::start();
+    let (child, pty, links) = fixture.attach_by_relay();
+    fixture.enter(&pty, "/hold w1", "holding for w1");
+    fixture.report(&fixture.store(), "w1", "FIRST-REPORT HOLDTURN");
+    fixture.turns_hold("FIRST-REPORT");
+    signal(&child, "-STOP");
+    links.cut();
+    fixture.release();
+    let other = json!({"type": "send", "thread": null, "text": "other"});
+    fixture.wait_for("another turn", |f| {
+        (f.frame(other.clone()) == turn_done()).then_some(())
+    });
+    signal(&child, "-CONT");
+    fixture.shows(&pty, "reply lost, not sent again");
+    let screen = fixture.screen(&pty.output);
+    assert!(!screen.contains("reports are kept"), "{screen}");
+    assert_eq!(fixture.queue(), [false, false]);
 }
 
 #[test]

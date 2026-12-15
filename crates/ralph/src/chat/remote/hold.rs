@@ -5,11 +5,23 @@ use crate::chat::hold_progress::HoldPanel;
 use crate::chat::prompt::hold_size;
 use crate::chat::send_it::prefill_commands;
 use ralph_core::chat_hold_progress::HoldProgress;
+use ralph_core::serve_hold_seat::HoldReport;
 use reedline::Reedline;
 use std::error::Error;
 use std::time::{Duration, Instant};
 
 const HOLD_END_WAIT: Duration = Duration::from_secs(1);
+
+#[derive(Debug)]
+pub(super) struct HoldGone(pub(super) HoldReport);
+
+impl fmt::Display for HoldGone {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("that hold is not here")
+    }
+}
+
+impl Error for HoldGone {}
 
 pub(super) fn converse(
     remote: &RemoteSession,
@@ -142,6 +154,9 @@ impl RemoteSession {
             if resumes && matches!(msg, ServerMsg::Holding { .. }) {
                 println!("reconnected");
                 continue;
+            }
+            if let ServerMsg::HoldGone { report } = msg {
+                return Err(HoldGone(report).into());
             }
             match on_frame(msg) {
                 Step::Render(event) => {

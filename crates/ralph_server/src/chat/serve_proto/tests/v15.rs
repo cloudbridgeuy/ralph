@@ -57,4 +57,13 @@ fn hold_frames_round_trip() {
     let told = encode_frame(1, &ServerMsg::Holding { hold_id });
     let decoded = decode_frame::<ServerMsg>(&told).unwrap().body;
     assert!(matches!(decoded, ServerMsg::Holding { hold_id: got } if got == hold_id));
+    let report = HoldReport::Read;
+    let gone = encode_frame(1, &ServerMsg::HoldGone { report });
+    let frame: serde_json::Value = serde_json::from_str(&gone).unwrap();
+    assert_eq!(
+        frame["body"],
+        json!({"type": "hold_gone", "report": "read"})
+    );
+    let decoded = decode_frame::<ServerMsg>(&gone).unwrap().body;
+    assert!(matches!(decoded, ServerMsg::HoldGone { report: got } if got == report));
 }
