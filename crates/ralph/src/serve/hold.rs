@@ -1,6 +1,6 @@
 use super::ask::Wire;
 use super::clients::write_frame;
-use super::connection::{movable_slot, occupy};
+use super::connection::{movable_slot, occupy, HOLD_MOVED};
 use super::inbox::read_selection;
 use super::liveness::{Contact, HoldProbe};
 use super::open::OpenSession;
@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 
 const HOLD_POLL: Duration = Duration::from_millis(50);
 const HOLD_ENDED: &str = "hold ended; no turn ran";
+const HOLD_UNKNOWN: &str = "that hold is not here; reports are kept";
 
 pub(super) fn wait_held(
     stop: impl Fn() -> bool,
@@ -172,23 +173,29 @@ pub(super) fn resume(
         return (ServerMsg::Error { message }, Vec::new());
     };
     match take(&open.seat, id, || host.draining()) {
-        Some((job, sitter)) => occupy(host, key.clone(), |_| {
+        Ok((job, sitter)) => occupy(host, key.clone(), |_| {
             keep(host, &open, job, (id, sitter), wire)
         }),
-        None => {
-            let message = "that hold is not here; reports are kept".to_string();
+        Err(message) => {
+            let message = message.to_string();
             (ServerMsg::Error { message }, Vec::new())
         }
     }
 }
 
-fn take<J>(seat: &Mutex<HoldSeat<J>>, id: HoldId, stop: impl Fn() -> bool) -> Option<(J, Sitter)> {
+fn take<J>(
+    seat: &Mutex<HoldSeat<J>>,
+    id: HoldId,
+    stop: impl Fn() -> bool,
+) -> Result<(J, Sitter), &'static str> {
+    let ticket = locked(seat).ticket();
     loop {
-        let claim = locked(seat).claim(id);
+        let claim = locked(seat).claim(id, ticket);
         match claim {
-            Claim::Taken(job, sitter) => return Some((job, sitter)),
+            Claim::Taken(job, sitter) => return Ok((job, sitter)),
             Claim::Yielding if !stop() => thread::sleep(HOLD_POLL),
-            Claim::Yielding | Claim::Unknown => return None,
+            Claim::Moved => return Err(HOLD_MOVED),
+            Claim::Yielding | Claim::Unknown => return Err(HOLD_UNKNOWN),
         }
     }
 }
@@ -392,6 +399,19 @@ mod tests {
     }
 
     #[test]
+    fn an_older_waiting_resume_stops_when_a_newer_one_asks() {
+        let seat = Mutex::new(HoldSeat::<()>::default());
+        let id = HoldId(std::num::NonZeroU64::MIN);
+        locked(&seat).sit(id);
+        let newer_asks = || {
+            let newer = locked(&seat).ticket();
+            assert_eq!(locked(&seat).claim(id, newer), Claim::Yielding);
+            false
+        };
+        assert_eq!(take(&seat, id, newer_asks), Err(HOLD_MOVED));
+    }
+
+    #[test]
     fn a_thread_that_lost_its_hold_does_not_free_the_slot() {
         let (_dir, host) = test_host();
         let (reply, _) = movable_slot(&host, &SessionKey::Main, |_| {
@@ -399,7 +419,7 @@ mod tests {
             let id = HoldId(std::num::NonZeroU64::MIN);
             let sitter = locked(&seat).sit(id);
             locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
-            assert!(take(&seat, id, || false).is_some());
+            assert!(take(&seat, id, || false).is_ok());
             wait_parked(&seat, sitter, || false, Instant::now, || ())
                 .then_some(Ok(ServerMsg::TurnDone))
         });

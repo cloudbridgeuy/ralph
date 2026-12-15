@@ -10,10 +10,14 @@ pub struct HoldId(pub NonZeroU64);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Sitter(u64);
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Ticket(u64);
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Claim<J> {
     Taken(J, Sitter),
     Yielding,
+    Moved,
     Unknown,
 }
 
@@ -30,6 +34,8 @@ pub struct HoldSeat<J> {
     hold: Option<HoldId>,
     wanted: bool,
     parked: Option<(J, Instant)>,
+    issued: Ticket,
+    newest: Ticket,
 }
 
 impl<J> Default for HoldSeat<J> {
@@ -39,6 +45,8 @@ impl<J> Default for HoldSeat<J> {
             hold: None,
             wanted: false,
             parked: None,
+            issued: Ticket::default(),
+            newest: Ticket::default(),
         }
     }
 }
@@ -62,10 +70,19 @@ impl<J> HoldSeat<J> {
         }
     }
 
-    pub fn claim(&mut self, id: HoldId) -> Claim<J> {
+    pub fn ticket(&mut self) -> Ticket {
+        self.issued = Ticket(self.issued.0 + 1);
+        self.issued
+    }
+
+    pub fn claim(&mut self, id: HoldId, ticket: Ticket) -> Claim<J> {
         if self.hold != Some(id) {
             return Claim::Unknown;
         }
+        if ticket < self.newest {
+            return Claim::Moved;
+        }
+        self.newest = ticket;
         match self.parked.take() {
             Some((job, _)) => Claim::Taken(job, self.sit(id)),
             None => {
@@ -104,6 +121,11 @@ mod tests {
         HoldId(NonZeroU64::new(id).unwrap())
     }
 
+    fn resume(seat: &mut HoldSeat<&'static str>, id: u64) -> Claim<&'static str> {
+        let ticket = seat.ticket();
+        seat.claim(hold(id), ticket)
+    }
+
     fn taken(claim: Claim<&'static str>) -> Sitter {
         match claim {
             Claim::Taken("job", sitter) => sitter,
@@ -117,10 +139,10 @@ mod tests {
         let mut seat = HoldSeat::default();
         let first = seat.sit(hold(7));
         assert!(!seat.wanted(first));
-        assert_eq!(seat.claim(hold(7)), Claim::Yielding);
+        assert_eq!(resume(&mut seat, 7), Claim::Yielding);
         assert!(seat.wanted(first));
         seat.park(first, "job", now + HOLD_REBIND_GRACE);
-        let second = taken(seat.claim(hold(7)));
+        let second = taken(resume(&mut seat, 7));
         assert_eq!(seat.parked(first, now), Parked::Moved);
         assert!(!seat.wanted(second));
     }
@@ -131,13 +153,28 @@ mod tests {
         let mut seat = HoldSeat::default();
         let first = seat.sit(hold(7));
         seat.park(first, "job", now + HOLD_REBIND_GRACE);
-        let second = taken(seat.claim(hold(7)));
-        assert_eq!(seat.claim(hold(7)), Claim::Yielding);
+        let second = taken(resume(&mut seat, 7));
+        assert_eq!(resume(&mut seat, 7), Claim::Yielding);
         assert!(seat.wanted(second));
         seat.park(second, "job", now + HOLD_REBIND_GRACE);
-        let third = taken(seat.claim(hold(7)));
+        let third = taken(resume(&mut seat, 7));
         assert_eq!(seat.parked(second, now), Parked::Moved);
         assert!(seat.leave(third));
+    }
+
+    #[test]
+    fn an_older_waiting_resume_never_takes_the_hold_back() {
+        let until = Instant::now() + HOLD_REBIND_GRACE;
+        let mut seat = HoldSeat::default();
+        let first = seat.sit(hold(7));
+        let (older, newer) = (seat.ticket(), seat.ticket());
+        assert_eq!(seat.claim(hold(7), older), Claim::Yielding);
+        assert_eq!(seat.claim(hold(7), newer), Claim::Yielding);
+        seat.park(first, "job", until);
+        assert_eq!(seat.claim(hold(7), older), Claim::Moved);
+        let second = taken(seat.claim(hold(7), newer));
+        assert_eq!(seat.claim(hold(7), older), Claim::Moved);
+        assert!(!seat.wanted(second));
     }
 
     #[test]
@@ -146,7 +183,7 @@ mod tests {
         let mut seat = HoldSeat::default();
         let first = seat.sit(hold(7));
         seat.park(first, "job", now);
-        let second = taken(seat.claim(hold(7)));
+        let second = taken(resume(&mut seat, 7));
         seat.park(second, "job", now + HOLD_REBIND_GRACE);
         assert_eq!(seat.parked(first, now), Parked::Moved);
         assert!(!seat.leave(first));
@@ -163,16 +200,16 @@ mod tests {
         let early = HOLD_REBIND_GRACE - Duration::from_millis(1);
         assert_eq!(seat.parked(first, now + early), Parked::Wait);
         assert_eq!(seat.parked(first, now + HOLD_REBIND_GRACE), Parked::Expired);
-        assert_eq!(seat.claim(hold(7)), Claim::Unknown);
+        assert_eq!(resume(&mut seat, 7), Claim::Unknown);
     }
 
     #[test]
     fn a_hold_that_ended_or_has_another_id_is_unknown() {
         let mut seat = HoldSeat::<&str>::default();
         let first = seat.sit(hold(7));
-        assert_eq!(seat.claim(hold(8)), Claim::Unknown);
+        assert_eq!(resume(&mut seat, 8), Claim::Unknown);
         assert!(!seat.wanted(first));
         assert!(seat.leave(first));
-        assert_eq!(seat.claim(hold(7)), Claim::Unknown);
+        assert_eq!(resume(&mut seat, 7), Claim::Unknown);
     }
 }
