@@ -1,6 +1,6 @@
 use super::*;
 use ralph_core::changes::red::{
-    compare, compare_added, compare_interval, intervals, test_path, Interval, Review,
+    compare, compare_added, compare_interval, intervals, label, test_path, Interval, Review,
 };
 
 impl WorkerChanges {
@@ -17,14 +17,9 @@ impl WorkerChanges {
 
     fn blob(&self, mode: &str, oid: &str, absent: bool) -> io::Result<String> {
         if absent {
-            if mode == "000000" && oid.bytes().all(|b| b == b'0') {
-                return Ok(String::new());
-            }
-        } else if matches!(mode, "100644" | "100755")
-            && matches!(oid.len(), 40 | 64)
-            && oid.bytes().all(|b| b.is_ascii_hexdigit())
-            && !oid.bytes().all(|b| b == b'0')
-        {
+            return Ok(String::new());
+        }
+        if matches!(mode, "100644" | "100755") {
             let bytes = self.side_output(&["cat-file", "blob", oid])?;
             if !bytes.contains(&0) {
                 return String::from_utf8(bytes).map_err(io::Error::other);
@@ -51,6 +46,9 @@ impl WorkerChanges {
             to,
             "--",
         ])?;
+        if !raw.is_empty() && raw.last() != Some(&0) {
+            return Err(io::Error::other("unterminated raw diff"));
+        }
         let mut parts = raw.split(|b| *b == 0);
         let mut findings = Vec::new();
         while let Some(header) = parts.next() {
@@ -66,6 +64,9 @@ impl WorkerChanges {
                     .ok_or_else(|| io::Error::other("missing path"))?,
             )
             .map_err(io::Error::other)?;
+            if path.is_empty() {
+                return Err(io::Error::other("empty diff path"));
+            }
             let header = std::str::from_utf8(header).map_err(io::Error::other)?;
             let fields: Vec<_> = header
                 .strip_prefix(':')
@@ -75,11 +76,42 @@ impl WorkerChanges {
             if fields.len() != 5 || !matches!(fields[4], "A" | "D" | "M" | "T") {
                 return Err(io::Error::other("invalid diff fields"));
             }
+            if fields[2].len() != fields[3].len() {
+                return Err(io::Error::other("invalid diff object ids"));
+            }
+            for (mode, oid, absent) in [
+                (fields[0], fields[2], fields[4] == "A"),
+                (fields[1], fields[3], fields[4] == "D"),
+            ] {
+                if mode.len() != 6
+                    || !mode.bytes().all(|b| (b'0'..=b'7').contains(&b))
+                    || !matches!(oid.len(), 40 | 64)
+                    || !oid.bytes().all(|b| b.is_ascii_hexdigit())
+                    || (mode == "000000") != absent
+                    || oid.bytes().all(|b| b == b'0') != absent
+                {
+                    return Err(io::Error::other("invalid diff object"));
+                }
+            }
             if !test_path(path) {
                 continue;
             }
-            let old = self.blob(fields[0], fields[2], fields[4] == "A")?;
-            let new = self.blob(fields[1], fields[3], fields[4] == "D")?;
+            let blobs = self
+                .blob(fields[0], fields[2], fields[4] == "A")
+                .and_then(|old| {
+                    self.blob(fields[1], fields[3], fields[4] == "D")
+                        .map(|new| (old, new))
+                });
+            let (old, new) = match blobs {
+                Ok(blobs) => blobs,
+                Err(_) => {
+                    findings.push(interval.map_or_else(
+                        || path.to_string(),
+                        |step| format!("{} — test comparison unavailable", label(step, path, "")),
+                    ));
+                    continue;
+                }
+            };
             findings.extend(interval.map_or_else(
                 || compare(path, &old, &new),
                 |step| {

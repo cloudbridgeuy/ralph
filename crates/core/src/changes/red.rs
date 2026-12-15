@@ -8,31 +8,16 @@ pub enum Review {
     Unavailable,
 }
 
-fn safe(line: &str) -> String {
+fn safe(line: &str, limit: usize) -> String {
     let mut out = String::new();
-    let chars: Vec<_> = line.chars().collect();
-    for (i, ch) in chars.iter().enumerate() {
+    for ch in line.chars().take(limit) {
         if ch.is_control() {
             out.extend(ch.escape_default());
         } else {
-            if "\\`*<".contains(*ch)
-                || (*ch == '>' && i == 0)
-                || ("[]".contains(*ch) && (line.contains("](") || line.contains("][")))
-                || (*ch == '_'
-                    && !(i > 0
-                        && i + 1 < chars.len()
-                        && chars[i - 1].is_alphanumeric()
-                        && chars[i + 1].is_alphanumeric()))
-            {
-                out.push('\\');
-            }
-            out.push(*ch);
-        }
-        if out.chars().count() >= 240 {
-            break;
+            out.push(ch);
         }
     }
-    out.chars().take(240).collect()
+    out.chars().take(limit).collect()
 }
 
 pub fn render(reviews: &[Review]) -> Vec<String> {
@@ -50,22 +35,55 @@ pub fn render(reviews: &[Review]) -> Vec<String> {
             }
         })
         .flatten()
-        .map(|line| safe(line))
         .collect();
     if !diffs.is_empty() {
         lines.push("Test edits after red (worker declared) — warning only".into());
-        lines.extend(diffs);
+        let mut fenced = false;
+        for line in diffs {
+            let signed = line.starts_with(['+', '-']);
+            if signed && !fenced {
+                lines.push("```diff".into());
+                fenced = true;
+            }
+            if !signed && fenced {
+                lines.push("```".into());
+                fenced = false;
+            }
+            let line = safe(line, if signed { 240 } else { 238 });
+            if signed {
+                lines.push(line);
+            } else {
+                lines.push(format!("`{}`", line.replace('`', "ˋ").replace("](", "］(")));
+            }
+        }
+        if fenced {
+            lines.push("```".into());
+        }
     }
     let unavailable = reviews.contains(&Review::Unavailable);
     if unavailable {
         lines.push("test comparison unavailable".into());
     }
     if lines.len() > 60 {
-        let omitted = lines.len() - 59;
-        lines.truncate(59);
-        if unavailable {
-            lines[58] = "test comparison unavailable".into();
+        let total = lines.len();
+        lines.truncate(59 - usize::from(unavailable));
+        if lines.last().is_some_and(|line| line == "```diff") {
+            lines.pop();
+        } else if lines
+            .last()
+            .is_some_and(|line| line.starts_with(['+', '-']))
+        {
+            lines.pop();
+            if lines.last().is_some_and(|line| line == "```diff") {
+                lines.pop();
+            } else {
+                lines.push("```".into());
+            }
         }
+        if unavailable {
+            lines.push("test comparison unavailable".into());
+        }
+        let omitted = total - lines.len();
         lines.push(format!("{omitted} lines omitted"));
     }
     if lines.is_empty() {
@@ -218,7 +236,7 @@ fn named(text: &str) -> Option<(std::collections::BTreeMap<String, String>, Stri
     Some((tests, support))
 }
 
-fn label(interval: Interval, path: &str, name: &str) -> String {
+pub fn label(interval: Interval, path: &str, name: &str) -> String {
     let step = match interval {
         Interval::Between(a, b) => format!("red {} → red {}", a.0, b.0),
         Interval::ToDone(a) => format!("red {} → done", a.0),
@@ -371,6 +389,128 @@ mod tests {
             output.contains(" · old") && output.contains("-fn old") && output.contains("+fn old")
         );
     }
+    #[test]
+    fn hostile_label_is_bounded_and_cannot_inject_markdown() {
+        let path = format!("tests/`]({})_evil{}.rs", "target", "x".repeat(250));
+        let old = "#[test]\nfn rejects_over_limit() {\n    assert!(false);\n}\n";
+        let new = "#[test]\nfn rejects_over_limit() {\n    assert!(true);\n}\n";
+        let text = render(&[Review::Diff(compare_interval(
+            Interval::ToDone(R(1)),
+            &path,
+            old,
+            new,
+        ))])
+        .join("\n");
+        let label = text.lines().nth(1).unwrap_or_default();
+        assert!(label.starts_with('`') && label.ends_with('`'), "{label}");
+        assert!(label.chars().count() <= 240, "{label}");
+        assert_eq!(label.chars().filter(|c| *c == '`').count(), 2, "{label}");
+        assert!(!label.contains("]("), "{label}");
+        let plain = render(&[Review::Diff(compare_interval(
+            Interval::ToDone(R(1)),
+            "tests/limits.rs",
+            old,
+            new,
+        ))])
+        .join("\n");
+        assert!(
+            plain.contains("tests/limits.rs · rejects_over_limit"),
+            "{plain}"
+        );
+        let bracketed = render(&[Review::Diff(compare_interval(
+            Interval::ToDone(R(1)),
+            "tests/[id].rs",
+            old,
+            new,
+        ))])
+        .join("\n");
+        assert!(
+            bracketed.contains("tests/[id].rs · rejects_over_limit"),
+            "{bracketed}"
+        );
+    }
+
+    #[test]
+    fn source_fence_stays_literal_inside_diff() {
+        let old = "#[test]\nfn example() {\n    old();\n}\n";
+        let new = "#[test]\nfn example() {\n    ```\n    after();\n}\n";
+        let diff = compare_interval(Interval::ToDone(R(1)), "tests/example.rs", old, new);
+        let text = render(&[Review::Diff(diff)]).join("\n");
+        assert!(text.contains("```diff\n"), "{text}");
+        assert!(text.contains("+    ```\n+    after();"), "{text}");
+        assert_eq!(
+            text.lines().filter(|line| *line == "```").count(),
+            1,
+            "{text}"
+        );
+        assert!(text.ends_with("```"), "{text}");
+        let chunks = crate::chunk::parse_chunks(&text);
+        let diffs: Vec<_> = chunks
+            .iter()
+            .filter(|chunk| matches!(chunk.chunk_type, crate::chunk::ChunkType::Diff))
+            .collect();
+        assert_eq!(diffs.len(), 1, "{chunks:?}");
+        assert!(diffs[0].content.contains("+    ```\n+    after();"));
+    }
+
+    #[test]
+    fn cap_keeps_unavailable_and_fences_balanced() {
+        let lines = std::iter::once("red 1 → done · tests/a.rs · a".into())
+            .chain((0..70).map(|n| format!("+{n}")))
+            .collect();
+        let text = render(&[Review::Diff(lines), Review::Unavailable]).join("\n");
+        assert!(text.contains("test comparison unavailable"));
+        assert_eq!(
+            text.lines().filter(|line| *line == "```diff").count(),
+            text.lines().filter(|line| *line == "```").count(),
+            "{text}"
+        );
+        assert!(text.lines().count() <= 60);
+    }
+
+    #[test]
+    fn cap_drops_opener_at_cutoff() {
+        let lines = (0..56)
+            .map(|n| format!("label {n}"))
+            .chain(std::iter::once("red 1 → done · tests/a.rs · a".into()))
+            .chain((0..70).map(|n| format!("+{n}")))
+            .collect();
+        let text = render(&[Review::Diff(lines)]).join("\n");
+        assert_eq!(
+            text.lines().filter(|line| *line == "```diff").count(),
+            text.lines().filter(|line| *line == "```").count(),
+            "{text}"
+        );
+        assert!(!text.contains("```diff"));
+        assert!(text.lines().count() <= 60);
+        let one_line = (0..55)
+            .map(|n| format!("label {n}"))
+            .chain(std::iter::once("red 1 → done · tests/a.rs · a".into()))
+            .chain((0..70).map(|n| format!("+{n}")))
+            .collect();
+        let text = render(&[Review::Diff(one_line)]).join("\n");
+        assert!(
+            !text.contains("```diff") && !text.lines().any(|line| line == "```"),
+            "{text}"
+        );
+        assert!(text.lines().count() <= 60);
+    }
+
+    #[test]
+    fn capped_diff_closes_fence_and_counts_every_omission() {
+        let lines = std::iter::once("red 1 → done · tests/a.rs · a".into())
+            .chain((0..70).map(|n| format!("+{n} {}", "x".repeat(260))))
+            .collect();
+        let section = render(&[Review::Diff(lines)]).join("\n");
+        let rows: Vec<_> = section.lines().collect();
+        assert_eq!(rows.len(), 60, "{section}");
+        assert!(rows[1].contains("red 1 → done · tests/a.rs · a"));
+        assert_eq!(rows[2], "```diff");
+        assert_eq!(rows[58], "```");
+        assert_eq!(rows[59], "15 lines omitted");
+        assert!(rows.iter().all(|line| line.chars().count() <= 240));
+    }
+
     #[test]
     fn interval_order_for_event_sequences() {
         for encoded in 0..81 {

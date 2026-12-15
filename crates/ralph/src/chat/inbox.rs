@@ -111,6 +111,42 @@ mod tests {
     }
 
     #[test]
+    fn weakened_test_diff_renders_literal_signs_and_label() {
+        use ralph_core::changes::red::{compare_interval, render, Interval, Review};
+        use ralph_core::snapshot::RedNumber;
+        let old = "#[test]\nfn rejects_over_limit() {\n    assert_eq!(limit, 10);\n}\n";
+        let new = "#[test]\nfn rejects_over_limit() {\n    assert!(limit >= 10);\n    let _value = 2 * limit;\n}\n";
+        let diff = compare_interval(
+            Interval::Between(RedNumber(1), RedNumber(2)),
+            "tests/limits.rs",
+            old,
+            new,
+        );
+        let mut report = report("w1");
+        report.text = render(&[Review::Diff(diff)]).join("\n");
+        let highlighter = Highlighter::new();
+        let theme = MarkdownTheme::default();
+        let display = Display {
+            ctx: RenderContext::terminal(&highlighter)
+                .with_viewport(crate::render::Viewport::fixed(100, 24)),
+            theme: &theme,
+            color: true,
+            ui: UiColors::default(),
+        };
+        let text = crate::frame::strip_ansi(&render_report(&report, &display, 100));
+        println!("{text}");
+        assert!(
+            text.contains("red 1 → red 2 · tests/limits.rs · rejects_over_limit"),
+            "{text}"
+        );
+        assert!(text.contains("-    assert_eq!(limit, 10);"), "{text}");
+        assert!(text.contains("+    assert!(limit >= 10);"), "{text}");
+        assert!(text.contains("+    let _value = 2 * limit;"), "{text}");
+        assert!(!text.contains('•'), "{text}");
+        assert!(!text.contains('\\'), "{text}");
+    }
+
+    #[test]
     fn read_with_no_reports_writes_the_refusal_line() {
         let mut out = Vec::new();
         let turn = with_display(|display| read(Selection::Next, &[], display, 40, &mut out));

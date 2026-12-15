@@ -351,6 +351,60 @@ mod red_tests {
             .contains("Tests — no red run known"));
         Ok(())
     }
+    fn mixed_binary_review() -> io::Result<String> {
+        let (_dir, site) = setup()?;
+        let tests = site.worktree.join("tests");
+        fs::create_dir(&tests)?;
+        let binary = tests.join("a.bin");
+        let rust = tests.join("limits.rs");
+        fs::write(&binary, b"old\0")?;
+        fs::write(
+            &rust,
+            "#[test]\nfn rejects_over_limit() {\n    assert_eq!(limit, 10);\n}\n",
+        )?;
+        let changes = open(&site)?;
+        changes.snapshot_red()?;
+        fs::write(&binary, b"new\0")?;
+        fs::write(
+            &rust,
+            "#[test]\nfn rejects_over_limit() {\n    assert!(limit >= 10);\n}\n",
+        )?;
+        changes.snapshot_red()?;
+        Ok(changes.attach_to("done", ReportStatus::Done))
+    }
+
+    #[test]
+    fn binary_failure_keeps_other_file_diff() -> io::Result<()> {
+        let text = mixed_binary_review()?;
+        assert!(text.contains("-    assert_eq!(limit, 10);"), "{text}");
+        assert!(text.contains("+    assert!(limit >= 10);"), "{text}");
+        assert!(
+            text.contains("red 1 → red 2 · tests/a.bin — test comparison unavailable"),
+            "{text}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn binary_failure_names_interval_and_path() -> io::Result<()> {
+        let text = mixed_binary_review()?;
+        assert!(
+            text.contains("red 1 → red 2 · tests/a.bin — test comparison unavailable"),
+            "{text}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn binary_test_without_red_has_unknown_history() -> io::Result<()> {
+        let (_dir, site) = setup()?;
+        fs::create_dir(site.worktree.join("tests"))?;
+        fs::write(site.worktree.join("tests/data.bin"), b"binary\0")?;
+        let text = open(&site)?.attach_to("done", ReportStatus::Done);
+        assert!(text.contains("Tests — no red run known"), "{text}");
+        Ok(())
+    }
+
     #[test]
     fn middle_edit_survives() -> io::Result<()> {
         let (_dir, site) = setup()?;

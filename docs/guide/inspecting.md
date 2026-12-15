@@ -52,7 +52,10 @@ outside a git repo takes no snapshots. A snapshot failure warns and never stops 
   snapshots from worker-declared assertion failures, and caps the section at 60 lines.
   `no red run known` marks test changes without a known prior failure. `test comparison
   unavailable` means the comparison failed or snapshots were unavailable. Neither blocks
-  the report or a merge. Edits made and undone between signals can be missed.
+  the report or a merge. Signed test edits appear in diff blocks. An unreadable test
+  file is named as unavailable while other files can still be compared. Without a red,
+  an unreadable changed test file counts as a test change. Edits made and undone between
+  signals can be missed.
 - To take back the space, delete `<store>/snapshots/<repo>.git`. That drops the history of
   the chat and of every worker on that store.
 
