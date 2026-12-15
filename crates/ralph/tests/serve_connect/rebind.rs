@@ -312,3 +312,66 @@ fn a_hold_that_ended_while_disconnected_is_said_and_not_started_again() {
     let screen = fixture.screen(&pty.output);
     assert!(!screen.contains("reply lost"), "{screen}");
 }
+
+#[test]
+fn closing_the_terminal_in_a_hold_frees_the_session_at_once() {
+    for name in ["-HUP", "-TERM"] {
+        let fixture = Fixture::start();
+        let (mut child, pty) = fixture.attach();
+        fixture.enter(&pty, "/hold w1", "holding for w1");
+        signal(&child, name);
+        child.0.wait().expect("wait");
+        let none = shows("No report 9. /inbox list shows the queue.");
+        fixture.wait_for("the end of the hold", |f| {
+            (f.frame(inbox("/inbox 9")) == none).then_some(())
+        });
+        assert_eq!(fixture.turns().len(), 0);
+    }
+}
+
+#[test]
+fn closing_the_terminal_after_the_report_turn_started_leaves_it_running() {
+    for name in ["-HUP", "-TERM"] {
+        let fixture = Fixture::start();
+        let (mut child, pty) = fixture.attach();
+        fixture.enter(&pty, "/hold w1", "holding for w1");
+        fixture.report(&fixture.store(), "w1", "FIRST-REPORT HOLDTURN");
+        fixture.turns_hold("FIRST-REPORT");
+        signal(&child, name);
+        child.0.wait().expect("wait");
+        assert_eq!(fixture.frame(inbox("/inbox 9"))["message"], "main is busy");
+        fixture.release();
+        fixture.wait_for("the end of the turn", |f| {
+            (f.queue() == [false, false]).then_some(())
+        });
+    }
+}
+
+#[test]
+fn a_hold_end_during_the_report_turn_does_not_stop_it() {
+    let fixture = Fixture::start();
+    let mut raw = fixture.raw();
+    raw.hold(40);
+    fixture.report(&fixture.store(), "w1", "FIRST-REPORT HOLDTURN");
+    fixture.turns_hold("FIRST-REPORT");
+    let end = json!({"type": "hold_end"});
+    raw.ask(41, &end);
+    fixture.release();
+    assert_eq!(kind(&raw.last(&ENDS)), "turn_done");
+    raw.hold(42);
+    assert_eq!(kind(&raw.reply(43, &end)), "screen");
+}
+
+#[test]
+fn a_rebound_sender_gets_the_held_ask() {
+    let fixture = Fixture::start();
+    let mut raw = fixture.raw();
+    let send = json!({"type": "send", "thread": null, "text": "ASKTURN"});
+    raw.ask(40, &send);
+    let asked = raw.last(&["chat_ask"]);
+    drop(raw);
+    let mut back = fixture.raw();
+    back.ask(41, &rebind(40, 0));
+    let held = back.last(&[&["chat_ask"], &ENDS[..]].concat());
+    assert_eq!(held["body"], asked["body"]);
+}

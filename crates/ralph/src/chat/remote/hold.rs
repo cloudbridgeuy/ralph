@@ -7,7 +7,9 @@ use crate::chat::send_it::prefill_commands;
 use ralph_core::chat_hold_progress::HoldProgress;
 use reedline::Reedline;
 use std::error::Error;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const HOLD_END_WAIT: Duration = Duration::from_secs(1);
 
 pub(super) fn converse(
     remote: &RemoteSession,
@@ -44,6 +46,25 @@ pub(super) fn fill_prompt(editor: &mut Reedline, line: Option<&str>) {
 }
 
 impl RemoteSession {
+    fn end_hold(&self, wait: Duration) {
+        let deadline = Instant::now() + wait;
+        if self.write(&ClientMsg::HoldEnd).is_err() {
+            return;
+        }
+        while let Ok(Some(msg)) = self.read_frame_with(None, || Instant::now() >= deadline) {
+            if matches!(
+                on_frame(msg),
+                Step::Screen(_)
+                    | Step::Render(_)
+                    | Step::Report(_)
+                    | Step::Failed(_)
+                    | Step::Finished
+            ) {
+                return;
+            }
+        }
+    }
+
     pub(super) fn obey(&self, next: Step) {
         match next {
             Step::Prefill(line) => {
@@ -109,6 +130,9 @@ impl RemoteSession {
                 },
             )?
             else {
+                if holding {
+                    self.end_hold(HOLD_END_WAIT);
+                }
                 return Ok(None);
             };
             if let ServerMsg::HoldProgress { workers } = msg {
@@ -228,5 +252,56 @@ impl Progress {
 impl Drop for Progress {
     fn drop(&mut self) {
         self.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::pair_session;
+    use super::*;
+    use ralph_server::chat::serve_proto::decode_frame;
+    use std::io::Read;
+
+    fn end_after(replies: &[ServerMsg], wait: Duration) -> (Vec<ClientMsg>, Duration) {
+        let (session, mut server) = pair_session(Duration::from_millis(10));
+        for msg in replies {
+            server.write_all(encode_frame(1, msg).as_bytes()).unwrap();
+        }
+        let began = Instant::now();
+        session.end_hold(wait);
+        let took = began.elapsed();
+        drop(session);
+        let mut sent = String::new();
+        server.read_to_string(&mut sent).unwrap();
+        let sent = sent.lines();
+        let sent = sent.map(|line| decode_frame::<ClientMsg>(line).unwrap().body);
+        (sent.collect(), took)
+    }
+
+    #[test]
+    fn a_closing_client_ends_its_hold_and_waits_for_the_answer() {
+        let progress = ServerMsg::HoldProgress {
+            workers: Vec::new(),
+        };
+        for answer in [
+            ServerMsg::Turn {
+                event: TurnEvent::Idle,
+            },
+            ServerMsg::Error {
+                message: "gone".into(),
+            },
+        ] {
+            let (sent, took) = end_after(&[progress.clone(), answer], Duration::from_secs(60));
+            assert_eq!(sent, [ClientMsg::HoldEnd]);
+            assert!(took < Duration::from_secs(30));
+        }
+    }
+
+    #[test]
+    fn a_closing_client_does_not_wait_for_a_silent_server() {
+        let wait = Duration::from_millis(50);
+        let (sent, took) = end_after(&[], wait);
+        assert_eq!(sent, [ClientMsg::HoldEnd]);
+        assert!(took >= wait);
     }
 }

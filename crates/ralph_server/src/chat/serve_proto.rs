@@ -194,6 +194,7 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         hold_id: HoldId,
     },
+    HoldEnd,
     Store {
         thread: Option<ThreadRef>,
     },

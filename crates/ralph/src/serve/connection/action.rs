@@ -229,6 +229,6 @@ pub(super) fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Actio
         Ok(ClientMsg::Ping { token }) => Action::Ping(token),
         Ok(ClientMsg::Replay { serve_id, after }) => Action::Replay { serve_id, after },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
-        Ok(ClientMsg::Reply { .. }) => Action::Ignore,
+        Ok(ClientMsg::Reply { .. } | ClientMsg::HoldEnd) => Action::Ignore,
     }
 }
