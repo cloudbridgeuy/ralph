@@ -1,5 +1,7 @@
 use super::*;
-use ralph_core::changes::red::{compare, test_path, Review};
+use ralph_core::changes::red::{
+    compare, compare_added, compare_interval, intervals, test_path, Interval, Review,
+};
 
 impl WorkerChanges {
     fn side_output(&self, args: &[&str]) -> io::Result<Vec<u8>> {
@@ -31,7 +33,12 @@ impl WorkerChanges {
         Err(io::Error::other("invalid test blob"))
     }
 
-    fn compare_range(&self, from: &str, to: &str, label: &str) -> io::Result<Vec<String>> {
+    fn compare_range(
+        &self,
+        from: &str,
+        to: &str,
+        interval: Option<Interval>,
+    ) -> io::Result<Vec<String>> {
         let raw = self.side_output(&[
             "diff",
             "--raw",
@@ -73,11 +80,16 @@ impl WorkerChanges {
             }
             let old = self.blob(fields[0], fields[2], fields[4] == "A")?;
             let new = self.blob(fields[1], fields[3], fields[4] == "D")?;
-            let lines = compare(path, &old, &new);
-            if !lines.is_empty() {
-                findings.push(format!("{label} · {path}"));
-                findings.extend(lines);
-            }
+            findings.extend(interval.map_or_else(
+                || compare(path, &old, &new),
+                |step| {
+                    if fields[4] == "A" {
+                        compare_added(step, path, &new)
+                    } else {
+                        compare_interval(step, path, &old, &new)
+                    }
+                },
+            ));
         }
         Ok(findings)
     }
@@ -90,7 +102,7 @@ impl WorkerChanges {
     fn review_intervals(&self, tree: &str) -> io::Result<Vec<Review>> {
         let reds = self.reds()?;
         if reds.is_empty() {
-            let lines = self.compare_range(&self.merge_base()?, tree, "")?;
+            let lines = self.compare_range(&self.merge_base()?, tree, None)?;
             return Ok(vec![if lines.is_empty() {
                 Review::Unchanged
             } else {
@@ -99,13 +111,13 @@ impl WorkerChanges {
         }
         let mut findings = Vec::new();
         let mut unavailable = false;
-        for (index, red) in reds.iter().enumerate() {
-            let from = red_ref(&self.id, *red);
-            let next = reds.get(index + 1).map(|n| red_ref(&self.id, *n));
-            let label = reds.get(index + 1).map_or_else(
-                || format!("red {} → done", red.0),
-                |n| format!("red {} → red {}", red.0, n.0),
-            );
+        for interval in intervals(&reds) {
+            let (red, next_red) = match interval {
+                Interval::Between(red, next) => (red, Some(next)),
+                Interval::ToDone(red) => (red, None),
+            };
+            let from = red_ref(&self.id, red);
+            let next = next_red.map(|n| red_ref(&self.id, n));
             let base = next
                 .as_deref()
                 .and_then(|r| self.snapshotter.snapshot_base(r))
@@ -121,7 +133,11 @@ impl WorkerChanges {
                 to: Some(next.unwrap_or_else(|| tree.to_string())),
             };
             let (range, note) = self.snapshotter.adjust_range(&range, base);
-            match self.compare_range(&range.from, range.to.as_deref().unwrap_or(tree), &label) {
+            match self.compare_range(
+                &range.from,
+                range.to.as_deref().unwrap_or(tree),
+                Some(interval),
+            ) {
                 Ok(lines) if !lines.is_empty() => {
                     findings.extend(lines);
                     if let Some(note) = note {
@@ -132,11 +148,15 @@ impl WorkerChanges {
                 Err(_) => unavailable = true,
             }
         }
-        let mut reviews = vec![if findings.is_empty() {
-            Review::Unchanged
+        let mut reviews = if findings.is_empty() {
+            if unavailable {
+                Vec::new()
+            } else {
+                vec![Review::Unchanged]
+            }
         } else {
-            Review::Diff(findings)
-        }];
+            vec![Review::Diff(findings)]
+        };
         if unavailable {
             reviews.push(Review::Unavailable);
         }
