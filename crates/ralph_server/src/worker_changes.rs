@@ -1,6 +1,7 @@
 use crate::snapshot::{base_of, run_diff, stdout_of, Snapshotter};
 use crate::tool_path::tool_command;
 use crate::warn::warn_if_err;
+use ralph_core::changes::red::{render, Review};
 use ralph_core::changes::{
     append_changes, diff_args, render_changes, spawn_request, turn_request, SnapshotRange,
 };
@@ -9,9 +10,12 @@ use ralph_core::snapshot::{
     worker_owner, worker_ref, worker_ref_prefix, worker_refs, worker_refs_to_prune, RedNumber,
     WorkerSite, KEEP_TURNS,
 };
+use ralph_core::worker::ReportStatus;
 use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
+
+mod red;
 
 pub struct WorkerChanges {
     snapshotter: Snapshotter,
@@ -91,14 +95,18 @@ impl WorkerChanges {
         self.snapshotter.remove_index()
     }
 
-    fn since_spawn(&self, tree: &str) -> io::Result<String> {
-        let merge_base = stdout_of(
+    fn merge_base(&self) -> io::Result<String> {
+        stdout_of(
             tool_command("git")
                 .arg("-C")
                 .arg(&self.worktree)
                 .args(["merge-base", "HEAD", &base_of(&self.worktree)])
                 .stdin(Stdio::null()),
-        )?;
+        )
+    }
+
+    fn since_spawn(&self, tree: &str) -> io::Result<String> {
+        let merge_base = self.merge_base()?;
         let request = spawn_request(&self.id);
         let range = SnapshotRange {
             from: merge_base,
@@ -132,14 +140,22 @@ impl WorkerChanges {
         )
     }
 
-    pub fn attach_to(&self, text: &str) -> String {
-        let blocks: Vec<String> = self
-            .snapshotter
-            .write_tree()
-            .into_iter()
-            .flat_map(|tree| [self.since_spawn(&tree), self.since_last_turn(tree)])
-            .filter_map(Result::ok)
-            .collect();
+    pub fn attach_to(&self, text: &str, status: ReportStatus) -> String {
+        let mut blocks = Vec::new();
+        match self.snapshotter.write_tree() {
+            Ok(tree) => {
+                if status == ReportStatus::Done {
+                    blocks.extend(render(&self.review(&tree)));
+                }
+                blocks.extend(
+                    [self.since_spawn(&tree), self.since_last_turn(tree)]
+                        .into_iter()
+                        .filter_map(Result::ok),
+                );
+            }
+            Err(_) if status == ReportStatus::Done => blocks.extend(render(&[Review::Unavailable])),
+            Err(_) => {}
+        }
         append_changes(text, &blocks)
     }
 }
@@ -155,7 +171,21 @@ mod red_tests {
         let repo = dir.path().join("repo");
         fs::create_dir(&repo)?;
         assert!(Command::new("git")
-            .args(["init", "-q"])
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(&repo)
+            .status()?
+            .success());
+        assert!(Command::new("git")
+            .args([
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@test",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "base"
+            ])
             .current_dir(&repo)
             .status()?
             .success());
@@ -260,6 +290,38 @@ mod red_tests {
             worker_refs_to_prune("A", &after, KEEP_TURNS)
         );
         assert_eq!(worker_refs_to_prune("A", &after, KEEP_TURNS).len(), 5);
+        Ok(())
+    }
+    #[test]
+    fn no_red_only_for_tests() -> io::Result<()> {
+        let (_dir, site) = setup()?;
+        let changes = open(&site)?;
+        fs::write(
+            site.worktree.join("code.rs"),
+            "#[cfg(test)]\nmod tests {\n}\nfn production() {}\n",
+        )?;
+        assert!(!changes
+            .attach_to("done", ReportStatus::Done)
+            .contains("no red run known"));
+        fs::write(site.worktree.join("tests.rs"), "#[test] fn t() {}\n")?;
+        assert!(changes
+            .attach_to("done", ReportStatus::Done)
+            .contains("Tests — no red run known"));
+        Ok(())
+    }
+    #[test]
+    fn middle_edit_survives() -> io::Result<()> {
+        let (_dir, site) = setup()?;
+        let changes = open(&site)?;
+        let path = site.worktree.join("tests.rs");
+        fs::write(&path, "assert_eq!(limit, 10);\n")?;
+        changes.snapshot_red()?;
+        fs::write(&path, "assert!(limit >= 10);\n")?;
+        changes.snapshot_red()?;
+        let report = changes.attach_to("done", ReportStatus::Done);
+        assert!(report.contains("red 1 → red 2"), "{report}");
+        assert!(report.contains("-assert_eq!(limit, 10);"), "{report}");
+        assert!(report.contains("+assert!(limit >= 10);"), "{report}");
         Ok(())
     }
 }

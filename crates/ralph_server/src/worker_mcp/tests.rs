@@ -73,7 +73,7 @@ fn report_lands_in_inbox_and_drains_once() {
     let reports = inbox.drain(Selection::All).unwrap();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].from.to_string(), "GUZ-1");
-    assert_eq!(reports[0].text, "hello");
+    assert_eq!(reports[0].text, "hello\n\ntest comparison unavailable");
     assert!(inbox.peek().unwrap().is_empty());
 }
 
@@ -107,7 +107,7 @@ fn a_second_report_in_the_same_turn_is_refused_and_posts_nothing() {
         .contains("Already reported this turn"));
     let reports = inbox.drain(Selection::All).unwrap();
     assert_eq!(reports.len(), 1);
-    assert_eq!(reports[0].text, "first");
+    assert_eq!(reports[0].text, "first\n\ntest comparison unavailable");
 }
 
 #[test]
@@ -426,5 +426,54 @@ fn repeated_red_signals_save_distinct_refs_after_dropped_reply() -> io::Result<(
             ralph_core::snapshot::RedNumber(2)
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn failed_diff_still_posts() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    let mut out = Vec::new();
+    let call = report_call(1, "done");
+    run_stdio_server("A", &inbox, None, call.as_bytes(), &mut out)?;
+    let reply: Value = serde_json::from_slice(&out)?;
+    assert_eq!(reply["result"]["isError"], false);
+    assert_eq!(inbox.peek()?[0].text, "done\n\ntest comparison unavailable");
+    Ok(())
+}
+
+#[test]
+fn binary_diff_still_posts() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("repo");
+    fs::create_dir(&repo)?;
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .current_dir(&repo)
+        .status()?
+        .success());
+    let site = ralph_core::snapshot::WorkerSite {
+        store: dir.path().join("store"),
+        id: "A".into(),
+        worktree: repo.clone(),
+    };
+    let changes = WorkerChanges::open(&site).ok_or_else(|| io::Error::other("open failed"))?;
+    fs::write(repo.join("tests.rs"), b"old\0")?;
+    changes.snapshot_red()?;
+    fs::write(repo.join("tests.rs"), b"new\0")?;
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    let mut out = Vec::new();
+    run_stdio_server(
+        "A",
+        &inbox,
+        Some(&changes),
+        report_call(1, "done").as_bytes(),
+        &mut out,
+    )?;
+    let reply: Value = serde_json::from_slice(&out)?;
+    assert_eq!(reply["result"]["isError"], false);
+    assert!(inbox.peek()?[0]
+        .text
+        .contains("test comparison unavailable"));
     Ok(())
 }

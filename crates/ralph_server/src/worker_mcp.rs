@@ -1,3 +1,4 @@
+use ralph_core::changes::red::{render, Review};
 use ralph_core::inbox::{
     decode_message, drop_log_line, Arrival, ArrivalName, DecodeError, Entry, Ledger, Pick,
     Selection,
@@ -471,7 +472,16 @@ pub fn run_stdio_server(
                     &worker_id,
                     chrono::Utc::now(),
                     status,
-                    changes.map_or(text.clone(), |changes| changes.attach_to(&text)),
+                    changes.map_or_else(
+                        || {
+                            if status == ReportStatus::Done {
+                                format!("{text}\n\n{}", render(&[Review::Unavailable]).join("\n"))
+                            } else {
+                                text.clone()
+                            }
+                        },
+                        |changes| changes.attach_to(&text, status),
+                    ),
                 );
                 match inbox.post(&report, seq) {
                     Ok(()) => {
