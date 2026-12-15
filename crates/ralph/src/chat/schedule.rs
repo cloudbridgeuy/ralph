@@ -38,15 +38,19 @@ pub(super) struct Keyboard<'a> {
     pub editor: &'a [String],
 }
 
+fn plain_answer(prompt: &str) -> Option<String> {
+    let mut out = io::stdout();
+    say_raw(&mut out, prompt);
+    let line = read_answer(|| {});
+    if line.is_none() {
+        say_raw(&mut out, "\n");
+    }
+    line
+}
+
 impl Ask for Keyboard<'_> {
     fn answer(&mut self, prompt: &str) -> Option<String> {
-        let mut out = io::stdout();
-        say_raw(&mut out, prompt);
-        let line = read_answer(|| {});
-        if line.is_none() {
-            say_raw(&mut out, "\n");
-        }
-        line
+        answer_below_notices(prompt)
     }
 
     fn edit(&mut self, path: &Path) -> io::Result<()> {
@@ -57,8 +61,9 @@ impl Ask for Keyboard<'_> {
 pub(super) fn answer_below_notices(question: &str) -> Option<String> {
     let mut out = io::stdout();
     if !out.is_terminal() {
-        return Keyboard { editor: &[] }.answer(question);
+        return plain_answer(question);
     }
+    let last_row = question.rsplit('\n').next().unwrap_or(question);
     let (sink, notices) = sync_channel::<String>(NOTICE_ROWS);
     print_above_prompt(Some(sink));
     say_raw(&mut out, question);
@@ -67,7 +72,7 @@ pub(super) fn answer_below_notices(question: &str) -> Option<String> {
         if !rows.is_empty() {
             say_raw(
                 &mut io::stdout(),
-                &format!("{CR}{CLEAR_EOL}{rows}{question}"),
+                &format!("{CR}{CLEAR_EOL}{rows}{last_row}"),
             );
         }
     });

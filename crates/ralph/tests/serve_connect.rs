@@ -941,6 +941,8 @@ mod early;
 mod editing;
 #[path = "serve_connect/hold.rs"]
 mod hold;
+#[path = "serve_connect/kept_questions.rs"]
+mod kept_questions;
 #[path = "serve_connect/one_key.rs"]
 mod one_key;
 #[path = "serve_connect/thinking.rs"]
