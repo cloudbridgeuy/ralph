@@ -20,7 +20,7 @@ fn sample() -> tempfile::TempDir {
     Fixture::prepare(root, CONFIG);
     fs::write(
         root.join("calls.log"),
-        "--verbose --input-format stream-json --output-format stream-json -p\n",
+        "--verbose --input-format stream-json --output-format stream-json -p --include-partial-messages\n",
     )
     .expect("call");
     audit(root).expect("valid sample");
@@ -140,7 +140,7 @@ fn audit(root: &Path) -> io::Result<String> {
     let mut chat = calls.lines().filter(|line| *line != "--version");
     let expected = chat.next().is_some_and(|line| {
         line.starts_with("--verbose ")
-            && line.ends_with("--input-format stream-json --output-format stream-json -p")
+            && line.ends_with("--input-format stream-json --output-format stream-json -p --include-partial-messages")
     });
     if !expected || chat.next().is_some() {
         return Err(Error::other(format!("unexpected stub calls: {calls}")));
