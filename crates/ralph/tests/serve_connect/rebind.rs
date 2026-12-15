@@ -76,6 +76,102 @@ fn a_next_step_is_kept_for_a_sender_that_left() {
     assert!(kinds.ends_with(&["prefill", "turn_done"]), "{kinds:?}");
 }
 
+fn resume(hold_id: &Value) -> Value {
+    json!({"type": "hold_resume", "thread": null, "hold_id": hold_id})
+}
+
+impl Raw {
+    fn hold(&mut self, id: u64) -> Value {
+        let hold = json!({"type": "hold", "thread": null, "line": "/hold w1"});
+        self.ask(id, &hold);
+        self.last(&["holding"])["body"]["hold_id"].clone()
+    }
+
+    fn last(&mut self, wanted: &[&str]) -> Value {
+        self.until(wanted).pop().expect("frame")
+    }
+
+    fn reply(&mut self, id: u64, body: &Value) -> Value {
+        self.ask(id, body);
+        self.last(&[&["holding"], &ENDS[..]].concat())
+    }
+}
+
+#[test]
+fn a_dropped_hold_is_kept_for_a_client_that_comes_back() {
+    let fixture = Fixture::start();
+    let hold_id = fixture.raw().hold(40);
+    let mut back = fixture.raw();
+    let reply = back.reply(40, &resume(&hold_id));
+    assert_eq!(
+        reply["body"],
+        json!({"type": "holding", "hold_id": hold_id})
+    );
+    fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
+    let frames = back.until(&ENDS);
+    assert_eq!(kinds(&frames).last(), Some(&"turn_done"));
+    assert!(frames
+        .iter()
+        .all(|frame| frame["id"] == 40 || frame["id"] == 0));
+    assert_eq!(fixture.turns(), [[true, false]]);
+    let mut late = fixture.raw();
+    late.ask(42, &rebind(40, 0));
+    assert_eq!(kind(&late.until(&ENDS)[0]), "watching");
+}
+
+#[test]
+fn the_last_resume_takes_a_hold_from_a_live_connection() {
+    let fixture = Fixture::start();
+    let mut old = fixture.raw();
+    let hold_id = old.hold(40);
+    let mut back = fixture.raw();
+    assert_eq!(kind(&back.reply(40, &resume(&hold_id))), "holding");
+    let moved = old.last(&ENDS);
+    assert_eq!(
+        moved["body"]["message"],
+        "the hold moved to another connection"
+    );
+    let busy = fixture.frame(inbox("/inbox 9"));
+    assert_eq!(busy["message"], "main is busy");
+}
+
+#[test]
+fn an_unknown_hold_is_refused_and_the_connection_stays() {
+    let fixture = Fixture::start();
+    let mut raw = fixture.raw();
+    assert_eq!(kind(&raw.reply(40, &resume(&json!(7)))), "error");
+    raw.hold(41);
+}
+
+#[test]
+fn a_cancel_ends_a_parked_hold() {
+    let fixture = Fixture::start();
+    let hold_id = fixture.raw().hold(40);
+    let mut back = fixture.raw();
+    assert_eq!(kind(&back.reply(40, &resume(&hold_id))), "holding");
+    drop(back);
+    let cancelled = fixture.frame(json!({"type": "cancel", "thread": null}));
+    assert_eq!(cancelled["type"], "done");
+    fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
+    let none = shows("No report 9. /inbox list shows the queue.");
+    fixture.wait_for("the end of the hold", |f| {
+        (f.frame(inbox("/inbox 9")) == none).then_some(())
+    });
+    assert_eq!(fixture.queue(), [true, false]);
+    assert_eq!(fixture.turns().len(), 0);
+}
+
+#[test]
+fn a_stop_ends_a_parked_hold() {
+    let mut fixture = Fixture::start();
+    let hold_id = fixture.raw().hold(40);
+    let mut back = fixture.raw();
+    assert_eq!(kind(&back.reply(40, &resume(&hold_id))), "holding");
+    drop(back);
+    fixture.serve.stop();
+    assert!(fixture.serve.0.wait().expect("serve").success());
+}
+
 #[test]
 fn the_notice_of_a_hold_has_no_request_id() {
     let fixture = Fixture::start();

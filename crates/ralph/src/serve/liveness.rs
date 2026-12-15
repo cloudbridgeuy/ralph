@@ -308,7 +308,7 @@ mod tests {
         let cancel = encode_frame(5, &ClientMsg::Cancel { thread: None });
         client.write_all(cancel.as_bytes()).unwrap();
         assert_eq!(probe.check(&mut wire), Contact::Ended);
-        drop(client);
+        client.shutdown(std::net::Shutdown::Both).unwrap();
         assert_eq!(probe.check(&mut wire), Contact::Gone);
     }
 
