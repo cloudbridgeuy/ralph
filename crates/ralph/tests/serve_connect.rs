@@ -945,6 +945,8 @@ mod hold;
 mod kept_questions;
 #[path = "serve_connect/one_key.rs"]
 mod one_key;
+#[path = "serve_connect/partial.rs"]
+mod partial;
 #[path = "serve_connect/thinking.rs"]
 mod thinking;
 #[path = "serve_connect/thread_ls.rs"]
