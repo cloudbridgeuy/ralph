@@ -60,6 +60,16 @@ On a terminal, code fences, diff fences, `Edit` and `NotebookEdit` result diffs,
 | `Stderr(String)` | a shown pump reads a child stderr line | writes it to stderr through the gate |
 | `Rule`, `Warning(String)` | Turn draws a rule or warns | writes the themed rule at the chat width, or a warning line on stderr |
 
+### Partial Messages
+
+The Claude chat slot always passes `--include-partial-messages`; `ralph ask` passes it only when stdout is a terminal (`with_partial_messages` in `crates/ralph_server/src/invoke.rs`). Workers and the nap, tag and memory commands do not.
+
+- The first main-agent `stream_event` line turns on partial mode in `StreamCollector` (`crates/core/src/stream/blocks/collector/partial.rs`). From then on, reply text on screen comes from the deltas, cut by `BlockCutter` at block ends. A long list or paragraph stays whole.
+- The stored output still comes only from `assistant` lines, so it is the same with and without deltas. An `assistant` line confirms the text: only pieces not yet on screen print.
+- A dropped connection starts the reply again under a new message id. Equal pieces do not print again. At the first different piece, or when the reply is shorter, the collector yields `LiveOutput::Restarted`, `Pump` sends a `Warning`, and the new reply prints from its start.
+- At the end of a run, held text prints. Text on screen that no `assistant` line confirmed goes into the stored output only when the exit code is not 0, and `retry_on_outage` then reads it for outage words.
+- Known limit: two lone backticks in separate paragraphs no longer hide a link between them.
+
 A silent pump (pings, the memory curator) emits nothing. The spinner thread still writes stdout directly, past the gate. Pump keeps the `OutputGate` only for the hold-panel pause and settle handshake: it emits `Idle`, then settles. `Blocks` carries data; only the sink renders it.
 
 ## Pills and marks

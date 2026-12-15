@@ -285,6 +285,11 @@ pub fn build_command(
     }
 }
 
+pub fn with_partial_messages(mut invocation: Invocation) -> Invocation {
+    invocation.args.push("--include-partial-messages".into());
+    invocation
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,6 +606,17 @@ mod tests {
     }
 
     const SECRET_LIKE_PROMPT: &str = "use KEY=abc123 and it's \"$x\"\nñ";
+
+    #[test]
+    fn nap_tag_and_memory_commands_do_not_ask_for_partial_messages() {
+        for command in [
+            build_nap_command("haiku", None, None),
+            build_tag_command("haiku", "tag", None, None),
+            build_memory_command("haiku", None, None),
+        ] {
+            assert!(!line(command).contains("partial"));
+        }
+    }
 
     #[test]
     fn prompts_stay_off_every_command_line() {
