@@ -19,7 +19,7 @@ use super::turn_end::finish;
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::{label_in, thread_dir, thread_workers, ServeLive};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
-use ralph_core::chat_answer::AnswerTarget;
+use action::{classify, closes_on_error};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
@@ -35,7 +35,7 @@ use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, HistoryOp, MuteOp,
-    PingToken, ServeId, ServerMsg, SessionMeta, StageForm, ThreadRequest,
+    PingToken, ServeId, ServerMsg, SessionMeta, StageForm,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
@@ -732,40 +732,6 @@ pub(super) fn turn_reply(
     }
 }
 
-fn closes_on_error(action: &Action) -> bool {
-    !matches!(
-        action,
-        Action::Send { .. }
-            | Action::Inbox { .. }
-            | Action::Cancel(_)
-            | Action::Status(_)
-            | Action::Bar(_)
-            | Action::Store(_)
-            | Action::Standing
-            | Action::ThreadLive
-            | Action::Stage { .. }
-            | Action::SendIt { .. }
-            | Action::Command { .. }
-            | Action::Thread(..)
-            | Action::Close { .. }
-            | Action::Settle { .. }
-            | Action::Answer(_)
-            | Action::Attach(_)
-            | Action::Watch { .. }
-            | Action::Mute(_)
-            | Action::Recap(_)
-            | Action::Reprint { .. }
-            | Action::History { .. }
-            | Action::Threads
-            | Action::Diff { .. }
-            | Action::View { .. }
-            | Action::ReadImage { .. }
-            | Action::Attachment(_)
-            | Action::Ping(_)
-            | Action::Replay { .. }
-    )
-}
-
 fn timeout_change(was: bool, now: bool) -> Option<Option<Duration>> {
     (!was && now).then_some(None)
 }
@@ -837,94 +803,6 @@ fn resolve_attach(store: &Path, req: SwitchRequest) -> Result<SessionKey, String
     }
 }
 
-fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
-    match frame {
-        Err(message) => Action::Refuse(message),
-        Ok(ClientMsg::Hello { proto }) => Action::Hello(proto),
-        Ok(_) if !greeted => Action::Refuse("unexpected message before hello".to_string()),
-        Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
-        Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
-        Ok(ClientMsg::Status { thread }) => Action::Status(thread),
-        Ok(ClientMsg::Bar { thread }) => Action::Bar(thread),
-        Ok(ClientMsg::Store { thread }) => Action::Store(thread),
-        Ok(ClientMsg::Standing) => Action::Standing,
-        Ok(ClientMsg::ThreadLive) => Action::ThreadLive,
-        Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
-        Ok(ClientMsg::SendIt {
-            thread,
-            command,
-            width,
-        }) => Action::SendIt {
-            thread,
-            command,
-            width,
-        },
-        Ok(ClientMsg::Command {
-            thread,
-            line,
-            width,
-            links,
-        }) => Action::Command {
-            thread,
-            line,
-            width,
-            links,
-        },
-        Ok(ClientMsg::Thread(cmd)) => match cmd.into_request() {
-            ThreadRequest::Op(op, consent) => Action::Thread(op, consent),
-            ThreadRequest::Attach(req) => Action::Attach(req),
-            ThreadRequest::Close(name, auto) => Action::Close { name, auto },
-            ThreadRequest::Settle(name, id, consent) => Action::Settle { name, id, consent },
-        },
-        Ok(ClientMsg::Answer {
-            thread,
-            worker,
-            request,
-            option,
-        }) => match AnswerTarget::parse(&worker) {
-            Ok(target) => Action::Answer(Answer {
-                thread,
-                target,
-                request,
-                option,
-            }),
-            Err(e) => Action::Refuse(e.to_string()),
-        },
-        Ok(ClientMsg::Inbox { thread, line }) => Action::Inbox {
-            thread,
-            line,
-            mode: InboxMode::Read,
-        },
-        Ok(ClientMsg::Hold {
-            thread,
-            line,
-            progress,
-        }) => Action::Inbox {
-            thread,
-            line,
-            mode: if progress {
-                InboxMode::Progress
-            } else {
-                InboxMode::Hold
-            },
-        },
-        Ok(ClientMsg::Watch { thread, request }) => Action::Watch { thread, request },
-        Ok(ClientMsg::Mute { op }) => Action::Mute(op),
-        Ok(ClientMsg::Recap { thread }) => Action::Recap(thread),
-        Ok(ClientMsg::Reprint { thread, nth }) => Action::Reprint { thread, nth },
-        Ok(ClientMsg::History { thread, op }) => Action::History { thread, op },
-        Ok(ClientMsg::Threads) => Action::Threads,
-        Ok(ClientMsg::Diff { thread, target }) => Action::Diff { thread, target },
-        Ok(ClientMsg::View { thread, path }) => Action::View { thread, path },
-        Ok(ClientMsg::ReadImage { thread, path }) => Action::ReadImage { thread, path },
-        Ok(ClientMsg::Attachment(msg)) => Action::Attachment(msg),
-        Ok(ClientMsg::Ping { token }) => Action::Ping(token),
-        Ok(ClientMsg::Replay { serve_id, after }) => Action::Replay { serve_id, after },
-        Ok(ClientMsg::Shutdown) => Action::Shutdown,
-        Ok(ClientMsg::Reply { .. }) => Action::Ignore,
-    }
-}
-
 pub(super) fn permit_open(effects: &[Effect]) -> Result<(), String> {
     match effects.iter().find_map(|effect| match effect {
         Effect::Refuse(message) => Some(message.clone()),
@@ -987,5 +865,6 @@ fn answer(effects: &[Effect]) -> ServerMsg {
     answer_with(effects, None, ServeId::default(), EventSeq::ZERO)
 }
 
+mod action;
 #[cfg(test)]
 mod tests;
