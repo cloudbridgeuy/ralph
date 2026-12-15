@@ -79,6 +79,13 @@ pub(super) fn handle_replay(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Contact {
+    Up,
+    Gone,
+    Ended,
+}
+
 pub(super) struct HoldProbe {
     pending: Vec<u8>,
     last_rx: Instant,
@@ -94,29 +101,32 @@ impl HoldProbe {
         }
     }
 
-    pub(super) fn should_stop(&mut self, wire: &mut Wire<'_>) -> bool {
+    pub(super) fn check(&mut self, wire: &mut Wire<'_>) -> Contact {
         if wire.reader.get_ref().set_nonblocking(true).is_err() {
-            return true;
+            return Contact::Gone;
         }
-        let stop = self.drain(wire);
+        let contact = self.drain(wire);
         warn_if_err(
             wire.reader.get_ref().set_nonblocking(false),
             "Failed to restore hold socket blocking mode",
         );
-        stop || self.last_rx.elapsed() >= self.timeout
+        match contact {
+            Contact::Up if self.last_rx.elapsed() >= self.timeout => Contact::Gone,
+            contact => contact,
+        }
     }
 
-    fn drain(&mut self, wire: &mut Wire<'_>) -> bool {
+    fn drain(&mut self, wire: &mut Wire<'_>) -> Contact {
         loop {
             if self.pending.len() > MAX_FRAME_BYTES {
-                return true;
+                return Contact::Ended;
             }
             let room = (MAX_FRAME_BYTES + 1 - self.pending.len()) as u64;
             match (&mut *wire.reader)
                 .take(room)
                 .read_until(b'\n', &mut self.pending)
             {
-                Ok(0) => return true,
+                Ok(0) => return Contact::Gone,
                 Ok(_) if self.pending.ends_with(b"\n") => {
                     self.last_rx = Instant::now();
                     let line = std::mem::take(&mut self.pending);
@@ -127,15 +137,15 @@ impl HoldProbe {
                         ..
                     }) = decode_frame::<ClientMsg>(text.trim_end())
                     else {
-                        return true;
+                        return Contact::Ended;
                     };
                     if write_frame(wire.writer, id, &ServerMsg::Pong { token }).is_err() {
-                        return true;
+                        return Contact::Gone;
                     }
                 }
                 Ok(_) => self.last_rx = Instant::now(),
-                Err(e) if is_would_block(e.kind()) => return false,
-                Err(_) => return true,
+                Err(e) if is_would_block(e.kind()) => return Contact::Up,
+                Err(_) => return Contact::Gone,
             }
         }
     }
@@ -270,14 +280,36 @@ mod tests {
                 .as_bytes(),
             )
             .unwrap();
-        assert!(!probe.should_stop(&mut wire));
+        assert_eq!(probe.check(&mut wire), Contact::Up);
         let mut line = String::new();
         BufReader::new(&client).read_line(&mut line).unwrap();
         let pong = decode_frame::<ServerMsg>(line.trim_end()).unwrap();
         assert_eq!(pong.id, 99);
         assert!(matches!(pong.body, ServerMsg::Pong { token } if token == PingToken(7)));
         thread::sleep(Duration::from_millis(130));
-        assert!(probe.should_stop(&mut wire));
+        assert_eq!(probe.check(&mut wire), Contact::Gone);
+    }
+
+    #[test]
+    fn hold_probe_tells_a_lost_client_from_one_that_ends_the_hold() {
+        let (server, mut client) = UnixStream::pair().unwrap();
+        let (mut reader, writer) = (
+            BufReader::new(server.try_clone().unwrap()),
+            client_writer(server),
+        );
+        let timeout = Duration::from_secs(15);
+        let mut wire = Wire {
+            id: 5,
+            reader: &mut reader,
+            writer: &writer,
+            timeout,
+        };
+        let mut probe = HoldProbe::new(timeout);
+        let cancel = encode_frame(5, &ClientMsg::Cancel { thread: None });
+        client.write_all(cancel.as_bytes()).unwrap();
+        assert_eq!(probe.check(&mut wire), Contact::Ended);
+        client.shutdown(std::net::Shutdown::Both).unwrap();
+        assert_eq!(probe.check(&mut wire), Contact::Gone);
     }
 
     #[test]

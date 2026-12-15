@@ -1,5 +1,5 @@
-use super::answer::{answer_permission, Answer};
-use super::ask::{ask_proposed, asking, asks_after, Wire};
+use super::answer::answer_permission;
+use super::ask::{ask_proposed, ask_rebound, asking, asks_after, Wire};
 use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
@@ -7,7 +7,7 @@ use super::command::{command, Caller};
 use super::diff::run_diff;
 use super::files::{run_attachment, run_read_image, run_view, UploadState};
 use super::held::{held_asks, held_reach, reply_then, reshow};
-use super::hold::hold;
+use super::hold::{hold, resume};
 use super::inbox::read_inbox;
 use super::liveness::{greet_reply, handle_replay};
 use super::open::{attach, chat_ask, open_thread, OpenSession};
@@ -19,132 +19,40 @@ use super::turn_end::finish;
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::{label_in, thread_dir, thread_workers, ServeLive};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
-use ralph_core::chat_answer::AnswerTarget;
+use action::{classify, closes_on_error, Action, InboxMode};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_switch::SwitchRequest;
-use ralph_core::chat_thread::{config_root, Accepts, AutoMode, ThreadId, ThreadRef};
+use ralph_core::chat_thread::{config_root, Accepts, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::chat_thread_table::ThreadLive;
-use ralph_core::chat_view::ViewPath;
-use ralph_core::diff_command::DiffTarget;
-use ralph_core::serve_close::{CloseId, Consent};
-use ralph_core::serve_remote::{version_mismatch_server, FrameError, RemotePath};
+use ralph_core::serve_close::Consent;
+use ralph_core::serve_remote::{version_mismatch_server, FrameError};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, HistoryOp, MuteOp,
-    PingToken, ServeId, ServerMsg, SessionMeta, StageForm, ThreadRequest,
+    decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, ServeId,
+    ServerMsg, SessionMeta, StageForm, WatchMode,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::chat::workers_remote::RemoteStatus;
-use ralph_server::warn::{warn, warn_if_err};
+use ralph_server::warn::warn;
 use std::cell::RefCell;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read};
-use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub(super) const HOLD_MOVED: &str = "the hold moved to another connection";
 const STOPPED_MID_TURN: &str = "ralph serve stopped during this turn. Not sent again.";
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum InboxMode {
-    Read,
-    Hold,
-    Progress,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Action {
-    Hello(u32),
-    Send {
-        thread: Option<ThreadRef>,
-        text: String,
-    },
-    Inbox {
-        thread: Option<ThreadRef>,
-        line: String,
-        mode: InboxMode,
-    },
-    Cancel(Option<ThreadRef>),
-    Status(Option<ThreadRef>),
-    Bar(Option<ThreadRef>),
-    Store(Option<ThreadRef>),
-    Standing,
-    ThreadLive,
-    Stage {
-        thread: Option<ThreadRef>,
-        form: StageForm,
-    },
-    SendIt {
-        thread: Option<ThreadRef>,
-        command: SendItCommand,
-        width: usize,
-    },
-    Command {
-        thread: Option<ThreadRef>,
-        line: String,
-        width: u16,
-        links: ralph_core::program_status::MarkdownLinks,
-    },
-    Thread(ThreadOp, Consent),
-    Close {
-        name: ThreadRef,
-        auto: Option<AutoMode>,
-    },
-    Settle {
-        name: ThreadRef,
-        id: CloseId,
-        consent: Consent,
-    },
-    Answer(Answer),
-    Attach(SwitchRequest),
-    Watch {
-        thread: Option<ThreadRef>,
-        request: Option<u64>,
-    },
-    Mute(MuteOp),
-    Recap(Option<ThreadRef>),
-    Reprint {
-        thread: Option<ThreadRef>,
-        nth: NonZeroUsize,
-    },
-    History {
-        thread: Option<ThreadRef>,
-        op: HistoryOp,
-    },
-    Threads,
-    Diff {
-        thread: Option<ThreadRef>,
-        target: DiffTarget,
-    },
-    View {
-        thread: Option<ThreadRef>,
-        path: ViewPath,
-    },
-    ReadImage {
-        thread: Option<ThreadRef>,
-        path: RemotePath,
-    },
-    Attachment(AttachmentMsg),
-    Ping(PingToken),
-    Replay {
-        serve_id: ServeId,
-        after: EventSeq,
-    },
-    Shutdown,
-    Ignore,
-    Refuse(String),
-}
 
 struct Link<'a> {
     wire: Wire<'a>,
@@ -243,17 +151,37 @@ fn converse(
                             writer,
                             timeout: host.liveness.timeout,
                         };
-                        let (reply, effects) = slot(host, &key, |key| match mode {
-                            InboxMode::Read => read_inbox(host, key, &line, &mut wire),
-                            InboxMode::Hold => hold(host, key, &line, false, &mut wire),
-                            InboxMode::Progress => hold(host, key, &line, true, &mut wire),
-                        });
+                        let (reply, effects) = match mode {
+                            InboxMode::Read => {
+                                slot(host, &key, |key| read_inbox(host, key, &line, &mut wire))
+                            }
+                            InboxMode::Hold => hold(host, &key, &line, false, &mut wire),
+                            InboxMode::Progress => hold(host, &key, &line, true, &mut wire),
+                        };
                         after = effects;
                         reply
                     }
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::HoldResume {
+                thread,
+                hold_id,
+                number,
+            } => match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                Ok(key) => {
+                    let mut wire = Wire {
+                        id,
+                        reader: &mut reader,
+                        writer,
+                        timeout: host.liveness.timeout,
+                    };
+                    let (reply, effects) = resume(host, &key, (hold_id, number), &mut wire);
+                    after = effects;
+                    reply
+                }
+                Err(message) => ServerMsg::Error { message },
+            },
             Action::SendIt {
                 thread,
                 command,
@@ -333,10 +261,21 @@ fn converse(
             Action::Answer(answer) => on_session(host, answer.thread.as_ref(), &attached, |k| {
                 answer_permission(host, k, &answer)
             }),
-            Action::Watch { thread: t, request } => {
-                try_session(host, t.as_ref(), &attached, |k| {
-                    watch_turn(host, k, request, id, writer)
-                })?
+            Action::Watch { thread, mode } => {
+                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                    Ok(key) => {
+                        let mut wire = Wire {
+                            id,
+                            reader: &mut reader,
+                            writer,
+                            timeout: host.liveness.timeout,
+                        };
+                        let (reply, effects) = watch_turn(host, &key, mode, &mut wire)?;
+                        after = effects;
+                        reply
+                    }
+                    Err(message) => ServerMsg::Error { message },
+                }
             }
             Action::Mute(op) => remote_ops::mute(&host.store_dir, op),
             Action::Recap(t) => {
@@ -565,10 +504,7 @@ fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -
     open.session.send_it.show(&reply.screen.text);
     let (ended, prefill) = run(open, started, wire, width);
     if let Some(line) = prefill {
-        warn_if_err(
-            write_frame(wire.writer, wire.id, &ServerMsg::Prefill { line }),
-            "Failed to send the prefill frame",
-        );
+        open.sink.record(ServerMsg::Prefill { line });
     }
     open.sink.unbind();
     ServerMsg::Screen(Screen::text(ended).into())
@@ -660,12 +596,40 @@ pub(super) fn slot(
     key: &SessionKey,
     run: impl FnOnce(&SessionKey) -> Result<ServerMsg, String>,
 ) -> (ServerMsg, Vec<Effect>) {
-    let key = match claim(&host.supervisor, &config_root(&host.store_dir), key) {
-        Ok(key) => key,
-        Err(message) => return (ServerMsg::Error { message }, Vec::new()),
-    };
+    movable_slot(host, key, |key| Some(run(key)))
+}
+
+pub(super) fn movable_slot(
+    host: &Host,
+    key: &SessionKey,
+    run: impl FnOnce(&SessionKey) -> Option<Result<ServerMsg, String>>,
+) -> (ServerMsg, Vec<Effect>) {
+    match claim(&host.supervisor, &config_root(&host.store_dir), key) {
+        Ok(key) => occupy(host, key, run),
+        Err(message) => (ServerMsg::Error { message }, Vec::new()),
+    }
+}
+
+pub(super) fn occupy(
+    host: &Host,
+    key: SessionKey,
+    run: impl FnOnce(&SessionKey) -> Option<Result<ServerMsg, String>>,
+) -> (ServerMsg, Vec<Effect>) {
     let sink = session_sink(host, &key);
     let outcome = run(&key);
+    release(host, key, sink.as_deref(), outcome)
+}
+
+pub(super) fn release(
+    host: &Host,
+    key: SessionKey,
+    sink: Option<&SocketSink>,
+    outcome: Option<Result<ServerMsg, String>>,
+) -> (ServerMsg, Vec<Effect>) {
+    let Some(outcome) = outcome else {
+        let message = HOLD_MOVED.to_string();
+        return (ServerMsg::Error { message }, Vec::new());
+    };
     let mut after = Vec::new();
     let free = || {
         after = step(
@@ -675,7 +639,7 @@ pub(super) fn slot(
         )?;
         Ok(())
     };
-    let reply = end_turn(sink.as_deref(), free, outcome);
+    let reply = end_turn(sink, free, outcome);
     (reply, after)
 }
 
@@ -686,18 +650,21 @@ fn session_sink(host: &Host, key: &SessionKey) -> Option<Arc<SocketSink>> {
 fn watch_turn(
     host: &Host,
     key: &SessionKey,
-    request: Option<u64>,
-    id: u64,
-    writer: &Writer,
-) -> std::io::Result<ServerMsg> {
+    mode: WatchMode,
+    wire: &mut Wire,
+) -> std::io::Result<(ServerMsg, Vec<Effect>)> {
     let Some(open) = host.sessions.get(key) else {
         let message = format!("{key} is not open");
-        return Ok(ServerMsg::Error { message });
+        return Ok((ServerMsg::Error { message }, Vec::new()));
     };
     let (sink, gate) = (Arc::clone(&open.sink), Arc::clone(&open.gate));
     let ask = chat_ask(key, &open.store);
     drop(open);
-    watch(&sink, request, id, writer, || held_asks(&gate, &ask))
+    let end = watch(&sink, mode, wire.id, wire.writer, || held_asks(&gate, &ask))?;
+    Ok(match mode {
+        WatchMode::Observe => (end, Vec::new()),
+        WatchMode::Rebind { .. } => ask_rebound(host, key, end, wire),
+    })
 }
 
 fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {
@@ -730,40 +697,6 @@ pub(super) fn turn_reply(
         Ok(TurnOutcome::Replied | TurnOutcome::Denied | TurnOutcome::Unanswered) => Ok(ended()),
         Err(e) => Err(e.to_string()),
     }
-}
-
-fn closes_on_error(action: &Action) -> bool {
-    !matches!(
-        action,
-        Action::Send { .. }
-            | Action::Inbox { .. }
-            | Action::Cancel(_)
-            | Action::Status(_)
-            | Action::Bar(_)
-            | Action::Store(_)
-            | Action::Standing
-            | Action::ThreadLive
-            | Action::Stage { .. }
-            | Action::SendIt { .. }
-            | Action::Command { .. }
-            | Action::Thread(..)
-            | Action::Close { .. }
-            | Action::Settle { .. }
-            | Action::Answer(_)
-            | Action::Attach(_)
-            | Action::Watch { .. }
-            | Action::Mute(_)
-            | Action::Recap(_)
-            | Action::Reprint { .. }
-            | Action::History { .. }
-            | Action::Threads
-            | Action::Diff { .. }
-            | Action::View { .. }
-            | Action::ReadImage { .. }
-            | Action::Attachment(_)
-            | Action::Ping(_)
-            | Action::Replay { .. }
-    )
 }
 
 fn timeout_change(was: bool, now: bool) -> Option<Option<Duration>> {
@@ -837,94 +770,6 @@ fn resolve_attach(store: &Path, req: SwitchRequest) -> Result<SessionKey, String
     }
 }
 
-fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
-    match frame {
-        Err(message) => Action::Refuse(message),
-        Ok(ClientMsg::Hello { proto }) => Action::Hello(proto),
-        Ok(_) if !greeted => Action::Refuse("unexpected message before hello".to_string()),
-        Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
-        Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
-        Ok(ClientMsg::Status { thread }) => Action::Status(thread),
-        Ok(ClientMsg::Bar { thread }) => Action::Bar(thread),
-        Ok(ClientMsg::Store { thread }) => Action::Store(thread),
-        Ok(ClientMsg::Standing) => Action::Standing,
-        Ok(ClientMsg::ThreadLive) => Action::ThreadLive,
-        Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
-        Ok(ClientMsg::SendIt {
-            thread,
-            command,
-            width,
-        }) => Action::SendIt {
-            thread,
-            command,
-            width,
-        },
-        Ok(ClientMsg::Command {
-            thread,
-            line,
-            width,
-            links,
-        }) => Action::Command {
-            thread,
-            line,
-            width,
-            links,
-        },
-        Ok(ClientMsg::Thread(cmd)) => match cmd.into_request() {
-            ThreadRequest::Op(op, consent) => Action::Thread(op, consent),
-            ThreadRequest::Attach(req) => Action::Attach(req),
-            ThreadRequest::Close(name, auto) => Action::Close { name, auto },
-            ThreadRequest::Settle(name, id, consent) => Action::Settle { name, id, consent },
-        },
-        Ok(ClientMsg::Answer {
-            thread,
-            worker,
-            request,
-            option,
-        }) => match AnswerTarget::parse(&worker) {
-            Ok(target) => Action::Answer(Answer {
-                thread,
-                target,
-                request,
-                option,
-            }),
-            Err(e) => Action::Refuse(e.to_string()),
-        },
-        Ok(ClientMsg::Inbox { thread, line }) => Action::Inbox {
-            thread,
-            line,
-            mode: InboxMode::Read,
-        },
-        Ok(ClientMsg::Hold {
-            thread,
-            line,
-            progress,
-        }) => Action::Inbox {
-            thread,
-            line,
-            mode: if progress {
-                InboxMode::Progress
-            } else {
-                InboxMode::Hold
-            },
-        },
-        Ok(ClientMsg::Watch { thread, request }) => Action::Watch { thread, request },
-        Ok(ClientMsg::Mute { op }) => Action::Mute(op),
-        Ok(ClientMsg::Recap { thread }) => Action::Recap(thread),
-        Ok(ClientMsg::Reprint { thread, nth }) => Action::Reprint { thread, nth },
-        Ok(ClientMsg::History { thread, op }) => Action::History { thread, op },
-        Ok(ClientMsg::Threads) => Action::Threads,
-        Ok(ClientMsg::Diff { thread, target }) => Action::Diff { thread, target },
-        Ok(ClientMsg::View { thread, path }) => Action::View { thread, path },
-        Ok(ClientMsg::ReadImage { thread, path }) => Action::ReadImage { thread, path },
-        Ok(ClientMsg::Attachment(msg)) => Action::Attachment(msg),
-        Ok(ClientMsg::Ping { token }) => Action::Ping(token),
-        Ok(ClientMsg::Replay { serve_id, after }) => Action::Replay { serve_id, after },
-        Ok(ClientMsg::Shutdown) => Action::Shutdown,
-        Ok(ClientMsg::Reply { .. }) => Action::Ignore,
-    }
-}
-
 pub(super) fn permit_open(effects: &[Effect]) -> Result<(), String> {
     match effects.iter().find_map(|effect| match effect {
         Effect::Refuse(message) => Some(message.clone()),
@@ -987,5 +832,6 @@ fn answer(effects: &[Effect]) -> ServerMsg {
     answer_with(effects, None, ServeId::default(), EventSeq::ZERO)
 }
 
+pub(super) mod action;
 #[cfg(test)]
 mod tests;

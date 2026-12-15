@@ -1,5 +1,5 @@
 use super::clients::{write_frame, Writer};
-use super::connection::Action;
+use super::connection::action::Action;
 use super::open::{chat_ask, ChatAsk, Sessions};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadRef;

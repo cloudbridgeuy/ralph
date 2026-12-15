@@ -11,9 +11,17 @@ const CELL: &str = "!!touch ../began; until [ -e ../go ]; do sleep 0.05; done";
 const WAITING: &str = "A question is waiting. It shows when you leave this line.";
 
 #[derive(Clone, Default)]
-struct Links {
+pub(super) struct Links {
     open: Arc<Mutex<Vec<UnixStream>>>,
     sent: Output,
+}
+
+impl Links {
+    pub(super) fn cut(&self) {
+        for link in self.open.lock().expect("links").drain(..) {
+            let _ = link.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 fn link(from: &UnixStream, to: &UnixStream, seen: Output) {
@@ -45,7 +53,7 @@ fn relay(listener: UnixListener, serve: PathBuf) -> Links {
 }
 
 impl Fixture {
-    fn attach_by_relay(&mut self) -> (Reaped, Pty, Links) {
+    pub(super) fn attach_by_relay(&mut self) -> (Reaped, Pty, Links) {
         let relayed = self.root().join("relay.sock");
         let listener = UnixListener::bind(&relayed).expect("relay");
         let serve = std::mem::replace(&mut self.socket, relayed);
@@ -55,11 +63,9 @@ impl Fixture {
         (child, pty, links)
     }
 
-    fn cut(&self, pty: &Pty, links: &Links) {
-        for link in links.open.lock().expect("links").drain(..) {
-            let _ = link.shutdown(Shutdown::Both);
-        }
-        self.shows(pty, "watching main");
+    pub(super) fn cut(&self, pty: &Pty, links: &Links) {
+        links.cut();
+        self.shows(pty, "reconnected");
     }
 
     fn asks(&self, pty: &Pty, question: &str) {
@@ -99,7 +105,7 @@ impl Fixture {
         pty.keys().write_all(keys.as_bytes()).expect("type keys");
     }
 
-    fn release(&self) {
+    pub(super) fn release(&self) {
         fs::write(self.root().join("release"), "").expect("release");
     }
 
@@ -468,7 +474,7 @@ fn a_stopped_client_saves_the_queued_line() {
 }
 
 impl Fixture {
-    fn propose(&self, id: &str) {
+    pub(super) fn propose(&self, id: &str) {
         let task: Task = serde_json::from_value(json!({
             "id": id, "kind": "command", "command": "true", "follow_up": null,
             "at": "2099-01-01T00:00:00Z", "timeout_secs": null, "status": "proposed", "late": false

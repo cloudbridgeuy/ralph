@@ -19,9 +19,11 @@ use ralph_core::serve_close::{CloseId, Consent};
 pub use ralph_core::serve_event_log::{
     EventSeq, LivenessConfig, PingToken, ReplayOutcome, ServeId,
 };
+use ralph_core::serve_hold_seat::{HoldId, HoldReport, ResumeNumber};
 use ralph_core::serve_remote::{version_mismatch_server, BlobChunk, FrameError, RemotePath};
 use ralph_core::stream::blocks::{FindToolsFound, OutputBlock, SubagentResult, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
+pub use ralph_core::turn_log::TurnCursor;
 use ralph_core::worker::{BlockedContent, Report as InboxReport, WorkerId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -38,7 +40,7 @@ pub use bar::{Bar, BarLabel};
 pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -188,6 +190,12 @@ pub enum ClientMsg {
         #[serde(default)]
         progress: bool,
     },
+    HoldResume {
+        thread: Option<ThreadRef>,
+        hold_id: HoldId,
+        number: ResumeNumber,
+    },
+    HoldEnd,
     Store {
         thread: Option<ThreadRef>,
     },
@@ -195,7 +203,7 @@ pub enum ClientMsg {
     ThreadLive,
     Watch {
         thread: Option<ThreadRef>,
-        request: Option<u64>,
+        mode: WatchMode,
     },
     Mute {
         op: MuteOp,
@@ -232,6 +240,13 @@ pub enum ClientMsg {
         serve_id: ServeId,
         after: EventSeq,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchMode {
+    Observe,
+    Rebind { request: u64, from: TurnCursor },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,6 +423,12 @@ pub enum ServerMsg {
     HoldProgress {
         workers: Vec<HoldProgress>,
     },
+    Holding {
+        hold_id: HoldId,
+    },
+    HoldGone {
+        report: HoldReport,
+    },
     Unanswered,
     Done {
         message: String,
@@ -478,6 +499,16 @@ pub enum ServerMsg {
     Attachment {
         path: RemotePath,
     },
+}
+
+impl ServerMsg {
+    pub fn counts(&self) -> bool {
+        match self {
+            ServerMsg::Turn { event } => !matches!(event, TurnEvent::Thinking(_)),
+            ServerMsg::Report { .. } | ServerMsg::Notice { .. } => true,
+            _ => false,
+        }
+    }
 }
 
 pub fn push_inbox_event(key: &SessionKey, report: InboxReport, unread: usize) -> PushEvent {

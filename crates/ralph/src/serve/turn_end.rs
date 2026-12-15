@@ -1,12 +1,10 @@
 use super::ask::{ask_proposed, asks_after, Wire};
-use super::clients::write_frame;
 use super::connection::turn_reply;
 use super::open::OpenSession;
 use ralph_core::chat_suggestion::{turn_end, Next, Prefill, Suggestion, TurnEnd};
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::serve_proto::ServerMsg;
 use ralph_server::chat::turn::TurnOutcome;
-use ralph_server::warn::warn_if_err;
 use std::error::Error;
 
 enum AskAfter {
@@ -30,10 +28,7 @@ pub(super) fn finish(
         .ok()
         .and_then(|outcome| next_frame(open, *outcome, asked));
     if let Some(next) = next {
-        warn_if_err(
-            write_frame(wire.writer, wire.id, &next),
-            "Failed to send the next step",
-        );
+        open.sink.record(next);
     }
     turn_reply(outcome, || ServerMsg::TurnDone)
 }

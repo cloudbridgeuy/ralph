@@ -1,7 +1,7 @@
 use super::clients::{write_frame, Writer};
 use super::sink::SocketSink;
-use ralph_core::turn_log::{Page, TurnLog};
-use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
+use ralph_core::turn_log::{Page, TurnCursor, TurnLog};
+use ralph_server::chat::serve_proto::{encode_frame, ServerMsg, WatchMode};
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
@@ -66,6 +66,10 @@ impl Recording {
             > 0
     }
 
+    pub(super) fn runs(&self, request: u64) -> bool {
+        self.log().runs(request)
+    }
+
     pub(super) fn plays_for(&self, wanted: Option<u64>) -> bool {
         self.log().plays_for(wanted)
     }
@@ -94,6 +98,7 @@ impl Recording {
 
     fn play(
         &self,
+        from: TurnCursor,
         id: u64,
         writer: &Writer,
         held: impl FnOnce() -> Vec<ServerMsg>,
@@ -101,12 +106,12 @@ impl Recording {
         let _watcher = self.join(id, writer);
         let sent = self.sent.clone();
         write_frame(writer, id, &ServerMsg::Watching { sent })?;
-        let mut page = self.log().page(0);
+        let mut page = self.log().page(from.0);
         let mut held = Some(held);
         loop {
             if page.cut {
                 let text = CUT.to_string();
-                write_frame(writer, id, &ServerMsg::Notice { text })?;
+                write_frame(writer, 0, &ServerMsg::Notice { text })?;
             }
             for frame in &page.frames {
                 write_frame(writer, id, frame)?;
@@ -125,13 +130,17 @@ impl Recording {
 
 pub(super) fn watch(
     sink: &SocketSink,
-    wanted: Option<u64>,
+    mode: WatchMode,
     id: u64,
     writer: &Writer,
     held: impl FnOnce() -> Vec<ServerMsg>,
 ) -> io::Result<ServerMsg> {
+    let (wanted, from) = match mode {
+        WatchMode::Observe => (None, TurnCursor::default()),
+        WatchMode::Rebind { request, from } => (Some(request), from),
+    };
     match sink.playing(wanted) {
-        Some(recording) => recording.play(id, writer, held),
+        Some(recording) => recording.play(from, id, writer, held),
         None => Ok(ServerMsg::Done {
             message: String::new(),
         }),

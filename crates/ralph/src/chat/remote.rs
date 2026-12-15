@@ -6,10 +6,11 @@ use crate::chat::stash::DraftStash;
 use crate::inbox_alert;
 use crate::signal;
 use chrono::DateTime;
+use deliver::deliver;
 use editor::PromptEditor;
 pub(super) use editor::PromptSetup;
 use handle::handle;
-use idle::{lock, next_frame, Wire};
+use idle::{lock, next_frame, Seen, Wire};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
 use ralph_core::chat_status::{Route, Status};
@@ -30,8 +31,8 @@ use ralph_server::backoff::wait_unless;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::serve_proto::{
-    encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, WireReport,
-    WireScreen, VERSION,
+    encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, TurnCursor,
+    WireReport, WireScreen, VERSION,
 };
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::AppConfig;
@@ -535,7 +536,7 @@ struct RemoteSession {
     socket: PathBuf,
     stream: Arc<Mutex<Wire>>,
     next_id: Cell<u64>,
-    lost: Cell<Option<u64>>,
+    lost: Cell<Option<deliver::Lost>>,
     turns: Cell<u64>,
     attached: RefCell<Option<ThreadRef>>,
     web: RefCell<crate::web::chat::Web>,
@@ -676,11 +677,21 @@ impl RemoteSession {
         request: &ClientMsg,
         cancel: &CancelToken,
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
+        let id = self.next_id.replace(self.next_id.get().wrapping_add(1));
+        self.exchange_as((id, TurnCursor(0)), request, cancel)
+    }
+
+    fn exchange_as(
+        &self,
+        (id, from): (u64, TurnCursor),
+        request: &ClientMsg,
+        cancel: &CancelToken,
+    ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
         self.auto_hold.take();
         self.unanswered.take();
-        let id = self.next_id.get();
+        self.count_from(id, from);
         self.type_during(request, cancel);
-        let ended = self.exchange_frames(request, cancel).inspect_err(|_| {
+        let ended = self.exchange_frames(id, request, cancel).inspect_err(|_| {
             self.auto_hold.take();
             self.sink.emit(TurnEvent::Idle);
         });
@@ -690,7 +701,15 @@ impl RemoteSession {
         self.typing
             .close(replied.then_some(typing::TURN_ENDED), || false);
         let lost = matches!(&ended, Err(error) if error.is::<Loss>());
-        self.lost.set(lost.then_some(id));
+        let seen = lock(&self.stream).seen;
+        self.lost.set(lost.then(|| deliver::Lost {
+            request: id,
+            from: seen.frames,
+            hold: seen.hold,
+            resumes: Default::default(),
+            cancel: cancel.clone(),
+            gives_back: matches!(request, ClientMsg::Send { .. }),
+        }));
         ended
     }
 
@@ -710,6 +729,14 @@ impl RemoteSession {
             ServerMsg::Error { message } => Err(Refused(message).into()),
             _ => Err("ralph serve did not answer the answer request".into()),
         }
+    }
+
+    fn count_from(&self, request: u64, frames: TurnCursor) {
+        lock(&self.stream).seen = Seen {
+            request,
+            frames,
+            hold: None,
+        };
     }
 
     fn write(&self, msg: &ClientMsg) -> Result<(), Box<dyn Error>> {
@@ -819,56 +846,6 @@ fn print_or_exit(reply: Option<String>) -> Flow {
     }
 }
 
-type Reconnected = (Reattach, Vec<catch_up::Missed>);
-
-use liveness::reconnect;
-
-fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<dyn Error>> {
-    let mut resent = false;
-    remote.prepared.take();
-    remote.lost.take();
-    loop {
-        let error = match settle(remote.typing.noted(handle(remote, line), line)) {
-            Ok(flow) => return Ok(flow.departure()),
-            Err(error) => error,
-        };
-        let Some(&seen) = error.downcast_ref::<Loss>() else {
-            return Err(error);
-        };
-        let (reattach, missed) = match reconnect(remote)? {
-            Dialed::Up(up) => up,
-            Dialed::UserQuit => return Ok(Some(Departure::UserQuit)),
-            Dialed::Terminated => return Ok(Some(Departure::Restart)),
-        };
-        let loss = if resent { Loss::Unanswered } else { seen };
-        let after = match remote.typing.queued.get() {
-            true => AfterReconnect::NotResent,
-            false => after_reconnect(loss, reattach),
-        };
-        let lost = remote.lost.take().filter(|_| loss == Loss::Unanswered);
-        if let (Some(request), Reattach::Restored) = (lost, reattach) {
-            remote.report(&missed);
-            return Ok(watch::watch(remote, Some(request))?.departure());
-        }
-        println!(
-            "{}",
-            match (after, loss) {
-                (AfterReconnect::Resend, _) => "reconnected",
-                (AfterReconnect::NotResent, Loss::Unsent) => NOT_SENT,
-                (AfterReconnect::NotResent, Loss::Unanswered) => watch::REPLY_LOST,
-            }
-        );
-        remote.report(&missed);
-        if after == AfterReconnect::NotResent {
-            if loss == Loss::Unsent {
-                remote.typing.give_back(line);
-            }
-            return Ok(None);
-        }
-        resent = true;
-    }
-}
-
 fn arrive(remote: &RemoteSession, recap: bool) -> Result<Flow, Box<dyn Error>> {
     let flow = settle(remote.status_line().map(print_or_exit))?;
     if flow != Flow::Continue {
@@ -938,6 +915,7 @@ mod catch_up;
 mod cell;
 mod close;
 mod command;
+mod deliver;
 mod display;
 mod early;
 mod editor;

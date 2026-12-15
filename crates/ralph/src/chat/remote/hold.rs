@@ -5,9 +5,23 @@ use crate::chat::hold_progress::HoldPanel;
 use crate::chat::prompt::hold_size;
 use crate::chat::send_it::prefill_commands;
 use ralph_core::chat_hold_progress::HoldProgress;
+use ralph_core::serve_hold_seat::HoldReport;
 use reedline::Reedline;
 use std::error::Error;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const HOLD_END_WAIT: Duration = Duration::from_secs(1);
+
+#[derive(Debug)]
+pub(super) struct HoldGone(pub(super) HoldReport);
+
+impl fmt::Display for HoldGone {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("that hold is not here")
+    }
+}
+
+impl Error for HoldGone {}
 
 pub(super) fn converse(
     remote: &RemoteSession,
@@ -44,17 +58,68 @@ pub(super) fn fill_prompt(editor: &mut Reedline, line: Option<&str>) {
 }
 
 impl RemoteSession {
+    fn end_hold(&self, wait: Duration) {
+        let deadline = Instant::now() + wait;
+        if self.write(&ClientMsg::HoldEnd).is_err() {
+            return;
+        }
+        while let Ok(Some(msg)) = self.read_frame_with(None, || Instant::now() >= deadline) {
+            if matches!(
+                on_frame(msg),
+                Step::Screen(_)
+                    | Step::Render(_)
+                    | Step::Report(_)
+                    | Step::Failed(_)
+                    | Step::Finished
+            ) {
+                return;
+            }
+        }
+    }
+
+    pub(super) fn obey(&self, next: Step) {
+        match next {
+            Step::Prefill(line) => {
+                *self.prefill.borrow_mut() = self.stash.displace(Some(line));
+            }
+            Step::Hold(line) => *self.auto_hold.borrow_mut() = Some(line),
+            Step::Unanswered => self.unanswered.set(true),
+            _ => {}
+        }
+    }
+
+    pub(super) fn answer_question(
+        &self,
+        prompt: &str,
+        asked: (&ClientMsg, &CancelToken),
+        sent: &mut bool,
+    ) -> Result<(), Box<dyn Error>> {
+        let keepalive = AskKeepalive::start(Arc::clone(&self.stream));
+        let answer = self.asking(asked, sent, || Keyboard { editor: &[] }.answer(prompt));
+        for msg in keepalive.finish() {
+            if let Some(push) = read_push(&msg) {
+                show(&self.alert, push);
+            }
+        }
+        match answer.and_then(|line| question_reply(line, signal::is_terminated())) {
+            Some(answer) => self.write(&ClientMsg::Reply { answer }),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn exchange_frames(
         &self,
+        id: u64,
         request: &ClientMsg,
         cancel: &CancelToken,
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
-        self.write(request)?;
+        lock(&self.stream).send(&encode_frame(id, request))?;
+        let resumes = matches!(request, ClientMsg::HoldResume { .. });
         let mut progress = Progress::new(
-            matches!(request, ClientMsg::Hold { progress: true, .. }),
+            resumes || matches!(request, ClientMsg::Hold { progress: true, .. }),
             self.stdout_is_tty,
         );
-        let mut holding = matches!(request, ClientMsg::Hold { .. });
+        let mut holding = resumes || matches!(request, ClientMsg::Hold { .. });
         let mut last_ping = Instant::now();
         let mut sent = false;
         loop {
@@ -77,11 +142,21 @@ impl RemoteSession {
                 },
             )?
             else {
+                if holding {
+                    self.end_hold(HOLD_END_WAIT);
+                }
                 return Ok(None);
             };
             if let ServerMsg::HoldProgress { workers } = msg {
                 progress.update(workers);
                 continue;
+            }
+            if resumes && matches!(msg, ServerMsg::Holding { .. }) {
+                println!("reconnected");
+                continue;
+            }
+            if let ServerMsg::HoldGone { report } = msg {
+                return Err(HoldGone(report).into());
             }
             match on_frame(msg) {
                 Step::Render(event) => {
@@ -94,11 +169,7 @@ impl RemoteSession {
                     return Ok(Some(None));
                 }
                 Step::Screen(screen) => return Ok(Some(Some(screen))),
-                Step::Prefill(line) => {
-                    *self.prefill.borrow_mut() = self.stash.displace(Some(line));
-                }
-                Step::Hold(line) => *self.auto_hold.borrow_mut() = Some(line),
-                Step::Unanswered => self.unanswered.set(true),
+                step @ (Step::Prefill(_) | Step::Hold(_) | Step::Unanswered) => self.obey(step),
                 Step::Failed(message) => return Err(Refused(message).into()),
                 Step::Push(push) => {
                     progress.clear();
@@ -117,19 +188,7 @@ impl RemoteSession {
                 }
                 Step::Question(prompt) => {
                     progress.finish();
-                    let keepalive = AskKeepalive::start(Arc::clone(&self.stream));
-                    let ask = || Keyboard { editor: &[] }.answer(&prompt);
-                    let answer = self.asking((request, cancel), &mut sent, ask);
-                    for msg in keepalive.finish() {
-                        if let Some(push) = read_push(&msg) {
-                            show(&self.alert, push);
-                        }
-                    }
-                    let reply =
-                        answer.and_then(|line| question_reply(line, signal::is_terminated()));
-                    if let Some(answer) = reply {
-                        self.write(&ClientMsg::Reply { answer })?;
-                    }
+                    self.answer_question(&prompt, (request, cancel), &mut sent)?;
                 }
                 Step::Edit { name, content } => {
                     progress.finish();
@@ -208,5 +267,56 @@ impl Progress {
 impl Drop for Progress {
     fn drop(&mut self) {
         self.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::pair_session;
+    use super::*;
+    use ralph_server::chat::serve_proto::decode_frame;
+    use std::io::Read;
+
+    fn end_after(replies: &[ServerMsg], wait: Duration) -> (Vec<ClientMsg>, Duration) {
+        let (session, mut server) = pair_session(Duration::from_millis(10));
+        for msg in replies {
+            server.write_all(encode_frame(1, msg).as_bytes()).unwrap();
+        }
+        let began = Instant::now();
+        session.end_hold(wait);
+        let took = began.elapsed();
+        drop(session);
+        let mut sent = String::new();
+        server.read_to_string(&mut sent).unwrap();
+        let sent = sent.lines();
+        let sent = sent.map(|line| decode_frame::<ClientMsg>(line).unwrap().body);
+        (sent.collect(), took)
+    }
+
+    #[test]
+    fn a_closing_client_ends_its_hold_and_waits_for_the_answer() {
+        let progress = ServerMsg::HoldProgress {
+            workers: Vec::new(),
+        };
+        for answer in [
+            ServerMsg::Turn {
+                event: TurnEvent::Idle,
+            },
+            ServerMsg::Error {
+                message: "gone".into(),
+            },
+        ] {
+            let (sent, took) = end_after(&[progress.clone(), answer], Duration::from_secs(60));
+            assert_eq!(sent, [ClientMsg::HoldEnd]);
+            assert!(took < Duration::from_secs(30));
+        }
+    }
+
+    #[test]
+    fn a_closing_client_does_not_wait_for_a_silent_server() {
+        let wait = Duration::from_millis(50);
+        let (sent, took) = end_after(&[], wait);
+        assert_eq!(sent, [ClientMsg::HoldEnd]);
+        assert!(took >= wait);
     }
 }

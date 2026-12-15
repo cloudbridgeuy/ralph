@@ -6,7 +6,7 @@ use crate::chat::prompt::screen_columns;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::worker::Report;
-use ralph_server::chat::serve_proto::ClientMsg;
+use ralph_server::chat::serve_proto::{ClientMsg, WireScreen};
 use std::error::Error;
 
 impl RemoteSession {
@@ -19,10 +19,14 @@ impl RemoteSession {
         if self.unanswered.take() {
             self.shown.term.unanswered();
         }
+        self.show_screen(reply);
+        Ok(Flow::Continue)
+    }
+
+    pub(super) fn show_screen(&self, reply: Option<WireScreen>) {
         if let Some(screen) = reply.filter(|screen| !screen.text.is_empty()) {
             println!("{}", screen.for_terminal(self.stdout_is_tty));
         }
-        Ok(Flow::Continue)
     }
 }
 

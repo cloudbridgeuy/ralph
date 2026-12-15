@@ -50,9 +50,16 @@ fn watching(sent: &str) -> Value {
     json!({"type": "watching", "sent": sent})
 }
 
-fn played(sink: &SocketSink, wanted: Option<u64>) -> Vec<Value> {
+fn rebind(request: u64, from: usize) -> WatchMode {
+    WatchMode::Rebind {
+        request,
+        from: TurnCursor(from),
+    }
+}
+
+fn played(sink: &SocketSink, mode: WatchMode) -> Vec<Value> {
     let (writer, seen) = client();
-    let reply = watch(sink, wanted, 5, &writer, Vec::new).unwrap();
+    let reply = watch(sink, mode, 5, &writer, Vec::new).unwrap();
     drop(writer);
     seen.iter()
         .chain([serde_json::to_value(reply).unwrap()])
@@ -84,9 +91,9 @@ fn an_ended_turn_is_kept_until_the_next_one() {
     let sink = SocketSink::default();
     let (sender, _seen) = client();
     run(&sink, 7, sender.clone());
-    assert_eq!(played(&sink, Some(7)), whole("go", "hi"));
+    assert_eq!(played(&sink, rebind(7, 0)), whole("go", "hi"));
     run(&sink, 8, sender);
-    assert_eq!(played(&sink, Some(7)), nothing());
+    assert_eq!(played(&sink, rebind(7, 0)), nothing());
 }
 
 #[test]
@@ -98,7 +105,8 @@ fn a_watcher_gets_the_start_then_the_live_frames_then_the_end() {
     let (writer, seen) = client();
     let frames = thread::scope(|scope| {
         let sink = &sink;
-        let watcher = scope.spawn(move || watch(sink, None, 5, &writer, Vec::new).unwrap());
+        let watcher =
+            scope.spawn(move || watch(sink, WatchMode::Observe, 5, &writer, Vec::new).unwrap());
         let mut frames: Vec<Value> = seen.iter().take(2).collect();
         sink.emit(said("after"));
         end(sink);
@@ -122,7 +130,7 @@ fn a_watcher_gets_the_start_then_the_live_frames_then_the_end() {
 fn a_turn_whose_sender_is_gone_is_kept() {
     let sink = SocketSink::default();
     run(&sink, 7, sender_that_left());
-    assert_eq!(played(&sink, None), whole("go", "hi"));
+    assert_eq!(played(&sink, WatchMode::Observe), whole("go", "hi"));
 }
 
 #[test]
@@ -130,7 +138,10 @@ fn a_played_turn_is_not_played_to_the_next_fresh_client() {
     let sink = SocketSink::default();
     run(&sink, 7, sender_that_left());
     assert_eq!(
-        (played(&sink, None), played(&sink, None)),
+        (
+            played(&sink, WatchMode::Observe),
+            played(&sink, WatchMode::Observe)
+        ),
         (whole("go", "hi"), nothing())
     );
 }
@@ -142,7 +153,7 @@ fn a_late_end_does_not_close_the_next_turn() {
     let (writer, seen) = client();
     let reply = thread::scope(|scope| {
         let sink = &sink;
-        let watcher = scope.spawn(move || watch(sink, Some(7), 5, &writer, Vec::new).unwrap());
+        let watcher = scope.spawn(move || watch(sink, rebind(7, 0), 5, &writer, Vec::new).unwrap());
         seen.iter().take(1).for_each(drop);
         let next = || {
             sink.start(8, "next");
@@ -207,7 +218,8 @@ fn raise_before(watchers: usize, sink: &SocketSink, gate: &OutputGate) -> (bool,
         let watching: Vec<_> = (0..watchers)
             .map(|_| {
                 let (writer, seen) = client();
-                let watcher = scope.spawn(move || watch(sink, None, 5, &writer, Vec::new));
+                let watcher =
+                    scope.spawn(move || watch(sink, WatchMode::Observe, 5, &writer, Vec::new));
                 seen.iter().take(1).for_each(drop);
                 (watcher, seen)
             })
@@ -247,7 +259,7 @@ fn a_watcher_that_leaves_keeps_the_ask_held() {
     let (sink, gate) = asking_turn(sender_that_left());
     let (writer, seen) = client();
     let left = thread::scope(|scope| {
-        let watcher = scope.spawn(|| watch(&sink, None, 5, &writer, Vec::new));
+        let watcher = scope.spawn(|| watch(&sink, WatchMode::Observe, 5, &writer, Vec::new));
         seen.iter().take(1).for_each(drop);
         raise(&gate);
         drop(seen);
@@ -264,7 +276,10 @@ fn a_new_watcher_gets_the_held_asks() {
     raise(&gate);
     end(&sink);
     let (writer, seen) = client();
-    watch(&sink, Some(7), 5, &writer, || held_asks(&gate, &main_ask())).unwrap();
+    watch(&sink, rebind(7, 0), 5, &writer, || {
+        held_asks(&gate, &main_ask())
+    })
+    .unwrap();
     assert_eq!(asks(seen.try_iter()), 1);
 }
 
@@ -291,5 +306,91 @@ fn an_ask_is_not_recorded() {
     let (sink, gate) = asking_turn(sender);
     raise(&gate);
     end(&sink);
-    assert_eq!(asks(played(&sink, Some(7))), 0);
+    assert_eq!(asks(played(&sink, rebind(7, 0))), 0);
+}
+
+#[test]
+fn a_cut_notice_has_no_request_id() {
+    let sink = SocketSink::default();
+    sink.start(7, "go");
+    for _ in 0..5 {
+        sink.emit(said(&"x".repeat(1024 * 1024)));
+    }
+    end(&sink);
+    let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let writer: Writer = buffer.clone();
+    watch(&sink, rebind(7, 0), 5, &writer, Vec::new).unwrap();
+    let written = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+    let ids: Vec<u64> = written
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|frame| frame["body"]["type"] == "notice")
+        .map(|frame| frame["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, [0]);
+}
+
+#[test]
+fn a_rebind_plays_only_frames_after_its_cursor() {
+    let sink = SocketSink::default();
+    sink.start(7, "go");
+    for text in ["a", "b", "c"] {
+        sink.emit(said(text));
+    }
+    end(&sink);
+    assert_eq!(played(&sink, rebind(7, 2)), whole("go", "c"));
+}
+
+#[test]
+fn a_cursor_past_the_end_gets_only_newer_frames() {
+    let sink = SocketSink::default();
+    sink.start(7, "go");
+    sink.emit(said("old"));
+    let (writer, seen) = client();
+    let frames = thread::scope(|scope| {
+        let sink = &sink;
+        scope.spawn(move || watch(sink, rebind(7, 2), 5, &writer, Vec::new).unwrap());
+        let mut frames: Vec<Value> = seen.iter().take(1).collect();
+        sink.emit(said("sent"));
+        sink.emit(said("new"));
+        end(sink);
+        frames.extend(seen.iter());
+        frames
+    });
+    assert_eq!(frames, [watching("go"), turn("new")]);
+}
+
+#[test]
+fn a_cursor_past_the_end_still_gets_the_end() {
+    let sink = SocketSink::default();
+    run(&sink, 7, sender_that_left());
+    assert_eq!(
+        played(&sink, rebind(7, 9)),
+        [watching("go"), json!({"type": "turn_done"})]
+    );
+}
+
+#[test]
+fn a_rebind_before_the_kept_frames_says_so() {
+    let sink = SocketSink::default();
+    sink.start(7, "go");
+    for _ in 0..10 {
+        sink.emit(said(&"x".repeat(512 * 1024)));
+    }
+    end(&sink);
+    let cut = |from| {
+        played(&sink, rebind(7, from))
+            .iter()
+            .filter(|frame| frame["type"] == "notice")
+            .count()
+    };
+    assert_eq!((cut(1), cut(5)), (1, 0));
+}
+
+#[test]
+fn a_rebind_to_an_older_turn_finds_nothing() {
+    let sink = SocketSink::default();
+    run(&sink, 7, sender_that_left());
+    sink.start(8, "next");
+    assert_eq!(played(&sink, rebind(7, 0)), nothing());
 }

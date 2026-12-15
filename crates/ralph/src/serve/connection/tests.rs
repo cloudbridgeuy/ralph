@@ -1,5 +1,7 @@
 use super::*;
 use crate::chat::thread::open::prepare_open;
+use crate::serve::answer::Answer;
+use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_server::chat::serve_proto::{hello_reply, ThreadCmd, VERSION};
 
@@ -354,7 +356,7 @@ fn a_turn_that_did_not_exit_keeps_its_own_end() {
 
 #[test]
 fn a_watch_that_ends_in_an_error_keeps_the_connection() {
-    let body = serde_json::json!({"type": "watch", "thread": null, "request": null});
+    let body = serde_json::json!({"type": "watch", "thread": null, "mode": "observe"});
     let line = serde_json::json!({"v": VERSION, "id": 1, "body": body}).to_string();
     let frame = decode_frame::<ClientMsg>(&line)
         .map(|frame| frame.body)

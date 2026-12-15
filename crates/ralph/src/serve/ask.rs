@@ -1,9 +1,13 @@
 use super::clients::Writer;
+use super::connection::slot;
 use super::open::OpenSession;
+use super::Host;
 use ralph_core::cancel::CancelToken;
+use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 #[cfg(test)]
 use ralph_core::serve_event_log::LIVENESS_TIMEOUT;
+use ralph_core::serve_supervisor::Effect;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, Envelope, ServerMsg,
@@ -248,6 +252,32 @@ pub(super) fn asking<T>(
 
 pub(super) fn ask_proposed(open: &OpenSession, wire: &mut Wire) -> bool {
     asking(open, wire, |ask| open.approve_proposed(ask)).unwrap_or(false)
+}
+
+pub(super) fn ask_rebound(
+    host: &Host,
+    key: &SessionKey,
+    end: ServerMsg,
+    wire: &mut Wire,
+) -> (ServerMsg, Vec<Effect>) {
+    let replied = matches!(end, ServerMsg::TurnDone | ServerMsg::Screen(_));
+    let proposed = || {
+        host.sessions
+            .get(key)
+            .is_some_and(|open| open.has_proposed())
+    };
+    if !replied || !proposed() {
+        return (end, Vec::new());
+    }
+    let (_, after) = slot(host, key, |key| {
+        if let Some(open) = host.sessions.get(key) {
+            open.sink.bind(wire.id, Arc::clone(wire.writer));
+            ask_proposed(&open, wire);
+            open.sink.unbind();
+        }
+        Ok(end.clone())
+    });
+    (end, after)
 }
 
 #[cfg(test)]
