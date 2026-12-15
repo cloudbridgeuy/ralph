@@ -70,6 +70,7 @@ pub(super) fn answer_below_notices(question: &str) -> Option<String> {
     let line = read_answer(|| {
         let rows: String = notices.try_iter().map(|row| row + "\n").collect();
         if !rows.is_empty() {
+            discard_typed_input();
             say_raw(
                 &mut io::stdout(),
                 &format!("{CR}{CLEAR_EOL}{rows}{last_row}"),
@@ -94,6 +95,12 @@ pub(super) fn approve_proposed(store: &ScheduleStore, default_timeout: Duration)
     });
     let mut keyboard = Keyboard { editor: &[] };
     approve(store, default_timeout, &mut keyboard, &emit)
+}
+
+fn discard_typed_input() {
+    unsafe {
+        libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH);
+    }
 }
 
 fn say_raw(out: &mut impl Write, text: &str) {

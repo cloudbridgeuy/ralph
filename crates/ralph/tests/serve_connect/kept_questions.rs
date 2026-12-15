@@ -247,3 +247,26 @@ fn a_lost_serve_keeps_the_schedule_question_of_a_hold_over_connect() {
     });
     a_lost_serve_waits_for_the_answer(&mut fixture, &pty, ARM);
 }
+
+#[test]
+fn a_half_typed_yes_hidden_by_a_notice_is_not_an_answer() {
+    let chat = at_prompt();
+    chat.press("/thread drop auth\r");
+    asks(&chat, DROP, 1);
+    chat.press("y");
+    chat.release_codex();
+    asks(&chat, DROP, 2);
+    chat.press("\r");
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end && chat.screen().matches(DROP).count() < 3 {
+        sleep(POLL);
+    }
+    let screen = chat.screen();
+    assert!(
+        !screen.contains("dropped thread"),
+        "the hidden y still counted: {screen:?}"
+    );
+    assert_eq!(screen.matches(DROP).count(), 3, "{screen:?}");
+    chat.press("y\r");
+    chat.shows_after(DROP, "dropped thread auth");
+}
