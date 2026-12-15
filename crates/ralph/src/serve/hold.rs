@@ -303,6 +303,8 @@ fn attend(
 
 #[cfg(test)]
 mod tests {
+    use super::super::connection::release;
+    use super::super::sink::SocketSink;
     use super::*;
     use ralph_core::serve_supervisor::{Input, Supervisor};
     use ralph_core::worker::{parse_display_model, HarnessId, WorkerId};
@@ -365,6 +367,36 @@ mod tests {
         assert!(
             matches!(&frames[1].body, ServerMsg::HoldProgress { workers } if workers.is_empty())
         );
+    }
+
+    #[test]
+    fn a_cancelled_sitter_that_was_moved_does_not_free_the_slot() {
+        let (_dir, host) = test_host();
+        let (reply, _) = movable_slot(&host, &SessionKey::Main, |_| {
+            let seat = Mutex::new(HoldSeat::default());
+            let id = HoldId(std::num::NonZeroU64::MIN);
+            let sitter = locked(&seat).sit(id);
+            locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
+            let moved_after_the_cancel = || {
+                assert!(matches!(take(&seat, id, || false), Claim::Taken(..)));
+                true
+            };
+            wait_parked(&seat, sitter, moved_after_the_cancel, Instant::now, || ())
+                .then_some(Ok(ServerMsg::TurnDone))
+        });
+        assert!(matches!(reply, ServerMsg::Error { message } if message == HOLD_MOVED));
+        assert!(!is_free(&host));
+    }
+
+    #[test]
+    fn a_moved_hold_does_not_end_the_new_turns_log() {
+        let (_dir, host) = test_host();
+        let sink = SocketSink::default();
+        sink.start(7, "the report turn of the new owner");
+        let (reply, after) = release(&host, SessionKey::Main, Some(&sink), None);
+        assert!(matches!(reply, ServerMsg::Error { message } if message == HOLD_MOVED));
+        assert!(after.is_empty());
+        assert!(sink.recording().is_some_and(|log| log.runs(7)));
     }
 
     fn test_host() -> (tempfile::TempDir, Host) {

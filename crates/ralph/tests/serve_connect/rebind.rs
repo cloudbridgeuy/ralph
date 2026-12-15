@@ -35,7 +35,9 @@ impl Raw {
 
     fn until(&mut self, wanted: &[&str]) -> Vec<Value> {
         let mut frames = Vec::new();
+        let deadline = Instant::now() + DEADLINE;
         loop {
+            assert!(Instant::now() < deadline, "no {wanted:?} in {frames:?}");
             let frame = self.frame();
             let last = wanted.contains(&kind(&frame));
             frames.push(frame);
@@ -382,6 +384,35 @@ fn a_hold_end_during_the_report_turn_does_not_stop_it() {
     assert_eq!(kind(&raw.last(&ENDS)), "turn_done");
     raw.hold(42);
     assert_eq!(kind(&raw.reply(43, &end)), "screen");
+}
+
+#[test]
+fn a_hold_end_followed_by_eof_still_ends_the_hold() {
+    let fixture = Fixture::start();
+    let mut raw = fixture.raw();
+    raw.hold(40);
+    raw.ask(41, &json!({"type": "hold_end"}));
+    drop(raw);
+    let none = shows("No report 9. /inbox list shows the queue.");
+    fixture.wait_for("the end of the hold", |f| {
+        (f.frame(inbox("/inbox 9")) == none).then_some(())
+    });
+}
+
+#[test]
+fn a_resume_while_the_report_is_read_finds_the_turn() {
+    let fixture = Fixture::start();
+    let mut raw = fixture.raw();
+    let hold_id = raw.hold(40);
+    fixture.report(&fixture.store(), "w1", "FIRST-REPORT HOLDTURN");
+    fixture.turns_hold("FIRST-REPORT");
+    let mut back = fixture.raw();
+    let gone = json!({"type": "hold_gone", "report": "read"});
+    assert_eq!(back.reply(40, &resume(&hold_id))["body"], gone);
+    back.ask(40, &rebind(40, 0));
+    back.until(&["watching"]);
+    fixture.release();
+    assert_eq!(kind(&back.last(&ENDS)), "turn_done");
 }
 
 #[test]

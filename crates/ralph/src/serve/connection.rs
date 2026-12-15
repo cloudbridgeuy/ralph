@@ -614,7 +614,17 @@ pub(super) fn occupy(
     run: impl FnOnce(&SessionKey) -> Option<Result<ServerMsg, String>>,
 ) -> (ServerMsg, Vec<Effect>) {
     let sink = session_sink(host, &key);
-    let Some(outcome) = run(&key) else {
+    let outcome = run(&key);
+    release(host, key, sink.as_deref(), outcome)
+}
+
+pub(super) fn release(
+    host: &Host,
+    key: SessionKey,
+    sink: Option<&SocketSink>,
+    outcome: Option<Result<ServerMsg, String>>,
+) -> (ServerMsg, Vec<Effect>) {
+    let Some(outcome) = outcome else {
         let message = HOLD_MOVED.to_string();
         return (ServerMsg::Error { message }, Vec::new());
     };
@@ -627,7 +637,7 @@ pub(super) fn occupy(
         )?;
         Ok(())
     };
-    let reply = end_turn(sink.as_deref(), free, outcome);
+    let reply = end_turn(sink, free, outcome);
     (reply, after)
 }
 
