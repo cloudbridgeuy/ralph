@@ -19,7 +19,7 @@ use ralph_core::serve_close::{CloseId, Consent};
 pub use ralph_core::serve_event_log::{
     EventSeq, LivenessConfig, PingToken, ReplayOutcome, ServeId,
 };
-use ralph_core::serve_hold_seat::{HoldId, HoldReport};
+use ralph_core::serve_hold_seat::{HoldId, HoldReport, ResumeNumber};
 use ralph_core::serve_remote::{version_mismatch_server, BlobChunk, FrameError, RemotePath};
 use ralph_core::stream::blocks::{FindToolsFound, OutputBlock, SubagentResult, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
@@ -193,6 +193,7 @@ pub enum ClientMsg {
     HoldResume {
         thread: Option<ThreadRef>,
         hold_id: HoldId,
+        number: ResumeNumber,
     },
     HoldEnd,
     Store {

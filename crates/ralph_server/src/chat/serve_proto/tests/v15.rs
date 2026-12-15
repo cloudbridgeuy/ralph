@@ -45,12 +45,18 @@ fn only_frames_of_the_turn_log_count() {
 fn hold_frames_round_trip() {
     let hold_id = HoldId(std::num::NonZeroU64::MIN);
     let thread = Some(tref("side"));
-    let ask = encode_frame(1, &ClientMsg::HoldResume { thread, hold_id });
+    let number = ResumeNumber(2);
+    let resume = ClientMsg::HoldResume {
+        thread,
+        hold_id,
+        number,
+    };
+    let ask = encode_frame(1, &resume);
     let frame: serde_json::Value = serde_json::from_str(&ask).unwrap();
-    let body = json!({"type": "hold_resume", "thread": "side", "hold_id": 1});
+    let body = json!({"type": "hold_resume", "thread": "side", "hold_id": 1, "number": 2});
     assert_eq!(frame["body"], body);
     let decoded = decode_frame::<ClientMsg>(&ask).unwrap().body;
-    assert!(matches!(decoded, ClientMsg::HoldResume { hold_id: got, .. } if got == hold_id));
+    assert_eq!(decoded, resume);
     let end = encode_frame(1, &ClientMsg::HoldEnd);
     let frame: serde_json::Value = serde_json::from_str(&end).unwrap();
     assert_eq!(frame["body"], json!({"type": "hold_end"}));

@@ -37,7 +37,7 @@ One JSON frame per line: `{"v":15,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BY
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"inbox","thread":null\|"name","line":"<as typed>"}` | `notice` and `turn` frames, then `turn_done`; or `screen` (empty text: nothing to do) when no turn runs; or `error` |
 | `{"type":"hold","thread":null\|"name","line":"<as typed>"}` | one `notice` and `{"type":"holding","hold_id":<id>}` when the wait starts, then as `inbox`; `screen` when the hold ends with no turn |
-| `{"type":"hold_resume","thread":null\|"name","hold_id":<id>}` | `holding`, then as `hold`; or `{"type":"hold_gone","report":"kept"\|"read"}`: that hold is over; `read` when its report turn started. `error` when a newer `hold_resume` has the hold. Send it with the envelope id of the first `hold` |
+| `{"type":"hold_resume","thread":null\|"name","hold_id":<id>,"number":<n>}` | `holding`, then as `hold`; or `{"type":"hold_gone","report":"kept"\|"read"}`: that hold is over; `read` when its report turn started. `error` when a `hold_resume` with a higher `number` has the hold. `number` counts the resumes of one hold, from 1. Send it with the envelope id of the first `hold` |
 | `{"type":"hold_end"}` | during a hold of this connection: the `screen` of the ended hold. At any other time: nothing |
 | `{"type":"thread","op":"pull\|park\|revive","name":"n"}` | `{"type":"done","message":"..."}` |
 | `{"type":"thread","op":"drop","name":"n","consent":"Yes"\|"No"}` | `done`, or `error` without `Yes` |

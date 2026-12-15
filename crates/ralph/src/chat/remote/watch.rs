@@ -95,13 +95,15 @@ fn watch_until_end(
             cancel.clone(),
         ),
     };
-    let held = lost
-        .as_ref()
-        .and_then(|lost| lost.hold.map(|hold_id| (lost, hold_id)));
     let _armed = signal::arm(&cancel);
     if lost.is_none() {
         remote.shown.resize.begin();
     }
+    let held = lost.as_mut().and_then(|lost| {
+        let hold_id = lost.hold?;
+        lost.resumes = lost.resumes.next();
+        Some((&*lost, hold_id))
+    });
     let resumed = held
         .map(|(lost, hold_id)| remote.resume_hold(lost, hold_id))
         .transpose()?;
@@ -140,6 +142,7 @@ impl RemoteSession {
         let request = ClientMsg::HoldResume {
             thread: self.attached.borrow().clone(),
             hold_id,
+            number: lost.resumes,
         };
         let error = match self.exchange_as((lost.request, lost.from), &request, &lost.cancel) {
             Ok(None) => return Ok(Resumed::Held(Watched::Exit)),

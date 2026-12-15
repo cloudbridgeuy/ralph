@@ -4,7 +4,7 @@ use super::*;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::program_status::{Report, State};
 use ralph_core::serve_event_log::{EventSeq, ReplayOutcome};
-use ralph_core::serve_hold_seat::HoldId;
+use ralph_core::serve_hold_seat::{HoldId, ResumeNumber};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::serve_proto::{
@@ -526,6 +526,7 @@ fn a_cancel_before_the_drop_is_sent_after_the_rebind() {
         request: 7,
         from: TurnCursor(0),
         hold: None,
+        resumes: ResumeNumber::default(),
         cancel,
         gives_back: false,
     };
@@ -545,10 +546,11 @@ fn holding() -> ServerMsg {
     ServerMsg::Holding { hold_id: HELD }
 }
 
-fn resume() -> ClientMsg {
+fn resume(number: u64) -> ClientMsg {
     ClientMsg::HoldResume {
         thread: None,
         hold_id: HELD,
+        number: ResumeNumber(number),
     }
 }
 
@@ -611,7 +613,7 @@ fn each_drop_of_a_hold_resumes_it_under_its_first_request_id() {
     let seen = held(vec![vec![holding()], vec![holding()], report]);
     assert_eq!(
         seen.after,
-        [(seen.request, resume()), (seen.request, resume())]
+        [(seen.request, resume(1)), (seen.request, resume(2))]
     );
     assert_eq!(seen.events, [said("a")]);
 }
@@ -626,7 +628,7 @@ fn a_hold_that_became_a_turn_while_away_is_rebound() {
     let sent = seen.after.into_iter().map(|(_, msg)| msg);
     assert_eq!(
         sent.collect::<Vec<_>>(),
-        [resume(), rebind(seen.request, 0)]
+        [resume(1), rebind(seen.request, 0)]
     );
     assert_eq!(seen.events, [said("a")]);
 }
@@ -648,5 +650,5 @@ fn a_drop_during_the_report_turn_of_a_resumed_hold_repeats_no_output() {
 fn a_resumed_hold_whose_turn_fails_keeps_the_chat_open() {
     let failed = vec![holding(), error("model failed")];
     let seen = held(vec![vec![holding()], failed]);
-    assert_eq!(seen.after, [(seen.request, resume())]);
+    assert_eq!(seen.after, [(seen.request, resume(1))]);
 }

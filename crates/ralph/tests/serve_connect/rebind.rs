@@ -79,8 +79,8 @@ fn a_next_step_is_kept_for_a_sender_that_left() {
     assert!(kinds.ends_with(&["prefill", "turn_done"]), "{kinds:?}");
 }
 
-fn resume(hold_id: &Value) -> Value {
-    json!({"type": "hold_resume", "thread": null, "hold_id": hold_id})
+fn resume(hold_id: &Value, number: u64) -> Value {
+    json!({"type": "hold_resume", "thread": null, "hold_id": hold_id, "number": number})
 }
 
 impl Raw {
@@ -105,7 +105,7 @@ fn a_dropped_hold_is_kept_for_a_client_that_comes_back() {
     let fixture = Fixture::start();
     let hold_id = fixture.raw().hold(40);
     let mut back = fixture.raw();
-    let reply = back.reply(40, &resume(&hold_id));
+    let reply = back.reply(40, &resume(&hold_id, 1));
     assert_eq!(
         reply["body"],
         json!({"type": "holding", "hold_id": hold_id})
@@ -128,7 +128,7 @@ fn the_last_resume_takes_a_hold_from_a_live_connection() {
     let mut old = fixture.raw();
     let hold_id = old.hold(40);
     let mut back = fixture.raw();
-    assert_eq!(kind(&back.reply(40, &resume(&hold_id))), "holding");
+    assert_eq!(kind(&back.reply(40, &resume(&hold_id, 1))), "holding");
     let moved = old.last(&ENDS);
     assert_eq!(
         moved["body"]["message"],
@@ -139,11 +139,28 @@ fn the_last_resume_takes_a_hold_from_a_live_connection() {
 }
 
 #[test]
+fn a_late_first_resume_does_not_take_the_hold_from_the_second() {
+    let fixture = Fixture::start();
+    let hold_id = fixture.raw().hold(40);
+    let mut live = fixture.raw();
+    let mut late = fixture.raw();
+    assert_eq!(kind(&live.reply(40, &resume(&hold_id, 2))), "holding");
+    let refused = late.reply(40, &resume(&hold_id, 1));
+    assert_eq!(
+        refused["body"]["message"],
+        "the hold moved to another connection"
+    );
+    fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
+    assert_eq!(kind(&live.last(&ENDS)), "turn_done");
+    assert_eq!(fixture.turns(), [[true, false]]);
+}
+
+#[test]
 fn an_unknown_hold_is_refused_and_the_connection_stays() {
     let fixture = Fixture::start();
     let mut raw = fixture.raw();
     let gone = json!({"type": "hold_gone", "report": "kept"});
-    assert_eq!(raw.reply(40, &resume(&json!(7)))["body"], gone);
+    assert_eq!(raw.reply(40, &resume(&json!(7), 1))["body"], gone);
     raw.hold(41);
 }
 
@@ -152,7 +169,7 @@ fn a_cancel_ends_a_parked_hold() {
     let fixture = Fixture::start();
     let hold_id = fixture.raw().hold(40);
     let mut back = fixture.raw();
-    assert_eq!(kind(&back.reply(40, &resume(&hold_id))), "holding");
+    assert_eq!(kind(&back.reply(40, &resume(&hold_id, 1))), "holding");
     drop(back);
     let cancelled = fixture.frame(json!({"type": "cancel", "thread": null}));
     assert_eq!(cancelled["type"], "done");
@@ -170,7 +187,7 @@ fn a_stop_ends_a_parked_hold() {
     let mut fixture = Fixture::start();
     let hold_id = fixture.raw().hold(40);
     let mut back = fixture.raw();
-    assert_eq!(kind(&back.reply(40, &resume(&hold_id))), "holding");
+    assert_eq!(kind(&back.reply(40, &resume(&hold_id, 1))), "holding");
     drop(back);
     fixture.serve.stop();
     assert!(fixture.serve.0.wait().expect("serve").success());
@@ -408,7 +425,7 @@ fn a_resume_while_the_report_is_read_finds_the_turn() {
     fixture.turns_hold("FIRST-REPORT");
     let mut back = fixture.raw();
     let gone = json!({"type": "hold_gone", "report": "read"});
-    assert_eq!(back.reply(40, &resume(&hold_id))["body"], gone);
+    assert_eq!(back.reply(40, &resume(&hold_id, 1))["body"], gone);
     back.ask(40, &rebind(40, 0));
     back.until(&["watching"]);
     fixture.release();

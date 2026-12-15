@@ -164,22 +164,24 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
-            Action::HoldResume { thread, hold_id } => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
-                    Ok(key) => {
-                        let mut wire = Wire {
-                            id,
-                            reader: &mut reader,
-                            writer,
-                            timeout: host.liveness.timeout,
-                        };
-                        let (reply, effects) = resume(host, &key, hold_id, &mut wire);
-                        after = effects;
-                        reply
-                    }
-                    Err(message) => ServerMsg::Error { message },
+            Action::HoldResume {
+                thread,
+                hold_id,
+                number,
+            } => match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+                Ok(key) => {
+                    let mut wire = Wire {
+                        id,
+                        reader: &mut reader,
+                        writer,
+                        timeout: host.liveness.timeout,
+                    };
+                    let (reply, effects) = resume(host, &key, (hold_id, number), &mut wire);
+                    after = effects;
+                    reply
                 }
-            }
+                Err(message) => ServerMsg::Error { message },
+            },
             Action::SendIt {
                 thread,
                 command,

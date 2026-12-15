@@ -10,8 +10,14 @@ pub struct HoldId(pub NonZeroU64);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Sitter(u64);
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Ticket(u64);
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ResumeNumber(pub u64);
+
+impl ResumeNumber {
+    pub fn next(self) -> Self {
+        Self(self.0 + 1)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,8 +47,7 @@ pub struct HoldSeat<J> {
     hold: Option<HoldId>,
     wanted: bool,
     parked: Option<(J, Instant)>,
-    issued: Ticket,
-    newest: Ticket,
+    newest: ResumeNumber,
     read: Option<HoldId>,
 }
 
@@ -53,8 +58,7 @@ impl<J> Default for HoldSeat<J> {
             hold: None,
             wanted: false,
             parked: None,
-            issued: Ticket::default(),
-            newest: Ticket::default(),
+            newest: ResumeNumber::default(),
             read: None,
         }
     }
@@ -62,6 +66,9 @@ impl<J> Default for HoldSeat<J> {
 
 impl<J> HoldSeat<J> {
     pub fn sit(&mut self, id: HoldId) -> Sitter {
+        if self.hold != Some(id) {
+            self.newest = ResumeNumber::default();
+        }
         self.sitter = Sitter(self.sitter.0 + 1);
         self.hold = Some(id);
         self.wanted = false;
@@ -79,22 +86,17 @@ impl<J> HoldSeat<J> {
         }
     }
 
-    pub fn ticket(&mut self) -> Ticket {
-        self.issued = Ticket(self.issued.0 + 1);
-        self.issued
-    }
-
-    pub fn claim(&mut self, id: HoldId, ticket: Ticket) -> Claim<J> {
+    pub fn claim(&mut self, id: HoldId, number: ResumeNumber) -> Claim<J> {
         if self.hold != Some(id) {
             return Claim::Gone(match self.read == Some(id) {
                 true => HoldReport::Read,
                 false => HoldReport::Kept,
             });
         }
-        if ticket < self.newest {
+        if number < self.newest {
             return Claim::Moved;
         }
-        self.newest = ticket;
+        self.newest = number;
         match self.parked.take() {
             Some((job, _)) => Claim::Taken(job, self.sit(id)),
             None => {
@@ -141,8 +143,8 @@ mod tests {
     }
 
     fn resume(seat: &mut HoldSeat<&'static str>, id: u64) -> Claim<&'static str> {
-        let ticket = seat.ticket();
-        seat.claim(hold(id), ticket)
+        let number = seat.newest.next();
+        seat.claim(hold(id), number)
     }
 
     fn taken(claim: Claim<&'static str>) -> Sitter {
@@ -186,7 +188,7 @@ mod tests {
         let until = Instant::now() + HOLD_REBIND_GRACE;
         let mut seat = HoldSeat::default();
         let first = seat.sit(hold(7));
-        let (older, newer) = (seat.ticket(), seat.ticket());
+        let (older, newer) = (ResumeNumber(1), ResumeNumber(2));
         assert_eq!(seat.claim(hold(7), older), Claim::Yielding);
         assert_eq!(seat.claim(hold(7), newer), Claim::Yielding);
         seat.park(first, "job", until);

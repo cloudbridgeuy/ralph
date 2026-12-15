@@ -706,6 +706,7 @@ impl RemoteSession {
             request: id,
             from: seen.frames,
             hold: seen.hold,
+            resumes: Default::default(),
             cancel: cancel.clone(),
             gives_back: matches!(request, ClientMsg::Send { .. }),
         }));

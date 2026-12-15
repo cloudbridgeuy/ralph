@@ -15,7 +15,7 @@ use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_status::{route_input, Route};
 use ralph_core::inbox::{Pick, Selection};
 use ralph_core::serve_hold_seat::{
-    Claim, HoldId, HoldReport, HoldSeat, Parked, Sitter, HOLD_REBIND_GRACE,
+    Claim, HoldId, HoldReport, HoldSeat, Parked, ResumeNumber, Sitter, HOLD_REBIND_GRACE,
 };
 use ralph_core::serve_supervisor::Effect;
 use ralph_server::chat::claim::fresh_hold_id;
@@ -166,14 +166,14 @@ fn begin(
 pub(super) fn resume(
     host: &Host,
     key: &SessionKey,
-    id: HoldId,
+    (id, number): (HoldId, ResumeNumber),
     wire: &mut Wire,
 ) -> (ServerMsg, Vec<Effect>) {
     let Some(open) = host.sessions.get(key) else {
         let message = format!("{key} is not open");
         return (ServerMsg::Error { message }, Vec::new());
     };
-    let reply = match take(&open.seat, id, || host.draining()) {
+    let reply = match take(&open.seat, id, number, || host.draining()) {
         Claim::Taken(job, sitter) => {
             return occupy(host, key.clone(), |_| {
                 keep(host, &open, job, (id, sitter), wire)
@@ -190,10 +190,14 @@ pub(super) fn resume(
     (reply, Vec::new())
 }
 
-fn take<J>(seat: &Mutex<HoldSeat<J>>, id: HoldId, stop: impl Fn() -> bool) -> Claim<J> {
-    let ticket = locked(seat).ticket();
+fn take<J>(
+    seat: &Mutex<HoldSeat<J>>,
+    id: HoldId,
+    number: ResumeNumber,
+    stop: impl Fn() -> bool,
+) -> Claim<J> {
     loop {
-        let claim = locked(seat).claim(id, ticket);
+        let claim = locked(seat).claim(id, number);
         match claim {
             Claim::Yielding if !stop() => thread::sleep(HOLD_POLL),
             settled => return settled,
@@ -378,7 +382,10 @@ mod tests {
             let sitter = locked(&seat).sit(id);
             locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
             let moved_after_the_cancel = || {
-                assert!(matches!(take(&seat, id, || false), Claim::Taken(..)));
+                assert!(matches!(
+                    take(&seat, id, ResumeNumber(1), || false),
+                    Claim::Taken(..)
+                ));
                 true
             };
             wait_parked(&seat, sitter, moved_after_the_cancel, Instant::now, || ())
@@ -437,11 +444,52 @@ mod tests {
         let id = HoldId(std::num::NonZeroU64::MIN);
         locked(&seat).sit(id);
         let newer_asks = || {
-            let newer = locked(&seat).ticket();
-            assert_eq!(locked(&seat).claim(id, newer), Claim::Yielding);
+            let newer = locked(&seat).claim(id, ResumeNumber(2));
+            assert_eq!(newer, Claim::Yielding);
             false
         };
-        assert_eq!(take(&seat, id, newer_asks), Claim::Moved);
+        assert_eq!(take(&seat, id, ResumeNumber(1), newer_asks), Claim::Moved);
+    }
+
+    #[test]
+    fn a_first_resume_handled_after_the_second_is_refused() {
+        let seat = Mutex::new(HoldSeat::default());
+        let id = HoldId(std::num::NonZeroU64::MIN);
+        let first = locked(&seat).sit(id);
+        let late_resume_asks = || {
+            let late = take(&seat, id, ResumeNumber(1), || true);
+            assert_eq!(late, Claim::Moved);
+            locked(&seat).park(first, (), Instant::now() + HOLD_REBIND_GRACE);
+            false
+        };
+        let live = take(&seat, id, ResumeNumber(2), late_resume_asks);
+        assert!(matches!(live, Claim::Taken(..)), "{live:?}");
+    }
+
+    #[test]
+    fn a_taken_hold_still_refuses_an_older_resume() {
+        let seat = Mutex::new(HoldSeat::default());
+        let id = HoldId(std::num::NonZeroU64::MIN);
+        let first = locked(&seat).sit(id);
+        locked(&seat).park(first, (), Instant::now() + HOLD_REBIND_GRACE);
+        let live = take(&seat, id, ResumeNumber(2), || false);
+        let late = take(&seat, id, ResumeNumber(1), || true);
+        assert_eq!(late, Claim::Moved);
+        assert!(matches!(live, Claim::Taken((), owner) if !locked(&seat).wanted(owner)));
+    }
+
+    #[test]
+    fn a_new_hold_counts_its_resumes_from_one_again() {
+        let seat = Mutex::new(HoldSeat::default());
+        for (id, number) in [(7, 2), (8, 1)] {
+            let id = HoldId(std::num::NonZeroU64::new(id).unwrap());
+            let sitter = locked(&seat).sit(id);
+            locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
+            let Claim::Taken((), owner) = take(&seat, id, ResumeNumber(number), || true) else {
+                panic!("resume {number} was refused");
+            };
+            locked(&seat).leave(owner);
+        }
     }
 
     #[test]
@@ -452,7 +500,10 @@ mod tests {
             let id = HoldId(std::num::NonZeroU64::MIN);
             let sitter = locked(&seat).sit(id);
             locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
-            assert!(matches!(take(&seat, id, || false), Claim::Taken(..)));
+            assert!(matches!(
+                take(&seat, id, ResumeNumber(1), || false),
+                Claim::Taken(..)
+            ));
             wait_parked(&seat, sitter, || false, Instant::now, || ())
                 .then_some(Ok(ServerMsg::TurnDone))
         });
