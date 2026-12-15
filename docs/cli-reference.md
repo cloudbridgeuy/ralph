@@ -352,13 +352,16 @@ A missing single ledger prints `No usage ledger at <path>.` and exits 0. With `-
 missing file fails with its path and prints no partial report. Other read errors fail with the
 affected path. Compare refuses `--png` before reading inputs and writes no file.
 
-Gemini estimates require explicit `[wire.prices."gemini-4-neon"]` rates. Set finite nonnegative
-`input`, `cache_read` and `output` in USD per million tokens. Only explicit `cache_write_5m`,
-`cache_write_1h`, `cache_write_30m` and `cache_write_12h` rates apply. No provider multipliers or
-built-in Neon tariff are assumed. The `gemini-4-neon-high` and `gemini-4-neon-low` aliases use the
-base rate unless an exact effort override exists. An exact override takes precedence over the base
-override. Unknown suffixes do not alias the base. Unknown cache-write tiers and missing reliable
-tier information remain unpriced. Agy worker prices remain unavailable.
+Gemini rows use built-in list prices (standard paid tier, from https://ai.google.dev/gemini-api/docs/pricing, checked
+2026-12-15) for `gemini-4-carbon`, `gemini-4-argon`, `gemini-4-neon`, `gemini-4-hydrogen` and
+`gemini-3.8-flash`. Agy worker rows are priced too. An explicit `[wire.prices."gemini-4-neon"]`
+override wins over the built-in rate. Set finite nonnegative `input`, `cache_read` and `output` in
+USD per million tokens. Only explicit `cache_write_5m`, `cache_write_1h`, `cache_write_30m` and
+`cache_write_12h` rates apply. No provider multipliers are assumed. The `-low`, `-medium` and
+`-high` effort names use the base rate unless an exact effort override exists. An exact override
+takes precedence over the base override. Unknown suffixes do not alias the base. Unknown models,
+rows with no model, unknown cache-write tiers and missing reliable tier information remain
+unpriced.
 
 ---
 

@@ -788,3 +788,52 @@ fn agy_override_never_prices_usage() {
     let usd = find(&rows, "agy", "claude-opus-5-5").usd;
     assert!(usd.known.is_none() && usd.missing);
 }
+
+fn gemini_worker(harness: &str, model: &str) -> Value {
+    json!({
+        "kind": "worker", "worker_id": "w1", "harness": harness, "model": model,
+        "session_id": "s1", "cost_usd": null, "long_prompt": false,
+        "input_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000,
+        "cache_creation_input_tokens": 0, "output_tokens": 1_000_000,
+        "reasoning_tokens": 400_000,
+    })
+}
+
+#[test]
+fn gemini_worker_rows_show_a_list_price_estimate() {
+    for (model, expected) in [
+        ("gemini-4-neon", "~18.15"),
+        ("gemini-4-neon-low", "~18.15"),
+        ("gemini-4-neon-medium", "~18.15"),
+        ("gemini-4-neon-high", "~18.15"),
+        ("gemini-4-hydrogen", "~9.07"),
+        ("gemini-4-hydrogen-low", "~9.07"),
+        ("gemini-4-hydrogen-medium", "~9.07"),
+        ("gemini-4-argon-high", "~24.20"),
+        ("gemini-4-carbon-high", "~24.20"),
+        ("gemini-3.8-flash-low", "~4.58"),
+    ] {
+        for harness in ["agy", "fx"] {
+            let rows = rows_of(&jsonl(&[gemini_worker(harness, model)]));
+            let usd = find(&rows, harness, model).usd;
+            assert_eq!(usd.text(), expected, "{harness} {model}");
+        }
+    }
+}
+
+#[test]
+fn an_unlisted_gemini_model_shows_no_price() {
+    for model in ["gemini-4-neon-unknown", "gemini-9-high", "gemini-4"] {
+        let rows = rows_of(&jsonl(&[gemini_worker("agy", model)]));
+        assert_eq!(find(&rows, "agy", model).usd.text(), "no price", "{model}");
+    }
+}
+
+#[test]
+fn a_gemini_row_with_cache_writes_shows_no_price() {
+    let mut line = gemini_worker("agy", "gemini-4-neon-high");
+    line["cache_creation_input_tokens"] = json!(1);
+    let rows = rows_of(&jsonl(&[line]));
+    let usd = find(&rows, "agy", "gemini-4-neon-high").usd;
+    assert_eq!(usd.text(), "no price");
+}

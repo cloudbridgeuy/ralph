@@ -9,7 +9,7 @@ use crate::chat_process::UsageLine;
 use crate::wire::price::{
     is_gemini, long_prompt, prompt_tokens, resolve_price_for_usage, usd, PriceTable,
 };
-use crate::wire::provider::{provider, Provider, ProviderId};
+use crate::wire::provider::{google_price, provider, Provider, ProviderId};
 use crate::wire::usage::{CacheWrite, Usage, FIVE_MIN, ONE_HOUR};
 use crate::wire::view::Pricing;
 use std::sync::LazyLock;
@@ -199,6 +199,7 @@ pub fn builtin_prices(provider: &dyn Provider) -> PriceTable {
     let mut table = provider.prices();
     let missing: Vec<_> = openai_price::entries()
         .into_iter()
+        .chain(google_price::entries())
         .filter(|entry| !table.entries.iter().any(|have| have.model == entry.model))
         .collect();
     table.entries.extend(missing);
@@ -221,9 +222,7 @@ fn tier_prompt(long: Option<bool>, summed: u64) -> u64 {
 }
 
 fn computed_usd(line: &UsageLine, pricing: &Pricing, table: &PriceTable) -> Usd {
-    if let Some(usd) = Usd::agy(line)
-        .filter(|_| line.kind != "turn" || !line.model.as_deref().is_some_and(is_gemini))
-    {
+    if let Some(usd) = Usd::agy(line).filter(|_| !line.model.as_deref().is_some_and(is_gemini)) {
         return usd;
     }
     let untiered = untiered_writes(line);

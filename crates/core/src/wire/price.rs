@@ -62,10 +62,14 @@ pub fn is_gemini(model: &str) -> bool {
 }
 
 fn price_base(model: &str) -> &str {
-    match normalize_model(model) {
-        "gemini-4-neon-high" | "gemini-4-neon-low" => "gemini-4-neon",
-        other => other,
+    let model = normalize_model(model);
+    if !is_gemini(model) {
+        return model;
     }
+    ["-low", "-medium", "-high"]
+        .iter()
+        .find_map(|effort| model.strip_suffix(effort))
+        .unwrap_or(model)
 }
 
 /// A listed id matches exactly, or with one `-YYYYMMDD` or `-YYYY-MM-DD` suffix.
@@ -646,6 +650,23 @@ mod tests {
             .unwrap();
             assert_eq!(p.input, expected);
         }
+    }
+
+    #[test]
+    fn only_gemini_effort_suffixes_share_the_base_price() {
+        let table = PriceTable {
+            as_of: "test",
+            entries: vec![
+                entry("gemini-4-hydrogen", None, 1.5),
+                entry("claude-opus-5", None, 5.0),
+            ],
+        };
+        for effort in ["low", "medium", "high"] {
+            let model = format!("gemini-4-hydrogen-{effort}");
+            assert_eq!(table.lookup(&model, 1).map(|price| price.input), Some(1.5));
+        }
+        assert!(table.lookup("gemini-4-hydrogen-max", 1).is_none());
+        assert!(table.lookup("claude-opus-5-high", 1).is_none());
     }
 
     #[test]
