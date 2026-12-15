@@ -17,9 +17,23 @@ enum Part {
 
 impl StreamCollector {
     pub fn process_live_line(&mut self, line: &str, files: &dyn Files) -> Vec<LiveOutput> {
-        let Ok(mut value) = serde_json::from_str::<Value>(line) else {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
             return blocks(self.process_plain_line(line, files));
         };
+        if value["type"] == "stream_event" {
+            return self.process_partial_line(&value, files);
+        }
+        let first_event = self.events.len();
+        let output = self.process_whole_line(line, value, files);
+        self.show_partial(output, first_event, files)
+    }
+
+    fn process_whole_line(
+        &mut self,
+        line: &str,
+        mut value: Value,
+        files: &dyn Files,
+    ) -> Vec<LiveOutput> {
         if value.get("type").and_then(Value::as_str) != Some("assistant") {
             return blocks(self.process_plain_line(line, files));
         }
@@ -113,6 +127,17 @@ impl StreamCollector {
         assistant.message.content = std::mem::take(pending);
         output.extend(blocks(self.process_event_ref(segment, files)));
     }
+}
+
+pub(super) fn only_blocks(output: Vec<LiveOutput>) -> Vec<OutputBlock> {
+    output
+        .into_iter()
+        .filter_map(|output| match output {
+            LiveOutput::Blocks(blocks) => Some(blocks),
+            LiveOutput::Thinking(_) => None,
+        })
+        .flatten()
+        .collect()
 }
 
 fn blocks(blocks: Vec<OutputBlock>) -> Vec<LiveOutput> {
