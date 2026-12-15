@@ -8,6 +8,7 @@ use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_server::chat::host::HostEvent;
 use ralph_server::chat::serve_proto::{push_inbox_event, turn_frame, PushEvent, ServerMsg};
 use ralph_server::chat::session::{Emit, Event};
+use ralph_server::warn::warn_if_err;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -102,9 +103,13 @@ impl SocketSink {
     }
 
     fn notify(&self, msg: ServerMsg) {
-        let bound = self.lock().is_some();
-        if bound {
+        let Some((id, writer)) = self.lock().clone() else {
+            return;
+        };
+        if self.recording().is_some_and(|recording| recording.runs(id)) {
             self.record(msg);
+        } else {
+            warn_if_err(write_frame(&writer, 0, &msg), "Failed to send a notice");
         }
     }
 
@@ -233,6 +238,7 @@ mod tests {
             clients.greet(&writer, 1, &hello_reply(VERSION)).unwrap();
             (buffer, writer)
         });
+        sink.start(9, "go");
         sink.bind(9, bound.1.clone());
         let side = SessionKey::Thread(ThreadId::parse("side").unwrap());
         let emit = session_events(
@@ -259,6 +265,33 @@ mod tests {
         sink.unbind();
         emit(Event::Notice("dropped".into()));
         assert_eq!(frames(&bound.0).len(), 2);
+    }
+
+    fn notices(start: impl FnOnce(&SocketSink)) -> Vec<u64> {
+        let sink = SocketSink::default();
+        start(&sink);
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writer: Writer = buffer.clone();
+        sink.bind(9, writer);
+        sink.notify(ServerMsg::Notice { text: "x".into() });
+        let bytes = buffer.lock().unwrap().clone();
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|line| decode_frame::<ServerMsg>(line).unwrap().id)
+            .collect()
+    }
+
+    #[test]
+    fn a_notice_outside_a_turn_has_no_request_id() {
+        assert_eq!(notices(|_| ()), [0], "no turn yet");
+        assert_eq!(notices(|sink| sink.start(8, "older")), [0], "another turn");
+        let ended = |sink: &SocketSink| {
+            sink.start(9, "go");
+            super::super::recording::end_turn(Some(sink), || Ok(()), Ok(ServerMsg::TurnDone));
+        };
+        assert_eq!(notices(ended), [0], "an ended turn");
+        assert_eq!(notices(|sink| sink.start(9, "go")), [9]);
     }
 
     #[test]

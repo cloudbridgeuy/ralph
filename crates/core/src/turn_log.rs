@@ -72,6 +72,10 @@ impl<F: Clone> TurnLog<F> {
         }
     }
 
+    pub fn runs(&self, request: u64) -> bool {
+        self.request == request && self.end.is_none()
+    }
+
     pub fn plays_for(&self, wanted: Option<u64>) -> bool {
         match wanted {
             Some(request) => self.request == request,

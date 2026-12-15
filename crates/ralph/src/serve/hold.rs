@@ -122,7 +122,7 @@ pub(super) fn hold(
     };
     let label = filter.label();
     let text = format!("holding for {label}; Ctrl-C ends the hold");
-    write_frame(wire.writer, wire.id, &ServerMsg::Notice { text }).map_err(|e| e.to_string())?;
+    write_frame(wire.writer, 0, &ServerMsg::Notice { text }).map_err(|e| e.to_string())?;
     let probe = RefCell::new(HoldProbe::new(wire.timeout));
     let wire_cell = RefCell::new(wire);
     let stop = || {

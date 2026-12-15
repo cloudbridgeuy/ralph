@@ -66,6 +66,10 @@ impl Recording {
             > 0
     }
 
+    pub(super) fn runs(&self, request: u64) -> bool {
+        self.log().runs(request)
+    }
+
     pub(super) fn plays_for(&self, wanted: Option<u64>) -> bool {
         self.log().plays_for(wanted)
     }
@@ -106,7 +110,7 @@ impl Recording {
         loop {
             if page.cut {
                 let text = CUT.to_string();
-                write_frame(writer, id, &ServerMsg::Notice { text })?;
+                write_frame(writer, 0, &ServerMsg::Notice { text })?;
             }
             for frame in &page.frames {
                 write_frame(writer, id, frame)?;

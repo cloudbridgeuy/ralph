@@ -99,7 +99,7 @@ impl Fixture {
         pty.keys().write_all(keys.as_bytes()).expect("type keys");
     }
 
-    fn release(&self) {
+    pub(super) fn release(&self) {
         fs::write(self.root().join("release"), "").expect("release");
     }
 

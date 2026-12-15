@@ -941,6 +941,8 @@ mod editing;
 mod hold;
 #[path = "serve_connect/one_key.rs"]
 mod one_key;
+#[path = "serve_connect/rebind.rs"]
+mod rebind;
 #[path = "serve_connect/thinking.rs"]
 mod thinking;
 #[path = "serve_connect/thread_ls.rs"]

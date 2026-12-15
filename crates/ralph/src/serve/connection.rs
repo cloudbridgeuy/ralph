@@ -39,7 +39,7 @@ use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::chat::workers_remote::RemoteStatus;
-use ralph_server::warn::{warn, warn_if_err};
+use ralph_server::warn::warn;
 use std::cell::RefCell;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read};
@@ -472,10 +472,7 @@ fn run_go(open: &OpenSession, key: &SessionKey, width: usize, link: &mut Link) -
     open.session.send_it.show(&reply.screen.text);
     let (ended, prefill) = run(open, started, wire, width);
     if let Some(line) = prefill {
-        warn_if_err(
-            write_frame(wire.writer, wire.id, &ServerMsg::Prefill { line }),
-            "Failed to send the prefill frame",
-        );
+        open.sink.record(ServerMsg::Prefill { line });
     }
     open.sink.unbind();
     ServerMsg::Screen(Screen::text(ended).into())

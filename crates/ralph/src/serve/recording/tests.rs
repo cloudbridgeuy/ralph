@@ -293,3 +293,24 @@ fn an_ask_is_not_recorded() {
     end(&sink);
     assert_eq!(asks(played(&sink, Some(7))), 0);
 }
+
+#[test]
+fn a_cut_notice_has_no_request_id() {
+    let sink = SocketSink::default();
+    sink.start(7, "go");
+    for _ in 0..5 {
+        sink.emit(said(&"x".repeat(1024 * 1024)));
+    }
+    end(&sink);
+    let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let writer: Writer = buffer.clone();
+    watch(&sink, Some(7), 5, &writer, Vec::new).unwrap();
+    let written = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+    let ids: Vec<u64> = written
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|frame| frame["body"]["type"] == "notice")
+        .map(|frame| frame["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, [0]);
+}
