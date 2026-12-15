@@ -8,7 +8,7 @@ use crate::chunk::ParsedChunk;
     clippy::expect_used,
     reason = "the directive regex is a fixed, valid pattern"
 )]
-static OPEN_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static OPEN_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<ralph-(\w+)\s+to="([^"]*)">"#)
         .expect("compile-time invariant: directive regex is valid")
 });
