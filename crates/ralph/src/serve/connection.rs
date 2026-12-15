@@ -33,7 +33,7 @@ use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, ServeId,
-    ServerMsg, SessionMeta, StageForm,
+    ServerMsg, SessionMeta, StageForm, WatchMode,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
@@ -240,11 +240,9 @@ fn converse(
             Action::Answer(answer) => on_session(host, answer.thread.as_ref(), &attached, |k| {
                 answer_permission(host, k, &answer)
             }),
-            Action::Watch { thread: t, request } => {
-                try_session(host, t.as_ref(), &attached, |k| {
-                    watch_turn(host, k, request, id, writer)
-                })?
-            }
+            Action::Watch { thread: t, mode } => try_session(host, t.as_ref(), &attached, |k| {
+                watch_turn(host, k, mode, id, writer)
+            })?,
             Action::Mute(op) => remote_ops::mute(&host.store_dir, op),
             Action::Recap(t) => {
                 on_session(host, t.as_ref(), &attached, |k| remote_ops::recap(host, k))
@@ -590,7 +588,7 @@ fn session_sink(host: &Host, key: &SessionKey) -> Option<Arc<SocketSink>> {
 fn watch_turn(
     host: &Host,
     key: &SessionKey,
-    request: Option<u64>,
+    mode: WatchMode,
     id: u64,
     writer: &Writer,
 ) -> std::io::Result<ServerMsg> {
@@ -601,7 +599,7 @@ fn watch_turn(
     let (sink, gate) = (Arc::clone(&open.sink), Arc::clone(&open.gate));
     let ask = chat_ask(key, &open.store);
     drop(open);
-    watch(&sink, request, id, writer, || held_asks(&gate, &ask))
+    watch(&sink, mode, id, writer, || held_asks(&gate, &ask))
 }
 
 fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {

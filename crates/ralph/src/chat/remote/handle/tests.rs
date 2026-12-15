@@ -688,7 +688,7 @@ fn switch_to_fix() -> ClientMsg {
 fn a_switch_asks_to_watch_the_thread() {
     let watch = ClientMsg::Watch {
         thread: None,
-        request: None,
+        mode: ralph_server::chat::serve_proto::WatchMode::Observe,
     };
     assert_eq!(
         typed("/thread switch fix", None).sent,

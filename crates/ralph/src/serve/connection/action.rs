@@ -10,7 +10,7 @@ use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::serve_remote::RemotePath;
 use ralph_server::chat::serve_proto::{
     AttachmentMsg, ClientMsg, EventSeq, HistoryOp, MuteOp, PingToken, ServeId, StageForm,
-    ThreadRequest,
+    ThreadRequest, WatchMode,
 };
 use std::num::NonZeroUsize;
 
@@ -68,7 +68,7 @@ pub(in crate::serve) enum Action {
     Attach(SwitchRequest),
     Watch {
         thread: Option<ThreadRef>,
-        request: Option<u64>,
+        mode: WatchMode,
     },
     Mute(MuteOp),
     Recap(Option<ThreadRef>),
@@ -209,7 +209,7 @@ pub(super) fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Actio
                 InboxMode::Hold
             },
         },
-        Ok(ClientMsg::Watch { thread, request }) => Action::Watch { thread, request },
+        Ok(ClientMsg::Watch { thread, mode }) => Action::Watch { thread, mode },
         Ok(ClientMsg::Mute { op }) => Action::Mute(op),
         Ok(ClientMsg::Recap { thread }) => Action::Recap(thread),
         Ok(ClientMsg::Reprint { thread, nth }) => Action::Reprint { thread, nth },

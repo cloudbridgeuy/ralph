@@ -22,6 +22,7 @@ pub use ralph_core::serve_event_log::{
 use ralph_core::serve_remote::{version_mismatch_server, BlobChunk, FrameError, RemotePath};
 use ralph_core::stream::blocks::{FindToolsFound, OutputBlock, SubagentResult, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
+pub use ralph_core::turn_log::TurnCursor;
 use ralph_core::worker::{BlockedContent, Report as InboxReport, WorkerId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,7 @@ pub use bar::{Bar, BarLabel};
 pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -195,7 +196,7 @@ pub enum ClientMsg {
     ThreadLive,
     Watch {
         thread: Option<ThreadRef>,
-        request: Option<u64>,
+        mode: WatchMode,
     },
     Mute {
         op: MuteOp,
@@ -232,6 +233,13 @@ pub enum ClientMsg {
         serve_id: ServeId,
         after: EventSeq,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchMode {
+    Observe,
+    Rebind { request: u64, from: TurnCursor },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -205,7 +205,11 @@ mod tests {
         super::super::recording::end_turn(Some(&sink), || Ok(()), Ok(ServerMsg::TurnDone));
         let replay = Arc::new(Mutex::new(Vec::<u8>::new()));
         let replay_writer: Writer = replay.clone();
-        super::super::recording::watch(&sink, Some(9), 10, &replay_writer, Vec::new)?;
+        let mode = ralph_server::chat::serve_proto::WatchMode::Rebind {
+            request: 9,
+            from: ralph_core::turn_log::TurnCursor(0),
+        };
+        super::super::recording::watch(&sink, mode, 10, &replay_writer, Vec::new)?;
         let replay = replay.lock().map_err(|_| "poisoned replay")?;
         let replay = std::str::from_utf8(&replay)?;
         assert!(!replay.contains("disconnected sentinel"));

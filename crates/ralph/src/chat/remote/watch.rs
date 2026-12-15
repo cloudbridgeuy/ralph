@@ -7,7 +7,7 @@ use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::truncate_string;
 use ralph_core::turn_event::TurnEvent;
 use ralph_core::worker::BlockedContent;
-use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg};
+use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, TurnCursor, WatchMode};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -100,10 +100,11 @@ impl RemoteSession {
         person: &mut Person,
         found: &mut bool,
     ) -> Result<Watched, Box<dyn Error>> {
-        self.write(&ClientMsg::Watch {
-            thread: None,
+        let mode = request.map_or(WatchMode::Observe, |request| WatchMode::Rebind {
             request,
-        })?;
+            from: TurnCursor(0),
+        });
+        self.write(&ClientMsg::Watch { thread: None, mode })?;
         let mut prompted = BTreeSet::new();
         let mut sent = false;
         loop {

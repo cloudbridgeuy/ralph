@@ -10,6 +10,11 @@ fn kinds(frames: &[Value]) -> Vec<&str> {
     frames.iter().map(kind).collect()
 }
 
+fn rebind(request: u64, from: usize) -> Value {
+    let mode = json!({"rebind": {"request": request, "from": from}});
+    json!({"type": "watch", "thread": null, "mode": mode})
+}
+
 struct Raw {
     stream: UnixStream,
     replies: BufReader<UnixStream>,
@@ -63,7 +68,7 @@ fn a_next_step_is_kept_for_a_sender_that_left() {
     let fixture = Fixture::start();
     fixture.sent_then_dropped(40, "HOLDTURN NEXTSTEP");
     let mut back = fixture.raw();
-    back.ask(41, &json!({"type": "watch", "thread": null, "request": 40}));
+    back.ask(41, &rebind(40, 0));
     back.until(&["watching"]);
     fixture.release();
     let frames = back.until(&ENDS);

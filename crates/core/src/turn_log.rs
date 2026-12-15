@@ -1,6 +1,10 @@
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 pub const TURN_LOG_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnCursor(pub usize);
 
 pub struct TurnLog<F> {
     request: u64,

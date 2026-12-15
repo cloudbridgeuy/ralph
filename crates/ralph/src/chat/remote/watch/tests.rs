@@ -180,10 +180,11 @@ fn dropped_after_a_send(watches: Vec<Vec<ServerMsg>>) -> Dropped {
 }
 
 fn watch(request: Option<u64>) -> ClientMsg {
-    ClientMsg::Watch {
-        thread: None,
+    let mode = request.map_or(WatchMode::Observe, |request| WatchMode::Rebind {
         request,
-    }
+        from: TurnCursor(0),
+    });
+    ClientMsg::Watch { thread: None, mode }
 }
 
 fn watches(sent: Vec<ClientMsg>) -> Vec<ClientMsg> {

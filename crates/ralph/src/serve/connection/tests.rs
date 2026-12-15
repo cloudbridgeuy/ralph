@@ -356,7 +356,7 @@ fn a_turn_that_did_not_exit_keeps_its_own_end() {
 
 #[test]
 fn a_watch_that_ends_in_an_error_keeps_the_connection() {
-    let body = serde_json::json!({"type": "watch", "thread": null, "request": null});
+    let body = serde_json::json!({"type": "watch", "thread": null, "mode": "observe"});
     let line = serde_json::json!({"v": VERSION, "id": 1, "body": body}).to_string();
     let frame = decode_frame::<ClientMsg>(&line)
         .map(|frame| frame.body)
