@@ -267,14 +267,7 @@ fn cross_host_history_persists_across_reconnect_and_enables_ctrl_q() {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         conn.write_all(
-            encode_frame(
-                1,
-                &ServerMsg::Hello {
-                    proto: VERSION,
-                    meta: None,
-                },
-            )
-            .as_bytes(),
+            encode_frame(1, &ralph_server::chat::serve_proto::hello_reply(VERSION)).as_bytes(),
         )
         .unwrap();
         line.clear();
@@ -364,14 +357,7 @@ fn cross_host_tab_completion_lists_server_workers_and_threads() {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         conn.write_all(
-            encode_frame(
-                1,
-                &ServerMsg::Hello {
-                    proto: VERSION,
-                    meta: None,
-                },
-            )
-            .as_bytes(),
+            encode_frame(1, &ralph_server::chat::serve_proto::hello_reply(VERSION)).as_bytes(),
         )
         .unwrap();
         line.clear();
@@ -682,7 +668,7 @@ fn an_edit_question_and_its_reply_survive_the_wire() {
 
 #[test]
 fn cross_host_ctrl_v_uploads_image_to_server_attachments() {
-    use ralph_server::chat::serve_proto::{AttachmentMsg, ServerMsg};
+    use ralph_server::chat::serve_proto::AttachmentMsg;
     use std::io::BufRead;
     use std::os::unix::net::UnixListener;
 
@@ -706,10 +692,7 @@ fn cross_host_ctrl_v_uploads_image_to_server_attachments() {
         while reader.read_line(&mut line).unwrap() > 0 {
             let frame = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
             let reply = match frame.body {
-                ClientMsg::Hello { .. } => ServerMsg::Hello {
-                    proto: VERSION,
-                    meta: None,
-                },
+                ClientMsg::Hello { .. } => ralph_server::chat::serve_proto::hello_reply(VERSION),
                 ClientMsg::Attachment(AttachmentMsg::Begin { bytes, sha256, .. }) => {
                     crate::serve::files::begin_upload(&store_path, bytes, sha256, &mut upload)
                 }
@@ -755,10 +738,7 @@ fn cross_host_reply_renders_server_image_inline() {
                     conn.write_all(
                         encode_frame(
                             frame.id,
-                            &ServerMsg::Hello {
-                                proto: VERSION,
-                                meta: None,
-                            },
+                            &ralph_server::chat::serve_proto::hello_reply(VERSION),
                         )
                         .as_bytes(),
                     )

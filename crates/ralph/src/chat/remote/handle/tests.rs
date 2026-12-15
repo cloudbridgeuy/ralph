@@ -261,10 +261,9 @@ fn remote_merge_prompt_resolves_thread_label_without_local_store() {
         conn.write_all(
             encode_frame(
                 1,
-                &ServerMsg::Hello {
-                    proto: ralph_server::chat::serve_proto::VERSION,
-                    meta: None,
-                },
+                &ralph_server::chat::serve_proto::hello_reply(
+                    ralph_server::chat::serve_proto::VERSION,
+                ),
             )
             .as_bytes(),
         )

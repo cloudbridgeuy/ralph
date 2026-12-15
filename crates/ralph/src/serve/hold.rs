@@ -1,6 +1,7 @@
 use super::ask::Wire;
 use super::clients::write_frame;
 use super::inbox::read_selection;
+use super::liveness::HoldProbe;
 use super::open::OpenSession;
 use super::Host;
 use crate::chat::hold::{check_inbox, Held};
@@ -17,9 +18,8 @@ use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
 use ralph_server::warn::warn;
-use std::io::{self, BufReader};
-use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
+use std::cell::RefCell;
+use std::io;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread;
@@ -100,18 +100,6 @@ fn send_snapshot(
     Ok(())
 }
 
-fn left_or_speaks(reader: &BufReader<UnixStream>) -> bool {
-    let (mut byte, fd) = ([0_u8], reader.get_ref().as_raw_fd());
-    let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
-    let peeked = unsafe { libc::recv(fd, byte.as_mut_ptr().cast(), 1, flags) };
-    let quiet = peeked < 0
-        && matches!(
-            io::Error::last_os_error().kind(),
-            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-        );
-    !quiet || !reader.buffer().is_empty()
-}
-
 pub(super) fn hold(
     host: &Host,
     key: &SessionKey,
@@ -135,18 +123,20 @@ pub(super) fn hold(
     let label = filter.label();
     let text = format!("holding for {label}; Ctrl-C ends the hold");
     write_frame(wire.writer, wire.id, &ServerMsg::Notice { text }).map_err(|e| e.to_string())?;
+    let probe = RefCell::new(HoldProbe::new(wire.timeout));
+    let wire_cell = RefCell::new(wire);
     let stop = || {
         cancel.is_cancelled()
             || host.stop.load(Ordering::SeqCst)
             || signal::is_terminated()
-            || left_or_speaks(wire.reader)
+            || probe.borrow_mut().should_stop(&mut wire_cell.borrow_mut())
     };
     let held = if progress && open.session.core.hold_progress {
         let collector = Collector::new(&open.session.core.store_dir, &filter);
         let mut last = None;
         wait_for_with(&open, &filter, stop, || {
             if let Some(workers) = collector.latest() {
-                send_snapshot(wire, workers, &mut last)?;
+                send_snapshot(&wire_cell.borrow(), workers, &mut last)?;
             }
             Ok(())
         })
@@ -155,8 +145,10 @@ pub(super) fn hold(
     };
     open.set_idle(true);
     let held = held.map_err(|error| error.to_string())?;
+    let stopped = stop();
+    let wire = wire_cell.into_inner();
     let text = match held {
-        Held::Item(id) if !stop() => {
+        Held::Item(id) if !stopped => {
             open.sink.bind(wire.id, Arc::clone(wire.writer));
             let reply = read_selection(&open, Selection::One(Pick::Id(id)), &cancel, wire);
             open.sink.unbind();
@@ -172,6 +164,8 @@ pub(super) fn hold(
 mod tests {
     use super::*;
     use ralph_core::worker::{parse_display_model, HarnessId, WorkerId};
+    use std::io::BufReader;
+    use std::os::unix::net::UnixStream;
     use std::sync::Mutex;
 
     #[test]
@@ -184,6 +178,7 @@ mod tests {
             id: 7,
             reader: &mut reader,
             writer: &writer,
+            timeout: Duration::from_secs(15),
         };
         let mut last = None;
         let error = send_snapshot(&wire, Vec::new(), &mut last).unwrap_err();
@@ -201,6 +196,7 @@ mod tests {
             id: 7,
             reader: &mut reader,
             writer: &writer,
+            timeout: Duration::from_secs(15),
         };
         let mut last = None;
         let worker = HoldProgress {

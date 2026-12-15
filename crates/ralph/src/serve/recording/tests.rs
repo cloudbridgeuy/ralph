@@ -198,7 +198,7 @@ fn raise(gate: &OutputGate) -> bool {
 fn asks(frames: impl IntoIterator<Item = Value>) -> usize {
     frames
         .into_iter()
-        .filter(|frame| frame["type"] == "blocked")
+        .filter(|frame| frame["type"] == "chat_ask")
         .count()
 }
 

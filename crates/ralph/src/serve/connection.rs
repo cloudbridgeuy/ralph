@@ -9,6 +9,7 @@ use super::files::{run_attachment, run_read_image, run_view, UploadState};
 use super::held::{held_asks, held_reach, reply_then, reshow};
 use super::hold::hold;
 use super::inbox::read_inbox;
+use super::liveness::{greet_reply, handle_replay};
 use super::open::{attach, chat_ask, open_thread, OpenSession};
 use super::recording::{end_turn, watch};
 use super::remote_ops;
@@ -33,8 +34,8 @@ use ralph_core::serve_remote::{version_mismatch_server, FrameError, RemotePath};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, hello_reply_with_meta, AttachmentMsg, ClientMsg, HistoryOp, MuteOp, ServerMsg,
-    SessionMeta, StageForm, ThreadRequest,
+    decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, HistoryOp, MuteOp,
+    PingToken, ServeId, ServerMsg, SessionMeta, StageForm, ThreadRequest,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
@@ -135,6 +136,11 @@ pub(super) enum Action {
         path: RemotePath,
     },
     Attachment(AttachmentMsg),
+    Ping(PingToken),
+    Replay {
+        serve_id: ServeId,
+        after: EventSeq,
+    },
     Shutdown,
     Ignore,
     Refuse(String),
@@ -202,9 +208,16 @@ fn converse(
                 &config_root(&host.store_dir),
                 Input::Hello { proto },
             ) {
-                Ok(effects) => answer_with(&effects, remote_ops::session_meta(host)),
+                Ok(effects) => answer_with(
+                    &effects,
+                    remote_ops::session_meta(host),
+                    host.serve_id(),
+                    host.clients.head_seq(),
+                ),
                 Err(message) => ServerMsg::Error { message },
             },
+            Action::Ping(token) => ServerMsg::Pong { token },
+            Action::Replay { serve_id, after } => handle_replay(host, writer, id, serve_id, after)?,
             Action::Send { thread, text } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
                     Ok(key) => {
@@ -212,6 +225,7 @@ fn converse(
                             id,
                             reader: &mut reader,
                             writer,
+                            timeout: host.liveness.timeout,
                         };
                         let (reply, effects) = send(host, &key, &text, &mut wire);
                         after = effects;
@@ -227,6 +241,7 @@ fn converse(
                             id,
                             reader: &mut reader,
                             writer,
+                            timeout: host.liveness.timeout,
                         };
                         let (reply, effects) = slot(host, &key, |key| match mode {
                             InboxMode::Read => read_inbox(host, key, &line, &mut wire),
@@ -250,6 +265,7 @@ fn converse(
                             id,
                             reader: &mut reader,
                             writer,
+                            timeout: host.liveness.timeout,
                         },
                         shown: &mut shown,
                         peer,
@@ -375,8 +391,7 @@ fn converse(
             },
         };
         let written = if matches!(reply, ServerMsg::Hello { .. }) && client.is_none() {
-            let joined = host.clients.greet(writer, id, &reply);
-            joined.map(|joined| *client = Some(joined))
+            greet_reply(host, writer, id, &reply).map(|joined| *client = Some(joined))
         } else {
             reshow(&host.sessions, writer, reach, &reply)
                 .and_then(|()| write_frame(writer, id, &reply))
@@ -746,6 +761,8 @@ fn closes_on_error(action: &Action) -> bool {
             | Action::View { .. }
             | Action::ReadImage { .. }
             | Action::Attachment(_)
+            | Action::Ping(_)
+            | Action::Replay { .. }
     )
 }
 
@@ -901,6 +918,8 @@ fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Action {
         Ok(ClientMsg::View { thread, path }) => Action::View { thread, path },
         Ok(ClientMsg::ReadImage { thread, path }) => Action::ReadImage { thread, path },
         Ok(ClientMsg::Attachment(msg)) => Action::Attachment(msg),
+        Ok(ClientMsg::Ping { token }) => Action::Ping(token),
+        Ok(ClientMsg::Replay { serve_id, after }) => Action::Replay { serve_id, after },
         Ok(ClientMsg::Shutdown) => Action::Shutdown,
         Ok(ClientMsg::Reply { .. }) => Action::Ignore,
     }
@@ -938,11 +957,21 @@ fn permit(effects: &[Effect]) -> Result<SessionKey, String> {
         .unwrap_or_else(|| Err(POISONED.to_string()))
 }
 
-fn answer_with(effects: &[Effect], meta: Option<SessionMeta>) -> ServerMsg {
+fn answer_with(
+    effects: &[Effect],
+    meta: Option<SessionMeta>,
+    serve_id: ServeId,
+    head_seq: EventSeq,
+) -> ServerMsg {
     effects
         .iter()
         .find_map(|effect| match effect {
-            Effect::Answer { proto } => Some(hello_reply_with_meta(*proto, meta.clone())),
+            Effect::Answer { proto } => Some(hello_reply_with_identity(
+                *proto,
+                meta.clone(),
+                serve_id,
+                head_seq,
+            )),
             Effect::Refuse(message) => Some(ServerMsg::Error {
                 message: message.clone(),
             }),
@@ -955,7 +984,7 @@ fn answer_with(effects: &[Effect], meta: Option<SessionMeta>) -> ServerMsg {
 
 #[cfg(test)]
 fn answer(effects: &[Effect]) -> ServerMsg {
-    answer_with(effects, None)
+    answer_with(effects, None, ServeId::default(), EventSeq::ZERO)
 }
 
 #[cfg(test)]

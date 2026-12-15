@@ -99,7 +99,7 @@ fn stop_watching(fixture: &Fixture, client: &Reaped, pty: &Pty) {
 fn the_bar_polls_do_not_repeat_a_held_chat_ask() {
     let fixture = Fixture::start();
     let ask = fixture.frame(json!({"type": "send", "thread": null, "text": "ASKTURN"}));
-    assert_eq!(ask["worker"], "@chat", "{ask}");
+    assert_eq!(ask["type"], "chat_ask", "{ask}");
     let (child, pty) = fixture.attach_as(XTERM);
     fixture.shows(&pty, "Allow?");
     pty.keys().write_all(b"x\r").expect("no answer");

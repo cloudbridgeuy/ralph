@@ -1,10 +1,12 @@
 use super::idle::{idle_step, lock, Ended, IdleStep, Wire};
+use super::liveness::replay_after_hello;
 use super::{
-    dial_step, error_kind, greet, DialStep, Loss, Reattach, RemoteSession, DIAL_DELAY_CAP,
-    DIAL_FIRST_DELAY, SHUTTING_DOWN,
+    dial_step, error_kind, greet, read_caught_up, DialStep, Loss, Reattach, RemoteSession,
+    DIAL_DELAY_CAP, DIAL_FIRST_DELAY, SHUTTING_DOWN,
 };
 use crate::signal;
 use ralph_core::chat_thread::ThreadRef;
+use ralph_core::serve_event_log::{EventSeq, LivenessConfig, ServeId};
 use ralph_server::chat::serve_proto::{
     catch_up, encode_frame, ClientMsg, ServerMsg, Standing, ThreadCmd,
 };
@@ -88,12 +90,20 @@ pub(super) fn failed(error: &(dyn Error + 'static)) -> Failed {
     }
 }
 
-fn dial_once(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Dialed>, Box<dyn Error>> {
+fn dial_once(
+    socket: &Path,
+    prev: Option<(ServeId, EventSeq)>,
+    liveness: LivenessConfig,
+    stop: impl Fn() -> bool,
+) -> Result<Option<Dialed>, Box<dyn Error>> {
     let Some(mut wire) = greet(socket, &stop)? else {
         return Ok(None);
     };
-    wire.send(&encode_frame(2, &ClientMsg::Standing))?;
-    let mut before = Vec::new();
+    wire.liveness = liveness;
+    let Some(mut before) = replay_after_hello(&mut wire, prev, 2, &stop)? else {
+        return Ok(None);
+    };
+    wire.send(&encode_frame(3, &ClientMsg::Standing))?;
     while !stop() {
         match wire.next()? {
             Some(ServerMsg::Standing(standing)) => {
@@ -111,11 +121,15 @@ fn dial_once(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Dialed>, B
     Ok(None)
 }
 
-fn dial_in_background(socket: PathBuf) -> Receiver<Landed> {
+fn dial_in_background(
+    socket: PathBuf,
+    prev: Option<(ServeId, EventSeq)>,
+    liveness: LivenessConfig,
+) -> Receiver<Landed> {
     let (sender, landed) = mpsc::channel();
     thread::spawn(move || {
         let deadline = Instant::now() + DIAL_LIMIT;
-        let result = match dial_once(&socket, || Instant::now() >= deadline) {
+        let result = match dial_once(&socket, prev, liveness, || Instant::now() >= deadline) {
             Ok(Some(dialed)) => Ok(dialed),
             Ok(None) => Err(Failed::Retry),
             Err(error) => Err(failed(&*error)),
@@ -132,16 +146,20 @@ fn land(wire: &mut Wire, dialed: Dialed) -> Vec<IdleStep> {
         wire.hear(msg);
     }
     let missed = catch_up(wire.heard(), &dialed.standing);
-    for msg in &missed {
-        wire.hear(msg);
+    for item in &missed {
+        wire.hear_caught_up(item);
     }
     once(IdleStep::Reconnected)
         .chain(
             dialed
                 .before
                 .into_iter()
-                .chain(missed)
                 .map(|msg| idle_step(Ok(Some(msg)))),
+        )
+        .chain(
+            missed
+                .iter()
+                .map(|item| IdleStep::Show(read_caught_up(item))),
         )
         .collect()
 }
@@ -170,10 +188,13 @@ pub(super) fn tick(wire: &mut Wire, socket: &Path, now: Instant) -> Vec<IdleStep
             }
             Ok(Err(Failed::Retry)) | Err(TryRecvError::Disconnected) => retry_after(failures, now),
         },
-        (RedialStep::Spawn, Redial::Due { failures, .. }) => Redial::InFlight {
-            failures,
-            landed: dial_in_background(socket.to_path_buf()),
-        },
+        (RedialStep::Spawn, Redial::Due { failures, .. }) => {
+            let prev = wire.serve_id.map(|id| (id, wire.last_seq));
+            Redial::InFlight {
+                failures,
+                landed: dial_in_background(socket.to_path_buf(), prev, wire.liveness),
+            }
+        }
         (_, other) => other,
     };
     steps
@@ -453,10 +474,11 @@ mod tests {
         use super::super::super::tests::{pair_session, BIGGER_THAN_ANY_SOCKET_BUFFER};
         use super::super::tick;
         use ralph_core::chat_thread::ThreadRef;
+        use ralph_core::serve_event_log::EventSeq;
         use ralph_core::worker::{BlockedContent, PermissionOption, WorkerId};
         use ralph_server::chat::serve_proto::{
-            decode_frame, encode_frame, ClientMsg, Covered, ServerMsg, Standing, StandingBlock,
-            ThreadCmd, VERSION,
+            decode_frame, encode_frame, ClientMsg, Covered, PushEvent, ServerMsg, Standing,
+            StandingBlock, ThreadCmd, VERSION,
         };
         use std::io::{BufRead, BufReader, Write};
         use std::os::unix::net::{UnixListener, UnixStream};
@@ -488,11 +510,14 @@ mod tests {
         }
 
         fn blocked(worker: &str, content: BlockedContent) -> ServerMsg {
-            ServerMsg::Blocked {
-                thread: None,
-                label: None,
-                worker: worker.into(),
-                content: Some(content),
+            ServerMsg::Push {
+                seq: EventSeq(1),
+                event: PushEvent::Blocked {
+                    thread: None,
+                    label: None,
+                    worker: WorkerId::parse(worker).unwrap(),
+                    content: Some(content),
+                },
             }
         }
 
@@ -554,10 +579,7 @@ mod tests {
                 ClientMsg::Hello { .. } => {
                     vec![encode_frame(
                         frame_id,
-                        &ServerMsg::Hello {
-                            proto: VERSION,
-                            meta: None,
-                        },
+                        &ralph_server::chat::serve_proto::hello_reply(VERSION),
                     )]
                 }
                 ClientMsg::Standing => before

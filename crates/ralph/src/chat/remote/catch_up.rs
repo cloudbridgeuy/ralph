@@ -1,42 +1,58 @@
 use super::idle::lock;
-use super::{read_push, show, RemoteSession};
-use ralph_server::chat::serve_proto::{catch_up, ClientMsg, ServerMsg};
+use super::{read_caught_up, read_push, show, RemoteSession};
+use ralph_server::chat::serve_proto::{catch_up, CaughtUp, ClientMsg, ServerMsg};
 use std::error::Error;
+
+pub(super) enum Missed {
+    Frame(ServerMsg),
+    CaughtUp(CaughtUp),
+}
 
 impl RemoteSession {
     pub(super) fn missed(
         &self,
         stop: impl Fn() -> bool,
-    ) -> Result<Option<Vec<ServerMsg>>, Box<dyn Error>> {
+    ) -> Result<Option<Vec<Missed>>, Box<dyn Error>> {
         let Some(reply) = self.ask_until(&ClientMsg::Standing, stop)? else {
             return Ok(None);
         };
         match reply {
-            ServerMsg::Standing(standing) => {
-                Ok(Some(catch_up(lock(&self.stream).heard(), &standing)))
-            }
+            ServerMsg::Standing(standing) => Ok(Some(
+                catch_up(lock(&self.stream).heard(), &standing)
+                    .into_iter()
+                    .map(Missed::CaughtUp)
+                    .collect(),
+            )),
             ServerMsg::Error { message } => {
                 let text = format!("Could not list missed blocks: {message}");
-                Ok(Some(vec![ServerMsg::Notice { text }]))
+                Ok(Some(vec![Missed::Frame(ServerMsg::Notice { text })]))
             }
             _ => Err("ralph serve did not answer the standing request".into()),
         }
     }
 
-    pub(super) fn first_catch_up(&self, stop: impl Fn() -> bool) -> Vec<ServerMsg> {
+    pub(super) fn first_catch_up(&self, stop: impl Fn() -> bool) -> Vec<Missed> {
         match self.missed(stop) {
             Ok(missed) => missed.unwrap_or_default(),
-            Err(error) => vec![ServerMsg::Notice {
+            Err(error) => vec![Missed::Frame(ServerMsg::Notice {
                 text: format!("Could not list missed blocks: {error}"),
-            }],
+            })],
         }
     }
 
-    pub(super) fn report(&self, missed: &[ServerMsg]) {
-        for msg in missed {
-            lock(&self.stream).hear(msg);
-            if let Some(push) = read_push(msg) {
-                show(&self.alert, push);
+    pub(super) fn report(&self, missed: &[Missed]) {
+        for item in missed {
+            match item {
+                Missed::Frame(msg) => {
+                    lock(&self.stream).hear(msg);
+                    if let Some(push) = read_push(msg) {
+                        show(&self.alert, push);
+                    }
+                }
+                Missed::CaughtUp(caught) => {
+                    lock(&self.stream).hear_caught_up(caught);
+                    show(&self.alert, read_caught_up(caught));
+                }
             }
         }
     }
@@ -46,10 +62,10 @@ impl RemoteSession {
 mod tests {
     use super::super::tests::{pair_session, BIGGER_THAN_ANY_SOCKET_BUFFER};
     use super::*;
-    use ralph_core::chat_answer::CHAT_TARGET;
+    use ralph_core::chat_answer::AnswerTarget;
     use ralph_core::worker::{BlockedContent, PermissionOption, WorkerId};
     use ralph_server::chat::serve_proto::{
-        decode_frame, encode_frame, BlockedMap, Covered, Standing, StandingAsk, StandingBlock,
+        decode_frame, encode_frame, Covered, HeardBlockedMap, Standing, StandingAsk, StandingBlock,
     };
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
@@ -85,12 +101,20 @@ mod tests {
         }
     }
 
-    fn blocked(worker: &str, content: BlockedContent) -> ServerMsg {
-        ServerMsg::Blocked {
+    fn caught_blocked(worker: &str, content: BlockedContent) -> Missed {
+        Missed::CaughtUp(CaughtUp::Blocked {
             thread: None,
             label: None,
-            worker: worker.into(),
+            worker: WorkerId::parse(worker).unwrap(),
             content: Some(content),
+        })
+    }
+
+    fn chat_ask(content: BlockedContent) -> ServerMsg {
+        ServerMsg::ChatAsk {
+            thread: None,
+            label: None,
+            content,
         }
     }
 
@@ -114,8 +138,14 @@ mod tests {
         })
     }
 
-    fn lines(frames: &[ServerMsg]) -> Vec<String> {
-        frames.iter().map(|msg| encode_frame(0, msg)).collect()
+    fn lines(items: &[Missed]) -> Vec<String> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Missed::Frame(msg) => read_push(msg).map(|p| p.line),
+                Missed::CaughtUp(caught) => Some(read_caught_up(caught).line),
+            })
+            .collect()
     }
 
     fn within_five_seconds() -> impl Fn() -> bool {
@@ -123,7 +153,7 @@ mod tests {
         move || Instant::now() > deadline
     }
 
-    fn caught_up(standing: Standing) -> (Vec<ServerMsg>, Vec<ClientMsg>) {
+    fn caught_up(standing: Standing) -> (Vec<Missed>, Vec<ClientMsg>) {
         let (session, server) = pair_session(Duration::from_millis(20));
         let serve = fake_serve(server, Some(ServerMsg::Standing(standing)));
         let shown = session.first_catch_up(within_five_seconds());
@@ -137,14 +167,17 @@ mod tests {
             blocked: vec![worker_block(ask("r1", "ls"))],
             asks: Vec::new(),
         });
-        assert_eq!(lines(&shown), lines(&[blocked("w1", ask("r1", "ls"))]));
+        assert_eq!(
+            lines(&shown),
+            lines(&[caught_blocked("w1", ask("r1", "ls"))])
+        );
         assert_eq!(asked, vec![ClientMsg::Standing]);
     }
 
     #[test]
     fn a_fresh_client_does_not_repeat_a_held_ask_it_already_heard() {
         let (session, server) = pair_session(Duration::from_millis(20));
-        lock(&session.stream).hear(&blocked(CHAT_TARGET, ask("a1", "rm")));
+        lock(&session.stream).hear(&chat_ask(ask("a1", "rm")));
         let serve = fake_serve(
             server,
             Some(ServerMsg::Standing(Standing {
@@ -157,7 +190,10 @@ mod tests {
             })),
         );
         let shown = session.first_catch_up(within_five_seconds());
-        assert_eq!(lines(&shown), lines(&[blocked("w1", ask("r1", "ls"))]));
+        assert_eq!(
+            lines(&shown),
+            lines(&[caught_blocked("w1", ask("r1", "ls"))])
+        );
         assert_eq!(serve.join().unwrap(), vec![ClientMsg::Standing]);
     }
 
@@ -169,7 +205,10 @@ mod tests {
             blocked: vec![worker_block(ask("r1", &huge))],
             asks: Vec::new(),
         });
-        assert_eq!(lines(&shown), lines(&[blocked("w1", ask("r1", &huge))]));
+        assert_eq!(
+            lines(&shown),
+            lines(&[caught_blocked("w1", ask("r1", &huge))])
+        );
         assert_eq!(asked, vec![ClientMsg::Standing]);
     }
 
@@ -180,8 +219,8 @@ mod tests {
         let shown = session.first_catch_up(within_five_seconds());
         let notices: Vec<&str> = shown
             .iter()
-            .filter_map(|msg| match msg {
-                ServerMsg::Notice { text } => Some(text.as_str()),
+            .filter_map(|item| match item {
+                Missed::Frame(ServerMsg::Notice { text }) => Some(text.as_str()),
                 _ => None,
             })
             .collect();
@@ -210,7 +249,10 @@ mod tests {
             })),
         );
         session.report(&session.first_catch_up(within_five_seconds()));
-        let expected = BlockedMap::from([((None, "w1".to_string()), ask("r1", "ls"))]);
+        let expected = HeardBlockedMap::from([(
+            (None, AnswerTarget::Worker(WorkerId::parse("w1").unwrap())),
+            ask("r1", "ls"),
+        )]);
         assert_eq!(lock(&session.stream).heard(), &expected);
         assert_eq!(serve.join().unwrap(), vec![ClientMsg::Standing]);
     }

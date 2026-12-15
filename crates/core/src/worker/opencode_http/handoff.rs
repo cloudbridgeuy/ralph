@@ -3,8 +3,9 @@ use super::{
     PermissionDecision, SessionId,
 };
 use crate::worker::{
-    close_handoff, match_option, no_option_message, pending_position, ExitMark, Handoff, MarkWrite,
-    Notice, PermissionMode, QueuedFacts, QueuedOwner, QueuedWorker, Scope, WorkerId,
+    close_handoff, match_option, no_option_message, pending_position, process_request_id,
+    BlockedContent, ExitMark, Handoff, MarkWrite, Notice, PermissionMode, QueuedFacts, QueuedOwner,
+    QueuedWorker, Scope, WorkerId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -146,13 +147,30 @@ pub fn permission_reply_path(session_id: &SessionId, request_id: &str) -> String
     format!("/api/session/{session_id}/permission/{request_id}/reply")
 }
 
-pub fn answer_decision(
+pub fn prefix_opencode_blocked(process: &str, content: BlockedContent) -> BlockedContent {
+    BlockedContent {
+        request_id: process_request_id(process, &content.request_id),
+        pending: content
+            .pending
+            .iter()
+            .map(|id| process_request_id(process, id))
+            .collect(),
+        ..content
+    }
+}
+
+pub fn answer_decision_for(
+    process: &str,
     pending: &[PermissionAsked],
     request_id: &str,
     text: &str,
 ) -> Result<(String, PermissionDecision), String> {
-    let asked =
-        &pending[pending_position(pending.iter().map(|asked| asked.id.as_str()), request_id)?];
+    let published: Vec<String> = pending
+        .iter()
+        .map(|asked| process_request_id(process, &asked.id))
+        .collect();
+    let idx = pending_position(published.iter().map(String::as_str), request_id)?;
+    let asked = &pending[idx];
     let options = opencode_blocked_content(asked).options;
     let option = match_option(&options, text).ok_or_else(|| no_option_message(&options))?;
     let decision =
@@ -477,15 +495,15 @@ mod tests {
             },
         ];
         assert_eq!(
-            answer_decision(&pending, " per_2 ", " once \n"),
+            answer_decision_for("p", &pending, " p.per_2 ", " once \n"),
             Ok(("per_2".to_string(), PermissionDecision::Once))
         );
         assert_eq!(
-            answer_decision(&pending, "per_1", "once"),
+            answer_decision_for("p", &pending, "p.per_1", "once"),
             Ok(("per_1".to_string(), PermissionDecision::Once))
         );
         assert_eq!(
-            answer_decision(&pending, "per_2", "reject"),
+            answer_decision_for("p", &pending, "p.per_2", "reject"),
             Ok(("per_2".to_string(), PermissionDecision::Reject))
         );
     }
@@ -493,15 +511,36 @@ mod tests {
     #[test]
     fn answer_decision_refuses_unknown_options_and_stale_requests() {
         let pending = [asked()];
-        let unknown = answer_decision(&pending, "per_1", "yes").unwrap_err();
+        let unknown = answer_decision_for("p", &pending, "p.per_1", "yes").unwrap_err();
         assert!(unknown.contains("once, reject"), "{unknown}");
         assert_eq!(
-            answer_decision(&pending, "per_9", "once").unwrap_err(),
-            "stale request per_9; pending: per_1"
+            answer_decision_for("p", &pending, "p.per_9", "once").unwrap_err(),
+            "stale request p.per_9; pending: p.per_1"
         );
         assert_eq!(
-            answer_decision(&[], "per_1", "once").unwrap_err(),
-            "stale request per_1; pending: none"
+            answer_decision_for("p", &[], "p.per_1", "once").unwrap_err(),
+            "stale request p.per_1; pending: none"
+        );
+    }
+
+    #[test]
+    fn answer_decision_for_requires_the_host_process_prefix_and_returns_raw_id() {
+        let pending = [asked()];
+        let prefixed =
+            prefix_opencode_blocked("7-0123456789abcdef", opencode_blocked_content(&asked()));
+        assert_eq!(prefixed.request_id, "7-0123456789abcdef.per_1");
+        assert_eq!(
+            answer_decision_for("7-0123456789abcdef", &pending, "per_1", "once").unwrap_err(),
+            "stale request per_1; pending: 7-0123456789abcdef.per_1"
+        );
+        assert_eq!(
+            answer_decision_for(
+                "7-0123456789abcdef",
+                &pending,
+                "7-0123456789abcdef.per_1",
+                "once",
+            ),
+            Ok(("per_1".to_string(), PermissionDecision::Once))
         );
     }
 

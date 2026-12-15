@@ -1,7 +1,8 @@
 use super::connection::WRITE_TIMEOUT;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadId;
-use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
+use ralph_core::serve_event_log::{EventLog, EventSeq, ReplaySlice};
+use ralph_server::chat::serve_proto::{encode_frame, PushEvent, ServerMsg};
 use ralph_server::warn::warn_if_err;
 use std::collections::BTreeSet;
 use std::io::{self, Write};
@@ -115,6 +116,8 @@ struct Client {
 #[derive(Default)]
 pub(super) struct Clients {
     attached: Mutex<Vec<Client>>,
+    log: Mutex<EventLog<PushEvent>>,
+    push_order: Mutex<()>,
     next: AtomicU64,
 }
 
@@ -125,22 +128,49 @@ impl Clients {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn log(&self) -> std::sync::MutexGuard<'_, EventLog<PushEvent>> {
+        self.log
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(super) fn head_seq(&self) -> EventSeq {
+        self.log().head()
+    }
+
+    pub(super) fn replay_since(&self, after: EventSeq) -> ReplaySlice<PushEvent> {
+        self.log().since(after)
+    }
+
+    #[cfg(test)]
     pub(super) fn greet(
         &self,
         writer: &Writer,
         id: u64,
         hello: &ServerMsg,
     ) -> std::io::Result<u64> {
+        self.greet_hello(writer, id, |_| hello.clone())
+    }
+
+    pub(super) fn greet_hello(
+        &self,
+        writer: &Writer,
+        id: u64,
+        make_hello: impl FnOnce(EventSeq) -> ServerMsg,
+    ) -> std::io::Result<u64> {
         let mut stream = writer
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let head_seq = self.head_seq();
+        let hello = make_hello(head_seq);
         let client = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         self.attached().push(Client {
             id: client,
             writer: Arc::clone(writer),
             session: SessionKey::Main,
         });
-        if let Err(error) = stream.write_all(encode_frame(id, hello).as_bytes()) {
+        if let Err(error) = stream.write_all(encode_frame(id, &hello).as_bytes()) {
+            drop(stream);
             self.detach(client);
             return Err(error);
         }
@@ -175,18 +205,54 @@ impl Clients {
             .collect()
     }
 
-    pub(super) fn push(&self, msg: &ServerMsg) {
+    pub(super) fn push_event(&self, event: PushEvent) -> EventSeq {
+        let _order = self
+            .push_order
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (seq, frame) = {
+            let mut log = self.log();
+            let next_seq = log.head().next();
+            let frame = encode_frame(
+                0,
+                &ServerMsg::Push {
+                    seq: next_seq,
+                    event: event.clone(),
+                },
+            );
+            let seq = log.push(frame.len(), event);
+            (seq, frame)
+        };
+        self.broadcast_encoded(&frame);
+        seq
+    }
+
+    pub(super) fn heartbeat(&self) {
+        let seq = self.head_seq();
+        let frame = encode_frame(0, &ServerMsg::Heartbeat { seq });
+        self.broadcast_encoded(&frame);
+    }
+
+    fn broadcast_encoded(&self, frame: &str) {
         let recipients = self.attached().clone();
-        let frame = encode_frame(0, msg);
         for peer in recipients {
-            let mut stream = peer
-                .writer
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if stream.write_all(frame.as_bytes()).is_err() {
+            let failed = {
+                let mut stream = peer
+                    .writer
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                stream.write_all(frame.as_bytes()).is_err()
+            };
+            if failed {
                 self.detach(peer.id);
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn push(&self, msg: &ServerMsg) {
+        let frame = encode_frame(0, msg);
+        self.broadcast_encoded(&frame);
     }
 }
 
@@ -195,7 +261,7 @@ mod tests {
     use super::*;
     use ralph_core::chat_process::SessionKey;
     use ralph_core::worker::Report;
-    use ralph_server::chat::serve_proto::{decode_frame, hello_reply, inbox_frame, VERSION};
+    use ralph_server::chat::serve_proto::{decode_frame, hello_reply, push_inbox_event, VERSION};
     use std::cell::Cell;
     use std::collections::VecDeque;
     use std::io::{BufRead, BufReader, ErrorKind, Read};
@@ -354,7 +420,7 @@ mod tests {
             ralph_core::worker::ReportStatus::Done,
             "finished".into(),
         );
-        clients.push(&inbox_frame(&SessionKey::Main, report, 1));
+        clients.push_event(push_inbox_event(&SessionKey::Main, report, 1));
         for buffer in buffers {
             let bytes = buffer.lock().unwrap();
             let frames: Vec<_> = std::str::from_utf8(&bytes)
@@ -368,10 +434,13 @@ mod tests {
             assert_eq!(frames[1].id, 0);
             assert!(matches!(
                 frames[1].body,
-                ServerMsg::Inbox {
-                    thread: None,
-                    unread: 1,
-                    ..
+                ServerMsg::Push {
+                    seq: EventSeq(1),
+                    event: PushEvent::Inbox {
+                        thread: None,
+                        unread: 1,
+                        ..
+                    }
                 }
             ));
         }

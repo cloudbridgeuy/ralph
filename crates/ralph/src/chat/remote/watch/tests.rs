@@ -1,7 +1,6 @@
 use super::super::tests::pair_session;
 use super::super::{arrive, deliver};
 use super::*;
-use ralph_core::chat_answer::CHAT_TARGET;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::program_status::{Report, State};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
@@ -43,17 +42,16 @@ fn error(message: &str) -> ServerMsg {
 }
 
 fn ask() -> ServerMsg {
-    ServerMsg::Blocked {
+    ServerMsg::ChatAsk {
         thread: None,
         label: None,
-        worker: CHAT_TARGET.into(),
-        content: Some(BlockedContent {
+        content: BlockedContent {
             request_id: "r".into(),
             tool: "Bash".into(),
             summary: "ls".into(),
             options: Vec::new(),
             pending: Vec::new(),
-        }),
+        },
     }
 }
 
@@ -122,10 +120,7 @@ fn serve(stream: UnixStream, mut watches: Vec<Vec<ServerMsg>>) -> Vec<(u64, Clie
     for line in BufReader::new(&stream).lines() {
         let frame = decode_frame::<ClientMsg>(&line.unwrap()).unwrap();
         let reply = match &frame.body {
-            ClientMsg::Hello { .. } => vec![ServerMsg::Hello {
-                proto: VERSION,
-                meta: None,
-            }],
+            ClientMsg::Hello { .. } => vec![ralph_server::chat::serve_proto::hello_reply(VERSION)],
             ClientMsg::Standing => vec![ServerMsg::Standing(Standing::default())],
             ClientMsg::Status { .. } => vec![ServerMsg::Status {
                 report: Report {

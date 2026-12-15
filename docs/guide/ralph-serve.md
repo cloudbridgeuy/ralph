@@ -45,7 +45,7 @@ Server-side startup flags (`--store`, `--thread`, `--name`, `--new`, `--model`, 
 
 ### Attaching across hosts over SSH
 
-Protocol v13 supports cross-host `--connect` parity (turns, threads, `/send-it` including `/send-it edit`, `/stage`, `/workers`, `/watch`, `/schedule`, memory lookups, `/config`, `/mute`, `/help`, `/view`, `/rerender`, `/diff`, inline reply images, Ctrl-V clipboard image uploads, Ctrl-G drafts, history and Tab completion).
+Protocol v14 supports cross-host `--connect` parity (turns, threads, `/send-it` including `/send-it edit`, `/stage`, `/workers`, `/watch`, `/schedule`, memory lookups, `/config`, `/mute`, `/help`, `/view`, `/rerender`, `/diff`, inline reply images, Ctrl-V clipboard image uploads, Ctrl-G drafts, history and Tab completion), plus automatic boot/restart identity (`ServeId`), 5 s heartbeats with 15 s dead-tunnel detection, and bounded missed-push replay across reconnects.
 
 Forward the remote Unix socket with SSH keepalives enabled, then connect locally:
 
@@ -165,8 +165,8 @@ Login managers launch with a minimal `PATH` and do not source `.zshrc` or `.bash
 
 ## Current limits
 
-- **Protocol version parity**: client and server must speak the same protocol version (v13). A mismatch fails fast on `hello` with a version mismatch error; restart `ralph serve` after `ralph upgrade`.
-- **Dead-tunnel detection**: at the idle prompt, an unanswered `Bar` poll times out after 5 s and starts background reconnect. Mid-turn, during `/hold`, or while waiting on a `WireAsk` prompt, silently dropped tunnels rely on SSH keepalives (`ServerAliveInterval` / `ServerAliveCountMax`).
+- **Protocol version parity**: client and server must speak the same protocol version (v14). A mismatch fails fast on `hello` with a version mismatch error; restart `ralph serve` after `ralph upgrade`.
+- **Dead-tunnel detection and push replay**: `ralph serve` emits a `heartbeat` every 5 s and enforces a ~15 s liveness deadline across idle prompts, active turns, `/watch`, `/hold`, and server `WireAsk` prompts (including long `$EDITOR` sessions via background `ping`/`pong` keepalives), so silently dropped tunnels redial or reclaim busy slots automatically. On same-boot reconnects, clients replay missed `inbox`, `alert`, and worker `blocked` pushes from a bounded 256-frame / 2 MiB log (`earlier push events were not kept; current blocks synced` if older events were evicted); on a `serve` restart (`ServeId` change), clients reset their replay cursor and sync standing blocks.
 - **`/web` is same-host-only**: remote clients must use standalone `ralph web --store <DIR>` on the serve host.
 - **Shell cells run on the client host**: `!cmd`, `!!cmd` and ```` ```!sh ```` fences execute locally on the `--connect` client host rather than the `serve` host.
 - **`/nudge` is not served over `--connect`**: prints `<line> is not served over --connect`.

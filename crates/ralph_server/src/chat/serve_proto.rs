@@ -1,5 +1,5 @@
 use crate::chat::send_it::Screen;
-use ralph_core::chat_answer::CHAT_TARGET;
+use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_mute::Mute;
 use ralph_core::chat_process::SessionKey;
@@ -16,6 +16,9 @@ use ralph_core::chat_view::ViewPath;
 use ralph_core::diff_command::DiffTarget;
 use ralph_core::program_status::{report_for, Phase, Report};
 use ralph_core::serve_close::{CloseId, Consent};
+pub use ralph_core::serve_event_log::{
+    EventSeq, LivenessConfig, PingToken, ReplayOutcome, ServeId,
+};
 use ralph_core::serve_remote::{version_mismatch_server, BlobChunk, FrameError, RemotePath};
 use ralph_core::stream::blocks::{FindToolsFound, OutputBlock, SubagentResult, ToolResultVariant};
 use ralph_core::turn_event::TurnEvent;
@@ -35,7 +38,7 @@ pub use bar::{Bar, BarLabel};
 pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -222,6 +225,13 @@ pub enum ClientMsg {
         path: RemotePath,
     },
     Attachment(AttachmentMsg),
+    Ping {
+        token: PingToken,
+    },
+    Replay {
+        serve_id: ServeId,
+        after: EventSeq,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,6 +319,42 @@ impl WireScreen {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PushEvent {
+    Inbox {
+        thread: Option<ThreadId>,
+        report: WireReport,
+        unread: usize,
+    },
+    Alert {
+        thread: Option<ThreadLabel>,
+        notice: String,
+    },
+    Blocked {
+        thread: Option<ThreadId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<ThreadLabel>,
+        worker: WorkerId,
+        content: Option<BlockedContent>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaughtUp {
+    Blocked {
+        thread: Option<ThreadId>,
+        label: Option<ThreadLabel>,
+        worker: WorkerId,
+        content: Option<BlockedContent>,
+    },
+    ChatAsk {
+        thread: Option<ThreadId>,
+        label: Option<ThreadLabel>,
+        content: BlockedContent,
+    },
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
@@ -318,10 +364,6 @@ pub enum ServerMsg {
     Ask {
         ask: AskKind,
     },
-    Alert {
-        thread: Option<String>,
-        notice: String,
-    },
     Error {
         message: String,
     },
@@ -329,6 +371,28 @@ pub enum ServerMsg {
         proto: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         meta: Option<SessionMeta>,
+        serve_id: ServeId,
+        head_seq: EventSeq,
+    },
+    Heartbeat {
+        seq: EventSeq,
+    },
+    Pong {
+        token: PingToken,
+    },
+    Push {
+        seq: EventSeq,
+        event: PushEvent,
+    },
+    ReplayEnd {
+        head_seq: EventSeq,
+        outcome: ReplayOutcome,
+    },
+    ChatAsk {
+        thread: Option<ThreadId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<ThreadLabel>,
+        content: BlockedContent,
     },
     Turn {
         event: TurnEvent,
@@ -357,18 +421,6 @@ pub enum ServerMsg {
         stage: usize,
         #[serde(default)]
         bar: Option<Box<Bar>>,
-    },
-    Blocked {
-        thread: Option<ThreadId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        label: Option<ThreadLabel>,
-        worker: String,
-        content: Option<BlockedContent>,
-    },
-    Inbox {
-        thread: Option<ThreadId>,
-        report: WireReport,
-        unread: usize,
     },
     Report {
         report: WireReport,
@@ -428,24 +480,33 @@ pub enum ServerMsg {
     },
 }
 
-pub fn inbox_frame(key: &SessionKey, report: InboxReport, unread: usize) -> ServerMsg {
+pub fn push_inbox_event(key: &SessionKey, report: InboxReport, unread: usize) -> PushEvent {
     let report = WireReport::from(report);
     let bytes = report.worker.len() + report.status.len() + report.at.len() + report.text.len();
     let thread = match key {
         SessionKey::Main => None,
         SessionKey::Thread(name) => Some(name.clone()),
     };
-    let mut frame = ServerMsg::Inbox {
+    let mut event = PushEvent::Inbox {
         thread,
         report,
         unread,
     };
-    if bytes <= MAX_FRAME_BYTES / 8
-        || (bytes < MAX_FRAME_BYTES && encode_frame(0, &frame).len() <= MAX_FRAME_BYTES)
+    let probe = |event: &PushEvent| {
+        encode_frame(
+            0,
+            &ServerMsg::Push {
+                seq: EventSeq(u64::MAX),
+                event: event.clone(),
+            },
+        )
+        .len()
+    };
+    if bytes <= MAX_FRAME_BYTES / 8 || (bytes < MAX_FRAME_BYTES && probe(&event) <= MAX_FRAME_BYTES)
     {
-        return frame;
+        return event;
     }
-    if let ServerMsg::Inbox { report, .. } = &mut frame {
+    if let PushEvent::Inbox { report, .. } = &mut event {
         const MAX_FIELD_BYTES: usize = MAX_FRAME_BYTES / 32;
         for field in [&mut report.worker, &mut report.at, &mut report.text] {
             if field.len() > MAX_FIELD_BYTES {
@@ -454,7 +515,7 @@ pub fn inbox_frame(key: &SessionKey, report: InboxReport, unread: usize) -> Serv
             }
         }
     }
-    frame
+    event
 }
 
 pub fn turn_frame(event: TurnEvent) -> ServerMsg {
@@ -591,21 +652,21 @@ fn result_text(variant: &mut ToolResultVariant) -> (Vec<&mut String>, Option<&mu
     }
 }
 
-pub type BlockedKey = (Option<ThreadId>, String);
-pub type BlockedMap = BTreeMap<BlockedKey, BlockedContent>;
+pub type WorkerBlockedMap = BTreeMap<(Option<ThreadId>, WorkerId), BlockedContent>;
+pub type HeardBlockedMap = BTreeMap<(Option<ThreadId>, AnswerTarget), BlockedContent>;
 
-pub fn blocked_pushes(
-    prev: &BlockedMap,
-    now: &BlockedMap,
+pub fn worker_blocked_pushes(
+    prev: &WorkerBlockedMap,
+    now: &WorkerBlockedMap,
     label_of: &dyn Fn(&ThreadId) -> ThreadLabel,
-) -> Vec<ServerMsg> {
-    let push =
-        |(thread, worker): &BlockedKey, content: Option<&BlockedContent>| ServerMsg::Blocked {
-            thread: thread.clone(),
-            label: thread.as_ref().map(label_of),
-            worker: worker.clone(),
-            content: content.cloned(),
-        };
+) -> Vec<PushEvent> {
+    let push = |(thread, worker): &(Option<ThreadId>, WorkerId),
+                content: Option<&BlockedContent>| PushEvent::Blocked {
+        thread: thread.clone(),
+        label: thread.as_ref().map(label_of),
+        worker: worker.clone(),
+        content: content.cloned(),
+    };
     let raised = now
         .iter()
         .filter(|(key, content)| prev.get(*key) != Some(content))
@@ -617,7 +678,7 @@ pub fn blocked_pushes(
     raised.chain(settled).collect()
 }
 
-pub fn catch_up(heard: &BlockedMap, standing: &Standing) -> Vec<ServerMsg> {
+pub fn catch_up(heard: &HeardBlockedMap, standing: &Standing) -> Vec<CaughtUp> {
     let label_of = |id: &ThreadId| {
         standing
             .covered
@@ -632,34 +693,53 @@ pub fn catch_up(heard: &BlockedMap, standing: &Standing) -> Vec<ServerMsg> {
             .iter()
             .any(|session| session.thread == *thread)
     };
-    let prev: BlockedMap = heard
+    let prev: WorkerBlockedMap = heard
         .iter()
-        .filter(|((thread, worker), _)| worker != CHAT_TARGET && covered(thread))
-        .map(|(key, content)| (key.clone(), content.clone()))
+        .filter_map(|((thread, target), content)| match target {
+            AnswerTarget::Worker(worker) if covered(thread) => {
+                Some(((thread.clone(), worker.clone()), content.clone()))
+            }
+            _ => None,
+        })
         .collect();
-    let now: BlockedMap = standing
+    let now: WorkerBlockedMap = standing
         .blocked
         .iter()
         .map(|block| {
-            let key = (block.thread.clone(), block.worker.to_string());
-            (key, block.content.clone())
+            (
+                (block.thread.clone(), block.worker.clone()),
+                block.content.clone(),
+            )
+        })
+        .collect();
+    let mut events: Vec<CaughtUp> = worker_blocked_pushes(&prev, &now, &label_of)
+        .into_iter()
+        .filter_map(|event| match event {
+            PushEvent::Blocked {
+                thread,
+                label,
+                worker,
+                content,
+            } => Some(CaughtUp::Blocked {
+                thread,
+                label,
+                worker,
+                content,
+            }),
+            _ => None,
         })
         .collect();
     let asks = standing
         .asks
         .iter()
-        .filter(|ask| {
-            heard.get(&(ask.thread.clone(), CHAT_TARGET.to_string())) != Some(&ask.content)
-        })
-        .map(|ask| ServerMsg::Blocked {
+        .filter(|ask| heard.get(&(ask.thread.clone(), AnswerTarget::Chat)) != Some(&ask.content))
+        .map(|ask| CaughtUp::ChatAsk {
             thread: ask.thread.clone(),
             label: ask.thread.as_ref().map(label_of),
-            worker: CHAT_TARGET.to_string(),
-            content: Some(ask.content.clone()),
+            content: ask.content.clone(),
         });
-    let mut frames = blocked_pushes(&prev, &now, &label_of);
-    frames.extend(asks);
-    frames
+    events.extend(asks);
+    events
 }
 
 pub fn status_frame(status: &Status, turns: u64, phase: Phase) -> ServerMsg {
@@ -681,14 +761,21 @@ pub fn status_frame(status: &Status, turns: u64, phase: Phase) -> ServerMsg {
 }
 
 pub fn hello_reply(proto: u32) -> ServerMsg {
-    hello_reply_with_meta(proto, None)
+    hello_reply_with_identity(proto, None, ServeId::default(), EventSeq::ZERO)
 }
 
-pub fn hello_reply_with_meta(proto: u32, meta: Option<SessionMeta>) -> ServerMsg {
+pub fn hello_reply_with_identity(
+    proto: u32,
+    meta: Option<SessionMeta>,
+    serve_id: ServeId,
+    head_seq: EventSeq,
+) -> ServerMsg {
     if proto == VERSION {
         ServerMsg::Hello {
             proto: VERSION,
             meta,
+            serve_id,
+            head_seq,
         }
     } else {
         ServerMsg::Error {

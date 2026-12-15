@@ -91,11 +91,7 @@ fn on_frame(msg: ServerMsg) -> Step {
         ServerMsg::Prefill { line } => Step::Prefill(line),
         ServerMsg::Hold { line } => Step::Hold(line),
         ServerMsg::Unanswered => Step::Unanswered,
-        ServerMsg::Blocked {
-            worker,
-            content: Some(content),
-            ..
-        } if worker == CHAT_TARGET => Step::ChatAsk(content),
+        ServerMsg::ChatAsk { content, .. } => Step::ChatAsk(content),
         ServerMsg::Report { report } => match local_report(&report) {
             Some(report) => Step::Report(report),
             None => Step::Push(Push {
@@ -140,53 +136,92 @@ fn needing_user(wire: &WireReport) -> Option<Report> {
     local_report(wire).filter(|report| report.status.attention() == Attention::NeedsUser)
 }
 
-fn read_push(msg: &ServerMsg) -> Option<Push> {
-    match msg {
-        ServerMsg::Blocked {
-            thread,
-            label,
+fn format_blocked(
+    thread: &Option<ThreadId>,
+    label: &Option<ThreadLabel>,
+    worker: &str,
+    content: Option<&BlockedContent>,
+) -> Push {
+    Push {
+        line: blocked_notice(
+            label
+                .as_ref()
+                .map(ThreadLabel::as_str)
+                .or(thread.as_ref().map(ThreadId::as_str)),
             worker,
             content,
-        } => Some(Push {
-            line: blocked_notice(
-                label
-                    .as_ref()
-                    .map(ThreadLabel::as_str)
-                    .or(thread.as_ref().map(ThreadId::as_str)),
+        ),
+        needs_user: None,
+    }
+}
+
+fn format_inbox(thread: &Option<ThreadId>, report: &WireReport, unread: usize) -> Push {
+    let label = thread.as_ref().map_or("main", ThreadId::as_str);
+    let line = format!(
+        "{label}/{} {} ({unread} unread): {}",
+        report.worker, report.status, report.text
+    );
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    Push {
+        line: truncate_string(&strip_controls(&line), 240),
+        needs_user: needing_user(report),
+    }
+}
+
+fn read_push(msg: &ServerMsg) -> Option<Push> {
+    use ralph_server::chat::serve_proto::PushEvent;
+    let alert = |thread: Option<&str>, notice: &str| Push {
+        line: strip_controls(&match thread {
+            Some(thread) => format!("{thread}: {notice}"),
+            None => notice.to_string(),
+        })
+        .to_string(),
+        needs_user: None,
+    };
+    match msg {
+        ServerMsg::Push { event, .. } => Some(match event {
+            PushEvent::Blocked {
+                thread,
+                label,
                 worker,
-                content.as_ref(),
-            ),
-            needs_user: None,
+                content,
+            } => format_blocked(thread, label, worker.as_str(), content.as_ref()),
+            PushEvent::Alert { thread, notice } => {
+                alert(thread.as_ref().map(ThreadLabel::as_str), notice)
+            }
+            PushEvent::Inbox {
+                thread,
+                report,
+                unread,
+            } => format_inbox(thread, report, *unread),
         }),
+        ServerMsg::ChatAsk {
+            thread,
+            label,
+            content,
+        } => Some(format_blocked(thread, label, CHAT_TARGET, Some(content))),
         ServerMsg::Notice { text } => Some(Push {
             line: strip_controls(text).to_string(),
             needs_user: None,
         }),
-        ServerMsg::Alert { thread, notice } => Some(Push {
-            line: strip_controls(&match thread {
-                Some(thread) => format!("{thread}: {notice}"),
-                None => notice.clone(),
-            })
-            .to_string(),
-            needs_user: None,
-        }),
-        ServerMsg::Inbox {
-            thread,
-            report,
-            unread,
-        } => {
-            let label = thread.as_ref().map_or("main", ThreadId::as_str);
-            let line = format!(
-                "{label}/{} {} ({unread} unread): {}",
-                report.worker, report.status, report.text
-            );
-            let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-            Some(Push {
-                line: truncate_string(&strip_controls(&line), 240),
-                needs_user: needing_user(report),
-            })
-        }
         _ => None,
+    }
+}
+
+fn read_caught_up(item: &ralph_server::chat::serve_proto::CaughtUp) -> Push {
+    use ralph_server::chat::serve_proto::CaughtUp;
+    match item {
+        CaughtUp::Blocked {
+            thread,
+            label,
+            worker,
+            content,
+        } => format_blocked(thread, label, worker.as_str(), content.as_ref()),
+        CaughtUp::ChatAsk {
+            thread,
+            label,
+            content,
+        } => format_blocked(thread, label, CHAT_TARGET, Some(content)),
     }
 }
 
@@ -426,8 +461,16 @@ fn greet(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Wire>, Box<dyn
             }
         };
         match frame {
-            Some(ServerMsg::Hello { meta, .. }) => {
+            Some(ServerMsg::Hello {
+                meta,
+                serve_id,
+                head_seq,
+                ..
+            }) => {
                 wire.meta = meta;
+                wire.serve_id = Some(serve_id);
+                wire.last_seq = head_seq;
+                wire.touch();
                 return Ok(Some(wire));
             }
             Some(ServerMsg::Error { message }) if message == SHUTTING_DOWN => {
@@ -682,40 +725,6 @@ impl RemoteSession {
         self.read_frame_with_tick(cancel, terminated, || {})
     }
 
-    fn read_frame_with_tick(
-        &self,
-        cancel: Option<(&CancelToken, &mut bool)>,
-        terminated: impl Fn() -> bool,
-        mut tick: impl FnMut(),
-    ) -> Result<Option<ServerMsg>, Box<dyn Error>> {
-        let mut cancel = cancel;
-        loop {
-            if terminated() {
-                return Ok(None);
-            }
-            tick();
-            self.quiet_spinner();
-            let read = lock(&self.stream).next()?;
-            if let Some(msg) = read {
-                return Ok(Some(msg));
-            }
-            let (cancelled, sent) = match cancel.as_ref() {
-                Some((token, sent)) => (token.is_cancelled(), **sent),
-                None => (false, false),
-            };
-            match wait_step(terminated(), cancelled, sent) {
-                WaitStep::Exit => return Ok(None),
-                WaitStep::SendCancel => {
-                    if let Some((_, sent)) = cancel.as_mut() {
-                        **sent = true;
-                    }
-                    warn_if_err(self.cancel_remote(), "Failed to cancel the turn");
-                }
-                WaitStep::Continue => {}
-            }
-        }
-    }
-
     fn cancel_remote(&self) -> io::Result<()> {
         let thread = self.attached.borrow().clone();
         Self::side(&self.socket, &ClientMsg::Cancel { thread }).map(|_| ())
@@ -810,22 +819,9 @@ fn print_or_exit(reply: Option<String>) -> Flow {
     }
 }
 
-type Reconnected = (Reattach, Vec<ServerMsg>);
+type Reconnected = (Reattach, Vec<catch_up::Missed>);
 
-fn reconnect(remote: &RemoteSession) -> Result<Dialed<Reconnected>, Box<dyn Error>> {
-    let mut fell_back = false;
-    dial(&remote.socket, |stop| {
-        let Some(wire) = greet(&remote.socket, stop)? else {
-            return Ok(None);
-        };
-        lock(&remote.stream).replace(wire);
-        let Some(reattach) = remote.reattach(stop)? else {
-            return Ok(None);
-        };
-        let reattach = across_attempts(&mut fell_back, reattach);
-        Ok(remote.missed(stop)?.map(|missed| (reattach, missed)))
-    })
-}
+use liveness::reconnect;
 
 fn deliver(remote: &RemoteSession, line: &str) -> Result<Option<Departure>, Box<dyn Error>> {
     let mut resent = false;
@@ -950,6 +946,7 @@ mod history;
 mod hold;
 mod idle;
 mod inbox;
+mod liveness;
 mod local;
 mod one_key;
 pub(super) mod permission;

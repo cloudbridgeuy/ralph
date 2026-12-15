@@ -2,6 +2,7 @@ use crate::agent_pid::AgentPidFile;
 use crate::config::AppConfig;
 use crate::cursor_owner::{now_secs, process_start, request_ids, write_file};
 use crate::opencode_usage::{record_opencode_usage, OpencodeTurn};
+use crate::permission_queue::host_process_token;
 use crate::process_tree::process_table;
 use crate::subprocess::set_session;
 use crate::transport::http::HttpSse;
@@ -16,15 +17,15 @@ use ralph_core::snapshot::{snapshots_enabled, WorkerSite};
 use ralph_core::worker::{
     advance, decode_opencode_usage, descendants, hex_encode, opencode_failure_report,
     opencode_serve_command, opencode_server_log, opencode_server_record_path,
-    opencode_session_path, parse_event, reconcile, reconnect_delay, reduce, running_sessions,
-    server_record_fate, server_record_pid, server_record_usable, session_activity, session_missing,
-    session_update, spawn_failure, stale_server_group, start_failure, turn_end_activity,
-    turn_result, ActivityState, ApiData, Effect, HandoffFiles, HeadlessState, HeadlessWorker,
-    OpencodeModelUsage, OpencodeRecord, OpencodeTurnUsage, PermissionAsked, RecordFate,
-    ServerEvent, ServerLink, ServerRecord, ServerRecordFacts, SessionId, SessionMessage,
-    SessionSnapshot, SessionUpdate, TurnFacts, TurnState, WorkerEvent, WorkerMarkers,
-    OPENCODE_INTERRUPT_RESULT_DIR, OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR, RECONNECT_DELAY,
-    RECORD_UNREADABLE, SILENCE_TIMEOUT,
+    opencode_session_path, parse_event, prefix_opencode_blocked, reconcile, reconnect_delay,
+    reduce, running_sessions, server_record_fate, server_record_pid, server_record_usable,
+    session_activity, session_missing, session_update, spawn_failure, stale_server_group,
+    start_failure, turn_end_activity, turn_result, ActivityState, ApiData, Effect, HandoffFiles,
+    HeadlessState, HeadlessWorker, OpencodeModelUsage, OpencodeRecord, OpencodeTurnUsage,
+    PermissionAsked, RecordFate, ServerEvent, ServerLink, ServerRecord, ServerRecordFacts,
+    SessionId, SessionMessage, SessionSnapshot, SessionUpdate, TurnFacts, TurnState, WorkerEvent,
+    WorkerMarkers, OPENCODE_INTERRUPT_RESULT_DIR, OPENCODE_PASSWORD_ENV, OPENCODE_SESSION_DIR,
+    RECONNECT_DELAY, RECORD_UNREADABLE, SILENCE_TIMEOUT,
 };
 use ralph_core::worker::{supervisor_step, SupervisorStep, WorkerId};
 use std::collections::{HashMap, HashSet};
@@ -51,7 +52,7 @@ pub(crate) use marks::{drop_orphan_owner, owner_record_step};
 use marks::{mark_orphans, ServerEnd};
 pub(crate) use requests::entry_ids;
 use requests::worker_ids;
-use session::{post_prompt, OpencodeSession};
+use session::{post_prompt, OpencodeSession, SessionIdentity};
 pub(crate) use verify::verify;
 
 const HEALTH_PATH: &str = "/api/info";
@@ -401,6 +402,7 @@ fn load_sessions(store: &Path, snapshots: bool) -> HashMap<SessionId, Session> {
 
 pub struct OpencodeHost {
     store_dir: PathBuf,
+    process: String,
     server: Mutex<Option<Server>>,
     link: Mutex<ServerLink>,
     sessions: Mutex<HashMap<SessionId, Session>>,
@@ -419,6 +421,7 @@ impl OpencodeHost {
         Arc::new(Self {
             sessions: Mutex::new(sessions),
             store_dir,
+            process: host_process_token(),
             server: Mutex::new(None),
             link: Mutex::new(ServerLink::Starting),
             closed: AtomicBool::new(false),
@@ -544,7 +547,16 @@ impl OpencodeHost {
                 )
             })
             .unwrap_or_default();
-        OpencodeSession::new(id, session_id, self.api(), pending, events)
+        OpencodeSession::new(
+            SessionIdentity {
+                id,
+                session_id,
+                process: &self.process,
+            },
+            self.api(),
+            pending,
+            events,
+        )
     }
 
     fn apply_events(&self, id: &WorkerId, session_id: &SessionId) -> Vec<WorkerEvent> {
@@ -570,6 +582,7 @@ impl OpencodeHost {
                 Effect::Ready => push_event(&worker.events, WorkerEvent::Ready),
                 Effect::ClearWaiting => push_event(&worker.events, WorkerEvent::TurnStarted),
                 Effect::Publish(Some(content)) => {
+                    let content = prefix_opencode_blocked(&self.process, content);
                     push_event(&worker.events, WorkerEvent::PermissionAsked(content));
                 }
                 Effect::Publish(None) => push_event(&worker.events, WorkerEvent::PermissionSettled),
@@ -875,123 +888,4 @@ impl HeadlessHost for OpencodeHost {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn record(session_id: &str, inbox: &str) -> String {
-        OpencodeRecord {
-            session_id: SessionId::new(session_id),
-            cwd: PathBuf::from("/w"),
-            model: "github-copilot/claude-haiku-4.5".to_string(),
-            inbox: PathBuf::from(inbox),
-            scheduled: false,
-        }
-        .render()
-    }
-
-    #[test]
-    fn a_claim_left_by_a_dead_chat_is_cleared_when_the_host_is_built() {
-        let dir = tempfile::tempdir().unwrap();
-        let session = dir.path().join(OPENCODE_SESSION_DIR);
-        fs::create_dir_all(&session).unwrap();
-        fs::write(session.join("A"), record("ses_a", "/i")).unwrap();
-        let files = HandoffFiles::opencode(dir.path(), "A");
-        fs::write(&files.claim, "{}").unwrap();
-        let other = HandoffFiles::opencode(dir.path(), "B");
-        fs::write(&other.claim, "{}").unwrap();
-        OpencodeHost::new(dir.path().to_path_buf());
-        assert!(!files.claim.exists());
-        assert!(other.claim.exists());
-        assert!(session.join("A").exists());
-    }
-
-    #[test]
-    fn load_sessions_keys_by_session_id_and_skips_bad_and_scheduled_records() {
-        let store = tempfile::tempdir().unwrap();
-        let dir = store.path().join(OPENCODE_SESSION_DIR);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("GUZ-1"), record("ses_one", "/inbox")).unwrap();
-        fs::write(dir.join("GUZ-2"), "garbage").unwrap();
-        let scheduled = record("ses_sched", "/inbox").replacen('{', r#"{"scheduled":true,"#, 1);
-        fs::write(dir.join("sched-a"), scheduled).unwrap();
-        fs::write(dir.join(".tmp"), record("ses_tmp", "/inbox")).unwrap();
-        let sessions = load_sessions(store.path(), true);
-        assert_eq!(sessions.len(), 1);
-        let session = &sessions[&SessionId::new("ses_one")];
-        assert_eq!(session.target.worker.as_str(), "GUZ-1");
-        assert_eq!(session.target.inbox, PathBuf::from("/inbox"));
-        assert_eq!(
-            session.target.markers,
-            WorkerMarkers::new(store.path(), "GUZ-1")
-        );
-        assert_eq!(
-            session.target.site,
-            Some(WorkerSite {
-                store: store.path().to_path_buf(),
-                id: "GUZ-1".to_string(),
-                worktree: PathBuf::from("/w"),
-            })
-        );
-        assert_eq!(session.turn, TurnState::default());
-        let off = load_sessions(store.path(), false);
-        assert_eq!(off[&SessionId::new("ses_one")].target.site, None);
-    }
-
-    #[test]
-    fn a_store_file_that_is_not_a_worker_id_is_skipped() {
-        let store = tempfile::tempdir().unwrap();
-        let dir = store.path().join(OPENCODE_SESSION_DIR);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("GUZ-1"), record("ses_one", "/inbox")).unwrap();
-        fs::write(dir.join("bad_id"), record("ses_bad", "/inbox")).unwrap();
-        let loaded: Vec<SessionId> = load_sessions(store.path(), true).into_keys().collect();
-        assert_eq!(loaded, [SessionId::new("ses_one")]);
-    }
-
-    #[test]
-    fn load_sessions_is_empty_without_records() {
-        let store = tempfile::tempdir().unwrap();
-        assert!(load_sessions(store.path(), true).is_empty());
-    }
-
-    #[test]
-    fn free_port_returns_an_assigned_port() {
-        assert!(free_port().unwrap() > 0);
-    }
-
-    #[test]
-    fn random_password_is_32_hex_chars_and_fresh() {
-        let first = random_password().unwrap();
-        assert_eq!(first.len(), 32);
-        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(first, random_password().unwrap());
-    }
-
-    #[test]
-    fn read_lines_forwards_every_line_then_ends() {
-        let (sender, feed) = mpsc::channel();
-        read_lines("data: a\n\n: heartbeat\n".as_bytes(), &sender);
-        let lines: Vec<Option<String>> = feed
-            .try_iter()
-            .map(|item| match item {
-                Feed::Line(line) => Some(line),
-                Feed::Ended => None,
-            })
-            .collect();
-        assert_eq!(
-            lines,
-            vec![
-                Some("data: a".to_string()),
-                Some(String::new()),
-                Some(": heartbeat".to_string()),
-                None
-            ]
-        );
-    }
-
-    #[test]
-    fn survivors_keep_only_live_pids() {
-        let own = std::process::id();
-        assert_eq!(survivors(&[own, u32::MAX - 1]), vec![own]);
-    }
-}
+mod tests;

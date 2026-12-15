@@ -1,3 +1,4 @@
+use super::liveness::{send_ping, AskKeepalive};
 use super::one_key;
 use super::*;
 use crate::chat::hold_progress::HoldPanel;
@@ -6,6 +7,7 @@ use crate::chat::send_it::prefill_commands;
 use ralph_core::chat_hold_progress::HoldProgress;
 use reedline::Reedline;
 use std::error::Error;
+use std::time::Instant;
 
 pub(super) fn converse(
     remote: &RemoteSession,
@@ -52,12 +54,21 @@ impl RemoteSession {
             matches!(request, ClientMsg::Hold { progress: true, .. }),
             self.stdout_is_tty,
         );
+        let mut holding = matches!(request, ClientMsg::Hold { .. });
+        let mut last_ping = Instant::now();
         let mut sent = false;
         loop {
             let Some(msg) = self.read_frame_with_tick(
                 Some((cancel, &mut sent)),
                 signal::is_terminated,
                 || {
+                    if holding {
+                        let mut wire = lock(&self.stream);
+                        if wire.liveness.ping_due(last_ping.elapsed()) {
+                            last_ping = Instant::now();
+                            let _ = send_ping(&mut wire);
+                        }
+                    }
                     if cancel.is_cancelled() {
                         progress.finish();
                     } else {
@@ -74,6 +85,7 @@ impl RemoteSession {
             }
             match on_frame(msg) {
                 Step::Render(event) => {
+                    holding = false;
                     progress.finish();
                     self.sink.emit(remote_event(event, self.stdout_is_tty));
                 }
@@ -94,6 +106,7 @@ impl RemoteSession {
                     progress.paint();
                 }
                 Step::Report(report) => {
+                    holding = false;
                     progress.finish();
                     inbox::show(self, &report);
                 }
@@ -104,8 +117,14 @@ impl RemoteSession {
                 }
                 Step::Question(prompt) => {
                     progress.finish();
+                    let keepalive = AskKeepalive::start(Arc::clone(&self.stream));
                     let ask = || Keyboard { editor: &[] }.answer(&prompt);
                     let answer = self.asking((request, cancel), &mut sent, ask);
+                    for msg in keepalive.finish() {
+                        if let Some(push) = read_push(&msg) {
+                            show(&self.alert, push);
+                        }
+                    }
                     let reply =
                         answer.and_then(|line| question_reply(line, signal::is_terminated()));
                     if let Some(answer) = reply {
@@ -118,6 +137,7 @@ impl RemoteSession {
                         .extension()
                         .and_then(|ext| ext.to_str())
                         .map_or_else(|| ".toml".to_string(), |ext| format!(".{ext}"));
+                    let keepalive = AskKeepalive::start(Arc::clone(&self.stream));
                     let ask = || match edit_temp_file(&self.editor, &suffix, &content) {
                         Ok(edited) if edited == content => EditOutcome::Unchanged,
                         Ok(edited) => EditOutcome::Saved { content: edited },
@@ -126,6 +146,11 @@ impl RemoteSession {
                         },
                     };
                     let edited = self.asking((request, cancel), &mut sent, ask);
+                    for msg in keepalive.finish() {
+                        if let Some(push) = read_push(&msg) {
+                            show(&self.alert, push);
+                        }
+                    }
                     if let Some(edited) = edited.filter(|_| !signal::is_terminated()) {
                         self.write(&ClientMsg::Reply {
                             answer: AskReply::Edited(edited),

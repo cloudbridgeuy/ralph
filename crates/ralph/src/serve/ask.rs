@@ -2,6 +2,8 @@ use super::clients::Writer;
 use super::open::OpenSession;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
+#[cfg(test)]
+use ralph_core::serve_event_log::LIVENESS_TIMEOUT;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, Envelope, ServerMsg,
@@ -12,7 +14,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(200);
 
@@ -20,9 +22,10 @@ pub(super) struct Wire<'a> {
     pub id: u64,
     pub reader: &'a mut BufReader<UnixStream>,
     pub writer: &'a Writer,
+    pub timeout: Duration,
 }
 
-struct SharedWriter(Writer);
+pub(super) struct SharedWriter(pub(super) Writer);
 
 impl Write for SharedWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -46,17 +49,30 @@ impl SharedWriter {
     }
 }
 
-struct WireAsk<R, W> {
+pub(super) struct WireAsk<R, W> {
     reader: R,
     writer: W,
     id: u64,
     cancel: CancelToken,
     lost: bool,
     pending: Vec<u8>,
+    last_rx: Instant,
+    liveness_timeout: Duration,
 }
 
 impl<R: BufRead, W: Write> WireAsk<R, W> {
-    fn new(reader: R, writer: W, id: u64, cancel: CancelToken) -> Self {
+    #[cfg(test)]
+    pub(super) fn new(reader: R, writer: W, id: u64, cancel: CancelToken) -> Self {
+        Self::with_timeout(reader, writer, id, cancel, LIVENESS_TIMEOUT)
+    }
+
+    pub(super) fn with_timeout(
+        reader: R,
+        writer: W,
+        id: u64,
+        cancel: CancelToken,
+        liveness_timeout: Duration,
+    ) -> Self {
         Self {
             reader,
             writer,
@@ -64,6 +80,8 @@ impl<R: BufRead, W: Write> WireAsk<R, W> {
             cancel,
             lost: false,
             pending: Vec::new(),
+            last_rx: Instant::now(),
+            liveness_timeout,
         }
     }
 
@@ -85,17 +103,25 @@ impl<R: BufRead, W: Write> WireAsk<R, W> {
             {
                 Ok(0) => return None,
                 Ok(_) if self.pending.ends_with(b"\n") => {
+                    self.last_rx = Instant::now();
                     let line = std::mem::take(&mut self.pending);
                     return Some(String::from_utf8_lossy(&line).into_owned());
                 }
-                Ok(_) => {}
+                Ok(_) => {
+                    self.last_rx = Instant::now();
+                }
                 Err(error)
                     if matches!(
                         error.kind(),
                         io::ErrorKind::WouldBlock
                             | io::ErrorKind::TimedOut
                             | io::ErrorKind::Interrupted
-                    ) => {}
+                    ) =>
+                {
+                    if self.last_rx.elapsed() >= self.liveness_timeout {
+                        return None;
+                    }
+                }
                 Err(_) => return None,
             }
         }
@@ -104,6 +130,7 @@ impl<R: BufRead, W: Write> WireAsk<R, W> {
 
 impl<R: BufRead, W: Write> WireAsk<R, W> {
     fn exchange(&mut self, asked: AskKind) -> Option<AskReply> {
+        self.last_rx = Instant::now();
         if !self.send(self.id, &ServerMsg::Ask { ask: asked }) {
             self.lost = true;
             return None;
@@ -113,15 +140,30 @@ impl<R: BufRead, W: Write> WireAsk<R, W> {
                 self.lost = true;
                 return None;
             };
-            let (id, message) = match decode_frame::<ClientMsg>(line.trim_end()) {
+            let (id, reply) = match decode_frame::<ClientMsg>(line.trim_end()) {
                 Ok(Envelope {
                     body: ClientMsg::Reply { answer },
                     ..
                 }) => return Some(answer),
-                Ok(Envelope { id, .. }) => (id, "a question is open".to_string()),
-                Err(error) => (0, error.to_string()),
+                Ok(Envelope {
+                    id,
+                    body: ClientMsg::Ping { token },
+                    ..
+                }) => (id, ServerMsg::Pong { token }),
+                Ok(Envelope { id, .. }) => (
+                    id,
+                    ServerMsg::Error {
+                        message: "a question is open".to_string(),
+                    },
+                ),
+                Err(error) => (
+                    0,
+                    ServerMsg::Error {
+                        message: error.to_string(),
+                    },
+                ),
             };
-            if !self.send(id, &ServerMsg::Error { message }) {
+            if !self.send(id, &reply) {
                 self.lost = true;
                 return None;
             }
@@ -190,12 +232,14 @@ pub(super) fn asking<T>(
     wire: &mut Wire,
     run: impl FnOnce(&mut dyn Ask) -> T,
 ) -> Option<T> {
-    wire.reader.get_ref().set_read_timeout(Some(POLL)).ok()?;
-    let mut ask = WireAsk::new(
+    let poll = POLL.min(wire.timeout);
+    wire.reader.get_ref().set_read_timeout(Some(poll)).ok()?;
+    let mut ask = WireAsk::with_timeout(
         &mut *wire.reader,
         SharedWriter(Arc::clone(wire.writer)),
         wire.id,
         open.begin_ask(),
+        wire.timeout,
     );
     let ran = run(&mut ask);
     let _ = wire.reader.get_ref().set_read_timeout(None);
