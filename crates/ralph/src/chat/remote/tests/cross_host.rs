@@ -605,7 +605,7 @@ fn cross_host_send_it_edit_round_trips_plan_content() {
         .unwrap();
     server.shutdown(Shutdown::Write).unwrap();
     let cancel = ralph_core::cancel::CancelToken::default();
-    let _ = session.exchange_frames(&ClientMsg::Status { thread: None }, &cancel);
+    let _ = session.exchange_frames(1, &ClientMsg::Status { thread: None }, &cancel);
     drop(session);
     let mut sent = String::new();
     server.read_to_string(&mut sent).unwrap();

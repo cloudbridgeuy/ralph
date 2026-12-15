@@ -4,6 +4,7 @@ use super::*;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::program_status::{Report, State};
 use ralph_core::serve_event_log::{EventSeq, ReplayOutcome};
+use ralph_core::serve_hold_seat::HoldId;
 use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::serve_proto::{
@@ -96,6 +97,7 @@ fn follow(frames: &[ServerMsg], request: Option<u64>, cancels: Option<CancelToke
         cancel: &cancel,
         say: &mut |line| lines.push(line.to_string()),
         prompt: &mut |_| prompts += 1,
+        gone: REPLY_LOST,
     };
     let watched = session.follow(mode(request), &mut person).unwrap();
     drop(session);
@@ -122,7 +124,7 @@ fn serve(stream: UnixStream, mut watches: Vec<Vec<ServerMsg>>) -> Vec<(u64, Clie
 fn serve_turn(
     stream: UnixStream,
     sent: Vec<ServerMsg>,
-    watched: &mut dyn FnMut(WatchMode) -> Vec<ServerMsg>,
+    asked: &mut dyn FnMut(&ClientMsg) -> Vec<ServerMsg>,
 ) -> Vec<(u64, ClientMsg)> {
     let mut got = Vec::new();
     let mut writer = &stream;
@@ -142,7 +144,9 @@ fn serve_turn(
                 stage: 0,
                 bar: None,
             }],
-            ClientMsg::Watch { mode, .. } => watched(*mode),
+            ClientMsg::Watch { .. } | ClientMsg::Hold { .. } | ClientMsg::HoldResume { .. } => {
+                asked(&frame.body)
+            }
             ClientMsg::Send { .. } => sent.clone(),
             ClientMsg::Replay { .. } => vec![ServerMsg::ReplayEnd {
                 head_seq: EventSeq::ZERO,
@@ -151,7 +155,10 @@ fn serve_turn(
             _ => Vec::new(),
         };
         got.push((frame.id, frame.body));
-        let drops = matches!(reply.last(), None | Some(ServerMsg::Turn { .. }));
+        let drops = matches!(
+            reply.last(),
+            None | Some(ServerMsg::Turn { .. } | ServerMsg::Holding { .. })
+        );
         for msg in reply {
             let id = match msg {
                 ServerMsg::Notice { .. } => 0,
@@ -381,6 +388,7 @@ fn ctrl_c_after_a_reconnect_sends_one_cancel_and_waits_for_the_end() {
         cancel: &cancel,
         say: &mut |_| {},
         prompt: &mut |_| {},
+        gone: REPLY_LOST,
     };
     let watched = session.follow(mode(Some(7)), &mut person).unwrap();
     let _ = UnixStream::connect(&session.socket);
@@ -408,12 +416,15 @@ fn rebound(
     session.sink = Box::new(screen.clone());
     let server = thread::spawn(move || {
         let mut cursors = Vec::new();
-        let mut played = |mode| match mode {
-            WatchMode::Rebind { from, .. } => {
+        let mut played = |asked: &ClientMsg| match asked {
+            ClientMsg::Watch {
+                mode: WatchMode::Rebind { from, .. },
+                ..
+            } => {
                 cursors.push(from.0);
-                watched(from)
+                watched(*from)
             }
-            WatchMode::Observe => vec![nothing()],
+            _ => vec![nothing()],
         };
         serve_turn(first, sent, &mut played);
         while !serve_turn(listener.accept().unwrap().0, Vec::new(), &mut played).is_empty() {}
@@ -514,6 +525,7 @@ fn a_cancel_before_the_drop_is_sent_after_the_rebind() {
     let lost = Lost {
         request: 7,
         from: TurnCursor(0),
+        hold: None,
         cancel,
         gives_back: false,
     };
@@ -525,4 +537,116 @@ fn a_cancel_before_the_drop_is_sent_after_the_rebind() {
         .join()
         .unwrap()
         .contains(&ClientMsg::Cancel { thread: None }));
+}
+
+const HELD: HoldId = HoldId(std::num::NonZeroU64::MIN);
+
+fn holding() -> ServerMsg {
+    ServerMsg::Holding { hold_id: HELD }
+}
+
+fn resume() -> ClientMsg {
+    ClientMsg::HoldResume {
+        thread: None,
+        hold_id: HELD,
+    }
+}
+
+fn rebind(request: u64, from: usize) -> ClientMsg {
+    ClientMsg::Watch {
+        thread: None,
+        mode: WatchMode::Rebind {
+            request,
+            from: TurnCursor(from),
+        },
+    }
+}
+
+struct Held {
+    request: u64,
+    after: Vec<(u64, ClientMsg)>,
+    events: Vec<TurnEvent>,
+}
+
+fn held(plays: Vec<Vec<ServerMsg>>) -> Held {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut session, first) = pair_session(LIMIT);
+    session.socket = dir.path().join("s.sock");
+    let listener = UnixListener::bind(&session.socket).unwrap();
+    let screen = Screen::default();
+    session.sink = Box::new(screen.clone());
+    let server = thread::spawn(move || {
+        let mut plays = plays.into_iter();
+        let mut play = |_: &ClientMsg| plays.next().unwrap_or_else(|| vec![nothing()]);
+        let mut sent = serve_turn(first, Vec::new(), &mut play);
+        loop {
+            match serve_turn(listener.accept().unwrap().0, Vec::new(), &mut play) {
+                more if more.is_empty() => return sent,
+                more => sent.extend(more),
+            }
+        }
+    });
+    assert_eq!(deliver(&session, "/hold w1").unwrap(), None);
+    session.end_session();
+    drop(UnixStream::connect(&session.socket));
+    let mut sent = server.join().unwrap().into_iter();
+    let (request, hold) = sent.next().unwrap();
+    assert!(matches!(hold, ClientMsg::Hold { .. }));
+    let mut events = screen.events.lock().unwrap().clone();
+    events.retain(|event| *event != TurnEvent::Idle);
+    Held {
+        request,
+        after: sent
+            .filter(|(_, msg)| {
+                matches!(msg, ClientMsg::Watch { .. } | ClientMsg::HoldResume { .. })
+            })
+            .collect(),
+        events,
+    }
+}
+
+#[test]
+fn each_drop_of_a_hold_resumes_it_under_its_first_request_id() {
+    let report = vec![holding(), turn("a"), ServerMsg::TurnDone];
+    let seen = held(vec![vec![holding()], vec![holding()], report]);
+    assert_eq!(
+        seen.after,
+        [(seen.request, resume()), (seen.request, resume())]
+    );
+    assert_eq!(seen.events, [said("a")]);
+}
+
+#[test]
+fn a_hold_that_became_a_turn_while_away_is_rebound() {
+    let seen = held(vec![
+        vec![holding()],
+        vec![error("gone")],
+        vec![watching(), turn("a"), ServerMsg::TurnDone],
+    ]);
+    let sent = seen.after.into_iter().map(|(_, msg)| msg);
+    assert_eq!(
+        sent.collect::<Vec<_>>(),
+        [resume(), rebind(seen.request, 0)]
+    );
+    assert_eq!(seen.events, [said("a")]);
+}
+
+#[test]
+fn a_drop_during_the_report_turn_of_a_resumed_hold_repeats_no_output() {
+    let seen = held(vec![
+        vec![holding()],
+        vec![holding(), turn("a")],
+        vec![error("gone")],
+        vec![watching(), turn("b"), ServerMsg::TurnDone],
+    ]);
+    let last = seen.after.last().map(|(_, msg)| msg.clone());
+    assert_eq!(last, Some(rebind(seen.request, 1)));
+    assert_eq!(seen.events, [said("a"), said("b")]);
+}
+
+#[test]
+fn a_resumed_hold_whose_turn_fails_keeps_the_chat_open() {
+    let failed = vec![holding(), error("model failed")];
+    let seen = held(vec![vec![holding()], failed]);
+    assert_eq!(seen.after, [(seen.request, resume())]);
 }

@@ -16,6 +16,14 @@ pub(super) struct Links {
     sent: Output,
 }
 
+impl Links {
+    pub(super) fn cut(&self) {
+        for link in self.open.lock().expect("links").drain(..) {
+            let _ = link.shutdown(Shutdown::Both);
+        }
+    }
+}
+
 fn link(from: &UnixStream, to: &UnixStream, seen: Output) {
     let (mut from, mut to) = (from.try_clone().expect("from"), to.try_clone().expect("to"));
     std::thread::spawn(move || {
@@ -56,9 +64,7 @@ impl Fixture {
     }
 
     pub(super) fn cut(&self, pty: &Pty, links: &Links) {
-        for link in links.open.lock().expect("links").drain(..) {
-            let _ = link.shutdown(Shutdown::Both);
-        }
+        links.cut();
         self.shows(pty, "reconnected");
     }
 

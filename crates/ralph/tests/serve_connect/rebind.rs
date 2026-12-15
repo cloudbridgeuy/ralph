@@ -1,3 +1,4 @@
+use super::hold::signal;
 use super::*;
 
 const ENDS: [&str; 4] = ["turn_done", "screen", "done", "error"];
@@ -274,4 +275,40 @@ fn two_rebinds_ask_the_question_once() {
         raw.ask(42, &rebind(40, 0));
         assert!(!kinds(&raw.until(&last)).contains(&"ask"));
     }
+}
+
+#[test]
+fn hold_survives_brief_disconnect_and_resumes_on_reconnect() {
+    let mut fixture = Fixture::start();
+    let (_child, pty, links) = fixture.attach_by_relay();
+    fixture.enter(&pty, "/hold w1", "holding for w1");
+    fixture.cut(&pty, &links);
+    assert_eq!(fixture.frame(inbox("/inbox 9"))["message"], "main is busy");
+    fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
+    fixture.shows(&pty, REPLY);
+    assert_eq!(fixture.turns(), [[true, false]]);
+    fixture.enter(&pty, "again", REPLY);
+    let screen = fixture.screen(&pty.output);
+    assert!(!screen.contains("reply lost"), "{screen}");
+}
+
+#[test]
+fn a_hold_that_ended_while_disconnected_is_said_and_not_started_again() {
+    let mut fixture = Fixture::start();
+    let (child, pty, links) = fixture.attach_by_relay();
+    fixture.enter(&pty, "/hold w1", "holding for w1");
+    signal(&child, "-STOP");
+    links.cut();
+    fixture.frame(json!({"type": "cancel", "thread": null}));
+    let none = shows("No report 9. /inbox list shows the queue.");
+    let free = |f: &Fixture| (f.frame(inbox("/inbox 9")) == none).then_some(());
+    fixture.wait_for("the end of the hold", free);
+    signal(&child, "-CONT");
+    let ended = "hold ended while disconnected; reports are kept";
+    fixture.shows(&pty, ended);
+    fixture.report(&fixture.store(), "w1", "FIRST-REPORT");
+    fixture.enter(&pty, "again", REPLY);
+    assert_eq!(fixture.queue(), [true, false]);
+    let screen = fixture.screen(&pty.output);
+    assert!(!screen.contains("reply lost"), "{screen}");
 }

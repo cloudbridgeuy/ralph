@@ -24,10 +24,14 @@ pub(super) fn held_start(config: &str) -> Fixture {
     fixture
 }
 
-pub(super) fn sigint(child: &Reaped) {
+pub(super) fn signal(child: &Reaped, name: &str) {
     let pid = child.0.id().to_string();
-    let sent = Command::new("kill").args(["-INT", &pid]).status();
+    let sent = Command::new("kill").args([name, &pid]).status();
     assert!(sent.expect("kill").success());
+}
+
+pub(super) fn sigint(child: &Reaped) {
+    signal(child, "-INT");
 }
 
 #[test]

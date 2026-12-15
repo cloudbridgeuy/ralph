@@ -1,12 +1,14 @@
 use super::deliver::Lost;
 use super::liveness::reconnect;
 use super::{
-    inbox, lock, on_frame, remote_event, show, Dialed, Flow, Loss, Reattach, RemoteSession, Step,
+    inbox, lock, on_frame, remote_event, show, Dialed, Flow, Loss, Reattach, Refused,
+    RemoteSession, Step,
 };
 use crate::signal;
 use crate::turn_sink::ReplyWidth;
 use ralph_core::cancel::CancelToken;
 use ralph_core::sanitize::strip_controls;
+use ralph_core::serve_hold_seat::HoldId;
 use ralph_core::stream::blocks::truncate_string;
 use ralph_core::turn_event::TurnEvent;
 use ralph_core::worker::BlockedContent;
@@ -18,6 +20,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 const SENT_CHARS: usize = 80;
 const STOPPED: &str = "stopped watching, the turn goes on";
 const DROPPED: &str = "connection lost, stopped watching. The turn may still be running.";
+const HOLD_LOST: &str = "hold ended while disconnected; reports are kept";
 pub(super) const REPLY_LOST: &str = "reply lost, not sent again";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +36,7 @@ struct Person<'a> {
     cancel: &'a CancelToken,
     say: &'a mut dyn FnMut(&str),
     prompt: &'a mut dyn FnMut(&BlockedContent),
+    gone: &'static str,
 }
 
 pub(super) fn first_id() -> u64 {
@@ -84,6 +88,9 @@ fn watch_until_end(
             cancel.clone(),
         ),
     };
+    let held = lost
+        .as_ref()
+        .and_then(|lost| lost.hold.map(|hold_id| (lost, hold_id)));
     let _armed = signal::arm(&cancel);
     if lost.is_none() {
         remote.shown.resize.begin();
@@ -96,8 +103,20 @@ fn watch_until_end(
             remote.sink.emit(TurnEvent::Idle);
             remote.asking_outside_a_turn(&cancel, || remote.answer_chat_ask(content));
         },
+        gone: match held {
+            Some(_) => HOLD_LOST,
+            None => REPLY_LOST,
+        },
     };
-    match (remote.follow(mode, &mut person)?, &mut *lost) {
+    let resumed = match held {
+        Some((lost, hold_id)) => remote.resume_hold(lost, hold_id)?,
+        None => None,
+    };
+    let watched = match resumed {
+        Some(watched) => watched,
+        None => remote.follow(mode, &mut person)?,
+    };
+    match (watched, &mut *lost) {
         (Watched::Nothing, Some(_)) => {
             lost.take();
             watch_until_end(remote, lost)
@@ -111,6 +130,32 @@ fn watch_until_end(
 }
 
 impl RemoteSession {
+    fn resume_hold(&self, lost: &Lost, hold_id: HoldId) -> Result<Option<Watched>, Box<dyn Error>> {
+        let request = ClientMsg::HoldResume {
+            thread: self.attached.borrow().clone(),
+            hold_id,
+        };
+        let error = match self.exchange_as((lost.request, lost.from), &request, &lost.cancel) {
+            Ok(None) => return Ok(Some(Watched::Exit)),
+            Ok(Some(reply)) => {
+                self.show_screen(reply);
+                return Ok(Some(Watched::Played));
+            }
+            Err(error) => error,
+        };
+        if error.is::<Loss>() {
+            return Ok(Some(Watched::Dropped));
+        }
+        if !error.is::<Refused>() {
+            return Err(error);
+        }
+        if lock(&self.stream).seen.hold.is_none() {
+            return Ok(None);
+        }
+        println!("{error}");
+        Ok(Some(Watched::Played))
+    }
+
     fn follow(&self, mode: WatchMode, person: &mut Person) -> Result<Watched, Box<dyn Error>> {
         let own = mode != WatchMode::Observe;
         let mut found = !own;
@@ -132,7 +177,7 @@ impl RemoteSession {
             (person.say)(line);
         }
         if !found && watched != Watched::Exit {
-            (person.say)(REPLY_LOST);
+            (person.say)(person.gone);
         }
         Ok(watched)
     }
@@ -144,10 +189,11 @@ impl RemoteSession {
         found: &mut bool,
     ) -> Result<Watched, Box<dyn Error>> {
         let own = mode != WatchMode::Observe;
-        self.count_from(match mode {
+        let from = match mode {
             WatchMode::Observe => TurnCursor(0),
             WatchMode::Rebind { from, .. } => from,
-        });
+        };
+        self.count_from(self.next_id.get(), from);
         let request = ClientMsg::Watch { thread: None, mode };
         self.write(&request)?;
         let mut prompted = BTreeSet::new();

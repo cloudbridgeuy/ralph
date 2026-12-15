@@ -677,11 +677,21 @@ impl RemoteSession {
         request: &ClientMsg,
         cancel: &CancelToken,
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
+        let id = self.next_id.replace(self.next_id.get().wrapping_add(1));
+        self.exchange_as((id, TurnCursor(0)), request, cancel)
+    }
+
+    fn exchange_as(
+        &self,
+        (id, from): (u64, TurnCursor),
+        request: &ClientMsg,
+        cancel: &CancelToken,
+    ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
         self.auto_hold.take();
         self.unanswered.take();
-        let request_id = self.count_from(TurnCursor(0));
+        self.count_from(id, from);
         self.type_during(request, cancel);
-        let ended = self.exchange_frames(request, cancel).inspect_err(|_| {
+        let ended = self.exchange_frames(id, request, cancel).inspect_err(|_| {
             self.auto_hold.take();
             self.sink.emit(TurnEvent::Idle);
         });
@@ -691,9 +701,11 @@ impl RemoteSession {
         self.typing
             .close(replied.then_some(typing::TURN_ENDED), || false);
         let lost = matches!(&ended, Err(error) if error.is::<Loss>());
+        let seen = lock(&self.stream).seen;
         self.lost.set(lost.then(|| deliver::Lost {
-            request: request_id,
-            from: lock(&self.stream).seen.frames,
+            request: id,
+            from: seen.frames,
+            hold: seen.hold,
             cancel: cancel.clone(),
             gives_back: matches!(request, ClientMsg::Send { .. }),
         }));
@@ -718,10 +730,12 @@ impl RemoteSession {
         }
     }
 
-    fn count_from(&self, frames: TurnCursor) -> u64 {
-        let request = self.next_id.get();
-        lock(&self.stream).seen = Seen { request, frames };
-        request
+    fn count_from(&self, request: u64, frames: TurnCursor) {
+        lock(&self.stream).seen = Seen {
+            request,
+            frames,
+            hold: None,
+        };
     }
 
     fn write(&self, msg: &ClientMsg) -> Result<(), Box<dyn Error>> {

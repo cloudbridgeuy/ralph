@@ -5,6 +5,7 @@ use super::{read_push, show, Loss, Push};
 use crate::chat::mute::Alerts;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::serve_event_log::{EventSeq, LivenessConfig, PingToken, ServeId};
+use ralph_core::serve_hold_seat::HoldId;
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, Bar, CaughtUp, HeardBlockedMap, PushEvent, ServerMsg, SessionMeta,
     TurnCursor,
@@ -41,6 +42,7 @@ pub(super) struct Wire {
 pub(super) struct Seen {
     pub(super) request: u64,
     pub(super) frames: TurnCursor,
+    pub(super) hold: Option<HoldId>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -224,6 +226,9 @@ impl Wire {
         };
         if id == self.seen.request && msg.counts() {
             self.seen.frames.0 += 1;
+        }
+        if let ServerMsg::Holding { hold_id } = &msg {
+            self.seen.hold = Some(*hold_id);
         }
         if let ServerMsg::Push { seq, .. } = &msg {
             if *seq <= self.last_seq {

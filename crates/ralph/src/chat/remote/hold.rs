@@ -76,15 +76,17 @@ impl RemoteSession {
 
     pub(super) fn exchange_frames(
         &self,
+        id: u64,
         request: &ClientMsg,
         cancel: &CancelToken,
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
-        self.write(request)?;
+        lock(&self.stream).send(&encode_frame(id, request))?;
+        let resumes = matches!(request, ClientMsg::HoldResume { .. });
         let mut progress = Progress::new(
-            matches!(request, ClientMsg::Hold { progress: true, .. }),
+            resumes || matches!(request, ClientMsg::Hold { progress: true, .. }),
             self.stdout_is_tty,
         );
-        let mut holding = matches!(request, ClientMsg::Hold { .. });
+        let mut holding = resumes || matches!(request, ClientMsg::Hold { .. });
         let mut last_ping = Instant::now();
         let mut sent = false;
         loop {
@@ -111,6 +113,10 @@ impl RemoteSession {
             };
             if let ServerMsg::HoldProgress { workers } = msg {
                 progress.update(workers);
+                continue;
+            }
+            if resumes && matches!(msg, ServerMsg::Holding { .. }) {
+                println!("reconnected");
                 continue;
             }
             match on_frame(msg) {

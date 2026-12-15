@@ -6,12 +6,14 @@ use super::{
 };
 use ralph_core::cancel::CancelToken;
 use ralph_core::program_resume::Departure;
+use ralph_core::serve_hold_seat::HoldId;
 use ralph_server::chat::serve_proto::TurnCursor;
 use std::error::Error;
 
 pub(super) struct Lost {
     pub(super) request: u64,
     pub(super) from: TurnCursor,
+    pub(super) hold: Option<HoldId>,
     pub(super) cancel: CancelToken,
     pub(super) gives_back: bool,
 }
