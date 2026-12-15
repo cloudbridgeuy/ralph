@@ -45,7 +45,7 @@ Server-side startup flags (`--store`, `--thread`, `--name`, `--new`, `--model`, 
 
 ### Attaching across hosts over SSH
 
-Protocol v14 supports cross-host `--connect` parity (turns, threads, `/send-it` including `/send-it edit`, `/stage`, `/workers`, `/watch`, `/schedule`, memory lookups, `/config`, `/mute`, `/help`, `/view`, `/rerender`, `/diff`, inline reply images, Ctrl-V clipboard image uploads, Ctrl-G drafts, history and Tab completion), plus automatic boot/restart identity (`ServeId`), 5 s heartbeats with 15 s dead-tunnel detection, and bounded missed-push replay across reconnects.
+Protocol v15 supports cross-host `--connect` parity (turns, threads, `/send-it` including `/send-it edit`, `/stage`, `/workers`, `/watch`, `/schedule`, memory lookups, `/config`, `/mute`, `/help`, `/view`, `/rerender`, `/diff`, inline reply images, Ctrl-V clipboard image uploads, Ctrl-G drafts, history and Tab completion), plus automatic boot/restart identity (`ServeId`), 5 s heartbeats with 15 s dead-tunnel detection, bounded missed-push replay across reconnects, and a running turn or `/hold` that continues after a short disconnect.
 
 Forward the remote Unix socket with SSH keepalives enabled, then connect locally:
 
@@ -165,12 +165,14 @@ Login managers launch with a minimal `PATH` and do not source `.zshrc` or `.bash
 
 ## Current limits
 
-- **Protocol version parity**: client and server must speak the same protocol version (v14). A mismatch fails fast on `hello` with a version mismatch error; restart `ralph serve` after `ralph upgrade`.
+- **Protocol version parity**: client and server must speak the same protocol version (v15). A mismatch fails fast on `hello` with a version mismatch error; restart `ralph serve` after `ralph upgrade`.
 - **Dead-tunnel detection and push replay**: `ralph serve` emits a `heartbeat` every 5 s and enforces a ~15 s liveness deadline across idle prompts, active turns, `/watch`, `/hold`, and server `WireAsk` prompts (including long `$EDITOR` sessions via background `ping`/`pong` keepalives), so silently dropped tunnels redial or reclaim busy slots automatically. On same-boot reconnects, clients replay missed `inbox`, `alert`, and worker `blocked` pushes from a bounded 256-frame / 2 MiB log (`earlier push events were not kept; current blocks synced` if older events were evicted); on a `serve` restart (`ServeId` change), clients reset their replay cursor and sync standing blocks.
 - **`/web` is same-host-only**: remote clients must use standalone `ralph web --store <DIR>` on the serve host.
 - **Shell cells run on the client host**: `!cmd`, `!!cmd` and ```` ```!sh ```` fences execute locally on the `--connect` client host rather than the `serve` host.
 - **`/nudge` is not served over `--connect`**: prints `<line> is not served over --connect`.
-- **No turn re-bind**: a reconnecting client watches an in-flight turn rather than re-binding as its sender, and `/hold` does not resume after disconnect.
+- **A lost connection during a turn**: the turn runs on. The client reconnects, prints only the output it does not have, and gets the suggested reply, the auto-hold and the schedule question as if the connection had never dropped. Ctrl-C still cancels the turn.
+- **A lost connection during `/hold`**: `serve` keeps the hold for 30 s and the session stays busy for that time. A client that returns within 30 s continues the hold. After 30 s the hold ends, no turn runs and the reports stay unread; the client then prints `hold ended while disconnected; reports are kept` and does not start a new hold. If the report arrives in those 30 s, it stays unread until the client is back.
+- **A closed terminal during `/hold`**: the hold ends at once and the session is free. A report turn that has already started runs to its end. After a hard kill or a power loss, the 30 s above apply.
 
 ## See also
 
