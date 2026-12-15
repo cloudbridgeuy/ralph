@@ -29,7 +29,6 @@ pub enum HoldReport {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Claim<J> {
     Taken(J, Sitter),
-    Yielding,
     Moved,
     Gone(HoldReport),
 }
@@ -86,22 +85,22 @@ impl<J> HoldSeat<J> {
         }
     }
 
-    pub fn claim(&mut self, id: HoldId, number: ResumeNumber) -> Claim<J> {
+    pub fn claim(&mut self, id: HoldId, number: ResumeNumber) -> Option<Claim<J>> {
         if self.hold != Some(id) {
-            return Claim::Gone(match self.read == Some(id) {
+            return Some(Claim::Gone(match self.read == Some(id) {
                 true => HoldReport::Read,
                 false => HoldReport::Kept,
-            });
+            }));
         }
         if number < self.newest {
-            return Claim::Moved;
+            return Some(Claim::Moved);
         }
         self.newest = number;
         match self.parked.take() {
-            Some((job, _)) => Claim::Taken(job, self.sit(id)),
+            Some((job, _)) => Some(Claim::Taken(job, self.sit(id))),
             None => {
                 self.wanted = true;
-                Claim::Yielding
+                None
             }
         }
     }
@@ -142,14 +141,14 @@ mod tests {
         HoldId(NonZeroU64::new(id).unwrap())
     }
 
-    fn resume(seat: &mut HoldSeat<&'static str>, id: u64) -> Claim<&'static str> {
+    fn resume(seat: &mut HoldSeat<&'static str>, id: u64) -> Option<Claim<&'static str>> {
         let number = seat.newest.next();
         seat.claim(hold(id), number)
     }
 
-    fn taken(claim: Claim<&'static str>) -> Sitter {
+    fn taken(claim: Option<Claim<&'static str>>) -> Sitter {
         match claim {
-            Claim::Taken("job", sitter) => sitter,
+            Some(Claim::Taken("job", sitter)) => sitter,
             other => panic!("{other:?}"),
         }
     }
@@ -160,7 +159,7 @@ mod tests {
         let mut seat = HoldSeat::default();
         let first = seat.sit(hold(7));
         assert!(!seat.wanted(first));
-        assert_eq!(resume(&mut seat, 7), Claim::Yielding);
+        assert_eq!(resume(&mut seat, 7), None);
         assert!(seat.wanted(first));
         seat.park(first, "job", now + HOLD_REBIND_GRACE);
         let second = taken(resume(&mut seat, 7));
@@ -175,7 +174,7 @@ mod tests {
         let first = seat.sit(hold(7));
         seat.park(first, "job", now + HOLD_REBIND_GRACE);
         let second = taken(resume(&mut seat, 7));
-        assert_eq!(resume(&mut seat, 7), Claim::Yielding);
+        assert_eq!(resume(&mut seat, 7), None);
         assert!(seat.wanted(second));
         seat.park(second, "job", now + HOLD_REBIND_GRACE);
         let third = taken(resume(&mut seat, 7));
@@ -189,12 +188,12 @@ mod tests {
         let mut seat = HoldSeat::default();
         let first = seat.sit(hold(7));
         let (older, newer) = (ResumeNumber(1), ResumeNumber(2));
-        assert_eq!(seat.claim(hold(7), older), Claim::Yielding);
-        assert_eq!(seat.claim(hold(7), newer), Claim::Yielding);
+        assert_eq!(seat.claim(hold(7), older), None);
+        assert_eq!(seat.claim(hold(7), newer), None);
         seat.park(first, "job", until);
-        assert_eq!(seat.claim(hold(7), older), Claim::Moved);
+        assert_eq!(seat.claim(hold(7), older), Some(Claim::Moved));
         let second = taken(seat.claim(hold(7), newer));
-        assert_eq!(seat.claim(hold(7), older), Claim::Moved);
+        assert_eq!(seat.claim(hold(7), older), Some(Claim::Moved));
         assert!(!seat.wanted(second));
     }
 
@@ -202,13 +201,13 @@ mod tests {
     fn a_claim_after_the_report_turn_says_the_report_was_read() {
         let mut seat = HoldSeat::default();
         let first = seat.sit(hold(7));
-        assert_eq!(resume(&mut seat, 7), Claim::Yielding);
+        assert_eq!(resume(&mut seat, 7), None);
         seat.start_turn(first);
-        assert_eq!(resume(&mut seat, 7), Claim::Gone(HoldReport::Read));
+        assert_eq!(resume(&mut seat, 7), Some(Claim::Gone(HoldReport::Read)));
         let second = seat.sit(hold(8));
         seat.leave(second);
-        assert_eq!(resume(&mut seat, 8), Claim::Gone(HoldReport::Kept));
-        assert_eq!(resume(&mut seat, 7), Claim::Gone(HoldReport::Read));
+        assert_eq!(resume(&mut seat, 8), Some(Claim::Gone(HoldReport::Kept)));
+        assert_eq!(resume(&mut seat, 7), Some(Claim::Gone(HoldReport::Read)));
     }
 
     #[test]
@@ -234,16 +233,16 @@ mod tests {
         let early = HOLD_REBIND_GRACE - Duration::from_millis(1);
         assert_eq!(seat.parked(first, now + early), Parked::Wait);
         assert_eq!(seat.parked(first, now + HOLD_REBIND_GRACE), Parked::Expired);
-        assert_eq!(resume(&mut seat, 7), Claim::Gone(HoldReport::Kept));
+        assert_eq!(resume(&mut seat, 7), Some(Claim::Gone(HoldReport::Kept)));
     }
 
     #[test]
     fn a_hold_that_ended_or_has_another_id_is_gone() {
         let mut seat = HoldSeat::<&str>::default();
         let first = seat.sit(hold(7));
-        assert_eq!(resume(&mut seat, 8), Claim::Gone(HoldReport::Kept));
+        assert_eq!(resume(&mut seat, 8), Some(Claim::Gone(HoldReport::Kept)));
         assert!(!seat.wanted(first));
         assert!(seat.leave(first));
-        assert_eq!(resume(&mut seat, 7), Claim::Gone(HoldReport::Kept));
+        assert_eq!(resume(&mut seat, 7), Some(Claim::Gone(HoldReport::Kept)));
     }
 }

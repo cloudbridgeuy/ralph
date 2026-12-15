@@ -15,7 +15,7 @@ use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_status::{route_input, Route};
 use ralph_core::inbox::{Pick, Selection};
 use ralph_core::serve_hold_seat::{
-    Claim, HoldId, HoldReport, HoldSeat, Parked, ResumeNumber, Sitter, HOLD_REBIND_GRACE,
+    Claim, HoldId, HoldSeat, Parked, ResumeNumber, Sitter, HOLD_REBIND_GRACE,
 };
 use ralph_core::serve_supervisor::Effect;
 use ralph_server::chat::claim::fresh_hold_id;
@@ -173,7 +173,7 @@ pub(super) fn resume(
         let message = format!("{key} is not open");
         return (ServerMsg::Error { message }, Vec::new());
     };
-    let reply = match take(&open.seat, id, number, || host.draining()) {
+    let reply = match take(&open.seat, id, number, || thread::sleep(HOLD_POLL)) {
         Claim::Taken(job, sitter) => {
             return occupy(host, key.clone(), |_| {
                 keep(host, &open, job, (id, sitter), wire)
@@ -183,9 +183,6 @@ pub(super) fn resume(
             message: HOLD_MOVED.to_string(),
         },
         Claim::Gone(report) => ServerMsg::HoldGone { report },
-        Claim::Yielding => ServerMsg::HoldGone {
-            report: HoldReport::Kept,
-        },
     };
     (reply, Vec::new())
 }
@@ -194,13 +191,13 @@ fn take<J>(
     seat: &Mutex<HoldSeat<J>>,
     id: HoldId,
     number: ResumeNumber,
-    stop: impl Fn() -> bool,
+    mut pause: impl FnMut(),
 ) -> Claim<J> {
     loop {
         let claim = locked(seat).claim(id, number);
         match claim {
-            Claim::Yielding if !stop() => thread::sleep(HOLD_POLL),
-            settled => return settled,
+            Some(settled) => return settled,
+            None => pause(),
         }
     }
 }
@@ -212,15 +209,36 @@ fn keep(
     seated: Seated,
     wire: &mut Wire,
 ) -> Option<Result<ServerMsg, String>> {
-    let sitter = seated.1;
-    if let Some(reply) = attend(host, open, &job, seated, wire) {
-        locked(&open.seat).leave(sitter);
+    let cancel = job.cancel.clone();
+    let stop = || cancel.is_cancelled() || host.draining();
+    let attend = |job: &HoldJob| attend(host, open, job, seated, wire);
+    keep_seat(&open.seat, seated.1, job, attend, stop)
+}
+
+struct SeatLease<'a, J> {
+    seat: &'a Mutex<HoldSeat<J>>,
+    sitter: Sitter,
+}
+
+impl<J> Drop for SeatLease<'_, J> {
+    fn drop(&mut self) {
+        locked(self.seat).leave(self.sitter);
+    }
+}
+
+fn keep_seat<J>(
+    seat: &Mutex<HoldSeat<J>>,
+    sitter: Sitter,
+    job: J,
+    attend: impl FnOnce(&J) -> Option<Result<ServerMsg, String>>,
+    stop: impl Fn() -> bool,
+) -> Option<Result<ServerMsg, String>> {
+    let _lease = SeatLease { seat, sitter };
+    if let Some(reply) = attend(&job) {
         return Some(reply);
     }
-    let cancel = job.cancel.clone();
-    locked(&open.seat).park(sitter, job, Instant::now() + HOLD_REBIND_GRACE);
-    let stop = || cancel.is_cancelled() || host.draining();
-    let ended = wait_parked(&open.seat, sitter, stop, Instant::now, || {
+    locked(seat).park(sitter, job, Instant::now() + HOLD_REBIND_GRACE);
+    let ended = wait_parked(seat, sitter, stop, Instant::now, || {
         thread::sleep(HOLD_POLL)
     });
     ended.then(|| Ok(ServerMsg::Screen(Screen::text(HOLD_ENDED).into())))
@@ -310,6 +328,7 @@ mod tests {
     use super::super::connection::release;
     use super::super::sink::SocketSink;
     use super::*;
+    use ralph_core::serve_hold_seat::HoldReport;
     use ralph_core::serve_supervisor::{Input, Supervisor};
     use ralph_core::worker::{parse_display_model, HarnessId, WorkerId};
     use std::io::BufReader;
@@ -383,7 +402,7 @@ mod tests {
             locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
             let moved_after_the_cancel = || {
                 assert!(matches!(
-                    take(&seat, id, ResumeNumber(1), || false),
+                    take(&seat, id, ResumeNumber(1), || ()),
                     Claim::Taken(..)
                 ));
                 true
@@ -445,8 +464,7 @@ mod tests {
         locked(&seat).sit(id);
         let newer_asks = || {
             let newer = locked(&seat).claim(id, ResumeNumber(2));
-            assert_eq!(newer, Claim::Yielding);
-            false
+            assert_eq!(newer, None);
         };
         assert_eq!(take(&seat, id, ResumeNumber(1), newer_asks), Claim::Moved);
     }
@@ -457,10 +475,9 @@ mod tests {
         let id = HoldId(std::num::NonZeroU64::MIN);
         let first = locked(&seat).sit(id);
         let late_resume_asks = || {
-            let late = take(&seat, id, ResumeNumber(1), || true);
+            let late = take(&seat, id, ResumeNumber(1), || ());
             assert_eq!(late, Claim::Moved);
             locked(&seat).park(first, (), Instant::now() + HOLD_REBIND_GRACE);
-            false
         };
         let live = take(&seat, id, ResumeNumber(2), late_resume_asks);
         assert!(matches!(live, Claim::Taken(..)), "{live:?}");
@@ -472,8 +489,8 @@ mod tests {
         let id = HoldId(std::num::NonZeroU64::MIN);
         let first = locked(&seat).sit(id);
         locked(&seat).park(first, (), Instant::now() + HOLD_REBIND_GRACE);
-        let live = take(&seat, id, ResumeNumber(2), || false);
-        let late = take(&seat, id, ResumeNumber(1), || true);
+        let live = take(&seat, id, ResumeNumber(2), || ());
+        let late = take(&seat, id, ResumeNumber(1), || ());
         assert_eq!(late, Claim::Moved);
         assert!(matches!(live, Claim::Taken((), owner) if !locked(&seat).wanted(owner)));
     }
@@ -485,11 +502,103 @@ mod tests {
             let id = HoldId(std::num::NonZeroU64::new(id).unwrap());
             let sitter = locked(&seat).sit(id);
             locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
-            let Claim::Taken((), owner) = take(&seat, id, ResumeNumber(number), || true) else {
+            let Claim::Taken((), owner) = take(&seat, id, ResumeNumber(number), || ()) else {
                 panic!("resume {number} was refused");
             };
             locked(&seat).leave(owner);
         }
+    }
+
+    #[test]
+    fn a_resume_that_waits_at_a_stop_hears_that_the_report_turn_started() {
+        let seat = Mutex::new(HoldSeat::<()>::default());
+        let id = HoldId(std::num::NonZeroU64::MIN);
+        let reader = locked(&seat).sit(id);
+        let the_turn_starts_at_the_stop = || {
+            locked(&seat).start_turn(reader);
+        };
+        let told = take(&seat, id, ResumeNumber(1), the_turn_starts_at_the_stop);
+        assert_eq!(told, Claim::Gone(HoldReport::Read));
+    }
+
+    #[test]
+    fn a_waiting_resume_ends_when_the_old_thread_leaves_or_parks() {
+        let id = HoldId(std::num::NonZeroU64::MIN);
+        let seat = Mutex::new(HoldSeat::<()>::default());
+        let old = locked(&seat).sit(id);
+        let leave = || assert!(locked(&seat).leave(old));
+        let told = take(&seat, id, ResumeNumber(1), leave);
+        assert_eq!(told, Claim::Gone(HoldReport::Kept));
+        let old = locked(&seat).sit(id);
+        let park = || locked(&seat).park(old, (), Instant::now());
+        let told = take(&seat, id, ResumeNumber(1), park);
+        assert!(matches!(told, Claim::Taken(..)), "{told:?}");
+    }
+
+    fn crash(seat: &Mutex<HoldSeat<()>>, sitter: Sitter, before: impl FnOnce() + Send) {
+        let attend = |(): &()| {
+            before();
+            panic!("the old thread crashed");
+        };
+        let old = thread::scope(|scope| {
+            scope
+                .spawn(|| keep_seat(seat, sitter, (), attend, || false))
+                .join()
+        });
+        assert!(old.is_err());
+    }
+
+    fn told_soon(seat: &Mutex<HoldSeat<()>>, id: HoldId) -> Claim<()> {
+        let polls = Cell::new(0);
+        take(seat, id, ResumeNumber(2), || {
+            polls.set(polls.get() + 1);
+            assert!(polls.get() < 100, "the resume still waits");
+        })
+    }
+
+    #[test]
+    fn a_crash_of_the_old_thread_ends_the_wait_of_a_resume() {
+        let seat = Mutex::new(HoldSeat::default());
+        let id = HoldId(std::num::NonZeroU64::MIN);
+        let sitter = locked(&seat).sit(id);
+        crash(&seat, sitter, || {
+            assert_eq!(locked(&seat).claim(id, ResumeNumber(1)), None);
+        });
+        assert_eq!(told_soon(&seat, id), Claim::Gone(HoldReport::Kept));
+    }
+
+    #[test]
+    fn a_crash_with_the_seat_locked_ends_the_wait_of_a_resume() {
+        let seat = Mutex::new(HoldSeat::default());
+        let id = HoldId(std::num::NonZeroU64::MIN);
+        let sitter = locked(&seat).sit(id);
+        crash(&seat, sitter, || {
+            let _held = locked(&seat);
+            panic!("the seat is locked");
+        });
+        assert!(seat.is_poisoned());
+        assert_eq!(told_soon(&seat, id), Claim::Gone(HoldReport::Kept));
+    }
+
+    #[test]
+    fn a_crash_after_the_hold_moved_does_not_release_it() {
+        let seat = Mutex::new(HoldSeat::default());
+        let id = HoldId(std::num::NonZeroU64::MIN);
+        let sitter = locked(&seat).sit(id);
+        crash(&seat, sitter, || {
+            locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
+            assert!(matches!(told_soon(&seat, id), Claim::Taken(..)));
+        });
+        assert_eq!(locked(&seat).claim(id, ResumeNumber(3)), None);
+    }
+
+    #[test]
+    fn a_crash_in_the_report_turn_keeps_the_record_that_it_was_read() {
+        let seat = Mutex::new(HoldSeat::default());
+        let id = HoldId(std::num::NonZeroU64::MIN);
+        let sitter = locked(&seat).sit(id);
+        crash(&seat, sitter, || locked(&seat).start_turn(sitter));
+        assert_eq!(told_soon(&seat, id), Claim::Gone(HoldReport::Read));
     }
 
     #[test]
@@ -501,7 +610,7 @@ mod tests {
             let sitter = locked(&seat).sit(id);
             locked(&seat).park(sitter, (), Instant::now() + HOLD_REBIND_GRACE);
             assert!(matches!(
-                take(&seat, id, ResumeNumber(1), || false),
+                take(&seat, id, ResumeNumber(1), || ()),
                 Claim::Taken(..)
             ));
             wait_parked(&seat, sitter, || false, Instant::now, || ())
