@@ -59,6 +59,35 @@ pub fn worker_ref(id: &str, turn: u64) -> String {
     format!("{}turn-{turn}", worker_ref_prefix(id))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RedNumber(pub u64);
+
+pub fn red_ref(id: &str, red: RedNumber) -> String {
+    format!("{}red-{}", worker_ref_prefix(id), red.0)
+}
+
+pub fn parse_worker_reds(id: &str, ref_list: &str) -> Vec<RedNumber> {
+    let prefix = format!("{}red-", worker_ref_prefix(id));
+    ref_list
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(&prefix))
+        .filter_map(|number| number.parse::<u64>().ok())
+        .filter(|number| *number > 0)
+        .map(RedNumber)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+pub fn next_worker_red(reds: &[RedNumber]) -> Option<RedNumber> {
+    reds.iter()
+        .map(|red| red.0)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .map(RedNumber)
+}
+
 pub fn parse_worker_turns(id: &str, ref_list: &str) -> Vec<u64> {
     let prefix = worker_ref_prefix(id);
     ref_list

@@ -1,3 +1,4 @@
+use ralph_core::changes::red::{render, Review};
 use ralph_core::inbox::{
     decode_message, drop_log_line, Arrival, ArrivalName, DecodeError, Entry, Ledger, Pick,
     Selection,
@@ -419,12 +420,36 @@ pub fn run_stdio_server(
         let response = match handle_request(&request) {
             Outcome::Silent => continue,
             Outcome::Respond(v) => v,
-            Outcome::Status { id, text } => {
+            Outcome::Status { id, text, signal } => {
                 if !inbox.accepts_report() {
                     tool_result(id, "Could not set status: worker closed.", true)
                 } else {
                     match inbox.set_status(worker, &text) {
-                        Ok(()) => tool_result(id, "Status set.", false),
+                        Ok(()) => match signal {
+                            ralph_core::worker::StatusSignal::Progress => {
+                                tool_result(id, "Status set.", false)
+                            }
+                            ralph_core::worker::StatusSignal::AssertionFailed => {
+                                let red = changes
+                                    .ok_or_else(|| io::Error::other("snapshots unavailable"))
+                                    .and_then(WorkerChanges::snapshot_red);
+                                match red {
+                                    Ok(number) => tool_result(
+                                        id,
+                                        &format!(
+                                            "Status set; worker declared red {} saved.",
+                                            number.0
+                                        ),
+                                        false,
+                                    ),
+                                    Err(e) => tool_result(
+                                        id,
+                                        &format!("Could not save red snapshot: {e}"),
+                                        true,
+                                    ),
+                                }
+                            }
+                        },
                         Err(e) => tool_result(id, &format!("Could not set status: {e}"), true),
                     }
                 }
@@ -447,7 +472,16 @@ pub fn run_stdio_server(
                     &worker_id,
                     chrono::Utc::now(),
                     status,
-                    changes.map_or(text.clone(), |changes| changes.attach_to(&text)),
+                    changes.map_or_else(
+                        || {
+                            if status == ReportStatus::Done {
+                                format!("{text}\n\n{}", render(&[Review::Unavailable]).join("\n"))
+                            } else {
+                                text.clone()
+                            }
+                        },
+                        |changes| changes.attach_to(&text, status),
+                    ),
                 );
                 match inbox.post(&report, seq) {
                     Ok(()) => {

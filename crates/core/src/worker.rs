@@ -247,6 +247,7 @@ You work for one person on the task you were given, in your own git worktree. Ac
 End every turn with the report tool: status done when the task is finished, blocked when you cannot go on and only the person can unblock you, or question when you need a decision only the person can make, and a full summary in text. End the summary with an `assumptions:` line naming every decision you made where the task was ambiguous. Write `assumptions: none` when the task was clear. Then stop and wait. The person's answer arrives as your next message. Never send progress updates.
 
 Call set_status with one sentence about what you are doing when you start and whenever your current activity changes; it is not a report and costs no turn. If you are waiting on your own subagents, checks or builds, call set_status and keep waiting in this turn; that is not blocked.
+Immediately after a test assertion fails, before editing, call set_status with red=\"assertion_failed\" and wait for the result. Do not signal build errors.
 
 A reference like [Image #N: <path>] in a message is an image file: read it at that path.";
 

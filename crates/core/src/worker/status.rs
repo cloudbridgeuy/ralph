@@ -25,11 +25,26 @@ pub fn status_tool() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "text": {"type": "string", "maxLength": STATUS_MAX_CHARS, "description": "One sentence: what you are doing now."}
+                "text": {"type": "string", "maxLength": STATUS_MAX_CHARS, "description": "One sentence: what you are doing now."},
+                "red": {"type": "string", "enum": ["assertion_failed"]}
             },
             "required": ["text"]
         }
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusSignal {
+    Progress,
+    AssertionFailed,
+}
+
+pub fn parse_status_signal(args: &Value) -> Result<StatusSignal, String> {
+    match args.get("red") {
+        None => Ok(StatusSignal::Progress),
+        Some(Value::String(red)) if red == "assertion_failed" => Ok(StatusSignal::AssertionFailed),
+        _ => Err("red must be assertion_failed when provided.".into()),
+    }
 }
 
 pub fn parse_status(args: &Value) -> Result<String, String> {

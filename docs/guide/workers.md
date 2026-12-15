@@ -100,6 +100,12 @@ costs no turn and lands in no inbox. `/workers` shows the newest status with its
 `/workers <id>` shows the last five. Workers set it when they start and when their work
 changes. Closing the worker removes it.
 
+After a test assertion fails, before editing, the worker calls `set_status` with the
+required `text` and `red="assertion_failed"` and waits for the reply. It does not signal
+build errors. For a transient capture error, it retries before editing. When snapshots are
+off, capture is unavailable. The signal is a worker statement. It cannot prove which
+tests ran or when the failure happened.
+
 ## Keepalive
 
 Claude keeps its prompt cache for one hour. While chat waits at the prompt or in `/hold`,
