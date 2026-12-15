@@ -8,7 +8,7 @@ use super::{default_sigttou_in, kill_process_group, Invocation};
 use crate::disk_files::DiskFiles;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_thinking::Thought;
-use ralph_core::stream::blocks::{LiveOutput, StreamCollector};
+use ralph_core::stream::blocks::{LiveOutput, StreamCollector, StreamProcessorResult};
 use ralph_core::stream::blocks::{OutputBlock, VerboseToolsConfig};
 use ralph_core::stream::{is_main_assistant_line, result_is_error, StreamEvent};
 use ralph_core::turn_event::{TurnEvent, TurnSink, Wait};
@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 const PRINT_GRACE: Duration = Duration::from_millis(1500);
 const GRACE_POLL: Duration = Duration::from_millis(10);
+const RESTARTED: &str = "the model started this reply again; the text above is not part of it";
 
 #[cfg(test)]
 mod thinking_tests;
@@ -273,17 +274,32 @@ impl Pump {
     }
 
     fn line(&mut self, line: &str) {
-        if self.live_thinking && self.shown.is_some() {
-            for output in self.collector.process_live_line(line, &DiskFiles) {
-                match output {
-                    LiveOutput::Blocks(blocks) => self.show(blocks),
-                    LiveOutput::Thinking(thought) => self.thinking(thought),
+        let output = self.collector.process_live_line(line, &DiskFiles);
+        self.show_live(output);
+    }
+
+    fn show_live(&mut self, output: Vec<LiveOutput>) {
+        for part in output {
+            match part {
+                LiveOutput::Blocks(blocks) => self.show(blocks),
+                LiveOutput::Thinking(thought) if self.live_thinking => self.thinking(thought),
+                LiveOutput::Thinking(_) => {}
+                LiveOutput::Restarted => {
+                    if let Some(shown) = self.shown.as_mut() {
+                        shown.stop();
+                        shown.sink.emit(TurnEvent::Warning(RESTARTED.into()));
+                    }
                 }
             }
-        } else {
-            let blocks = self.collector.process_line(line, &DiskFiles);
-            self.show(blocks);
         }
+    }
+
+    fn end_stream(&mut self, failed: bool) -> StreamProcessorResult {
+        let empty = StreamCollector::new(false, VerboseToolsConfig::default());
+        let collector = std::mem::replace(&mut self.collector, empty);
+        let (flushed, result) = collector.finish_live(failed, &DiskFiles);
+        self.show_live(flushed);
+        result
     }
 
     pub fn flush_prose(&mut self) {
@@ -294,10 +310,7 @@ impl Pump {
     pub fn finish_events(mut self, exit_code: i32) -> StreamingSubprocessResult {
         self.close_thinking();
         self.stop_spinner();
-        let (flushed, stream_result) = self.collector.finish(&DiskFiles);
-        if let (false, Some(shown)) = (flushed.is_empty(), self.shown.as_mut()) {
-            shown.show(flushed);
-        }
+        let stream_result = self.end_stream(exit_code != 0);
         StreamingSubprocessResult {
             exit_code,
             stderr: String::new(),
@@ -418,10 +431,7 @@ impl Pump {
         self.close_thinking();
         let sink = self.shown.as_ref().map(|shown| shown.sink.as_ref());
         drain_stderr(readers, &mut self.stderr, sink.filter(|_| show_stderr));
-        let (flushed, stream_result) = self.collector.finish(&DiskFiles);
-        if let (false, Some(shown)) = (flushed.is_empty(), self.shown.as_mut()) {
-            shown.show(flushed);
-        }
+        let stream_result = self.end_stream(exit_code != 0);
         let (stream_result, diagnostic) = match self.stream.take() {
             Some(stream) => stream.finish(),
             None => (stream_result, None),

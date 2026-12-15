@@ -14,7 +14,14 @@ pub(super) struct Partial {
     confirmed: bool,
     separator_due: bool,
     cutter: BlockCutter,
-    printed: String,
+    printed: Vec<String>,
+    matched: usize,
+}
+
+#[derive(Default)]
+struct Fresh {
+    restarted: bool,
+    pieces: Vec<String>,
 }
 
 impl Partial {
@@ -26,19 +33,59 @@ impl Partial {
         self.confirmed = false;
         self.message_id = id;
         self.cutter = BlockCutter::default();
-        self.printed.clear();
+        self.matched = 0;
     }
 
-    fn push(&mut self, delta: &str) -> Vec<String> {
+    fn push(&mut self, delta: &str) -> Fresh {
         let pieces = self.cutter.push(delta);
-        self.printed.extend(pieces.iter().map(String::as_str));
-        pieces
+        self.compare(pieces)
     }
 
-    fn confirm(&mut self, text: &str) -> String {
+    fn confirm(&mut self, text: &str) -> Fresh {
+        let mut cutter = BlockCutter::default();
+        let mut pieces = cutter.push(text);
+        pieces.extend(cutter.finish());
         self.cutter = BlockCutter::default();
-        let printed = std::mem::take(&mut self.printed);
-        text.strip_prefix(&printed).unwrap_or(text).to_string()
+        self.matched = 0;
+        let mut fresh = self.compare(pieces);
+        if self.matched < self.printed.len() {
+            fresh = self.restart();
+        }
+        self.printed.clear();
+        self.matched = 0;
+        fresh
+    }
+
+    fn compare(&mut self, pieces: Vec<String>) -> Fresh {
+        let mut fresh = Fresh::default();
+        for piece in pieces {
+            let printed = self.printed.get(self.matched);
+            if printed != Some(&piece) {
+                if printed.is_some() {
+                    fresh = self.restart();
+                }
+                fresh.pieces.push(piece.clone());
+                self.printed.push(piece);
+            }
+            self.matched += 1;
+        }
+        fresh
+    }
+
+    fn restart(&mut self) -> Fresh {
+        self.printed.truncate(self.matched);
+        Fresh {
+            restarted: true,
+            pieces: self.printed.clone(),
+        }
+    }
+
+    fn show_fresh(&mut self, fresh: &Fresh, files: &dyn Files) -> Vec<LiveOutput> {
+        let blocks = fresh.pieces.iter().flat_map(|p| piece_blocks(p, files));
+        let mut shown = Vec::new();
+        shown.extend(fresh.restarted.then_some(LiveOutput::Restarted));
+        shown.extend(self.show(blocks.collect()));
+        shown
     }
 
     fn show(&mut self, mut blocks: Vec<OutputBlock>) -> Vec<LiveOutput> {
@@ -67,16 +114,21 @@ impl Partial {
         }
         let text = assistant.extract_text();
         if !text.is_empty() {
-            let rest = self.confirm(&text);
-            shown.extend(self.show(piece_blocks(&rest, files)));
+            let fresh = self.confirm(&text);
+            shown.extend(self.show_fresh(&fresh, files));
         }
         self.confirmed |= !assistant.message.content.is_empty();
         shown
     }
 
-    pub(super) fn finish(mut self, files: &dyn Files) -> Vec<LiveOutput> {
-        let tail = std::mem::take(&mut self.cutter).finish();
-        self.show(piece_blocks(&tail.unwrap_or_default(), files))
+    pub(super) fn finish(mut self, files: &dyn Files) -> (Vec<LiveOutput>, Vec<OutputBlock>) {
+        let mut tail = std::mem::take(&mut self.cutter).finish();
+        let printed = self.printed.get(self.matched);
+        tail = tail.filter(|tail| !printed.is_some_and(|piece| piece.starts_with(tail)));
+        let fresh = self.compare(tail.into_iter().collect());
+        let shown = self.show_fresh(&fresh, files);
+        let unconfirmed = self.printed.iter().flat_map(|p| piece_blocks(p, files));
+        (shown, unconfirmed.collect())
     }
 }
 
@@ -132,9 +184,8 @@ impl StreamCollector {
                 partial.enter(event["message"]["id"].as_str().and_then(MessageId::parse));
             }
             Some("content_block_delta") => {
-                let pieces = partial.push(event["delta"]["text"].as_str().unwrap_or_default());
-                let blocks = pieces.iter().flat_map(|piece| piece_blocks(piece, files));
-                shown.extend(partial.show(blocks.collect()));
+                let fresh = partial.push(event["delta"]["text"].as_str().unwrap_or_default());
+                shown.extend(partial.show_fresh(&fresh, files));
             }
             _ => {}
         }

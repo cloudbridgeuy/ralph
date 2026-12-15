@@ -8,6 +8,7 @@ use super::{Files, OutputBlock, StreamCollector};
 pub enum LiveOutput {
     Blocks(Vec<OutputBlock>),
     Thinking(Thought),
+    Restarted,
 }
 
 enum Part {
@@ -134,13 +135,13 @@ pub(super) fn only_blocks(output: Vec<LiveOutput>) -> Vec<OutputBlock> {
         .into_iter()
         .filter_map(|output| match output {
             LiveOutput::Blocks(blocks) => Some(blocks),
-            LiveOutput::Thinking(_) => None,
+            LiveOutput::Thinking(_) | LiveOutput::Restarted => None,
         })
         .flatten()
         .collect()
 }
 
-fn blocks(blocks: Vec<OutputBlock>) -> Vec<LiveOutput> {
+pub(super) fn blocks(blocks: Vec<OutputBlock>) -> Vec<LiveOutput> {
     if blocks.is_empty() {
         Vec::new()
     } else {

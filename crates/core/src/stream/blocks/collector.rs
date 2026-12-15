@@ -133,11 +133,26 @@ impl StreamCollector {
         }
     }
 
-    pub fn finish(mut self, files: &dyn Files) -> (Vec<OutputBlock>, StreamProcessorResult) {
+    pub fn finish(self, files: &dyn Files) -> (Vec<OutputBlock>, StreamProcessorResult) {
+        let (output, result) = self.finish_live(false, files);
+        (live::only_blocks(output), result)
+    }
+
+    pub fn finish_live(
+        mut self,
+        failed: bool,
+        files: &dyn Files,
+    ) -> (Vec<LiveOutput>, StreamProcessorResult) {
         let flushed = self.flush_pending_chunks(files);
         let flushed = match self.partial.take() {
-            Some(partial) => live::only_blocks(partial.finish(files)),
-            None => flushed,
+            Some(partial) => {
+                let (shown, unconfirmed) = partial.finish(files);
+                if failed {
+                    self.output_blocks.extend(unconfirmed);
+                }
+                shown
+            }
+            None => live::blocks(flushed),
         };
         let result = StreamProcessorResult {
             chunks: self.collected_chunks,

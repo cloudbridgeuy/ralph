@@ -76,6 +76,7 @@ fn describe(output: LiveOutput) -> Vec<String> {
         LiveOutput::Blocks(blocks) => blocks,
         LiveOutput::Thinking(Thought::Chunk(_)) => return vec!["<thought>".into()],
         LiveOutput::Thinking(Thought::End) => return Vec::new(),
+        LiveOutput::Restarted => return vec!["<restarted>".into()],
     };
     assert!(!blocks.is_empty());
     blocks
@@ -116,13 +117,12 @@ impl Run {
     }
 
     fn end(self) -> (Vec<String>, StreamProcessorResult) {
-        let (blocks, result) = self.0.finish(&NoFiles);
-        let shown = if blocks.is_empty() {
-            Vec::new()
-        } else {
-            describe(LiveOutput::Blocks(blocks))
-        };
-        (shown, result)
+        self.end_as(false)
+    }
+
+    fn end_as(self, failed: bool) -> (Vec<String>, StreamProcessorResult) {
+        let (output, result) = self.0.finish_live(failed, &NoFiles);
+        (output.into_iter().flat_map(describe).collect(), result)
     }
 }
 
@@ -176,7 +176,7 @@ fn text_with_no_deltas_before_it_shows_whole_on_its_assistant_line() {
     run.see_all(&[start("m1"), delta("One."), said("m1", "One.")]);
     assert_eq!(
         run.see(&said("m2", "Two.\n\nThree.")),
-        ["<separator>", "Two.\n\nThree."]
+        ["<separator>", "Two.\n\n", "Three."]
     );
     assert_eq!(run.end().0, NOTHING);
 }
@@ -323,4 +323,230 @@ fn a_run_without_deltas_shows_the_same_blocks_as_before() {
     assert_eq!(run.see(&thought("m2")), ["Three.\n", "<thought>"]);
     assert_eq!(run.see(&said("m2", "Four.")), NOTHING);
     assert_eq!(run.end().0, ["Four."]);
+}
+
+fn dropped(text: &str) -> Run {
+    let mut run = Run::new();
+    run.see_all(&[start("m1"), delta(text)]);
+    run.see_all(&stops());
+    run
+}
+
+#[test]
+fn a_restart_with_the_same_text_shows_nothing_twice() {
+    let mut run = dropped("One.\n\nTwo.\n\nThr");
+    assert_eq!(run.see(&start("m2")), NOTHING);
+    assert_eq!(run.see(&delta("One.\n\nTwo.\n\nThree.")), NOTHING);
+    assert_eq!(run.see(&delta("\n\nF")), ["Three.\n\n"]);
+    let whole = "One.\n\nTwo.\n\nThree.\n\nFour.";
+    assert_eq!(run.see(&said("m2", whole)), ["Four."]);
+    let (shown, result) = run.end();
+    assert_eq!(shown, NOTHING);
+    assert_eq!(
+        extract_response_text(&result.output_blocks).as_deref(),
+        Some(whole)
+    );
+}
+
+#[test]
+fn a_restart_with_other_text_warns_and_shows_the_new_reply() {
+    let mut run = dropped("One.\n\nTwo.\n\nThr");
+    run.see(&start("m2"));
+    assert_eq!(run.see(&delta("One.\n\nNew")), NOTHING);
+    assert_eq!(
+        run.see(&delta(" text.\n\nE")),
+        ["<restarted>", "One.\n\n", "New text.\n\n"]
+    );
+    let whole = said("m2", "One.\n\nNew text.\n\nEnd.");
+    assert_eq!(run.see(&whole), ["End."]);
+}
+
+#[test]
+fn a_restart_with_shorter_text_warns_and_shows_the_new_reply() {
+    let mut run = dropped("One.\n\nTwo.\n\nThr");
+    assert_eq!(run.see_all(&[start("m2"), delta("One.")]), NOTHING);
+    assert_eq!(run.see(&said("m2", "One.")), ["<restarted>", "One."]);
+}
+
+#[test]
+fn a_restart_without_deltas_compares_the_whole_reply() {
+    let mut run = dropped("One.\n\nTw");
+    assert_eq!(run.see(&said("m2", "One.\n\nTwo.")), ["Two."]);
+    let mut run = dropped("One:\n```\na");
+    assert_eq!(
+        run.see(&said("m2", "One: more")),
+        ["<restarted>", "One: more"]
+    );
+}
+
+#[test]
+fn an_assistant_line_with_other_text_warns_and_shows_all_of_it() {
+    let mut run = Run::new();
+    run.see_all(&[start("m1"), delta("One.\n\nTw")]);
+    assert_eq!(run.see(&said("m1", "Other.")), ["<restarted>", "Other."]);
+}
+
+#[test]
+fn a_restarted_reply_uses_the_separator_of_the_dead_one() {
+    let mut run = Run::new();
+    run.see_all(&[start("m1"), said("m1", "Zero."), start("m2")]);
+    let shown = run.see(&delta("One.\n\nT"));
+    assert_eq!(shown, ["<separator>", "One.\n\n"]);
+    run.see(&start("m3"));
+    let shown = run.see(&said("m3", "Other."));
+    assert_eq!(shown, ["<restarted>", "Other."]);
+    let mut first = dropped("On");
+    first.see(&start("m2"));
+    assert_eq!(first.see(&said("m2", "One.")), ["One."]);
+}
+
+#[test]
+fn the_end_of_a_run_shows_a_repeated_tail_only_when_it_differs() {
+    for (tail, shown) in [("Tw", vec![]), ("X", vec!["<restarted>", "One.\n\n", "X"])] {
+        let mut run = dropped("One.\n\nTwo.\n\nThr");
+        run.see_all(&[start("m2"), delta("One.\n\n"), delta(tail)]);
+        assert_eq!(run.end().0, shown, "{tail:?}");
+    }
+}
+
+#[test]
+fn only_a_failed_run_keeps_unconfirmed_text_in_its_result() {
+    for (failed, kept) in [(true, Some("One.\n\n\n\nTw")), (false, None)] {
+        let mut run = Run::new();
+        run.see_all(&[start("m1"), delta("One.\n\nTw")]);
+        let (shown, result) = run.end_as(failed);
+        assert_eq!(shown, ["Tw"]);
+        assert_eq!(
+            extract_response_text(&result.output_blocks).as_deref(),
+            kept
+        );
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Move {
+    DeltaA,
+    DeltaB,
+    Confirm,
+    ConfirmOther,
+    Stops,
+    NewId,
+    Tool,
+}
+
+const MOVES: [Move; 7] = [
+    Move::DeltaA,
+    Move::DeltaB,
+    Move::Confirm,
+    Move::ConfirmOther,
+    Move::Stops,
+    Move::NewId,
+    Move::Tool,
+];
+
+const A: &str = "One.\n\nT";
+const B: &str = "wo.\n\nEnd.\n\nM";
+
+struct Screen {
+    run: Run,
+    stored: Run,
+    message: usize,
+    streamed: String,
+    confirmed: String,
+    valid: String,
+    restarted: bool,
+}
+
+impl Screen {
+    fn new() -> Self {
+        let mut run = Run::new();
+        run.see(&start("m0"));
+        Self {
+            run,
+            stored: Run::new(),
+            message: 0,
+            streamed: String::new(),
+            confirmed: String::new(),
+            valid: String::new(),
+            restarted: false,
+        }
+    }
+
+    fn look(&mut self, shown: Vec<String>) {
+        for part in shown {
+            match part.as_str() {
+                "<restarted>" => {
+                    self.valid.truncate(self.confirmed.len());
+                    self.restarted = true;
+                }
+                "<separator>" | "<tool>" => {}
+                text => self.valid.push_str(text),
+            }
+        }
+    }
+
+    fn line(&mut self, line: &str) {
+        let shown = self.run.see(line);
+        self.look(shown);
+        if !line.contains("stream_event") {
+            self.stored.see(line);
+        }
+    }
+
+    fn confirm(&mut self, text: &str) {
+        self.line(&said(&format!("m{}", self.message), text));
+        self.confirmed.push_str(text);
+        self.streamed.clear();
+        assert_eq!(self.valid, self.confirmed);
+    }
+
+    fn stream(&mut self, text: &str) {
+        self.line(&delta(text));
+        self.streamed.push_str(text);
+    }
+
+    fn play(&mut self, step: Move) {
+        match step {
+            Move::DeltaA => self.stream(A),
+            Move::DeltaB => self.stream(B),
+            Move::Confirm if self.streamed.is_empty() => self.confirm(&[A, B].concat()),
+            Move::Confirm => self.confirm(&self.streamed.clone()),
+            Move::ConfirmOther => self.confirm("Other.\n\nText."),
+            Move::Stops => stops().iter().for_each(|line| self.line(line)),
+            Move::NewId => {
+                self.message += 1;
+                self.streamed.clear();
+                self.line(&start(&format!("m{}", self.message)));
+            }
+            Move::Tool => self.line(&read(&format!("m{}", self.message))),
+        }
+        assert!(self.valid.starts_with(&self.confirmed));
+    }
+
+    fn finish(mut self) {
+        let run = std::mem::replace(&mut self.run, Run::new());
+        let (shown, result) = run.end();
+        self.look(shown);
+        let unconfirmed = self.valid.strip_prefix(&self.confirmed);
+        assert!(unconfirmed.is_some_and(|text| text.starts_with(&self.streamed)));
+        assert_eq!(result.output_blocks, self.stored.end().1.output_blocks);
+    }
+}
+
+#[test]
+fn every_order_of_events_keeps_confirmed_text_once() {
+    for length in 0..=5 {
+        for order in 0..MOVES.len().pow(length) {
+            let moves: Vec<Move> = (0..length)
+                .map(|place| MOVES[order / MOVES.len().pow(place) % MOVES.len()])
+                .collect();
+            let mut screen = Screen::new();
+            for step in &moves {
+                screen.play(*step);
+            }
+            let may_restart = moves.contains(&Move::NewId) || moves.contains(&Move::ConfirmOther);
+            assert!(may_restart || !screen.restarted, "{moves:?}");
+            screen.finish();
+        }
+    }
 }
