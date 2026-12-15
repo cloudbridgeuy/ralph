@@ -2,7 +2,7 @@ use super::{
     drop_precheck, drop_thread, label_in, merge_precheck, merge_thread, read_meta, thread_dir,
     thread_workers, write_meta,
 };
-use crate::chat::schedule::Keyboard;
+use crate::chat::schedule::answer_below_notices;
 use crate::chat::thread_cmd::{merge_line, record_cli_merge};
 use crate::cli::MERGE_TIMEOUT_SECS;
 use crate::{run_curator, Curator};
@@ -10,10 +10,10 @@ use ralph_core::chat_memory::CallSite;
 use ralph_core::chat_status::Listed;
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_auto::{
-    clear_closed, close_answer, settle_ask, settle_busy, settle_done, settle_kept, settle_refused,
-    with_refusal, PendingClose, Refusal, RefusalReason,
+    clear_closed, close_decision, settle_ask, settle_busy, settle_done, settle_kept,
+    settle_refused, with_refusal, PendingClose, Refusal, RefusalReason,
 };
-use ralph_server::chat::ask::Ask;
+use ralph_core::serve_close::Consent;
 use ralph_server::chat::settle::pending;
 use ralph_server::warn::warn_if_err;
 use ralph_server::worker_mcp::Inbox;
@@ -27,7 +27,7 @@ pub(in crate::chat) fn scan(main: &Path, inbox: &Inbox) -> bool {
     let messages = settle(
         main,
         &mut |question: &str| {
-            let line = Keyboard { editor: &[] }.answer(&format!("{question} "));
+            let line = answer_below_notices(&format!("{question} "));
             if line.is_some() {
                 println!();
             }
@@ -75,8 +75,8 @@ pub(crate) fn settle_one(
     let name = &close.name;
     let label = label_in(&thread_dir(main, name), name);
     let named = label.with_id(name.as_str());
-    let answer = ask(&settle_ask(&named, close.auto));
-    if !close_answer(answer.as_deref()) {
+    let question = settle_ask(&named, close.auto);
+    if close_decision(|| ask(&question)) != Some(Consent::Yes) {
         clear_mark(main, name);
         return settle_kept(&named);
     }
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn anything_but_yes_keeps_the_thread_and_clears_the_mark() {
-        for answer in [Some("n"), None, Some("maybe"), Some("")] {
+        for answer in [Some("n"), None, Some("maybe")] {
             let (_root, main, dir) = closed_auth(AutoMode::Merge);
             let log = Store::new(dir.clone()).log_len().unwrap();
             let ran = run(&main, answer, &[]);
@@ -237,6 +237,38 @@ mod tests {
             assert_eq!(Store::new(dir).log_len().unwrap(), log);
             assert!(run(&main, Some("y"), &[]).asked.is_empty());
         }
+    }
+
+    fn run_lines(main: &Path, lines: &[&str]) -> (Vec<String>, Vec<String>) {
+        let mut asked = Vec::new();
+        let messages = settle(
+            main,
+            &mut |question: &str| {
+                let line = lines.get(asked.len()).map(|line| line.to_string());
+                asked.push(question.to_string());
+                line
+            },
+            &mut |thread: &ThreadId, _: &str| Ok(format!("done #{thread}:0")),
+            &|_: &ThreadId| Vec::new(),
+        );
+        (asked, messages)
+    }
+
+    #[test]
+    fn a_bare_enter_asks_the_same_question_again() {
+        let (_root, main, dir) = closed_auth(AutoMode::Merge);
+        let (asked, _) = run_lines(&main, &["\n", "\n", "y\n"]);
+        assert_eq!(asked, vec![settle_ask("auth", AutoMode::Merge); 3]);
+        assert!(read_meta(&dir).unwrap().merged.is_some());
+    }
+
+    #[test]
+    fn the_end_of_input_after_a_bare_enter_keeps_the_thread() {
+        let (_root, main, dir) = closed_auth(AutoMode::Drop);
+        let (asked, messages) = run_lines(&main, &["\n"]);
+        assert_eq!(asked.len(), 2);
+        assert_eq!(messages, ["kept auth"]);
+        assert!(!read_meta(&dir).unwrap().closed);
     }
 
     #[test]
