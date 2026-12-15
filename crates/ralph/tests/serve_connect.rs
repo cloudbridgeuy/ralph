@@ -955,6 +955,8 @@ mod kept_questions;
 mod one_key;
 #[path = "serve_connect/rebind.rs"]
 mod rebind;
+#[path = "serve_connect/partial.rs"]
+mod partial;
 #[path = "serve_connect/thinking.rs"]
 mod thinking;
 #[path = "serve_connect/thread_ls.rs"]

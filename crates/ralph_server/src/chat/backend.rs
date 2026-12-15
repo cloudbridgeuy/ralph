@@ -1,4 +1,4 @@
-use crate::invoke::{build_chat_command, with_chat_inbox, Isolation};
+use crate::invoke::{build_chat_command, with_chat_inbox, with_partial_messages, Isolation};
 use crate::private_file::write_private;
 use crate::subprocess::{
     Invocation, OutputGate, Session, SpinnerSubprocessConfig, StreamingSubprocessResult,
@@ -100,13 +100,13 @@ fn claude_chat_command(slot: &ClaudeSlot, store_dir: &Path, home: Option<&Path>)
         slot.model_args.clone(),
     ]
     .concat();
-    build_chat_command(
+    with_partial_messages(build_chat_command(
         &slot.system_prompt_file,
         &args,
         slot.permission_mode,
         home,
         &slot.isolation,
-    )
+    ))
 }
 
 fn write_system_prompt(path: &Path, system: &str) -> io::Result<PathBuf> {
@@ -149,10 +149,10 @@ mod tests {
     use crate::invoke::Isolation;
     use std::os::unix::fs::PermissionsExt;
 
-    const GOLDEN: &str = r#"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 CLAUDE_CONFIG_DIR=/c claude --verbose --permission-mode plan --setting-sources project,local --settings {"autoCompactEnabled":false,"autoMemoryEnabled":false,"claudeMdExcludes":["/c/CLAUDE.md","/p/x"],"totalTokensReminder":"off"} --append-system-prompt-file /s/system.md --mcp-config /s/mcp.json --add-dir /s/store/attachments --agents {"evidence-collector":{"description":"Collects bounded, read-only evidence: multi-file reads, broad searches, and test runs.","prompt":"Collect the requested evidence with read-only inspection. Report relevant files, commands, outputs, and uncertainty. Do not modify files or dispatch other agents.","model":"haiku"},"implementer":{"description":"Implements scoped code changes and verifies the result.","prompt":"Implement the requested scoped change. Read the affected code before editing. Change only the files the dispatch prompt names; preserve unrelated work. Run focused verification and report the evidence and remaining limits.","model":"sonnet"},"reviser":{"description":"Fixes or finishes work that fell short of the plan, then verifies and reports.","prompt":"Repair work that fell short of the plan. Compare the result with the plan, fix missing or broken parts yourself, change only what the plan requires or the defect touches, then verify and report what you changed and the evidence.","model":"opus"}} --plugin-dir /s/plug --model opus --input-format stream-json --output-format stream-json -p"#;
+    const GOLDEN: &str = r#"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 CLAUDE_CONFIG_DIR=/c claude --verbose --permission-mode plan --setting-sources project,local --settings {"autoCompactEnabled":false,"autoMemoryEnabled":false,"claudeMdExcludes":["/c/CLAUDE.md","/p/x"],"totalTokensReminder":"off"} --append-system-prompt-file /s/system.md --mcp-config /s/mcp.json --add-dir /s/store/attachments --agents {"evidence-collector":{"description":"Collects bounded, read-only evidence: multi-file reads, broad searches, and test runs.","prompt":"Collect the requested evidence with read-only inspection. Report relevant files, commands, outputs, and uncertainty. Do not modify files or dispatch other agents.","model":"haiku"},"implementer":{"description":"Implements scoped code changes and verifies the result.","prompt":"Implement the requested scoped change. Read the affected code before editing. Change only the files the dispatch prompt names; preserve unrelated work. Run focused verification and report the evidence and remaining limits.","model":"sonnet"},"reviser":{"description":"Fixes or finishes work that fell short of the plan, then verifies and reports.","prompt":"Repair work that fell short of the plan. Compare the result with the plan, fix missing or broken parts yourself, change only what the plan requires or the defect touches, then verify and report what you changed and the evidence.","model":"opus"}} --plugin-dir /s/plug --model opus --input-format stream-json --output-format stream-json -p --include-partial-messages"#;
 
     #[test]
-    fn claude_slot_command_matches_golden() {
+    fn chat_asks_for_partial_messages() {
         let slot = ClaudeSlot {
             system_prompt_file: PathBuf::from("/s/system.md"),
             permission_mode: ClaudeMode::Plan,

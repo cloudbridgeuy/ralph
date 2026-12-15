@@ -23,7 +23,9 @@ use super::types::{StreamProcessorResult, VerboseToolsConfig};
 use super::Files;
 
 mod live;
+mod partial;
 pub use live::LiveOutput;
+use partial::Partial;
 
 pub struct StreamCollector {
     events: Vec<StreamEvent>,
@@ -40,6 +42,21 @@ pub struct StreamCollector {
     output_blocks: Vec<OutputBlock>,
     show_tool_invocations: bool,
     verbose_tools_config: VerboseToolsConfig,
+    partial: Option<Partial>,
+}
+
+fn text_blocks(chunk: ParsedChunk, files: &dyn Files) -> Vec<TextBlock> {
+    let chunks = match &chunk.chunk_type {
+        ChunkType::Prose => split_text_around_directives(&chunk.content),
+        _ => vec![chunk],
+    };
+    chunks
+        .into_iter()
+        .map(|chunk| TextBlock {
+            images: image_files(&chunk, files),
+            chunk,
+        })
+        .collect()
 }
 
 fn image_files(chunk: &ParsedChunk, files: &dyn Files) -> Vec<ImageFile> {
@@ -93,18 +110,12 @@ impl StreamCollector {
             output_blocks: Vec::new(),
             show_tool_invocations,
             verbose_tools_config,
+            partial: None,
         }
     }
 
     pub fn process_line(&mut self, line: &str, files: &dyn Files) -> Vec<OutputBlock> {
-        self.process_live_line(line, files)
-            .into_iter()
-            .filter_map(|output| match output {
-                LiveOutput::Blocks(blocks) => Some(blocks),
-                LiveOutput::Thinking(_) => None,
-            })
-            .flatten()
-            .collect()
+        live::only_blocks(self.process_live_line(line, files))
     }
 
     fn process_plain_line(&mut self, line: &str, files: &dyn Files) -> Vec<OutputBlock> {
@@ -122,8 +133,27 @@ impl StreamCollector {
         }
     }
 
-    pub fn finish(mut self, files: &dyn Files) -> (Vec<OutputBlock>, StreamProcessorResult) {
+    pub fn finish(self, files: &dyn Files) -> (Vec<OutputBlock>, StreamProcessorResult) {
+        let (output, result) = self.finish_live(false, files);
+        (live::only_blocks(output), result)
+    }
+
+    pub fn finish_live(
+        mut self,
+        failed: bool,
+        files: &dyn Files,
+    ) -> (Vec<LiveOutput>, StreamProcessorResult) {
         let flushed = self.flush_pending_chunks(files);
+        let flushed = match self.partial.take() {
+            Some(partial) => {
+                let (shown, unconfirmed) = partial.finish(files);
+                if failed {
+                    self.output_blocks.extend(unconfirmed);
+                }
+                shown
+            }
+            None => live::blocks(flushed),
+        };
         let result = StreamProcessorResult {
             chunks: self.collected_chunks,
             metadata: extract_metadata_from_events_or_default(&self.events),
@@ -316,22 +346,14 @@ impl StreamCollector {
     }
 
     fn emit_chunks(&mut self, chunks: Vec<ParsedChunk>, files: &dyn Files) -> Vec<OutputBlock> {
-        let mut blocks = Vec::new();
-        for chunk in chunks {
-            let sub_chunks = match &chunk.chunk_type {
-                ChunkType::Prose => split_text_around_directives(&chunk.content),
-                _ => vec![chunk],
-            };
-            for sub_chunk in sub_chunks {
-                self.collected_chunks.push(sub_chunk.clone());
-                let images = image_files(&sub_chunk, files);
-                blocks.push(self.emit(OutputBlock::Text(TextBlock {
-                    chunk: sub_chunk,
-                    images,
-                })));
-            }
-        }
-        blocks
+        chunks
+            .into_iter()
+            .flat_map(|chunk| text_blocks(chunk, files))
+            .map(|block| {
+                self.collected_chunks.push(block.chunk.clone());
+                self.emit(OutputBlock::Text(block))
+            })
+            .collect()
     }
 
     fn collect_text(&mut self, text: &str, files: &dyn Files) -> Vec<OutputBlock> {

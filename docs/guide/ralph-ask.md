@@ -101,7 +101,9 @@ Before execution (unless `--no-prompt`):
 
 ### Streaming Response
 
-Response is streamed with syntax highlighting for code blocks.
+On a terminal, each paragraph, list, table or code block prints when the model has finished it, with syntax highlighting for code blocks. If the connection to the model drops and the new reply differs from the text already printed, a warning says so and the new reply prints from its start.
+
+When the output is piped, each text block prints once, after the model has finished all of it.
 
 ### Summary
 

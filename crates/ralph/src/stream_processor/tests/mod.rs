@@ -48,3 +48,5 @@ mod agy_tools;
 mod worker;
 
 mod chat_tools;
+
+mod pieces;
