@@ -3,7 +3,7 @@ use crate::chat::schedule::Keyboard;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
-use ralph_core::chat_thread_auto::{close_answer, settle_ask, settle_unsettled};
+use ralph_core::chat_thread_auto::{close_answer, close_decision, settle_ask, settle_unsettled};
 use ralph_core::chat_thread_cmd::CLOSE_IN_MAIN;
 use ralph_core::serve_close::{CloseId, Consent};
 use ralph_server::chat::ask::Ask;
@@ -128,10 +128,11 @@ impl RemoteSession {
         let cancel = CancelToken::default();
         let _armed = signal::arm(&cancel);
         let named = name.with_id(thread.as_str());
-        let ask = || Keyboard { editor: &[] }.answer(&settle_ask(&named, auto));
-        let answer = self.asking_outside_a_turn(&cancel, ask).flatten();
+        let question = settle_ask(&named, auto);
+        let ask = || close_decision(|| Keyboard { editor: &[] }.answer(&question));
+        let decision = self.asking_outside_a_turn(&cancel, ask).flatten();
         let terminated = signal::is_terminated();
-        match close_consent(answer.as_deref(), terminated) {
+        match decision.filter(|_| !terminated) {
             Some(consent) => self.send_settle(&thread, id, consent),
             None if terminated => Ok(None),
             None => Ok(Some(settle_unsettled(&named))),

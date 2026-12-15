@@ -1,6 +1,7 @@
 use crate::chat_status::truncate_to_width;
 use crate::chat_thread::{AutoMode, ThreadId, ThreadMeta};
 use crate::chat_thread_id::ThreadLabel;
+use crate::serve_close::Consent;
 use crate::worker::{Report, ReportKind, Sender};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -163,6 +164,18 @@ fn verb(auto: AutoMode) -> &'static str {
 
 pub fn close_answer(line: Option<&str>) -> bool {
     line.is_some_and(|line| matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes"))
+}
+
+pub fn close_decision(mut ask: impl FnMut() -> Option<String>) -> Option<Consent> {
+    loop {
+        let line = ask()?;
+        if close_answer(Some(&line)) {
+            return Some(Consent::Yes);
+        }
+        if !line.trim().is_empty() {
+            return Some(Consent::No);
+        }
+    }
 }
 
 pub fn is_close_report(report: &Report) -> bool {
@@ -509,6 +522,36 @@ mod tests {
             assert!(!close_answer(Some(no)), "{no}");
         }
         assert!(!close_answer(None));
+    }
+
+    fn decided(lines: &[&str]) -> (Option<Consent>, usize) {
+        let mut asked = 0;
+        let decision = close_decision(|| {
+            let line = lines.get(asked).map(|line| line.to_string());
+            asked += 1;
+            line
+        });
+        (decision, asked)
+    }
+
+    #[test]
+    fn a_blank_close_answer_asks_again() {
+        assert_eq!(decided(&["\n", " \r\n", "y\n"]), (Some(Consent::Yes), 3));
+        assert_eq!(decided(&["", "n\n"]), (Some(Consent::No), 2));
+    }
+
+    #[test]
+    fn the_end_of_input_ends_the_close_question() {
+        assert_eq!(decided(&[]), (None, 1));
+        assert_eq!(decided(&["\n"]), (None, 2));
+    }
+
+    #[test]
+    fn an_explicit_close_answer_is_asked_once() {
+        assert_eq!(decided(&["yes\n"]), (Some(Consent::Yes), 1));
+        for no in ["n\n", "no\n", "maybe\n"] {
+            assert_eq!(decided(&[no]), (Some(Consent::No), 1), "{no}");
+        }
     }
 
     #[test]
