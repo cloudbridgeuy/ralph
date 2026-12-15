@@ -1,7 +1,7 @@
 use super::*;
 
 const QUESTION: &str = "merge ralph-server (t7) into main? 1 curator call, up to 3 [y/n]";
-const RESUMED: &str = "codex session w1 resumed";
+pub(super) const RESUMED: &str = "codex session w1 resumed";
 
 const CODEX: &str = r#"#!/bin/sh
 D="$(dirname "$0")/.."
@@ -20,15 +20,25 @@ while IFS= read -r line; do
 done
 "#;
 
-struct LocalChat {
+pub(super) struct LocalChat {
     _child: Reaped,
-    pty: Pty,
-    root: PathBuf,
+    pub(super) pty: Pty,
+    pub(super) root: PathBuf,
     _dir: tempfile::TempDir,
 }
 
 impl LocalChat {
     fn start() -> Self {
+        Self::start_with(
+            json!({
+                "name": "ralph-server", "base": 0, "created": "2026-01-01T00:00:00Z",
+                "auto": "merge", "closed": true
+            }),
+            |_| (),
+        )
+    }
+
+    pub(super) fn start_with(meta: Value, prepare: impl FnOnce(&Path)) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         let root = dir.path().canonicalize().expect("real path");
         let store = root.join("store");
@@ -58,11 +68,8 @@ impl LocalChat {
             "inbox": store.join("inbox"), "store": store
         });
         fs::write(store.join("codex-session/w1"), session.to_string()).expect("session");
-        let meta = json!({
-            "name": "ralph-server", "base": 0, "created": "2026-01-01T00:00:00Z",
-            "auto": "merge", "closed": true
-        });
         fs::write(store.join("threads/t7/thread.json"), meta.to_string()).expect("meta");
+        prepare(&root);
         let pty = Pty::open();
         let mut chat = command(&root, &["chat", "--store", &store.to_string_lossy()]);
         pty.attach(&mut chat);
@@ -74,12 +81,12 @@ impl LocalChat {
         }
     }
 
-    fn screen(&self) -> String {
+    pub(super) fn screen(&self) -> String {
         let bytes = self.pty.output.lock().map(|bytes| bytes.clone());
         strip_escapes(&String::from_utf8_lossy(&bytes.unwrap_or_default()))
     }
 
-    fn shows_after(&self, mark: &str, expect: &str) {
+    pub(super) fn shows_after(&self, mark: &str, expect: &str) {
         wait_until(
             &format!("{expect:?} after the last {mark:?}"),
             &self.root,
@@ -97,7 +104,7 @@ impl LocalChat {
         });
     }
 
-    fn press(&self, keys: &str) {
+    pub(super) fn press(&self, keys: &str) {
         self.pty.keys().write_all(keys.as_bytes()).expect("keys");
     }
 
@@ -105,7 +112,7 @@ impl LocalChat {
         read(&self.root, "store/threads/t7/thread.json").contains("\"closed\"")
     }
 
-    fn release_codex(&self) {
+    pub(super) fn release_codex(&self) {
         fs::write(self.root.join("release"), "").expect("release");
     }
 }

@@ -87,6 +87,7 @@ brief. Nothing runs until you approve it.
 - The approval is a y/n question at the prompt. A worker task shows its brief and
   `Base: origin default branch at fire time. Never pushes.`
 - `y` arms the task. `n` or Ctrl-C cancels it.
+- A notice that arrives during the question prints above it, and the question's last line prints again below.
 - Tasks run only while `ralph chat` runs. A command runs as the watch `schedule:<id>`. A
   worker runs as `sched-<id>` on branch `worker/sched-<id>`, cut from origin's default
   branch (or `[chat] worker_base`), on the harness in
