@@ -113,4 +113,17 @@ mod tests {
         let grid = cell_grid((160, 160), metrics(8, 16), 80, 10);
         assert_eq!(grid.axis, Axis::Width);
     }
+
+    #[test]
+    fn a_grid_divides_the_pane_pixels_by_its_columns_and_rows() {
+        let pane = Metrics {
+            x: NonZeroU16::new(20).unwrap(),
+            y: NonZeroU16::new(60).unwrap(),
+            columns: NonZeroU16::new(2).unwrap(),
+            rows: NonZeroU16::new(3).unwrap(),
+        };
+        let grid = |max_rows| dimensions(cell_grid((200, 200), Some(pane), 80, max_rows));
+        assert_eq!(grid(50), (20, 10));
+        assert_eq!(grid(5), (10, 5));
+    }
 }
