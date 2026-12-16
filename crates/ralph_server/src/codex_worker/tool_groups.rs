@@ -41,7 +41,7 @@ mod tests {
 
     #[test]
     fn stop_turn_tools_kills_a_stray_group_and_spares_the_parent() {
-        let mut command = Command::new("/bin/dash");
+        let mut command = Command::new("bash");
         command.args([
             "-c",
             "set -m; sleep 60 & set +m; while :; do wait; sleep 1; done",
