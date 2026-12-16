@@ -342,7 +342,7 @@ const GIT_ENV_SCRUBBED: [&str; 6] = [
 
 fn test_command(verbose: bool, target_dir: Option<&Path>) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("cargo");
-    cmd.args(["test", "--all-targets"]);
+    cmd.args(["test", "--all-targets", "--no-fail-fast"]);
     cmd.args(target_dir_args(target_dir));
 
     if !verbose {
@@ -555,7 +555,13 @@ mod tests {
     fn target_dir_reaches_the_cargo_arguments() {
         assert_eq!(
             args_of(&test_command(true, Some(Path::new("/tmp/build")))),
-            ["test", "--all-targets", "--target-dir", "/tmp/build"]
+            [
+                "test",
+                "--all-targets",
+                "--no-fail-fast",
+                "--target-dir",
+                "/tmp/build"
+            ]
         );
     }
 
@@ -583,7 +589,7 @@ mod tests {
     fn test_command_verbose_omits_quiet() {
         assert_eq!(
             args_of(&test_command(true, None)),
-            ["test", "--all-targets"]
+            ["test", "--all-targets", "--no-fail-fast"]
         );
     }
 
@@ -591,7 +597,7 @@ mod tests {
     fn test_command_quiet_when_not_verbose() {
         assert_eq!(
             args_of(&test_command(false, None)),
-            ["test", "--all-targets", "--quiet"]
+            ["test", "--all-targets", "--no-fail-fast", "--quiet"]
         );
     }
 }
