@@ -13,6 +13,7 @@ pub mod error;
 mod hooks;
 mod install;
 mod purity;
+mod typos;
 mod web_colour;
 #[cfg(test)]
 mod web_colour_corpus;
@@ -41,6 +42,7 @@ Rust checks:
 12. doc_index_complete - Ensures CLAUDE.md links every docs/context/*.md
 13. docs_paths_exist - Ensures backticked crates/, xtask/ and docs/ paths in agent docs exist
 14. docs_symbols_exist - Ensures backticked fn() and CONST names in agent docs appear in crates/ or xtask/
+15. typos - Spelling check with the typos version that CI pins
 
 When used with --install-hooks, this command also manages git pre-commit hooks that
 run these same checks automatically before each commit.
@@ -177,6 +179,10 @@ async fn run_lint_checks(command: &LintCommand, global: &crate::Global) -> Resul
     }
 
     if !docs::run_doc_checks(global).await? {
+        all_passed = false;
+    }
+
+    if !typos::run_typos_check(global).await? {
         all_passed = false;
     }
 

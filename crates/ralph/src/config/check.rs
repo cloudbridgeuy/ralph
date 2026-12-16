@@ -429,8 +429,8 @@ mod tests {
         assert!(errors("[chat.capabilities]\nworkers = false\nspec_ui = true\n").is_empty());
         assert!(check("[chat.capabilities]\nspec_ui = \"yes\"\n", "c").is_err());
         assert_eq!(
-            errors("[chat.capabilities]\nwrokers = false\n"),
-            ["unknown key: chat.capabilities.wrokers"]
+            errors("[chat.capabilities]\nworker = false\n"),
+            ["unknown key: chat.capabilities.worker"]
         );
     }
 }

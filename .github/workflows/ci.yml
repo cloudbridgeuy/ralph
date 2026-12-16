@@ -28,6 +28,11 @@ jobs:
         with:
           tool: cargo-rail@0.11.0
 
+      - name: Install typos
+        uses: taiki-e/install-action@v2
+        with:
+          tool: typos@1.51.1
+
       - name: Cache cargo registry and index
         uses: actions/cache@v6
         with:
@@ -110,13 +115,3 @@ jobs:
 
       - name: Check for unused dependencies
         run: cargo machete
-
-  typos:
-    name: Check Typos
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Check for typos
-        uses: crate-ci/typos@v1.51.1
