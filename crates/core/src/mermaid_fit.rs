@@ -22,7 +22,7 @@ pub fn layout_width(room: &Room, font_size: f64) -> f64 {
 pub fn picture_fit(size: (f64, f64), font_size: f64, room: &Room, min_ratio: f64) -> Option<Fit> {
     let (width, height) = size;
     let (cell_w, cell_h) = (f64::from(room.cell_px.0), f64::from(room.cell_px.1));
-    if !(width > 0.0 && height > 0.0 && font_size > 0.0 && cell_h > 0.0) {
+    if !(width > 0.0 && height > 0.0 && font_size > 0.0) {
         return None;
     }
     let scale = (f64::from(room.cols) * cell_w / width)

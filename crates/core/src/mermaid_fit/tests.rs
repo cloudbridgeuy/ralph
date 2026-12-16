@@ -85,3 +85,24 @@ fn css_families_quote_names_with_spaces() {
     );
     assert_eq!(css_families(&[]), "");
 }
+
+#[test]
+fn a_zero_font_room_or_cell_height_has_no_fit() {
+    let no_cols = Room { cols: 0, ..ROOM };
+    let flat = Room {
+        cell_px: (10, 0),
+        ..ROOM
+    };
+    for (font_size, room) in [(0.0, ROOM), (16.0, no_cols), (16.0, flat)] {
+        assert_eq!(
+            picture_fit((10.0, 10.0), font_size, &room, 0.0),
+            None,
+            "{room:?}"
+        );
+    }
+}
+
+#[test]
+fn text_exactly_at_the_minimum_ratio_fits() {
+    assert!(picture_fit((1280.0, 100.0), 16.0, &ROOM, 0.5).is_some());
+}

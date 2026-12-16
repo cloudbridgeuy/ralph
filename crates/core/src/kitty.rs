@@ -931,4 +931,47 @@ mod tests {
         assert_eq!(clamp_placeholder_grid((80, 10)), (80, 10));
         assert_eq!(ROW_DIACRITICS.len(), MAX_PLACEHOLDER_CELLS as usize);
     }
+
+    #[test]
+    fn a_fence_closes_only_on_its_own_marker_and_length() {
+        for src in [
+            "~~~\n```\n![a](/a.png)\n~~~\n",
+            "````\n```\n![a](/a.png)\n````\n",
+        ] {
+            assert_eq!(parse_image_markers(src), vec![text(src)], "{src}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_starts_with_a_code_span_is_not_a_fence() {
+        assert_eq!(
+            parse_image_markers("`x` ![a](/a.png)"),
+            vec![text("`x` "), image("a", "/a.png")]
+        );
+    }
+
+    #[test]
+    fn a_path_whose_prefix_is_not_a_scheme_is_local() {
+        assert!(!is_remote("1:a.png"));
+    }
+
+    #[test]
+    fn a_code_span_ends_after_the_matching_run_only() {
+        for (line, start, end) in [("abc``", 3, 5), ("`a`", 0, 3), ("`aaa````b`", 0, 10)] {
+            assert_eq!(skip_code_span(line, start), end, "{line}");
+        }
+    }
+
+    #[test]
+    fn rows_past_the_last_diacritic_reuse_it() {
+        let rows = placeholder_rows(7, 1, MAX_PLACEHOLDER_CELLS + 1);
+        let last = rows.lines().last().unwrap();
+        assert!(last.contains(ROW_DIACRITICS[ROW_DIACRITICS.len() - 1]));
+    }
+
+    #[test]
+    fn text_that_starts_with_an_apc_has_no_empty_piece() {
+        let apc = "\x1b_Gm=0;QQ==\x1b\\";
+        assert_eq!(split_apc(apc), vec![Piece::Apc(apc.to_string())]);
+    }
 }

@@ -816,6 +816,15 @@ mod tests {
     }
 
     #[test]
+    fn a_view_block_exactly_at_the_cap_is_posted() {
+        let auth = name("auth");
+        let block = |len| view_block(&auth, &ThreadLabel::of(&auth), 0, &["x".repeat(len)]);
+        let header = block(1).unwrap().len() - 1;
+        let full = block(MAX_VIEW_BLOCK_BYTES - header).unwrap();
+        assert_eq!(full.len(), MAX_VIEW_BLOCK_BYTES);
+    }
+
+    #[test]
     fn a_view_refuses_an_empty_thread_and_a_block_over_the_cap() {
         let auth = name("auth");
         assert_eq!(

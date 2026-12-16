@@ -914,9 +914,11 @@ mod tests {
     #[test]
     fn question_for_a_past_time_says_now() {
         let now = utc("2026-01-01T10:00:00Z");
-        let t = task("a", "2026-01-01T09:00:00Z", TaskStatus::Proposed);
-        let text = approval_question(&t, now, offset(), Duration::from_secs(60));
-        assert!(text.contains("(now)"));
+        for at in ["2026-01-01T09:00:00Z", "2026-01-01T10:00:00Z"] {
+            let t = task("a", at, TaskStatus::Proposed);
+            let text = approval_question(&t, now, offset(), Duration::from_secs(60));
+            assert!(text.contains("(now)"), "{text}");
+        }
     }
 
     #[test]

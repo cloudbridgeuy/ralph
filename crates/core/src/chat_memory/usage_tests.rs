@@ -746,3 +746,32 @@ fn usage_record_drops_the_cost_when_the_harness_reports_none() {
         assert_eq!((row.cost_usd, row.cost_source), (None, None));
     }
 }
+
+#[test]
+fn the_view_hash_is_fnv1a() {
+    assert_eq!(view_stats(&["a".to_string()]).view_hash, "af63dc4c8601ec8c");
+}
+
+#[test]
+fn only_cache_writes_without_a_tier_are_unspecified() {
+    use crate::wire::usage::CacheTier;
+    let writes = |created| {
+        let totals = ModelTotals {
+            cache_creation_input_tokens: created,
+            cache_write_5m: 4,
+            cache_write_1h: 3,
+            ..Default::default()
+        };
+        let written = subagent_usage(&totals).cache_writes;
+        written
+            .into_iter()
+            .map(|w| (w.tier, w.tokens))
+            .collect::<Vec<_>>()
+    };
+    let tiered = vec![(FIVE_MIN, 4), (ONE_HOUR, 3)];
+    assert_eq!(writes(7), tiered);
+    assert_eq!(
+        writes(10),
+        [tiered, vec![(CacheTier::Unspecified, 3)]].concat()
+    );
+}

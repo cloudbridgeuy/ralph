@@ -569,3 +569,21 @@ fn a_report_older_than_the_run_does_not_end_a_restored_run() {
     );
     assert!(plan.ended.is_empty());
 }
+
+#[test]
+fn a_running_task_restored_exactly_at_its_time_is_not_late() {
+    let task = worker("a", "2026-01-01T10:00:00Z", TaskStatus::Running);
+    let restored = plan_restore(vec![task], utc("2026-01-01T10:00:00Z"), &[]);
+    assert_eq!(
+        (restored[0].status, restored[0].late),
+        (TaskStatus::Pending, false)
+    );
+}
+
+#[test]
+fn a_start_exactly_one_tick_after_its_time_is_on_time() {
+    let tasks = [worker("a", "2026-01-01T09:59:59.500Z", TaskStatus::Pending)];
+    let plan = plan_at(&tasks, &[], &[], utc("2026-01-01T10:00:00Z"));
+    assert_eq!(plan.fire.len(), 1);
+    assert!(!plan.fire[0].late);
+}
