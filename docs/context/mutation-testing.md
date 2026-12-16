@@ -168,6 +168,23 @@ Full runs for GUZ-1374 (Apple M1 Max, cargo-mutants 27.1.0):
 | 9311432e | `ralph_core` | 2,874 | 2,429 / 49 / 332 / 64 | 10,545 s |
 | 9311432e | `ralph` | 390 | 348 / 0 / 35 / 7 | 1,329 s |
 
+After GUZ-1376:
+
+| Item | Value |
+| --- | --- |
+| SHA | before 6653e9b7, after 48799c73, rerun c8ccfe6e |
+| Command | `cargo mutants -p ralph_core -j 2 --build-timeout 300 -F '<survivor lines>'` |
+| Open survivors | 37 of 53: 9 were gone after rewrites, 7 were already settled |
+| Before | 84 mutants (37 survivors + 47 "delete field"), 17 min: 40 missed / 44 caught; all 37 survivors missed |
+| After | 110 mutants (35 + 28 `kitty/grid.rs` + 47), 30 min: 90 caught / 9 missed / 10 unviable / 1 timeout |
+| After, full disk | 7 survivor rows got no valid result: 6 builds failed and 1 test run timed out |
+| Rerun | 82 mutants (those 7 + 28 `kitty/grid.rs` + 47), 18 min: 78 caught / 3 missed / 1 unviable / 0 timeouts |
+| Killed by new unit tests | 35 survivors and 6 `kitty/grid.rs` mutants |
+| Deleted condition | `mermaid_fit.rs` `cell_h > 0.0` was redundant |
+| Excluded equivalents | 1, `schedule.rs:114:60` |
+| Still missed | 3 "delete field" mutants: `late` in `begin_run`, `ticket` in `LedgerRow::with_ticket`, `per_thread_usage` in `LedgerRow::with_per_thread_usage` |
+| Scope after | 4,275 mutants in total |
+
 ## Survivors
 
 After a run, review `mutants.out/missed.txt` with the diffs and logs. Classify each survivor as a missing assertion, an equivalent mutant, dead code, or a scope/infrastructure error:
