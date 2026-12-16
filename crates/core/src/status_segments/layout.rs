@@ -559,4 +559,20 @@ mod tests {
         assert_eq!(narrow, [Kind::Mode(Mode::Inbox), Kind::Name, Kind::Thread]);
         assert_eq!(model_kinds(0), [Kind::Mode(Mode::Inbox)]);
     }
+
+    #[test]
+    fn an_arrow_joins_two_segments_with_different_backgrounds() {
+        let from = Edge::Seg(Kind::Mode(Mode::Work));
+        let span = glue(
+            Separator::Powerline,
+            Side::Left,
+            from,
+            Edge::Seg(Kind::Name),
+        )
+        .unwrap();
+        assert_eq!(
+            (span.text.as_str(), span.fg, span.bg),
+            (LEFT_ARROW, Shade::ModeWorkBg, Shade::BaseBg)
+        );
+    }
 }

@@ -554,3 +554,18 @@ fn quotes_in_comments_or_escapes_do_not_block_formatting() {
     let expected = "# don't stop\necho it\\'s;\nb";
     assert_eq!(format_fence(fence, 80), Some(expected.to_string()));
 }
+
+#[test]
+fn a_top_level_fence_pipeline_indents_its_later_stages() {
+    assert_eq!(
+        format_fence("aaaa | bbbb", 5),
+        Some("aaaa |\n  bbbb".to_string())
+    );
+}
+
+#[test]
+fn a_quote_is_open_until_its_own_mark_and_a_hash_in_a_word_is_text() {
+    assert!(!leaves_quote_open("echo \"a\""));
+    assert!(leaves_quote_open("echo \"ab"));
+    assert!(leaves_quote_open("a#'b"));
+}

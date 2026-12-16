@@ -984,4 +984,9 @@ mod tests {
             "1\n2\n… 5 lines trimmed …\n8\n9\n10\n"
         );
     }
+
+    #[test]
+    fn a_body_with_a_fence_gets_a_longer_fence() {
+        assert_eq!(fence_for("a\n```\nb"), "````");
+    }
 }
