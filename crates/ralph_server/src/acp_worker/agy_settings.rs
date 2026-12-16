@@ -378,6 +378,7 @@ mod tests {
 
         let (client_sock, server_sock) = UnixStream::pair().unwrap();
         let client_read = client_sock.try_clone().unwrap();
+        let hangup = client_sock.try_clone().unwrap();
         let mut server_write = server_sock.try_clone().unwrap();
         let calls = Arc::new(Mutex::new(Vec::<(String, Option<String>)>::new()));
         let recorded = Arc::clone(&calls);
@@ -466,7 +467,6 @@ mod tests {
                             }
                         });
                         writeln!(server_write, "{stale}").ok();
-                        break;
                     }
                     _ => send(
                         &mut server_write,
@@ -514,6 +514,7 @@ mod tests {
                     Ok(())
                 }),
         );
+        hangup.shutdown(std::net::Shutdown::Both).unwrap();
         assert!(result.is_ok(), "{result:?}");
         server.join().unwrap();
         let methods: Vec<_> = locked(&calls).clone();
@@ -552,6 +553,7 @@ mod tests {
 
         let (client_sock, server_sock) = UnixStream::pair().unwrap();
         let client_read = client_sock.try_clone().unwrap();
+        let hangup = client_sock.try_clone().unwrap();
         let mut server_write = server_sock.try_clone().unwrap();
         let calls = Arc::new(Mutex::new(Vec::<String>::new()));
         let recorded = Arc::clone(&calls);
@@ -583,9 +585,6 @@ mod tests {
                 )
                 .unwrap();
                 server_write.flush().unwrap();
-                if method == "session/close" {
-                    break;
-                }
                 line.clear();
             }
         });
@@ -620,6 +619,7 @@ mod tests {
                 Ok(())
             },
         ));
+        hangup.shutdown(std::net::Shutdown::Both).unwrap();
         assert!(result.is_ok(), "{result:?}");
         server.join().unwrap();
         assert_eq!(*locked(&calls), ["session/new", "session/close"]);

@@ -235,10 +235,10 @@ mod tests {
                     results.push(request(&conn, method, value).await);
                 }
                 results_tx.send(results).unwrap();
-                client_shutdown.shutdown(std::net::Shutdown::Write).unwrap();
                 Ok(())
             },
         ));
+        client_shutdown.shutdown(std::net::Shutdown::Write).unwrap();
         let frames = server.join().unwrap();
         assert!(result.is_ok());
         assert_eq!(frames.len(), 2, "oversized frame reached peer");
