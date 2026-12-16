@@ -159,6 +159,15 @@ After GUZ-1006:
 | Other 21 | 21 caught |
 | Excluded equivalents | 0 |
 
+Full runs for GUZ-1374 (Apple M1 Max, cargo-mutants 27.1.0):
+
+| SHA | Package | Mutants | Caught / missed / unviable / timeouts | Wall time |
+| --- | --- | --- | --- | --- |
+| 434c8e07 | `ralph_core` | 2,864 | 2,417 / 53 / 330 / 64 | 3 h 01 min |
+| 434c8e07 | `ralph` | 390 | 348 / 0 / 35 / 7 | 22 min |
+| 9311432e | `ralph_core` | 2,874 | 2,429 / 49 / 332 / 64 | 10,545 s |
+| 9311432e | `ralph` | 390 | 348 / 0 / 35 / 7 | 1,329 s |
+
 ## Survivors
 
 After a run, review `mutants.out/missed.txt` with the diffs and logs. Classify each survivor as a missing assertion, an equivalent mutant, dead code, or a scope/infrastructure error:
@@ -176,9 +185,10 @@ Do not use `#[mutants::skip]`, broad trait or default skips, or a score threshol
 | --- | --- | --- | --- |
 | `sse.rs:23:34` `<` to `<=` in `SseDecoder::push` | A 3-byte BOM-only buffer waits for the next push. No other method reads the buffer, so events are identical. | GUZ-618 | Line moves, or the BOM check or a flush/finish method changes. |
 | `sse.rs:23:46` `&&` to `\|\|` in `SseDecoder::push` | Same reason. A short non-BOM buffer yields no events either way. | GUZ-618 | Same as above. |
-| `tree.rs:15:28` `>` to `>=` in `cover_at` | When `hi == t`, size > 1 >= alpha, so both forms split. | GUZ-618 | Line moves, or `cover_at` accepts alpha > 1. |
+| `tree.rs:17:28` `>` to `>=` in `cover_at` | When `hi == t`, size > 1 >= alpha, so both forms split. | GUZ-618 | Line moves, or `cover_at` accepts alpha > 1. |
 | `shell_format.rs:368:25` `>` to `>=` in `Layout::statement` | A one-stage loop makes the same `push_stage` call as the single-stage branch. | GUZ-618 | Line moves, or the two branches diverge. |
-| `anthropic.rs` `secret_headers` to `Vec::leak(Vec::new())` | The original returns `&[]`. | GUZ-618 | Anthropic gets provider-specific secret headers. |
+| `schedule.rs:114:60` `>` to `>=` in `parse_at` | They differ only when `wanted == local_now` and the zone has no such local time. `local_now` comes from a real instant, so the zone always maps it back. | GUZ-1376 | Line moves, or `local_now` no longer comes from `now`. |
+| `anthropic.rs` and `openai/mod.rs` `secret_headers` to `Vec::leak(Vec::new())` (one pattern, two mutants) | Both originals return `&[]`. | GUZ-618, GUZ-1376 | Either provider gets its own secret headers, or the pattern matches a third provider. |
 | `render/wrap.rs` `cap_wrap_width` to `()`, `wrap_width` to 0 and 1 | Not equivalent: global `OnceLock` state, out of scope by design §8. Pinned by function name, not line. | GUZ-619 | The functions are renamed, or the cap stops being global. |
 
 The equivalent regexes are pinned to file:line:col. Any edit that moves a line drops the exclusion and the mutant reappears as missed. Re-pin it after checking `cargo mutants --list`.
