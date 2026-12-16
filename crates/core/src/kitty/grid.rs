@@ -107,4 +107,10 @@ mod tests {
             (2, 1)
         );
     }
+
+    #[test]
+    fn an_image_exactly_at_the_row_cap_keeps_the_width_axis() {
+        let grid = cell_grid((160, 160), metrics(8, 16), 80, 10);
+        assert_eq!(grid.axis, Axis::Width);
+    }
 }
