@@ -13,6 +13,7 @@ pub mod error;
 mod hooks;
 mod install;
 mod purity;
+mod typos;
 mod web_colour;
 #[cfg(test)]
 mod web_colour_corpus;
@@ -41,6 +42,7 @@ Rust checks:
 12. doc_index_complete - Ensures CLAUDE.md links every docs/context/*.md
 13. docs_paths_exist - Ensures backticked crates/, xtask/ and docs/ paths in agent docs exist
 14. docs_symbols_exist - Ensures backticked fn() and CONST names in agent docs appear in crates/ or xtask/
+15. typos - Spelling check with the typos version that CI pins
 
 When used with --install-hooks, this command also manages git pre-commit hooks that
 run these same checks automatically before each commit.
@@ -177,6 +179,10 @@ async fn run_lint_checks(command: &LintCommand, global: &crate::Global) -> Resul
     }
 
     if !docs::run_doc_checks(global).await? {
+        all_passed = false;
+    }
+
+    if !typos::run_typos_check(global).await? {
         all_passed = false;
     }
 
@@ -336,7 +342,7 @@ const GIT_ENV_SCRUBBED: [&str; 6] = [
 
 fn test_command(verbose: bool, target_dir: Option<&Path>) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("cargo");
-    cmd.args(["test", "--all-targets"]);
+    cmd.args(["test", "--all-targets", "--no-fail-fast"]);
     cmd.args(target_dir_args(target_dir));
 
     if !verbose {
@@ -549,7 +555,13 @@ mod tests {
     fn target_dir_reaches_the_cargo_arguments() {
         assert_eq!(
             args_of(&test_command(true, Some(Path::new("/tmp/build")))),
-            ["test", "--all-targets", "--target-dir", "/tmp/build"]
+            [
+                "test",
+                "--all-targets",
+                "--no-fail-fast",
+                "--target-dir",
+                "/tmp/build"
+            ]
         );
     }
 
@@ -577,7 +589,7 @@ mod tests {
     fn test_command_verbose_omits_quiet() {
         assert_eq!(
             args_of(&test_command(true, None)),
-            ["test", "--all-targets"]
+            ["test", "--all-targets", "--no-fail-fast"]
         );
     }
 
@@ -585,7 +597,7 @@ mod tests {
     fn test_command_quiet_when_not_verbose() {
         assert_eq!(
             args_of(&test_command(false, None)),
-            ["test", "--all-targets", "--quiet"]
+            ["test", "--all-targets", "--no-fail-fast", "--quiet"]
         );
     }
 }

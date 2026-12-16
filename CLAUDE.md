@@ -14,7 +14,7 @@ ralph wraps `claude -p` with rich terminal rendering. Commands: [user guide](doc
 4. **No Dead Code**: if code is not called, delete it.
 5. **Tests**: no `#[serial]`/serial_test and no global-state mutation (environment variables, current directory). Prefer unit tests on pure functions.
 
-`cargo xtask lint` enforces: formatting, clippy (max 5 arguments, no `.unwrap()`/`.expect()`, a reason on every `allow`, no global-state setters), tests, file length, the serial_test ban, core purity, and doc index, paths and symbols. Run it before each commit; `cargo xtask lint --install-hooks` adds the pre-commit hook.
+`cargo xtask lint` enforces: formatting, clippy (max 5 arguments, no `.unwrap()`/`.expect()`, a reason on every `allow`, no global-state setters), tests, file length, the serial_test ban, core purity, doc index, paths and symbols, and typos at the version CI pins. Run it before each commit; `cargo xtask lint --install-hooks` adds the pre-commit hook.
 
 ## Docs
 - For a live development check on any harness, include “Read skills/verify/SKILL.md from your worktree root and follow it for this ticket.” in the worker task.

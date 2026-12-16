@@ -28,6 +28,11 @@ jobs:
         with:
           tool: cargo-rail@0.11.0
 
+      - name: Install typos
+        uses: taiki-e/install-action@v2
+        with:
+          tool: typos@1.51.1
+
       - name: Cache cargo registry and index
         uses: actions/cache@v6
         with:
@@ -51,12 +56,15 @@ jobs:
         run: cargo xtask lint
 
       - name: Run tests
-        run: cargo test --workspace
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --no-fail-fast
 
       - name: Test vendored reedline
+        if: ${{ !cancelled() }}
         run: cargo test --locked --manifest-path vendor/reedline/Cargo.toml --features external_printer --target-dir target/vendor-reedline
 
       - name: Test vendored tiny_http
+        if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast --manifest-path vendor/tiny_http/Cargo.toml --target-dir target/vendor-tiny_http
 
   build:
@@ -110,13 +118,3 @@ jobs:
 
       - name: Check for unused dependencies
         run: cargo machete
-
-  typos:
-    name: Check Typos
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Check for typos
-        uses: crate-ci/typos@v1.51.1
