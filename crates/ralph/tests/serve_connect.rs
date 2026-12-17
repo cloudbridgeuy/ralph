@@ -248,6 +248,7 @@ struct Fixture {
     dir: tempfile::TempDir,
     serve: Reaped,
     socket: PathBuf,
+    connect: Option<String>,
 }
 
 impl Fixture {
@@ -301,7 +302,13 @@ impl Fixture {
         let socket = wait_until("serve to listen", root, || {
             listening_path(&read(root, "serve.err"))
         });
-        Self { dir, serve, socket }
+        let connect = None;
+        Self {
+            dir,
+            serve,
+            socket,
+            connect,
+        }
     }
 
     fn wait_for<T>(&self, what: &str, check: impl Fn(&Self) -> Option<T>) -> T {
@@ -318,6 +325,7 @@ impl Fixture {
 
     fn attach_with(&self, pty: Pty, args: &[&str], env: &[(&str, &str)]) -> (Reaped, Pty) {
         let socket = self.socket.to_string_lossy().into_owned();
+        let socket = self.connect.clone().unwrap_or(socket);
         let output = pty.output.clone();
         let mut child = command(self.root(), &["chat", "--connect", &socket]);
         child.args(args).envs(env.iter().copied());

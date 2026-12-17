@@ -28,6 +28,7 @@ use ralph_core::chat_help::Command;
 use ralph_core::chat_recap::render_recap;
 use ralph_core::chat_status::Status;
 use ralph_core::chat_thread::{resolve, Accepts, ThreadRef};
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_remote::{chunk_bytes, BlobChunk, RemotePath, Sha256Hex};
 use ralph_server::chat::serve_proto::{
     encode_frame, AttachmentMsg, ClientMsg, HistoryOp, ServerMsg,
@@ -38,7 +39,6 @@ use reedline::{EditCommand, ExternalPrinter, FileBackedHistory, History, Reedlin
 use std::error::Error;
 use std::io;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
@@ -66,7 +66,7 @@ pub(super) struct PromptEditor<'a> {
 
 pub(super) fn remote_completer(
     wire: Arc<Mutex<Wire>>,
-    socket: PathBuf,
+    socket: ConnectTarget,
     thread: Option<ThreadRef>,
 ) -> ChatCompleter {
     ChatCompleter {
@@ -146,7 +146,7 @@ pub(super) fn recap_to(
 }
 
 pub(super) fn upload_image_bytes(
-    socket: &Path,
+    socket: &ConnectTarget,
     thread: Option<ThreadRef>,
     bytes: &[u8],
 ) -> Result<RemotePath, String> {
@@ -187,7 +187,7 @@ pub(super) fn upload_image_bytes(
 
 fn paste_remote_image(
     line: &mut Reedline,
-    socket: &Path,
+    socket: &ConnectTarget,
     thread: Option<ThreadRef>,
 ) -> Option<String> {
     match read_image_bytes() {

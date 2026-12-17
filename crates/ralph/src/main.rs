@@ -59,7 +59,7 @@ fn main() -> ExitCode {
     ralph_server::warn::register_notice_sink(|m| warn::notice(m));
     let cli = Cli::parse();
 
-    let result = match cli.command.unwrap_or(Commands::Chat(ChatArgs {
+    let result = match cli.command.unwrap_or(Commands::Chat(Box::new(ChatArgs {
         command: None,
         store: None,
         name: None,
@@ -79,10 +79,10 @@ fn main() -> ExitCode {
         no_inbox_sound: false,
         no_inbox_notification: false,
         skip_summary: false,
-    })) {
+    }))) {
         Commands::Themes => execute_themes(),
         Commands::Licenses => licenses::run(),
-        Commands::Chat(args) => execute_chat(args),
+        Commands::Chat(args) => execute_chat(*args),
         Commands::Wire(args) => wire::run(args),
         Commands::Web(args) => web::run(args),
         Commands::Thread(args) => chat::thread::run(args),
@@ -138,7 +138,7 @@ fn execute_chat(mut args: ChatArgs) -> Result<(), Box<dyn std::error::Error>> {
             let Some(Commands::Chat(next)) = cli.command else {
                 return Err("invalid chat switch".into());
             };
-            args = next;
+            args = *next;
         } else {
             use std::os::unix::process::CommandExt;
             let failed = std::process::Command::new(std::env::current_exe()?)

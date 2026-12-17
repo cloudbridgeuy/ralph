@@ -4,6 +4,7 @@ use super::redial::{tick, Redial};
 use super::{read_push, show, Loss, Push};
 use crate::chat::mute::Alerts;
 use ralph_core::chat_answer::AnswerTarget;
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_event_log::{EventSeq, LivenessConfig, PingToken, ServeId};
 use ralph_core::serve_hold_seat::HoldId;
 use ralph_server::chat::serve_proto::{
@@ -14,7 +15,6 @@ use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -286,7 +286,7 @@ pub(super) fn lock(wire: &Mutex<Wire>) -> MutexGuard<'_, Wire> {
     wire.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(super) fn listen(wire: &Mutex<Wire>, socket: &Path, alert: &Alerts) {
+pub(super) fn listen(wire: &Mutex<Wire>, socket: &ConnectTarget, alert: &Alerts) {
     let steps = {
         let (mut wire, now) = (lock(wire), Instant::now());
         let steps = tick(&mut wire, socket, now);

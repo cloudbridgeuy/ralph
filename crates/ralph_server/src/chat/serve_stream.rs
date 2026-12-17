@@ -1,7 +1,10 @@
+use ralph_core::serve_access::{auth_line, ConnectTarget};
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
+
+const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub enum ServeStream {
@@ -31,6 +34,21 @@ macro_rules! both {
 }
 
 impl ServeStream {
+    pub fn dial(target: &ConnectTarget) -> io::Result<Self> {
+        let (host, port, token) = match target {
+            ConnectTarget::Socket(path) => return UnixStream::connect(path).map(Self::Unix),
+            ConnectTarget::Remote { host, port, token } => (host, *port, token),
+        };
+        let addr = (host.to_string(), port)
+            .to_socket_addrs()?
+            .next()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::HostUnreachable))?;
+        let mut stream = TcpStream::connect_timeout(&addr, DIAL_TIMEOUT)?;
+        stream.set_nodelay(true)?;
+        stream.write_all(auth_line(token).as_bytes())?;
+        Ok(Self::Tcp(stream))
+    }
+
     pub fn try_clone(&self) -> io::Result<Self> {
         match self {
             Self::Unix(s) => s.try_clone().map(Self::Unix),

@@ -1,5 +1,5 @@
 use super::super::{dial, greet, handle};
-use super::pair_session;
+use super::{at, pair_session};
 use ralph_core::chat_socket::StoreKey;
 use ralph_core::serve_remote::RemotePath;
 use ralph_server::chat::serve_proto::{
@@ -32,8 +32,8 @@ fn version_mismatch_names_both_versions_and_stops_dial() {
         let _ = writeln!(stream, "{reply}");
     });
     let deadline = Instant::now() + Duration::from_secs(5);
-    let result = dial(&socket, |stop| {
-        greet(&socket, || stop() || Instant::now() >= deadline)
+    let result = dial(&at(&socket), |stop| {
+        greet(&at(&socket), || stop() || Instant::now() >= deadline)
     });
     serve.join().unwrap();
     let Err(error) = result else {
@@ -282,7 +282,7 @@ fn cross_host_history_persists_across_reconnect_and_enables_ctrl_q() {
     });
 
     let (mut session, mut server) = pair_session(Duration::from_secs(2));
-    session.socket = socket;
+    session.socket = at(&socket);
     server
         .write_all(
             encode_frame(
@@ -391,7 +391,7 @@ fn cross_host_tab_completion_lists_server_workers_and_threads() {
 
     let mut completer = super::super::editor::remote_completer(
         std::sync::Arc::clone(&session.stream),
-        socket,
+        at(&socket),
         None,
     );
     let worker_hits: Vec<String> = completer
@@ -708,7 +708,7 @@ fn cross_host_ctrl_v_uploads_image_to_server_attachments() {
         }
     });
 
-    let remote_path = super::super::editor::upload_image_bytes(&socket, None, &png).unwrap();
+    let remote_path = super::super::editor::upload_image_bytes(&at(&socket), None, &png).unwrap();
     server.join().unwrap();
     let saved = Path::new(remote_path.as_str());
     assert!(saved.starts_with(server_store.path().join("attachments")));
@@ -761,7 +761,7 @@ fn cross_host_reply_renders_server_image_inline() {
         }
     });
 
-    let image = super::super::display::fetch_remote_image(&socket, "pic.png");
+    let image = super::super::display::fetch_remote_image(&at(&socket), "pic.png");
     server.join().unwrap();
     assert_eq!(image.bytes.as_deref(), Some(png.as_slice()));
 }
@@ -780,7 +780,7 @@ fn dead_tunnel_unanswered_bar_triggers_redial() {
     let _frame = wire.live.request(start).unwrap();
     let steps = tick(
         &mut wire,
-        Path::new("/no-such-socket"),
+        &at(Path::new("/no-such-socket")),
         start + Duration::from_secs(6),
     );
     assert!(

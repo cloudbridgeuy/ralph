@@ -1,6 +1,6 @@
 use super::super::hold::converse;
 use super::super::idle::{lock, Wire};
-use super::super::tests::pair_session;
+use super::super::tests::{at, pair_session};
 use super::super::Loss;
 use super::*;
 use ralph_core::cancel::CancelToken;
@@ -281,7 +281,7 @@ fn remote_merge_prompt_resolves_thread_label_without_local_store() {
             .unwrap();
     });
     let (mut session, _pair) = pair_session(Duration::from_secs(2));
-    session.socket = socket;
+    session.socket = at(&socket);
     let resolved = merge_named(&session, &ThreadRef::parse("t1").unwrap());
     server.join().unwrap();
     let sent = seen.lock().unwrap().clone();

@@ -15,6 +15,7 @@ use ralph_core::chat_pair::{
 };
 use ralph_core::inbox_alert::AlertConfig;
 use ralph_core::sanitize::strip_controls;
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::turn_event::TurnEvent;
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::serve_proto::{ClientMsg, FollowMark, ServerMsg};
@@ -22,7 +23,6 @@ use ralph_server::config::AppConfig;
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::warn_if_err;
 use std::error::Error;
-use std::path::Path;
 use std::sync::Arc;
 
 const CTRL_D: u8 = 0x04;
@@ -131,18 +131,13 @@ fn detaches(typed: &[u8]) -> bool {
 }
 
 pub(in crate::chat) fn run(
-    socket: &Path,
+    socket: &ConnectTarget,
     config: AppConfig,
     follow: Option<&PairId>,
 ) -> Result<(), Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     let gate = Arc::new(OutputGate::new());
-    let (sink, panes) = display::open(
-        &gate,
-        config.chat.thinking,
-        &config.chat,
-        socket.to_path_buf(),
-    )?;
+    let (sink, panes) = display::open(&gate, config.chat.thinking, &config.chat, socket.clone())?;
     let Dialed::Up(wire) = dial(socket, |stop| greet(socket, stop))? else {
         return Ok(());
     };

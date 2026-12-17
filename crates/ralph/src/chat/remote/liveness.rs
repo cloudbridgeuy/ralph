@@ -273,7 +273,7 @@ fn keepalive_loop(stream: Arc<Mutex<Wire>>, stop: Arc<(Mutex<bool>, Condvar)>) -
 #[cfg(test)]
 mod tests {
     use super::super::idle::Wire;
-    use super::super::tests::pair_session;
+    use super::super::tests::{at, pair_session};
     use super::super::{deliver, read_push, RemoteSession};
     use super::*;
     use ralph_core::serve_event_log::{LivenessConfig, ServeId};
@@ -356,7 +356,7 @@ mod tests {
         let mut wire = Wire::new(stream1);
         wire.liveness = fast_liveness();
         wire.serve_id = Some(serve_id);
-        session.socket = socket;
+        session.socket = at(&socket);
         session.stream = Arc::new(Mutex::new(wire));
         let _ = deliver(&session, "hello");
         drop(session);
@@ -395,7 +395,7 @@ mod tests {
                 conn.write_all(encode_frame(id, &msg).as_bytes()).unwrap();
             }
         });
-        let reply = RemoteSession::side(&socket, &ClientMsg::Cancel { thread: None }).unwrap();
+        let reply = RemoteSession::side(&at(&socket), &ClientMsg::Cancel { thread: None }).unwrap();
         server.join().unwrap();
         assert!(
             matches!(reply, ServerMsg::Done { ref message } if message == "cancelled"),

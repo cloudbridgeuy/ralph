@@ -16,6 +16,7 @@ use ralph_core::kitty::{parse_image_markers, Segment};
 use ralph_core::program_status::{
     report_for, Phase, Report, RexPane, State, StatusSetting, Stdout,
 };
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_remote::{reassemble_bytes, RemotePath};
 use ralph_core::stream::blocks::{ImageFile, OutputBlock};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
@@ -25,7 +26,7 @@ use ralph_server::subprocess::OutputGate;
 use ralph_server::watches::locked;
 use std::io::IsTerminal;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
@@ -131,7 +132,7 @@ pub(super) struct Shown {
 
 struct Pictured {
     sink: TerminalSink,
-    socket: PathBuf,
+    socket: ConnectTarget,
 }
 
 impl TurnSink for Pictured {
@@ -145,7 +146,7 @@ impl TurnSink for Pictured {
     }
 }
 
-fn load_images(blocks: &mut [OutputBlock], socket: &Path) {
+fn load_images(blocks: &mut [OutputBlock], socket: &ConnectTarget) {
     for block in blocks {
         let OutputBlock::Text(text) = block else {
             continue;
@@ -162,7 +163,7 @@ fn load_images(blocks: &mut [OutputBlock], socket: &Path) {
     }
 }
 
-pub(super) fn fetch_remote_image(socket: &Path, path: &str) -> ImageFile {
+pub(super) fn fetch_remote_image(socket: &ConnectTarget, path: &str) -> ImageFile {
     let fallback = || ImageFile {
         path: path.to_string(),
         shown: PathBuf::from(path),
@@ -218,7 +219,7 @@ pub(super) fn open(
     gate: &Arc<OutputGate>,
     thinking: ralph_core::chat_thinking::ThinkingMode,
     chat: &ChatSection,
-    socket: PathBuf,
+    socket: ConnectTarget,
 ) -> Result<(Box<dyn TurnSink>, Shown), ThemeError> {
     let resized = Arc::default();
     let shown = Shown {
@@ -261,7 +262,7 @@ impl Shown {
 
     pub(super) fn redraw(
         &self,
-        socket: PathBuf,
+        socket: ConnectTarget,
         thread: Option<ThreadRef>,
         color: bool,
         sink: SyncSender<String>,
@@ -291,7 +292,7 @@ impl Shown {
     }
 }
 
-fn fetch_last_reply(socket: &std::path::Path, thread: Option<ThreadRef>) -> Option<String> {
+fn fetch_last_reply(socket: &ConnectTarget, thread: Option<ThreadRef>) -> Option<String> {
     let request = ClientMsg::Reprint {
         thread,
         nth: NonZeroUsize::MIN,

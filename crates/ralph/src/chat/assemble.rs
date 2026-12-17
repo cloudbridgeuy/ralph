@@ -756,7 +756,7 @@ mod fx_replays {
                 else {
                     panic!("expected chat")
                 };
-                crate::chat::run(args, &mut crate::web::chat::Web::default()).unwrap();
+                crate::chat::run(*args, &mut crate::web::chat::Web::default()).unwrap();
             }
             return;
         }

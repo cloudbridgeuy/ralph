@@ -22,6 +22,7 @@ use ralph_core::inbox_alert::{inbox_alert, AlertConfig};
 use ralph_core::program_resume::Departure;
 use ralph_core::program_status::{Phase, State};
 use ralph_core::sanitize::strip_controls;
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_close::Consent;
 use ralph_core::serve_remote::{version_mismatch_client, FrameError};
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
@@ -35,6 +36,7 @@ use ralph_server::chat::serve_proto::{
     encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, TurnCursor,
     WireReport, WireScreen, VERSION,
 };
+use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::AppConfig;
 use ralph_server::subprocess::OutputGate;
@@ -45,8 +47,7 @@ use std::error::Error;
 use std::fmt;
 use std::io::{self, IsTerminal, Write};
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -393,11 +394,14 @@ enum DialStep {
 
 fn dial_step(kind: io::ErrorKind, failures: u32) -> DialStep {
     use io::ErrorKind::{
-        BrokenPipe, ConnectionRefused, ConnectionReset, NotConnected, NotFound, UnexpectedEof,
+        BrokenPipe, ConnectionRefused, ConnectionReset, HostUnreachable, NetworkUnreachable,
+        NotConnected, NotFound, TimedOut, UnexpectedEof,
     };
     match kind {
         NotFound | ConnectionRefused | UnexpectedEof | ConnectionReset | BrokenPipe
-        | NotConnected => DialStep::Retry(redial::dial_delay(failures)),
+        | NotConnected | TimedOut | HostUnreachable | NetworkUnreachable => {
+            DialStep::Retry(redial::dial_delay(failures))
+        }
         _ => DialStep::Fail,
     }
 }
@@ -445,8 +449,8 @@ fn after_reconnect(loss: Loss, reattach: Reattach) -> AfterReconnect {
     }
 }
 
-fn greet(socket: &Path, stop: impl Fn() -> bool) -> Result<Option<Wire>, Box<dyn Error>> {
-    let mut stream = UnixStream::connect(socket)?;
+fn greet(socket: &ConnectTarget, stop: impl Fn() -> bool) -> Result<Option<Wire>, Box<dyn Error>> {
+    let mut stream = ServeStream::dial(socket)?;
     stream.set_read_timeout(Some(POLL))?;
     stream.write_all(encode_frame(1, &ClientMsg::Hello { proto: VERSION }).as_bytes())?;
     let mut wire = Wire::new(stream);
@@ -500,7 +504,7 @@ fn error_kind(error: &(dyn Error + 'static)) -> Option<io::ErrorKind> {
 }
 
 fn dial<T>(
-    socket: &Path,
+    socket: &ConnectTarget,
     mut attempt: impl FnMut(&dyn Fn() -> bool) -> Result<Option<T>, Box<dyn Error>>,
 ) -> Result<Dialed<T>, Box<dyn Error>> {
     let cancel = CancelToken::default();
@@ -519,8 +523,7 @@ fn dial<T>(
         };
         if failures == 0 {
             notice(format!(
-                "waiting for ralph serve at {}. Ctrl-C quits.",
-                socket.display()
+                "waiting for ralph serve at {socket}. Ctrl-C quits."
             ));
         }
         failures = failures.saturating_add(1);
@@ -534,7 +537,7 @@ fn dial<T>(
 }
 
 struct RemoteSession {
-    socket: PathBuf,
+    socket: ConnectTarget,
     stream: Arc<Mutex<Wire>>,
     next_id: Cell<u64>,
     lost: Cell<Option<deliver::Lost>>,
@@ -571,14 +574,14 @@ fn show(alerts: &Alerts, push: Push) {
 
 impl RemoteSession {
     fn greeted(
-        socket: &Path,
+        socket: &ConnectTarget,
         wire: Wire,
         sink: Box<dyn TurnSink>,
         alert: AlertConfig,
         editor: Vec<String>,
     ) -> Self {
         Self {
-            socket: socket.to_path_buf(),
+            socket: socket.clone(),
             stream: Arc::new(Mutex::new(wire)),
             next_id: Cell::new(watch::first_id()),
             lost: Cell::default(),
@@ -867,7 +870,7 @@ fn arrive(remote: &RemoteSession, recap: bool) -> Result<Flow, Box<dyn Error>> {
 }
 
 pub(super) fn run(
-    socket: &Path,
+    socket: &ConnectTarget,
     config: AppConfig,
     alert: AlertConfig,
     editor: Vec<String>,
@@ -878,7 +881,7 @@ pub(super) fn run(
     let gate = Arc::new(OutputGate::new());
     let (sink, shown) = match setup.pair {
         Some(_) => display::open_prompt_pane(&config.chat),
-        None => display::open(&gate, setup.thinking, &config.chat, socket.to_path_buf())?,
+        None => display::open(&gate, setup.thinking, &config.chat, socket.clone())?,
     };
     let wire = match dial(socket, |stop| greet(socket, stop))? {
         Dialed::Up(wire) => wire,

@@ -74,7 +74,9 @@ fn test_cli_chat_connect_is_visible_and_documented() {
     };
     assert_eq!(
         chat.connect,
-        Some(std::path::PathBuf::from("/run/serve.sock"))
+        Some(ralph_core::serve_access::ConnectTarget::Socket(
+            "/run/serve.sock".into()
+        ))
     );
     assert!(Cli::try_parse_from([
         "ralph",
@@ -93,7 +95,7 @@ fn test_cli_chat_connect_is_visible_and_documented() {
         .unwrap();
     assert!(!connect.is_hide_set());
     let help = chat_cmd.render_long_help().to_string();
-    assert!(help.contains("--connect <SOCK>"), "{help}");
+    assert!(help.contains("--connect <SOCK|URL>"), "{help}");
 }
 
 #[test]

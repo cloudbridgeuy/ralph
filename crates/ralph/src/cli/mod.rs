@@ -8,6 +8,7 @@ use ralph_core::chat_memory::FxModel;
 use ralph_core::chat_pair::PairId;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::inbox_post::validate_source;
+use ralph_core::serve_access::ConnectTarget;
 use std::path::PathBuf;
 
 mod mute;
@@ -66,7 +67,7 @@ pub enum Commands {
     /// Runs when no subcommand is given. One Claude process serves the chat,
     /// started with a compressed view of the chat so far, stored under
     /// ./.ralph.
-    Chat(ChatArgs),
+    Chat(Box<ChatArgs>),
 
     #[command(
         about = "Record the wire traffic of an LLM harness through a local proxy.",
@@ -554,7 +555,8 @@ pub struct ChatArgs {
 
     #[arg(
         long,
-        value_name = "SOCK",
+        value_name = "SOCK|URL",
+        value_parser = ConnectTarget::parse,
         conflicts_with_all = [
             "thread", "store", "name", "new_thread", "model", "recent_history_tokens",
             "skills", "permission_mode", "worktree_dir",
@@ -565,7 +567,7 @@ serve host: `~/.ralph/run/serve-<key12>/serve.sock`, printed by `ralph serve --s
 also works over an SSH-forwarded Unix socket). Several clients may attach to one serve; Ctrl-D \
 detaches without stopping serve. Conflicts with local store, thread, model and harness flags."
     )]
-    pub connect: Option<PathBuf>,
+    pub connect: Option<ConnectTarget>,
 
     #[arg(
         long,

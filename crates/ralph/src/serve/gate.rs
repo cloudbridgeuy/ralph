@@ -8,10 +8,10 @@ use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
 use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::chat::session::PeerUid;
 use ralph_server::wire::store::current_uid;
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, DirBuilder};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, SocketAddrV4, TcpListener};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -161,16 +161,15 @@ fn fresh() -> io::Result<ServeToken> {
     Ok(ServeToken::from_bytes(bytes))
 }
 
-fn write_new(path: &Path, token: &ServeToken) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    }
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?
-        .write_all(token.to_hex().as_bytes())
+fn write_atomic(path: &Path, token: &ServeToken) -> io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let mut temp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o600))
+        .tempfile_in(dir)?;
+    temp.write_all(token.to_hex().as_bytes())?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map(drop).map_err(|e| e.error)
 }
 
 fn read_token(path: &Path) -> io::Result<ServeToken> {
@@ -179,20 +178,15 @@ fn read_token(path: &Path) -> io::Result<ServeToken> {
 }
 
 pub(super) fn load_or_create(path: &Path) -> io::Result<ServeToken> {
-    let token = fresh()?;
-    match write_new(path, &token) {
-        Ok(()) => Ok(token),
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => read_token(path),
-        Err(e) => Err(e),
+    match read_token(path) {
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => rotate(path),
+        read => read,
     }
 }
 
 pub(super) fn rotate(path: &Path) -> io::Result<ServeToken> {
     let token = fresh()?;
-    let next = path.with_extension("token.new");
-    fs::remove_file(&next).ok();
-    write_new(&next, &token)?;
-    fs::rename(&next, path)?;
+    write_atomic(path, &token)?;
     Ok(token)
 }
 
@@ -215,6 +209,20 @@ mod tests {
             _pending: Arc::default(),
         };
         (Accepted::Remote(shake), client)
+    }
+
+    #[test]
+    fn a_token_file_torn_by_a_crash_gets_a_fresh_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("serve-k.token");
+        for torn in ["", "ab12"] {
+            fs::write(&file, torn).unwrap();
+            let made = load_or_create(&file);
+            assert!(made.is_ok(), "{torn:?}: {made:?}");
+            assert_eq!(read_token(&file).ok(), made.ok());
+        }
+        let kept = read_token(&file).ok();
+        assert_eq!(load_or_create(&file).ok(), kept);
     }
 
     #[test]

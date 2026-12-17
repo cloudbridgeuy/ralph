@@ -25,6 +25,7 @@ use ralph_core::chat_runs::{runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chat_typed::{typed, Typed};
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::turn_event::TurnEvent;
 use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, SessionMeta};
@@ -35,7 +36,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::io::IsTerminal;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -53,7 +53,7 @@ pub(super) struct Desk {
     tty: bool,
     prefixes: bool,
     editor: Vec<String>,
-    socket: PathBuf,
+    socket: ConnectTarget,
     alerts: Alerts,
     meta: Option<SessionMeta>,
 }

@@ -1,4 +1,4 @@
-use super::super::tests::pair_session;
+use super::super::tests::{at, pair_session, sock_path};
 use super::super::{arrive, deliver};
 use super::*;
 use ralph_core::chat_memory::Trigger;
@@ -185,9 +185,9 @@ struct Dropped {
 fn dropped_after_a_send(watches: Vec<Vec<ServerMsg>>) -> Dropped {
     let dir = tempfile::tempdir().unwrap();
     let (mut session, first) = pair_session(LIMIT);
-    session.socket = dir.path().join("s.sock");
+    session.socket = at(&dir.path().join("s.sock"));
     session.next_id.set(40);
-    let listener = UnixListener::bind(&session.socket).unwrap();
+    let listener = UnixListener::bind(sock_path(&session.socket)).unwrap();
     let screen = Screen::default();
     session.sink = Box::new(screen.clone());
     let server = thread::spawn(move || {
@@ -344,8 +344,8 @@ fn an_error_that_ends_a_watched_turn_keeps_the_chat_open() {
 fn a_queued_line_whose_write_failed_is_not_sent_again() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = pair_session(LIMIT).0;
-    session.socket = dir.path().join("s.sock");
-    let listener = UnixListener::bind(&session.socket).unwrap();
+    session.socket = at(&dir.path().join("s.sock"));
+    let listener = UnixListener::bind(sock_path(&session.socket)).unwrap();
     let server = thread::spawn(move || {
         let sent = serve(listener.accept().unwrap().0, Vec::new());
         if let Some((_, ClientMsg::Send { .. })) = sent.last() {
@@ -368,8 +368,8 @@ fn a_queued_line_whose_write_failed_is_not_sent_again() {
 fn ctrl_c_after_a_reconnect_sends_one_cancel_and_waits_for_the_end() {
     let dir = tempfile::tempdir().unwrap();
     let (mut session, mut server) = pair_session(LIMIT);
-    session.socket = dir.path().join("s.sock");
-    let listener = UnixListener::bind(&session.socket).unwrap();
+    session.socket = at(&dir.path().join("s.sock"));
+    let listener = UnixListener::bind(sock_path(&session.socket)).unwrap();
     let mut main = server.try_clone().unwrap();
     let side = thread::spawn(move || {
         let sent = serve(listener.accept().unwrap().0, Vec::new());
@@ -394,7 +394,7 @@ fn ctrl_c_after_a_reconnect_sends_one_cancel_and_waits_for_the_end() {
         gone: REPLY_LOST,
     };
     let watched = session.follow(mode(Some(7)), &mut person).unwrap();
-    let _ = UnixStream::connect(&session.socket);
+    let _ = UnixStream::connect(sock_path(&session.socket));
     let cancel = ClientMsg::Cancel { thread: None };
     let hello = ClientMsg::Hello { proto: VERSION };
     assert_eq!(side.join().unwrap(), [hello, cancel]);
@@ -413,8 +413,8 @@ fn rebound(
 ) -> Rebound {
     let dir = tempfile::tempdir().unwrap();
     let (mut session, first) = pair_session(LIMIT);
-    session.socket = dir.path().join("s.sock");
-    let listener = UnixListener::bind(&session.socket).unwrap();
+    session.socket = at(&dir.path().join("s.sock"));
+    let listener = UnixListener::bind(sock_path(&session.socket)).unwrap();
     let screen = Screen::default();
     session.sink = Box::new(screen.clone());
     let server = thread::spawn(move || {
@@ -435,7 +435,7 @@ fn rebound(
     });
     assert_eq!(deliver(&session, "go").unwrap(), None);
     session.end_session();
-    drop(UnixStream::connect(&session.socket));
+    drop(UnixStream::connect(sock_path(&session.socket)));
     let cursors = server.join().unwrap();
     let mut events = screen.events.lock().unwrap().clone();
     events.retain(|event| *event != TurnEvent::Idle);
@@ -513,8 +513,8 @@ fn a_rebound_sender_that_got_no_answer_gets_its_line_back() {
 fn a_cancel_before_the_drop_is_sent_after_the_rebind() {
     let dir = tempfile::tempdir().unwrap();
     let (mut session, mut server) = pair_session(LIMIT);
-    session.socket = dir.path().join("s.sock");
-    let listener = UnixListener::bind(&session.socket).unwrap();
+    session.socket = at(&dir.path().join("s.sock"));
+    let listener = UnixListener::bind(sock_path(&session.socket)).unwrap();
     server
         .write_all(encode_frame(1, &watching()).as_bytes())
         .unwrap();
@@ -536,7 +536,7 @@ fn a_cancel_before_the_drop_is_sent_after_the_rebind() {
     super::watch(&session, Some(lost)).unwrap();
     let socket = session.socket.clone();
     drop(session);
-    drop(UnixStream::connect(socket));
+    drop(UnixStream::connect(sock_path(&socket)));
     assert!(side
         .join()
         .unwrap()
@@ -576,8 +576,8 @@ struct Held {
 fn held(plays: Vec<Vec<ServerMsg>>) -> Held {
     let dir = tempfile::tempdir().unwrap();
     let (mut session, first) = pair_session(LIMIT);
-    session.socket = dir.path().join("s.sock");
-    let listener = UnixListener::bind(&session.socket).unwrap();
+    session.socket = at(&dir.path().join("s.sock"));
+    let listener = UnixListener::bind(sock_path(&session.socket)).unwrap();
     let screen = Screen::default();
     session.sink = Box::new(screen.clone());
     let server = thread::spawn(move || {
@@ -593,7 +593,7 @@ fn held(plays: Vec<Vec<ServerMsg>>) -> Held {
     });
     assert_eq!(deliver(&session, "/hold w1").unwrap(), None);
     session.end_session();
-    drop(UnixStream::connect(&session.socket));
+    drop(UnixStream::connect(sock_path(&session.socket)));
     let mut sent = server.join().unwrap().into_iter();
     let (request, hold) = sent.next().unwrap();
     assert!(matches!(hold, ClientMsg::Hold { .. }));
