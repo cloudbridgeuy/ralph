@@ -233,3 +233,83 @@ fn a_command_result_and_a_question_still_show_in_the_prompt_pane() {
     pty.keys().write_all(b"n\r").expect("answer");
     fixture.shows(&pty, "cancelled, nothing sent");
 }
+
+const TURN_RUNNING: &str = "turn running";
+
+impl Fixture {
+    fn pane_holds_a_turn(&self, pair: &str) -> (Reaped, Pty) {
+        let (child, pty) = self.prompt_pane(&["--pair", pair]);
+        assert!(!self.screen(&pty.output).contains(TURN_RUNNING));
+        self.press(&pty, "HOLDTURN\r");
+        self.turn_starts("HOLDTURN");
+        self.wait_for("the status line to show the running turn", |f| {
+            let line = f.last_status_line(&pty);
+            (line.contains(&format!("pair {pair}")) && line.contains(TURN_RUNNING)).then_some(())
+        });
+        (child, pty)
+    }
+
+    fn shows_after_the_status_line(&self, pty: &Pty, text: &str) {
+        self.wait_for(&format!("{text:?} at the prompt"), |f| {
+            let screen = f.screen(&pty.output);
+            let from = screen.rfind("pair ").unwrap_or_default();
+            screen[from..].contains(text).then_some(())
+        });
+    }
+}
+
+#[test]
+fn a_prompt_pane_keeps_its_status_line_and_prompt_while_a_turn_runs() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.pane_holds_a_turn("busy-zq");
+    fixture.press(&pty, "typed-zq");
+    fixture.shows_after_the_status_line(&pty, "typed-zq");
+    assert_eq!(fixture.turn_count(), 1);
+    fixture.release();
+    fixture.turn_ends();
+    fixture.wait_for("the status line to drop the running turn", |f| {
+        let line = f.last_status_line(&pty);
+        (line.contains("pair busy-zq") && !line.contains(TURN_RUNNING)).then_some(())
+    });
+    fixture.press(&pty, "\r");
+    fixture.turn_starts("typed-zq");
+    fixture.turn_ends();
+    let screen = fixture.screen(&pty.output);
+    assert!(!screen.contains(REPLY), "{screen}");
+    assert!(!screen.contains("The turn ended"), "{screen}");
+}
+
+#[test]
+fn a_line_sent_in_a_prompt_pane_during_a_turn_goes_after_that_turn() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.pane_holds_a_turn("queue-zq");
+    fixture.press(&pty, "queued-zq\r");
+    fixture.shows(&pty, "queued 1");
+    fixture.wait_for("the prompt to return under the queued mark", |f| {
+        let screen = f.screen(&pty.output);
+        let line = f.last_status_line(&pty);
+        (screen.rfind("pair ") > screen.rfind("queued 1") && line.contains(TURN_RUNNING))
+            .then_some(())
+    });
+    assert_eq!(fixture.turn_count(), 1);
+    assert!(!fixture.read("turns.log").contains("queued-zq"));
+    fixture.release();
+    fixture.turn_starts("queued-zq");
+    fixture.turn_ends();
+    let turns = fixture.read("turns.log");
+    assert_eq!(turns.matches("queued-zq").count(), 1, "{turns}");
+    assert_eq!(fixture.turn_count(), 2, "{turns}");
+    assert!(!fixture.screen(&pty.output).contains(REPLY));
+}
+
+#[test]
+fn a_question_in_a_prompt_pane_during_a_turn_shows_at_once_with_no_draft() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "ask-zq"]);
+    fixture.press(&pty, "ASKTURN\r");
+    fixture.turn_starts("ASKTURN");
+    fixture.shows(&pty, "Allow? [y]es once");
+    assert!(!fixture
+        .screen(&pty.output)
+        .contains("A question is waiting"));
+}
