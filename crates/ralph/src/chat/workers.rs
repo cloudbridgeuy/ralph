@@ -11,16 +11,17 @@ use ralph_core::wire::view::Pricing;
 use ralph_core::worker::{
     activity_path, blocked_path, branch_name, decode_spawn_record, decode_status, decode_statuses,
     pending_requests, sent_path, spawn_record_path, status_path, unreported_path, waiting_path,
-    workers_log_path, worktree_for_branch, ActivityMark, HarnessId, Report, StatusLine, Ticket,
-    TicketKeys,
+    workers_log_path, worktree_for_branch, ActivityMark, HarnessId, Report, SpawnPlacement,
+    SpawnRecord, StatusLine, Ticket, TicketKeys,
 };
 use ralph_core::worker_costs::args::CostsArgs;
 use ralph_core::worker_costs::views::{costs_by_view, Inputs};
 use ralph_core::worker_costs::window::window_start;
 use ralph_core::workers_view::{
     count_untracked, detail_view, group_reports, lines_text, not_live, parse_head, parse_numstat,
-    workers_text, workers_view, Diff, Lookup, Remote, ReportLine, RowState, Span, Tone, View,
-    WorkerDetail, WorkerRow, TONE_ACTIVE, TONE_BLOCKED, TONE_DONE, TONE_END, TONE_WAITING,
+    workers_text, workers_view, Diff, GitRow, Lookup, Remote, ReportLine, RowPlacement, RowState,
+    Span, Tone, View, WorkerDetail, WorkerRow, TONE_ACTIVE, TONE_BLOCKED, TONE_DONE, TONE_END,
+    TONE_WAITING,
 };
 use ralph_server::chat::memory::{load_usage, read_optional, Store};
 use ralph_server::chat::monitor::Monitor;
@@ -62,9 +63,9 @@ fn found<T>(value: Option<T>) -> Lookup<T> {
 struct Facts {
     config: Result<AppConfig, String>,
     workers: WorkersSection,
-    origin_head: Option<String>,
+    origin_head: std::cell::LazyCell<Option<String>>,
     reports: Option<HashMap<String, Vec<ReportLine>>>,
-    porcelain: Option<String>,
+    porcelain: std::cell::LazyCell<Option<String>>,
 }
 
 fn status_history(store: &Path, id: &str) -> Vec<StatusLine> {
@@ -77,8 +78,13 @@ fn status_line(store: &Path, id: &str) -> Option<StatusLine> {
     decode_status(&std::fs::read_to_string(status_path(store, id)).ok()?)
 }
 
-fn spawn_ticket(store: &Path, id: &str) -> Option<Ticket> {
-    decode_spawn_record(&std::fs::read_to_string(spawn_record_path(store, id)).ok()?)?.ticket()
+fn spawn(store: &Path, id: &str) -> Option<SpawnRecord> {
+    let key = ralph_core::worker::WorkerId::parse(id).ok()?;
+    decode_spawn_record(&std::fs::read_to_string(spawn_record_path(store, key.as_str())).ok()?)
+}
+
+pub(super) fn git_worker(store: &Path, id: &str) -> bool {
+    spawn(store, id).is_some_and(|r| !matches!(r.placement, SpawnPlacement::InPlace { .. }))
 }
 
 fn report_of(reports: &Option<HashMap<String, Vec<ReportLine>>>, id: &str) -> Lookup<ReportLine> {
@@ -104,12 +110,8 @@ fn bare_row(
         pending: Vec::new(),
         report,
         status: None,
-        head: Lookup::Missing,
-        diff: Lookup::Missing,
-        behind: Lookup::Missing,
-        base: None,
+        placement: RowPlacement::Unknown,
         ticket: None,
-        pr: Remote::None,
     }
 }
 
@@ -118,15 +120,34 @@ fn cheap_row(
     worker: &RunningWorker,
     state: Option<RowState>,
     report: Lookup<ReportLine>,
-) -> WorkerRow {
+) -> (WorkerRow, Option<Ticket>) {
     let id = worker.id.as_str();
-    WorkerRow {
-        pending: std::fs::read_to_string(blocked_path(store, id))
-            .map(|marker| pending_requests(&marker))
-            .unwrap_or_default(),
-        status: status_line(store, id),
-        ..bare_row(id, worker.kind, state, report)
-    }
+    let record = spawn(store, id);
+    let ticket = record.as_ref().and_then(SpawnRecord::ticket);
+    let placement = match record.map(|r| r.placement) {
+        Some(SpawnPlacement::InPlace { .. }) => RowPlacement::InPlace,
+        None => RowPlacement::Unknown,
+        Some(_) => RowPlacement::Git(Box::new(GitRow {
+            branch: branch_name(id),
+            worktree: None,
+            head: Lookup::Missing,
+            diff: Lookup::Missing,
+            behind: Lookup::Missing,
+            base: None,
+            pr: Remote::None,
+        })),
+    };
+    (
+        WorkerRow {
+            placement,
+            pending: std::fs::read_to_string(blocked_path(store, id))
+                .map(|marker| pending_requests(&marker))
+                .unwrap_or_default(),
+            status: status_line(store, id),
+            ..bare_row(id, worker.kind, state, report)
+        },
+        ticket,
+    )
 }
 
 fn unparsed_row(
@@ -149,10 +170,7 @@ fn listed_row(
     remote: &RemoteStatus,
 ) -> WorkerRow {
     match entry.worker() {
-        Some(worker) => {
-            let ticket = spawn_ticket(&monitor.store_dir, entry.id());
-            row(monitor, worker, facts, remote, ticket.as_ref()).0
-        }
+        Some(worker) => row(monitor, worker, facts, remote).0,
         None => unparsed_row(entry, &monitor.status().workers, &facts.reports),
     }
 }
@@ -162,14 +180,24 @@ fn row(
     worker: &RunningWorker,
     facts: &Facts,
     remote: &RemoteStatus,
-    ticket: Option<&Ticket>,
-) -> (WorkerRow, Option<String>) {
+) -> (WorkerRow, Option<Ticket>) {
     let state = shown_state(worker, &monitor.status().workers);
     let report = report_of(&facts.reports, worker.id.as_str());
+    let (mut row, ticket) = cheap_row(&monitor.store_dir, worker, state, report);
+    let cells = remote.cells(
+        &facts.workers,
+        worker.id.as_str(),
+        ticket.as_ref(),
+        &row.placement,
+    );
+    row.ticket = cells.ticket;
+    let RowPlacement::Git(git_row) = &mut row.placement else {
+        return (row, ticket);
+    };
     let tree = facts
         .porcelain
         .as_deref()
-        .and_then(|porcelain| worktree_for_branch(porcelain, &branch_name(worker.id.as_str())));
+        .and_then(|porcelain| worktree_for_branch(porcelain, &git_row.branch));
     let base = tree
         .as_ref()
         .map(|_| base_with(&facts.config, facts.origin_head.as_deref()));
@@ -192,19 +220,13 @@ fn row(
         _ => (Lookup::Missing, Lookup::Missing, Lookup::Missing),
     };
     let worktree = tree.map(|tree| tree.display().to_string());
-    let cells = remote.cells(&facts.workers, worker.id.as_str(), ticket);
-    (
-        WorkerRow {
-            head,
-            diff,
-            behind,
-            base,
-            ticket: cells.ticket,
-            pr: cells.pr,
-            ..cheap_row(&monitor.store_dir, worker, state, report)
-        },
-        worktree,
-    )
+    git_row.worktree = worktree;
+    git_row.head = head;
+    git_row.diff = diff;
+    git_row.behind = behind;
+    git_row.base = base;
+    git_row.pr = cells.pr;
+    (row, ticket)
 }
 
 pub(super) fn tool_report(
@@ -222,12 +244,15 @@ pub(super) fn tool_report(
     let rows: Vec<WorkerRow> = running
         .iter()
         .map(|entry| match entry.worker() {
-            Some(worker) => cheap_row(
-                dir,
-                worker,
-                shown_state(worker, states),
-                report_of(&reports, entry.id()),
-            ),
+            Some(worker) => {
+                cheap_row(
+                    dir,
+                    worker,
+                    shown_state(worker, states),
+                    report_of(&reports, entry.id()),
+                )
+                .0
+            }
             None => unparsed_row(entry, states, &reports),
         })
         .collect();
@@ -265,9 +290,9 @@ fn facts(monitor: &Monitor) -> Facts {
             .map(|config| config.workers.clone())
             .unwrap_or_default(),
         config,
-        origin_head: git(None, &ORIGIN_HEAD_ARGS),
+        origin_head: std::cell::LazyCell::new(|| git(None, &ORIGIN_HEAD_ARGS)),
         reports,
-        porcelain: git(None, &["worktree", "list", "--porcelain"]),
+        porcelain: std::cell::LazyCell::new(|| git(None, &["worktree", "list", "--porcelain"])),
     }
 }
 
@@ -439,13 +464,10 @@ pub(super) fn run(ctx: &Shared, id: Option<&str>, out: &mut dyn Write) -> io::Re
         return write!(out, "{}", shown(&view, display));
     };
     let history = status_history(&monitor.store_dir, id);
-    let ticket = spawn_ticket(&monitor.store_dir, id);
-    let (mut row, worktree) = row(monitor, worker, &facts, remote, ticket.as_ref());
+    let (mut row, ticket) = row(monitor, worker, &facts, remote);
     row.status = history.last().cloned();
     let detail = WorkerDetail {
         row,
-        branch: branch_name(id),
-        worktree,
         markers: markers(&monitor.store_dir, id),
         heartbeat: heartbeat(&monitor.store_dir, id),
         ticket,
@@ -500,20 +522,24 @@ mod tests {
                 text: String::new(),
             }),
             status: None,
-            head: Lookup::Found(Head {
-                hash: "2f7f8c0".into(),
-                subject: subject.into(),
-            }),
-            diff: Lookup::Found(Diff {
-                added: 120,
-                deleted: 40,
-                files: 3,
-                untracked: 2,
-            }),
-            behind: Lookup::Found(2),
-            base: Some("main".into()),
+            placement: RowPlacement::Git(Box::new(GitRow {
+                branch: branch_name(id),
+                worktree: None,
+                head: Lookup::Found(Head {
+                    hash: "2f7f8c0".into(),
+                    subject: subject.into(),
+                }),
+                diff: Lookup::Found(Diff {
+                    added: 120,
+                    deleted: 40,
+                    files: 3,
+                    untracked: 2,
+                }),
+                behind: Lookup::Found(2),
+                base: Some("main".into()),
+                pr: Remote::None,
+            })),
             ticket: None,
-            pr: Remote::None,
         }
     }
 
@@ -581,7 +607,10 @@ mod tests {
             key: row.id.clone(),
             state: Remote::Found("In Progress".into()),
         });
-        row.pr = Remote::Found(Pr {
+        let RowPlacement::Git(git) = &mut row.placement else {
+            panic!("expected Git row")
+        };
+        git.pr = Remote::Found(Pr {
             number: 12,
             state: PrState::Open,
             draft: true,
@@ -622,8 +651,11 @@ mod tests {
     fn missing_and_failed_cells_draw_literally() {
         let mut gaps = row("GUZ-3", "z");
         gaps.report = Lookup::Missing;
-        gaps.behind = Lookup::Missing;
-        gaps.diff = Lookup::Failed;
+        let RowPlacement::Git(git) = &mut gaps.placement else {
+            panic!("expected Git row")
+        };
+        git.behind = Lookup::Missing;
+        git.diff = Lookup::Failed;
         let (view, text) = rendered(&[gaps], 160);
         assert!(is_table(&view), "{text}");
         let drawn = text.lines().find(|l| l.contains("GUZ-3")).unwrap();
@@ -637,16 +669,18 @@ mod tests {
     #[test]
     fn the_ticket_is_read_from_the_spawn_record() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(spawn_ticket(dir.path(), "GUZ-1"), None);
+        assert_eq!(spawn(dir.path(), "GUZ-1").and_then(|r| r.ticket()), None);
         let path = spawn_record_path(dir.path(), "GUZ-1");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, r#"{"ticket":"GUZ-1","tracker":"linear","at":1}"#).unwrap();
         assert_eq!(
-            spawn_ticket(dir.path(), "GUZ-1").map(|ticket| ticket.key),
+            spawn(dir.path(), "GUZ-1")
+                .and_then(|r| r.ticket())
+                .map(|ticket| ticket.key),
             Some("GUZ-1".to_string())
         );
         std::fs::write(&path, "garbage").unwrap();
-        assert_eq!(spawn_ticket(dir.path(), "GUZ-1"), None);
+        assert_eq!(spawn(dir.path(), "GUZ-1").and_then(|r| r.ticket()), None);
     }
 
     #[test]
@@ -694,7 +728,7 @@ mod tests {
         }];
         assert_eq!(
             tool_report(&store, &running, &states, Some(&[]), now()),
-            "A cursor done worker/A done 12m ago\nB codex gone worker/B -"
+            "A cursor done unknown done 12m ago\nB codex gone unknown -"
         );
     }
 
@@ -716,7 +750,7 @@ mod tests {
             "shipped".into(),
         )];
         let text = tool_report(&store, &running, &states, Some(&unread), now());
-        assert_eq!(text, "A claude done worker/A done 12m ago");
+        assert_eq!(text, "A claude done unknown done 12m ago");
     }
 
     #[test]
@@ -725,7 +759,7 @@ mod tests {
         let store = Store::new(dir.path().to_path_buf());
         let running = [Listed::headless("A", HarnessId::Claude)];
         let text = tool_report(&store, &running, &[], None, now());
-        assert_eq!(text, "A claude - worker/A ?");
+        assert_eq!(text, "A claude - unknown ?");
     }
 
     #[test]
@@ -739,7 +773,7 @@ mod tests {
         std::fs::write(status, "2026-01-01T00:55:00Z\nReading the tests.\n").unwrap();
         let running = [Listed::headless("A", HarnessId::Claude)];
         let text = tool_report(&store, &running, &[], Some(&[]), now());
-        assert_eq!(text, "A claude - worker/A Reading the tests. · 5m ago");
+        assert_eq!(text, "A claude - unknown Reading the tests. · 5m ago");
     }
 
     fn table_markdown(rows: &[WorkerRow], color: bool) -> View {
@@ -873,5 +907,26 @@ mod tests {
             paint_tones(&text, &palette),
             format!("{}{}x{COLOR_OFF}", fg(palette.done), fg(palette.blocked))
         );
+    }
+
+    #[test]
+    fn only_a_recorded_git_worker_can_use_a_branch_with_the_same_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf());
+        let running = [Listed::headless("A", HarnessId::Codex)];
+        let path = spawn_record_path(dir.path(), "A");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for (raw, expected) in [
+            ("bad", "unknown"),
+            (r#"{"placement":"in_place","dir":"/shared"}"#, "in-place"),
+            (r#"{"repo":"/repo"}"#, "worker/A"),
+        ] {
+            std::fs::write(&path, raw).unwrap();
+            assert_eq!(
+                tool_report(&store, &running, &[], Some(&[]), now()),
+                format!("A codex - {expected} -")
+            );
+            assert_eq!(git_worker(dir.path(), "A"), expected == "worker/A");
+        }
     }
 }

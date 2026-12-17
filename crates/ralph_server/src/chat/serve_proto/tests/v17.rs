@@ -6,7 +6,7 @@ use serde_json::json;
 fn a_follow_request_round_trips() {
     let line = encode_frame(4, &ClientMsg::Follow);
     let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(frame, json!({"v": 17, "id": 4, "body": {"type": "follow"}}));
+    assert_eq!(frame, json!({"v": 18, "id": 4, "body": {"type": "follow"}}));
     let decoded = decode_frame::<ClientMsg>(&line).unwrap().body;
     assert!(matches!(decoded, ClientMsg::Follow));
 }

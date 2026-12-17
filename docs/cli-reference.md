@@ -21,7 +21,7 @@ The command is optional: bare `ralph` runs `ralph chat`.
 ```text
 Chat with Claude from the terminal: persistent memory, background workers, rich rendering.
 
-Bare `ralph` runs `ralph chat`: one long-running chat whose memory is a compressed tree of summaries, kept small by a background nap pass. From chat, Claude can start workers (claude, cursor, codex or opencode), each in its own git worktree, and watch long-running commands. Their reports land in the chat inbox.
+Bare `ralph` runs `ralph chat`: one long-running chat whose memory is a compressed tree of summaries, kept small by a background nap pass. From chat, Claude can start workers (claude, cursor, codex, agy or opencode) in Git worktrees or shared folders and watch long-running commands. Their reports land in the chat inbox.
 
 `ralph serve` keeps a chat store open on a Unix socket for `ralph chat --connect`, `ralph thread` manages side chats, `ralph wire` records harness traffic, `ralph worker verify` checks a worker agent, and `ralph upgrade` installs the latest release.
 

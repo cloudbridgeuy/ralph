@@ -61,3 +61,11 @@ fn bad_rows_never_invent_counts() {
     overflow["omitted"] = Value::from(u64::MAX);
     assert!(serde_json::from_value::<Roster>(overflow).is_err());
 }
+
+#[test]
+fn the_roster_accepts_in_place() {
+    let roster = parse_roster("A codex busy in-place Reading\nB claude idle unknown -").unwrap();
+    assert_eq!(roster.rows()[0].report.to_string(), "in-place · Reading");
+    assert_eq!(roster.rows()[1].report.to_string(), "unknown · -");
+    assert!(parse_roster("A codex busy shared -").is_none());
+}

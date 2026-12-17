@@ -49,6 +49,9 @@ impl CursorHost {
             let owned = files.owner.exists();
             return Err(ResumeError::Skipped { message, owned });
         }
+        let git =
+            crate::workers::Workers::resume_git(&self.store_dir, id, self.agent().name, &record)
+                .map_err(ResumeError::Launch)?;
         if self.agy {
             let _lock = recovery::lock(&files.owner).map_err(|_| ResumeError::Locked)?;
             if files.owner.exists() && !crate::cursor_owner::reclaim_agy(&files.owner) {
@@ -66,9 +69,8 @@ impl CursorHost {
             inbox: record.inbox.clone(),
             task: String::new(),
             at: now_secs(),
-            snapshots: snapshots_enabled(
-                AppConfig::load().ok().map(|config| config.changes.enabled),
-            ),
+            snapshots: git
+                && snapshots_enabled(AppConfig::load().ok().map(|config| config.changes.enabled)),
             model: record.model.clone(),
             scheduled: record.scheduled,
         };

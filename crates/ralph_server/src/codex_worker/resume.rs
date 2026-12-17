@@ -36,6 +36,8 @@ impl Resumed<'_> {
             let owned = facts.owned;
             return Err(ResumeError::Skipped { message, owned });
         }
+        let git = crate::workers::Workers::resume_git(self.store, self.id, self.agent, &record)
+            .map_err(ResumeError::Launch)?;
         claim_owner(&files.owner).map_err(|e| match e.kind() {
             io::ErrorKind::AlreadyExists => ResumeError::OwnedElsewhere,
             _ => ResumeError::Claim(e),
@@ -50,9 +52,8 @@ impl Resumed<'_> {
             inbox: record.inbox.clone(),
             task: String::new(),
             at: now_secs(),
-            snapshots: snapshots_enabled(
-                AppConfig::load().ok().map(|config| config.changes.enabled),
-            ),
+            snapshots: git
+                && snapshots_enabled(AppConfig::load().ok().map(|config| config.changes.enabled)),
             model: record.model.clone(),
             scheduled: record.scheduled,
         };
@@ -120,6 +121,13 @@ mod tests {
                 permissions: None,
                 scheduled,
             };
+            if scheduled {
+                write_file(
+                    &ralph_core::worker::spawn_record_path(store, "w"),
+                    r#"{"placement":"cwd"}"#,
+                )
+                .unwrap();
+            }
             write_file(&files.session, &record.render()).unwrap();
             let resumed = Resumed {
                 agent: "codex",

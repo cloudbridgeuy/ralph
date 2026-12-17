@@ -3,7 +3,7 @@ use crate::chat_status::WorkerActivity;
 use crate::inbox::age;
 use crate::table_fit::grid_width;
 use crate::worker::{
-    branch_name, ActivityMark, Attention, Report, ReportKind, ReportStatus, StatusLine, Ticket,
+    ActivityMark, Attention, Report, ReportKind, ReportStatus, StatusLine, Ticket,
 };
 use crate::worker_check::{message_header, worker_report};
 use crate::worker_costs::window::instant;
@@ -215,19 +215,48 @@ pub struct WorkerRow {
     pub pending: Vec<String>,
     pub report: Lookup<ReportLine>,
     pub status: Option<StatusLine>,
+    pub placement: RowPlacement,
+    pub ticket: Option<TicketRemote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowPlacement {
+    Git(Box<GitRow>),
+    InPlace,
+    Unknown,
+}
+
+impl RowPlacement {
+    fn label(&self) -> &str {
+        match self {
+            Self::Git(git) => &git.branch,
+            Self::InPlace => "in-place",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    fn git(&self) -> Option<&GitRow> {
+        match self {
+            Self::Git(git) => Some(git),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitRow {
+    pub branch: String,
+    pub worktree: Option<String>,
     pub head: Lookup<Head>,
     pub diff: Lookup<Diff>,
     pub behind: Lookup<usize>,
     pub base: Option<String>,
-    pub ticket: Option<TicketRemote>,
     pub pr: Remote<Pr>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerDetail {
     pub row: WorkerRow,
-    pub branch: String,
-    pub worktree: Option<String>,
     pub markers: Vec<&'static str>,
     pub heartbeat: Option<ActivityMark>,
     pub ticket: Option<Ticket>,
@@ -472,7 +501,7 @@ fn diff_text(diff: &Diff) -> Vec<Span> {
     )
 }
 
-fn behind_text(row: &WorkerRow) -> Vec<Span> {
+fn behind_text(row: &GitRow) -> Vec<Span> {
     match (&row.behind, &row.base) {
         (Lookup::Found(count), Some(base)) => {
             vec![behind_span(*count, format!("{count} behind origin/{base}"))]
@@ -483,17 +512,26 @@ fn behind_text(row: &WorkerRow) -> Vec<Span> {
 }
 
 fn table_cells(row: &WorkerRow, now: DateTime<Utc>, subject_limit: usize) -> [Vec<Span>; COLUMNS] {
+    let [head, diff, behind, pr] = match row.placement.git() {
+        Some(git) => [
+            git.head.spans(|head| head_cell(head, subject_limit)),
+            git.diff.spans(diff_cell),
+            git.behind
+                .spans(|count| vec![behind_span(*count, count.to_string())]),
+            cell_text(pr_cell(&git.pr)),
+        ],
+        None => [vec![dim(row.placement.label())], vec![], vec![], vec![]],
+    };
     [
         vec![span(Tone::Name, row.id.as_str())],
         vec![dim(row.harness.as_str())],
         vec![state_span(row)],
         activity_cell(row, now, subject_limit),
-        row.head.spans(|head| head_cell(head, subject_limit)),
-        row.diff.spans(diff_cell),
-        row.behind
-            .spans(|count| vec![behind_span(*count, count.to_string())]),
+        head,
+        diff,
+        behind,
         cell_text(ticket_cell(&row.id, &row.ticket)),
-        cell_text(pr_cell(&row.pr)),
+        pr,
     ]
     .map(|cell| {
         cell.into_iter()
@@ -573,8 +611,8 @@ fn table(rows: &[WorkerRow], now: DateTime<Utc>, width: usize, styled: bool) -> 
     let longest = rows
         .iter()
         .flat_map(|row| {
-            let subject = match &row.head {
-                Lookup::Found(head) => Some(head.subject.width()),
+            let subject = match row.placement.git().map(|g| &g.head) {
+                Some(Lookup::Found(head)) => Some(head.subject.width()),
                 _ => None,
             };
             let status = shown_status(row).map(|status| status.text.width());
@@ -594,15 +632,24 @@ fn table(rows: &[WorkerRow], now: DateTime<Utc>, width: usize, styled: bool) -> 
 }
 
 fn row_lines(row: &WorkerRow, now: DateTime<Utc>) -> Vec<(&'static str, Vec<Span>)> {
-    let mut diff = row.diff.spans(diff_text);
+    let report = ("report", activity_cell(row, now, usize::MAX));
+    let ticket = ("ticket", cell_text(ticket_cell(&row.id, &row.ticket)));
+    let Some(git) = row.placement.git() else {
+        return vec![
+            report,
+            ("placement", vec![plain(row.placement.label())]),
+            ticket,
+        ];
+    };
+    let mut diff = git.diff.spans(diff_text);
     diff.push(plain(" · "));
-    diff.extend(behind_text(row));
+    diff.extend(behind_text(git));
     vec![
-        ("report", activity_cell(row, now, usize::MAX)),
-        ("head", row.head.spans(|head| head_cell(head, usize::MAX))),
+        report,
+        ("head", git.head.spans(|head| head_cell(head, usize::MAX))),
         ("diff", diff),
-        ("ticket", cell_text(ticket_cell(&row.id, &row.ticket))),
-        ("pr", cell_text(pr_cell(&row.pr))),
+        ticket,
+        ("pr", cell_text(pr_cell(&git.pr))),
     ]
 }
 
@@ -654,7 +701,7 @@ pub fn workers_text(rows: &[WorkerRow], now: DateTime<Utc>) -> String {
                 "{} {} {state} {} {report}",
                 row.id,
                 row.harness,
-                branch_name(&row.id)
+                row.placement.label()
             )
         })
         .collect::<Vec<_>>()

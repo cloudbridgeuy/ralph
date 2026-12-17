@@ -1,5 +1,5 @@
 use super::worktree::{BRANCH_PREFIX, WORKTREE_PREFIX};
-use super::Command;
+use super::{Command, HarnessId};
 use std::path::{Component, Path, PathBuf};
 
 const BARE_LINE: &str = "bare";
@@ -11,15 +11,33 @@ pub struct WorktreeEntry {
     pub bare: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TargetRequest<'a> {
-    pub repo: Option<&'a str>,
-    pub lane: Option<&'a str>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TargetRequest<T> {
+    Auto { repo: Option<T> },
+    InPlace { dir: Option<T> },
+    Lane { repo: Option<T>, lane: T },
+}
+
+impl<T> Default for TargetRequest<T> {
+    fn default() -> Self {
+        Self::Auto { repo: None }
+    }
+}
+
+impl<T> TargetRequest<T> {
+    pub fn from_paths(repo: Option<T>, lane: Option<T>) -> Self {
+        match lane {
+            Some(lane) => Self::Lane { repo, lane },
+            None => Self::Auto { repo },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetFacts {
     pub cwd: PathBuf,
+    pub requested_dir: Option<PathBuf>,
     pub cwd_repo_top: Option<PathBuf>,
     pub repo_top: Option<PathBuf>,
     pub entries: Vec<WorktreeEntry>,
@@ -27,6 +45,9 @@ pub struct TargetFacts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpawnTarget {
+    InPlace {
+        dir: PathBuf,
+    },
     Cwd {
         repo: PathBuf,
     },
@@ -41,11 +62,19 @@ pub enum SpawnTarget {
 }
 
 impl Command {
-    pub fn spawn_target(&self) -> TargetRequest<'_> {
+    pub fn spawn_target(&self) -> TargetRequest<&str> {
         match self {
-            Command::Spawn { repo, lane, .. } => TargetRequest {
-                repo: repo.as_deref(),
-                lane: lane.as_deref(),
+            Command::Spawn { target, .. } => match target {
+                TargetRequest::InPlace { dir } => TargetRequest::InPlace {
+                    dir: dir.as_deref(),
+                },
+                TargetRequest::Auto { repo } => TargetRequest::Auto {
+                    repo: repo.as_deref(),
+                },
+                TargetRequest::Lane { repo, lane } => TargetRequest::Lane {
+                    repo: repo.as_deref(),
+                    lane,
+                },
             },
             _ => TargetRequest::default(),
         }
@@ -53,11 +82,12 @@ impl Command {
 }
 
 impl SpawnTarget {
-    pub fn repo(&self) -> &Path {
+    pub fn repo(&self) -> Option<&Path> {
         match self {
             SpawnTarget::Cwd { repo }
             | SpawnTarget::Repo { repo }
-            | SpawnTarget::Lane { repo, .. } => repo,
+            | SpawnTarget::Lane { repo, .. } => Some(repo),
+            SpawnTarget::InPlace { .. } => None,
         }
     }
 
@@ -66,7 +96,9 @@ impl SpawnTarget {
             SpawnTarget::Lane {
                 worktree, branch, ..
             } => Some((worktree, branch.as_deref())),
-            SpawnTarget::Cwd { .. } | SpawnTarget::Repo { .. } => None,
+            SpawnTarget::Cwd { .. } | SpawnTarget::Repo { .. } | SpawnTarget::InPlace { .. } => {
+                None
+            }
         }
     }
 }
@@ -90,27 +122,66 @@ pub fn parse_worktree_entries(porcelain: &str) -> Vec<WorktreeEntry> {
         .collect()
 }
 
-pub fn resolve_target(request: &TargetRequest, facts: &TargetFacts) -> Result<SpawnTarget, String> {
-    match (
-        non_blank("repo", request.repo)?,
-        non_blank("lane", request.lane)?,
-    ) {
-        (None, None) => facts
-            .cwd_repo_top
-            .clone()
-            .map(|repo| SpawnTarget::Cwd { repo })
-            .ok_or_else(|| {
-                format!(
-                    "The chat cwd {} is not a git repository: pass repo=<path>.",
-                    facts.cwd.display()
-                )
-            }),
+pub fn resolve_target(
+    request: &TargetRequest<&str>,
+    facts: &TargetFacts,
+) -> Result<SpawnTarget, String> {
+    let (repo, lane) = match *request {
+        TargetRequest::InPlace { dir } => {
+            return match non_blank("repo", dir)? {
+                None => Ok(SpawnTarget::InPlace {
+                    dir: facts.cwd.clone(),
+                }),
+                Some(name) => in_place_target(name, facts),
+            };
+        }
+        TargetRequest::Auto { repo } => (repo, None),
+        TargetRequest::Lane { repo, lane } => (repo, Some(lane)),
+    };
+    match (non_blank("repo", repo)?, non_blank("lane", lane)?) {
+        (None, None) => Ok(match &facts.cwd_repo_top {
+            Some(repo) => SpawnTarget::Cwd { repo: repo.clone() },
+            None => SpawnTarget::InPlace {
+                dir: facts.cwd.clone(),
+            },
+        }),
+        (Some(repo), None) if facts.repo_top.is_none() => in_place_target(repo, facts),
         (Some(repo), None) => Ok(SpawnTarget::Repo {
             repo: repo_top(repo, facts)?,
         }),
         (Some(repo), Some(lane)) => lane_target(repo_top(repo, facts)?, lane, facts),
         (None, Some(lane)) => lane_without_repo(lane, facts),
     }
+}
+
+fn in_place_target(name: &str, facts: &TargetFacts) -> Result<SpawnTarget, String> {
+    inside_cwd(Path::new(name), facts)?;
+    let dir = facts
+        .requested_dir
+        .as_deref()
+        .ok_or_else(|| format!("Missing directory {name}."))?;
+    Ok(SpawnTarget::InPlace {
+        dir: inside_cwd(dir, facts)?,
+    })
+}
+
+pub fn check_target(
+    target: &SpawnTarget,
+    harness: HarnessId,
+    scheduled: bool,
+) -> Result<(), String> {
+    if let SpawnTarget::InPlace { .. } = target {
+        if scheduled {
+            return Err("Scheduled workers require a Git worktree.".into());
+        }
+        if matches!(harness, HarnessId::Cursor | HarnessId::Opencode) {
+            return Err(format!(
+                "{} requires a Git worktree. Use claude, codex or agy to run in place.",
+                harness.as_str()
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn lane_without_repo(lane: &str, facts: &TargetFacts) -> Result<SpawnTarget, String> {
@@ -218,14 +289,15 @@ mod tests {
     fn facts(cwd: &str, repo_top: Option<&str>) -> TargetFacts {
         TargetFacts {
             cwd: PathBuf::from(cwd),
+            requested_dir: None,
             cwd_repo_top: Some(PathBuf::from(cwd)),
             repo_top: repo_top.map(PathBuf::from),
             entries: parse_worktree_entries(PORCELAIN),
         }
     }
 
-    fn request<'a>(repo: Option<&'a str>, lane: Option<&'a str>) -> TargetRequest<'a> {
-        TargetRequest { repo, lane }
+    fn request<'a>(repo: Option<&'a str>, lane: Option<&'a str>) -> TargetRequest<&'a str> {
+        TargetRequest::from_paths(repo, lane)
     }
 
     #[test]
@@ -252,12 +324,13 @@ mod tests {
     }
 
     #[test]
-    fn non_repo_cwd_without_repo_names_cwd_and_asks_for_repo() {
-        let mut facts = facts("/p/plain", None);
-        facts.cwd_repo_top = None;
-        let error = resolve_target(&request(None, None), &facts).unwrap_err();
-        assert!(error.contains("/p/plain"), "{error}");
-        assert!(error.contains("pass repo=<path>"), "{error}");
+    fn a_plain_chat_starts_here() {
+        let mut f = facts("/p/plain", None);
+        f.cwd_repo_top = None;
+        assert_eq!(
+            resolve_target(&TargetRequest::default(), &f),
+            Ok(SpawnTarget::InPlace { dir: f.cwd.clone() })
+        );
     }
 
     #[test]
@@ -288,9 +361,35 @@ mod tests {
     }
 
     #[test]
-    fn repo_that_is_not_a_work_tree_is_refused() {
-        let error = resolve_target(&request(Some("/p/x"), None), &facts("/p", None)).unwrap_err();
-        assert!(error.contains("/p/x"), "{error}");
+    fn a_worker_starts_in_the_selected_plain_child() {
+        let mut f = facts("/p", None);
+        f.requested_dir = Some("/p/x".into());
+        assert_eq!(
+            resolve_target(&request(Some("x"), None), &f),
+            Ok(SpawnTarget::InPlace { dir: "/p/x".into() })
+        );
+        assert!(resolve_target(&request(Some("x"), Some("lane")), &f).is_err());
+    }
+
+    #[test]
+    fn both_in_place_routes_refuse_schedules_before_preflight() {
+        for dir in ["/p", "/p/child"] {
+            let target = SpawnTarget::InPlace { dir: dir.into() };
+            for harness in HarnessId::ALL {
+                assert!(check_target(&target, harness, true).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_and_opencode_refuse_before_config() {
+        let target = SpawnTarget::InPlace { dir: "/p".into() };
+        for harness in HarnessId::ALL {
+            assert_eq!(
+                check_target(&target, harness, false).is_err(),
+                matches!(harness, HarnessId::Cursor | HarnessId::Opencode)
+            );
+        }
     }
 
     #[test]
@@ -459,7 +558,7 @@ mod tests {
             worktree: PathBuf::from("/p/a/vntana-model-ops/.worktrees/x"),
             branch: None,
         };
-        assert_eq!(lane.repo(), Path::new("/p/a/vntana-model-ops"));
+        assert_eq!(lane.repo(), Some(Path::new("/p/a/vntana-model-ops")));
         assert_eq!(
             lane.lane(),
             Some((Path::new("/p/a/vntana-model-ops/.worktrees/x"), None))
@@ -477,14 +576,16 @@ mod tests {
             model: None,
             ticket: None,
             phase: None,
-            repo: Some("r".into()),
-            lane: Some("l".into()),
+            target: TargetRequest::Lane {
+                repo: Some("r".into()),
+                lane: "l".into(),
+            },
         };
         assert_eq!(
             spawn.spawn_target(),
-            TargetRequest {
+            TargetRequest::Lane {
                 repo: Some("r"),
-                lane: Some("l")
+                lane: "l"
             }
         );
         let close = Command::Close {
@@ -492,5 +593,39 @@ mod tests {
             abandon: false,
         };
         assert_eq!(close.spawn_target(), TargetRequest::default());
+    }
+
+    #[test]
+    fn only_a_lane_request_can_select_an_existing_worktree() {
+        for (extra, expected) in [
+            (serde_json::json!({}), TargetRequest::Auto { repo: None }),
+            (
+                serde_json::json!({"repo":"r"}),
+                TargetRequest::Auto { repo: Some("r") },
+            ),
+            (
+                serde_json::json!({"lane":"w"}),
+                TargetRequest::Lane {
+                    repo: None,
+                    lane: "w",
+                },
+            ),
+            (
+                serde_json::json!({"repo":"r","lane":"w"}),
+                TargetRequest::Lane {
+                    repo: Some("r"),
+                    lane: "w",
+                },
+            ),
+        ] {
+            let mut args = serde_json::json!({"id":"A","task":"read"});
+            args.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let command = super::super::parse_command("spawn_worker", &args)
+                .unwrap()
+                .unwrap();
+            assert_eq!(command.spawn_target(), expected);
+        }
     }
 }

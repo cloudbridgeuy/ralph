@@ -1,7 +1,7 @@
 use super::{
     capabilities, decide, is_claude_model, is_cursor_model, is_model_id, is_token_model,
-    model_refusal, Command, Feature, HarnessId, SpawnSpec, Support, WorkPhase, WorkerCommand,
-    WorkerEvent, CODEX_HARNESS, CURSOR_HARNESS, OPENCODE_HARNESS,
+    model_refusal, Command, Feature, HarnessId, SpawnSpec, Support, TargetRequest, WorkPhase,
+    WorkerCommand, WorkerEvent, CODEX_HARNESS, CURSOR_HARNESS, OPENCODE_HARNESS,
 };
 use crate::chat_status::WORKER_COSTS;
 use crate::chat_thread::refuse_thread_report;
@@ -12,14 +12,14 @@ use crate::watch_request::parse_watch_args;
 use crate::watch_tools::parse_stop_args;
 use serde_json::{json, Value};
 
-const REPO_DESCRIPTION: &str = "Path of the git checkout the worker belongs to, inside the chat's start folder. Needed when the chat folder is not a git repository. Omit to use the chat folder's repository.";
-const LANE_DESCRIPTION: &str = "An existing worktree to reuse, as its absolute path or its branch name in repo. No new worktree or worker branch is made, and close_worker never removes it. Omit to make worker/<id>.";
+const REPO_DESCRIPTION: &str = "Folder inside the chat's start folder, absolute or relative. Defaults to the start folder. Outside Git the worker runs in place.";
+const LANE_DESCRIPTION: &str = "An existing worktree to reuse, as its absolute path or its branch name in repo. No new worktree or worker branch is made, and close_worker never removes it. Incompatible with in_place=true.";
 
 pub fn command_definitions() -> [Value; 5] {
     [
         json!({
             "name": "spawn_worker",
-            "description": "Start a worker agent on a task in its own git worktree. Only when the person asked for it in their latest message. When the worker needs a pasted image, copy its [Image #N: <path>] reference verbatim into task.",
+            "description": "Start a worker agent. In Git the default is a separate worktree on worker/<id>. In plain folders it runs in place. Shared edits persist after close. Only when the person asked for it in their latest message. When the worker needs a pasted image, copy its [Image #N: <path>] reference verbatim into task.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -29,6 +29,7 @@ pub fn command_definitions() -> [Value; 5] {
                     "ticket": {"type": "string", "description": "Tracker ticket key such as GUZ-918: letters, digits and dashes. Defaults to the worker id when the id is <KEY>-<digits> for a team key in the [tickets] ralph config."},
                     "repo": {"type": "string", "description": REPO_DESCRIPTION},
                     "lane": {"type": "string", "description": LANE_DESCRIPTION},
+                    "in_place": {"type": "boolean", "description": "Use the exact chat folder or repo on its current branch, even inside Git. No lane, worker snapshots or isolation. Only attended claude, codex and agy workers. Default false."},
                     "phase": {"type": "string", "enum": WorkPhase::ALL.map(WorkPhase::as_str), "description": "What this worker does: plan, build, fix or live-check. Recorded in the lifecycle log. Omit when none fits."},
                     "model": {"type": "string", "description": "claude: any model name or alias; default [claude] model in the ralph config, else claude's own default. opencode: provider/model; default [opencode] model in the ralph config, else openai/gpt-6.1-sol. cursor: any model name or alias, passed to `agent -p --model`; default [cursor] model in the ralph config, else auto. codex: any model name or alias; default [codex] model in the ralph config, else codex's own default. agy: an advertised model slug; default [agy] model in the ralph config, else agy's own default."}
                 },
@@ -51,12 +52,12 @@ pub fn command_definitions() -> [Value; 5] {
         }),
         json!({
             "name": "close_worker",
-            "description": "Close a worker of this chat: stop its process or opencode session, remove its worktree and delete its worker/<id> branch. Refuses while the branch has commits not in main or the worktree has uncommitted changes, unless abandon is true, and while another running chat owns the worker. Only when the person asked for it in their latest message.",
+            "description": "Stop a worker of this chat. Keep shared folders and lanes. Remove a managed worktree and worker/<id> branch only if clean and merged or abandon is true. With a missing spawn record, only stop an owned worker. Refuse workers owned by another chat. Only when the person asked for it in their latest message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": {"type": "string", "description": "The worker id."},
-                    "abandon": {"type": "boolean", "description": "Drop unmerged commits and uncommitted changes. Only when the person said so. Default false."}
+                    "abandon": {"type": "boolean", "description": "Discard a managed worktree with its unmerged changes and drop unread reports on successful close. Shared files stay. Only when the person said so. Default false."}
                 },
                 "required": ["id"]
             }
@@ -88,8 +89,7 @@ pub fn parse_command(name: &str, args: &Value) -> Option<Result<Command, String>
                 model: spawn.model,
                 ticket: ticket_arg(args)?,
                 phase: phase_arg(args)?,
-                repo: path_arg(args, "repo")?,
-                lane: path_arg(args, "lane")?,
+                target: target_arg(args)?,
             })
         }),
         "reply" => string_arg(args, "text").and_then(|text| {
@@ -115,6 +115,19 @@ pub fn parse_command(name: &str, args: &Value) -> Option<Result<Command, String>
         _ => return None,
     };
     Some(parsed)
+}
+
+fn target_arg(args: &Value) -> Result<TargetRequest<String>, String> {
+    let repo = path_arg(args, "repo")?;
+    let lane = path_arg(args, "lane")?;
+    if bool_flag(args, "in_place")? {
+        if lane.is_some() {
+            return Err("in_place=true cannot be combined with lane.".into());
+        }
+        Ok(TargetRequest::InPlace { dir: repo })
+    } else {
+        Ok(TargetRequest::from_paths(repo, lane))
+    }
 }
 
 fn bool_flag(args: &Value, name: &str) -> Result<bool, String> {
@@ -373,8 +386,7 @@ mod tests {
                 model: None,
                 ticket: None,
                 phase: None,
-                repo: None,
-                lane: None,
+                target: TargetRequest::default(),
             }))
         );
         assert_eq!(
@@ -468,13 +480,13 @@ mod tests {
         }
     }
 
-    fn spawn_target(extra: Value) -> Result<(Option<String>, Option<String>), String> {
+    fn spawn_target(extra: Value) -> Result<TargetRequest<String>, String> {
         let mut args = json!({"id": "A", "task": "t"});
         args.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         match parse_command("spawn_worker", &args) {
-            Some(Ok(Command::Spawn { repo, lane, .. })) => Ok((repo, lane)),
+            Some(Ok(Command::Spawn { target, .. })) => Ok(target),
             Some(Ok(other)) => panic!("unexpected {other:?}"),
             Some(Err(e)) => Err(e),
             None => panic!("not a worker command"),
@@ -482,17 +494,51 @@ mod tests {
     }
 
     #[test]
+    fn in_place_must_be_boolean_and_cannot_name_a_lane() {
+        for extra in [
+            json!({"in_place":"true"}),
+            json!({"in_place":1}),
+            json!({"in_place":true,"lane":"feat"}),
+            json!({"in_place":true,"repo":"r","lane":"feat"}),
+        ] {
+            assert!(spawn_target(extra).unwrap_err().contains("in_place"));
+        }
+        assert!(spawn_target(json!({"in_place":true,"repo":" "})).is_err());
+        assert_eq!(
+            spawn_target(json!({"in_place":null})),
+            spawn_target(json!({}))
+        );
+        assert_eq!(
+            spawn_target(json!({"in_place":false,"lane":"feat"})),
+            spawn_target(json!({"lane":"feat"}))
+        );
+        assert_eq!(
+            command_definitions()[0]["inputSchema"]["properties"]["in_place"]["type"],
+            "boolean"
+        );
+    }
+
+    #[test]
     fn spawn_reads_repo_and_lane() {
-        assert_eq!(spawn_target(json!({})), Ok((None, None)));
+        assert_eq!(spawn_target(json!({})), Ok(TargetRequest::default()));
         assert_eq!(
             spawn_target(json!({"repo": "vntana-model-ops", "lane": "feat-x"})),
-            Ok((Some("vntana-model-ops".into()), Some("feat-x".into())))
+            Ok(TargetRequest::Lane {
+                repo: Some("vntana-model-ops".into()),
+                lane: "feat-x".into()
+            })
         );
         assert_eq!(
             spawn_target(json!({"lane": "/p/r/.worktrees/feat"})),
-            Ok((None, Some("/p/r/.worktrees/feat".into())))
+            Ok(TargetRequest::Lane {
+                repo: None,
+                lane: "/p/r/.worktrees/feat".into()
+            })
         );
-        assert_eq!(spawn_target(json!({"repo": null})), Ok((None, None)));
+        assert_eq!(
+            spawn_target(json!({"repo": null})),
+            Ok(TargetRequest::default())
+        );
     }
 
     #[test]

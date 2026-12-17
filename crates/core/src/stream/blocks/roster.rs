@@ -116,15 +116,17 @@ fn row(line: &str) -> Option<RosterRow> {
     } else {
         (None, fourth, tail)
     };
-    if branch != branch_name(id.as_str()) {
-        return None;
-    }
+    let report = match branch {
+        "in-place" | "unknown" => format!("{branch} · {report}"),
+        _ if branch == branch_name(id.as_str()) => report.to_string(),
+        _ => return None,
+    };
     Some(RosterRow {
         id,
         harness,
         state,
         requests,
-        report: preview(report.to_string()).ok()?,
+        report: preview(report).ok()?,
     })
 }
 

@@ -37,7 +37,7 @@ fn parse_chat_model(value: &str) -> Result<FxModel, String> {
 
 Bare `ralph` runs `ralph chat`: one long-running chat whose memory is a compressed tree of \
 summaries, kept small by a background nap pass. From chat, Claude can start workers (claude, \
-cursor, codex or opencode), each in its own git worktree, and watch \
+cursor, codex, agy or opencode) in Git worktrees or shared folders and watch \
 long-running commands. Their reports land in the chat inbox.
 
 `ralph serve` keeps a chat store open on a Unix socket for `ralph chat --connect`, `ralph thread` manages side chats, `ralph wire` \

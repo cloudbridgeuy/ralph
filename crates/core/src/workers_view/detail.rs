@@ -26,10 +26,13 @@ pub fn detail_view(detail: &WorkerDetail, now: DateTime<Utc>, width: usize) -> S
         match *name {
             "ticket" => *value = cell_text(ticket_detail(detail.ticket.as_ref(), &row.ticket)),
             "pr" => {
-                *value = cell_text(pr_detail(&row.pr));
-                if let Remote::Found(pr) = &row.pr {
+                let Some(git) = row.placement.git() else {
+                    continue;
+                };
+                *value = cell_text(pr_detail(&git.pr));
+                if let Remote::Found(pr) = &git.pr {
                     if !pr.url.is_empty() && 2 + label + 2 + spans_text(value).width() > width {
-                        *value = cell_text(pr_cell(&row.pr));
+                        *value = cell_text(pr_cell(&git.pr));
                         url_line = Some(format!("  {}", pr.url));
                     }
                 }
@@ -37,15 +40,17 @@ pub fn detail_view(detail: &WorkerDetail, now: DateTime<Utc>, width: usize) -> S
             _ => {}
         }
     }
-    lines.push(("branch", cell_text(detail.branch.clone())));
-    lines.push((
-        "worktree",
-        cell_text(detail.worktree.clone().unwrap_or_else(|| "-".to_string())),
-    ));
-    lines.push((
-        "base",
-        cell_text(row.base.clone().unwrap_or_else(|| "-".to_string())),
-    ));
+    if let Some(git) = row.placement.git() {
+        lines.push(("branch", cell_text(git.branch.clone())));
+        lines.push((
+            "worktree",
+            cell_text(git.worktree.clone().unwrap_or_else(|| "-".to_string())),
+        ));
+        lines.push((
+            "base",
+            cell_text(git.base.clone().unwrap_or_else(|| "-".to_string())),
+        ));
+    }
     if !detail.markers.is_empty() {
         lines.push(("markers", cell_text(detail.markers.join(", "))));
     }
@@ -125,9 +130,11 @@ mod tests {
             })
             .collect();
         let detail = WorkerDetail {
-            row: row("GUZ-1"),
-            branch: "worker/GUZ-1".into(),
-            worktree: Some("/w/GUZ-1".into()),
+            row: {
+                let mut r = row("GUZ-1");
+                super::super::tests::git_mut(&mut r).worktree = Some("/w/GUZ-1".into());
+                r
+            },
             markers: vec!["sent", "gone"],
             ticket: None,
             history: vec![],
@@ -153,8 +160,6 @@ mod tests {
     fn detail_omits_absent_extras_and_cuts_to_width() {
         let detail = WorkerDetail {
             row: row("GUZ-1"),
-            branch: "worker/GUZ-1".into(),
-            worktree: None,
             markers: vec![],
             heartbeat: None,
             ticket: None,
@@ -207,8 +212,6 @@ mod tests {
     fn detail_puts_the_status_line_above_the_reports() {
         let detail = WorkerDetail {
             row: row("GUZ-1"),
-            branch: "worker/GUZ-1".into(),
-            worktree: None,
             markers: vec![],
             heartbeat: None,
             ticket: None,
@@ -228,8 +231,6 @@ mod tests {
     fn detail_with_status_and_no_reports_still_says_so() {
         let detail = WorkerDetail {
             row: row("GUZ-1"),
-            branch: "worker/GUZ-1".into(),
-            worktree: None,
             markers: vec![],
             heartbeat: None,
             ticket: None,
@@ -246,8 +247,6 @@ mod tests {
     fn bare_detail(ticket: Option<Ticket>) -> WorkerDetail {
         WorkerDetail {
             row: row("GUZ-1"),
-            branch: "worker/GUZ-1".into(),
-            worktree: None,
             markers: vec![],
             heartbeat: None,
             ticket,
@@ -297,14 +296,15 @@ mod tests {
     }
 
     fn remote_row(state: Remote<String>, pr: Remote<Pr>) -> WorkerRow {
-        WorkerRow {
+        let mut worker = WorkerRow {
             ticket: Some(TicketRemote {
                 key: "GUZ-846".into(),
                 state,
             }),
-            pr,
             ..row("GUZ-846")
-        }
+        };
+        super::super::tests::git_mut(&mut worker).pr = pr;
+        worker
     }
 
     fn linear_ticket() -> Ticket {

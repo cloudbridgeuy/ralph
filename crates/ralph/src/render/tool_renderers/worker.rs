@@ -1,5 +1,6 @@
 use super::context::{ansi, RenderContext};
 use ralph_core::stream::blocks::{CloseMode, WorkerCall, WorkerOp, WorkerReply};
+use ralph_core::worker::TargetRequest;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 fn fit(text: &str, width: usize) -> String {
@@ -98,8 +99,7 @@ pub(crate) fn render_worker_call(ctx: &RenderContext, call: &WorkerCall) -> Stri
             phase,
             task,
             ticket,
-            repo,
-            lane,
+            target,
         } => {
             let mut head = format!("Spawn worker {id} · {}", harness.as_str());
             if let Some(phase) = phase {
@@ -112,11 +112,21 @@ pub(crate) fn render_worker_call(ctx: &RenderContext, call: &WorkerCall) -> Stri
             if let Some(ticket) = ticket {
                 details.push_str(&format!("ticket: {ticket}\n"));
             }
-            if let Some(repo) = repo {
-                details.push_str(&format!("repo: {repo}\n"));
-            }
-            if let Some(lane) = lane {
-                details.push_str(&format!("lane: {lane}\n"));
+            match target {
+                TargetRequest::InPlace { dir } => {
+                    head.push_str(" · in place");
+                    if let Some(dir) = dir {
+                        details.push_str(&format!("folder: {dir}\n"));
+                    }
+                }
+                TargetRequest::Auto { repo } | TargetRequest::Lane { repo, .. } => {
+                    if let Some(repo) = repo {
+                        details.push_str(&format!("repo: {repo}\n"));
+                    }
+                    if let TargetRequest::Lane { lane, .. } = target {
+                        details.push_str(&format!("lane: {lane}\n"));
+                    }
+                }
             }
             (head, details)
         }

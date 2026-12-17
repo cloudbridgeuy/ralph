@@ -206,7 +206,7 @@ impl OpencodeHost {
             return Err(format!("could not send the first prompt: {message}"));
         }
         self.record_server_pid();
-        write_file(&files.owner, "")
+        crate::cursor_owner::claim_owner(&files.owner)
             .and_then(|()| write_file(&markers.ready, ""))
             .map_err(|e| format!("could not write the worker markers: {e}"))
     }
@@ -317,7 +317,13 @@ impl OpencodeHost {
             .map(|record| record.cwd);
         match self.delete_session(id) {
             Ok(removal) => {
-                if removal == SessionRemoval::Delete {
+                if removal == SessionRemoval::Delete
+                    && crate::workers::Workers::may_clean_workspace(
+                        &self.store_dir,
+                        id.as_str(),
+                        ralph_core::worker::HarnessId::Opencode,
+                    )
+                {
                     self.evict(directory.as_deref());
                 }
                 self.forget(id);

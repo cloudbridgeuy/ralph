@@ -334,8 +334,10 @@ mod tests {
         owner(root, CLAUDE_OWNER_DIR, "none");
         let record = SpawnRecord {
             ticket: Some("GUZ-9".to_string()),
-            repo: Some("/Users/alice/repo".to_string()),
-            lane: Some("/Users/alice/lane".to_string()),
+            placement: ralph_core::worker::SpawnPlacement::Lane {
+                repo: "/Users/alice/repo".into(),
+                lane: "/Users/alice/lane".into(),
+            },
             ..SpawnRecord::default()
         };
         touch(

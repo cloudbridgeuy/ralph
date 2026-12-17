@@ -416,7 +416,7 @@ impl Shared {
             }
         }
         self.release_child(&mut child);
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = self.workspace_home() {
             warn_if_err(
                 sync_cursor_mcp_auth_back(&home, &self.run.worktree, None),
                 "syncing Cursor MCP auth",
@@ -424,6 +424,16 @@ impl Shared {
         }
         let sigint_sent = sigint_hit_turn(self.sigint_turn.load(Ordering::SeqCst), turn);
         Ok((exit_outcome(result.is_some(), sigint_sent), result, spend))
+    }
+
+    fn workspace_home(&self) -> Option<PathBuf> {
+        dirs::home_dir().filter(|_| {
+            crate::workers::Workers::may_clean_workspace(
+                &self.run.store,
+                &self.id,
+                ralph_core::worker::HarnessId::Cursor,
+            )
+        })
     }
 
     fn release_child(&self, child: &mut Child) {
@@ -605,8 +615,9 @@ impl PrintWorker {
             stop_groups(&[group], SHUTDOWN_GRACE, || true);
         });
         self.hooks = None;
+        let home = self.shared.workspace_home();
         fs::remove_file(&self.owner).ok();
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = home {
             let real = fs::canonicalize(&self.shared.run.worktree)
                 .unwrap_or_else(|_| self.shared.run.worktree.clone());
             sweep_worker_server(&home.join(".cursor/projects"), &real);
