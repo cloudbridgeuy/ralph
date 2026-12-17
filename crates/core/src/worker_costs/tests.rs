@@ -132,6 +132,21 @@ fn ask_rows_show_as_ask() {
 }
 
 #[test]
+fn a_ledger_with_an_old_ask_row_keeps_its_totals() {
+    let mut ask = nap("claude-haiku-5-5", 0.04);
+    ask["kind"] = json!("ask");
+    let rows = rows_of(&jsonl(&[
+        turn("r1", 1, 0.5),
+        nap("claude-haiku-5-5", 0.01),
+        ask,
+    ]));
+    let row = find(&rows, "ask", "claude-haiku-5-5");
+    assert_eq!(row.runs, Some(1));
+    assert!(close(row.harness_usd, 0.04));
+    assert!(close(total_row(&rows).harness_usd, 0.55));
+}
+
+#[test]
 fn main_usd_is_the_list_price_and_the_running_total_is_the_harness_cost() {
     let mut main = turn("r1", 1, 9.0);
     main["model"] = json!("claude-haiku-5-5");

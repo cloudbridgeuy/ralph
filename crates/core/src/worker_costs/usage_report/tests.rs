@@ -152,6 +152,23 @@ fn filters_narrow_by_store_harness_model_kind_and_ticket() {
 }
 
 #[test]
+fn old_ask_rows_still_match_kind_ask() {
+    let at = "2026-11-05T10:00:00Z";
+    let rows = [
+        row("ask", at),
+        row("ask", at),
+        row("nap", at),
+        row("turn", at),
+    ];
+    let filter = Filter {
+        kind: Some("ask".into()),
+        ..Filter::default()
+    };
+    let report = grouped(Dim::Kind, &rows, &[], &filter);
+    assert_eq!(report.total.metered, 2);
+}
+
+#[test]
 fn an_unpriced_verify_row_is_its_own_role_and_shows_no_price() {
     let row = with(
         with(

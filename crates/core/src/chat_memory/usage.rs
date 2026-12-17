@@ -44,7 +44,6 @@ pub enum CallSite {
     },
     Ping,
     Merge,
-    Ask,
     Subagent,
 }
 
@@ -57,7 +56,6 @@ enum LedgerRole {
     Merge,
     Worker,
     Verify,
-    Ask,
     Subagent,
 }
 
@@ -70,7 +68,6 @@ impl CallSite {
             CallSite::Merge => LedgerRole::Merge,
             CallSite::Worker { .. } => LedgerRole::Worker,
             CallSite::Verify { .. } => LedgerRole::Verify,
-            CallSite::Ask => LedgerRole::Ask,
             CallSite::Subagent => LedgerRole::Subagent,
         }
     }
