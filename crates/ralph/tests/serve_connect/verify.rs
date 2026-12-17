@@ -227,7 +227,7 @@ fn reconnect() {
     .expect("store key");
     let cost = out.join("cost.txt");
     fs::write(&cost, isolation(root).expect("preflight")).expect("preflight record");
-    let mut f = Fixture::start_prepared(dir);
+    let mut f = Fixture::start_prepared(dir, &[]);
     writeln!(
         run,
         "pid={} listening={}",

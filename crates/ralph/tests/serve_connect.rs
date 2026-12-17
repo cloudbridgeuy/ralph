@@ -274,7 +274,7 @@ impl Fixture {
     fn start_with(config: &str) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         Self::prepare(dir.path(), config);
-        Self::start_prepared(dir)
+        Self::start_prepared(dir, &[])
     }
 
     fn prepare(root: &Path, config: &str) {
@@ -287,11 +287,12 @@ impl Fixture {
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("stub mode");
     }
 
-    fn start_prepared(dir: tempfile::TempDir) -> Self {
+    fn start_prepared(dir: tempfile::TempDir, extra: &[&str]) -> Self {
         let root = dir.path();
         let store = root.join("store");
         let serve = Reaped(
             command(root, &["serve", "--store", &store.to_string_lossy()])
+                .args(extra)
                 .stdout(File::create(root.join("serve.out")).expect("serve.out"))
                 .stderr(File::create(root.join("serve.err")).expect("serve.err"))
                 .spawn()
@@ -963,6 +964,8 @@ mod partial;
 mod prompt_pane;
 #[path = "serve_connect/rebind.rs"]
 mod rebind;
+#[path = "serve_connect/tcp.rs"]
+mod tcp;
 #[path = "serve_connect/thinking.rs"]
 mod thinking;
 #[path = "serve_connect/thread_ls.rs"]

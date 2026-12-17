@@ -7,6 +7,7 @@ use super::command::{command, Caller};
 use super::diff::run_diff;
 use super::files::{run_attachment, run_read_image, run_view, UploadState};
 use super::follow::follow;
+use super::gate::Admitted;
 use super::held::{held_asks, held_reach, reply_then, reshow};
 use super::hold::{hold, resume};
 use super::inbox::read_inbox;
@@ -62,7 +63,7 @@ struct Link<'a> {
     peer: PeerUid,
 }
 
-pub(super) fn handle(stream: ServeStream, peer: PeerUid, host: &Host) -> std::io::Result<()> {
+pub(super) fn handle(Admitted { stream, peer }: Admitted, host: &Host) -> std::io::Result<()> {
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let reader = BufReader::new(stream.try_clone()?);
