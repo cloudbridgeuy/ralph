@@ -44,7 +44,7 @@ const ui = vm.createContext({ URLSearchParams });
 vm.runInContext(app.slice(0, app.indexOf("function el(")) + source, ui);
 ui.el = (tag, text = null, attrs = {}) => ({ tag, text, attrs, children: [], replaceChildren(...children) { this.children = children; } });
 ui.append = (parent, ...children) => (parent.children.push(...children), parent);
-ui.pill = (text) => ui.el("pill", text);
+ui.pill = (text, label) => ui.el("pill", text, { label });
 
 function elements(root, tag) {
   return [root, ...root.children.flatMap((child) => elements(child, tag))].filter((item) => item.tag === tag);
@@ -62,7 +62,8 @@ test("named rows display labels and keep ID links", () => {
   assert.equal(link.text, "epic-4");
   assert.equal(link.attrs.href, "#/memory?thread=t10");
   assert.equal(link.attrs["aria-current"], "page");
-  assert.equal(elements(link, "pill")[0].text, "parked");
+  assert.equal(elements(link, "pill")[0].text, "P");
+  assert.equal(elements(link, "pill")[0].attrs.label, "parked");
 });
 
 test("duplicate labels across groups show both IDs", () => {

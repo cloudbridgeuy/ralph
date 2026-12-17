@@ -29,6 +29,19 @@ memoryDesktop = frame {
     children: [rail, content],
 
     rail = frame : mem.threadRail {
+      merged {
+        overrides: [move(mem.railItem.tag, after = .nil)],
+
+        name {
+          left: 38px,
+          top: 2px,
+          width: 85px,
+          height: 20px
+        }
+
+        padding-left: 8px
+      }
+
       docsOutline {
         tag {
           label {
@@ -59,6 +72,10 @@ memoryDesktop = frame {
           r0 = frame : mem.rangeRow {}
 
           r32 = frame : mem.rangeRow {
+            padding-left: 15px,
+            padding-right: 15px,
+            layout.grid.column-gap: 2px,
+
             bar {
               done {
                 left: 56px,
@@ -66,12 +83,20 @@ memoryDesktop = frame {
               }
             }
 
-            range {
-              contents: "[32-39]"
+            count {
+              left: 218px,
+              top: 0px,
+              width: 34px,
+              height: 20px,
+              contents: "8"
             }
 
-            count {
-              contents: "8"
+            range {
+              left: 6px,
+              top: 0px,
+              width: 55px,
+              height: 20px,
+              contents: "[32-39]"
             }
           }
         }
