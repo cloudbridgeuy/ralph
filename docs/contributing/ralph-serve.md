@@ -29,16 +29,17 @@ Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md). User guid
 
 ## Protocol
 
-One JSON frame per line: `{"v":16,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` returns an error naming both versions and closes the connection. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
+One JSON frame per line: `{"v":17,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BYTES`. A frame with another `v` returns an error naming both versions and closes the connection. Before `hello` a connection has a 30 s read timeout. After `hello` it has none. Every connection has a 2 s write timeout (`WRITE_TIMEOUT`): a client that stops reading gets an error on the write and is dropped, so a push cannot block the serve loop.
 
 | Client body | Reply |
 |---|---|
-| `{"type":"hello","proto":16}` (must be first) | `{"type":"hello","proto":16,"meta":{store,store_key,config_path}}` |
+| `{"type":"hello","proto":17}` (must be first) | `{"type":"hello","proto":17,"meta":{store,store_key,config_path}}` |
 | `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"inbox","thread":null\|"name","line":"<as typed>"}` | `notice` and `turn` frames, then `turn_done`; or `screen` (empty text: nothing to do) when no turn runs; or `error` |
 | `{"type":"hold","thread":null\|"name","line":"<as typed>"}` | one `notice` and `{"type":"holding","hold_id":<id>}` when the wait starts, then as `inbox`; `screen` when the hold ends with no turn |
 | `{"type":"hold_resume","thread":null\|"name","hold_id":<id>,"number":<n>}` | `holding`, then as `hold`; or `{"type":"hold_gone","report":"kept"\|"read"}`: that hold is over; `read` when its report turn started. `error` when a `hold_resume` with a higher `number` has the hold. `number` counts the resumes of one hold, from 1. Send it with the envelope id of the first `hold` |
 | `{"type":"pair","id":"calm-otter","role":"prompt"\|"output"}` | `done`; or `error` that names the id when another connection holds `prompt` on it. The connection keeps the claim until it ends. Many connections can hold `output` on one id |
+| `{"type":"follow"}` (after a `pair` claim with role `output`) | `error` that names the id when no connection holds `prompt` on it. Else a stream until the connection ends: `{"type":"following","thread":null\|"label"}` at the start and each time the prompt pane is on another session; for each turn there `{"type":"watching","sent":"..."}`, the `turn` and `notice` frames from the start of the turn, then its end frame (`turn_done`, `screen` or `error`). `done` when serve drains |
 | `{"type":"hold_end"}` | during a hold of this connection: the `screen` of the ended hold. At any other time: nothing |
 | `{"type":"thread","op":"pull\|park\|revive","name":"n"}` | `{"type":"done","message":"..."}` |
 | `{"type":"thread","op":"drop","name":"n","consent":"Yes"\|"No"}` | `done`, or `error` without `Yes` |

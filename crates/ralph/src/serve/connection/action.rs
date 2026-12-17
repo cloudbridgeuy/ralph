@@ -44,6 +44,7 @@ pub(in crate::serve) enum Action {
     Status(Option<ThreadRef>),
     Bar(Option<ThreadRef>),
     Pair(PairSeat),
+    Follow,
     Store(Option<ThreadRef>),
     Standing,
     ThreadLive,
@@ -122,6 +123,7 @@ pub(super) fn closes_on_error(action: &Action) -> bool {
             | Action::Status(_)
             | Action::Bar(_)
             | Action::Pair(_)
+            | Action::Follow
             | Action::Store(_)
             | Action::Standing
             | Action::ThreadLive
@@ -158,6 +160,7 @@ pub(super) fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Actio
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
         Ok(ClientMsg::Bar { thread }) => Action::Bar(thread),
         Ok(ClientMsg::Pair(seat)) => Action::Pair(seat),
+        Ok(ClientMsg::Follow) => Action::Follow,
         Ok(ClientMsg::Store { thread }) => Action::Store(thread),
         Ok(ClientMsg::Standing) => Action::Standing,
         Ok(ClientMsg::ThreadLive) => Action::ThreadLive,

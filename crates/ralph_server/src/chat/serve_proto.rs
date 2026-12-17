@@ -41,7 +41,7 @@ pub use bar::{Bar, BarLabel};
 pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 16;
+pub const VERSION: u32 = 17;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -142,6 +142,7 @@ pub enum ClientMsg {
         proto: u32,
     },
     Pair(PairSeat),
+    Follow,
     Send {
         thread: Option<ThreadRef>,
         text: String,
@@ -468,6 +469,9 @@ pub enum ServerMsg {
     },
     Watching {
         sent: String,
+    },
+    Following {
+        thread: Option<ThreadLabel>,
     },
     BlobChunk(BlobChunk),
     Mute {

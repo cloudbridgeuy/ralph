@@ -12,7 +12,7 @@ fn a_pair_claim_round_trips_for_both_roles() {
         let line = encode_frame(4, &ClientMsg::Pair(seat.clone()));
         let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
         let body = json!({"type": "pair", "id": "calm-otter", "role": wire});
-        assert_eq!(frame, json!({"v": 16, "id": 4, "body": body}));
+        assert_eq!(frame, json!({"v": 17, "id": 4, "body": body}));
         let decoded = decode_frame::<ClientMsg>(&line).unwrap().body;
         assert!(matches!(decoded, ClientMsg::Pair(got) if got == seat));
     }
@@ -20,7 +20,7 @@ fn a_pair_claim_round_trips_for_both_roles() {
 
 #[test]
 fn a_pair_claim_with_a_bad_id_does_not_decode() {
-    let line = r#"{"v":16,"id":4,"body":{"type":"pair","id":"Calm Otter","role":"prompt"}}"#;
+    let line = r#"{"v":17,"id":4,"body":{"type":"pair","id":"Calm Otter","role":"prompt"}}"#;
     assert!(decode_frame::<ClientMsg>(line).is_err());
 }
 
