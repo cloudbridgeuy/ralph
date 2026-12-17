@@ -555,6 +555,7 @@ struct RemoteSession {
     typing: typing::Typing,
     shown: display::Shown,
     pair: Option<PairId>,
+    pane: u64,
 }
 
 fn show(alerts: &Alerts, push: Push) {
@@ -597,6 +598,7 @@ impl RemoteSession {
             typing: typing::Typing::default(),
             shown: display::Shown::default(),
             pair: None,
+            pane: watch::first_id(),
             editor,
         }
     }

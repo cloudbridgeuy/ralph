@@ -4,9 +4,11 @@ use super::liveness::{Contact, HoldProbe};
 use super::recording::{Recording, CUT};
 use super::Host;
 use crate::chat::thread::{label_in, thread_dir};
+use ralph_core::chat_pair::{presence_line, PairId, PairRole};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
-use ralph_server::chat::serve_proto::ServerMsg;
+use ralph_core::serve_supervisor::SHUTTING_DOWN;
+use ralph_server::chat::serve_proto::{FollowMark, ServerMsg};
 use std::io;
 use std::sync::Arc;
 use std::thread;
@@ -19,9 +21,28 @@ struct Follow {
     session: Option<SessionKey>,
     seen: Option<Arc<Recording>>,
     playing: Option<(Arc<Recording>, usize)>,
+    present: Option<bool>,
+    resume: Option<FollowMark>,
 }
 
 impl Follow {
+    fn resumed(
+        &mut self,
+        next: &SessionKey,
+        recording: &dyn Fn(&SessionKey) -> Option<Arc<Recording>>,
+    ) -> bool {
+        let Some(mark) = self.resume.take() else {
+            return false;
+        };
+        let Some(turn) = recording(next).filter(|turn| turn.turn() == mark.turn) else {
+            return false;
+        };
+        self.session = Some(next.clone());
+        self.seen = Some(Arc::clone(&turn));
+        self.playing = (!mark.done).then_some((turn, mark.frames));
+        true
+    }
+
     fn step(
         &mut self,
         leader: Option<SessionKey>,
@@ -31,16 +52,21 @@ impl Follow {
         let mut frames = Vec::new();
         if self.playing.is_none() {
             if let Some(next) = leader.filter(|next| self.session.as_ref() != Some(next)) {
-                frames.push(ServerMsg::Following {
-                    thread: match &next {
-                        SessionKey::Main => None,
-                        SessionKey::Thread(id) => Some(label(id)),
-                    },
-                });
-                self.seen = recording(&next).filter(|turn| turn.page(usize::MAX).end.is_some());
-                self.session = Some(next);
+                if !self.resumed(&next, recording) {
+                    frames.push(ServerMsg::Following {
+                        thread: match &next {
+                            SessionKey::Main => None,
+                            SessionKey::Thread(id) => Some(label(id)),
+                        },
+                    });
+                    self.seen = recording(&next).filter(|turn| turn.page(usize::MAX).end.is_some());
+                    self.session = Some(next);
+                }
             }
-            let current = self.session.as_ref().and_then(recording);
+        }
+        if self.playing.is_none() {
+            let chained = self.seen.as_ref().and_then(|seen| seen.next());
+            let current = chained.or_else(|| self.session.as_ref().and_then(recording));
             let seen = |turn: &Arc<Recording>| {
                 self.seen
                     .as_ref()
@@ -48,7 +74,7 @@ impl Follow {
             };
             if let Some(turn) = current.filter(|turn| !seen(turn)) {
                 let sent = turn.sent().to_string();
-                frames.push(ServerMsg::Watching { sent });
+                frames.push(ServerMsg::Watching { sent, turn: None });
                 self.seen = Some(Arc::clone(&turn));
                 self.playing = Some((turn, 0));
             }
@@ -68,30 +94,69 @@ impl Follow {
         }
         frames
     }
+
+    fn rejoin(&mut self, present: bool) {
+        if self.playing.is_none() && self.present == Some(false) && present {
+            self.session = None;
+        }
+    }
+
+    fn presence(&mut self, id: &PairId, present: bool) -> Option<ServerMsg> {
+        if self.playing.is_some() {
+            return None;
+        }
+        let line = presence_line(id, self.present, present);
+        self.present = Some(present);
+        line.map(|text| ServerMsg::Notice { text })
+    }
+
+    fn marked(&self, frame: ServerMsg) -> ServerMsg {
+        match frame {
+            ServerMsg::Watching { sent, .. } => ServerMsg::Watching {
+                sent,
+                turn: self.seen.as_ref().map(|turn| turn.turn()),
+            },
+            frame => frame,
+        }
+    }
 }
 
-pub(super) fn follow(host: &Host, client: Option<u64>, wire: &mut Wire) -> io::Result<ServerMsg> {
-    let leader = || {
-        client
-            .ok_or_else(|| "follow needs a greeted connection".to_string())
-            .and_then(|client| host.clients.leader_session(client))
+pub(super) fn follow(
+    host: &Host,
+    client: Option<u64>,
+    wire: &mut Wire,
+    resume: Option<FollowMark>,
+) -> io::Result<ServerMsg> {
+    let seat = client.and_then(|client| host.clients.seat(client));
+    let (Some(client), Some(seat)) = (client, seat.filter(|seat| seat.role == PairRole::Output))
+    else {
+        return Ok(ServerMsg::Error {
+            message: "follow needs a pair claim with the output role".to_string(),
+        });
     };
-    if let Err(message) = leader() {
-        return Ok(ServerMsg::Error { message });
-    }
     let recording = |key: &SessionKey| host.sessions.get(key)?.sink.recording();
     let label = |id: &ThreadId| label_in(&thread_dir(&config_root(&host.store_dir), id), id);
-    let mut follow = Follow::default();
+    let mut follow = Follow {
+        resume,
+        ..Follow::default()
+    };
     let mut probe = HoldProbe::new(wire.timeout);
     while !host.draining() && probe.check(wire) == Contact::Up {
-        for frame in follow.step(leader().ok(), &recording, &label) {
-            write_frame(wire.writer, wire.id, &frame)?;
+        let leader = host.clients.leader_session(client).ok();
+        let present = leader.is_some();
+        follow.rejoin(present);
+        let mut frames = follow.step(leader, &recording, &label);
+        frames.extend(follow.presence(&seat.id, present));
+        for frame in frames {
+            write_frame(wire.writer, wire.id, &follow.marked(frame))?;
         }
         thread::sleep(TICK);
     }
-    Ok(ServerMsg::Done {
-        message: String::new(),
-    })
+    let message = match host.draining() {
+        true => SHUTTING_DOWN.to_string(),
+        false => String::new(),
+    };
+    Ok(ServerMsg::Done { message })
 }
 
 #[cfg(test)]
@@ -230,5 +295,45 @@ mod tests {
             assert_eq!(first, stepped(&mut two, main.clone(), &turns));
             assert!(!first.is_empty());
         }
+    }
+
+    #[test]
+    fn a_turn_that_starts_and_ends_while_the_last_one_plays_is_played_in_full_and_in_order() {
+        let sink = super::super::sink::SocketSink::default();
+        let mut follow = Follow::default();
+        let step = |follow: &mut Follow| -> Vec<Value> {
+            follow
+                .step(Some(SessionKey::Main), &|_| sink.recording(), &|id| {
+                    ThreadLabel::of(id)
+                })
+                .iter()
+                .map(|frame| serde_json::to_value(frame).unwrap())
+                .collect()
+        };
+        assert_eq!(step(&mut follow), [following(None)]);
+        sink.start(1, "a");
+        sink.record(notice("a1"));
+        assert_eq!(step(&mut follow), [watching("a"), noted("a1")]);
+        sink.record(notice("a2"));
+        sink.recording().unwrap().finish(ServerMsg::TurnDone);
+        sink.start(2, "b");
+        sink.record(notice("b1"));
+        sink.recording().unwrap().finish(ServerMsg::TurnDone);
+        sink.start(3, "c");
+        sink.record(notice("c1"));
+        let played: Vec<Value> = (0..8).flat_map(|_| step(&mut follow)).collect();
+        let done = json!({"type": "turn_done"});
+        assert_eq!(
+            played,
+            [
+                noted("a2"),
+                done.clone(),
+                watching("b"),
+                noted("b1"),
+                done,
+                watching("c"),
+                noted("c1")
+            ]
+        );
     }
 }

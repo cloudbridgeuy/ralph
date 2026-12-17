@@ -229,8 +229,15 @@ impl RemoteSession {
         let Some(id) = self.pair.clone() else {
             return Ok(Some(()));
         };
-        let role = PairRole::Prompt;
-        match self.ask_until(&ClientMsg::Pair(PairSeat { id, role }), stop)? {
+        let seat = PairSeat {
+            id,
+            role: PairRole::Prompt,
+        };
+        let claim = ClientMsg::Claim {
+            seat,
+            pane: self.pane,
+        };
+        match self.ask_until(&claim, stop)? {
             None => Ok(None),
             Some(ServerMsg::Error { message }) => Err(message.into()),
             Some(_) => Ok(Some(())),

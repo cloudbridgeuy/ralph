@@ -955,6 +955,8 @@ mod kept_questions;
 mod one_key;
 #[path = "serve_connect/output_pane.rs"]
 mod output_pane;
+#[path = "serve_connect/pane_lifecycle.rs"]
+mod pane_lifecycle;
 #[path = "serve_connect/partial.rs"]
 mod partial;
 #[path = "serve_connect/prompt_pane.rs"]

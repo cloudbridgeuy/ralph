@@ -2,7 +2,7 @@ use crate::chat::send_it::Screen;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_mute::Mute;
-use ralph_core::chat_pair::PairSeat;
+use ralph_core::chat_pair::{PairId, PairSeat};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_recap::RecapData;
 use ralph_core::chat_rerender::Reprint;
@@ -142,7 +142,13 @@ pub enum ClientMsg {
         proto: u32,
     },
     Pair(PairSeat),
+    Claim {
+        seat: PairSeat,
+        pane: u64,
+    },
+    Pairs,
     Follow,
+    Rejoin(FollowMark),
     Send {
         thread: Option<ThreadRef>,
         text: String,
@@ -250,6 +256,15 @@ pub enum ClientMsg {
 pub enum WatchMode {
     Observe,
     Rebind { request: u64, from: TurnCursor },
+}
+
+pub const BAR_ID: u64 = u64::MAX;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowMark {
+    pub turn: u64,
+    pub frames: usize,
+    pub done: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -469,6 +484,11 @@ pub enum ServerMsg {
     },
     Watching {
         sent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<u64>,
+    },
+    Pairs {
+        prompts: Vec<PairId>,
     },
     Following {
         thread: Option<ThreadLabel>,

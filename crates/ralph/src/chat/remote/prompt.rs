@@ -26,7 +26,7 @@ impl ConnectPrompt {
         }
     }
 
-    fn bar_line(&self) -> Option<String> {
+    pub(super) fn bar_line(&self) -> Option<String> {
         self.bar.as_ref().and_then(RemoteBar::line)
     }
 }

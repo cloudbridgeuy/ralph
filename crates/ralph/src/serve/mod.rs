@@ -149,6 +149,8 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             .for_each(|push| {
                 host.clients.push_event(push);
             });
+            drop(seen);
+            connection::push_bars(&host);
         }
         if host.liveness.heartbeat_due(heartbeat_at.elapsed()) {
             heartbeat_at = Instant::now();

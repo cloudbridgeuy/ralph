@@ -176,6 +176,17 @@ impl Desk {
         let mut editor = build_queue_editor(self.mode, self.sent)
             .with_break_signal(Arc::clone(&watch.interrupt))
             .with_external_printer(printer);
+        if let Some(pane) = watch.pane.clone() {
+            let repaint = editor.repaint_signal();
+            let mut shown = pane.bar_line();
+            editor = editor.with_idle_callback(Box::new(move || {
+                let line = pane.bar_line();
+                if line != shown {
+                    shown = line;
+                    repaint.request_repaint();
+                }
+            }));
+        }
         editor.run_edit_commands(&[EditCommand::InsertString(seed)]);
         let plain = ConnectPrompt::new(self.prefixes);
         let prompt = watch.pane.as_deref().unwrap_or(&plain);

@@ -28,7 +28,10 @@ pub fn mode(status: &Status) -> Mode {
         Mode::Nap
     } else if status.unread > 0 {
         Mode::Inbox
-    } else if status.workers.iter().any(|w| w.is_running()) || !status.watches.is_empty() {
+    } else if status.queue.is_some_and(|queue| queue.running)
+        || status.workers.iter().any(|w| w.is_running())
+        || !status.watches.is_empty()
+    {
         Mode::Work
     } else {
         Mode::Idle
@@ -168,5 +171,18 @@ mod tests {
         assert_eq!(Mode::Inbox.label(), "INBOX");
         assert_eq!(Mode::Work.label(), "WORK");
         assert_eq!(Mode::Idle.label(), "IDLE");
+    }
+
+    #[test]
+    fn a_running_turn_is_work_and_never_idle() {
+        let status = Status {
+            queue: Some(crate::status_queue::QueueCell {
+                running: true,
+                count: 0,
+                held: false,
+            }),
+            ..Status::default()
+        };
+        assert_eq!(mode(&status), Mode::Work);
     }
 }

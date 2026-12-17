@@ -5,7 +5,7 @@ const CTRL_C: &str = "\x03";
 const CTRL_D: &str = "\x04";
 
 impl Fixture {
-    fn spawn_output_pane(&self, pair: &str) -> (Reaped, Pty) {
+    pub(super) fn spawn_output_pane(&self, pair: &str) -> (Reaped, Pty) {
         let pty = Pty::open();
         let socket = self.socket.to_string_lossy().into_owned();
         let mut child = command(
@@ -16,7 +16,7 @@ impl Fixture {
         (Reaped(child.spawn().expect("spawn output pane")), pty)
     }
 
-    fn output_pane(&self, pair: &str) -> (Reaped, Pty) {
+    pub(super) fn output_pane(&self, pair: &str) -> (Reaped, Pty) {
         let (child, pty) = self.spawn_output_pane(pair);
         self.shows(&pty, &format!("following pair {pair} on main"));
         (child, pty)
@@ -137,19 +137,6 @@ fn an_output_pane_shows_inbox_and_worker_block_notices() {
     fixture.shows(&output, "REPORT-FOR-OUTPUT-ZQ");
     fixture.block("w2", "r1");
     fixture.shows(&output, "Permission (w2 · Bash): ls");
-}
-
-#[test]
-fn an_output_pane_that_follows_an_id_with_no_prompt_pane_is_refused_by_name() {
-    let fixture = Fixture::start();
-    let (mut child, pty) = fixture.spawn_output_pane("nobody-zq");
-    let status = child.0.wait().expect("output pane");
-    let screen = fixture.screen(&pty.output);
-    assert!(!status.success(), "{screen}");
-    assert!(
-        screen.contains("no prompt pane has pair nobody-zq"),
-        "{screen}"
-    );
 }
 
 #[test]

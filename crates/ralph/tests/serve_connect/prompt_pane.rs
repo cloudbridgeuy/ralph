@@ -8,12 +8,12 @@ const ALT_ENTER: &str = "\x1b\r";
 const UP: &str = "\x1b[A";
 const NO_OUTPUT: &str = "no output pane";
 
-struct Follower {
-    stream: UnixStream,
+pub(super) struct Follower {
+    pub(super) stream: UnixStream,
 }
 
 impl Fixture {
-    fn spawn_prompt_pane(&self, args: &[&str]) -> (Reaped, Pty) {
+    pub(super) fn spawn_prompt_pane(&self, args: &[&str]) -> (Reaped, Pty) {
         let pty = Pty::open();
         let socket = self.socket.to_string_lossy().into_owned();
         let mut child = command(self.root(), &["chat", "--connect", &socket, "--prompt"]);
@@ -28,7 +28,7 @@ impl Fixture {
         (child, pty)
     }
 
-    fn turn_starts(&self, text: &str) {
+    pub(super) fn turn_starts(&self, text: &str) {
         self.wait_for(&format!("the turn {text:?}"), |f| {
             f.read("turns.log").contains(text).then_some(())
         });
@@ -47,7 +47,7 @@ impl Fixture {
         self.turn_ends();
     }
 
-    fn follow(&self, pair: &str) -> Follower {
+    pub(super) fn follow(&self, pair: &str) -> Follower {
         let stream = UnixStream::connect(&self.socket).expect("connect");
         stream.set_read_timeout(Some(DEADLINE)).expect("timeout");
         let mut replies = BufReader::new(stream.try_clone().expect("stream"));
@@ -70,7 +70,7 @@ impl Fixture {
         Follower { stream }
     }
 
-    fn last_status_line(&self, pty: &Pty) -> String {
+    pub(super) fn last_status_line(&self, pty: &Pty) -> String {
         let screen = self.screen(&pty.output);
         let from = screen.rfind("pair ").unwrap_or_default();
         screen[from..]

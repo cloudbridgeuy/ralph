@@ -3,7 +3,6 @@ use std::fmt;
 
 const MAX_ID_CHARS: usize = 32;
 const NO_OUTPUT_PANE: &str = "no output pane";
-const TURN_RUNNING: &str = "turn running";
 
 const MOODS: [&str; 32] = [
     "amber", "bold", "brisk", "calm", "clever", "cosy", "crisp", "eager", "fair", "gentle", "glad",
@@ -146,18 +145,44 @@ pub fn following_line(id: &PairId, thread: Option<&str>, followed: Followed) -> 
     }
 }
 
-pub fn status_segment(id: &PairId, facts: Option<&PairFacts>, turn: bool) -> String {
+pub fn status_segment(id: &PairId, facts: Option<&PairFacts>) -> String {
     let alone = facts.is_some_and(|facts| facts.id == *id && facts.outputs == 0);
-    let notes = [
-        alone.then_some(NO_OUTPUT_PANE),
-        turn.then_some(TURN_RUNNING),
-    ];
-    notes
-        .into_iter()
-        .flatten()
-        .fold(format!("pair {id}"), |line, note| {
-            format!("{line} · {note}")
-        })
+    match alone {
+        true => format!("pair {id} · {NO_OUTPUT_PANE}"),
+        false => format!("pair {id}"),
+    }
+}
+
+pub fn left_line(id: &PairId) -> String {
+    format!("prompt `{id}` left")
+}
+
+pub fn presence_line(id: &PairId, was: Option<bool>, present: bool) -> Option<String> {
+    match (was, present) {
+        (None, false) => Some(format!(
+            "waiting for prompt `{id}`. Start one with: ralph chat --connect <socket> --prompt --pair {id}"
+        )),
+        (Some(true), false) => Some(left_line(id)),
+        _ => None,
+    }
+}
+
+pub fn only_prompt(prompts: &[PairId]) -> Result<PairId, String> {
+    match prompts {
+        [only] => Ok(only.clone()),
+        [] => Err(
+            "no prompt pane is connected. Start one with --prompt, or pass --follow <id>."
+                .to_string(),
+        ),
+        several => Err(format!(
+            "several prompt panes are connected: {}. Pass --follow <id> to choose one.",
+            several
+                .iter()
+                .map(PairId::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -247,27 +272,16 @@ mod tests {
             outputs,
         };
         assert_eq!(
-            status_segment(&own, Some(&with(0)), false),
+            status_segment(&own, Some(&with(0))),
             "pair calm-otter · no output pane"
         );
-        assert_eq!(
-            status_segment(&own, Some(&with(1)), false),
-            "pair calm-otter"
-        );
-        assert_eq!(status_segment(&own, None, false), "pair calm-otter");
+        assert_eq!(status_segment(&own, Some(&with(1))), "pair calm-otter");
+        assert_eq!(status_segment(&own, None), "pair calm-otter");
         let stale = PairFacts {
             id: id("shy-wren"),
             outputs: 0,
         };
-        assert_eq!(status_segment(&own, Some(&stale), false), "pair calm-otter");
-        assert_eq!(
-            status_segment(&own, None, true),
-            "pair calm-otter · turn running"
-        );
-        assert_eq!(
-            status_segment(&own, Some(&with(0)), true),
-            "pair calm-otter · no output pane · turn running"
-        );
+        assert_eq!(status_segment(&own, Some(&stale)), "pair calm-otter");
     }
 
     #[test]
@@ -309,6 +323,34 @@ mod tests {
         assert_eq!(
             following_line(&own, None, Followed::Switched),
             "pair calm-otter switched to main"
+        );
+    }
+
+    #[test]
+    fn an_output_pane_waits_for_its_prompt_pane_and_says_when_it_leaves() {
+        let own = id("calm-otter");
+        let waiting = presence_line(&own, None, false).unwrap();
+        assert!(waiting.starts_with("waiting for prompt `calm-otter`"));
+        assert_eq!(
+            presence_line(&own, Some(true), false),
+            Some("prompt `calm-otter` left".to_string())
+        );
+        for (was, present) in [(None, true), (Some(true), true), (Some(false), false)] {
+            assert_eq!(presence_line(&own, was, present), None, "{was:?} {present}");
+        }
+        assert_eq!(presence_line(&own, Some(false), true), None);
+    }
+
+    #[test]
+    fn an_output_pane_alone_takes_the_only_prompt_pane_and_names_the_choices() {
+        assert_eq!(only_prompt(&[id("one")]), Ok(id("one")));
+        assert!(only_prompt(&[])
+            .unwrap_err()
+            .starts_with("no prompt pane is connected"));
+        let several = only_prompt(&[id("one"), id("two")]).unwrap_err();
+        assert!(
+            several.contains("one, two") && several.contains("--follow"),
+            "{several}"
         );
     }
 }

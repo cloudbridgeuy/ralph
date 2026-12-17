@@ -594,12 +594,14 @@ an output pane follows. One pair ID takes one prompt pane."
 
     #[arg(
         long,
-        requires_all = ["connect", "follow"],
+        requires = "connect",
         conflicts_with = "prompt",
-        help = "With --connect and --follow: show what a prompt pane does, and never read chat input",
-        long_help = "With --connect and --follow: an output pane. It shows the sent messages, the \
-replies, the turn results and the notices of the prompt pane that holds the pair ID, and it moves \
-with that pane to another thread. It never reads chat input: Ctrl-C or Ctrl-D only detaches it."
+        help = "With --connect: show what a prompt pane does, and never read chat input",
+        long_help = "With --connect: an output pane. It shows the sent messages, the replies, the \
+turn results and the notices of the prompt pane that holds the pair ID, and it moves with that \
+pane to another thread. Without --follow it takes the only connected prompt pane. It waits for a \
+prompt pane that is not there yet, says when the prompt pane leaves, and attaches again when it \
+returns. It never reads chat input: Ctrl-C or Ctrl-D only detaches it."
     )]
     pub output: bool,
 
