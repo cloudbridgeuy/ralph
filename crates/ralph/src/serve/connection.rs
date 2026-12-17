@@ -231,6 +231,9 @@ fn converse(
                 };
                 follow(host, *client, &mut wire, resume)?
             }
+            Action::Show(pair, screen, shows) => ServerMsg::Shown {
+                outputs: host.clients.show(&pair, &screen, shows),
+            },
             Action::Store(t) => on_session(host, t.as_ref(), &attached, |k| store(host, k)),
             Action::Standing => standing_reply(host, writer),
             Action::ThreadLive => thread_live_reply(host),

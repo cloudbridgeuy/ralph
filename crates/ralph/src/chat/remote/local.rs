@@ -1,5 +1,6 @@
 use super::idle::lock;
 use super::{Flow, Loss, Refused, RemoteSession};
+use crate::ansi::{DIM, RESET};
 use crate::chat::diff;
 use crate::chat::inbox::Display;
 use crate::chat::mute::Alerts;
@@ -13,6 +14,7 @@ use chrono::{Local, Utc};
 use ralph_core::changes::NO_CHANGES;
 use ralph_core::chat_help::{local_help, Topic};
 use ralph_core::chat_mute::{begin, MuteCommand, MuteOutcome, MUTE_USAGE};
+use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::{Route, WebCommand};
 use ralph_core::chat_view::{
     resolve_view_target, view_host, view_split_notice, ViewHost, ViewMode, ViewRequest, ViewUsage,
@@ -20,7 +22,7 @@ use ralph_core::chat_view::{
 use ralph_core::diff_command::{DiffArgs, DiffTarget, UNCLOSED_DIFF_QUOTE};
 use ralph_core::mermaid_file::DIAGRAMS_DIR;
 use ralph_core::program_status::Stdout;
-use ralph_server::chat::serve_proto::{ClientMsg, MuteOp, ServerMsg, SessionMeta};
+use ralph_server::chat::serve_proto::{ClientMsg, MuteOp, ServerMsg, SessionMeta, Shows};
 use std::error::Error;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -310,7 +312,14 @@ pub(super) fn run_rerender(
         ServerMsg::Reprint { reprint } => {
             let diagrams = client_diagrams_dir();
             paint(remote, Role::Reply, Some(diagrams.as_path()), |display| {
-                rerender::print_reprint(&reprint, display, &remote.shown.resize);
+                let shown = format!(
+                    "{DIM}{}{RESET}\n{}",
+                    reprint.header,
+                    view::render(display, &reprint.markdown)
+                );
+                if !remote.relayed(&shown, Shows::Result) {
+                    rerender::print_reprint(&reprint, display, &remote.shown.resize);
+                }
             });
         }
         ServerMsg::Error { message } => println!("{message}"),
@@ -349,11 +358,11 @@ fn run_diff(remote: &RemoteSession, target: DiffTarget) -> Result<Flow, Box<dyn 
     match reply {
         ServerMsg::DiffDone { note, empty } => {
             if let Some(note) = note {
-                println!("{note}");
+                remote.say(Lands::Output, &note);
             }
             if empty {
-                println!("{NO_CHANGES}");
-            } else {
+                remote.say(Lands::Output, NO_CHANGES);
+            } else if !remote.relayed(&text, Shows::Result) {
                 diff::page_bytes(
                     &remote.config.changes,
                     text.as_bytes(),
@@ -415,7 +424,10 @@ fn run_view(
                     .and_then(|cached| view::open(&view_host, &cached))
                 {
                     Ok(place) => {
-                        println!("opened {} in {place}", shown.as_str());
+                        remote.say(
+                            Lands::Output,
+                            &format!("opened {} in {place}", shown.as_str()),
+                        );
                         return Ok(Flow::Continue);
                     }
                     Err(error) => println!("{}", view_split_notice(&error)),
@@ -423,7 +435,7 @@ fn run_view(
             }
             let diagrams = client_diagrams_dir();
             paint(remote, Role::Agent, Some(diagrams.as_path()), |display| {
-                print!("{}", view::render(display, &text));
+                remote.show(&view::render(display, &text));
             });
         }
         ServerMsg::Error { message } => println!("{message}"),
@@ -436,7 +448,7 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
     match route {
         Route::Help(topic) => {
             let meta = lock(&remote.stream).meta.clone();
-            print!("{}", help_text(topic.as_ref(), meta.as_ref()));
+            remote.show(&help_text(topic.as_ref(), meta.as_ref()));
             Ok(Flow::Continue)
         }
         Route::Rerender(n) => run_rerender(remote, n),

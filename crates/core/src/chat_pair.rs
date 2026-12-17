@@ -185,6 +185,31 @@ pub fn only_prompt(prompts: &[PairId]) -> Result<PairId, String> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuestionKind {
+    YesNo,
+    YesNoAlways,
+}
+
+pub fn pending_hint(kind: QuestionKind) -> &'static str {
+    match kind {
+        QuestionKind::YesNo => "answer pending: y/n (? shows the question)",
+        QuestionKind::YesNoAlways => "answer pending: y/n/a (? shows the question)",
+    }
+}
+
+pub fn asks_again(typed: &str) -> bool {
+    typed.trim() == "?"
+}
+
+pub fn answer_line(answer: Option<&str>) -> String {
+    match answer.map(str::trim) {
+        Some("") => "answered with an empty line".to_string(),
+        Some(given) => format!("answered: {given}"),
+        None => "not answered".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +377,23 @@ mod tests {
             several.contains("one, two") && several.contains("--follow"),
             "{several}"
         );
+    }
+
+    #[test]
+    fn a_question_has_a_one_line_hint_and_an_answer_has_a_line() {
+        assert_eq!(
+            pending_hint(QuestionKind::YesNo),
+            "answer pending: y/n (? shows the question)"
+        );
+        assert_eq!(
+            pending_hint(QuestionKind::YesNoAlways),
+            "answer pending: y/n/a (? shows the question)"
+        );
+        assert!(asks_again("?"));
+        assert!(asks_again(" ?\n"));
+        assert!(!asks_again("n"));
+        assert_eq!(answer_line(Some("n\n")), "answered: n");
+        assert_eq!(answer_line(Some(" ")), "answered with an empty line");
+        assert_eq!(answer_line(None), "not answered");
     }
 }

@@ -79,6 +79,7 @@ fn marked(mark: Option<FollowMark>, msg: &ServerMsg) -> Option<FollowMark> {
         | ServerMsg::Heartbeat { .. }
         | ServerMsg::Pong { .. }
         | ServerMsg::Pairs { .. }
+        | ServerMsg::Screen(_)
         | ServerMsg::Status { .. } => mark,
         ServerMsg::TurnDone | ServerMsg::Error { .. } => {
             mark.map(|mark| FollowMark { done: true, ..mark })
@@ -233,7 +234,7 @@ pub(in crate::chat) fn run(
 mod tests {
     use super::*;
     use ralph_core::chat_thread::{ThreadId, ThreadLabel};
-    use ralph_server::chat::serve_proto::{AskKind, PushEvent};
+    use ralph_server::chat::serve_proto::{AskKind, PushEvent, WireScreen};
 
     fn seen(msg: ServerMsg) -> Shown {
         let id = PairId::parse("calm-otter").unwrap();
@@ -286,6 +287,24 @@ mod tests {
             turn: None,
         };
         assert_eq!(seen(watching), Shown::Sent("hi[2J".into()));
+    }
+
+    #[test]
+    fn a_screen_shown_by_the_prompt_pane_is_printed_and_not_counted_as_a_turn_frame() {
+        let screen = WireScreen {
+            text: "No live workers.".into(),
+            styled: "No live workers.".into(),
+        };
+        assert_eq!(
+            seen(ServerMsg::Screen(screen.clone())),
+            Shown::Line("No live workers.".into())
+        );
+        let mark = Some(FollowMark {
+            turn: 3,
+            frames: 2,
+            done: false,
+        });
+        assert_eq!(marked(mark, &ServerMsg::Screen(screen)), mark);
     }
 
     #[test]
