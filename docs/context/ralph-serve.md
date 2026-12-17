@@ -4,13 +4,23 @@ Spec: [docs/contributing/ralph-serve.md](../contributing/ralph-serve.md).
 
 A connected `/web` runs in the client on the host where the store lives. It requests the attached path with `Store`, validates its root and keeps the view across same-root switches and reconnects; from a remote host where the store directory is absent, `/web` prints a refusal explaining that `/web` must run on the host running `ralph serve`. The token never enters socket frames.
 
-## Socket
+## Listeners
+
+### Unix socket
+
 
 - Path: `<home>/.ralph/run/serve-<key12>/serve.sock` (`<home>` from `getpwuid_r(geteuid())`, no environment variables), where `<key12>` is the first 12 hex characters of the SHA-256 of the canonical store path (`StoreKey`).
 - The directory is 0700 and the socket is 0600. The runtime root is checked by `ensure_store_root()`.
 - `serve` holds the `CHAT` flock before it binds, so a socket file left at the path is stale and is removed.
 - A peer whose uid is not the uid of `serve` is dropped before any frame is read.
 - The socket directory is removed when `serve` stops.
+
+### TCP with a token
+
+- `--tailscale` (port 7419 on the address from `discover()`) or `--listen ADDR:PORT` adds a `TcpGate` (`crates/ralph/src/serve/gate.rs`) beside the socket. `check_listen` (`crates/core/src/serve_access.rs`) takes only loopback and 100.64.0.0/10 addresses.
+- The first line on a TCP connection must be `auth_line`: `ralph-auth <64hex>\n`, at most 96 bytes, within 5 s. `judge` compares the token in constant time. A refusal gets one v18 `error` frame `ralph serve: token refused` with id 0, then the connection closes. An admitted peer signs as the uid of `serve`. Over 8 handshakes in flight, new connections are dropped.
+- The token file is `serve_token_path`: `<home>/.ralph/run/serve-<key12>.token`, mode 0600. `serve` reads it on every handshake, so `--rotate-token` takes effect at once and admitted connections stay open. A missing, empty or partial file gets a fresh token; a valid one is replaced only by `--rotate-token`. Writes go to a temp file in the same directory, fsynced, then renamed.
+- The client (`ConnectTarget`, `ServeStream::dial`) connects with a 5 s timeout, sends the auth line, then `hello`. Messages mask the token with `…`. Program resume is published only for a socket, so the token never lands in a resume command.
 
 ## Turns
 
@@ -54,7 +64,7 @@ The client turns a `/send-it` line into one `send_it` frame. The server runs it 
 | off | plan deleted | run: flag, cancel, Off stop, then delete; busy with no run: refused |
 
 - Another session's busy state never blocks `go`.
-- Over `--connect`, any process that runs as your uid can connect and approve a plan with `go`. This is intended.
+- Over `--connect`, any process that runs as your uid, or holds the token of a TCP listener, can connect and approve a plan with `go`. This is intended.
 - The server keeps `shown` per connection as the session key and plan hash. `go` is accepted only for the plan this connection was shown by a proposal, `status` or `edit`. After a reconnect `shown` is lost: `go` is refused until `status`. The run state is unchanged.
 - The frame carries no `shown` and no `typed_at_prompt`. The server sets the latter to true. The peer uid of the connection signs the approval.
 - `edit` sends an `ask` of kind `edit` with the plan name and text. The client edits a private local temp file and returns the edited text, so `/send-it edit` works across hosts.
@@ -88,4 +98,6 @@ A reopen or a named op on the thread withdraws the offer; the mark stays, so the
 - `NOTICE_SINK` is process-wide. All sessions share it.
 - A write to a client that fails, or a frame that the client does not take within 2 s, closes the sending side of that connection for good. The client reads what was buffered, then end of file; `serve` still reads what it sends, such as the answer to an open `ask`. Accepted: `serve` waits about 2 s once for each stuck client, whatever the frame size, and a reader that takes a few bytes at a time can hold writes for longer.
 - Worker ownership is per open session. Each open gets the instance `pid@start#n` for its store, and the owner records of its workers carry it. When a thread or main closes and opens again in the same process, the new session reclaims the owner records the closed session left: it stops their agent groups and drops their queued prompts. Records of other processes follow the pid rules as before.
+- A token is not tied to a client: anyone with the URL is admitted until `--rotate-token`.
+- The token is in the client argv; there is no `--token-file` yet.
 - There is no live end-to-end test. Unit tests cover the supervisor, the frames and the routing.

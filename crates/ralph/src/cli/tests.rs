@@ -96,6 +96,7 @@ fn test_cli_chat_connect_is_visible_and_documented() {
     assert!(!connect.is_hide_set());
     let help = chat_cmd.render_long_help().to_string();
     assert!(help.contains("--connect <SOCK|URL>"), "{help}");
+    assert!(help.contains("ralph://HOST:PORT/?token="), "{help}");
 }
 
 #[test]
