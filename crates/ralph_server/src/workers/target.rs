@@ -1,8 +1,8 @@
-use super::{git_value, repo_root, run, Workers};
+use super::{git_value, repo_root, run};
 use crate::tool_path::tool_command;
 use ralph_core::worker::{
-    decode_spawn_record, parse_worktree_entries, resolve_target, spawn_record_path, SpawnRecord,
-    SpawnTarget, TargetFacts, TargetRequest, WorktreeEntry,
+    parse_worktree_entries, resolve_target, spawn_record_path, SpawnRecord, SpawnTarget,
+    TargetFacts, TargetRequest, WorktreeEntry,
 };
 use std::fs;
 use std::io;
@@ -82,22 +82,25 @@ fn real_absolute(path: Option<&str>) -> Option<String> {
         .map(|real| real.to_string_lossy().into_owned())
 }
 
-impl Workers {
-    pub(crate) fn spawn_record(&self, id: &str) -> Option<SpawnRecord> {
-        fs::read_to_string(spawn_record_path(&self.store_dir, id))
-            .ok()
-            .and_then(|raw| decode_spawn_record(&raw))
+pub(crate) fn read_spawn(store: &Path, id: &str) -> io::Result<Option<SpawnRecord>> {
+    let key = ralph_core::worker::WorkerId::parse(id).map_err(io::Error::other)?;
+    match fs::read_to_string(spawn_record_path(store, key.as_str())) {
+        Ok(raw) => serde_json::from_str(&raw)
+            .map(Some)
+            .map_err(io::Error::other),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
-pub(crate) fn locate_repo(record: Option<&SpawnRecord>) -> io::Result<PathBuf> {
+pub(crate) fn locate_repo(record: &SpawnRecord) -> io::Result<PathBuf> {
     use ralph_core::worker::SpawnPlacement::*;
-    match record.map(|record| &record.placement) {
-        Some(Repo { repo } | Lane { repo, .. }) => Ok(repo.clone()),
-        Some(InPlace { .. }) => Err(io::Error::other(
+    match &record.placement {
+        Repo { repo } | Lane { repo, .. } => Ok(repo.clone()),
+        InPlace { .. } => Err(io::Error::other(
             "an in-place worker has no managed repository",
         )),
-        Some(Cwd | CwdLane { .. }) | None => repo_root(),
+        Cwd | CwdLane { .. } => repo_root(),
     }
 }
 
@@ -253,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn close_keeps_lane_worktree_and_branch_for_cwd_repo_lane_spawn() {
+    fn a_dirty_lane_survives_close() {
         let dir = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(dir.path()).unwrap();
         let repo = root.join("repo");
@@ -295,5 +298,83 @@ mod tests {
         assert!(dirty.exists());
         assert!(branch_exists(&repo, "worker/GUZ-1891").unwrap());
         assert!(!record_path.exists());
+    }
+
+    fn shared_record(store: &Path) -> PathBuf {
+        let path = spawn_record_path(store, "shared");
+        let record = SpawnRecord {
+            placement: ralph_core::worker::SpawnPlacement::InPlace { dir: store.into() },
+            ..SpawnRecord::new(None, None, HarnessId::Codex, 42)
+        };
+        crate::cursor_owner::write_file(&path, &encode_spawn_record(&record).unwrap()).unwrap();
+        path
+    }
+
+    #[test]
+    fn missing_records_allow_only_owned_stop_even_on_abandon() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = ralph_core::worker::sent_path(dir.path(), "shared");
+        crate::cursor_owner::write_file(&marker, "keep").unwrap();
+        let workers = workers_in(dir.path());
+        for abandon in [false, true] {
+            assert!(matches!(
+                workers.close("shared", abandon).unwrap(),
+                crate::workers::CloseOutcome::StoppedOnly(_)
+            ));
+            assert!(marker.exists());
+        }
+    }
+
+    #[test]
+    fn another_chat_cannot_stop_the_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = ralph_core::worker::HandoffFiles::codex(dir.path(), "shared");
+        crate::cursor_owner::write_file(
+            &files.owner,
+            r#"{"chat_pid":1,"chat_start":"x","group":1,"group_start":"x"}"#,
+        )
+        .unwrap();
+        assert!(workers_in(dir.path()).close("shared", true).is_err());
+        assert!(!files.close.exists());
+        assert!(files.owner.exists());
+    }
+
+    #[test]
+    fn failed_stop_keeps_the_record_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = shared_record(dir.path());
+        let files = ralph_core::worker::HandoffFiles::codex(dir.path(), "shared");
+        crate::cursor_owner::claim_owner(&files.owner).unwrap();
+        fs::create_dir_all(&files.close).unwrap();
+        let workers = workers_in(dir.path());
+        assert!(workers.close("shared", true).is_err());
+        assert!(path.exists());
+        fs::remove_file(files.owner).unwrap();
+        workers.close("shared", true).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_second_close_cannot_prune_a_same_id_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        init_repo(&repo);
+        git(&repo, &["branch", "worker/shared"]);
+        shared_record(&repo);
+        let workers = workers_in(&repo);
+        workers.close("shared", true).unwrap();
+        assert!(matches!(
+            workers.close("shared", true).unwrap(),
+            crate::workers::CloseOutcome::StoppedOnly(_)
+        ));
+        assert!(branch_exists(&repo, "worker/shared").unwrap());
+    }
+
+    #[test]
+    fn a_bad_record_is_not_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = shared_record(dir.path());
+        fs::write(path, "bad").unwrap();
+        assert!(workers_in(dir.path()).close("shared", false).is_err());
     }
 }

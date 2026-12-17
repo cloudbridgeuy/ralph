@@ -323,13 +323,18 @@ fn run_command(shared: &Shared, request: &SocketRequest) -> Result<String, Strin
                     }
                 })
         }
-        Command::Close { id, abandon } => workers.close(id, *abandon).inspect(|_| {
+        Command::Close { id, abandon } => workers.close(id, *abandon).map(|outcome| {
+            let text = match outcome {
+                crate::workers::CloseOutcome::Closed(text) => text,
+                crate::workers::CloseOutcome::StoppedOnly(text) => return text,
+            };
             if *abandon {
                 let dropped = WorkerId::parse(id)
                     .map_err(io::Error::other)
                     .and_then(|worker| scheduled_reports.drop_worker(inbox, &worker));
                 warn_if_err(dropped, format!("dropping reports of {id}"));
             }
+            text
         }),
         Command::Watch(request) => {
             watch_requests::queue(store.dir(), request).map(|()| queued_message(&request.id))

@@ -45,8 +45,9 @@ pub use listing::store_owners;
 pub use reply::answer_permission;
 mod spawn;
 mod target;
+pub use close::CloseOutcome;
 pub use spawn::SpawnArgs;
-pub(crate) use target::{locate_repo, resolve_spawn_target};
+pub(crate) use target::{locate_repo, read_spawn, resolve_spawn_target};
 mod wt_remove;
 use wt_remove::remove_worktree;
 
@@ -246,15 +247,26 @@ impl Workers {
     }
 
     pub fn stop_harness(&self, id: &str) -> io::Result<String> {
-        let Some(step) = self.headless_files(id).map(|(kind, _)| stop_step(kind)) else {
+        self.stop_owned(id, read_spawn(&self.store_dir, id)?)
+    }
+
+    fn stop_owned(
+        &self,
+        id: &str,
+        record: Option<ralph_core::worker::SpawnRecord>,
+    ) -> io::Result<String> {
+        let Some(kind) = self.owned_kind(id)? else {
             return Ok(format!("Worker {id} is not running."));
         };
-        let repo = locate_repo(self.spawn_record(id).as_ref())?;
-        self.close_step(&step, &repo, &repo, id)?;
-        Ok(format!(
-            "Stopped worker {id}: kept its worktree and branch {}.",
-            branch_name(id)
-        ))
+        self.local_step(&stop_step(kind), id)?;
+        let kept = match record.map(|r| r.placement) {
+            Some(ralph_core::worker::SpawnPlacement::InPlace { dir }) => {
+                format!("kept {}", dir.display())
+            }
+            Some(_) => format!("kept its worktree and branch {}", branch_name(id)),
+            None => "no spawn record, stopped only".into(),
+        };
+        Ok(format!("Stopped worker {id}: {kept}."))
     }
 
     fn close_step(
@@ -269,6 +281,24 @@ impl Workers {
             git.arg("-C").arg(repo);
             git
         };
+        match step {
+            CloseStep::RemoveWorktree { force, abandon } => {
+                return remove_worktree(repo, worktree, *force, *abandon);
+            }
+            CloseStep::DeleteBranch => {
+                if branch_exists(repo, &branch_name(id))? {
+                    run(git().args(["branch", "-D", &branch_name(id)]))?;
+                }
+            }
+            CloseStep::PruneWorktrees => {
+                run(git().args(["worktree", "prune"]))?;
+            }
+            other => self.local_step(other, id)?,
+        }
+        Ok(None)
+    }
+
+    fn local_step(&self, step: &CloseStep, id: &str) -> io::Result<()> {
         match step {
             CloseStep::RemoveOpencodeSession => {
                 self.terminate_opencode(id)?;
@@ -295,17 +325,6 @@ impl Workers {
                     self.terminate_headless(&files, "claude")?;
                 }
             }
-            CloseStep::RemoveWorktree { force, abandon } => {
-                return remove_worktree(repo, worktree, *force, *abandon);
-            }
-            CloseStep::DeleteBranch => {
-                if branch_exists(repo, &branch_name(id))? {
-                    run(git().args(["branch", "-D", &branch_name(id)]))?;
-                }
-            }
-            CloseStep::PruneWorktrees => {
-                run(git().args(["worktree", "prune"]))?;
-            }
             CloseStep::ClearMarkers => {
                 for path in close_clear_paths(&self.store_dir, id) {
                     clear_marker(&path)?;
@@ -317,8 +336,9 @@ impl Workers {
                     );
                 }
             }
+            _ => return Err(io::Error::other("unexpected Git step")),
         }
-        Ok(None)
+        Ok(())
     }
 
     pub fn awaits_permission(&self, id: &str) -> bool {
@@ -769,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_reports_a_running_turn_as_busy() {
+    fn reply_uses_only_the_id() {
         let dir = tempfile::tempdir().unwrap();
         let workers = workers_in(dir.path());
         write_file(&HandoffFiles::opencode(dir.path(), "A").owner, "").unwrap();

@@ -124,6 +124,13 @@ pub fn stop_step(kind: HarnessId) -> CloseStep {
     }
 }
 
+pub fn in_place_close(kind: Option<HarnessId>) -> Vec<CloseStep> {
+    kind.map(stop_step)
+        .into_iter()
+        .chain([CloseStep::ClearMarkers])
+        .collect()
+}
+
 pub fn close_plan(state: &CloseState, abandon: bool) -> Result<Vec<CloseStep>, String> {
     let id = &state.id;
     let nothing_left =
@@ -636,5 +643,16 @@ mod tests {
                 force: false,
                 abandon: false
             }));
+    }
+
+    #[test]
+    fn abandon_never_adds_git_steps_in_place() {
+        for kind in HarnessId::ALL {
+            assert_eq!(
+                in_place_close(Some(kind)),
+                [stop_step(kind), CloseStep::ClearMarkers]
+            );
+        }
+        assert_eq!(in_place_close(None), [CloseStep::ClearMarkers]);
     }
 }
