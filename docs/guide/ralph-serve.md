@@ -133,7 +133,7 @@ ralph chat --connect "$SOCK" --prompt --pair calm-otter
 - If the prompt pane reconnects while a question waits, serve drops the question. The output panes do not show it again; type `?` in the prompt pane to see it.
 - `/diff` in the output pane is plain text, with no pager.
 
-Flag summary: [CLI Reference: split pane flags](../cli-reference.md#split-pane-flags). Protocol detail: [ralph serve internals](../context/ralph-serve.md).
+Flag summary: [CLI Reference: split pane flags](../cli-reference.md#split-pane-flags).
 
 ## Running at login
 
