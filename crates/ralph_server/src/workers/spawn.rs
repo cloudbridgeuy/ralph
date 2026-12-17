@@ -37,6 +37,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod placement;
+
 const FETCH_POLL: Duration = Duration::from_millis(100);
 
 impl Workers {
@@ -67,7 +69,6 @@ impl Workers {
             scheduled_support(harness).map_err(io::Error::other)?;
         }
         let target = resolve_spawn_target(&request)?;
-        let repo = target.repo().to_path_buf();
         let worker = WorkerId::parse(id).map_err(io::Error::other)?;
         owner_record_step(&self.store_dir, &worker)?;
         self.refuse_busy_headless(id, false)?;
@@ -86,40 +87,6 @@ impl Workers {
             None
         };
         self.preflight(id, harness)?;
-        let (worktree, worktree_dir) = match target.lane() {
-            Some((lane, _)) => (
-                lane.to_path_buf(),
-                WorktreeDir {
-                    path: repo.clone(),
-                    warning: None,
-                },
-            ),
-            None => locate_worktree(&repo, id, self.worktree_dir.as_deref(), config.as_ref())?,
-        };
-        exclude(&repo, &exclude_lines(harness, &repo, &worktree_dir.path))?;
-        let branch = target
-            .lane()
-            .and_then(|(_, branch)| branch)
-            .map_or_else(|| branch_name(id), str::to_string);
-        let created_worktree = !worktree.join(".git").exists();
-        let created_branch = target.lane().is_none() && !branch_exists(&repo, &branch)?;
-        let (via, base_warning) = ensure_worktree(&repo, &worktree, &branch, scheduled, &config)?;
-        let branch_ref = format!("refs/heads/{branch}");
-        let tip = git_value(&repo, &["rev-parse", "--verify", "--quiet", &branch_ref])
-            .ok()
-            .flatten();
-        let merge_base = if created_branch {
-            None
-        } else {
-            resolve_base_branch(&repo, &config).ok().and_then(|base| {
-                git_value(&repo, &["merge-base", &base.branch, &branch_ref])
-                    .ok()
-                    .flatten()
-            })
-        };
-        let created_at = spawn_base_sha(created_branch, tip.as_deref(), merge_base.as_deref());
-        let site = snapshots_enabled(config.as_ref().ok().map(|config| config.changes.enabled))
-            .then(|| self.site(id, &worktree));
         let (model, model_warning) = match harness {
             HarnessId::Agy => (agy_model, None),
             HarnessId::Opencode => {
@@ -167,37 +134,27 @@ impl Workers {
                 .map(|config| &config.tickets)
                 .unwrap_or(&TicketKeys::default()),
         );
-        let base_warning =
-            format_base_warning(worktree_dir.warning.as_deref(), base_warning.as_ref());
-        let warnings = [
-            worktree_dir.warning.as_deref(),
-            base_warning.as_deref(),
-            model_warning.as_deref(),
-            version_warning.as_deref(),
-        ];
+        let prepared = self.prepare(
+            args,
+            &target,
+            &config,
+            [model_warning.as_deref(), version_warning.as_deref()],
+        )?;
         let launch = Launch {
             id,
             task,
             harness,
             model: model.as_deref(),
-            worktree: &worktree,
+            worktree: &prepared.worktree,
             scheduled,
-            site: site.as_ref(),
+            site: prepared.site.as_ref(),
             ticket,
-            base_sha: created_at.clone(),
+            base_sha: prepared.base_sha,
             phase,
-            started: started_text(id, &worktree, &branch, &via, &warnings),
+            started: prepared.started,
             target: &target,
         };
-        if let Some(changes) = site.as_ref().and_then(WorkerChanges::open) {
-            changes.prepare_fresh();
-            changes.snapshot_turn_or_warn();
-        }
-        let launched = if scheduled {
-            guard::apply(&repo, &worktree).and_then(|()| self.launch(&launch))
-        } else {
-            self.launch(&launch)
-        };
+        let launched = prepared.git.launch(self, &launch);
         if launched.is_ok() {
             outcome_log::record(&self.store_dir, id, |key| {
                 spawn_event(&SpawnFacts {
@@ -214,10 +171,6 @@ impl Workers {
         }
         launched.map_err(|error| {
             warn_if_err(
-                self.clear_changes(id, &worktree),
-                "Failed to clear worker snapshots",
-            );
-            warn_if_err(
                 clear_marker(&spawn_record_path(&self.store_dir, id)),
                 "Failed to clear worker spawn record",
             );
@@ -225,16 +178,7 @@ impl Workers {
                 clear_marker(&worker_config_path(&self.store_dir, id)),
                 "Failed to clear worker MCP config",
             );
-            let footprint = SpawnFootprint {
-                created_worktree,
-                created_branch,
-                harness_running: self.harness_running(&launch),
-                commits_past_base: created_at
-                    .as_deref()
-                    .and_then(|start| commits_past(&repo, start, &branch)),
-            };
-            let failures = roll_back(&repo, &launch, &rollback_plan(&footprint));
-            io::Error::other(rollback_report(&error.to_string(), &failures))
+            prepared.git.rollback(self, &launch, error)
         })
     }
 
@@ -511,45 +455,6 @@ fn require_on_path(program: &str) -> io::Result<()> {
     } else {
         Err(io::Error::other(format!("{program} not found on PATH")))
     }
-}
-
-fn commits_past(repo: &Path, start: &str, branch: &str) -> Option<u64> {
-    git_value(
-        repo,
-        &["rev-list", "--count", &format!("{start}..{branch}")],
-    )
-    .ok()
-    .flatten()
-    .and_then(|count| count.parse().ok())
-}
-
-fn roll_back(repo: &Path, launch: &Launch, plan: &Rollback) -> Vec<String> {
-    let mut failures = Vec::new();
-    if plan.remove_worktree {
-        let removed = run(tool_command("git")
-            .arg("-C")
-            .arg(repo)
-            .args(["worktree", "remove"])
-            .arg(launch.worktree));
-        if let Err(e) = removed {
-            failures.push(format!(
-                "could not remove {}: {e}",
-                launch.worktree.display()
-            ));
-            return failures;
-        }
-    }
-    if plan.delete_branch {
-        let branch = branch_name(launch.id);
-        if let Err(e) = run(tool_command("git")
-            .arg("-C")
-            .arg(repo)
-            .args(["branch", "-D", &branch]))
-        {
-            failures.push(format!("could not delete branch {branch}: {e}"));
-        }
-    }
-    failures
 }
 
 fn started_text(
@@ -829,5 +734,42 @@ mod tests {
             ),
             "Worker A started in /p/r/.worktrees/feat on branch feat. Reused its existing worktree."
         );
+    }
+
+    #[test]
+    fn preparing_a_lane_never_claims_its_checkout_for_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        assert!(Command::new("git")
+            .args(["init", "--quiet", "-b", "feat"])
+            .arg(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let target = SpawnTarget::Lane {
+            repo: repo.clone(),
+            worktree: repo.clone(),
+            branch: Some("feat".into()),
+        };
+        let args = SpawnArgs {
+            id: "A",
+            task: "read",
+            harness: HarnessId::Claude,
+            model: None,
+            ticket: None,
+            scheduled: false,
+            phase: None,
+            target: TargetRequest::Lane {
+                repo: None,
+                lane: "feat",
+            },
+        };
+        let prepared = workers_in(dir.path())
+            .prepare(&args, &target, &Ok(AppConfig::default()), [None, None])
+            .unwrap();
+        assert_eq!(prepared.worktree, repo);
+        assert!(prepared.started.contains("on branch feat."));
+        assert!(!prepared.git.created_worktree);
+        assert!(!prepared.git.created_branch);
     }
 }
