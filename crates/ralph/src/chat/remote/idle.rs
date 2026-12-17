@@ -286,10 +286,10 @@ pub(super) fn lock(wire: &Mutex<Wire>) -> MutexGuard<'_, Wire> {
     wire.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(super) fn listen(wire: &Mutex<Wire>, socket: &ConnectTarget, alert: &Alerts) {
+pub(super) fn listen(wire: &Mutex<Wire>, target: &ConnectTarget, alert: &Alerts) {
     let steps = {
         let (mut wire, now) = (lock(wire), Instant::now());
-        let steps = tick(&mut wire, socket, now);
+        let steps = tick(&mut wire, target, now);
         wire.poll_bar(now);
         steps
     };

@@ -449,8 +449,8 @@ fn after_reconnect(loss: Loss, reattach: Reattach) -> AfterReconnect {
     }
 }
 
-fn greet(socket: &ConnectTarget, stop: impl Fn() -> bool) -> Result<Option<Wire>, Box<dyn Error>> {
-    let mut stream = ServeStream::dial(socket)?;
+fn greet(target: &ConnectTarget, stop: impl Fn() -> bool) -> Result<Option<Wire>, Box<dyn Error>> {
+    let mut stream = ServeStream::dial(target)?;
     stream.set_read_timeout(Some(POLL))?;
     stream.write_all(encode_frame(1, &ClientMsg::Hello { proto: VERSION }).as_bytes())?;
     let mut wire = Wire::new(stream);
@@ -504,7 +504,7 @@ fn error_kind(error: &(dyn Error + 'static)) -> Option<io::ErrorKind> {
 }
 
 fn dial<T>(
-    socket: &ConnectTarget,
+    target: &ConnectTarget,
     mut attempt: impl FnMut(&dyn Fn() -> bool) -> Result<Option<T>, Box<dyn Error>>,
 ) -> Result<Dialed<T>, Box<dyn Error>> {
     let cancel = CancelToken::default();
@@ -523,7 +523,7 @@ fn dial<T>(
         };
         if failures == 0 {
             notice(format!(
-                "waiting for ralph serve at {socket}. Ctrl-C quits."
+                "waiting for ralph serve at {target}. Ctrl-C quits."
             ));
         }
         failures = failures.saturating_add(1);
@@ -537,7 +537,7 @@ fn dial<T>(
 }
 
 struct RemoteSession {
-    socket: ConnectTarget,
+    target: ConnectTarget,
     stream: Arc<Mutex<Wire>>,
     next_id: Cell<u64>,
     lost: Cell<Option<deliver::Lost>>,
@@ -574,14 +574,14 @@ fn show(alerts: &Alerts, push: Push) {
 
 impl RemoteSession {
     fn greeted(
-        socket: &ConnectTarget,
+        target: &ConnectTarget,
         wire: Wire,
         sink: Box<dyn TurnSink>,
         alert: AlertConfig,
         editor: Vec<String>,
     ) -> Self {
         Self {
-            socket: socket.clone(),
+            target: target.clone(),
             stream: Arc::new(Mutex::new(wire)),
             next_id: Cell::new(watch::first_id()),
             lost: Cell::default(),
@@ -761,7 +761,7 @@ impl RemoteSession {
 
     fn cancel_remote(&self) -> io::Result<()> {
         let thread = self.attached.borrow().clone();
-        Self::side(&self.socket, &ClientMsg::Cancel { thread }).map(|_| ())
+        Self::side(&self.target, &ClientMsg::Cancel { thread }).map(|_| ())
     }
 }
 
@@ -870,7 +870,7 @@ fn arrive(remote: &RemoteSession, recap: bool) -> Result<Flow, Box<dyn Error>> {
 }
 
 pub(super) fn run(
-    socket: &ConnectTarget,
+    target: &ConnectTarget,
     config: AppConfig,
     alert: AlertConfig,
     editor: Vec<String>,
@@ -881,14 +881,14 @@ pub(super) fn run(
     let gate = Arc::new(OutputGate::new());
     let (sink, shown) = match setup.pair {
         Some(_) => display::open_prompt_pane(&config.chat),
-        None => display::open(&gate, setup.thinking, &config.chat, socket.clone())?,
+        None => display::open(&gate, setup.thinking, &config.chat, target.clone())?,
     };
-    let wire = match dial(socket, |stop| greet(socket, stop))? {
+    let wire = match dial(target, |stop| greet(target, stop))? {
         Dialed::Up(wire) => wire,
         Dialed::UserQuit => return Ok(Departure::UserQuit),
         Dialed::Terminated => return Ok(Departure::Restart),
     };
-    let mut remote = RemoteSession::greeted(socket, wire, sink, alert, editor);
+    let mut remote = RemoteSession::greeted(target, wire, sink, alert, editor);
     remote.config = config;
     remote.shown = shown;
     remote.pair = setup.pair.clone();

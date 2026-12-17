@@ -66,7 +66,7 @@ pub(super) struct PromptEditor<'a> {
 
 pub(super) fn remote_completer(
     wire: Arc<Mutex<Wire>>,
-    socket: ConnectTarget,
+    target: ConnectTarget,
     thread: Option<ThreadRef>,
 ) -> ChatCompleter {
     ChatCompleter {
@@ -78,7 +78,7 @@ pub(super) fn remote_completer(
                 .unwrap_or_default()
         }),
         threads: Box::new(move || {
-            let rows = match RemoteSession::side(&socket, &ClientMsg::Threads) {
+            let rows = match RemoteSession::side(&target, &ClientMsg::Threads) {
                 Ok(ServerMsg::Threads { rows }) => rows,
                 _ => Vec::new(),
             };
@@ -103,7 +103,7 @@ fn load_remote_history(
     };
     match reply {
         ServerMsg::History { lines } => Ok(RemoteHistory::for_socket(
-            remote.socket.clone(),
+            remote.target.clone(),
             thread,
             lines,
         )),
@@ -146,11 +146,11 @@ pub(super) fn recap_to(
 }
 
 pub(super) fn upload_image_bytes(
-    socket: &ConnectTarget,
+    target: &ConnectTarget,
     thread: Option<ThreadRef>,
     bytes: &[u8],
 ) -> Result<RemotePath, String> {
-    let mut wire = greet(socket, signal::is_terminated)
+    let mut wire = greet(target, signal::is_terminated)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "upload cancelled".to_string())?;
     let mut next_id = 2u64;
@@ -187,11 +187,11 @@ pub(super) fn upload_image_bytes(
 
 fn paste_remote_image(
     line: &mut Reedline,
-    socket: &ConnectTarget,
+    target: &ConnectTarget,
     thread: Option<ThreadRef>,
 ) -> Option<String> {
     match read_image_bytes() {
-        Ok(Some(bytes)) => match upload_image_bytes(socket, thread, &bytes) {
+        Ok(Some(bytes)) => match upload_image_bytes(target, thread, &bytes) {
             Ok(path) => {
                 let number = next_number(line.current_buffer_contents());
                 let text = placeholder(number, path.as_str());
@@ -222,12 +222,12 @@ impl<'a> PromptEditor<'a> {
         let printer = ExternalPrinter::new(PROMPT_ROWS);
         let above = printer.sender();
         let wire = Arc::clone(&remote.stream);
-        let (socket, alert) = (remote.socket.clone(), remote.alert.clone());
+        let (target, alert) = (remote.target.clone(), remote.alert.clone());
         let mut line = build_editor(
             FileBackedHistory::default(),
             connect_edit_mode(mode),
             highlighter,
-            remote_completer(Arc::clone(&remote.stream), remote.socket.clone(), None),
+            remote_completer(Arc::clone(&remote.stream), remote.target.clone(), None),
         )
         .with_submit_highlighter(Box::new(sent))
         .with_wrap_width(
@@ -244,7 +244,7 @@ impl<'a> PromptEditor<'a> {
         let line = line.with_idle_callback(Box::new(move || {
             painted.collect_once_painted();
             let before = lock(&wire).bar().cloned();
-            idle::listen(&wire, &socket, &alert);
+            idle::listen(&wire, &target, &alert);
             let fresh = lock(&wire).fresh_bar().cloned();
             term.follow(fresh.as_ref());
             let mut changed = alert.sync();
@@ -276,7 +276,7 @@ impl<'a> PromptEditor<'a> {
         let color = colored(self.remote.stdout_is_tty);
         self.redraw = self.remote.pair.is_none().then(|| {
             self.remote.shown.redraw(
-                self.remote.socket.clone(),
+                self.remote.target.clone(),
                 self.thread.clone(),
                 color,
                 self.above.clone(),
@@ -294,7 +294,7 @@ impl<'a> PromptEditor<'a> {
         };
         let completer = remote_completer(
             Arc::clone(&self.remote.stream),
-            self.remote.socket.clone(),
+            self.remote.target.clone(),
             self.thread.clone(),
         );
         let line = std::mem::replace(&mut self.line, Reedline::create());
@@ -369,7 +369,7 @@ impl<'a> PromptEditor<'a> {
                 None
             }
             PASTE_IMAGE => {
-                paste_remote_image(&mut self.line, &self.remote.socket, self.thread.clone())
+                paste_remote_image(&mut self.line, &self.remote.target, self.thread.clone())
             }
             _ => None,
         };

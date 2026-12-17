@@ -92,12 +92,12 @@ pub(super) fn failed(error: &(dyn Error + 'static)) -> Failed {
 }
 
 fn dial_once(
-    socket: &ConnectTarget,
+    target: &ConnectTarget,
     prev: Option<(ServeId, EventSeq)>,
     liveness: LivenessConfig,
     stop: impl Fn() -> bool,
 ) -> Result<Option<Dialed>, Box<dyn Error>> {
-    let Some(mut wire) = greet(socket, &stop)? else {
+    let Some(mut wire) = greet(target, &stop)? else {
         return Ok(None);
     };
     wire.liveness = liveness;
@@ -123,14 +123,14 @@ fn dial_once(
 }
 
 fn dial_in_background(
-    socket: ConnectTarget,
+    target: ConnectTarget,
     prev: Option<(ServeId, EventSeq)>,
     liveness: LivenessConfig,
 ) -> Receiver<Landed> {
     let (sender, landed) = mpsc::channel();
     thread::spawn(move || {
         let deadline = Instant::now() + DIAL_LIMIT;
-        let result = match dial_once(&socket, prev, liveness, || Instant::now() >= deadline) {
+        let result = match dial_once(&target, prev, liveness, || Instant::now() >= deadline) {
             Ok(Some(dialed)) => Ok(dialed),
             Ok(None) => Err(Failed::Retry),
             Err(error) => Err(failed(&*error)),
@@ -165,7 +165,7 @@ fn land(wire: &mut Wire, dialed: Dialed) -> Vec<IdleStep> {
         .collect()
 }
 
-pub(super) fn tick(wire: &mut Wire, socket: &ConnectTarget, now: Instant) -> Vec<IdleStep> {
+pub(super) fn tick(wire: &mut Wire, target: &ConnectTarget, now: Instant) -> Vec<IdleStep> {
     let mut steps = wire.drain_idle();
     if !matches!(steps.last(), Some(IdleStep::End(_))) {
         if let Some(ended) = wire.end_on_bar_timeout(now) {
@@ -193,7 +193,7 @@ pub(super) fn tick(wire: &mut Wire, socket: &ConnectTarget, now: Instant) -> Vec
             let prev = wire.serve_id.map(|id| (id, wire.last_seq));
             Redial::InFlight {
                 failures,
-                landed: dial_in_background(socket.clone(), prev, wire.liveness),
+                landed: dial_in_background(target.clone(), prev, wire.liveness),
             }
         }
         (_, other) => other,
@@ -808,7 +808,7 @@ mod tests {
             let side = ThreadRef::parse("side").unwrap();
             *session.attached.borrow_mut() = Some(side.clone());
             session.stream = Arc::new(Mutex::new(cut_wire(&listener, &socket)));
-            session.socket = at(&socket);
+            session.target = at(&socket);
             let (serve, standing_sent) =
                 answer_one_dial(listener, Vec::new(), standing(Vec::new()));
             let deadline = Instant::now() + Duration::from_secs(5);

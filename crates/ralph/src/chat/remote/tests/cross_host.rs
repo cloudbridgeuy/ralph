@@ -282,7 +282,7 @@ fn cross_host_history_persists_across_reconnect_and_enables_ctrl_q() {
     });
 
     let (mut session, mut server) = pair_session(Duration::from_secs(2));
-    session.socket = at(&socket);
+    session.target = at(&socket);
     server
         .write_all(
             encode_frame(

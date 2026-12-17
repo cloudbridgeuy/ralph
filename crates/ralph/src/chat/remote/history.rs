@@ -29,7 +29,7 @@ impl RemoteHistory {
     }
 
     pub(super) fn for_socket(
-        socket: ConnectTarget,
+        target: ConnectTarget,
         thread: Option<ThreadRef>,
         lines: Vec<String>,
     ) -> Self {
@@ -40,7 +40,7 @@ impl RemoteHistory {
                     thread: thread.clone(),
                     op: HistoryOp::Append { lines: batch },
                 };
-                match RemoteSession::side(&socket, &request)? {
+                match RemoteSession::side(&target, &request)? {
                     ServerMsg::History { .. } => Ok(()),
                     ServerMsg::Error { message } => Err(io::Error::other(message)),
                     _ => Err(io::Error::other(

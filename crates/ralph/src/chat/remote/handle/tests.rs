@@ -281,7 +281,7 @@ fn remote_merge_prompt_resolves_thread_label_without_local_store() {
             .unwrap();
     });
     let (mut session, _pair) = pair_session(Duration::from_secs(2));
-    session.socket = at(&socket);
+    session.target = at(&socket);
     let resolved = merge_named(&session, &ThreadRef::parse("t1").unwrap());
     server.join().unwrap();
     let sent = seen.lock().unwrap().clone();

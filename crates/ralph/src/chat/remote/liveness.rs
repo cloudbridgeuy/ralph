@@ -67,8 +67,8 @@ pub(super) fn reconnect(remote: &RemoteSession) -> Result<Dialed<Reconnected>, B
         let wire = lock(&remote.stream);
         (wire.serve_id.map(|id| (id, wire.last_seq)), wire.liveness)
     };
-    dial(&remote.socket, |stop| {
-        let Some(mut wire) = greet(&remote.socket, stop)? else {
+    dial(&remote.target, |stop| {
+        let Some(mut wire) = greet(&remote.target, stop)? else {
             return Ok(None);
         };
         wire.liveness = liveness;
@@ -356,7 +356,7 @@ mod tests {
         let mut wire = Wire::new(stream1);
         wire.liveness = fast_liveness();
         wire.serve_id = Some(serve_id);
-        session.socket = at(&socket);
+        session.target = at(&socket);
         session.stream = Arc::new(Mutex::new(wire));
         let _ = deliver(&session, "hello");
         drop(session);

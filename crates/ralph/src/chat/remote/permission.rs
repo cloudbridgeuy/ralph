@@ -148,7 +148,7 @@ impl RemoteSession {
             return;
         }
         let reply = Self::side(
-            &self.socket,
+            &self.target,
             &ClientMsg::Answer {
                 thread: self.attached.borrow().clone(),
                 worker: AnswerTarget::Chat.to_string(),
@@ -164,8 +164,8 @@ impl RemoteSession {
         }
     }
 
-    pub(super) fn side(socket: &ConnectTarget, msg: &ClientMsg) -> io::Result<ServerMsg> {
-        let mut stream = ServeStream::dial(socket)?;
+    pub(super) fn side(target: &ConnectTarget, msg: &ClientMsg) -> io::Result<ServerMsg> {
+        let mut stream = ServeStream::dial(target)?;
         stream.set_read_timeout(Some(SIDE_READ_TIMEOUT))?;
         for (id, frame) in [&ClientMsg::Hello { proto: VERSION }, msg]
             .into_iter()

@@ -53,7 +53,7 @@ pub(super) struct Desk {
     tty: bool,
     prefixes: bool,
     editor: Vec<String>,
-    socket: ConnectTarget,
+    target: ConnectTarget,
     alerts: Alerts,
     meta: Option<SessionMeta>,
 }
@@ -204,7 +204,7 @@ impl Desk {
                     Route::Mute(command) => {
                         let reply = match mute_request(command) {
                             Ok(op) => {
-                                match RemoteSession::side(&self.socket, &ClientMsg::Mute { op }) {
+                                match RemoteSession::side(&self.target, &ClientMsg::Mute { op }) {
                                     Ok(msg) => apply_mute_reply(&self.alerts, op, msg),
                                     Err(error) => format!("Failed to update mute: {error}"),
                                 }
@@ -232,7 +232,7 @@ impl Desk {
             warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
         }
         if let Some(request) = request {
-            self.print(RemoteSession::side(&self.socket, &request));
+            self.print(RemoteSession::side(&self.target, &request));
         }
         if let Some(reply) = immediate {
             print!("{reply}");
@@ -360,7 +360,7 @@ impl RemoteSession {
             tty: self.stdout_is_tty,
             prefixes,
             editor: self.editor.clone(),
-            socket: self.socket.clone(),
+            target: self.target.clone(),
             alerts: self.alert.clone(),
             meta: lock(&self.stream).meta.clone(),
         }
