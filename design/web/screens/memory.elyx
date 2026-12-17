@@ -1,0 +1,1147 @@
+import "tokens/colors.elyx" as c
+import "components/type.elyx" as ty
+import "components/chrome.elyx" as chrome
+import "components/memory.elyx" as mem
+
+memoryDesktop = frame {
+  doc: "Memory screen, thread main, newest page of entries (20-39 of 40). Desktop 1440.",
+  left: 0px,
+  top: 0px,
+  width: 1440px,
+  height: 1200px,
+  layout: {stack: {direction: .column}},
+  fill: c.colors.bg,
+  overflow: .clip,
+  children: [bar, nav, body],
+
+  bar = frame : chrome.appBar {
+    width: 100%
+  }
+
+  nav = frame : chrome.navBar {
+    width: 100%
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {grid: {columns: [172px, 1fr], column-gap: 14px}},
+    padding: [21px, 16px, 16px],
+    children: [rail, content],
+
+    rail = frame : mem.threadRail {
+      docsOutline {
+        tag {
+          label {
+            contents: "P"
+          }
+        }
+      }
+    }
+
+    content = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 12px}},
+      children: [statline, split],
+
+      statline = text : ty.muted {
+        contents: "40 entries, 6 of 38 blocks summarised, last entry 2026-03-02T11:01:00Z"
+      }
+
+      split = frame {
+        width: 100%,
+        layout: {grid: {columns: [489px, 1fr], column-gap: 23px}},
+        children: [tree, detail],
+
+        tree = frame {
+          layout: {stack: {direction: .column}},
+          children: [r0, r32],
+
+          r0 = frame : mem.rangeRow {}
+
+          r32 = frame : mem.rangeRow {
+            bar {
+              done {
+                left: 56px,
+                width: 14px
+              }
+            }
+
+            range {
+              contents: "[32-39]"
+            }
+
+            count {
+              contents: "8"
+            }
+          }
+        }
+
+        detail = frame {
+          width: 100%,
+          layout: {stack: {direction: .column}},
+          border: {color: c.colors.line, sides: .left},
+          overflow: .clip,
+          padding: [0px, 0px, 0px, 16px],
+          children: [
+            crumbs,
+            gap,
+            head,
+            e20,
+            e21,
+            e22,
+            e23,
+            e24,
+            e25,
+            e26,
+            e27,
+            e28,
+            e29,
+            e30,
+            e31,
+            e32,
+            e33,
+            e34,
+            e35,
+            e36,
+            e37,
+            e38,
+            e39,
+            pager
+          ],
+
+          crumbs = frame {
+            layout: {stack: {item-gap: 8px}},
+            children: [crumbMemory, slash, crumbMain],
+
+            crumbMemory = text : ty.link {
+              contents: "memory"
+            }
+
+            slash = text : ty.muted {
+              contents: "/"
+            }
+
+            crumbMain = text : ty.strong {
+              contents: "main"
+            }
+          }
+
+          gap = frame {
+            width: 10px,
+            height: 12px
+          }
+
+          head = frame : mem.entryRow {
+            width: 100%,
+            border[0].color: c.colors.line-strong,
+
+            body {
+              fill[0].color: c.colors.muted,
+              contents: "text"
+            }
+
+            role {
+              fill[0].color: c.colors.muted,
+              contents: "role"
+            }
+
+            num {
+              fill[0].color: c.colors.muted,
+              contents: "#"
+            }
+
+            at {
+              contents: "at"
+            }
+          }
+
+          e20 = frame : mem.entryRow {
+            width: 100%,
+
+            num {
+              contents: "20"
+            }
+
+            role {
+              contents: "user"
+            }
+
+            at {
+              contents: "2026-03-02 02:00"
+            }
+
+            body {
+              contents: "Demo question 11: tell me about a birdwatching log."
+            }
+          }
+
+          e21 = frame : mem.entryRow {
+            width: 100%,
+
+            role {
+              fill[0].color: c.colors.accent,
+              contents: "assistant"
+            }
+
+            body {
+              contents: "Demo answer 11: here is a short made-up note about a birdwatching log."
+            }
+
+            at {
+              contents: "2026-03-02 02:01"
+            }
+
+            num {
+              contents: "21"
+            }
+          }
+
+          e22 = frame : mem.entryRow {
+            width: 100%,
+
+            num {
+              contents: "22"
+            }
+
+            role {
+              contents: "user"
+            }
+
+            at {
+              contents: "2026-03-02 03:00"
+            }
+
+            body {
+              contents: "Demo question 12: tell me about a jar of pickles."
+            }
+          }
+
+          e23 = frame : mem.entryRow {
+            width: 100%,
+
+            role {
+              fill[0].color: c.colors.accent,
+              contents: "assistant"
+            }
+
+            body {
+              contents: "Demo answer 12: here is a short made-up note about a jar of pickles."
+            }
+
+            at {
+              contents: "2026-03-02 03:01"
+            }
+
+            num {
+              contents: "23"
+            }
+          }
+
+          e24 = frame : mem.entryRow {
+            width: 100%,
+
+            num {
+              contents: "24"
+            }
+
+            role {
+              contents: "user"
+            }
+
+            at {
+              contents: "2026-03-02 04:00"
+            }
+
+            body {
+              contents: "Demo question 13: tell me about a study timetable."
+            }
+          }
+
+          e25 = frame : mem.entryRow {
+            width: 100%,
+
+            role {
+              fill[0].color: c.colors.accent,
+              contents: "assistant"
+            }
+
+            body {
+              contents: "Demo answer 13: here is a short made-up note about a study timetable."
+            }
+
+            at {
+              contents: "2026-03-02 04:01"
+            }
+
+            num {
+              contents: "25"
+            }
+          }
+
+          e26 = frame : mem.entryRow {
+            width: 100%,
+
+            num {
+              contents: "26"
+            }
+
+            role {
+              contents: "user"
+            }
+
+            at {
+              contents: "2026-03-02 05:00"
+            }
+
+            body {
+              contents: "Demo question 14: tell me about a list of board games."
+            }
+          }
+
+          e27 = frame : mem.entryRow {
+            width: 100%,
+
+            role {
+              fill[0].color: c.colors.accent,
+              contents: "assistant"
+            }
+
+            body {
+              contents: "Demo answer 14: here is a short made-up note about a list of board games."
+            }
+
+            at {
+              contents: "2026-03-02 05:01"
+            }
+
+            num {
+              contents: "27"
+            }
+          }
+
+          e28 = frame : mem.entryRow {
+            width: 100%,
+
+            num {
+              contents: "28"
+            }
+
+            role {
+              contents: "user"
+            }
+
+            at {
+              contents: "2026-03-02 06:00"
+            }
+
+            body {
+              contents: "Demo question 15: tell me about a plan for a small shelf."
+            }
+          }
+
+          e29 = frame : mem.entryRow {
+            width: 100%,
+
+            role {
+              fill[0].color: c.colors.accent,
+              contents: "assistant"
+            }
+
+            body {
+              contents: "Demo answer 15: here is a short made-up note about a plan for a small shelf."
+            }
+
+            at {
+              contents: "2026-03-02 06:01"
+            }
+
+            num {
+              contents: "29"
+            }
+          }
+
+          e30 = frame : mem.entryRow {
+            width: 100%,
+
+            num {
+              contents: "30"
+            }
+
+            role {
+              contents: "user"
+            }
+
+            at {
+              contents: "2026-03-02 07:00"
+            }
+
+            body {
+              contents: "Demo question 16: tell me about a note on cloud shapes."
+            }
+          }
+
+          e31 = frame : mem.entryRow {
+            width: 100%,
+
+            role {
+              fill[0].color: c.colors.accent,
+              contents: "assistant"
+            }
+
+            body {
+              contents: "Demo answer 16: here is a short made-up note about a note on cloud shapes."
+            }
+
+            at {
+              contents: "2026-03-02 07:01"
+            }
+
+            num {
+              contents: "31"
+            }
+          }
+
+          e32 = frame : mem.entryRow {
+            width: 100%,
+
+            num {
+              contents: "32"
+            }
+
+            role {
+              contents: "user"
+            }
+
+            at {
+              contents: "2026-03-02 08:00"
+            }
+
+            body {
+              contents: "Demo question 17: tell me about a walking route by the river."
+            }
+          }
+
+          e33 = frame : mem.entryRow {
+            width: 100%,
+
+            role {
+              fill[0].color: c.colors.accent,
+              contents: "assistant"
+            }
+
+            body {
+              contents: "Demo answer 17: here is a short made-up note about a walking route by the river."
+            }
+
+            at {
+              contents: "2026-03-02 08:01"
+            }
+
+            num {
+              contents: "33"
+            }
+          }
+
+          e34 = frame : mem.entryRow {
+            width: 100%,
+
+            num {
+              contents: "34"
+            }
+
+            role {
+              contents: "user"
+            }
+
+            at {
+              contents: "2026-03-02 09:00"
+            }
+
+            body {
+              contents: "Demo question 18: tell me about a list of herbs."
+            }
+          }
+
+          e35 = frame : mem.entryRow {
+            width: 100%,
+
+            role {
+              fill[0].color: c.colors.accent,
+              contents: "assistant"
+            }
+
+            body {
+              contents: "Demo answer 18: here is a short made-up note about a list of herbs."
+            }
+
+            at {
+              contents: "2026-03-02 09:01"
+            }
+
+            num {
+              contents: "35"
+            }
+          }
+
+          e36 = frame : mem.entryRow {
+            width: 100%,
+
+            num {
+              contents: "36"
+            }
+
+            role {
+              contents: "user"
+            }
+
+            at {
+              contents: "2026-03-02 10:00"
+            }
+
+            body {
+              contents: "Demo question 19: tell me about a plan for a picnic."
+            }
+          }
+
+          e37 = frame : mem.entryRow {
+            width: 100%,
+
+            role {
+              fill[0].color: c.colors.accent,
+              contents: "assistant"
+            }
+
+            body {
+              contents: "Demo answer 19: here is a short made-up note about a plan for a picnic."
+            }
+
+            at {
+              contents: "2026-03-02 10:01"
+            }
+
+            num {
+              contents: "37"
+            }
+          }
+
+          e38 = frame : mem.entryRow {
+            width: 100%,
+
+            num {
+              contents: "38"
+            }
+
+            role {
+              contents: "user"
+            }
+
+            at {
+              contents: "2026-03-02 11:00"
+            }
+
+            body {
+              contents: "Demo question 20: tell me about a sketch of a paper boat."
+            }
+          }
+
+          e39 = frame : mem.entryRow {
+            width: 100%,
+
+            role {
+              fill[0].color: c.colors.accent,
+              contents: "assistant"
+            }
+
+            body {
+              contents: "Demo answer 20: here is a short made-up note about a sketch of a paper boat."
+            }
+
+            at {
+              contents: "2026-03-02 11:01"
+            }
+
+            num {
+              contents: "39"
+            }
+          }
+
+          pager = frame {
+            layout: {stack: {align-items: .center, item-gap: 8px}},
+            padding: [8px, 0px, 0px],
+            children: [older, newer, range],
+
+            older = frame : mem.pagerButton {}
+
+            newer = frame : mem.pagerButton {
+              label {
+                fill[0].color: c.colors.muted,
+                contents: "newer ]",
+                font-style: "Regular"
+              }
+            }
+
+            range = text : ty.muted {
+              contents: "entries 20-39 of 40"
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+memoryPhone = frame {
+  doc: "Memory screen at 390: rail, stats and tree stack above the entries; each entry is a two-line card.",
+  left: 1840px,
+  top: 0px,
+  width: 390px,
+  height: 1200px,
+  layout: {stack: {direction: .column}},
+  fill: c.colors.bg,
+  overflow: .clip,
+  children: [bar, nav, body],
+
+  bar = frame : chrome.appBar {
+    width: 100%
+  }
+
+  nav = frame : chrome.navBar {
+    width: 100%
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: 16px}},
+    padding: [21px, 16px, 16px],
+    children: [rail, statline, tree, crumbs, entries],
+
+    rail = frame : mem.threadRail {
+      width: 100%
+    }
+
+    statline = text : ty.muted {
+      width: 100%,
+      contents: "40 entries, 6 of 38 blocks summarised, last entry 2026-03-02T11:01:00Z"
+    }
+
+    tree = frame {
+      width: 100%,
+      layout: {stack: {direction: .column}},
+      overflow: .clip,
+      children: [r0, r32],
+
+      r0 = frame : mem.rangeRow {}
+
+      r32 = frame : mem.rangeRow {
+        bar {
+          done {
+            left: 56px,
+            width: 14px
+          }
+        }
+
+        range {
+          contents: "[32-39]"
+        }
+
+        count {
+          contents: "8"
+        }
+      }
+    }
+
+    crumbs = frame {
+      layout: {stack: {item-gap: 8px}},
+      children: [crumbMemory, slash, crumbMain],
+
+      crumbMemory = text : ty.link {
+        contents: "memory"
+      }
+
+      slash = text : ty.muted {
+        contents: "/"
+      }
+
+      crumbMain = text : ty.strong {
+        contents: "main"
+      }
+    }
+
+    entries = frame {
+      width: 100%,
+      layout: {stack: {direction: .column}},
+      children: [
+        e20,
+        e21,
+        e22,
+        e23,
+        e24,
+        e25,
+        e26,
+        e27,
+        e28,
+        e29,
+        e30,
+        e31,
+        e32,
+        e33,
+        e34,
+        e35,
+        e36,
+        e37,
+        e38,
+        e39
+      ],
+
+      e20 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          num {
+            contents: "20"
+          }
+
+          role {
+            contents: "user"
+          }
+
+          at {
+            contents: "2026-03-02 02:00"
+          }
+        }
+
+        body {
+          contents: "Demo question 11: tell me about a birdwatching log."
+        }
+      }
+
+      e21 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          role {
+            fill[0].color: c.colors.accent,
+            contents: "assistant"
+          }
+
+          at {
+            contents: "2026-03-02 02:01"
+          }
+
+          num {
+            contents: "21"
+          }
+        }
+
+        body {
+          contents: "Demo answer 11: here is a short made-up note about a birdwatching log."
+        }
+      }
+
+      e22 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          num {
+            contents: "22"
+          }
+
+          role {
+            contents: "user"
+          }
+
+          at {
+            contents: "2026-03-02 03:00"
+          }
+        }
+
+        body {
+          contents: "Demo question 12: tell me about a jar of pickles."
+        }
+      }
+
+      e23 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          role {
+            fill[0].color: c.colors.accent,
+            contents: "assistant"
+          }
+
+          at {
+            contents: "2026-03-02 03:01"
+          }
+
+          num {
+            contents: "23"
+          }
+        }
+
+        body {
+          contents: "Demo answer 12: here is a short made-up note about a jar of pickles."
+        }
+      }
+
+      e24 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          num {
+            contents: "24"
+          }
+
+          role {
+            contents: "user"
+          }
+
+          at {
+            contents: "2026-03-02 04:00"
+          }
+        }
+
+        body {
+          contents: "Demo question 13: tell me about a study timetable."
+        }
+      }
+
+      e25 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          role {
+            fill[0].color: c.colors.accent,
+            contents: "assistant"
+          }
+
+          at {
+            contents: "2026-03-02 04:01"
+          }
+
+          num {
+            contents: "25"
+          }
+        }
+
+        body {
+          contents: "Demo answer 13: here is a short made-up note about a study timetable."
+        }
+      }
+
+      e26 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          num {
+            contents: "26"
+          }
+
+          role {
+            contents: "user"
+          }
+
+          at {
+            contents: "2026-03-02 05:00"
+          }
+        }
+
+        body {
+          contents: "Demo question 14: tell me about a list of board games."
+        }
+      }
+
+      e27 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          role {
+            fill[0].color: c.colors.accent,
+            contents: "assistant"
+          }
+
+          at {
+            contents: "2026-03-02 05:01"
+          }
+
+          num {
+            contents: "27"
+          }
+        }
+
+        body {
+          contents: "Demo answer 14: here is a short made-up note about a list of board games."
+        }
+      }
+
+      e28 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          num {
+            contents: "28"
+          }
+
+          role {
+            contents: "user"
+          }
+
+          at {
+            contents: "2026-03-02 06:00"
+          }
+        }
+
+        body {
+          contents: "Demo question 15: tell me about a plan for a small shelf."
+        }
+      }
+
+      e29 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          role {
+            fill[0].color: c.colors.accent,
+            contents: "assistant"
+          }
+
+          at {
+            contents: "2026-03-02 06:01"
+          }
+
+          num {
+            contents: "29"
+          }
+        }
+
+        body {
+          contents: "Demo answer 15: here is a short made-up note about a plan for a small shelf."
+        }
+      }
+
+      e30 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          num {
+            contents: "30"
+          }
+
+          role {
+            contents: "user"
+          }
+
+          at {
+            contents: "2026-03-02 07:00"
+          }
+        }
+
+        body {
+          contents: "Demo question 16: tell me about a note on cloud shapes."
+        }
+      }
+
+      e31 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          role {
+            fill[0].color: c.colors.accent,
+            contents: "assistant"
+          }
+
+          at {
+            contents: "2026-03-02 07:01"
+          }
+
+          num {
+            contents: "31"
+          }
+        }
+
+        body {
+          contents: "Demo answer 16: here is a short made-up note about a note on cloud shapes."
+        }
+      }
+
+      e32 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          num {
+            contents: "32"
+          }
+
+          role {
+            contents: "user"
+          }
+
+          at {
+            contents: "2026-03-02 08:00"
+          }
+        }
+
+        body {
+          contents: "Demo question 17: tell me about a walking route by the river."
+        }
+      }
+
+      e33 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          role {
+            fill[0].color: c.colors.accent,
+            contents: "assistant"
+          }
+
+          at {
+            contents: "2026-03-02 08:01"
+          }
+
+          num {
+            contents: "33"
+          }
+        }
+
+        body {
+          contents: "Demo answer 17: here is a short made-up note about a walking route by the river."
+        }
+      }
+
+      e34 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          num {
+            contents: "34"
+          }
+
+          role {
+            contents: "user"
+          }
+
+          at {
+            contents: "2026-03-02 09:00"
+          }
+        }
+
+        body {
+          contents: "Demo question 18: tell me about a list of herbs."
+        }
+      }
+
+      e35 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          role {
+            fill[0].color: c.colors.accent,
+            contents: "assistant"
+          }
+
+          at {
+            contents: "2026-03-02 09:01"
+          }
+
+          num {
+            contents: "35"
+          }
+        }
+
+        body {
+          contents: "Demo answer 18: here is a short made-up note about a list of herbs."
+        }
+      }
+
+      e36 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          num {
+            contents: "36"
+          }
+
+          role {
+            contents: "user"
+          }
+
+          at {
+            contents: "2026-03-02 10:00"
+          }
+        }
+
+        body {
+          contents: "Demo question 19: tell me about a plan for a picnic."
+        }
+      }
+
+      e37 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          role {
+            fill[0].color: c.colors.accent,
+            contents: "assistant"
+          }
+
+          at {
+            contents: "2026-03-02 10:01"
+          }
+
+          num {
+            contents: "37"
+          }
+        }
+
+        body {
+          contents: "Demo answer 19: here is a short made-up note about a plan for a picnic."
+        }
+      }
+
+      e38 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          num {
+            contents: "38"
+          }
+
+          role {
+            contents: "user"
+          }
+
+          at {
+            contents: "2026-03-02 11:00"
+          }
+        }
+
+        body {
+          contents: "Demo question 20: tell me about a sketch of a paper boat."
+        }
+      }
+
+      e39 = frame : mem.entryCard {
+        width: 100%,
+
+        metaLine {
+          role {
+            fill[0].color: c.colors.accent,
+            contents: "assistant"
+          }
+
+          at {
+            contents: "2026-03-02 11:01"
+          }
+
+          num {
+            contents: "39"
+          }
+        }
+
+        body {
+          contents: "Demo answer 20: here is a short made-up note about a sketch of a paper boat."
+        }
+      }
+    }
+  }
+}

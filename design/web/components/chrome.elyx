@@ -1,0 +1,138 @@
+import "tokens/colors.elyx" as c
+import "components/type.elyx" as ty
+
+export appBar = frame {
+  doc: "Header: brand, store path, read-only badge. index.html .bar",
+  meta: {code: "crates/ralph_api/assets/index.html#bar"},
+  left: 0px,
+  top: 0px,
+  width: 1440px,
+  height: 30px,
+  layout: {stack: {justify-content: .space-between, align-items: .center}},
+  border: {color: c.colors.line, sides: .bottom},
+  padding: [0px, 16px],
+  children: [brand, right],
+
+  brand = text : ty.strong {
+    contents: "ralph web"
+  }
+
+  right = frame {
+    layout: {stack: {align-items: .center, item-gap: 16px}},
+    children: [store, badge],
+
+    store = text : ty.muted {
+      contents: "store"
+    }
+
+    badge = frame {
+      layout: {stack: {}},
+      border: c.colors.line-strong,
+      padding: [1px, 7px],
+      children: badgeText,
+
+      badgeText = text : ty.muted {
+        contents: "read-only"
+      }
+    }
+  }
+}
+
+export navLink = frame {
+  left: 0px,
+  top: 80px,
+  height: 29px,
+  layout: {stack: {align-items: .center, item-gap: 8px}},
+  children: [n, label],
+
+  n = text : ty.muted {
+    contents: "1"
+  }
+
+  label = text : ty.muted {
+    contents: "memory"
+  }
+}
+
+export navBar = frame {
+  doc: "Screen nav; the current screen is bold with a 2px accent underline.",
+  meta: {code: "crates/ralph_api/assets/index.html#nav"},
+  left: 0px,
+  top: 160px,
+  width: 1440px,
+  layout: {stack: {align-items: .center, item-gap: 16px, wrap: .true}},
+  border: {color: c.colors.line, sides: .bottom},
+  padding: [0px, 16px],
+  children: [memory, threads, workers, schedules, watches, config, catalogue],
+
+  memory = frame : navLink {
+    border[0].color: c.colors.accent,
+    border[0].sides: .bottom,
+    border[0].width: 2px,
+
+    label {
+      fill[0].color: c.colors.ink-strong,
+      font-style: "SemiBold"
+    }
+  }
+
+  threads = frame : navLink {
+    n {
+      contents: "2"
+    }
+
+    label {
+      contents: "threads"
+    }
+  }
+
+  workers = frame : navLink {
+    n {
+      contents: "3"
+    }
+
+    label {
+      contents: "workers"
+    }
+  }
+
+  schedules = frame : navLink {
+    n {
+      contents: "4"
+    }
+
+    label {
+      contents: "schedules"
+    }
+  }
+
+  watches = frame : navLink {
+    n {
+      contents: "5"
+    }
+
+    label {
+      contents: "watches"
+    }
+  }
+
+  config = frame : navLink {
+    n {
+      contents: "6"
+    }
+
+    label {
+      contents: "config"
+    }
+  }
+
+  catalogue = frame : navLink {
+    n {
+      contents: "7"
+    }
+
+    label {
+      contents: "catalogue"
+    }
+  }
+}
