@@ -14,7 +14,6 @@
 - [Viewing](guide/viewing.md)
 - [Inspecting](guide/inspecting.md)
 - [Chat session](guide/session.md)
-- [ralph ask](guide/ralph-ask.md)
 - [ralph wire](guide/ralph-wire.md)
 - [ralph serve](guide/ralph-serve.md)
 - [ralph web](guide/ralph-web.md)

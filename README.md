@@ -21,7 +21,7 @@
 ---
 
 <!-- ANCHOR: intro -->
-**ralph** wraps `claude -p` with rich terminal rendering. Bare `ralph` opens one persistent chat whose memory is a compressed tree of summaries. From that chat, Claude can start background workers in their own git worktrees and watch long-running commands. `ralph ask` sends one prompt and stores only a usage row.
+**ralph** wraps `claude -p` with rich terminal rendering. Bare `ralph` opens one persistent chat whose memory is a compressed tree of summaries. From that chat, Claude can start background workers in their own git worktrees and watch long-running commands.
 <!-- ANCHOR_END: intro -->
 
 ## Table of Contents
@@ -81,13 +81,7 @@ The first release with `ralph upgrade` must be installed by hand; v0.2.0 does no
 ralph
 ```
 
-2. **Ask a single-shot question**:
-
-```bash
-ralph ask 'Explain this codebase'
-```
-
-3. **List syntax highlighting themes**:
+2. **List syntax highlighting themes**:
 
 ```bash
 ralph themes

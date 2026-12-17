@@ -40,8 +40,7 @@ summaries, kept small by a background nap pass. From chat, Claude can start work
 cursor, codex or opencode), each in its own git worktree, and watch \
 long-running commands. Their reports land in the chat inbox.
 
-`ralph ask` sends one prompt and stores only a usage row. `ralph serve` keeps a chat store open \
-on a Unix socket for `ralph chat --connect`, `ralph thread` manages side chats, `ralph wire` \
+`ralph serve` keeps a chat store open on a Unix socket for `ralph chat --connect`, `ralph thread` manages side chats, `ralph wire` \
 records harness traffic, `ralph worker verify` checks a worker agent, and `ralph upgrade` \
 installs the latest release."
 )]
@@ -61,11 +60,6 @@ pub enum Commands {
 
     /// Print the licence notices of the bundled syntax grammars.
     Licenses,
-
-    /// Send a single-shot prompt to the LLM and display the response.
-    ///
-    /// A simplified interface for quick LLM interactions. Only a usage row is stored.
-    Ask(AskArgs),
 
     /// Chat with a persistent, compressed memory.
     ///
@@ -854,75 +848,4 @@ pub struct ChatTagArgs {
 
     #[arg(long, default_value_t = TAG_TIMEOUT_SECS)]
     pub timeout: u64,
-}
-
-/// Arguments for the `ask` subcommand.
-#[derive(clap::Args, Debug, Clone)]
-pub struct AskArgs {
-    // --- Prompt ---
-    /// The prompt to send to the LLM.
-    ///
-    /// If not provided, reads from stdin. Supports inline text or "-" for stdin.
-    #[arg(value_name = "PROMPT")]
-    pub prompt: Option<String>,
-
-    // --- Theme ---
-    /// Syntax highlighting theme.
-    ///
-    /// Use a built-in theme name (e.g., "Monokai Extended", "Solarized (dark)")
-    /// or a path to a custom .tmTheme file. Run 'ralph themes' to list available themes.
-    /// Can also be set via RALPH_THEME environment variable or config file.
-    #[arg(long, value_name = "NAME")]
-    pub theme: Option<String>,
-
-    /// Disable background colors in syntax highlighting.
-    ///
-    /// When set, theme background colors are not applied, allowing the
-    /// terminal's default background to show through.
-    /// Can also be set via RALPH_NO_BACKGROUND environment variable or config file.
-    #[arg(long)]
-    pub no_background: bool,
-
-    // --- Execution ---
-    /// Timeout for LLM subprocess in seconds.
-    ///
-    /// If the subprocess exceeds this duration, it is killed and treated
-    /// as a failure. Prevents runaway processes.
-    /// Default: 600 seconds (10 minutes)
-    #[arg(long, default_value_t = 600)]
-    pub timeout: u64,
-
-    /// Enable verbose output for specific tools.
-    ///
-    /// Accepts a comma-separated list of tool names (case-insensitive).
-    /// When verbose is enabled for a tool, full input/output is shown
-    /// instead of truncated summaries.
-    ///
-    /// Examples:
-    ///   --verbose-tools              Enable verbose for all tools
-    ///   --verbose-tools=grep,bash    Enable for Grep and Bash only
-    ///   --verbose-tools=read         Enable for Read only
-    #[arg(long, value_name = "TOOLS", num_args = 0..=1, default_missing_value = "*")]
-    pub verbose_tools: Option<String>,
-
-    /// Suppress prompt display at the start of execution.
-    ///
-    /// By default, the prompt passed to the LLM is displayed before
-    /// execution begins. Use this flag to hide the prompt.
-    #[arg(long)]
-    pub no_prompt: bool,
-
-    /// Permission mode for tool execution.
-    ///
-    /// Controls how Claude handles tool execution permissions:
-    /// - default: Requires approval for all tools
-    /// - acceptEdits: Auto-accepts file edits but requires approval for other tools
-    /// - plan: Read-only mode, no tools can modify files
-    /// - auto: Claude decides which tool executions to approve
-    /// - bypassPermissions: Auto-accepts all tool executions (default for ask command)
-    ///
-    /// SECURITY NOTE: bypassPermissions allows Claude to execute any tool without
-    /// confirmation. Use with caution in untrusted environments.
-    #[arg(long, value_name = "MODE")]
-    pub permission_mode: Option<String>,
 }

@@ -171,7 +171,6 @@ ralph/
 │           ├── main.rs         # Entry point and command dispatch
 │           ├── cli/            # CLI definitions (clap)
 │           ├── chat*.rs        # Chat shell, memory store, MCP server
-│           ├── ask.rs          # ralph ask invocation
 │           ├── render/         # Terminal rendering
 │           └── stream_processor/ # Stream handling
 │               └── tool_results/  # Edit, Write and NotebookEdit formatters

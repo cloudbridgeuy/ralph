@@ -354,25 +354,6 @@ fn scan_prompt(text: &str, links: ralph_core::program_status::MarkdownLinks) -> 
     marked
 }
 
-pub(crate) fn prompt_plain(
-    text: &str,
-    links: ralph_core::program_status::MarkdownLinks,
-    width: usize,
-) -> String {
-    let marked = scan_prompt(text, links);
-    index_labels(marked, false).map_or_else(
-        || {
-            let marked = scan_prompt(text, ralph_core::program_status::MarkdownLinks::Visible);
-            marked
-                .text
-                .chars()
-                .filter(|ch| !MARKERS.contains(ch))
-                .collect()
-        },
-        |(source, spans)| plain(&source, &spans, super::wrap::wrap_width(width)),
-    )
-}
-
 pub(crate) fn prompt_styled(
     skin: &termimad::MadSkin,
     text: &str,

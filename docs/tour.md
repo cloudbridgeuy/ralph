@@ -115,7 +115,7 @@ See also: [Viewing](guide/viewing.md), [Slash commands: /view](slash-commands.md
 
 ## Usage and costs
 
-Every chat turn, nap, worker session and `ralph ask` call that reports usage writes a
+Every chat turn, nap, and worker session that reports usage writes a
 usage row. `/workers costs` totals them, and `ralph usage` reports on the ledger.
 
 ```text
@@ -123,17 +123,6 @@ usage row. `/workers costs` totals them, and `ralph usage` reports on the ledger
 ```
 
 See also: [Inspecting: costs](guide/inspecting.md#costs), [CLI reference](cli-reference.md).
-
-## Single-shot ask
-
-`ralph ask` sends one prompt from an argument or stdin. It stores only a usage row, not the
-prompt or the reply.
-
-```bash
-ralph ask 'Explain the last commit'
-```
-
-See also: [ralph ask](guide/ralph-ask.md).
 
 ## Wire recording
 
