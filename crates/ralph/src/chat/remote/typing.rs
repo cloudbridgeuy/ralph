@@ -1,3 +1,4 @@
+use super::bar::RemoteBar;
 use super::editor::sent_style;
 use super::idle::lock;
 use super::local::{apply_mute_reply, colored, help_text, mute_request};
@@ -42,7 +43,7 @@ use std::time::Duration;
 
 const DRAFT_ROWS_FAILED: &str = "Failed to update the queued draft on screen";
 const QUESTION: &str = "A question is waiting. It shows when you leave this line.";
-pub(super) const TURN_ENDED: &str = "The turn ended. Its reply shows when you leave this line.";
+const TURN_ENDED: &str = "The turn ended. Its reply shows when you leave this line.";
 
 #[derive(Clone)]
 pub(super) struct Desk {
@@ -63,6 +64,7 @@ struct Watch {
     interrupt: Arc<AtomicBool>,
     cancel: CancelToken,
     thread: Option<ThreadRef>,
+    pane: Option<Arc<ConnectPrompt>>,
 }
 
 struct Listener {
@@ -135,14 +137,16 @@ impl Desk {
 
     fn listen(&self, mut queue: Queue, watch: &Watch) -> Queue {
         let kept = std::mem::take(&mut queue.typed);
-        let mut seed = (!kept.is_empty()).then_some(kept);
+        let shown = watch.pane.is_some();
+        let mut seed = (shown || !kept.is_empty()).then_some(kept);
         loop {
-            if let Some(seed) = seed.take_if(|_| !watch.interrupt.load(Ordering::SeqCst)) {
-                let (next, closed) = self.edit(queue, seed, watch);
+            if let Some(text) = seed.take_if(|_| !watch.interrupt.load(Ordering::SeqCst)) {
+                let (next, closed) = self.edit(queue, text, watch);
                 queue = next;
                 if closed {
                     break;
                 }
+                seed = shown.then(String::new);
                 continue;
             }
             if watch.done.load(Ordering::SeqCst) {
@@ -173,7 +177,9 @@ impl Desk {
             .with_break_signal(Arc::clone(&watch.interrupt))
             .with_external_printer(printer);
         editor.run_edit_commands(&[EditCommand::InsertString(seed)]);
-        let exit = self.read_exit(&mut editor);
+        let plain = ConnectPrompt::new(self.prefixes);
+        let prompt = watch.pane.as_deref().unwrap_or(&plain);
+        let exit = self.read_exit(&mut editor, prompt);
         print_above_prompt(None);
         let Ok(exit) = exit.map_err(|draft| queue.typed = draft) else {
             return (queue, true);
@@ -227,10 +233,13 @@ impl Desk {
         (queue, closed)
     }
 
-    fn read_exit(&self, editor: &mut Reedline) -> Result<EditorExit, String> {
-        let prompt = ConnectPrompt::new(self.prefixes);
+    fn read_exit(
+        &self,
+        editor: &mut Reedline,
+        prompt: &ConnectPrompt,
+    ) -> Result<EditorExit, String> {
         loop {
-            let signal = match retry_interrupted(|| editor.read_line(&prompt)) {
+            let signal = match retry_interrupted(|| editor.read_line(prompt)) {
                 Ok(Signal::ExternalBreak(draft)) => return Err(draft),
                 Ok(signal) => signal,
                 Err(_) => return Ok(EditorExit::Closed),
@@ -348,20 +357,36 @@ impl RemoteSession {
 
     pub(super) fn type_during(&self, request: &ClientMsg, cancel: &CancelToken) {
         if types_during(request) {
-            self.listen(cancel);
+            let prefixes = self.typing.desk.as_ref().is_some_and(|desk| desk.prefixes);
+            let bar = self.pair.as_ref().map(|_| RemoteBar::during_turn(self));
+            let pane = bar.map(|bar| Arc::new(ConnectPrompt::new(prefixes).with_bar(bar)));
+            self.watch(cancel, pane);
         }
     }
 
     fn listen(&self, cancel: &CancelToken) {
+        self.watch(cancel, None);
+    }
+
+    fn watch(&self, cancel: &CancelToken, pane: Option<Arc<ConnectPrompt>>) {
         self.typing.open(Watch {
             done: Arc::default(),
             interrupt: Arc::default(),
             cancel: cancel.clone(),
             thread: self.attached.borrow().clone(),
+            pane,
         });
     }
 
+    pub(super) fn turn_end_wait(&self, replied: bool) -> Option<&'static str> {
+        (replied && self.pair.is_none()).then_some(TURN_ENDED)
+    }
+
     fn leave_line(&self, cancel: &CancelToken, dropped: impl Fn() -> bool) {
+        let typing = self.pair.is_some() && self.typing.close(None, &dropped);
+        if typing && !dropped() && !signal::is_terminated() {
+            self.listen(cancel);
+        }
         while self.typing.close(Some(QUESTION), &dropped) && !dropped() && !signal::is_terminated()
         {
             self.listen(cancel);

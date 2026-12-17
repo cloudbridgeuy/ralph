@@ -391,3 +391,37 @@ fn thread_live_classifies_non_closing_and_reports_busy_and_attached() {
         ServerMsg::ThreadLive { busy, attached, .. } if busy == [t1] && attached.is_empty()
     ));
 }
+
+#[test]
+fn a_pair_claim_is_routed_and_its_refusal_keeps_the_connection() {
+    use ralph_core::chat_pair::{PairFacts, PairId, PairRole, PairSeat};
+    let id = PairId::parse("calm-otter").unwrap();
+    let seat = PairSeat {
+        id: id.clone(),
+        role: PairRole::Prompt,
+    };
+    let action = classify(true, Ok(ClientMsg::Pair(seat.clone())));
+    assert_eq!(action, Action::Pair(seat.clone()));
+    assert!(!closes_on_error(&action));
+    assert_eq!(
+        classify(false, Ok(ClientMsg::Pair(seat))),
+        Action::Refuse("unexpected message before hello".into())
+    );
+    let facts = Some(PairFacts { id, outputs: 0 });
+    let status = |bar| ServerMsg::Status {
+        report: ralph_core::program_status::report_for(
+            ralph_core::program_status::Phase::Prompt,
+            &ralph_core::chat_status::Status::default(),
+        ),
+        unread: 0,
+        blocked: Vec::new(),
+        turns: 0,
+        stage: 0,
+        bar,
+    };
+    let stamped = with_pair(status(Some(Box::default())), facts.clone());
+    assert!(matches!(stamped, ServerMsg::Status { bar: Some(bar), .. } if bar.pair == facts));
+    let bare = with_pair(status(None), facts.clone());
+    assert!(matches!(bare, ServerMsg::Status { bar: None, .. }));
+    assert!(matches!(with_pair(done(), facts), ServerMsg::Done { .. }));
+}

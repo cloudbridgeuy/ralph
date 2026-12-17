@@ -1,4 +1,5 @@
 use ralph_core::chat_mute::Mute;
+use ralph_core::chat_pair::PairFacts;
 use ralph_core::chat_process::{Cache, Ctx, ProcessCell, ResetReason, SessionCost};
 use ralph_core::chat_status::{ScheduleState, Status, WatchState, WorkerState};
 use ralph_core::status_segments::Context;
@@ -36,6 +37,8 @@ pub struct Bar {
     process: Option<Process>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mute: Option<Mute>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<PairFacts>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,6 +90,7 @@ impl From<&Status> for Bar {
                 cost: cell.cost.map(|cost| (cost.total, cost.delta, cost.missing)),
             }),
             mute: None,
+            pair: None,
         }
     }
 }

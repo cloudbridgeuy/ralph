@@ -2,6 +2,7 @@ use crate::chat::send_it::Screen;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_mute::Mute;
+use ralph_core::chat_pair::PairSeat;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_recap::RecapData;
 use ralph_core::chat_rerender::Reprint;
@@ -40,7 +41,7 @@ pub use bar::{Bar, BarLabel};
 pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -140,6 +141,7 @@ pub enum ClientMsg {
     Hello {
         proto: u32,
     },
+    Pair(PairSeat),
     Send {
         thread: Option<ThreadRef>,
         text: String,

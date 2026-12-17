@@ -18,18 +18,18 @@ pub struct ChatClaim {
     generation: u64,
 }
 
-fn fresh_nonce() -> Result<u64, getrandom::Error> {
+pub fn fresh_seed() -> Result<u64, getrandom::Error> {
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes)?;
     Ok(u64::from_le_bytes(bytes))
 }
 
 pub fn fresh_serve_id(generation: u64) -> Result<ServeId, getrandom::Error> {
-    fresh_nonce().map(|nonce| ServeId::new(generation, nonce))
+    fresh_seed().map(|nonce| ServeId::new(generation, nonce))
 }
 
 pub fn fresh_hold_id() -> Result<HoldId, getrandom::Error> {
-    fresh_nonce().map(|nonce| HoldId(NonZeroU64::new(nonce).unwrap_or(NonZeroU64::MIN)))
+    fresh_seed().map(|nonce| HoldId(NonZeroU64::new(nonce).unwrap_or(NonZeroU64::MIN)))
 }
 
 pub fn is_claimed(dir: &Path) -> bool {

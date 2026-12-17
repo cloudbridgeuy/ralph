@@ -200,6 +200,20 @@ pub(super) fn fetch_remote_image(socket: &Path, path: &str) -> ImageFile {
     }
 }
 
+struct Unshown;
+
+impl TurnSink for Unshown {
+    fn emit(&self, _: TurnEvent) {}
+}
+
+pub(super) fn open_prompt_pane(chat: &ChatSection) -> (Box<dyn TurnSink>, Shown) {
+    let shown = Shown {
+        term: Arc::new(Term::from_chat(chat)),
+        ..Shown::default()
+    };
+    (Box::new(Unshown), shown)
+}
+
 pub(super) fn open(
     gate: &Arc<OutputGate>,
     thinking: ralph_core::chat_thinking::ThinkingMode,
