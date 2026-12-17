@@ -42,7 +42,7 @@ impl Workers {
         let repo = locate_repo(record.as_ref())?;
         self.refuse_busy_headless(id, true)?;
         let config = AppConfig::load().map_err(|e| e.to_string());
-        let lane = record.as_ref().and_then(|record| record.lane.as_deref());
+        let lane = record.as_ref().and_then(|record| record.lane());
         let (worktree, worktree_dir) = match lane {
             Some(lane) => (
                 PathBuf::from(lane),

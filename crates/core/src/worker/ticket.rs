@@ -74,6 +74,46 @@ pub fn ticket_line(ticket: &Ticket) -> String {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "placement", rename_all = "snake_case")]
+pub enum SpawnPlacement {
+    #[default]
+    Cwd,
+    Repo {
+        repo: PathBuf,
+    },
+    Lane {
+        repo: PathBuf,
+        lane: String,
+    },
+    InPlace {
+        dir: PathBuf,
+    },
+    CwdLane {
+        lane: String,
+    },
+}
+
+fn read_placement<'de, D: Deserializer<'de>>(d: D) -> Result<SpawnPlacement, D::Error> {
+    #[derive(Deserialize)]
+    struct Legacy {
+        repo: Option<PathBuf>,
+        lane: Option<String>,
+    }
+    use SpawnPlacement::*;
+    let raw = serde_json::Value::deserialize(d)?;
+    if raw.get("placement").is_some() {
+        return serde_json::from_value(raw).map_err(serde::de::Error::custom);
+    }
+    let Legacy { repo, lane } = serde_json::from_value(raw).map_err(serde::de::Error::custom)?;
+    Ok(match (repo, lane) {
+        (None, None) => Cwd,
+        (Some(repo), None) => Repo { repo },
+        (Some(repo), Some(lane)) => Lane { repo, lane },
+        (None, Some(lane)) => CwdLane { lane },
+    })
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpawnRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,
@@ -95,10 +135,8 @@ pub struct SpawnRecord {
         skip_serializing_if = "Option::is_none"
     )]
     pub model: Option<ModelName>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lane: Option<String>,
+    #[serde(flatten, deserialize_with = "read_placement")]
+    pub placement: SpawnPlacement,
 }
 
 pub fn parse_display_model(raw: &str) -> Option<ModelName> {
@@ -138,32 +176,27 @@ impl SpawnRecord {
             base_sha,
             harness: Some(harness),
             model: None,
-            repo: None,
-            lane: None,
+            placement: SpawnPlacement::Cwd,
         }
     }
 
-    pub fn with_target(self, target: &SpawnTarget) -> Self {
-        match target {
-            SpawnTarget::Cwd { .. } => self,
-            SpawnTarget::Repo { repo } => Self {
-                repo: Some(repo.to_string_lossy().into_owned()),
-                ..self
+    pub fn with_target(mut self, target: &SpawnTarget) -> Self {
+        self.placement = match target {
+            SpawnTarget::Cwd { .. } => SpawnPlacement::Cwd,
+            SpawnTarget::Repo { repo } => SpawnPlacement::Repo { repo: repo.clone() },
+            SpawnTarget::Lane { repo, worktree, .. } => SpawnPlacement::Lane {
+                repo: repo.clone(),
+                lane: worktree.to_string_lossy().into_owned(),
             },
-            SpawnTarget::Lane { repo, worktree, .. } => Self {
-                repo: Some(repo.to_string_lossy().into_owned()),
-                lane: Some(worktree.to_string_lossy().into_owned()),
-                ..self
-            },
+        };
+        self
+    }
+
+    pub fn lane(&self) -> Option<&str> {
+        match &self.placement {
+            SpawnPlacement::Lane { lane, .. } | SpawnPlacement::CwdLane { lane } => Some(lane),
+            _ => None,
         }
-    }
-
-    pub fn recorded_repo(&self) -> Option<PathBuf> {
-        self.repo.as_deref().map(PathBuf::from)
-    }
-
-    pub fn is_lane(&self) -> bool {
-        self.lane.is_some()
     }
 
     pub fn ticket(&self) -> Option<Ticket> {
@@ -205,8 +238,10 @@ mod tests {
             let record = decode_spawn_record(&raw).unwrap();
             assert_eq!(record.model, None);
             assert_eq!(record.ticket.as_deref(), Some("GUZ-1"));
-            assert_eq!(record.repo.as_deref(), Some("/repo"));
-            assert_eq!(record.lane.as_deref(), Some("/lane"));
+            assert!(
+                matches!(&record.placement, SpawnPlacement::Lane {repo,..} if repo == Path::new("/repo"))
+            );
+            assert_eq!(record.lane(), Some("/lane"));
         }
         let record = decode_spawn_record(r#"{"model":"openai/gpt-6"}"#).unwrap();
         assert_eq!(
@@ -352,7 +387,7 @@ mod tests {
         let record = SpawnRecord::new(None, None, HarnessId::Claude, 5);
         assert_eq!(
             encode_spawn_record(&record).unwrap(),
-            r#"{"at":5,"harness":"claude"}"#
+            r#"{"at":5,"harness":"claude","placement":"cwd"}"#
         );
         assert_eq!(record.ticket(), None);
     }
@@ -368,8 +403,7 @@ mod tests {
                 base_sha: None,
                 harness: None,
                 model: None,
-                repo: None,
-                lane: None
+                placement: SpawnPlacement::Cwd
             })
         );
         assert_eq!(
@@ -460,8 +494,8 @@ mod tests {
             repo: PathBuf::from("/p/r"),
         });
         assert_eq!(record, plain_record());
-        assert_eq!(record.recorded_repo(), None);
-        assert!(!record.is_lane());
+        assert_eq!(record.placement, SpawnPlacement::Cwd);
+        assert!(record.lane().is_none());
     }
 
     #[test]
@@ -469,12 +503,13 @@ mod tests {
         let record = plain_record().with_target(&SpawnTarget::Repo {
             repo: PathBuf::from("/p/a/vntana-model-ops"),
         });
-        assert_eq!(record.repo.as_deref(), Some("/p/a/vntana-model-ops"));
         assert_eq!(
-            record.recorded_repo(),
-            Some(PathBuf::from("/p/a/vntana-model-ops"))
+            record.placement,
+            SpawnPlacement::Repo {
+                repo: "/p/a/vntana-model-ops".into()
+            }
         );
-        assert!(!record.is_lane());
+        assert!(record.lane().is_none());
     }
 
     #[test]
@@ -484,9 +519,10 @@ mod tests {
             worktree: PathBuf::from("/p/r/.worktrees/feat"),
             branch: Some("feat".into()),
         });
-        assert_eq!(record.repo.as_deref(), Some("/p/r"));
-        assert_eq!(record.lane.as_deref(), Some("/p/r/.worktrees/feat"));
-        assert!(record.is_lane());
+        assert!(
+            matches!(&record.placement, SpawnPlacement::Lane {repo,..} if repo == Path::new("/p/r"))
+        );
+        assert_eq!(record.lane(), Some("/p/r/.worktrees/feat"));
     }
 
     #[test]
@@ -499,6 +535,72 @@ mod tests {
         let raw = encode_spawn_record(&record).unwrap();
         assert_eq!(decode_spawn_record(&raw), Some(record));
         let old = decode_spawn_record(r#"{"at":5,"harness":"claude"}"#).unwrap();
-        assert_eq!((old.repo, old.lane), (None, None));
+        assert_eq!(old.placement, SpawnPlacement::Cwd);
+    }
+
+    #[test]
+    fn legacy_records_without_placement_keep_cwd_repo_lane_and_lane_only_meanings() {
+        use SpawnPlacement::*;
+        for (json, expected) in [
+            (r#"{}"#, Cwd),
+            (r#"{"repo":null,"lane":null}"#, Cwd),
+            (r#"{"repo":"/r"}"#, Repo { repo: "/r".into() }),
+            (
+                r#"{"repo":"/r","lane":"/l"}"#,
+                Lane {
+                    repo: "/r".into(),
+                    lane: "/l".into(),
+                },
+            ),
+            (r#"{"lane":"/l"}"#, CwdLane { lane: "/l".into() }),
+        ] {
+            let mut old: serde_json::Value = serde_json::from_str(json).unwrap();
+            old["ticket"] = "GUZ-1".into();
+            old["base_sha"] = "abc".into();
+            old["model"] = "openai/gpt-6".into();
+            let record = decode_spawn_record(&old.to_string()).unwrap();
+            assert_eq!(record.placement, expected);
+            assert_eq!(record.ticket.as_deref(), Some("GUZ-1"));
+            assert_eq!(record.base_sha.as_deref(), Some("abc"));
+            assert_eq!(record.model.unwrap().as_str(), "openai/gpt-6");
+        }
+    }
+
+    #[test]
+    fn every_placement_round_trips_with_one_top_level_tag() {
+        use SpawnPlacement::*;
+        for (placement, tag) in [
+            (Cwd, "cwd"),
+            (Repo { repo: "/r".into() }, "repo"),
+            (
+                Lane {
+                    repo: "/r".into(),
+                    lane: "/l".into(),
+                },
+                "lane",
+            ),
+            (CwdLane { lane: "/l".into() }, "cwd_lane"),
+            (InPlace { dir: "/d".into() }, "in_place"),
+        ] {
+            let record = SpawnRecord {
+                placement,
+                ..plain_record()
+            };
+            let raw = encode_spawn_record(&record).unwrap();
+            assert_eq!(raw.matches(r#""placement":"#).count(), 1);
+            assert_eq!(serde_json::to_value(&record).unwrap()["placement"], tag);
+            assert_eq!(decode_spawn_record(&raw), Some(record));
+        }
+    }
+
+    #[test]
+    fn an_unknown_tag_never_becomes_cwd() {
+        for raw in [
+            r#"{"placement":"other"}"#,
+            r#"{"placement":null}"#,
+            r#"{"placement":"in_place"}"#,
+        ] {
+            assert!(decode_spawn_record(raw).is_none(), "{raw}");
+        }
     }
 }

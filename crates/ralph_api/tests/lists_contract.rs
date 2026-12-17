@@ -429,8 +429,10 @@ fn worker_store(store: &Path) {
     touch(&unreported_path(store, "echo"), LEAKY);
     let record = SpawnRecord {
         ticket: Some("GUZ-1".to_string()),
-        repo: Some("/Users/alice/repo".to_string()),
-        lane: Some("/Users/alice/lane".to_string()),
+        placement: ralph_core::worker::SpawnPlacement::Lane {
+            repo: "/Users/alice/repo".into(),
+            lane: "/Users/alice/lane".into(),
+        },
         base_sha: Some("0123456789abcdef".to_string()),
         ..SpawnRecord::default()
     };

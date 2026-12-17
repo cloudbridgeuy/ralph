@@ -91,9 +91,13 @@ impl Workers {
 }
 
 pub(crate) fn locate_repo(record: Option<&SpawnRecord>) -> io::Result<PathBuf> {
-    match record.and_then(SpawnRecord::recorded_repo) {
-        Some(repo) => Ok(repo),
-        None => repo_root(),
+    use ralph_core::worker::SpawnPlacement::*;
+    match record.map(|record| &record.placement) {
+        Some(Repo { repo } | Lane { repo, .. }) => Ok(repo.clone()),
+        Some(InPlace { .. }) => Err(io::Error::other(
+            "an in-place worker has no managed repository",
+        )),
+        Some(Cwd | CwdLane { .. }) | None => repo_root(),
     }
 }
 
