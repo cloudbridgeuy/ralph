@@ -22,9 +22,12 @@
   padding: 0;
 }
 
-.thread-rail li > ul,
-.thread-rail li > details {
+.thread-rail li > ul {
   margin-inline-start: 2ch;
+}
+
+.thread-rail li > details {
+  margin-inline-start: 1ch;
 }
 
 .thread-rail a {

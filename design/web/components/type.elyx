@@ -1,0 +1,32 @@
+use "fonts/geist-mono.woff2"
+
+import "tokens/colors.elyx" as c
+
+export body = text {
+  left: 0px,
+  top: 0px,
+  fill: c.colors.ink,
+  contents: "text",
+  font-size: 13,
+  font-family: "Geist Mono",
+  line-height: 1.54
+}
+
+export muted = text : body {
+  left: 0px,
+  top: 40px,
+  fill[0].color: c.colors.muted
+}
+
+export strong = text : body {
+  left: 0px,
+  top: 80px,
+  font-style: "SemiBold",
+  fill[0].color: c.colors.ink-strong
+}
+
+export link = text : body {
+  left: 0px,
+  top: 120px,
+  fill[0].color: c.colors.accent
+}

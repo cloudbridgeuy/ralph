@@ -5,6 +5,7 @@ mod common;
 use common::{Host, Reply, TestServer};
 
 const MEMORY_JS: &str = include_str!("../assets/memory.js");
+const MEMORY_CSS: &str = include_str!("../assets/css/memory.css");
 
 const CSP: &str = "default-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -362,7 +363,23 @@ fn main_owns_named_thread_links() {
     let link = function_body(&body, "function threadLink(");
     assert!(link.contains("buildHash({ thread: name })"));
     assert!(link.contains(r#""aria-current": "page""#));
-    assert!(link.contains("pill(note)"));
+    assert!(link.contains(r#"pill(note, "parked")"#));
+}
+
+#[test]
+fn a_labelled_pill_names_itself_to_pointer_and_screen_reader() {
+    let body = script();
+    let pill = function_body(&body, "function pill(");
+    assert!(pill.contains("function pill(text, label) {"));
+    assert!(
+        pill.contains(r#"...(label ? { title: label, role: "img", "aria-label": label } : {})"#)
+    );
+}
+
+#[test]
+fn the_merged_disclosure_sits_one_column_in_and_threads_two() {
+    assert!(MEMORY_CSS.contains(".thread-rail li > ul {\n  margin-inline-start: 2ch;\n}"));
+    assert!(MEMORY_CSS.contains(".thread-rail li > details {\n  margin-inline-start: 1ch;\n}"));
 }
 
 #[test]
@@ -376,7 +393,7 @@ fn merged_threads_use_a_counted_native_disclosure() {
     assert!(nav.contains("disclosure.open = open;"));
     assert!(nav.contains("threadList(merged, current)"));
     let list = function_body(&js, "function threadList(");
-    assert!(list.contains(r#"thread.parked && !thread.merged ? "parked" : """#));
+    assert!(list.contains(r#"thread.parked && !thread.merged ? "P" : """#));
     assert!(list.contains("threadLink(thread.name, current, note, thread.label)"));
 }
 
@@ -492,7 +509,9 @@ fn a_folded_block_has_no_count_pill_and_no_expansion() {
     let tree = function_body(&body, "function treeItem(");
     assert!(tree.contains(r#"if (expandable) item.setAttribute("aria-expanded", "false");"#));
     assert!(tree.contains(r#"if (expandable) append(item, el("ul", null, { role: "group" }));"#));
-    assert!(tree.contains("if (expandable) append(button, chevron());"));
+    assert!(tree.contains(
+        r#"append(button, expandable ? chevron() : el("span", null, { class: "chev" }));"#
+    ));
 }
 
 #[test]

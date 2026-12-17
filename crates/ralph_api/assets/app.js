@@ -272,8 +272,9 @@ function svgEl(tag, attrs) {
   return node;
 }
 
-function pill(text) {
-  return append(el("r-pill", null, { tone: "neutral", shape: "square" }), el("span", text));
+function pill(text, label) {
+  const attrs = { tone: "neutral", shape: "square", ...(label ? { title: label, role: "img", "aria-label": label } : {}) };
+  return append(el("r-pill", null, attrs), el("span", text));
 }
 
 function noSummary() {
