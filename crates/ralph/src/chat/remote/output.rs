@@ -1,5 +1,6 @@
 use super::editor::sent_style;
-use super::liveness::reconnect;
+use super::idle::lock;
+use super::liveness::{reconnect, send_ping};
 use super::local::colored;
 use super::{
     dial, display, greet, inbox, on_frame, remote_event, show, Dialed, Loss, Push, RemoteSession,
@@ -24,6 +25,7 @@ use ralph_server::warn::warn_if_err;
 use std::error::Error;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
 const CTRL_D: u8 = 0x04;
 
@@ -172,11 +174,20 @@ pub(in crate::chat) fn run(
     let mut followed = Followed::First;
     let mut mark = None;
     let left = left_line(&id);
+    let mut last_ping = Instant::now();
     loop {
-        let read = remote.read_frame_with_tick(None, stop, || match poll_input(0) {
-            Input::Ready if detaches(&read_input()) => detach.cancel(),
-            Input::Closed => detach.cancel(),
-            Input::Ready | Input::Idle => {}
+        let read = remote.read_frame_with_tick(None, stop, || {
+            let mut wire = lock(&remote.stream);
+            if wire.liveness.ping_due(last_ping.elapsed()) {
+                last_ping = Instant::now();
+                let _ = send_ping(&mut wire);
+            }
+            drop(wire);
+            match poll_input(0) {
+                Input::Ready if detaches(&read_input()) => detach.cancel(),
+                Input::Closed => detach.cancel(),
+                Input::Ready | Input::Idle => {}
+            }
         });
         let msg = match read {
             Ok(Some(msg)) => msg,
