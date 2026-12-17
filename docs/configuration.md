@@ -27,7 +27,7 @@ export RALPH_CONFIG_DIR=/path/to/custom/config
 ralph chat
 ```
 
-Run `ralph config check` to find unknown keys and invalid values in this file (see [CLI reference](cli-reference.md#ralph-config)).
+Run `ralph config check` to find unknown keys and invalid values in this file (see [CLI reference](cli-reference.md#ralph-config)). The `[ask]` and `[ask.claude]` tables and the `[theme.ui] ask_path` key are no longer used: ralph still starts, and `config check` prints a `no longer used` note.
 
 ## Configuration Precedence
 
@@ -235,7 +235,6 @@ ralph paints the spinner, the chat sent prompt, warnings, success notices, and t
 |-----|---------|--------|
 | `spinner` | `dark_cyan` | Spinner frame |
 | `ask_header` | `dark_magenta` | Sent prompt in `ralph chat` |
-| `ask_path` | `dark_cyan` | Attached file paths in the `ralph ask` prompt |
 | `ask_ok` | `dark_green` | The `✓` symbol and box border of `ralph chat` success notices such as `codex session <id> resumed` |
 | `ask_error` | `dark_red` | Critical colour in rendered diagrams |
 | `warning` | `dark_yellow` | Warning symbol and box border |
@@ -245,7 +244,6 @@ ralph paints the spinner, the chat sent prompt, warnings, success notices, and t
 [theme.ui]
 spinner = "dark_cyan"
 ask_header = "dark_magenta"
-ask_path = "dark_cyan"
 ask_ok = "dark_green"
 ask_error = "dark_red"
 warning = "dark_yellow"
@@ -310,22 +308,6 @@ Or via environment variable:
 ```bash
 export RALPH_NO_BACKGROUND=1
 ```
-
-### `[ask]` - Single-Shot Prompts
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `permissions` | `"ask"` or `"yolo"` | `"yolo"` | `"yolo"` runs `ralph ask` with claude mode `bypassPermissions`, `"ask"` with `dontAsk`. A wrong value warns and uses `"ask"` |
-
-Precedence: `ask --permission-mode`, then `RALPH_ASK_PERMISSION_MODE`, then `[ask.claude] permission_mode`, then `permissions`. `[chat]` keys do not apply to ask.
-
-### `[ask.claude]` - Claude Permission Mode for `ralph ask`
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `permission_mode` | `acceptEdits`, `auto`, `bypassPermissions`, `default`, `dontAsk`, `manual` or `plan` | unset (from `[ask] permissions`) | `claude --permission-mode` for `ralph ask`. Precedence: `ask --permission-mode`, then `RALPH_ASK_PERMISSION_MODE`, then this key, then `[ask] permissions` |
-
-An unknown value, from this key, the flag or the environment variable, stops the command before claude starts. The old `[ask] permission_mode` key is removed: a file that has one does not load.
 
 ### `[chat]` - Persistent Chat
 
@@ -688,7 +670,6 @@ Rules:
 | `RALPH_CONFIG_DIR` | Override config directory | `/custom/config` |
 | `RALPH_THEME` | Set syntax highlighting theme | `Solarized (dark)` |
 | `RALPH_NO_BACKGROUND` | Disable theme backgrounds | `1` |
-| `RALPH_ASK_PERMISSION_MODE` | Permission mode for `ralph ask` | `acceptEdits` |
 | `RALPH_CHAT_PERMISSION_MODE` | Permission mode for chat turns | `auto` |
 | `RALPH_WORKTREE_DIR` | Directory for worker worktrees; `~` expands, relative paths resolve against the repo root | `.worktrees` |
 | `RALPH_CHAT_STORE` | Chat store directory; relative paths resolve against the cwd | `~/chats/a` |

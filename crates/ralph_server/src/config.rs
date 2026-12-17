@@ -1,4 +1,4 @@
-use crate::invoke::{ASK_PERMISSION_MODE_ENV, CHAT_PERMISSION_MODE_ENV};
+use crate::invoke::CHAT_PERMISSION_MODE_ENV;
 use crate::paths;
 use ralph_core::chat::WORKER_QUIET_SECS;
 use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
@@ -37,6 +37,7 @@ mod redact_shapes;
 mod reset_limits_tests;
 #[cfg(test)]
 mod resume_summary_tests;
+mod retired;
 mod rows;
 mod schedule;
 pub mod theme;
@@ -62,13 +63,13 @@ pub use env::{
 pub use layers::{leaf_sources, Row, Source};
 pub use mermaid_style::MermaidStyle;
 pub use opencode::OpencodeSection;
-use permissions::permission_setting;
 pub use permissions::{
     configured_permission_mode, confirm_answer, effective_grants, resolve_agy_permission_mode,
     resolve_permission_mode, save_grants, saved_grants, AgyModeError, ChatPermissionMode,
     ChatPermissionModeError, ClaudeModeSection, PermissionModeError,
     CHAT_AGY_DEFAULT_PERMISSION_MODE, CHAT_DEFAULT_PERMISSION_MODE, GRANTS_FILE,
 };
+pub use retired::RetiredKey;
 pub use rows::{config_rows, ConfigRow, RowSource};
 pub use schedule::ScheduleSection;
 pub use usage::{configured_ledger, ledger_path, UsageSection};
@@ -157,9 +158,6 @@ pub enum ConfigError {
 pub struct AppConfig {
     #[serde(default)]
     pub theme: ThemeSection,
-
-    #[serde(default)]
-    pub ask: AskSection,
 
     #[serde(default)]
     pub chat: ChatSection,
@@ -315,23 +313,6 @@ impl Default for MermaidSection {
             max_class_relations: default_mermaid_max_class_relations(),
             picture_timeout_ms: default_mermaid_picture_timeout_ms(),
             style: MermaidStyle::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct AskSection {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permissions: Option<toml::Value>,
-    #[serde(default)]
-    pub claude: ClaudeModeSection,
-}
-
-impl AskSection {
-    pub fn permissions_setting(&self) -> (PermissionMode, Option<String>) {
-        match &self.permissions {
-            None => (PermissionMode::Yolo, None),
-            value => permission_setting("ask", value.as_ref()),
         }
     }
 }
@@ -576,12 +557,19 @@ impl ThemeSection {
     }
 
     pub fn deprecations(&self) -> Vec<String> {
-        match &self.agent {
-            Some(AgentTheme::Legacy(code)) => vec![format!(
+        let agent = match &self.agent {
+            Some(AgentTheme::Legacy(code)) => Some(format!(
                 "[theme] agent = \"{code}\" is deprecated; move it to [theme.agent] code = \"{code}\""
-            )],
-            _ => Vec::new(),
-        }
+            )),
+            _ => None,
+        };
+        let retired = self
+            .ui
+            .colors
+            .keys()
+            .filter(|key| RetiredKey::parse(key) == Some(RetiredKey::AskPathColor))
+            .map(|_| RetiredKey::AskPathColor.to_string());
+        agent.into_iter().chain(retired).collect()
     }
 }
 
@@ -661,26 +649,6 @@ impl AppConfig {
                 .map(ChatPermissionMode::Claude)
                 .map_err(ChatPermissionModeError::from),
         }
-    }
-
-    pub fn ask_permission_mode(
-        &self,
-        flag: Option<&str>,
-        env: Option<&str>,
-    ) -> Result<ClaudeMode, PermissionModeError> {
-        let neutral = match self.ask.permissions_setting().0 {
-            PermissionMode::Ask => ClaudeMode::DontAsk,
-            PermissionMode::Yolo => ClaudeMode::BypassPermissions,
-        };
-        resolve_permission_mode(
-            flag,
-            (ASK_PERMISSION_MODE_ENV, env),
-            (
-                "ask.claude.permission_mode",
-                self.ask.claude.permission_mode.as_deref(),
-            ),
-            neutral,
-        )
     }
 
     pub fn new() -> Self {

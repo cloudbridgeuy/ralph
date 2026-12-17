@@ -111,11 +111,7 @@ const SAFE_PREFIXES: &[&str] = &[
     "chat.capabilities.",
 ];
 
-const DECLARED_NESTED_KEYS: &[&str] = &[
-    "chat.agy.permission_mode",
-    "chat.claude.permission_mode",
-    "ask.claude.permission_mode",
-];
+const DECLARED_NESTED_KEYS: &[&str] = &["chat.agy.permission_mode", "chat.claude.permission_mode"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listing {

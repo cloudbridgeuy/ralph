@@ -518,8 +518,8 @@ fn config_sections_cover_every_config_field() {
         .map(|(name, _)| name)
         .collect();
     for field in [
-        "theme", "ask", "chat", "mermaid", "cursor", "codex", "claude", "opencode", "changes",
-        "wire", "tickets", "workers",
+        "theme", "chat", "mermaid", "cursor", "codex", "claude", "opencode", "changes", "wire",
+        "tickets", "workers",
     ] {
         assert!(
             names
@@ -861,7 +861,7 @@ fn agy_chat_help_resolves_chat_agy_and_lists_unique_sections() {
     let names: Vec<&str> = sections.iter().map(|(name, _)| name.as_str()).collect();
     let unique: BTreeSet<&str> = names.iter().copied().collect();
     assert_eq!(names.len(), unique.len(), "duplicate sections: {names:?}");
-    for expected in ["chat.agy", "chat.claude", "ask.claude", "nap", "tag", "agy"] {
+    for expected in ["chat.agy", "chat.claude", "nap", "tag", "agy"] {
         assert!(names.contains(&expected), "missing {expected} in {names:?}");
     }
     let path = Path::new("/cfg/config.toml");
@@ -873,8 +873,6 @@ fn agy_chat_help_resolves_chat_agy_and_lists_unique_sections() {
     assert!(claude.starts_with("### `[chat.claude]`"), "{claude}");
     assert!(claude.contains("permission_mode"), "{claude}");
     assert!(claude.contains("model"), "{claude}");
-    let ask_claude = config_help(path, None, Some("ask.claude")).unwrap();
-    assert!(ask_claude.starts_with("### `[ask.claude]`"), "{ask_claude}");
     for (topic, value) in [(None, "chat.fx"), (Some("chat"), "fx")] {
         assert!(config_help(path, None, topic).unwrap().contains(value));
     }

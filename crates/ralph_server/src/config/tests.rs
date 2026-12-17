@@ -513,16 +513,15 @@ fn test_config_path_contains_ralph() {
     assert!(path.to_string_lossy().ends_with("config.toml"));
 }
 
-fn configured(chat: Option<&str>, ask: Option<&str>) -> AppConfig {
+fn configured(chat: Option<&str>) -> AppConfig {
     let mut config = AppConfig::new();
     config.chat.claude.permission_mode = chat.map(str::to_string);
-    config.ask.claude.permission_mode = ask.map(str::to_string);
     config
 }
 
 #[test]
 fn chat_permission_mode_precedence() {
-    let config = configured(Some("plan"), Some("dontAsk"));
+    let config = configured(Some("plan"));
     let chat = |flag, env| config.chat_permission_mode(flag, env).unwrap();
     assert_eq!(
         chat(Some("manual"), Some("acceptEdits")),
@@ -532,42 +531,20 @@ fn chat_permission_mode_precedence() {
     assert_eq!(chat(None, Some("")), ClaudeMode::Plan);
     assert_eq!(chat(None, None), ClaudeMode::Plan);
     assert_eq!(
-        configured(None, Some("dontAsk"))
-            .chat_permission_mode(None, None)
-            .unwrap(),
+        configured(None).chat_permission_mode(None, None).unwrap(),
         ClaudeMode::Auto
-    );
-}
-
-#[test]
-fn ask_permission_mode_precedence() {
-    let config = configured(Some("plan"), Some("dontAsk"));
-    let ask = |flag, env| config.ask_permission_mode(flag, env).unwrap();
-    assert_eq!(ask(Some("manual"), Some("acceptEdits")), ClaudeMode::Manual);
-    assert_eq!(ask(None, Some("acceptEdits")), ClaudeMode::AcceptEdits);
-    assert_eq!(ask(None, Some("")), ClaudeMode::DontAsk);
-    assert_eq!(ask(None, None), ClaudeMode::DontAsk);
-    assert_eq!(
-        configured(Some("plan"), None)
-            .ask_permission_mode(None, None)
-            .unwrap(),
-        ClaudeMode::BypassPermissions
     );
 }
 
 #[test]
 fn an_unknown_permission_mode_is_refused_and_names_its_source() {
     let hostile = "$(touch /tmp/pwned)";
-    let config = configured(Some(hostile), Some(""));
+    let config = configured(Some(hostile));
     let unset = AppConfig::new();
     for (result, origin) in [
         (
             config.chat_permission_mode(None, None),
             "chat.claude.permission_mode",
-        ),
-        (
-            config.ask_permission_mode(None, None),
-            "ask.claude.permission_mode",
         ),
         (
             unset.chat_permission_mode(Some("yolo"), None),
@@ -577,10 +554,6 @@ fn an_unknown_permission_mode_is_refused_and_names_its_source() {
             unset.chat_permission_mode(None, Some("Plan")),
             "RALPH_CHAT_PERMISSION_MODE",
         ),
-        (
-            unset.ask_permission_mode(None, Some("x")),
-            "RALPH_ASK_PERMISSION_MODE",
-        ),
     ] {
         let message = result.unwrap_err().to_string();
         assert!(message.starts_with(&format!("{origin}: ")), "{message}");
@@ -589,52 +562,46 @@ fn an_unknown_permission_mode_is_refused_and_names_its_source() {
 }
 
 #[test]
+fn an_old_ask_permission_mode_key_still_loads() {
+    let dir = TempDir::new().unwrap();
+    let empty = write_layer(&dir, "empty.toml", "");
+    let old = write_layer(&dir, "old.toml", "[ask]\npermission_mode = \"plan\"\n");
+    for (global, store) in [(&old, None), (&empty, Some(old.as_path()))] {
+        assert!(AppConfig::load_layers(global, store).is_ok());
+    }
+}
+
+#[test]
 fn a_removed_permission_mode_key_is_refused_and_names_the_claude_table() {
     let dir = TempDir::new().unwrap();
     let empty = write_layer(&dir, "empty.toml", "");
-    for section in ["chat", "ask"] {
-        let content = format!("[{section}]\npermission_mode = \"plan\"\n");
-        let old = write_layer(&dir, "old.toml", &content);
-        for (global, store) in [(&old, None), (&empty, Some(old.as_path()))] {
-            let result = AppConfig::load_layers(global, store);
-            let message = result.unwrap_err().to_string();
-            assert!(
-                message.contains(&format!("[{section}.claude]")),
-                "{message}"
-            );
-            assert!(message.contains("old.toml"), "{message}");
-        }
+    let old = write_layer(&dir, "old.toml", "[chat]\npermission_mode = \"plan\"\n");
+    for (global, store) in [(&old, None), (&empty, Some(old.as_path()))] {
+        let message = AppConfig::load_layers(global, store)
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("[chat.claude]"), "{message}");
+        assert!(message.contains("old.toml"), "{message}");
     }
 }
 
 #[test]
 fn the_claude_table_wins_over_the_neutral_permissions() {
-    for (text, chat, ask) in [
-        ("", ClaudeMode::Auto, ClaudeMode::BypassPermissions),
+    for (text, chat) in [
+        ("", ClaudeMode::Auto),
+        ("[chat]\npermissions = \"ask\"\n", ClaudeMode::Auto),
+        ("[chat]\npermissions = \"yolo\"\n", ClaudeMode::Auto),
         (
-            "[chat]\npermissions = \"ask\"\n[ask]\npermissions = \"ask\"\n",
-            ClaudeMode::Auto,
-            ClaudeMode::DontAsk,
-        ),
-        (
-            "[chat]\npermissions = \"yolo\"\n[ask]\npermissions = \"yolo\"\n",
-            ClaudeMode::Auto,
-            ClaudeMode::BypassPermissions,
-        ),
-        (
-            "[ask]\npermissions = 1\n",
-            ClaudeMode::Auto,
-            ClaudeMode::DontAsk,
-        ),
-        (
-            "[chat.claude]\npermission_mode = \"plan\"\n[ask]\npermissions = \"ask\"\n[ask.claude]\npermission_mode = \"manual\"\n",
+            "[chat.claude]\npermission_mode = \"plan\"\n",
             ClaudeMode::Plan,
-            ClaudeMode::Manual,
         ),
     ] {
         let config: AppConfig = toml::from_str(text).unwrap();
-        assert_eq!(config.chat_permission_mode(None, None).unwrap(), chat, "{text}");
-        assert_eq!(config.ask_permission_mode(None, None).unwrap(), ask, "{text}");
+        assert_eq!(
+            config.chat_permission_mode(None, None).unwrap(),
+            chat,
+            "{text}"
+        );
     }
 }
 

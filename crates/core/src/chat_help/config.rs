@@ -134,7 +134,7 @@ mod tests {
             "## Sections\n",
             "### `[nap]` and `[tag]` - Memory\n",
             "mem body\n",
-            "### `[chat.claude]` and `[ask.claude]` - Mode\n",
+            "### `[chat.claude]` and `[chat.codex]` - Mode\n",
             "mode body\n",
             "### `[chat.claude]` and `[chat.agy]` - Model\n",
             "model body\n",
@@ -143,7 +143,7 @@ mod tests {
         let names: Vec<&str> = sections.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(
             names,
-            ["nap", "tag", "chat.claude", "ask.claude", "chat.agy"]
+            ["nap", "tag", "chat.claude", "chat.codex", "chat.agy"]
         );
         let claude = sections
             .iter()

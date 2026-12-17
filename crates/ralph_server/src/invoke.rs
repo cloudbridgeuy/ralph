@@ -10,7 +10,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const CHAT_PERMISSION_MODE_ENV: &str = "RALPH_CHAT_PERMISSION_MODE";
-pub const ASK_PERMISSION_MODE_ENV: &str = "RALPH_ASK_PERMISSION_MODE";
 const CHAT_DISABLE_BACKGROUND_TASKS_ENV: &str = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
