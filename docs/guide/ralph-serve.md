@@ -59,6 +59,82 @@ ralph chat --connect /tmp/ralph-remote.sock
 
 For multi-user client machines, place the forwarded local socket inside a `0700` directory (such as `~/.ralph/run/remote.sock`) rather than `/tmp`.
 
+## Split panes
+
+Split one chat into two terminal panes: a prompt pane where you type, and an output pane that shows what the chat does. Both are `ralph chat --connect` clients of the same `serve`.
+
+```bash
+ralph chat --connect <SOCK> --prompt [--pair <ID>]
+ralph chat --connect <SOCK> --output [--follow <ID>]
+```
+
+| Flag | Needs | Does |
+|------|-------|------|
+| `--prompt` | `--connect` | Opens a prompt pane |
+| `--pair <ID>` | `--prompt` | Sets the pair ID the prompt pane claims |
+| `--output` | `--connect`, not `--prompt` | Opens an output pane |
+| `--follow <ID>` | `--output` | Sets the pair ID of the prompt pane to follow |
+
+### What each pane shows
+
+The **prompt pane** shows only the status line and the prompt. It never prints the transcript, the turn output or the replies. The status line starts with `pair <ID>`, and adds `no output pane` while no output pane follows it. While a turn runs, the prompt stays open and the status line shows `turn running`; a line you send then goes after the turn. Pickers, Tab completion, the draft editor and the results of commands that change state stay in the prompt pane.
+
+The **output pane** shows the messages sent from the prompt pane, the replies, the tool calls, the turn results, and the inbox, alert and worker-block notices. It also shows the results of reading commands that the prompt pane runs (`/workers`, `/stage`, `/help`, `/diff`, `/view`, `/config`, `/thread ls`, `/send-it status` and similar). The output pane never reads chat input: Ctrl-C or Ctrl-D only detaches it, and the turn goes on.
+
+A **question** (a permission ask, `/send-it go`, the y/n merge or drop question) shows in full in the output pane. The prompt pane shows a one-line hint, such as `answer pending: y/n (? shows the question)`, and takes your answer. Type `?` to print the full question in the prompt pane. The output pane then shows `answered: <key>`.
+
+With no output pane following, the prompt pane shows all of it, as a plain `--connect` client does.
+
+### Pairing
+
+A pair ID joins one prompt pane to its output panes. It is 1 to 32 lowercase letters, digits and dashes, with no dash at either end. Without `--pair`, ralph makes one from two words, such as `calm-otter`; read it from the status line.
+
+- One pair ID takes one prompt pane. A second prompt pane on an ID in use is refused.
+- Several output panes can follow one ID. Each gets the same output.
+- Without `--follow`, `--output` follows the only connected prompt pane. With none or several, it stops with an error that lists the IDs.
+- When the prompt pane goes to another thread, the output pane goes with it and prints `pair <ID> switched to thread <name>` or `pair <ID> switched to main`.
+
+Use `--pair` in scripts and recipes, so that the output pane knows the ID before the prompt pane starts.
+
+### Lifecycle
+
+- **Start in either order.** An output pane that starts first prints ``waiting for prompt `<ID>` `` and attaches when a prompt pane claims the ID. It then prints `following pair <ID> on main` (or `on thread <name>`).
+- **Prompt pane leaves.** When the prompt pane closes or crashes, the output pane stays and prints ``prompt `<ID>` left``. It attaches again when a prompt pane with the same `--pair <ID>` returns.
+- **Network drop.** A prompt pane that reconnects gets its own pair ID back. An output pane that reconnects goes on from where it stopped. An output pane that opens or reconnects while a question waits shows that question once.
+- **Detach.** Ctrl-D in the prompt pane detaches it, as for any `--connect` client. Ctrl-C or Ctrl-D in the output pane detaches it; the turn goes on.
+- **Serve stops.** The output pane prints `ralph serve is shutting down` and exits.
+
+### Rex recipe
+
+Run this in a Rex block. It opens the output pane above the current block and keeps the focus here, then makes this block the prompt pane:
+
+```bash
+SOCK="$(ralph serve --store /path/to/project/.ralph --print-socket)"
+rex split --split=above --ratio 70 --focus=false --label "ralph output" --interactive \
+  -- ralph chat --connect "$SOCK" --output --follow calm-otter
+ralph chat --connect "$SOCK" --prompt --pair calm-otter
+```
+
+`--interactive` makes the new block read your shell rc, such as `~/.zshrc`, so that `ralph` is on its `PATH`.
+
+### tmux recipe
+
+Run this in a tmux pane. It opens the output pane above the current pane and keeps the focus here, then makes this pane the prompt pane:
+
+```bash
+SOCK="$(ralph serve --store /path/to/project/.ralph --print-socket)"
+tmux split-window -v -b -d -l 70% "ralph chat --connect '$SOCK' --output --follow calm-otter"
+ralph chat --connect "$SOCK" --prompt --pair calm-otter
+```
+
+### Split pane limits
+
+- A result screen that the prompt pane sends while the output pane reconnects is lost. It shows in no pane.
+- If the prompt pane reconnects while a question waits, serve drops the question. The output panes do not show it again; type `?` in the prompt pane to see it.
+- `/diff` in the output pane is plain text, with no pager.
+
+Flag summary: [CLI Reference: split pane flags](../cli-reference.md#split-pane-flags).
+
 ## Running at login
 
 Because `ralph serve` stays in the foreground and exits cleanly on `SIGTERM`, `launchd` and `systemd` supervise it directly. Set `WorkingDirectory` to your repository root so relative `--store` paths, git worktrees, `/diff`, `/view` and startup recap unpushed-commit counts resolve against the right repo.
