@@ -49,6 +49,7 @@ pub(in crate::chat) struct PromptSetup {
     pub(in crate::chat) recap: bool,
     pub(in crate::chat) wrap_cap: Option<usize>,
     pub(in crate::chat) thinking: ralph_core::chat_thinking::ThinkingMode,
+    pub(in crate::chat) pair: Option<ralph_core::chat_pair::PairId>,
 }
 
 pub(super) struct PromptEditor<'a> {
@@ -273,12 +274,14 @@ impl<'a> PromptEditor<'a> {
         let _ = self.line.sync_history();
         self.thread = self.remote.attached.borrow().clone();
         let color = colored(self.remote.stdout_is_tty);
-        self.redraw = Some(self.remote.shown.redraw(
-            self.remote.socket.clone(),
-            self.thread.clone(),
-            color,
-            self.above.clone(),
-        ));
+        self.redraw = self.remote.pair.is_none().then(|| {
+            self.remote.shown.redraw(
+                self.remote.socket.clone(),
+                self.thread.clone(),
+                color,
+                self.above.clone(),
+            )
+        });
         let opened = load_remote_history(self.remote, self.thread.clone());
         self.saves_history = opened.is_ok();
         let saved: Box<dyn History> = match opened {

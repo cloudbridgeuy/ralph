@@ -955,6 +955,8 @@ mod kept_questions;
 mod one_key;
 #[path = "serve_connect/partial.rs"]
 mod partial;
+#[path = "serve_connect/prompt_pane.rs"]
+mod prompt_pane;
 #[path = "serve_connect/rebind.rs"]
 mod rebind;
 #[path = "serve_connect/thinking.rs"]

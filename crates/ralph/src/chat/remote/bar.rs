@@ -3,6 +3,7 @@ use super::local::colored;
 use super::RemoteSession;
 use crate::chat::prompt::screen_columns;
 use crate::chat::statusbar::{BarContext, StatusBar};
+use ralph_core::chat_pair::{status_segment, PairId};
 use ralph_core::chat_status::Status;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{encode_frame, Bar, ClientMsg, ServerMsg};
@@ -117,6 +118,15 @@ impl Live {
 pub(super) struct RemoteBar {
     wire: Arc<Mutex<Wire>>,
     style: StatusBar,
+    pair: Option<PairId>,
+}
+
+fn pane_line(pair: Option<String>, bar: Option<String>) -> Option<String> {
+    match (pair, bar) {
+        (Some(pair), Some(bar)) => Some(format!("{pair} {bar}")),
+        (Some(pair), None) => Some(format!("{pair}\n")),
+        (None, bar) => bar,
+    }
 }
 
 impl RemoteBar {
@@ -131,6 +141,7 @@ impl RemoteBar {
         };
         Self {
             wire: Arc::clone(&remote.stream),
+            pair: remote.pair.clone(),
             style: StatusBar::new(
                 &config.theme.status,
                 &config.chat,
@@ -141,12 +152,16 @@ impl RemoteBar {
     }
 
     pub(super) fn line(&self) -> Option<String> {
-        let facts = lock(&self.wire).bar().cloned()?;
-        let context = facts.label.clone().into();
-        Some(
-            self.style
-                .line_for(&Status::from(facts), context, screen_columns()),
-        )
+        let facts = lock(&self.wire).bar().cloned();
+        let seen = facts.as_ref().and_then(|facts| facts.pair.as_ref());
+        let pair = self.pair.as_ref().map(|id| status_segment(id, seen));
+        let taken = pair.as_ref().map_or(0, |pair| pair.chars().count() + 1);
+        let bar = facts.map(|facts| {
+            let context = facts.label.clone().into();
+            let columns = screen_columns().saturating_sub(taken);
+            self.style.line_for(&Status::from(facts), context, columns)
+        });
+        pane_line(pair, bar)
     }
 }
 
@@ -160,6 +175,22 @@ mod tests {
     use std::io::Write;
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn a_prompt_pane_leads_its_status_line_with_the_pair() {
+        let pair = || Some("pair calm-otter".to_string());
+        let bar = || Some("main\n".to_string());
+        assert_eq!(
+            pane_line(pair(), bar()).as_deref(),
+            Some("pair calm-otter main\n")
+        );
+        assert_eq!(
+            pane_line(pair(), None).as_deref(),
+            Some("pair calm-otter\n")
+        );
+        assert_eq!(pane_line(None, bar()), bar());
+        assert_eq!(pane_line(None, None), None);
+    }
 
     #[test]
     fn a_bar_poll_is_silent_and_a_drop_hides_the_bar() {

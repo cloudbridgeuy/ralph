@@ -1,0 +1,235 @@
+use super::editing::SETTLE;
+use super::*;
+
+const CTRL_C: &str = "\x03";
+const CTRL_D: &str = "\x04";
+const CTRL_G: &str = "\x07";
+const ALT_ENTER: &str = "\x1b\r";
+const UP: &str = "\x1b[A";
+const NO_OUTPUT: &str = "no output pane";
+
+struct Follower {
+    stream: UnixStream,
+}
+
+impl Fixture {
+    fn spawn_prompt_pane(&self, args: &[&str]) -> (Reaped, Pty) {
+        let pty = Pty::open();
+        let socket = self.socket.to_string_lossy().into_owned();
+        let mut child = command(self.root(), &["chat", "--connect", &socket, "--prompt"]);
+        child.args(args);
+        pty.attach(&mut child);
+        (Reaped(child.spawn().expect("spawn prompt pane")), pty)
+    }
+
+    fn prompt_pane(&self, args: &[&str]) -> (Reaped, Pty) {
+        let (child, pty) = self.spawn_prompt_pane(args);
+        self.shows(&pty, "pair ");
+        (child, pty)
+    }
+
+    fn turn_starts(&self, text: &str) {
+        self.wait_for(&format!("the turn {text:?}"), |f| {
+            f.read("turns.log").contains(text).then_some(())
+        });
+    }
+
+    fn turn_ends(&self) {
+        let status = json!({"type": "status", "thread": null});
+        self.wait_for("the turn to end", |f| {
+            (f.frame(status.clone())["report"]["state"] != "Working").then_some(())
+        });
+    }
+
+    fn pane_sends(&self, pty: &Pty, line: &str) {
+        self.press(pty, &format!("{line}\r"));
+        self.turn_starts(line);
+        self.turn_ends();
+    }
+
+    fn follow(&self, pair: &str) -> Follower {
+        let stream = UnixStream::connect(&self.socket).expect("connect");
+        stream.set_read_timeout(Some(DEADLINE)).expect("timeout");
+        let mut replies = BufReader::new(stream.try_clone().expect("stream"));
+        for (id, body) in [
+            (1, json!({"type": "hello", "proto": VERSION})),
+            (2, json!({"type": "pair", "id": pair, "role": "output"})),
+        ] {
+            let frame = json!({"v": VERSION, "id": id, "body": body});
+            writeln!(&stream, "{frame}").expect("write frame");
+            loop {
+                let mut line = String::new();
+                replies.read_line(&mut line).expect("read frame");
+                let got: Value = serde_json::from_str(&line).expect("frame");
+                if got["id"] == id {
+                    assert_ne!(got["body"]["type"], "error", "{got}");
+                    break;
+                }
+            }
+        }
+        Follower { stream }
+    }
+
+    fn last_status_line(&self, pty: &Pty) -> String {
+        let screen = self.screen(&pty.output);
+        let from = screen.rfind("pair ").unwrap_or_default();
+        screen[from..]
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    }
+}
+
+fn pair_id(screen: &str) -> String {
+    let from = screen.find("pair ").map_or(0, |at| at + "pair ".len());
+    screen[from..]
+        .chars()
+        .take_while(|c| c.is_ascii_lowercase() || *c == '-')
+        .collect()
+}
+
+#[test]
+fn a_prompt_pane_never_prints_the_transcript() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("earlier-zq", REPLY)]);
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.pane_sends(&pty, "first-zq");
+    fixture.pane_sends(&pty, "SUBAGENT second-zq");
+    fixture.pane_sends(&pty, "THINKTURN third-zq");
+    fixture.press(&pty, "");
+    let screen = fixture.screen(&pty.output);
+    for transcript in [
+        REPLY,
+        "NESTED-SECRET-ZK9Q",
+        "PRIVATE-THOUGHT-J7Q",
+        "Check logs",
+        "earlier-zq",
+    ] {
+        assert!(!screen.contains(transcript), "{transcript}: {screen}");
+    }
+    assert!(screen.contains("pair "), "{screen}");
+}
+
+#[test]
+fn a_prompt_pane_without_a_pair_flag_shows_a_generated_two_word_id() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    let id = pair_id(&fixture.screen(&pty.output));
+    let words: Vec<&str> = id.split('-').collect();
+    assert_eq!(words.len(), 2, "{id}");
+    assert!(words.iter().all(|word| word.len() >= 3), "{id}");
+}
+
+#[test]
+fn a_prompt_pane_shows_the_pair_id_it_was_given() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "desk-zq"]);
+    fixture.shows(&pty, "pair desk-zq");
+}
+
+#[test]
+fn a_prompt_pane_sends_turns_commands_and_drafts() {
+    let fixture = Fixture::start_with("[chat]\neditor = [\"edit-draft\"]\n");
+    fixture.script("edit-draft", "printf EDITED-BY-STUB >> \"$1\"");
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.pane_sends(&pty, "plain-zq");
+    fixture.press(&pty, &format!("line-one-zq{ALT_ENTER}line-two-zq\r"));
+    fixture.turn_starts("line-one-zq\\nline-two-zq");
+    fixture.turn_ends();
+    fixture.press(&pty, &format!("draft-zq {CTRL_G}"));
+    fixture.shows(&pty, "EDITED-BY-STUB");
+    fixture.press(&pty, "\r");
+    fixture.turn_starts("EDITED-BY-STUB");
+    fixture.turn_ends();
+    fixture.press(&pty, &format!("{UP}{UP}{UP}\r"));
+    fixture.wait_for("the recalled line to be sent again", |f| {
+        (f.read("turns.log").matches("plain-zq").count() == 2).then_some(())
+    });
+    fixture.turn_ends();
+    fixture.press(&pty, "/thread open side-zq --new\r");
+    fixture.shows(&pty, "thread side-zq is open");
+    fixture.press(&pty, "/threa\t");
+    fixture.shows(&pty, "/THREAD");
+}
+
+#[test]
+fn ctrl_c_in_a_prompt_pane_cancels_the_turn_or_clears_the_draft() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.press(&pty, "HOLDTURN\r");
+    fixture.turn_starts("HOLDTURN");
+    sleep(SETTLE);
+    pty.keys().write_all(CTRL_C.as_bytes()).expect("ctrl-c");
+    fixture.turn_ends();
+    fixture.press(&pty, &format!("junk-zq{CTRL_C}"));
+    fixture.pane_sends(&pty, "clean-zq");
+    assert!(!fixture.read("turns.log").contains("junk-zq"));
+}
+
+#[test]
+fn ctrl_d_in_a_prompt_pane_detaches_and_serve_stays_up() {
+    let fixture = Fixture::start();
+    let (mut child, pty) = fixture.prompt_pane(&[]);
+    fixture.press(&pty, CTRL_D);
+    assert!(child.0.wait().expect("client").success());
+    let status = json!({"type": "status", "thread": null});
+    assert_eq!(fixture.frame(status)["type"], "status");
+    let (_child, again) = fixture.prompt_pane(&[]);
+    fixture.pane_sends(&again, "after-detach-zq");
+}
+
+#[test]
+fn a_second_prompt_pane_on_a_pair_id_in_use_is_refused_by_name() {
+    let fixture = Fixture::start();
+    let (_first, first) = fixture.prompt_pane(&["--pair", "taken-zq"]);
+    let (mut second, pty) = fixture.spawn_prompt_pane(&["--pair", "taken-zq"]);
+    let status = second.0.wait().expect("second pane");
+    let screen = fixture.screen(&pty.output);
+    assert!(!status.success(), "{screen}");
+    assert!(
+        screen.contains("pair taken-zq is already in use"),
+        "{screen}"
+    );
+    fixture.pane_sends(&first, "still-here-zq");
+}
+
+#[test]
+fn a_prompt_pane_frees_its_pair_id_when_it_detaches() {
+    let fixture = Fixture::start();
+    let (mut first, pty) = fixture.prompt_pane(&["--pair", "reuse-zq"]);
+    fixture.press(&pty, CTRL_D);
+    assert!(first.0.wait().expect("client").success());
+    let (_second, again) = fixture.prompt_pane(&["--pair", "reuse-zq"]);
+    fixture.pane_sends(&again, "reused-zq");
+}
+
+#[test]
+fn the_status_line_says_when_no_output_pane_follows() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "lonely-zq"]);
+    fixture.shows(&pty, NO_OUTPUT);
+    let follower = fixture.follow("lonely-zq");
+    fixture.wait_for("the status line to drop the warning", |f| {
+        (!f.last_status_line(&pty).contains(NO_OUTPUT)).then_some(())
+    });
+    follower
+        .stream
+        .shutdown(std::net::Shutdown::Both)
+        .expect("leave");
+    fixture.wait_for("the status line to warn again", |f| {
+        f.last_status_line(&pty).contains(NO_OUTPUT).then_some(())
+    });
+}
+
+#[test]
+fn a_command_result_and_a_question_still_show_in_the_prompt_pane() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.press(&pty, "/thread open ask-zq --new\r");
+    fixture.shows(&pty, "thread ask-zq is open");
+    fixture.press(&pty, "/thread drop ask-zq\r");
+    fixture.shows(&pty, "[y/n]");
+    pty.keys().write_all(b"n\r").expect("answer");
+    fixture.shows(&pty, "cancelled, nothing sent");
+}

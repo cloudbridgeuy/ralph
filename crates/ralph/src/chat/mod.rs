@@ -72,6 +72,7 @@ use ralph_core::chat_cell::resolve_cell_limits;
 use ralph_core::chat_close::LoopExit;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_memory::{store_in_use_message, FxModel};
+use ralph_core::chat_pair::PairId;
 use ralph_core::chat_recap::live_count;
 use ralph_core::chat_status::orphan_hint;
 use ralph_core::chat_switch::SwitchArgv;
@@ -85,6 +86,7 @@ use ralph_core::program_resume::{ChatFlags, Departure, ResumeSetting, ResumeTarg
 use ralph_core::program_status::{
     rex_pane, RexBlock, RexPane, StatusSetting, Stdout, REX_BLOCK_ENV,
 };
+use ralph_server::chat::claim::fresh_seed;
 use ralph_server::chat::host::spawn_session_host;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::monitor::{ready_ids, RefreshScope};
@@ -188,10 +190,16 @@ fn departure(exit: &Result<ChatExit, Box<dyn std::error::Error>>, terminated: bo
 fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std::error::Error>> {
     let config = AppConfig::load()?;
     let resumer = Resumer::from_env(ResumeSetting::from_bool(config.chat.program_resume));
+    let pair = match (&args.pair, args.prompt) {
+        (Some(id), _) => Some(id.clone()),
+        (None, true) => Some(PairId::generate(fresh_seed()?)),
+        (None, false) => None,
+    };
     resumer.publish(&ResumeTarget::Connect {
         socket: std::path::absolute(socket).unwrap_or_else(|_| socket.to_path_buf()),
         no_inbox_sound: args.no_inbox_sound,
         no_inbox_notification: args.no_inbox_notification,
+        pair: pair.clone(),
     });
     let (editor, editor_warnings) = editor_command(
         &config.chat,
@@ -207,9 +215,10 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
     cap_wrap_width(wrap_cap);
     let setup = remote::PromptSetup {
         prefixes: config.chat.prompt_prefixes,
-        recap: config.chat.resume_summary && !args.skip_summary,
+        recap: config.chat.resume_summary && !args.skip_summary && pair.is_none(),
         wrap_cap,
         thinking: config.chat.thinking,
+        pair,
     };
     let alert = alert_config(args, &config.chat, None);
     resumer.leave(remote::run(socket, config, alert, editor, setup)?);

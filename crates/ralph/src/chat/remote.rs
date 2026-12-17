@@ -13,6 +13,7 @@ use handle::handle;
 use idle::{lock, next_frame, Seen, Wire};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
+use ralph_core::chat_pair::PairId;
 use ralph_core::chat_status::{Route, Status};
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{ThreadId, ThreadLabel, ThreadRef};
@@ -553,6 +554,7 @@ struct RemoteSession {
     prepared: RefCell<Option<String>>,
     typing: typing::Typing,
     shown: display::Shown,
+    pair: Option<PairId>,
 }
 
 fn show(alerts: &Alerts, push: Push) {
@@ -594,6 +596,7 @@ impl RemoteSession {
             prepared: RefCell::default(),
             typing: typing::Typing::default(),
             shown: display::Shown::default(),
+            pair: None,
             editor,
         }
     }
@@ -847,7 +850,11 @@ fn print_or_exit(reply: Option<String>) -> Flow {
 }
 
 fn arrive(remote: &RemoteSession, recap: bool) -> Result<Flow, Box<dyn Error>> {
-    let flow = settle(remote.status_line().map(print_or_exit))?;
+    let summary = remote.status_line().map(|line| match line {
+        Some(_) if remote.pair.is_some() => Flow::Continue,
+        line => print_or_exit(line),
+    });
+    let flow = settle(summary)?;
     if flow != Flow::Continue {
         return Ok(flow);
     }
@@ -868,7 +875,10 @@ pub(super) fn run(
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
     let gate = Arc::new(OutputGate::new());
-    let (sink, shown) = display::open(&gate, setup.thinking, &config.chat, socket.to_path_buf())?;
+    let (sink, shown) = match setup.pair {
+        Some(_) => display::open_prompt_pane(&config.chat),
+        None => display::open(&gate, setup.thinking, &config.chat, socket.to_path_buf())?,
+    };
     let wire = match dial(socket, |stop| greet(socket, stop))? {
         Dialed::Up(wire) => wire,
         Dialed::UserQuit => return Ok(Departure::UserQuit),
@@ -877,6 +887,10 @@ pub(super) fn run(
     let mut remote = RemoteSession::greeted(socket, wire, sink, alert, editor);
     remote.config = config;
     remote.shown = shown;
+    remote.pair = setup.pair.clone();
+    if remote.claim_pair(signal::is_terminated)?.is_none() {
+        return Ok(Departure::Restart);
+    }
     remote.typing.desk = Some(remote.desk(gate, setup.prefixes));
     if let Some(departure) = arrive(&remote, setup.recap)?.departure() {
         remote.end_session();

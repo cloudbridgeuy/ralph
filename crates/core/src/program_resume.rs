@@ -1,3 +1,4 @@
+use crate::chat_pair::PairId;
 use crate::chat_switch::{switch_argv, SwitchArgv, SwitchTarget};
 use crate::chat_thread::ThreadId;
 use crate::program_status::{Stdout, TooLong};
@@ -81,6 +82,7 @@ pub enum ResumeTarget {
         socket: PathBuf,
         no_inbox_sound: bool,
         no_inbox_notification: bool,
+        pair: Option<PairId>,
     },
 }
 
@@ -96,7 +98,14 @@ impl ResumeTarget {
                 socket,
                 no_inbox_sound,
                 no_inbox_notification,
-            } => connect_words(socket, *no_inbox_sound, *no_inbox_notification),
+                pair,
+            } => connect_words(socket, *no_inbox_sound, *no_inbox_notification)
+                .into_iter()
+                .chain(
+                    pair.iter()
+                        .flat_map(|id| ["--prompt", "--pair", id.as_str()].map(Into::into)),
+                )
+                .collect(),
         };
         std::iter::once(OsString::from(PROGRAM))
             .chain(words)
@@ -438,6 +447,7 @@ mod tests {
             socket: PathBuf::from("/run/serve.sock"),
             no_inbox_sound: quiet,
             no_inbox_notification: quiet,
+            pair: None,
         };
         let plain = ["ralph", "chat", "--connect", "/run/serve.sock"];
         assert_eq!(words(&connect(false)), plain);
@@ -445,6 +455,19 @@ mod tests {
             words(&connect(true)),
             [&plain[..], &["--no-inbox-sound", "--no-inbox-notification"]].concat()
         );
+    }
+
+    #[test]
+    fn a_prompt_pane_resumes_as_a_prompt_pane_on_its_pair() {
+        let pane = ResumeTarget::Connect {
+            socket: PathBuf::from("/run/serve.sock"),
+            no_inbox_sound: true,
+            no_inbox_notification: false,
+            pair: PairId::parse("calm-otter").ok(),
+        };
+        let argv =
+            "ralph chat --connect /run/serve.sock --no-inbox-sound --prompt --pair calm-otter";
+        assert_eq!(words(&pane), argv.split(' ').collect::<Vec<_>>());
     }
 
     #[test]

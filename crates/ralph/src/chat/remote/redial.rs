@@ -5,6 +5,7 @@ use super::{
     DIAL_DELAY_CAP, DIAL_FIRST_DELAY, SHUTTING_DOWN,
 };
 use crate::signal;
+use ralph_core::chat_pair::{PairRole, PairSeat};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::serve_event_log::{EventSeq, LivenessConfig, ServeId};
 use ralph_server::chat::serve_proto::{
@@ -224,7 +225,22 @@ impl RemoteSession {
         result
     }
 
+    pub(super) fn claim_pair(&self, stop: impl Fn() -> bool) -> Result<Option<()>, Box<dyn Error>> {
+        let Some(id) = self.pair.clone() else {
+            return Ok(Some(()));
+        };
+        let role = PairRole::Prompt;
+        match self.ask_until(&ClientMsg::Pair(PairSeat { id, role }), stop)? {
+            None => Ok(None),
+            Some(ServerMsg::Error { message }) => Err(message.into()),
+            Some(_) => Ok(Some(())),
+        }
+    }
+
     fn reattach_inner(&self, stop: impl Fn() -> bool) -> Result<Option<Reattach>, Box<dyn Error>> {
+        if self.claim_pair(&stop)?.is_none() {
+            return Ok(None);
+        }
         let Some(name) = self.attached.borrow().clone() else {
             return Ok(Some(Reattach::Restored));
         };

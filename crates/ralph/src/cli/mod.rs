@@ -5,6 +5,7 @@
 
 use clap::{Parser, Subcommand};
 use ralph_core::chat_memory::FxModel;
+use ralph_core::chat_pair::PairId;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::inbox_post::validate_source;
 use std::path::PathBuf;
@@ -571,6 +572,25 @@ also works over an SSH-forwarded Unix socket). Several clients may attach to one
 detaches without stopping serve. Conflicts with local store, thread, model and harness flags."
     )]
     pub connect: Option<PathBuf>,
+
+    #[arg(
+        long,
+        requires = "connect",
+        help = "With --connect: show only the status line and the prompt, never the transcript",
+        long_help = "With --connect: a prompt pane. It shows only the status line and the prompt, \
+and never prints the transcript, turn output or replies. The status line shows the pair ID that \
+an output pane follows. One pair ID takes one prompt pane."
+    )]
+    pub prompt: bool,
+
+    #[arg(
+        long,
+        value_name = "ID",
+        requires = "prompt",
+        value_parser = PairId::parse,
+        help = "With --prompt: the pair ID to claim (default: two generated words, such as calm-otter)"
+    )]
+    pub pair: Option<PairId>,
 
     #[arg(
         long,

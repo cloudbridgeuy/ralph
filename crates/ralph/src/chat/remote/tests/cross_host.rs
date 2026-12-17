@@ -300,6 +300,7 @@ fn cross_host_history_persists_across_reconnect_and_enables_ctrl_q() {
         recap: false,
         wrap_cap: None,
         thinking: ralph_core::chat_thinking::ThinkingMode::Off,
+        pair: None,
     };
     let break_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut prompt = super::super::editor::PromptEditor::new(&session, &setup, &break_flag);

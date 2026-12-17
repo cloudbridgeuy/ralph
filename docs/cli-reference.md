@@ -84,6 +84,8 @@ Options:
 
 `ralph chat --connect <SOCK>` attaches to a running `ralph serve` on the Unix socket `<SOCK>` (locally or over SSH socket forwarding). Several clients may attach to one `serve`; `Ctrl-D` detaches without stopping `serve`. Conflicts with local store, thread, model and harness flags ([ralph serve guide](guide/ralph-serve.md)).
 
+`ralph chat --connect <SOCK> --prompt` opens a prompt pane: it shows only the status line and the prompt, and never prints the transcript. The status line starts with the pair ID, and says `no output pane` while no output pane follows that ID. `--pair <ID>` sets the ID (lowercase letters, digits and dashes); without it, ralph makes one from two words, such as `calm-otter`. A second prompt pane on an ID in use is refused. Command results and questions still show in the prompt pane.
+
 ---
 
 ## ralph themes

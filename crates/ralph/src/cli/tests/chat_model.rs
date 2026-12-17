@@ -101,3 +101,32 @@ fn a_chat_flag_that_connect_honours_is_accepted() {
         assert_eq!(connect_error(flags), None, "{flags:?}");
     }
 }
+
+#[test]
+fn a_prompt_pane_needs_connect_and_a_pair_needs_a_prompt_pane() {
+    let pane = Cli::try_parse_from(["ralph", "chat", "--connect", "/tmp/s.sock", "--prompt"]);
+    let Ok(Some(Commands::Chat(args))) = pane.map(|cli| cli.command) else {
+        panic!("a prompt pane must parse");
+    };
+    assert!(args.prompt);
+    assert_eq!(args.pair, None);
+    assert_eq!(connect_error(&["--prompt", "--pair", "calm-otter"]), None);
+    for (argv, needs) in [
+        (&["ralph", "chat", "--prompt"][..], "--connect"),
+        (
+            &["ralph", "chat", "--connect", "/tmp/s.sock", "--pair", "a"],
+            "--prompt",
+        ),
+    ] {
+        let error = Cli::try_parse_from(argv)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(needs), "{argv:?}: {error}");
+    }
+    let bad = connect_error(&["--prompt", "--pair", "Calm Otter"]).unwrap_or_default();
+    assert!(
+        bad.contains("lowercase letters, digits and dashes"),
+        "{bad}"
+    );
+}

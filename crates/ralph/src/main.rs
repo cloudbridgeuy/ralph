@@ -76,6 +76,8 @@ fn main() -> ExitCode {
         thread: None,
         new_thread: false,
         connect: None,
+        prompt: false,
+        pair: None,
         model: None,
         recent_history_tokens: None,
         wrap_width: None,
