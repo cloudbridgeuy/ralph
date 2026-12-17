@@ -20,6 +20,7 @@ use super::{drive, step, Host, POISONED};
 use crate::chat::thread::{label_in, thread_dir, thread_workers, ServeLive};
 use crate::chat::thread_cmd::{merge_line, record_cli_merge, run as run_thread, ThreadEnv};
 use action::{classify, closes_on_error, Action, InboxMode};
+use ralph_core::chat_pair::PairFacts;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
@@ -205,9 +206,17 @@ fn converse(
                 Err(message) => ServerMsg::Error { message },
             },
             Action::Cancel(t) => on_session(host, t.as_ref(), &attached, |k| cancel(host, k)),
-            Action::Status(t) | Action::Bar(t) => {
-                on_session(host, t.as_ref(), &attached, |k| status(host, k))
-            }
+            Action::Status(t) | Action::Bar(t) => with_pair(
+                on_session(host, t.as_ref(), &attached, |k| status(host, k)),
+                client.and_then(|cid| host.clients.pair_facts(cid)),
+            ),
+            Action::Pair(seat) => client
+                .ok_or_else(|| "pair needs a greeted connection".to_string())
+                .and_then(|cid| host.clients.claim_pair(cid, seat))
+                .map_or_else(
+                    |message| ServerMsg::Error { message },
+                    |message| ServerMsg::Done { message },
+                ),
             Action::Store(t) => on_session(host, t.as_ref(), &attached, |k| store(host, k)),
             Action::Standing => standing_reply(host, writer),
             Action::ThreadLive => thread_live_reply(host),
@@ -374,6 +383,13 @@ fn status(host: &Host, key: &SessionKey) -> ServerMsg {
         .unwrap_or_else(|| ServerMsg::Error {
             message: format!("{key} is not open"),
         })
+}
+
+fn with_pair(mut reply: ServerMsg, pair: Option<PairFacts>) -> ServerMsg {
+    if let ServerMsg::Status { bar: Some(bar), .. } = &mut reply {
+        bar.pair = pair;
+    }
+    reply
 }
 
 fn store(host: &Host, key: &SessionKey) -> ServerMsg {

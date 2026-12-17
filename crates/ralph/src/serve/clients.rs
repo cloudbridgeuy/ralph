@@ -1,4 +1,5 @@
 use super::connection::WRITE_TIMEOUT;
+use ralph_core::chat_pair::{facts, refusal, PairFacts, PairSeat};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::serve_event_log::{EventLog, EventSeq, ReplaySlice};
@@ -111,6 +112,7 @@ struct Client {
     id: u64,
     writer: Writer,
     session: SessionKey,
+    seat: Option<PairSeat>,
 }
 
 #[derive(Default)]
@@ -168,6 +170,7 @@ impl Clients {
             id: client,
             writer: Arc::clone(writer),
             session: SessionKey::Main,
+            seat: None,
         });
         if let Err(error) = stream.write_all(encode_frame(id, &hello).as_bytes()) {
             drop(stream);
@@ -179,6 +182,33 @@ impl Clients {
 
     pub(super) fn detach(&self, client: u64) {
         self.attached().retain(|peer| peer.id != client);
+    }
+
+    pub(super) fn claim_pair(&self, client: u64, seat: PairSeat) -> Result<String, String> {
+        let mut attached = self.attached();
+        let taken = attached
+            .iter()
+            .filter(|peer| peer.id != client)
+            .filter_map(|peer| peer.seat.as_ref());
+        if let Some(message) = refusal(taken, &seat) {
+            return Err(message);
+        }
+        let peer = attached
+            .iter_mut()
+            .find(|peer| peer.id == client)
+            .ok_or("this connection is not attached")?;
+        let message = format!("pair {} claimed", seat.id);
+        peer.seat = Some(seat);
+        Ok(message)
+    }
+
+    pub(super) fn pair_facts(&self, client: u64) -> Option<PairFacts> {
+        let attached = self.attached();
+        let own = attached.iter().find(|peer| peer.id == client)?;
+        facts(
+            attached.iter().filter_map(|peer| peer.seat.as_ref()),
+            own.seat.as_ref()?,
+        )
     }
 
     pub(super) fn set_session(&self, client: u64, session: SessionKey) {
@@ -259,6 +289,7 @@ impl Clients {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ralph_core::chat_pair::{PairId, PairRole};
     use ralph_core::chat_process::SessionKey;
     use ralph_core::worker::Report;
     use ralph_server::chat::serve_proto::{decode_frame, hello_reply, push_inbox_event, VERSION};
@@ -460,6 +491,62 @@ mod tests {
         assert_eq!(clients.attached_threads(), BTreeSet::from([t2.clone()]));
         clients.detach(c1);
         assert!(clients.attached_threads().is_empty());
+    }
+
+    fn seat(id: &str, role: PairRole) -> PairSeat {
+        PairSeat {
+            id: PairId::parse(id).unwrap(),
+            role,
+        }
+    }
+
+    #[test]
+    fn a_pair_id_takes_one_prompt_pane_until_it_detaches() {
+        let clients = Clients::default();
+        let buf: Writer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let join = || clients.greet(&buf, 1, &hello_reply(VERSION)).unwrap();
+        let (first, second) = (join(), join());
+        let prompt = seat("calm-otter", PairRole::Prompt);
+        assert_eq!(
+            clients.claim_pair(first, prompt.clone()),
+            Ok("pair calm-otter claimed".to_string())
+        );
+        assert!(clients.claim_pair(first, prompt.clone()).is_ok());
+        let refused = clients.claim_pair(second, prompt.clone()).unwrap_err();
+        assert!(refused.contains("pair calm-otter is already in use"));
+        assert_eq!(clients.pair_facts(second), None);
+        assert!(clients
+            .claim_pair(second, seat("shy-wren", PairRole::Prompt))
+            .is_ok());
+        clients.detach(first);
+        assert!(clients.claim_pair(second, prompt).is_ok());
+        assert!(clients
+            .claim_pair(first, seat("a", PairRole::Prompt))
+            .is_err());
+    }
+
+    #[test]
+    fn a_prompt_pane_sees_how_many_output_panes_follow_its_id() {
+        let clients = Clients::default();
+        let buf: Writer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let join = || clients.greet(&buf, 1, &hello_reply(VERSION)).unwrap();
+        let (pane, follower, stranger) = (join(), join(), join());
+        let outputs = |client| clients.pair_facts(client).map(|facts| facts.outputs);
+        assert_eq!(outputs(pane), None);
+        clients
+            .claim_pair(pane, seat("calm-otter", PairRole::Prompt))
+            .unwrap();
+        clients
+            .claim_pair(stranger, seat("shy-wren", PairRole::Output))
+            .unwrap();
+        assert_eq!(outputs(pane), Some(0));
+        clients
+            .claim_pair(follower, seat("calm-otter", PairRole::Output))
+            .unwrap();
+        assert_eq!(outputs(pane), Some(1));
+        assert_eq!(outputs(follower), None);
+        clients.detach(follower);
+        assert_eq!(outputs(pane), Some(0));
     }
 
     #[test]

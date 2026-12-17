@@ -1,5 +1,6 @@
 use crate::serve::answer::Answer;
 use ralph_core::chat_answer::AnswerTarget;
+use ralph_core::chat_pair::PairSeat;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{AutoMode, ThreadRef};
@@ -42,6 +43,7 @@ pub(in crate::serve) enum Action {
     Cancel(Option<ThreadRef>),
     Status(Option<ThreadRef>),
     Bar(Option<ThreadRef>),
+    Pair(PairSeat),
     Store(Option<ThreadRef>),
     Standing,
     ThreadLive,
@@ -119,6 +121,7 @@ pub(super) fn closes_on_error(action: &Action) -> bool {
             | Action::Cancel(_)
             | Action::Status(_)
             | Action::Bar(_)
+            | Action::Pair(_)
             | Action::Store(_)
             | Action::Standing
             | Action::ThreadLive
@@ -154,6 +157,7 @@ pub(super) fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Actio
         Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
         Ok(ClientMsg::Bar { thread }) => Action::Bar(thread),
+        Ok(ClientMsg::Pair(seat)) => Action::Pair(seat),
         Ok(ClientMsg::Store { thread }) => Action::Store(thread),
         Ok(ClientMsg::Standing) => Action::Standing,
         Ok(ClientMsg::ThreadLive) => Action::ThreadLive,
