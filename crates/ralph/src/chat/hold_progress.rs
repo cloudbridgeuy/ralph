@@ -176,14 +176,23 @@ fn gather(
     let HoldState::Holding(held) = hold_state(filter, &running) else {
         return Vec::new();
     };
-    let porcelain = git_out(None, &["worktree", "list", "--porcelain"]);
-    let base = base_with(config, git_out(None, &ORIGIN_HEAD_ARGS).as_deref());
+    let porcelain =
+        std::cell::LazyCell::new(|| git_out(None, &["worktree", "list", "--porcelain"]));
+    let base =
+        std::cell::LazyCell::new(|| base_with(config, git_out(None, &ORIGIN_HEAD_ARGS).as_deref()));
     held.into_iter()
         .map(|worker| {
+            if !super::workers::git_worker(store_dir, worker.id.as_str()) {
+                return progress_of(store_dir, worker, None);
+            }
             let tree = porcelain
                 .as_deref()
                 .and_then(|listing| worktree_for_branch(listing, &branch_name(worker.id.as_str())));
-            progress_of(store_dir, worker, tree.as_deref(), &base)
+            progress_of(
+                store_dir,
+                worker,
+                tree.as_deref().map(|tree| (tree, base.as_str())),
+            )
         })
         .collect()
 }
@@ -191,8 +200,7 @@ fn gather(
 fn progress_of(
     store_dir: &Path,
     worker: &RunningWorker,
-    tree: Option<&Path>,
-    base: &str,
+    checkout: Option<(&Path, &str)>,
 ) -> HoldProgress {
     HoldProgress {
         id: worker.id.clone(),
@@ -202,8 +210,8 @@ fn progress_of(
             .ok()
             .and_then(|text| ActivityMark::parse(&text))
             .map(|mark| mark.state),
-        rebase: tree.and_then(rebase_of),
-        commits: tree.and_then(|tree| commits_since(tree, base)),
+        rebase: checkout.and_then(|(tree, _)| rebase_of(tree)),
+        commits: checkout.and_then(|(tree, base)| commits_since(tree, base)),
     }
 }
 

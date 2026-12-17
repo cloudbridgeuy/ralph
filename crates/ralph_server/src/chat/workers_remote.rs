@@ -82,8 +82,10 @@ impl RemoteStatus {
         section: &WorkersSection,
         id: &str,
         ticket: Option<&Ticket>,
+        placement: &ralph_core::workers_view::RowPlacement,
     ) -> RemoteCells {
-        let github = section.pr_provider == PrProvider::Github;
+        let github = section.pr_provider == PrProvider::Github
+            && matches!(placement, ralph_core::workers_view::RowPlacement::Git(_));
         let wanted = wanted_keys(id, ticket, github);
         let ttl = section.cache_secs;
         let timeout = Duration::from_millis(section.lookup_timeout_ms);

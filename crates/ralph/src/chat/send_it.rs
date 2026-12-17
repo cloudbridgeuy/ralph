@@ -218,8 +218,9 @@ fn route(send_it: &SendIt, ticked: Ticked, monitor: &Monitor, show: Show) -> Dri
             let worker = plan
                 .as_ref()
                 .and_then(|plan| verify_worker(plan, driving.progress));
-            let porcelain =
-                worker.and_then(|_| git_out(None, &["worktree", "list", "--porcelain"]));
+            let porcelain = worker
+                .filter(|id| super::workers::git_worker(&monitor.store_dir, id))
+                .and_then(|_| git_out(None, &["worktree", "list", "--porcelain"]));
             let spec = match resolve_check(
                 driving.progress.step,
                 &command,
