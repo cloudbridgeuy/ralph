@@ -152,6 +152,8 @@ pub enum ClientMsg {
     Show {
         pair: PairId,
         screen: WireScreen,
+        #[serde(default)]
+        shows: Shows,
     },
     Send {
         thread: Option<ThreadRef>,
@@ -330,6 +332,15 @@ impl From<InboxReport> for WireReport {
             text: report.text,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shows {
+    #[default]
+    Result,
+    Question,
+    Answer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

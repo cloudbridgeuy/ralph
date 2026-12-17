@@ -12,6 +12,7 @@ use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
+use ralph_core::chat_pair::QuestionKind;
 use ralph_core::chat_runs::{lands, malformed, not_served, runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, WebCommand};
 use ralph_core::chat_thread::{resolve, Accepts, AutoMode, ThreadRef};
@@ -90,7 +91,9 @@ fn merge_named(remote: &RemoteSession, name: &ThreadRef) -> String {
 fn consents(remote: &RemoteSession, ask: &mut dyn Ask, question: &str) -> bool {
     let cancel = CancelToken::default();
     let _armed = signal::arm(&cancel);
-    let answer = remote.asking_outside_a_turn(&cancel, || remote.ask_with(ask, question));
+    let answer = remote.asking_outside_a_turn(&cancel, || {
+        remote.ask_with(ask, QuestionKind::YesNo, question)
+    });
     let answer = answer.flatten();
     close_consent(answer.as_deref(), signal::is_terminated()) == Some(Consent::Yes)
 }

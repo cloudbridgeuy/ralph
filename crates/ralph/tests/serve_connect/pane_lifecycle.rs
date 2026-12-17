@@ -5,7 +5,7 @@ use std::os::unix::net::UnixListener;
 const CTRL_D: &str = "\x04";
 
 #[derive(Clone, Default)]
-struct Relay {
+pub(super) struct Relay {
     clients: Arc<Mutex<Vec<UnixStream>>>,
     kept: Arc<Mutex<Vec<UnixStream>>>,
 }
@@ -32,7 +32,7 @@ impl Relay {
         }
     }
 
-    fn cut(&self) {
+    pub(super) fn cut(&self) {
         self.freeze();
         for upstream in self.kept.lock().expect("kept").drain(..) {
             let _ = upstream.shutdown(Shutdown::Both);
@@ -56,7 +56,7 @@ fn pipe(from: &UnixStream, to: &UnixStream, closes: bool) {
 }
 
 impl Fixture {
-    fn by_relay<T>(&mut self, name: &str, spawn: impl FnOnce(&Self) -> T) -> (T, Relay) {
+    pub(super) fn by_relay<T>(&mut self, name: &str, spawn: impl FnOnce(&Self) -> T) -> (T, Relay) {
         let relayed = self.root().join(name);
         let listener = UnixListener::bind(&relayed).expect("relay");
         let serve = std::mem::replace(&mut self.socket, relayed);
@@ -66,7 +66,7 @@ impl Fixture {
         (spawned, relay)
     }
 
-    fn count(&self, pty: &Pty, text: &str) -> usize {
+    pub(super) fn count(&self, pty: &Pty, text: &str) -> usize {
         self.screen(&pty.output).matches(text).count()
     }
 

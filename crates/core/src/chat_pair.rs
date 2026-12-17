@@ -185,14 +185,21 @@ pub fn only_prompt(prompts: &[PairId]) -> Result<PairId, String> {
     }
 }
 
-pub fn pending_hint(question: &str) -> &'static str {
-    if question.contains("[y/n]") {
-        "answer pending: y/n"
-    } else if question.contains("[a]lways") {
-        "answer pending: y/n/a"
-    } else {
-        "answer pending"
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuestionKind {
+    YesNo,
+    YesNoAlways,
+}
+
+pub fn pending_hint(kind: QuestionKind) -> &'static str {
+    match kind {
+        QuestionKind::YesNo => "answer pending: y/n (? shows the question)",
+        QuestionKind::YesNoAlways => "answer pending: y/n/a (? shows the question)",
     }
+}
+
+pub fn asks_again(typed: &str) -> bool {
+    typed.trim() == "?"
 }
 
 pub fn answer_line(answer: Option<&str>) -> String {
@@ -375,14 +382,16 @@ mod tests {
     #[test]
     fn a_question_has_a_one_line_hint_and_an_answer_has_a_line() {
         assert_eq!(
-            pending_hint("merge t1 into main? [y/n]"),
-            "answer pending: y/n"
+            pending_hint(QuestionKind::YesNo),
+            "answer pending: y/n (? shows the question)"
         );
         assert_eq!(
-            pending_hint("Allow? [y]es once / [n]o / [a]lways: "),
-            "answer pending: y/n/a"
+            pending_hint(QuestionKind::YesNoAlways),
+            "answer pending: y/n/a (? shows the question)"
         );
-        assert_eq!(pending_hint("Name it: "), "answer pending");
+        assert!(asks_again("?"));
+        assert!(asks_again(" ?\n"));
+        assert!(!asks_again("n"));
         assert_eq!(answer_line(Some("n\n")), "answered: n");
         assert_eq!(answer_line(Some(" ")), "answered with an empty line");
         assert_eq!(answer_line(None), "not answered");

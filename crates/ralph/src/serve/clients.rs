@@ -5,9 +5,9 @@ use ralph_core::chat_pair::{
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::serve_event_log::{EventLog, EventSeq, ReplaySlice};
-use ralph_server::chat::serve_proto::{encode_frame, PushEvent, ServerMsg, WireScreen};
+use ralph_server::chat::serve_proto::{encode_frame, PushEvent, ServerMsg, Shows, WireScreen};
 use ralph_server::warn::warn_if_err;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -129,6 +129,7 @@ enum Feed {
 #[derive(Default)]
 pub(super) struct Clients {
     attached: Mutex<Vec<Client>>,
+    questions: Mutex<BTreeMap<PairId, WireScreen>>,
     log: Mutex<EventLog<PushEvent>>,
     push_order: Mutex<()>,
     next: AtomicU64,
@@ -193,8 +194,20 @@ impl Clients {
         Ok(client)
     }
 
+    fn questions(&self) -> std::sync::MutexGuard<'_, BTreeMap<PairId, WireScreen>> {
+        self.questions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     pub(super) fn detach(&self, client: u64) {
+        let asker = self
+            .seat(client)
+            .filter(|seat| seat.role == PairRole::Prompt);
         self.attached().retain(|peer| peer.id != client);
+        if let Some(seat) = asker {
+            self.questions().remove(&seat.id);
+        }
     }
 
     pub(super) fn claim_pair(&self, client: u64, seat: PairSeat) -> Result<String, String> {
@@ -232,7 +245,9 @@ impl Clients {
     }
 
     pub(super) fn start_feed(&self, client: u64) {
-        self.set_feed(client, Feed::On(Vec::new()));
+        let pair = self.seat(client).map(|seat| seat.id);
+        let waiting = pair.and_then(|pair| self.questions().get(&pair).cloned());
+        self.set_feed(client, Feed::On(waiting.into_iter().collect()));
     }
 
     pub(super) fn stop_feed(&self, client: u64) {
@@ -256,7 +271,16 @@ impl Clients {
         }
     }
 
-    pub(super) fn show(&self, pair: &PairId, screen: &WireScreen) -> usize {
+    pub(super) fn show(&self, pair: &PairId, screen: &WireScreen, shows: Shows) -> usize {
+        match shows {
+            Shows::Question => {
+                self.questions().insert(pair.clone(), screen.clone());
+            }
+            Shows::Answer => {
+                self.questions().remove(pair);
+            }
+            Shows::Result => {}
+        }
         let output = PairSeat {
             id: pair.clone(),
             role: PairRole::Output,
@@ -474,22 +498,53 @@ mod tests {
             text: "No live workers.".into(),
             styled: "No live workers.".into(),
         };
-        assert_eq!(clients.show(&pair, &screen), 1);
-        assert_eq!(clients.take_feed(ids[1]), [screen]);
+        assert_eq!(clients.show(&pair, &screen, Shows::Result), 1);
+        assert_eq!(clients.take_feed(ids[1]), std::slice::from_ref(&screen));
         assert!(clients.take_feed(ids[1]).is_empty());
         assert!(clients.take_feed(ids[2]).is_empty());
         assert!(clients.take_feed(ids[3]).is_empty());
         clients.stop_feed(ids[1]);
+        assert_eq!(clients.show(&pair, &screen, Shows::Result), 0);
+        clients.start_feed(ids[1]);
+        assert!(clients.take_feed(ids[1]).is_empty());
+    }
+
+    #[test]
+    fn a_waiting_question_reaches_an_output_pane_that_joins_until_it_is_answered() {
+        let clients = Clients::default();
+        let sink: Writer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let hello = hello_reply(VERSION);
+        let pair = PairId::parse("calm-otter").unwrap();
+        let seat = |role| PairSeat {
+            id: pair.clone(),
+            role,
+        };
+        let prompt = clients.greet(&sink, 1, &hello).unwrap();
+        let output = clients.greet(&sink, 1, &hello).unwrap();
+        clients.claim_pair(prompt, seat(PairRole::Prompt)).unwrap();
+        clients.claim_pair(output, seat(PairRole::Output)).unwrap();
+        let screen = |text: &str| WireScreen {
+            text: text.into(),
+            styled: text.into(),
+        };
         assert_eq!(
-            clients.show(
-                &pair,
-                &WireScreen {
-                    text: String::new(),
-                    styled: String::new()
-                }
-            ),
+            clients.show(&pair, &screen("merge? [y/n]"), Shows::Question),
             0
         );
+        clients.start_feed(output);
+        assert_eq!(clients.take_feed(output), [screen("merge? [y/n]")]);
+        clients.start_feed(output);
+        assert_eq!(clients.take_feed(output), [screen("merge? [y/n]")]);
+        assert_eq!(
+            clients.show(&pair, &screen("answered: n"), Shows::Answer),
+            1
+        );
+        clients.start_feed(output);
+        assert!(clients.take_feed(output).is_empty());
+        clients.show(&pair, &screen("drop? [y/n]"), Shows::Question);
+        clients.detach(prompt);
+        clients.start_feed(output);
+        assert!(clients.take_feed(output).is_empty());
     }
 
     #[test]

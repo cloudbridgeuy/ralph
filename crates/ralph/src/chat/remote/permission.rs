@@ -6,12 +6,14 @@ use crate::highlight::ThemeConfig;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::AnswerTarget;
-use ralph_core::chat_pair::pending_hint;
+use ralph_core::chat_pair::{asks_again, pending_hint, QuestionKind};
 use ralph_core::worker::{
     always_confirm_prompt, confirm_always_key, missing_from_options, permission_card,
     single_key_choice, BlockedContent, CardContext, Choice, Classes, ConfirmKey, PermissionCard,
 };
-use ralph_server::chat::serve_proto::{decode_frame, encode_frame, ClientMsg, ServerMsg, VERSION};
+use ralph_server::chat::serve_proto::{
+    decode_frame, encode_frame, ClientMsg, ServerMsg, Shows, VERSION,
+};
 use ralph_server::warn::{notice, warn};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::os::unix::net::UnixStream;
@@ -83,9 +85,16 @@ fn read_chat_choice(prompt: &str) -> Option<(Choice, bool)> {
     write_prompt(prompt);
     let bytes = read_key_bytes();
     write_prompt("\n");
-    let bytes = bytes?;
-    let submitted = trim_trailing_newline(&bytes).len() < bytes.len();
-    chat_key_choice(&bytes).map(|choice| (choice, submitted))
+    chosen_choice(&bytes?)
+}
+
+fn chosen_choice(bytes: &[u8]) -> Option<(Choice, bool)> {
+    let submitted = trim_trailing_newline(bytes).len() < bytes.len();
+    chat_key_choice(bytes).map(|choice| (choice, submitted))
+}
+
+fn asks_again_key(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(asks_again)
 }
 
 fn read_key_bytes() -> Option<Vec<u8>> {
@@ -137,17 +146,15 @@ pub(super) fn confirm_always(missing: Classes) -> bool {
 impl RemoteSession {
     pub(super) fn answer_chat_ask(&self, content: &BlockedContent) {
         let card = format_chat_ask(content, colored(self.stdout_is_tty), self.stdout_is_tty);
-        let chosen = match self.relayed(&format!("{card}\n{PROMPT}")) {
-            true => {
-                let chosen = read_chat_choice(&format!("{} ", pending_hint(PROMPT)));
-                self.answered(chosen.map(|(choice, _)| chosen_key(choice)));
-                chosen
-            }
+        let question = format!("{card}\n{PROMPT}");
+        let chosen = match self.relayed(&question, Shows::Question) {
+            true => self.read_hinted_choice(&question),
             false => {
                 notice(card);
                 read_chat_choice(PROMPT)
             }
         };
+        self.answered(chosen.map(|(choice, _)| chosen_key(choice)));
         let Some((choice, submitted)) = chosen else {
             return;
         };
@@ -177,6 +184,22 @@ impl RemoteSession {
             Ok(ServerMsg::Error { message }) => warn(message),
             Ok(_) => warn("ralph serve did not answer the answer request"),
             Err(error) => warn(format!("Failed to answer the ask: {error}")),
+        }
+    }
+
+    fn read_hinted_choice(&self, question: &str) -> Option<(Choice, bool)> {
+        let _mode = io::stdin().is_terminal().then(PartialMode::enter).flatten();
+        let hint = format!("{} ", pending_hint(QuestionKind::YesNoAlways));
+        loop {
+            write_prompt(&hint);
+            let bytes = read_key_bytes();
+            write_prompt("\n");
+            self.clear_hint();
+            let bytes = bytes?;
+            if !asks_again_key(&bytes) {
+                return chosen_choice(&bytes);
+            }
+            write_prompt(&format!("{question}\n"));
         }
     }
 

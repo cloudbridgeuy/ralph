@@ -8,6 +8,7 @@ const MERGE: &str = "into main? 1 curator call";
 const ARM: &str = "Arm it? [y/n]";
 const PENDING: &str = "answer pending: y/n";
 const CLEAR_LINE: &str = "\x1b[2K";
+const REPRINT: &str = "? shows the question";
 
 impl Fixture {
     fn panes(&self, pair: &str) -> ((Reaped, Pty), (Reaped, Pty)) {
@@ -156,5 +157,87 @@ fn answering_in_the_prompt_pane_clears_the_hint_and_the_output_pane_shows_the_an
         f.raw_after(&prompt, PENDING)
             .contains(CLEAR_LINE)
             .then_some(())
+    });
+}
+
+impl Fixture {
+    fn merge_asked(&self, prompt: &Pty, output: &Pty, thread: &str) {
+        self.open_thread(prompt, thread);
+        self.press(prompt, &format!("/thread merge {thread}\r"));
+        self.shows(output, MERGE);
+        self.shows(prompt, PENDING);
+    }
+}
+
+#[test]
+fn an_output_pane_that_joins_while_a_question_waits_shows_the_question_in_full() {
+    let fixture = Fixture::start();
+    let ((_p, prompt), (_o, output)) = fixture.panes("late-zq");
+    fixture.merge_asked(&prompt, &output, "late-side-zq");
+    let (_l, late) = fixture.output_pane("late-zq");
+    fixture.shows(&late, MERGE);
+    prompt.keys().write_all(b"n\r").expect("answer");
+    fixture.shows(&late, "answered: n");
+}
+
+#[test]
+fn an_output_pane_that_drops_and_rejoins_while_a_question_waits_shows_it_again_once() {
+    let mut fixture = Fixture::start();
+    let (_p, prompt) = fixture.prompt_pane(&["--pair", "rejoin-zq"]);
+    let ((_o, output), relay) = fixture.by_relay("out.sock", |f| f.output_pane("rejoin-zq"));
+    fixture.merge_asked(&prompt, &output, "rejoin-side-zq");
+    relay.cut();
+    fixture.shows(&output, "reconnected");
+    fixture.wait_for("the question again", |f| {
+        (f.count(&output, MERGE) == 2).then_some(())
+    });
+    prompt.keys().write_all(b"n\r").expect("answer");
+    fixture.shows(&output, "answered: n");
+    assert_eq!(fixture.count(&output, MERGE), 2);
+}
+
+#[test]
+fn an_output_pane_that_joins_after_the_answer_does_not_show_the_question() {
+    let fixture = Fixture::start();
+    let ((_p, prompt), (_o, output)) = fixture.panes("after-zq");
+    fixture.merge_asked(&prompt, &output, "after-side-zq");
+    prompt.keys().write_all(b"n\r").expect("answer");
+    fixture.shows(&output, "answered: n");
+    fixture.shows(&prompt, "cancelled, nothing sent");
+    let (_l, late) = fixture.output_pane("after-zq");
+    fixture.press(&prompt, "/workers\r");
+    fixture.shows(&late, "No live workers.");
+    fixture.lacks(&late, MERGE);
+}
+
+#[test]
+fn a_question_mark_reprints_the_question_in_the_prompt_pane() {
+    let fixture = Fixture::start();
+    let ((_p, prompt), (_o, output)) = fixture.panes("again-zq");
+    fixture.merge_asked(&prompt, &output, "again-side-zq");
+    fixture.shows(&prompt, REPRINT);
+    fixture.lacks(&prompt, MERGE);
+    prompt.keys().write_all(b"?\r").expect("reprint");
+    fixture.shows(&prompt, MERGE);
+    prompt.keys().write_all(b"n\r").expect("answer");
+    fixture.shows(&prompt, "cancelled, nothing sent");
+}
+
+#[test]
+fn a_question_mark_reprints_a_permission_question_in_the_prompt_pane() {
+    let fixture = Fixture::start();
+    let ((_p, prompt), (_o, output)) = fixture.panes("perm-again-zq");
+    fixture.press(&prompt, "ASKTURN\r");
+    fixture.turn_starts("ASKTURN");
+    fixture.shows(&output, ALLOW);
+    fixture.shows(&prompt, REPRINT);
+    fixture.lacks(&prompt, ALLOW);
+    sleep(SETTLE);
+    prompt.keys().write_all(b"?").expect("reprint");
+    fixture.shows(&prompt, ALLOW);
+    sleep(SETTLE);
+    prompt.keys().write_all(b"n").expect("answer");
+    fixture.wait_for("the answer to reach the turn", |f| {
+        f.read("received.log").contains("deny").then_some(())
     });
 }

@@ -406,7 +406,7 @@ fn a_follow_request_is_routed_and_its_refusal_keeps_the_connection() {
 #[test]
 fn a_shown_screen_is_routed_and_keeps_the_connection() {
     use ralph_core::chat_pair::PairId;
-    use ralph_server::chat::serve_proto::WireScreen;
+    use ralph_server::chat::serve_proto::{Shows, WireScreen};
     let pair = PairId::parse("calm-otter").unwrap();
     let screen = WireScreen {
         text: "No live workers.".into(),
@@ -417,9 +417,10 @@ fn a_shown_screen_is_routed_and_keeps_the_connection() {
         Ok(ClientMsg::Show {
             pair: pair.clone(),
             screen: screen.clone(),
+            shows: Shows::Question,
         }),
     );
-    assert_eq!(action, Action::Show(pair, screen));
+    assert_eq!(action, Action::Show(pair, screen, Shows::Question));
     assert!(!closes_on_error(&action));
 }
 

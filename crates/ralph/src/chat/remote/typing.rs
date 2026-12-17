@@ -29,7 +29,7 @@ use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chat_typed::{typed, Typed};
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::turn_event::TurnEvent;
-use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, SessionMeta};
+use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, SessionMeta, Shows};
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::{notice, warn, warn_if_err};
 use reedline::{EditCommand, ExternalPrinter, History, Reedline, Signal};
@@ -246,7 +246,9 @@ impl Desk {
             self.print(RemoteSession::side(&self.socket, &request), landing);
         }
         if let Some(reply) = immediate {
-            if landing == Lands::Prompt || !relayed(&self.socket, self.pair.as_ref(), &reply) {
+            if landing == Lands::Prompt
+                || !relayed(&self.socket, self.pair.as_ref(), &reply, Shows::Result)
+            {
                 print!("{reply}");
             }
         }

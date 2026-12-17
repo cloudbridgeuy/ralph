@@ -22,7 +22,7 @@ use ralph_core::chat_view::{
 use ralph_core::diff_command::{DiffArgs, DiffTarget, UNCLOSED_DIFF_QUOTE};
 use ralph_core::mermaid_file::DIAGRAMS_DIR;
 use ralph_core::program_status::Stdout;
-use ralph_server::chat::serve_proto::{ClientMsg, MuteOp, ServerMsg, SessionMeta};
+use ralph_server::chat::serve_proto::{ClientMsg, MuteOp, ServerMsg, SessionMeta, Shows};
 use std::error::Error;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -317,7 +317,7 @@ pub(super) fn run_rerender(
                     reprint.header,
                     view::render(display, &reprint.markdown)
                 );
-                if !remote.relayed(&shown) {
+                if !remote.relayed(&shown, Shows::Result) {
                     rerender::print_reprint(&reprint, display, &remote.shown.resize);
                 }
             });
@@ -362,7 +362,7 @@ fn run_diff(remote: &RemoteSession, target: DiffTarget) -> Result<Flow, Box<dyn 
             }
             if empty {
                 remote.say(Lands::Output, NO_CHANGES);
-            } else if !remote.relayed(&text) {
+            } else if !remote.relayed(&text, Shows::Result) {
                 diff::page_bytes(
                     &remote.config.changes,
                     text.as_bytes(),

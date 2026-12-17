@@ -1,15 +1,15 @@
 use super::{Flow, RemoteSession};
 use crate::frame::strip_ansi;
-use ralph_core::chat_pair::{answer_line, pending_hint, PairId};
+use ralph_core::chat_pair::{answer_line, asks_again, pending_hint, PairId, QuestionKind};
 use ralph_core::chat_runs::Lands;
 use ralph_server::chat::ask::Ask;
-use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, WireScreen};
+use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, Shows, WireScreen};
 use std::io::{self, Write};
 use std::path::Path;
 
 const CLEAR_ROW_ABOVE: &str = "\x1b[1A\r\x1b[2K";
 
-pub(super) fn relayed(socket: &Path, pair: Option<&PairId>, printed: &str) -> bool {
+pub(super) fn relayed(socket: &Path, pair: Option<&PairId>, printed: &str, shows: Shows) -> bool {
     let Some(pair) = pair else {
         return false;
     };
@@ -21,6 +21,7 @@ pub(super) fn relayed(socket: &Path, pair: Option<&PairId>, printed: &str) -> bo
     let show = ClientMsg::Show {
         pair: pair.clone(),
         screen,
+        shows,
     };
     matches!(
         RemoteSession::side(socket, &show),
@@ -29,18 +30,18 @@ pub(super) fn relayed(socket: &Path, pair: Option<&PairId>, printed: &str) -> bo
 }
 
 pub(super) fn say(socket: &Path, pair: Option<&PairId>, lands: Lands, text: &str) {
-    if lands == Lands::Prompt || !relayed(socket, pair, text) {
+    if lands == Lands::Prompt || !relayed(socket, pair, text, Shows::Result) {
         println!("{text}");
     }
 }
 
 impl RemoteSession {
-    pub(super) fn relayed(&self, printed: &str) -> bool {
-        relayed(&self.socket, self.pair.as_ref(), printed)
+    pub(super) fn relayed(&self, printed: &str, shows: Shows) -> bool {
+        relayed(&self.socket, self.pair.as_ref(), printed, shows)
     }
 
     pub(super) fn show(&self, printed: &str) {
-        if !self.relayed(printed) {
+        if !self.relayed(printed, Shows::Result) {
             print!("{printed}");
         }
     }
@@ -59,22 +60,42 @@ impl RemoteSession {
         }
     }
 
-    pub(super) fn ask_with(&self, ask: &mut dyn Ask, question: &str) -> Option<String> {
-        if !self.relayed(question) {
-            return ask.answer(question);
-        }
-        let answer = ask.answer(&format!("{} ", pending_hint(question)));
+    pub(super) fn ask_with(
+        &self,
+        ask: &mut dyn Ask,
+        kind: QuestionKind,
+        question: &str,
+    ) -> Option<String> {
+        let answer = match self.relayed(question, Shows::Question) {
+            true => self.hinted(ask, kind, question),
+            false => ask.answer(question),
+        };
         self.answered(answer.as_deref());
         answer
     }
 
-    pub(super) fn answered(&self, answer: Option<&str>) {
+    fn hinted(&self, ask: &mut dyn Ask, kind: QuestionKind, question: &str) -> Option<String> {
+        let hint = format!("{} ", pending_hint(kind));
+        loop {
+            let answer = ask.answer(&hint);
+            self.clear_hint();
+            if !answer.as_deref().is_some_and(asks_again) {
+                return answer;
+            }
+            println!("{question}");
+        }
+    }
+
+    pub(super) fn clear_hint(&self) {
         if self.stdout_is_tty {
             let mut out = io::stdout();
             let _ = write!(out, "{CLEAR_ROW_ABOVE}");
             let _ = out.flush();
         }
-        self.relayed(&answer_line(answer));
+    }
+
+    pub(super) fn answered(&self, answer: Option<&str>) {
+        self.relayed(&answer_line(answer), Shows::Answer);
     }
 }
 
@@ -87,7 +108,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("serve.sock");
         let pair = PairId::parse("calm-otter").unwrap();
-        assert!(!relayed(&socket, None, "No live workers.\n"));
-        assert!(!relayed(&socket, Some(&pair), "No live workers.\n"));
+        assert!(!relayed(&socket, None, "No live workers.\n", Shows::Result));
+        assert!(!relayed(
+            &socket,
+            Some(&pair),
+            "No live workers.\n",
+            Shows::Result
+        ));
     }
 }
