@@ -17,7 +17,11 @@ export railItem = frame {
   }
 
   tag = frame : pill {
-    display: .none
+    display: .none,
+
+    label {
+      contents: "P"
+    }
   }
 }
 
@@ -83,7 +87,7 @@ export threadRail = frame {
   }
 
   merged = frame : railItem {
-    padding-left: 15px,
+    padding-left: 7.8px,
 
     name {
       fill[0].color: c.colors.ink,
@@ -106,10 +110,25 @@ export rangeRow = frame {
       align-items: .center
     }
   },
-  children: [range, count, bar, state],
+  children: [label, count, bar, state],
 
-  range = text : ty.strong {
-    contents: "› [0-31]"
+  label = frame {
+    layout: {stack: {}},
+    children: [chev, range],
+
+    chev = frame {
+      width: 15.6px,
+      layout: {stack: {}},
+      children: glyph,
+
+      glyph = text : ty.strong {
+        contents: "›"
+      }
+    }
+
+    range = text : ty.strong {
+      contents: "[0-31]"
+    }
   }
 
   count = text : ty.muted {
@@ -135,6 +154,20 @@ export rangeRow = frame {
 
   state = text : ty.muted {
     contents: "no summary yet"
+  }
+}
+
+export leafRangeRow = frame : rangeRow {
+  doc: "A range row that cannot expand: the chevron slot stays, empty.",
+  meta: {code: "crates/ralph_api/assets/memory-tree.js#treeItem"},
+  top: 290px,
+
+  label {
+    chev {
+      glyph {
+        display: .none
+      }
+    }
   }
 }
 

@@ -30,16 +30,7 @@ memoryDesktop = frame {
 
     rail = frame : mem.threadRail {
       merged {
-        overrides: [move(mem.railItem.tag, after = .nil)],
-        padding-left: 8px
-      }
-
-      docsOutline {
-        tag {
-          label {
-            contents: "P"
-          }
-        }
+        overrides: [move(mem.railItem.tag, after = .nil)]
       }
     }
 
@@ -63,7 +54,7 @@ memoryDesktop = frame {
 
           r0 = frame : mem.rangeRow {}
 
-          r32 = frame : mem.rangeRow {
+          r32 = frame : mem.leafRangeRow {
             bar {
               done {
                 left: 56px,
@@ -75,8 +66,10 @@ memoryDesktop = frame {
               contents: "8"
             }
 
-            range {
-              contents: "  [32-39]"
+            label {
+              range {
+                contents: "[32-39]"
+              }
             }
           }
         }
@@ -637,7 +630,7 @@ memoryPhone = frame {
 
       r0 = frame : mem.rangeRow {}
 
-      r32 = frame : mem.rangeRow {
+      r32 = frame : mem.leafRangeRow {
         bar {
           done {
             left: 56px,
@@ -645,8 +638,10 @@ memoryPhone = frame {
           }
         }
 
-        range {
-          contents: "[32-39]"
+        label {
+          range {
+            contents: "[32-39]"
+          }
         }
 
         count {
