@@ -263,28 +263,6 @@ pub fn with_chat_inbox(mut invocation: Invocation, store: &Path) -> io::Result<I
     Ok(invocation)
 }
 
-pub fn build_command(
-    permission_mode: ClaudeMode,
-    config_dir: Option<&Path>,
-    home: Option<&Path>,
-) -> Invocation {
-    Invocation {
-        program: CLAUDE_COMMAND,
-        args: [
-            "--verbose",
-            "--permission-mode",
-            permission_mode.as_str(),
-            "--output-format",
-            "stream-json",
-            "-p",
-        ]
-        .map(OsString::from)
-        .into(),
-        env: config_dir_env(config_dir, home).into_iter().collect(),
-        cwd: None,
-    }
-}
-
 pub fn with_partial_messages(mut invocation: Invocation) -> Invocation {
     invocation.args.push("--include-partial-messages".into());
     invocation
@@ -319,15 +297,15 @@ mod tests {
         std::os::unix::fs::symlink(&store, &alias).unwrap();
         let canonical = std::fs::canonicalize(&store).unwrap().join("inbox");
         let invocation =
-            with_chat_inbox(build_command(ClaudeMode::Auto, None, None), &alias).unwrap();
+            with_chat_inbox(build_memory_command("haiku", None, None), &alias).unwrap();
         assert_eq!(invocation.env, [("RALPH_INBOX", canonical.into())]);
     }
 
     #[test]
     fn chat_inbox_command_rejects_a_missing_store() {
         let dir = tempfile::tempdir().unwrap();
-        let ask = build_command(ClaudeMode::Auto, None, None);
-        assert!(with_chat_inbox(ask, &dir.path().join("missing")).is_err());
+        let memory = build_memory_command("haiku", None, None);
+        assert!(with_chat_inbox(memory, &dir.path().join("missing")).is_err());
     }
 
     #[test]
@@ -376,16 +354,6 @@ mod tests {
             let flag = invocation.args.iter().position(|arg| arg == "--model");
             assert_eq!(invocation.args[flag.unwrap() + 1], hostile);
         }
-    }
-
-    #[test]
-    fn build_command_is_plain_ask() {
-        let cmd = line(build_command(ClaudeMode::BypassPermissions, None, None));
-        assert!(cmd.contains("--permission-mode bypassPermissions"));
-        assert!(cmd.ends_with(" -p"), "{cmd}");
-        assert!(!cmd.contains("--agent"));
-        assert!(!cmd.contains("--append-system-prompt"));
-        assert!(!cmd.contains("--setting-sources"));
     }
 
     #[test]
@@ -622,7 +590,6 @@ mod tests {
     fn prompts_stay_off_every_command_line() {
         let home = Some(Path::new("/home/u"));
         let commands = [
-            line(build_command(ClaudeMode::Auto, None, home)),
             line(build_memory_command("haiku", home, None)),
             line(build_chat_command(
                 Path::new("/s/p.md"),
@@ -648,14 +615,6 @@ mod tests {
     #[test]
     fn unset_config_dir_adds_no_env_prefix() {
         assert_eq!(
-            line(build_command(
-                ClaudeMode::Auto,
-                None,
-                Some(Path::new("/home/u"))
-            )),
-            "claude --verbose --permission-mode auto --output-format stream-json -p"
-        );
-        assert_eq!(
             line(build_memory_command(
                 "haiku",
                 Some(Path::new("/home/u")),
@@ -673,8 +632,6 @@ mod tests {
     fn config_dir_prefixes_every_command_and_moves_the_exclude() {
         let home = Some(Path::new("/home/u"));
         let dir = Some(Path::new("~/alt dir"));
-        let ask = line(build_command(ClaudeMode::Auto, dir, home));
-        assert!(ask.starts_with("CLAUDE_CONFIG_DIR=/home/u/alt dir claude --verbose "));
         let memory = line(build_memory_command("haiku", home, dir));
         assert!(memory.starts_with("CLAUDE_CONFIG_DIR=/home/u/alt dir claude "));
         assert!(memory.contains(r#"["/home/u/alt dir/CLAUDE.md"]"#));

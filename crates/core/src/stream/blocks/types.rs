@@ -14,27 +14,7 @@ pub struct VerboseToolsConfig {
     all_verbose: bool,
     /// Set of tool names (lowercase) that should be verbose
     verbose_tools: HashSet<String>,
-    /// Warnings about unknown tool names
-    warnings: Vec<String>,
 }
-
-/// Known tool names for validation
-const KNOWN_TOOLS: &[&str] = &[
-    "read",
-    "edit",
-    "write",
-    "glob",
-    "grep",
-    "bash",
-    "agent",
-    "task",
-    "webfetch",
-    "notebookedit",
-    "todowrite",
-    "websearch",
-    "askuserquestion",
-    "skill",
-];
 
 impl VerboseToolsConfig {
     /// Create a new empty config (no tools verbose).
@@ -47,46 +27,6 @@ impl VerboseToolsConfig {
         Self {
             all_verbose: true,
             verbose_tools: HashSet::new(),
-            warnings: Vec::new(),
-        }
-    }
-
-    /// Parse from a CLI argument value.
-    ///
-    /// - `None` -> no verbose tools
-    /// - `Some("*")` -> all tools verbose
-    /// - `Some("grep,bash")` -> specific tools verbose
-    ///
-    /// Returns the config and optionally warns about unknown tool names.
-    pub fn from_arg(arg: Option<&str>) -> Self {
-        match arg {
-            None => Self::new(),
-            Some("*") => Self::all(),
-            Some(tools_str) => {
-                let mut config = Self::new();
-                let mut warnings = Vec::new();
-
-                for tool in tools_str.split(',') {
-                    let tool_lower = tool.trim().to_lowercase();
-                    if tool_lower.is_empty() {
-                        continue;
-                    }
-
-                    // Check if it's a known tool
-                    if !KNOWN_TOOLS.contains(&tool_lower.as_str()) {
-                        warnings.push(format!(
-                            "Unknown tool name: '{}'. Known tools: {}",
-                            tool,
-                            KNOWN_TOOLS.join(", ")
-                        ));
-                    }
-
-                    config.verbose_tools.insert(tool_lower);
-                }
-
-                config.warnings = warnings;
-                config
-            }
         }
     }
 
@@ -98,11 +38,6 @@ impl VerboseToolsConfig {
             return true;
         }
         self.verbose_tools.contains(&tool_name.to_lowercase())
-    }
-
-    /// Get any warnings generated during parsing.
-    pub fn warnings(&self) -> &[String] {
-        &self.warnings
     }
 
     /// Check if any verbose tools are configured.

@@ -54,12 +54,6 @@ fn drain_stderr(readers: &Readers, captured: &mut String, sink: Option<&dyn Turn
     }
 }
 
-pub fn invoke_subprocess_with_spinner_config(
-    config: &SpinnerSubprocessConfig,
-) -> Result<StreamingSubprocessResult, SubprocessError> {
-    run_subprocess_with_spinner(config, Display::Shown, None)
-}
-
 pub fn invoke_subprocess_silent(
     config: &SpinnerSubprocessConfig,
     stream: Option<OneShotStream>,
