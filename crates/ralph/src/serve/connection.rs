@@ -35,7 +35,7 @@ use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, ServeId,
-    ServerMsg, SessionMeta, StageForm, WatchMode,
+    ServerMsg, SessionMeta, StageForm, WatchMode, BAR_ID,
 };
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
@@ -211,21 +211,25 @@ fn converse(
                 on_session(host, t.as_ref(), &attached, |k| status(host, k)),
                 client.and_then(|cid| host.clients.pair_facts(cid)),
             ),
-            Action::Pair(seat) => client
-                .ok_or_else(|| "pair needs a greeted connection".to_string())
-                .and_then(|cid| host.clients.claim_pair(cid, seat))
-                .map_or_else(
-                    |message| ServerMsg::Error { message },
-                    |message| ServerMsg::Done { message },
-                ),
-            Action::Follow => {
+            Action::Pair(seat) => claimed(*client, |cid| host.clients.claim_pair(cid, seat)),
+            Action::Claim(seat, pane) => {
+                claimed(*client, |cid| host.clients.claim_pane(cid, seat, pane))
+            }
+            Action::Pairs => ServerMsg::Pairs {
+                prompts: host.clients.prompts(),
+            },
+            followed @ (Action::Follow | Action::Rejoin(_)) => {
+                let resume = match followed {
+                    Action::Rejoin(mark) => Some(mark),
+                    _ => None,
+                };
                 let mut wire = Wire {
                     id,
                     reader: &mut reader,
                     writer,
                     timeout: host.liveness.timeout,
                 };
-                follow(host, *client, &mut wire)?
+                follow(host, *client, &mut wire, resume)?
             }
             Action::Store(t) => on_session(host, t.as_ref(), &attached, |k| store(host, k)),
             Action::Standing => standing_reply(host, writer),
@@ -393,6 +397,25 @@ fn status(host: &Host, key: &SessionKey) -> ServerMsg {
         .unwrap_or_else(|| ServerMsg::Error {
             message: format!("{key} is not open"),
         })
+}
+
+fn claimed(client: Option<u64>, claim: impl FnOnce(u64) -> Result<String, String>) -> ServerMsg {
+    client
+        .ok_or_else(|| "pair needs a greeted connection".to_string())
+        .and_then(claim)
+        .map_or_else(
+            |message| ServerMsg::Error { message },
+            |message| ServerMsg::Done { message },
+        )
+}
+
+pub(super) fn push_bars(host: &Host) {
+    for (writer, session, pair) in host.clients.prompt_panes() {
+        let bar = with_pair(status(host, &session), pair);
+        if matches!(bar, ServerMsg::Status { .. }) {
+            let _ = write_frame(&writer, BAR_ID, &bar);
+        }
+    }
 }
 
 fn with_pair(mut reply: ServerMsg, pair: Option<PairFacts>) -> ServerMsg {

@@ -220,7 +220,7 @@ impl RemoteSession {
                 });
             };
             match msg {
-                ServerMsg::Watching { sent } => {
+                ServerMsg::Watching { sent, .. } => {
                     if own {
                         *found = true;
                         (person.say)("reconnected");

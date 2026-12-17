@@ -6,11 +6,11 @@ use crate::chat::statusbar::{BarContext, StatusBar};
 use ralph_core::chat_pair::{status_segment, PairId};
 use ralph_core::chat_status::Status;
 use ralph_core::chat_thread::ThreadRef;
-use ralph_server::chat::serve_proto::{encode_frame, Bar, ClientMsg, ServerMsg};
-use std::sync::{Arc, Mutex};
+use ralph_core::status_queue::QueueCell;
+use ralph_server::chat::serve_proto::{encode_frame, Bar, ClientMsg, ServerMsg, BAR_ID as POLL_ID};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-const POLL_ID: u64 = u64::MAX;
 const POLL_EVERY: Duration = Duration::from_secs(1);
 pub(super) const BAR_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -50,6 +50,7 @@ pub(super) struct Live {
     poll: Option<Poll>,
     facts: CachedBar,
     asked_at: Option<Instant>,
+    shared: Arc<Mutex<Option<Bar>>>,
 }
 
 struct Poll {
@@ -67,15 +68,27 @@ impl Live {
     }
 
     pub(super) fn over_a_new_wire(self) -> Self {
-        Self {
+        let mut live = Self {
             poll: self.poll,
+            shared: self.shared,
             ..Self::default()
-        }
+        };
+        live.keep(CachedBar::Empty);
+        live
+    }
+
+    pub(super) fn shared(&self) -> Arc<Mutex<Option<Bar>>> {
+        Arc::clone(&self.shared)
+    }
+
+    fn keep(&mut self, facts: CachedBar) {
+        *self.shared.lock().unwrap_or_else(PoisonError::into_inner) = facts.as_deref().cloned();
+        self.facts = facts;
     }
 
     pub(super) fn watch(&mut self, thread: Option<ThreadRef>, now: Instant) {
         if self.poll.as_ref().is_some_and(|old| old.thread != thread) {
-            self.facts = CachedBar::Empty;
+            self.keep(CachedBar::Empty);
         } else {
             self.facts.mark_stale();
         }
@@ -102,10 +115,10 @@ impl Live {
         let polled = id == POLL_ID;
         match msg {
             ServerMsg::Status { bar: Some(bar), .. } => {
-                self.facts = CachedBar::Fresh(bar.clone());
+                self.keep(CachedBar::Fresh(bar.clone()));
             }
-            ServerMsg::Status { bar: None, .. } => self.facts = CachedBar::Empty,
-            _ if polled => self.facts = CachedBar::Empty,
+            ServerMsg::Status { bar: None, .. } => self.keep(CachedBar::Empty),
+            _ if polled => self.keep(CachedBar::Empty),
             _ => {}
         }
         if polled {
@@ -117,7 +130,7 @@ impl Live {
 
 enum Facts {
     Live(Arc<Mutex<Wire>>),
-    Turn(Option<Box<Bar>>),
+    Turn(Arc<Mutex<Option<Bar>>>),
 }
 
 pub(super) struct RemoteBar {
@@ -140,8 +153,7 @@ impl RemoteBar {
     }
 
     pub(super) fn during_turn(remote: &RemoteSession) -> Self {
-        let seen = lock(&remote.stream).bar().cloned().map(Box::new);
-        Self::showing(remote, Facts::Turn(seen))
+        Self::showing(remote, Facts::Turn(lock(&remote.stream).live.shared()))
     }
 
     fn showing(remote: &RemoteSession, facts: Facts) -> Self {
@@ -168,15 +180,29 @@ impl RemoteBar {
     pub(super) fn line(&self) -> Option<String> {
         let (facts, turn) = match &self.facts {
             Facts::Live(wire) => (lock(wire).bar().cloned(), false),
-            Facts::Turn(seen) => (seen.as_deref().cloned(), true),
+            Facts::Turn(shared) => (
+                shared
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone(),
+                true,
+            ),
         };
         let seen = facts.as_ref().and_then(|facts| facts.pair.as_ref());
-        let pair = self.pair.as_ref().map(|id| status_segment(id, seen, turn));
+        let pair = self.pair.as_ref().map(|id| status_segment(id, seen));
         let taken = pair.as_ref().map_or(0, |pair| pair.chars().count() + 1);
         let bar = facts.map(|facts| {
             let context = facts.label.clone().into();
             let columns = screen_columns().saturating_sub(taken);
-            self.style.line_for(&Status::from(facts), context, columns)
+            let mut status = Status::from(facts);
+            if turn {
+                status.queue = Some(QueueCell {
+                    running: true,
+                    count: 0,
+                    held: false,
+                });
+            }
+            self.style.line_for(&status, context, columns)
         });
         pane_line(pair, bar)
     }

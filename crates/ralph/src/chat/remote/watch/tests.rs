@@ -26,7 +26,10 @@ fn nothing() -> ServerMsg {
 }
 
 fn watching() -> ServerMsg {
-    ServerMsg::Watching { sent: "go".into() }
+    ServerMsg::Watching {
+        sent: "go".into(),
+        turn: None,
+    }
 }
 
 fn turn(text: &str) -> ServerMsg {

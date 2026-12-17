@@ -2,12 +2,15 @@ use super::clients::{write_frame, Writer};
 use super::sink::SocketSink;
 use ralph_core::turn_log::{Page, TurnCursor, TurnLog};
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg, WatchMode};
+use std::hash::{BuildHasher, RandomState};
 use std::io;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 pub(super) const CUT: &str = "earlier output of this turn was not kept";
 
 pub(super) struct Recording {
+    turn: u64,
+    next: OnceLock<Arc<Recording>>,
     sent: String,
     log: Mutex<TurnLog<Arc<ServerMsg>>>,
     grown: Condvar,
@@ -30,6 +33,8 @@ impl Drop for Watcher<'_> {
 impl Recording {
     pub(super) fn new(request: u64, sent: &str) -> Self {
         Self {
+            turn: RandomState::new().hash_one(request),
+            next: OnceLock::new(),
             sent: sent.to_string(),
             log: Mutex::new(TurnLog::new(request)),
             grown: Condvar::new(),
@@ -80,6 +85,18 @@ impl Recording {
         self.grown.notify_all();
     }
 
+    pub(super) fn turn(&self) -> u64 {
+        self.turn
+    }
+
+    pub(super) fn next(&self) -> Option<Arc<Recording>> {
+        self.next.get().cloned()
+    }
+
+    pub(super) fn chain(&self, next: &Arc<Recording>) {
+        let _ = self.next.set(Arc::clone(next));
+    }
+
     pub(super) fn sent(&self) -> &str {
         &self.sent
     }
@@ -113,7 +130,7 @@ impl Recording {
     ) -> io::Result<ServerMsg> {
         let _watcher = self.join(id, writer);
         let sent = self.sent.clone();
-        write_frame(writer, id, &ServerMsg::Watching { sent })?;
+        write_frame(writer, id, &ServerMsg::Watching { sent, turn: None })?;
         let mut page = self.log().page(from.0);
         let mut held = Some(held);
         loop {

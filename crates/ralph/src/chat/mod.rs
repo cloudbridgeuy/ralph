@@ -196,9 +196,9 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
             config.chat.wrap_width,
         )
     };
-    if let Some(id) = &args.follow {
+    if args.output {
         cap_wrap_width(wrap_cap()?);
-        remote::output::run(socket, config, id)?;
+        remote::output::run(socket, config, args.follow.as_ref())?;
         return Ok(ChatExit::Quit);
     }
     let resumer = Resumer::from_env(ResumeSetting::from_bool(config.chat.program_resume));

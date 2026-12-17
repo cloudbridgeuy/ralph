@@ -1,5 +1,7 @@
 use super::connection::WRITE_TIMEOUT;
-use ralph_core::chat_pair::{facts, leader, no_prompt_pane, refusal, PairFacts, PairSeat};
+use ralph_core::chat_pair::{
+    facts, leader, no_prompt_pane, refusal, PairFacts, PairId, PairRole, PairSeat,
+};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::serve_event_log::{EventLog, EventSeq, ReplaySlice};
@@ -113,6 +115,7 @@ struct Client {
     writer: Writer,
     session: SessionKey,
     seat: Option<PairSeat>,
+    pane: Option<u64>,
 }
 
 #[derive(Default)]
@@ -171,6 +174,7 @@ impl Clients {
             writer: Arc::clone(writer),
             session: SessionKey::Main,
             seat: None,
+            pane: None,
         });
         if let Err(error) = stream.write_all(encode_frame(id, &hello).as_bytes()) {
             drop(stream);
@@ -200,6 +204,55 @@ impl Clients {
         let message = format!("pair {} claimed", seat.id);
         peer.seat = Some(seat);
         Ok(message)
+    }
+
+    pub(super) fn claim_pane(
+        &self,
+        client: u64,
+        seat: PairSeat,
+        pane: u64,
+    ) -> Result<String, String> {
+        for peer in self.attached().iter_mut() {
+            if peer.id == client {
+                peer.pane = Some(pane);
+            } else if peer.pane == Some(pane) {
+                peer.seat = None;
+            }
+        }
+        self.claim_pair(client, seat)
+    }
+
+    pub(super) fn seat(&self, client: u64) -> Option<PairSeat> {
+        let attached = self.attached();
+        attached.iter().find(|peer| peer.id == client)?.seat.clone()
+    }
+
+    pub(super) fn prompts(&self) -> Vec<PairId> {
+        let mut prompts: Vec<PairId> = self
+            .attached()
+            .iter()
+            .filter_map(|peer| peer.seat.as_ref())
+            .filter(|seat| seat.role == PairRole::Prompt)
+            .map(|seat| seat.id.clone())
+            .collect();
+        prompts.sort();
+        prompts
+    }
+
+    pub(super) fn prompt_panes(&self) -> Vec<(Writer, SessionKey, Option<PairFacts>)> {
+        let attached = self.attached();
+        let seats = || attached.iter().filter_map(|peer| peer.seat.as_ref());
+        attached
+            .iter()
+            .filter_map(|peer| {
+                let seat = peer
+                    .seat
+                    .as_ref()
+                    .filter(|seat| seat.role == PairRole::Prompt)?;
+                let writer = Arc::clone(&peer.writer);
+                Some((writer, peer.session.clone(), facts(seats(), seat)))
+            })
+            .collect()
     }
 
     pub(super) fn pair_facts(&self, client: u64) -> Option<PairFacts> {

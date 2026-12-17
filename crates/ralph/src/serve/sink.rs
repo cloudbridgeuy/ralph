@@ -77,7 +77,12 @@ impl SocketSink {
     }
 
     pub(super) fn start(&self, request: u64, sent: &str) {
-        *self.recorded() = Some(Arc::new(Recording::new(request, sent)));
+        let fresh = Arc::new(Recording::new(request, sent));
+        let mut recorded = self.recorded();
+        if let Some(old) = recorded.as_ref() {
+            old.chain(&fresh);
+        }
+        *recorded = Some(fresh);
     }
 
     fn recorded(&self) -> MutexGuard<'_, Option<Arc<Recording>>> {

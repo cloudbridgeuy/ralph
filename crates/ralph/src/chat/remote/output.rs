@@ -1,20 +1,23 @@
 use super::editor::sent_style;
+use super::liveness::reconnect;
 use super::local::colored;
 use super::{
-    dial, display, greet, inbox, on_frame, remote_event, show, Dialed, Push, RemoteSession, Report,
-    Step,
+    dial, display, greet, inbox, on_frame, remote_event, show, Dialed, Loss, Push, RemoteSession,
+    Report, Step,
 };
 use crate::chat::terminal::{poll_input, read_input, Input, PartialMode};
 use crate::highlight::ThemeConfig;
 use crate::signal;
 use crate::turn_sink::ReplyWidth;
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat_pair::{following_line, Followed, PairId, PairRole, PairSeat};
+use ralph_core::chat_pair::{
+    following_line, left_line, only_prompt, Followed, PairId, PairRole, PairSeat,
+};
 use ralph_core::inbox_alert::AlertConfig;
 use ralph_core::sanitize::strip_controls;
 use ralph_core::turn_event::TurnEvent;
 use ralph_server::chat::port::SessionPort;
-use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg};
+use ralph_server::chat::serve_proto::{ClientMsg, FollowMark, ServerMsg};
 use ralph_server::config::AppConfig;
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::warn_if_err;
@@ -33,7 +36,7 @@ enum Shown {
     Notice(Push),
     Report(Report),
     Refused(String),
-    FollowEnd,
+    FollowEnd(String),
     Nothing,
 }
 
@@ -43,8 +46,8 @@ fn shown(id: &PairId, followed: Followed, color: bool, msg: ServerMsg) -> Shown 
             let label = thread.as_ref().map(|label| strip_controls(label.as_str()));
             Shown::Line(following_line(id, label.as_deref(), followed))
         }
-        ServerMsg::Watching { sent } => Shown::Sent(strip_controls(&sent).to_string()),
-        ServerMsg::Done { .. } => Shown::FollowEnd,
+        ServerMsg::Watching { sent, .. } => Shown::Sent(strip_controls(&sent).to_string()),
+        ServerMsg::Done { message } => Shown::FollowEnd(message),
         msg => match on_frame(msg) {
             Step::Render(event) => Shown::Render(event),
             Step::Finished => Shown::TurnEnd,
@@ -63,6 +66,66 @@ fn shown(id: &PairId, followed: Followed, color: bool, msg: ServerMsg) -> Shown 
     }
 }
 
+fn marked(mark: Option<FollowMark>, msg: &ServerMsg) -> Option<FollowMark> {
+    match msg {
+        ServerMsg::Watching { turn, .. } => turn.map(|turn| FollowMark {
+            turn,
+            frames: 0,
+            done: false,
+        }),
+        ServerMsg::Following { .. }
+        | ServerMsg::Push { .. }
+        | ServerMsg::Done { .. }
+        | ServerMsg::Heartbeat { .. }
+        | ServerMsg::Pong { .. }
+        | ServerMsg::Pairs { .. }
+        | ServerMsg::Status { .. } => mark,
+        ServerMsg::TurnDone | ServerMsg::Error { .. } => {
+            mark.map(|mark| FollowMark { done: true, ..mark })
+        }
+        _ => mark.map(|mark| FollowMark {
+            frames: mark.frames + 1,
+            ..mark
+        }),
+    }
+}
+
+fn claim(
+    remote: &RemoteSession,
+    id: &PairId,
+    stop: impl Fn() -> bool,
+) -> Result<Option<()>, Box<dyn Error>> {
+    let seat = PairSeat {
+        id: id.clone(),
+        role: PairRole::Output,
+    };
+    let claim = ClientMsg::Claim {
+        seat,
+        pane: remote.pane,
+    };
+    match remote.ask_until(&claim, stop)? {
+        None => Ok(None),
+        Some(ServerMsg::Error { message }) => Err(message.into()),
+        Some(_) => Ok(Some(())),
+    }
+}
+
+fn chosen(
+    remote: &RemoteSession,
+    follow: Option<&PairId>,
+    stop: impl Fn() -> bool,
+) -> Result<Option<PairId>, Box<dyn Error>> {
+    if let Some(id) = follow {
+        return Ok(Some(id.clone()));
+    }
+    match remote.ask_until(&ClientMsg::Pairs, stop)? {
+        None => Ok(None),
+        Some(ServerMsg::Pairs { prompts }) => Ok(Some(only_prompt(&prompts)?)),
+        Some(ServerMsg::Error { message }) => Err(message.into()),
+        Some(_) => Err("ralph serve did not answer the pairs request".into()),
+    }
+}
+
 fn detaches(typed: &[u8]) -> bool {
     typed.contains(&CTRL_D)
 }
@@ -70,7 +133,7 @@ fn detaches(typed: &[u8]) -> bool {
 pub(in crate::chat) fn run(
     socket: &Path,
     config: AppConfig,
-    id: &PairId,
+    follow: Option<&PairId>,
 ) -> Result<(), Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     let gate = Arc::new(OutputGate::new());
@@ -96,23 +159,46 @@ pub(in crate::chat) fn run(
     let _armed = signal::arm(&detach);
     let _keys = PartialMode::enter();
     let stop = || signal::is_terminated() || detach.is_cancelled();
-    let seat = PairSeat {
-        id: id.clone(),
-        role: PairRole::Output,
+    let Some(id) = chosen(&remote, follow, stop)? else {
+        return Ok(());
     };
-    if let Some(ServerMsg::Error { message }) = remote.ask_until(&ClientMsg::Pair(seat), stop)? {
-        return Err(message.into());
+    if claim(&remote, &id, stop)?.is_none() {
+        return Ok(());
     }
     remote.write(&ClientMsg::Follow)?;
     let color = colored(remote.stdout_is_tty);
     let sent = sent_style(&ThemeConfig::from_config_and_env(), color);
     let mut followed = Followed::First;
-    while let Some(msg) = remote.read_frame_with_tick(None, stop, || match poll_input(0) {
-        Input::Ready if detaches(&read_input()) => detach.cancel(),
-        Input::Closed => detach.cancel(),
-        Input::Ready | Input::Idle => {}
-    })? {
-        match shown(id, followed, remote.stdout_is_tty, msg) {
+    let mut mark = None;
+    let left = left_line(&id);
+    loop {
+        let read = remote.read_frame_with_tick(None, stop, || match poll_input(0) {
+            Input::Ready if detaches(&read_input()) => detach.cancel(),
+            Input::Closed => detach.cancel(),
+            Input::Ready | Input::Idle => {}
+        });
+        let msg = match read {
+            Ok(Some(msg)) => msg,
+            Ok(None) => break,
+            Err(error) if error.is::<Loss>() => {
+                let Dialed::Up((_, missed)) = reconnect(&remote)? else {
+                    break;
+                };
+                remote.report(&missed);
+                if claim(&remote, &id, stop)?.is_none() {
+                    break;
+                }
+                remote.write(&mark.map_or(ClientMsg::Follow, ClientMsg::Rejoin))?;
+                println!("reconnected");
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        mark = marked(mark, &msg);
+        if matches!(&msg, ServerMsg::Notice { text } if *text == left) {
+            followed = Followed::First;
+        }
+        match shown(&id, followed, remote.stdout_is_tty, msg) {
             Shown::Line(line) => {
                 followed = Followed::Switched;
                 println!("{line}");
@@ -129,7 +215,12 @@ pub(in crate::chat) fn run(
                 return Err(message.into());
             }
             Shown::Refused(message) => println!("{message}"),
-            Shown::FollowEnd => break,
+            Shown::FollowEnd(message) => {
+                if !message.is_empty() {
+                    println!("{message}");
+                }
+                break;
+            }
             Shown::Nothing => {}
         }
     }
@@ -192,6 +283,7 @@ mod tests {
         );
         let watching = ServerMsg::Watching {
             sent: "hi\x1b[2J".into(),
+            turn: None,
         };
         assert_eq!(seen(watching), Shown::Sent("hi[2J".into()));
     }
