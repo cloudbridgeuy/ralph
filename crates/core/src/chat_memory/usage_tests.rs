@@ -528,27 +528,37 @@ fn line(record: LedgerRow) -> Value {
     serde_json::from_str(&encode_usage(&record).unwrap()).unwrap()
 }
 
-#[test]
-fn every_call_site_serializes_its_role() {
+fn every_call_site() -> Vec<(CallSite, &'static str, &'static str)> {
     let worker = CallSite::Worker {
         worker_id: "w".into(),
         turn_id: None,
     };
+    let verify = CallSite::Verify {
+        worker_id: "w".into(),
+    };
     let turn = CallSite::Turn {
         trigger: Trigger::User,
     };
-    let cases = [
+    vec![
         (turn, "turn", "main"),
         (CallSite::Ping, "ping", "main"),
         (CallSite::Nap, "nap", "nap"),
         (CallSite::Merge, "merge", "merge"),
         (CallSite::Tag, "tag", "tag"),
         (worker, "worker", "worker"),
-        (CallSite::Ask, "ask", "ask"),
-    ];
-    for (site, kind, role) in cases {
-        let value =
-            line(usage_record(site, "t".into(), &costs(None), &seen(None, None), &CLAUDE).unwrap());
+        (verify, "verify", "verify"),
+        (CallSite::Subagent, "subagent", "subagent"),
+    ]
+}
+
+fn written(site: CallSite) -> Value {
+    line(usage_record(site, "t".into(), &costs(None), &seen(None, None), &CLAUDE).unwrap())
+}
+
+#[test]
+fn every_call_site_serializes_its_role() {
+    for (site, kind, role) in every_call_site() {
+        let value = written(site);
         assert_eq!(
             (&value["kind"], &value["role"]),
             (&kind.into(), &role.into())
@@ -557,10 +567,22 @@ fn every_call_site_serializes_its_role() {
 }
 
 #[test]
-fn ask_rows_carry_the_harness_fields_but_no_store_or_run() {
+fn every_written_kind_is_read_by_cost_reports() {
+    for (site, _, _) in every_call_site() {
+        let value = written(site);
+        let kind = value["kind"].as_str().unwrap_or_default();
+        assert!(
+            crate::worker_costs::usage_report::Role::of(kind).is_some(),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn subagent_rows_carry_the_harness_fields_but_no_store_or_run() {
     let value = line(
         usage_record(
-            CallSite::Ask,
+            CallSite::Subagent,
             "t".into(),
             &costs(Some(7)),
             &seen(Some("m"), Some("s")),
