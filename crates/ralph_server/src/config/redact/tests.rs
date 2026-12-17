@@ -106,8 +106,6 @@ fn permission_and_sandbox_keys_are_redacted() {
         "chat.permissions",
         "chat.agy.permission_mode",
         "chat.claude.permission_mode",
-        "ask.claude.permission_mode",
-        "ask.permissions",
     ] {
         assert_eq!(listing(key), Listing::Redact, "{key}");
     }
@@ -330,7 +328,6 @@ fn declared_non_safe_field_names_stay_visible() {
         "workers.shell",
         "chat.agy.permission_mode",
         "chat.claude.permission_mode",
-        "ask.claude.permission_mode",
         "novel.setting",
     ] {
         assert_eq!(mask_key(key), key, "{key}");

@@ -84,12 +84,11 @@ pub fn culprit_path<'a, E: PartialEq>(
 }
 
 pub fn removed_permission_mode(layer: &Table) -> Option<&'static str> {
-    ["ask", "chat"].into_iter().find(|section| {
-        layer
-            .get(*section)
-            .and_then(Value::as_table)
-            .is_some_and(|table| table.contains_key("permission_mode"))
-    })
+    layer
+        .get("chat")
+        .and_then(Value::as_table)
+        .is_some_and(|table| table.contains_key("permission_mode"))
+        .then_some("chat")
 }
 
 fn lookup<'a>(table: &'a Table, path: &[String]) -> Option<&'a Value> {

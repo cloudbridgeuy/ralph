@@ -16,10 +16,7 @@ mod types;
 pub use gate::{write_to, AskPush, Outcome, OutputGate, Stream};
 pub use invocation::Invocation;
 pub use session::{RunningCosts, Session};
-pub use spinner::{
-    invoke_subprocess_silent, invoke_subprocess_with_spinner_config, Display, Pump,
-    SpinnerSubprocessConfig,
-};
+pub use spinner::{invoke_subprocess_silent, Display, Pump, SpinnerSubprocessConfig};
 pub(crate) use types::EXIT_CODE_INTERRUPTED;
 pub use types::{recorded, StreamingSubprocessResult, SubprocessError};
 

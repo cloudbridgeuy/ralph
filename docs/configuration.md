@@ -24,10 +24,10 @@ Example:
 ```bash
 # Use a custom config directory
 export RALPH_CONFIG_DIR=/path/to/custom/config
-ralph ask 'your prompt'
+ralph chat
 ```
 
-Run `ralph config check` to find unknown keys and invalid values in this file (see [CLI reference](cli-reference.md#ralph-config)).
+Run `ralph config check` to find unknown keys and invalid values in this file (see [CLI reference](cli-reference.md#ralph-config)). The `[ask]` and `[ask.claude]` tables and the `[theme.ui] ask_path` key are no longer used: ralph still starts, and `config check` prints a `no longer used` note.
 
 ## Configuration Precedence
 
@@ -43,11 +43,11 @@ This means CLI flags always win, allowing you to override config file settings f
 
 The two files merge per key: a key in the store file replaces the same key in the global file, and every other global key stays. Tables merge recursively. Arrays replace, they never append. Either file may be missing.
 
-Chat commands (`ralph chat` and its helper processes) and `ralph thread merge` read the invoking store file. `ralph ask`, `ralph wire` and other commands read only the global file.
+Chat commands (`ralph chat` and its helper processes) and `ralph thread merge` read the invoking store file. `ralph wire` and other commands read only the global file.
 
 Relative entries in `[chat] skills`, `prompt_file` and `append_prompt_files` resolve from the directory of the file that lists them; `~` and absolute entries stay as written, and `--skill` and `RALPH_CHAT_SKILLS` keep their own rules. `worktree_dir` stays relative to the repo root in both files.
 
-What a store file can change: it can override any key. If either the global or store file fails to parse or validate, ralph names the offending file and error and refuses to start instead of falling back to defaults or dropping the store layer. `ralph config show` and `ralph config check --store DIR` report the same failure as an error. A removed `permission_mode` key in `[chat]` or `[ask]` names the file and the new table, then stops.
+What a store file can change: it can override any key. If either the global or store file fails to parse or validate, ralph names the offending file and error and refuses to start instead of falling back to defaults or dropping the store layer. `ralph config show` and `ralph config check --store DIR` report the same failure as an error. A removed `permission_mode` key in `[chat]` names the file and the new table, then stops.
 
 `ralph config show [--store DIR]` prints the merged config and the source of each value (default, global or store); a store value that hides a global one also shows the global value, as `[store; global = 80]`, and a value whose environment variable is set shows the variable's value, tagged `env NAME`, then every file value it hides. Flags do not apply to it. In a running chat, `/config` prints what that chat resolved at start: the start warnings, the config files, store and other paths in full (a file that does not exist is marked `(missing)`), the set variables, the start flags, and every value tagged default, global, store, env or flag, with each layer it overrides (see [slash commands: /config](slash-commands.md#config)). `ralph config check --store DIR` checks both files and the merged result (see [CLI reference](cli-reference.md#ralph-config)).
 
@@ -115,7 +115,7 @@ Code fences use syntect's default syntaxes plus the extra set from `two-face` (b
 
 #### Per-role themes: `[theme.assistant]` and `[theme.agent]`
 
-Each role has its own markdown theme. `assistant` styles the replies of `ralph ask` and `ralph chat`. `agent` styles worker messages that `ralph chat` shows from `/inbox`, including the worker header box.
+Each role has its own markdown theme. `assistant` styles the replies of `ralph chat`. `agent` styles worker messages that `ralph chat` shows from `/inbox`, including the worker header box.
 
 ```toml
 [theme.assistant]
@@ -229,15 +229,14 @@ match_text = "yellow"
 
 #### UI colors: `[theme.ui]`
 
-ralph paints the spinner, the `ralph ask` prompt and summary, warnings, success notices, and the rule between chat turns with this table. Every key is optional and takes the same color values as the role themes. Keys that are missing keep the defaults below, so an empty or missing table paints the same bytes as before. Bold, dim, and underline stay hard-coded and have no keys. `ralph chat` warns at start for an unknown key or a bad color and keeps the default for it. Warnings printed before the config loads use the default `warning` color. Plain output stays plain when stdout is not a TTY or `NO_COLOR` is set.
+ralph paints the spinner, the chat sent prompt, warnings, success notices, and the rule between chat turns with this table. Every key is optional and takes the same color values as the role themes. Keys that are missing keep the defaults below, so an empty or missing table paints the same bytes as before. Bold, dim, and underline stay hard-coded and have no keys. `ralph chat` warns at start for an unknown key or a bad color and keeps the default for it. Warnings printed before the config loads use the default `warning` color. Plain output stays plain when stdout is not a TTY or `NO_COLOR` is set.
 
 | Key | Default | Paints |
 |-----|---------|--------|
 | `spinner` | `dark_cyan` | Spinner frame |
-| `ask_header` | `dark_magenta` | `▶ Prompt` header and rules of `ralph ask` |
-| `ask_path` | `dark_cyan` | Attached file paths in the `ralph ask` prompt |
-| `ask_ok` | `dark_green` | `✓ Ask Complete` line, and the `✓` symbol and box border of `ralph chat` success notices such as `codex session <id> resumed` |
-| `ask_error` | `dark_red` | `✗ Ask Failed` line |
+| `ask_header` | `dark_magenta` | Sent prompt in `ralph chat` |
+| `ask_ok` | `dark_green` | The `✓` symbol and box border of `ralph chat` success notices such as `codex session <id> resumed` |
+| `ask_error` | `dark_red` | Critical colour in rendered diagrams |
 | `warning` | `dark_yellow` | Warning symbol and box border |
 | `rule` | ANSI `238` | Rule printed between chat turns |
 
@@ -245,7 +244,6 @@ ralph paints the spinner, the `ralph ask` prompt and summary, warnings, success 
 [theme.ui]
 spinner = "dark_cyan"
 ask_header = "dark_magenta"
-ask_path = "dark_cyan"
 ask_ok = "dark_green"
 ask_error = "dark_red"
 warning = "dark_yellow"
@@ -290,10 +288,10 @@ The `RALPH_THEME` environment variable can be used instead of the config file:
 ```bash
 # Set theme via environment variable
 export RALPH_THEME="Solarized (dark)"
-ralph ask 'your prompt'
+ralph chat
 
 # Or for a single command
-RALPH_THEME="Monokai Extended" ralph ask 'your prompt'
+RALPH_THEME="Monokai Extended" ralph view README.md
 ```
 
 #### Disabling Background Colors
@@ -310,27 +308,6 @@ Or via environment variable:
 ```bash
 export RALPH_NO_BACKGROUND=1
 ```
-
-Or via CLI flag:
-```bash
-ralph ask --no-background 'your prompt'
-```
-
-### `[ask]` - Single-Shot Prompts
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `permissions` | `"ask"` or `"yolo"` | `"yolo"` | `"yolo"` runs `ralph ask` with claude mode `bypassPermissions`, `"ask"` with `dontAsk`. A wrong value warns and uses `"ask"` |
-
-Precedence: `ask --permission-mode`, then `RALPH_ASK_PERMISSION_MODE`, then `[ask.claude] permission_mode`, then `permissions`. `[chat]` keys do not apply to ask. See [ralph ask](guide/ralph-ask.md#permission-modes).
-
-### `[ask.claude]` - Claude Permission Mode for `ralph ask`
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `permission_mode` | `acceptEdits`, `auto`, `bypassPermissions`, `default`, `dontAsk`, `manual` or `plan` | unset (from `[ask] permissions`) | `claude --permission-mode` for `ralph ask`. Precedence: `ask --permission-mode`, then `RALPH_ASK_PERMISSION_MODE`, then this key, then `[ask] permissions` |
-
-An unknown value, from this key, the flag or the environment variable, stops the command before claude starts. The old `[ask] permission_mode` key is removed: a file that has one does not load.
 
 ### `[chat]` - Persistent Chat
 
@@ -355,7 +332,7 @@ An unknown value, from this key, the flag or the environment variable, stops the
 | `tag_entries` | bool | `true` | `false` turns off the background pass that tags new chat messages `rule`, `decision` or `approval` with `[tag].model` after each reply; while it is off, messages written are never tagged later |
 | `wrap_width` | integer | unset | Column cap for chat replies and the prompt area; `0` or unset wraps at the terminal width |
 | `thinking` | `"off"`, `"preview"` or `"full"` | `"preview"` | Live thinking display in chat: hide it, show up to six lines per turn, or show all lines. The displaying client uses its own setting. Thinking is not saved with replies |
-| `emphasis` | bool | `false` | Draw status words in live chat replies as coloured pills (`[[Done]]`, `[[Failed]]`, and the other pill words). Off when `NO_COLOR` is set or output is not a terminal, and never used by `ralph ask`; the raw `[[Word]]` text then stays visible. Also adds a short pill rule to the system prompt |
+| `emphasis` | bool | `false` | Draw status words in live chat replies as coloured pills (`[[Done]]`, `[[Failed]]`, and the other pill words). Off when `NO_COLOR` is set or output is not a terminal; the raw `[[Word]]` text then stays visible. Also adds a short pill rule to the system prompt |
 | `emphasis_round` | bool | `false` | Draw pills with rounded caps (U+E0B6 and U+E0B4, each one column wide). Needs `emphasis = true`, colour on, and a Nerd Font in the terminal. With `emphasis` off or `NO_COLOR` set, it is ignored and the raw `[[Word]]` shows; with `emphasis` on and both keys off, pills are square. No environment variable. |
 | `emphasis_icons` | bool | `false` | Draw a Nerd Font icon before each pill word: Done check, Failed cross, Warning triangle, Note info, Question help, Decision gavel, Next arrow. Needs `emphasis = true`, colour on, and a Nerd Font in the terminal; the Mono variant is recommended, because other variants can draw icons two cells wide. Works with `emphasis_round` on or off. With `emphasis` off or `NO_COLOR` set, it is ignored and the raw `[[Word]]` shows. No environment variable. |
 | `cell_output_limit` | integer | `200` | Lines of cell output sent to Claude, per stream (stdout, stderr): first half and last half kept; `0` sends all |
@@ -501,7 +478,7 @@ Codex setup and limits:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `model` | string | unset (claude's own default) | Model name or alias passed as `--model` to Claude workers that `spawn_worker` starts without a `model` |
-| `config_dir` | path | unset (claude uses `~/.claude`) | Folder ralph passes as `CLAUDE_CONFIG_DIR` to every `claude` it starts: chat turns, the memory nap, `ralph ask` and Claude workers. Relative paths are read from the config file's folder; `~` expands to the home directory. A store config can set it per store; `ralph ask` has no `--store`, so only the global key applies to it. `ralph config check` notes a folder that does not exist |
+| `config_dir` | path | unset (claude uses `~/.claude`) | Folder ralph passes as `CLAUDE_CONFIG_DIR` to every `claude` it starts: chat turns, the memory nap and Claude workers. Relative paths are read from the config file's folder; `~` expands to the home directory. A store config can set it per store. `ralph config check` notes a folder that does not exist |
 | `permissions` | `"ask"` or `"yolo"` | `"ask"` | `claude` workers only. `"ask"` spawns claude with `--permission-mode default`, `"yolo"` with `auto`; the worker's own `report` and `set_status` tools never ask. `"yolo"` allows every `can_use_tool` request at once, for that request only (no `updatedPermissions`), including mcptools calls with `allowWrites` or `allowSpend`; `"ask"` waits for the person, but allow rules in the project or user `.claude/settings.json` (under `config_dir` when set) still skip the prompt, because claude sends no `can_use_tool` for them. Read when a worker spawns; a resumed worker keeps the mode it spawned with; a wrong value warns and uses `"ask"` |
 
 `config_dir` picks which Claude login and subscription ralph's `claude` processes use. It also moves the files ralph touches in that folder: the `CLAUDE.md` chat excludes, the `projects/` transcripts and `.claude.json` trust entry that closing a worker removes, and the `.claude.json` that `[chat] mcp_servers` imports from, for chat and for claude workers. With `config_dir` unset, a `CLAUDE_CONFIG_DIR` in ralph's own environment reaches the `claude` it starts, so claude usage rows and worker close follow that folder instead of `~/.claude`. claude does not resolve the value or expand `~`, so ralph reads a relative value from the worktree, claude's cwd. An empty value puts the transcripts in the worktree and keeps `~/.claude.json`. Changing the key in the middle of a chat means `--resume` cannot find the old session. Cursor, codex and opencode workers are not affected.
@@ -624,7 +601,7 @@ accent = "#d08770"
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `ledger` | absolute path | unset (`<config dir>/usage.jsonl`) | File that every usage row is appended to and that `/workers costs`, the chat status bar and `ralph usage` read. A relative path is an error: `ralph config check` reports it and config load fails. A store config can set it per store, and ralph warns once when it does. `ralph ask`, chat, the memory nap and workers all follow it; `ralph usage --ledger FILE` wins over it for that one read |
+| `ledger` | absolute path | unset (`<config dir>/usage.jsonl`) | File that every usage row is appended to and that `/workers costs`, the chat status bar and `ralph usage` read. A relative path is an error: `ralph config check` reports it and config load fails. A store config can set it per store, and ralph warns once when it does. Chat, the memory nap and workers all follow it; `ralph usage --ledger FILE` wins over it for that one read |
 
 The key is read once per process, so a change needs a restart of a running chat. `RALPH_CONFIG_DIR` still moves `config.toml` and the default ledger together; `ledger` moves only the ledger.
 
@@ -684,44 +661,7 @@ Rules:
 
 ## Chat Store
 
-`ralph ask` stores only a usage row, not the prompt or reply. `ralph chat` keeps its store at `./.ralph` in the cwd. The precedence is `chat --store <DIR>`, then `RALPH_CHAT_STORE`, then `./.ralph`; the old default `~/.ralph/chat` is not read unless you pass it; a relative path resolves against the cwd at startup. Parallel chats need separate stores.
-
-## Verbose Tools Configuration
-
-The `--verbose-tools` flag controls how much detail is shown for LLM tool invocations during `ralph ask`.
-
-### Usage
-
-```bash
-# Enable verbose output for all tools
-ralph ask --verbose-tools 'your prompt'
-
-# Enable verbose for specific tools (comma-separated, case-insensitive)
-ralph ask --verbose-tools=read,grep,bash 'your prompt'
-
-# Single tool
-ralph ask --verbose-tools=glob 'your prompt'
-```
-
-### Supported Tools
-
-| Tool | Verbose Output Shows |
-|------|---------------------|
-| `read` | Full file content with syntax highlighting and line numbers |
-| `edit` | Full diff with syntax highlighting |
-| `write` | Full diff showing new/changed content |
-| `glob` | All matched files grouped by directory |
-| `grep` | Full regex pattern and matched content |
-| `bash` | Full command and output with shell syntax highlighting |
-| `todowrite` | Full todo list with status indicators |
-| `notebookedit` | Full cell diff for Jupyter notebooks |
-
-### Non-Verbose Mode (Default)
-
-Without `--verbose-tools`, tool output is shown in a compact format:
-- File paths shown without content
-- Large outputs truncated
-- Pattern matches summarized
+`ralph chat` keeps its store at `./.ralph` in the cwd. The precedence is `chat --store <DIR>`, then `RALPH_CHAT_STORE`, then `./.ralph`; the old default `~/.ralph/chat` is not read unless you pass it; a relative path resolves against the cwd at startup. Parallel chats need separate stores.
 
 ## Environment Variables Reference
 
@@ -730,7 +670,6 @@ Without `--verbose-tools`, tool output is shown in a compact format:
 | `RALPH_CONFIG_DIR` | Override config directory | `/custom/config` |
 | `RALPH_THEME` | Set syntax highlighting theme | `Solarized (dark)` |
 | `RALPH_NO_BACKGROUND` | Disable theme backgrounds | `1` |
-| `RALPH_ASK_PERMISSION_MODE` | Permission mode for `ralph ask` | `acceptEdits` |
 | `RALPH_CHAT_PERMISSION_MODE` | Permission mode for chat turns | `auto` |
 | `RALPH_WORKTREE_DIR` | Directory for worker worktrees; `~` expands, relative paths resolve against the repo root | `.worktrees` |
 | `RALPH_CHAT_STORE` | Chat store directory; relative paths resolve against the cwd | `~/chats/a` |

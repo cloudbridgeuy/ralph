@@ -4,7 +4,8 @@ use ralph_core::chat_cell::resolve_cell_limits;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_view::{resolve_view_pager, resolve_view_target};
 use ralph_core::claude_leftovers::configured_dir;
-use ralph_server::config::{ignored_extras, memory_pass_notes, AppConfig, ConfigError};
+use ralph_server::config::{ignored_extras, memory_pass_notes, AppConfig, ConfigError, RetiredKey};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -37,6 +38,13 @@ pub fn missing_config_dir(
 pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
     let (config, unknown) = AppConfig::parse_reporting_unknown(content, path)?;
     let chat = &config.chat;
+    let (retired, unknown): (Vec<String>, Vec<String>) = unknown
+        .into_iter()
+        .partition(|key| matches!(RetiredKey::parse(key), Some(RetiredKey::AskSection)));
+    let retired: BTreeSet<RetiredKey> = retired
+        .iter()
+        .filter_map(|key| RetiredKey::parse(key))
+        .collect();
     let errors = unknown
         .into_iter()
         .map(|key| format!("unknown key: {key}"))
@@ -44,7 +52,6 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
         .chain(config.changes.warnings())
         .chain(config.mermaid.style.warnings())
         .chain(chat.permissions_setting().1)
-        .chain(config.ask.permissions_setting().1)
         .chain(
             [
                 config
@@ -53,10 +60,6 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
                     .map_err(|e| e.to_string()),
                 config
                     .chat_agy_permission_mode(None, None)
-                    .map(|_| ())
-                    .map_err(|e| e.to_string()),
-                config
-                    .ask_permission_mode(None, None)
                     .map(|_| ())
                     .map_err(|e| e.to_string()),
             ]
@@ -79,10 +82,10 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
         .collect();
     Ok(CheckReport {
         errors,
-        notes: config
-            .theme
-            .deprecations()
-            .into_iter()
+        notes: retired
+            .iter()
+            .map(RetiredKey::to_string)
+            .chain(config.theme.deprecations())
             .chain(
                 ignored_extras(&config, chat.harness)
                     .into_iter()
@@ -372,35 +375,50 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_claude_permission_mode_is_an_error_for_chat_and_ask() {
-        for section in ["chat", "ask"] {
-            let bad = errors(&format!("[{section}.claude]\npermission_mode = \"yolo\"\n"));
-            let origin = format!("{section}.claude.permission_mode: ");
-            assert_eq!(bad.len(), 1, "{bad:?}");
-            assert!(bad[0].starts_with(&origin), "{bad:?}");
-            let good = format!("[{section}.claude]\npermission_mode = \"plan\"\n");
-            assert!(errors(&good).is_empty());
-        }
+    fn a_bad_claude_permission_mode_is_an_error_for_chat() {
+        let bad = errors("[chat.claude]\npermission_mode = \"yolo\"\n");
+        assert_eq!(bad.len(), 1, "{bad:?}");
+        assert!(
+            bad[0].starts_with("chat.claude.permission_mode: "),
+            "{bad:?}"
+        );
+        assert!(errors("[chat.claude]\npermission_mode = \"plan\"\n").is_empty());
     }
 
     #[test]
-    fn a_bad_ask_permissions_value_is_an_error() {
+    fn an_old_ask_section_is_one_no_longer_used_note() {
+        let old = "[ask]\npermissions = \"yolo\"\n[ask.claude]\npermission_mode = \"plan\"\n";
         assert_eq!(
-            errors("[ask]\npermissions = \"always\"\n"),
-            ["[ask] permissions must be \"ask\" or \"yolo\"; using \"ask\""]
+            check(old, "c").unwrap(),
+            CheckReport {
+                errors: Vec::new(),
+                notes: vec!["[ask] is no longer used; remove it".to_string()],
+            }
         );
     }
 
     #[test]
+    fn an_old_ask_path_theme_key_is_a_note_not_an_error() {
+        assert_eq!(
+            check("[theme.ui]\nask_path = \"red\"\n", "c").unwrap(),
+            CheckReport {
+                errors: Vec::new(),
+                notes: vec!["[theme.ui] ask_path is no longer used; remove it".to_string()],
+            }
+        );
+    }
+
+    #[test]
+    fn an_unknown_section_near_ask_is_still_an_error() {
+        assert_eq!(errors("[asks]\nx = 1\n"), ["unknown key: asks"]);
+    }
+
+    #[test]
     fn a_removed_permission_mode_key_fails_and_names_the_claude_table() {
-        for section in ["chat", "ask"] {
-            let content = format!("[{section}]\npermission_mode = \"plan\"\n");
-            let message = check(&content, "c").unwrap_err().to_string();
-            assert!(
-                message.contains(&format!("[{section}.claude]")),
-                "{message}"
-            );
-        }
+        let message = check("[chat]\npermission_mode = \"plan\"\n", "c")
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("[chat.claude]"), "{message}");
     }
 
     #[test]

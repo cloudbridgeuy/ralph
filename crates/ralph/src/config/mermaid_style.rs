@@ -198,7 +198,6 @@ fn ui_colors(ui: &UiColors) -> PictureColors {
     let own = [
         ui.spinner,
         ui.ask_header,
-        ui.ask_path,
         ui.ask_ok,
         ui.warning,
         TermColor::DarkBlue,

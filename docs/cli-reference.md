@@ -23,14 +23,13 @@ Chat with Claude from the terminal: persistent memory, background workers, rich 
 
 Bare `ralph` runs `ralph chat`: one long-running chat whose memory is a compressed tree of summaries, kept small by a background nap pass. From chat, Claude can start workers (claude, cursor, codex or opencode), each in its own git worktree, and watch long-running commands. Their reports land in the chat inbox.
 
-`ralph ask` sends one prompt and stores only a usage row. `ralph serve` keeps a chat store open on a Unix socket for `ralph chat --connect`, `ralph thread` manages side chats, `ralph wire` records harness traffic, `ralph worker verify` checks a worker agent, and `ralph upgrade` installs the latest release.
+`ralph serve` keeps a chat store open on a Unix socket for `ralph chat --connect`, `ralph thread` manages side chats, `ralph wire` records harness traffic, `ralph worker verify` checks a worker agent, and `ralph upgrade` installs the latest release.
 
 Usage: ralph [COMMAND]
 
 Commands:
   themes    List available syntax highlighting themes
   licenses  Print the licence notices of the bundled syntax grammars
-  ask       Send a single-shot prompt to the LLM and display the response
   chat      Chat with a persistent, compressed memory
   wire      Record the wire traffic of an LLM harness through a local proxy.
   web       Serve the local web API on 127.0.0.1 behind a per-run token.
@@ -61,7 +60,6 @@ Options:
 | `themes` | List available syntax highlighting themes |
 | `licenses` | Print the licence notices of the bundled syntax grammars ([details](#ralph-licenses)) |
 | `view` | Show a markdown file with chat rendering, in a pager ([details](#ralph-view)) |
-| `ask` | Send a single-shot prompt to the LLM ([details](guide/ralph-ask.md)) |
 | `chat` | Chat with a persistent, compressed memory; default when no command is given |
 | `thread` | List, log, pull, merge, park, revive or drop chat threads ([threads guide](guide/threads.md)) |
 | `wire` | Record harness-to-provider traffic through a local proxy ([details](guide/ralph-wire.md)) |
@@ -167,7 +165,6 @@ Environment variables can be used instead of CLI flags. CLI flags take precedenc
 | `RALPH_CONFIG_DIR` | N/A | Override config directory location |
 | `RALPH_THEME` | `--theme` | Set syntax highlighting theme |
 | `RALPH_NO_BACKGROUND` | `--no-background` | Disable theme backgrounds (set to `1`) |
-| `RALPH_ASK_PERMISSION_MODE` | `ask --permission-mode` | Permission mode for `ask` |
 | `RALPH_CHAT_PERMISSION_MODE` | `chat --permission-mode` | Permission mode for chat turns |
 | `RALPH_WORKTREE_DIR` | `chat --worktree-dir` | Directory for worker worktrees |
 | `RALPH_CHAT_SKILLS` | `chat --skill` | `:`-separated skill directories for chat |
@@ -178,14 +175,14 @@ Environment variables can be used instead of CLI flags. CLI flags take precedenc
 ```bash
 # Set theme via environment variable
 export RALPH_THEME="Solarized (dark)"
-ralph ask 'your prompt'
+ralph chat
 
 # Use custom config directory
 export RALPH_CONFIG_DIR=/custom/config
-ralph ask 'your prompt'
+ralph chat
 
 # One-off theme override
-RALPH_THEME="Monokai Extended" ralph ask 'your prompt'
+RALPH_THEME="Monokai Extended" ralph view README.md
 ```
 
 ---

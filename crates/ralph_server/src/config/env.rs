@@ -1,5 +1,5 @@
 use crate::chat::skills::SKILLS_ENV;
-use crate::invoke::{ASK_PERMISSION_MODE_ENV, CHAT_PERMISSION_MODE_ENV};
+use crate::invoke::CHAT_PERMISSION_MODE_ENV;
 use ralph_core::worker::WORKTREE_DIR_ENV;
 use std::fmt;
 use toml::Value;
@@ -10,8 +10,7 @@ pub const CELL_OUTPUT_BYTES_ENV: &str = "RALPH_CELL_OUTPUT_BYTES";
 pub const RALPH_THEME_ENV: &str = "RALPH_THEME";
 pub const RALPH_NO_BACKGROUND_ENV: &str = "RALPH_NO_BACKGROUND";
 
-const ENV_KEYS: [(&str, &str); 9] = [
-    ("ask.claude.permission_mode", ASK_PERMISSION_MODE_ENV),
+const ENV_KEYS: [(&str, &str); 8] = [
     ("chat.claude.permission_mode", CHAT_PERMISSION_MODE_ENV),
     ("chat.wrap_width", WRAP_WIDTH_ENV),
     ("chat.cell_output_limit", CELL_OUTPUT_LIMIT_ENV),

@@ -115,7 +115,7 @@ workers count. `/workers costs [harness|model|role|ticket] [today|7d|all]` picks
 a window; the forms are on [Slash commands: /workers](../slash-commands.md#workers).
 
 - `main` is the chat with its keepalive pings, `nap` the memory summaries, `ask` the
-  `ralph ask` calls, and workers show under their harness.
+  calls of the removed `ralph ask` in older rows, and workers show under their harness.
 - USD is list price times tokens. USD from token prices starts with `~`, because it is an estimate:
   it ignores provider discounts and surcharges. HARNESS USD is what the harness reported,
   as a cross-check.
@@ -129,7 +129,7 @@ a window; the forms are on [Slash commands: /workers](../slash-commands.md#worke
 
 Every model call that reports usage appends one row to the global usage ledger,
 `<config dir>/usage.jsonl`, or the file in `[usage] ledger`: chat turns, keepalive pings,
-naps, `ralph ask` calls and workers. All stores share it. See
+naps and workers. All stores share it. See
 [Configuration: `[usage]`](../configuration.md#usage---usage-ledger-location).
 
 ## Read `ralph usage`

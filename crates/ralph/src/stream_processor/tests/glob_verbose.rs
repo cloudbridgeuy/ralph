@@ -8,7 +8,7 @@ use crate::stream_processor::{StreamProcessor, VerboseToolsConfig};
 
 #[test]
 fn test_glob_verbose_invocation_shows_pattern() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -31,7 +31,7 @@ fn test_glob_verbose_invocation_shows_pattern() {
 
 #[test]
 fn test_glob_verbose_invocation_shows_path() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -53,7 +53,7 @@ fn test_glob_verbose_invocation_shows_path() {
 
 #[test]
 fn test_glob_verbose_invocation_default_path() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -72,7 +72,7 @@ fn test_glob_verbose_invocation_default_path() {
 
 #[test]
 fn test_glob_verbose_result_shows_match_count() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -99,7 +99,7 @@ fn test_glob_verbose_result_shows_match_count() {
 
 #[test]
 fn test_glob_verbose_result_single_file_grammar() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -125,7 +125,7 @@ fn test_glob_verbose_result_single_file_grammar() {
 
 #[test]
 fn test_glob_verbose_result_empty() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -150,7 +150,7 @@ fn test_glob_verbose_result_empty() {
 
 #[test]
 fn test_glob_verbose_result_error() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -175,7 +175,7 @@ fn test_glob_verbose_result_error() {
 
 #[test]
 fn test_glob_verbose_result_groups_by_directory() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -213,7 +213,7 @@ fn test_glob_verbose_result_groups_by_directory() {
 
 #[test]
 fn test_glob_verbose_result_truncates_large_output() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -246,7 +246,7 @@ fn test_glob_verbose_result_truncates_large_output() {
 
 #[test]
 fn test_glob_verbose_with_terminal_highlighting() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), true, true, verbose_config)
             .unwrap();
@@ -286,7 +286,7 @@ fn test_glob_non_verbose_uses_compact_format() {
 
 #[test]
 fn test_glob_verbose_plain_text_format() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -313,7 +313,7 @@ fn test_glob_verbose_plain_text_format() {
 
 #[test]
 fn test_glob_verbose_result_with_nested_directories() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("glob"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();

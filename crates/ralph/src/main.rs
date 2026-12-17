@@ -2,7 +2,6 @@
 #![cfg_attr(not(test), deny(clippy::too_many_arguments))]
 
 pub mod ansi;
-mod ask;
 mod chat;
 mod cli;
 mod clipboard;
@@ -22,12 +21,10 @@ mod memory_pass;
 mod mermaid_guard;
 mod mute_cmd;
 mod program_resume;
-pub mod prompt_source;
 pub mod render;
 mod serve;
 pub mod signal;
 pub mod spinner;
-pub mod startup;
 mod status_theme;
 mod theme_slots;
 mod tool_theme;
@@ -45,24 +42,17 @@ mod web_tailscale;
 mod web_tokens;
 mod wire;
 
-use ask::InvocationConfig;
 use clap::Parser;
 use cli::{
-    AskArgs, ChatArgs, ChatMcpArgs, Cli, Commands, MermaidArgs, VerifyAgent, WorkerArgs,
-    WorkerCommand, WorkerMcpArgs,
+    ChatArgs, ChatMcpArgs, Cli, Commands, MermaidArgs, VerifyAgent, WorkerArgs, WorkerCommand,
+    WorkerMcpArgs,
 };
 use memory_pass::{execute_chat_nap, execute_chat_tag};
 pub(crate) use memory_pass::{run_curator, Curator};
-use ralph_core::cancel::CancelToken;
-use ralph_core::chat_backend::CLAUDE;
 use ralph_core::worker::HarnessId;
-use ralph_server::invoke;
-use ralph_server::subprocess;
 use ralph_server::version_drift::DriftRun;
-use ralph_server::warn::{warn, warn_if_err};
-use std::io::IsTerminal;
+use ralph_server::warn::warn_if_err;
 use std::process::ExitCode;
-use stream_processor::VerboseToolsConfig;
 
 fn main() -> ExitCode {
     ralph_server::warn::register_sink(warn::print_warning);
@@ -92,7 +82,6 @@ fn main() -> ExitCode {
     })) {
         Commands::Themes => execute_themes(),
         Commands::Licenses => licenses::run(),
-        Commands::Ask(args) => execute_ask(args),
         Commands::Chat(args) => execute_chat(args),
         Commands::Wire(args) => wire::run(args),
         Commands::Web(args) => web::run(args),
@@ -213,7 +202,7 @@ fn execute_themes() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     println!();
-    println!("Use --theme <NAME> to select a theme for 'ralph ask'.");
+    println!("Set name under [theme] in config.toml to select a theme.");
     println!("Or set the RALPH_THEME environment variable.");
     println!();
     println!("You can also load custom .tmTheme files by specifying a file path.");
@@ -235,143 +224,6 @@ fn execute_mermaid(args: MermaidArgs) -> Result<(), Box<dyn std::error::Error>> 
     std::io::stdin().read_to_string(&mut source)?;
     println!("{}", mermaid_text::render_with_width(&source, args.width)?);
     Ok(())
-}
-
-fn execute_ask(args: AskArgs) -> Result<(), Box<dyn std::error::Error>> {
-    warn_if_err(signal::init(), "Failed to initialize signal handler");
-
-    let config = build_invocation_config(&args)?;
-    let _armed = signal::arm(&config.interrupt);
-    let ui = *config.theme_config.ui();
-
-    if !args.no_prompt {
-        let prompt_display = startup::PromptDisplay::from_prompt(&config.prompt);
-        startup::display_prompt(&prompt_display, &ui);
-    }
-
-    let outcome = ask::invoke(config);
-    if let Some(done) = subprocess::recorded(&outcome) {
-        record_ask(done);
-    }
-    let result = outcome?;
-    let costs = &result.stream_result.costs;
-    startup::display_ask_summary(
-        &startup::AskSummary {
-            success: result.exit_code == 0,
-            cost_usd: costs.cost_usd,
-            duration_ms: costs.duration_ms,
-            input_tokens: costs.usage.as_ref().map(|u| u.input_tokens),
-            output_tokens: costs.usage.as_ref().map(|u| u.output_tokens),
-        },
-        &ui,
-    );
-
-    if result.exit_code != 0 {
-        return Err(format!("LLM subprocess exited with code {}", result.exit_code).into());
-    }
-
-    Ok(())
-}
-
-fn record_ask(result: &subprocess::StreamingSubprocessResult) {
-    let costs = &result.stream_result.costs;
-    let at = chrono::Utc::now().to_rfc3339();
-    if let Some(record) = ralph_core::chat_memory::usage_record(
-        ralph_core::chat_memory::CallSite::Ask,
-        at.clone(),
-        costs,
-        &result.stream_result.metadata,
-        &CLAUDE,
-    ) {
-        warn_if_err(
-            ralph_server::ledger::record(
-                &ralph_server::chat::memory::usage_path(),
-                &record.with_request_at(result.request_at.map(|at| at.to_rfc3339())),
-            ),
-            "Failed to record ask usage",
-        );
-    }
-    warn_if_err(
-        ralph_server::ledger::record_all(
-            &ralph_server::chat::memory::usage_path(),
-            ralph_core::chat_memory::subagent_records(
-                &at,
-                costs,
-                &result.stream_result.metadata,
-                &CLAUDE,
-            ),
-        ),
-        "Failed to record ask subagent usage",
-    );
-}
-
-fn build_invocation_config(args: &AskArgs) -> Result<InvocationConfig, Box<dyn std::error::Error>> {
-    let theme_config = highlight::ThemeConfig::from_config_and_env()
-        .merge_cli(args.theme.as_deref(), args.no_background)
-        .without_emphasis();
-    let verbose_tools = VerboseToolsConfig::from_arg(args.verbose_tools.as_deref());
-    for warning in verbose_tools.warnings() {
-        warn(warning);
-    }
-    let app_config = ralph_server::config::AppConfig::load()?;
-    warn::set_warning_color(theme_config.ui().warning);
-    if let Some(warning) = app_config.ask.permissions_setting().1 {
-        warn(warning);
-    }
-    Ok(InvocationConfig {
-        prompt: resolve_ask_prompt(args.prompt.as_deref())?,
-        timeout_secs: args.timeout,
-        theme_config,
-        verbose_tools,
-        permission_mode: app_config.ask_permission_mode(
-            args.permission_mode.as_deref(),
-            std::env::var(invoke::ASK_PERMISSION_MODE_ENV)
-                .ok()
-                .as_deref(),
-        )?,
-        config_dir: app_config.claude.config_dir,
-        interrupt: CancelToken::default(),
-    })
-}
-
-// Re-export for local use and tests
-use prompt_source::{classify_prompt_source, read_from_source, PromptSource};
-
-/// Resolve prompt for the ask command.
-///
-/// # Prompt Resolution
-/// 1. If argument is "-", read from stdin
-/// 2. If argument is a file path, read from file
-/// 3. If argument is any other string, use as inline prompt
-/// 4. If argument is None and stdin is piped (non-terminal), read from stdin
-/// 5. If argument is None and stdin is a terminal, error (no prompt provided)
-///
-/// After resolution, validates that the prompt is not empty.
-fn resolve_ask_prompt(prompt_arg: Option<&str>) -> Result<String, Box<dyn std::error::Error>> {
-    let prompt = match prompt_arg {
-        // Explicit argument provided - use classify_prompt_source
-        Some(_) => {
-            let source = classify_prompt_source(prompt_arg);
-            read_from_source(source, None)?
-        }
-        // No argument - check for piped stdin
-        None => {
-            if std::io::stdin().is_terminal() {
-                // Interactive terminal with no prompt - error
-                return Err("No prompt provided. Usage: ralph ask 'your prompt' or echo 'your prompt' | ralph ask".into());
-            }
-            // Non-interactive (piped) - read from stdin
-            read_from_source(PromptSource::Stdin, None)?
-        }
-    };
-
-    // Validate non-empty
-    let trimmed = prompt.trim();
-    if trimmed.is_empty() {
-        return Err("Prompt cannot be empty. Provide a prompt as an argument or via stdin.".into());
-    }
-
-    Ok(prompt)
 }
 
 fn execute_chat_mcp(args: ChatMcpArgs) -> Result<(), Box<dyn std::error::Error>> {

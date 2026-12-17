@@ -8,7 +8,7 @@ use crate::stream_processor::{StreamProcessor, VerboseToolsConfig};
 
 #[test]
 fn test_grep_verbose_invocation_shows_pattern() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -37,7 +37,7 @@ fn test_grep_verbose_invocation_shows_pattern() {
 
 #[test]
 fn test_grep_verbose_invocation_shows_mode() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -55,7 +55,7 @@ fn test_grep_verbose_invocation_shows_mode() {
 
 #[test]
 fn test_grep_verbose_invocation_shows_filters() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -86,7 +86,7 @@ fn test_grep_verbose_invocation_shows_filters() {
 
 #[test]
 fn test_grep_verbose_result_shows_match_count() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -119,7 +119,7 @@ fn test_grep_verbose_result_shows_match_count() {
 
 #[test]
 fn test_grep_verbose_result_single_match_grammar() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -145,7 +145,7 @@ fn test_grep_verbose_result_single_match_grammar() {
 
 #[test]
 fn test_grep_verbose_result_empty() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -170,7 +170,7 @@ fn test_grep_verbose_result_empty() {
 
 #[test]
 fn test_grep_verbose_result_error() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -195,7 +195,7 @@ fn test_grep_verbose_result_error() {
 
 #[test]
 fn test_grep_verbose_result_truncates_large_output() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
@@ -228,7 +228,7 @@ fn test_grep_verbose_result_truncates_large_output() {
 
 #[test]
 fn test_grep_verbose_with_terminal_highlighting() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), true, true, verbose_config)
             .unwrap();
@@ -268,7 +268,7 @@ fn test_grep_non_verbose_uses_compact_format() {
 
 #[test]
 fn test_grep_verbose_content_mode_highlights_matches() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), true, true, verbose_config)
             .unwrap();
@@ -292,7 +292,7 @@ fn test_grep_verbose_content_mode_highlights_matches() {
 
 #[test]
 fn test_grep_verbose_plain_text_format() {
-    let verbose_config = VerboseToolsConfig::from_arg(Some("grep"));
+    let verbose_config = VerboseToolsConfig::all();
     let mut processor =
         StreamProcessor::with_verbose_tools(ThemeConfig::new(), false, true, verbose_config)
             .unwrap();
