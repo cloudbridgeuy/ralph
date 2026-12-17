@@ -44,6 +44,10 @@ pub enum CloseOutcome {
 }
 
 impl Workers {
+    pub(crate) fn may_clean_workspace(store: &Path, id: &str, kind: HarnessId) -> bool {
+        matches!(read_spawn(store,id),Ok(Some(record)) if !matches!(record.placement,SpawnPlacement::InPlace{..}) && record.harness.is_none_or(|expected| expected==kind))
+    }
+
     pub(super) fn owned_kind(&self, id: &str) -> io::Result<Option<HarnessId>> {
         let mut found = None;
         for kind in HarnessId::ALL {
@@ -301,5 +305,43 @@ impl Workers {
             .fold(with_warning(close_summary(id, &steps)), |text, warning| {
                 format!("{text} {warning}")
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_or_unreadable_record_never_authorizes_workspace_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ralph_core::worker::spawn_record_path(dir.path(), "A");
+        for kind in [HarnessId::Cursor, HarnessId::Opencode] {
+            assert!(!Workers::may_clean_workspace(dir.path(), "A", kind));
+        }
+        for raw in ["broken", r#"{"placement":"in_place","dir":"/tmp"}"#] {
+            crate::cursor_owner::write_file(&path, raw).unwrap();
+            assert!(!Workers::may_clean_workspace(
+                dir.path(),
+                "A",
+                HarnessId::Cursor
+            ));
+            assert!(!Workers::may_clean_workspace(
+                dir.path(),
+                "A",
+                HarnessId::Opencode
+            ));
+        }
+        fs::write(&path, r#"{"harness":"cursor"}"#).unwrap();
+        assert!(Workers::may_clean_workspace(
+            dir.path(),
+            "A",
+            HarnessId::Cursor
+        ));
+        assert!(!Workers::may_clean_workspace(
+            dir.path(),
+            "A",
+            HarnessId::Opencode
+        ));
     }
 }
