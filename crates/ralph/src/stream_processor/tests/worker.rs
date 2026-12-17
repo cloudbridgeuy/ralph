@@ -357,6 +357,14 @@ fn worker_output_fits_tiny_widths() {
 fn a_remote_preview_keeps_the_requested_target() {
     for (args, expected) in [
         (json!({}), json!({"mode":"auto","repo":null})),
+        (
+            json!({"in_place":true}),
+            json!({"mode":"in_place","dir":null}),
+        ),
+        (
+            json!({"in_place":true,"repo":"sub"}),
+            json!({"mode":"in_place","dir":"sub"}),
+        ),
         (json!({"repo":"r"}), json!({"mode":"auto","repo":"r"})),
         (
             json!({"lane":"feat"}),
@@ -371,6 +379,14 @@ fn a_remote_preview_keeps_the_requested_target() {
         let block = invocation("mcp__ralph-chat__spawn_worker", input);
         let mut json = serde_json::to_value(&block).unwrap();
         assert_eq!(json["call"]["target"], expected);
+        if expected["mode"] == "in_place" {
+            let processor = StreamProcessor::with_options(false, true);
+            let shown = render_block(&processor.render_context(), &block, None);
+            assert!(shown.contains("in place"), "{shown}");
+            if let Some(dir) = expected["dir"].as_str() {
+                assert!(shown.contains(dir), "{shown}");
+            }
+        }
         let decoded: OutputBlock = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), json);
         json["call"]["target"]["extra"] = true.into();

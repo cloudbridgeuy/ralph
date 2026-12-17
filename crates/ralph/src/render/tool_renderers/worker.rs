@@ -101,10 +101,6 @@ pub(crate) fn render_worker_call(ctx: &RenderContext, call: &WorkerCall) -> Stri
             ticket,
             target,
         } => {
-            let (repo, lane) = match target {
-                TargetRequest::Auto { repo } => (repo, None),
-                TargetRequest::Lane { repo, lane } => (repo, Some(lane)),
-            };
             let mut head = format!("Spawn worker {id} · {}", harness.as_str());
             if let Some(phase) = phase {
                 head.push_str(&format!(" · {}", phase.as_str()));
@@ -116,11 +112,21 @@ pub(crate) fn render_worker_call(ctx: &RenderContext, call: &WorkerCall) -> Stri
             if let Some(ticket) = ticket {
                 details.push_str(&format!("ticket: {ticket}\n"));
             }
-            if let Some(repo) = repo {
-                details.push_str(&format!("repo: {repo}\n"));
-            }
-            if let Some(lane) = lane {
-                details.push_str(&format!("lane: {lane}\n"));
+            match target {
+                TargetRequest::InPlace { dir } => {
+                    head.push_str(" · in place");
+                    if let Some(dir) = dir {
+                        details.push_str(&format!("folder: {dir}\n"));
+                    }
+                }
+                TargetRequest::Auto { repo } | TargetRequest::Lane { repo, .. } => {
+                    if let Some(repo) = repo {
+                        details.push_str(&format!("repo: {repo}\n"));
+                    }
+                    if let TargetRequest::Lane { lane, .. } = target {
+                        details.push_str(&format!("lane: {lane}\n"));
+                    }
+                }
             }
             (head, details)
         }

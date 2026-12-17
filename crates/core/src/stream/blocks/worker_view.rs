@@ -166,6 +166,9 @@ fn project(command: Command) -> Option<WorkerCall> {
             target,
         } => {
             let target = match target {
+                TargetRequest::InPlace { dir } => TargetRequest::InPlace {
+                    dir: dir.map(preview).transpose().ok()?,
+                },
                 TargetRequest::Auto { repo } => TargetRequest::Auto {
                     repo: repo.map(preview).transpose().ok()?,
                 },

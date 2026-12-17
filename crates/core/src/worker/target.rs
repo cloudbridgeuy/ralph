@@ -15,6 +15,7 @@ pub struct WorktreeEntry {
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TargetRequest<T> {
     Auto { repo: Option<T> },
+    InPlace { dir: Option<T> },
     Lane { repo: Option<T>, lane: T },
 }
 
@@ -29,13 +30,6 @@ impl<T> TargetRequest<T> {
         match lane {
             Some(lane) => Self::Lane { repo, lane },
             None => Self::Auto { repo },
-        }
-    }
-
-    pub fn into_paths(self) -> (Option<T>, Option<T>) {
-        match self {
-            Self::Lane { repo, lane } => (repo, Some(lane)),
-            Self::Auto { repo } => (repo, None),
         }
     }
 }
@@ -71,6 +65,9 @@ impl Command {
     pub fn spawn_target(&self) -> TargetRequest<&str> {
         match self {
             Command::Spawn { target, .. } => match target {
+                TargetRequest::InPlace { dir } => TargetRequest::InPlace {
+                    dir: dir.as_deref(),
+                },
                 TargetRequest::Auto { repo } => TargetRequest::Auto {
                     repo: repo.as_deref(),
                 },
@@ -129,7 +126,18 @@ pub fn resolve_target(
     request: &TargetRequest<&str>,
     facts: &TargetFacts,
 ) -> Result<SpawnTarget, String> {
-    let (repo, lane) = request.into_paths();
+    let (repo, lane) = match *request {
+        TargetRequest::InPlace { dir } => {
+            return match non_blank("repo", dir)? {
+                None => Ok(SpawnTarget::InPlace {
+                    dir: facts.cwd.clone(),
+                }),
+                Some(name) => in_place_target(name, facts),
+            };
+        }
+        TargetRequest::Auto { repo } => (repo, None),
+        TargetRequest::Lane { repo, lane } => (repo, Some(lane)),
+    };
     match (non_blank("repo", repo)?, non_blank("lane", lane)?) {
         (None, None) => Ok(match &facts.cwd_repo_top {
             Some(repo) => SpawnTarget::Cwd { repo: repo.clone() },
@@ -137,22 +145,24 @@ pub fn resolve_target(
                 dir: facts.cwd.clone(),
             },
         }),
-        (Some(repo), None) if facts.repo_top.is_none() => {
-            inside_cwd(Path::new(repo), facts)?;
-            let dir = facts
-                .requested_dir
-                .as_deref()
-                .ok_or_else(|| format!("Missing directory {repo}."))?;
-            Ok(SpawnTarget::InPlace {
-                dir: inside_cwd(dir, facts)?,
-            })
-        }
+        (Some(repo), None) if facts.repo_top.is_none() => in_place_target(repo, facts),
         (Some(repo), None) => Ok(SpawnTarget::Repo {
             repo: repo_top(repo, facts)?,
         }),
         (Some(repo), Some(lane)) => lane_target(repo_top(repo, facts)?, lane, facts),
         (None, Some(lane)) => lane_without_repo(lane, facts),
     }
+}
+
+fn in_place_target(name: &str, facts: &TargetFacts) -> Result<SpawnTarget, String> {
+    inside_cwd(Path::new(name), facts)?;
+    let dir = facts
+        .requested_dir
+        .as_deref()
+        .ok_or_else(|| format!("Missing directory {name}."))?;
+    Ok(SpawnTarget::InPlace {
+        dir: inside_cwd(dir, facts)?,
+    })
 }
 
 pub fn check_target(

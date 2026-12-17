@@ -17,7 +17,24 @@ pub(crate) fn resolve_spawn_target_in(
     request: &TargetRequest<&str>,
 ) -> io::Result<SpawnTarget> {
     let cwd = directory(cwd)?;
-    let (repo, lane) = request.into_paths();
+    let (repo, lane) = match *request {
+        TargetRequest::InPlace { dir } => {
+            let requested_dir = dir.map(|name| selected_dir(&cwd, name)).transpose()?;
+            let request = TargetRequest::InPlace {
+                dir: requested_dir.as_deref().and_then(Path::to_str).or(dir),
+            };
+            let facts = TargetFacts {
+                cwd,
+                requested_dir: requested_dir.clone(),
+                cwd_repo_top: None,
+                repo_top: None,
+                entries: vec![],
+            };
+            return resolve_target(&request, &facts).map_err(io::Error::other);
+        }
+        TargetRequest::Auto { repo } => (repo, None),
+        TargetRequest::Lane { repo, lane } => (repo, Some(lane)),
+    };
     let requested_dir = repo.map(|name| selected_dir(&cwd, name)).transpose()?;
     let repo = requested_dir.as_deref().and_then(Path::to_str).or(repo);
     let lane_real = real_absolute(lane);
@@ -519,5 +536,28 @@ mod tests {
             resolve_spawn_target_in(&cwd, &TargetRequest::default()).unwrap(),
             SpawnTarget::InPlace { dir: cwd }
         );
+    }
+
+    #[test]
+    fn a_git_subfolder_keeps_its_exact_cwd() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        init_repo(&root);
+        let child = root.join("sub");
+        fs::create_dir(&child).unwrap();
+        for (cwd, repo) in [(&child, None), (&root, Some("sub"))] {
+            let args = serde_json::json!({"id":"read","task":"list","repo":repo,"in_place":true});
+            let command = ralph_core::worker::parse_command("spawn_worker", &args)
+                .unwrap()
+                .unwrap();
+            let target = resolve_spawn_target_in(cwd, &command.spawn_target()).unwrap();
+            assert_eq!(target, SpawnTarget::InPlace { dir: child.clone() });
+            assert!(ralph_core::worker::check_target(
+                &target,
+                ralph_core::worker::HarnessId::Codex,
+                true
+            )
+            .is_err());
+        }
     }
 }
