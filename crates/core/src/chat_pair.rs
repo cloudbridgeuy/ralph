@@ -3,6 +3,7 @@ use std::fmt;
 
 const MAX_ID_CHARS: usize = 32;
 const NO_OUTPUT_PANE: &str = "no output pane";
+const TURN_RUNNING: &str = "turn running";
 
 const MOODS: [&str; 32] = [
     "amber", "bold", "brisk", "calm", "clever", "cosy", "crisp", "eager", "fair", "gentle", "glad",
@@ -112,11 +113,18 @@ pub fn facts<'a>(others: impl Iterator<Item = &'a PairSeat>, own: &PairSeat) -> 
     })
 }
 
-pub fn status_segment(id: &PairId, facts: Option<&PairFacts>) -> String {
-    match facts.filter(|facts| facts.id == *id).map(|f| f.outputs) {
-        Some(0) => format!("pair {id} · {NO_OUTPUT_PANE}"),
-        Some(_) | None => format!("pair {id}"),
-    }
+pub fn status_segment(id: &PairId, facts: Option<&PairFacts>, turn: bool) -> String {
+    let alone = facts.is_some_and(|facts| facts.id == *id && facts.outputs == 0);
+    let notes = [
+        alone.then_some(NO_OUTPUT_PANE),
+        turn.then_some(TURN_RUNNING),
+    ];
+    notes
+        .into_iter()
+        .flatten()
+        .fold(format!("pair {id}"), |line, note| {
+            format!("{line} · {note}")
+        })
 }
 
 #[cfg(test)]
@@ -206,15 +214,26 @@ mod tests {
             outputs,
         };
         assert_eq!(
-            status_segment(&own, Some(&with(0))),
+            status_segment(&own, Some(&with(0)), false),
             "pair calm-otter · no output pane"
         );
-        assert_eq!(status_segment(&own, Some(&with(1))), "pair calm-otter");
-        assert_eq!(status_segment(&own, None), "pair calm-otter");
+        assert_eq!(
+            status_segment(&own, Some(&with(1)), false),
+            "pair calm-otter"
+        );
+        assert_eq!(status_segment(&own, None, false), "pair calm-otter");
         let stale = PairFacts {
             id: id("shy-wren"),
             outputs: 0,
         };
-        assert_eq!(status_segment(&own, Some(&stale)), "pair calm-otter");
+        assert_eq!(status_segment(&own, Some(&stale), false), "pair calm-otter");
+        assert_eq!(
+            status_segment(&own, None, true),
+            "pair calm-otter · turn running"
+        );
+        assert_eq!(
+            status_segment(&own, Some(&with(0)), true),
+            "pair calm-otter · no output pane · turn running"
+        );
     }
 }

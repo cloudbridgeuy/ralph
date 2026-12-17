@@ -115,8 +115,13 @@ impl Live {
     }
 }
 
+enum Facts {
+    Live(Arc<Mutex<Wire>>),
+    Turn(Option<Box<Bar>>),
+}
+
 pub(super) struct RemoteBar {
-    wire: Arc<Mutex<Wire>>,
+    facts: Facts,
     style: StatusBar,
     pair: Option<PairId>,
 }
@@ -131,6 +136,15 @@ fn pane_line(pair: Option<String>, bar: Option<String>) -> Option<String> {
 
 impl RemoteBar {
     pub(super) fn new(remote: &RemoteSession) -> Self {
+        Self::showing(remote, Facts::Live(Arc::clone(&remote.stream)))
+    }
+
+    pub(super) fn during_turn(remote: &RemoteSession) -> Self {
+        let seen = lock(&remote.stream).bar().cloned().map(Box::new);
+        Self::showing(remote, Facts::Turn(seen))
+    }
+
+    fn showing(remote: &RemoteSession, facts: Facts) -> Self {
         let config = &remote.config;
         let context = BarContext {
             name: "",
@@ -140,7 +154,7 @@ impl RemoteBar {
             alerts: remote.alert.clone(),
         };
         Self {
-            wire: Arc::clone(&remote.stream),
+            facts,
             pair: remote.pair.clone(),
             style: StatusBar::new(
                 &config.theme.status,
@@ -152,9 +166,12 @@ impl RemoteBar {
     }
 
     pub(super) fn line(&self) -> Option<String> {
-        let facts = lock(&self.wire).bar().cloned();
+        let (facts, turn) = match &self.facts {
+            Facts::Live(wire) => (lock(wire).bar().cloned(), false),
+            Facts::Turn(seen) => (seen.as_deref().cloned(), true),
+        };
         let seen = facts.as_ref().and_then(|facts| facts.pair.as_ref());
-        let pair = self.pair.as_ref().map(|id| status_segment(id, seen));
+        let pair = self.pair.as_ref().map(|id| status_segment(id, seen, turn));
         let taken = pair.as_ref().map_or(0, |pair| pair.chars().count() + 1);
         let bar = facts.map(|facts| {
             let context = facts.label.clone().into();

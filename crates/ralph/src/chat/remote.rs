@@ -701,8 +701,7 @@ impl RemoteSession {
         let replied =
             matches!(ended, Ok(Some(_))) && !self.unanswered.get() && !cancel.is_cancelled();
         self.typing.stopped.set(!replied);
-        self.typing
-            .close(replied.then_some(typing::TURN_ENDED), || false);
+        self.typing.close(self.turn_end_wait(replied), || false);
         let lost = matches!(&ended, Err(error) if error.is::<Loss>());
         let seen = lock(&self.stream).seen;
         self.lost.set(lost.then(|| deliver::Lost {
