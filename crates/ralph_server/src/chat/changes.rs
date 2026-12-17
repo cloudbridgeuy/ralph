@@ -23,6 +23,15 @@ fn resolve(
     cwd: &Path,
     request: &ChangeRequest<ScopeQuery>,
 ) -> Result<(Snapshotter, ChangeRequest, SnapshotRange), String> {
+    if let ScopeQuery::Worker { worker, .. } = &request.scope {
+        let record = crate::workers::read_spawn(store, worker).map_err(|e| e.to_string())?;
+        if matches!(
+            record.map(|r| r.placement),
+            Some(ralph_core::worker::SpawnPlacement::InPlace { .. })
+        ) {
+            return Err("no snapshots for an in-place worker".into());
+        }
+    }
     changes_enabled()?;
     let snapshotter =
         Snapshotter::open(store, cwd, CHAT_OWNER).ok_or_else(|| NO_SNAPSHOTS.to_string())?;
@@ -71,4 +80,24 @@ pub fn resolve_diff(
     let base = to_base(&snapshotter, &range);
     let (range, note) = snapshotter.adjust_range(&range, base);
     Ok((snapshotter, range, note))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shared_changes_never_read_old_worker_refs() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path();
+        let path = ralph_core::worker::spawn_record_path(store, "A");
+        crate::cursor_owner::write_file(&path, r#"{"placement":"in_place","dir":"/tmp"}"#).unwrap();
+        let scope = ScopeQuery::Worker {
+            worker: "A".into(),
+            window: None,
+        };
+        assert_eq!(
+            resolve_diff(store, store, scope).err().unwrap(),
+            "no snapshots for an in-place worker"
+        );
+    }
 }

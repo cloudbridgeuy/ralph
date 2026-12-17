@@ -93,6 +93,42 @@ pub(crate) fn read_spawn(store: &Path, id: &str) -> io::Result<Option<SpawnRecor
     }
 }
 
+impl super::Workers {
+    pub(crate) fn resume_git(
+        store: &Path,
+        id: &str,
+        agent: &str,
+        session: &ralph_core::worker::SessionRecord,
+    ) -> Result<bool, String> {
+        use ralph_core::worker::SpawnPlacement;
+        let Some(record) = read_spawn(store, id).map_err(|e| e.to_string())? else {
+            return if session.scheduled {
+                Err("scheduled worker has no spawn record".into())
+            } else {
+                Ok(false)
+            };
+        };
+        if record.harness.is_some_and(|kind| kind.as_str() != agent) {
+            return Err("worker harness differs from the spawn record".into());
+        }
+        let SpawnPlacement::InPlace { dir } = record.placement else {
+            return Ok(true);
+        };
+        if session.scheduled || !matches!(agent, "agy" | "codex" | "claude") {
+            return Err("worker cannot resume in place".into());
+        }
+        if session.inbox.parent() != Some(store)
+            || !dir.is_absolute()
+            || session.cwd != dir
+            || !dir.is_dir()
+            || fs::canonicalize(&dir).as_ref().ok() != Some(&dir)
+        {
+            return Err("in-place worker directory changed or disappeared".into());
+        }
+        Ok(false)
+    }
+}
+
 pub(crate) fn locate_repo(record: &SpawnRecord) -> io::Result<PathBuf> {
     use ralph_core::worker::SpawnPlacement::*;
     match &record.placement {

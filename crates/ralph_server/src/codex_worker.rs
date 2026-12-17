@@ -551,9 +551,15 @@ impl CodexWorker {
         let configured_mode =
             || configured_permission_mode("codex", |config| config.codex.permissions_setting());
         let codex = configured_codex().map_err(|e| format!("could not load config: {e}"))?;
+        let spawn = crate::workers::read_spawn(store, id).map_err(|e| e.to_string())?;
+        let sandbox = configured_sandbox(
+            &codex,
+            &request.worktree,
+            request.scheduled,
+            spawn.as_ref().map(|r| &r.placement),
+        )?;
         let (selection, open, mode) = match &launch {
             Launch::Fresh(_) => {
-                let sandbox = configured_sandbox(&codex, &request.worktree, request.scheduled)?;
                 let selection = resolve_selection(
                     request.model.as_deref(),
                     codex.model.as_deref(),
@@ -565,17 +571,14 @@ impl CodexWorker {
                 );
                 (selection, open, configured_mode())
             }
-            Launch::Resume(record) => {
-                let sandbox = configured_sandbox(&codex, &record.cwd, request.scheduled)?;
+            Launch::Resume(record) => (
+                record_selection(record),
                 (
-                    record_selection(record),
-                    (
-                        THREAD_RESUME,
-                        thread_resume_params(record, &server, &sandbox),
-                    ),
-                    record.permissions.unwrap_or_else(configured_mode),
-                )
-            }
+                    THREAD_RESUME,
+                    thread_resume_params(record, &server, &sandbox),
+                ),
+                record.permissions.unwrap_or_else(configured_mode),
+            ),
         };
         let thread = handshake(&mut wire, &selection, open, deadline, warning)?;
         worker
