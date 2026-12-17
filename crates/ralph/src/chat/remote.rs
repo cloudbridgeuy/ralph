@@ -29,7 +29,6 @@ use ralph_core::stream::blocks::{truncate_string, OutputBlock};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_core::worker::{blocked_notice, Attention, BlockedContent, Report, ReportKind, Sender};
 use ralph_server::backoff::wait_unless;
-use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::serve_proto::{
     encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, TurnCursor,
@@ -943,6 +942,7 @@ mod liveness;
 mod local;
 mod one_key;
 pub(super) mod output;
+mod pane;
 pub(super) mod permission;
 mod prompt;
 mod redial;

@@ -95,7 +95,9 @@ impl RemoteSession {
         sent: &mut bool,
     ) -> Result<(), Box<dyn Error>> {
         let keepalive = AskKeepalive::start(Arc::clone(&self.stream));
-        let answer = self.asking(asked, sent, || Keyboard { editor: &[] }.answer(prompt));
+        let answer = self.asking(asked, sent, || {
+            self.ask_with(&mut Keyboard { editor: &[] }, prompt)
+        });
         for msg in keepalive.finish() {
             if let Some(push) = read_push(&msg) {
                 show(&self.alert, push);

@@ -1,6 +1,6 @@
 use crate::serve::answer::Answer;
 use ralph_core::chat_answer::AnswerTarget;
-use ralph_core::chat_pair::PairSeat;
+use ralph_core::chat_pair::{PairId, PairSeat};
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{AutoMode, ThreadRef};
@@ -12,7 +12,7 @@ use ralph_core::serve_hold_seat::{HoldId, ResumeNumber};
 use ralph_core::serve_remote::RemotePath;
 use ralph_server::chat::serve_proto::{
     AttachmentMsg, ClientMsg, EventSeq, FollowMark, HistoryOp, MuteOp, PingToken, ServeId,
-    StageForm, ThreadRequest, WatchMode,
+    StageForm, ThreadRequest, WatchMode, WireScreen,
 };
 use std::num::NonZeroUsize;
 
@@ -48,6 +48,7 @@ pub(in crate::serve) enum Action {
     Pairs,
     Follow,
     Rejoin(FollowMark),
+    Show(PairId, WireScreen),
     Store(Option<ThreadRef>),
     Standing,
     ThreadLive,
@@ -130,6 +131,7 @@ pub(super) fn closes_on_error(action: &Action) -> bool {
             | Action::Pairs
             | Action::Follow
             | Action::Rejoin(_)
+            | Action::Show(..)
             | Action::Store(_)
             | Action::Standing
             | Action::ThreadLive
@@ -170,6 +172,7 @@ pub(super) fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Actio
         Ok(ClientMsg::Pairs) => Action::Pairs,
         Ok(ClientMsg::Follow) => Action::Follow,
         Ok(ClientMsg::Rejoin(mark)) => Action::Rejoin(mark),
+        Ok(ClientMsg::Show { pair, screen }) => Action::Show(pair, screen),
         Ok(ClientMsg::Store { thread }) => Action::Store(thread),
         Ok(ClientMsg::Standing) => Action::Standing,
         Ok(ClientMsg::ThreadLive) => Action::ThreadLive,

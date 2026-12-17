@@ -957,6 +957,8 @@ mod one_key;
 mod output_pane;
 #[path = "serve_connect/pane_lifecycle.rs"]
 mod pane_lifecycle;
+#[path = "serve_connect/pane_routing.rs"]
+mod pane_routing;
 #[path = "serve_connect/partial.rs"]
 mod partial;
 #[path = "serve_connect/prompt_pane.rs"]

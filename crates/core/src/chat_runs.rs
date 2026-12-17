@@ -3,6 +3,8 @@ use crate::chat_send_it::SendItCommand;
 use crate::chat_stage::StageCommand;
 use crate::chat_status::Route;
 use crate::chat_thread_cmd::ThreadOp;
+use crate::schedule_command::ScheduleCommand;
+use crate::watch_command::WatchCommand;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Runs {
@@ -84,6 +86,38 @@ pub fn runs(route: &Route) -> Runs {
         | Route::Mute(_)
         | Route::Web(_) => Runs::Client,
         Route::Nudge(_) => Runs::Refused,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lands {
+    Output,
+    Prompt,
+}
+
+pub fn lands(route: &Route) -> Lands {
+    match route {
+        Route::ListInbox
+        | Route::PeekInbox(_)
+        | Route::InboxUsage
+        | Route::History(_)
+        | Route::HistoryRefused { .. }
+        | Route::Workers(_)
+        | Route::WorkerCosts(_)
+        | Route::Config
+        | Route::Diff(_)
+        | Route::View(_)
+        | Route::Rerender(_)
+        | Route::Help(_)
+        | Route::Watch(WatchCommand::List | WatchCommand::Usage)
+        | Route::Schedule(ScheduleCommand::List | ScheduleCommand::Usage)
+        | Route::Stage(StageCommand::Show | StageCommand::Raw | StageCommand::Usage)
+        | Route::SendIt(SendItCommand::Status | SendItCommand::Templates | SendItCommand::Usage)
+        | Route::ThreadOp {
+            op: Ok(ThreadOp::Ls { .. }),
+            ..
+        } => Lands::Output,
+        _ => Lands::Prompt,
     }
 }
 

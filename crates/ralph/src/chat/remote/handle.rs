@@ -12,7 +12,7 @@ use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
-use ralph_core::chat_runs::{malformed, not_served, runs, Runs};
+use ralph_core::chat_runs::{lands, malformed, not_served, runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, WebCommand};
 use ralph_core::chat_thread::{resolve, Accepts, AutoMode, ThreadRef};
 use ralph_core::chat_thread_auto::settle_ask;
@@ -90,7 +90,7 @@ fn merge_named(remote: &RemoteSession, name: &ThreadRef) -> String {
 fn consents(remote: &RemoteSession, ask: &mut dyn Ask, question: &str) -> bool {
     let cancel = CancelToken::default();
     let _armed = signal::arm(&cancel);
-    let answer = remote.asking_outside_a_turn(&cancel, || ask.answer(question));
+    let answer = remote.asking_outside_a_turn(&cancel, || remote.ask_with(ask, question));
     let answer = answer.flatten();
     close_consent(answer.as_deref(), signal::is_terminated()) == Some(Consent::Yes)
 }
@@ -153,7 +153,10 @@ fn handle_line(
         }
     };
     match runs(&route) {
-        Runs::Command => return Ok(print_or_exit(remote.command(line, screen_columns())?)),
+        Runs::Command => {
+            let reply = remote.command(line, screen_columns())?;
+            return Ok(remote.say_or_exit(lands(&route), reply));
+        }
         Runs::Refused => {
             println!("{}", not_served(line));
             return Ok(Flow::Continue);
@@ -178,10 +181,10 @@ fn handle_line(
     if let Some(request) =
         send_it_request(&route, remote.attached.borrow().clone(), screen_columns())
     {
-        return Ok(print_or_exit(remote.send_it_screen(request)?));
+        return Ok(remote.say_or_exit(lands(&route), remote.send_it_screen(request)?));
     }
     if let Route::Stage(command) = &route {
-        return Ok(print_or_exit(stage::run(remote, command)?));
+        return Ok(remote.say_or_exit(lands(&route), stage::run(remote, command)?));
     }
     if let Route::CloseThread { parsed, .. } = route {
         return Ok(print_or_exit(remote.close(parsed)?));

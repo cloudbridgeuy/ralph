@@ -185,6 +185,24 @@ pub fn only_prompt(prompts: &[PairId]) -> Result<PairId, String> {
     }
 }
 
+pub fn pending_hint(question: &str) -> &'static str {
+    if question.contains("[y/n]") {
+        "answer pending: y/n"
+    } else if question.contains("[a]lways") {
+        "answer pending: y/n/a"
+    } else {
+        "answer pending"
+    }
+}
+
+pub fn answer_line(answer: Option<&str>) -> String {
+    match answer.map(str::trim) {
+        Some("") => "answered with an empty line".to_string(),
+        Some(given) => format!("answered: {given}"),
+        None => "not answered".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +370,21 @@ mod tests {
             several.contains("one, two") && several.contains("--follow"),
             "{several}"
         );
+    }
+
+    #[test]
+    fn a_question_has_a_one_line_hint_and_an_answer_has_a_line() {
+        assert_eq!(
+            pending_hint("merge t1 into main? [y/n]"),
+            "answer pending: y/n"
+        );
+        assert_eq!(
+            pending_hint("Allow? [y]es once / [n]o / [a]lways: "),
+            "answer pending: y/n/a"
+        );
+        assert_eq!(pending_hint("Name it: "), "answer pending");
+        assert_eq!(answer_line(Some("n\n")), "answered: n");
+        assert_eq!(answer_line(Some(" ")), "answered with an empty line");
+        assert_eq!(answer_line(None), "not answered");
     }
 }

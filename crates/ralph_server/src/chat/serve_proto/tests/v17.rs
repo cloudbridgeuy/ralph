@@ -25,3 +25,19 @@ fn a_following_frame_names_the_thread_or_main() {
         ServerMsg::Following { thread: Some(label) } if label.as_str() == "auth"
     ));
 }
+
+#[test]
+fn a_prompt_pane_shows_a_screen_to_its_output_panes_and_learns_how_many_follow() {
+    let show = ClientMsg::Show {
+        pair: ralph_core::chat_pair::PairId::parse("calm-otter").unwrap(),
+        screen: WireScreen {
+            text: "No live workers.".into(),
+            styled: "No live workers.".into(),
+        },
+    };
+    let frame: serde_json::Value = serde_json::from_str(&encode_frame(3, &show)).unwrap();
+    assert_eq!(frame["body"]["type"], "show");
+    assert_eq!(frame["body"]["pair"], "calm-otter");
+    let shown = serde_json::to_value(ServerMsg::Shown { outputs: 2 }).unwrap();
+    assert_eq!(shown, json!({"type": "shown", "outputs": 2}));
+}

@@ -134,29 +134,49 @@ pub(super) fn follow(
             message: "follow needs a pair claim with the output role".to_string(),
         });
     };
-    let recording = |key: &SessionKey| host.sessions.get(key)?.sink.recording();
-    let label = |id: &ThreadId| label_in(&thread_dir(&config_root(&host.store_dir), id), id);
-    let mut follow = Follow {
+    let follow = Follow {
         resume,
         ..Follow::default()
     };
+    host.clients.start_feed(client);
+    let followed = play(host, client, wire, follow, &seat.id);
+    host.clients.stop_feed(client);
+    followed?;
+    let message = match host.draining() {
+        true => SHUTTING_DOWN.to_string(),
+        false => String::new(),
+    };
+    Ok(ServerMsg::Done { message })
+}
+
+fn play(
+    host: &Host,
+    client: u64,
+    wire: &mut Wire,
+    mut follow: Follow,
+    id: &PairId,
+) -> io::Result<()> {
+    let recording = |key: &SessionKey| host.sessions.get(key)?.sink.recording();
+    let label = |id: &ThreadId| label_in(&thread_dir(&config_root(&host.store_dir), id), id);
     let mut probe = HoldProbe::new(wire.timeout);
     while !host.draining() && probe.check(wire) == Contact::Up {
         let leader = host.clients.leader_session(client).ok();
         let present = leader.is_some();
         follow.rejoin(present);
         let mut frames = follow.step(leader, &recording, &label);
-        frames.extend(follow.presence(&seat.id, present));
+        frames.extend(follow.presence(id, present));
+        frames.extend(
+            host.clients
+                .take_feed(client)
+                .into_iter()
+                .map(ServerMsg::Screen),
+        );
         for frame in frames {
             write_frame(wire.writer, wire.id, &follow.marked(frame))?;
         }
         thread::sleep(TICK);
     }
-    let message = match host.draining() {
-        true => SHUTTING_DOWN.to_string(),
-        false => String::new(),
-    };
-    Ok(ServerMsg::Done { message })
+    Ok(())
 }
 
 #[cfg(test)]

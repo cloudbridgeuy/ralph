@@ -149,6 +149,10 @@ pub enum ClientMsg {
     Pairs,
     Follow,
     Rejoin(FollowMark),
+    Show {
+        pair: PairId,
+        screen: WireScreen,
+    },
     Send {
         thread: Option<ThreadRef>,
         text: String,
@@ -492,6 +496,9 @@ pub enum ServerMsg {
     },
     Following {
         thread: Option<ThreadLabel>,
+    },
+    Shown {
+        outputs: usize,
     },
     BlobChunk(BlobChunk),
     Mute {

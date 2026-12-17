@@ -6,6 +6,7 @@ use crate::highlight::ThemeConfig;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::AnswerTarget;
+use ralph_core::chat_pair::pending_hint;
 use ralph_core::worker::{
     always_confirm_prompt, confirm_always_key, missing_from_options, permission_card,
     single_key_choice, BlockedContent, CardContext, Choice, Classes, ConfirmKey, PermissionCard,
@@ -69,9 +70,17 @@ fn chat_key_choice(bytes: &[u8]) -> Option<Choice> {
     single_key_choice(trim_trailing_newline(bytes))
 }
 
-fn read_chat_choice() -> Option<(Choice, bool)> {
+fn chosen_key(choice: Choice) -> &'static str {
+    match choice {
+        Choice::AllowOnce => "y",
+        Choice::Deny => "n",
+        Choice::AllowAlways => "a",
+    }
+}
+
+fn read_chat_choice(prompt: &str) -> Option<(Choice, bool)> {
     let _mode = io::stdin().is_terminal().then(PartialMode::enter).flatten();
-    write_prompt(PROMPT);
+    write_prompt(prompt);
     let bytes = read_key_bytes();
     write_prompt("\n");
     let bytes = bytes?;
@@ -127,12 +136,19 @@ pub(super) fn confirm_always(missing: Classes) -> bool {
 
 impl RemoteSession {
     pub(super) fn answer_chat_ask(&self, content: &BlockedContent) {
-        notice(format_chat_ask(
-            content,
-            colored(self.stdout_is_tty),
-            self.stdout_is_tty,
-        ));
-        let Some((choice, submitted)) = read_chat_choice() else {
+        let card = format_chat_ask(content, colored(self.stdout_is_tty), self.stdout_is_tty);
+        let chosen = match self.relayed(&format!("{card}\n{PROMPT}")) {
+            true => {
+                let chosen = read_chat_choice(&format!("{} ", pending_hint(PROMPT)));
+                self.answered(chosen.map(|(choice, _)| chosen_key(choice)));
+                chosen
+            }
+            false => {
+                notice(card);
+                read_chat_choice(PROMPT)
+            }
+        };
+        let Some((choice, submitted)) = chosen else {
             return;
         };
         if signal::is_terminated() {
