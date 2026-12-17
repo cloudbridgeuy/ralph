@@ -1,0 +1,164 @@
+use super::editing::SETTLE;
+use super::*;
+
+const CTRL_C: &str = "\x03";
+const CTRL_D: &str = "\x04";
+
+impl Fixture {
+    fn spawn_output_pane(&self, pair: &str) -> (Reaped, Pty) {
+        let pty = Pty::open();
+        let socket = self.socket.to_string_lossy().into_owned();
+        let mut child = command(
+            self.root(),
+            &["chat", "--connect", &socket, "--output", "--follow", pair],
+        );
+        pty.attach(&mut child);
+        (Reaped(child.spawn().expect("spawn output pane")), pty)
+    }
+
+    fn output_pane(&self, pair: &str) -> (Reaped, Pty) {
+        let (child, pty) = self.spawn_output_pane(pair);
+        self.shows(&pty, &format!("following pair {pair} on main"));
+        (child, pty)
+    }
+
+    fn is_working(&self) -> bool {
+        let status = json!({"type": "status", "thread": null});
+        self.frame(status)["report"]["state"] == "Working"
+    }
+
+    fn detaches_without_a_cancel(&self, key: &str) {
+        let (_prompt, prompt) = self.pane_holds_a_turn("hold-zq");
+        let (mut child, output) = self.output_pane("hold-zq");
+        self.shows(&output, "HOLDTURN");
+        output
+            .keys()
+            .write_all(b"typed-in-output-zq\r")
+            .expect("type");
+        sleep(SETTLE);
+        output.keys().write_all(key.as_bytes()).expect("key");
+        assert!(child.0.wait().expect("output pane").success());
+        sleep(SETTLE);
+        assert!(self.is_working(), "{}", self.read("turns.log"));
+        assert_eq!(self.turn_count(), 1);
+        self.release();
+        self.turn_ends();
+        self.pane_sends(&prompt, "after-detach-zq");
+        let turns = self.read("turns.log");
+        assert!(!turns.contains("typed-in-output-zq"), "{turns}");
+        assert_eq!(self.turn_count(), 2, "{turns}");
+    }
+}
+
+#[test]
+fn ctrl_c_in_an_output_pane_only_detaches_it_and_the_turn_goes_on() {
+    Fixture::start().detaches_without_a_cancel(CTRL_C);
+}
+
+#[test]
+fn ctrl_d_in_an_output_pane_only_detaches_it_and_the_turn_goes_on() {
+    Fixture::start().detaches_without_a_cancel(CTRL_D);
+}
+
+#[test]
+fn an_output_pane_shows_the_sent_message_the_reply_and_the_tool_calls() {
+    let fixture = Fixture::start();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "show-zq"]);
+    let (_output, output) = fixture.output_pane("show-zq");
+    fixture.pane_sends(&prompt, "first-out-zq");
+    fixture.shows(&output, "you: first-out-zq");
+    fixture.shows(&output, REPLY);
+    fixture.pane_sends(&prompt, "SUBAGENT second-out-zq");
+    fixture.shows(&output, "you: SUBAGENT second-out-zq");
+    fixture.shows(&output, "Check logs");
+    fixture.wait_for("the second reply in the output pane", |f| {
+        (f.screen(&output.output).matches(REPLY).count() == 2).then_some(())
+    });
+    assert!(!fixture.screen(&prompt.output).contains(REPLY));
+}
+
+#[test]
+fn an_output_pane_that_joins_during_a_turn_shows_that_turn_from_its_start() {
+    let fixture = Fixture::start();
+    let (_prompt, _pty) = fixture.pane_holds_a_turn("late-zq");
+    let (_output, output) = fixture.output_pane("late-zq");
+    fixture.shows(&output, "you: HOLDTURN");
+    assert!(!fixture.screen(&output.output).contains(REPLY));
+    fixture.release();
+    fixture.shows(&output, REPLY);
+}
+
+#[test]
+fn an_output_pane_follows_the_prompt_pane_to_another_thread_and_says_so() {
+    let fixture = Fixture::start();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "move-zq"]);
+    let (_output, output) = fixture.output_pane("move-zq");
+    fixture.press(&prompt, "/thread open side-zq --new\r");
+    fixture.shows(&prompt, "thread side-zq is open");
+    fixture.press(&prompt, "/thread switch side-zq\r");
+    fixture.shows(&output, "pair move-zq switched to thread side-zq");
+    fixture.press(&prompt, "in-thread-zq\r");
+    fixture.shows(&output, "you: in-thread-zq");
+    fixture.shows(&output, REPLY);
+    fixture.press(&prompt, "/thread main\r");
+    fixture.shows(&output, "pair move-zq switched to main");
+    fixture.pane_sends(&prompt, "back-on-main-zq");
+    fixture.shows(&output, "you: back-on-main-zq");
+    fixture.wait_for("the reply on main in the output pane", |f| {
+        (f.screen(&output.output).matches(REPLY).count() == 2).then_some(())
+    });
+}
+
+#[test]
+fn two_output_panes_on_one_pair_id_show_the_same_turns() {
+    let fixture = Fixture::start();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "twin-zq"]);
+    let (_first, first) = fixture.output_pane("twin-zq");
+    let (_second, second) = fixture.output_pane("twin-zq");
+    for line in ["one-twin-zq", "two-twin-zq"] {
+        fixture.pane_sends(&prompt, line);
+        for pane in [&first, &second] {
+            fixture.shows(pane, &format!("you: {line}"));
+        }
+    }
+    for pane in [&first, &second] {
+        fixture.wait_for("both replies in each output pane", |f| {
+            (f.screen(&pane.output).matches(REPLY).count() == 2).then_some(())
+        });
+    }
+}
+
+#[test]
+fn an_output_pane_shows_inbox_and_worker_block_notices() {
+    let fixture = Fixture::start();
+    let (_prompt, _pty) = fixture.prompt_pane(&["--pair", "note-zq"]);
+    let (_output, output) = fixture.output_pane("note-zq");
+    fixture.report(&fixture.store(), "w1", "REPORT-FOR-OUTPUT-ZQ");
+    fixture.shows(&output, "REPORT-FOR-OUTPUT-ZQ");
+    fixture.block("w2", "r1");
+    fixture.shows(&output, "Permission (w2 · Bash): ls");
+}
+
+#[test]
+fn an_output_pane_that_follows_an_id_with_no_prompt_pane_is_refused_by_name() {
+    let fixture = Fixture::start();
+    let (mut child, pty) = fixture.spawn_output_pane("nobody-zq");
+    let status = child.0.wait().expect("output pane");
+    let screen = fixture.screen(&pty.output);
+    assert!(!status.success(), "{screen}");
+    assert!(
+        screen.contains("no prompt pane has pair nobody-zq"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn an_output_flag_without_a_follow_id_is_refused_by_the_command_line() {
+    let fixture = Fixture::start();
+    let socket = fixture.socket.to_string_lossy().into_owned();
+    let out = command(fixture.root(), &["chat", "--connect", &socket, "--output"])
+        .output()
+        .expect("run");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--follow"));
+}

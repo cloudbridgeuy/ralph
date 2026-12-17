@@ -7,6 +7,7 @@ mod command;
 mod connection;
 pub(crate) mod diff;
 pub(crate) mod files;
+mod follow;
 mod held;
 mod hold;
 mod inbox;

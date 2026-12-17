@@ -86,6 +86,8 @@ Options:
 
 `ralph chat --connect <SOCK> --prompt` opens a prompt pane: it shows only the status line and the prompt, and never prints the transcript. The status line starts with the pair ID, and says `no output pane` while no output pane follows that ID. `--pair <ID>` sets the ID (lowercase letters, digits and dashes); without it, ralph makes one from two words, such as `calm-otter`. A second prompt pane on an ID in use is refused. While a turn runs, the status line says `turn running` and the prompt stays open: a line you send then waits and goes after the turn. Command results and questions still show in the prompt pane.
 
+`ralph chat --connect <SOCK> --output --follow <ID>` opens an output pane: it shows the messages sent from the prompt pane with pair ID `<ID>`, the replies, the tool calls and the turn results, and the inbox, alert and worker-block notices. When the prompt pane goes to another thread, the output pane goes there too and prints `pair <ID> switched to thread <name>` or `pair <ID> switched to main`. Several output panes can follow one ID. An output pane never reads chat input: Ctrl-C or Ctrl-D only detaches it, and the turn goes on. If no prompt pane has the ID, the command stops with an error that names the ID. `--output` needs `--follow`.
+
 ---
 
 ## ralph themes

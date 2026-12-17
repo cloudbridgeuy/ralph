@@ -22,7 +22,7 @@ impl Fixture {
         (Reaped(child.spawn().expect("spawn prompt pane")), pty)
     }
 
-    fn prompt_pane(&self, args: &[&str]) -> (Reaped, Pty) {
+    pub(super) fn prompt_pane(&self, args: &[&str]) -> (Reaped, Pty) {
         let (child, pty) = self.spawn_prompt_pane(args);
         self.shows(&pty, "pair ");
         (child, pty)
@@ -34,14 +34,14 @@ impl Fixture {
         });
     }
 
-    fn turn_ends(&self) {
+    pub(super) fn turn_ends(&self) {
         let status = json!({"type": "status", "thread": null});
         self.wait_for("the turn to end", |f| {
             (f.frame(status.clone())["report"]["state"] != "Working").then_some(())
         });
     }
 
-    fn pane_sends(&self, pty: &Pty, line: &str) {
+    pub(super) fn pane_sends(&self, pty: &Pty, line: &str) {
         self.press(pty, &format!("{line}\r"));
         self.turn_starts(line);
         self.turn_ends();
@@ -237,7 +237,7 @@ fn a_command_result_and_a_question_still_show_in_the_prompt_pane() {
 const TURN_RUNNING: &str = "turn running";
 
 impl Fixture {
-    fn pane_holds_a_turn(&self, pair: &str) -> (Reaped, Pty) {
+    pub(super) fn pane_holds_a_turn(&self, pair: &str) -> (Reaped, Pty) {
         let (child, pty) = self.prompt_pane(&["--pair", pair]);
         assert!(!self.screen(&pty.output).contains(TURN_RUNNING));
         self.press(&pty, "HOLDTURN\r");

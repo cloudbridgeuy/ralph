@@ -1,5 +1,5 @@
 use super::connection::WRITE_TIMEOUT;
-use ralph_core::chat_pair::{facts, refusal, PairFacts, PairSeat};
+use ralph_core::chat_pair::{facts, leader, no_prompt_pane, refusal, PairFacts, PairSeat};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::serve_event_log::{EventLog, EventSeq, ReplaySlice};
@@ -209,6 +209,21 @@ impl Clients {
             attached.iter().filter_map(|peer| peer.seat.as_ref()),
             own.seat.as_ref()?,
         )
+    }
+
+    pub(super) fn leader_session(&self, client: u64) -> Result<SessionKey, String> {
+        let attached = self.attached();
+        let own = attached
+            .iter()
+            .find(|peer| peer.id == client)
+            .and_then(|peer| peer.seat.as_ref())
+            .ok_or("follow needs a pair claim with the output role")?;
+        let seats = attached
+            .iter()
+            .filter_map(|peer| Some((peer.seat.as_ref()?, &peer.session)));
+        leader(seats, own)
+            .cloned()
+            .ok_or_else(|| no_prompt_pane(&own.id))
     }
 
     pub(super) fn set_session(&self, client: u64, session: SessionKey) {
@@ -523,6 +538,30 @@ mod tests {
         assert!(clients
             .claim_pair(first, seat("a", PairRole::Prompt))
             .is_err());
+    }
+
+    #[test]
+    fn an_output_pane_finds_the_session_of_the_prompt_pane_on_its_id() {
+        let clients = Clients::default();
+        let buf: Writer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let join = || clients.greet(&buf, 1, &hello_reply(VERSION)).unwrap();
+        let (pane, follower) = (join(), join());
+        assert!(clients.leader_session(follower).is_err());
+        clients
+            .claim_pair(follower, seat("calm-otter", PairRole::Output))
+            .unwrap();
+        let alone = clients.leader_session(follower).unwrap_err();
+        assert!(alone.starts_with("no prompt pane has pair calm-otter"));
+        clients
+            .claim_pair(pane, seat("calm-otter", PairRole::Prompt))
+            .unwrap();
+        assert_eq!(clients.leader_session(follower), Ok(SessionKey::Main));
+        let side = SessionKey::Thread(ThreadId::parse("t1").unwrap());
+        clients.set_session(pane, side.clone());
+        assert_eq!(clients.leader_session(follower), Ok(side));
+        assert!(clients.leader_session(pane).is_err());
+        clients.detach(pane);
+        assert!(clients.leader_session(follower).is_err());
     }
 
     #[test]

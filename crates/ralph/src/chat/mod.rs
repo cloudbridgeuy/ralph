@@ -189,6 +189,18 @@ fn departure(exit: &Result<ChatExit, Box<dyn std::error::Error>>, terminated: bo
 
 fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std::error::Error>> {
     let config = AppConfig::load()?;
+    let wrap_cap = || {
+        resolve_wrap_width(
+            args.wrap_width,
+            std::env::var(WRAP_WIDTH_ENV).ok().as_deref(),
+            config.chat.wrap_width,
+        )
+    };
+    if let Some(id) = &args.follow {
+        cap_wrap_width(wrap_cap()?);
+        remote::output::run(socket, config, id)?;
+        return Ok(ChatExit::Quit);
+    }
     let resumer = Resumer::from_env(ResumeSetting::from_bool(config.chat.program_resume));
     let pair = match (&args.pair, args.prompt) {
         (Some(id), _) => Some(id.clone()),
@@ -207,11 +219,7 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
         std::env::var("EDITOR").ok().as_deref(),
     );
     editor_warnings.iter().for_each(warn);
-    let wrap_cap = resolve_wrap_width(
-        args.wrap_width,
-        std::env::var(WRAP_WIDTH_ENV).ok().as_deref(),
-        config.chat.wrap_width,
-    )?;
+    let wrap_cap = wrap_cap()?;
     cap_wrap_width(wrap_cap);
     let setup = remote::PromptSetup {
         prefixes: config.chat.prompt_prefixes,

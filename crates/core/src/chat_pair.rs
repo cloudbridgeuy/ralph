@@ -113,6 +113,39 @@ pub fn facts<'a>(others: impl Iterator<Item = &'a PairSeat>, own: &PairSeat) -> 
     })
 }
 
+pub fn leader<'a, T>(
+    mut seats: impl Iterator<Item = (&'a PairSeat, T)>,
+    own: &PairSeat,
+) -> Option<T> {
+    let prompt = PairSeat {
+        id: own.id.clone(),
+        role: PairRole::Prompt,
+    };
+    (own.role == PairRole::Output)
+        .then(|| seats.find_map(|(seat, held)| (*seat == prompt).then_some(held)))
+        .flatten()
+}
+
+pub fn no_prompt_pane(id: &PairId) -> String {
+    format!(
+        "no prompt pane has pair {id}. Start one with: ralph chat --connect <socket> --prompt --pair {id}"
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Followed {
+    First,
+    Switched,
+}
+
+pub fn following_line(id: &PairId, thread: Option<&str>, followed: Followed) -> String {
+    let place = thread.map_or_else(|| "main".to_string(), |label| format!("thread {label}"));
+    match followed {
+        Followed::First => format!("following pair {id} on {place}"),
+        Followed::Switched => format!("pair {id} switched to {place}"),
+    }
+}
+
 pub fn status_segment(id: &PairId, facts: Option<&PairFacts>, turn: bool) -> String {
     let alone = facts.is_some_and(|facts| facts.id == *id && facts.outputs == 0);
     let notes = [
@@ -234,6 +267,48 @@ mod tests {
         assert_eq!(
             status_segment(&own, Some(&with(0)), true),
             "pair calm-otter · no output pane · turn running"
+        );
+    }
+
+    #[test]
+    fn an_output_seat_finds_what_the_prompt_seat_on_its_id_holds() {
+        let seats = [
+            (seat("shy-wren", PairRole::Prompt), "wren"),
+            (seat("calm-otter", PairRole::Output), "other output"),
+            (seat("calm-otter", PairRole::Prompt), "otter"),
+        ];
+        let led = |own: PairSeat| leader(seats.iter().map(|(seat, held)| (seat, *held)), &own);
+        assert_eq!(led(seat("calm-otter", PairRole::Output)), Some("otter"));
+        assert_eq!(led(seat("shy-wren", PairRole::Output)), Some("wren"));
+        assert_eq!(led(seat("keen-lynx", PairRole::Output)), None);
+        assert_eq!(led(seat("calm-otter", PairRole::Prompt)), None);
+    }
+
+    #[test]
+    fn a_follow_with_no_prompt_pane_is_refused_by_the_name_of_the_id() {
+        let refused = no_prompt_pane(&id("keen-lynx"));
+        assert!(refused.starts_with("no prompt pane has pair keen-lynx"));
+        assert!(refused.contains("--prompt --pair keen-lynx"));
+    }
+
+    #[test]
+    fn the_following_line_names_the_pair_and_where_it_is() {
+        let own = id("calm-otter");
+        assert_eq!(
+            following_line(&own, None, Followed::First),
+            "following pair calm-otter on main"
+        );
+        assert_eq!(
+            following_line(&own, Some("auth"), Followed::First),
+            "following pair calm-otter on thread auth"
+        );
+        assert_eq!(
+            following_line(&own, Some("auth"), Followed::Switched),
+            "pair calm-otter switched to thread auth"
+        );
+        assert_eq!(
+            following_line(&own, None, Followed::Switched),
+            "pair calm-otter switched to main"
         );
     }
 }

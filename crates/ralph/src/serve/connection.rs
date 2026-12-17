@@ -6,6 +6,7 @@ use super::close::{close_thread, settle_thread, Settlement};
 use super::command::{command, Caller};
 use super::diff::run_diff;
 use super::files::{run_attachment, run_read_image, run_view, UploadState};
+use super::follow::follow;
 use super::held::{held_asks, held_reach, reply_then, reshow};
 use super::hold::{hold, resume};
 use super::inbox::read_inbox;
@@ -217,6 +218,15 @@ fn converse(
                     |message| ServerMsg::Error { message },
                     |message| ServerMsg::Done { message },
                 ),
+            Action::Follow => {
+                let mut wire = Wire {
+                    id,
+                    reader: &mut reader,
+                    writer,
+                    timeout: host.liveness.timeout,
+                };
+                follow(host, *client, &mut wire)?
+            }
             Action::Store(t) => on_session(host, t.as_ref(), &attached, |k| store(host, k)),
             Action::Standing => standing_reply(host, writer),
             Action::ThreadLive => thread_live_reply(host),

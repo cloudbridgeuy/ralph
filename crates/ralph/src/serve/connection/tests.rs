@@ -393,6 +393,17 @@ fn thread_live_classifies_non_closing_and_reports_busy_and_attached() {
 }
 
 #[test]
+fn a_follow_request_is_routed_and_its_refusal_keeps_the_connection() {
+    let action = classify(true, Ok(ClientMsg::Follow));
+    assert_eq!(action, Action::Follow);
+    assert!(!closes_on_error(&action));
+    assert_eq!(
+        classify(false, Ok(ClientMsg::Follow)),
+        Action::Refuse("unexpected message before hello".into())
+    );
+}
+
+#[test]
 fn a_pair_claim_is_routed_and_its_refusal_keeps_the_connection() {
     use ralph_core::chat_pair::{PairFacts, PairId, PairRole, PairSeat};
     let id = PairId::parse("calm-otter").unwrap();

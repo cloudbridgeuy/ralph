@@ -5,7 +5,7 @@ use ralph_server::chat::serve_proto::{encode_frame, ServerMsg, WatchMode};
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-const CUT: &str = "earlier output of this turn was not kept";
+pub(super) const CUT: &str = "earlier output of this turn was not kept";
 
 pub(super) struct Recording {
     sent: String,
@@ -80,7 +80,15 @@ impl Recording {
         self.grown.notify_all();
     }
 
-    fn finish(&self, end: ServerMsg) {
+    pub(super) fn sent(&self) -> &str {
+        &self.sent
+    }
+
+    pub(super) fn page(&self, cursor: usize) -> Page<Arc<ServerMsg>> {
+        self.log().page(cursor)
+    }
+
+    pub(super) fn finish(&self, end: ServerMsg) {
         self.log().finish(Arc::new(end));
         self.grown.notify_all();
     }
