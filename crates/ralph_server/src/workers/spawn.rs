@@ -69,6 +69,7 @@ impl Workers {
             scheduled_support(harness).map_err(io::Error::other)?;
         }
         let target = resolve_spawn_target(&request)?;
+        ralph_core::worker::check_target(&target, harness, scheduled).map_err(io::Error::other)?;
         let worker = WorkerId::parse(id).map_err(io::Error::other)?;
         owner_record_step(&self.store_dir, &worker)?;
         self.refuse_busy_headless(id, false)?;
@@ -154,7 +155,7 @@ impl Workers {
             started: prepared.started,
             target: &target,
         };
-        let launched = prepared.git.launch(self, &launch);
+        let launched = self.launch_prepared(&launch, prepared.git.as_ref());
         if launched.is_ok() {
             outcome_log::record(&self.store_dir, id, |key| {
                 spawn_event(&SpawnFacts {
@@ -169,7 +170,23 @@ impl Workers {
                 })
             });
         }
+        launched
+    }
+
+    fn launch_prepared(
+        &self,
+        launch: &Launch,
+        git: Option<&placement::GitSetup>,
+    ) -> io::Result<String> {
+        let id = launch.id;
+        let launched = match git {
+            Some(setup) => setup.launch(self, launch),
+            None => self.launch(launch),
+        };
         launched.map_err(|error| {
+            if git.is_none() && self.harness_running(launch) {
+                return error;
+            }
             warn_if_err(
                 clear_marker(&spawn_record_path(&self.store_dir, id)),
                 "Failed to clear worker spawn record",
@@ -178,7 +195,10 @@ impl Workers {
                 clear_marker(&worker_config_path(&self.store_dir, id)),
                 "Failed to clear worker MCP config",
             );
-            prepared.git.rollback(self, &launch, error)
+            match git {
+                Some(setup) => setup.rollback(self, launch, error),
+                None => error,
+            }
         })
     }
 
@@ -769,7 +789,55 @@ mod tests {
             .unwrap();
         assert_eq!(prepared.worktree, repo);
         assert!(prepared.started.contains("on branch feat."));
-        assert!(!prepared.git.created_worktree);
-        assert!(!prepared.git.created_branch);
+        let git = prepared.git.unwrap();
+        assert!(!git.created_worktree);
+        assert!(!git.created_branch);
+    }
+
+    #[test]
+    fn failed_launch_keeps_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("shared");
+        fs::create_dir(&cwd).unwrap();
+        fs::write(cwd.join("keep"), "mine").unwrap();
+        let store = dir.path().join("store");
+        let workers = workers_in(&store);
+        let target = SpawnTarget::InPlace { dir: cwd.clone() };
+        let args = SpawnArgs {
+            id: "A",
+            task: "read",
+            harness: HarnessId::Codex,
+            model: None,
+            ticket: None,
+            scheduled: false,
+            phase: None,
+            target: TargetRequest::default(),
+        };
+        let ready = workers
+            .prepare(&args, &target, &Ok(AppConfig::default()), [None, None])
+            .unwrap();
+        assert!(ready.site.is_none() && ready.git.is_none() && ready.base_sha.is_none());
+        assert!(ready.started.contains("in place"));
+        let files = HandoffFiles::codex(&store, "A");
+        write_file(files.spawn.parent().unwrap(), "blocked").unwrap();
+        let launch = Launch {
+            id: "A",
+            task: "read",
+            harness: args.harness,
+            model: None,
+            scheduled: false,
+            worktree: &ready.worktree,
+            site: None,
+            ticket: None,
+            base_sha: None,
+            phase: None,
+            started: ready.started,
+            target: &target,
+        };
+        assert!(workers
+            .launch_prepared(&launch, ready.git.as_ref())
+            .is_err());
+        assert_eq!(fs::read_to_string(cwd.join("keep")).unwrap(), "mine");
+        assert!(!spawn_record_path(&store, "A").exists());
     }
 }

@@ -183,6 +183,7 @@ impl SpawnRecord {
     pub fn with_target(mut self, target: &SpawnTarget) -> Self {
         self.placement = match target {
             SpawnTarget::Cwd { .. } => SpawnPlacement::Cwd,
+            SpawnTarget::InPlace { dir } => SpawnPlacement::InPlace { dir: dir.clone() },
             SpawnTarget::Repo { repo } => SpawnPlacement::Repo { repo: repo.clone() },
             SpawnTarget::Lane { repo, worktree, .. } => SpawnPlacement::Lane {
                 repo: repo.clone(),

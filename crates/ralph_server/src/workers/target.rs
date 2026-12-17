@@ -1,4 +1,4 @@
-use super::{git_value, repo_root, run};
+use super::{repo_root, run};
 use crate::tool_path::tool_command;
 use ralph_core::worker::{
     parse_worktree_entries, resolve_target, spawn_record_path, SpawnRecord, SpawnTarget,
@@ -16,20 +16,22 @@ pub(crate) fn resolve_spawn_target_in(
     cwd: &Path,
     request: &TargetRequest<&str>,
 ) -> io::Result<SpawnTarget> {
-    let cwd = fs::canonicalize(cwd)?;
+    let cwd = directory(cwd)?;
     let (repo, lane) = request.into_paths();
-    let repo_real = real_absolute(repo);
+    let requested_dir = repo.map(|name| selected_dir(&cwd, name)).transpose()?;
+    let repo = requested_dir.as_deref().and_then(Path::to_str).or(repo);
     let lane_real = real_absolute(lane);
-    let repo = repo_real.as_deref().or(repo);
     let lane = lane_real.as_deref().or(lane);
     let request = &TargetRequest::from_paths(repo, lane);
-    let cwd_repo_top = git_toplevel(&cwd);
-    let probe = repo
-        .or(lane.filter(|lane| Path::new(lane.trim()).is_absolute()))
-        .map(|path| cwd.join(path.trim()));
-    let repo_top = probe
-        .and_then(|path| fs::canonicalize(path).ok())
-        .and_then(|path| git_toplevel(&path));
+    let cwd_repo_top = if repo.is_none() {
+        git_toplevel(&cwd)?
+    } else {
+        None
+    };
+    let probe = requested_dir
+        .as_deref()
+        .or_else(|| lane.map(Path::new).filter(|p| p.is_absolute()));
+    let repo_top = probe.map(git_toplevel).transpose()?.flatten();
     let entries_root = match (repo, lane) {
         (_, None) => None,
         (Some(_), Some(_)) => repo_top.as_deref(),
@@ -37,6 +39,7 @@ pub(crate) fn resolve_spawn_target_in(
     };
     let entries = entries_root.and_then(worktree_entries).unwrap_or_default();
     let facts = TargetFacts {
+        requested_dir: requested_dir.clone(),
         cwd_repo_top,
         cwd,
         repo_top,
@@ -45,11 +48,73 @@ pub(crate) fn resolve_spawn_target_in(
     resolve_target(request, &facts).map_err(io::Error::other)
 }
 
-fn git_toplevel(path: &Path) -> Option<PathBuf> {
-    let raw = git_value(path, &["rev-parse", "--show-toplevel"])
-        .ok()
-        .flatten()?;
-    Some(fs::canonicalize(&raw).unwrap_or_else(|_| PathBuf::from(raw)))
+fn directory(path: &Path) -> io::Result<PathBuf> {
+    let dir = fs::canonicalize(path)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    if !dir.is_dir() {
+        return Err(io::Error::other(format!(
+            "{} is not a directory",
+            path.display()
+        )));
+    }
+    Ok(dir)
+}
+
+fn selected_dir(cwd: &Path, name: &str) -> io::Result<PathBuf> {
+    let path = Path::new(name.trim());
+    if path.as_os_str().is_empty()
+        || path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+    {
+        return Err(io::Error::other(format!(
+            "Invalid worker directory {name:?}"
+        )));
+    }
+    let dir = directory(&cwd.join(path))?;
+    if !dir.starts_with(cwd) {
+        return Err(io::Error::other(format!(
+            "{name} is outside the chat cwd {}",
+            cwd.display()
+        )));
+    }
+    Ok(dir)
+}
+
+fn git_toplevel(path: &Path) -> io::Result<Option<PathBuf>> {
+    let output = tool_command("git")
+        .env("LC_ALL", "C")
+        .arg("-C")
+        .arg(path)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()?;
+    if output.status.success() {
+        let top = String::from_utf8(output.stdout).map_err(io::Error::other)?;
+        return directory(Path::new(top.trim_end_matches('\n'))).map(Some);
+    }
+    let error = String::from_utf8_lossy(&output.stderr);
+    if output.status.code() == Some(128)
+        && error.trim() == "fatal: not a git repository (or any of the parent directories): .git"
+    {
+        for parent in path.ancestors() {
+            match fs::symlink_metadata(parent.join(".git")) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+                Ok(_) => {
+                    return Err(io::Error::other(format!(
+                        "Invalid Git checkout at {}",
+                        parent.display()
+                    )))
+                }
+            }
+        }
+        return Ok(None);
+    }
+    Err(io::Error::other(format!(
+        "Git probe failed in {}: {}",
+        path.display(),
+        error.trim()
+    )))
 }
 
 fn worktree_entries(top: &Path) -> Option<Vec<WorktreeEntry>> {
@@ -411,5 +476,48 @@ mod tests {
         let path = shared_record(dir.path());
         fs::write(path, "bad").unwrap();
         assert!(workers_in(dir.path()).close("shared", false).is_err());
+    }
+
+    #[test]
+    fn escaping_links_files_and_missing_paths_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("chat");
+        fs::create_dir(&cwd).unwrap();
+        fs::write(cwd.join("file"), "text").unwrap();
+        std::os::unix::fs::symlink(dir.path(), cwd.join("link")).unwrap();
+        for name in ["file", "missing", "link", "../chat"] {
+            assert!(
+                resolve_spawn_target_in(&cwd, &TargetRequest::Auto { repo: Some(name) }).is_err(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_probe_error_cannot_select_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path();
+        fs::write(cwd.join(".git"), "gitdir: missing").unwrap();
+        assert!(resolve_spawn_target_in(cwd, &TargetRequest::default()).is_err());
+    }
+
+    #[test]
+    fn git_keeps_worker_branches() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = fs::canonicalize(dir.path()).unwrap();
+        let repo = cwd.join("repo");
+        init_repo(&repo);
+        assert_eq!(
+            resolve_spawn_target_in(&repo, &TargetRequest::default()).unwrap(),
+            SpawnTarget::Cwd { repo: repo.clone() }
+        );
+        assert_eq!(
+            resolve_spawn_target_in(&cwd, &TargetRequest::Auto { repo: Some("repo") }).unwrap(),
+            SpawnTarget::Repo { repo }
+        );
+        assert_eq!(
+            resolve_spawn_target_in(&cwd, &TargetRequest::default()).unwrap(),
+            SpawnTarget::InPlace { dir: cwd }
+        );
     }
 }

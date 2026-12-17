@@ -6,7 +6,7 @@ pub(super) struct Prepared {
     pub(super) site: Option<WorkerSite>,
     pub(super) base_sha: Option<String>,
     pub(super) started: String,
-    pub(super) git: GitSetup,
+    pub(super) git: Option<GitSetup>,
 }
 
 pub(super) struct GitSetup {
@@ -30,7 +30,24 @@ impl Workers {
             scheduled,
             ..
         } = *args;
-        let repo = target.repo().to_path_buf();
+        let repo = match target {
+            SpawnTarget::InPlace { dir } => {
+                let started=format!("Worker {id} started in {} in place. Writes to shared files, including any nested chat store, persist after close.",dir.display());
+                return Ok(Prepared {
+                    worktree: dir.clone(),
+                    site: None,
+                    base_sha: None,
+                    git: None,
+                    started: with_start_warning(
+                        with_start_warning(started, model_warning),
+                        version_warning,
+                    ),
+                });
+            }
+            SpawnTarget::Cwd { repo }
+            | SpawnTarget::Repo { repo }
+            | SpawnTarget::Lane { repo, .. } => repo.clone(),
+        };
         let (worktree, worktree_dir) = match target.lane() {
             Some((lane, _)) => (
                 lane.to_path_buf(),
@@ -78,12 +95,12 @@ impl Workers {
             worktree,
             site,
             base_sha: created_at,
-            git: GitSetup {
+            git: Some(GitSetup {
                 repo,
                 branch,
                 created_worktree,
                 created_branch,
-            },
+            }),
         })
     }
 }
