@@ -164,18 +164,20 @@ fn project(command: Command) -> Option<WorkerCall> {
             phase,
             task,
             ticket,
-            repo,
-            lane,
-        } => Some(WorkerCall::Spawn {
-            id: parse_id(&raw)?,
-            harness,
-            model: model.map(parse_model).transpose().ok()?,
-            phase,
-            task: preview(task).ok()?,
-            ticket: ticket.map(TicketKey::try_from).transpose().ok()?,
-            repo: repo.map(preview).transpose().ok()?,
-            lane: lane.map(preview).transpose().ok()?,
-        }),
+            target,
+        } => {
+            let (repo, lane) = target.into_paths();
+            Some(WorkerCall::Spawn {
+                id: parse_id(&raw)?,
+                harness,
+                model: model.map(parse_model).transpose().ok()?,
+                phase,
+                task: preview(task).ok()?,
+                ticket: ticket.map(TicketKey::try_from).transpose().ok()?,
+                repo: repo.map(preview).transpose().ok()?,
+                lane: lane.map(preview).transpose().ok()?,
+            })
+        }
         Command::Close { id: raw, abandon } => Some(WorkerCall::Close {
             id: parse_id(&raw)?,
             mode: if abandon {

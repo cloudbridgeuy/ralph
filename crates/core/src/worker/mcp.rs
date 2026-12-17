@@ -1,7 +1,7 @@
 use super::{
     capabilities, decide, is_claude_model, is_cursor_model, is_model_id, is_token_model,
-    model_refusal, Command, Feature, HarnessId, SpawnSpec, Support, WorkPhase, WorkerCommand,
-    WorkerEvent, CODEX_HARNESS, CURSOR_HARNESS, OPENCODE_HARNESS,
+    model_refusal, Command, Feature, HarnessId, SpawnSpec, Support, TargetRequest, WorkPhase,
+    WorkerCommand, WorkerEvent, CODEX_HARNESS, CURSOR_HARNESS, OPENCODE_HARNESS,
 };
 use crate::chat_status::WORKER_COSTS;
 use crate::chat_thread::refuse_thread_report;
@@ -88,8 +88,7 @@ pub fn parse_command(name: &str, args: &Value) -> Option<Result<Command, String>
                 model: spawn.model,
                 ticket: ticket_arg(args)?,
                 phase: phase_arg(args)?,
-                repo: path_arg(args, "repo")?,
-                lane: path_arg(args, "lane")?,
+                target: TargetRequest::from_paths(path_arg(args,"repo")?,path_arg(args,"lane")?),
             })
         }),
         "reply" => string_arg(args, "text").and_then(|text| {
@@ -373,8 +372,7 @@ mod tests {
                 model: None,
                 ticket: None,
                 phase: None,
-                repo: None,
-                lane: None,
+                target: TargetRequest::default(),
             }))
         );
         assert_eq!(
@@ -474,7 +472,7 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         match parse_command("spawn_worker", &args) {
-            Some(Ok(Command::Spawn { repo, lane, .. })) => Ok((repo, lane)),
+            Some(Ok(Command::Spawn { target, .. })) => Ok(target.into_paths()),
             Some(Ok(other)) => panic!("unexpected {other:?}"),
             Some(Err(e)) => Err(e),
             None => panic!("not a worker command"),

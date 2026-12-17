@@ -500,7 +500,7 @@ pub struct SpawnArgs<'a> {
     pub ticket: Option<&'a str>,
     pub scheduled: bool,
     pub phase: Option<WorkPhase>,
-    pub target: TargetRequest<'a>,
+    pub target: TargetRequest<&'a str>,
 }
 
 fn require_on_path(program: &str) -> io::Result<()> {
@@ -776,12 +776,11 @@ mod tests {
             ticket: None,
             scheduled,
             phase: None,
-            target: TargetRequest {
+            target: TargetRequest::Auto {
                 repo: missing.to_str(),
-                lane: None,
             },
         };
-        assert!(args.target.repo.is_some());
+        assert!(matches!(args.target, TargetRequest::Auto { repo: Some(_) }));
         let error = workers_in(dir.path()).spawn(&args).unwrap_err().to_string();
         (dir, error)
     }

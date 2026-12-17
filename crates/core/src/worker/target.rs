@@ -11,10 +11,32 @@ pub struct WorktreeEntry {
     pub bare: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TargetRequest<'a> {
-    pub repo: Option<&'a str>,
-    pub lane: Option<&'a str>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetRequest<T> {
+    Auto { repo: Option<T> },
+    Lane { repo: Option<T>, lane: T },
+}
+
+impl<T> Default for TargetRequest<T> {
+    fn default() -> Self {
+        Self::Auto { repo: None }
+    }
+}
+
+impl<T> TargetRequest<T> {
+    pub fn from_paths(repo: Option<T>, lane: Option<T>) -> Self {
+        match lane {
+            Some(lane) => Self::Lane { repo, lane },
+            None => Self::Auto { repo },
+        }
+    }
+
+    pub fn into_paths(self) -> (Option<T>, Option<T>) {
+        match self {
+            Self::Lane { repo, lane } => (repo, Some(lane)),
+            Self::Auto { repo } => (repo, None),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,11 +63,16 @@ pub enum SpawnTarget {
 }
 
 impl Command {
-    pub fn spawn_target(&self) -> TargetRequest<'_> {
+    pub fn spawn_target(&self) -> TargetRequest<&str> {
         match self {
-            Command::Spawn { repo, lane, .. } => TargetRequest {
-                repo: repo.as_deref(),
-                lane: lane.as_deref(),
+            Command::Spawn { target, .. } => match target {
+                TargetRequest::Auto { repo } => TargetRequest::Auto {
+                    repo: repo.as_deref(),
+                },
+                TargetRequest::Lane { repo, lane } => TargetRequest::Lane {
+                    repo: repo.as_deref(),
+                    lane,
+                },
             },
             _ => TargetRequest::default(),
         }
@@ -90,11 +117,12 @@ pub fn parse_worktree_entries(porcelain: &str) -> Vec<WorktreeEntry> {
         .collect()
 }
 
-pub fn resolve_target(request: &TargetRequest, facts: &TargetFacts) -> Result<SpawnTarget, String> {
-    match (
-        non_blank("repo", request.repo)?,
-        non_blank("lane", request.lane)?,
-    ) {
+pub fn resolve_target(
+    request: &TargetRequest<&str>,
+    facts: &TargetFacts,
+) -> Result<SpawnTarget, String> {
+    let (repo, lane) = request.into_paths();
+    match (non_blank("repo", repo)?, non_blank("lane", lane)?) {
         (None, None) => facts
             .cwd_repo_top
             .clone()
@@ -224,8 +252,8 @@ mod tests {
         }
     }
 
-    fn request<'a>(repo: Option<&'a str>, lane: Option<&'a str>) -> TargetRequest<'a> {
-        TargetRequest { repo, lane }
+    fn request<'a>(repo: Option<&'a str>, lane: Option<&'a str>) -> TargetRequest<&'a str> {
+        TargetRequest::from_paths(repo, lane)
     }
 
     #[test]
@@ -477,14 +505,16 @@ mod tests {
             model: None,
             ticket: None,
             phase: None,
-            repo: Some("r".into()),
-            lane: Some("l".into()),
+            target: TargetRequest::Lane {
+                repo: Some("r".into()),
+                lane: "l".into(),
+            },
         };
         assert_eq!(
             spawn.spawn_target(),
-            TargetRequest {
+            TargetRequest::Lane {
                 repo: Some("r"),
-                lane: Some("l")
+                lane: "l"
             }
         );
         let close = Command::Close {
@@ -492,5 +522,39 @@ mod tests {
             abandon: false,
         };
         assert_eq!(close.spawn_target(), TargetRequest::default());
+    }
+
+    #[test]
+    fn only_a_lane_request_can_select_an_existing_worktree() {
+        for (extra, expected) in [
+            (serde_json::json!({}), TargetRequest::Auto { repo: None }),
+            (
+                serde_json::json!({"repo":"r"}),
+                TargetRequest::Auto { repo: Some("r") },
+            ),
+            (
+                serde_json::json!({"lane":"w"}),
+                TargetRequest::Lane {
+                    repo: None,
+                    lane: "w",
+                },
+            ),
+            (
+                serde_json::json!({"repo":"r","lane":"w"}),
+                TargetRequest::Lane {
+                    repo: Some("r"),
+                    lane: "w",
+                },
+            ),
+        ] {
+            let mut args = serde_json::json!({"id":"A","task":"read"});
+            args.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let command = super::super::parse_command("spawn_worker", &args)
+                .unwrap()
+                .unwrap();
+            assert_eq!(command.spawn_target(), expected);
+        }
     }
 }

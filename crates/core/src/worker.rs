@@ -343,8 +343,7 @@ pub enum Command {
         model: Option<String>,
         ticket: Option<String>,
         phase: Option<WorkPhase>,
-        repo: Option<String>,
-        lane: Option<String>,
+        target: TargetRequest<String>,
     },
     Reply {
         id: String,

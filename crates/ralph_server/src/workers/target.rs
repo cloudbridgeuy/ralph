@@ -8,22 +8,21 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn resolve_spawn_target(request: &TargetRequest) -> io::Result<SpawnTarget> {
+pub(crate) fn resolve_spawn_target(request: &TargetRequest<&str>) -> io::Result<SpawnTarget> {
     resolve_spawn_target_in(&std::env::current_dir()?, request)
 }
 
 pub(crate) fn resolve_spawn_target_in(
     cwd: &Path,
-    request: &TargetRequest,
+    request: &TargetRequest<&str>,
 ) -> io::Result<SpawnTarget> {
     let cwd = fs::canonicalize(cwd)?;
-    let repo_real = real_absolute(request.repo);
-    let lane_real = real_absolute(request.lane);
-    let request = &TargetRequest {
-        repo: repo_real.as_deref().or(request.repo),
-        lane: lane_real.as_deref().or(request.lane),
-    };
-    let TargetRequest { repo, lane } = *request;
+    let (repo, lane) = request.into_paths();
+    let repo_real = real_absolute(repo);
+    let lane_real = real_absolute(lane);
+    let repo = repo_real.as_deref().or(repo);
+    let lane = lane_real.as_deref().or(lane);
+    let request = &TargetRequest::from_paths(repo, lane);
     let cwd_repo_top = git_toplevel(&cwd);
     let probe = repo
         .or(lane.filter(|lane| Path::new(lane.trim()).is_absolute()))
@@ -201,9 +200,9 @@ mod tests {
 
         let by_branch = resolve_spawn_target_in(
             &repo,
-            &TargetRequest {
+            &TargetRequest::Lane {
                 repo: None,
-                lane: Some("worker/GUZ-1891"),
+                lane: "worker/GUZ-1891",
             },
         )
         .unwrap();
@@ -211,9 +210,9 @@ mod tests {
 
         let by_path = resolve_spawn_target_in(
             &repo,
-            &TargetRequest {
+            &TargetRequest::Lane {
                 repo: None,
-                lane: Some(lane.to_str().unwrap()),
+                lane: lane.to_str().unwrap(),
             },
         )
         .unwrap();
@@ -261,9 +260,9 @@ mod tests {
 
         let by_branch = resolve_spawn_target_in(
             &repo,
-            &TargetRequest {
+            &TargetRequest::Lane {
                 repo: None,
-                lane: Some("worker/GUZ-1891"),
+                lane: "worker/GUZ-1891",
             },
         )
         .unwrap();
@@ -271,9 +270,9 @@ mod tests {
 
         let by_path = resolve_spawn_target_in(
             &repo,
-            &TargetRequest {
+            &TargetRequest::Lane {
                 repo: None,
-                lane: Some(ext_lane.to_str().unwrap()),
+                lane: ext_lane.to_str().unwrap(),
             },
         )
         .unwrap();
@@ -281,9 +280,9 @@ mod tests {
 
         let refused = resolve_spawn_target_in(
             &repo,
-            &TargetRequest {
+            &TargetRequest::Lane {
                 repo: None,
-                lane: Some(other_lane.to_str().unwrap()),
+                lane: other_lane.to_str().unwrap(),
             },
         )
         .unwrap_err()
@@ -317,9 +316,9 @@ mod tests {
 
         let target = resolve_spawn_target_in(
             &repo,
-            &TargetRequest {
+            &TargetRequest::Lane {
                 repo: None,
-                lane: Some("worker/GUZ-1891"),
+                lane: "worker/GUZ-1891",
             },
         )
         .unwrap();
