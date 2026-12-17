@@ -168,7 +168,9 @@ pub(crate) fn run_wire_ask_for_test(
     use ralph_core::cancel::CancelToken;
     use ralph_server::chat::ask::Ask;
 
-    let mut reader = io::BufReader::new(server.try_clone().unwrap());
+    let mut reader = io::BufReader::new(ralph_server::chat::serve_stream::ServeStream::from(
+        server.try_clone().unwrap(),
+    ));
     let writer = client_writer(server);
     let mut ask = WireAsk::with_timeout(
         &mut reader,
@@ -192,6 +194,7 @@ mod tests {
     use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
     use ralph_server::chat::ask::Ask;
     use ralph_server::chat::serve_proto::{encode_frame, PushEvent};
+    use ralph_server::chat::serve_stream::ServeStream;
     use std::io::{BufReader, Write};
     use std::os::unix::net::UnixStream;
     use std::sync::{mpsc, Arc, Mutex};
@@ -215,7 +218,7 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
         let (reader, writer) = (
-            BufReader::new(server.try_clone().unwrap()),
+            BufReader::new(ServeStream::from(server.try_clone().unwrap())),
             client_writer(server),
         );
         let cancel = CancelToken::default();
@@ -259,7 +262,7 @@ mod tests {
     fn hold_probe_answers_ping_and_expires_on_silence() {
         let (server, mut client) = UnixStream::pair().unwrap();
         let (mut reader, writer) = (
-            BufReader::new(server.try_clone().unwrap()),
+            BufReader::new(ServeStream::from(server.try_clone().unwrap())),
             client_writer(server),
         );
         let mut wire = Wire {
@@ -294,7 +297,7 @@ mod tests {
     fn hold_probe_tells_a_lost_client_from_one_that_ends_the_hold() {
         let (server, mut client) = UnixStream::pair().unwrap();
         let (mut reader, writer) = (
-            BufReader::new(server.try_clone().unwrap()),
+            BufReader::new(ServeStream::from(server.try_clone().unwrap())),
             client_writer(server),
         );
         let timeout = Duration::from_secs(15);

@@ -6,19 +6,19 @@ use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::serve_event_log::{EventLog, EventSeq, ReplaySlice};
 use ralph_server::chat::serve_proto::{encode_frame, PushEvent, ServerMsg};
+use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::warn::warn_if_err;
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub(super) type Writer = Arc<Mutex<dyn Write + Send>>;
 
-pub(super) fn client_writer(stream: UnixStream) -> Writer {
-    Arc::new(Mutex::new(Outlet::Open(stream)))
+pub(super) fn client_writer(stream: impl Into<ServeStream>) -> Writer {
+    Arc::new(Mutex::new(Outlet::Open(stream.into())))
 }
 
 trait SendSide {
@@ -26,7 +26,7 @@ trait SendSide {
     fn close_write(&self) -> io::Result<()>;
 }
 
-impl SendSide for UnixStream {
+impl SendSide for ServeStream {
     fn limit_write(&self, left: Duration) -> io::Result<()> {
         self.set_write_timeout(Some(left))
             .or_else(|error| match error.kind() {
@@ -364,6 +364,7 @@ mod tests {
     use std::cell::Cell;
     use std::collections::VecDeque;
     use std::io::{BufRead, BufReader, ErrorKind, Read};
+    use std::os::unix::net::UnixStream;
     use std::rc::Rc;
 
     const GIVE_UP: Duration = Duration::from_millis(20);
@@ -494,7 +495,7 @@ mod tests {
     fn a_large_frame_to_a_deaf_client_waits_one_deadline() {
         let (server, _peer) = UnixStream::pair().unwrap();
         server.set_write_timeout(Some(WRITE_TIMEOUT)).unwrap();
-        let mut outlet = Outlet::Open(server);
+        let mut outlet = Outlet::Open(ServeStream::from(server));
         let frame = vec![b'x'; 8 << 20];
         let began = Instant::now();
         assert!(outlet.write_all(&frame).is_err());

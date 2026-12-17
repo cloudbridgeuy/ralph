@@ -12,10 +12,10 @@ use ralph_server::chat::ask::Ask;
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, Envelope, ServerMsg,
 };
+use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::chat::turn::TurnOutcome;
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +24,7 @@ const POLL: Duration = Duration::from_millis(200);
 
 pub(super) struct Wire<'a> {
     pub id: u64,
-    pub reader: &'a mut BufReader<UnixStream>,
+    pub reader: &'a mut BufReader<ServeStream>,
     pub writer: &'a Writer,
     pub timeout: Duration,
 }

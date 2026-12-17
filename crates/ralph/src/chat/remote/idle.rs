@@ -10,10 +10,10 @@ use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, Bar, CaughtUp, HeardBlockedMap, PushEvent, ServerMsg, SessionMeta,
     TurnCursor,
 };
+use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -22,7 +22,7 @@ const IDLE_BATCH: usize = 16;
 const SERVE_CLOSED: &str = "ralph serve closed the connection. Reconnecting.";
 
 pub(super) struct Wire {
-    pub(super) reader: BufReader<UnixStream>,
+    pub(super) reader: BufReader<ServeStream>,
     pub(super) partial: Vec<u8>,
     listening: Listening,
     pub(super) shown: Shown,
@@ -52,9 +52,9 @@ enum Listening {
 }
 
 impl Wire {
-    pub(super) fn new(stream: UnixStream) -> Self {
+    pub(super) fn new(stream: impl Into<ServeStream>) -> Self {
         Self {
-            reader: BufReader::new(stream),
+            reader: BufReader::new(stream.into()),
             partial: Vec::new(),
             listening: Listening::Open,
             shown: Shown::default(),

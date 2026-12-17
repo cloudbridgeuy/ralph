@@ -44,6 +44,7 @@ use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::serve_proto::WorkerBlockedMap;
 use ralph_server::chat::serve_socket::ServeSocket;
+use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::chat::session::PeerUid;
 use ralph_server::config::AppConfig;
 use ralph_server::warn::warn;
@@ -51,7 +52,6 @@ use ralph_server::wire::store::default_runtime_root;
 use ralph_server::workers::canonical_store;
 use reopen::{reopen_threads, SessionDoor};
 use std::collections::VecDeque;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -187,7 +187,7 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         match socket.accept() {
-            Ok(Some((stream, peer))) => spawn_connection(stream, peer, &host),
+            Ok(Some((stream, peer))) => spawn_connection(stream.into(), peer, &host),
             Ok(None) => std::thread::sleep(ACCEPT_RETRY),
             Err(e) => {
                 warn(format!("ralph serve: accept failed: {e}"));
@@ -334,7 +334,7 @@ fn open_claimed(
     Ok(())
 }
 
-fn spawn_connection(stream: UnixStream, peer: PeerUid, host: &Arc<Host>) {
+fn spawn_connection(stream: ServeStream, peer: PeerUid, host: &Arc<Host>) {
     let host = Arc::clone(host);
     let spawned = std::thread::Builder::new()
         .name("serve-connection".to_string())

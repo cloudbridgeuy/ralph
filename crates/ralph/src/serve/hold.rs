@@ -331,13 +331,14 @@ mod tests {
     use ralph_core::serve_hold_seat::HoldReport;
     use ralph_core::serve_supervisor::{Input, Supervisor};
     use ralph_core::worker::{parse_display_model, HarnessId, WorkerId};
+    use ralph_server::chat::serve_stream::ServeStream;
     use std::io::BufReader;
     use std::os::unix::net::UnixStream;
 
     #[test]
     fn failed_snapshot_keeps_the_last_successful_snapshot() {
         let (stream, peer) = UnixStream::pair().unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut reader = BufReader::new(ServeStream::from(stream.try_clone().unwrap()));
         let writer: super::super::clients::Writer = Arc::new(Mutex::new(stream));
         drop(peer);
         let wire = Wire {
@@ -355,7 +356,7 @@ mod tests {
     #[test]
     fn snapshots_send_changes_and_clear_on_overflow() {
         let (stream, _peer) = UnixStream::pair().unwrap();
-        let mut reader = BufReader::new(stream);
+        let mut reader = BufReader::new(ServeStream::from(stream));
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let writer: super::super::clients::Writer = bytes.clone();
         let wire = Wire {
