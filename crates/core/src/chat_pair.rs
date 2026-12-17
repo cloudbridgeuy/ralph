@@ -1,0 +1,220 @@
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+const MAX_ID_CHARS: usize = 32;
+const NO_OUTPUT_PANE: &str = "no output pane";
+
+const MOODS: [&str; 32] = [
+    "amber", "bold", "brisk", "calm", "clever", "cosy", "crisp", "eager", "fair", "gentle", "glad",
+    "happy", "hardy", "jolly", "keen", "kind", "lively", "lucky", "mellow", "merry", "neat",
+    "nimble", "proud", "quick", "quiet", "sharp", "shy", "snug", "sunny", "swift", "warm", "witty",
+];
+
+const ANIMALS: [&str; 32] = [
+    "badger", "beaver", "bison", "crane", "dove", "falcon", "finch", "gecko", "heron", "ibis",
+    "koala", "lark", "lemur", "llama", "lynx", "marten", "mole", "moose", "newt", "otter", "owl",
+    "panda", "pika", "puffin", "quail", "raven", "robin", "seal", "stork", "swan", "tapir", "wren",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct PairId(String);
+
+impl PairId {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+        let dashed = raw.starts_with('-') || raw.ends_with('-');
+        let fits = (1..=MAX_ID_CHARS).contains(&raw.len());
+        if fits && !dashed && raw.chars().all(|c| plain(c) || c == '-') {
+            Ok(Self(raw.to_string()))
+        } else {
+            Err(format!(
+                "pair id '{raw}' must be 1 to {MAX_ID_CHARS} lowercase letters, digits and dashes, \
+                 with no dash at either end"
+            ))
+        }
+    }
+
+    pub fn generate(seed: u64) -> Self {
+        let pick = |words: &[&'static str], seed: u64| words[(seed % words.len() as u64) as usize];
+        Self(format!(
+            "{}-{}",
+            pick(&MOODS, seed),
+            pick(&ANIMALS, seed / MOODS.len() as u64)
+        ))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for PairId {
+    type Error = String;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        Self::parse(&raw)
+    }
+}
+
+impl From<PairId> for String {
+    fn from(id: PairId) -> Self {
+        id.0
+    }
+}
+
+impl fmt::Display for PairId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairRole {
+    Prompt,
+    Output,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairSeat {
+    pub id: PairId,
+    pub role: PairRole,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairFacts {
+    pub id: PairId,
+    pub outputs: usize,
+}
+
+pub fn refusal<'a>(
+    mut taken: impl Iterator<Item = &'a PairSeat>,
+    wanted: &PairSeat,
+) -> Option<String> {
+    let clashes = wanted.role == PairRole::Prompt && taken.any(|seat| seat == wanted);
+    clashes.then(|| {
+        format!(
+            "pair {} is already in use by another prompt pane. Pass --pair <id> to choose another.",
+            wanted.id
+        )
+    })
+}
+
+pub fn facts<'a>(others: impl Iterator<Item = &'a PairSeat>, own: &PairSeat) -> Option<PairFacts> {
+    let output = PairSeat {
+        id: own.id.clone(),
+        role: PairRole::Output,
+    };
+    (own.role == PairRole::Prompt).then(|| PairFacts {
+        id: own.id.clone(),
+        outputs: others.filter(|seat| **seat == output).count(),
+    })
+}
+
+pub fn status_segment(id: &PairId, facts: Option<&PairFacts>) -> String {
+    match facts.filter(|facts| facts.id == *id).map(|f| f.outputs) {
+        Some(0) => format!("pair {id} · {NO_OUTPUT_PANE}"),
+        Some(_) | None => format!("pair {id}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn id(raw: &str) -> PairId {
+        PairId::parse(raw).unwrap()
+    }
+
+    fn seat(raw: &str, role: PairRole) -> PairSeat {
+        PairSeat { id: id(raw), role }
+    }
+
+    #[test]
+    fn a_generated_id_is_two_readable_words_and_parses() {
+        assert_eq!(PairId::generate(0).as_str(), "amber-badger");
+        assert_eq!(PairId::generate(3 + 32 * 19).as_str(), "calm-otter");
+        let ids: BTreeSet<PairId> = (0..1024).map(PairId::generate).collect();
+        assert_eq!(ids.len(), 1024);
+        for generated in ids {
+            assert_eq!(PairId::parse(generated.as_str()), Ok(generated.clone()));
+            assert_eq!(generated.as_str().split('-').count(), 2);
+        }
+        assert_eq!(PairId::generate(u64::MAX), PairId::generate(1023));
+    }
+
+    #[test]
+    fn an_id_is_lowercase_letters_digits_and_inner_dashes() {
+        for good in ["a", "calm-otter", "desk-2", &"a".repeat(32)] {
+            assert_eq!(PairId::parse(good).map(String::from), Ok(good.to_string()));
+        }
+        for bad in ["", "-a", "a-", "Calm", "a b", "a\u{1b}[2J", &"a".repeat(33)] {
+            let error = PairId::parse(bad).unwrap_err();
+            assert!(error.contains("lowercase letters, digits and dashes"));
+        }
+    }
+
+    #[test]
+    fn an_id_off_the_wire_is_parsed() {
+        assert_eq!(serde_json::to_string(&id("desk-2")).unwrap(), "\"desk-2\"");
+        assert_eq!(
+            serde_json::from_str::<PairId>("\"desk-2\"").unwrap(),
+            id("desk-2")
+        );
+        assert!(serde_json::from_str::<PairId>("\"Desk 2\"").is_err());
+    }
+
+    #[test]
+    fn only_a_second_prompt_pane_on_one_id_is_refused() {
+        let taken = [
+            seat("calm-otter", PairRole::Prompt),
+            seat("calm-otter", PairRole::Output),
+            seat("shy-wren", PairRole::Output),
+        ];
+        let refused = refusal(taken.iter(), &seat("calm-otter", PairRole::Prompt)).unwrap();
+        assert!(refused.starts_with("pair calm-otter is already in use"));
+        for free in [
+            seat("calm-otter", PairRole::Output),
+            seat("shy-wren", PairRole::Prompt),
+            seat("keen-lynx", PairRole::Prompt),
+        ] {
+            assert_eq!(refusal(taken.iter(), &free), None, "{free:?}");
+        }
+    }
+
+    #[test]
+    fn a_prompt_pane_counts_the_output_panes_on_its_id() {
+        let others = [
+            seat("calm-otter", PairRole::Output),
+            seat("calm-otter", PairRole::Output),
+            seat("shy-wren", PairRole::Output),
+            seat("shy-wren", PairRole::Prompt),
+        ];
+        let count = |own: PairSeat| facts(others.iter(), &own).map(|facts| facts.outputs);
+        assert_eq!(count(seat("calm-otter", PairRole::Prompt)), Some(2));
+        assert_eq!(count(seat("keen-lynx", PairRole::Prompt)), Some(0));
+        assert_eq!(count(seat("calm-otter", PairRole::Output)), None);
+    }
+
+    #[test]
+    fn the_status_segment_warns_only_when_it_knows_nobody_follows() {
+        let own = id("calm-otter");
+        let with = |outputs| PairFacts {
+            id: own.clone(),
+            outputs,
+        };
+        assert_eq!(
+            status_segment(&own, Some(&with(0))),
+            "pair calm-otter · no output pane"
+        );
+        assert_eq!(status_segment(&own, Some(&with(1))), "pair calm-otter");
+        assert_eq!(status_segment(&own, None), "pair calm-otter");
+        let stale = PairFacts {
+            id: id("shy-wren"),
+            outputs: 0,
+        };
+        assert_eq!(status_segment(&own, Some(&stale)), "pair calm-otter");
+    }
+}
