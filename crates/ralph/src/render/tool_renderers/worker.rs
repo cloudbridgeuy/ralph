@@ -1,5 +1,6 @@
 use super::context::{ansi, RenderContext};
 use ralph_core::stream::blocks::{CloseMode, WorkerCall, WorkerOp, WorkerReply};
+use ralph_core::worker::TargetRequest;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 fn fit(text: &str, width: usize) -> String {
@@ -98,9 +99,12 @@ pub(crate) fn render_worker_call(ctx: &RenderContext, call: &WorkerCall) -> Stri
             phase,
             task,
             ticket,
-            repo,
-            lane,
+            target,
         } => {
+            let (repo, lane) = match target {
+                TargetRequest::Auto { repo } => (repo, None),
+                TargetRequest::Lane { repo, lane } => (repo, Some(lane)),
+            };
             let mut head = format!("Spawn worker {id} · {}", harness.as_str());
             if let Some(phase) = phase {
                 head.push_str(&format!(" · {}", phase.as_str()));

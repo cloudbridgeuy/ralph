@@ -11,7 +11,8 @@ pub struct WorktreeEntry {
     pub bare: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TargetRequest<T> {
     Auto { repo: Option<T> },
     Lane { repo: Option<T>, lane: T },

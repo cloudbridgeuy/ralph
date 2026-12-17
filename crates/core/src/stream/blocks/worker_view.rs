@@ -1,5 +1,5 @@
 use crate::stream::{ModelName, ToolInvocation, ToolName, ToolResult};
-use crate::worker::{self, Command, HarnessId, WorkPhase, WorkerId};
+use crate::worker::{self, Command, HarnessId, TargetRequest, WorkPhase, WorkerId};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 
@@ -121,8 +121,7 @@ pub enum WorkerCall {
         phase: Option<WorkPhase>,
         task: Preview,
         ticket: Option<TicketKey>,
-        repo: Option<Preview>,
-        lane: Option<Preview>,
+        target: TargetRequest<Preview>,
     },
     Close {
         #[serde(deserialize_with = "bounded_id")]
@@ -166,7 +165,15 @@ fn project(command: Command) -> Option<WorkerCall> {
             ticket,
             target,
         } => {
-            let (repo, lane) = target.into_paths();
+            let target = match target {
+                TargetRequest::Auto { repo } => TargetRequest::Auto {
+                    repo: repo.map(preview).transpose().ok()?,
+                },
+                TargetRequest::Lane { repo, lane } => TargetRequest::Lane {
+                    repo: repo.map(preview).transpose().ok()?,
+                    lane: preview(lane).ok()?,
+                },
+            };
             Some(WorkerCall::Spawn {
                 id: parse_id(&raw)?,
                 harness,
@@ -174,8 +181,7 @@ fn project(command: Command) -> Option<WorkerCall> {
                 phase,
                 task: preview(task).ok()?,
                 ticket: ticket.map(TicketKey::try_from).transpose().ok()?,
-                repo: repo.map(preview).transpose().ok()?,
-                lane: lane.map(preview).transpose().ok()?,
+                target,
             })
         }
         Command::Close { id: raw, abandon } => Some(WorkerCall::Close {

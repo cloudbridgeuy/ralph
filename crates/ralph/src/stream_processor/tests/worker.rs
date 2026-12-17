@@ -44,7 +44,7 @@ fn worker_calls_show_task_and_abandon() {
     assert_eq!(value["invocation_type"], "worker");
     assert_eq!(
         value["call"],
-        json!({"action":"spawn","id":"w1","harness":"codex","model":"m1","phase":"build","task":"Fix the build","ticket":"GUZ-2088","repo":"ralph","lane":"w1"})
+        json!({"action":"spawn","id":"w1","harness":"codex","model":"m1","phase":"build","task":"Fix the build","ticket":"GUZ-2088","target":{"mode":"lane","repo":"ralph","lane":"w1"}})
     );
     assert_eq!(
         serde_json::to_value(&close).unwrap()["call"],
@@ -54,7 +54,7 @@ fn worker_calls_show_task_and_abandon() {
 
 #[test]
 fn worker_call_json_rejects_invalid_fields() {
-    let spawn = json!({"type":"tool_invocation","tool_name":"mcp__ralph-chat__spawn_worker","invocation_type":"worker","call":{"action":"spawn","id":"w1","harness":"claude","model":null,"phase":null,"task":"Fix build","ticket":null,"repo":null,"lane":null}});
+    let spawn = json!({"type":"tool_invocation","tool_name":"mcp__ralph-chat__spawn_worker","invocation_type":"worker","call":{"action":"spawn","id":"w1","harness":"claude","model":null,"phase":null,"task":"Fix build","ticket":null,"target":{"mode":"auto","repo":null}}});
     let close = json!({"type":"tool_invocation","tool_name":"mcp__ralph-chat__close_worker","invocation_type":"worker","call":{"action":"close","id":"w1","mode":"normal"}});
     for value in [&spawn, &close] {
         let block: OutputBlock = serde_json::from_value(value.clone()).unwrap();
@@ -70,6 +70,9 @@ fn worker_call_json_rejects_invalid_fields() {
         ("task", json!("")),
         ("task", json!("a\nb")),
         ("task", json!("x".repeat(121))),
+        ("target", json!({"mode":"lane","repo":"x"})),
+        ("target", json!({"mode":"auto","lane":"x"})),
+        ("target", json!({"mode":"auto","repo":"x".repeat(121)})),
         ("action", json!("bad")),
         ("extra", json!(true)),
     ] {
@@ -347,5 +350,30 @@ fn worker_output_fits_tiny_widths() {
                 .all(|line| display_width(line) <= width),
             "{shown:?}"
         );
+    }
+}
+
+#[test]
+fn a_remote_preview_keeps_the_requested_target() {
+    for (args, expected) in [
+        (json!({}), json!({"mode":"auto","repo":null})),
+        (json!({"repo":"r"}), json!({"mode":"auto","repo":"r"})),
+        (
+            json!({"lane":"feat"}),
+            json!({"mode":"lane","repo":null,"lane":"feat"}),
+        ),
+    ] {
+        let mut input = json!({"id":"w","task":"read"});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(args.as_object().unwrap().clone());
+        let block = invocation("mcp__ralph-chat__spawn_worker", input);
+        let mut json = serde_json::to_value(&block).unwrap();
+        assert_eq!(json["call"]["target"], expected);
+        let decoded: OutputBlock = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), json);
+        json["call"]["target"]["extra"] = true.into();
+        assert!(serde_json::from_value::<OutputBlock>(json).is_err());
     }
 }
