@@ -86,6 +86,17 @@ Options:
 
 `ralph chat --connect <SOCK> --output --follow <ID>` opens an output pane: it shows the messages sent from the prompt pane with pair ID `<ID>`, the replies, the tool calls and the turn results, and the inbox, alert and worker-block notices. When the prompt pane goes to another thread, the output pane goes there too and prints `pair <ID> switched to thread <name>` or `pair <ID> switched to main`. Several output panes can follow one ID. An output pane never reads chat input: Ctrl-C or Ctrl-D only detaches it, and the turn goes on. If no prompt pane has the ID yet, the output pane prints ``waiting for prompt `<ID>` `` and attaches when one claims it. When the prompt pane closes or crashes, the output pane stays, prints ``prompt `<ID>` left``, and attaches again when a prompt pane with the same `--pair <ID>` returns. When serve shuts down, it prints `ralph serve is shutting down` and exits. After a short network drop it reconnects and goes on from where it stopped. Without `--follow`, `--output` follows the only connected prompt pane; with none or several, it stops with an error that lists the IDs.
 
+### Split pane flags
+
+| Flag | Needs | Does |
+|------|-------|------|
+| `--prompt` | `--connect` | Prompt pane: status line and prompt only |
+| `--pair <ID>` | `--prompt` | Pair ID to claim (1 to 32 lowercase letters, digits and dashes; default two generated words) |
+| `--output` | `--connect`, not `--prompt` | Output pane: shows what the prompt pane does, never reads chat input |
+| `--follow <ID>` | `--output` | Pair ID of the prompt pane to follow (default: the only connected prompt pane) |
+
+Recipes for Rex and tmux: [ralph serve guide: split panes](guide/ralph-serve.md#split-panes).
+
 ---
 
 ## ralph themes
