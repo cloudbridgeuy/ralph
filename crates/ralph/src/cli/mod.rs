@@ -594,6 +594,26 @@ an output pane follows. One pair ID takes one prompt pane."
 
     #[arg(
         long,
+        requires_all = ["connect", "follow"],
+        conflicts_with = "prompt",
+        help = "With --connect and --follow: show what a prompt pane does, and never read chat input",
+        long_help = "With --connect and --follow: an output pane. It shows the sent messages, the \
+replies, the turn results and the notices of the prompt pane that holds the pair ID, and it moves \
+with that pane to another thread. It never reads chat input: Ctrl-C or Ctrl-D only detaches it."
+    )]
+    pub output: bool,
+
+    #[arg(
+        long,
+        value_name = "ID",
+        requires = "output",
+        value_parser = PairId::parse,
+        help = "With --output: the pair ID of the prompt pane to follow"
+    )]
+    pub follow: Option<PairId>,
+
+    #[arg(
+        long,
         value_name = "NAME",
         help = "Session name for the status bar and terminal title; a label only, it does not separate stores"
     )]

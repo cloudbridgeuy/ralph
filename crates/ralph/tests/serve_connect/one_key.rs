@@ -3,7 +3,7 @@ use super::*;
 const ANSWER: &str = "/answer w1 r1 allow_once";
 
 impl Fixture {
-    fn block(&self, worker: &str, request: &str) {
+    pub(super) fn block(&self, worker: &str, request: &str) {
         let options =
             ["allow_once", "deny"].map(|id| json!({"optionId": id, "name": id, "kind": id}));
         let content = json!({

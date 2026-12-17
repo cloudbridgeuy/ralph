@@ -953,6 +953,8 @@ mod hold;
 mod kept_questions;
 #[path = "serve_connect/one_key.rs"]
 mod one_key;
+#[path = "serve_connect/output_pane.rs"]
+mod output_pane;
 #[path = "serve_connect/partial.rs"]
 mod partial;
 #[path = "serve_connect/prompt_pane.rs"]

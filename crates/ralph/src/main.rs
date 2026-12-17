@@ -78,6 +78,8 @@ fn main() -> ExitCode {
         connect: None,
         prompt: false,
         pair: None,
+        output: false,
+        follow: None,
         model: None,
         recent_history_tokens: None,
         wrap_width: None,

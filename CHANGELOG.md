@@ -19,6 +19,7 @@
 ### Features
 
 - `ralph chat --connect <SOCK> --prompt` opens a prompt pane: only the status line and the prompt, no transcript. The status line shows a pair ID (`--pair <ID>`, or two generated words) and `no output pane` while nothing follows it. During a turn the prompt stays open, the status line says `turn running`, and a sent line goes after the turn. The serve protocol is now v16: restart `ralph serve` after the upgrade. (GUZ-2147)
+- `ralph chat --connect <SOCK> --output --follow <ID>` opens an output pane: it shows the sent messages, replies, turn results and notices of the prompt pane with that pair ID, and goes with it to another thread. Several output panes can follow one ID. Ctrl-C or Ctrl-D only detaches the pane. The prompt pane must be open first. The serve protocol is now v17: restart `ralph serve` after the upgrade. (GUZ-2148)
 - `[schedule] harness` and `model` choose where scheduled workers run; unset is claude, as before. opencode is not supported yet and is refused before the worker starts. The "did not start" alert now says that the schedule was removed. (GUZ-1895)
 - `[schedule] harness = "cursor"` now runs. A scheduled cursor worker runs shell commands except `git push`, `gh pr`, `gh api` and the `mcptools` CLI, and cannot call mcptools `execute` or `call_tool`; before, every shell command was denied. (GUZ-1896)
 
