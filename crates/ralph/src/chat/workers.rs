@@ -19,8 +19,9 @@ use ralph_core::worker_costs::views::{costs_by_view, Inputs};
 use ralph_core::worker_costs::window::window_start;
 use ralph_core::workers_view::{
     count_untracked, detail_view, group_reports, lines_text, not_live, parse_head, parse_numstat,
-    workers_text, workers_view, Diff, Lookup, Remote, ReportLine, RowState, Span, Tone, View,
-    WorkerDetail, WorkerRow, TONE_ACTIVE, TONE_BLOCKED, TONE_DONE, TONE_END, TONE_WAITING,
+    workers_text, workers_view, Diff, GitRow, Lookup, Remote, ReportLine, RowPlacement, RowState,
+    Span, Tone, View, WorkerDetail, WorkerRow, TONE_ACTIVE, TONE_BLOCKED, TONE_DONE, TONE_END,
+    TONE_WAITING,
 };
 use ralph_server::chat::memory::{load_usage, read_optional, Store};
 use ralph_server::chat::monitor::Monitor;
@@ -104,12 +105,16 @@ fn bare_row(
         pending: Vec::new(),
         report,
         status: None,
-        head: Lookup::Missing,
-        diff: Lookup::Missing,
-        behind: Lookup::Missing,
-        base: None,
+        placement: RowPlacement::Git(Box::new(GitRow {
+            branch: branch_name(id),
+            worktree: None,
+            head: Lookup::Missing,
+            diff: Lookup::Missing,
+            behind: Lookup::Missing,
+            base: None,
+            pr: Remote::None,
+        })),
         ticket: None,
-        pr: Remote::None,
     }
 }
 
@@ -151,7 +156,7 @@ fn listed_row(
     match entry.worker() {
         Some(worker) => {
             let ticket = spawn_ticket(&monitor.store_dir, entry.id());
-            row(monitor, worker, facts, remote, ticket.as_ref()).0
+            row(monitor, worker, facts, remote, ticket.as_ref())
         }
         None => unparsed_row(entry, &monitor.status().workers, &facts.reports),
     }
@@ -163,7 +168,7 @@ fn row(
     facts: &Facts,
     remote: &RemoteStatus,
     ticket: Option<&Ticket>,
-) -> (WorkerRow, Option<String>) {
+) -> WorkerRow {
     let state = shown_state(worker, &monitor.status().workers);
     let report = report_of(&facts.reports, worker.id.as_str());
     let tree = facts
@@ -193,18 +198,19 @@ fn row(
     };
     let worktree = tree.map(|tree| tree.display().to_string());
     let cells = remote.cells(&facts.workers, worker.id.as_str(), ticket);
-    (
-        WorkerRow {
+    WorkerRow {
+        placement: RowPlacement::Git(Box::new(GitRow {
+            branch: branch_name(worker.id.as_str()),
+            worktree,
             head,
             diff,
             behind,
             base,
-            ticket: cells.ticket,
             pr: cells.pr,
-            ..cheap_row(&monitor.store_dir, worker, state, report)
-        },
-        worktree,
-    )
+        })),
+        ticket: cells.ticket,
+        ..cheap_row(&monitor.store_dir, worker, state, report)
+    }
 }
 
 pub(super) fn tool_report(
@@ -440,12 +446,10 @@ pub(super) fn run(ctx: &Shared, id: Option<&str>, out: &mut dyn Write) -> io::Re
     };
     let history = status_history(&monitor.store_dir, id);
     let ticket = spawn_ticket(&monitor.store_dir, id);
-    let (mut row, worktree) = row(monitor, worker, &facts, remote, ticket.as_ref());
+    let mut row = row(monitor, worker, &facts, remote, ticket.as_ref());
     row.status = history.last().cloned();
     let detail = WorkerDetail {
         row,
-        branch: branch_name(id),
-        worktree,
         markers: markers(&monitor.store_dir, id),
         heartbeat: heartbeat(&monitor.store_dir, id),
         ticket,
@@ -500,20 +504,24 @@ mod tests {
                 text: String::new(),
             }),
             status: None,
-            head: Lookup::Found(Head {
-                hash: "2f7f8c0".into(),
-                subject: subject.into(),
-            }),
-            diff: Lookup::Found(Diff {
-                added: 120,
-                deleted: 40,
-                files: 3,
-                untracked: 2,
-            }),
-            behind: Lookup::Found(2),
-            base: Some("main".into()),
+            placement: RowPlacement::Git(Box::new(GitRow {
+                branch: branch_name(id),
+                worktree: None,
+                head: Lookup::Found(Head {
+                    hash: "2f7f8c0".into(),
+                    subject: subject.into(),
+                }),
+                diff: Lookup::Found(Diff {
+                    added: 120,
+                    deleted: 40,
+                    files: 3,
+                    untracked: 2,
+                }),
+                behind: Lookup::Found(2),
+                base: Some("main".into()),
+                pr: Remote::None,
+            })),
             ticket: None,
-            pr: Remote::None,
         }
     }
 
@@ -581,7 +589,10 @@ mod tests {
             key: row.id.clone(),
             state: Remote::Found("In Progress".into()),
         });
-        row.pr = Remote::Found(Pr {
+        let RowPlacement::Git(git) = &mut row.placement else {
+            panic!("expected Git row")
+        };
+        git.pr = Remote::Found(Pr {
             number: 12,
             state: PrState::Open,
             draft: true,
@@ -622,8 +633,11 @@ mod tests {
     fn missing_and_failed_cells_draw_literally() {
         let mut gaps = row("GUZ-3", "z");
         gaps.report = Lookup::Missing;
-        gaps.behind = Lookup::Missing;
-        gaps.diff = Lookup::Failed;
+        let RowPlacement::Git(git) = &mut gaps.placement else {
+            panic!("expected Git row")
+        };
+        git.behind = Lookup::Missing;
+        git.diff = Lookup::Failed;
         let (view, text) = rendered(&[gaps], 160);
         assert!(is_table(&view), "{text}");
         let drawn = text.lines().find(|l| l.contains("GUZ-3")).unwrap();

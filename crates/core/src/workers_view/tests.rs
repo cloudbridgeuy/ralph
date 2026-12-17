@@ -32,6 +32,13 @@ pub(super) fn line(status: &str, at: &str, text: &str) -> ReportLine {
     }
 }
 
+pub(super) fn git_mut(row: &mut WorkerRow) -> &mut GitRow {
+    let RowPlacement::Git(git) = &mut row.placement else {
+        panic!("expected Git row")
+    };
+    git
+}
+
 pub(super) fn row(id: &str) -> WorkerRow {
     WorkerRow {
         id: id.into(),
@@ -40,20 +47,25 @@ pub(super) fn row(id: &str) -> WorkerRow {
         pending: Vec::new(),
         report: Lookup::Found(line("done", "2026-01-01T00:48:00Z", "")),
         status: None,
-        head: Lookup::Found(Head {
-            hash: "2f7f8c0".into(),
-            subject: "fix(chat): exact /help, width-wrapped help and stricter help tests".into(),
-        }),
-        diff: Lookup::Found(Diff {
-            added: 120,
-            deleted: 40,
-            files: 3,
-            untracked: 2,
-        }),
-        behind: Lookup::Found(2),
-        base: Some("main".into()),
+        placement: RowPlacement::Git(Box::new(GitRow {
+            branch: crate::worker::branch_name(id),
+            worktree: None,
+            head: Lookup::Found(Head {
+                hash: "2f7f8c0".into(),
+                subject: "fix(chat): exact /help, width-wrapped help and stricter help tests"
+                    .into(),
+            }),
+            diff: Lookup::Found(Diff {
+                added: 120,
+                deleted: 40,
+                files: 3,
+                untracked: 2,
+            }),
+            behind: Lookup::Found(2),
+            base: Some("main".into()),
+            pr: Remote::None,
+        })),
         ticket: None,
-        pr: Remote::None,
     }
 }
 
@@ -259,9 +271,9 @@ fn missing_and_failed_values_show_dash_and_question_mark() {
     let mut gone = row("A");
     gone.state = None;
     gone.report = Lookup::Missing;
-    gone.head = Lookup::Missing;
-    gone.diff = Lookup::Failed;
-    gone.behind = Lookup::Failed;
+    git_mut(&mut gone).head = Lookup::Missing;
+    git_mut(&mut gone).diff = Lookup::Failed;
+    git_mut(&mut gone).behind = Lookup::Failed;
     let cells = table_cells(&gone, now(), 99);
     assert_eq!(cell(&cells, 2), "-");
     assert_eq!(cell(&cells, 3), "-");
@@ -274,19 +286,22 @@ fn missing_and_failed_values_show_dash_and_question_mark() {
 
 #[test]
 fn behind_text_names_the_remote_tracking_ref() {
-    assert_eq!(spans_text(&behind_text(&row("A"))), "2 behind origin/main");
+    assert_eq!(
+        spans_text(&behind_text(git_mut(&mut row("A")))),
+        "2 behind origin/main"
+    );
     let mut bare = row("A");
-    bare.base = None;
-    assert_eq!(spans_text(&behind_text(&bare)), "2 behind");
-    bare.behind = Lookup::Failed;
-    assert_eq!(spans_text(&behind_text(&bare)), "?");
+    git_mut(&mut bare).base = None;
+    assert_eq!(spans_text(&behind_text(git_mut(&mut bare))), "2 behind");
+    git_mut(&mut bare).behind = Lookup::Failed;
+    assert_eq!(spans_text(&behind_text(git_mut(&mut bare))), "?");
 }
 
 #[test]
 fn dash_cells_are_escaped_in_the_markdown() {
     let mut gone = row("A");
     gone.report = Lookup::Missing;
-    gone.behind = Lookup::Missing;
+    git_mut(&mut gone).behind = Lookup::Missing;
     let View::Table(markdown) = workers_view(&[gone], now(), 400) else {
         panic!("not a table");
     };
@@ -297,7 +312,7 @@ fn dash_cells_are_escaped_in_the_markdown() {
 #[test]
 fn untracked_count_is_omitted_at_zero() {
     let mut clean = row("A");
-    clean.diff = Lookup::Found(Diff {
+    git_mut(&mut clean).diff = Lookup::Found(Diff {
         added: 1,
         deleted: 0,
         files: 1,
@@ -310,7 +325,7 @@ fn untracked_count_is_omitted_at_zero() {
 #[test]
 fn pipes_in_a_subject_do_not_split_table_cells() {
     let mut piped = row("A");
-    piped.head = Lookup::Found(Head {
+    git_mut(&mut piped).head = Lookup::Found(Head {
         hash: "abc".into(),
         subject: "a | b".into(),
     });
@@ -418,7 +433,7 @@ fn with_remote(mut row: WorkerRow) -> WorkerRow {
         key: row.id.clone(),
         state: Remote::Found("In Progress".into()),
     });
-    row.pr = Remote::Found(Pr {
+    git_mut(&mut row).pr = Remote::Found(Pr {
         number: 12,
         state: PrState::Open,
         draft: false,
@@ -464,7 +479,7 @@ fn pending_and_failed_remote_cells_show_in_the_row() {
         key: "GUZ-1".into(),
         state: Remote::Pending,
     });
-    waiting.pr = Remote::Failed;
+    git_mut(&mut waiting).pr = Remote::Failed;
     let cells = table_cells(&waiting, now(), 99);
     assert_eq!(cell(&cells, 7), "…");
     assert_eq!(cell(&cells, 8), "?");
@@ -478,11 +493,10 @@ fn not_live_names_the_id() {
 #[test]
 fn behind_is_toned_only_above_zero() {
     let tone = |count| {
-        behind_text(&WorkerRow {
-            behind: Lookup::Found(count),
-            ..row("A")
-        })[0]
-            .tone
+        let mut r = row("A");
+        let git = git_mut(&mut r);
+        git.behind = Lookup::Found(count);
+        behind_text(git)[0].tone
     };
     assert_eq!(tone(0), Tone::Dim);
     assert_eq!(tone(3), Tone::Behind);
@@ -617,11 +631,10 @@ fn workers_text_without_workers_says_so() {
 }
 
 fn tone_row(id: &str, state: RowState, behind: usize) -> WorkerRow {
-    WorkerRow {
-        state: Some(state),
-        behind: Lookup::Found(behind),
-        ..row(id)
-    }
+    let mut r = row(id);
+    r.state = Some(state);
+    git_mut(&mut r).behind = Lookup::Found(behind);
+    r
 }
 
 fn styled_table(rows: &[WorkerRow]) -> String {
@@ -697,7 +710,7 @@ fn styled_state_cells_mark_their_tones() {
 #[test]
 fn tone_markers_in_a_subject_are_stripped_from_the_table() {
     let mut worker = row("GUZ-1");
-    worker.head = Lookup::Found(Head {
+    git_mut(&mut worker).head = Lookup::Found(Head {
         hash: "2f7f8c0".into(),
         subject: format!("fix {TONE_DONE}evil{TONE_END} {TONE_BLOCKED}x"),
     });
@@ -715,4 +728,23 @@ fn unstyled_tables_have_no_tone_markers() {
         !markdown.chars().any(|ch| TONE_MARKERS.contains(&ch)),
         "{markdown}"
     );
+}
+
+#[test]
+fn a_shared_row_cannot_inherit_refs_or_a_pr() {
+    let mut worker = with_remote(row("GUZ-846"));
+    for (placement, label) in [
+        (RowPlacement::InPlace, "in-place"),
+        (RowPlacement::Unknown, "unknown"),
+    ] {
+        worker.placement = placement;
+        let text = workers_text(std::slice::from_ref(&worker), now());
+        assert!(text.contains(label) && !text.contains("worker/"));
+        let table = table_of(workers_view(std::slice::from_ref(&worker), now(), 200));
+        assert!(table.contains(label) && !table.contains("2f7f8c0"));
+        let lines = row_lines(&worker, now());
+        assert!(lines
+            .iter()
+            .all(|(field, _)| !matches!(*field, "pr" | "head" | "diff")));
+    }
 }
