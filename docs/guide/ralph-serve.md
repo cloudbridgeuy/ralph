@@ -118,13 +118,13 @@ A pair ID joins one prompt pane to its output panes. It is 1 to 32 lowercase let
 - One pair ID takes one prompt pane. A second prompt pane on an ID in use is refused.
 - Several output panes can follow one ID. Each gets the same output.
 - Without `--follow`, `--output` follows the only connected prompt pane. With none or several, it stops with an error that lists the IDs.
-- When the prompt pane goes to another thread, the output pane goes with it and prints `pair <ID> switched to thread <name>` or `pair <ID> switched to main`.
+- When the prompt pane goes to another thread, the output pane goes with it and prints a rule that names where it is now and where it came from, for example `―― auth ← main ――― <ID> ――`.
 
 Use `--pair` in scripts and recipes, so that the output pane knows the ID before the prompt pane starts.
 
 ### Lifecycle
 
-- **Start in either order.** An output pane that starts first prints ``waiting for prompt `<ID>` `` and attaches when a prompt pane claims the ID. It then prints `following pair <ID> on main` (or `on thread <name>`).
+- **Start in either order.** An output pane that starts first prints ``waiting for prompt `<ID>` `` and attaches when a prompt pane claims the ID. It then prints a rule such as `―― main ――― following <ID> ――`.
 - **Prompt pane leaves.** When the prompt pane closes or crashes, the output pane stays and prints ``prompt `<ID>` left``. It attaches again when a prompt pane with the same `--pair <ID>` returns.
 - **Network drop.** A prompt pane that reconnects gets its own pair ID back. An output pane that reconnects goes on from where it stopped. An output pane that opens or reconnects while a question waits shows that question once.
 - **Detach.** Ctrl-D in the prompt pane detaches it, as for any `--connect` client. Ctrl-C or Ctrl-D in the output pane detaches it; the turn goes on.

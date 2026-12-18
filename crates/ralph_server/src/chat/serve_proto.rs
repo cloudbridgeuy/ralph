@@ -2,7 +2,7 @@ use crate::chat::send_it::Screen;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_mute::Mute;
-use ralph_core::chat_pair::{PairId, PairSeat};
+use ralph_core::chat_pair::{PairId, PairSeat, ThreadFacts};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_recap::RecapData;
 use ralph_core::chat_rerender::Reprint;
@@ -520,6 +520,8 @@ pub enum ServerMsg {
     },
     Following {
         thread: Option<ThreadLabel>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facts: Option<ThreadFacts>,
     },
     Shown {
         outputs: usize,

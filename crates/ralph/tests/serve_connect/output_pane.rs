@@ -18,7 +18,7 @@ impl Fixture {
 
     pub(super) fn output_pane(&self, pair: &str) -> (Reaped, Pty) {
         let (child, pty) = self.spawn_output_pane(pair);
-        self.shows(&pty, &format!("following pair {pair} on main"));
+        self.shows(&pty, &format!("following {pair} ――"));
         (child, pty)
     }
 
@@ -96,12 +96,12 @@ fn an_output_pane_follows_the_prompt_pane_to_another_thread_and_says_so() {
     fixture.press(&prompt, "/thread open side-zq --new\r");
     fixture.shows(&prompt, "thread side-zq is open");
     fixture.press(&prompt, "/thread switch side-zq\r");
-    fixture.shows(&output, "pair move-zq switched to thread side-zq");
+    fixture.shows(&output, "―― side-zq ← main ―");
     fixture.press(&prompt, "in-thread-zq\r");
     fixture.shows(&output, "you: in-thread-zq");
     fixture.shows(&output, REPLY);
     fixture.press(&prompt, "/thread main\r");
-    fixture.shows(&output, "pair move-zq switched to main");
+    fixture.shows(&output, "―― main ← side-zq ―");
     fixture.pane_sends(&prompt, "back-on-main-zq");
     fixture.shows(&output, "you: back-on-main-zq");
     fixture.wait_for("the reply on main in the output pane", |f| {
