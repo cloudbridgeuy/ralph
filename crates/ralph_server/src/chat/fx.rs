@@ -10,6 +10,7 @@ use agent_client_protocol::schema::v1::McpServerStdio;
 use ralph_core::chat::{OpeningMemory, MCPTOOLS_SERVER};
 use ralph_core::chat_backend::{Caps, FX_CHAT};
 use ralph_core::chat_memory::ViewSplit;
+use ralph_core::chat_skills::{append_fx_skills, ChatSkill};
 use ralph_core::chat_tools::{chat_tool_policy, ToolPolicy};
 use ralph_core::claude_md::append_claude_md;
 use ralph_core::worker::PermissionMode;
@@ -51,6 +52,7 @@ pub struct FxSlot {
     pub permissions: PermissionMode,
     pub mcp: FxChatMcp,
     pub claude_md: String,
+    pub skills: Vec<ChatSkill>,
 }
 
 impl ChatBackend for FxSlot {
@@ -67,8 +69,11 @@ impl ChatBackend for FxSlot {
         launch: &ChatLaunch,
         io: &TurnIo,
     ) -> Result<Box<dyn ChatSession>, SubprocessError> {
-        let system = SystemPrompt::try_from(append_claude_md(launch.system, &self.claude_md))
-            .map_err(|message| SubprocessError::SpawnFailed(io::Error::other(message)))?;
+        let system = SystemPrompt::try_from(append_fx_skills(
+            &append_claude_md(launch.system, &self.claude_md),
+            &self.skills,
+        ))
+        .map_err(|message| SubprocessError::SpawnFailed(io::Error::other(message)))?;
         let live = AcpLive::open(LiveLaunch::Fx {
             cwd: &self.cwd,
             selection: &self.selection,
@@ -158,6 +163,7 @@ mod tests {
             permissions: PermissionMode::Ask,
             mcp: FxChatMcp::from_claude_config(b"{}").unwrap(),
             claude_md: String::new(),
+            skills: Vec::new(),
         };
         let io = TurnIo {
             sink: Arc::new(Quiet),
@@ -171,5 +177,36 @@ mod tests {
         };
         assert_eq!(slot.capabilities(), FX_CHAT);
         assert!(slot.spawn(&launch, &io).is_err());
+    }
+
+    #[test]
+    fn fx_slot_rejects_oversized_skills_system_prompt_before_spawning() {
+        let slot = FxSlot {
+            cwd: PathBuf::from("/tmp"),
+            selection: FxChat::default(),
+            permissions: PermissionMode::Ask,
+            mcp: FxChatMcp::from_claude_config(b"{}").unwrap(),
+            claude_md: String::new(),
+            skills: vec![ChatSkill {
+                name: "huge".to_string(),
+                dir: PathBuf::from("/skills/huge"),
+                skill_md: format!("---\ndescription: {}\n---\nBody\n", "x".repeat(65_536)),
+            }],
+        };
+        let io = TurnIo {
+            sink: Arc::new(Quiet),
+            gate: None,
+            show_tools: false,
+            terminated: || false,
+        };
+        let launch = ChatLaunch {
+            store_dir: Path::new("/tmp"),
+            system: "rules",
+        };
+        let err = match slot.spawn(&launch, &io) {
+            Ok(_) => panic!("expected oversized system prompt to fail"),
+            Err(err) => err.to_string(),
+        };
+        assert!(err.contains("65,536 bytes"), "{err}");
     }
 }

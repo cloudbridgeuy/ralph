@@ -22,7 +22,7 @@ use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::{EmptySubmit, Route};
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
-use ralph_core::chat_thread_cmd::{OpenOpts, ThreadOp};
+use ralph_core::chat_thread_cmd::{check_open_model, OpenOpts, ThreadOp};
 use ralph_core::program_status::Phase;
 use ralph_core::schedule::proposed;
 use ralph_core::serve_hold_seat::HoldSeat;
@@ -495,6 +495,9 @@ pub(super) fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) 
 }
 
 pub(super) fn open_thread(host: &Host, opts: &OpenOpts) -> Result<String, String> {
+    if let Some(model) = opts.model.as_deref() {
+        check_open_model(host.harness(), model)?;
+    }
     let (_, id) = prepare_open(&host.store_dir, opts)?;
     let main = config_root(&host.store_dir);
     let key = SessionKey::Thread(id.clone());

@@ -297,7 +297,12 @@ fn serve_switch_by_label_attaches_the_id() {
     let main = root.path().join("chat");
     let name = tref("auth fix");
     let id = crate::chat::thread::alloc::open_or_create(&main, &name, false).unwrap();
-    let attached = resolve_attach(&main, SwitchRequest::Thread(name)).unwrap();
+    let attached = resolve_attach(
+        &main,
+        ralph_core::chat_thread_model::ThreadHarness::Claude,
+        SwitchRequest::Thread(name),
+    )
+    .unwrap();
     assert_eq!(attached, SessionKey::Thread(id));
 }
 
@@ -474,8 +479,9 @@ fn switch_conflicting_auto_flags_match_open_error() {
 
 fn switch_line(store: &Path, line: &str) -> Result<SessionKey, String> {
     use ralph_core::chat_thread_cmd::{parse_thread_args, ThreadLine};
+    use ralph_core::chat_thread_model::ThreadHarness;
     match parse_thread_args(line) {
-        ThreadLine::Switch(Ok(request)) => resolve_attach(store, request),
+        ThreadLine::Switch(Ok(request)) => resolve_attach(store, ThreadHarness::Claude, request),
         ThreadLine::Switch(Err(error)) => Err(error),
         _ => Err("not a switch".into()),
     }

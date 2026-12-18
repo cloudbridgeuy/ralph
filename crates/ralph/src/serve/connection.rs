@@ -341,20 +341,22 @@ fn converse(
                     }
                 }
             }
-            Action::Attach(req) => match resolve_attach(&host.store_dir, req.clone())
-                .and_then(|key| attach(host, &key, &req).map(|()| key))
-            {
-                Ok(key) => {
-                    attached = key;
-                    if let Some(cid) = *client {
-                        host.clients.set_session(cid, attached.clone());
+            Action::Attach(req) => {
+                match resolve_attach(&host.store_dir, host.harness(), req.clone())
+                    .and_then(|key| attach(host, &key, &req).map(|()| key))
+                {
+                    Ok(key) => {
+                        attached = key;
+                        if let Some(cid) = *client {
+                            host.clients.set_session(cid, attached.clone());
+                        }
+                        ServerMsg::Done {
+                            message: format!("attached to {attached}"),
+                        }
                     }
-                    ServerMsg::Done {
-                        message: format!("attached to {attached}"),
-                    }
+                    Err(message) => ServerMsg::Error { message },
                 }
-                Err(message) => ServerMsg::Error { message },
-            },
+            }
         };
         let written = if matches!(reply, ServerMsg::Hello { .. }) && client.is_none() {
             greet_reply(host, writer, id, &reply).map(|joined| *client = Some(joined))
@@ -610,6 +612,7 @@ fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>, consent: Consent) -> Resu
     let env = ThreadEnv {
         store_dir: &host.store_dir,
         current: None,
+        harness: host.harness(),
         live: &|_| ThreadLive::Idle,
         mid_turn: false,
         width: 80,
@@ -814,10 +817,15 @@ fn resolve_thread(store: &Path, typed: &ThreadRef) -> Result<ThreadId, String> {
     find(&config_root(store), typed, Accepts::OPEN).map_err(|e| e.to_string())
 }
 
-fn resolve_attach(store: &Path, req: SwitchRequest) -> Result<SessionKey, String> {
+fn resolve_attach(
+    store: &Path,
+    harness: ralph_core::chat_thread_model::ThreadHarness,
+    req: SwitchRequest,
+) -> Result<SessionKey, String> {
     match req {
         SwitchRequest::Create(opts) => {
-            crate::chat::thread::open::create_for_switch(store, &opts).map(SessionKey::Thread)
+            crate::chat::thread::open::create_for_switch(store, &opts, harness)
+                .map(SessionKey::Thread)
         }
         SwitchRequest::Main => Ok(SessionKey::Main),
         SwitchRequest::Thread(typed) => find(&config_root(store), &typed, Accepts::OPEN)
