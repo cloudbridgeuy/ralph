@@ -11,8 +11,14 @@ pub struct Tailnet {
     pub names: TailnetNames,
 }
 
+fn tailscale_command(bin: &str, args: &[&str]) -> Command {
+    let mut command = Command::new(bin);
+    command.args(args).env("TAILSCALE_BE_CLI", "1");
+    command
+}
+
 fn run_tailscale(bin: &str, args: &[&str]) -> SpawnOutcome {
-    match Command::new(bin).args(args).output() {
+    match tailscale_command(bin, args).output() {
         Ok(output) => SpawnOutcome::Ran {
             success: output.status.success(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -63,5 +69,21 @@ fn status_names(bin: &str) -> TailnetNames {
             eprintln!("warning: tailscale status failed; using the IP only");
             TailnetNames::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn tailscale_child_alone_is_told_to_run_as_the_cli() {
+        let command = tailscale_command("tailscale", &["ip"]);
+        assert_eq!(
+            command.get_envs().collect::<Vec<_>>(),
+            [(OsStr::new("TAILSCALE_BE_CLI"), Some(OsStr::new("1")))]
+        );
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["ip"]);
     }
 }

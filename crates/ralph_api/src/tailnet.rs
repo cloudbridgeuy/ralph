@@ -6,6 +6,7 @@ use serde_json::Value;
 const PATH_CANDIDATE: &str = "tailscale";
 const APP_CANDIDATE: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 const DEFAULT_NOT_RUNNING: &str = "tailscale exited with a failure status";
+const QUOTED_OUTPUT_CHARS: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TailnetError {
@@ -13,8 +14,8 @@ pub enum TailnetError {
     NotFound,
     #[error("tailscale is not running: {0}")]
     NotRunning(String),
-    #[error("tailscale reported no IPv4 address")]
-    NoAddress,
+    #[error("tailscale reported no IPv4 address; it printed: {0}")]
+    NoAddress(String),
     #[error("tailscale reported {0}, which is not in the Tailscale range 100.64.0.0/10")]
     OutsideTailnetRange(Ipv4Addr),
 }
@@ -70,12 +71,24 @@ fn usable(ip: &Ipv4Addr) -> bool {
     !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast())
 }
 
+fn quoted(stdout: &str) -> String {
+    let words = stdout.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.is_empty() {
+        return "nothing".to_string();
+    }
+    words
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(QUOTED_OUTPUT_CHARS)
+        .collect()
+}
+
 pub fn parse_ip_output(stdout: &str) -> Result<Ipv4Addr, TailnetError> {
     let ip = stdout
         .lines()
         .filter_map(|line| line.trim().parse::<Ipv4Addr>().ok())
         .find(usable)
-        .ok_or(TailnetError::NoAddress)?;
+        .ok_or_else(|| TailnetError::NoAddress(quoted(stdout)))?;
     if in_tailnet_range(ip) {
         Ok(ip)
     } else {
@@ -146,17 +159,28 @@ mod tests {
     fn ip_v6_only_is_no_address() {
         assert!(matches!(
             parse_ip_output("fd7a:115c:a1e0::1\n"),
-            Err(TailnetError::NoAddress)
+            Err(TailnetError::NoAddress(_))
         ));
     }
 
     #[test]
     fn ip_empty_is_no_address() {
-        assert!(matches!(parse_ip_output(""), Err(TailnetError::NoAddress)));
+        assert!(matches!(
+            parse_ip_output(""),
+            Err(TailnetError::NoAddress(_))
+        ));
         assert!(matches!(
             parse_ip_output("\n  \n"),
-            Err(TailnetError::NoAddress)
+            Err(TailnetError::NoAddress(_))
         ));
+    }
+
+    #[test]
+    fn exit_zero_without_an_address_quotes_what_tailscale_printed() {
+        let printed = "The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.";
+        let stdout = pick_outcome(&[ran(true, &format!("{printed}\n"), "")]).unwrap();
+        let message = parse_ip_output(&stdout).unwrap_err().to_string();
+        assert!(message.contains(printed), "{message}");
     }
 
     #[test]
@@ -169,7 +193,7 @@ mod tests {
     fn ip_rejects_unusable_addresses() {
         for bad in ["127.0.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255"] {
             assert!(
-                matches!(parse_ip_output(bad), Err(TailnetError::NoAddress)),
+                matches!(parse_ip_output(bad), Err(TailnetError::NoAddress(_))),
                 "{bad}"
             );
         }
