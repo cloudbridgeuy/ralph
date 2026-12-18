@@ -108,12 +108,15 @@ pub fn render_agy_subagent(agent: &Subagent) -> String {
     )
 }
 
+fn is_model_invocation_disabled(frontmatter: &str) -> bool {
+    frontmatter_field(frontmatter, "disable-model-invocation")
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+}
+
 pub fn render_agy_skill(skill: &ChatSkill) -> Option<String> {
     let (frontmatter, body) = match split_frontmatter(&skill.skill_md) {
         Some((fm, body)) => {
-            if frontmatter_field(fm, "disable-model-invocation")
-                .is_some_and(|value| value.eq_ignore_ascii_case("true"))
-            {
+            if is_model_invocation_disabled(fm) {
                 return None;
             }
             let mut lines: Vec<String> = fm
@@ -159,6 +162,43 @@ pub fn agy_add_dirs(store_dir: &Path, addons_dir: &Path, skills: &[ChatSkill]) -
         }
     }
     dirs
+}
+
+fn render_fx_skill_entry(skill: &ChatSkill) -> Option<String> {
+    let description = match split_frontmatter(&skill.skill_md) {
+        Some((fm, _)) => {
+            if is_model_invocation_disabled(fm) {
+                return None;
+            }
+            frontmatter_field(fm, "description").filter(|value| !value.is_empty())
+        }
+        None => None,
+    };
+    let path = skill.dir.join("SKILL.md");
+    Some(match description {
+        Some(desc) => format!("- {}: {} ({})", skill.name, desc, path.display()),
+        None => format!("- {} ({})", skill.name, path.display()),
+    })
+}
+
+pub fn render_fx_skills(skills: &[ChatSkill]) -> String {
+    let entries: Vec<String> = skills.iter().filter_map(render_fx_skill_entry).collect();
+    if entries.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Configured skills (read SKILL.md in a skill directory when relevant):\n{}",
+        entries.join("\n")
+    )
+}
+
+pub fn append_fx_skills(system: &str, skills: &[ChatSkill]) -> String {
+    let catalog = render_fx_skills(skills);
+    if catalog.is_empty() {
+        system.to_string()
+    } else {
+        format!("{system}\n\n{catalog}")
+    }
 }
 
 pub fn expand_slash_command<'a>(message: &'a str, skills: &[ChatSkill]) -> Cow<'a, str> {
@@ -372,5 +412,39 @@ mod tests {
             agy_add_dirs(Path::new("/s"), Path::new("/s/chat-1/agy"), &skills),
             paths(&["/s/attachments", "/s/chat-1/agy", "/skills/one"])
         );
+    }
+
+    #[test]
+    fn render_fx_skills_exposes_enabled_skills_and_skips_disabled() {
+        let skills = vec![
+            ChatSkill {
+                name: "visible".to_string(),
+                dir: PathBuf::from("/skills/visible"),
+                skill_md: "---\nname: visible\ndescription: Visible demo\n---\nBody\n".to_string(),
+            },
+            ChatSkill {
+                name: "plain".to_string(),
+                dir: PathBuf::from("/skills/plain"),
+                skill_md: "No frontmatter".to_string(),
+            },
+            ChatSkill {
+                name: "manual".to_string(),
+                dir: PathBuf::from("/skills/manual"),
+                skill_md: "---\ndisable-model-invocation: true\ndescription: Hidden\n---\nManual\n"
+                    .to_string(),
+            },
+        ];
+        let rendered = render_fx_skills(&skills);
+        assert!(rendered.contains("- visible: Visible demo (/skills/visible/SKILL.md)"));
+        assert!(rendered.contains("- plain (/skills/plain/SKILL.md)"));
+        assert!(!rendered.contains("manual"));
+        assert!(!rendered.contains("Hidden"));
+        assert_eq!(append_fx_skills("sys", &[]), "sys");
+        assert_eq!(append_fx_skills("sys", &skills[2..]), "sys");
+        assert_eq!(
+            append_fx_skills("sys", &skills),
+            format!("sys\n\n{rendered}")
+        );
+        assert!(expand_slash_command("/manual", &skills).contains("Manual"));
     }
 }

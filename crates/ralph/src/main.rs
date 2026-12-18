@@ -71,6 +71,7 @@ fn main() -> ExitCode {
         output: false,
         follow: None,
         model: None,
+        effort: None,
         recent_history_tokens: None,
         wrap_width: None,
         skills: Vec::new(),

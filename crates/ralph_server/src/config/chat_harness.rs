@@ -95,6 +95,27 @@ impl FxChat {
     pub fn with_model(self, model: FxModel) -> Self {
         Self { model, ..self }
     }
+
+    pub fn with_effort(self, effort: FxEffort) -> Self {
+        Self { effort, ..self }
+    }
+}
+
+pub fn resolve_chat_effort(
+    chat: &ChatSection,
+    effort: Option<&FxEffort>,
+) -> Result<FxChat, String> {
+    let Some(effort) = effort else {
+        return Ok(chat.fx.clone());
+    };
+    if chat.harness != ChatHarness::Fx {
+        return Err(format!(
+            "--effort {} is only supported when chat.harness is fx; chat.harness is {}",
+            effort.as_str(),
+            chat.harness.as_str()
+        ));
+    }
+    Ok(chat.fx.clone().with_effort(effort.clone()))
 }
 
 fn model_error(name: &str, model: &str) -> Option<String> {
@@ -382,6 +403,50 @@ mod tests {
                 let text = format!("[chat.fx]\n{key} = {encoded}");
                 assert!(parse(&text).is_err(), "{key}: {value:?}");
             }
+        }
+    }
+
+    #[test]
+    fn fx_effort_precedence_cli_wins_over_config_wins_over_default() {
+        let default_cfg = parse("[chat]\nharness = 'fx'").unwrap();
+        assert_eq!(
+            resolve_chat_effort(&default_cfg.chat, None)
+                .unwrap()
+                .effort
+                .as_str(),
+            "low"
+        );
+        let configured = parse("[chat]\nharness = 'fx'\n[chat.fx]\neffort = 'medium'").unwrap();
+        assert_eq!(
+            resolve_chat_effort(&configured.chat, None)
+                .unwrap()
+                .effort
+                .as_str(),
+            "medium"
+        );
+        let high = FxEffort::parse("high").unwrap();
+        assert_eq!(
+            resolve_chat_effort(&configured.chat, Some(&high))
+                .unwrap()
+                .effort
+                .as_str(),
+            "high"
+        );
+        assert_eq!(
+            resolve_chat_effort(&default_cfg.chat, Some(&high))
+                .unwrap()
+                .effort
+                .as_str(),
+            "high"
+        );
+        for harness in ["claude", "agy"] {
+            let other = parse(&format!("[chat]\nharness = '{harness}'")).unwrap();
+            assert!(resolve_chat_effort(&other.chat, None).is_ok(), "{harness}");
+            let err = resolve_chat_effort(&other.chat, Some(&high)).unwrap_err();
+            assert!(
+                err.contains("--effort high") && err.contains(harness),
+                "{err}"
+            );
         }
     }
 

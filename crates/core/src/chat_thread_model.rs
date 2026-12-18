@@ -1,3 +1,4 @@
+use crate::chat_memory::FxModel;
 use crate::chat_thread::ThreadMeta;
 
 pub const THREAD_MODEL_ALIASES: [&str; 3] = ["sonnet", "opus", "haiku"];
@@ -17,8 +18,8 @@ pub fn build_model_args(model: Option<&str>) -> Vec<String> {
     })
 }
 
-pub fn parse_thread_model(model: &str) -> Result<String, String> {
-    validate_thread_model(model).map(|()| model.to_string())
+pub fn parse_thread_model(model: &str) -> Result<FxModel, String> {
+    FxModel::parse(model).map_err(|err| format!("'{model}' is not a thread model: {err}"))
 }
 
 fn prefixed_id(model: &str, prefix: &str) -> bool {
@@ -39,13 +40,7 @@ pub fn is_gemini_model(model: &str) -> bool {
 }
 
 pub fn validate_thread_model(model: &str) -> Result<(), String> {
-    if is_claude_model(model) || is_gemini_model(model) {
-        Ok(())
-    } else {
-        Err(format!(
-            "'{model}' is not a thread model. Use sonnet, opus, haiku, a claude-* or a gemini-* model id."
-        ))
-    }
+    parse_thread_model(model).map(|_| ())
 }
 
 #[cfg(test)]
@@ -98,7 +93,7 @@ mod tests {
     }
 
     #[test]
-    fn thread_models_are_aliases_claude_ids_or_gemini_ids() {
+    fn thread_models_accept_any_fx_model_token_while_family_checks_stay_strict() {
         for ok in [
             "sonnet",
             "opus",
@@ -108,29 +103,35 @@ mod tests {
             "gemini-4-neon-high",
             "gemini-4-neon",
             "gemini-3.8-flash-low",
+            "gpt-5",
+            "anthropic/claude-haiku-4.5",
+            "custom-alias",
         ] {
+            assert_eq!(parse_thread_model(ok).unwrap().as_str(), ok, "{ok}");
             assert_eq!(validate_thread_model(ok), Ok(()), "{ok}");
         }
         assert!(is_claude_model("opus"));
         assert!(is_claude_model("claude-opus-5"));
         assert!(!is_claude_model("gemini-4-neon-high"));
+        assert!(!is_claude_model("gpt-5"));
+        assert!(!is_claude_model("claude-"));
         assert!(is_gemini_model("gemini-4-neon-high"));
         assert!(!is_gemini_model("opus"));
+        assert!(!is_gemini_model("gpt-5"));
+        assert!(!is_gemini_model("gemini-"));
         for bad in [
             "",
-            "gpt-5",
-            "Opus",
-            "claude-",
-            "claude",
-            "gemini-",
-            "gemini",
+            "-bad",
+            "--model",
             "claude-a b",
             "claude-a\tb",
             "gemini-4 neon",
+            "bad\u{1b}model",
             " haiku",
         ] {
-            let err = validate_thread_model(bad).unwrap_err();
+            let err = parse_thread_model(bad).unwrap_err();
             assert!(err.contains("is not a thread model"), "{bad}: {err}");
+            assert!(validate_thread_model(bad).is_err(), "{bad}");
         }
     }
 }

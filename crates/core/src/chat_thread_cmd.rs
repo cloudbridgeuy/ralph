@@ -2,7 +2,7 @@ use crate::chat_help::Command;
 use crate::chat_spec::Keyword;
 use crate::chat_switch::SwitchRequest;
 use crate::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
-use crate::chat_thread_model::validate_thread_model;
+use crate::chat_thread_model::parse_thread_model;
 
 pub const VIEW_FLAG: &str = "--view";
 pub const MERGED_FLAG: &str = "--merged";
@@ -21,7 +21,7 @@ const PULL_USAGE: &str =
 const REVIVE_USAGE: &str =
     "usage: /thread revive <name> lets parked thread <name> open again; run it in main's chat.";
 const OPEN_USAGE: &str =
-    "usage: /thread open <name> [--auto-merge | --auto-drop] [--model <model>] opens thread <name> in a new Rex block next to this chat; --auto-merge or --auto-drop (one at most) finishes it on its own; --model <model> (sonnet, opus, haiku or claude-*) sets the model its chat runs on.";
+    "usage: /thread open <name> [--auto-merge | --auto-drop] [--model <model>] opens thread <name> in a new Rex block next to this chat; --auto-merge or --auto-drop (one at most) finishes it on its own; --model <model> sets the model its chat runs on.";
 const DROP_USAGE: &str =
     "usage: /thread drop <name> deletes thread <name> after a y/n; run it in main's chat.";
 
@@ -358,8 +358,8 @@ fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
         let mode = match OpenFlag::parse(word) {
             Some(OpenFlag::Model) => {
                 let value = words.next().ok_or_else(|| OPEN_USAGE.to_string())?;
-                validate_thread_model(value).map_err(|e| format!("{e}\n{OPEN_USAGE}"))?;
-                if model.replace(value.to_string()).is_some() {
+                let parsed = parse_thread_model(value).map_err(|e| format!("{e}\n{OPEN_USAGE}"))?;
+                if model.replace(parsed.as_str().to_string()).is_some() {
                     return Err(OPEN_USAGE.to_string());
                 }
                 continue;
@@ -595,6 +595,13 @@ mod tests {
         for line in ["open auth --model haiku", "open --model haiku auth"] {
             assert_eq!(op(line), Ok(open_with_model("haiku")), "{line}");
         }
+        for model in ["gpt-5", "anthropic/claude-haiku-4.5", "gemini-4-neon-high"] {
+            assert_eq!(
+                op(&format!("open auth --model {model}")),
+                Ok(open_with_model(model)),
+                "{model}"
+            );
+        }
         assert_eq!(
             op("open auth --auto-drop --model claude-haiku-4-5"),
             Ok(ThreadOp::Open(OpenOpts {
@@ -611,8 +618,10 @@ mod tests {
         for line in [
             "open auth --model",
             "open auth --model haiku --model opus",
-            "open auth --model gpt-5",
-            "open auth --model claude-",
+            "open auth --model \"\"",
+            "open auth --model -bad",
+            "open auth --model \"bad model\"",
+            "open auth --model bad\u{1b}x",
         ] {
             let err = op(line).unwrap_err();
             assert!(err.ends_with(OPEN_USAGE), "{line}: {err}");

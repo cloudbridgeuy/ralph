@@ -48,6 +48,34 @@ fn test_cli_chat_model_accepts_claude_and_gemini_on_main_and_thread() {
 }
 
 #[test]
+fn test_cli_chat_effort_parses_fx_effort_tokens() {
+    for (argv, expected) in [
+        (&["ralph", "chat", "--effort", "high"][..], "high"),
+        (
+            &["ralph", "chat", "--thread", "auth", "--effort", "extra"][..],
+            "extra",
+        ),
+    ] {
+        let Some(Commands::Chat(chat)) = Cli::try_parse_from(argv).unwrap().command else {
+            panic!("expected chat");
+        };
+        assert_eq!(
+            chat.effort.as_ref().map(|effort| effort.as_str()),
+            Some(expected)
+        );
+    }
+    for args in [
+        &["ralph", "chat", "--effort"][..],
+        &["ralph", "chat", "--effort="][..],
+        &["ralph", "chat", "--effort", "two words"][..],
+        &["ralph", "chat", "--effort", "bad\u{1b}effort"][..],
+        &["ralph", "chat", "--effort=-bad"][..],
+    ] {
+        assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
+    }
+}
+
+#[test]
 fn test_cli_chat_connect_excludes_thread_and_store() {
     let ok = Cli::try_parse_from(["ralph", "chat", "--connect", "/tmp/s.sock"]);
     assert!(ok.is_ok());
@@ -77,6 +105,7 @@ fn a_chat_flag_that_connect_ignores_is_a_usage_error() {
         &["--name", "x"][..],
         &["--new"],
         &["--model", "haiku"],
+        &["--effort", "high"],
         &["--recent-history-tokens", "9"],
         &["--skill", "/tmp/x"],
         &["--permission-mode", "plan"],

@@ -182,6 +182,7 @@ fn assemble_with_wiring(
                         permissions,
                         mcp,
                         claude_md: acp_claude_md(config, &settings.cwd),
+                        skills: wiring.skills.clone(),
                     }),
                     model_args,
                 )
