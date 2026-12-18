@@ -390,7 +390,7 @@ fn drain(mut next: impl FnMut() -> IdleStep, batch: usize) -> Vec<IdleStep> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Loss;
+    use super::super::{Loss, Origin};
     use super::*;
     use ralph_core::worker::{BlockedContent, PermissionOption, WorkerId};
     use ralph_server::chat::serve_proto::{encode_frame, WireReport};
@@ -435,7 +435,7 @@ mod tests {
     fn line(text: &str) -> Option<Push> {
         Some(Push {
             line: text.into(),
-            needs_user: None,
+            ..Push::default()
         })
     }
 
@@ -529,7 +529,10 @@ mod tests {
         };
         assert_eq!(
             pushed(inbox),
-            line("main/external:stub report (1 unread): STUBREPORT")
+            line("main/external:stub report (1 unread): STUBREPORT").map(|push| Push {
+                origin: Origin::Inbox,
+                ..push
+            })
         );
     }
 
@@ -598,7 +601,7 @@ mod tests {
                 reads += 1;
                 IdleStep::Show(Push {
                     line: reads.to_string(),
-                    needs_user: None,
+                    ..Push::default()
                 })
             },
             3,

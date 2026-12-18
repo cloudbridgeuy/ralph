@@ -1,4 +1,5 @@
 use super::hold::fill_prompt;
+use super::inbox_tests::plain;
 use super::*;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_status::{route_input, EmptySubmit};
@@ -10,9 +11,7 @@ use ralph_core::serve_event_log::EventSeq;
 use ralph_core::stream::blocks::{
     OutputBlock, ToolInvocationBlock, ToolInvocationVariant, ToolResultBlock, ToolResultVariant,
 };
-use ralph_core::worker::{
-    BlockedContent, PermissionOption, Report as WorkerReport, ReportStatus, WorkerId,
-};
+use ralph_core::worker::{BlockedContent, PermissionOption, WorkerId};
 use ralph_server::chat::serve_proto::{decode_frame, PushEvent};
 use reedline::Reedline;
 use std::collections::BTreeSet;
@@ -84,72 +83,6 @@ fn turn_done_finishes_the_turn() {
 }
 
 #[test]
-fn inbox_push_displays_the_session_report_as_a_notice() {
-    for (thread, label) in [(None, "main"), (Some("side"), "side")] {
-        let frame = serde_json::json!({"v": VERSION, "id": 0, "body": {
-            "type": "push", "seq": 1, "event": {
-                "kind": "inbox", "thread": thread, "unread": 3,
-                "report": {"worker": "w1", "status": "done", "at": "now", "text": "tests\npassed"}
-            }
-        }});
-        let step = decode_frame::<ServerMsg>(&frame.to_string()).map(|frame| on_frame(frame.body));
-        assert_eq!(
-            step,
-            Ok(plain(&format!("{label}/w1 done (3 unread): tests passed")))
-        );
-    }
-}
-
-fn plain(line: &str) -> Step {
-    Step::Push(Push {
-        line: line.into(),
-        needs_user: None,
-    })
-}
-
-fn inbox_step(status: &str) -> Result<Step, String> {
-    let frame = serde_json::json!({"v": VERSION, "id": 0, "body": {
-        "type": "push", "seq": 1, "event": {
-            "kind": "inbox", "thread": null, "unread": 1,
-            "report": {"worker": "w1", "status": status, "at": "1970-01-01T00:00:00Z", "text": "hi"}
-        }
-    }});
-    decode_frame::<ServerMsg>(&frame.to_string())
-        .map(|frame| on_frame(frame.body))
-        .map_err(|e| e.to_string())
-}
-
-#[test]
-fn an_inbox_push_that_needs_the_user_carries_the_report_to_alert_on() {
-    for status in [ReportStatus::Blocked, ReportStatus::Question] {
-        let name = status.as_str();
-        assert_eq!(
-            inbox_step(name),
-            Ok(Step::Push(Push {
-                line: format!("main/w1 {name} (1 unread): hi"),
-                needs_user: Some(WorkerReport::from_worker(
-                    &ralph_core::worker::WorkerId::parse("w1").unwrap(),
-                    chrono::DateTime::UNIX_EPOCH,
-                    status,
-                    "hi".into()
-                )),
-            }))
-        );
-    }
-}
-
-#[test]
-fn an_inbox_push_that_informs_or_has_an_unknown_status_is_a_plain_notice() {
-    for status in ["done", "check", "report", "failed", "from-the-future"] {
-        assert_eq!(
-            inbox_step(status),
-            Ok(plain(&format!("main/w1 {status} (1 unread): hi"))),
-            "{status}"
-        );
-    }
-}
-
-#[test]
 fn an_error_frame_fails_the_turn() {
     let step = on_frame(ServerMsg::Error {
         message: "busy".into(),
@@ -212,7 +145,10 @@ fn a_blocked_push_becomes_a_notice() {
     });
     assert_eq!(
         raised,
-        plain("\u{2502} Permission (side/w1 \u{b7} Bash): ls\n\u{2502}   /answer w1 r1 a|b")
+        plain(
+            "\u{2502} Permission (side/w1 \u{b7} Bash): ls\n\u{2502}   /answer w1 r1 a|b",
+            Origin::Other
+        )
     );
     let settled = on_frame(ServerMsg::Push {
         seq: EventSeq(2),
@@ -223,7 +159,7 @@ fn a_blocked_push_becomes_a_notice() {
             content: None,
         },
     });
-    assert_eq!(settled, plain("w1 permission settled"));
+    assert_eq!(settled, plain("w1 permission settled", Origin::Other));
 }
 
 fn blocked_by(worker: &str) -> ServerMsg {
@@ -279,7 +215,10 @@ fn a_blocked_line_prefers_the_label() {
             content: None,
         },
     });
-    assert_eq!(pushed, plain("Auth work/w1 permission settled"));
+    assert_eq!(
+        pushed,
+        plain("Auth work/w1 permission settled", Origin::Other)
+    );
 }
 
 #[test]
@@ -692,7 +631,7 @@ fn a_question_frame_asks_and_a_notice_frame_shows() {
     let notice = ServerMsg::Notice {
         text: "armed".into(),
     };
-    assert_eq!(on_frame(notice), plain("armed"));
+    assert_eq!(on_frame(notice), plain("armed", Origin::Other));
 }
 
 #[test]

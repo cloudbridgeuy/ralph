@@ -23,6 +23,7 @@ struct Slot {
 pub(crate) struct Alerts {
     base: AlertConfig,
     slot: Arc<Mutex<Slot>>,
+    prints_inbox: bool,
 }
 
 impl Alerts {
@@ -30,7 +31,17 @@ impl Alerts {
         Self {
             base,
             slot: Arc::default(),
+            prints_inbox: true,
         }
+    }
+
+    pub(crate) fn without_inbox_text(mut self) -> Self {
+        self.prints_inbox = false;
+        self
+    }
+
+    pub(crate) fn prints_inbox(&self) -> bool {
+        self.prints_inbox
     }
 
     pub(crate) fn stored(base: AlertConfig, store: &Path) -> Self {

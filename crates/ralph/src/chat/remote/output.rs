@@ -262,7 +262,7 @@ mod tests {
             seen(alert),
             Shown::Notice(Push {
                 line: "auth: send-it stopped".into(),
-                needs_user: None,
+                ..Push::default()
             })
         );
     }

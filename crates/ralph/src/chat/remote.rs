@@ -72,10 +72,18 @@ enum Step {
     Ignored,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    #[default]
+    Other,
+    Inbox,
+}
+
+#[derive(Debug, Default, PartialEq)]
 struct Push {
     line: String,
     needs_user: Option<Report>,
+    origin: Origin,
 }
 
 fn on_frame(msg: ServerMsg) -> Step {
@@ -98,7 +106,7 @@ fn on_frame(msg: ServerMsg) -> Step {
             Some(report) => Step::Report(report),
             None => Step::Push(Push {
                 line: strip_controls(&format!("{}: {}", report.worker, report.text)).to_string(),
-                needs_user: None,
+                ..Push::default()
             }),
         },
         _ => read_push(&msg).map_or(Step::Ignored, Step::Push),
@@ -153,7 +161,7 @@ fn format_blocked(
             worker,
             content,
         ),
-        needs_user: None,
+        ..Push::default()
     }
 }
 
@@ -167,6 +175,7 @@ fn format_inbox(thread: &Option<ThreadId>, report: &WireReport, unread: usize) -
     Push {
         line: truncate_string(&strip_controls(&line), 240),
         needs_user: needing_user(report),
+        origin: Origin::Inbox,
     }
 }
 
@@ -178,7 +187,7 @@ fn read_push(msg: &ServerMsg) -> Option<Push> {
             None => notice.to_string(),
         })
         .to_string(),
-        needs_user: None,
+        ..Push::default()
     };
     match msg {
         ServerMsg::Push { event, .. } => Some(match event {
@@ -204,7 +213,7 @@ fn read_push(msg: &ServerMsg) -> Option<Push> {
         } => Some(format_blocked(thread, label, CHAT_TARGET, Some(content))),
         ServerMsg::Notice { text } => Some(Push {
             line: strip_controls(text).to_string(),
-            needs_user: None,
+            ..Push::default()
         }),
         _ => None,
     }
@@ -561,7 +570,9 @@ struct RemoteSession {
 }
 
 fn show(alerts: &Alerts, push: Push) {
-    notice(push.line);
+    if push.origin != Origin::Inbox || alerts.prints_inbox() {
+        notice(push.line);
+    }
     let alert = alerts.current();
     let Some(report) = push.needs_user.filter(|_| alert.enabled()) else {
         return;
@@ -892,6 +903,9 @@ pub(super) fn run(
     remote.config = config;
     remote.shown = shown;
     remote.pair = setup.pair.clone();
+    if remote.pair.is_some() {
+        remote.alert = remote.alert.clone().without_inbox_text();
+    }
     if remote.claim_pair(signal::is_terminated)?.is_none() {
         return Ok(Departure::Restart);
     }
@@ -942,6 +956,8 @@ mod history;
 mod hold;
 mod idle;
 mod inbox;
+#[cfg(test)]
+mod inbox_tests;
 mod liveness;
 mod local;
 mod one_key;
