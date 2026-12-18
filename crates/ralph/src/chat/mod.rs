@@ -190,7 +190,7 @@ fn departure(exit: &Result<ChatExit, Box<dyn std::error::Error>>, terminated: bo
 
 fn run_connected(
     args: &ChatArgs,
-    socket: &ConnectTarget,
+    target: &ConnectTarget,
 ) -> Result<ChatExit, Box<dyn std::error::Error>> {
     let config = AppConfig::load()?;
     let wrap_cap = || {
@@ -202,7 +202,7 @@ fn run_connected(
     };
     if args.output {
         cap_wrap_width(wrap_cap()?);
-        remote::output::run(socket, config, args.follow.as_ref())?;
+        remote::output::run(target, config, args.follow.as_ref())?;
         return Ok(ChatExit::Quit);
     }
     let resumer = Resumer::from_env(ResumeSetting::from_bool(config.chat.program_resume));
@@ -211,7 +211,7 @@ fn run_connected(
         (None, true) => Some(PairId::generate(fresh_seed()?)),
         (None, false) => None,
     };
-    if let ConnectTarget::Socket(socket) = socket {
+    if let ConnectTarget::Socket(socket) = target {
         resumer.publish(&ResumeTarget::Connect {
             socket: std::path::absolute(socket).unwrap_or_else(|_| socket.clone()),
             no_inbox_sound: args.no_inbox_sound,
@@ -235,7 +235,7 @@ fn run_connected(
         pair,
     };
     let alert = alert_config(args, &config.chat, None);
-    resumer.leave(remote::run(socket, config, alert, editor, setup)?);
+    resumer.leave(remote::run(target, config, alert, editor, setup)?);
     Ok(ChatExit::Quit)
 }
 
