@@ -1,6 +1,13 @@
 use crate::wire::price::{ModelPrice, PriceEntry, TierPrice};
 use crate::wire::usage::{THIRTY_MIN, TWELVE_HOURS};
 
+// OpenAI Standard-tier prices (USD per million tokens) from
+// https://developers.openai.com/api/docs/pricing, checked 2026-12-18 for gpt-6.3-astra and 2026-12-08 for older models.
+// Codex sends no cache TTL, so its writes are assumed to be 30m writes.
+// The 12h write price is derived as 2.5x input, from the OpenAI prompt caching
+// guide, which bills 12h ttl writes at 2.5x input and 30m writes at 1.25x.
+// Above 272,000 input tokens including cached input, gpt-6.3-astra long-context prices apply to the whole request.
+
 pub(crate) const AS_OF: &str = "2026-12-18";
 
 fn entry(model: &str, [input, cache_read, output, write_30m]: [f64; 4]) -> PriceEntry {
