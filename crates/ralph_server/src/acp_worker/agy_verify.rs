@@ -97,7 +97,7 @@ fn opening(
         cwd: dir.to_path_buf(),
         servers: vec![server(dir, receipt)],
         worker_id: "verify".to_string(),
-        model: Some("gemini-3.8-flash-low".to_string()),
+        model: Some("gemini-4-hydrogen-low".to_string()),
         permission_mode: mode,
         session_mode: agy_settings::worker_session_mode(mode),
         effort: Some("low".to_string()),
@@ -108,7 +108,7 @@ fn opening(
 }
 
 fn settings(selection: &agy_settings::Selection) -> Result<String, String> {
-    if selection.model == "gemini-3.8-flash-low" && selection.effort.as_deref() == Some("low") {
+    if selection.model == "gemini-4-hydrogen-low" && selection.effort.as_deref() == Some("low") {
         Ok("Flash model and low effort confirmed".to_string())
     } else {
         Err(format!(
@@ -479,12 +479,12 @@ mod tests {
         assert!(identity(&make("Antigravity ACP Server", "1.5.13")?, "1.5.12").is_err());
         assert!(identity(&make("other", "1.5.12")?, "1.5.12").is_err());
         assert!(settings(&agy_settings::Selection {
-            model: "gemini-3.8-flash-low".into(),
+            model: "gemini-4-hydrogen-low".into(),
             effort: Some("low".into())
         })
         .is_ok());
         assert!(settings(&agy_settings::Selection {
-            model: "gemini-3.8-flash-low".into(),
+            model: "gemini-4-hydrogen-low".into(),
             effort: Some("high".into())
         })
         .is_err());
