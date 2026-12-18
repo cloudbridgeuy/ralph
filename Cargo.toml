@@ -62,6 +62,8 @@ clap = { version = "4.5", features = ["derive", "env"] }
 
 # Cross-platform terminal manipulation
 crossterm = "0.29"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
+ratatui-textarea = { version = "0.9", default-features = false, features = ["crossterm"] }
 
 # UAX #14 line breaking
 unicode-linebreak = "0.1.5"
