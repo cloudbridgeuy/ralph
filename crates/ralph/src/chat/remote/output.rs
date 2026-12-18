@@ -1,7 +1,5 @@
-use super::editor::sent_style;
 use super::idle::lock;
 use super::liveness::{reconnect, send_ping};
-use super::local::colored;
 use super::{
     dial, display, greet, inbox, on_frame, remote_event, show, Dialed, Loss, Push, RemoteSession,
     Report, Step,
@@ -10,7 +8,9 @@ use crate::ansi::{fg, BOLD, RESET};
 use crate::chat::prompt::screen_columns;
 use crate::chat::terminal::{poll_input, read_input, Input, PartialMode};
 use crate::highlight::ThemeConfig;
+use crate::render::TerminalSurface;
 use crate::signal;
+use crate::stream_processor::{BlockRenderer, OutputBlock};
 use crate::turn_sink::ReplyWidth;
 use crate::ui_theme::UiColors;
 use ralph_core::cancel::CancelToken;
@@ -18,6 +18,7 @@ use ralph_core::chat_pair::{
     arrival_notice, left_line, only_prompt, Arrival, ArrivalNotice, Came, Followed, PairId,
     PairRole, PairSeat, Place, ThreadFacts,
 };
+use ralph_core::chunk::parse_chunks;
 use ralph_core::code_frame::Columns;
 use ralph_core::inbox_alert::AlertConfig;
 use ralph_core::sanitize::strip_controls;
@@ -69,6 +70,16 @@ fn shown(ui: Option<&UiColors>, msg: ServerMsg) -> Shown {
             | Step::Ignored => Shown::Nothing,
         },
     }
+}
+
+fn sent_line(renderer: &mut BlockRenderer, text: &str) -> String {
+    renderer.start_reply();
+    let blocks: Vec<_> = parse_chunks(text)
+        .into_iter()
+        .map(OutputBlock::text)
+        .collect();
+    let body = renderer.render(&blocks);
+    format!("you: {}\n", body.trim_end_matches('\n'))
 }
 
 fn painted(notice: &ArrivalNotice, ui: Option<&UiColors>) -> String {
@@ -178,9 +189,12 @@ pub(in crate::chat) fn run(
         return Ok(());
     }
     remote.write(&ClientMsg::Follow)?;
-    let color = colored(remote.stdout_is_tty);
+    let surface = TerminalSurface::stdout();
+    let color = surface.has_color();
     let theme = ThemeConfig::from_config_and_env();
-    let sent = sent_style(&theme, color);
+    let mut sent = BlockRenderer::new(Some(theme.clone()), color)?.with_links(surface.links());
+    sent.set_spec_ui(remote.config.chat.capabilities.spec_ui);
+    sent.set_diagrams(super::local::client_diagrams_dir(), *theme.ui());
     let ui = color.then(|| *theme.ui());
     let mut followed = Followed::First;
     let mut came = Came::First;
@@ -245,7 +259,7 @@ pub(in crate::chat) fn run(
             }
             Shown::Sent(text) => {
                 remote.shown.resize.begin();
-                println!("you: {}", sent.paint(&text));
+                print!("{}", sent_line(&mut sent, &text));
             }
             Shown::Render(event) => remote.sink.emit(remote_event(event, remote.stdout_is_tty)),
             Shown::TurnEnd => remote.sink.emit(TurnEvent::Idle),
@@ -274,14 +288,104 @@ mod tests {
     use super::*;
     use crate::ansi::{fg, BOLD, RESET};
     use crate::frame::strip_ansi;
+    use crate::render::{render_markdown, AnsiColor, RenderContext};
     use ralph_core::chat_pair::{LastTurn, WorkerCount};
     use ralph_core::chat_thread::{ThreadId, ThreadLabel};
+    use ralph_core::program_status::MarkdownLinks;
     use ralph_core::stream::blocks::{StreamCollector, VerboseToolsConfig};
     use ralph_server::chat::serve_proto::{AskKind, PushEvent, WireScreen};
     use ralph_server::disk_files::DiskFiles;
 
     fn seen(msg: ServerMsg) -> Shown {
         shown(None, msg)
+    }
+
+    fn sent_fixture(text: &str, surface: TerminalSurface) -> String {
+        let msg = ServerMsg::Watching {
+            sent: text.into(),
+            turn: None,
+        };
+        let Shown::Sent(text) = shown(None, msg) else {
+            panic!("sent")
+        };
+        let mut renderer = BlockRenderer::new(Some(ThemeConfig::default()), surface.has_color())
+            .unwrap()
+            .with_links(surface.links());
+        sent_line(&mut renderer, &text)
+    }
+
+    fn reply(text: &str, surface: TerminalSurface) -> String {
+        let (highlighter, markdown) = crate::chat::reply_style(&ThemeConfig::default());
+        let ctx = RenderContext::new(&highlighter, surface.has_color()).with_links(surface.links());
+        format!(
+            "you: {}\n",
+            render_markdown(&ctx, text, &markdown).trim_end_matches('\n')
+        )
+    }
+
+    fn color_surface() -> TerminalSurface {
+        TerminalSurface::Tty {
+            color: AnsiColor::Enabled,
+            links: MarkdownLinks::Visible,
+        }
+    }
+
+    #[test]
+    fn sent_markdown_formats_prose_and_code() {
+        let text = "# Heading\n\n**bold** and *emphasis* and `code`\n\n- item\n\n```rust\nfn main() {}\n```";
+        assert_eq!(
+            sent_fixture(text, color_surface()),
+            reply(text, color_surface())
+        );
+    }
+
+    #[test]
+    fn sent_markdown_keeps_one_label_across_blocks() {
+        let text = "# Heading\n\n**second block**";
+        let actual = sent_fixture(text, color_surface());
+        assert_eq!(actual.matches("you: ").count(), 1);
+        assert!(actual.starts_with("you: "));
+        assert!(actual.ends_with('\n'));
+        assert_eq!(actual, reply(text, color_surface()));
+    }
+
+    #[test]
+    fn sent_markdown_plain_address_matches_reply() {
+        let text = "@w1 keep this text";
+        let actual = sent_fixture(text, color_surface());
+        assert_eq!(strip_ansi(&actual), format!("you: {text}\n"));
+        assert_eq!(actual, reply(text, color_surface()));
+        let punctuation = "Keep * and _ and # here";
+        assert_eq!(
+            sent_fixture(punctuation, color_surface()),
+            reply(punctuation, color_surface())
+        );
+    }
+
+    #[test]
+    fn sent_markdown_strips_controls_before_parsing() {
+        let text = "# Head\x1bing\n\n**bo\x1bld**";
+        assert_eq!(
+            sent_fixture(text, color_surface()),
+            reply("# Heading\n\n**bold**", color_surface())
+        );
+    }
+
+    #[test]
+    fn sent_markdown_links_show_destination_without_color() {
+        let text = "[site](https://example.com)";
+        for surface in [
+            TerminalSurface::Tty {
+                color: AnsiColor::Disabled,
+                links: MarkdownLinks::Visible,
+            },
+            TerminalSurface::NotTty,
+        ] {
+            let actual = sent_fixture(text, surface);
+            assert_eq!(actual, reply(text, surface));
+            assert!(actual.contains("https://example.com"));
+            assert!(!actual.contains("]("));
+        }
     }
 
     #[test]
