@@ -457,3 +457,98 @@ fn a_pair_claim_is_routed_and_its_refusal_keeps_the_connection() {
     assert!(matches!(bare, ServerMsg::Status { bar: None, .. }));
     assert!(matches!(with_pair(done(), facts), ServerMsg::Done { .. }));
 }
+
+#[test]
+fn switch_conflicting_auto_flags_match_open_error() {
+    use ralph_core::chat_thread_cmd::{parse_thread_args, ThreadLine};
+    let ThreadLine::Op(Err(open)) = parse_thread_args("open fresh --auto-merge --auto-drop") else {
+        panic!("expected open refusal");
+    };
+    let ThreadLine::Switch(Err(switch)) =
+        parse_thread_args("switch fresh --auto-merge --auto-drop")
+    else {
+        panic!("expected switch refusal");
+    };
+    assert_eq!(switch, open);
+}
+
+fn switch_line(store: &Path, line: &str) -> Result<SessionKey, String> {
+    use ralph_core::chat_thread_cmd::{parse_thread_args, ThreadLine};
+    match parse_thread_args(line) {
+        ThreadLine::Switch(Ok(request)) => resolve_attach(store, request),
+        ThreadLine::Switch(Err(error)) => Err(error),
+        _ => Err("not a switch".into()),
+    }
+}
+
+fn switch_meta(store: &Path, id: &ThreadId) -> ralph_core::chat_thread::ThreadMeta {
+    ralph_server::chat::fork::read_meta(&ralph_server::chat::thread::thread_dir(store, id)).unwrap()
+}
+
+#[test]
+fn switch_model_persists_across_reopen_and_switch() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("chat");
+    let SessionKey::Thread(id) = switch_line(&main, "switch fresh --model sonnet").unwrap() else {
+        panic!("expected thread");
+    };
+    let before = switch_meta(&main, &id);
+    assert_eq!(before.model.as_deref(), Some("sonnet"));
+    let opts = OpenOpts {
+        name: tref("fresh"),
+        new: false,
+        auto: None,
+        model: None,
+    };
+    assert_eq!(prepare_open(&main, &opts).unwrap().1, id);
+    assert_eq!(switch_meta(&main, &id), before);
+    assert_eq!(
+        switch_line(&main, "switch fresh").unwrap(),
+        SessionKey::Thread(id)
+    );
+}
+
+#[test]
+fn switch_auto_modes_persist() {
+    use ralph_core::chat_thread::AutoMode;
+    for (flag, auto) in [
+        ("--auto-merge", AutoMode::Merge),
+        ("--auto-drop", AutoMode::Drop),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("chat");
+        let SessionKey::Thread(id) = switch_line(&main, &format!("switch fresh {flag}")).unwrap()
+        else {
+            panic!("expected thread");
+        };
+        assert_eq!(switch_meta(&main, &id).auto, Some(auto));
+    }
+}
+
+#[test]
+fn switch_existing_refuses_creation_flags_without_changing_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("chat");
+    let id = crate::chat::thread::alloc::open_or_create(&main, &tref("fresh"), false).unwrap();
+    let before = switch_meta(&main, &id);
+    for flag in ["--model opus", "--auto-merge", "--auto-drop"] {
+        let error = switch_line(&main, &format!("switch fresh {flag}")).unwrap_err();
+        assert!(error.contains("fresh"), "{error}");
+        assert!(error.contains("only when a thread is created"), "{error}");
+        assert_eq!(switch_meta(&main, &id), before);
+    }
+}
+
+#[test]
+fn switch_existing_and_unknown_keep_their_behavior_after_flagged_creation() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("chat");
+    let id = crate::chat::thread::alloc::open_or_create(&main, &tref("existing"), false).unwrap();
+    assert_eq!(
+        switch_line(&main, "switch existing").unwrap(),
+        SessionKey::Thread(id)
+    );
+    assert!(switch_line(&main, "switch missing").is_err());
+    assert!(switch_line(&main, "switch fresh --model sonnet").is_ok());
+    assert!(switch_line(&main, "switch missing").is_err());
+}

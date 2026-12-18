@@ -18,7 +18,7 @@ A connected `/web` runs in the client on the host where the store lives. It requ
 ### TCP with a token
 
 - `--tailscale` (port 7419 on the address from `discover()`) or `--listen ADDR:PORT` adds a `TcpGate` (`crates/ralph/src/serve/gate.rs`) beside the socket. `check_listen` (`crates/core/src/serve_access.rs`) takes only loopback and 100.64.0.0/10 addresses.
-- The first line on a TCP connection must be `auth_line`: `ralph-auth <64hex>\n`, at most 96 bytes, within 5 s. `judge` compares the token in constant time. A refusal gets one v18 `error` frame `ralph serve: token refused` with id 0, then the connection closes. An admitted peer signs as the uid of `serve`. Over 8 handshakes in flight, new connections are dropped.
+- The first line on a TCP connection must be `auth_line`: `ralph-auth <64hex>\n`, at most 96 bytes, within 5 s. `judge` compares the token in constant time. A refusal gets one v19 `error` frame `ralph serve: token refused` with id 0, then the connection closes. An admitted peer signs as the uid of `serve`. Over 8 handshakes in flight, new connections are dropped.
 - The token file is `serve_token_path`: `<home>/.ralph/run/serve-<key12>.token`, mode 0600. `serve` reads it on every handshake, so `--rotate-token` takes effect at once and admitted connections stay open. A missing, empty or partial file gets a fresh token; a valid one is replaced only by `--rotate-token`. Writes go to a temp file in the same directory, fsynced, then renamed.
 - The client (`ConnectTarget`, `ServeStream::dial`) connects with a 5 s timeout, sends the auth line, then `hello`. Messages mask the token with `…`. Program resume is published only for a socket, so the token never lands in a resume command.
 

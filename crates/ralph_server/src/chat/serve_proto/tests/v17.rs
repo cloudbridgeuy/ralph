@@ -6,7 +6,7 @@ use serde_json::json;
 fn a_follow_request_round_trips() {
     let line = encode_frame(4, &ClientMsg::Follow);
     let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(frame, json!({"v": 18, "id": 4, "body": {"type": "follow"}}));
+    assert_eq!(frame, json!({"v": 19, "id": 4, "body": {"type": "follow"}}));
     let decoded = decode_frame::<ClientMsg>(&line).unwrap().body;
     assert!(matches!(decoded, ClientMsg::Follow));
 }
@@ -40,7 +40,7 @@ fn a_prompt_pane_shows_a_screen_to_its_output_panes_and_learns_how_many_follow()
     assert_eq!(frame["body"]["type"], "show");
     assert_eq!(frame["body"]["pair"], "calm-otter");
     assert_eq!(frame["body"]["shows"], "question");
-    let plain = r#"{"v":18,"id":3,"body":{"type":"show","pair":"calm-otter","screen":{"text":"a","styled":"a"}}}"#;
+    let plain = r#"{"v":19,"id":3,"body":{"type":"show","pair":"calm-otter","screen":{"text":"a","styled":"a"}}}"#;
     let decoded = decode_frame::<ClientMsg>(plain).unwrap().body;
     assert!(matches!(
         decoded,
