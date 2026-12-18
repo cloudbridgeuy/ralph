@@ -2,6 +2,7 @@ use super::bar::RemoteBar;
 use super::editor::sent_style;
 use super::idle::lock;
 use super::local::{apply_mute_reply, colored, help_text, mute_request};
+use super::pane::{relayed, say};
 use super::prompt::ConnectPrompt;
 use super::{cancel_sent_after_question, Refused, RemoteSession};
 use crate::chat::editor::{build_queue_editor, edit_queue_draft_temp};
@@ -21,14 +22,15 @@ use crate::signal;
 use crate::warn::print_above_prompt;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_edit_mode::{resolve_edit_mode, EditMode};
-use ralph_core::chat_runs::{runs, Runs};
+use ralph_core::chat_pair::PairId;
+use ralph_core::chat_runs::{lands, runs, Lands, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chat_typed::{typed, Typed};
 use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::turn_event::TurnEvent;
-use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, SessionMeta};
+use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, SessionMeta, Shows};
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::{notice, warn, warn_if_err};
 use reedline::{EditCommand, ExternalPrinter, History, Reedline, Signal};
@@ -54,6 +56,7 @@ pub(super) struct Desk {
     prefixes: bool,
     editor: Vec<String>,
     target: ConnectTarget,
+    pair: Option<PairId>,
     alerts: Alerts,
     meta: Option<SessionMeta>,
 }
@@ -106,9 +109,14 @@ fn types_during(request: &ClientMsg) -> bool {
 }
 
 impl Desk {
-    fn print(&self, reply: std::io::Result<ServerMsg>) {
+    fn print(&self, reply: std::io::Result<ServerMsg>, landing: Lands) {
         match reply {
-            Ok(ServerMsg::Screen(screen)) => println!("{}", screen.for_terminal(self.tty)),
+            Ok(ServerMsg::Screen(screen)) => say(
+                &self.target,
+                self.pair.as_ref(),
+                landing,
+                screen.for_terminal(self.tty),
+            ),
             Ok(ServerMsg::Done { message } | ServerMsg::Error { message }) => println!("{message}"),
             Ok(_) => warn("ralph serve did not answer the command"),
             Err(error) => warn(format!("Failed to run the command: {error}")),
@@ -195,9 +203,11 @@ impl Desk {
         let Ok(exit) = exit.map_err(|draft| queue.typed = draft) else {
             return (queue, true);
         };
-        let (immediate, request) = match &exit {
+        let (immediate, request, landing) = match &exit {
             EditorExit::Submitted(line) if !watch.done.load(Ordering::SeqCst) => {
-                match route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new()) {
+                let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+                let landing = lands(&route);
+                let (immediate, request) = match route {
                     Route::Help(topic) => {
                         (Some(help_text(topic.as_ref(), self.meta.as_ref())), None)
                     }
@@ -214,9 +224,10 @@ impl Desk {
                         (Some(format!("{reply}\n")), None)
                     }
                     _ => (None, self.at_once(line, watch.thread.clone())),
-                }
+                };
+                (immediate, request, landing)
             }
-            _ => (None, None),
+            _ => (None, None, Lands::Prompt),
         };
         let closed = exit == EditorExit::Closed;
         let submitted = matches!(exit, EditorExit::Submitted(_));
@@ -232,10 +243,14 @@ impl Desk {
             warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
         }
         if let Some(request) = request {
-            self.print(RemoteSession::side(&self.target, &request));
+            self.print(RemoteSession::side(&self.target, &request), landing);
         }
         if let Some(reply) = immediate {
-            print!("{reply}");
+            if landing == Lands::Prompt
+                || !relayed(&self.target, self.pair.as_ref(), &reply, Shows::Result)
+            {
+                print!("{reply}");
+            }
         }
         self.gate.resume();
         if action == Action::Cancel {
@@ -361,6 +376,7 @@ impl RemoteSession {
             prefixes,
             editor: self.editor.clone(),
             target: self.target.clone(),
+            pair: self.pair.clone(),
             alerts: self.alert.clone(),
             meta: lock(&self.stream).meta.clone(),
         }

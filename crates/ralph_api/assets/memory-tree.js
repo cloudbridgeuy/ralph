@@ -110,7 +110,7 @@ function treeItem(level, key, label, cells, expandable) {
   const button = el("button", null, { type: "button", tabindex: "-1" });
   button.dataset.key = key;
   for (let guide = 1; guide < level; guide += 1) append(button, el("span", null, { class: "g" }));
-  if (expandable) append(button, chevron());
+  append(button, expandable ? chevron() : el("span", null, { class: "chev" }));
   append(button, idLabel(label, cells.role));
   append(item, button);
   append(item, el("span", cells.count === undefined ? null : String(cells.count), { class: "n" }));

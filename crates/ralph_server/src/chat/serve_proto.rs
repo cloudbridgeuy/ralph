@@ -149,6 +149,12 @@ pub enum ClientMsg {
     Pairs,
     Follow,
     Rejoin(FollowMark),
+    Show {
+        pair: PairId,
+        screen: WireScreen,
+        #[serde(default)]
+        shows: Shows,
+    },
     Send {
         thread: Option<ThreadRef>,
         text: String,
@@ -328,6 +334,15 @@ impl From<InboxReport> for WireReport {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shows {
+    #[default]
+    Result,
+    Question,
+    Answer,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireScreen {
     pub text: String,
@@ -492,6 +507,9 @@ pub enum ServerMsg {
     },
     Following {
         thread: Option<ThreadLabel>,
+    },
+    Shown {
+        outputs: usize,
     },
     BlobChunk(BlobChunk),
     Mute {

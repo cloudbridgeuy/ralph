@@ -101,3 +101,51 @@ fn every_route_says_where_it_runs() {
         Runs::Turn
     );
 }
+
+#[test]
+fn reading_results_land_in_the_output_pane_and_choices_stay_in_the_prompt_pane() {
+    let output = [
+        "/inbox list",
+        "/inbox peek 1",
+        "/watch",
+        "/schedule",
+        "/workers",
+        "/workers w1",
+        "/workers costs",
+        "/config",
+        "/thread ls",
+        "/stage",
+        "/stage raw",
+        "/send-it status",
+        "/send-it templates",
+        "/diff",
+        "/view x.md",
+        "/rerender",
+        "/help",
+        "/help send-it",
+    ];
+    let prompt = [
+        "hello",
+        "/inbox drop 1",
+        "/watch stop w1",
+        "/schedule cancel w1",
+        "/stage add owed x",
+        "/thread open side",
+        "/thread drop side",
+        "/thread switch side",
+        "/send-it go",
+        "/send-it off",
+        "/answer w1 yes",
+        "!!ls",
+        "/mute",
+    ];
+    let landing = |lines: &[&'static str], place: Lands| {
+        lines
+            .iter()
+            .filter(|line| lands(&typed(line)) != place)
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(landing(&output, Lands::Output), Vec::<&str>::new());
+    assert_eq!(landing(&prompt, Lands::Prompt), Vec::<&str>::new());
+}

@@ -19,14 +19,14 @@ function sidebarRows(threads, current) {
 function threadLink(name, current, note, label = name) {
   const attrs = { href: buildHash({ thread: name }), ...(name === current ? { "aria-current": "page" } : {}) };
   const link = el("a", label, attrs);
-  if (note) append(link, pill(note));
+  if (note) append(link, pill(note, "parked"));
   return link;
 }
 
 function threadList(threads, current) {
   const list = el("ul");
   for (const thread of threads) {
-    const note = thread.parked && !thread.merged ? "parked" : "";
+    const note = thread.parked && !thread.merged ? "P" : "";
     append(list, append(el("li"), threadLink(thread.name, current, note, thread.label)));
   }
   return list;
