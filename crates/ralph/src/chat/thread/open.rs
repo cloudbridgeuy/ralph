@@ -3,18 +3,22 @@ use super::{
 };
 use ralph_core::chat_thread::{open_check, Accepts, FindError, ThreadId};
 use ralph_core::chat_thread_auto::{clear_closed, with_auto};
-use ralph_core::chat_thread_cmd::OpenOpts;
-use ralph_core::chat_thread_model::{build_model_args, validate_thread_model, with_model};
+use ralph_core::chat_thread_cmd::{check_switch_model, OpenOpts};
+use ralph_core::chat_thread_model::{build_model_args, with_model, ThreadHarness};
 use ralph_server::chat::thread::find;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn check_create(store: &Path, opts: &OpenOpts) -> Result<(), String> {
+pub(crate) fn check_create(
+    store: &Path,
+    opts: &OpenOpts,
+    harness: ThreadHarness,
+) -> Result<(), String> {
     if !opts.new || (opts.auto.is_none() && opts.model.is_none()) {
         return Err("switch creation requires creation flags.".to_string());
     }
     if let Some(model) = &opts.model {
-        validate_thread_model(model)?;
+        check_switch_model(harness, model)?;
     }
     match find(&config_root(store), &opts.name, Accepts::ANY) {
         Err(FindError::Unknown(_)) => Ok(()),
@@ -25,8 +29,12 @@ pub(crate) fn check_create(store: &Path, opts: &OpenOpts) -> Result<(), String> 
     }
 }
 
-pub(crate) fn create_for_switch(store: &Path, opts: &OpenOpts) -> Result<ThreadId, String> {
-    check_create(store, opts)?;
+pub(crate) fn create_for_switch(
+    store: &Path,
+    opts: &OpenOpts,
+    harness: ThreadHarness,
+) -> Result<ThreadId, String> {
+    check_create(store, opts, harness)?;
     prepare_open(store, opts).map(|(_, id)| id)
 }
 

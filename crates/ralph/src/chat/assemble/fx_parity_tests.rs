@@ -481,3 +481,136 @@ fn local_open_model_mismatch_is_refused_before_creating_thread() {
     }
     assert!(!main.join(THREADS_DIR).exists());
 }
+
+#[test]
+fn local_switch_create_model_checks_chat_harness() {
+    use crate::chat::switch::{check as check_switch, finish as finish_switch, Leave};
+    use ralph_core::chat_switch::SwitchTarget;
+    use ralph_core::chat_thread::THREADS_DIR;
+    use ralph_core::chat_thread_cmd::ThreadLine;
+
+    let test = std::thread::current().name().unwrap().to_string();
+    if let Ok(harness) = std::env::var("RALPH_FX_SWITCH_CASE") {
+        let root = std::env::current_dir().unwrap();
+        let store = root.join("store");
+        let settings = load_settings(&store, None, Some(0)).unwrap();
+        let assembled = assemble(AssembleOptions {
+            store_dir: &store,
+            store_root: store.clone(),
+            settings: &settings,
+            fork: None,
+            model_args: Vec::new(),
+            skills: &[],
+            worktree_dir: None,
+            custom_prompt: CustomPrompt::default(),
+            output: TurnOutput {
+                gate: Arc::new(OutputGate::new()),
+                sink: Arc::new(RecordingSink::default()),
+                reply_display: ReplyDisplay::default().with_images(ReplyImages::Off),
+                show_tools: false,
+            },
+            events: Arc::new(|_| {}),
+        })
+        .unwrap();
+        let leave = Leave {
+            store_dir: &store,
+            current: None,
+            monitor: &assembled.session.core,
+        };
+        let ThreadLine::Switch(Ok(req)) = parse_thread_args("switch fresh --model gpt-5") else {
+            panic!("expected switch create request");
+        };
+        if harness == "claude" {
+            let err = match check_switch(&leave, &req) {
+                Ok(_) => panic!("claude chat must refuse switch --model gpt-5"),
+                Err(err) => err,
+            };
+            assert!(
+                err.contains("claude") && err.contains("usage: /thread switch"),
+                "{err}"
+            );
+            assert!(!store.join(THREADS_DIR).exists());
+        } else {
+            let plan = check_switch(&leave, &req).unwrap();
+            let SwitchTarget::Thread(id) = finish_switch(&store, plan).unwrap() else {
+                panic!("expected created thread target");
+            };
+            let meta = ralph_server::chat::fork::read_meta(
+                &ralph_server::chat::thread::thread_dir(&store, &id),
+            )
+            .unwrap();
+            assert_eq!(meta.model.as_deref(), Some("gpt-5"));
+        }
+        return;
+    }
+
+    for harness in ["claude", "fx"] {
+        let cfg = format!("[workers]\nshell = 'none'\n[chat]\nharness = '{harness}'\n");
+        let dir = temp_fx_dir(&format!("rf-swl-{harness}-"), &cfg);
+        run_child(dir.path(), &test, "RALPH_FX_SWITCH_CASE", harness);
+    }
+}
+
+#[test]
+fn serve_switch_create_model_checks_chat_harness() {
+    let test = std::thread::current().name().unwrap().to_string();
+    if std::env::var("RALPH_FX_PARITY_CHILD").is_ok() {
+        let store = std::env::current_dir().unwrap().join("store");
+        crate::serve::run(crate::cli::ServeArgs {
+            store,
+            print_socket: false,
+            tailscale: false,
+            listen: None,
+            print_url: false,
+            rotate_token: false,
+        })
+        .unwrap();
+        return;
+    }
+
+    let switch_cmd = |name: &str, model: &str| {
+        ClientMsg::Thread(ThreadCmd::SwitchCreate {
+            name: ThreadRef::parse(name).unwrap(),
+            model: Some(model.into()),
+            auto: None,
+        })
+    };
+
+    for (harness, bad_models, good_models) in [
+        ("claude", &["gpt-5", "nope"][..], &["haiku"][..]),
+        ("agy", &["gpt-5", "opus"][..], &["gemini-4-neon-high"][..]),
+        ("fx", &[][..], &["gpt-5", "anthropic/claude-haiku-4.5"][..]),
+    ] {
+        let cfg = format!("[workers]\nshell = 'none'\n[chat]\nharness = '{harness}'\n");
+        let dir = temp_fx_dir(&format!("rf-sws-{harness}-"), &cfg);
+        let root = dir.path();
+        let serve = ServeProc::spawn(root, &test, harness);
+        let (mut s, mut r) = serve.connect();
+        let mut id = 2u64;
+        for model in bad_models {
+            let reply = rpc(&mut s, &mut r, id, switch_cmd("bad", model));
+            id += 1;
+            let ServerMsg::Error { message } = reply else {
+                panic!("{harness} must refuse switch --model {model}");
+            };
+            assert!(
+                message.contains(harness) && message.contains("usage: /thread switch"),
+                "{harness} {model}: {message}"
+            );
+            assert!(
+                !root.join("store/threads").exists(),
+                "{harness} {model}: created thread on disk before refusing"
+            );
+        }
+        for (idx, model) in good_models.iter().enumerate() {
+            let name = format!("ok-{idx}");
+            let reply = rpc(&mut s, &mut r, id, switch_cmd(&name, model));
+            id += 1;
+            assert!(
+                matches!(reply, ServerMsg::Done { .. }),
+                "{harness} must accept switch --model {model}"
+            );
+        }
+        serve.shutdown(&mut s, id);
+    }
+}

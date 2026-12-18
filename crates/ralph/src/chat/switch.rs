@@ -6,6 +6,7 @@ use ralph_core::chat_switch::{
 };
 use ralph_core::chat_thread::{unreadable_thread_line, Accepts, ThreadId, THREAD_FILE};
 use ralph_core::chat_thread_cmd::OpenOpts;
+use ralph_core::chat_thread_model::ThreadHarness;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::thread::find;
@@ -34,13 +35,15 @@ pub(super) struct Leave<'a> {
 
 pub(super) enum Plan {
     Existing(SwitchTarget),
-    Create(OpenOpts),
+    Create(OpenOpts, ThreadHarness),
 }
 
 pub(super) fn finish(store: &Path, plan: Plan) -> Result<SwitchTarget, String> {
     match plan {
         Plan::Existing(target) => Ok(target),
-        Plan::Create(opts) => create_for_switch(store, &opts).map(SwitchTarget::Thread),
+        Plan::Create(opts, harness) => {
+            create_for_switch(store, &opts, harness).map(SwitchTarget::Thread)
+        }
     }
 }
 
@@ -48,9 +51,10 @@ pub(super) fn check(leave: &Leave, request: &SwitchRequest) -> Result<Plan, Stri
     let main = config_root(leave.store_dir);
     let target = match request {
         SwitchRequest::Create(opts) => {
-            check_create(leave.store_dir, opts)?;
+            let harness = ThreadHarness::from_caps(&leave.monitor.caps);
+            check_create(leave.store_dir, opts, harness)?;
             check_running(leave.monitor)?;
-            return Ok(Plan::Create(opts.clone()));
+            return Ok(Plan::Create(opts.clone(), harness));
         }
         SwitchRequest::Main => SwitchTarget::Main,
         SwitchRequest::Thread(typed) => {

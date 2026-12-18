@@ -292,6 +292,10 @@ pub fn check_open_model(harness: ThreadHarness, model: &str) -> Result<FxModel, 
     parse_thread_model_for(harness, model).map_err(|e| format!("{e}\n{OPEN_USAGE}"))
 }
 
+pub fn check_switch_model(harness: ThreadHarness, model: &str) -> Result<FxModel, String> {
+    parse_thread_model_for(harness, model).map_err(|e| format!("{e}\n{SWITCH_USAGE}"))
+}
+
 pub fn op_refusal<T>(in_thread: bool, op: &ThreadOp<T>) -> Option<String> {
     match op {
         ThreadOp::Ls { .. } | ThreadOp::Open(_) => None,
@@ -767,13 +771,49 @@ mod tests {
             "auth --other",
             "auth --new",
             "auth --model",
-            "auth --model nope",
+            "auth --model -bad",
         ] {
             let ThreadLine::Switch(Err(error)) = parse_thread_args(&format!("switch {args}"))
             else {
                 panic!("expected switch refusal");
             };
             assert!(error.ends_with(SWITCH_USAGE), "{error}");
+        }
+        let ThreadLine::Switch(Ok(SwitchRequest::Create(opts))) =
+            parse_thread_args("switch auth --model nope")
+        else {
+            panic!("expected switch create for fx token");
+        };
+        let model = opts.model.as_deref().unwrap();
+        let claude_err = check_switch_model(ThreadHarness::Claude, model).unwrap_err();
+        assert!(
+            claude_err.contains("claude") && claude_err.ends_with(SWITCH_USAGE),
+            "{claude_err}"
+        );
+        assert_eq!(
+            check_switch_model(ThreadHarness::Fx, model)
+                .unwrap()
+                .as_str(),
+            "nope"
+        );
+        for (harness, bad, label) in [
+            (ThreadHarness::Claude, "gpt-5", "claude"),
+            (ThreadHarness::Agy, "gpt-5", "agy"),
+            (ThreadHarness::Agy, "opus", "agy"),
+        ] {
+            let err = check_switch_model(harness, bad).unwrap_err();
+            assert!(
+                err.contains(label) && err.ends_with(SWITCH_USAGE),
+                "{label} {bad}: {err}"
+            );
+        }
+        for (harness, ok) in [
+            (ThreadHarness::Claude, "haiku"),
+            (ThreadHarness::Agy, "gemini-4-neon-high"),
+            (ThreadHarness::Fx, "gpt-5"),
+            (ThreadHarness::Fx, "anthropic/claude-haiku-4.5"),
+        ] {
+            assert_eq!(check_switch_model(harness, ok).unwrap().as_str(), ok);
         }
         assert_eq!(
             parse_thread_args("switch auth --auto-merge --auto-drop"),
