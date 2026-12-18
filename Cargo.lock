@@ -1636,6 +1636,7 @@ dependencies = [
  "clap",
  "crossterm",
  "dirs",
+ "getrandom 0.4.3",
  "libc",
  "mermaid-text",
  "ralph_api",

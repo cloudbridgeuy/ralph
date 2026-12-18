@@ -8,6 +8,7 @@ mod connection;
 pub(crate) mod diff;
 pub(crate) mod files;
 mod follow;
+mod gate;
 mod held;
 mod hold;
 mod inbox;
@@ -31,10 +32,11 @@ use crate::program_resume::Resumer;
 use crate::signal;
 use blocked::poll_blocked;
 use clients::Clients;
+use gate::{Accepted, Listen, TcpGate};
 use liveness::BootIdentity;
 use open::{open_session, Sessions};
 use ralph_core::chat_process::SessionKey;
-use ralph_core::chat_socket::{check_socket_path, serve_socket_path, StoreKey};
+use ralph_core::chat_socket::{check_socket_path, serve_socket_path, serve_token_path, StoreKey};
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::program_resume::{Departure, ResumeSetting, ResumeTarget};
 use ralph_core::serve::{serve_refusal, serve_store_gate};
@@ -44,14 +46,12 @@ use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::serve_proto::WorkerBlockedMap;
 use ralph_server::chat::serve_socket::ServeSocket;
-use ralph_server::chat::session::PeerUid;
 use ralph_server::config::AppConfig;
 use ralph_server::warn::warn;
 use ralph_server::wire::store::default_runtime_root;
 use ralph_server::workers::canonical_store;
 use reopen::{reopen_threads, SessionDoor};
 use std::collections::VecDeque;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -113,6 +113,10 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", path.display());
         return Ok(());
     }
+    let listen = gate::requested(&args)?;
+    if args.print_url || args.rotate_token {
+        return tokens(&args, listen.as_ref());
+    }
     serve_store_gate(std::env::var(STORE_ENV).ok().as_deref())?;
     signal::init_serve()?;
     let hangup = Arc::new(AtomicBool::new(false));
@@ -131,6 +135,10 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let root = default_runtime_root()?;
     let path = serve_socket_path(&root, &StoreKey::of(&store_dir));
     let socket = ServeSocket::bind(&root, &path)?;
+    let token_file = serve_token_path(&root, &StoreKey::of(&store_dir));
+    let gate = listen
+        .map(|listen| open_gate(&listen, &token_file))
+        .transpose()?;
     let chat = AppConfig::load()?.chat;
     let resumer = Resumer::from_env(ResumeSetting::from_bool(chat.program_resume));
     resumer.publish(&ResumeTarget::Serve { store: store_dir });
@@ -187,12 +195,22 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         match socket.accept() {
-            Ok(Some((stream, peer))) => spawn_connection(stream, peer, &host),
+            Ok(Some((stream, peer))) => {
+                spawn_connection(Accepted::Local(stream.into(), peer), &host)
+            }
             Ok(None) => std::thread::sleep(ACCEPT_RETRY),
             Err(e) => {
                 warn(format!("ralph serve: accept failed: {e}"));
                 std::thread::sleep(ACCEPT_RETRY);
             }
+        }
+        while let Some(accepted) = gate.as_ref().and_then(|gate| {
+            gate.accept()
+                .map_err(|e| warn(format!("ralph serve: tcp accept failed: {e}")))
+                .ok()
+                .flatten()
+        }) {
+            spawn_connection(accepted, &host);
         }
     }
     resumer.leave(if armed.is_some() && !hangup.load(Ordering::SeqCst) {
@@ -334,12 +352,45 @@ fn open_claimed(
     Ok(())
 }
 
-fn spawn_connection(stream: UnixStream, peer: PeerUid, host: &Arc<Host>) {
+fn open_gate(listen: &Listen, token_file: &Path) -> Result<TcpGate, Box<dyn std::error::Error>> {
+    let (gate, token) = TcpGate::bind(listen, token_file)?;
+    for target in gate::targets(listen, gate.local_addr()?, &token) {
+        eprintln!("ralph serve: also on {target}");
+    }
+    eprintln!("ralph serve: run again with --print-url for the URL with its token");
+    Ok(gate)
+}
+
+fn tokens(args: &ServeArgs, listen: Option<&Listen>) -> Result<(), Box<dyn std::error::Error>> {
+    let root = default_runtime_root()?;
+    let requested = std::env::current_dir()?.join(&args.store);
+    let store_dir = resolve_store_without_creating(&requested)?;
+    let token_file = serve_token_path(&root, &StoreKey::of(&store_dir));
+    let token = if args.rotate_token {
+        gate::rotate(&token_file)?
+    } else {
+        gate::load_or_create(&token_file)?
+    };
+    if args.print_url {
+        let listen = listen.ok_or("ralph serve: --print-url needs --tailscale or --listen")?;
+        for target in gate::targets(listen, listen.addr.socket_addr(), &token) {
+            println!("{}", target.url());
+        }
+    }
+    Ok(())
+}
+
+fn spawn_connection(accepted: Accepted, host: &Arc<Host>) {
     let host = Arc::clone(host);
     let spawned = std::thread::Builder::new()
         .name("serve-connection".to_string())
         .spawn(move || {
-            if let Err(e) = connection::handle(stream, peer, &host) {
+            let ended = match gate::admit(accepted) {
+                Ok(Ok(admitted)) => connection::handle(admitted, &host),
+                Ok(Err(_)) => Ok(()),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = ended {
                 warn(format!("ralph serve: connection ended: {e}"));
             }
         });

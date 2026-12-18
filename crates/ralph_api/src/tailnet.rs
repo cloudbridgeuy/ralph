@@ -1,5 +1,6 @@
 use std::net::Ipv4Addr;
 
+use ralph_core::serve_access::in_tailnet_range;
 use serde_json::Value;
 
 const PATH_CANDIDATE: &str = "tailscale";
@@ -67,11 +68,6 @@ pub fn pick_outcome(outcomes: &[SpawnOutcome]) -> Result<String, TailnetError> {
 
 fn usable(ip: &Ipv4Addr) -> bool {
     !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast())
-}
-
-pub(crate) fn in_tailnet_range(ip: Ipv4Addr) -> bool {
-    let octets = ip.octets();
-    octets[0] == 100 && (octets[1] & 0xC0) == 64
 }
 
 pub fn parse_ip_output(stdout: &str) -> Result<Ipv4Addr, TailnetError> {

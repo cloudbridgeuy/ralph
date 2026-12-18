@@ -2,14 +2,19 @@ use super::{Flow, RemoteSession};
 use crate::frame::strip_ansi;
 use ralph_core::chat_pair::{answer_line, asks_again, pending_hint, PairId, QuestionKind};
 use ralph_core::chat_runs::Lands;
+use ralph_core::serve_access::ConnectTarget;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, Shows, WireScreen};
 use std::io::{self, Write};
-use std::path::Path;
 
 const CLEAR_ROW_ABOVE: &str = "\x1b[1A\r\x1b[2K";
 
-pub(super) fn relayed(socket: &Path, pair: Option<&PairId>, printed: &str, shows: Shows) -> bool {
+pub(super) fn relayed(
+    target: &ConnectTarget,
+    pair: Option<&PairId>,
+    printed: &str,
+    shows: Shows,
+) -> bool {
     let Some(pair) = pair else {
         return false;
     };
@@ -24,20 +29,20 @@ pub(super) fn relayed(socket: &Path, pair: Option<&PairId>, printed: &str, shows
         shows,
     };
     matches!(
-        RemoteSession::side(socket, &show),
+        RemoteSession::side(target, &show),
         Ok(ServerMsg::Shown { outputs }) if outputs > 0
     )
 }
 
-pub(super) fn say(socket: &Path, pair: Option<&PairId>, lands: Lands, text: &str) {
-    if lands == Lands::Prompt || !relayed(socket, pair, text, Shows::Result) {
+pub(super) fn say(target: &ConnectTarget, pair: Option<&PairId>, lands: Lands, text: &str) {
+    if lands == Lands::Prompt || !relayed(target, pair, text, Shows::Result) {
         println!("{text}");
     }
 }
 
 impl RemoteSession {
     pub(super) fn relayed(&self, printed: &str, shows: Shows) -> bool {
-        relayed(&self.socket, self.pair.as_ref(), printed, shows)
+        relayed(&self.target, self.pair.as_ref(), printed, shows)
     }
 
     pub(super) fn show(&self, printed: &str) {
@@ -47,7 +52,7 @@ impl RemoteSession {
     }
 
     pub(super) fn say(&self, lands: Lands, text: &str) {
-        say(&self.socket, self.pair.as_ref(), lands, text);
+        say(&self.target, self.pair.as_ref(), lands, text);
     }
 
     pub(super) fn say_or_exit(&self, lands: Lands, reply: Option<String>) -> Flow {
@@ -101,6 +106,7 @@ impl RemoteSession {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::at;
     use super::*;
 
     #[test]
@@ -108,9 +114,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("serve.sock");
         let pair = PairId::parse("calm-otter").unwrap();
-        assert!(!relayed(&socket, None, "No live workers.\n", Shows::Result));
         assert!(!relayed(
-            &socket,
+            &at(&socket),
+            None,
+            "No live workers.\n",
+            Shows::Result
+        ));
+        assert!(!relayed(
+            &at(&socket),
             Some(&pair),
             "No live workers.\n",
             Shows::Result

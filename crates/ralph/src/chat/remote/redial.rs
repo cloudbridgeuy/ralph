@@ -7,6 +7,7 @@ use super::{
 use crate::signal;
 use ralph_core::chat_pair::{PairRole, PairSeat};
 use ralph_core::chat_thread::ThreadRef;
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_event_log::{EventSeq, LivenessConfig, ServeId};
 use ralph_server::chat::serve_proto::{
     catch_up, encode_frame, ClientMsg, ServerMsg, Standing, ThreadCmd,
@@ -14,7 +15,6 @@ use ralph_server::chat::serve_proto::{
 use std::error::Error;
 use std::iter::once;
 use std::mem::{replace, take};
-use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -92,12 +92,12 @@ pub(super) fn failed(error: &(dyn Error + 'static)) -> Failed {
 }
 
 fn dial_once(
-    socket: &Path,
+    target: &ConnectTarget,
     prev: Option<(ServeId, EventSeq)>,
     liveness: LivenessConfig,
     stop: impl Fn() -> bool,
 ) -> Result<Option<Dialed>, Box<dyn Error>> {
-    let Some(mut wire) = greet(socket, &stop)? else {
+    let Some(mut wire) = greet(target, &stop)? else {
         return Ok(None);
     };
     wire.liveness = liveness;
@@ -123,14 +123,14 @@ fn dial_once(
 }
 
 fn dial_in_background(
-    socket: PathBuf,
+    target: ConnectTarget,
     prev: Option<(ServeId, EventSeq)>,
     liveness: LivenessConfig,
 ) -> Receiver<Landed> {
     let (sender, landed) = mpsc::channel();
     thread::spawn(move || {
         let deadline = Instant::now() + DIAL_LIMIT;
-        let result = match dial_once(&socket, prev, liveness, || Instant::now() >= deadline) {
+        let result = match dial_once(&target, prev, liveness, || Instant::now() >= deadline) {
             Ok(Some(dialed)) => Ok(dialed),
             Ok(None) => Err(Failed::Retry),
             Err(error) => Err(failed(&*error)),
@@ -165,7 +165,7 @@ fn land(wire: &mut Wire, dialed: Dialed) -> Vec<IdleStep> {
         .collect()
 }
 
-pub(super) fn tick(wire: &mut Wire, socket: &Path, now: Instant) -> Vec<IdleStep> {
+pub(super) fn tick(wire: &mut Wire, target: &ConnectTarget, now: Instant) -> Vec<IdleStep> {
     let mut steps = wire.drain_idle();
     if !matches!(steps.last(), Some(IdleStep::End(_))) {
         if let Some(ended) = wire.end_on_bar_timeout(now) {
@@ -193,7 +193,7 @@ pub(super) fn tick(wire: &mut Wire, socket: &Path, now: Instant) -> Vec<IdleStep
             let prev = wire.serve_id.map(|id| (id, wire.last_seq));
             Redial::InFlight {
                 failures,
-                landed: dial_in_background(socket.to_path_buf(), prev, wire.liveness),
+                landed: dial_in_background(target.clone(), prev, wire.liveness),
             }
         }
         (_, other) => other,
@@ -494,9 +494,10 @@ mod tests {
     mod socket {
         use super::super::super::idle::{Ended, IdleStep, Wire};
         use super::super::super::read_push;
-        use super::super::super::tests::{pair_session, BIGGER_THAN_ANY_SOCKET_BUFFER};
+        use super::super::super::tests::{at, pair_session, BIGGER_THAN_ANY_SOCKET_BUFFER};
         use super::super::tick;
         use ralph_core::chat_thread::ThreadRef;
+        use ralph_core::serve_access::ConnectTarget;
         use ralph_core::serve_event_log::EventSeq;
         use ralph_core::worker::{BlockedContent, PermissionOption, WorkerId};
         use ralph_server::chat::serve_proto::{
@@ -657,7 +658,7 @@ mod tests {
             (serve, standing_sent)
         }
 
-        fn shown_after_redial(wire: &Mutex<Wire>, socket: &Path) -> Vec<String> {
+        fn shown_after_redial(wire: &Mutex<Wire>, socket: &ConnectTarget) -> Vec<String> {
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut shown = Vec::new();
             let mut settled_at = None;
@@ -687,7 +688,7 @@ mod tests {
             wire.lock().unwrap().hear(&blocked("w0", big()));
             let later = standing(vec![("w0", big()), ("w1", ask("r1", "ls"))]);
             let (serve, _) = answer_one_dial(listener, Vec::new(), later);
-            let shown = shown_after_redial(&wire, &socket);
+            let shown = shown_after_redial(&wire, &at(&socket));
             assert_eq!(shown, vec![line_of(&blocked("w1", ask("r1", "ls")))]);
             assert_eq!(serve.join().unwrap(), vec![hello(), ClientMsg::Standing]);
         }
@@ -704,7 +705,7 @@ mod tests {
                 ("w2", ask("r2", "rm")),
             ]);
             let (serve, _) = answer_one_dial(listener, Vec::new(), later);
-            let shown = shown_after_redial(&wire, &socket);
+            let shown = shown_after_redial(&wire, &at(&socket));
             assert_eq!(shown, vec![line_of(&blocked("w2", ask("r2", "rm")))]);
             assert_eq!(serve.join().unwrap(), vec![hello(), ClientMsg::Standing]);
         }
@@ -717,7 +718,7 @@ mod tests {
             let pushed = || blocked("w3", ask("r3", "cat"));
             let later = standing(vec![("w0", big()), ("w3", ask("r3", "cat"))]);
             let (serve, _) = answer_one_dial(listener, vec![pushed()], later);
-            let shown = shown_after_redial(&wire, &socket);
+            let shown = shown_after_redial(&wire, &at(&socket));
             assert_eq!(shown, vec![line_of(&pushed())]);
             assert_eq!(serve.join().unwrap(), vec![hello(), ClientMsg::Standing]);
         }
@@ -733,7 +734,7 @@ mod tests {
             let end = Instant::now() + Duration::from_millis(300);
             while Instant::now() < end {
                 let started = Instant::now();
-                let steps = tick(&mut wire, &socket, started);
+                let steps = tick(&mut wire, &at(&socket), started);
                 slowest = slowest.max(started.elapsed());
                 closed += steps
                     .iter()
@@ -759,7 +760,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(1);
             let mut late = None;
             while late.is_none() && Instant::now() < deadline {
-                tick(&mut wire, &socket, Instant::now());
+                tick(&mut wire, &at(&socket), Instant::now());
                 late = listener.accept().ok().map(|(server, _)| server);
                 thread::sleep(PACE);
             }
@@ -790,7 +791,7 @@ mod tests {
             }
             let settle = Instant::now() + Duration::from_millis(300);
             while Instant::now() < settle {
-                tick(&mut wire, &socket, Instant::now());
+                tick(&mut wire, &at(&socket), Instant::now());
                 thread::sleep(PACE);
             }
             let probe = encode_frame(9, &ClientMsg::Standing);
@@ -807,19 +808,27 @@ mod tests {
             let side = ThreadRef::parse("side").unwrap();
             *session.attached.borrow_mut() = Some(side.clone());
             session.stream = Arc::new(Mutex::new(cut_wire(&listener, &socket)));
-            session.socket = socket.clone();
+            session.target = at(&socket);
             let (serve, standing_sent) =
                 answer_one_dial(listener, Vec::new(), standing(Vec::new()));
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut answered = false;
             while !answered && Instant::now() < deadline {
-                tick(&mut session.stream.lock().unwrap(), &socket, Instant::now());
+                tick(
+                    &mut session.stream.lock().unwrap(),
+                    &at(&socket),
+                    Instant::now(),
+                );
                 answered = standing_sent.try_recv().is_ok();
                 thread::sleep(PACE);
             }
             let land = Instant::now() + Duration::from_millis(200);
             while Instant::now() < land {
-                tick(&mut session.stream.lock().unwrap(), &socket, Instant::now());
+                tick(
+                    &mut session.stream.lock().unwrap(),
+                    &at(&socket),
+                    Instant::now(),
+                );
                 thread::sleep(PACE);
             }
             session.settle_redial().unwrap();

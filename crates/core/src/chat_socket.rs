@@ -123,6 +123,10 @@ pub fn serve_socket_path(root: &Path, key: &StoreKey) -> PathBuf {
         .join(SERVE_SOCKET_FILE)
 }
 
+pub fn serve_token_path(root: &Path, key: &StoreKey) -> PathBuf {
+    root.join(format!("{SERVE_DIR_PREFIX}{}.token", key.0))
+}
+
 pub fn chat_files_dir(store: &Path, pid: u32) -> PathBuf {
     store.join(format!("{SOCKET_PREFIX}{pid}"))
 }

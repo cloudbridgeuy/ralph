@@ -6,6 +6,8 @@ Keep one chat store and its open threads running in a long-lived foreground proc
 ralph serve --store /path/to/project/.ralph
 ralph serve --store /path/to/project/.ralph --print-socket
 ralph chat --connect "$(ralph serve --store /path/to/project/.ralph --print-socket)"
+ralph serve --store /path/to/project/.ralph --tailscale
+ralph chat --connect "ralph://serve-host.tailnet.ts.net:7419/?token=<64hex>"
 ```
 
 ## Starting serve and finding the socket
@@ -43,7 +45,31 @@ Each client tracks its own attached thread (starting on `main`), renders with it
 
 Server-side startup flags (`--store`, `--thread`, `--name`, `--new`, `--model`, `--recent-history-tokens`, `--skill`, `--permission-mode`, `--worktree-dir`) are rejected with `--connect`. Client-side flags (`--wrap-width`, `--no-inbox-sound`, `--no-inbox-notification`, `--skip-summary`) apply as usual.
 
+### Attaching across hosts over Tailscale
+
+Start `serve` with `--tailscale` on the serve host. It keeps the Unix socket and also listens on the machine's Tailscale IPv4 address, port 7419:
+
+```bash
+ralph serve --store /path/to/project/.ralph --tailscale
+ralph serve --store /path/to/project/.ralph --tailscale --print-url
+```
+
+At startup `serve` prints each URL with the token masked, `ralph serve: also on ralph://100.101.102.103:7419/?token=…`, plus the MagicDNS name when Tailscale has one. `--print-url` prints the full URLs and exits. Copy one to the client host and connect:
+
+```bash
+ralph chat --connect "ralph://serve-host.tailnet.ts.net:7419/?token=<64hex>"
+```
+
+- `--listen <ADDR:PORT>` picks the address and port instead. Only tailnet (100.64.0.0/10) and loopback addresses are accepted; `0.0.0.0`, `[::]` and LAN addresses are refused.
+- The token is 32 random bytes in `~/.ralph/run/serve-<key12>.token` (mode `0600`). It stays the same across restarts, so the URL keeps working. `--rotate-token` writes a new one and exits; clients already connected stay connected, and new connections need the new URL.
+- A wrong or missing token gets `ralph serve: token refused` and the client exits. `serve` logs `ralph serve: admitted <addr>` or `ralph serve: refused <addr>` on stderr.
+- Bytes travel as plain TCP inside the Tailscale WireGuard tunnel; there is no TLS.
+- Everything in the SSH section below (reconnects, replay, heartbeats) works the same over the URL.
+
 ### Attaching across hosts over SSH
+
+Use this when Tailscale is not available.
+
 
 Protocol v18 carries typed spawn targets in worker previews. It supports cross-host `--connect` parity (turns, threads, `/send-it` including `/send-it edit`, `/stage`, `/workers`, `/watch`, `/schedule`, memory lookups, `/config`, `/mute`, `/help`, `/view`, `/rerender`, `/diff`, inline reply images, Ctrl-V clipboard image uploads, Ctrl-G drafts, history and Tab completion), plus automatic boot/restart identity (`ServeId`), 5 s heartbeats with 15 s dead-tunnel detection, bounded missed-push replay across reconnects, and a running turn or `/hold` that continues after a short disconnect.
 
@@ -237,6 +263,8 @@ Login managers launch with a minimal `PATH` and do not source `.zshrc` or `.bash
 - The runtime directory (`~/.ralph/run/serve-<key12>`) is mode `0700` under a verified `0700` non-symlink `~/.ralph/run` owned by your UID; `serve.sock` is mode `0600`.
 - `serve` checks the connecting peer's effective UID on every `accept()` (`getpeereid` / `LOCAL_PEERCRED` on macOS and BSDs, `SO_PEERCRED` on Linux) and drops non-matching UIDs before reading any frame.
 - Any process running as your UID can connect, send turns, approve `/send-it go` after viewing the plan, or answer `@chat` permission asks.
+- With `--tailscale` or `--listen`, anyone with the URL can do the same. A turn runs tools as you, so the URL is equal to a login shell on the serve host: treat it like an SSH private key, and run `--rotate-token` if it leaks. Approvals made over the URL are signed with the UID of `serve`.
+- The token is in the client's process arguments, so other users on the client host can read it with `ps`. Use a single-user client host.
 - `/web` bearer tokens never traverse the serve socket.
 
 ## Current limits

@@ -4,17 +4,17 @@ use super::redial::{tick, Redial};
 use super::{read_push, show, Loss, Push};
 use crate::chat::mute::Alerts;
 use ralph_core::chat_answer::AnswerTarget;
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_event_log::{EventSeq, LivenessConfig, PingToken, ServeId};
 use ralph_core::serve_hold_seat::HoldId;
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, Bar, CaughtUp, HeardBlockedMap, PushEvent, ServerMsg, SessionMeta,
     TurnCursor,
 };
+use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
-use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -22,7 +22,7 @@ const IDLE_BATCH: usize = 16;
 const SERVE_CLOSED: &str = "ralph serve closed the connection. Reconnecting.";
 
 pub(super) struct Wire {
-    pub(super) reader: BufReader<UnixStream>,
+    pub(super) reader: BufReader<ServeStream>,
     pub(super) partial: Vec<u8>,
     listening: Listening,
     pub(super) shown: Shown,
@@ -52,9 +52,9 @@ enum Listening {
 }
 
 impl Wire {
-    pub(super) fn new(stream: UnixStream) -> Self {
+    pub(super) fn new(stream: impl Into<ServeStream>) -> Self {
         Self {
-            reader: BufReader::new(stream),
+            reader: BufReader::new(stream.into()),
             partial: Vec::new(),
             listening: Listening::Open,
             shown: Shown::default(),
@@ -286,10 +286,10 @@ pub(super) fn lock(wire: &Mutex<Wire>) -> MutexGuard<'_, Wire> {
     wire.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(super) fn listen(wire: &Mutex<Wire>, socket: &Path, alert: &Alerts) {
+pub(super) fn listen(wire: &Mutex<Wire>, target: &ConnectTarget, alert: &Alerts) {
     let steps = {
         let (mut wire, now) = (lock(wire), Instant::now());
-        let steps = tick(&mut wire, socket, now);
+        let steps = tick(&mut wire, target, now);
         wire.poll_bar(now);
         steps
     };

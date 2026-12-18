@@ -248,6 +248,7 @@ struct Fixture {
     dir: tempfile::TempDir,
     serve: Reaped,
     socket: PathBuf,
+    connect: Option<String>,
 }
 
 impl Fixture {
@@ -274,7 +275,7 @@ impl Fixture {
     fn start_with(config: &str) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         Self::prepare(dir.path(), config);
-        Self::start_prepared(dir)
+        Self::start_prepared(dir, &[])
     }
 
     fn prepare(root: &Path, config: &str) {
@@ -287,11 +288,12 @@ impl Fixture {
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("stub mode");
     }
 
-    fn start_prepared(dir: tempfile::TempDir) -> Self {
+    fn start_prepared(dir: tempfile::TempDir, extra: &[&str]) -> Self {
         let root = dir.path();
         let store = root.join("store");
         let serve = Reaped(
             command(root, &["serve", "--store", &store.to_string_lossy()])
+                .args(extra)
                 .stdout(File::create(root.join("serve.out")).expect("serve.out"))
                 .stderr(File::create(root.join("serve.err")).expect("serve.err"))
                 .spawn()
@@ -300,7 +302,13 @@ impl Fixture {
         let socket = wait_until("serve to listen", root, || {
             listening_path(&read(root, "serve.err"))
         });
-        Self { dir, serve, socket }
+        let connect = None;
+        Self {
+            dir,
+            serve,
+            socket,
+            connect,
+        }
     }
 
     fn wait_for<T>(&self, what: &str, check: impl Fn(&Self) -> Option<T>) -> T {
@@ -317,6 +325,7 @@ impl Fixture {
 
     fn attach_with(&self, pty: Pty, args: &[&str], env: &[(&str, &str)]) -> (Reaped, Pty) {
         let socket = self.socket.to_string_lossy().into_owned();
+        let socket = self.connect.clone().unwrap_or(socket);
         let output = pty.output.clone();
         let mut child = command(self.root(), &["chat", "--connect", &socket]);
         child.args(args).envs(env.iter().copied());
@@ -965,6 +974,8 @@ mod partial;
 mod prompt_pane;
 #[path = "serve_connect/rebind.rs"]
 mod rebind;
+#[path = "serve_connect/tcp.rs"]
+mod tcp;
 #[path = "serve_connect/thinking.rs"]
 mod thinking;
 #[path = "serve_connect/thread_ls.rs"]

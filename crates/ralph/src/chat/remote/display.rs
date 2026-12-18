@@ -16,6 +16,7 @@ use ralph_core::kitty::{parse_image_markers, Segment};
 use ralph_core::program_status::{
     report_for, Phase, Report, RexPane, State, StatusSetting, Stdout,
 };
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_remote::{reassemble_bytes, RemotePath};
 use ralph_core::stream::blocks::{ImageFile, OutputBlock};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
@@ -25,7 +26,7 @@ use ralph_server::subprocess::OutputGate;
 use ralph_server::watches::locked;
 use std::io::IsTerminal;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
@@ -131,21 +132,21 @@ pub(super) struct Shown {
 
 struct Pictured {
     sink: TerminalSink,
-    socket: PathBuf,
+    target: ConnectTarget,
 }
 
 impl TurnSink for Pictured {
     fn emit(&self, mut event: TurnEvent) {
         if enabled().is_some() {
             if let TurnEvent::Blocks(blocks) = &mut event {
-                load_images(blocks, &self.socket);
+                load_images(blocks, &self.target);
             }
         }
         self.sink.emit(event);
     }
 }
 
-fn load_images(blocks: &mut [OutputBlock], socket: &Path) {
+fn load_images(blocks: &mut [OutputBlock], target: &ConnectTarget) {
     for block in blocks {
         let OutputBlock::Text(text) = block else {
             continue;
@@ -154,7 +155,7 @@ fn load_images(blocks: &mut [OutputBlock], socket: &Path) {
             let segments = parse_image_markers(&text.chunk.content).into_iter();
             text.images = segments
                 .filter_map(|segment| match segment {
-                    Segment::Image { path, .. } => Some(fetch_remote_image(socket, &path)),
+                    Segment::Image { path, .. } => Some(fetch_remote_image(target, &path)),
                     Segment::Text(_) => None,
                 })
                 .collect();
@@ -162,7 +163,7 @@ fn load_images(blocks: &mut [OutputBlock], socket: &Path) {
     }
 }
 
-pub(super) fn fetch_remote_image(socket: &Path, path: &str) -> ImageFile {
+pub(super) fn fetch_remote_image(target: &ConnectTarget, path: &str) -> ImageFile {
     let fallback = || ImageFile {
         path: path.to_string(),
         shown: PathBuf::from(path),
@@ -171,7 +172,7 @@ pub(super) fn fetch_remote_image(socket: &Path, path: &str) -> ImageFile {
     let Ok(remote_path) = RemotePath::parse(path) else {
         return fallback();
     };
-    let Ok(Some(mut wire)) = greet(socket, signal::is_terminated) else {
+    let Ok(Some(mut wire)) = greet(target, signal::is_terminated) else {
         return fallback();
     };
     let request = ClientMsg::ReadImage {
@@ -218,7 +219,7 @@ pub(super) fn open(
     gate: &Arc<OutputGate>,
     thinking: ralph_core::chat_thinking::ThinkingMode,
     chat: &ChatSection,
-    socket: PathBuf,
+    target: ConnectTarget,
 ) -> Result<(Box<dyn TurnSink>, Shown), ThemeError> {
     let resized = Arc::default();
     let shown = Shown {
@@ -244,7 +245,7 @@ pub(super) fn open(
             Arc::clone(&shown.resize),
             Arc::clone(&shown.term),
         )));
-    Ok((Box::new(Pictured { sink, socket }), shown))
+    Ok((Box::new(Pictured { sink, target }), shown))
 }
 
 impl Shown {
@@ -261,7 +262,7 @@ impl Shown {
 
     pub(super) fn redraw(
         &self,
-        socket: PathBuf,
+        target: ConnectTarget,
         thread: Option<ThreadRef>,
         color: bool,
         sink: SyncSender<String>,
@@ -279,7 +280,7 @@ impl Shown {
                     state: &state,
                     display,
                     sink,
-                    fetch: || fetch_last_reply(&socket, thread.clone()),
+                    fetch: || fetch_last_reply(&target, thread.clone()),
                 };
                 watch.run();
             });
@@ -291,12 +292,12 @@ impl Shown {
     }
 }
 
-fn fetch_last_reply(socket: &std::path::Path, thread: Option<ThreadRef>) -> Option<String> {
+fn fetch_last_reply(target: &ConnectTarget, thread: Option<ThreadRef>) -> Option<String> {
     let request = ClientMsg::Reprint {
         thread,
         nth: NonZeroUsize::MIN,
     };
-    match RemoteSession::side(socket, &request).ok()? {
+    match RemoteSession::side(target, &request).ok()? {
         ServerMsg::Reprint { reprint } => Some(reprint.markdown),
         _ => None,
     }

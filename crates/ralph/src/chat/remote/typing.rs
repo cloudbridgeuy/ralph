@@ -27,6 +27,7 @@ use ralph_core::chat_runs::{lands, runs, Lands, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chat_typed::{typed, Typed};
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::turn_event::TurnEvent;
 use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, SessionMeta, Shows};
@@ -37,7 +38,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::io::IsTerminal;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -55,7 +55,7 @@ pub(super) struct Desk {
     tty: bool,
     prefixes: bool,
     editor: Vec<String>,
-    socket: PathBuf,
+    target: ConnectTarget,
     pair: Option<PairId>,
     alerts: Alerts,
     meta: Option<SessionMeta>,
@@ -112,7 +112,7 @@ impl Desk {
     fn print(&self, reply: std::io::Result<ServerMsg>, landing: Lands) {
         match reply {
             Ok(ServerMsg::Screen(screen)) => say(
-                &self.socket,
+                &self.target,
                 self.pair.as_ref(),
                 landing,
                 screen.for_terminal(self.tty),
@@ -214,7 +214,7 @@ impl Desk {
                     Route::Mute(command) => {
                         let reply = match mute_request(command) {
                             Ok(op) => {
-                                match RemoteSession::side(&self.socket, &ClientMsg::Mute { op }) {
+                                match RemoteSession::side(&self.target, &ClientMsg::Mute { op }) {
                                     Ok(msg) => apply_mute_reply(&self.alerts, op, msg),
                                     Err(error) => format!("Failed to update mute: {error}"),
                                 }
@@ -243,11 +243,11 @@ impl Desk {
             warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
         }
         if let Some(request) = request {
-            self.print(RemoteSession::side(&self.socket, &request), landing);
+            self.print(RemoteSession::side(&self.target, &request), landing);
         }
         if let Some(reply) = immediate {
             if landing == Lands::Prompt
-                || !relayed(&self.socket, self.pair.as_ref(), &reply, Shows::Result)
+                || !relayed(&self.target, self.pair.as_ref(), &reply, Shows::Result)
             {
                 print!("{reply}");
             }
@@ -375,7 +375,7 @@ impl RemoteSession {
             tty: self.stdout_is_tty,
             prefixes,
             editor: self.editor.clone(),
-            socket: self.socket.clone(),
+            target: self.target.clone(),
             pair: self.pair.clone(),
             alerts: self.alert.clone(),
             meta: lock(&self.stream).meta.clone(),

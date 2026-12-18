@@ -1,11 +1,11 @@
 use super::RemoteSession;
 use ralph_core::chat_thread::ThreadRef;
+use ralph_core::serve_access::ConnectTarget;
 use ralph_server::chat::serve_proto::{ClientMsg, HistoryOp, ServerMsg};
 use reedline::{
     FileBackedHistory, History, HistoryItem, HistoryItemId, HistorySessionId, Result, SearchQuery,
 };
 use std::io;
-use std::path::PathBuf;
 
 type Flush = Box<dyn FnMut(Vec<String>) -> io::Result<()> + Send>;
 
@@ -29,7 +29,7 @@ impl RemoteHistory {
     }
 
     pub(super) fn for_socket(
-        socket: PathBuf,
+        target: ConnectTarget,
         thread: Option<ThreadRef>,
         lines: Vec<String>,
     ) -> Self {
@@ -40,7 +40,7 @@ impl RemoteHistory {
                     thread: thread.clone(),
                     op: HistoryOp::Append { lines: batch },
                 };
-                match RemoteSession::side(&socket, &request)? {
+                match RemoteSession::side(&target, &request)? {
                     ServerMsg::History { .. } => Ok(()),
                     ServerMsg::Error { message } => Err(io::Error::other(message)),
                     _ => Err(io::Error::other(
