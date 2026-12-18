@@ -817,6 +817,9 @@ fn resolve_thread(store: &Path, typed: &ThreadRef) -> Result<ThreadId, String> {
 
 fn resolve_attach(store: &Path, req: SwitchRequest) -> Result<SessionKey, String> {
     match req {
+        SwitchRequest::Create(opts) => {
+            crate::chat::thread::open::create_for_switch(store, &opts).map(SessionKey::Thread)
+        }
         SwitchRequest::Main => Ok(SessionKey::Main),
         SwitchRequest::Thread(typed) => find(&config_root(store), &typed, Accepts::OPEN)
             .map(SessionKey::Thread)

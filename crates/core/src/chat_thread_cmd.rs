@@ -14,7 +14,7 @@ const CLOSE_USAGE: &str = "usage: /thread close [--merge | --drop] closes this t
 pub const CLOSE_IN_MAIN: &str = "/thread close runs in a thread's chat. usage: /thread close [--merge | --drop]. In main, use /thread merge <name> or /thread drop <name>.";
 const MAIN_USAGE: &str = "usage: /thread main takes no arguments and switches this chat to main.";
 const SWITCH_USAGE: &str =
-    "usage: /thread switch <name> switches this chat to thread <name>; /thread main returns to main.";
+    "usage: /thread switch <name> [--auto-merge | --auto-drop] [--model <model>] switches this chat to thread <name>; flags apply only to creation; /thread main returns to main.";
 const PARK_USAGE: &str =
     "usage: /thread park <name> stops thread <name> from opening; run it in main's chat.";
 const PULL_USAGE: &str =
@@ -276,9 +276,7 @@ pub fn parse_thread_args(args: &str) -> ThreadLine {
         ThreadSub::Ls => ThreadLine::Op(parse_ls(rest)),
         ThreadSub::Main if rest.is_empty() => ThreadLine::Switch(Ok(SwitchRequest::Main)),
         ThreadSub::Main => ThreadLine::Switch(Err(MAIN_USAGE.to_string())),
-        ThreadSub::Switch => {
-            ThreadLine::Switch(one_name("switch", rest, SWITCH_USAGE).map(SwitchRequest::Thread))
-        }
+        ThreadSub::Switch => ThreadLine::Switch(parse_switch(rest)),
         ThreadSub::Open => ThreadLine::Op(parse_open(rest)),
         ThreadSub::Pull => ThreadLine::Op(one_name("pull", rest, PULL_USAGE).map(ThreadOp::Pull)),
         ThreadSub::Park => ThreadLine::Op(one_name("park", rest, PARK_USAGE).map(ThreadOp::Park)),
@@ -353,7 +351,23 @@ fn parse_merge(words: &[&str]) -> Result<ThreadOp, String> {
     one_name("merge", &rest, &merge_usage()).map(|name| ThreadOp::Merge { name, view })
 }
 
+fn parse_switch(words: &[&str]) -> Result<SwitchRequest, String> {
+    if words.len() == 1 || !words.iter().any(|word| word.starts_with("--")) {
+        return one_name("switch", words, SWITCH_USAGE).map(SwitchRequest::Thread);
+    }
+    if words.contains(&"--new") {
+        return Err(SWITCH_USAGE.to_string());
+    }
+    let mut opts = parse_open_opts(words, "switch", SWITCH_USAGE)?;
+    opts.new = true;
+    Ok(SwitchRequest::Create(opts))
+}
+
 fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
+    parse_open_opts(words, "open", OPEN_USAGE).map(ThreadOp::Open)
+}
+
+fn parse_open_opts(words: &[&str], sub: &str, usage: &str) -> Result<OpenOpts, String> {
     let mut auto = None;
     let mut model = None;
     let mut new = false;
@@ -362,22 +376,22 @@ fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
     while let Some(word) = words.next() {
         let mode = match OpenFlag::parse(word) {
             Some(OpenFlag::Model) => {
-                let value = words.next().ok_or_else(|| OPEN_USAGE.to_string())?;
-                let parsed = parse_thread_model(value).map_err(|e| format!("{e}\n{OPEN_USAGE}"))?;
+                let value = words.next().ok_or_else(|| usage.to_string())?;
+                let parsed = parse_thread_model(value).map_err(|e| format!("{e}\n{usage}"))?;
                 if model.replace(parsed.as_str().to_string()).is_some() {
-                    return Err(OPEN_USAGE.to_string());
+                    return Err(usage.to_string());
                 }
                 continue;
             }
             Some(OpenFlag::New) => {
                 if std::mem::replace(&mut new, true) {
-                    return Err(OPEN_USAGE.to_string());
+                    return Err(usage.to_string());
                 }
                 continue;
             }
             Some(OpenFlag::AutoMerge) => AutoMode::Merge,
             Some(OpenFlag::AutoDrop) => AutoMode::Drop,
-            None if word.starts_with("--") => return Err(OPEN_USAGE.to_string()),
+            None if word.starts_with("--") => return Err(usage.to_string()),
             None => {
                 names.push(word);
                 continue;
@@ -387,13 +401,11 @@ fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
             return Err(OPEN_USAGE.to_string());
         }
     }
-    one_name("open", &names, OPEN_USAGE).map(|name| {
-        ThreadOp::Open(OpenOpts {
-            name,
-            new,
-            auto,
-            model,
-        })
+    one_name(sub, &names, usage).map(|name| OpenOpts {
+        name,
+        new,
+        auto,
+        model,
     })
 }
 
@@ -741,6 +753,32 @@ mod tests {
             };
             assert!(err.ends_with(SWITCH_USAGE), "{line}: {err}");
         }
+    }
+
+    #[test]
+    fn switch_preserves_flag_names_and_uses_its_own_usage() {
+        for name in ["--model", "--new", "--other"] {
+            assert_eq!(
+                parse_thread_args(&format!("switch {name}")),
+                ThreadLine::Switch(Ok(SwitchRequest::Thread(ThreadRef::parse(name).unwrap())))
+            );
+        }
+        for args in [
+            "auth --other",
+            "auth --new",
+            "auth --model",
+            "auth --model nope",
+        ] {
+            let ThreadLine::Switch(Err(error)) = parse_thread_args(&format!("switch {args}"))
+            else {
+                panic!("expected switch refusal");
+            };
+            assert!(error.ends_with(SWITCH_USAGE), "{error}");
+        }
+        assert_eq!(
+            parse_thread_args("switch auth --auto-merge --auto-drop"),
+            ThreadLine::Switch(Err(OPEN_USAGE.to_string()))
+        );
     }
 
     #[test]

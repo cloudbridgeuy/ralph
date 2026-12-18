@@ -1,5 +1,6 @@
 use crate::chat_status::Listed;
 use crate::chat_thread::{open_check, ThreadId, ThreadMeta, ThreadRef};
+use crate::chat_thread_cmd::OpenOpts;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -7,6 +8,7 @@ use std::path::PathBuf;
 pub enum SwitchRequest {
     Main,
     Thread(ThreadRef),
+    Create(OpenOpts),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

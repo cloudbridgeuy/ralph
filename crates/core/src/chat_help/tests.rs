@@ -942,3 +942,20 @@ fn web_guide_covers_access_and_lifetime() {
         }
     }
 }
+
+#[test]
+fn switch_help_distinguishes_local_and_connected_workers() {
+    let text = help_topic(Some("thread")).unwrap();
+    let row = text
+        .lines()
+        .find(|line| line.contains("switch this chat to thread"))
+        .unwrap();
+    assert!(
+        row.contains("local") && row.contains("workers") && row.contains("watches"),
+        "{row}"
+    );
+    assert!(
+        row.contains("--connect") && row.contains("serve") && row.contains("owns"),
+        "{row}"
+    );
+}
