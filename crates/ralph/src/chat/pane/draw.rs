@@ -1,10 +1,12 @@
+use ralph_core::chat_draft::Draft;
+use ralph_core::chat_pane::{LogEntry, Pane, MAX_TOASTS};
 use ralph_core::status_segments::{Lines, Span};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span as Cell};
-use ratatui::widgets::{Block, Borders};
+use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
-use ratatui_textarea::TextArea;
+use ratatui_textarea::{TextArea, WrapMode};
 use unicode_width::UnicodeWidthStr;
 
 const MIN_DRAFT_ROWS: u16 = 3;
@@ -38,20 +40,55 @@ fn draft_rows(input: &TextArea, columns: u16, rows: u16) -> u16 {
         .min((rows / 3).max(MIN_DRAFT_ROWS))
 }
 
-pub(super) fn draw(frame: &mut Frame, lines: &Lines, input: &TextArea) {
+fn log_rows(pane: &Pane, rows: u16) -> Vec<Line<'_>> {
+    let all: Vec<Line> = pane
+        .log
+        .iter()
+        .flat_map(|entry| match entry {
+            LogEntry::Toast(line) => vec![Line::from(line.as_str())],
+            LogEntry::Notice(text) => text.lines().map(Line::from).collect(),
+        })
+        .collect();
+    let skip = all.len().saturating_sub(usize::from(rows));
+    all.into_iter().skip(skip).collect()
+}
+
+pub(super) fn draft_area(draft: &Draft) -> TextArea<'static> {
+    let mut input = TextArea::from(draft.as_str().lines().map(String::from).collect::<Vec<_>>());
+    input.set_wrap_mode(WrapMode::WordOrGlyph);
+    input
+}
+
+pub(super) fn draw(frame: &mut Frame, pane: &Pane, lines: &Lines, input: &TextArea) {
     let area = frame.area();
     let room = area.height.saturating_sub(STATUS_ROWS);
     let input_rows = (draft_rows(input, area.width, area.height) + BORDER_ROWS).min(room);
-    let [prefix, _middle, input_area, suffix] = Layout::vertical([
+    let toasts = &pane.toasts.as_slice();
+    let shown = &toasts[toasts.len().saturating_sub(MAX_TOASTS)..];
+    let toast_rows = u16::try_from(shown.len())
+        .unwrap_or(0)
+        .min(room - input_rows);
+    let [prefix, middle, toast_area, input_area, suffix] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
+        Constraint::Length(toast_rows),
         Constraint::Length(input_rows),
         Constraint::Length(1),
     ])
     .areas(area);
-    let frame_block = Block::new().borders(Borders::TOP);
+    let hint = pane.hint.as_deref().unwrap_or_default();
+    let frame_block = Block::new()
+        .borders(Borders::TOP)
+        .title(Line::from(hint).style(Style::new().add_modifier(Modifier::DIM)));
     let draft_area = frame_block.inner(input_area);
+    let toast_lines: Vec<Line> = shown
+        .iter()
+        .skip(shown.len() - usize::from(toast_rows))
+        .map(|toast| Line::from(toast.line.fit(area.width)))
+        .collect();
     frame.render_widget(status_line(&lines.prefix), prefix);
+    frame.render_widget(Paragraph::new(log_rows(pane, middle.height)), middle);
+    frame.render_widget(Paragraph::new(toast_lines), toast_area);
     frame.render_widget(frame_block, input_area);
     frame.render_widget(input, draft_area);
     frame.render_widget(status_line(&lines.suffix), suffix);
@@ -60,10 +97,14 @@ pub(super) fn draw(frame: &mut Frame, lines: &Lines, input: &TextArea) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ralph_core::chat_draft::Draft;
+    use ralph_core::chat_pane::{step, Effect, Event, Pane, Size};
     use ralph_core::status_segments::Shade;
     use ratatui::backend::TestBackend;
+    use ratatui::style::Modifier;
     use ratatui::Terminal;
-    use ratatui_textarea::WrapMode;
+    use ratatui_textarea::{CursorMove, WrapMode};
+    use std::time::Instant;
 
     fn span(text: &str) -> Span {
         Span {
@@ -87,6 +128,10 @@ mod tests {
         input
     }
 
+    fn pane(columns: u16, rows: u16) -> Pane {
+        Pane::new(Size { columns, rows })
+    }
+
     fn rows(terminal: &Terminal<TestBackend>) -> Vec<String> {
         let buffer = terminal.backend().buffer();
         let width = usize::from(buffer.area.width);
@@ -97,18 +142,95 @@ mod tests {
             .collect()
     }
 
-    fn shown(terminal: &mut Terminal<TestBackend>, input: &TextArea) -> Vec<String> {
-        terminal.draw(|frame| draw(frame, &lines(), input)).unwrap();
+    fn shown(terminal: &mut Terminal<TestBackend>, pane: &Pane, input: &TextArea) -> Vec<String> {
+        terminal
+            .draw(|frame| draw(frame, pane, &lines(), input))
+            .unwrap();
         rows(terminal)
+    }
+
+    fn cursor_cell(terminal: &Terminal<TestBackend>) -> Option<usize> {
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .position(|cell| cell.modifier.contains(Modifier::REVERSED))
+    }
+
+    fn count(rows: &[String], text: &str) -> usize {
+        rows.iter().filter(|row| row.contains(text)).count()
     }
 
     #[test]
     fn the_suffix_line_stays_on_the_bottom_row_when_the_draft_outgrows_the_pane() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let draft = (0..60).map(|n| format!("line {n}\n")).collect::<String>();
-        let rows = shown(&mut terminal, &input(&draft));
+        let rows = shown(&mut terminal, &pane(80, 24), &input(&draft));
         assert!(rows[23].starts_with("SUFFIX"));
         assert!(rows[0].starts_with("PREFIX"));
-        assert_eq!(rows.iter().filter(|row| row.contains("SUFFIX")).count(), 1);
+        assert_eq!(count(&rows, "SUFFIX"), 1);
+    }
+
+    #[test]
+    fn a_notice_during_a_turn_leaves_one_prefix_and_one_suffix_line() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let (pane, _) = step(pane(80, 24), Event::TurnStarted, Instant::now());
+        let (pane, _) = step(
+            pane,
+            Event::Notice("worker done\nmore".into()),
+            Instant::now(),
+        );
+        let rows = shown(&mut terminal, &pane, &input(""));
+        assert_eq!(count(&rows, "PREFIX"), 1);
+        assert_eq!(count(&rows, "SUFFIX"), 1);
+        assert_eq!(count(&rows, "worker done"), 2);
+        assert_eq!(count(&rows, "more"), 1);
+    }
+
+    #[test]
+    fn a_notice_while_typing_keeps_the_draft_and_the_cursor() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let mut draft = input("hello world");
+        draft.move_cursor(CursorMove::End);
+        let before = shown(&mut terminal, &pane(80, 24), &draft);
+        let at = cursor_cell(&terminal);
+        let (noticed, _) = step(pane(80, 24), Event::Notice("saved".into()), Instant::now());
+        let after = shown(&mut terminal, &noticed, &draft);
+        assert!(at.is_some());
+        assert_eq!(cursor_cell(&terminal), at);
+        assert_eq!(count(&before, "hello world"), 1);
+        assert_eq!(count(&after, "hello world"), 1);
+        assert_eq!(count(&after, "saved"), 2);
+    }
+
+    #[test]
+    fn a_resize_keeps_both_lines_pinned_and_reflows_the_middle() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let draft = input(&"word ".repeat(30));
+        let wide = shown(&mut terminal, &pane(80, 24), &draft);
+        terminal.backend_mut().resize(30, 12);
+        let narrow = shown(&mut terminal, &pane(30, 12), &draft);
+        assert_eq!(narrow.len(), 12);
+        assert!(narrow[0].starts_with("PREFIX"));
+        assert!(narrow[11].starts_with("SUFFIX"));
+        assert!(count(&narrow, "word") > count(&wide, "word"));
+    }
+
+    #[test]
+    fn ctrl_g_puts_the_edited_text_back_into_the_draft() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let (pane, effects) = step(pane(80, 24), Event::OpenEditor, Instant::now());
+        assert_eq!(effects, [Effect::Suspend]);
+        let edited = Draft::parse("edited one\nedited two\n").unwrap();
+        let (pane, effects) = step(
+            pane,
+            Event::EditorClosed(Some(edited.clone())),
+            Instant::now(),
+        );
+        assert_eq!(effects, [Effect::SetDraft(edited.clone()), Effect::Draw]);
+        let rows = shown(&mut terminal, &pane, &draft_area(&edited));
+        assert_eq!(count(&rows, "edited one"), 1);
+        assert_eq!(count(&rows, "edited two"), 1);
     }
 }
