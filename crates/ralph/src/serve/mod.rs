@@ -123,7 +123,10 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     ralph_server::config::set_store_layer(&store_dir);
     let (supervisor, effects) = Supervisor::start();
     let identity = BootIdentity::fresh().map_err(|e| format!("boot nonce failed: {e}"))?;
-    let host = Arc::new(Host::with_identity(store_dir.clone(), supervisor, identity));
+    let config = AppConfig::load()?;
+    let mut host = Host::with_identity(store_dir.clone(), supervisor, identity);
+    host.liveness = config.serve.liveness();
+    let host = Arc::new(host);
     drive(&host, effects)?;
     reopen_threads(&host, signal::is_terminated, &SessionDoor)
         .iter()
@@ -131,7 +134,7 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let root = default_runtime_root()?;
     let path = serve_socket_path(&root, &StoreKey::of(&store_dir));
     let socket = ServeSocket::bind(&root, &path)?;
-    let chat = AppConfig::load()?.chat;
+    let chat = config.chat;
     let resumer = Resumer::from_env(ResumeSetting::from_bool(chat.program_resume));
     resumer.publish(&ResumeTarget::Serve { store: store_dir });
     eprintln!("ralph serve: listening on {}", path.display());

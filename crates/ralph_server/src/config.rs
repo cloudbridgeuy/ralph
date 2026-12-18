@@ -5,11 +5,13 @@ use ralph_core::chat_backend::{memory_slot, MemoryHarness, MemorySlot};
 use ralph_core::chat_thinking::ThinkingMode;
 use ralph_core::chat_thread::config_root;
 use ralph_core::inbox_alert::UnknownFocus;
+use ralph_core::serve_event_log::LivenessConfig;
 use ralph_core::worker::{AgyLaunchMode, AgyMode, ClaudeMode, PermissionMode, TicketKeys};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::Duration;
 use theme::{DiffTheme, InputTheme, RoleTheme, StatusTheme, ToolTheme, UiTheme};
 use toml::Table;
 
@@ -206,6 +208,45 @@ pub struct AppConfig {
 
     #[serde(default)]
     pub schedule: ScheduleSection,
+
+    #[serde(default)]
+    pub serve: ServeSection,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u64", into = "u64")]
+pub struct LivenessTimeout(Duration);
+
+impl TryFrom<u64> for LivenessTimeout {
+    type Error = &'static str;
+
+    fn try_from(ms: u64) -> Result<Self, Self::Error> {
+        match ms {
+            0 => Err("liveness_timeout_ms must be above 0"),
+            ms => Ok(Self(Duration::from_millis(ms))),
+        }
+    }
+}
+
+impl From<LivenessTimeout> for u64 {
+    fn from(timeout: LivenessTimeout) -> Self {
+        u64::try_from(timeout.0.as_millis()).unwrap_or(u64::MAX)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct ServeSection {
+    #[serde(default)]
+    pub liveness_timeout_ms: Option<LivenessTimeout>,
+}
+
+impl ServeSection {
+    pub fn liveness(&self) -> LivenessConfig {
+        self.liveness_timeout_ms
+            .map_or_else(LivenessConfig::default, |timeout| {
+                LivenessConfig::with_timeout(timeout.0)
+            })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

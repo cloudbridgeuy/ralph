@@ -1,10 +1,10 @@
 use super::*;
-use ralph_core::serve_event_log::LIVENESS_TIMEOUT;
 use std::cell::RefCell;
 use std::net::Shutdown;
 use std::os::unix::net::UnixListener;
 
 const CTRL_D: &str = "\x04";
+const SHORT_LIVENESS: Duration = Duration::from_millis(600);
 
 #[derive(Clone, Default)]
 pub(super) struct Relay {
@@ -274,7 +274,11 @@ fn an_output_pane_says_so_when_serve_shuts_down() {
 
 #[test]
 fn an_output_pane_still_follows_when_its_prompt_pane_rejoins_after_the_liveness_window() {
-    let fixture = Fixture::start();
+    let config = format!(
+        "[serve]\nliveness_timeout_ms = {}\n",
+        SHORT_LIVENESS.as_millis()
+    );
+    let fixture = Fixture::start_with(&config);
     let (mut prompt_child, prompt) = fixture.prompt_pane(&["--pair", "late-zq"]);
     let (child, output) = fixture.output_pane("late-zq");
     let followed = Instant::now();
@@ -282,7 +286,7 @@ fn an_output_pane_still_follows_when_its_prompt_pane_rejoins_after_the_liveness_
     assert!(prompt_child.0.wait().expect("prompt pane").success());
     fixture.shows(&output, "prompt `late-zq` left");
     fixture.wait_for("the liveness window to pass", |_| {
-        (followed.elapsed() > LIVENESS_TIMEOUT).then_some(())
+        (followed.elapsed() > SHORT_LIVENESS).then_some(())
     });
     let (_again, again) = fixture.prompt_pane(&["--pair", "late-zq"]);
     let child = RefCell::new(child);

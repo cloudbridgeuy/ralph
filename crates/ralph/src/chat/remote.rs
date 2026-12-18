@@ -885,6 +885,7 @@ pub(super) fn run(
         Dialed::Terminated => return Ok(Departure::Restart),
     };
     let mut remote = RemoteSession::greeted(socket, wire, sink, alert, editor);
+    lock(&remote.stream).liveness = config.serve.liveness();
     remote.config = config;
     remote.shown = shown;
     remote.pair = setup.pair.clone();

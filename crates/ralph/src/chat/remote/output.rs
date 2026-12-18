@@ -156,6 +156,7 @@ pub(in crate::chat) fn run(
         terminal_status: None,
     };
     let mut remote = RemoteSession::greeted(socket, wire, sink, alert, Vec::new());
+    lock(&remote.stream).liveness = config.serve.liveness();
     remote.config = config;
     remote.shown = panes;
     let detach = CancelToken::default();

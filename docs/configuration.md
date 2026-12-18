@@ -659,6 +659,19 @@ Rules:
 
 `ralph config check` reports a bad value. `ralph config show` prints each key with its source. A whole array is one row.
 
+### `[serve]` - Serve connection liveness
+
+```toml
+[serve]
+liveness_timeout_ms = 15000
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `liveness_timeout_ms` | integer | unset (15000) | Milliseconds of silence after which `ralph serve` drops a client, and a `--connect` client drops serve. Pings and heartbeats go every third of it (5 s for the default). Must be above 0 |
+
+`ralph serve` and every `ralph chat --connect` client read this value from their own config. Give them the same value. A shorter value on serve alone drops clients that still ping on the 15 s/5 s default. A change needs a restart of serve and of each client.
+
 ## Chat Store
 
 `ralph chat` keeps its store at `./.ralph` in the cwd. The precedence is `chat --store <DIR>`, then `RALPH_CHAT_STORE`, then `./.ralph`; the old default `~/.ralph/chat` is not read unless you pass it; a relative path resolves against the cwd at startup. Parallel chats need separate stores.
