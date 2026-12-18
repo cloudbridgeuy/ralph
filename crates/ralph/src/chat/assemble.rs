@@ -994,3 +994,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod fx_parity_tests;
