@@ -4,10 +4,12 @@ use super::liveness::{Contact, HoldProbe};
 use super::recording::{Recording, CUT};
 use super::Host;
 use crate::chat::thread::{label_in, thread_dir};
-use ralph_core::chat_pair::{presence_line, PairId, PairRole};
+use ralph_core::chat_pair::{presence_line, thread_facts, LastTurn, PairId, PairRole};
 use ralph_core::chat_process::SessionKey;
+use ralph_core::chat_status::Status;
 use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
+use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::serve_proto::{FollowMark, ServerMsg};
 use std::io;
 use std::sync::Arc;
@@ -15,6 +17,30 @@ use std::thread;
 use std::time::Duration;
 
 const TICK: Duration = Duration::from_millis(20);
+const SENT_CHARS: usize = 80;
+
+struct Sources<'a> {
+    recording: &'a dyn Fn(&SessionKey) -> Option<Arc<Recording>>,
+    label: &'a dyn Fn(&ThreadId) -> ThreadLabel,
+    status: &'a dyn Fn(&SessionKey) -> Status,
+}
+
+fn last_turn(turn: Option<&Arc<Recording>>) -> LastTurn {
+    match turn {
+        None => LastTurn::None,
+        Some(turn) if turn.page(usize::MAX).end.is_some() => LastTurn::Done {
+            sent: turn
+                .sent()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(SENT_CHARS)
+                .collect(),
+        },
+        Some(_) => LastTurn::Running,
+    }
+}
 
 #[derive(Default)]
 struct Follow {
@@ -43,23 +69,22 @@ impl Follow {
         true
     }
 
-    fn step(
-        &mut self,
-        leader: Option<SessionKey>,
-        recording: &dyn Fn(&SessionKey) -> Option<Arc<Recording>>,
-        label: &dyn Fn(&ThreadId) -> ThreadLabel,
-    ) -> Vec<ServerMsg> {
+    fn step(&mut self, leader: Option<SessionKey>, sources: &Sources<'_>) -> Vec<ServerMsg> {
+        let recording = sources.recording;
         let mut frames = Vec::new();
         if self.playing.is_none() {
             if let Some(next) = leader.filter(|next| self.session.as_ref() != Some(next)) {
                 if !self.resumed(&next, recording) {
+                    let turn = recording(&next);
+                    let last = last_turn(turn.as_ref());
                     frames.push(ServerMsg::Following {
                         thread: match &next {
                             SessionKey::Main => None,
-                            SessionKey::Thread(id) => Some(label(id)),
+                            SessionKey::Thread(id) => Some((sources.label)(id)),
                         },
+                        facts: Some(thread_facts(&(sources.status)(&next), last)),
                     });
-                    self.seen = recording(&next).filter(|turn| turn.page(usize::MAX).end.is_some());
+                    self.seen = turn.filter(|turn| turn.page(usize::MAX).end.is_some());
                     self.session = Some(next);
                 }
             }
@@ -158,12 +183,21 @@ fn play(
 ) -> io::Result<()> {
     let recording = |key: &SessionKey| host.sessions.get(key)?.sink.recording();
     let label = |id: &ThreadId| label_in(&thread_dir(&config_root(&host.store_dir), id), id);
+    let status = |key: &SessionKey| {
+        let open = host.sessions.get(key);
+        open.map(|open| open.session.status()).unwrap_or_default()
+    };
+    let sources = Sources {
+        recording: &recording,
+        label: &label,
+        status: &status,
+    };
     let mut probe = HoldProbe::new(wire.timeout);
     while !host.draining() && probe.check(wire) == Contact::Up {
         let leader = host.clients.leader_session(client).ok();
         let present = leader.is_some();
         follow.rejoin(present);
-        let mut frames = follow.step(leader, &recording, &label);
+        let mut frames = follow.step(leader, &sources);
         frames.extend(follow.presence(id, present));
         frames.extend(
             host.clients
@@ -197,6 +231,14 @@ mod tests {
         Arc::new(Recording::new(1, sent))
     }
 
+    fn without_facts(frame: &ServerMsg) -> Value {
+        let mut value = serde_json::to_value(frame).unwrap();
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("facts");
+        }
+        value
+    }
+
     fn stepped(
         follow: &mut Follow,
         leader: Option<SessionKey>,
@@ -206,10 +248,15 @@ mod tests {
             let found = turns.iter().rev().find(|(session, _)| session == key);
             found.map(|(_, turn)| Arc::clone(turn))
         };
+        let sources = Sources {
+            recording: &recording,
+            label: &|id| ThreadLabel::of(id),
+            status: &|_| Status::default(),
+        };
         follow
-            .step(leader, &recording, &|id| ThreadLabel::of(id))
+            .step(leader, &sources)
             .iter()
-            .map(|frame| serde_json::to_value(frame).unwrap())
+            .map(without_facts)
             .collect()
     }
 
@@ -223,6 +270,48 @@ mod tests {
 
     fn noted(text: &str) -> Value {
         json!({"type": "notice", "text": text})
+    }
+
+    #[test]
+    fn a_follower_gets_the_turn_state_of_the_thread_it_arrives_on() {
+        let ended = turn(&format!("bump the proto version\n{}", "x".repeat(90)));
+        ended.finish(ServerMsg::TurnDone);
+        let long = turn(&"y".repeat(100));
+        long.finish(ServerMsg::TurnDone);
+        let turns = [
+            (SessionKey::Main, ended),
+            (thread("t1"), turn("now")),
+            (thread("t3"), long),
+        ];
+        let recording = |key: &SessionKey| {
+            let found = turns.iter().find(|(session, _)| session == key);
+            found.map(|(_, turn)| Arc::clone(turn))
+        };
+        let status = |key: &SessionKey| Status {
+            unread: usize::from(*key == SessionKey::Main) * 3,
+            ..Status::default()
+        };
+        let sources = Sources {
+            recording: &recording,
+            label: &|id| ThreadLabel::of(id),
+            status: &status,
+        };
+        let facts = |leader: SessionKey| {
+            let frames = Follow::default().step(Some(leader), &sources);
+            serde_json::to_value(&frames[0]).unwrap()["facts"].clone()
+        };
+        let quiet = json!({"running": 0, "blocked": 0});
+        assert_eq!(
+            facts(SessionKey::Main),
+            json!({"last": {"turn": "done", "sent": "bump the proto version"},
+                   "workers": quiet, "unread": 3})
+        );
+        assert_eq!(
+            facts(thread("t1")),
+            json!({"last": {"turn": "running"}, "workers": quiet, "unread": 0})
+        );
+        assert_eq!(facts(thread("t2"))["last"], json!({"turn": "none"}));
+        assert_eq!(facts(thread("t3"))["last"]["sent"], json!("y".repeat(80)));
     }
 
     #[test]
@@ -322,12 +411,15 @@ mod tests {
         let sink = super::super::sink::SocketSink::default();
         let mut follow = Follow::default();
         let step = |follow: &mut Follow| -> Vec<Value> {
+            let sources = Sources {
+                recording: &|_| sink.recording(),
+                label: &|id| ThreadLabel::of(id),
+                status: &|_| Status::default(),
+            };
             follow
-                .step(Some(SessionKey::Main), &|_| sink.recording(), &|id| {
-                    ThreadLabel::of(id)
-                })
+                .step(Some(SessionKey::Main), &sources)
                 .iter()
-                .map(|frame| serde_json::to_value(frame).unwrap())
+                .map(without_facts)
                 .collect()
         };
         assert_eq!(step(&mut follow), [following(None)]);

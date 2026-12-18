@@ -16,7 +16,7 @@ use crate::ui_theme::UiColors;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_pair::{
     arrival_notice, left_line, only_prompt, Arrival, ArrivalNotice, Came, Followed, PairId,
-    PairRole, PairSeat, Place,
+    PairRole, PairSeat, Place, ThreadFacts,
 };
 use ralph_core::code_frame::Columns;
 use ralph_core::inbox_alert::AlertConfig;
@@ -37,7 +37,7 @@ const CTRL_D: u8 = 0x04;
 #[derive(Debug, PartialEq)]
 enum Shown {
     Line(String),
-    Arrived(Place),
+    Arrived(Place, Option<ThreadFacts>),
     Sent(String),
     Render(TurnEvent),
     TurnEnd,
@@ -50,7 +50,7 @@ enum Shown {
 
 fn shown(ui: Option<&UiColors>, msg: ServerMsg) -> Shown {
     match msg {
-        ServerMsg::Following { thread } => Shown::Arrived(Place::of(thread)),
+        ServerMsg::Following { thread, facts } => Shown::Arrived(Place::of(thread), facts),
         ServerMsg::Watching { sent, .. } => Shown::Sent(strip_controls(&sent).to_string()),
         ServerMsg::Done { message } => Shown::FollowEnd(message),
         msg => match on_frame(msg) {
@@ -228,13 +228,13 @@ pub(in crate::chat) fn run(
                 followed = Followed::Switched;
                 println!("{line}");
             }
-            Shown::Arrived(place) => {
+            Shown::Arrived(place, facts) => {
                 followed = Followed::Switched;
                 let arrival = Arrival {
                     pair: &id,
                     at: &place,
                     came: &came,
-                    facts: None,
+                    facts: facts.as_ref(),
                 };
                 let width = Columns(u16::try_from(screen_columns()).unwrap_or(u16::MAX));
                 println!(
@@ -274,6 +274,7 @@ mod tests {
     use super::*;
     use crate::ansi::{fg, BOLD, RESET};
     use crate::frame::strip_ansi;
+    use ralph_core::chat_pair::{LastTurn, WorkerCount};
     use ralph_core::chat_thread::{ThreadId, ThreadLabel};
     use ralph_core::stream::blocks::{StreamCollector, VerboseToolsConfig};
     use ralph_server::chat::serve_proto::{AskKind, PushEvent, WireScreen};
@@ -320,12 +321,27 @@ mod tests {
 
     #[test]
     fn a_switch_is_shown_as_an_arrival_with_the_place_and_facts() {
+        let facts = ThreadFacts {
+            last: LastTurn::Running,
+            workers: WorkerCount {
+                running: 1,
+                blocked: 0,
+            },
+            unread: 2,
+        };
         let following = ServerMsg::Following {
             thread: Some(auth()),
+            facts: Some(facts.clone()),
         };
-        assert_eq!(seen(following), Shown::Arrived(Place::Thread(auth())));
-        let main = ServerMsg::Following { thread: None };
-        assert_eq!(seen(main), Shown::Arrived(Place::Main));
+        assert_eq!(
+            seen(following),
+            Shown::Arrived(Place::Thread(auth()), Some(facts))
+        );
+        let main = ServerMsg::Following {
+            thread: None,
+            facts: None,
+        };
+        assert_eq!(seen(main), Shown::Arrived(Place::Main, None));
         let watching = ServerMsg::Watching {
             sent: "hi\x1b[2J".into(),
             turn: None,
