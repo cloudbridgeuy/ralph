@@ -1,8 +1,9 @@
 use crate::chat_help::Command;
+use crate::chat_memory::FxModel;
 use crate::chat_spec::Keyword;
 use crate::chat_switch::SwitchRequest;
 use crate::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
-use crate::chat_thread_model::parse_thread_model;
+use crate::chat_thread_model::{parse_thread_model, parse_thread_model_for, ThreadHarness};
 
 pub const VIEW_FLAG: &str = "--view";
 pub const MERGED_FLAG: &str = "--merged";
@@ -287,6 +288,10 @@ pub fn parse_thread_args(args: &str) -> ThreadLine {
         ThreadSub::Drop => ThreadLine::Op(one_name("drop", rest, DROP_USAGE).map(ThreadOp::Drop)),
         ThreadSub::Merge => ThreadLine::Op(parse_merge(rest)),
     }
+}
+
+pub fn check_open_model(harness: ThreadHarness, model: &str) -> Result<FxModel, String> {
+    parse_thread_model_for(harness, model).map_err(|e| format!("{e}\n{OPEN_USAGE}"))
 }
 
 pub fn op_refusal<T>(in_thread: bool, op: &ThreadOp<T>) -> Option<String> {
@@ -625,6 +630,40 @@ mod tests {
         ] {
             let err = op(line).unwrap_err();
             assert!(err.ends_with(OPEN_USAGE), "{line}: {err}");
+        }
+    }
+
+    #[test]
+    fn check_open_model_enforces_harness_and_appends_open_usage() {
+        assert_eq!(
+            check_open_model(ThreadHarness::Claude, "haiku")
+                .unwrap()
+                .as_str(),
+            "haiku"
+        );
+        assert_eq!(
+            check_open_model(ThreadHarness::Agy, "gemini-4-neon-high")
+                .unwrap()
+                .as_str(),
+            "gemini-4-neon-high"
+        );
+        for ok in ["gpt-5", "anthropic/claude-haiku-4.5"] {
+            assert_eq!(
+                check_open_model(ThreadHarness::Fx, ok).unwrap().as_str(),
+                ok
+            );
+        }
+        for (harness, model, label) in [
+            (ThreadHarness::Claude, "gpt-5", "claude"),
+            (ThreadHarness::Claude, "Opus", "claude"),
+            (ThreadHarness::Agy, "gpt-5", "agy"),
+            (ThreadHarness::Agy, "opus", "agy"),
+        ] {
+            let err = check_open_model(harness, model).unwrap_err();
+            assert!(
+                err.contains(label) && err.ends_with(OPEN_USAGE),
+                "{label} {model}: {err}"
+            );
         }
     }
 

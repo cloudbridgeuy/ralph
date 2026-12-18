@@ -38,6 +38,7 @@ use open::{open_session, Sessions};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::{check_socket_path, serve_socket_path, serve_token_path, StoreKey};
 use ralph_core::chat_thread::ThreadId;
+use ralph_core::chat_thread_model::ThreadHarness;
 use ralph_core::program_resume::{Departure, ResumeSetting, ResumeTarget};
 use ralph_core::serve::{serve_refusal, serve_store_gate};
 use ralph_core::serve_event_log::{LivenessConfig, ServeId};
@@ -73,11 +74,19 @@ struct Host {
     stop: AtomicBool,
     exited: AtomicBool,
     blocked: Mutex<WorkerBlockedMap>,
+    harness: ThreadHarness,
 }
 
 impl Host {
     fn draining(&self) -> bool {
         signal::is_terminated() || self.stop.load(Ordering::SeqCst)
+    }
+
+    fn harness(&self) -> ThreadHarness {
+        self.sessions
+            .get(&SessionKey::Main)
+            .map(|open| ThreadHarness::from_caps(&open.session.core.caps))
+            .unwrap_or(self.harness)
     }
 
     fn serve_id(&self) -> ServeId {
@@ -101,6 +110,7 @@ impl Host {
             stop: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             blocked: Mutex::default(),
+            harness: ThreadHarness::Claude,
         }
     }
 }
@@ -130,6 +140,7 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let config = AppConfig::load()?;
     let mut host = Host::with_identity(store_dir.clone(), supervisor, identity);
     host.liveness = config.serve.liveness();
+    host.harness = ThreadHarness::from_name(config.chat.harness.as_str());
     let host = Arc::new(host);
     drive(&host, effects)?;
     reopen_threads(&host, signal::is_terminated, &SessionDoor)

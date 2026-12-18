@@ -416,6 +416,9 @@ impl TerminalLoop<'_> {
             let env = thread_cmd::ThreadEnv {
                 store_dir: self.store_dir,
                 current: self.thread,
+                harness: ralph_core::chat_thread_model::ThreadHarness::from_caps(
+                    &self.session.core.caps,
+                ),
                 live: &|id| thread::probe_live(&main, served.as_ref(), id),
                 mid_turn: false,
                 width: screen_columns(),

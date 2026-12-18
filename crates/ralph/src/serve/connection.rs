@@ -610,6 +610,7 @@ fn run_thread_op(host: &Host, op: &ThreadOp<ThreadId>, consent: Consent) -> Resu
     let env = ThreadEnv {
         store_dir: &host.store_dir,
         current: None,
+        harness: host.harness(),
         live: &|_| ThreadLive::Idle,
         mid_turn: false,
         width: 80,

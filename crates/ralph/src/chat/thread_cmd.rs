@@ -16,9 +16,11 @@ use ralph_core::chat_thread::{
 };
 use ralph_core::chat_thread_auto::{settle_ask, settle_busy, settle_done};
 use ralph_core::chat_thread_cmd::{
-    drop_answer, drop_question, merge_answer, mid_turn_refusal, op_refusal, parked_message,
-    pull_mid_turn_message, revived_message, view_posted_message, ThreadOp, VIEW_FLAG,
+    check_open_model, drop_answer, drop_question, merge_answer, mid_turn_refusal, op_refusal,
+    parked_message, pull_mid_turn_message, revived_message, view_posted_message, ThreadOp,
+    VIEW_FLAG,
 };
+use ralph_core::chat_thread_model::ThreadHarness;
 use ralph_core::chat_thread_table::ThreadLive;
 use ralph_server::chat::ask::yes_no;
 use ralph_server::chat::memory::Store;
@@ -29,6 +31,7 @@ use std::path::Path;
 pub(crate) struct ThreadEnv<'a> {
     pub store_dir: &'a Path,
     pub current: Option<&'a ThreadId>,
+    pub harness: ThreadHarness,
     pub live: &'a dyn Fn(&ThreadId) -> ThreadLive,
     pub mid_turn: bool,
     pub width: usize,
@@ -62,7 +65,12 @@ pub(crate) fn run(
             let empty = empty_chat_list_message(*merged);
             Ok(listing(&listed, display, env.width, empty, *merged))
         }
-        ThreadOp::Open(opts) => open_thread(env.store_dir, opts),
+        ThreadOp::Open(opts) => {
+            if let Some(model) = opts.model.as_deref() {
+                check_open_model(env.harness, model)?;
+            }
+            open_thread(env.store_dir, opts)
+        }
         ThreadOp::Pull(name) => {
             let id = find(&main, name, Accepts::OPEN).map_err(|e| e.to_string())?;
             pull_thread(&main, &id).map(|message| match env.mid_turn {
@@ -293,6 +301,7 @@ mod tests {
         let env = ThreadEnv {
             store_dir: &main,
             current: None,
+            harness: ThreadHarness::Claude,
             live: &|_| ThreadLive::Idle,
             mid_turn: false,
             width: 200,
@@ -321,6 +330,7 @@ mod tests {
         let env = ThreadEnv {
             store_dir: &main,
             current: None,
+            harness: ThreadHarness::Claude,
             live: &|_| ThreadLive::Idle,
             mid_turn: false,
             width: 200,
@@ -620,6 +630,7 @@ mod tests {
         check(&ThreadEnv {
             store_dir: main,
             current: current.as_ref(),
+            harness: ThreadHarness::Claude,
             live: &|_| ThreadLive::Idle,
             mid_turn,
             width: 200,
@@ -645,6 +656,7 @@ mod tests {
         let env = ThreadEnv {
             store_dir: &main,
             current: None,
+            harness: ThreadHarness::Claude,
             live: &|_| ThreadLive::Idle,
             mid_turn: false,
             width: 200,
@@ -721,6 +733,7 @@ mod tests {
         let env = ThreadEnv {
             store_dir: &main,
             current: None,
+            harness: ThreadHarness::Claude,
             live: &|_| ThreadLive::Idle,
             mid_turn: false,
             width: 200,

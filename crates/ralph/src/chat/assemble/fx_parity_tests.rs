@@ -378,3 +378,106 @@ fn fx_skill_visibility_exclusions_slash_expansion_and_overflow() {
         run_child(root, &test, "RALPH_FX_SKILL_CASE", case);
     }
 }
+
+#[test]
+fn serve_open_model_is_checked_against_chat_harness() {
+    let test = std::thread::current().name().unwrap().to_string();
+    if std::env::var("RALPH_FX_PARITY_CHILD").is_ok() {
+        let store = std::env::current_dir().unwrap().join("store");
+        crate::serve::run(crate::cli::ServeArgs {
+            store,
+            print_socket: false,
+            tailscale: false,
+            listen: None,
+            print_url: false,
+            rotate_token: false,
+        })
+        .unwrap();
+        return;
+    }
+
+    let open_cmd = |name: &str, model: &str| {
+        ClientMsg::Thread(ThreadCmd::Open {
+            name: ThreadRef::parse(name).unwrap(),
+            new: false,
+            model: Some(model.into()),
+            auto: None,
+        })
+    };
+
+    for (harness, bad_models, good_models) in [
+        ("claude", &["gpt-5", "Opus"][..], &["haiku"][..]),
+        ("agy", &["gpt-5", "opus"][..], &["gemini-4-neon-high"][..]),
+        ("fx", &[][..], &["gpt-5", "anthropic/claude-haiku-4.5"][..]),
+    ] {
+        let cfg = format!("[workers]\nshell = 'none'\n[chat]\nharness = '{harness}'\n");
+        let dir = temp_fx_dir(&format!("rf-hm-{harness}-"), &cfg);
+        let root = dir.path();
+        let serve = ServeProc::spawn(root, &test, harness);
+        let (mut s, mut r) = serve.connect();
+        let mut id = 2u64;
+        for model in bad_models {
+            let reply = rpc(&mut s, &mut r, id, open_cmd("bad", model));
+            id += 1;
+            let ServerMsg::Error { message } = reply else {
+                panic!("{harness} must refuse {model}");
+            };
+            assert!(
+                message.contains(harness) && message.contains("usage: /thread open"),
+                "{harness} {model}: {message}"
+            );
+            assert!(
+                !root.join("store/threads").exists(),
+                "{harness} {model}: created thread on disk before refusing"
+            );
+        }
+        for (idx, model) in good_models.iter().enumerate() {
+            let name = format!("ok-{idx}");
+            let reply = rpc(&mut s, &mut r, id, open_cmd(&name, model));
+            id += 1;
+            assert!(
+                matches!(reply, ServerMsg::Done { .. }),
+                "{harness} must accept {model}"
+            );
+        }
+        serve.shutdown(&mut s, id);
+    }
+}
+
+#[test]
+fn local_open_model_mismatch_is_refused_before_creating_thread() {
+    use crate::chat::thread_cmd::{run as run_thread_cmd, ThreadEnv};
+    use ralph_core::chat_thread::THREADS_DIR;
+    use ralph_core::chat_thread_model::ThreadHarness;
+    use ralph_core::chat_thread_table::ThreadLive;
+
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("chat");
+    for (harness, label, model) in [
+        (ThreadHarness::Claude, "claude", "gpt-5"),
+        (ThreadHarness::Claude, "claude", "Opus"),
+        (ThreadHarness::Agy, "agy", "gpt-5"),
+        (ThreadHarness::Agy, "agy", "opus"),
+    ] {
+        let ThreadLine::Op(Ok(op)) = parse_thread_args(&format!("open x --model {model}")) else {
+            panic!("expected open op for {model}");
+        };
+        let env = ThreadEnv {
+            store_dir: &main,
+            current: None,
+            harness,
+            live: &|_| ThreadLive::Idle,
+            mid_turn: false,
+            width: 80,
+            display: None,
+            notice: &|_| {},
+            curate: &|_, _| unreachable!(),
+        };
+        let err = run_thread_cmd(&op, &env, &mut |_: &str| None, &|_| Vec::new()).unwrap_err();
+        assert!(
+            err.contains(label) && err.contains("usage: /thread open"),
+            "{err}"
+        );
+    }
+    assert!(!main.join(THREADS_DIR).exists());
+}

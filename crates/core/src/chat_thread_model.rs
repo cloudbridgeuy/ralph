@@ -1,7 +1,29 @@
+use crate::chat_backend::Caps;
 use crate::chat_memory::FxModel;
 use crate::chat_thread::ThreadMeta;
 
 pub const THREAD_MODEL_ALIASES: [&str; 3] = ["sonnet", "opus", "haiku"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadHarness {
+    Claude,
+    Agy,
+    Fx,
+}
+
+impl ThreadHarness {
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "agy" => Self::Agy,
+            "fx" => Self::Fx,
+            _ => Self::Claude,
+        }
+    }
+
+    pub fn from_caps(caps: &Caps) -> Self {
+        Self::from_name(caps.harness)
+    }
+}
 
 pub fn with_model(meta: &ThreadMeta, model: Option<&str>) -> Option<ThreadMeta> {
     model
@@ -20,6 +42,24 @@ pub fn build_model_args(model: Option<&str>) -> Vec<String> {
 
 pub fn parse_thread_model(model: &str) -> Result<FxModel, String> {
     FxModel::parse(model).map_err(|err| format!("'{model}' is not a thread model: {err}"))
+}
+
+pub fn parse_thread_model_for(harness: ThreadHarness, model: &str) -> Result<FxModel, String> {
+    match harness {
+        ThreadHarness::Fx => parse_thread_model(model).map_err(|_| {
+            format!(
+                "'{model}' is not a valid model for fx chat. Use any non-empty model token without whitespace, control characters, or a leading '-'."
+            )
+        }),
+        ThreadHarness::Claude if is_claude_model(model) => parse_thread_model(model),
+        ThreadHarness::Claude => Err(format!(
+            "'{model}' is not a model for claude chat. Use sonnet, opus, haiku, or a claude-* model id."
+        )),
+        ThreadHarness::Agy if is_gemini_model(model) => parse_thread_model(model),
+        ThreadHarness::Agy => Err(format!(
+            "'{model}' is not a model for agy chat. Use a gemini-* model id."
+        )),
+    }
 }
 
 fn prefixed_id(model: &str, prefix: &str) -> bool {
@@ -132,6 +172,56 @@ mod tests {
             let err = parse_thread_model(bad).unwrap_err();
             assert!(err.contains("is not a thread model"), "{bad}: {err}");
             assert!(validate_thread_model(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parse_thread_model_for_checks_harness_rules() {
+        for ok in ["sonnet", "opus", "haiku", "claude-haiku-4-5"] {
+            assert_eq!(
+                parse_thread_model_for(ThreadHarness::Claude, ok)
+                    .unwrap()
+                    .as_str(),
+                ok
+            );
+        }
+        for bad in ["gpt-5", "Opus", "gemini-4-neon-high", "claude-"] {
+            let err = parse_thread_model_for(ThreadHarness::Claude, bad).unwrap_err();
+            assert!(
+                err.contains("claude chat") && err.contains("sonnet, opus, haiku"),
+                "{bad}: {err}"
+            );
+        }
+        assert_eq!(
+            parse_thread_model_for(ThreadHarness::Agy, "gemini-4-neon-high")
+                .unwrap()
+                .as_str(),
+            "gemini-4-neon-high"
+        );
+        for bad in ["gpt-5", "opus", "haiku", "claude-haiku-4-5", "gemini-"] {
+            let err = parse_thread_model_for(ThreadHarness::Agy, bad).unwrap_err();
+            assert!(
+                err.contains("agy chat") && err.contains("gemini-*"),
+                "{bad}: {err}"
+            );
+        }
+        for ok in [
+            "gpt-5",
+            "anthropic/claude-haiku-4.5",
+            "gemini-4-neon-high",
+            "haiku",
+            "Opus",
+        ] {
+            assert_eq!(
+                parse_thread_model_for(ThreadHarness::Fx, ok)
+                    .unwrap()
+                    .as_str(),
+                ok
+            );
+        }
+        for bad in ["", "-bad", "a b", "bad\u{1b}x"] {
+            let err = parse_thread_model_for(ThreadHarness::Fx, bad).unwrap_err();
+            assert!(err.contains("fx chat"), "{bad}: {err}");
         }
     }
 }
