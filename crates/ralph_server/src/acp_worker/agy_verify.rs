@@ -109,7 +109,7 @@ fn opening(
 
 fn settings(selection: &agy_settings::Selection) -> Result<String, String> {
     if selection.model == "gemini-4-hydrogen-low" && selection.effort.as_deref() == Some("low") {
-        Ok("Flash model and low effort confirmed".to_string())
+        Ok("pinned model and low effort confirmed".to_string())
     } else {
         Err(format!(
             "agy returned unexpected settings: {} {:?}",
