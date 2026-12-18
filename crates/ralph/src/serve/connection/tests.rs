@@ -457,3 +457,21 @@ fn a_pair_claim_is_routed_and_its_refusal_keeps_the_connection() {
     assert!(matches!(bare, ServerMsg::Status { bar: None, .. }));
     assert!(matches!(with_pair(done(), facts), ServerMsg::Done { .. }));
 }
+
+#[test]
+fn a_send_for_another_thread_runs_on_that_thread_not_the_attached_one() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("chat");
+    let name = tref("auth fix");
+    let id = crate::chat::thread::alloc::open_or_create(&main, &name, false).unwrap();
+    let (supervisor, _) = Supervisor::start();
+    let supervisor = Mutex::new(supervisor);
+    let other = SessionKey::Thread(id);
+    step(&supervisor, &main, Input::Open(other.clone())).unwrap();
+    for attached in [SessionKey::Main, SessionKey::Thread(side())] {
+        let key = resolve_session(&main, Some(&name), &attached).unwrap();
+        assert_eq!(key, other);
+        assert_eq!(claim(&supervisor, &main, &key), Ok(other.clone()));
+        step(&supervisor, &main, Input::TurnDone(other.clone())).unwrap();
+    }
+}
