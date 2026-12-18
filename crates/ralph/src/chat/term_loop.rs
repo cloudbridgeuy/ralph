@@ -16,7 +16,9 @@ use crate::chat::send_it::{
 };
 use crate::chat::session::{print_exit_notice, route_queued, save_unsent};
 use crate::chat::stash::DraftStash;
-use crate::chat::switch::{chat_exit, check as check_switch, ChatExit, Leave};
+use crate::chat::switch::{
+    chat_exit, check as check_switch, finish as finish_switch, ChatExit, Leave,
+};
 use crate::chat::{thread, thread_cmd};
 use crate::signal;
 use crate::warn::print_above_prompt;
@@ -595,6 +597,13 @@ impl TerminalLoop<'_> {
         let unsent = match self.save_before_leaving(line, "switch") {
             Ok(unsent) => unsent,
             Err(flow) => return Ok(flow),
+        };
+        let target = match finish_switch(self.store_dir, target) {
+            Ok(target) => target,
+            Err(refusal) => {
+                println!("{refusal}");
+                return self.refuse_line(line, LoopExit::SwitchRefused);
+            }
         };
         print_exit_notice(unsent, true);
         warn_if_err(self.editor.sync_history(), "Failed to save chat history");

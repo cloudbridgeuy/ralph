@@ -47,13 +47,13 @@ Switch back in the same terminal, or quit the thread chat.
 
 ## Switching threads
 
-Type `/thread switch <name>` to move this chat to another thread in the same terminal. Type `/thread main` to go back to main. The chat quits and a new `ralph chat` starts on the target.
+Type `/thread switch <name>` to move this chat to another thread in the same terminal. Type `/thread main` to go back to main. Local chat quits and a new `ralph chat` starts on the target. Over `--connect`, the client attaches to the target session in `ralph serve`.
 
-- `/thread switch <name>` takes one thread name; `/thread switch main` is refused. `/thread main` takes no arguments. A bare `/thread <name>` gets the usage refusal. Subcommand words such as `ls` or `drop` are valid thread names: `/thread switch ls` switches to the thread `ls`.
+- `/thread switch <name>` takes one thread name and optional creation flags; `/thread switch main` is refused. `/thread main` takes no arguments. A bare `/thread <name>` gets the usage refusal. Subcommand words such as `ls` or `drop` are valid thread names: `/thread switch ls` switches to the thread `ls`.
 - Tab after `/thread ` completes the subcommands (`main` and `close` only inside a thread). Tab after `/thread ls ` completes `--merged`. Tab after `/thread switch ` completes open threads: the label (quoted if it has spaces) when unique, otherwise the ids. In main, Tab also completes open threads after `pull`, `park`, `drop` and `merge`. `revive` completes no names.
-- `/thread switch <name>` refuses an unknown or ambiguous name; use `/thread open <name>` or `ralph chat --thread <name>` to create a new thread.
-- The switch is refused when you are already in the target, when the thread is merged or parked, or when the target chat is open elsewhere. Main counts as a target: after `/thread open`, `/thread main` from the thread is refused while main's chat is open.
-- The switch is refused while workers or watches run. The message names them. Stop them first.
+- `/thread switch <name>` refuses an unknown or ambiguous name without creation flags. Add `--auto-merge`, `--auto-drop` or `--model <m>` to create an unknown thread and store those settings as with `/thread open`. Flags are refused for an existing thread.
+- The switch is refused when you are already in the target or when the thread is merged or parked. Local chat also refuses when the target chat is open elsewhere. Main counts as a target for local chat: after `/thread open`, `/thread main` from the thread is refused while main's chat is open.
+- Local chat refuses the switch while workers or watches run. The message names them. Stop them first. Over `--connect`, `ralph serve` owns workers and watches, so switching works.
 - Type the switch during a turn and ralph checks it at once. A refusal prints and the line is dropped. Otherwise ralph prints `queued: runs when the turn ends.` and the switch waits in the queue.
 - A refused switch, or a failed save, puts the switch line, then the entries queued after it, then any text already in the prompt, back in the prompt. Nothing is lost and the order stays. A typed switch that is refused comes back to the prompt the same way.
 - A multi-line entry with extra words after the switch argument (`/thread switch auth\nfix` or `/thread main\nfix`) gets the usage refusal and is not sent; the refusal returns it to the prompt. A line break is whitespace, so `/thread switch\nauth` switches to `auth`.

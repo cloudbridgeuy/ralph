@@ -200,7 +200,10 @@ fn handle_line(
     }
     match thread_request(&route, consent) {
         Some(Ok(cmd)) => {
-            let switches = matches!(cmd, ThreadCmd::Switch { .. } | ThreadCmd::Main);
+            let switches = matches!(
+                cmd,
+                ThreadCmd::Switch { .. } | ThreadCmd::SwitchCreate { .. } | ThreadCmd::Main
+            );
             match print_or_exit(remote.thread(cmd)?) {
                 Flow::Continue if switches => watch(remote, None),
                 flow => Ok(flow),
