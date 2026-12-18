@@ -30,11 +30,8 @@ fn feed(pane: Pane, events: impl IntoIterator<Item = Event>) -> (Pane, Vec<Effec
     state
 }
 
-fn inbox(report: &str, attention: Attention) -> Event {
-    Event::Inbox {
-        report: report.to_string(),
-        attention,
-    }
+fn notice(text: &str) -> Event {
+    Event::Notice(text.to_string())
 }
 
 fn unread(count: usize) -> Status {
@@ -167,22 +164,35 @@ fn a_nap_shows_in_the_prefix_line_not_as_a_new_line() {
 }
 
 #[test]
-fn an_inbox_report_becomes_a_toast_and_a_log_line() {
-    let (pane, effects) = feed(pane(), [inbox("GUZ-1 done", Attention::Passing)]);
-    assert_eq!(effects, [Effect::Draw]);
-    assert_eq!(toast_texts(&pane), ["GUZ-1 done"]);
-    assert_eq!(
-        pane.log.iter().collect::<Vec<_>>(),
-        [&LogEntry::Notice("GUZ-1 done".into())]
+fn an_inbox_count_change_shows_only_in_the_suffix_line_with_no_toast_or_log_row() {
+    let (pane, effects) = feed(
+        pane(),
+        [
+            Event::Status(Box::new(unread(1))),
+            Event::Status(Box::new(unread(3))),
+        ],
     );
+    assert_eq!(effects, [Effect::Draw]);
+    assert_eq!(pane.status, Some(unread(3)));
+    assert!(pane.toasts.as_slice().is_empty());
+    assert_eq!(pane.log.iter().count(), 0);
 }
 
 #[test]
-fn a_toast_line_keeps_only_the_first_line_of_a_report() {
-    let (pane, _) = feed(
-        pane(),
-        [inbox("GUZ-1 done\nmerged\nnext", Attention::Passing)],
+fn inbox_mode_shows_only_as_a_pill_with_no_toast_or_log_row() {
+    let (pane, _) = feed(pane(), [Event::Status(Box::new(unread(1)))]);
+    let status = pane.status.clone().unwrap_or_default();
+    assert_eq!(
+        crate::status_mode::mode(&status),
+        crate::status_mode::Mode::Inbox
     );
+    assert!(pane.toasts.as_slice().is_empty());
+    assert_eq!(pane.log.iter().count(), 0);
+}
+
+#[test]
+fn a_toast_line_keeps_only_the_first_line_of_a_notice() {
+    let (pane, _) = feed(pane(), [notice("GUZ-1 done\nmerged\nnext")]);
     assert_eq!(toast_texts(&pane), ["GUZ-1 done"]);
     assert_eq!(
         pane.log.iter().collect::<Vec<_>>(),
@@ -191,21 +201,18 @@ fn a_toast_line_keeps_only_the_first_line_of_a_report() {
 }
 
 #[test]
-fn a_report_that_needs_the_person_stays_until_unread_is_zero() {
-    let (pane, effects) = feed(pane(), [inbox("question", Attention::Sticky)]);
-    assert!(effects.contains(&Effect::Alert));
+fn a_redial_clears_the_gave_up_toast() {
+    let (pane, _) = feed(pane(), [Event::WireLost, Event::GaveUp("refused".into())]);
     let (pane, _) = step(pane, Event::Tick, at(60));
-    assert_eq!(toast_texts(&pane), ["question"]);
-    let (pane, _) = step(pane, Event::Status(Box::new(unread(1))), at(61));
-    assert_eq!(toast_texts(&pane), ["question"]);
-    let (pane, effects) = step(pane, Event::Status(Box::new(unread(0))), at(62));
+    assert_eq!(pane.toasts.as_slice().len(), 1);
+    let (pane, effects) = step(pane, Event::Redialed, at(61));
     assert_eq!(effects, [Effect::Draw]);
     assert!(pane.toasts.as_slice().is_empty());
 }
 
 #[test]
 fn a_toast_expires_after_ten_seconds() {
-    let (pane, _) = feed(pane(), [inbox("done", Attention::Passing)]);
+    let (pane, _) = feed(pane(), [notice("done")]);
     let (pane, effects) = step(pane, Event::Tick, at(9));
     assert_eq!((toast_texts(&pane), effects), (vec!["done"], vec![]));
     let (pane, effects) = step(pane, Event::Tick, at(10));
@@ -215,7 +222,7 @@ fn a_toast_expires_after_ten_seconds() {
 
 #[test]
 fn at_most_three_toasts_show_at_once() {
-    let events = ["a", "b", "c", "d"].map(|text| inbox(text, Attention::Passing));
+    let events = ["a", "b", "c", "d"].map(notice);
     let (pane, _) = feed(pane(), events);
     assert_eq!(toast_texts(&pane), ["b", "c", "d"]);
     assert_eq!(pane.log.iter().count(), 4);
@@ -223,13 +230,7 @@ fn at_most_three_toasts_show_at_once() {
 
 #[test]
 fn escape_on_an_empty_draft_dismisses_the_newest_toast() {
-    let (pane, _) = feed(
-        pane(),
-        [
-            inbox("a", Attention::Passing),
-            inbox("b", Attention::Passing),
-        ],
-    );
+    let (pane, _) = feed(pane(), [notice("a"), notice("b")]);
     let (pane, effects) = step(pane, Event::Key(PaneKey::DismissToast), at(0));
     assert_eq!(
         (toast_texts(&pane), effects),
@@ -245,7 +246,7 @@ fn a_toast_is_recut_to_the_new_width_after_a_resize() {
     let (pane, _) = feed(
         pane(),
         [
-            inbox("GUZ-2169 worker reported done", Attention::Passing),
+            notice("GUZ-2169 worker reported done"),
             Event::Resized(Size {
                 columns: 8,
                 rows: 24,
@@ -332,13 +333,13 @@ fn a_closed_editor_that_was_never_opened_changes_nothing() {
 }
 
 #[test]
-fn a_report_during_the_editor_shows_when_it_closes() {
+fn a_status_change_during_the_editor_draws_when_it_closes() {
     let (pane, effects) = feed(
         pane(),
-        [Event::OpenEditor, inbox("GUZ-1 done", Attention::Passing)],
+        [Event::OpenEditor, Event::Status(Box::new(unread(1)))],
     );
     assert_eq!(effects, []);
-    assert_eq!(toast_texts(&pane), ["GUZ-1 done"]);
+    assert_eq!(pane.status, Some(unread(1)));
     let (_, effects) = step(pane, Event::EditorClosed(None), at(0));
     assert_eq!(effects, [Effect::Draw]);
 }
@@ -449,7 +450,7 @@ fn a_turn_end_hands_on_no_command_typed_during_the_turn() {
 fn every_event() -> Vec<Event> {
     vec![
         Event::Status(Box::new(unread(0))),
-        inbox("report", Attention::Sticky),
+        notice("report"),
         Event::TurnStarted,
         Event::TurnEnded,
         Event::OpenEditor,

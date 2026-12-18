@@ -46,10 +46,6 @@ impl Pane {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Status(Box<Status>),
-    Inbox {
-        report: String,
-        attention: Attention,
-    },
     Notice(String),
     Changed(ToastLine),
     TurnStarted,
@@ -83,13 +79,9 @@ pub enum Effect {
 pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
     let mut effects = match event {
         Event::Status(status) => {
-            if status.unread == 0 {
-                pane.toasts.clear_sticky();
-            }
             pane.status = Some(*status);
             vec![Effect::Draw]
         }
-        Event::Inbox { report, attention } => post(&mut pane, report, attention, now),
         Event::Notice(text) => post(&mut pane, text, Attention::Passing, now),
         Event::Changed(line) => {
             pane.log.push(LogEntry::Toast(line.clone()));
@@ -148,6 +140,7 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
         }
         Event::Redialed => {
             pane.link = pane.link.redialed();
+            pane.toasts.clear_sticky();
             vec![Effect::Draw]
         }
         Event::GaveUp(reason) if matches!(pane.link, Link::Redialing { .. }) => {

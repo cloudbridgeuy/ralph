@@ -18,7 +18,7 @@ fn texts(toasts: &Toasts) -> Vec<&str> {
 }
 
 #[test]
-fn a_toast_line_keeps_only_the_first_line_of_a_report() {
+fn a_toast_line_keeps_only_the_first_line_of_a_notice() {
     assert_eq!(
         line("worker done\nGUZ-1 merged\nnext").as_str(),
         "worker done"
