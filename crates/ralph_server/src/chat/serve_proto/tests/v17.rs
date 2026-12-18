@@ -61,8 +61,8 @@ fn a_prompt_pane_shows_a_screen_to_its_output_panes_and_learns_how_many_follow()
 
 #[test]
 fn following_without_facts_reads_as_none_and_none_is_not_written() {
-    let old = r#"{"v":18,"id":2,"body":{"type":"following","thread":"auth"}}"#;
-    let decoded = decode_frame::<ServerMsg>(old).unwrap().body;
+    let old = format!(r#"{{"v":{VERSION},"id":2,"body":{{"type":"following","thread":"auth"}}}}"#);
+    let decoded = decode_frame::<ServerMsg>(&old).unwrap().body;
     assert!(matches!(
         decoded,
         ServerMsg::Following {
