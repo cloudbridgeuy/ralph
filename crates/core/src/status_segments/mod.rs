@@ -10,7 +10,7 @@ mod fixtures;
 mod layout;
 
 pub use build::{model_variants, segments};
-pub use layout::{bar, compose, layout};
+pub use layout::{bar, compose, layout, lines, Lines};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {

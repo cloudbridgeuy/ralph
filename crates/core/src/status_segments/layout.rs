@@ -191,10 +191,29 @@ pub fn compose(
     truncate_spans(all, width)
 }
 
+fn fitted(all: &[Segment], width: usize, separator: Separator) -> Vec<Span> {
+    let placed = layout(all, width, separator);
+    compose(all, &placed, width, separator)
+}
+
 pub fn bar(status: &Status, context: &Context, width: usize, separator: Separator) -> Vec<Span> {
-    let all = segments(status, context);
-    let placed = layout(&all, width, separator);
-    compose(&all, &placed, width, separator)
+    fitted(&segments(status, context), width, separator)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lines {
+    pub prefix: Vec<Span>,
+    pub suffix: Vec<Span>,
+}
+
+pub fn lines(status: &Status, context: &Context, width: usize, separator: Separator) -> Lines {
+    let (prefix, suffix): (Vec<Segment>, Vec<Segment>) = segments(status, context)
+        .into_iter()
+        .partition(|segment| segment.side == Side::Left);
+    Lines {
+        prefix: fitted(&prefix, width, separator),
+        suffix: fitted(&suffix, width, separator),
+    }
 }
 
 #[cfg(test)]
@@ -574,5 +593,32 @@ mod tests {
             (span.text.as_str(), span.fg, span.bg),
             (LEFT_ARROW, Shade::ModeWorkBg, Shade::BaseBg)
         );
+    }
+
+    #[test]
+    fn the_prefix_holds_the_left_segments_and_the_suffix_the_right_ones() {
+        let both = lines(&with_process(), &named_context(), 120, Separator::Block);
+        let (prefix, suffix) = (text(&both.prefix), text(&both.suffix));
+        assert!(prefix.contains("ralph-chat") && prefix.contains("📬 2"));
+        assert!(!prefix.contains("$4.12"));
+        assert!(suffix.contains("$4.12") && !suffix.contains("ralph-chat"));
+    }
+
+    #[test]
+    fn each_line_fills_its_own_full_width_in_every_separator_mode() {
+        for separator in SEPARATORS {
+            for width in 12..200 {
+                let both = lines(&with_process(), &named_context(), width, separator);
+                assert_eq!(text(&both.prefix).width(), width, "{separator:?} {width}");
+                assert_eq!(text(&both.suffix).width(), width, "{separator:?} {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_suffix_keeps_the_cost_at_forty_columns() {
+        let both = lines(&with_process(), &named_context(), 40, Separator::Block);
+        assert!(text(&both.suffix).contains("$4.12"));
+        assert!(text(&both.prefix).contains("ralph-chat"));
     }
 }
