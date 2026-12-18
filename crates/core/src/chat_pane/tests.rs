@@ -1,6 +1,9 @@
 use super::*;
+use crate::chat_draft::Draft;
 use crate::chat_pair::QuestionKind;
-use crate::chat_status::Status;
+use crate::chat_status::{route_input, EmptySubmit, Route, Status};
+use crate::chat_switch::SwitchRequest;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 fn base() -> Instant {
@@ -284,4 +287,205 @@ fn the_pane_log_holds_only_toasts_and_notices() {
             &LogEntry::Toast(ToastLine::first_line("c").unwrap())
         ]
     );
+}
+
+fn route(line: &str) -> Route {
+    route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new())
+}
+
+fn draft(text: &str) -> Draft {
+    Draft::parse(text).unwrap()
+}
+
+#[test]
+fn ctrl_g_suspends_the_screen_for_the_editor() {
+    let (pane, effects) = feed(pane(), [Event::OpenEditor]);
+    assert_eq!(
+        (pane.surface, effects),
+        (Surface::EditorOpen, vec![Effect::Suspend])
+    );
+}
+
+#[test]
+fn ctrl_g_puts_the_edited_text_back_into_the_draft() {
+    let (pane, effects) = feed(
+        pane(),
+        [Event::OpenEditor, Event::EditorClosed(Some(draft("hello")))],
+    );
+    assert_eq!(pane.surface, Surface::Drawn);
+    assert_eq!(effects, [Effect::SetDraft(draft("hello")), Effect::Draw]);
+}
+
+#[test]
+fn an_empty_editor_result_keeps_the_draft() {
+    let (pane, effects) = feed(pane(), [Event::OpenEditor, Event::EditorClosed(None)]);
+    assert_eq!(
+        (pane.surface, effects),
+        (Surface::Drawn, vec![Effect::Draw])
+    );
+}
+
+#[test]
+fn a_closed_editor_that_was_never_opened_changes_nothing() {
+    let (pane, effects) = feed(pane(), [Event::EditorClosed(Some(draft("x")))]);
+    assert_eq!((pane.surface, effects), (Surface::Drawn, vec![]));
+}
+
+#[test]
+fn a_report_during_the_editor_shows_when_it_closes() {
+    let (pane, effects) = feed(
+        pane(),
+        [Event::OpenEditor, inbox("GUZ-1 done", Attention::Passing)],
+    );
+    assert_eq!(effects, []);
+    assert_eq!(toast_texts(&pane), ["GUZ-1 done"]);
+    let (_, effects) = step(pane, Event::EditorClosed(None), at(0));
+    assert_eq!(effects, [Effect::Draw]);
+}
+
+#[test]
+fn a_lost_wire_marks_the_prefix_line_reconnecting() {
+    let (pane, effects) = feed(pane(), [Event::WireLost]);
+    assert_eq!(
+        (pane.link, effects),
+        (Link::Redialing { attempt: 1 }, vec![Effect::Draw])
+    );
+    let (pane, _) = feed(pane, [Event::WireLost]);
+    assert_eq!(pane.link, Link::Redialing { attempt: 2 });
+    let (pane, _) = feed(pane, [Event::Redialed]);
+    assert_eq!(pane.link, Link::Live);
+}
+
+#[test]
+fn giving_up_on_serve_leaves_a_sticky_toast() {
+    let (pane, effects) = feed(pane(), [Event::WireLost, Event::GaveUp("refused".into())]);
+    assert_eq!(pane.link, Link::Lost);
+    assert!(effects.contains(&Effect::Alert));
+    let toast = &pane.toasts.as_slice()[0];
+    assert_eq!(toast.attention, Attention::Sticky);
+    assert!(toast.line.as_str().contains("refused"));
+}
+
+#[test]
+fn a_workers_command_during_a_turn_is_handed_on_at_once() {
+    let workers = route("/workers");
+    assert!(workers.runs_mid_turn());
+    let (pane, effects) = feed(
+        pane(),
+        [
+            Event::TurnStarted,
+            Event::Command(Box::new(workers.clone())),
+        ],
+    );
+    assert_eq!(
+        (pane.activity, effects),
+        (
+            Activity::TurnRunning,
+            vec![Effect::Command(Box::new(workers))]
+        )
+    );
+}
+
+#[test]
+fn a_hold_command_during_a_turn_is_handed_on_at_once_not_queued() {
+    let hold = route("/hold");
+    assert!(!hold.runs_mid_turn());
+    let (pane, effects) = feed(
+        pane(),
+        [Event::TurnStarted, Event::Command(Box::new(hold.clone()))],
+    );
+    assert_eq!(
+        (pane.activity, effects),
+        (Activity::TurnRunning, vec![Effect::Command(Box::new(hold))])
+    );
+}
+
+#[test]
+fn a_thread_switch_during_a_turn_is_handed_on_at_once_not_queued() {
+    let (pane, effects) = feed(
+        pane(),
+        [Event::TurnStarted, Event::Switch(SwitchRequest::Main)],
+    );
+    assert_eq!(
+        (pane.activity, effects),
+        (
+            Activity::TurnRunning,
+            vec![Effect::Switch(SwitchRequest::Main)]
+        )
+    );
+}
+
+#[test]
+fn a_command_while_a_question_waits_is_handed_on_at_once() {
+    let workers = route("/workers");
+    let (pane, effects) = feed(
+        pane(),
+        [
+            Event::TurnStarted,
+            Event::Asked(QuestionKind::YesNo),
+            Event::Command(Box::new(workers.clone())),
+        ],
+    );
+    assert!(matches!(pane.activity, Activity::Asking { .. }));
+    assert_eq!(effects, [Effect::Command(Box::new(workers))]);
+}
+
+#[test]
+fn a_turn_end_hands_on_no_command_typed_during_the_turn() {
+    let (pane, effects) = feed(
+        pane(),
+        [
+            Event::TurnStarted,
+            Event::Command(Box::new(route("/hold"))),
+            Event::TurnEnded,
+        ],
+    );
+    assert_eq!(
+        (pane.activity, effects),
+        (Activity::Idle, vec![Effect::Draw])
+    );
+}
+
+fn every_event() -> Vec<Event> {
+    vec![
+        Event::Status(Box::new(unread(0))),
+        inbox("report", Attention::Sticky),
+        Event::TurnStarted,
+        Event::TurnEnded,
+        Event::OpenEditor,
+        Event::EditorClosed(Some(draft("edited"))),
+        Event::Command(Box::new(route("/hold"))),
+        Event::WireLost,
+    ]
+}
+
+fn walk(pane: &Pane, left: usize, events: &[Event]) {
+    if left == 0 {
+        return;
+    }
+    for event in events {
+        let (next, effects) = step(pane.clone(), event.clone(), at(0));
+        assert!(next.toasts.as_slice().len() <= MAX_TOASTS, "{event:?}");
+        if next.surface == Surface::EditorOpen {
+            assert!(!effects.contains(&Effect::Draw), "{event:?}");
+        }
+        let set_draft = effects.iter().any(|e| matches!(e, Effect::SetDraft(_)));
+        let from_close =
+            matches!(event, Event::EditorClosed(Some(_))) && pane.surface == Surface::EditorOpen;
+        assert_eq!(set_draft, from_close, "{event:?}");
+        if let Event::Command(route) = event {
+            assert_eq!(effects, [Effect::Command(route.clone())]);
+        }
+        if matches!(event, Event::TurnEnded) {
+            assert!(!effects
+                .iter()
+                .any(|e| matches!(e, Effect::Command(_) | Effect::Switch(_))));
+        }
+        walk(&next, left - 1, events);
+    }
+}
+
+#[test]
+fn every_event_order_keeps_the_toasts_bounded_and_the_effects_in_step() {
+    walk(&pane(), 5, &every_event());
 }

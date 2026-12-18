@@ -1,6 +1,8 @@
-use super::{Activity, Attention, LogEntry, PaneLog, Toast, ToastLine, Toasts};
+use super::{Activity, Attention, Link, LogEntry, PaneLog, Surface, Toast, ToastLine, Toasts};
+use crate::chat_draft::Draft;
 use crate::chat_pair::{pending_hint, QuestionKind};
-use crate::chat_status::Status;
+use crate::chat_status::{Route, Status};
+use crate::chat_switch::SwitchRequest;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +19,8 @@ pub enum PaneKey {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pane {
     pub activity: Activity,
+    pub surface: Surface,
+    pub link: Link,
     pub status: Option<Status>,
     pub toasts: Toasts,
     pub log: PaneLog<LogEntry>,
@@ -28,6 +32,8 @@ impl Pane {
     pub fn new(size: Size) -> Self {
         Self {
             activity: Activity::Idle,
+            surface: Surface::Drawn,
+            link: Link::Live,
             status: None,
             toasts: Toasts::default(),
             log: PaneLog::default(),
@@ -54,17 +60,28 @@ pub enum Event {
     HoldEnded,
     Resized(Size),
     Key(PaneKey),
+    OpenEditor,
+    EditorClosed(Option<Draft>),
+    WireLost,
+    Redialed,
+    GaveUp(String),
     Tick,
+    Command(Box<Route>),
+    Switch(SwitchRequest),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Draw,
+    SetDraft(Draft),
+    Suspend,
     Alert,
+    Command(Box<Route>),
+    Switch(SwitchRequest),
 }
 
 pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
-    let effects = match event {
+    let mut effects = match event {
         Event::Status(status) => {
             if status.unread == 0 {
                 pane.toasts.clear_sticky();
@@ -114,7 +131,41 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
             pane.size = size;
             vec![Effect::Draw]
         }
+        Event::OpenEditor if pane.surface == Surface::Drawn => {
+            pane.surface = Surface::EditorOpen;
+            vec![Effect::Suspend]
+        }
+        Event::EditorClosed(draft) if pane.surface == Surface::EditorOpen => {
+            pane.surface = Surface::Drawn;
+            let mut effects: Vec<Effect> = draft.map(Effect::SetDraft).into_iter().collect();
+            effects.push(Effect::Draw);
+            effects
+        }
+        Event::OpenEditor | Event::EditorClosed(_) => Vec::new(),
+        Event::WireLost => {
+            pane.link = pane.link.wire_lost();
+            vec![Effect::Draw]
+        }
+        Event::Redialed => {
+            pane.link = pane.link.redialed();
+            vec![Effect::Draw]
+        }
+        Event::GaveUp(reason) if matches!(pane.link, Link::Redialing { .. }) => {
+            pane.link = pane.link.gave_up();
+            post(
+                &mut pane,
+                format!("gave up reconnecting: {reason}"),
+                Attention::Sticky,
+                now,
+            )
+        }
+        Event::GaveUp(_) => Vec::new(),
+        Event::Command(route) => vec![Effect::Command(route)],
+        Event::Switch(request) => vec![Effect::Switch(request)],
     };
+    if pane.surface == Surface::EditorOpen {
+        effects.retain(|effect| !matches!(effect, Effect::Draw));
+    }
     (pane, effects)
 }
 

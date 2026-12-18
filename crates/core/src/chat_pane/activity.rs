@@ -80,3 +80,42 @@ impl Activity {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Drawn,
+    EditorOpen,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    Live,
+    Redialing { attempt: u32 },
+    Lost,
+}
+
+impl Link {
+    pub(super) fn wire_lost(self) -> Self {
+        match self {
+            Link::Live => Link::Redialing { attempt: 1 },
+            Link::Redialing { attempt } => Link::Redialing {
+                attempt: attempt.saturating_add(1),
+            },
+            Link::Lost => Link::Lost,
+        }
+    }
+
+    pub(super) fn redialed(self) -> Self {
+        match self {
+            Link::Redialing { .. } => Link::Live,
+            other => other,
+        }
+    }
+
+    pub(super) fn gave_up(self) -> Self {
+        match self {
+            Link::Redialing { .. } => Link::Lost,
+            other => other,
+        }
+    }
+}
