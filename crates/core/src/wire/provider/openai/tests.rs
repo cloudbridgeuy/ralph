@@ -527,29 +527,35 @@ fn input_equivalent_prices_the_json_fixture() {
 }
 
 #[test]
-fn gpt_6_2_models_have_the_standard_list_prices() {
+fn openai_models_have_the_standard_list_prices() {
     let table = OpenAi.prices();
-    let prices = |model: &str| {
-        table.lookup(model, 1).map(|price| {
+    for (model, prompt, expected) in [
+        ("gpt-6-astra", 1, (10.0, 1.0, 50.0, vec![12.5, 25.0])),
+        ("gpt-6.2-sol", 1, (2.0, 0.1, 10.0, vec![2.5, 5.0])),
+        ("gpt-6.2-astra", 1, (8.0, 0.4, 40.0, vec![10.0, 20.0])),
+        ("gpt-6.1-sol", 1, (2.0, 0.1, 10.0, vec![2.5, 5.0])),
+        ("gpt-6.1-terra", 1, (1.0, 0.05, 5.0, vec![1.25, 2.5])),
+        ("gpt-6-luna", 1, (0.1, 0.01, 0.5, vec![0.125, 0.25])),
+        ("gpt-6.3-astra", 272_000, (8.0, 0.4, 40.0, vec![10.0, 20.0])),
+        (
+            "gpt-6.3-astra",
+            272_001,
+            (16.0, 0.8, 60.0, vec![20.0, 40.0]),
+        ),
+    ] {
+        let actual = table.lookup(model, prompt).map(|price| {
             let writes: Vec<f64> = price.cache_writes.iter().map(|w| w.usd_per_mtok).collect();
             (price.input, price.cache_read, price.output, writes)
-        })
-    };
-    assert_eq!(
-        prices("gpt-6.2-sol"),
-        Some((2.0, 0.1, 10.0, vec![2.5, 5.0]))
-    );
-    assert_eq!(
-        prices("gpt-6.2-astra"),
-        Some((8.0, 0.4, 40.0, vec![10.0, 20.0]))
-    );
+        });
+        assert_eq!(actual, Some(expected), "{model} at {prompt}");
+    }
 }
 
 #[test]
 fn prices_and_factor_follow_the_moved_table() {
     let table = OpenAi.prices();
-    assert_eq!(table.as_of, "2026-12-08");
-    assert_eq!(table.entries.len(), 6);
+    assert_eq!(table.as_of, "2026-12-18");
+    assert_eq!(table.entries.len(), 8);
     let facts = tier_facts(None);
     assert_eq!(
         OpenAi.price_factor(&json!({}), &facts, "gpt-6.1-sol"),
