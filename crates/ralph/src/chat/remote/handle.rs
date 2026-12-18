@@ -75,7 +75,7 @@ fn gate(route: &Route, merge_named: impl FnOnce(&ThreadRef) -> String) -> Gate {
 }
 
 fn merge_named(remote: &RemoteSession, name: &ThreadRef) -> String {
-    let resolved = match RemoteSession::side(&remote.socket, &ClientMsg::Threads) {
+    let resolved = match RemoteSession::side(&remote.target, &ClientMsg::Threads) {
         Ok(ServerMsg::Threads { rows }) => {
             resolve(name, &rows, Accepts::OPEN).ok().and_then(|id| {
                 rows.iter()

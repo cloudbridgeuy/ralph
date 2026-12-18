@@ -1,6 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use crate::tailnet::{in_tailnet_range, TailnetNames};
+use crate::tailnet::TailnetNames;
+use ralph_core::serve_access::in_tailnet_range;
 
 const LOCALHOST_NAME: &str = "localhost";
 

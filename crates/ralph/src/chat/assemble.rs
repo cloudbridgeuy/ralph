@@ -734,6 +734,10 @@ mod fx_replays {
                 crate::serve::run(crate::cli::ServeArgs {
                     store,
                     print_socket: false,
+                    tailscale: false,
+                    listen: None,
+                    print_url: false,
+                    rotate_token: false,
                 })
                 .unwrap();
             } else {
@@ -752,7 +756,7 @@ mod fx_replays {
                 else {
                     panic!("expected chat")
                 };
-                crate::chat::run(args, &mut crate::web::chat::Web::default()).unwrap();
+                crate::chat::run(*args, &mut crate::web::chat::Web::default()).unwrap();
             }
             return;
         }

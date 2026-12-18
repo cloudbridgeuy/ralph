@@ -86,6 +86,7 @@ use ralph_core::program_resume::{ChatFlags, Departure, ResumeSetting, ResumeTarg
 use ralph_core::program_status::{
     rex_pane, RexBlock, RexPane, StatusSetting, Stdout, REX_BLOCK_ENV,
 };
+use ralph_core::serve_access::ConnectTarget;
 use ralph_server::chat::claim::fresh_seed;
 use ralph_server::chat::host::spawn_session_host;
 use ralph_server::chat::memory::Store;
@@ -187,7 +188,10 @@ fn departure(exit: &Result<ChatExit, Box<dyn std::error::Error>>, terminated: bo
     }
 }
 
-fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std::error::Error>> {
+fn run_connected(
+    args: &ChatArgs,
+    target: &ConnectTarget,
+) -> Result<ChatExit, Box<dyn std::error::Error>> {
     let config = AppConfig::load()?;
     let wrap_cap = || {
         resolve_wrap_width(
@@ -198,7 +202,7 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
     };
     if args.output {
         cap_wrap_width(wrap_cap()?);
-        remote::output::run(socket, config, args.follow.as_ref())?;
+        remote::output::run(target, config, args.follow.as_ref())?;
         return Ok(ChatExit::Quit);
     }
     let resumer = Resumer::from_env(ResumeSetting::from_bool(config.chat.program_resume));
@@ -207,12 +211,14 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
         (None, true) => Some(PairId::generate(fresh_seed()?)),
         (None, false) => None,
     };
-    resumer.publish(&ResumeTarget::Connect {
-        socket: std::path::absolute(socket).unwrap_or_else(|_| socket.to_path_buf()),
-        no_inbox_sound: args.no_inbox_sound,
-        no_inbox_notification: args.no_inbox_notification,
-        pair: pair.clone(),
-    });
+    if let ConnectTarget::Socket(socket) = target {
+        resumer.publish(&ResumeTarget::Connect {
+            socket: std::path::absolute(socket).unwrap_or_else(|_| socket.clone()),
+            no_inbox_sound: args.no_inbox_sound,
+            no_inbox_notification: args.no_inbox_notification,
+            pair: pair.clone(),
+        });
+    }
     let (editor, editor_warnings) = editor_command(
         &config.chat,
         std::env::var("VISUAL").ok().as_deref(),
@@ -229,7 +235,7 @@ fn run_connected(args: &ChatArgs, socket: &Path) -> Result<ChatExit, Box<dyn std
         pair,
     };
     let alert = alert_config(args, &config.chat, None);
-    resumer.leave(remote::run(socket, config, alert, editor, setup)?);
+    resumer.leave(remote::run(target, config, alert, editor, setup)?);
     Ok(ChatExit::Quit)
 }
 

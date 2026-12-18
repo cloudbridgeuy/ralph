@@ -41,7 +41,7 @@ Commands:
   upgrade   Install the latest ralph release from GitHub.
   usage     Report what ralph spent: daily, by kind, store, harness, model, ticket or run, and cache hits.
   view      Show a markdown file with chat rendering, in a pager.
-  serve     Keep one chat store open on a private Unix socket for `ralph chat --connect`.
+  serve     Keep one chat store open for `ralph chat --connect`, on a Unix socket or a tailnet URL.
   help      Print this message or the help of the given subcommand(s)
 
 Options:
@@ -63,7 +63,7 @@ Options:
 | `chat` | Chat with a persistent, compressed memory; default when no command is given |
 | `thread` | List, log, pull, merge, park, revive or drop chat threads ([threads guide](guide/threads.md)) |
 | `wire` | Record harness-to-provider traffic through a local proxy ([details](guide/ralph-wire.md)) |
-| `serve` | Keep one chat store open on a private Unix socket for `ralph chat --connect` ([details](guide/ralph-serve.md)) |
+| `serve` | Keep one chat store open for `ralph chat --connect`, on a Unix socket or a tailnet URL ([details](guide/ralph-serve.md)) |
 | `web` | Serve a local HTTP API on 127.0.0.1 behind a per-run token ([details](guide/ralph-web.md)) |
 | `inbox` | Post a report from an outside program to a chat inbox |
 | `mute` | Mute or unmute inbox alerts from outside a chat ([details](#ralph-mute)) |
@@ -80,7 +80,7 @@ Options:
 
 `ralph chat --skip-summary` skips the startup recap of the previous session for one run; `[chat] resume_summary = false` turns it off for good.
 
-`ralph chat --connect <SOCK>` attaches to a running `ralph serve` on the Unix socket `<SOCK>` (locally or over SSH socket forwarding). Several clients may attach to one `serve`; `Ctrl-D` detaches without stopping `serve`. Conflicts with local store, thread, model and harness flags ([ralph serve guide](guide/ralph-serve.md)).
+`ralph chat --connect <SOCK|URL>` attaches to a running `ralph serve` on the Unix socket `<SOCK>` (locally or over SSH socket forwarding), or on a `ralph://HOST:PORT/?token=<64hex>` URL from `ralph serve --print-url`. Treat the URL like an SSH private key. Several clients may attach to one `serve`; `Ctrl-D` detaches without stopping `serve`. Conflicts with local store, thread, model and harness flags ([ralph serve guide](guide/ralph-serve.md)).
 
 `ralph chat --connect <SOCK> --prompt` opens a prompt pane: it shows only the status line and the prompt, and never prints the transcript. The status line starts with the pair ID, and says `no output pane` while no output pane follows that ID. `--pair <ID>` sets the ID (lowercase letters, digits and dashes); without it, ralph makes one from two words, such as `calm-otter`. A second prompt pane on an ID in use is refused, but a prompt pane that reconnects after a network drop gets its own ID back. While a turn runs, the status line shows `turn running` in the work state, keeps `no output pane` and the bar facts current, and the prompt stays open: a line you send then waits and goes after the turn. While an output pane follows, the results of reading commands (`/workers`, `/stage`, `/help`, `/diff`, `/view`, `/config`, `/thread ls`, `/send-it status` and similar) show in the output pane. A question (a permission ask, `/send-it go`, the y/n merge or drop question) shows in full in the output pane, and the prompt pane shows a one-line hint such as `answer pending: y/n (? shows the question)` and takes your answer; type `?` to print the full question in the prompt pane. The output pane then shows `answered: <key>`. An output pane that opens or reconnects while a question waits shows that question once. Pickers, Tab completion, the draft editor and the results of commands that change state stay in the prompt pane. With no output pane following, all of it shows in the prompt pane.
 
@@ -234,16 +234,21 @@ ralph wire sessions [--dir PATH] [--json]
 
 ## ralph serve
 
-Keep one chat store and its open threads alive in a long-lived foreground process on a private Unix socket for `ralph chat --connect`. Runs in the foreground until Ctrl-C, SIGTERM or SIGHUP. Details: [ralph serve](guide/ralph-serve.md).
+Keep one chat store and its open threads alive in a long-lived foreground process for `ralph chat --connect`, on a private Unix socket and, with `--tailscale` or `--listen`, on a `ralph://` URL behind a bearer token. Runs in the foreground until Ctrl-C, SIGTERM or SIGHUP. Details: [ralph serve](guide/ralph-serve.md).
 
 ```bash
 ralph serve --store <DIR> [--print-socket]
+ralph serve --store <DIR> [--tailscale | --listen <ADDR:PORT>] [--print-url | --rotate-token]
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--store <DIR>` | Required. Chat store directory to serve (relative to cwd; created if missing). `RALPH_CHAT_STORE` must be unset or empty |
 | `--print-socket` | Print `<home>/.ralph/run/serve-<key12>/serve.sock` to stdout and exit without starting `serve`, creating directories, or claiming locks |
+| `--tailscale` | Also listen on this machine's Tailscale address, port 7419, behind a token. Conflicts with `--listen` |
+| `--listen <ADDR:PORT>` | Also listen on this tailnet (100.64.0.0/10) or loopback address behind a token. Other addresses are refused |
+| `--print-url` | Print the `ralph://HOST:PORT/?token=<64hex>` URLs and exit. Needs `--tailscale` or `--listen` |
+| `--rotate-token` | Write a new token and exit. Clients already admitted stay connected |
 
 ---
 

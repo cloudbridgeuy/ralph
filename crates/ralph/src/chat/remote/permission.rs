@@ -7,6 +7,7 @@ use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_pair::{asks_again, pending_hint, QuestionKind};
+use ralph_core::serve_access::ConnectTarget;
 use ralph_core::worker::{
     always_confirm_prompt, confirm_always_key, missing_from_options, permission_card,
     single_key_choice, BlockedContent, CardContext, Choice, Classes, ConfirmKey, PermissionCard,
@@ -14,10 +15,9 @@ use ralph_core::worker::{
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, ClientMsg, ServerMsg, Shows, VERSION,
 };
+use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::warn::{notice, warn};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
-use std::os::unix::net::UnixStream;
-use std::path::Path;
 use std::time::Duration;
 
 const PROMPT: &str = "Allow? [y]es once / [n]o / [a]lways: ";
@@ -171,7 +171,7 @@ impl RemoteSession {
             return;
         }
         let reply = Self::side(
-            &self.socket,
+            &self.target,
             &ClientMsg::Answer {
                 thread: self.attached.borrow().clone(),
                 worker: AnswerTarget::Chat.to_string(),
@@ -203,8 +203,8 @@ impl RemoteSession {
         }
     }
 
-    pub(super) fn side(socket: &Path, msg: &ClientMsg) -> io::Result<ServerMsg> {
-        let mut stream = UnixStream::connect(socket)?;
+    pub(super) fn side(target: &ConnectTarget, msg: &ClientMsg) -> io::Result<ServerMsg> {
+        let mut stream = ServeStream::dial(target)?;
         stream.set_read_timeout(Some(SIDE_READ_TIMEOUT))?;
         for (id, frame) in [&ClientMsg::Hello { proto: VERSION }, msg]
             .into_iter()

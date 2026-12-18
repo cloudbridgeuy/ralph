@@ -8,6 +8,7 @@ use ralph_core::chat_memory::FxModel;
 use ralph_core::chat_pair::PairId;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::inbox_post::validate_source;
+use ralph_core::serve_access::ConnectTarget;
 use std::path::PathBuf;
 
 mod mute;
@@ -66,7 +67,7 @@ pub enum Commands {
     /// Runs when no subcommand is given. One Claude process serves the chat,
     /// started with a compressed view of the chat so far, stored under
     /// ./.ralph.
-    Chat(ChatArgs),
+    Chat(Box<ChatArgs>),
 
     #[command(
         about = "Record the wire traffic of an LLM harness through a local proxy.",
@@ -138,13 +139,14 @@ from source) unless --force. Running chats and workers keep the old build until 
     View(ViewCommandArgs),
 
     #[command(
-        about = "Keep one chat store open on a private Unix socket for `ralph chat --connect`.",
+        about = "Keep one chat store open for `ralph chat --connect`, on a Unix socket or a tailnet URL.",
         long_about = "Keeps one chat store and its open threads running in a long-lived foreground \
 process so workers, watches, schedules and chats survive terminals closing, with several \
 `ralph chat --connect` clients attaching. Requires `--store <DIR>` (refuses when RALPH_CHAT_STORE \
 is set). Listens on `~/.ralph/run/serve-<key12>/serve.sock` (where `<key12>` is the first 12 hex \
-of SHA-256 of the canonical store path; `--print-socket` prints the path and exits). Runs in the \
-foreground until Ctrl-C, SIGTERM or SIGHUP. Guide: https://cloudbridgeuy.github.io/ralph/guide/ralph-serve.html"
+of SHA-256 of the canonical store path; `--print-socket` prints the path and exits). `--tailscale` \
+or `--listen ADDR:PORT` also listens on a tailnet or loopback address behind a bearer token; \
+`--print-url` prints the `ralph://` URLs with the token. Runs in the foreground until Ctrl-C, SIGTERM or SIGHUP. Guide: https://cloudbridgeuy.github.io/ralph/guide/ralph-serve.html"
     )]
     Serve(ServeArgs),
 
@@ -554,18 +556,21 @@ pub struct ChatArgs {
 
     #[arg(
         long,
-        value_name = "SOCK",
+        value_name = "SOCK|URL",
+        value_parser = ConnectTarget::parse,
         conflicts_with_all = [
             "thread", "store", "name", "new_thread", "model", "recent_history_tokens",
             "skills", "permission_mode", "worktree_dir",
         ],
-        help = "Attach to a running `ralph serve` on the Unix socket SOCK",
+        help = "Attach to a running `ralph serve` on the Unix socket SOCK or a ralph:// URL",
         long_help = "Attach to a running `ralph serve` on the Unix socket SOCK (default on the \
 serve host: `~/.ralph/run/serve-<key12>/serve.sock`, printed by `ralph serve --store <DIR> --print-socket`; \
-also works over an SSH-forwarded Unix socket). Several clients may attach to one serve; Ctrl-D \
+also works over an SSH-forwarded Unix socket), or on a `ralph://HOST:PORT/?token=<64hex>` URL \
+printed by `ralph serve --store <DIR> --tailscale --print-url`. Treat the URL like an SSH \
+private key. Several clients may attach to one serve; Ctrl-D \
 detaches without stopping serve. Conflicts with local store, thread, model and harness flags."
     )]
-    pub connect: Option<PathBuf>,
+    pub connect: Option<ConnectTarget>,
 
     #[arg(
         long,

@@ -17,8 +17,10 @@ use ralph_server::chat::serve_proto::{decode_frame, PushEvent};
 use reedline::Reedline;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Instant;
+
+pub(super) use dial::{at, sock_path};
 
 fn event() -> TurnEvent {
     TurnEvent::Warning("hi".into())
@@ -501,7 +503,7 @@ pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
     let (client, server) = UnixStream::pair().unwrap();
     client.set_read_timeout(Some(timeout)).unwrap();
     let session = RemoteSession {
-        socket: PathBuf::from("/nonexistent/serve.sock"),
+        target: at(Path::new("/nonexistent/serve.sock")),
         pair: None,
         pane: 0,
         stream: Arc::new(Mutex::new(Wire::new(client))),
@@ -968,7 +970,7 @@ pub(super) fn refused_hello() -> Box<dyn Error> {
         stream
     });
     let deadline = Instant::now() + Duration::from_secs(5);
-    let greeted = greet(&socket, || Instant::now() >= deadline);
+    let greeted = greet(&at(&socket), || Instant::now() >= deadline);
     drop(serve.join().unwrap());
     greeted.err().unwrap()
 }
@@ -989,3 +991,4 @@ mod worker;
 
 mod chat_tools;
 mod cross_host;
+mod dial;

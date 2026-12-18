@@ -7,6 +7,7 @@ use super::command::{command, Caller};
 use super::diff::run_diff;
 use super::files::{run_attachment, run_read_image, run_view, UploadState};
 use super::follow::follow;
+use super::gate::Admitted;
 use super::held::{held_asks, held_reach, reply_then, reshow};
 use super::hold::{hold, resume};
 use super::inbox::read_inbox;
@@ -37,6 +38,7 @@ use ralph_server::chat::serve_proto::{
     decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, ServeId,
     ServerMsg, SessionMeta, StageForm, WatchMode, BAR_ID,
 };
+use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
 use ralph_server::chat::turn::TurnOutcome;
@@ -45,7 +47,6 @@ use ralph_server::warn::warn;
 use std::cell::RefCell;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -62,7 +63,7 @@ struct Link<'a> {
     peer: PeerUid,
 }
 
-pub(super) fn handle(stream: UnixStream, peer: PeerUid, host: &Host) -> std::io::Result<()> {
+pub(super) fn handle(Admitted { stream, peer }: Admitted, host: &Host) -> std::io::Result<()> {
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let reader = BufReader::new(stream.try_clone()?);
@@ -76,7 +77,7 @@ pub(super) fn handle(stream: UnixStream, peer: PeerUid, host: &Host) -> std::io:
 }
 
 fn converse(
-    mut reader: BufReader<UnixStream>,
+    mut reader: BufReader<ServeStream>,
     writer: &Writer,
     host: &Host,
     client: &mut Option<u64>,
