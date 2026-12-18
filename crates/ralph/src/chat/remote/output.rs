@@ -6,14 +6,19 @@ use super::{
     dial, display, greet, inbox, on_frame, remote_event, show, Dialed, Loss, Push, RemoteSession,
     Report, Step,
 };
+use crate::ansi::{fg, BOLD, RESET};
+use crate::chat::prompt::screen_columns;
 use crate::chat::terminal::{poll_input, read_input, Input, PartialMode};
 use crate::highlight::ThemeConfig;
 use crate::signal;
 use crate::turn_sink::ReplyWidth;
+use crate::ui_theme::UiColors;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_pair::{
-    following_line, left_line, only_prompt, Followed, PairId, PairRole, PairSeat,
+    arrival_notice, left_line, only_prompt, Arrival, ArrivalNotice, Came, Followed, PairId,
+    PairRole, PairSeat, Place,
 };
+use ralph_core::code_frame::Columns;
 use ralph_core::inbox_alert::AlertConfig;
 use ralph_core::sanitize::strip_controls;
 use ralph_core::serve_access::ConnectTarget;
@@ -32,6 +37,7 @@ const CTRL_D: u8 = 0x04;
 #[derive(Debug, PartialEq)]
 enum Shown {
     Line(String),
+    Arrived(Place),
     Sent(String),
     Render(TurnEvent),
     TurnEnd,
@@ -42,18 +48,15 @@ enum Shown {
     Nothing,
 }
 
-fn shown(id: &PairId, followed: Followed, color: bool, msg: ServerMsg) -> Shown {
+fn shown(ui: Option<&UiColors>, msg: ServerMsg) -> Shown {
     match msg {
-        ServerMsg::Following { thread } => {
-            let label = thread.as_ref().map(|label| strip_controls(label.as_str()));
-            Shown::Line(following_line(id, label.as_deref(), followed))
-        }
+        ServerMsg::Following { thread } => Shown::Arrived(Place::of(thread)),
         ServerMsg::Watching { sent, .. } => Shown::Sent(strip_controls(&sent).to_string()),
         ServerMsg::Done { message } => Shown::FollowEnd(message),
         msg => match on_frame(msg) {
             Step::Render(event) => Shown::Render(event),
             Step::Finished => Shown::TurnEnd,
-            Step::Screen(screen) => Shown::Line(screen.for_terminal(color).to_string()),
+            Step::Screen(screen) => Shown::Line(screen.for_terminal(ui.is_some()).to_string()),
             Step::Failed(message) => Shown::Refused(message),
             Step::Push(push) => Shown::Notice(push),
             Step::Report(report) => Shown::Report(report),
@@ -66,6 +69,16 @@ fn shown(id: &PairId, followed: Followed, color: bool, msg: ServerMsg) -> Shown 
             | Step::Ignored => Shown::Nothing,
         },
     }
+}
+
+fn painted(notice: &ArrivalNotice, ui: Option<&UiColors>) -> String {
+    let Some(ui) = ui else {
+        return notice.plain();
+    };
+    let ink = |color, bold: &'static str| {
+        move |text: &str| format!("{bold}{}{text}{RESET}", fg(Some(color)))
+    };
+    notice.styled(ink(ui.ask_header, BOLD), ink(ui.rule, ""))
 }
 
 fn marked(mark: Option<FollowMark>, msg: &ServerMsg) -> Option<FollowMark> {
@@ -166,8 +179,11 @@ pub(in crate::chat) fn run(
     }
     remote.write(&ClientMsg::Follow)?;
     let color = colored(remote.stdout_is_tty);
-    let sent = sent_style(&ThemeConfig::from_config_and_env(), color);
+    let theme = ThemeConfig::from_config_and_env();
+    let sent = sent_style(&theme, color);
+    let ui = color.then(|| *theme.ui());
     let mut followed = Followed::First;
+    let mut came = Came::First;
     let mut mark = None;
     let left = left_line(&id);
     let mut last_ping = Instant::now();
@@ -205,11 +221,27 @@ pub(in crate::chat) fn run(
         mark = marked(mark, &msg);
         if matches!(&msg, ServerMsg::Notice { text } if *text == left) {
             followed = Followed::First;
+            came = Came::First;
         }
-        match shown(&id, followed, remote.stdout_is_tty, msg) {
+        match shown(ui.as_ref(), msg) {
             Shown::Line(line) => {
                 followed = Followed::Switched;
                 println!("{line}");
+            }
+            Shown::Arrived(place) => {
+                followed = Followed::Switched;
+                let arrival = Arrival {
+                    pair: &id,
+                    at: &place,
+                    came: &came,
+                    facts: None,
+                };
+                let width = Columns(u16::try_from(screen_columns()).unwrap_or(u16::MAX));
+                println!(
+                    "\n{}",
+                    painted(&arrival_notice(&arrival, width), ui.as_ref())
+                );
+                came = Came::From(place);
             }
             Shown::Sent(text) => {
                 remote.shown.resize.begin();
@@ -240,12 +272,15 @@ pub(in crate::chat) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ansi::{fg, BOLD, RESET};
+    use crate::frame::strip_ansi;
     use ralph_core::chat_thread::{ThreadId, ThreadLabel};
+    use ralph_core::stream::blocks::{StreamCollector, VerboseToolsConfig};
     use ralph_server::chat::serve_proto::{AskKind, PushEvent, WireScreen};
+    use ralph_server::disk_files::DiskFiles;
 
     fn seen(msg: ServerMsg) -> Shown {
-        let id = PairId::parse("calm-otter").unwrap();
-        shown(&id, Followed::Switched, false, msg)
+        shown(None, msg)
     }
 
     #[test]
@@ -279,21 +314,60 @@ mod tests {
         assert_eq!(seen(prefill), Shown::Nothing);
     }
 
+    fn auth() -> ThreadLabel {
+        ThreadLabel::of(&ThreadId::parse("auth").unwrap())
+    }
+
     #[test]
-    fn a_switch_names_the_pair_and_the_thread_and_a_sent_message_loses_its_controls() {
-        let thread = ThreadId::parse("auth").unwrap();
+    fn a_switch_is_shown_as_an_arrival_with_the_place_and_facts() {
         let following = ServerMsg::Following {
-            thread: Some(ThreadLabel::of(&thread)),
+            thread: Some(auth()),
         };
-        assert_eq!(
-            seen(following),
-            Shown::Line("pair calm-otter switched to thread auth".into())
-        );
+        assert_eq!(seen(following), Shown::Arrived(Place::Thread(auth())));
+        let main = ServerMsg::Following { thread: None };
+        assert_eq!(seen(main), Shown::Arrived(Place::Main));
         let watching = ServerMsg::Watching {
             sent: "hi\x1b[2J".into(),
             turn: None,
         };
         assert_eq!(seen(watching), Shown::Sent("hi[2J".into()));
+    }
+
+    #[test]
+    fn a_plain_notice_has_no_escape_codes_and_a_painted_one_colours_the_place() {
+        let pair = PairId::parse("calm-otter").unwrap();
+        let arrival = Arrival {
+            pair: &pair,
+            at: &Place::Thread(auth()),
+            came: &Came::From(Place::Main),
+            facts: None,
+        };
+        let notice = arrival_notice(&arrival, Columns(64));
+        assert_eq!(painted(&notice, None), notice.plain());
+        let ui = UiColors::default();
+        let colour = painted(&notice, Some(&ui));
+        assert_ne!(colour, notice.plain());
+        assert_eq!(strip_ansi(&colour), notice.plain());
+        let place = format!("{BOLD}{}auth{RESET}", fg(Some(ui.ask_header)));
+        assert!(colour.contains(&place), "{colour:?}");
+        assert!(colour.contains(&fg(Some(ui.rule))), "{colour:?}");
+    }
+
+    #[test]
+    fn a_screen_is_plain_when_colour_is_off_on_a_terminal() {
+        let screen = WireScreen {
+            text: "No live workers.".into(),
+            styled: "\x1b[1mNo live workers.\x1b[0m".into(),
+        };
+        assert_eq!(
+            shown(None, ServerMsg::Screen(screen.clone())),
+            Shown::Line("No live workers.".into())
+        );
+        let ui = UiColors::default();
+        assert_eq!(
+            shown(Some(&ui), ServerMsg::Screen(screen.clone())),
+            Shown::Line(screen.styled)
+        );
     }
 
     #[test]
@@ -312,6 +386,21 @@ mod tests {
             done: false,
         });
         assert_eq!(marked(mark, &ServerMsg::Screen(screen)), mark);
+    }
+
+    #[test]
+    fn a_rendered_event_keeps_its_tool_blocks_when_colour_is_off_on_a_terminal() {
+        let call = serde_json::json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "ls"}}
+        ]}});
+        let blocks = StreamCollector::new(true, VerboseToolsConfig::new())
+            .process_line(&call.to_string(), &DiskFiles);
+        assert!(!blocks.is_empty());
+        let event = TurnEvent::Blocks(blocks.clone());
+        let Shown::Render(shown) = seen(ServerMsg::Turn { event }) else {
+            panic!("render")
+        };
+        assert_eq!(remote_event(shown, true), TurnEvent::Blocks(blocks));
     }
 
     #[test]

@@ -147,14 +147,6 @@ pub enum Followed {
     Switched,
 }
 
-pub fn following_line(id: &PairId, thread: Option<&str>, followed: Followed) -> String {
-    let place = thread.map_or_else(|| "main".to_string(), |label| format!("thread {label}"));
-    match followed {
-        Followed::First => format!("following pair {id} on {place}"),
-        Followed::Switched => format!("pair {id} switched to {place}"),
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
     Main,
@@ -219,15 +211,19 @@ pub struct ArrivalNotice {
 
 impl ArrivalNotice {
     pub fn plain(&self) -> String {
-        let mut out = self.place.clone();
+        self.styled(str::to_string, str::to_string)
+    }
+
+    pub fn styled(&self, place: impl Fn(&str) -> String, rule: impl Fn(&str) -> String) -> String {
+        let mut out = place(&self.place);
         if self.fill > 0 {
-            out = format!("{NOTICE_LEAD}{out}");
+            out = format!("{}{out}", rule(NOTICE_LEAD));
             if let Some(origin) = &self.origin {
                 out = format!("{out} {origin}");
             }
-            out = format!("{out} {}", NOTICE_RULE.repeat(self.fill));
+            out = format!("{out} {}", rule(&NOTICE_RULE.repeat(self.fill)));
             if let Some(tail) = &self.tail {
-                out = format!("{out} {tail} {NOTICE_END}");
+                out = format!("{out} {tail} {}", rule(NOTICE_END));
             }
         }
         match &self.facts {
@@ -518,27 +514,6 @@ mod tests {
         let refused = no_prompt_pane(&id("keen-lynx"));
         assert!(refused.starts_with("no prompt pane has pair keen-lynx"));
         assert!(refused.contains("--prompt --pair keen-lynx"));
-    }
-
-    #[test]
-    fn the_following_line_names_the_pair_and_where_it_is() {
-        let own = id("calm-otter");
-        assert_eq!(
-            following_line(&own, None, Followed::First),
-            "following pair calm-otter on main"
-        );
-        assert_eq!(
-            following_line(&own, Some("auth"), Followed::First),
-            "following pair calm-otter on thread auth"
-        );
-        assert_eq!(
-            following_line(&own, Some("auth"), Followed::Switched),
-            "pair calm-otter switched to thread auth"
-        );
-        assert_eq!(
-            following_line(&own, None, Followed::Switched),
-            "pair calm-otter switched to main"
-        );
     }
 
     fn auth() -> Place {
