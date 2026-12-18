@@ -71,6 +71,14 @@ impl Default for LivenessConfig {
 }
 
 impl LivenessConfig {
+    pub fn with_timeout(timeout: Duration) -> Self {
+        Self {
+            heartbeat_interval: timeout / 3,
+            ping_interval: timeout / 3,
+            timeout,
+        }
+    }
+
     pub fn expired(&self, silence: Duration) -> bool {
         silence >= self.timeout
     }
@@ -192,6 +200,17 @@ impl<E: Clone> EventLog<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_liveness_window_keeps_the_default_ratio_of_pings_and_heartbeats() {
+        assert_eq!(
+            LivenessConfig::with_timeout(LIVENESS_TIMEOUT),
+            LivenessConfig::default()
+        );
+        let short = LivenessConfig::with_timeout(Duration::from_millis(600));
+        assert_eq!(short.ping_interval, Duration::from_millis(200));
+        assert_eq!(short.heartbeat_interval, Duration::from_millis(200));
+    }
 
     #[test]
     fn event_log_evicts_oldest_over_frame_and_byte_caps_and_marks_truncated() {

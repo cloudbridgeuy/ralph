@@ -71,6 +71,7 @@ const SAFE_KEYS: &[&str] = &[
     "nap.provider",
     "schedule.harness",
     "schedule.model",
+    "serve.liveness_timeout_ms",
     "tag.effort",
     "tag.harness",
     "tag.model",

@@ -27,6 +27,7 @@
 
 ### Fixes
 
+- An output pane no longer exits quietly 15 seconds after it starts to follow. It now pings `ralph serve`, so it keeps following when its prompt pane leaves and comes back. Protocol stays v18. (GUZ-2163)
 - The worker capability matrix now tells the truth. claude and codex `unattended` are partial: a scheduled claude worker can write outside its worktree, and codex keeps the git common dir writable. agy `report`, `perm-yolo` and `resume` and cursor `perm-yolo` are full. The cursor, codex `perm-yolo` and claude `resume` reasons now name the real limits. (GUZ-2046)
 
 ## v0.4.0 - 2026-11-04

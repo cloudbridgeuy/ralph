@@ -1,8 +1,10 @@
 use super::*;
+use std::cell::RefCell;
 use std::net::Shutdown;
 use std::os::unix::net::UnixListener;
 
 const CTRL_D: &str = "\x04";
+const SHORT_LIVENESS: Duration = Duration::from_millis(600);
 
 #[derive(Clone, Default)]
 pub(super) struct Relay {
@@ -268,4 +270,37 @@ fn an_output_pane_says_so_when_serve_shuts_down() {
     fixture.serve.stop();
     fixture.shows(&output, "ralph serve is shutting down");
     child.0.wait().expect("output pane");
+}
+
+#[test]
+fn an_output_pane_still_follows_when_its_prompt_pane_rejoins_after_the_liveness_window() {
+    let config = format!(
+        "[serve]\nliveness_timeout_ms = {}\n",
+        SHORT_LIVENESS.as_millis()
+    );
+    let fixture = Fixture::start_with(&config);
+    let (mut prompt_child, prompt) = fixture.prompt_pane(&["--pair", "late-zq"]);
+    let (child, output) = fixture.output_pane("late-zq");
+    let followed = Instant::now();
+    fixture.press(&prompt, CTRL_D);
+    assert!(prompt_child.0.wait().expect("prompt pane").success());
+    fixture.shows(&output, "prompt `late-zq` left");
+    fixture.wait_for("the liveness window to pass", |_| {
+        (followed.elapsed() > SHORT_LIVENESS).then_some(())
+    });
+    let (_again, again) = fixture.prompt_pane(&["--pair", "late-zq"]);
+    let child = RefCell::new(child);
+    let following = "following pair late-zq on main";
+    fixture.wait_for("the output pane to follow again or exit", |f| {
+        (f.count(&output, following) >= 2 || !running(&mut child.borrow_mut())).then_some(())
+    });
+    assert!(
+        running(&mut child.borrow_mut()),
+        "{}",
+        fixture.screen(&output.output)
+    );
+    fixture.pane_sends(&again, "came-back-late-zq");
+    fixture.shows(&output, "you: came-back-late-zq");
+    fixture.shows(&output, REPLY);
+    assert!(running(&mut child.borrow_mut()));
 }

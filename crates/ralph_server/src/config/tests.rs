@@ -894,3 +894,34 @@ fn memory_settings_merge_per_key() {
     assert_eq!(config.nap.model, "opus");
     assert_eq!(config.tag.model, "sonnet");
 }
+
+#[test]
+fn a_serve_liveness_timeout_parses_to_milliseconds_and_scales_pings_and_heartbeats() {
+    let config: AppConfig = toml::from_str("[serve]\nliveness_timeout_ms = 600\n").unwrap();
+    assert_eq!(
+        config.serve.liveness_timeout_ms,
+        Some(LivenessTimeout(Duration::from_millis(600)))
+    );
+    let liveness = config.serve.liveness();
+    assert_eq!(liveness.timeout, Duration::from_millis(600));
+    assert_eq!(liveness.ping_interval, Duration::from_millis(200));
+    assert_eq!(liveness.heartbeat_interval, Duration::from_millis(200));
+}
+
+#[test]
+fn a_serve_liveness_timeout_of_zero_is_refused() {
+    let err = toml::from_str::<AppConfig>("[serve]\nliveness_timeout_ms = 0\n").unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("liveness_timeout_ms must be above 0"),
+        "{err}"
+    );
+}
+
+#[test]
+fn an_unset_serve_liveness_timeout_keeps_the_default_window() {
+    let config: AppConfig = toml::from_str("[serve]\n").unwrap();
+    assert_eq!(config.serve.liveness_timeout_ms, None);
+    assert_eq!(config.serve.liveness(), LivenessConfig::default());
+    assert_eq!(AppConfig::new().serve.liveness(), LivenessConfig::default());
+}
