@@ -185,23 +185,58 @@ pub(super) fn upload_image_bytes(
     }
 }
 
+#[derive(Debug)]
+pub(in crate::chat) enum PasteError {
+    NoImage,
+    Clipboard(io::Error),
+    Upload(String),
+}
+
+impl std::fmt::Display for PasteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoImage => f.write_str("No image on the clipboard."),
+            Self::Clipboard(error) => write!(f, "Image paste failed: {error}"),
+            Self::Upload(error) => write!(f, "Image paste failed: {error}"),
+        }
+    }
+}
+
+pub(in crate::chat) fn pasted_text(
+    read: impl FnOnce() -> io::Result<Option<Vec<u8>>>,
+    upload: impl FnOnce(&[u8]) -> Result<RemotePath, String>,
+    draft: &str,
+) -> Result<String, PasteError> {
+    let bytes = read()
+        .map_err(PasteError::Clipboard)?
+        .ok_or(PasteError::NoImage)?;
+    let path = upload(&bytes).map_err(PasteError::Upload)?;
+    Ok(placeholder(next_number(draft), path.as_str()))
+}
+
+fn pasted_image_text(
+    target: &ConnectTarget,
+    thread: Option<ThreadRef>,
+    draft: &str,
+) -> Result<String, PasteError> {
+    pasted_text(
+        read_image_bytes,
+        |bytes| upload_image_bytes(target, thread, bytes),
+        draft,
+    )
+}
+
 fn paste_remote_image(
     line: &mut Reedline,
     target: &ConnectTarget,
     thread: Option<ThreadRef>,
 ) -> Option<String> {
-    match read_image_bytes() {
-        Ok(Some(bytes)) => match upload_image_bytes(target, thread, &bytes) {
-            Ok(path) => {
-                let number = next_number(line.current_buffer_contents());
-                let text = placeholder(number, path.as_str());
-                line.run_edit_commands(&[EditCommand::InsertString(text)]);
-                None
-            }
-            Err(error) => Some(format!("Image paste failed: {error}")),
-        },
-        Ok(None) => Some("No image on the clipboard.".into()),
-        Err(error) => Some(format!("Image paste failed: {error}")),
+    match pasted_image_text(target, thread, line.current_buffer_contents()) {
+        Ok(text) => {
+            line.run_edit_commands(&[EditCommand::InsertString(text)]);
+            None
+        }
+        Err(error) => Some(error.to_string()),
     }
 }
 

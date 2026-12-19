@@ -5,6 +5,7 @@ use ralph_core::chat_pane::PaneKey;
 pub(super) enum KeyRoute {
     Pane(PaneKey),
     OpenEditor,
+    PasteImage,
     HistoryUp,
     HistoryDown,
     Textarea,
@@ -14,6 +15,7 @@ pub(super) fn route(key: KeyEvent, draft_is_empty: bool) -> KeyRoute {
     match key.code {
         KeyCode::Esc if draft_is_empty => KeyRoute::Pane(PaneKey::DismissToast),
         KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::OpenEditor,
+        KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::PasteImage,
         KeyCode::Up => KeyRoute::HistoryUp,
         KeyCode::Down => KeyRoute::HistoryDown,
         _ => KeyRoute::Textarea,
@@ -40,6 +42,12 @@ mod tests {
     fn ctrl_g_opens_the_editor_whatever_the_draft_holds() {
         let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
         assert_eq!(route(key, false), KeyRoute::OpenEditor);
+    }
+
+    #[test]
+    fn ctrl_v_asks_for_an_image_paste() {
+        let key = KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL);
+        assert_eq!(route(key, true), KeyRoute::PasteImage);
     }
 
     #[test]

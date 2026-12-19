@@ -8,3 +8,5 @@ mod editor;
 mod history;
 #[cfg(test)]
 mod keys;
+#[cfg(test)]
+mod paste;
