@@ -793,6 +793,11 @@ mod local;
 mod one_key;
 pub(super) mod output;
 mod pane;
+#[expect(
+    dead_code,
+    reason = "the pane loop is wired in the last commit of GUZ-2169"
+)]
+mod panel;
 pub(super) mod permission;
 mod printer;
 mod prompt;

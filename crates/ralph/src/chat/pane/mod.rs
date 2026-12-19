@@ -8,3 +8,5 @@ mod paste;
 mod run;
 mod status;
 mod term;
+
+pub(super) use link::{Inbound, Outbound, Panel, Side};

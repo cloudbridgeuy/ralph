@@ -1,5 +1,5 @@
 use super::bar::RemoteBar;
-use super::editor::sent_style;
+use super::editor::{sent_style, upload_image_bytes};
 use super::idle::lock;
 use super::local::{apply_mute_reply, colored, help_text, mute_request};
 use super::pane::{relayed, say};
@@ -9,6 +9,7 @@ use super::{cancel_sent_after_question, Refused, RemoteSession};
 use crate::chat::editor::{build_queue_editor, edit_queue_draft_temp};
 use crate::chat::keys::{drain_input, exit_for, read_whole_input, wait_settled, Step};
 use crate::chat::mute::Alerts;
+use crate::chat::pane::{Inbound, Panel, Side};
 use crate::chat::prompt::{dim_line, retry_interrupted, screen_columns, sent_echo};
 use crate::chat::queue::{
     draft_with_queue, draft_with_typed, next_batch, on_exit, queued_marker, unsent, Action,
@@ -29,6 +30,7 @@ use ralph_core::chat_status::{route_input, EmptySubmit, Route};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chat_typed::{typed, Typed};
 use ralph_core::serve_access::ConnectTarget;
+use ralph_core::serve_remote::RemotePath;
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::turn_event::TurnEvent;
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, ServerMsg, SessionMeta, Shows};
@@ -39,7 +41,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::io::IsTerminal;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::sync_channel;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -81,6 +85,8 @@ struct Listener {
 #[derive(Default)]
 pub(super) struct Typing {
     pub(super) desk: Option<Desk>,
+    pub(super) link: Option<Panel>,
+    running: Cell<bool>,
     listener: RefCell<Option<Listener>>,
     queue: RefCell<Queue>,
     pub(super) target: RefCell<SendTarget>,
@@ -157,6 +163,31 @@ impl Desk {
         }
     }
 
+    fn local_reply(&self, route: &Route) -> Option<String> {
+        match route {
+            Route::Help(topic) => Some(help_text(topic.as_ref(), self.meta.as_ref())),
+            Route::Mute(command) => {
+                let reply = match mute_request(command.clone()) {
+                    Ok(op) => match RemoteSession::side(&self.target, &ClientMsg::Mute { op }) {
+                        Ok(msg) => apply_mute_reply(&self.alerts, op, msg),
+                        Err(error) => format!("Failed to update mute: {error}"),
+                    },
+                    Err(reply) => reply,
+                };
+                Some(format!("{reply}\n"))
+            }
+            _ => None,
+        }
+    }
+
+    fn show_reply(&self, reply: &str, landing: Lands) {
+        if landing == Lands::Prompt
+            || !relayed(&self.target, self.pair.as_ref(), reply, Shows::Result)
+        {
+            self.printer.text(&reply);
+        }
+    }
+
     fn listen(&self, mut queue: Queue, watch: &Watch) -> Queue {
         let kept = std::mem::take(&mut queue.typed);
         let shown = watch.pane.is_some();
@@ -221,23 +252,10 @@ impl Desk {
             EditorExit::Submitted(line) if !watch.done.load(Ordering::SeqCst) => {
                 let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
                 let landing = lands(&route);
-                let (immediate, request) = match route {
-                    Route::Help(topic) => {
-                        (Some(help_text(topic.as_ref(), self.meta.as_ref())), None)
-                    }
-                    Route::Mute(command) => {
-                        let reply = match mute_request(command) {
-                            Ok(op) => {
-                                match RemoteSession::side(&self.target, &ClientMsg::Mute { op }) {
-                                    Ok(msg) => apply_mute_reply(&self.alerts, op, msg),
-                                    Err(error) => format!("Failed to update mute: {error}"),
-                                }
-                            }
-                            Err(reply) => reply,
-                        };
-                        (Some(format!("{reply}\n")), None)
-                    }
-                    _ => (None, self.at_once(line, watch.thread.clone())),
+                let immediate = self.local_reply(&route);
+                let request = match immediate {
+                    Some(_) => None,
+                    None => self.at_once(line, watch.thread.clone()),
                 };
                 (immediate, request, landing)
             }
@@ -267,11 +285,7 @@ impl Desk {
             self.print(RemoteSession::side(&self.target, &request), landing);
         }
         if let Some(reply) = immediate {
-            if landing == Lands::Prompt
-                || !relayed(&self.target, self.pair.as_ref(), &reply, Shows::Result)
-            {
-                self.printer.text(&reply);
-            }
+            self.show_reply(&reply, landing);
         }
         self.gate.resume();
         if action == Action::Cancel {
@@ -304,8 +318,53 @@ impl Desk {
     }
 }
 
+impl Side for Desk {
+    fn settle(&self, route: &Route, line: &str, thread: Option<ThreadRef>) -> bool {
+        let landing = lands(route);
+        if let Some(reply) = self.local_reply(route) {
+            self.show_reply(&reply, landing);
+            return true;
+        }
+        let request = matches!(route, Route::Answer(Ok(_)))
+            .then(|| self.at_once(line, thread))
+            .flatten();
+        request.is_some_and(|request| {
+            self.print(RemoteSession::side(&self.target, &request), landing);
+            true
+        })
+    }
+
+    fn send(&self, msg: ClientMsg, landing: Lands) {
+        self.print(RemoteSession::side(&self.target, &msg), landing);
+    }
+
+    fn reprint(&self, thread: Option<ThreadRef>) -> String {
+        let request = ClientMsg::Reprint {
+            thread,
+            nth: NonZeroUsize::MIN,
+        };
+        match RemoteSession::side(&self.target, &request) {
+            Ok(ServerMsg::Reprint { reprint }) => reprint.markdown,
+            _ => String::new(),
+        }
+    }
+
+    fn upload(&self, thread: Option<ThreadRef>, bytes: &[u8]) -> Result<RemotePath, String> {
+        upload_image_bytes(&self.target, thread, bytes)
+    }
+}
+
 impl Typing {
     fn open(&self, watch: Watch) {
+        if let Some(link) = &self.link {
+            let queue = self.queue.take();
+            let _ = link.to.send(Inbound::Turn {
+                cancel: watch.cancel,
+                queue,
+            });
+            self.running.set(true);
+            return;
+        }
         let is_tty = std::io::stdin().is_terminal();
         let mode = is_tty.then(PartialMode::enter).flatten();
         let Some((desk, mode)) = self.desk.clone().zip(mode) else {
@@ -320,7 +379,19 @@ impl Typing {
         }));
     }
 
+    fn ended(&self) -> bool {
+        if let Some(link) = self.link.as_ref().filter(|_| self.running.take()) {
+            let (reply, queue) = sync_channel(1);
+            let _ = link.to.send(Inbound::TurnEnded(reply));
+            self.queue.replace(queue.recv().unwrap_or_default());
+        }
+        false
+    }
+
     pub(super) fn close(&self, wait: Option<&str>, stop: impl Fn() -> bool) -> bool {
+        if self.link.is_some() {
+            return self.ended();
+        }
         let Some(listener) = self.listener.take() else {
             return false;
         };
@@ -379,6 +450,18 @@ impl Typing {
                 },
             );
         }
+    }
+
+    pub(super) fn note_sent(&self, line: String) {
+        self.sent.borrow_mut().push(line);
+    }
+
+    pub(super) fn drain_sent(&self) -> Vec<String> {
+        self.sent.take()
+    }
+
+    pub(super) fn leftover(&self) -> Vec<String> {
+        unsent(&self.queue.take())
     }
 
     pub(super) fn save_sent(&self, history: &mut dyn History) {
