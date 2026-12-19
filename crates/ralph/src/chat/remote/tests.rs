@@ -1,3 +1,4 @@
+use super::frame::remote_blocks;
 use super::hold::fill_prompt;
 use super::inbox_tests::plain;
 use super::*;
@@ -12,7 +13,7 @@ use ralph_core::stream::blocks::{
     OutputBlock, ToolInvocationBlock, ToolInvocationVariant, ToolResultBlock, ToolResultVariant,
 };
 use ralph_core::worker::{BlockedContent, PermissionOption, WorkerId};
-use ralph_server::chat::serve_proto::{decode_frame, PushEvent};
+use ralph_server::chat::serve_proto::{decode_frame, AskKind, PushEvent};
 use reedline::Reedline;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};

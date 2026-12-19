@@ -5,35 +5,33 @@ use crate::chat::schedule::Keyboard;
 use crate::chat::stash::DraftStash;
 use crate::inbox_alert;
 use crate::signal;
-use chrono::DateTime;
 use deliver::deliver;
 use editor::PromptEditor;
 pub(super) use editor::PromptSetup;
+use frame::{on_frame, read_caught_up, read_push, remote_event, Origin, Push, Step};
 use handle::handle;
 use idle::{lock, next_frame, Seen, Wire};
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat_answer::{AnswerArgs, CHAT_TARGET};
+use ralph_core::chat_answer::AnswerArgs;
 use ralph_core::chat_pair::PairId;
 use ralph_core::chat_status::{Route, Status};
 use ralph_core::chat_switch::SwitchRequest;
-use ralph_core::chat_thread::{ThreadId, ThreadLabel, ThreadRef};
+use ralph_core::chat_thread::{ThreadLabel, ThreadRef};
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::inbox_alert::{inbox_alert, AlertConfig};
 use ralph_core::program_resume::Departure;
 use ralph_core::program_status::{Phase, State};
-use ralph_core::sanitize::strip_controls;
 use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_close::Consent;
 use ralph_core::serve_remote::{version_mismatch_client, FrameError};
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
-use ralph_core::stream::blocks::{truncate_string, OutputBlock};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
-use ralph_core::worker::{blocked_notice, Attention, BlockedContent, Report, ReportKind, Sender};
+use ralph_core::worker::Report;
 use ralph_server::backoff::wait_unless;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::serve_proto::{
-    encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, TurnCursor,
-    WireReport, WireScreen, VERSION,
+    encode_frame, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, TurnCursor, WireScreen,
+    VERSION,
 };
 use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::chat::turn::TurnOutcome;
@@ -54,187 +52,6 @@ use std::time::Duration;
 const POLL: Duration = Duration::from_millis(100);
 const DIAL_FIRST_DELAY: Duration = Duration::from_millis(250);
 const DIAL_DELAY_CAP: Duration = Duration::from_secs(5);
-
-#[derive(Debug, PartialEq)]
-enum Step {
-    Render(TurnEvent),
-    Finished,
-    Screen(WireScreen),
-    Prefill(String),
-    Hold(String),
-    Unanswered,
-    Failed(String),
-    Push(Push),
-    Report(Report),
-    ChatAsk(BlockedContent),
-    Question(String),
-    Edit { name: String, content: String },
-    Ignored,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Origin {
-    #[default]
-    Other,
-    Inbox,
-}
-
-#[derive(Debug, Default, PartialEq)]
-struct Push {
-    line: String,
-    needs_user: Option<Report>,
-    origin: Origin,
-}
-
-fn on_frame(msg: ServerMsg) -> Step {
-    match msg {
-        ServerMsg::Turn { event } => Step::Render(event),
-        ServerMsg::TurnDone => Step::Finished,
-        ServerMsg::Error { message } => Step::Failed(message),
-        ServerMsg::Ask {
-            ask: AskKind::Line { prompt },
-        } => Step::Question(prompt),
-        ServerMsg::Ask {
-            ask: AskKind::Edit { name, content },
-        } => Step::Edit { name, content },
-        ServerMsg::Screen(screen) => Step::Screen(screen),
-        ServerMsg::Prefill { line } => Step::Prefill(line),
-        ServerMsg::Hold { line } => Step::Hold(line),
-        ServerMsg::Unanswered => Step::Unanswered,
-        ServerMsg::ChatAsk { content, .. } => Step::ChatAsk(content),
-        ServerMsg::Report { report } => match local_report(&report) {
-            Some(report) => Step::Report(report),
-            None => Step::Push(Push {
-                line: strip_controls(&format!("{}: {}", report.worker, report.text)).to_string(),
-                ..Push::default()
-            }),
-        },
-        _ => read_push(&msg).map_or(Step::Ignored, Step::Push),
-    }
-}
-
-fn remote_blocks(blocks: Vec<OutputBlock>, stdout_is_tty: bool) -> Vec<OutputBlock> {
-    blocks
-        .into_iter()
-        .filter(|block| {
-            stdout_is_tty
-                || !matches!(
-                    block,
-                    OutputBlock::ToolInvocation(_) | OutputBlock::ToolResult(_)
-                )
-        })
-        .collect()
-}
-
-fn remote_event(event: TurnEvent, stdout_is_tty: bool) -> TurnEvent {
-    match event {
-        TurnEvent::Blocks(blocks) => TurnEvent::Blocks(remote_blocks(blocks, stdout_is_tty)),
-        other => other,
-    }
-}
-
-fn local_report(wire: &WireReport) -> Option<Report> {
-    Some(Report {
-        from: Sender::parse(&wire.worker).ok()?,
-        at: DateTime::parse_from_rfc3339(&wire.at).ok()?.to_utc(),
-        status: ReportKind::parse(&wire.status)?,
-        text: strip_controls(&wire.text).to_string(),
-    })
-}
-
-fn needing_user(wire: &WireReport) -> Option<Report> {
-    local_report(wire).filter(|report| report.status.attention() == Attention::NeedsUser)
-}
-
-fn format_blocked(
-    thread: &Option<ThreadId>,
-    label: &Option<ThreadLabel>,
-    worker: &str,
-    content: Option<&BlockedContent>,
-) -> Push {
-    Push {
-        line: blocked_notice(
-            label
-                .as_ref()
-                .map(ThreadLabel::as_str)
-                .or(thread.as_ref().map(ThreadId::as_str)),
-            worker,
-            content,
-        ),
-        ..Push::default()
-    }
-}
-
-fn format_inbox(thread: &Option<ThreadId>, report: &WireReport, unread: usize) -> Push {
-    let label = thread.as_ref().map_or("main", ThreadId::as_str);
-    let line = format!(
-        "{label}/{} {} ({unread} unread): {}",
-        report.worker, report.status, report.text
-    );
-    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    Push {
-        line: truncate_string(&strip_controls(&line), 240),
-        needs_user: needing_user(report),
-        origin: Origin::Inbox,
-    }
-}
-
-fn read_push(msg: &ServerMsg) -> Option<Push> {
-    use ralph_server::chat::serve_proto::PushEvent;
-    let alert = |thread: Option<&str>, notice: &str| Push {
-        line: strip_controls(&match thread {
-            Some(thread) => format!("{thread}: {notice}"),
-            None => notice.to_string(),
-        })
-        .to_string(),
-        ..Push::default()
-    };
-    match msg {
-        ServerMsg::Push { event, .. } => Some(match event {
-            PushEvent::Blocked {
-                thread,
-                label,
-                worker,
-                content,
-            } => format_blocked(thread, label, worker.as_str(), content.as_ref()),
-            PushEvent::Alert { thread, notice } => {
-                alert(thread.as_ref().map(ThreadLabel::as_str), notice)
-            }
-            PushEvent::Inbox {
-                thread,
-                report,
-                unread,
-            } => format_inbox(thread, report, *unread),
-        }),
-        ServerMsg::ChatAsk {
-            thread,
-            label,
-            content,
-        } => Some(format_blocked(thread, label, CHAT_TARGET, Some(content))),
-        ServerMsg::Notice { text } => Some(Push {
-            line: strip_controls(text).to_string(),
-            ..Push::default()
-        }),
-        _ => None,
-    }
-}
-
-fn read_caught_up(item: &ralph_server::chat::serve_proto::CaughtUp) -> Push {
-    use ralph_server::chat::serve_proto::CaughtUp;
-    match item {
-        CaughtUp::Blocked {
-            thread,
-            label,
-            worker,
-            content,
-        } => format_blocked(thread, label, worker.as_str(), content.as_ref()),
-        CaughtUp::ChatAsk {
-            thread,
-            label,
-            content,
-        } => format_blocked(thread, label, CHAT_TARGET, Some(content)),
-    }
-}
 
 #[derive(Debug)]
 struct Refused(String);
@@ -956,6 +773,7 @@ mod deliver;
 mod display;
 mod early;
 mod editor;
+mod frame;
 mod handle;
 mod history;
 mod hold;
