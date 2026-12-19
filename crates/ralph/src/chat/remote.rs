@@ -6,7 +6,6 @@ use crate::chat::stash::DraftStash;
 use crate::inbox_alert;
 use crate::signal;
 use deliver::deliver;
-#[cfg(test)]
 pub(super) use editor::pasted_text;
 use editor::PromptEditor;
 pub(super) use editor::PromptSetup;

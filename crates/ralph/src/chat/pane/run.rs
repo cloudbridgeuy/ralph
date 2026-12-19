@@ -1,0 +1,366 @@
+use super::commands::{CommandOut, CommandSink, Typed};
+use super::draw::{draft_area, draw};
+use super::editor;
+use super::history;
+use super::keys::{route, KeyRoute};
+use super::link::{Inbound, Outbound, Panel, Setup, Side};
+use super::paste::paste;
+use super::status::{Boxed, Running};
+use super::term::Screen;
+use crate::chat::queue::{on_exit, queued_marker, Action, EditorExit, Queue};
+use crate::clipboard::read_image_bytes;
+use crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ralph_core::cancel::CancelToken;
+use ralph_core::chat_draft::{editor_prefill, Draft};
+use ralph_core::chat_pair::QuestionKind;
+use ralph_core::chat_pane::{step, Activity, Effect, Event, Pane, Recall, Resume, Size, ToastLine};
+use ralph_core::chat_runs::Lands;
+use ralph_core::chat_status::{route_input, EmptySubmit};
+use ralph_server::chat::serve_proto::{ClientMsg, SendTarget};
+use ratatui_textarea::{TextArea, WrapMode};
+use std::collections::{BTreeSet, VecDeque};
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::thread::{self};
+use std::time::{Duration, Instant};
+
+const TICK: Duration = Duration::from_millis(30);
+const FALLBACK_SIZE: (u16, u16) = (80, 24);
+
+struct Wired<'a>(&'a dyn Side);
+
+impl CommandOut for Wired<'_> {
+    fn command(&mut self, msg: ClientMsg, landing: Lands) {
+        self.0.send(msg, landing);
+    }
+}
+
+struct Shell {
+    pane: Pane,
+    input: TextArea<'static>,
+    recall: Recall,
+    history: Vec<String>,
+    screen: Screen,
+    setup: Setup,
+    boxed: Boxed,
+    cancel: Option<CancelToken>,
+    queue: Queue,
+    out: Sender<Outbound>,
+    stop: Arc<AtomicBool>,
+}
+
+fn blank() -> TextArea<'static> {
+    let mut area = TextArea::default();
+    area.set_wrap_mode(WrapMode::WordOrGlyph);
+    area
+}
+
+pub(in crate::chat) fn open(
+    setup: Setup,
+    to: Sender<Inbound>,
+    inbound: Receiver<Inbound>,
+) -> io::Result<Panel> {
+    let screen = Screen::enter()?;
+    let (columns, rows) = crossterm::terminal::size().unwrap_or(FALLBACK_SIZE);
+    let (out, from) = channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let shell = Shell {
+        pane: Pane::new(Size { columns, rows }),
+        input: blank(),
+        recall: Recall::new(setup.history.clone()),
+        history: setup.history.clone(),
+        screen,
+        setup,
+        boxed: Boxed::default(),
+        cancel: None,
+        queue: Queue::default(),
+        out,
+        stop: Arc::clone(&stop),
+    };
+    let shell = Some(thread::spawn(move || shell.run(&inbound)));
+    Ok(Panel {
+        to,
+        from,
+        stop,
+        shell,
+    })
+}
+
+impl Shell {
+    fn run(mut self, inbound: &Receiver<Inbound>) {
+        while !self.stop.load(Ordering::SeqCst) {
+            loop {
+                match inbound.try_recv() {
+                    Ok(msg) => self.inbound(msg),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            }
+            self.notices();
+            if event::poll(TICK).unwrap_or(false) {
+                match event::read() {
+                    Ok(Input::Key(key)) if key.kind == KeyEventKind::Press => self.key(key),
+                    Ok(Input::Resize(columns, rows)) => {
+                        self.apply(vec![Event::Resized(Size { columns, rows })]);
+                    }
+                    _ => {}
+                }
+            }
+            self.apply(vec![Event::Tick]);
+            self.paint();
+        }
+    }
+
+    fn inbound(&mut self, msg: Inbound) {
+        match msg {
+            Inbound::Event(event) => self.apply(vec![event]),
+            Inbound::Draft(text) => {
+                if let Some(draft) = Draft::parse(&text).filter(|_| self.draft_is_empty()) {
+                    self.input = draft_area(&draft);
+                }
+            }
+            Inbound::History(lines) => {
+                self.recall = Recall::new(lines.clone());
+                self.history = lines;
+            }
+            Inbound::Thread(thread) => self.setup.thread = thread,
+            Inbound::Ask { kind, hinted } => {
+                self.apply(vec![Event::Asked(kind)]);
+                if !hinted {
+                    self.pane.hint = None;
+                }
+            }
+            Inbound::Turn { cancel, queue } => {
+                self.cancel = Some(cancel);
+                self.queue = queue;
+                self.apply(vec![Event::TurnStarted]);
+            }
+            Inbound::TurnEnded(reply) => {
+                self.apply(vec![Event::TurnEnded]);
+                self.cancel = None;
+                let _ = reply.send(std::mem::take(&mut self.queue));
+            }
+        }
+    }
+
+    fn notices(&mut self) {
+        let rows: Vec<String> = self.setup.rows.try_iter().collect();
+        let events = rows
+            .iter()
+            .filter_map(|row| self.boxed.row(row))
+            .map(Event::Notice)
+            .collect();
+        self.apply(events);
+    }
+
+    fn apply(&mut self, events: Vec<Event>) {
+        let mut todo: VecDeque<Event> = events.into();
+        while let Some(event) = todo.pop_front() {
+            let blank = Pane::new(self.pane.size);
+            let (pane, effects) = step(
+                std::mem::replace(&mut self.pane, blank),
+                event,
+                Instant::now(),
+            );
+            self.pane = pane;
+            for effect in effects {
+                todo.extend(self.effect(effect));
+            }
+        }
+    }
+
+    fn effect(&mut self, effect: Effect) -> Vec<Event> {
+        match effect {
+            Effect::SetDraft(draft) => {
+                self.input = draft_area(&draft);
+                Vec::new()
+            }
+            Effect::Suspend => self.edit(),
+            Effect::Alert => {
+                let _ = io::stdout().write_all(b"\x07");
+                Vec::new()
+            }
+            Effect::Draw | Effect::Command(_) | Effect::Switch(_) => Vec::new(),
+        }
+    }
+
+    fn edit(&mut self) -> Vec<Event> {
+        let reply = self.setup.side.reprint(self.setup.thread.clone());
+        let prefill = editor_prefill(&reply, &self.input.lines().join("\n"));
+        let argv = self.setup.editor.clone();
+        self.screen
+            .suspend(|| editor::run(&argv, &prefill))
+            .unwrap_or_else(|error| {
+                vec![
+                    Event::EditorClosed(None),
+                    Event::Notice(format!("terminal failed: {error}")),
+                ]
+            })
+    }
+
+    fn paint(&mut self) {
+        let columns = self.pane.size.columns;
+        let running = self.turn_runs().then_some(Running {
+            queued: self.queue.entries.len(),
+        });
+        let bar = (self.setup.facts)();
+        let lines = self.setup.status.lines(bar.as_ref(), running, columns);
+        let _ = self.screen.draw(|frame| {
+            draw(
+                frame,
+                &self.pane,
+                &lines,
+                &self.setup.status.colors,
+                &self.input,
+            );
+        });
+    }
+
+    fn turn_runs(&self) -> bool {
+        matches!(
+            self.pane.activity,
+            Activity::TurnRunning
+                | Activity::Asking {
+                    resume: Resume::TurnRunning,
+                    ..
+                }
+        )
+    }
+
+    fn draft_is_empty(&self) -> bool {
+        self.input.lines().iter().all(String::is_empty)
+    }
+
+    fn target(&self) -> SendTarget {
+        self.setup
+            .thread
+            .clone()
+            .map_or(SendTarget::Main, SendTarget::Thread)
+    }
+
+    fn key(&mut self, key: KeyEvent) {
+        match route(key, self.draft_is_empty()) {
+            KeyRoute::Pane(pane_key) => self.apply(vec![Event::Key(pane_key)]),
+            KeyRoute::OpenEditor => self.apply(vec![Event::OpenEditor]),
+            KeyRoute::PasteImage => self.paste_image(),
+            KeyRoute::HistoryUp => {
+                history::up(&mut self.recall, &mut self.input);
+            }
+            KeyRoute::HistoryDown => {
+                history::down(&mut self.recall, &mut self.input);
+            }
+            KeyRoute::Textarea => self.typed(key),
+        }
+    }
+
+    fn typed(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let breaks = key
+            .modifiers
+            .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT);
+        match key.code {
+            KeyCode::Char('c') if ctrl => self.interrupt(),
+            KeyCode::Char('d') if ctrl && self.draft_is_empty() => {
+                if self.pane.activity == Activity::Idle {
+                    let _ = self.out.send(Outbound::Quit);
+                }
+            }
+            KeyCode::Enter if !breaks => self.submit(),
+            KeyCode::Char(key_char) if !ctrl && self.one_key() => {
+                self.answer(Some(key_char.to_string()));
+            }
+            _ => {
+                self.input.input(key);
+            }
+        }
+    }
+
+    fn one_key(&self) -> bool {
+        self.draft_is_empty()
+            && matches!(
+                self.pane.activity,
+                Activity::Asking {
+                    kind: QuestionKind::YesNoAlways,
+                    ..
+                }
+            )
+    }
+
+    fn interrupt(&mut self) {
+        if !self.draft_is_empty() {
+            self.input = blank();
+            return;
+        }
+        match self.pane.activity {
+            Activity::Asking { .. } => self.answer(None),
+            Activity::TurnRunning => {
+                let queue = std::mem::take(&mut self.queue);
+                let (queue, action) = on_exit(queue, EditorExit::Cancelled, self.target());
+                self.queue = queue;
+                if let Some(cancel) = self.cancel.as_ref().filter(|_| action == Action::Cancel) {
+                    cancel.cancel();
+                }
+            }
+            Activity::Idle | Activity::Holding => {}
+        }
+    }
+
+    fn answer(&mut self, answer: Option<String>) {
+        let _ = self.out.send(Outbound::Answer(answer));
+        self.apply(vec![Event::Answered]);
+    }
+
+    fn submit(&mut self) {
+        let line = self.input.lines().join("\n");
+        if line.trim().is_empty() {
+            return;
+        }
+        self.input = blank();
+        if !matches!(self.pane.activity, Activity::Asking { .. }) {
+            self.history.push(line.clone());
+            self.recall = Recall::new(self.history.clone());
+        }
+        match self.pane.activity {
+            Activity::Asking { .. } => self.answer(Some(line)),
+            Activity::TurnRunning => self.mid_turn(&line),
+            Activity::Idle | Activity::Holding => {
+                let _ = self.out.send(Outbound::Line(line));
+            }
+        }
+    }
+
+    fn mid_turn(&mut self, line: &str) {
+        let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+        if self
+            .setup
+            .side
+            .settle(&route, line, self.setup.thread.clone())
+        {
+            return;
+        }
+        let target = self.target();
+        let typed = Typed {
+            line,
+            target: &target,
+        };
+        let waiting = self.queue.entries.len();
+        let queue = std::mem::take(&mut self.queue);
+        let wired = Wired(self.setup.side.as_ref());
+        let mut sink = CommandSink::new(wired, self.pane.size.columns, self.setup.links);
+        self.queue = sink.command(&route, &typed, self.pane.activity, queue);
+        let marker = queued_marker(waiting, &self.queue);
+        let toast = marker.and_then(|text| ToastLine::first_line(&text));
+        self.apply(toast.map(Event::Changed).into_iter().collect());
+    }
+
+    fn paste_image(&mut self) {
+        let thread = self.setup.thread.clone();
+        let side = &self.setup.side;
+        let event = paste(&mut self.input, read_image_bytes, |bytes| {
+            side.upload(thread, bytes)
+        });
+        self.apply(event.into_iter().collect());
+    }
+}
