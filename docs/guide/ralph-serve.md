@@ -103,7 +103,19 @@ ralph chat --connect <SOCK> --output [--follow <ID>]
 
 ### What each pane shows
 
-The **prompt pane** shows only the status line and the prompt. It never prints the transcript, the turn output or the replies. The status line starts with `pair <ID>`, and adds `no output pane` while no output pane follows it. While a turn runs, the prompt stays open and the status line shows `turn running`; a line you send then goes after the turn. Pickers, Tab completion, the draft editor and the results of commands that change state stay in the prompt pane.
+The **prompt pane** shows only the status line and the prompt. It never prints the transcript, the turn output or the replies. The status line starts with `pair <ID>`, and adds `no output pane` while no output pane follows it. While a turn runs, the prompt stays open and the status line shows `turn running`; a line you send then goes after the turn. Pickers and the results of commands that change state stay in the prompt pane.
+
+On a terminal the prompt pane is a full-screen pane in the alternate screen: the status line at the top and bottom, a draft box, and one-line toasts for notices and command results. Without a terminal it is the plain inline prompt.
+
+| Key | Action |
+| --- | --- |
+| Enter | Send |
+| Alt-Enter | Add a newline |
+| Ctrl-G | Edit the draft in `$EDITOR` |
+| Up on the first row, Down on the last | Recall sent drafts |
+| Ctrl-V | Paste a clipboard image as `[Image #N: path]`; a failure shows a toast and keeps the draft |
+
+While a turn runs, reading commands (`/workers`, `/diff` and similar) run at once. Other commands and messages wait for the end of the turn, and go to the thread you typed them in. Tab completion and Vi mode are not in the pane yet.
 
 The **output pane** shows the messages sent from the prompt pane, the replies, the tool calls, the turn results, and the inbox, alert and worker-block notices. It also shows the results of reading commands that the prompt pane runs (`/workers`, `/stage`, `/help`, `/diff`, `/view`, `/config`, `/thread ls`, `/send-it status` and similar). The output pane never reads chat input: Ctrl-C or Ctrl-D only detaches it, and the turn goes on.
 
