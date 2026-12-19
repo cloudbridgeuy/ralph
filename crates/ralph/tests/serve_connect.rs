@@ -38,6 +38,7 @@ while IFS= read -r line; do
       printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}';;
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$D/turns.log"
+      printf '%s\n' "$$" >> "$D/turn.pids"
       case "$line" in *HALFWAY*) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"HALFREPLY-ZK9Q\n```\ncode\n```"}]}}';; esac
       case "$line" in *THINKTURN*) printf '%s\n' '{"type":"assistant","message":{"id":"thinking-m","content":[{"type":"thinking","thinking":"","signature":"synthetic"}]}}' '{"type":"assistant","message":{"id":"thinking-m","content":[{"type":"thinking","thinking":"PRIVATE-THOUGHT-J7Q"}]}}';; esac
       case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
@@ -266,6 +267,16 @@ impl Fixture {
 
     fn read(&self, name: &str) -> String {
         read(self.root(), name)
+    }
+
+    fn turn_process(&self, text: &str) -> String {
+        let turns = self.read("turns.log");
+        let pids = self.read("turn.pids");
+        let found = turns
+            .lines()
+            .zip(pids.lines())
+            .find(|(line, _)| line.contains(text));
+        found.map(|(_, pid)| pid.to_string()).unwrap_or_default()
     }
 
     fn start() -> Self {

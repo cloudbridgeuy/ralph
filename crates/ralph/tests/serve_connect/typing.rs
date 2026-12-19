@@ -240,6 +240,27 @@ fn a_line_queued_for_a_thread_still_runs_once_after_a_switch() {
     fixture.turns_hold("queued-zq");
     sleep(SETTLE);
     assert_eq!(fixture.read("turns.log").matches("queued-zq").count(), 1);
+    let queued = fixture.turn_process("queued-zq");
+    assert_ne!(queued, fixture.turn_process("talk about auth"));
+    assert_eq!(queued, fixture.turn_process("HOLDTURN"));
+}
+
+#[test]
+fn a_message_queued_mid_turn_in_main_arrives_in_main_after_a_switch() {
+    let mut fixture = Fixture::start();
+    fixture.client(&[("/thread open elyx --new", "thread elyx is open")]);
+    let (_child, pty) = fixture.held_turn("HOLDTURN");
+    fixture.queue_line(&pty, "/thread switch elyx", "queued 1");
+    fixture.queue_line(&pty, "main-zq", "queued 2");
+    fixture.release();
+    fixture.shows(&pty, "attached to");
+    fixture.turns_hold("main-zq");
+    sleep(SETTLE);
+    assert_eq!(fixture.turn_count(), 2, "{}", fixture.read("turns.log"));
+    assert_eq!(
+        fixture.turn_process("main-zq"),
+        fixture.turn_process("HOLDTURN")
+    );
 }
 
 #[test]
