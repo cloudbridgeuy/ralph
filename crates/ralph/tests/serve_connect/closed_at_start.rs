@@ -83,7 +83,7 @@ impl LocalChat {
 
     pub(super) fn screen(&self) -> String {
         let bytes = self.pty.output.lock().map(|bytes| bytes.clone());
-        strip_escapes(&String::from_utf8_lossy(&bytes.unwrap_or_default()))
+        vt::screen_text(&bytes.unwrap_or_default())
     }
 
     pub(super) fn shows_after(&self, mark: &str, expect: &str) {

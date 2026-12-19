@@ -92,6 +92,8 @@ ralph_api = { path = "crates/ralph_api" }
 # Regex
 regex = "1.0"
 
+vt100 = "0.18"
+
 # HTTP client (for existing features)
 
 # Blocking HTTP client for the local opencode server (no TLS, no gzip)

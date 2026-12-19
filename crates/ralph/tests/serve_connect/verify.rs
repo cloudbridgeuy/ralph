@@ -166,10 +166,7 @@ impl Capture<'_> {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         fs::write(self.out.join("screen.ansi"), &bytes)?;
-        fs::write(
-            self.out.join("screen.txt"),
-            strip_escapes(&String::from_utf8_lossy(&bytes)),
-        )?;
+        fs::write(self.out.join("screen.txt"), vt::screen_text(&bytes))?;
         for name in ["serve.err", "calls.log", "turns.log"] {
             fs::copy(self.root.join(name), self.out.join(name))?;
         }

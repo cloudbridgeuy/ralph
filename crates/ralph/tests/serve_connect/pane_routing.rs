@@ -46,7 +46,7 @@ fn results_of_reading_commands_show_in_the_output_pane_and_not_the_prompt_pane()
         ("/workers", "No live workers."),
         ("/help", "Topics: /help <command>"),
         ("/config", "served-name-zq"),
-        ("/stage", "stage"),
+        ("/stage", "Stage: empty"),
     ] {
         fixture.press(&prompt, &format!("{line}\r"));
         fixture.shows(&output, result);

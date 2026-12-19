@@ -71,7 +71,7 @@ impl Fixture {
     }
 
     pub(super) fn last_status_line(&self, pty: &Pty) -> String {
-        let screen = self.screen(&pty.output);
+        let screen = self.visible(&pty.output);
         let from = screen.rfind("pair ").unwrap_or_default();
         screen[from..]
             .lines()
@@ -251,7 +251,7 @@ impl Fixture {
 
     fn shows_after_the_status_line(&self, pty: &Pty, text: &str) {
         self.wait_for(&format!("{text:?} at the prompt"), |f| {
-            let screen = f.screen(&pty.output);
+            let screen = f.visible(&pty.output);
             let from = screen.rfind("pair ").unwrap_or_default();
             screen[from..].contains(text).then_some(())
         });

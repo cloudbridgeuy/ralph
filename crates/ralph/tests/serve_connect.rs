@@ -141,20 +141,6 @@ impl Pty {
     }
 }
 
-fn strip_escapes(text: &str) -> String {
-    let mut plain = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '\x1b' {
-            plain.push(c);
-        } else if chars.next_if_eq(&'[').is_some() {
-            while chars.next_if(|c| !c.is_ascii_alphabetic()).is_some() {}
-            chars.next();
-        }
-    }
-    plain
-}
-
 struct Reaped(Child);
 
 impl Reaped {
@@ -439,7 +425,12 @@ impl Fixture {
 
     fn screen_from(&self, output: &Output, from: usize) -> String {
         let bytes = output.lock().map(|bytes| bytes.clone()).unwrap_or_default();
-        strip_escapes(&String::from_utf8_lossy(&bytes[from.min(bytes.len())..]))
+        vt::screen_text(&bytes[from.min(bytes.len())..])
+    }
+
+    fn visible(&self, output: &Output) -> String {
+        let bytes = output.lock().map(|bytes| bytes.clone()).unwrap_or_default();
+        vt::visible_text(&bytes)
     }
 
     fn leftovers(&self) -> Vec<String> {
@@ -994,3 +985,5 @@ mod thinking;
 mod thread_ls;
 #[path = "serve_connect/typing.rs"]
 mod typing;
+#[path = "serve_connect/vt.rs"]
+mod vt;
