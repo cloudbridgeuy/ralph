@@ -77,12 +77,12 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
         },
     );
     let hidden = log.len() - usize::from(rows.log);
-    let [status_area, _, middle, toast_area, input_area] = Layout::vertical([
+    let [status_area, input_area, middle, toast_area, _] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Min(0),
+        Constraint::Length(rows.input),
         Constraint::Length(rows.log),
         Constraint::Length(rows.toasts),
-        Constraint::Length(rows.input),
+        Constraint::Min(0),
     ])
     .areas(area);
     let [draft_area, footer_area] =
@@ -106,7 +106,7 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
 mod tests {
     use super::*;
     use ralph_core::chat_draft::Draft;
-    use ralph_core::chat_pane::{step, Effect, Event, Pane, Size};
+    use ralph_core::chat_pane::{step, Effect, Event, Pane, Size, ToastLine};
     use ralph_core::status_segments::Shade;
     use ratatui::backend::TestBackend;
     use ratatui::style::Modifier;
@@ -290,9 +290,9 @@ mod tests {
     fn the_empty_draft_row_has_no_marker_and_the_cursor_at_column_zero() {
         let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
         let rows = shown(&mut terminal, &pane(44, 30), &input(""));
-        assert!(rows[28].trim().is_empty(), "{rows:#?}");
-        assert!(rows[29].starts_with("FOOTER"), "{rows:#?}");
-        assert_eq!(cursor_cell(&terminal), Some(28 * 44));
+        assert!(rows[1].trim().is_empty(), "{rows:#?}");
+        assert!(rows[2].starts_with("FOOTER"), "{rows:#?}");
+        assert_eq!(cursor_cell(&terminal), Some(44));
     }
 
     #[test]
@@ -303,10 +303,11 @@ mod tests {
         let mut draft = input(text);
         draft.move_cursor(CursorMove::End);
         let rows = shown(&mut terminal, &pane(44, 30), &draft);
-        let top = rows.iter().position(|row| row.starts_with("ok,"));
-        let top = top.unwrap_or(29);
-        let drawn = &rows[top..29];
+        let footer = rows.iter().position(|row| row.starts_with("FOOTER"));
+        let footer = footer.unwrap_or(1);
+        let drawn = &rows[1..footer];
         assert!(drawn.len() >= 2, "{rows:#?}");
+        assert!(drawn[0].starts_with("ok,"), "{rows:#?}");
         assert!(drawn.iter().all(|row| !row.starts_with(' ')), "{rows:#?}");
         let words: Vec<&str> = drawn
             .iter()
@@ -314,7 +315,7 @@ mod tests {
             .collect();
         assert_eq!(words, text.split_whitespace().collect::<Vec<_>>());
         let last = drawn[drawn.len() - 1].trim_end();
-        let cursor = (top + drawn.len() - 1) * 44 + last.chars().count();
+        let cursor = drawn.len() * 44 + last.chars().count();
         assert_eq!(cursor_cell(&terminal), Some(cursor), "{rows:#?}");
     }
 
@@ -336,28 +337,46 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_prompt_sits_right_above_the_footer() {
+    fn the_empty_draft_sits_under_the_status_line_with_the_footer_next() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let rows = shown(&mut terminal, &pane(80, 24), &input(""));
+        assert!(rows[1].trim().is_empty(), "{rows:#?}");
+        assert!(rows[2].starts_with("FOOTER"), "{rows:#?}");
         assert!(
-            rows[1..23].iter().all(|row| row.trim().is_empty()),
+            rows[3..].iter().all(|row| row.trim().is_empty()),
             "{rows:#?}"
         );
-        assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
+        assert_eq!(cursor_cell(&terminal), Some(80));
     }
 
     #[test]
-    fn notices_fill_upward_from_the_prompt_newest_nearest_it() {
+    fn notices_and_toasts_sit_under_the_footer_in_order() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let (pane, _) = step(pane(80, 24), Event::Notice("a\nb".into()), Instant::now());
+        let toast = ToastLine::first_line("queued 1").unwrap();
+        let (pane, _) = step(pane, Event::Changed(toast), Instant::now());
         let rows = shown(&mut terminal, &pane, &input("typed"));
-        assert_eq!(&rows[20..22], ["a", "b"].map(|row| format!("{row:<80}")));
+        assert!(rows[1].starts_with("typed"), "{rows:#?}");
+        assert!(rows[2].starts_with("FOOTER"), "{rows:#?}");
+        assert_eq!(
+            &rows[3..6],
+            ["a", "b", "queued 1"].map(|row| format!("{row:<80}"))
+        );
         assert!(
-            rows[1..20].iter().all(|row| row.trim().is_empty()),
+            rows[6..].iter().all(|row| row.trim().is_empty()),
             "{rows:#?}"
         );
-        assert!(rows[22].contains("typed"));
-        assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
+    }
+
+    #[test]
+    fn a_wrapped_draft_pushes_the_footer_down() {
+        let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
+        let mut draft = input(&"word ".repeat(12));
+        draft.move_cursor(CursorMove::End);
+        let rows = shown(&mut terminal, &pane(44, 30), &draft);
+        assert!(rows[1].starts_with("word"), "{rows:#?}");
+        assert!(rows[2].starts_with("word"), "{rows:#?}");
+        assert!(rows[3].starts_with("FOOTER"), "{rows:#?}");
     }
 
     #[test]
@@ -367,16 +386,12 @@ mod tests {
         let refusal = format!("'main' is the main chat, not a thread name.\n{usage}");
         let (pane, _) = step(pane(80, 24), Event::Notice(refusal), Instant::now());
         let rows = shown(&mut terminal, &pane, &input(""));
-        let draft = rows
+        let footer = rows.iter().position(|row| row.starts_with("FOOTER"));
+        let footer = footer.unwrap_or_default();
+        let log: Vec<&String> = rows[footer + 1..]
             .iter()
-            .position(|row| row.starts_with("FOOTER"))
-            .unwrap()
-            - 1;
-        let top = rows[1..draft]
-            .iter()
-            .position(|row| !row.trim().is_empty())
-            .map_or(draft, |at| at + 1);
-        let log = &rows[top..draft];
+            .take_while(|row| !row.trim().is_empty())
+            .collect();
         assert!(!log.is_empty(), "{rows:#?}");
         assert!(log.iter().all(|row| !row.trim().is_empty()), "{rows:#?}");
         let drawn: Vec<&str> = log.iter().flat_map(|row| row.split_whitespace()).collect();
