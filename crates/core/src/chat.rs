@@ -621,6 +621,9 @@ mod tests {
     fn system_prompt_sends_worker_status_to_the_workers_tool() {
         let prompt = default_prompt();
         assert!(prompt.contains("For worker status call `workers`."));
+        assert!(prompt.contains(
+            "Use `inbox` to list or read worker reports that have not reached the chat yet; reading does not mark them read."
+        ));
         assert!(prompt.contains("Never inspect system processes (ps, pgrep) to find workers"));
     }
 

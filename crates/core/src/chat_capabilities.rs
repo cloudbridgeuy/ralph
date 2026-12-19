@@ -13,7 +13,7 @@ impl ToolGroup {
     pub fn of_tool(name: &str) -> Option<Self> {
         match name {
             "zoom" | "recall" | "read" | "search" | "help" => Some(Self::Core),
-            "workers" | "spawn_worker" | "reply" | "close_worker" => Some(Self::Workers),
+            "workers" | "inbox" | "spawn_worker" | "reply" | "close_worker" => Some(Self::Workers),
             "watch" | "watch_list" | "watch_stop" => Some(Self::Watches),
             "schedule" => Some(Self::Schedule),
             "propose_run" | "step_result" => Some(Self::SendIt),
@@ -127,6 +127,7 @@ mod tests {
         }
         for (optional, key) in [
             ("workers", "workers"),
+            ("inbox", "workers"),
             ("spawn_worker", "workers"),
             ("reply", "workers"),
             ("close_worker", "workers"),
