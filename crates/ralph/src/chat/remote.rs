@@ -11,6 +11,7 @@ pub(super) use editor::PromptSetup;
 use frame::{on_frame, read_caught_up, read_push, remote_event, Origin, Push, Step};
 use handle::handle;
 use idle::{lock, next_frame, Seen, Wire};
+use printer::{Printer, Stdout};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::AnswerArgs;
 use ralph_core::chat_pair::PairId;
@@ -387,6 +388,7 @@ struct RemoteSession {
     prepared: RefCell<Option<String>>,
     typing: typing::Typing,
     shown: display::Shown,
+    printer: Arc<dyn Printer>,
     pair: Option<PairId>,
     pane: u64,
 }
@@ -432,6 +434,7 @@ impl RemoteSession {
             prepared: RefCell::default(),
             typing: typing::Typing::default(),
             shown: display::Shown::default(),
+            printer: Arc::new(Stdout),
             pair: None,
             pane: watch::first_id(),
             editor,
@@ -665,20 +668,23 @@ impl Flow {
     }
 }
 
-fn settle(result: Result<Flow, Box<dyn Error>>) -> Result<Flow, Box<dyn Error>> {
+fn settle(
+    remote: &RemoteSession,
+    result: Result<Flow, Box<dyn Error>>,
+) -> Result<Flow, Box<dyn Error>> {
     match result {
         Err(err) if keeps_chat_open(&*err) => {
-            println!("{err}");
+            remote.printer.line(&err);
             Ok(Flow::Continue)
         }
         other => other,
     }
 }
 
-fn print_or_exit(reply: Option<String>) -> Flow {
+fn print_or_exit(remote: &RemoteSession, reply: Option<String>) -> Flow {
     match reply {
         Some(text) => {
-            println!("{text}");
+            remote.printer.line(&text);
             Flow::Continue
         }
         None => Flow::Exit,
@@ -688,9 +694,9 @@ fn print_or_exit(reply: Option<String>) -> Flow {
 fn arrive(remote: &RemoteSession, recap: bool) -> Result<Flow, Box<dyn Error>> {
     let summary = remote.status_line().map(|line| match line {
         Some(_) if remote.pair.is_some() => Flow::Continue,
-        line => print_or_exit(line),
+        line => print_or_exit(remote, line),
     });
-    let flow = settle(summary)?;
+    let flow = settle(remote, summary)?;
     if flow != Flow::Continue {
         return Ok(flow);
     }
@@ -787,6 +793,7 @@ mod one_key;
 pub(super) mod output;
 mod pane;
 pub(super) mod permission;
+mod printer;
 mod prompt;
 mod redial;
 mod stage;

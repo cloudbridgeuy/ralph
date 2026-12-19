@@ -36,7 +36,10 @@ impl RemoteSession {
             .map_err(unanswered)
             .inspect_err(|error| {
                 if error.is::<Loss>() {
-                    println!("connection lost, {} may or may not have run", line.trim());
+                    self.printer.line(&format_args!(
+                        "connection lost, {} may or may not have run",
+                        line.trim()
+                    ));
                 }
             })?;
         match reply {

@@ -465,6 +465,7 @@ pub(super) fn pair_session(timeout: Duration) -> (RemoteSession, UnixStream) {
         prepared: RefCell::default(),
         typing: typing::Typing::default(),
         shown: display::Shown::default(),
+        printer: Arc::new(Stdout),
     };
     (session, server)
 }

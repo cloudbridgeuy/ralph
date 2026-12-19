@@ -46,7 +46,9 @@ pub(super) fn converse(
         if !queued {
             next = remote.auto_hold.take().map(Queued::attached);
             if let Some(held) = &next {
-                println!("auto-hold: {}", held.line);
+                remote
+                    .printer
+                    .line(&format_args!("auto-hold: {}", held.line));
             }
         }
     }
@@ -156,7 +158,7 @@ impl RemoteSession {
                 continue;
             }
             if resumes && matches!(msg, ServerMsg::Holding { .. }) {
-                println!("reconnected");
+                self.printer.line(&"reconnected");
                 continue;
             }
             if let ServerMsg::HoldGone { report } = msg {

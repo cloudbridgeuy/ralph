@@ -3,6 +3,7 @@ use super::editor::sent_style;
 use super::idle::lock;
 use super::local::{apply_mute_reply, colored, help_text, mute_request};
 use super::pane::{relayed, say};
+use super::printer::Printer;
 use super::prompt::ConnectPrompt;
 use super::{cancel_sent_after_question, Refused, RemoteSession};
 use crate::chat::editor::{build_queue_editor, edit_queue_draft_temp};
@@ -59,6 +60,7 @@ pub(super) struct Desk {
     pair: Option<PairId>,
     alerts: Alerts,
     meta: Option<SessionMeta>,
+    printer: Arc<dyn Printer>,
 }
 
 #[derive(Clone)]
@@ -121,12 +123,15 @@ impl Desk {
     fn print(&self, reply: std::io::Result<ServerMsg>, landing: Lands) {
         match reply {
             Ok(ServerMsg::Screen(screen)) => say(
+                self.printer.as_ref(),
                 &self.target,
                 self.pair.as_ref(),
                 landing,
                 screen.for_terminal(self.tty),
             ),
-            Ok(ServerMsg::Done { message } | ServerMsg::Error { message }) => println!("{message}"),
+            Ok(ServerMsg::Done { message } | ServerMsg::Error { message }) => {
+                self.printer.line(&message)
+            }
             Ok(_) => warn("ralph serve did not answer the command"),
             Err(error) => warn(format!("Failed to run the command: {error}")),
         }
@@ -254,7 +259,7 @@ impl Desk {
         };
         if let Some(marker) = queued_marker(waiting, &queue).filter(|_| submitted) {
             warn_if_err(editor.erase_suspended_prompt(), DRAFT_ROWS_FAILED);
-            print!("{}", dim_line(&marker, colored(self.tty)));
+            self.printer.text(&dim_line(&marker, colored(self.tty)));
         } else if submitted {
             warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
         }
@@ -265,7 +270,7 @@ impl Desk {
             if landing == Lands::Prompt
                 || !relayed(&self.target, self.pair.as_ref(), &reply, Shows::Result)
             {
-                print!("{reply}");
+                self.printer.text(&reply);
             }
         }
         self.gate.resume();
@@ -402,6 +407,7 @@ impl RemoteSession {
             pair: self.pair.clone(),
             alerts: self.alert.clone(),
             meta: lock(&self.stream).meta.clone(),
+            printer: Arc::clone(&self.printer),
         }
     }
 
@@ -511,7 +517,7 @@ impl RemoteSession {
         self.typing.queue.replace(Queue { entries, ..queue });
         let style = self.typing.desk.as_ref().map(|desk| desk.sent);
         let echo = sent_echo("", "", "", &sent.line, style.unwrap_or_default());
-        print!("{echo}");
+        self.printer.text(&echo);
         self.typing.sent.borrow_mut().push(sent.line.clone());
         Some(sent)
     }

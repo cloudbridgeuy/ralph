@@ -19,7 +19,7 @@ impl RemoteSession {
             return Ok(sent);
         }
         let limits = self.cell_limits().map_err(|message| {
-            println!("{message}");
+            self.printer.line(&message);
             self.unsent(text)
         })?;
         let ran = cell::prepare(

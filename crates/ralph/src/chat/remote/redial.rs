@@ -287,7 +287,7 @@ impl RemoteSession {
             return Ok(None);
         }
         self.attached.take();
-        println!("{}", fell_back_line(name, refused));
+        self.printer.line(&fell_back_line(name, refused));
         Ok(Some(Reattach::FellBackToMain))
     }
 

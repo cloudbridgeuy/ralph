@@ -205,7 +205,9 @@ pub(super) fn web_to(
             return Ok(Flow::Exit);
         };
         if was_active && !remote.web.borrow().active() {
-            println!("Web stopped because the store changed.");
+            remote
+                .printer
+                .line(&"Web stopped because the store changed.");
             return Ok(Flow::Continue);
         }
         if !store.is_dir() {
@@ -226,7 +228,7 @@ pub(super) fn web_to(
         .flatten();
     if needs_store && attached && id.is_none() {
         remote.web.borrow_mut().stop();
-        println!("Could not start web for this store.");
+        remote.printer.line(&"Could not start web for this store.");
         return Ok(Flow::Continue);
     }
     remote
@@ -280,14 +282,16 @@ pub(super) fn run_mute(
     let op = match mute_request(command) {
         Ok(op) => op,
         Err(reply) => {
-            println!("{reply}");
+            remote.printer.line(&reply);
             return Ok(Flow::Continue);
         }
     };
     let Some(reply) = remote.ask(&ClientMsg::Mute { op })? else {
         return Ok(Flow::Exit);
     };
-    println!("{}", apply_mute_reply(&remote.alert, op, reply));
+    remote
+        .printer
+        .line(&apply_mute_reply(&remote.alert, op, reply));
     Ok(Flow::Continue)
 }
 
@@ -300,7 +304,7 @@ pub(super) fn run_rerender(
     }) {
         Ok(nth) => nth,
         Err(message) => {
-            println!("{message}");
+            remote.printer.line(&message);
             return Ok(Flow::Continue);
         }
     };
@@ -322,8 +326,10 @@ pub(super) fn run_rerender(
                 }
             });
         }
-        ServerMsg::Error { message } => println!("{message}"),
-        _ => println!("ralph serve did not answer the rerender request"),
+        ServerMsg::Error { message } => remote.printer.line(&message),
+        _ => remote
+            .printer
+            .line(&"ralph serve did not answer the rerender request"),
     }
     Ok(Flow::Continue)
 }
@@ -370,8 +376,10 @@ fn run_diff(remote: &RemoteSession, target: DiffTarget) -> Result<Flow, Box<dyn 
                 );
             }
         }
-        ServerMsg::Error { message } => println!("{message}"),
-        _ => println!("ralph serve did not answer the diff request"),
+        ServerMsg::Error { message } => remote.printer.line(&message),
+        _ => remote
+            .printer
+            .line(&"ralph serve did not answer the diff request"),
     }
     Ok(Flow::Continue)
 }
@@ -396,7 +404,7 @@ fn run_view(
     let request = match args {
         Ok(request) => request,
         Err(usage) => {
-            println!("{usage}");
+            remote.printer.line(&usage);
             return Ok(Flow::Continue);
         }
     };
@@ -430,7 +438,7 @@ fn run_view(
                         );
                         return Ok(Flow::Continue);
                     }
-                    Err(error) => println!("{}", view_split_notice(&error)),
+                    Err(error) => remote.printer.line(&view_split_notice(&error)),
                 }
             }
             let diagrams = client_diagrams_dir();
@@ -438,8 +446,10 @@ fn run_view(
                 remote.show(&view::render(display, &text));
             });
         }
-        ServerMsg::Error { message } => println!("{message}"),
-        _ => println!("ralph serve did not answer the view request"),
+        ServerMsg::Error { message } => remote.printer.line(&message),
+        _ => remote
+            .printer
+            .line(&"ralph serve did not answer the view request"),
     }
     Ok(Flow::Continue)
 }
@@ -455,11 +465,11 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
         Route::View(args) => run_view(remote, args),
         Route::Diff(DiffArgs::Target(target)) => run_diff(remote, target),
         Route::Diff(DiffArgs::Usage(usage)) => {
-            println!("{usage}");
+            remote.printer.line(&usage);
             Ok(Flow::Continue)
         }
         Route::Diff(DiffArgs::UnclosedQuote) => {
-            println!("{UNCLOSED_DIFF_QUOTE}");
+            remote.printer.line(&UNCLOSED_DIFF_QUOTE);
             Ok(Flow::Continue)
         }
         _ => Ok(Flow::Continue),

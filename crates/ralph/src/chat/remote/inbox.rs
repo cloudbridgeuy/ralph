@@ -25,13 +25,15 @@ impl RemoteSession {
 
     pub(super) fn show_screen(&self, reply: Option<WireScreen>) {
         if let Some(screen) = reply.filter(|screen| !screen.text.is_empty()) {
-            println!("{}", screen.for_terminal(self.stdout_is_tty));
+            self.printer.line(&screen.for_terminal(self.stdout_is_tty));
         }
     }
 }
 
 pub(super) fn show(remote: &RemoteSession, report: &Report) {
     paint(remote, Role::Agent, None, |display| {
-        println!("{}", render_report(report, display, screen_columns()));
+        remote
+            .printer
+            .line(&render_report(report, display, screen_columns()));
     });
 }
