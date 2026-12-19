@@ -88,7 +88,7 @@ Invalid ids, ids beyond the log, bad regexes, bad `search` dates, roles, limits 
 
 `ralph chat --connect <SOCK> --prompt` on a terminal (stdin and stdout, with a pair id) runs the ratatui pane in `crates/ralph/src/chat/pane/` in the alternate screen. `converse_in_pane` and `PanePrinter` in `crates/ralph/src/chat/remote/panel.rs` feed it. Without a terminal the inline reedline prompt stays. Pair and output-pane behaviour: [ralph serve](ralph-serve.md).
 
-- Layout: the status prefix on the top row, the log, toasts, the draft (`ratatui-textarea`) and the status suffix (`📬 N`, the INBOX pill) on the bottom row. Both follow the shared bar.
+- Layout: the top prefix row holds the Left segments (`📬 N`, the INBOX pill); then the log, toasts and the draft (`ratatui-textarea`); the bottom suffix row holds the Right segments (T0/ctx/cache). Both follow the shared bar.
 - Keys (`keys.rs`, `run.rs`): Enter sends; Enter with Alt or Shift adds a newline; Ctrl+G edits the draft in `$EDITOR`; Up on the first row and Down on the last row recall sent drafts; Ctrl+V pastes a clipboard image as a numbered `[Image #N: path]` placeholder, and a failure is a one-line toast that keeps the draft.
 - Notices and one-line results of state-changing commands are toasts; multi-line text is a notice. Full output goes to the output pane. Inbox reports are not printed in the prompt pane.
 - During a turn (`commands.rs`), a reading command (`Runs::Command`) goes out at once. Other commands and messages are held and run after the turn, each for the thread it was typed in (`SendTarget`).
