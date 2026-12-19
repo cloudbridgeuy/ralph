@@ -32,8 +32,8 @@ use ralph_core::worker::{blocked_notice, Attention, BlockedContent, Report, Repo
 use ralph_server::backoff::wait_unless;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::serve_proto::{
-    encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, ServerMsg, ThreadCmd, TurnCursor,
-    WireReport, WireScreen, VERSION,
+    encode_frame, AskKind, AskReply, ClientMsg, EditOutcome, SendTarget, ServerMsg, ThreadCmd,
+    TurnCursor, WireReport, WireScreen, VERSION,
 };
 use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::chat::turn::TurnOutcome;
@@ -787,7 +787,7 @@ impl SessionPort for RemoteSession {
 
     fn turn(&self, call: &TurnCall, cancel: &CancelToken) -> Result<TurnOutcome, Box<dyn Error>> {
         let request = ClientMsg::Send {
-            thread: None,
+            target: SendTarget::Attached,
             text: call.sent.to_owned(),
         };
         Ok(match self.exchange(&request, cancel)? {

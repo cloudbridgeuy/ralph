@@ -60,8 +60,10 @@ impl Fixture {
     }
 
     fn sent_then_dropped(&self, id: u64, text: &str) {
-        self.raw()
-            .ask(id, &json!({"type": "send", "thread": null, "text": text}));
+        self.raw().ask(
+            id,
+            &json!({"type": "send", "target": "attached", "text": text}),
+        );
         self.turns_hold(text);
     }
 }
@@ -226,7 +228,7 @@ fn rebound_sender_resumes_without_duplicate_output_and_receives_prefill() {
 fn a_turn_that_ended_while_away_still_gives_its_next_step() {
     let fixture = Fixture::start();
     let mut raw = fixture.raw();
-    let send = json!({"type": "send", "thread": null, "text": "NEXTSTEP"});
+    let send = json!({"type": "send", "target": "attached", "text": "NEXTSTEP"});
     raw.ask(40, &send);
     let frames = raw.until(&ENDS);
     let had = frames.iter().filter(|frame| kind(frame) == "turn").count();
@@ -240,7 +242,7 @@ fn a_turn_that_ended_while_away_still_gives_its_next_step() {
 fn a_rebind_beside_a_live_old_socket_plays_once() {
     let fixture = Fixture::start();
     let mut old = fixture.raw();
-    let send = json!({"type": "send", "thread": null, "text": "HOLDTURN"});
+    let send = json!({"type": "send", "target": "attached", "text": "HOLDTURN"});
     old.ask(40, &send);
     fixture.turns_hold("HOLDTURN");
     let mut back = fixture.raw();
@@ -343,7 +345,7 @@ fn a_report_read_by_a_lost_turn_is_not_called_kept() {
     signal(&child, "-STOP");
     links.cut();
     fixture.release();
-    let other = json!({"type": "send", "thread": null, "text": "other"});
+    let other = json!({"type": "send", "target": "attached", "text": "other"});
     fixture.wait_for("another turn", |f| {
         (f.frame(other.clone()) == turn_done()).then_some(())
     });
@@ -436,7 +438,7 @@ fn a_resume_while_the_report_is_read_finds_the_turn() {
 fn a_rebound_sender_gets_the_held_ask() {
     let fixture = Fixture::start();
     let mut raw = fixture.raw();
-    let send = json!({"type": "send", "thread": null, "text": "ASKTURN"});
+    let send = json!({"type": "send", "target": "attached", "text": "ASKTURN"});
     raw.ask(40, &send);
     let asked = raw.last(&["chat_ask"]);
     drop(raw);

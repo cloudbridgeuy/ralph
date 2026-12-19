@@ -306,7 +306,7 @@ mod tests {
     use super::super::{handle, Flow};
     use super::*;
     use ralph_core::program_status::{Report, State};
-    use ralph_server::chat::serve_proto::decode_frame;
+    use ralph_server::chat::serve_proto::{decode_frame, SendTarget};
     use std::io::{self, BufRead, BufReader, Write};
     use std::sync::mpsc;
     use std::time::Duration;
@@ -455,7 +455,7 @@ mod tests {
 
     fn sent(text: &str) -> ClientMsg {
         ClientMsg::Send {
-            thread: None,
+            target: SendTarget::Attached,
             text: text.into(),
         }
     }

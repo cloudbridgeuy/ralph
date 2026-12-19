@@ -35,8 +35,8 @@ use ralph_core::serve_remote::{version_mismatch_server, FrameError};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{
-    decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, ServeId,
-    ServerMsg, SessionMeta, StageForm, WatchMode, BAR_ID,
+    decode_frame, hello_reply_with_identity, AttachmentMsg, ClientMsg, EventSeq, SendTarget,
+    ServeId, ServerMsg, SessionMeta, StageForm, WatchMode, BAR_ID,
 };
 use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::chat::session::PeerUid;
@@ -104,8 +104,8 @@ fn converse(
         );
         let closes = closes_on_error(&action);
         let mut after = Vec::new();
-        let reach = held_reach(&action, |thread| {
-            resolve_session(&host.store_dir, thread, &attached).ok()
+        let reach = held_reach(&action, |target| {
+            resolve_target(&host.store_dir, target, &attached).ok()
         });
         let reply = match action {
             Action::Shutdown => {
@@ -129,8 +129,8 @@ fn converse(
             },
             Action::Ping(token) => ServerMsg::Pong { token },
             Action::Replay { serve_id, after } => handle_replay(host, writer, id, serve_id, after)?,
-            Action::Send { thread, text } => {
-                match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
+            Action::Send { target, text } => {
+                match resolve_target(&host.store_dir, &target, &attached) {
                     Ok(key) => {
                         let mut wire = Wire {
                             id,
@@ -802,6 +802,18 @@ fn resolve_session(
         Some(typed) => find(&config_root(store), typed, Accepts::OPEN)
             .map(SessionKey::Thread)
             .map_err(|e| e.to_string()),
+    }
+}
+
+fn resolve_target(
+    store: &Path,
+    target: &SendTarget,
+    attached: &SessionKey,
+) -> Result<SessionKey, String> {
+    match target {
+        SendTarget::Main => Ok(SessionKey::Main),
+        SendTarget::Attached => resolve_session(store, None, attached),
+        SendTarget::Thread(typed) => resolve_session(store, Some(typed), attached),
     }
 }
 

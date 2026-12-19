@@ -700,7 +700,7 @@ fn a_command_that_needs_the_busy_slot_does_not_run_during_a_turn() {
     let fixture = Fixture::start();
     let add = typed(None, "/stage add owed call the bank");
     let (refused, memory) = std::thread::scope(|scope| {
-        let turn = json!({"type": "send", "thread": null, "text": "HOLDTURN"});
+        let turn = json!({"type": "send", "target": "attached", "text": "HOLDTURN"});
         let turn = scope.spawn(|| fixture.frame(turn));
         fixture.wait_for("the turn to start", |f| {
             f.read("turns.log").contains("HOLDTURN").then_some(())
@@ -877,7 +877,7 @@ fn reading_the_inbox_of_a_busy_session_is_refused() {
     let fixture = Fixture::with_two_reports();
     let busy = json!({"type": "error", "message": "main is busy"});
     std::thread::scope(|scope| {
-        let turn = json!({"type": "send", "thread": null, "text": "HOLDTURN"});
+        let turn = json!({"type": "send", "target": "attached", "text": "HOLDTURN"});
         let turn = scope.spawn(|| fixture.frame(turn));
         fixture.wait_for("the turn to start", |f| {
             f.read("turns.log").contains("HOLDTURN").then_some(())
@@ -929,7 +929,8 @@ fn an_inbox_request_for_an_unknown_thread_leaves_mains_reports() {
         body["thread"] = json!("gone");
         fixture.frame(body)
     };
-    let refused = to_gone(json!({"type": "send", "text": "hi"}));
+    let refused =
+        fixture.frame(json!({"type": "send", "target": {"thread": "gone"}, "text": "hi"}));
     assert_eq!(to_gone(inbox("/inbox")), refused);
     assert_eq!(fixture.queue(), [true, true]);
     assert_eq!(fixture.turns().len(), 0);

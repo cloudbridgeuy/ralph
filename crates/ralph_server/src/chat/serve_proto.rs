@@ -41,7 +41,7 @@ pub use bar::{Bar, BarLabel};
 pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 19;
+pub const VERSION: u32 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -149,6 +149,20 @@ impl ThreadCmd {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendTarget {
+    Attached,
+    Main,
+    Thread(ThreadRef),
+}
+
+impl From<Option<ThreadRef>> for SendTarget {
+    fn from(thread: Option<ThreadRef>) -> Self {
+        thread.map_or(Self::Attached, Self::Thread)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMsg {
     Hello {
@@ -169,7 +183,7 @@ pub enum ClientMsg {
         shows: Shows,
     },
     Send {
-        thread: Option<ThreadRef>,
+        target: SendTarget,
         text: String,
     },
     Cancel {

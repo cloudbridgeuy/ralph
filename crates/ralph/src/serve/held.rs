@@ -2,9 +2,8 @@ use super::clients::{write_frame, Writer};
 use super::connection::action::Action;
 use super::open::{chat_ask, ChatAsk, Sessions};
 use ralph_core::chat_process::SessionKey;
-use ralph_core::chat_thread::ThreadRef;
 use ralph_core::worker::BlockedContent;
-use ralph_server::chat::serve_proto::ServerMsg;
+use ralph_server::chat::serve_proto::{SendTarget, ServerMsg};
 use ralph_server::subprocess::OutputGate;
 use std::path::PathBuf;
 
@@ -17,13 +16,15 @@ pub(super) enum HeldReach {
 
 pub(super) fn held_reach(
     action: &Action,
-    resolve: impl FnOnce(Option<&ThreadRef>) -> Option<SessionKey>,
+    resolve: impl FnOnce(&SendTarget) -> Option<SessionKey>,
 ) -> HeldReach {
     match action {
         Action::Status(_) => HeldReach::EverySession,
-        Action::Send { thread, .. } | Action::Inbox { thread, .. } => {
-            resolve(thread.as_ref()).map_or(HeldReach::Nobody, HeldReach::RefusedSend)
+        Action::Send { target, .. } => {
+            resolve(target).map_or(HeldReach::Nobody, HeldReach::RefusedSend)
         }
+        Action::Inbox { thread, .. } => resolve(&SendTarget::from(thread.clone()))
+            .map_or(HeldReach::Nobody, HeldReach::RefusedSend),
         _ => HeldReach::Nobody,
     }
 }
@@ -120,7 +121,7 @@ mod tests {
     #[test]
     fn a_refused_send_reshows_the_held_asks_of_its_session() {
         let send = || Action::Send {
-            thread: None,
+            target: SendTarget::Attached,
             text: "hello".into(),
         };
         let refused = ServerMsg::Error {
