@@ -11,7 +11,7 @@ use ratatui::Frame;
 use ratatui_textarea::{TextArea, WrapMode};
 use unicode_width::UnicodeWidthStr;
 
-const MIN_DRAFT_ROWS: u16 = 3;
+const MIN_DRAFT_ROWS: u16 = 1;
 const BORDER_ROWS: u16 = 1;
 const STATUS_ROWS: u16 = 2;
 
@@ -46,14 +46,11 @@ fn draft_rows(input: &TextArea, columns: u16, rows: u16) -> u16 {
         .min((rows / 3).max(MIN_DRAFT_ROWS))
 }
 
-fn log_rows(pane: &Pane, rows: u16) -> Vec<Line<'_>> {
-    let all: Vec<Line> = pane
-        .log
+fn log_lines(pane: &Pane) -> Vec<Line<'_>> {
+    pane.log
         .iter()
         .flat_map(|LogEntry::Notice(text)| text.lines().map(Line::from))
-        .collect();
-    let skip = all.len().saturating_sub(usize::from(rows));
-    all.into_iter().skip(skip).collect()
+        .collect()
 }
 
 pub(super) fn draft_area(draft: &Draft) -> TextArea<'static> {
@@ -81,11 +78,17 @@ pub(super) fn draw(
     let toast_rows = u16::try_from(shown.len())
         .unwrap_or(0)
         .min(room - input_rows);
-    let [prefix, middle, toast_area, input_area, suffix] = Layout::vertical([
+    let log = log_lines(pane);
+    let log_rows = u16::try_from(log.len())
+        .unwrap_or(u16::MAX)
+        .min(room - input_rows - toast_rows);
+    let hidden = log.len() - usize::from(log_rows);
+    let [prefix, middle, toast_area, input_area, _, suffix] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Min(0),
+        Constraint::Length(log_rows),
         Constraint::Length(toast_rows),
         Constraint::Length(input_rows),
+        Constraint::Min(0),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -100,7 +103,7 @@ pub(super) fn draw(
         .map(|toast| Line::from(toast.line.fit(area.width)))
         .collect();
     frame.render_widget(status_line(&lines.prefix, colors), prefix);
-    frame.render_widget(Paragraph::new(log_rows(pane, middle.height)), middle);
+    frame.render_widget(Paragraph::new(log[hidden..].to_vec()), middle);
     frame.render_widget(Paragraph::new(toast_lines), toast_area);
     frame.render_widget(frame_block, input_area);
     frame.render_widget(input, draft_area);
@@ -240,7 +243,7 @@ mod tests {
         let (noticed, _) = step(pane(80, 24), Event::Notice("saved".into()), Instant::now());
         let after = shown(&mut terminal, &noticed, &draft);
         assert!(at.is_some());
-        assert_eq!(cursor_cell(&terminal), at);
+        assert_eq!(cursor_cell(&terminal), at.map(|cell| cell + 80));
         assert_eq!(count(&before, "hello world"), 1);
         assert_eq!(count(&after, "hello world"), 1);
         assert_eq!(count(&after, "saved"), 1);
@@ -274,5 +277,25 @@ mod tests {
         let rows = shown(&mut terminal, &pane, &draft_area(&edited));
         assert_eq!(count(&rows, "edited one"), 1);
         assert_eq!(count(&rows, "edited two"), 1);
+    }
+
+    #[test]
+    fn the_empty_prompt_sits_under_the_prefix_in_one_row() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let rows = shown(&mut terminal, &pane(80, 24), &input(""));
+        assert!(rows[1].starts_with('─'), "{rows:#?}");
+        assert!(rows[2].trim().is_empty() && rows[3].trim().is_empty());
+        assert!(rows[23].starts_with("SUFFIX"));
+    }
+
+    #[test]
+    fn the_prompt_follows_the_last_notice_not_the_bottom_row() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let (pane, _) = step(pane(80, 24), Event::Notice("a\nb".into()), Instant::now());
+        let rows = shown(&mut terminal, &pane, &input("typed"));
+        assert_eq!(&rows[1..3], ["a", "b"].map(|row| format!("{row:<80}")));
+        assert!(rows[3].starts_with('─'), "{rows:#?}");
+        assert!(rows[4].starts_with("typed"));
+        assert!(rows[23].starts_with("SUFFIX"));
     }
 }
