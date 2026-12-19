@@ -1,3 +1,4 @@
+use crate::chat::editor::ChatCompleter;
 use crate::chat::queue::Queue;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_pair::QuestionKind;
@@ -47,6 +48,7 @@ pub(in crate::chat) struct Setup {
     pub(in crate::chat) links: MarkdownLinks,
     pub(in crate::chat) history: Vec<String>,
     pub(in crate::chat) thread: Option<ThreadRef>,
+    pub(in crate::chat) completer: Box<dyn Fn(Option<ThreadRef>) -> ChatCompleter + Send>,
 }
 
 pub(in crate::chat) struct Panel {

@@ -8,6 +8,7 @@ pub(super) enum KeyRoute {
     PasteImage,
     HistoryUp,
     HistoryDown,
+    Complete,
     Textarea,
 }
 
@@ -16,6 +17,7 @@ pub(super) fn route(key: KeyEvent, draft_is_empty: bool) -> KeyRoute {
         KeyCode::Esc if draft_is_empty => KeyRoute::Pane(PaneKey::DismissToast),
         KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::OpenEditor,
         KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::PasteImage,
+        KeyCode::Tab => KeyRoute::Complete,
         KeyCode::Up => KeyRoute::HistoryUp,
         KeyCode::Down => KeyRoute::HistoryDown,
         _ => KeyRoute::Textarea,
@@ -54,6 +56,12 @@ mod tests {
     fn up_and_down_ask_for_history() {
         assert_eq!(route(press(KeyCode::Up), false), KeyRoute::HistoryUp);
         assert_eq!(route(press(KeyCode::Down), false), KeyRoute::HistoryDown);
+    }
+
+    #[test]
+    fn tab_asks_for_completion_not_spaces() {
+        assert_eq!(route(press(KeyCode::Tab), false), KeyRoute::Complete);
+        assert_eq!(route(press(KeyCode::Tab), true), KeyRoute::Complete);
     }
 
     #[test]

@@ -801,6 +801,7 @@ fn run_in_pane(
         alerts: remote.alert.clone(),
     };
     let thread = remote.attached.borrow().clone();
+    let (stream, target) = (Arc::clone(&remote.stream), remote.target.clone());
     let setup = Setup {
         side: Box::new(desk),
         status,
@@ -810,6 +811,9 @@ fn run_in_pane(
         links: crate::render::stdout_links(true),
         history: remote.pane_history(),
         thread,
+        completer: Box::new(move |thread| {
+            editor::remote_completer(Arc::clone(&stream), target.clone(), thread)
+        }),
     };
     remote.typing.link = Some(open(setup, to, inbound)?);
     if let Some(departure) = watch::watch(remote, None)?.departure() {

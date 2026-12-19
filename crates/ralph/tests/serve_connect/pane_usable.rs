@@ -28,3 +28,14 @@ fn a_prompt_pane_draws_while_its_thread_is_mid_turn() {
         assert!(drawn, "{screen}");
     });
 }
+
+#[test]
+fn tab_in_a_prompt_pane_completes_a_slash_command() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "tab-zq"]);
+    fixture.press(&pty, "/thread sw\t");
+    let completed = within(Duration::from_secs(5), || {
+        fixture.screen(&pty.output).contains("/thread switch")
+    });
+    assert!(completed, "{}", fixture.screen(&pty.output));
+}

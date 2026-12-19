@@ -57,7 +57,11 @@ fn log_rows(pane: &Pane, rows: u16) -> Vec<Line<'_>> {
 }
 
 pub(super) fn draft_area(draft: &Draft) -> TextArea<'static> {
-    let mut input = TextArea::from(draft.as_str().lines().map(String::from).collect::<Vec<_>>());
+    lines_area(draft.as_str().lines().map(String::from).collect())
+}
+
+pub(super) fn lines_area(lines: Vec<String>) -> TextArea<'static> {
+    let mut input = TextArea::from(lines);
     input.set_wrap_mode(WrapMode::WordOrGlyph);
     input
 }

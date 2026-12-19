@@ -42,7 +42,8 @@ const EDITOR_FILE: &str = "editor.md";
 const HISTORY_CAPACITY: usize = 1000;
 const COMPLETION_MENU: &str = "completion_menu";
 
-pub(super) type ThreadSource = Box<dyn Fn() -> (Option<ThreadId>, Vec<ThreadRow>) + Send>;
+pub(super) type ThreadSource =
+    Box<dyn Fn() -> Result<(Option<ThreadId>, Vec<ThreadRow>), String> + Send>;
 
 pub(super) struct ChatCompleter {
     pub(super) status: Box<dyn Fn() -> Status + Send>,
@@ -61,7 +62,7 @@ impl ChatCompleter {
                 let rows = main
                     .map(|main| ralph_server::chat::thread::rows(&main))
                     .unwrap_or_default();
-                (current, rows)
+                Ok((current, rows))
             }),
         }
     }
@@ -69,14 +70,32 @@ impl ChatCompleter {
 
 impl Completer for ChatCompleter {
     fn complete(&mut self, line: &str, pos: usize) -> CompletionResult {
+        let suggestions = self.suggest(line, pos).unwrap_or_else(|error| {
+            vec![Suggestion {
+                description: Some(error),
+                span: Span::new(pos, pos),
+                ..Suggestion::default()
+            }]
+        });
+        CompletionResult::fresh(suggestions)
+    }
+}
+
+impl ChatCompleter {
+    pub(super) fn suggest(&self, line: &str, pos: usize) -> Result<Vec<Suggestion>, String> {
         let status = (self.status)();
-        let suggestions: Vec<Suggestion> = hold_completions(line, pos, &status)
+        let found = hold_completions(line, pos, &status)
             .or_else(|| nudge_completions(line, pos, &status))
             .or_else(|| direct_completions(line, pos, &status))
             .or_else(|| view_completions(line, pos))
-            .map(SpecCompletion::from)
-            .or_else(|| self.keyword_completions(line, pos, &status))
-            .or_else(|| path_completions(line, pos).map(SpecCompletion::from))
+            .map(SpecCompletion::from);
+        let found = match found {
+            Some(completion) => Some(completion),
+            None => self
+                .keyword_completions(line, pos, &status)?
+                .or_else(|| path_completions(line, pos).map(SpecCompletion::from)),
+        };
+        Ok(found
             .map(|completion| {
                 let span = Span::new(completion.span.start, completion.span.end);
                 completion
@@ -90,30 +109,29 @@ impl Completer for ChatCompleter {
                     })
                     .collect()
             })
-            .unwrap_or_default();
-        CompletionResult::fresh(suggestions)
+            .unwrap_or_default())
     }
-}
 
-impl ChatCompleter {
     fn keyword_completions(
         &self,
         line: &str,
         pos: usize,
         status: &Status,
-    ) -> Option<SpecCompletion> {
-        let before = line.get(..pos)?.trim_start();
+    ) -> Result<Option<SpecCompletion>, String> {
+        let Some(before) = line.get(..pos).map(str::trim_start) else {
+            return Ok(None);
+        };
         if !before.starts_with('/') {
-            return None;
+            return Ok(None);
         }
-        let (current, rows) = (self.threads)();
+        let (current, rows) = (self.threads)()?;
         let threads = thread_completion_names(&rows, current.as_ref());
         let facts = CompletionFacts {
             current: current.as_ref(),
             threads: &threads,
             workers: &status.workers,
         };
-        spec_completions(line, pos, &facts)
+        Ok(spec_completions(line, pos, &facts))
     }
 }
 
