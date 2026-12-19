@@ -201,12 +201,12 @@ impl Shell {
             queued: self.queue.entries.len(),
         });
         let bar = (self.setup.facts)();
-        let lines = self.setup.status.lines(bar.as_ref(), running, columns);
+        let status = self.setup.status.line(bar.as_ref(), running, columns);
         let _ = self.screen.draw(|frame| {
             draw(
                 frame,
                 &self.pane,
-                &lines,
+                &status,
                 &self.setup.status.colors,
                 &self.input,
             );

@@ -1,7 +1,7 @@
 use crate::status_theme::StatusColors;
 use ralph_core::chat_draft::Draft;
 use ralph_core::chat_pane::{split_rows, wrap_rows, LogEntry, Pane, Wanted, MAX_TOASTS};
-use ralph_core::status_segments::{Lines, Span};
+use ralph_core::status_segments::Span;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::prelude::FromCrossterm;
@@ -63,7 +63,7 @@ pub(super) fn lines_area(lines: Vec<String>) -> TextArea<'static> {
 pub(super) fn draw(
     frame: &mut Frame,
     pane: &Pane,
-    lines: &Lines,
+    status: &[Span],
     colors: &StatusColors,
     input: &TextArea,
 ) {
@@ -81,13 +81,12 @@ pub(super) fn draw(
         },
     );
     let hidden = log.len() - usize::from(rows.log);
-    let [prefix, _, middle, toast_area, input_area, suffix] = Layout::vertical([
+    let [status_area, _, middle, toast_area, input_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
         Constraint::Length(rows.log),
         Constraint::Length(rows.toasts),
         Constraint::Length(rows.input),
-        Constraint::Length(1),
     ])
     .areas(area);
     let hint = pane.hint.as_deref().unwrap_or_default();
@@ -102,7 +101,7 @@ pub(super) fn draw(
         .skip(shown.len() - usize::from(rows.toasts))
         .map(|toast| Line::from(toast.line.fit(area.width)))
         .collect();
-    frame.render_widget(status_line(&lines.prefix, colors), prefix);
+    frame.render_widget(status_line(status, colors), status_area);
     frame.render_widget(Paragraph::new(log[hidden..].to_vec()), middle);
     frame.render_widget(Paragraph::new(toast_lines), toast_area);
     frame.render_widget(frame_block, input_area);
@@ -113,7 +112,6 @@ pub(super) fn draw(
             marker_area,
         );
     }
-    frame.render_widget(status_line(&lines.suffix, colors), suffix);
 }
 
 #[cfg(test)]
@@ -137,11 +135,8 @@ mod tests {
         }
     }
 
-    fn lines() -> Lines {
-        Lines {
-            prefix: vec![span("PREFIX")],
-            suffix: vec![span("SUFFIX")],
-        }
+    fn status() -> Vec<Span> {
+        vec![span("STATUS")]
     }
 
     fn input(text: &str) -> TextArea<'static> {
@@ -164,7 +159,7 @@ mod tests {
 
     fn shown(terminal: &mut Terminal<TestBackend>, pane: &Pane, input: &TextArea) -> Vec<String> {
         terminal
-            .draw(|frame| draw(frame, pane, &lines(), &StatusColors::default(), input))
+            .draw(|frame| draw(frame, pane, &status(), &StatusColors::default(), input))
             .unwrap();
         rows(terminal)
     }
@@ -185,15 +180,12 @@ mod tests {
     #[test]
     fn a_status_span_keeps_its_colour_in_the_pane() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        let coloured = Lines {
-            prefix: vec![Span {
-                text: "MODE".into(),
-                fg: Shade::ModeIdleFg,
-                bg: Shade::ModeIdleBg,
-                bold: true,
-            }],
-            suffix: Vec::new(),
-        };
+        let coloured = vec![Span {
+            text: "MODE".into(),
+            fg: Shade::ModeIdleFg,
+            bg: Shade::ModeIdleBg,
+            bold: true,
+        }];
         terminal
             .draw(|frame| {
                 draw(
@@ -212,17 +204,16 @@ mod tests {
     }
 
     #[test]
-    fn the_suffix_line_stays_on_the_bottom_row_when_the_draft_outgrows_the_pane() {
+    fn the_status_line_stays_on_the_top_row_when_the_draft_outgrows_the_pane() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let draft = (0..60).map(|n| format!("line {n}\n")).collect::<String>();
         let rows = shown(&mut terminal, &pane(80, 24), &input(&draft));
-        assert!(rows[23].starts_with("SUFFIX"));
-        assert!(rows[0].starts_with("PREFIX"));
-        assert_eq!(count(&rows, "SUFFIX"), 1);
+        assert!(rows[0].starts_with("STATUS"));
+        assert_eq!(count(&rows, "STATUS"), 1);
     }
 
     #[test]
-    fn a_notice_during_a_turn_leaves_one_prefix_and_one_suffix_line() {
+    fn a_notice_during_a_turn_leaves_one_status_line() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let (pane, _) = step(pane(80, 24), Event::TurnStarted, Instant::now());
         let (pane, _) = step(
@@ -231,8 +222,7 @@ mod tests {
             Instant::now(),
         );
         let rows = shown(&mut terminal, &pane, &input(""));
-        assert_eq!(count(&rows, "PREFIX"), 1);
-        assert_eq!(count(&rows, "SUFFIX"), 1);
+        assert_eq!(count(&rows, "STATUS"), 1);
         assert_eq!(count(&rows, "worker done"), 1);
         assert_eq!(count(&rows, "more"), 1);
     }
@@ -254,15 +244,14 @@ mod tests {
     }
 
     #[test]
-    fn a_resize_keeps_both_lines_pinned_and_reflows_the_middle() {
+    fn a_resize_keeps_the_status_line_pinned_and_reflows_the_middle() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let draft = input(&"word ".repeat(30));
         let wide = shown(&mut terminal, &pane(80, 24), &draft);
         terminal.backend_mut().resize(30, 12);
         let narrow = shown(&mut terminal, &pane(30, 12), &draft);
         assert_eq!(narrow.len(), 12);
-        assert!(narrow[0].starts_with("PREFIX"));
-        assert!(narrow[11].starts_with("SUFFIX"));
+        assert!(narrow[0].starts_with("STATUS"));
         assert!(count(&narrow, "word") > count(&wide, "word"));
     }
 
@@ -287,9 +276,9 @@ mod tests {
     fn the_empty_draft_row_starts_with_the_marker() {
         let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
         let rows = shown(&mut terminal, &pane(44, 30), &input(""));
-        assert!(rows[27].starts_with('─'), "{rows:#?}");
-        assert!(rows[28].starts_with("❯ "), "{rows:#?}");
-        assert_eq!(cursor_cell(&terminal), Some(28 * 44 + 2));
+        assert!(rows[28].starts_with('─'), "{rows:#?}");
+        assert!(rows[29].starts_with("❯ "), "{rows:#?}");
+        assert_eq!(cursor_cell(&terminal), Some(29 * 44 + 2));
     }
 
     #[test]
@@ -301,7 +290,7 @@ mod tests {
         draft.move_cursor(CursorMove::End);
         let rows = shown(&mut terminal, &pane(44, 30), &draft);
         let border = rows.iter().rposition(|row| row.starts_with('─')).unwrap();
-        let drawn = &rows[border + 1..29];
+        let drawn = &rows[border + 1..30];
         assert!(drawn.len() >= 2, "{rows:#?}");
         assert!(drawn[0].starts_with("❯ ok,"), "{rows:#?}");
         for row in &drawn[1..] {
@@ -338,15 +327,15 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_prompt_sits_right_above_the_suffix_in_one_row() {
+    fn the_empty_prompt_sits_on_the_bottom_row() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let rows = shown(&mut terminal, &pane(80, 24), &input(""));
-        assert!(rows[21].starts_with('─'), "{rows:#?}");
+        assert!(rows[22].starts_with('─'), "{rows:#?}");
         assert!(
-            rows[1..21].iter().all(|row| row.trim().is_empty()),
+            rows[1..22].iter().all(|row| row.trim().is_empty()),
             "{rows:#?}"
         );
-        assert!(rows[23].starts_with("SUFFIX"));
+        assert!(rows[23].starts_with("❯ "), "{rows:#?}");
     }
 
     #[test]
@@ -354,14 +343,13 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let (pane, _) = step(pane(80, 24), Event::Notice("a\nb".into()), Instant::now());
         let rows = shown(&mut terminal, &pane, &input("typed"));
-        assert_eq!(&rows[19..21], ["a", "b"].map(|row| format!("{row:<80}")));
+        assert_eq!(&rows[20..22], ["a", "b"].map(|row| format!("{row:<80}")));
         assert!(
-            rows[1..19].iter().all(|row| row.trim().is_empty()),
+            rows[1..20].iter().all(|row| row.trim().is_empty()),
             "{rows:#?}"
         );
-        assert!(rows[21].starts_with('─'), "{rows:#?}");
-        assert!(rows[22].contains("typed"));
-        assert!(rows[23].starts_with("SUFFIX"));
+        assert!(rows[22].starts_with('─'), "{rows:#?}");
+        assert!(rows[23].contains("typed"));
     }
 
     #[test]

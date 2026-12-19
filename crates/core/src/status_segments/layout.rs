@@ -200,35 +200,6 @@ pub fn bar(status: &Status, context: &Context, width: usize, separator: Separato
     fitted(&segments(status, context), width, separator)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Widths {
-    pub prefix: usize,
-    pub suffix: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Lines {
-    pub prefix: Vec<Span>,
-    pub suffix: Vec<Span>,
-}
-
-pub fn lines(status: &Status, context: &Context, widths: Widths, separator: Separator) -> Lines {
-    let (prefix, suffix): (Vec<Segment>, Vec<Segment>) = segments(status, context)
-        .into_iter()
-        .partition(|segment| segment.side == Side::Left);
-    let suffix: Vec<Segment> = suffix
-        .into_iter()
-        .map(|segment| Segment {
-            side: Side::Left,
-            ..segment
-        })
-        .collect();
-    Lines {
-        prefix: fitted(&prefix, widths.prefix, separator),
-        suffix: fitted(&suffix, widths.suffix, separator),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::fixtures::*;
@@ -236,13 +207,6 @@ mod tests {
     use crate::status_queue::QueueCell;
 
     const SEPARATORS: [Separator; 3] = [Separator::Block, Separator::Powerline, Separator::Bar];
-
-    fn same(width: usize) -> Widths {
-        Widths {
-            prefix: width,
-            suffix: width,
-        }
-    }
 
     #[test]
     fn bar_fills_the_full_width_in_every_separator_mode() {
@@ -613,55 +577,5 @@ mod tests {
             (span.text.as_str(), span.fg, span.bg),
             (LEFT_ARROW, Shade::ModeWorkBg, Shade::BaseBg)
         );
-    }
-
-    #[test]
-    fn the_prefix_holds_the_left_segments_and_the_suffix_the_right_ones() {
-        let both = lines(
-            &with_process(),
-            &named_context(),
-            same(120),
-            Separator::Block,
-        );
-        let (prefix, suffix) = (text(&both.prefix), text(&both.suffix));
-        assert!(prefix.contains("ralph-chat") && prefix.contains("📬 2"));
-        assert!(!prefix.contains("$4.12"));
-        assert!(suffix.contains("$4.12") && !suffix.contains("ralph-chat"));
-    }
-
-    #[test]
-    fn each_line_fills_its_own_full_width_in_every_separator_mode() {
-        for separator in SEPARATORS {
-            for width in 12..200 {
-                let both = lines(&with_process(), &named_context(), same(width), separator);
-                assert_eq!(text(&both.prefix).width(), width, "{separator:?} {width}");
-                assert_eq!(text(&both.suffix).width(), width, "{separator:?} {width}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_suffix_keeps_the_cost_at_forty_columns() {
-        let both = lines(
-            &with_process(),
-            &named_context(),
-            same(40),
-            Separator::Block,
-        );
-        assert!(text(&both.suffix).contains("$4.12"));
-        assert!(text(&both.prefix).contains("ralph-chat"));
-    }
-
-    #[test]
-    fn the_suffix_starts_at_the_left_edge_with_no_gap() {
-        for separator in SEPARATORS {
-            for width in [80, 120] {
-                let both = lines(&with_process(), &named_context(), same(width), separator);
-                let suffix = text(&both.suffix);
-                let gap = suffix.len() - suffix.trim_start().len();
-                assert!(gap <= 1, "{separator:?} {width}: {suffix:?}");
-                assert_eq!(suffix.width(), width, "{separator:?} {width}");
-            }
-        }
     }
 }

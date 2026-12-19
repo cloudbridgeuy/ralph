@@ -1,4 +1,4 @@
-const STATUS_ROWS: u16 = 2;
+const STATUS_ROWS: u16 = 1;
 const BORDER_ROWS: u16 = 1;
 const MIN_DRAFT_ROWS: u16 = 1;
 
@@ -62,7 +62,7 @@ mod tests {
         assert_eq!(
             rows,
             Rows {
-                log: 18,
+                log: 19,
                 toasts: 2,
                 input: 2
             }
@@ -70,9 +70,9 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_too_short_for_the_bars_draws_no_middle() {
+    fn a_pane_too_short_for_the_status_line_draws_no_middle() {
         assert_eq!(
-            split_rows(2, wanted(5, 3, 9)),
+            split_rows(1, wanted(5, 3, 9)),
             Rows {
                 log: 0,
                 toasts: 0,
@@ -80,7 +80,7 @@ mod tests {
             }
         );
         assert_eq!(
-            split_rows(3, wanted(5, 3, 9)),
+            split_rows(2, wanted(5, 3, 9)),
             Rows {
                 log: 0,
                 toasts: 0,
