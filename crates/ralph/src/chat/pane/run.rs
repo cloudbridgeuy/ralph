@@ -13,7 +13,7 @@ use crate::clipboard::read_image_bytes;
 use crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_draft::{editor_prefill, Draft};
-use ralph_core::chat_edit_mode::PromptMode;
+use ralph_core::chat_edit_mode::{esc_twice, PromptMode};
 use ralph_core::chat_pair::QuestionKind;
 use ralph_core::chat_pane::{step, Activity, Effect, Event, Pane, Recall, Resume, Size, ToastLine};
 use ralph_core::chat_runs::Lands;
@@ -49,6 +49,7 @@ struct Shell {
     boxed: Boxed,
     cancel: Option<CancelToken>,
     queue: Queue,
+    esc_pending: bool,
     out: Sender<Outbound>,
     stop: Arc<AtomicBool>,
 }
@@ -72,6 +73,7 @@ pub(in crate::chat) fn open(
         boxed: Boxed::default(),
         cancel: None,
         queue: Queue::default(),
+        esc_pending: false,
         out,
         stop: Arc::clone(&stop),
     };
@@ -243,7 +245,10 @@ impl Shell {
     }
 
     fn key(&mut self, key: KeyEvent) {
-        match route(key, self.draft_is_empty()) {
+        let esc = self.setup.esc_clears && key.code == KeyCode::Esc;
+        let (pending, twice) = esc_twice(self.esc_pending, esc);
+        self.esc_pending = pending;
+        match route(key, self.draft_is_empty(), twice) {
             KeyRoute::Pane(pane_key) => self.apply(vec![Event::Key(pane_key)]),
             KeyRoute::OpenEditor => self.apply(vec![Event::OpenEditor]),
             KeyRoute::PasteImage => self.paste_image(),
@@ -258,6 +263,7 @@ impl Shell {
                 let event = complete(&mut self.input, &completer);
                 self.apply(event.into_iter().collect());
             }
+            KeyRoute::ClearDraft => self.input = lines_area(Vec::new()),
             KeyRoute::Textarea => self.typed(key),
         }
     }
