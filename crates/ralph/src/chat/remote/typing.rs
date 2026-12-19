@@ -11,7 +11,7 @@ use crate::chat::mute::Alerts;
 use crate::chat::prompt::{dim_line, retry_interrupted, screen_columns, sent_echo};
 use crate::chat::queue::{
     draft_with_queue, draft_with_typed, next_batch, on_exit, queued_marker, unsent, Action,
-    EditorExit, Queue,
+    EditorExit, Queue, Queued,
 };
 use crate::chat::sent::SentStyle;
 use crate::chat::session::{print_exit_notice, save_unsent};
@@ -30,7 +30,7 @@ use ralph_core::chat_typed::{typed, Typed};
 use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::turn_event::TurnEvent;
-use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, SessionMeta, Shows};
+use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, ServerMsg, SessionMeta, Shows};
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::{notice, warn, warn_if_err};
 use reedline::{EditCommand, ExternalPrinter, History, Reedline, Signal};
@@ -81,22 +81,31 @@ pub(super) struct Typing {
     pub(super) desk: Option<Desk>,
     listener: RefCell<Option<Listener>>,
     queue: RefCell<Queue>,
+    pub(super) target: RefCell<SendTarget>,
     pub(super) queued: Cell<bool>,
     pub(super) stopped: Cell<bool>,
     sent: RefCell<Vec<String>>,
 }
 
-fn batch(mut entries: Vec<String>) -> Option<(String, Vec<String>)> {
-    let runs_alone = |entry: &String| entry.trim_start().starts_with(['/', '@']);
+fn batch(mut entries: Vec<Queued>) -> Option<(Queued, Vec<Queued>)> {
+    let runs_alone = |entry: &Queued| entry.line.trim_start().starts_with(['/', '@']);
     let size = match entries.iter().position(runs_alone) {
         Some(0) => 1,
         Some(first) => first,
         None => entries.len(),
     };
     let commands = entries.split_off(size);
-    next_batch(entries).map(|(text, mut rest)| {
+    let same_target = entries.first().map_or(0, |first| {
+        entries
+            .iter()
+            .take_while(|entry| entry.target == first.target)
+            .count()
+    });
+    let other_targets = entries.split_off(same_target);
+    next_batch(entries).map(|(sent, mut rest)| {
+        rest.extend(other_targets);
         rest.extend(commands);
-        (text, rest)
+        (sent, rest)
     })
 }
 
@@ -234,7 +243,14 @@ impl Desk {
         let waiting = queue.entries.len();
         let (queue, action) = match request.is_some() || immediate.is_some() {
             true => (queue, Action::Resume),
-            false => on_exit(queue, exit),
+            false => on_exit(
+                queue,
+                exit,
+                watch
+                    .thread
+                    .clone()
+                    .map_or(SendTarget::Main, SendTarget::Thread),
+            ),
         };
         if let Some(marker) = queued_marker(waiting, &queue).filter(|_| submitted) {
             warn_if_err(editor.erase_suspended_prompt(), DRAFT_ROWS_FAILED);
@@ -349,7 +365,14 @@ impl Typing {
     pub(super) fn give_back(&self, line: &str) {
         self.stopped.set(true);
         if self.queued.get() {
-            self.queue.borrow_mut().entries.insert(0, line.to_string());
+            let target = self.target.borrow().clone();
+            self.queue.borrow_mut().entries.insert(
+                0,
+                Queued {
+                    target,
+                    line: line.to_string(),
+                },
+            );
         }
     }
 
@@ -463,7 +486,15 @@ impl RemoteSession {
         }
     }
 
-    pub(super) fn next_queued(&self, moved: bool) -> Option<String> {
+    pub(super) fn next_queued(&self) -> Option<Queued> {
+        self.take_queued(true)
+    }
+
+    pub(super) fn queued_to_draft(&self) {
+        self.take_queued(false);
+    }
+
+    fn take_queued(&self, send: bool) -> Option<Queued> {
         let queue = self.typing.queue.take();
         if queue.entries.is_empty() && queue.typed.is_empty() {
             return None;
@@ -471,18 +502,18 @@ impl RemoteSession {
         self.auto_hold.take();
         let stopped = self.typing.stopped.get();
         let draft = self.prefill.take().filter(|_| stopped);
-        let ready = !(moved || queue.held || stopped);
-        let Some((text, entries)) = batch(queue.entries.clone()).filter(|_| ready) else {
+        let ready = send && !(queue.held || stopped);
+        let Some((sent, entries)) = batch(queue.entries.clone()).filter(|_| ready) else {
             let draft = draft_with_queue(draft, &queue.entries);
             *self.prefill.borrow_mut() = draft_with_typed(draft, &queue.typed);
             return None;
         };
         self.typing.queue.replace(Queue { entries, ..queue });
         let style = self.typing.desk.as_ref().map(|desk| desk.sent);
-        let echo = sent_echo("", "", "", &text, style.unwrap_or_default());
+        let echo = sent_echo("", "", "", &sent.line, style.unwrap_or_default());
         print!("{echo}");
-        self.typing.sent.borrow_mut().push(text.clone());
-        Some(text)
+        self.typing.sent.borrow_mut().push(sent.line.clone());
+        Some(sent)
     }
 }
 
@@ -505,15 +536,73 @@ mod tests {
     }
 
     #[test]
+    fn a_message_queued_mid_turn_goes_to_its_own_thread_after_a_switch() {
+        let (session, _server) = super::super::tests::pair_session(Duration::from_secs(5));
+        session.typing.queue.replace(Queue {
+            entries: vec![Queued {
+                target: SendTarget::Main,
+                line: "for main".to_string(),
+            }],
+            ..Queue::default()
+        });
+        *session.attached.borrow_mut() = ThreadRef::parse("elyx").ok();
+        assert_eq!(
+            session.next_queued(),
+            Some(Queued {
+                target: SendTarget::Main,
+                line: "for main".to_string()
+            })
+        );
+        assert_eq!(session.prefill.take(), None);
+    }
+
+    #[test]
     fn a_command_is_a_batch_of_its_own() {
-        let mut entries = ["a", "b", "/inbox", "@w1 c", "!ls", "d"]
-            .map(String::from)
+        let entries = ["a", "b", "/inbox", "@w1 c", "!ls", "d"]
+            .map(Queued::attached)
             .into();
+        let batches: Vec<String> = drain(entries).into_iter().map(|q| q.line).collect();
+        assert_eq!(batches, ["a\n\nb", "/inbox", "@w1 c", "!ls", "d"]);
+    }
+
+    fn drain(mut entries: Vec<Queued>) -> Vec<Queued> {
         let mut batches = Vec::new();
-        while let Some((text, rest)) = batch(entries) {
-            batches.push(text);
+        while let Some((sent, rest)) = batch(entries) {
+            batches.push(sent);
             entries = rest;
         }
-        assert_eq!(batches, ["a\n\nb", "/inbox", "@w1 c", "!ls", "d"]);
+        batches
+    }
+
+    #[test]
+    fn a_batch_never_mixes_targets() {
+        let thread = ThreadRef::parse("elyx").unwrap();
+        let entries = vec![
+            Queued {
+                target: SendTarget::Main,
+                line: "a".into(),
+            },
+            Queued {
+                target: SendTarget::Main,
+                line: "b".into(),
+            },
+            Queued {
+                target: SendTarget::Thread(thread.clone()),
+                line: "c".into(),
+            },
+        ];
+        assert_eq!(
+            drain(entries),
+            [
+                Queued {
+                    target: SendTarget::Main,
+                    line: "a\n\nb".into()
+                },
+                Queued {
+                    target: SendTarget::Thread(thread),
+                    line: "c".into()
+                },
+            ]
+        );
     }
 }

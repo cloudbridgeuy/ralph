@@ -357,7 +357,7 @@ fn a_queued_line_whose_write_failed_is_not_sent_again() {
     });
     session.typing.queued.set(true);
     assert_eq!(deliver(&session, "go").unwrap(), None);
-    assert_eq!(session.next_queued(false), None);
+    assert_eq!(session.next_queued(), None);
     assert_eq!(session.prefill.take().as_deref(), Some("go"));
     drop(session);
     let sent = format!("{:?}", server.join().unwrap());

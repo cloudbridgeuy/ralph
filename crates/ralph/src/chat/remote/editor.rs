@@ -309,7 +309,7 @@ impl<'a> PromptEditor<'a> {
         lock(&self.remote.stream)
             .live
             .watch(self.thread.clone(), Instant::now());
-        self.remote.next_queued(true);
+        self.remote.queued_to_draft();
         let was_empty = self.line.current_buffer_contents().is_empty();
         let prefill = self.remote.prefill.take();
         fill_prompt(&mut self.line, prefill.as_deref());

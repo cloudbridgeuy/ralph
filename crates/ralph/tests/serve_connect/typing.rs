@@ -229,7 +229,7 @@ fn a_connection_lost_during_the_turn_returns_the_queued_line() {
 }
 
 #[test]
-fn a_line_queued_for_a_thread_never_goes_to_another_one() {
+fn a_line_queued_for_a_thread_still_runs_once_after_a_switch() {
     let mut fixture = Fixture::start();
     fixture.talk_in_a_thread();
     let (_child, pty) = fixture.held_turn("HOLDTURN");
@@ -237,7 +237,9 @@ fn a_line_queued_for_a_thread_never_goes_to_another_one() {
     fixture.queue_line(&pty, "queued-zq", "queued 2");
     fixture.release();
     fixture.shows(&pty, "attached to");
-    fixture.line_is_at_the_prompt(&pty);
+    fixture.turns_hold("queued-zq");
+    sleep(SETTLE);
+    assert_eq!(fixture.read("turns.log").matches("queued-zq").count(), 1);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use super::{run_turn, save_now, try_turn};
 use crate::chat::editor::history;
-use crate::chat::queue::{unsent, Queue};
+use crate::chat::queue::{unsent, Queue, Queued};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_status::Status;
@@ -84,13 +84,13 @@ fn run_turn_runs_the_turn_inside_the_keys_inside_the_snapshot() {
         port.note("keys");
         run(&CancelToken::default());
         Queue {
-            entries: vec!["typed".to_owned()],
+            entries: vec![Queued::attached("typed")],
             ..Queue::default()
         }
     })
     .unwrap();
     assert_eq!(outcome, TurnOutcome::Exit);
-    assert_eq!(queue.entries, ["typed"]);
+    assert_eq!(queue.entries, [Queued::attached("typed")]);
     assert_eq!(
         *port.log.borrow(),
         ["snapshot start", "keys", "turn User [] hi", "snapshot end"]
@@ -112,7 +112,7 @@ fn a_failed_turn_keeps_its_error_and_the_queue_for_history() {
     let (outcome, queue) = try_turn(&FakePort::new(None), &call("hi"), |run| {
         run(&CancelToken::default());
         Queue {
-            entries: vec!["one\ntwo".to_owned()],
+            entries: vec![Queued::attached("one\ntwo")],
             typed: "half".to_owned(),
             ..Queue::default()
         }

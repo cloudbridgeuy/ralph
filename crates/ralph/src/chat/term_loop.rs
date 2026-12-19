@@ -4,7 +4,8 @@ use crate::chat::inbox::Display;
 use crate::chat::keys::Keys;
 use crate::chat::prompt::{next_route, screen_columns, ChatPrompt, Submitted};
 use crate::chat::queue::{
-    decide, draft_with_queue, draft_with_typed, next_batch, unsent, unsent_texts, Decision, Queue,
+    decide, draft_with_queue, draft_with_typed, lines, next_batch, unsent, unsent_texts, Decision,
+    Queue, Queued,
 };
 use crate::chat::refusal::{refuse_or_exit, restore_prompt};
 use crate::chat::rerender::redraw_text;
@@ -87,7 +88,7 @@ pub(super) struct TerminalLoop<'a> {
     pub(super) pending: Option<Submitted>,
     pub(super) sending: Option<Active>,
     pub(super) offered: Option<(String, u64)>,
-    pub(super) carried: Vec<String>,
+    pub(super) carried: Vec<Queued>,
     pub(super) leaving: Option<ChatExit>,
     pub(super) announced: Vec<ThreadId>,
     pub(super) resize: &'a Resize,
@@ -290,9 +291,9 @@ impl TerminalLoop<'_> {
     }
 
     pub(super) fn queue_next(&mut self) {
-        if let Some((text, rest)) = next_batch(std::mem::take(&mut self.carried)) {
+        if let Some((sent, rest)) = next_batch(std::mem::take(&mut self.carried)) {
             self.carried = rest;
-            self.pending = Some(route_queued(text, &mut self.editor, self.prompt));
+            self.pending = Some(route_queued(sent.line, &mut self.editor, self.prompt));
         }
     }
 
@@ -317,7 +318,7 @@ impl TerminalLoop<'_> {
         queue: &Queue,
     ) -> Result<TurnOutcome, Box<dyn Error>> {
         outcome.inspect_err(|_| {
-            let lost = [self.carried.clone(), unsent(queue)].concat();
+            let lost = [lines(&self.carried), unsent(queue)].concat();
             print_exit_notice(lost.len(), save_now(self.editor.history_mut(), &lost));
         })
     }
@@ -641,13 +642,14 @@ impl TerminalLoop<'_> {
         let asked = approve_proposed(&monitor.schedule, self.watch_timeout);
         if let Some(active) = self.sending.take() {
             let unread = session.unread();
+            let queued = lines(&queue.entries);
             let ended = Ended {
                 file: None,
                 trust: Trust::NONE,
                 replied: outcome == TurnOutcome::Replied,
                 asked,
                 typed: queue.held || !queue.typed.is_empty(),
-                queued: &queue.entries,
+                queued: &queued,
                 cost_usd: session.take_cost().unwrap_or_default(),
                 step_result: None,
                 drained: &drained,
