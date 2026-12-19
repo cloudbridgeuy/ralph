@@ -1,5 +1,5 @@
 use crate::chat::terminal::{poll_input, read_input, Input, PartialMode, POLL_MS};
-use crate::chat::{agent_style, view, Display};
+use crate::chat::{reply_style, view, Display};
 use crate::cli::ViewCommandArgs;
 use crate::highlight::ThemeConfig;
 use crate::render::image::{detect, enable_images};
@@ -44,10 +44,14 @@ fn open(args: &ViewCommandArgs) -> Result<(String, ViewPager), String> {
     let (pager, pager_warning) = resolve_view_pager(config.chat.view_pager.as_deref());
     pager_warning.iter().for_each(warn);
     let surface = TerminalSurface::stdout();
-    let color = surface.has_color();
-    enable_images(detect(color));
+    enable_images(detect(surface.has_color()));
     let viewed = view::load(&resolve(&args.file))?;
-    let (highlighter, markdown) = agent_style(&theme_config, &config.theme);
+    Ok((render(&viewed.text, &theme_config, surface), pager))
+}
+
+fn render(text: &str, theme_config: &ThemeConfig, surface: TerminalSurface) -> String {
+    let color = surface.has_color();
+    let (highlighter, markdown) = reply_style(theme_config);
     let display = Display {
         ctx: RenderContext::new(&highlighter, color)
             .with_links(surface.links())
@@ -57,7 +61,7 @@ fn open(args: &ViewCommandArgs) -> Result<(String, ViewPager), String> {
         color,
         ui: *theme_config.ui(),
     };
-    Ok((view::render(&display, &viewed.text), pager))
+    view::render(&display, text)
 }
 
 fn show(text: &str, pager: &ViewPager) -> Result<(), String> {
@@ -140,5 +144,34 @@ fn wait_for_quit() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::markdown::Palette;
+    use crate::render::pill_style::PillStyle;
+    use crate::render::AnsiColor;
+    use crossterm::style::Color;
+
+    #[test]
+    fn view_uses_assistant_code_and_markdown_themes() {
+        let palette = Palette {
+            link: Some(Color::Rgb {
+                r: 18,
+                g: 52,
+                b: 86,
+            }),
+            ..Palette::default()
+        };
+        let config = ThemeConfig::new()
+            .with_theme("base16-eighties.dark")
+            .with_markdown_style(palette, false, PillStyle::default());
+        let surface = TerminalSurface::resolve(Stdout::Tty, AnsiColor::Enabled, None);
+        let text = "[label](https://example.com)\n\n```rust\nfn main() {}\n```";
+        let output = render(text, &config, surface);
+        assert!(output.contains("38;2;18;52;86m"), "{output:?}");
+        assert!(output.contains("38;2;204;153;204mfn"), "{output:?}");
     }
 }

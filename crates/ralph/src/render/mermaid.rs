@@ -151,6 +151,9 @@ pub fn mermaid_precheck(source: &str, limits: &MermaidSection) -> Result<Diagram
     if source.len() > limits.max_input_bytes {
         return Err(Refusal::TooLarge);
     }
+    if source.lines().any(lines::directive_before_code) {
+        return Err(Refusal::Unsupported);
+    }
     let header = body_lines(source).next().ok_or(Refusal::Empty)?;
     let kind = kind_of(header).ok_or(Refusal::Unsupported)?;
     match kind {

@@ -65,6 +65,13 @@ pub(super) fn strip_inline_comment(line: &str) -> &str {
         .map_or(line, |(at, _)| &line[..at])
 }
 
+pub(super) fn directive_before_code(line: &str) -> bool {
+    line.trim_start()
+        .strip_prefix("%%{")
+        .and_then(|directive| directive.split_once("}%%"))
+        .is_some_and(|(_, suffix)| !suffix.trim().is_empty())
+}
+
 pub(super) fn body_lines(source: &str) -> impl Iterator<Item = &str> {
     source
         .lines()
@@ -74,8 +81,25 @@ pub(super) fn body_lines(source: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{assert_draws, verdict};
+    use super::super::testing::{assert_draws, assert_unsupported, verdict};
     use super::super::{DiagramKind, Refusal, SMALL_SOURCE_BYTES};
+
+    #[test]
+    fn directive_before_code_is_unsupported() {
+        assert_unsupported(&[
+            "packet-beta\n%%{init: {}}%% 0-30000000: \"x\"",
+            "packet\n%%{init: {}}%% 0: \"x\"",
+            "pie\n  %%{init: {}}%% \"x\" : 1",
+            "gitGraph\n%%{init: {}}%% commit",
+            "flowchart TD\n%%{init: {}}%% A --> B",
+        ]);
+    }
+
+    #[test]
+    fn directive_without_code_and_comments_are_ignored() {
+        assert_draws("packet\n%% comment\n0: \"x\"", DiagramKind::Packet);
+        assert_eq!(verdict("packet\n%%{init: {}}%%"), Ok(DiagramKind::Packet));
+    }
 
     #[test]
     fn typed_diagrams_cap_each_line_after_comments() {

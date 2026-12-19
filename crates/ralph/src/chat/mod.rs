@@ -132,7 +132,7 @@ fn rex_block(env: impl FnOnce(&str) -> Option<String>) -> Option<RexBlock> {
     env(REX_BLOCK_ENV).as_deref().and_then(RexBlock::parse)
 }
 
-fn reply_style(config: &ThemeConfig) -> (Highlighter, MarkdownTheme) {
+pub(crate) fn reply_style(config: &ThemeConfig) -> (Highlighter, MarkdownTheme) {
     let highlighter = Highlighter::with_config(config.clone()).unwrap_or_else(|e| {
         warn(format!("Failed to load reply theme: {e}"));
         Highlighter::new()

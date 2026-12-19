@@ -757,6 +757,16 @@ fn config_over_connect_prints_the_config_of_serve() {
 }
 
 #[test]
+fn serve_reports_disabled_nap_once_per_opened_session() {
+    let mut fixture = Fixture::start_with("[nap]\nharness = 'opencode'\n");
+    let note = "nap.harness opencode has no one-shot pass; nap is off";
+    assert!(!fixture.client(&[]).contains(note));
+    assert!(!fixture.read("serve.out").contains(note));
+    let stderr = fixture.read("serve.err");
+    assert_eq!(stderr.matches(note).count(), 1, "{stderr}");
+}
+
+#[test]
 fn a_direct_message_to_an_unknown_worker_is_answered_by_serve() {
     let fixture = Fixture::start();
     let reply = fixture.frame(typed(None, "@w1 hi"));

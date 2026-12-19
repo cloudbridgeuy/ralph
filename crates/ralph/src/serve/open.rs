@@ -353,7 +353,8 @@ pub(super) fn open_session(
         guard,
         close,
         model_args,
-        ..
+        skill_dirs: _,
+        start_warnings,
     } = assemble(AssembleOptions {
         store_dir,
         store_root: store_dir.to_path_buf(),
@@ -366,6 +367,13 @@ pub(super) fn open_session(
         output,
         events: Arc::clone(&emit),
     })?;
+    settings
+        .tuning
+        .quiet_warning
+        .iter()
+        .chain(&settings.tuning.reset_warnings)
+        .chain(&start_warnings)
+        .for_each(warn);
     let idle = Arc::new(AtomicBool::new(true));
     let (headless, maintenance) = start_hosts(
         key,
