@@ -1,19 +1,16 @@
 use crate::status_theme::StatusColors;
 use ralph_core::chat_draft::Draft;
-use ralph_core::chat_pane::{wrap_rows, LogEntry, Pane, MAX_TOASTS};
+use ralph_core::chat_pane::{split_rows, wrap_rows, LogEntry, Pane, Wanted, MAX_TOASTS};
 use ralph_core::status_segments::{Lines, Span};
-use ratatui::layout::{Constraint, Layout};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::prelude::FromCrossterm;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span as Cell};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Paragraph, Widget};
 use ratatui::Frame;
-use ratatui_textarea::{TextArea, WrapMode};
+use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use unicode_width::UnicodeWidthStr;
-
-const MIN_DRAFT_ROWS: u16 = 1;
-const BORDER_ROWS: u16 = 1;
-const STATUS_ROWS: u16 = 2;
 
 fn status_line<'a>(spans: &'a [Span], colors: &StatusColors) -> Line<'a> {
     spans
@@ -33,17 +30,15 @@ fn status_line<'a>(spans: &'a [Span], colors: &StatusColors) -> Line<'a> {
         .collect()
 }
 
-fn draft_rows(input: &TextArea, columns: u16, rows: u16) -> u16 {
-    let columns = usize::from(columns.max(1));
-    let wrapped: usize = input
-        .lines()
-        .iter()
-        .map(|line| line.width().div_ceil(columns).max(1))
-        .sum();
-    let wanted = u16::try_from(wrapped).unwrap_or(u16::MAX);
-    wanted
-        .max(MIN_DRAFT_ROWS)
-        .min((rows / 3).max(MIN_DRAFT_ROWS))
+const PROMPT_MARKER: &str = "\u{276f} ";
+
+fn draft_rows(input: &TextArea, columns: u16) -> usize {
+    let mut probe = input.clone();
+    probe.move_cursor(CursorMove::Bottom);
+    probe.move_cursor(CursorMove::End);
+    let mut scratch = Buffer::empty(Rect::new(0, 0, columns.max(1), 1));
+    probe.render(scratch.area, &mut scratch);
+    usize::from(probe.scroll_offset().0) + 1
 }
 
 fn log_lines(pane: &Pane, columns: u16) -> Vec<Line<'static>> {
@@ -61,6 +56,7 @@ pub(super) fn draft_area(draft: &Draft) -> TextArea<'static> {
 pub(super) fn lines_area(lines: Vec<String>) -> TextArea<'static> {
     let mut input = TextArea::from(lines);
     input.set_wrap_mode(WrapMode::WordOrGlyph);
+    input.set_cursor_line_style(Style::default());
     input
 }
 
@@ -72,24 +68,25 @@ pub(super) fn draw(
     input: &TextArea,
 ) {
     let area = frame.area();
-    let room = area.height.saturating_sub(STATUS_ROWS);
-    let input_rows = (draft_rows(input, area.width, area.height) + BORDER_ROWS).min(room);
+    let marker_columns = u16::try_from(PROMPT_MARKER.width()).unwrap_or(0);
     let toasts = &pane.toasts.as_slice();
     let shown = &toasts[toasts.len().saturating_sub(MAX_TOASTS)..];
-    let toast_rows = u16::try_from(shown.len())
-        .unwrap_or(0)
-        .min(room - input_rows);
     let log = log_lines(pane, area.width);
-    let log_rows = u16::try_from(log.len())
-        .unwrap_or(u16::MAX)
-        .min(room - input_rows - toast_rows);
-    let hidden = log.len() - usize::from(log_rows);
-    let [prefix, middle, toast_area, input_area, _, suffix] = Layout::vertical([
+    let rows = split_rows(
+        area.height,
+        Wanted {
+            draft: draft_rows(input, area.width.saturating_sub(marker_columns)),
+            toasts: shown.len(),
+            log: log.len(),
+        },
+    );
+    let hidden = log.len() - usize::from(rows.log);
+    let [prefix, _, middle, toast_area, input_area, suffix] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(log_rows),
-        Constraint::Length(toast_rows),
-        Constraint::Length(input_rows),
         Constraint::Min(0),
+        Constraint::Length(rows.log),
+        Constraint::Length(rows.toasts),
+        Constraint::Length(rows.input),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -97,10 +94,12 @@ pub(super) fn draw(
     let frame_block = Block::new()
         .borders(Borders::TOP)
         .title(Line::from(hint).style(Style::new().add_modifier(Modifier::DIM)));
-    let draft_area = frame_block.inner(input_area);
+    let [marker_area, draft_area] =
+        Layout::horizontal([Constraint::Length(marker_columns), Constraint::Min(0)])
+            .areas(frame_block.inner(input_area));
     let toast_lines: Vec<Line> = shown
         .iter()
-        .skip(shown.len() - usize::from(toast_rows))
+        .skip(shown.len() - usize::from(rows.toasts))
         .map(|toast| Line::from(toast.line.fit(area.width)))
         .collect();
     frame.render_widget(status_line(&lines.prefix, colors), prefix);
@@ -108,6 +107,12 @@ pub(super) fn draw(
     frame.render_widget(Paragraph::new(toast_lines), toast_area);
     frame.render_widget(frame_block, input_area);
     frame.render_widget(input, draft_area);
+    if input.scroll_offset().0 == 0 {
+        frame.render_widget(
+            Line::styled(PROMPT_MARKER, Style::new().add_modifier(Modifier::BOLD)),
+            marker_area,
+        );
+    }
     frame.render_widget(status_line(&lines.suffix, colors), suffix);
 }
 
@@ -120,7 +125,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::style::Modifier;
     use ratatui::Terminal;
-    use ratatui_textarea::{CursorMove, WrapMode};
+    use ratatui_textarea::CursorMove;
     use std::time::Instant;
 
     fn span(text: &str) -> Span {
@@ -140,9 +145,7 @@ mod tests {
     }
 
     fn input(text: &str) -> TextArea<'static> {
-        let mut input = TextArea::from(text.lines().map(String::from).collect::<Vec<_>>());
-        input.set_wrap_mode(WrapMode::WordOrGlyph);
-        input
+        lines_area(text.lines().map(String::from).collect())
     }
 
     fn pane(columns: u16, rows: u16) -> Pane {
@@ -244,7 +247,7 @@ mod tests {
         let (noticed, _) = step(pane(80, 24), Event::Notice("saved".into()), Instant::now());
         let after = shown(&mut terminal, &noticed, &draft);
         assert!(at.is_some());
-        assert_eq!(cursor_cell(&terminal), at.map(|cell| cell + 80));
+        assert_eq!(cursor_cell(&terminal), at);
         assert_eq!(count(&before, "hello world"), 1);
         assert_eq!(count(&after, "hello world"), 1);
         assert_eq!(count(&after, "saved"), 1);
@@ -261,6 +264,60 @@ mod tests {
         assert!(narrow[0].starts_with("PREFIX"));
         assert!(narrow[11].starts_with("SUFFIX"));
         assert!(count(&narrow, "word") > count(&wide, "word"));
+    }
+
+    #[test]
+    fn the_draft_is_not_underlined() {
+        let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
+        let draft = lines_area(vec![
+            "ok, looking better, but not sold that it's the right look".into(),
+        ]);
+        shown(&mut terminal, &pane(44, 30), &draft);
+        let underlined = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .filter(|cell| cell.modifier.contains(Modifier::UNDERLINED))
+            .count();
+        assert_eq!(underlined, 0);
+    }
+
+    #[test]
+    fn the_empty_draft_row_starts_with_the_marker() {
+        let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
+        let rows = shown(&mut terminal, &pane(44, 30), &input(""));
+        assert!(rows[27].starts_with('─'), "{rows:#?}");
+        assert!(rows[28].starts_with("❯ "), "{rows:#?}");
+        assert_eq!(cursor_cell(&terminal), Some(28 * 44 + 2));
+    }
+
+    #[test]
+    fn a_wrapped_draft_hangs_under_the_marker_and_keeps_its_cursor() {
+        let text =
+            "ok, looking better, but not sold that it's the right look for a narrow terminal";
+        let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
+        let mut draft = input(text);
+        draft.move_cursor(CursorMove::End);
+        let rows = shown(&mut terminal, &pane(44, 30), &draft);
+        let border = rows.iter().rposition(|row| row.starts_with('─')).unwrap();
+        let drawn = &rows[border + 1..29];
+        assert!(drawn.len() >= 2, "{rows:#?}");
+        assert!(drawn[0].starts_with("❯ ok,"), "{rows:#?}");
+        for row in &drawn[1..] {
+            assert!(
+                row.starts_with("  ") && !row[2..].starts_with(' '),
+                "{rows:#?}"
+            );
+        }
+        let words: Vec<&str> = drawn
+            .iter()
+            .flat_map(|row| row.split_whitespace())
+            .collect();
+        assert_eq!(words[1..], text.split_whitespace().collect::<Vec<_>>()[..]);
+        let last = drawn[drawn.len() - 1].trim_end();
+        let cursor = (border + drawn.len()) * 44 + last.chars().count();
+        assert_eq!(cursor_cell(&terminal), Some(cursor), "{rows:#?}");
     }
 
     #[test]
@@ -281,22 +338,29 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_prompt_sits_under_the_prefix_in_one_row() {
+    fn the_empty_prompt_sits_right_above_the_suffix_in_one_row() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let rows = shown(&mut terminal, &pane(80, 24), &input(""));
-        assert!(rows[1].starts_with('─'), "{rows:#?}");
-        assert!(rows[2].trim().is_empty() && rows[3].trim().is_empty());
+        assert!(rows[21].starts_with('─'), "{rows:#?}");
+        assert!(
+            rows[1..21].iter().all(|row| row.trim().is_empty()),
+            "{rows:#?}"
+        );
         assert!(rows[23].starts_with("SUFFIX"));
     }
 
     #[test]
-    fn the_prompt_follows_the_last_notice_not_the_bottom_row() {
+    fn notices_fill_upward_from_the_prompt_newest_nearest_it() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let (pane, _) = step(pane(80, 24), Event::Notice("a\nb".into()), Instant::now());
         let rows = shown(&mut terminal, &pane, &input("typed"));
-        assert_eq!(&rows[1..3], ["a", "b"].map(|row| format!("{row:<80}")));
-        assert!(rows[3].starts_with('─'), "{rows:#?}");
-        assert!(rows[4].starts_with("typed"));
+        assert_eq!(&rows[19..21], ["a", "b"].map(|row| format!("{row:<80}")));
+        assert!(
+            rows[1..19].iter().all(|row| row.trim().is_empty()),
+            "{rows:#?}"
+        );
+        assert!(rows[21].starts_with('─'), "{rows:#?}");
+        assert!(rows[22].contains("typed"));
         assert!(rows[23].starts_with("SUFFIX"));
     }
 
@@ -308,7 +372,12 @@ mod tests {
         let (pane, _) = step(pane(80, 24), Event::Notice(refusal), Instant::now());
         let rows = shown(&mut terminal, &pane, &input(""));
         let border = rows.iter().position(|row| row.starts_with('─')).unwrap();
-        let log = &rows[1..border];
+        let top = rows[1..border]
+            .iter()
+            .position(|row| !row.trim().is_empty())
+            .map_or(border, |at| at + 1);
+        let log = &rows[top..border];
+        assert!(!log.is_empty(), "{rows:#?}");
         assert!(log.iter().all(|row| !row.trim().is_empty()), "{rows:#?}");
         let drawn: Vec<&str> = log.iter().flat_map(|row| row.split_whitespace()).collect();
         for word in usage.split_whitespace() {

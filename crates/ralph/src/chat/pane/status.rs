@@ -4,7 +4,7 @@ use crate::status_theme::StatusColors;
 use ralph_core::chat_pair::{status_segment, PairId};
 use ralph_core::chat_status::Status;
 use ralph_core::status_queue::QueueCell;
-use ralph_core::status_segments::{lines, Context, Lines, Separator, Shade, Span};
+use ralph_core::status_segments::{lines, Context, Lines, Separator, Shade, Span, Widths};
 use ralph_server::chat::serve_proto::Bar;
 use unicode_width::UnicodeWidthStr;
 
@@ -28,7 +28,10 @@ impl StatusLine {
             bg: Shade::BaseBg,
             bold: false,
         };
-        let room = usize::from(columns).saturating_sub(lead.text.width());
+        let widths = Widths {
+            prefix: usize::from(columns).saturating_sub(lead.text.width()),
+            suffix: usize::from(columns),
+        };
         let Some(bar) = bar else {
             return Lines {
                 prefix: vec![lead],
@@ -47,7 +50,7 @@ impl StatusLine {
                 held: false,
             });
         }
-        let mut shown = lines(&status, &context, room, self.separator);
+        let mut shown = lines(&status, &context, widths, self.separator);
         shown.prefix.insert(0, lead);
         shown
     }
@@ -83,6 +86,31 @@ impl Boxed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ralph_core::inbox_alert::AlertConfig;
+
+    fn width(spans: &[Span]) -> usize {
+        spans.iter().map(|span| span.text.width()).sum()
+    }
+
+    #[test]
+    fn both_bars_fill_the_pane_width() {
+        let status = StatusLine {
+            colors: StatusColors::default(),
+            separator: Separator::Block,
+            pair: PairId::parse("calm-otter").unwrap(),
+            alerts: Alerts::new(AlertConfig {
+                sound: false,
+                notification: false,
+                unknown_focus: Default::default(),
+                terminal_status: None,
+            }),
+        };
+        for columns in [44, 80] {
+            let shown = status.lines(Some(&Bar::default()), None, columns);
+            assert_eq!(width(&shown.prefix), usize::from(columns));
+            assert_eq!(width(&shown.suffix), usize::from(columns));
+        }
+    }
 
     fn unboxed(rows: &[&str]) -> Vec<String> {
         let mut boxed = Boxed::default();

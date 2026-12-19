@@ -1,6 +1,6 @@
 use super::commands::{CommandOut, CommandSink, Typed};
 use super::complete::complete;
-use super::draw::{draft_area, draw};
+use super::draw::{draft_area, draw, lines_area};
 use super::editor;
 use super::history;
 use super::keys::{route, KeyRoute};
@@ -18,7 +18,7 @@ use ralph_core::chat_pane::{step, Activity, Effect, Event, Pane, Recall, Resume,
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::{route_input, EmptySubmit};
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget};
-use ratatui_textarea::{TextArea, WrapMode};
+use ratatui_textarea::TextArea;
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,12 +52,6 @@ struct Shell {
     stop: Arc<AtomicBool>,
 }
 
-fn blank() -> TextArea<'static> {
-    let mut area = TextArea::default();
-    area.set_wrap_mode(WrapMode::WordOrGlyph);
-    area
-}
-
 pub(in crate::chat) fn open(
     setup: Setup,
     to: Sender<Inbound>,
@@ -69,7 +63,7 @@ pub(in crate::chat) fn open(
     let stop = Arc::new(AtomicBool::new(false));
     let shell = Shell {
         pane: Pane::new(Size { columns, rows }),
-        input: blank(),
+        input: lines_area(Vec::new()),
         recall: Recall::new(setup.history.clone()),
         history: setup.history.clone(),
         screen,
@@ -296,7 +290,7 @@ impl Shell {
 
     fn interrupt(&mut self) {
         if !self.draft_is_empty() {
-            self.input = blank();
+            self.input = lines_area(Vec::new());
             return;
         }
         match self.pane.activity {
@@ -323,7 +317,7 @@ impl Shell {
         if line.trim().is_empty() {
             return;
         }
-        self.input = blank();
+        self.input = lines_area(Vec::new());
         if !matches!(self.pane.activity, Activity::Asking { .. }) {
             self.history.push(line.clone());
             self.recall = Recall::new(self.history.clone());
