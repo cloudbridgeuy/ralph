@@ -775,3 +775,31 @@ fn web_parser_rejects_duplicates_invalid_and_combinations() {
         assert_eq!(parse(line), Route::Web(WebCommand::Usage), "{line}");
     }
 }
+
+#[test]
+fn the_prompt_footer_shows_a_notice_then_a_close_then_the_key_hints() {
+    let close = PendingClose {
+        name: crate::chat_thread::ThreadId::parse("auth").unwrap(),
+        label: crate::chat_thread_id::ThreadLabel::parse("auth").unwrap(),
+        auto: AutoMode::Merge,
+    };
+    let closing = Status {
+        unread: 2,
+        closes: vec![close],
+        ..Status::default()
+    };
+    let unread = Status {
+        unread: 2,
+        ..Status::default()
+    };
+    let mode = PromptMode::ViNormal;
+    assert_eq!(
+        prompt_footer(Some("saved"), &closing, 80, mode),
+        priority_footer("saved", 80, mode)
+    );
+    assert!(prompt_footer(None, &closing, 80, mode).contains("auth closed"));
+    assert_eq!(
+        prompt_footer(None, &unread, 80, mode),
+        footer(2, 80, mode).trim_end()
+    );
+}

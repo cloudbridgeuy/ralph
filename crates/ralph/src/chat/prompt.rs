@@ -15,10 +15,7 @@ use crate::turn_sink::TerminalSink;
 use ralph_core::chat_close::{idle_step, IdleSignal, IdleStep};
 use ralph_core::chat_edit_mode::{prompt_indicator, PromptMode};
 use ralph_core::chat_hold::hold_targets;
-use ralph_core::chat_status::{
-    footer, mode_label, priority_footer, route_input, EmptySubmit, Route,
-};
-use ralph_core::chat_thread_auto::close_footer;
+use ralph_core::chat_status::{mode_label, prompt_footer, route_input, EmptySubmit, Route};
 use ralph_core::status_queue::QueueCell;
 use ralph_core::worker::{Choice, Grants, ATTACHMENTS_DIR};
 use ralph_server::chat::monitor::Monitor;
@@ -231,16 +228,13 @@ impl Prompt for ChatPrompt {
     }
 
     fn render_prompt_footer_for_mode(&self, edit_mode: &PromptEditMode) -> Cow<'_, str> {
-        let mode = mode_for(edit_mode);
-        if let Some(notice) = self.notice.borrow().as_deref() {
-            return Cow::Owned(self.dim(&priority_footer(notice, screen_columns(), mode)));
-        }
-        let status = self.monitor.status();
-        if let Some(closed) = close_footer(&status.closes, screen_columns()) {
-            return Cow::Owned(self.dim(&priority_footer(&closed, screen_columns(), mode)));
-        }
-        let hints = footer(status.unread, screen_columns(), mode);
-        Cow::Owned(self.dim(hints.trim_end_matches('\n')))
+        let line = prompt_footer(
+            self.notice.borrow().as_deref(),
+            &self.monitor.status(),
+            screen_columns(),
+            mode_for(edit_mode),
+        );
+        Cow::Owned(self.dim(&line))
     }
 
     fn render_prompt_right(&self) -> Cow<'_, str> {

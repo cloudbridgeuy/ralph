@@ -1,6 +1,6 @@
 use super::commands::{CommandOut, CommandSink, Typed};
 use super::complete::complete;
-use super::draw::{draft_area, draw, lines_area};
+use super::draw::{draft_area, draw, lines_area, Chrome};
 use super::editor;
 use super::history;
 use super::keys::{route, KeyRoute};
@@ -13,10 +13,11 @@ use crate::clipboard::read_image_bytes;
 use crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_draft::{editor_prefill, Draft};
+use ralph_core::chat_edit_mode::PromptMode;
 use ralph_core::chat_pair::QuestionKind;
 use ralph_core::chat_pane::{step, Activity, Effect, Event, Pane, Recall, Resume, Size, ToastLine};
 use ralph_core::chat_runs::Lands;
-use ralph_core::chat_status::{route_input, EmptySubmit};
+use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Status};
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget};
 use ratatui_textarea::TextArea;
 use std::collections::{BTreeSet, VecDeque};
@@ -201,16 +202,22 @@ impl Shell {
             queued: self.queue.entries.len(),
         });
         let bar = (self.setup.facts)();
+        let facts = bar.clone().map(Status::from).unwrap_or_default();
+        let footer = prompt_footer(
+            self.pane.hint.as_deref(),
+            &facts,
+            usize::from(columns),
+            PromptMode::Emacs,
+        );
         let status = self.setup.status.line(bar.as_ref(), running, columns);
-        let _ = self.screen.draw(|frame| {
-            draw(
-                frame,
-                &self.pane,
-                &status,
-                &self.setup.status.colors,
-                &self.input,
-            );
-        });
+        let chrome = Chrome {
+            status: &status,
+            footer: &footer,
+            colors: &self.setup.status.colors,
+        };
+        let _ = self
+            .screen
+            .draw(|frame| draw(frame, &self.pane, &chrome, &self.input));
     }
 
     fn turn_runs(&self) -> bool {

@@ -7,7 +7,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::prelude::FromCrossterm;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span as Cell};
-use ratatui::widgets::{Block, Borders, Paragraph, Widget};
+use ratatui::widgets::{Paragraph, Widget};
 use ratatui::Frame;
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use unicode_width::UnicodeWidthStr;
@@ -60,13 +60,13 @@ pub(super) fn lines_area(lines: Vec<String>) -> TextArea<'static> {
     input
 }
 
-pub(super) fn draw(
-    frame: &mut Frame,
-    pane: &Pane,
-    status: &[Span],
-    colors: &StatusColors,
-    input: &TextArea,
-) {
+pub(super) struct Chrome<'a> {
+    pub(super) status: &'a [Span],
+    pub(super) footer: &'a str,
+    pub(super) colors: &'a StatusColors,
+}
+
+pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &TextArea) {
     let area = frame.area();
     let marker_columns = u16::try_from(PROMPT_MARKER.width()).unwrap_or(0);
     let toasts = &pane.toasts.as_slice();
@@ -89,22 +89,23 @@ pub(super) fn draw(
         Constraint::Length(rows.input),
     ])
     .areas(area);
-    let hint = pane.hint.as_deref().unwrap_or_default();
-    let frame_block = Block::new()
-        .borders(Borders::TOP)
-        .title(Line::from(hint).style(Style::new().add_modifier(Modifier::DIM)));
+    let [typed_area, footer_area] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(input_area);
     let [marker_area, draft_area] =
         Layout::horizontal([Constraint::Length(marker_columns), Constraint::Min(0)])
-            .areas(frame_block.inner(input_area));
+            .areas(typed_area);
     let toast_lines: Vec<Line> = shown
         .iter()
         .skip(shown.len() - usize::from(rows.toasts))
         .map(|toast| Line::from(toast.line.fit(area.width)))
         .collect();
-    frame.render_widget(status_line(status, colors), status_area);
+    frame.render_widget(status_line(chrome.status, chrome.colors), status_area);
     frame.render_widget(Paragraph::new(log[hidden..].to_vec()), middle);
     frame.render_widget(Paragraph::new(toast_lines), toast_area);
-    frame.render_widget(frame_block, input_area);
+    frame.render_widget(
+        Line::styled(chrome.footer, Style::new().add_modifier(Modifier::DIM)),
+        footer_area,
+    );
     frame.render_widget(input, draft_area);
     if input.scroll_offset().0 == 0 {
         frame.render_widget(
@@ -158,8 +159,22 @@ mod tests {
     }
 
     fn shown(terminal: &mut Terminal<TestBackend>, pane: &Pane, input: &TextArea) -> Vec<String> {
+        shown_with(terminal, pane, input, "FOOTER")
+    }
+
+    fn shown_with(
+        terminal: &mut Terminal<TestBackend>,
+        pane: &Pane,
+        input: &TextArea,
+        footer: &str,
+    ) -> Vec<String> {
+        let chrome = Chrome {
+            status: &status(),
+            footer,
+            colors: &StatusColors::default(),
+        };
         terminal
-            .draw(|frame| draw(frame, pane, &status(), &StatusColors::default(), input))
+            .draw(|frame| draw(frame, pane, &chrome, input))
             .unwrap();
         rows(terminal)
     }
@@ -188,13 +203,12 @@ mod tests {
         }];
         terminal
             .draw(|frame| {
-                draw(
-                    frame,
-                    &pane(80, 24),
-                    &coloured,
-                    &StatusColors::default(),
-                    &input(""),
-                )
+                let chrome = Chrome {
+                    status: &coloured,
+                    footer: "",
+                    colors: &StatusColors::default(),
+                };
+                draw(frame, &pane(80, 24), &chrome, &input(""))
             })
             .unwrap();
         let cell = &terminal.backend().buffer()[(0, 0)];
@@ -256,6 +270,19 @@ mod tests {
     }
 
     #[test]
+    fn the_key_hint_footer_sits_dim_under_the_draft() {
+        let hints = "Enter send · Ctrl+J newline · Ctrl+G editor · Ctrl+D quit";
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let rows = shown_with(&mut terminal, &pane(80, 24), &input("typed"), hints);
+        let at = rows.iter().position(|row| row.contains("typed")).unwrap();
+        let below = rows.get(at + 1);
+        assert!(below.is_some_and(|row| row.starts_with(hints)), "{rows:#?}");
+        assert!(rows.iter().all(|row| !row.starts_with('─')), "{rows:#?}");
+        let cell = &terminal.backend().buffer()[(0, u16::try_from(at + 1).unwrap_or(0))];
+        assert!(cell.modifier.contains(Modifier::DIM));
+    }
+
+    #[test]
     fn the_draft_is_not_underlined() {
         let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
         let draft = lines_area(vec![
@@ -276,9 +303,9 @@ mod tests {
     fn the_empty_draft_row_starts_with_the_marker() {
         let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
         let rows = shown(&mut terminal, &pane(44, 30), &input(""));
-        assert!(rows[28].starts_with('─'), "{rows:#?}");
-        assert!(rows[29].starts_with("❯ "), "{rows:#?}");
-        assert_eq!(cursor_cell(&terminal), Some(29 * 44 + 2));
+        assert!(rows[28].starts_with("❯ "), "{rows:#?}");
+        assert!(rows[29].starts_with("FOOTER"), "{rows:#?}");
+        assert_eq!(cursor_cell(&terminal), Some(28 * 44 + 2));
     }
 
     #[test]
@@ -289,8 +316,8 @@ mod tests {
         let mut draft = input(text);
         draft.move_cursor(CursorMove::End);
         let rows = shown(&mut terminal, &pane(44, 30), &draft);
-        let border = rows.iter().rposition(|row| row.starts_with('─')).unwrap();
-        let drawn = &rows[border + 1..30];
+        let top = rows.iter().position(|row| row.starts_with("❯ ")).unwrap();
+        let drawn = &rows[top..29];
         assert!(drawn.len() >= 2, "{rows:#?}");
         assert!(drawn[0].starts_with("❯ ok,"), "{rows:#?}");
         for row in &drawn[1..] {
@@ -305,7 +332,7 @@ mod tests {
             .collect();
         assert_eq!(words[1..], text.split_whitespace().collect::<Vec<_>>()[..]);
         let last = drawn[drawn.len() - 1].trim_end();
-        let cursor = (border + drawn.len()) * 44 + last.chars().count();
+        let cursor = (top + drawn.len() - 1) * 44 + last.chars().count();
         assert_eq!(cursor_cell(&terminal), Some(cursor), "{rows:#?}");
     }
 
@@ -327,15 +354,15 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_prompt_sits_on_the_bottom_row() {
+    fn the_empty_prompt_sits_right_above_the_footer() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let rows = shown(&mut terminal, &pane(80, 24), &input(""));
-        assert!(rows[22].starts_with('─'), "{rows:#?}");
+        assert!(rows[22].starts_with("❯ "), "{rows:#?}");
         assert!(
             rows[1..22].iter().all(|row| row.trim().is_empty()),
             "{rows:#?}"
         );
-        assert!(rows[23].starts_with("❯ "), "{rows:#?}");
+        assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
     }
 
     #[test]
@@ -348,8 +375,8 @@ mod tests {
             rows[1..20].iter().all(|row| row.trim().is_empty()),
             "{rows:#?}"
         );
-        assert!(rows[22].starts_with('─'), "{rows:#?}");
-        assert!(rows[23].contains("typed"));
+        assert!(rows[22].contains("typed"));
+        assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
     }
 
     #[test]
@@ -359,12 +386,12 @@ mod tests {
         let refusal = format!("'main' is the main chat, not a thread name.\n{usage}");
         let (pane, _) = step(pane(80, 24), Event::Notice(refusal), Instant::now());
         let rows = shown(&mut terminal, &pane, &input(""));
-        let border = rows.iter().position(|row| row.starts_with('─')).unwrap();
-        let top = rows[1..border]
+        let draft = rows.iter().position(|row| row.starts_with("❯ ")).unwrap();
+        let top = rows[1..draft]
             .iter()
             .position(|row| !row.trim().is_empty())
-            .map_or(border, |at| at + 1);
-        let log = &rows[top..border];
+            .map_or(draft, |at| at + 1);
+        let log = &rows[top..draft];
         assert!(!log.is_empty(), "{rows:#?}");
         assert!(log.iter().all(|row| !row.trim().is_empty()), "{rows:#?}");
         let drawn: Vec<&str> = log.iter().flat_map(|row| row.split_whitespace()).collect();
