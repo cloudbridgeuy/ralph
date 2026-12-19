@@ -84,9 +84,11 @@ impl RemoteSession {
         kind: QuestionKind,
         question: &str,
     ) -> Option<String> {
-        let answer = match self.relayed(question, Shows::Question) {
-            true => self.hinted(ask, kind, question),
-            false => ask.answer(question),
+        let hinted = self.relayed(question, Shows::Question);
+        let answer = match (self.typing.link.is_some(), hinted) {
+            (true, _) => self.pane_answer(kind, question, hinted),
+            (false, true) => self.hinted(ask, kind, question),
+            (false, false) => ask.answer(question),
         };
         self.answered(answer.as_deref());
         answer

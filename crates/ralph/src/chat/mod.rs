@@ -14,10 +14,6 @@ mod inbox;
 mod keys;
 pub(crate) mod mute;
 mod nudge;
-#[expect(
-    dead_code,
-    reason = "the pane loop is wired in a later commit of GUZ-2169"
-)]
 mod pane;
 mod prompt;
 mod queue;

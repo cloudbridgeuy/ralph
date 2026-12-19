@@ -1,10 +1,13 @@
 use crate::chat::cell::ShellState;
 use crate::chat::editor::edit_temp_file;
 use crate::chat::mute::Alerts;
+use crate::chat::pane::{open, Inbound, Setup, StatusLine};
 use crate::chat::schedule::Keyboard;
 use crate::chat::stash::DraftStash;
 use crate::inbox_alert;
 use crate::signal;
+use crate::theme_slots::ResolveColors;
+use crate::warn::print_above_prompt;
 use deliver::deliver;
 pub(super) use editor::pasted_text;
 use editor::PromptEditor;
@@ -27,6 +30,7 @@ use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_close::Consent;
 use ralph_core::serve_remote::{version_mismatch_client, FrameError};
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
+use ralph_core::status_segments::Separator;
 use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_core::worker::Report;
 use ralph_server::backoff::wait_unless;
@@ -48,9 +52,11 @@ use std::io::{self, IsTerminal, Write};
 use std::net::Shutdown;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+const PANE_ROWS: usize = 1024;
 const POLL: Duration = Duration::from_millis(100);
 const DIAL_FIRST_DELAY: Duration = Duration::from_millis(250);
 const DIAL_DELAY_CAP: Duration = Duration::from_secs(5);
@@ -738,19 +744,77 @@ pub(super) fn run(
     if remote.claim_pair(signal::is_terminated)?.is_none() {
         return Ok(Departure::Restart);
     }
-    remote.typing.desk = Some(remote.desk(gate, setup.prefixes));
-    if let Some(departure) = arrive(&remote, setup.recap)?.departure() {
+    let pane_mode = setup.pair.is_some() && io::stdin().is_terminal() && io::stdout().is_terminal();
+    let (to, inbound) = std::sync::mpsc::channel();
+    if pane_mode {
+        remote.printer = Arc::new(panel::PanePrinter(to.clone()));
+    }
+    let desk = remote.desk(gate, setup.prefixes);
+    remote.typing.desk = Some(desk.clone());
+    if let Some(departure) = arrive(&remote, setup.recap && !pane_mode)?.departure() {
         remote.end_session();
         return Ok(departure);
     }
     let break_flag = Arc::new(AtomicBool::new(false));
     let _term_break = signal::arm_terminate(&break_flag);
+    if pane_mode {
+        let departure = run_in_pane(&mut remote, &setup, desk, (to, inbound));
+        print_above_prompt(None);
+        remote.leave_pane();
+        let departure = departure?;
+        remote.end_session();
+        return Ok(departure);
+    }
     let mut prompt = PromptEditor::new(&remote, &setup, &break_flag);
     let departure = converse_until_exit(&remote, &mut prompt);
     prompt.save_unsent();
     let departure = departure?;
     remote.end_session();
     Ok(departure)
+}
+
+fn run_in_pane(
+    remote: &mut RemoteSession,
+    setup: &PromptSetup,
+    desk: typing::Desk,
+    (to, inbound): (Sender<Inbound>, Receiver<Inbound>),
+) -> Result<Departure, Box<dyn Error>> {
+    let Some(pair) = setup.pair.clone() else {
+        return Ok(Departure::Restart);
+    };
+    let (rows, rows_in) = std::sync::mpsc::sync_channel(PANE_ROWS);
+    print_above_prompt(Some(rows));
+    let shared = lock(&remote.stream).live.shared();
+    let color = remote.stdout_is_tty;
+    let status = StatusLine {
+        colors: remote.config.theme.status.resolve().0,
+        separator: match (color, remote.config.chat.status_powerline) {
+            (false, _) => Separator::Bar,
+            (true, true) => Separator::Powerline,
+            (true, false) => Separator::Block,
+        },
+        pair,
+        alerts: remote.alert.clone(),
+    };
+    let thread = remote.attached.borrow().clone();
+    let setup = Setup {
+        side: Box::new(desk),
+        status,
+        facts: Box::new(move || lock_shared(&shared)),
+        rows: rows_in,
+        editor: remote.editor.clone(),
+        links: crate::render::stdout_links(true),
+        history: remote.pane_history(),
+        thread,
+    };
+    remote.typing.link = Some(open(setup, to, inbound)?);
+    remote.converse_in_pane()
+}
+
+fn lock_shared(
+    shared: &Mutex<Option<ralph_server::chat::serve_proto::Bar>>,
+) -> Option<ralph_server::chat::serve_proto::Bar> {
+    shared.lock().ok().and_then(|bar| bar.clone())
 }
 
 fn converse_until_exit(
@@ -793,10 +857,6 @@ mod local;
 mod one_key;
 pub(super) mod output;
 mod pane;
-#[expect(
-    dead_code,
-    reason = "the pane loop is wired in the last commit of GUZ-2169"
-)]
 mod panel;
 pub(super) mod permission;
 mod printer;

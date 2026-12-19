@@ -123,7 +123,7 @@ impl RemoteSession {
         let resumes = matches!(request, ClientMsg::HoldResume { .. });
         let mut progress = Progress::new(
             resumes || matches!(request, ClientMsg::Hold { progress: true, .. }),
-            self.stdout_is_tty,
+            self.stdout_is_tty && self.typing.link.is_none(),
         );
         let mut holding = resumes || matches!(request, ClientMsg::Hold { .. });
         let mut last_ping = Instant::now();
