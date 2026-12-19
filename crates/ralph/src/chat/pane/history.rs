@@ -1,5 +1,6 @@
+use super::draw::lines_area;
 use ralph_core::chat_pane::{Recall, Swap};
-use ratatui_textarea::{CursorMove, TextArea, WrapMode};
+use ratatui_textarea::{CursorMove, TextArea};
 
 fn apply(swap: Swap, input: &mut TextArea<'static>) -> bool {
     let text = match swap {
@@ -7,8 +8,7 @@ fn apply(swap: Swap, input: &mut TextArea<'static>) -> bool {
         Swap::Put(draft) => draft.as_str().to_string(),
         Swap::Clear => String::new(),
     };
-    *input = TextArea::from(text.lines().map(String::from).collect::<Vec<_>>());
-    input.set_wrap_mode(WrapMode::WordOrGlyph);
+    *input = lines_area(text.lines().map(String::from).collect());
     input.move_cursor(CursorMove::Bottom);
     input.move_cursor(CursorMove::End);
     true

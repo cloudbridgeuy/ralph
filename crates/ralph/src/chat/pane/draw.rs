@@ -61,6 +61,7 @@ pub(super) fn draft_area(draft: &Draft) -> TextArea<'static> {
 pub(super) fn lines_area(lines: Vec<String>) -> TextArea<'static> {
     let mut input = TextArea::from(lines);
     input.set_wrap_mode(WrapMode::WordOrGlyph);
+    input.set_cursor_line_style(Style::default());
     input
 }
 
@@ -120,7 +121,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::style::Modifier;
     use ratatui::Terminal;
-    use ratatui_textarea::{CursorMove, WrapMode};
+    use ratatui_textarea::CursorMove;
     use std::time::Instant;
 
     fn span(text: &str) -> Span {
@@ -140,9 +141,7 @@ mod tests {
     }
 
     fn input(text: &str) -> TextArea<'static> {
-        let mut input = TextArea::from(text.lines().map(String::from).collect::<Vec<_>>());
-        input.set_wrap_mode(WrapMode::WordOrGlyph);
-        input
+        lines_area(text.lines().map(String::from).collect())
     }
 
     fn pane(columns: u16, rows: u16) -> Pane {
@@ -261,6 +260,23 @@ mod tests {
         assert!(narrow[0].starts_with("PREFIX"));
         assert!(narrow[11].starts_with("SUFFIX"));
         assert!(count(&narrow, "word") > count(&wide, "word"));
+    }
+
+    #[test]
+    fn the_draft_is_not_underlined() {
+        let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
+        let draft = lines_area(vec![
+            "ok, looking better, but not sold that it's the right look".into(),
+        ]);
+        shown(&mut terminal, &pane(44, 30), &draft);
+        let underlined = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .filter(|cell| cell.modifier.contains(Modifier::UNDERLINED))
+            .count();
+        assert_eq!(underlined, 0);
     }
 
     #[test]
