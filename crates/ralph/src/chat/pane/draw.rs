@@ -1,8 +1,10 @@
+use crate::status_theme::StatusColors;
 use ralph_core::chat_draft::Draft;
 use ralph_core::chat_pane::{LogEntry, Pane, MAX_TOASTS};
 use ralph_core::status_segments::{Lines, Span};
 use ratatui::layout::{Constraint, Layout};
-use ratatui::style::{Modifier, Style};
+use ratatui::prelude::FromCrossterm;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span as Cell};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
@@ -13,7 +15,7 @@ const MIN_DRAFT_ROWS: u16 = 3;
 const BORDER_ROWS: u16 = 1;
 const STATUS_ROWS: u16 = 2;
 
-fn status_line(spans: &[Span]) -> Line<'_> {
+fn status_line<'a>(spans: &'a [Span], colors: &StatusColors) -> Line<'a> {
     spans
         .iter()
         .map(|span| {
@@ -22,7 +24,11 @@ fn status_line(spans: &[Span]) -> Line<'_> {
             } else {
                 Modifier::empty()
             };
-            Cell::styled(span.text.as_str(), Style::new().add_modifier(weight))
+            let style = Style::new()
+                .fg(Color::from_crossterm(colors.color(span.fg)))
+                .bg(Color::from_crossterm(colors.color(span.bg)))
+                .add_modifier(weight);
+            Cell::styled(span.text.as_str(), style)
         })
         .collect()
 }
@@ -59,7 +65,13 @@ pub(super) fn draft_area(draft: &Draft) -> TextArea<'static> {
     input
 }
 
-pub(super) fn draw(frame: &mut Frame, pane: &Pane, lines: &Lines, input: &TextArea) {
+pub(super) fn draw(
+    frame: &mut Frame,
+    pane: &Pane,
+    lines: &Lines,
+    colors: &StatusColors,
+    input: &TextArea,
+) {
     let area = frame.area();
     let room = area.height.saturating_sub(STATUS_ROWS);
     let input_rows = (draft_rows(input, area.width, area.height) + BORDER_ROWS).min(room);
@@ -86,12 +98,12 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, lines: &Lines, input: &TextAr
         .skip(shown.len() - usize::from(toast_rows))
         .map(|toast| Line::from(toast.line.fit(area.width)))
         .collect();
-    frame.render_widget(status_line(&lines.prefix), prefix);
+    frame.render_widget(status_line(&lines.prefix, colors), prefix);
     frame.render_widget(Paragraph::new(log_rows(pane, middle.height)), middle);
     frame.render_widget(Paragraph::new(toast_lines), toast_area);
     frame.render_widget(frame_block, input_area);
     frame.render_widget(input, draft_area);
-    frame.render_widget(status_line(&lines.suffix), suffix);
+    frame.render_widget(status_line(&lines.suffix, colors), suffix);
 }
 
 #[cfg(test)]
@@ -144,7 +156,7 @@ mod tests {
 
     fn shown(terminal: &mut Terminal<TestBackend>, pane: &Pane, input: &TextArea) -> Vec<String> {
         terminal
-            .draw(|frame| draw(frame, pane, &lines(), input))
+            .draw(|frame| draw(frame, pane, &lines(), &StatusColors::default(), input))
             .unwrap();
         rows(terminal)
     }
@@ -160,6 +172,35 @@ mod tests {
 
     fn count(rows: &[String], text: &str) -> usize {
         rows.iter().filter(|row| row.contains(text)).count()
+    }
+
+    #[test]
+    fn a_status_span_keeps_its_colour_in_the_pane() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let coloured = Lines {
+            prefix: vec![Span {
+                text: "MODE".into(),
+                fg: Shade::ModeIdleFg,
+                bg: Shade::ModeIdleBg,
+                bold: true,
+            }],
+            suffix: Vec::new(),
+        };
+        terminal
+            .draw(|frame| {
+                draw(
+                    frame,
+                    &pane(80, 24),
+                    &coloured,
+                    &StatusColors::default(),
+                    &input(""),
+                )
+            })
+            .unwrap();
+        let cell = &terminal.backend().buffer()[(0, 0)];
+        assert_eq!(cell.fg, ratatui::style::Color::Black);
+        assert_eq!(cell.bg, ratatui::style::Color::LightGreen);
+        assert!(cell.modifier.contains(Modifier::BOLD));
     }
 
     #[test]
