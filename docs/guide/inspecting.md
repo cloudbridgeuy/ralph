@@ -47,8 +47,9 @@ outside a git repo takes no snapshots. A snapshot failure warns and never stops 
   files out with `.gitignore`.
 - A store inside the repo is left out of the snapshots.
 - Workers snapshot their worktree at spawn and after each turn. Each worker report ends with
-  two diffstats: since spawn and since the last turn.
-- A `done` report can also show an advisory test review before the diffstats. It compares
+  one change summary line. [`[workers] report_changes`](../configuration.md) switches to
+  diffstats since spawn and since the last turn, or turns the block off.
+- A `done` report can also show an advisory test review before the change block. It compares
   snapshots from worker-declared assertion failures, and caps the section at 60 lines.
   `no red run known` marks test changes without a known prior failure. `test comparison
   unavailable` means the comparison failed or snapshots were unavailable. Neither blocks

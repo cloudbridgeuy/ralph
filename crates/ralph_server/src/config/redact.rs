@@ -77,6 +77,7 @@ const SAFE_KEYS: &[&str] = &[
     "tag.model",
     "tag.provider",
     "workers.pr_provider",
+    "workers.report_changes",
     "mermaid.style",
     "wire.prices",
     "chat.name",

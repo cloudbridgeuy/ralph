@@ -1,7 +1,12 @@
+use crate::config::AppConfig;
 use crate::snapshot::{base_of, run_diff, stdout_of, Snapshotter};
 use crate::tool_path::tool_command;
 use crate::warn::warn_if_err;
 use ralph_core::changes::red::{render, Review};
+use ralph_core::changes::report::{
+    full_blocks, parse_conflicts, parse_divergence, parse_numstat, summary_line, ChangeSummary,
+    ReportChanges,
+};
 use ralph_core::changes::{
     append_changes, diff_args, render_changes, spawn_request, turn_request, SnapshotRange,
 };
@@ -13,7 +18,7 @@ use ralph_core::snapshot::{
 use ralph_core::worker::ReportStatus;
 use std::io;
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 mod red;
 
@@ -95,14 +100,85 @@ impl WorkerChanges {
         self.snapshotter.remove_index()
     }
 
+    fn worktree_git(&self, args: &[&str]) -> Command {
+        let mut command = tool_command("git");
+        command
+            .arg("-C")
+            .arg(&self.worktree)
+            .args(args)
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn git_text(&self, args: &[&str]) -> io::Result<String> {
+        stdout_of(&mut self.worktree_git(args))
+    }
+
     fn merge_base(&self) -> io::Result<String> {
-        stdout_of(
-            tool_command("git")
-                .arg("-C")
-                .arg(&self.worktree)
-                .args(["merge-base", "HEAD", &base_of(&self.worktree)])
-                .stdin(Stdio::null()),
-        )
+        self.merge_base_with(&base_of(&self.worktree))
+    }
+
+    fn merge_base_with(&self, base: &str) -> io::Result<String> {
+        self.git_text(&["merge-base", "HEAD", base])
+    }
+
+    fn conflicts_with(&self, base: &str) -> io::Result<Vec<String>> {
+        let output = self
+            .worktree_git(&[
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "-z",
+                base,
+                "HEAD",
+            ])
+            .output()?;
+        match output.status.code() {
+            Some(0) => Ok(Vec::new()),
+            Some(1) => Ok(parse_conflicts(&String::from_utf8_lossy(&output.stdout))),
+            _ => Err(io::Error::other("git merge-tree failed")),
+        }
+    }
+
+    fn summary(&self, tree: &str) -> io::Result<String> {
+        let base = base_of(&self.worktree);
+        let counts = self.git_text(&[
+            "rev-list",
+            "--left-right",
+            "--count",
+            &format!("{base}...HEAD"),
+        ])?;
+        let merge_base = self.merge_base_with(&base)?;
+        let numstat = stdout_of(
+            self.worktree_git(&[
+                "diff",
+                "--numstat",
+                "--no-ext-diff",
+                "--no-textconv",
+                &merge_base,
+                tree,
+                "--",
+            ])
+            .env(
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                self.snapshotter.side().join("objects"),
+            ),
+        )?;
+        let status = self.git_text(&[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ])?;
+        Ok(summary_line(&ChangeSummary {
+            branch: self.git_text(&["rev-parse", "--abbrev-ref", "HEAD"])?,
+            divergence: parse_divergence(&counts)
+                .ok_or_else(|| io::Error::other("unreadable commit counts"))?,
+            totals: parse_numstat(&numstat),
+            dirty_files: status.lines().count(),
+            conflicts: self.conflicts_with(&base)?,
+            base,
+        }))
     }
 
     fn since_spawn(&self, tree: &str) -> io::Result<String> {
@@ -141,17 +217,31 @@ impl WorkerChanges {
     }
 
     pub fn attach_to(&self, text: &str, status: ReportStatus) -> String {
+        let mode = AppConfig::load()
+            .map(|config| config.workers.report_changes)
+            .unwrap_or_default();
+        self.attach_as(text, status, mode)
+    }
+
+    fn change_blocks(&self, tree: String, mode: ReportChanges) -> Vec<String> {
+        match mode {
+            ReportChanges::Summary => self.summary(&tree).ok().into_iter().collect(),
+            ReportChanges::Full => full_blocks(
+                self.since_spawn(&tree).ok(),
+                self.since_last_turn(tree).ok(),
+            ),
+            ReportChanges::Off => Vec::new(),
+        }
+    }
+
+    fn attach_as(&self, text: &str, status: ReportStatus, mode: ReportChanges) -> String {
         let mut blocks = Vec::new();
         match self.snapshotter.write_tree() {
             Ok(tree) => {
                 if status == ReportStatus::Done {
                     blocks.extend(render(&self.review(&tree)));
                 }
-                blocks.extend(
-                    [self.since_spawn(&tree), self.since_last_turn(tree)]
-                        .into_iter()
-                        .filter_map(Result::ok),
-                );
+                blocks.extend(self.change_blocks(tree, mode));
             }
             Err(_) if status == ReportStatus::Done => blocks.extend(render(&[Review::Unavailable])),
             Err(_) => {}
@@ -351,6 +441,94 @@ mod red_tests {
             .contains("Tests — no red run known"));
         Ok(())
     }
+    fn git(site: &WorkerSite, args: &[&str]) -> io::Result<()> {
+        let status = Command::new("git")
+            .args(["-c", "user.name=test", "-c", "user.email=test@test"])
+            .args(args)
+            .current_dir(&site.worktree)
+            .status()?;
+        assert!(status.success(), "git {args:?}");
+        Ok(())
+    }
+
+    fn commit(site: &WorkerSite, path: &str, body: &str) -> io::Result<()> {
+        fs::write(site.worktree.join(path), body)?;
+        git(site, &["add", path])?;
+        git(site, &["commit", "-qm", path])
+    }
+
+    fn report_of(changes: &WorkerChanges, mode: ReportChanges) -> String {
+        changes.attach_as("body", ReportStatus::Question, mode)
+    }
+
+    #[test]
+    fn summary_mode_reports_one_line_for_a_committed_branch() -> io::Result<()> {
+        let (_dir, site) = setup()?;
+        git(&site, &["checkout", "-qb", "worker/A"])?;
+        let changes = open(&site)?;
+        changes.snapshot_turn()?;
+        commit(&site, "a.rs", "one\ntwo\n")?;
+        assert_eq!(
+            report_of(&changes, ReportChanges::Summary),
+            "body\n\nworker/A: 1 ahead of main, 0 behind · 1 file +2/-0 · worktree clean · merges clean"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn summary_mode_reports_dirty_files_and_conflicts_with_main() -> io::Result<()> {
+        let (_dir, site) = setup()?;
+        git(&site, &["checkout", "-qb", "worker/A"])?;
+        commit(&site, "a.rs", "worker\n")?;
+        git(&site, &["checkout", "-q", "main"])?;
+        commit(&site, "a.rs", "main\n")?;
+        git(&site, &["checkout", "-q", "worker/A"])?;
+        fs::write(site.worktree.join("new.rs"), "new\n")?;
+        let changes = open(&site)?;
+        assert_eq!(
+            report_of(&changes, ReportChanges::Summary),
+            "body\n\nworker/A: 1 ahead of main, 1 behind · 2 files +2/-0 · worktree dirty: 1 file · conflicts: a.rs"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn full_mode_prints_identical_diffstats_once() -> io::Result<()> {
+        let (_dir, site) = setup()?;
+        let changes = open(&site)?;
+        changes.snapshot_turn()?;
+        fs::write(site.worktree.join("a.rs"), "one\n")?;
+        let report = report_of(&changes, ReportChanges::Full);
+        assert!(
+            report.contains("changed in worker A since spawn\n"),
+            "{report}"
+        );
+        assert!(!report.contains("during turn"), "{report}");
+        assert_eq!(report.matches("a.rs |").count(), 1, "{report}");
+        Ok(())
+    }
+
+    #[test]
+    fn off_mode_adds_no_change_block() -> io::Result<()> {
+        let (_dir, site) = setup()?;
+        let changes = open(&site)?;
+        changes.snapshot_turn()?;
+        fs::write(site.worktree.join("a.rs"), "one\n")?;
+        assert_eq!(report_of(&changes, ReportChanges::Off), "body");
+        Ok(())
+    }
+
+    #[test]
+    fn off_mode_keeps_the_red_test_warning() -> io::Result<()> {
+        let (_dir, site) = setup()?;
+        let changes = open(&site)?;
+        fs::write(site.worktree.join("tests.rs"), "#[test] fn t() {}\n")?;
+        let report = changes.attach_as("body", ReportStatus::Done, ReportChanges::Off);
+        assert!(report.contains("no red run known"), "{report}");
+        assert!(!report.contains("changed in worker"), "{report}");
+        Ok(())
+    }
+
     fn mixed_binary_review() -> io::Result<String> {
         let (_dir, site) = setup()?;
         let tests = site.worktree.join("tests");
