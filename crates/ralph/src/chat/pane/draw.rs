@@ -1,6 +1,6 @@
 use crate::status_theme::StatusColors;
 use ralph_core::chat_draft::Draft;
-use ralph_core::chat_pane::{LogEntry, Pane, MAX_TOASTS};
+use ralph_core::chat_pane::{wrap_rows, LogEntry, Pane, MAX_TOASTS};
 use ralph_core::status_segments::{Lines, Span};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::prelude::FromCrossterm;
@@ -46,10 +46,11 @@ fn draft_rows(input: &TextArea, columns: u16, rows: u16) -> u16 {
         .min((rows / 3).max(MIN_DRAFT_ROWS))
 }
 
-fn log_lines(pane: &Pane) -> Vec<Line<'_>> {
+fn log_lines(pane: &Pane, columns: u16) -> Vec<Line<'static>> {
     pane.log
         .iter()
-        .flat_map(|LogEntry::Notice(text)| text.lines().map(Line::from))
+        .flat_map(|LogEntry::Notice(text)| wrap_rows(text, columns))
+        .map(Line::from)
         .collect()
 }
 
@@ -78,7 +79,7 @@ pub(super) fn draw(
     let toast_rows = u16::try_from(shown.len())
         .unwrap_or(0)
         .min(room - input_rows);
-    let log = log_lines(pane);
+    let log = log_lines(pane, area.width);
     let log_rows = u16::try_from(log.len())
         .unwrap_or(u16::MAX)
         .min(room - input_rows - toast_rows);
@@ -297,5 +298,21 @@ mod tests {
         assert!(rows[3].starts_with('─'), "{rows:#?}");
         assert!(rows[4].starts_with("typed"));
         assert!(rows[23].starts_with("SUFFIX"));
+    }
+
+    #[test]
+    fn a_long_notice_line_wraps_to_the_pane_width_and_the_log_counts_its_rows() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let usage = "usage: /thread switch <name> [--auto-merge | --auto-drop] [--model <model>] switches this chat to thread <name>; flags apply only to creation; /thread main returns to main.";
+        let refusal = format!("'main' is the main chat, not a thread name.\n{usage}");
+        let (pane, _) = step(pane(80, 24), Event::Notice(refusal), Instant::now());
+        let rows = shown(&mut terminal, &pane, &input(""));
+        let border = rows.iter().position(|row| row.starts_with('─')).unwrap();
+        let log = &rows[1..border];
+        assert!(log.iter().all(|row| !row.trim().is_empty()), "{rows:#?}");
+        let drawn: Vec<&str> = log.iter().flat_map(|row| row.split_whitespace()).collect();
+        for word in usage.split_whitespace() {
+            assert!(drawn.contains(&word), "{word}: {rows:#?}");
+        }
     }
 }
