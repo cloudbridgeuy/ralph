@@ -8,6 +8,7 @@ use serde_json::Value;
 const VIEW_VALUES: &[&str] = &["table", "list"];
 const THINKING_VALUES: &[&str] = &["off", "preview", "full"];
 const PR_PROVIDER_VALUES: &[&str] = &["github", "none"];
+const REPORT_CHANGES_VALUES: &[&str] = &["summary", "full", "off"];
 const WORD_MAX: usize = 24;
 const NAME_MAX: usize = 40;
 const NUMBER_MAX: usize = 12;
@@ -43,6 +44,7 @@ pub fn key_class(key: &str) -> Class {
         "chat.thinking" => Class::Enum(THINKING_VALUES),
         "workers.view" => Class::Enum(VIEW_VALUES),
         "workers.pr_provider" => Class::Enum(PR_PROVIDER_VALUES),
+        "workers.report_changes" => Class::Enum(REPORT_CHANGES_VALUES),
         "theme.name" | "theme.agent" | "theme.assistant.code" | "theme.agent.code" => Class::Name,
         "mermaid.style.palette" | "mermaid.style.curve" => Class::Word,
         "web.font" | "mermaid.style.font_family" | "mermaid.style.font_family_mono" => Class::Font,

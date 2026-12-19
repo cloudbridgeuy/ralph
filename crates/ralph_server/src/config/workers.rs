@@ -1,3 +1,4 @@
+use ralph_core::changes::report::ReportChanges;
 use ralph_core::worker::WorkerShell;
 use ralph_core::workers_view::Layout;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,8 @@ pub struct WorkersSection {
     pub view: Layout,
     #[serde(default)]
     pub pr_provider: PrProvider,
+    #[serde(default)]
+    pub report_changes: ReportChanges,
     #[serde(default = "default_lookup_timeout_ms")]
     pub lookup_timeout_ms: u64,
     #[serde(default = "default_cache_secs")]
@@ -39,6 +42,7 @@ impl Default for WorkersSection {
         Self {
             view: Layout::default(),
             pr_provider: PrProvider::default(),
+            report_changes: ReportChanges::default(),
             lookup_timeout_ms: default_lookup_timeout_ms(),
             cache_secs: default_cache_secs(),
             verify_on_drift: true,
@@ -82,6 +86,7 @@ mod tests {
         let expected = WorkersSection {
             view: Layout::Table,
             pr_provider: PrProvider::Github,
+            report_changes: ReportChanges::Summary,
             lookup_timeout_ms: 5000,
             cache_secs: 60,
             verify_on_drift: true,
@@ -103,6 +108,7 @@ mod tests {
             WorkersSection {
                 view: Layout::Table,
                 pr_provider: PrProvider::None,
+                report_changes: ReportChanges::Summary,
                 lookup_timeout_ms: 250,
                 cache_secs: 1,
                 verify_on_drift: true,
@@ -144,6 +150,24 @@ mod tests {
                 Some("[workers] shell must be \"zsh\", \"bash\", or \"none\"")
             );
         }
+    }
+
+    #[test]
+    fn every_report_changes_value_parses() {
+        for (value, expected) in [
+            ("summary", ReportChanges::Summary),
+            ("full", ReportChanges::Full),
+            ("off", ReportChanges::Off),
+        ] {
+            let config: AppConfig =
+                toml::from_str(&format!("[workers]\nreport_changes = \"{value}\"\n")).unwrap();
+            assert_eq!(config.workers.report_changes, expected);
+        }
+    }
+
+    #[test]
+    fn an_unknown_report_changes_value_is_rejected() {
+        assert!(toml::from_str::<AppConfig>("[workers]\nreport_changes = \"short\"\n").is_err());
     }
 
     #[test]

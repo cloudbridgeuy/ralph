@@ -8,6 +8,7 @@ use std::collections::HashSet;
 mod cap;
 mod rebase;
 pub mod red;
+pub mod report;
 
 use cap::cap_output;
 pub use rebase::{diff_base, merge_tree_args, merged_tree, with_note, DiffBase, UPSTREAM_NOTE};

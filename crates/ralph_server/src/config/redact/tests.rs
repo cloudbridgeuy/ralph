@@ -357,6 +357,10 @@ fn closed_enum_fields_redact_unknown_words() {
     assert!(redacts("workers.view", &json!("ghp_SECRET"), false));
     assert!(redacts("workers.view", &json!("grid"), false));
     assert!(redacts("workers.pr_provider", &json!("gitlab"), false));
+    for value in ["summary", "full", "off"] {
+        assert!(!redacts("workers.report_changes", &json!(value), false));
+    }
+    assert!(redacts("workers.report_changes", &json!("short"), false));
 }
 
 #[test]
