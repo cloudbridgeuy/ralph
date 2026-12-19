@@ -18,6 +18,7 @@ use idle::{lock, next_frame, Seen, Wire};
 use printer::{Printer, Stdout};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::AnswerArgs;
+use ralph_core::chat_edit_mode::{esc_clears_draft, resolve_edit_mode};
 use ralph_core::chat_pair::PairId;
 use ralph_core::chat_status::{Route, Status};
 use ralph_core::chat_switch::SwitchRequest;
@@ -808,6 +809,7 @@ fn run_in_pane(
         facts: Box::new(move || lock_shared(&shared)),
         rows: rows_in,
         editor: remote.editor.clone(),
+        esc_clears: esc_clears_draft(resolve_edit_mode(remote.config.chat.edit_mode.as_deref()).0),
         links: crate::render::stdout_links(true),
         history: remote.pane_history(),
         thread,

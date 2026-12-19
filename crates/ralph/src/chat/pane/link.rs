@@ -45,6 +45,7 @@ pub(in crate::chat) struct Setup {
     pub(in crate::chat) facts: Box<dyn Fn() -> Option<Bar> + Send>,
     pub(in crate::chat) rows: Receiver<String>,
     pub(in crate::chat) editor: Vec<String>,
+    pub(in crate::chat) esc_clears: bool,
     pub(in crate::chat) links: MarkdownLinks,
     pub(in crate::chat) history: Vec<String>,
     pub(in crate::chat) thread: Option<ThreadRef>,

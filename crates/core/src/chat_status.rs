@@ -14,7 +14,7 @@ use crate::chat_spec::Keyword;
 use crate::chat_stage::{parse_stage_args, StageCommand};
 use crate::chat_switch::SwitchRequest;
 use crate::chat_thread::AutoMode;
-use crate::chat_thread_auto::PendingClose;
+use crate::chat_thread_auto::{close_footer, PendingClose};
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine, ThreadOp};
 use crate::chat_view::{ViewRequest, ViewUsage};
 use crate::diff_command::{parse_diff_args, DiffArgs};
@@ -835,6 +835,23 @@ pub fn footer(unread: usize, width: usize, mode: PromptMode) -> String {
             .collect()
     };
     format!("{}\n", fit(candidates, width))
+}
+
+pub fn prompt_footer(
+    notice: Option<&str>,
+    status: &Status,
+    width: usize,
+    mode: PromptMode,
+) -> String {
+    if let Some(notice) = notice {
+        return priority_footer(notice, width, mode);
+    }
+    if let Some(closed) = close_footer(&status.closes, width) {
+        return priority_footer(&closed, width, mode);
+    }
+    footer(status.unread, width, mode)
+        .trim_end_matches('\n')
+        .to_string()
 }
 
 #[cfg(test)]

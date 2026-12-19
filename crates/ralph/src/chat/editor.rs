@@ -4,7 +4,7 @@ use crate::chat::thread::fork_of;
 use crate::clipboard::PASTE_IMAGE;
 use ralph_core::chat_direct::direct_completions;
 use ralph_core::chat_draft::{draft_below_separator, editor_prefill, Draft};
-use ralph_core::chat_edit_mode::{esc_clears_draft, EditMode as EditModeConfig};
+use ralph_core::chat_edit_mode::{esc_clears_draft, esc_twice, EditMode as EditModeConfig};
 use ralph_core::chat_hold::{hold_completions, HoldCompletion};
 use ralph_core::chat_memory::Role;
 use ralph_core::chat_nudge::nudge_completions;
@@ -208,10 +208,10 @@ pub(super) struct ChatEditMode {
 }
 
 pub(super) fn esc_esc(esc_pending: bool, event: ReedlineEvent) -> (bool, ReedlineEvent) {
-    match (esc_pending, event) {
-        (true, ReedlineEvent::Esc) => (false, ReedlineEvent::Edit(vec![EditCommand::Clear])),
-        (false, ReedlineEvent::Esc) => (true, ReedlineEvent::Esc),
-        (_, event) => (false, event),
+    let (pending, clear) = esc_twice(esc_pending, matches!(event, ReedlineEvent::Esc));
+    match clear {
+        true => (pending, ReedlineEvent::Edit(vec![EditCommand::Clear])),
+        false => (pending, event),
     }
 }
 

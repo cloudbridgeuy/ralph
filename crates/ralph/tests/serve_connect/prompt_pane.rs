@@ -375,27 +375,21 @@ impl Fixture {
         sleep(SETTLE);
         let screen = self.visible(&pty.output);
         let rows: Vec<&str> = screen.lines().collect();
-        let divider = rows.iter().rposition(|row| row.starts_with('─'));
-        let divider = divider.unwrap_or_default();
-        assert!(divider > 0, "{screen}");
-        assert!(
-            rows[..divider].iter().any(|row| row.contains(shown)),
-            "{screen}"
-        );
-        assert!(
-            !rows[divider..].iter().any(|row| row.contains(shown)),
-            "{screen}"
-        );
+        let footer = rows.iter().position(|row| row.contains("Enter send"));
+        let footer = footer.unwrap_or_default();
+        assert!(footer > 1, "{screen}");
+        assert!(rows.iter().any(|row| row.contains(shown)), "{screen}");
+        assert!(!rows[footer - 1].contains(shown), "{screen}");
     }
 }
 
 #[test]
-fn a_web_reply_in_a_prompt_pane_stays_above_the_prompt() {
+fn a_web_reply_in_a_prompt_pane_stays_out_of_the_draft() {
     Fixture::start().prompt_stays_clear_after("web-zq", "/web stop", "Web stopped.");
 }
 
 #[test]
-fn a_cell_result_in_a_prompt_pane_stays_above_the_prompt() {
+fn a_cell_result_in_a_prompt_pane_stays_out_of_the_draft() {
     Fixture::start().prompt_stays_clear_after("cell-zq", "!echo cellout-zq", "cellout-zq");
 }
 

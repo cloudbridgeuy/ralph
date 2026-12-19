@@ -4,7 +4,7 @@ use crate::status_theme::StatusColors;
 use ralph_core::chat_pair::{status_segment, PairId};
 use ralph_core::chat_status::Status;
 use ralph_core::status_queue::QueueCell;
-use ralph_core::status_segments::{lines, Context, Lines, Separator, Shade, Span, Widths};
+use ralph_core::status_segments::{bar as segments_bar, Context, Separator, Shade, Span};
 use ralph_server::chat::serve_proto::Bar;
 use unicode_width::UnicodeWidthStr;
 
@@ -20,7 +20,12 @@ pub(super) struct Running {
 }
 
 impl StatusLine {
-    pub(super) fn lines(&self, bar: Option<&Bar>, running: Option<Running>, columns: u16) -> Lines {
+    pub(super) fn line(
+        &self,
+        bar: Option<&Bar>,
+        running: Option<Running>,
+        columns: u16,
+    ) -> Vec<Span> {
         let pair = status_segment(&self.pair, bar.and_then(|bar| bar.pair.as_ref()));
         let lead = Span {
             text: format!("{pair} "),
@@ -28,15 +33,9 @@ impl StatusLine {
             bg: Shade::BaseBg,
             bold: false,
         };
-        let widths = Widths {
-            prefix: usize::from(columns).saturating_sub(lead.text.width()),
-            suffix: usize::from(columns),
-        };
+        let width = usize::from(columns).saturating_sub(lead.text.width());
         let Some(bar) = bar else {
-            return Lines {
-                prefix: vec![lead],
-                suffix: Vec::new(),
-            };
+            return vec![lead];
         };
         let context = Context {
             mute: self.alerts.marker(),
@@ -50,9 +49,9 @@ impl StatusLine {
                 held: false,
             });
         }
-        let mut shown = lines(&status, &context, widths, self.separator);
-        shown.prefix.insert(0, lead);
-        shown
+        std::iter::once(lead)
+            .chain(segments_bar(&status, &context, width, self.separator))
+            .collect()
     }
 }
 
@@ -86,15 +85,15 @@ impl Boxed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ralph_core::chat_process::{Cache, Ctx, ProcessCell, SessionCost};
     use ralph_core::inbox_alert::AlertConfig;
 
     fn width(spans: &[Span]) -> usize {
         spans.iter().map(|span| span.text.width()).sum()
     }
 
-    #[test]
-    fn both_bars_fill_the_pane_width() {
-        let status = StatusLine {
+    fn status_line() -> StatusLine {
+        StatusLine {
             colors: StatusColors::default(),
             separator: Separator::Block,
             pair: PairId::parse("calm-otter").unwrap(),
@@ -104,11 +103,43 @@ mod tests {
                 unknown_focus: Default::default(),
                 terminal_status: None,
             }),
+        }
+    }
+
+    #[test]
+    fn one_line_holds_the_lead_then_the_local_bar() {
+        let status = Status {
+            unread: 2,
+            process: Some(ProcessCell {
+                turn: 2,
+                max_turns: 30,
+                ctx: Ctx::Percent(65),
+                cache: Cache::Left {
+                    minutes: 59,
+                    write_heavy: false,
+                },
+                reset: None,
+                shift: Some(50),
+                cost: Some(SessionCost {
+                    total: 0.8,
+                    delta: None,
+                    missing: false,
+                }),
+            }),
+            ..Status::default()
         };
-        for columns in [44, 80] {
-            let shown = status.lines(Some(&Bar::default()), None, columns);
-            assert_eq!(width(&shown.prefix), usize::from(columns));
-            assert_eq!(width(&shown.suffix), usize::from(columns));
+        let pane = status_line();
+        for columns in [44, 80, 120] {
+            let shown = pane.line(Some(&Bar::from(&status)), None, columns);
+            assert_eq!(width(&shown), usize::from(columns));
+            assert_eq!(shown[0].text, "pair calm-otter ");
+            let local = segments_bar(
+                &status,
+                &Context::default(),
+                usize::from(columns) - shown[0].text.width(),
+                Separator::Block,
+            );
+            assert_eq!(shown[1..], local[..], "{columns}");
         }
     }
 

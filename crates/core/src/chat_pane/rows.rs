@@ -1,5 +1,5 @@
-const STATUS_ROWS: u16 = 2;
-const BORDER_ROWS: u16 = 1;
+const STATUS_ROWS: u16 = 1;
+const FOOTER_ROWS: u16 = 1;
 const MIN_DRAFT_ROWS: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,7 +23,7 @@ fn fit(wanted: usize, left: u16) -> u16 {
 pub fn split_rows(height: u16, wanted: Wanted) -> Rows {
     let room = height.saturating_sub(STATUS_ROWS);
     let draft = fit(wanted.draft, (height / 3).max(MIN_DRAFT_ROWS)).max(MIN_DRAFT_ROWS);
-    let input = (draft + BORDER_ROWS).min(room);
+    let input = (draft + FOOTER_ROWS).min(room);
     let toasts = fit(wanted.toasts, room - input);
     let log = fit(wanted.log, room - input - toasts);
     Rows { log, toasts, input }
@@ -38,7 +38,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_draft_takes_one_row_under_its_border() {
+    fn an_empty_draft_takes_one_row_over_its_footer() {
         let rows = split_rows(24, wanted(0, 0, 0));
         assert_eq!(
             rows,
@@ -62,7 +62,7 @@ mod tests {
         assert_eq!(
             rows,
             Rows {
-                log: 18,
+                log: 19,
                 toasts: 2,
                 input: 2
             }
@@ -70,9 +70,9 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_too_short_for_the_bars_draws_no_middle() {
+    fn a_pane_too_short_for_the_status_line_draws_no_middle() {
         assert_eq!(
-            split_rows(2, wanted(5, 3, 9)),
+            split_rows(1, wanted(5, 3, 9)),
             Rows {
                 log: 0,
                 toasts: 0,
@@ -80,7 +80,7 @@ mod tests {
             }
         );
         assert_eq!(
-            split_rows(3, wanted(5, 3, 9)),
+            split_rows(2, wanted(5, 3, 9)),
             Rows {
                 log: 0,
                 toasts: 0,

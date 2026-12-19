@@ -34,6 +34,10 @@ pub fn esc_clears_draft(mode: EditMode) -> bool {
     mode == EditMode::Emacs
 }
 
+pub fn esc_twice(pending: bool, esc: bool) -> (bool, bool) {
+    (esc && !pending, esc && pending)
+}
+
 pub fn prompt_indicator(mode: PromptMode) -> &'static str {
     match mode {
         PromptMode::Emacs | PromptMode::ViInsert => ">>> ",
@@ -67,6 +71,14 @@ mod tests {
     fn only_emacs_clears_on_esc_esc() {
         assert!(esc_clears_draft(EditMode::Emacs));
         assert!(!esc_clears_draft(EditMode::Vi));
+    }
+
+    #[test]
+    fn a_second_escape_in_a_row_clears() {
+        assert_eq!(esc_twice(false, true), (true, false));
+        assert_eq!(esc_twice(true, true), (false, true));
+        assert_eq!(esc_twice(true, false), (false, false));
+        assert_eq!(esc_twice(false, false), (false, false));
     }
 
     #[test]

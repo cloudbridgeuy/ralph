@@ -1,6 +1,6 @@
 use super::commands::{CommandOut, CommandSink, Typed};
 use super::complete::complete;
-use super::draw::{draft_area, draw, lines_area};
+use super::draw::{draft_area, draw, lines_area, Chrome};
 use super::editor;
 use super::history;
 use super::keys::{route, KeyRoute};
@@ -13,10 +13,11 @@ use crate::clipboard::read_image_bytes;
 use crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_draft::{editor_prefill, Draft};
+use ralph_core::chat_edit_mode::{esc_twice, PromptMode};
 use ralph_core::chat_pair::QuestionKind;
 use ralph_core::chat_pane::{step, Activity, Effect, Event, Pane, Recall, Resume, Size, ToastLine};
 use ralph_core::chat_runs::Lands;
-use ralph_core::chat_status::{route_input, EmptySubmit};
+use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Status};
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget};
 use ratatui_textarea::TextArea;
 use std::collections::{BTreeSet, VecDeque};
@@ -48,6 +49,7 @@ struct Shell {
     boxed: Boxed,
     cancel: Option<CancelToken>,
     queue: Queue,
+    esc_pending: bool,
     out: Sender<Outbound>,
     stop: Arc<AtomicBool>,
 }
@@ -71,6 +73,7 @@ pub(in crate::chat) fn open(
         boxed: Boxed::default(),
         cancel: None,
         queue: Queue::default(),
+        esc_pending: false,
         out,
         stop: Arc::clone(&stop),
     };
@@ -201,16 +204,22 @@ impl Shell {
             queued: self.queue.entries.len(),
         });
         let bar = (self.setup.facts)();
-        let lines = self.setup.status.lines(bar.as_ref(), running, columns);
-        let _ = self.screen.draw(|frame| {
-            draw(
-                frame,
-                &self.pane,
-                &lines,
-                &self.setup.status.colors,
-                &self.input,
-            );
-        });
+        let facts = bar.clone().map(Status::from).unwrap_or_default();
+        let footer = prompt_footer(
+            self.pane.hint.as_deref(),
+            &facts,
+            usize::from(columns),
+            PromptMode::Emacs,
+        );
+        let status = self.setup.status.line(bar.as_ref(), running, columns);
+        let chrome = Chrome {
+            status: &status,
+            footer: &footer,
+            colors: &self.setup.status.colors,
+        };
+        let _ = self
+            .screen
+            .draw(|frame| draw(frame, &self.pane, &chrome, &self.input));
     }
 
     fn turn_runs(&self) -> bool {
@@ -236,7 +245,10 @@ impl Shell {
     }
 
     fn key(&mut self, key: KeyEvent) {
-        match route(key, self.draft_is_empty()) {
+        let esc = self.setup.esc_clears && key.code == KeyCode::Esc;
+        let (pending, twice) = esc_twice(self.esc_pending, esc);
+        self.esc_pending = pending;
+        match route(key, self.draft_is_empty(), twice) {
             KeyRoute::Pane(pane_key) => self.apply(vec![Event::Key(pane_key)]),
             KeyRoute::OpenEditor => self.apply(vec![Event::OpenEditor]),
             KeyRoute::PasteImage => self.paste_image(),
@@ -251,6 +263,8 @@ impl Shell {
                 let event = complete(&mut self.input, &completer);
                 self.apply(event.into_iter().collect());
             }
+            KeyRoute::ClearDraft => self.input = lines_area(Vec::new()),
+            KeyRoute::Newline => self.input.insert_newline(),
             KeyRoute::Textarea => self.typed(key),
         }
     }
