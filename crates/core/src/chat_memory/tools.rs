@@ -8,6 +8,7 @@ use crate::chat_send_it::{propose_run_tool, step_result_tool};
 use crate::chat_socket::is_socket_tool;
 use crate::chat_stage::{stage_add_tool, stage_done_tool};
 use crate::chat_thread::{scope_arg, split_scope, Scope};
+use crate::inbox_tool::inbox_tool_definition;
 use crate::mcp::{dispatch, string_arg, tool_result, Dispatch};
 use crate::watch_tools::{watch_list_definition, watch_stop_definition};
 use crate::worker::command_definitions;
@@ -53,6 +54,7 @@ pub enum Outcome {
 pub fn tool_definitions(caps: &ChatCapabilities) -> Value {
     let mut tools = memory_tool_definitions();
     if let Some(list) = tools.as_array_mut() {
+        list.push(inbox_tool_definition());
         list.extend(command_definitions());
         list.push(watch_list_definition());
         list.push(watch_stop_definition());
@@ -319,6 +321,7 @@ mod tests {
                 "search",
                 "changes",
                 "workers",
+                "inbox",
                 "spawn_worker",
                 "reply",
                 "close_worker",
@@ -332,6 +335,18 @@ mod tests {
                 "stage_done",
                 "help"
             ]
+        );
+    }
+
+    #[test]
+    fn inbox_routes_to_the_socket() {
+        assert_eq!(
+            call("inbox", json!({"id": "3"})),
+            Outcome::Socket {
+                id: json!(7),
+                name: "inbox".into(),
+                args: json!({"id": "3"})
+            }
         );
     }
 
@@ -552,6 +567,7 @@ mod tests {
 
         for tool in [
             "workers",
+            "inbox",
             "spawn_worker",
             "watch",
             "schedule",

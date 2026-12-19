@@ -9,6 +9,7 @@ mod cut_off;
 pub mod fork;
 pub mod fx;
 pub mod host;
+mod inbox_tool;
 pub mod index_files;
 pub mod keepalive;
 pub mod mcp;

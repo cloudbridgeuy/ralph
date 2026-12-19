@@ -79,6 +79,7 @@ pub mod file_link;
 pub mod inbox;
 pub mod inbox_alert;
 pub mod inbox_post;
+pub mod inbox_tool;
 pub mod kitty;
 pub mod kitty_image;
 pub mod licenses;

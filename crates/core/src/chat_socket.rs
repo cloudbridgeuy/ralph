@@ -5,8 +5,9 @@ use sha2::{Digest, Sha256};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-const SOCKET_TOOLS: [&str; 12] = [
+const SOCKET_TOOLS: [&str; 13] = [
     "workers",
+    "inbox",
     "spawn_worker",
     "reply",
     "close_worker",
@@ -292,6 +293,7 @@ mod tests {
     fn socket_tools_route_to_the_socket_and_memory_tools_do_not() {
         for name in [
             "workers",
+            "inbox",
             "spawn_worker",
             "reply",
             "close_worker",

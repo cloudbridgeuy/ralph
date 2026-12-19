@@ -1,3 +1,4 @@
+use crate::chat::inbox_tool;
 use crate::chat::memory::Store;
 use crate::chat::scheduled_reports::ScheduledReports;
 use crate::chat::send_it::SendIt;
@@ -19,6 +20,7 @@ use ralph_core::chat_socket::{
     check_socket_path, decode_line, encode_line, SocketOwner, SocketRequest, SocketResponse,
     StoreKey, MAX_FRAME_BYTES,
 };
+use ralph_core::inbox_tool::INBOX;
 use ralph_core::schedule_repeat::repeating_cap_refusal;
 use ralph_core::schedule_request::{
     duplicate_message, proposed_message, ScheduleRequest, SCHEDULE_DIR,
@@ -243,6 +245,9 @@ fn handle_connection(stream: &UnixStream, (shared, roster): &(Shared, Roster)) -
             text: roster(),
             is_error: false,
         },
+        Ok(request) if request.tool == INBOX => {
+            to_response(inbox_tool::answer(&shared.inbox, &request.args))
+        }
         Ok(request) if request.tool == PROPOSE_RUN => {
             to_response(shared.send_it.propose(&request.args))
         }
@@ -820,6 +825,18 @@ mod tests {
         let response = forward(&path, &request("workers", json!({}))).unwrap();
         assert!(!response.is_error);
         assert_eq!(response.text, "stub roster");
+        files.remove();
+    }
+
+    #[test]
+    fn bound_socket_answers_inbox_without_a_pending_turn() {
+        let dirs = dirs();
+        let socket = ChatSocket::bind(&dirs.store, &dirs.root).unwrap();
+        let path = socket.path().to_path_buf();
+        let files = socket.files().clone();
+        socket.serve(shared(&dirs.store), String::new);
+        let response = forward(&path, &request("inbox", json!({}))).unwrap();
+        assert_eq!(response.text, "No unread reports.");
         files.remove();
     }
 
