@@ -264,6 +264,7 @@ impl Shell {
                 self.apply(event.into_iter().collect());
             }
             KeyRoute::ClearDraft => self.input = lines_area(Vec::new()),
+            KeyRoute::Newline => self.input.insert_newline(),
             KeyRoute::Textarea => self.typed(key),
         }
     }

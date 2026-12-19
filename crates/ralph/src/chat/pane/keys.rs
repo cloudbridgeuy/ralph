@@ -10,6 +10,7 @@ pub(super) enum KeyRoute {
     HistoryDown,
     Complete,
     ClearDraft,
+    Newline,
     Textarea,
 }
 
@@ -19,6 +20,7 @@ pub(super) fn route(key: KeyEvent, draft_is_empty: bool, esc_twice: bool) -> Key
         KeyCode::Esc if draft_is_empty => KeyRoute::Pane(PaneKey::DismissToast),
         KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::OpenEditor,
         KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::PasteImage,
+        KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::Newline,
         KeyCode::Tab => KeyRoute::Complete,
         KeyCode::Up => KeyRoute::HistoryUp,
         KeyCode::Down => KeyRoute::HistoryDown,
@@ -29,6 +31,8 @@ pub(super) fn route(key: KeyEvent, draft_is_empty: bool, esc_twice: bool) -> Key
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::pane::draw::lines_area;
+    use ratatui_textarea::{CursorMove, TextArea};
 
     fn press(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -84,6 +88,29 @@ mod tests {
             route(press(KeyCode::Esc), true, true),
             KeyRoute::Pane(PaneKey::DismissToast)
         );
+    }
+
+    fn typed(area: &mut TextArea<'static>, key: KeyEvent) {
+        match route(key, area.is_empty(), false) {
+            KeyRoute::Newline => area.insert_newline(),
+            KeyRoute::Textarea => {
+                area.input(key);
+            }
+            other => panic!("{other:?} is not an edit"),
+        }
+    }
+
+    #[test]
+    fn ctrl_j_inserts_a_newline_on_a_draft_and_on_an_empty_one() {
+        let ctrl_j = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL);
+        let mut area = lines_area(vec!["ab".into()]);
+        area.move_cursor(CursorMove::End);
+        typed(&mut area, ctrl_j);
+        typed(&mut area, press(KeyCode::Char('c')));
+        assert_eq!(area.lines(), ["ab", "c"]);
+        let mut empty = lines_area(Vec::new());
+        typed(&mut empty, ctrl_j);
+        assert_eq!(empty.lines(), ["", ""]);
     }
 
     #[test]
