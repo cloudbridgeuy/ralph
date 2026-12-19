@@ -748,6 +748,7 @@ pub(super) fn run(
     let (to, inbound) = std::sync::mpsc::channel();
     if pane_mode {
         remote.printer = Arc::new(panel::PanePrinter(to.clone()));
+        remote.shell.borrow_mut().silence();
     }
     let desk = remote.desk(gate, setup.prefixes);
     remote.typing.desk = Some(desk.clone());

@@ -283,10 +283,12 @@ fn a_line_sent_in_a_prompt_pane_during_a_turn_goes_after_that_turn() {
     let (_child, pty) = fixture.pane_holds_a_turn("queue-zq");
     fixture.press(&pty, "queued-zq\r");
     fixture.shows(&pty, "queued 1");
-    fixture.wait_for("the prompt to return under the queued mark", |f| {
-        f.last_status_line(&pty)
-            .contains(TURN_RUNNING)
-            .then_some(())
+    fixture.wait_for("the status row to stay on top above the queued mark", |f| {
+        let screen = f.visible(&pty.output);
+        let rows: Vec<&str> = screen.lines().collect();
+        let queued = rows.iter().position(|row| row.contains("queued 1"));
+        let status = rows.iter().position(|row| row.contains("pair queue-zq"));
+        (status == Some(0) && queued > status && rows[0].contains(TURN_RUNNING)).then_some(())
     });
     assert_eq!(fixture.turn_count(), 1);
     assert!(!fixture.read("turns.log").contains("queued-zq"));
@@ -363,4 +365,36 @@ fn a_stage_command_typed_mid_turn_runs_after_the_turn_ends_not_refused() {
             .contains("/stage add owed pay-zq")
             .then_some(())
     });
+}
+
+impl Fixture {
+    fn prompt_stays_clear_after(&self, pair: &str, line: &str, shown: &str) {
+        let (_child, pty) = self.prompt_pane(&["--pair", pair]);
+        self.press(&pty, &format!("{line}\r"));
+        self.shows(&pty, shown);
+        sleep(SETTLE);
+        let screen = self.visible(&pty.output);
+        let rows: Vec<&str> = screen.lines().collect();
+        let divider = rows.iter().rposition(|row| row.starts_with('─'));
+        let divider = divider.unwrap_or_default();
+        assert!(divider > 0, "{screen}");
+        assert!(
+            rows[..divider].iter().any(|row| row.contains(shown)),
+            "{screen}"
+        );
+        assert!(
+            !rows[divider..].iter().any(|row| row.contains(shown)),
+            "{screen}"
+        );
+    }
+}
+
+#[test]
+fn a_web_reply_in_a_prompt_pane_stays_above_the_prompt() {
+    Fixture::start().prompt_stays_clear_after("web-zq", "/web stop", "Web stopped.");
+}
+
+#[test]
+fn a_cell_result_in_a_prompt_pane_stays_above_the_prompt() {
+    Fixture::start().prompt_stays_clear_after("cell-zq", "!echo cellout-zq", "cellout-zq");
 }

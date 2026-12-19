@@ -117,7 +117,10 @@ pub(super) fn sent_style(theme: &ThemeConfig, color: bool) -> SentStyle {
 }
 
 pub(super) fn recap(remote: &RemoteSession) -> Result<(), Box<dyn Error>> {
-    recap_to(remote, &mut io::stdout())
+    let mut out = Vec::new();
+    let recapped = recap_to(remote, &mut out);
+    remote.printer.text(&String::from_utf8_lossy(&out));
+    recapped
 }
 
 pub(super) fn recap_to(

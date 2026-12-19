@@ -33,6 +33,13 @@ const SNAPSHOT_FD: i32 = 3;
 pub struct ShellState {
     saved: SavedState,
     warned_unsupported: bool,
+    quiet: bool,
+}
+
+impl ShellState {
+    pub fn silence(&mut self) {
+        self.quiet = true;
+    }
 }
 
 pub struct Prepared {
@@ -62,17 +69,19 @@ struct Finished {
 
 struct Screen {
     at_line_start: Mutex<bool>,
+    quiet: bool,
 }
 
 impl Screen {
-    fn new() -> Self {
+    fn new(quiet: bool) -> Self {
         Self {
             at_line_start: Mutex::new(true),
+            quiet,
         }
     }
 
     fn write(&self, text: &str) {
-        if text.is_empty() {
+        if text.is_empty() || self.quiet {
             return;
         }
         let mut at_line_start = self
@@ -199,7 +208,11 @@ fn route_to_snapshot_fd(command: &mut Command, write_fd: i32) {
     }
 }
 
-fn run_cell(launch: &Launch, cell: &Cell, color: bool) -> io::Result<Option<Finished>> {
+fn run_cell(
+    launch: &Launch,
+    cell: &Cell,
+    (color, quiet): (bool, bool),
+) -> io::Result<Option<Finished>> {
     let cancel = CancelToken::default();
     let _armed = signal::arm(&cancel);
     let mut command = Command::new(launch.program);
@@ -232,7 +245,7 @@ fn run_cell(launch: &Launch, cell: &Cell, color: bool) -> io::Result<Option<Fini
             let _ = stdin.write_all(input.as_bytes());
         }
     });
-    let screen = Arc::new(Screen::new());
+    let screen = Arc::new(Screen::new(quiet));
     let echo = || Echo {
         gate: PreambleGate::new(launch.snapshot),
         clean: Sanitizer::new(color),
@@ -390,9 +403,11 @@ fn run_cells(
     })?;
     let mut runs = Vec::new();
     for (index, (target, cell)) in targets.iter().zip(cells).enumerate() {
-        announce(index + 1, &cell.runtime, color);
+        if !state.quiet {
+            announce(index + 1, &cell.runtime, color);
+        }
         let launch = launch_for(target, cell, state);
-        match run_cell(&launch, cell, color) {
+        match run_cell(&launch, cell, (color, state.quiet)) {
             Ok(Some(finished)) => {
                 if launch.snapshot {
                     absorb_snapshot(state, &finished.snapshot);

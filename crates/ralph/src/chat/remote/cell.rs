@@ -4,7 +4,6 @@ use crate::chat::cell;
 use ralph_core::chat_cell::{bang, parse_cells, resolve_cell_limits, Bang, CellLimits};
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::{CELL_OUTPUT_BYTES_ENV, CELL_OUTPUT_LIMIT_ENV};
-use std::io;
 
 fn has_shell_cell(text: &str) -> bool {
     !matches!(bang(text), Bang::Plain) || !parse_cells(text).is_empty()
@@ -50,7 +49,9 @@ impl RemoteSession {
 
     fn show_cell(&self, shown: &str) {
         paint(self, Role::Agent, None, |display| {
-            cell::show(&mut io::stdout(), display, shown);
+            let mut out = Vec::new();
+            cell::show(&mut out, display, shown);
+            self.printer.text(&String::from_utf8_lossy(&out));
         });
     }
 

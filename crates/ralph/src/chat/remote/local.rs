@@ -184,12 +184,12 @@ impl RemoteSession {
 }
 
 pub(super) fn web(remote: &RemoteSession, command: WebCommand) -> Result<Flow, Box<dyn Error>> {
-    web_to(
-        remote,
-        command,
-        remote.stdout_is_tty,
-        &mut std::io::stdout(),
-    )
+    let mut out = Vec::new();
+    let flow = web_to(remote, command, remote.stdout_is_tty, &mut out);
+    if !out.is_empty() {
+        remote.printer.text(&String::from_utf8_lossy(&out));
+    }
+    flow
 }
 
 pub(super) fn web_to(
