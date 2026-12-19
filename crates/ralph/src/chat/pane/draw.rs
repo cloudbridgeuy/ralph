@@ -50,10 +50,7 @@ fn log_rows(pane: &Pane, rows: u16) -> Vec<Line<'_>> {
     let all: Vec<Line> = pane
         .log
         .iter()
-        .flat_map(|entry| match entry {
-            LogEntry::Toast(line) => vec![Line::from(line.as_str())],
-            LogEntry::Notice(text) => text.lines().map(Line::from).collect(),
-        })
+        .flat_map(|LogEntry::Notice(text)| text.lines().map(Line::from))
         .collect();
     let skip = all.len().saturating_sub(usize::from(rows));
     all.into_iter().skip(skip).collect()
@@ -225,7 +222,7 @@ mod tests {
         let rows = shown(&mut terminal, &pane, &input(""));
         assert_eq!(count(&rows, "PREFIX"), 1);
         assert_eq!(count(&rows, "SUFFIX"), 1);
-        assert_eq!(count(&rows, "worker done"), 2);
+        assert_eq!(count(&rows, "worker done"), 1);
         assert_eq!(count(&rows, "more"), 1);
     }
 
@@ -242,7 +239,7 @@ mod tests {
         assert_eq!(cursor_cell(&terminal), at);
         assert_eq!(count(&before, "hello world"), 1);
         assert_eq!(count(&after, "hello world"), 1);
-        assert_eq!(count(&after, "saved"), 2);
+        assert_eq!(count(&after, "saved"), 1);
     }
 
     #[test]

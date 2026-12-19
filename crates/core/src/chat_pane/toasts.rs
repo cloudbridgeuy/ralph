@@ -91,7 +91,6 @@ impl Toasts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogEntry {
-    Toast(ToastLine),
     Notice(String),
 }
 
