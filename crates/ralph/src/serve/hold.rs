@@ -337,10 +337,10 @@ mod tests {
 
     #[test]
     fn failed_snapshot_keeps_the_last_successful_snapshot() {
-        let (stream, peer) = UnixStream::pair().unwrap();
+        let (stream, _peer) = UnixStream::pair().unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
         let mut reader = BufReader::new(ServeStream::from(stream.try_clone().unwrap()));
         let writer: super::super::clients::Writer = Arc::new(Mutex::new(stream));
-        drop(peer);
         let wire = Wire {
             id: 7,
             reader: &mut reader,
