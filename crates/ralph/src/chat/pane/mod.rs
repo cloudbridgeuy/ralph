@@ -5,4 +5,6 @@ mod draw;
 #[cfg(test)]
 mod editor;
 #[cfg(test)]
+mod history;
+#[cfg(test)]
 mod keys;

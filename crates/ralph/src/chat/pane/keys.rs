@@ -5,6 +5,8 @@ use ralph_core::chat_pane::PaneKey;
 pub(super) enum KeyRoute {
     Pane(PaneKey),
     OpenEditor,
+    HistoryUp,
+    HistoryDown,
     Textarea,
 }
 
@@ -12,6 +14,8 @@ pub(super) fn route(key: KeyEvent, draft_is_empty: bool) -> KeyRoute {
     match key.code {
         KeyCode::Esc if draft_is_empty => KeyRoute::Pane(PaneKey::DismissToast),
         KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::OpenEditor,
+        KeyCode::Up => KeyRoute::HistoryUp,
+        KeyCode::Down => KeyRoute::HistoryDown,
         _ => KeyRoute::Textarea,
     }
 }
@@ -36,6 +40,12 @@ mod tests {
     fn ctrl_g_opens_the_editor_whatever_the_draft_holds() {
         let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
         assert_eq!(route(key, false), KeyRoute::OpenEditor);
+    }
+
+    #[test]
+    fn up_and_down_ask_for_history() {
+        assert_eq!(route(press(KeyCode::Up), false), KeyRoute::HistoryUp);
+        assert_eq!(route(press(KeyCode::Down), false), KeyRoute::HistoryDown);
     }
 
     #[test]
