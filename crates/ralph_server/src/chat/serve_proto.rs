@@ -2,7 +2,7 @@ use crate::chat::send_it::Screen;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_mute::Mute;
-use ralph_core::chat_pair::{PairId, PairSeat};
+use ralph_core::chat_pair::{PairId, PairSeat, ThreadFacts};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_recap::RecapData;
 use ralph_core::chat_rerender::Reprint;
@@ -41,7 +41,7 @@ pub use bar::{Bar, BarLabel};
 pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -80,6 +80,11 @@ pub enum ThreadCmd {
     },
     Switch {
         name: ThreadRef,
+    },
+    SwitchCreate {
+        name: ThreadRef,
+        model: Option<String>,
+        auto: Option<AutoMode>,
     },
     Main,
     Close {
@@ -128,6 +133,14 @@ impl ThreadCmd {
                 Consent::No,
             ),
             ThreadCmd::Switch { name } => ThreadRequest::Attach(SwitchRequest::Thread(name)),
+            ThreadCmd::SwitchCreate { name, model, auto } => {
+                ThreadRequest::Attach(SwitchRequest::Create(OpenOpts {
+                    name,
+                    model,
+                    auto,
+                    new: true,
+                }))
+            }
             ThreadCmd::Main => ThreadRequest::Attach(SwitchRequest::Main),
             ThreadCmd::Close { name, auto } => ThreadRequest::Close(name, auto),
             ThreadCmd::Settle { name, id, consent } => ThreadRequest::Settle(name, id, consent),
@@ -507,6 +520,8 @@ pub enum ServerMsg {
     },
     Following {
         thread: Option<ThreadLabel>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facts: Option<ThreadFacts>,
     },
     Shown {
         outputs: usize,

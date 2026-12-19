@@ -253,6 +253,7 @@ fn run_thread(op: Result<ThreadOp, String>, ctx: &Shared) -> String {
     let env = ThreadEnv {
         store_dir: ctx.store,
         current: ctx.thread,
+        harness: ralph_core::chat_thread_model::ThreadHarness::from_caps(&ctx.monitor.caps),
         live: &|id| thread::probe_live(&main, served, id),
         mid_turn: true,
         width: ctx.width,

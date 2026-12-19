@@ -17,7 +17,7 @@ fn watch_modes_round_trip() {
         let line = encode_frame(1, &ClientMsg::Watch { thread, mode });
         let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
         let body = json!({"type": "watch", "thread": "side", "mode": wire});
-        assert_eq!(frame, json!({"v": 18, "id": 1, "body": body}));
+        assert_eq!(frame, json!({"v": 19, "id": 1, "body": body}));
         let decoded = decode_frame::<ClientMsg>(&line).unwrap().body;
         assert!(matches!(decoded, ClientMsg::Watch { mode: got, .. } if got == mode));
     }

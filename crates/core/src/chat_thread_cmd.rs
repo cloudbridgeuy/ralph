@@ -1,8 +1,9 @@
 use crate::chat_help::Command;
+use crate::chat_memory::FxModel;
 use crate::chat_spec::Keyword;
 use crate::chat_switch::SwitchRequest;
 use crate::chat_thread::{AutoMode, ThreadId, ThreadLabel, ThreadRef};
-use crate::chat_thread_model::validate_thread_model;
+use crate::chat_thread_model::{parse_thread_model, parse_thread_model_for, ThreadHarness};
 
 pub const VIEW_FLAG: &str = "--view";
 pub const MERGED_FLAG: &str = "--merged";
@@ -13,7 +14,7 @@ const CLOSE_USAGE: &str = "usage: /thread close [--merge | --drop] closes this t
 pub const CLOSE_IN_MAIN: &str = "/thread close runs in a thread's chat. usage: /thread close [--merge | --drop]. In main, use /thread merge <name> or /thread drop <name>.";
 const MAIN_USAGE: &str = "usage: /thread main takes no arguments and switches this chat to main.";
 const SWITCH_USAGE: &str =
-    "usage: /thread switch <name> switches this chat to thread <name>; /thread main returns to main.";
+    "usage: /thread switch <name> [--auto-merge | --auto-drop] [--model <model>] switches this chat to thread <name>; flags apply only to creation; /thread main returns to main.";
 const PARK_USAGE: &str =
     "usage: /thread park <name> stops thread <name> from opening; run it in main's chat.";
 const PULL_USAGE: &str =
@@ -21,7 +22,7 @@ const PULL_USAGE: &str =
 const REVIVE_USAGE: &str =
     "usage: /thread revive <name> lets parked thread <name> open again; run it in main's chat.";
 const OPEN_USAGE: &str =
-    "usage: /thread open <name> [--auto-merge | --auto-drop] [--model <model>] opens thread <name> in a new Rex block next to this chat; --auto-merge or --auto-drop (one at most) finishes it on its own; --model <model> (sonnet, opus, haiku or claude-*) sets the model its chat runs on.";
+    "usage: /thread open <name> [--auto-merge | --auto-drop] [--model <model>] opens thread <name> in a new Rex block next to this chat; --auto-merge or --auto-drop (one at most) finishes it on its own; --model <model> sets the model its chat runs on.";
 const DROP_USAGE: &str =
     "usage: /thread drop <name> deletes thread <name> after a y/n; run it in main's chat.";
 
@@ -275,9 +276,7 @@ pub fn parse_thread_args(args: &str) -> ThreadLine {
         ThreadSub::Ls => ThreadLine::Op(parse_ls(rest)),
         ThreadSub::Main if rest.is_empty() => ThreadLine::Switch(Ok(SwitchRequest::Main)),
         ThreadSub::Main => ThreadLine::Switch(Err(MAIN_USAGE.to_string())),
-        ThreadSub::Switch => {
-            ThreadLine::Switch(one_name("switch", rest, SWITCH_USAGE).map(SwitchRequest::Thread))
-        }
+        ThreadSub::Switch => ThreadLine::Switch(parse_switch(rest)),
         ThreadSub::Open => ThreadLine::Op(parse_open(rest)),
         ThreadSub::Pull => ThreadLine::Op(one_name("pull", rest, PULL_USAGE).map(ThreadOp::Pull)),
         ThreadSub::Park => ThreadLine::Op(one_name("park", rest, PARK_USAGE).map(ThreadOp::Park)),
@@ -287,6 +286,14 @@ pub fn parse_thread_args(args: &str) -> ThreadLine {
         ThreadSub::Drop => ThreadLine::Op(one_name("drop", rest, DROP_USAGE).map(ThreadOp::Drop)),
         ThreadSub::Merge => ThreadLine::Op(parse_merge(rest)),
     }
+}
+
+pub fn check_open_model(harness: ThreadHarness, model: &str) -> Result<FxModel, String> {
+    parse_thread_model_for(harness, model).map_err(|e| format!("{e}\n{OPEN_USAGE}"))
+}
+
+pub fn check_switch_model(harness: ThreadHarness, model: &str) -> Result<FxModel, String> {
+    parse_thread_model_for(harness, model).map_err(|e| format!("{e}\n{SWITCH_USAGE}"))
 }
 
 pub fn op_refusal<T>(in_thread: bool, op: &ThreadOp<T>) -> Option<String> {
@@ -348,7 +355,23 @@ fn parse_merge(words: &[&str]) -> Result<ThreadOp, String> {
     one_name("merge", &rest, &merge_usage()).map(|name| ThreadOp::Merge { name, view })
 }
 
+fn parse_switch(words: &[&str]) -> Result<SwitchRequest, String> {
+    if words.len() == 1 || !words.iter().any(|word| word.starts_with("--")) {
+        return one_name("switch", words, SWITCH_USAGE).map(SwitchRequest::Thread);
+    }
+    if words.contains(&"--new") {
+        return Err(SWITCH_USAGE.to_string());
+    }
+    let mut opts = parse_open_opts(words, "switch", SWITCH_USAGE)?;
+    opts.new = true;
+    Ok(SwitchRequest::Create(opts))
+}
+
 fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
+    parse_open_opts(words, "open", OPEN_USAGE).map(ThreadOp::Open)
+}
+
+fn parse_open_opts(words: &[&str], sub: &str, usage: &str) -> Result<OpenOpts, String> {
     let mut auto = None;
     let mut model = None;
     let mut new = false;
@@ -357,22 +380,22 @@ fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
     while let Some(word) = words.next() {
         let mode = match OpenFlag::parse(word) {
             Some(OpenFlag::Model) => {
-                let value = words.next().ok_or_else(|| OPEN_USAGE.to_string())?;
-                validate_thread_model(value).map_err(|e| format!("{e}\n{OPEN_USAGE}"))?;
-                if model.replace(value.to_string()).is_some() {
-                    return Err(OPEN_USAGE.to_string());
+                let value = words.next().ok_or_else(|| usage.to_string())?;
+                let parsed = parse_thread_model(value).map_err(|e| format!("{e}\n{usage}"))?;
+                if model.replace(parsed.as_str().to_string()).is_some() {
+                    return Err(usage.to_string());
                 }
                 continue;
             }
             Some(OpenFlag::New) => {
                 if std::mem::replace(&mut new, true) {
-                    return Err(OPEN_USAGE.to_string());
+                    return Err(usage.to_string());
                 }
                 continue;
             }
             Some(OpenFlag::AutoMerge) => AutoMode::Merge,
             Some(OpenFlag::AutoDrop) => AutoMode::Drop,
-            None if word.starts_with("--") => return Err(OPEN_USAGE.to_string()),
+            None if word.starts_with("--") => return Err(usage.to_string()),
             None => {
                 names.push(word);
                 continue;
@@ -382,13 +405,11 @@ fn parse_open(words: &[&str]) -> Result<ThreadOp, String> {
             return Err(OPEN_USAGE.to_string());
         }
     }
-    one_name("open", &names, OPEN_USAGE).map(|name| {
-        ThreadOp::Open(OpenOpts {
-            name,
-            new,
-            auto,
-            model,
-        })
+    one_name(sub, &names, usage).map(|name| OpenOpts {
+        name,
+        new,
+        auto,
+        model,
     })
 }
 
@@ -595,6 +616,13 @@ mod tests {
         for line in ["open auth --model haiku", "open --model haiku auth"] {
             assert_eq!(op(line), Ok(open_with_model("haiku")), "{line}");
         }
+        for model in ["gpt-5", "anthropic/claude-haiku-4.5", "gemini-4-neon-high"] {
+            assert_eq!(
+                op(&format!("open auth --model {model}")),
+                Ok(open_with_model(model)),
+                "{model}"
+            );
+        }
         assert_eq!(
             op("open auth --auto-drop --model claude-haiku-4-5"),
             Ok(ThreadOp::Open(OpenOpts {
@@ -611,11 +639,47 @@ mod tests {
         for line in [
             "open auth --model",
             "open auth --model haiku --model opus",
-            "open auth --model gpt-5",
-            "open auth --model claude-",
+            "open auth --model \"\"",
+            "open auth --model -bad",
+            "open auth --model \"bad model\"",
+            "open auth --model bad\u{1b}x",
         ] {
             let err = op(line).unwrap_err();
             assert!(err.ends_with(OPEN_USAGE), "{line}: {err}");
+        }
+    }
+
+    #[test]
+    fn check_open_model_enforces_harness_and_appends_open_usage() {
+        assert_eq!(
+            check_open_model(ThreadHarness::Claude, "haiku")
+                .unwrap()
+                .as_str(),
+            "haiku"
+        );
+        assert_eq!(
+            check_open_model(ThreadHarness::Agy, "gemini-4-neon-high")
+                .unwrap()
+                .as_str(),
+            "gemini-4-neon-high"
+        );
+        for ok in ["gpt-5", "anthropic/claude-haiku-4.5"] {
+            assert_eq!(
+                check_open_model(ThreadHarness::Fx, ok).unwrap().as_str(),
+                ok
+            );
+        }
+        for (harness, model, label) in [
+            (ThreadHarness::Claude, "gpt-5", "claude"),
+            (ThreadHarness::Claude, "Opus", "claude"),
+            (ThreadHarness::Agy, "gpt-5", "agy"),
+            (ThreadHarness::Agy, "opus", "agy"),
+        ] {
+            let err = check_open_model(harness, model).unwrap_err();
+            assert!(
+                err.contains(label) && err.ends_with(OPEN_USAGE),
+                "{label} {model}: {err}"
+            );
         }
     }
 
@@ -693,6 +757,68 @@ mod tests {
             };
             assert!(err.ends_with(SWITCH_USAGE), "{line}: {err}");
         }
+    }
+
+    #[test]
+    fn switch_preserves_flag_names_and_uses_its_own_usage() {
+        for name in ["--model", "--new", "--other"] {
+            assert_eq!(
+                parse_thread_args(&format!("switch {name}")),
+                ThreadLine::Switch(Ok(SwitchRequest::Thread(ThreadRef::parse(name).unwrap())))
+            );
+        }
+        for args in [
+            "auth --other",
+            "auth --new",
+            "auth --model",
+            "auth --model -bad",
+        ] {
+            let ThreadLine::Switch(Err(error)) = parse_thread_args(&format!("switch {args}"))
+            else {
+                panic!("expected switch refusal");
+            };
+            assert!(error.ends_with(SWITCH_USAGE), "{error}");
+        }
+        let ThreadLine::Switch(Ok(SwitchRequest::Create(opts))) =
+            parse_thread_args("switch auth --model nope")
+        else {
+            panic!("expected switch create for fx token");
+        };
+        let model = opts.model.as_deref().unwrap();
+        let claude_err = check_switch_model(ThreadHarness::Claude, model).unwrap_err();
+        assert!(
+            claude_err.contains("claude") && claude_err.ends_with(SWITCH_USAGE),
+            "{claude_err}"
+        );
+        assert_eq!(
+            check_switch_model(ThreadHarness::Fx, model)
+                .unwrap()
+                .as_str(),
+            "nope"
+        );
+        for (harness, bad, label) in [
+            (ThreadHarness::Claude, "gpt-5", "claude"),
+            (ThreadHarness::Agy, "gpt-5", "agy"),
+            (ThreadHarness::Agy, "opus", "agy"),
+        ] {
+            let err = check_switch_model(harness, bad).unwrap_err();
+            assert!(
+                err.contains(label) && err.ends_with(SWITCH_USAGE),
+                "{label} {bad}: {err}"
+            );
+        }
+        for (harness, ok) in [
+            (ThreadHarness::Claude, "haiku"),
+            (ThreadHarness::Agy, "gemini-4-neon-high"),
+            (ThreadHarness::Fx, "gpt-5"),
+            (ThreadHarness::Fx, "anthropic/claude-haiku-4.5"),
+        ] {
+            assert_eq!(check_switch_model(harness, ok).unwrap().as_str(), ok);
+        }
+        assert_eq!(
+            parse_thread_args("switch auth --auto-merge --auto-drop"),
+            ThreadLine::Switch(Err(OPEN_USAGE.to_string()))
+        );
     }
 
     #[test]

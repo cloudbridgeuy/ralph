@@ -71,7 +71,7 @@ ralph chat --connect "ralph://serve-host.tailnet.ts.net:7419/?token=<64hex>"
 Use this when Tailscale is not available.
 
 
-Protocol v18 carries typed spawn targets in worker previews. It supports cross-host `--connect` parity (turns, threads, `/send-it` including `/send-it edit`, `/stage`, `/workers`, `/watch`, `/schedule`, memory lookups, `/config`, `/mute`, `/help`, `/view`, `/rerender`, `/diff`, inline reply images, Ctrl-V clipboard image uploads, Ctrl-G drafts, history and Tab completion), plus automatic boot/restart identity (`ServeId`), 5 s heartbeats with 15 s dead-tunnel detection, bounded missed-push replay across reconnects, and a running turn or `/hold` that continues after a short disconnect.
+Protocol v19 adds creation flags on thread switch. Protocol v18 carries typed spawn targets in worker previews. It supports cross-host `--connect` parity (turns, threads, `/send-it` including `/send-it edit`, `/stage`, `/workers`, `/watch`, `/schedule`, memory lookups, `/config`, `/mute`, `/help`, `/view`, `/rerender`, `/diff`, inline reply images, Ctrl-V clipboard image uploads, Ctrl-G drafts, history and Tab completion), plus automatic boot/restart identity (`ServeId`), 5 s heartbeats with 15 s dead-tunnel detection, bounded missed-push replay across reconnects, and a running turn or `/hold` that continues after a short disconnect.
 
 Forward the remote Unix socket with SSH keepalives enabled, then connect locally:
 
@@ -118,13 +118,13 @@ A pair ID joins one prompt pane to its output panes. It is 1 to 32 lowercase let
 - One pair ID takes one prompt pane. A second prompt pane on an ID in use is refused.
 - Several output panes can follow one ID. Each gets the same output.
 - Without `--follow`, `--output` follows the only connected prompt pane. With none or several, it stops with an error that lists the IDs.
-- When the prompt pane goes to another thread, the output pane goes with it and prints `pair <ID> switched to thread <name>` or `pair <ID> switched to main`.
+- When the prompt pane goes to another thread, the output pane goes with it and prints a rule that names where it is now and where it came from, for example `―― auth ← main ――― <ID> ――`.
 
 Use `--pair` in scripts and recipes, so that the output pane knows the ID before the prompt pane starts.
 
 ### Lifecycle
 
-- **Start in either order.** An output pane that starts first prints ``waiting for prompt `<ID>` `` and attaches when a prompt pane claims the ID. It then prints `following pair <ID> on main` (or `on thread <name>`).
+- **Start in either order.** An output pane that starts first prints ``waiting for prompt `<ID>` `` and attaches when a prompt pane claims the ID. It then prints a rule such as `―― main ――― following <ID> ――`.
 - **Prompt pane leaves.** When the prompt pane closes or crashes, the output pane stays and prints ``prompt `<ID>` left``. It attaches again when a prompt pane with the same `--pair <ID>` returns.
 - **Network drop.** A prompt pane that reconnects gets its own pair ID back. An output pane that reconnects goes on from where it stopped. An output pane that opens or reconnects while a question waits shows that question once.
 - **Detach.** Ctrl-D in the prompt pane detaches it, as for any `--connect` client. Ctrl-C or Ctrl-D in the output pane detaches it; the turn goes on.
@@ -269,7 +269,7 @@ Login managers launch with a minimal `PATH` and do not source `.zshrc` or `.bash
 
 ## Current limits
 
-- **Protocol version parity**: client and server must speak the same protocol version (v18). A mismatch fails fast on `hello` with a version mismatch error; restart `ralph serve` after `ralph upgrade`.
+- **Protocol version parity**: client and server must speak the same protocol version (v19). A mismatch fails fast on `hello` with a version mismatch error; restart `ralph serve` after `ralph upgrade`.
 - **Dead-tunnel detection and push replay**: `ralph serve` emits a `heartbeat` every 5 s and enforces a ~15 s liveness deadline across idle prompts, active turns, `/watch`, `/hold`, and server `WireAsk` prompts (including long `$EDITOR` sessions via background `ping`/`pong` keepalives), so silently dropped tunnels redial or reclaim busy slots automatically. On same-boot reconnects, clients replay missed `inbox`, `alert`, and worker `blocked` pushes from a bounded 256-frame / 2 MiB log (`earlier push events were not kept; current blocks synced` if older events were evicted); on a `serve` restart (`ServeId` change), clients reset their replay cursor and sync standing blocks.
 - **`/web` is same-host-only**: remote clients must use standalone `ralph web --store <DIR>` on the serve host.
 - **Shell cells run on the client host**: `!cmd`, `!!cmd` and ```` ```!sh ```` fences execute locally on the `--connect` client host rather than the `serve` host.

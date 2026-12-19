@@ -105,7 +105,7 @@ fn an_output_pane_started_before_its_prompt_pane_waits_and_then_attaches() {
     fixture.shows(&output, "waiting for prompt `early-zq`");
     assert!(running(&mut child));
     let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "early-zq"]);
-    fixture.shows(&output, "following pair early-zq on main");
+    fixture.shows(&output, "following early-zq ――");
     fixture.pane_sends(&prompt, "early-sent-zq");
     fixture.shows(&output, "you: early-sent-zq");
     fixture.shows(&output, REPLY);
@@ -118,7 +118,7 @@ fn outlives(fixture: &Fixture, pair: &str, leave: impl FnOnce(Reaped, &Pty)) {
     fixture.shows(&output, &format!("prompt `{pair}` left"));
     assert!(running(&mut child), "{}", fixture.screen(&output.output));
     let (_again, again) = fixture.prompt_pane(&["--pair", pair]);
-    fixture.shows_times(&output, &format!("following pair {pair} on main"), 2);
+    fixture.shows_times(&output, &format!("following {pair} ――"), 2);
     fixture.pane_sends(&again, "came-back-zq");
     fixture.shows(&output, "you: came-back-zq");
     fixture.shows(&output, REPLY);
@@ -148,7 +148,7 @@ fn an_output_flag_alone_attaches_to_the_only_prompt_pane() {
     let fixture = Fixture::start();
     let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "only-zq"]);
     let (_output, output) = fixture.spawn_output_alone();
-    fixture.shows(&output, "following pair only-zq on main");
+    fixture.shows(&output, "following only-zq ――");
     fixture.pane_sends(&prompt, "only-sent-zq");
     fixture.shows(&output, "you: only-sent-zq");
 }
@@ -290,7 +290,7 @@ fn an_output_pane_still_follows_when_its_prompt_pane_rejoins_after_the_liveness_
     });
     let (_again, again) = fixture.prompt_pane(&["--pair", "late-zq"]);
     let child = RefCell::new(child);
-    let following = "following pair late-zq on main";
+    let following = "following late-zq ――";
     fixture.wait_for("the output pane to follow again or exit", |f| {
         (f.count(&output, following) >= 2 || !running(&mut child.borrow_mut())).then_some(())
     });

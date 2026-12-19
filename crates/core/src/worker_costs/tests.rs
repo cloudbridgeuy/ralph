@@ -413,6 +413,21 @@ fn codex_rows_price_cached_input_and_skip_reasoning() {
 }
 
 #[test]
+fn codex_astra_prices_at_the_prompt_boundary() {
+    let mut row = codex("gpt-6.3-astra");
+    row["input_tokens"] = json!(100_000);
+    row["cache_read_input_tokens"] = json!(100_000);
+    row["cache_creation_input_tokens"] = json!(72_000);
+    row["output_tokens"] = json!(10_000);
+    row["reasoning_tokens"] = json!(4_000);
+    let rows = rows_of(&jsonl(&[row.clone()]));
+    assert_eq!(find(&rows, "codex", "gpt-6.3-astra").usd.text(), "~1.96");
+    row["cache_read_input_tokens"] = json!(100_001);
+    let rows = rows_of(&jsonl(&[row]));
+    assert_eq!(find(&rows, "codex", "gpt-6.3-astra").usd.text(), "~3.72");
+}
+
+#[test]
 fn codex_luna_rows_use_the_luna_price() {
     let rows = rows_of(&jsonl(&[codex("gpt-6-luna")]));
     assert!(close(find(&rows, "codex", "gpt-6-luna").usd, 0.37));

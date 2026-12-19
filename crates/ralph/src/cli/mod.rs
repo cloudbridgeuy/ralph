@@ -4,7 +4,7 @@
 //! It provides the main CLI struct and all subcommand definitions.
 
 use clap::{Parser, Subcommand};
-use ralph_core::chat_memory::FxModel;
+use ralph_core::chat_memory::{FxEffort, FxModel};
 use ralph_core::chat_pair::PairId;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::inbox_post::validate_source;
@@ -27,6 +27,10 @@ pub const TAG_TIMEOUT_SECS: u64 = 600;
 
 fn parse_chat_model(value: &str) -> Result<FxModel, String> {
     FxModel::parse(value).map_err(|error| error.to_string())
+}
+
+fn parse_chat_effort(value: &str) -> Result<FxEffort, String> {
+    FxEffort::parse(value).map_err(|error| error.to_string())
 }
 
 #[derive(Parser, Debug)]
@@ -559,7 +563,7 @@ pub struct ChatArgs {
         value_name = "SOCK|URL",
         value_parser = ConnectTarget::parse,
         conflicts_with_all = [
-            "thread", "store", "name", "new_thread", "model", "recent_history_tokens",
+            "thread", "store", "name", "new_thread", "model", "effort", "recent_history_tokens",
             "skills", "permission_mode", "worktree_dir",
         ],
         help = "Attach to a running `ralph serve` on the Unix socket SOCK or a ralph:// URL",
@@ -643,6 +647,14 @@ returns. It never reads chat input: Ctrl-C or Ctrl-D only detaches it."
         help = "Model or alias for the selected chat harness (stored on a thread)"
     )]
     pub model: Option<FxModel>,
+
+    #[arg(
+        long,
+        value_name = "EFFORT",
+        value_parser = parse_chat_effort,
+        help = "Reasoning effort override for the fx chat harness"
+    )]
+    pub effort: Option<FxEffort>,
 
     #[arg(
         long,

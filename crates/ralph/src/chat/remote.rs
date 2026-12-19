@@ -299,6 +299,11 @@ fn thread_request(route: &Route, consent: Consent) -> Option<Result<ThreadCmd, S
         Route::Switch { parsed, .. } => match parsed {
             Ok(SwitchRequest::Main) => cmd(ThreadCmd::Main),
             Ok(SwitchRequest::Thread(name)) => cmd(ThreadCmd::Switch { name: name.clone() }),
+            Ok(SwitchRequest::Create(opts)) => cmd(ThreadCmd::SwitchCreate {
+                name: opts.name.clone(),
+                model: opts.model.clone(),
+                auto: opts.auto,
+            }),
             Err(usage) => Some(Err(usage.clone())),
         },
         Route::ThreadOp { op, .. } => match op {
@@ -329,7 +334,7 @@ fn thread_request(route: &Route, consent: Consent) -> Option<Result<ThreadCmd, S
 
 fn attached_after(current: Option<ThreadRef>, cmd: &ThreadCmd) -> Option<ThreadRef> {
     match cmd {
-        ThreadCmd::Switch { name } => Some(name.clone()),
+        ThreadCmd::Switch { name } | ThreadCmd::SwitchCreate { name, .. } => Some(name.clone()),
         ThreadCmd::Main => None,
         _ => current,
     }
@@ -971,3 +976,6 @@ mod stage;
 mod tests;
 mod typing;
 mod watch;
+
+#[cfg(test)]
+mod switch_wire_tests;

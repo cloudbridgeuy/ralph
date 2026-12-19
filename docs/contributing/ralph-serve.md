@@ -101,7 +101,7 @@ A `/send-it` run cannot propose a schedule: ralph refuses the tool and the run s
 ## Threads
 
 - At startup `serve` opens every thread that is not closed, parked or merged, then binds the socket. Their schedules, watches, inbox pushes and headless workers run with no client. A thread that cannot open is a warning. A thread you left without a close, such as Ctrl-D in a local chat with no auto choice or an answer of `n` to its merge question, opens too; `park` keeps it shut.
-- `serve` holds the claim of each thread it opens. Until the thread is closed, a local `ralph chat --thread X` and `ralph thread pull|park|drop|merge X` get `thread X is in use by pid <N>`, and `/thread open X` from a client gets an error. `/thread switch X` works.
+- `serve` holds the claim of each thread it opens. Until the thread is closed, a local `ralph chat --thread X` and `ralph thread pull|park|drop|merge X` get `thread X is in use by pid <N>`, and `/thread open X` from a client gets an error. `/thread switch X` works even while workers or watches run; `serve` owns them.
 - `open` runs `prepare_open` (checks the thread, writes `model` to its meta) and then opens a session in the `serve` process. It does not start a Rex block. A second `open` of an open thread gets `thread <name> is already open`.
 - `open` accepts `auto`: a `--auto-merge` or `--auto-drop` thread is served, and the choice is stored in `thread.json`.
 - `pull`, `park`, `drop` and `merge` need the thread claim. If the thread is open, `serve` closes its session first, then runs the operation. A failed or refused operation leaves the thread closed. Reopen it with `open`. `revive` does not close.

@@ -285,6 +285,10 @@ pub fn run(
         args.permission_mode.as_deref(),
         args.recent_history_tokens,
     )?;
+    settings.loaded.config.chat.fx = ralph_server::config::resolve_chat_effort(
+        &settings.loaded.config.chat,
+        args.effort.as_ref(),
+    )?;
     let model_args = validated_model_args(
         &mut settings.loaded.config.chat,
         &store_dir,

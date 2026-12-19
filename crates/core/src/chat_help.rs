@@ -261,8 +261,8 @@ impl Command {
                     "open thread <name> in a new Rex block next to this chat, on this chat's store; --new creates a new thread even if an open thread already has that name; from a thread's chat it forks a sibling from main; refused when the thread is merged, parked or already open (use /thread switch <name> to move this chat instead); outside Rex it prints the command to run instead; --auto-merge or --auto-drop (one at most) stores the choice on the thread; --model <m> (sonnet, opus, haiku or claude-*) sets the model its chat runs on, kept for later opens; when its chat is closed, main asks to merge or drop it; with no model call; while a turn runs it runs at once",
                 ),
                 (
-                    "/thread switch <name>",
-                    "switch this chat to thread <name> in the same terminal: the chat quits and ralph chat starts again on the thread; an unknown name creates the thread; refused when the thread is merged, parked or open elsewhere, or while workers or watches run; scheduled tasks stay saved and do not fire while you are away; while a turn runs it is checked at once, then waits in the queue",
+                    "/thread switch <name> [--auto-merge|--auto-drop] [--model <m>]",
+                    "switch this chat to thread <name> in the same terminal; an unknown name requires creation flags, which are stored as with /thread open; flags are refused for an existing thread; refused when the thread is merged or parked; local chat restarts on the target and refuses when it is open elsewhere or while workers or watches run; over --connect, ralph serve owns workers and watches, so switching works; scheduled tasks stay saved and do not fire while you are away; while a turn runs it is checked at once, then waits in the queue",
                 ),
                 (
                     "/thread main",
