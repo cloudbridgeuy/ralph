@@ -36,6 +36,7 @@ pub mod chat_mute;
 pub mod chat_name;
 pub mod chat_nudge;
 pub mod chat_pair;
+pub mod chat_pane;
 pub mod chat_path;
 pub mod chat_process;
 pub mod chat_recap;

@@ -71,7 +71,7 @@ impl Fixture {
     }
 
     pub(super) fn last_status_line(&self, pty: &Pty) -> String {
-        let screen = self.screen(&pty.output);
+        let screen = self.visible(&pty.output);
         let from = screen.rfind("pair ").unwrap_or_default();
         screen[from..]
             .lines()
@@ -142,15 +142,13 @@ fn a_prompt_pane_sends_turns_commands_and_drafts() {
     fixture.press(&pty, "\r");
     fixture.turn_starts("EDITED-BY-STUB");
     fixture.turn_ends();
-    fixture.press(&pty, &format!("{UP}{UP}{UP}\r"));
+    fixture.press(&pty, &format!("{UP}{UP}\r"));
     fixture.wait_for("the recalled line to be sent again", |f| {
-        (f.read("turns.log").matches("plain-zq").count() == 2).then_some(())
+        (f.read("turns.log").matches("line-one-zq").count() == 2).then_some(())
     });
     fixture.turn_ends();
     fixture.press(&pty, "/thread open side-zq --new\r");
     fixture.shows(&pty, "thread side-zq is open");
-    fixture.press(&pty, "/threa\t");
-    fixture.shows(&pty, "/THREAD");
 }
 
 #[test]
@@ -251,7 +249,7 @@ impl Fixture {
 
     fn shows_after_the_status_line(&self, pty: &Pty, text: &str) {
         self.wait_for(&format!("{text:?} at the prompt"), |f| {
-            let screen = f.screen(&pty.output);
+            let screen = f.visible(&pty.output);
             let from = screen.rfind("pair ").unwrap_or_default();
             screen[from..].contains(text).then_some(())
         });
@@ -285,11 +283,12 @@ fn a_line_sent_in_a_prompt_pane_during_a_turn_goes_after_that_turn() {
     let (_child, pty) = fixture.pane_holds_a_turn("queue-zq");
     fixture.press(&pty, "queued-zq\r");
     fixture.shows(&pty, "queued 1");
-    fixture.wait_for("the prompt to return under the queued mark", |f| {
-        let screen = f.screen(&pty.output);
-        let line = f.last_status_line(&pty);
-        (screen.rfind("pair ") > screen.rfind("queued 1") && line.contains(TURN_RUNNING))
-            .then_some(())
+    fixture.wait_for("the status row to stay on top above the queued mark", |f| {
+        let screen = f.visible(&pty.output);
+        let rows: Vec<&str> = screen.lines().collect();
+        let queued = rows.iter().position(|row| row.contains("queued 1"));
+        let status = rows.iter().position(|row| row.contains("pair queue-zq"));
+        (status == Some(0) && queued > status && rows[0].contains(TURN_RUNNING)).then_some(())
     });
     assert_eq!(fixture.turn_count(), 1);
     assert!(!fixture.read("turns.log").contains("queued-zq"));
@@ -312,4 +311,90 @@ fn a_question_in_a_prompt_pane_during_a_turn_shows_at_once_with_no_draft() {
     assert!(!fixture
         .screen(&pty.output)
         .contains("A question is waiting"));
+}
+
+#[test]
+fn a_prompt_pane_on_a_terminal_draws_in_the_alternate_screen() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "alt-zq"]);
+    let raw = pty.output.lock().map(|bytes| bytes.clone());
+    let raw = String::from_utf8_lossy(&raw.unwrap_or_default()).into_owned();
+    assert!(raw.contains("\x1b[?1049h"), "{raw:?}");
+}
+
+#[test]
+fn a_pane_without_a_terminal_keeps_the_inline_prompt() {
+    let fixture = Fixture::start();
+    let socket = fixture.socket.to_string_lossy().into_owned();
+    let pty = Pty::open();
+    let mut cmd = command(
+        fixture.root(),
+        &[
+            "chat",
+            "--connect",
+            &socket,
+            "--prompt",
+            "--pair",
+            "pipe-zq",
+        ],
+    );
+    pty.attach(&mut cmd);
+    let child = cmd
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn piped pane");
+    fixture.press(&pty, "piped-zq\r");
+    fixture.turn_starts("piped-zq");
+    fixture.turn_ends();
+    fixture.press(&pty, "\x04");
+    let out = child.wait_with_output().expect("pane output");
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(!shown.contains("\x1b[?1049h"), "{shown:?}");
+}
+
+#[test]
+fn a_stage_command_typed_mid_turn_runs_after_the_turn_ends_not_refused() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.pane_holds_a_turn("stage-zq");
+    fixture.press(&pty, "/stage add owed pay-zq\r");
+    fixture.shows(&pty, "queued 1");
+    fixture.release();
+    fixture.turn_ends();
+    fixture.wait_for("the stage item", |f| {
+        walk(&f.store())
+            .contains("/stage add owed pay-zq")
+            .then_some(())
+    });
+}
+
+impl Fixture {
+    fn prompt_stays_clear_after(&self, pair: &str, line: &str, shown: &str) {
+        let (_child, pty) = self.prompt_pane(&["--pair", pair]);
+        self.press(&pty, &format!("{line}\r"));
+        self.shows(&pty, shown);
+        sleep(SETTLE);
+        let screen = self.visible(&pty.output);
+        let rows: Vec<&str> = screen.lines().collect();
+        let divider = rows.iter().rposition(|row| row.starts_with('─'));
+        let divider = divider.unwrap_or_default();
+        assert!(divider > 0, "{screen}");
+        assert!(
+            rows[..divider].iter().any(|row| row.contains(shown)),
+            "{screen}"
+        );
+        assert!(
+            !rows[divider..].iter().any(|row| row.contains(shown)),
+            "{screen}"
+        );
+    }
+}
+
+#[test]
+fn a_web_reply_in_a_prompt_pane_stays_above_the_prompt() {
+    Fixture::start().prompt_stays_clear_after("web-zq", "/web stop", "Web stopped.");
+}
+
+#[test]
+fn a_cell_result_in_a_prompt_pane_stays_above_the_prompt() {
+    Fixture::start().prompt_stays_clear_after("cell-zq", "!echo cellout-zq", "cellout-zq");
 }

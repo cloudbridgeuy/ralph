@@ -223,7 +223,7 @@ fn a_lost_serve_waits_for_the_answer(fixture: &mut Fixture, pty: &Pty, question:
         let (_, after) = below.split_once('\n')?;
         (!after.trim().is_empty()).then(|| below.to_string())
     });
-    assert!(below.trim_start().starts_with("n\r\n"), "{below:?}");
+    assert!(below.trim_start().starts_with("n\n"), "{below:?}");
 }
 
 #[test]

@@ -71,34 +71,33 @@ fn tref(s: &str) -> ThreadRef {
 
 #[test]
 fn classify_routes_a_send_to_a_session_key() {
-    let send = |thread: Option<&str>| {
+    let send = |target: SendTarget| {
         classify(
             true,
             Ok(ClientMsg::Send {
-                thread: thread.map(tref),
+                target,
                 text: "hi".into(),
             }),
         )
     };
-    assert_eq!(
-        send(None),
-        Action::Send {
-            thread: None,
-            text: "hi".into()
-        }
-    );
-    assert_eq!(
-        send(Some("side")),
-        Action::Send {
-            thread: Some(tref("side")),
-            text: "hi".into()
-        }
-    );
+    for target in [
+        SendTarget::Attached,
+        SendTarget::Main,
+        SendTarget::Thread(tref("side")),
+    ] {
+        assert_eq!(
+            send(target.clone()),
+            Action::Send {
+                target,
+                text: "hi".into()
+            }
+        );
+    }
     assert_eq!(
         classify(
             false,
             Ok(ClientMsg::Send {
-                thread: None,
+                target: SendTarget::Attached,
                 text: "hi".into()
             })
         ),
@@ -197,7 +196,7 @@ fn switch_changes_the_send_key() {
 #[test]
 fn refusal_keeps_the_connection_open() {
     let send = Action::Send {
-        thread: None,
+        target: SendTarget::Attached,
         text: "hi".into(),
     };
     assert!(!closes_on_error(&send));
@@ -461,6 +460,39 @@ fn a_pair_claim_is_routed_and_its_refusal_keeps_the_connection() {
     let bare = with_pair(status(None), facts.clone());
     assert!(matches!(bare, ServerMsg::Status { bar: None, .. }));
     assert!(matches!(with_pair(done(), facts), ServerMsg::Done { .. }));
+}
+
+#[test]
+fn a_send_for_another_thread_runs_on_that_thread_not_the_attached_one() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("chat");
+    let name = tref("auth fix");
+    let id = crate::chat::thread::alloc::open_or_create(&main, &name, false).unwrap();
+    let (supervisor, _) = Supervisor::start();
+    let supervisor = Mutex::new(supervisor);
+    let other = SessionKey::Thread(id);
+    step(&supervisor, &main, Input::Open(other.clone())).unwrap();
+    for attached in [SessionKey::Main, SessionKey::Thread(side())] {
+        let key = resolve_target(&main, &SendTarget::Thread(name.clone()), &attached).unwrap();
+        assert_eq!(key, other);
+        assert_eq!(claim(&supervisor, &main, &key), Ok(other.clone()));
+        step(&supervisor, &main, Input::TurnDone(other.clone())).unwrap();
+    }
+}
+
+#[test]
+fn a_send_to_main_runs_on_main_while_attached_to_a_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("chat");
+    let attached = SessionKey::Thread(side());
+    assert_eq!(
+        resolve_target(&main, &SendTarget::Main, &attached),
+        Ok(SessionKey::Main)
+    );
+    assert_eq!(
+        resolve_target(&main, &SendTarget::Attached, &attached),
+        Ok(attached)
+    );
 }
 
 #[test]

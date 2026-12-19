@@ -29,7 +29,7 @@ pub(super) fn deliver(
     remote.prepared.take();
     remote.lost.take();
     loop {
-        let error = match settle(remote.typing.noted(handle(remote, line), line)) {
+        let error = match settle(remote, remote.typing.noted(handle(remote, line), line)) {
             Ok(flow) => return Ok(flow.departure()),
             Err(error) => error,
         };
@@ -59,14 +59,11 @@ pub(super) fn deliver(
             }
             return Ok(flow.departure());
         }
-        println!(
-            "{}",
-            match (after, loss) {
-                (AfterReconnect::Resend, _) => "reconnected",
-                (AfterReconnect::NotResent, Loss::Unsent) => NOT_SENT,
-                (AfterReconnect::NotResent, Loss::Unanswered) => watch::REPLY_LOST,
-            }
-        );
+        remote.printer.line(&match (after, loss) {
+            (AfterReconnect::Resend, _) => "reconnected",
+            (AfterReconnect::NotResent, Loss::Unsent) => NOT_SENT,
+            (AfterReconnect::NotResent, Loss::Unanswered) => watch::REPLY_LOST,
+        });
         remote.report(&missed);
         if after == AfterReconnect::NotResent {
             if loss == Loss::Unsent {

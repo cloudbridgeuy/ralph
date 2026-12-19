@@ -7,7 +7,7 @@ fn hold(line: &str) -> Value {
 }
 
 fn send(text: &str) -> Value {
-    json!({"type": "send", "thread": null, "text": text})
+    json!({"type": "send", "target": "attached", "text": text})
 }
 
 pub(super) fn held_start(config: &str) -> Fixture {

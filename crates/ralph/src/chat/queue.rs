@@ -2,13 +2,29 @@ use ralph_core::chat_cell::{bang, Bang};
 use ralph_core::chat_status::Route;
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread_cmd::{is_cell_command, QUEUED_SWITCH_NOTICE};
+use ralph_server::chat::serve_proto::SendTarget;
 use ralph_server::chat::turn::TurnOutcome;
 
 const JOIN: &str = "\n\n";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Queued {
+    pub(super) target: SendTarget,
+    pub(super) line: String,
+}
+
+impl Queued {
+    pub(super) fn attached(line: impl Into<String>) -> Self {
+        Self {
+            target: SendTarget::Attached,
+            line: line.into(),
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Queue {
-    pub(super) entries: Vec<String>,
+    pub(super) entries: Vec<Queued>,
     pub(super) held: bool,
     pub(super) typed: String,
     pub(super) notes: Vec<String>,
@@ -73,21 +89,24 @@ pub(super) enum Action {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Decision {
-    Send { text: String, rest: Vec<String> },
-    Keep(Vec<String>),
+    Send { text: String, rest: Vec<Queued> },
+    Keep(Vec<Queued>),
 }
 
-pub(super) fn on_exit(mut queue: Queue, exit: EditorExit) -> (Queue, Action) {
+pub(super) fn on_exit(mut queue: Queue, exit: EditorExit, target: SendTarget) -> (Queue, Action) {
     match exit {
         EditorExit::Submitted(text) => {
             if !text.trim().is_empty() {
-                queue.entries.push(text);
+                queue.entries.push(Queued { target, line: text });
             }
             (queue, Action::Resume)
         }
         EditorExit::BackOut(draft) => {
             if !draft.trim().is_empty() {
-                queue.entries.push(draft);
+                queue.entries.push(Queued {
+                    target,
+                    line: draft,
+                });
             }
             queue.held = true;
             (queue, Action::Resume)
@@ -105,18 +124,23 @@ pub(super) fn queued_marker(waiting: usize, queue: &Queue) -> Option<String> {
     (count > waiting).then(|| format!("queued {count}"))
 }
 
-pub(super) fn merged(entries: &[String]) -> Option<String> {
-    (!entries.is_empty()).then(|| entries.join(JOIN))
+pub(super) fn lines(entries: &[Queued]) -> Vec<String> {
+    entries.iter().map(|entry| entry.line.clone()).collect()
 }
 
-pub(super) fn draft_with_queue(draft: Option<String>, entries: &[String]) -> Option<String> {
+pub(super) fn merged(entries: &[Queued]) -> Option<String> {
+    let lines: Vec<&str> = entries.iter().map(|entry| entry.line.as_str()).collect();
+    (!lines.is_empty()).then(|| lines.join(JOIN))
+}
+
+pub(super) fn draft_with_queue(draft: Option<String>, entries: &[Queued]) -> Option<String> {
     match (draft, merged(entries)) {
         (Some(draft), Some(queued)) => Some(format!("{draft}{JOIN}{queued}")),
         (draft, queued) => draft.or(queued),
     }
 }
 
-pub(super) fn refused_draft(line: &str, carried: &[String], buffer: &str) -> String {
+pub(super) fn refused_draft(line: &str, carried: &[Queued], buffer: &str) -> String {
     let draft = draft_with_queue(Some(line.to_string()), carried);
     let typed = (!buffer.trim().is_empty()).then_some(buffer);
     draft_with_typed(draft, typed.unwrap_or_default()).unwrap_or_default()
@@ -131,13 +155,13 @@ pub(super) enum Refusal {
 pub(super) fn refusal_action(
     terminated: bool,
     line: &str,
-    carried: &[String],
+    carried: &[Queued],
     buffer: &str,
 ) -> Refusal {
     if !terminated {
         return Refusal::Restore;
     }
-    let entries: Vec<String> = std::iter::once(line.to_string())
+    let entries: Vec<Queued> = std::iter::once(Queued::attached(line))
         .chain(carried.iter().cloned())
         .collect();
     Refusal::Save(unsent_texts(&entries, buffer))
@@ -147,10 +171,10 @@ pub(super) fn unsent(queue: &Queue) -> Vec<String> {
     unsent_texts(&queue.entries, &queue.typed)
 }
 
-pub(super) fn unsent_texts(entries: &[String], typed: &str) -> Vec<String> {
+pub(super) fn unsent_texts(entries: &[Queued], typed: &str) -> Vec<String> {
     entries
         .iter()
-        .map(String::as_str)
+        .map(|entry| entry.line.as_str())
         .chain(Some(typed))
         .filter(|text| !text.trim().is_empty())
         .map(str::to_string)
@@ -185,16 +209,17 @@ fn is_cell(entry: &str) -> bool {
         || ralph_core::chat_help::Command::Web.args(line).is_some()
 }
 
-pub(super) fn next_batch(mut entries: Vec<String>) -> Option<(String, Vec<String>)> {
+pub(super) fn next_batch(mut entries: Vec<Queued>) -> Option<(Queued, Vec<Queued>)> {
     let size = match entries.first() {
-        Some(first) if is_cell(first) => 1,
+        Some(first) if is_cell(&first.line) => 1,
         _ => entries
             .iter()
-            .position(|entry| is_cell(entry))
+            .position(|entry| is_cell(&entry.line))
             .unwrap_or(entries.len()),
     };
     let rest = entries.split_off(size);
-    merged(&entries).map(|text| (text, rest))
+    let target = entries.first()?.target.clone();
+    merged(&entries).map(|line| (Queued { target, line }, rest))
 }
 
 pub(super) fn decide(outcome: TurnOutcome, queue: Queue) -> Decision {
@@ -203,7 +228,10 @@ pub(super) fn decide(outcome: TurnOutcome, queue: Queue) -> Decision {
         return Decision::Keep(queue.entries);
     }
     match next_batch(queue.entries) {
-        Some((text, rest)) => Decision::Send { text, rest },
+        Some((sent, rest)) => Decision::Send {
+            text: sent.line,
+            rest,
+        },
         None => Decision::Keep(Vec::new()),
     }
 }
@@ -214,8 +242,12 @@ mod tests {
     use ralph_core::chat_status::{route_input, EmptySubmit};
     use std::collections::BTreeSet;
 
-    fn entries(items: &[&str]) -> Vec<String> {
+    fn texts(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
+    }
+
+    fn entries(items: &[&str]) -> Vec<Queued> {
+        items.iter().map(|item| Queued::attached(*item)).collect()
     }
 
     fn queue(items: &[&str]) -> Queue {
@@ -253,7 +285,7 @@ mod tests {
     fn terminated_refusal_saves_line_then_queue() {
         assert_eq!(
             refusal_action(true, "/thread merge x", &entries(&["a", "b"]), ""),
-            Refusal::Save(entries(&["/thread merge x", "a", "b"]))
+            Refusal::Save(texts(&["/thread merge x", "a", "b"]))
         );
     }
 
@@ -261,7 +293,7 @@ mod tests {
     fn terminated_refusal_saves_the_buffer_last() {
         assert_eq!(
             refusal_action(true, "/thread merge x", &entries(&["a"]), "typed"),
-            Refusal::Save(entries(&["/thread merge x", "a", "typed"]))
+            Refusal::Save(texts(&["/thread merge x", "a", "typed"]))
         );
     }
 
@@ -269,7 +301,7 @@ mod tests {
     fn terminated_refusal_drops_a_blank_buffer() {
         assert_eq!(
             refusal_action(true, "/thread merge x", &[], "  \n"),
-            Refusal::Save(entries(&["/thread merge x"]))
+            Refusal::Save(texts(&["/thread merge x"]))
         );
     }
 
@@ -288,7 +320,12 @@ mod tests {
         let mut markers = Vec::new();
         for text in texts {
             let waiting = queue.entries.len();
-            queue = on_exit(queue, EditorExit::Submitted(text.into())).0;
+            queue = on_exit(
+                queue,
+                EditorExit::Submitted(text.into()),
+                SendTarget::Attached,
+            )
+            .0;
             markers.push(queued_marker(waiting, &queue));
         }
         assert_eq!(queue.entries, entries(&texts));
@@ -300,7 +337,11 @@ mod tests {
 
     #[test]
     fn a_line_that_is_not_queued_leaves_no_marker() {
-        let (queue, _) = on_exit(queue(&["a"]), EditorExit::Submitted(String::new()));
+        let (queue, _) = on_exit(
+            queue(&["a"]),
+            EditorExit::Submitted(String::new()),
+            SendTarget::Attached,
+        );
         assert_eq!(queued_marker(1, &queue), None);
     }
 
@@ -327,28 +368,36 @@ mod tests {
 
     #[test]
     fn submit_adds_entry_and_resumes() {
-        let (queue, action) = on_exit(queue(&["a"]), EditorExit::Submitted("b".into()));
+        let (queue, action) = on_exit(
+            queue(&["a"]),
+            EditorExit::Submitted("b".into()),
+            SendTarget::Attached,
+        );
         assert_eq!(queue.entries, entries(&["a", "b"]));
         assert_eq!(action, Action::Resume);
     }
 
     #[test]
     fn blank_submit_adds_nothing() {
-        let (queue, action) = on_exit(queue(&["a"]), EditorExit::Submitted(" \n\t".into()));
+        let (queue, action) = on_exit(
+            queue(&["a"]),
+            EditorExit::Submitted(" \n\t".into()),
+            SendTarget::Attached,
+        );
         assert_eq!(queue.entries, entries(&["a"]));
         assert_eq!(action, Action::Resume);
     }
 
     #[test]
     fn close_adds_nothing_and_resumes() {
-        let (queue, action) = on_exit(queue(&["a"]), EditorExit::Closed);
+        let (queue, action) = on_exit(queue(&["a"]), EditorExit::Closed, SendTarget::Attached);
         assert_eq!(queue.entries, entries(&["a"]));
         assert_eq!(action, Action::Resume);
     }
 
     #[test]
     fn cancel_keeps_entries_and_cancels() {
-        let (queue, action) = on_exit(queue(&["a"]), EditorExit::Cancelled);
+        let (queue, action) = on_exit(queue(&["a"]), EditorExit::Cancelled, SendTarget::Attached);
         assert_eq!(queue.entries, entries(&["a"]));
         assert!(queue.held);
         assert_eq!(action, Action::Cancel);
@@ -356,7 +405,11 @@ mod tests {
 
     #[test]
     fn back_out_adds_the_draft_and_holds_the_queue() {
-        let (queue, action) = on_exit(queue(&["a"]), EditorExit::BackOut("b".into()));
+        let (queue, action) = on_exit(
+            queue(&["a"]),
+            EditorExit::BackOut("b".into()),
+            SendTarget::Attached,
+        );
         assert_eq!(queue.entries, entries(&["a", "b"]));
         assert!(queue.held);
         assert_eq!(action, Action::Resume);
@@ -364,7 +417,11 @@ mod tests {
 
     #[test]
     fn back_out_with_a_blank_draft_adds_nothing() {
-        let (queue, action) = on_exit(queue(&["a"]), EditorExit::BackOut(" \n".into()));
+        let (queue, action) = on_exit(
+            queue(&["a"]),
+            EditorExit::BackOut(" \n".into()),
+            SendTarget::Attached,
+        );
         assert_eq!(queue.entries, entries(&["a"]));
         assert!(queue.held);
         assert_eq!(action, Action::Resume);
@@ -372,7 +429,11 @@ mod tests {
 
     #[test]
     fn back_out_after_a_reply_prefills_instead_of_sending() {
-        let (held, _) = on_exit(queue(&["a"]), EditorExit::BackOut("b".into()));
+        let (held, _) = on_exit(
+            queue(&["a"]),
+            EditorExit::BackOut("b".into()),
+            SendTarget::Attached,
+        );
         let Decision::Keep(kept) = decide(TurnOutcome::Replied, held) else {
             panic!("a backed-out queue must not send");
         };
@@ -408,7 +469,7 @@ mod tests {
             typed: "xyz".into(),
             notes: Vec::new(),
         };
-        assert_eq!(unsent(&queue), entries(&["a", "xyz"]));
+        assert_eq!(unsent(&queue), texts(&["a", "xyz"]));
         assert_eq!(exit_notice(0, true), None);
         assert_eq!(
             exit_notice(1, true),
@@ -469,7 +530,7 @@ mod tests {
         let mut left = entries(items);
         let mut out = Vec::new();
         while let Some((text, rest)) = next_batch(left) {
-            out.push(text);
+            out.push(text.line);
             left = rest;
         }
         out
@@ -479,11 +540,11 @@ mod tests {
     fn double_bang_entry_runs_on_its_own_between_its_neighbours() {
         assert_eq!(
             batches(&["a", "b", "!!ls", "c", " !!pwd", "!!x"]),
-            entries(&["a\n\nb", "!!ls", "c", " !!pwd", "!!x"])
+            texts(&["a\n\nb", "!!ls", "c", " !!pwd", "!!x"])
         );
-        assert_eq!(batches(&["!!ls", "a"]), entries(&["!!ls", "a"]));
-        assert_eq!(batches(&["!!", "a"]), entries(&["!!\n\na"]));
-        assert_eq!(batches(&["!ls", "a"]), entries(&["!ls", "a"]));
+        assert_eq!(batches(&["!!ls", "a"]), texts(&["!!ls", "a"]));
+        assert_eq!(batches(&["!!", "a"]), texts(&["!!\n\na"]));
+        assert_eq!(batches(&["!ls", "a"]), texts(&["!ls", "a"]));
         assert!(batches(&[]).is_empty());
     }
 
@@ -491,10 +552,10 @@ mod tests {
     fn single_bang_entry_runs_on_its_own_between_its_neighbours() {
         assert_eq!(
             batches(&["a", "!ls", "b", "c", " !pwd"]),
-            entries(&["a", "!ls", "b\n\nc", " !pwd"])
+            texts(&["a", "!ls", "b\n\nc", " !pwd"])
         );
-        assert_eq!(batches(&["a", "!ls"]), entries(&["a", "!ls"]));
-        assert_eq!(batches(&["!", "a"]), entries(&["!\n\na"]));
+        assert_eq!(batches(&["a", "!ls"]), texts(&["a", "!ls"]));
+        assert_eq!(batches(&["!", "a"]), texts(&["!\n\na"]));
     }
 
     #[test]
@@ -534,7 +595,7 @@ mod tests {
 
     #[test]
     fn editor_cancel_after_reply_keeps_entries() {
-        let (cancelled, _) = on_exit(queue(&["a"]), EditorExit::Cancelled);
+        let (cancelled, _) = on_exit(queue(&["a"]), EditorExit::Cancelled, SendTarget::Attached);
         assert_eq!(
             decide(TurnOutcome::Replied, cancelled),
             Decision::Keep(entries(&["a"]))
@@ -545,31 +606,37 @@ mod tests {
     fn a_switch_line_is_its_own_batch() {
         assert_eq!(
             next_batch(entries(&["/thread side", "hi"])),
-            Some(("/thread side".to_string(), entries(&["hi"])))
+            Some((Queued::attached("/thread side"), entries(&["hi"])))
         );
         assert_eq!(
             next_batch(entries(&["hi", "/thread side", "yo"])),
-            Some(("hi".to_string(), entries(&["/thread side", "yo"])))
+            Some((Queued::attached("hi"), entries(&["/thread side", "yo"])))
         );
         assert_eq!(
             next_batch(entries(&["a", "  /thread main  "])),
-            Some(("a".to_string(), entries(&["  /thread main  "])))
+            Some((Queued::attached("a"), entries(&["  /thread main  "])))
         );
         assert_eq!(
             next_batch(entries(&["/threads are slow", "b"])),
-            Some(("/threads are slow\n\nb".to_string(), Vec::new()))
+            Some((Queued::attached("/threads are slow\n\nb"), Vec::new()))
         );
         assert_eq!(
             next_batch(entries(&["/merge requests failing on CI", "b"])),
-            Some(("/merge requests failing on CI\n\nb".to_string(), Vec::new()))
+            Some((
+                Queued::attached("/merge requests failing on CI\n\nb"),
+                Vec::new()
+            ))
         );
         assert_eq!(
             next_batch(entries(&["fix", "/thread merge a", "run it"])),
-            Some(("fix".to_string(), entries(&["/thread merge a", "run it"])))
+            Some((
+                Queued::attached("fix"),
+                entries(&["/thread merge a", "run it"])
+            ))
         );
         assert_eq!(
             next_batch(entries(&["/thread merge a", "run it"])),
-            Some(("/thread merge a".to_string(), entries(&["run it"])))
+            Some((Queued::attached("/thread merge a"), entries(&["run it"])))
         );
     }
 
@@ -577,10 +644,10 @@ mod tests {
     fn leaving_saves_the_queue_and_the_typed_text() {
         let mut queue = queue(&["a", " "]);
         queue.typed = "b".to_string();
-        assert_eq!(unsent(&queue), entries(&["a", "b"]));
+        assert_eq!(unsent(&queue), texts(&["a", "b"]));
         assert_eq!(
             unsent_texts(&entries(&["c"]), "draft in the editor"),
-            entries(&["c", "draft in the editor"])
+            texts(&["c", "draft in the editor"])
         );
         assert_eq!(unsent_texts(&[], "  \n"), Vec::<String>::new());
     }
@@ -629,9 +696,9 @@ mod tests {
     #[test]
     fn notes_leave_the_queue_whatever_the_turn_did() {
         let mut noted = queue(&["a"]);
-        noted.notes = entries(&["/thread park x\n\nparked"]);
+        noted.notes = texts(&["/thread park x\n\nparked"]);
         let (notes, rest) = take_notes(noted);
-        assert_eq!(notes, entries(&["/thread park x\n\nparked"]));
+        assert_eq!(notes, texts(&["/thread park x\n\nparked"]));
         assert_eq!(rest, queue(&["a"]));
         for outcome in [
             TurnOutcome::Replied,
@@ -639,9 +706,9 @@ mod tests {
             TurnOutcome::Exit,
         ] {
             let mut noted = queue(&[]);
-            noted.notes = entries(&["row"]);
+            noted.notes = texts(&["row"]);
             let (notes, rest) = take_notes(noted);
-            assert_eq!(notes, entries(&["row"]), "{outcome:?}");
+            assert_eq!(notes, texts(&["row"]), "{outcome:?}");
             assert_eq!(
                 decide(outcome, rest),
                 Decision::Keep(Vec::new()),
@@ -653,15 +720,15 @@ mod tests {
 
 #[cfg(test)]
 mod web_queue_tests {
-    use super::next_batch;
+    use super::{next_batch, Queued};
 
     #[test]
     fn queued_web_preserves_both_messages() {
-        let entries = vec!["before".into(), "/web".into(), "after".into()];
+        let entries = ["before", "/web", "after"].map(Queued::attached).to_vec();
         let (first, rest) = next_batch(entries).unwrap();
-        assert_eq!(first, "before");
+        assert_eq!(first, Queued::attached("before"));
         let (web, rest) = next_batch(rest).unwrap();
-        assert_eq!(web, "/web");
-        assert_eq!(rest, ["after"]);
+        assert_eq!(web, Queued::attached("/web"));
+        assert_eq!(rest, [Queued::attached("after")]);
     }
 }

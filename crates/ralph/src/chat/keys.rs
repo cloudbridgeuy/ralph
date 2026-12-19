@@ -28,6 +28,7 @@ use ralph_core::worker::{
 };
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::monitor::{Monitor, RefreshScope};
+use ralph_server::chat::serve_proto::SendTarget;
 use ralph_server::config::{saved_grants, GRANTS_FILE};
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::warn_if_err;
@@ -425,7 +426,7 @@ impl Keys<'_> {
             },
             (None, other) => other,
         };
-        let (queue, action) = on_exit(queue, exit);
+        let (queue, action) = on_exit(queue, exit, SendTarget::Attached);
         if submitted {
             match queued_marker(waiting, &queue) {
                 Some(marker) => {

@@ -1,17 +1,19 @@
 use super::bar::RemoteBar;
-use super::editor::sent_style;
+use super::editor::{sent_style, upload_image_bytes};
 use super::idle::lock;
 use super::local::{apply_mute_reply, colored, help_text, mute_request};
 use super::pane::{relayed, say};
+use super::printer::Printer;
 use super::prompt::ConnectPrompt;
 use super::{cancel_sent_after_question, Refused, RemoteSession};
 use crate::chat::editor::{build_queue_editor, edit_queue_draft_temp};
 use crate::chat::keys::{drain_input, exit_for, read_whole_input, wait_settled, Step};
 use crate::chat::mute::Alerts;
+use crate::chat::pane::{Inbound, Panel, Side};
 use crate::chat::prompt::{dim_line, retry_interrupted, screen_columns, sent_echo};
 use crate::chat::queue::{
     draft_with_queue, draft_with_typed, next_batch, on_exit, queued_marker, unsent, Action,
-    EditorExit, Queue,
+    EditorExit, Queue, Queued,
 };
 use crate::chat::sent::SentStyle;
 use crate::chat::session::{print_exit_notice, save_unsent};
@@ -28,9 +30,10 @@ use ralph_core::chat_status::{route_input, EmptySubmit, Route};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chat_typed::{typed, Typed};
 use ralph_core::serve_access::ConnectTarget;
+use ralph_core::serve_remote::RemotePath;
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::turn_event::TurnEvent;
-use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, SessionMeta, Shows};
+use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, ServerMsg, SessionMeta, Shows};
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::{notice, warn, warn_if_err};
 use reedline::{EditCommand, ExternalPrinter, History, Reedline, Signal};
@@ -38,7 +41,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::io::IsTerminal;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::sync_channel;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -59,6 +64,7 @@ pub(super) struct Desk {
     pair: Option<PairId>,
     alerts: Alerts,
     meta: Option<SessionMeta>,
+    printer: Arc<dyn Printer>,
 }
 
 #[derive(Clone)]
@@ -79,24 +85,35 @@ struct Listener {
 #[derive(Default)]
 pub(super) struct Typing {
     pub(super) desk: Option<Desk>,
+    pub(super) link: Option<Panel>,
+    running: Cell<bool>,
     listener: RefCell<Option<Listener>>,
     queue: RefCell<Queue>,
+    pub(super) target: RefCell<SendTarget>,
     pub(super) queued: Cell<bool>,
     pub(super) stopped: Cell<bool>,
     sent: RefCell<Vec<String>>,
 }
 
-fn batch(mut entries: Vec<String>) -> Option<(String, Vec<String>)> {
-    let runs_alone = |entry: &String| entry.trim_start().starts_with(['/', '@']);
+fn batch(mut entries: Vec<Queued>) -> Option<(Queued, Vec<Queued>)> {
+    let runs_alone = |entry: &Queued| entry.line.trim_start().starts_with(['/', '@']);
     let size = match entries.iter().position(runs_alone) {
         Some(0) => 1,
         Some(first) => first,
         None => entries.len(),
     };
     let commands = entries.split_off(size);
-    next_batch(entries).map(|(text, mut rest)| {
+    let same_target = entries.first().map_or(0, |first| {
+        entries
+            .iter()
+            .take_while(|entry| entry.target == first.target)
+            .count()
+    });
+    let other_targets = entries.split_off(same_target);
+    next_batch(entries).map(|(sent, mut rest)| {
+        rest.extend(other_targets);
         rest.extend(commands);
-        (text, rest)
+        (sent, rest)
     })
 }
 
@@ -112,12 +129,15 @@ impl Desk {
     fn print(&self, reply: std::io::Result<ServerMsg>, landing: Lands) {
         match reply {
             Ok(ServerMsg::Screen(screen)) => say(
+                self.printer.as_ref(),
                 &self.target,
                 self.pair.as_ref(),
                 landing,
                 screen.for_terminal(self.tty),
             ),
-            Ok(ServerMsg::Done { message } | ServerMsg::Error { message }) => println!("{message}"),
+            Ok(ServerMsg::Done { message } | ServerMsg::Error { message }) => {
+                self.printer.line(&message)
+            }
             Ok(_) => warn("ralph serve did not answer the command"),
             Err(error) => warn(format!("Failed to run the command: {error}")),
         }
@@ -140,6 +160,31 @@ impl Desk {
                 })
             }
             _ => None,
+        }
+    }
+
+    fn local_reply(&self, route: &Route) -> Option<String> {
+        match route {
+            Route::Help(topic) => Some(help_text(topic.as_ref(), self.meta.as_ref())),
+            Route::Mute(command) => {
+                let reply = match mute_request(command.clone()) {
+                    Ok(op) => match RemoteSession::side(&self.target, &ClientMsg::Mute { op }) {
+                        Ok(msg) => apply_mute_reply(&self.alerts, op, msg),
+                        Err(error) => format!("Failed to update mute: {error}"),
+                    },
+                    Err(reply) => reply,
+                };
+                Some(format!("{reply}\n"))
+            }
+            _ => None,
+        }
+    }
+
+    fn show_reply(&self, reply: &str, landing: Lands) {
+        if landing == Lands::Prompt
+            || !relayed(&self.target, self.pair.as_ref(), reply, Shows::Result)
+        {
+            self.printer.text(&reply);
         }
     }
 
@@ -207,23 +252,10 @@ impl Desk {
             EditorExit::Submitted(line) if !watch.done.load(Ordering::SeqCst) => {
                 let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
                 let landing = lands(&route);
-                let (immediate, request) = match route {
-                    Route::Help(topic) => {
-                        (Some(help_text(topic.as_ref(), self.meta.as_ref())), None)
-                    }
-                    Route::Mute(command) => {
-                        let reply = match mute_request(command) {
-                            Ok(op) => {
-                                match RemoteSession::side(&self.target, &ClientMsg::Mute { op }) {
-                                    Ok(msg) => apply_mute_reply(&self.alerts, op, msg),
-                                    Err(error) => format!("Failed to update mute: {error}"),
-                                }
-                            }
-                            Err(reply) => reply,
-                        };
-                        (Some(format!("{reply}\n")), None)
-                    }
-                    _ => (None, self.at_once(line, watch.thread.clone())),
+                let immediate = self.local_reply(&route);
+                let request = match immediate {
+                    Some(_) => None,
+                    None => self.at_once(line, watch.thread.clone()),
                 };
                 (immediate, request, landing)
             }
@@ -234,11 +266,18 @@ impl Desk {
         let waiting = queue.entries.len();
         let (queue, action) = match request.is_some() || immediate.is_some() {
             true => (queue, Action::Resume),
-            false => on_exit(queue, exit),
+            false => on_exit(
+                queue,
+                exit,
+                watch
+                    .thread
+                    .clone()
+                    .map_or(SendTarget::Main, SendTarget::Thread),
+            ),
         };
         if let Some(marker) = queued_marker(waiting, &queue).filter(|_| submitted) {
             warn_if_err(editor.erase_suspended_prompt(), DRAFT_ROWS_FAILED);
-            print!("{}", dim_line(&marker, colored(self.tty)));
+            self.printer.text(&dim_line(&marker, colored(self.tty)));
         } else if submitted {
             warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
         }
@@ -246,11 +285,7 @@ impl Desk {
             self.print(RemoteSession::side(&self.target, &request), landing);
         }
         if let Some(reply) = immediate {
-            if landing == Lands::Prompt
-                || !relayed(&self.target, self.pair.as_ref(), &reply, Shows::Result)
-            {
-                print!("{reply}");
-            }
+            self.show_reply(&reply, landing);
         }
         self.gate.resume();
         if action == Action::Cancel {
@@ -283,8 +318,53 @@ impl Desk {
     }
 }
 
+impl Side for Desk {
+    fn settle(&self, route: &Route, line: &str, thread: Option<ThreadRef>) -> bool {
+        let landing = lands(route);
+        if let Some(reply) = self.local_reply(route) {
+            self.show_reply(&reply, landing);
+            return true;
+        }
+        let request = matches!(route, Route::Answer(Ok(_)))
+            .then(|| self.at_once(line, thread))
+            .flatten();
+        request.is_some_and(|request| {
+            self.print(RemoteSession::side(&self.target, &request), landing);
+            true
+        })
+    }
+
+    fn send(&self, msg: ClientMsg, landing: Lands) {
+        self.print(RemoteSession::side(&self.target, &msg), landing);
+    }
+
+    fn reprint(&self, thread: Option<ThreadRef>) -> String {
+        let request = ClientMsg::Reprint {
+            thread,
+            nth: NonZeroUsize::MIN,
+        };
+        match RemoteSession::side(&self.target, &request) {
+            Ok(ServerMsg::Reprint { reprint }) => reprint.markdown,
+            _ => String::new(),
+        }
+    }
+
+    fn upload(&self, thread: Option<ThreadRef>, bytes: &[u8]) -> Result<RemotePath, String> {
+        upload_image_bytes(&self.target, thread, bytes)
+    }
+}
+
 impl Typing {
     fn open(&self, watch: Watch) {
+        if let Some(link) = &self.link {
+            let queue = self.queue.take();
+            let _ = link.to.send(Inbound::Turn {
+                cancel: watch.cancel,
+                queue,
+            });
+            self.running.set(true);
+            return;
+        }
         let is_tty = std::io::stdin().is_terminal();
         let mode = is_tty.then(PartialMode::enter).flatten();
         let Some((desk, mode)) = self.desk.clone().zip(mode) else {
@@ -299,7 +379,19 @@ impl Typing {
         }));
     }
 
+    fn ended(&self) -> bool {
+        if let Some(link) = self.link.as_ref().filter(|_| self.running.take()) {
+            let (reply, queue) = sync_channel(1);
+            let _ = link.to.send(Inbound::TurnEnded(reply));
+            self.queue.replace(queue.recv().unwrap_or_default());
+        }
+        false
+    }
+
     pub(super) fn close(&self, wait: Option<&str>, stop: impl Fn() -> bool) -> bool {
+        if self.link.is_some() {
+            return self.ended();
+        }
         let Some(listener) = self.listener.take() else {
             return false;
         };
@@ -349,8 +441,27 @@ impl Typing {
     pub(super) fn give_back(&self, line: &str) {
         self.stopped.set(true);
         if self.queued.get() {
-            self.queue.borrow_mut().entries.insert(0, line.to_string());
+            let target = self.target.borrow().clone();
+            self.queue.borrow_mut().entries.insert(
+                0,
+                Queued {
+                    target,
+                    line: line.to_string(),
+                },
+            );
         }
+    }
+
+    pub(super) fn note_sent(&self, line: String) {
+        self.sent.borrow_mut().push(line);
+    }
+
+    pub(super) fn drain_sent(&self) -> Vec<String> {
+        self.sent.take()
+    }
+
+    pub(super) fn leftover(&self) -> Vec<String> {
+        unsent(&self.queue.take())
     }
 
     pub(super) fn save_sent(&self, history: &mut dyn History) {
@@ -379,6 +490,7 @@ impl RemoteSession {
             pair: self.pair.clone(),
             alerts: self.alert.clone(),
             meta: lock(&self.stream).meta.clone(),
+            printer: Arc::clone(&self.printer),
         }
     }
 
@@ -463,7 +575,15 @@ impl RemoteSession {
         }
     }
 
-    pub(super) fn next_queued(&self, moved: bool) -> Option<String> {
+    pub(super) fn next_queued(&self) -> Option<Queued> {
+        self.take_queued(true)
+    }
+
+    pub(super) fn queued_to_draft(&self) {
+        self.take_queued(false);
+    }
+
+    fn take_queued(&self, send: bool) -> Option<Queued> {
         let queue = self.typing.queue.take();
         if queue.entries.is_empty() && queue.typed.is_empty() {
             return None;
@@ -471,18 +591,18 @@ impl RemoteSession {
         self.auto_hold.take();
         let stopped = self.typing.stopped.get();
         let draft = self.prefill.take().filter(|_| stopped);
-        let ready = !(moved || queue.held || stopped);
-        let Some((text, entries)) = batch(queue.entries.clone()).filter(|_| ready) else {
+        let ready = send && !(queue.held || stopped);
+        let Some((sent, entries)) = batch(queue.entries.clone()).filter(|_| ready) else {
             let draft = draft_with_queue(draft, &queue.entries);
             *self.prefill.borrow_mut() = draft_with_typed(draft, &queue.typed);
             return None;
         };
         self.typing.queue.replace(Queue { entries, ..queue });
         let style = self.typing.desk.as_ref().map(|desk| desk.sent);
-        let echo = sent_echo("", "", "", &text, style.unwrap_or_default());
-        print!("{echo}");
-        self.typing.sent.borrow_mut().push(text.clone());
-        Some(text)
+        let echo = sent_echo("", "", "", &sent.line, style.unwrap_or_default());
+        self.printer.text(&echo);
+        self.typing.sent.borrow_mut().push(sent.line.clone());
+        Some(sent)
     }
 }
 
@@ -505,15 +625,73 @@ mod tests {
     }
 
     #[test]
+    fn a_message_queued_mid_turn_goes_to_its_own_thread_after_a_switch() {
+        let (session, _server) = super::super::tests::pair_session(Duration::from_secs(5));
+        session.typing.queue.replace(Queue {
+            entries: vec![Queued {
+                target: SendTarget::Main,
+                line: "for main".to_string(),
+            }],
+            ..Queue::default()
+        });
+        *session.attached.borrow_mut() = ThreadRef::parse("elyx").ok();
+        assert_eq!(
+            session.next_queued(),
+            Some(Queued {
+                target: SendTarget::Main,
+                line: "for main".to_string()
+            })
+        );
+        assert_eq!(session.prefill.take(), None);
+    }
+
+    #[test]
     fn a_command_is_a_batch_of_its_own() {
-        let mut entries = ["a", "b", "/inbox", "@w1 c", "!ls", "d"]
-            .map(String::from)
+        let entries = ["a", "b", "/inbox", "@w1 c", "!ls", "d"]
+            .map(Queued::attached)
             .into();
+        let batches: Vec<String> = drain(entries).into_iter().map(|q| q.line).collect();
+        assert_eq!(batches, ["a\n\nb", "/inbox", "@w1 c", "!ls", "d"]);
+    }
+
+    fn drain(mut entries: Vec<Queued>) -> Vec<Queued> {
         let mut batches = Vec::new();
-        while let Some((text, rest)) = batch(entries) {
-            batches.push(text);
+        while let Some((sent, rest)) = batch(entries) {
+            batches.push(sent);
             entries = rest;
         }
-        assert_eq!(batches, ["a\n\nb", "/inbox", "@w1 c", "!ls", "d"]);
+        batches
+    }
+
+    #[test]
+    fn a_batch_never_mixes_targets() {
+        let thread = ThreadRef::parse("elyx").unwrap();
+        let entries = vec![
+            Queued {
+                target: SendTarget::Main,
+                line: "a".into(),
+            },
+            Queued {
+                target: SendTarget::Main,
+                line: "b".into(),
+            },
+            Queued {
+                target: SendTarget::Thread(thread.clone()),
+                line: "c".into(),
+            },
+        ];
+        assert_eq!(
+            drain(entries),
+            [
+                Queued {
+                    target: SendTarget::Main,
+                    line: "a\n\nb".into()
+                },
+                Queued {
+                    target: SendTarget::Thread(thread),
+                    line: "c".into()
+                },
+            ]
+        );
     }
 }

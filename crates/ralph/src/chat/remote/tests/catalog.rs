@@ -5,7 +5,7 @@ use ralph_server::chat::serve_proto::{decode_frame, encode_frame, turn_frame, Se
 use ralph_server::disk_files::DiskFiles;
 use serde_json::json;
 
-use super::remote_blocks;
+use super::super::frame::remote_blocks;
 use crate::stream_processor::StreamProcessor;
 
 fn collected(agy: bool, verbose: VerboseToolsConfig) -> Vec<OutputBlock> {

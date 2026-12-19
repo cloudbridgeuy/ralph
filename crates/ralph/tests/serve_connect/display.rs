@@ -52,7 +52,7 @@ fn a_bar_update_keeps_a_half_typed_draft() {
     let fixture = Fixture::start_with(NAMED);
     let (_child, pty) = fixture.attach_as(XTERM);
     fixture.press(&pty, "half-");
-    fixture.frame(json!({"type": "send", "thread": null, "text": "COSTLY"}));
+    fixture.frame(json!({"type": "send", "target": "attached", "text": "COSTLY"}));
     fixture.shows(&pty, "$0.25");
     fixture.enter(&pty, "typed", REPLY);
     assert!(fixture.read("turns.log").contains("half-typed"));
@@ -98,7 +98,7 @@ fn stop_watching(fixture: &Fixture, client: &Reaped, pty: &Pty) {
 #[test]
 fn the_bar_polls_do_not_repeat_a_held_chat_ask() {
     let fixture = Fixture::start();
-    let ask = fixture.frame(json!({"type": "send", "thread": null, "text": "ASKTURN"}));
+    let ask = fixture.frame(json!({"type": "send", "target": "attached", "text": "ASKTURN"}));
     assert_eq!(ask["type"], "chat_ask", "{ask}");
     let (child, pty) = fixture.attach_as(XTERM);
     fixture.shows(&pty, "Allow?");

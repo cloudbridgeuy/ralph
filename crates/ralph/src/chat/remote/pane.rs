@@ -1,3 +1,4 @@
+use super::printer::Printer;
 use super::{Flow, RemoteSession};
 use crate::frame::strip_ansi;
 use ralph_core::chat_pair::{answer_line, asks_again, pending_hint, PairId, QuestionKind};
@@ -34,9 +35,15 @@ pub(super) fn relayed(
     )
 }
 
-pub(super) fn say(target: &ConnectTarget, pair: Option<&PairId>, lands: Lands, text: &str) {
+pub(super) fn say(
+    printer: &dyn Printer,
+    target: &ConnectTarget,
+    pair: Option<&PairId>,
+    lands: Lands,
+    text: &str,
+) {
     if lands == Lands::Prompt || !relayed(target, pair, text, Shows::Result) {
-        println!("{text}");
+        printer.line(&text);
     }
 }
 
@@ -47,12 +54,18 @@ impl RemoteSession {
 
     pub(super) fn show(&self, printed: &str) {
         if !self.relayed(printed, Shows::Result) {
-            print!("{printed}");
+            self.printer.text(&printed);
         }
     }
 
     pub(super) fn say(&self, lands: Lands, text: &str) {
-        say(&self.target, self.pair.as_ref(), lands, text);
+        say(
+            self.printer.as_ref(),
+            &self.target,
+            self.pair.as_ref(),
+            lands,
+            text,
+        );
     }
 
     pub(super) fn say_or_exit(&self, lands: Lands, reply: Option<String>) -> Flow {
@@ -71,9 +84,11 @@ impl RemoteSession {
         kind: QuestionKind,
         question: &str,
     ) -> Option<String> {
-        let answer = match self.relayed(question, Shows::Question) {
-            true => self.hinted(ask, kind, question),
-            false => ask.answer(question),
+        let hinted = self.relayed(question, Shows::Question);
+        let answer = match (self.typing.link.is_some(), hinted) {
+            (true, _) => self.pane_answer(kind, question, hinted),
+            (false, true) => self.hinted(ask, kind, question),
+            (false, false) => ask.answer(question),
         };
         self.answered(answer.as_deref());
         answer
@@ -87,7 +102,7 @@ impl RemoteSession {
             if !answer.as_deref().is_some_and(asks_again) {
                 return answer;
             }
-            println!("{question}");
+            self.printer.line(&question);
         }
     }
 

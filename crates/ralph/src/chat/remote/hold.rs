@@ -3,6 +3,7 @@ use super::one_key;
 use super::*;
 use crate::chat::hold_progress::HoldPanel;
 use crate::chat::prompt::hold_size;
+use crate::chat::queue::Queued;
 use crate::chat::send_it::prefill_commands;
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_pair::QuestionKind;
@@ -31,21 +32,23 @@ pub(super) fn converse(
     if one_key::takes(remote, &line) {
         return Ok(None);
     }
-    let mut next = Some(line);
+    let mut next = Some(Queued::attached(line));
     let mut queued = false;
-    while let Some(line) = next {
-        let thread = remote.attached.borrow().clone();
+    while let Some(Queued { target, line }) = next {
         remote.typing.queued.set(queued);
         remote.typing.stopped.set(false);
+        remote.typing.target.replace(target);
         if let Some(departure) = deliver(remote, &line)? {
             return Ok(Some(departure));
         }
-        next = remote.next_queued(*remote.attached.borrow() != thread);
+        next = remote.next_queued();
         queued = next.is_some();
         if !queued {
-            next = remote.auto_hold.take();
-            if let Some(line) = &next {
-                println!("auto-hold: {line}");
+            next = remote.auto_hold.take().map(Queued::attached);
+            if let Some(held) = &next {
+                remote
+                    .printer
+                    .line(&format_args!("auto-hold: {}", held.line));
             }
         }
     }
@@ -120,7 +123,7 @@ impl RemoteSession {
         let resumes = matches!(request, ClientMsg::HoldResume { .. });
         let mut progress = Progress::new(
             resumes || matches!(request, ClientMsg::Hold { progress: true, .. }),
-            self.stdout_is_tty,
+            self.stdout_is_tty && self.typing.link.is_none(),
         );
         let mut holding = resumes || matches!(request, ClientMsg::Hold { .. });
         let mut last_ping = Instant::now();
@@ -155,7 +158,7 @@ impl RemoteSession {
                 continue;
             }
             if resumes && matches!(msg, ServerMsg::Holding { .. }) {
-                println!("reconnected");
+                self.printer.line(&"reconnected");
                 continue;
             }
             if let ServerMsg::HoldGone { report } = msg {

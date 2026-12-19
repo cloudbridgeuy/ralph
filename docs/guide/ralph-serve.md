@@ -71,7 +71,7 @@ ralph chat --connect "ralph://serve-host.tailnet.ts.net:7419/?token=<64hex>"
 Use this when Tailscale is not available.
 
 
-Protocol v19 adds creation flags on thread switch. Protocol v18 carries typed spawn targets in worker previews. It supports cross-host `--connect` parity (turns, threads, `/send-it` including `/send-it edit`, `/stage`, `/workers`, `/watch`, `/schedule`, memory lookups, `/config`, `/mute`, `/help`, `/view`, `/rerender`, `/diff`, inline reply images, Ctrl-V clipboard image uploads, Ctrl-G drafts, history and Tab completion), plus automatic boot/restart identity (`ServeId`), 5 s heartbeats with 15 s dead-tunnel detection, bounded missed-push replay across reconnects, and a running turn or `/hold` that continues after a short disconnect.
+Protocol v20 names the target of a `send`. Protocol v19 adds creation flags on thread switch. Protocol v18 carries typed spawn targets in worker previews. It supports cross-host `--connect` parity (turns, threads, `/send-it` including `/send-it edit`, `/stage`, `/workers`, `/watch`, `/schedule`, memory lookups, `/config`, `/mute`, `/help`, `/view`, `/rerender`, `/diff`, inline reply images, Ctrl-V clipboard image uploads, Ctrl-G drafts, history and Tab completion), plus automatic boot/restart identity (`ServeId`), 5 s heartbeats with 15 s dead-tunnel detection, bounded missed-push replay across reconnects, and a running turn or `/hold` that continues after a short disconnect.
 
 Forward the remote Unix socket with SSH keepalives enabled, then connect locally:
 
@@ -103,7 +103,19 @@ ralph chat --connect <SOCK> --output [--follow <ID>]
 
 ### What each pane shows
 
-The **prompt pane** shows only the status line and the prompt. It never prints the transcript, the turn output or the replies. The status line starts with `pair <ID>`, and adds `no output pane` while no output pane follows it. While a turn runs, the prompt stays open and the status line shows `turn running`; a line you send then goes after the turn. Pickers, Tab completion, the draft editor and the results of commands that change state stay in the prompt pane.
+The **prompt pane** shows only the status line and the prompt. It never prints the transcript, the turn output or the replies. The status line starts with `pair <ID>`, and adds `no output pane` while no output pane follows it. While a turn runs, the prompt stays open and the status line shows `turn running`; a line you send then goes after the turn. Pickers and the results of commands that change state stay in the prompt pane.
+
+On a terminal the prompt pane is a full-screen pane in the alternate screen: the status line at the top and bottom, a draft box, and one-line toasts for notices and command results. Without a terminal it is the plain inline prompt.
+
+| Key | Action |
+| --- | --- |
+| Enter | Send |
+| Alt-Enter | Add a newline |
+| Ctrl-G | Edit the draft in `$EDITOR` |
+| Up on the first row, Down on the last | Recall sent drafts |
+| Ctrl-V | Paste a clipboard image as `[Image #N: path]`; a failure shows a toast and keeps the draft |
+
+While a turn runs, reading commands (`/workers`, `/diff` and similar) run at once. Other commands and messages wait for the end of the turn, and go to the thread you typed them in. Tab completion and Vi mode are not in the pane yet.
 
 The **output pane** shows the messages sent from the prompt pane, the replies, the tool calls, the turn results, and the inbox, alert and worker-block notices. It also shows the results of reading commands that the prompt pane runs (`/workers`, `/stage`, `/help`, `/diff`, `/view`, `/config`, `/thread ls`, `/send-it status` and similar). The output pane never reads chat input: Ctrl-C or Ctrl-D only detaches it, and the turn goes on.
 
@@ -269,7 +281,7 @@ Login managers launch with a minimal `PATH` and do not source `.zshrc` or `.bash
 
 ## Current limits
 
-- **Protocol version parity**: client and server must speak the same protocol version (v19). A mismatch fails fast on `hello` with a version mismatch error; restart `ralph serve` after `ralph upgrade`.
+- **Protocol version parity**: client and server must speak the same protocol version (v20). A mismatch fails fast on `hello` with a version mismatch error; restart `ralph serve` after `ralph upgrade`.
 - **Dead-tunnel detection and push replay**: `ralph serve` emits a `heartbeat` every 5 s and enforces a ~15 s liveness deadline across idle prompts, active turns, `/watch`, `/hold`, and server `WireAsk` prompts (including long `$EDITOR` sessions via background `ping`/`pong` keepalives), so silently dropped tunnels redial or reclaim busy slots automatically. On same-boot reconnects, clients replay missed `inbox`, `alert`, and worker `blocked` pushes from a bounded 256-frame / 2 MiB log (`earlier push events were not kept; current blocks synced` if older events were evicted); on a `serve` restart (`ServeId` change), clients reset their replay cursor and sync standing blocks.
 - **`/web` is same-host-only**: remote clients must use standalone `ralph web --store <DIR>` on the serve host.
 - **Shell cells run on the client host**: `!cmd`, `!!cmd` and ```` ```!sh ```` fences execute locally on the `--connect` client host rather than the `serve` host.

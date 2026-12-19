@@ -147,9 +147,11 @@ impl RemoteSession {
     pub(super) fn answer_chat_ask(&self, content: &BlockedContent) {
         let card = format_chat_ask(content, colored(self.stdout_is_tty), self.stdout_is_tty);
         let question = format!("{card}\n{PROMPT}");
-        let chosen = match self.relayed(&question, Shows::Question) {
-            true => self.read_hinted_choice(&question),
-            false => {
+        let hinted = self.relayed(&question, Shows::Question);
+        let chosen = match (self.typing.link.is_some(), hinted) {
+            (true, _) => self.pane_choice(&card, &question, hinted),
+            (false, true) => self.read_hinted_choice(&question),
+            (false, false) => {
                 notice(card);
                 read_chat_choice(PROMPT)
             }
@@ -165,7 +167,7 @@ impl RemoteSession {
         if choice == Choice::AllowAlways
             && !submitted
             && missing != Classes::default()
-            && !confirm_always(missing)
+            && !self.confirm_always_here(missing)
         {
             notice("Cancelled.");
             return;
@@ -184,6 +186,38 @@ impl RemoteSession {
             Ok(ServerMsg::Error { message }) => warn(message),
             Ok(_) => warn("ralph serve did not answer the answer request"),
             Err(error) => warn(format!("Failed to answer the ask: {error}")),
+        }
+    }
+
+    fn pane_choice(&self, card: &str, question: &str, hinted: bool) -> Option<(Choice, bool)> {
+        if !hinted {
+            notice(card);
+            self.printer.line(&PROMPT);
+        }
+        loop {
+            let answer = self.pane_ask(QuestionKind::YesNoAlways, hinted)?;
+            let bytes = answer.as_bytes();
+            if !hinted || !asks_again_key(bytes) {
+                return chosen_choice(bytes);
+            }
+            self.printer.line(&question);
+        }
+    }
+
+    fn confirm_always_here(&self, missing: Classes) -> bool {
+        if self.typing.link.is_none() {
+            return confirm_always(missing);
+        }
+        self.printer.line(&always_confirm_prompt(missing));
+        loop {
+            let Some(answer) = self.pane_ask(QuestionKind::YesNo, false) else {
+                return false;
+            };
+            match confirm_always_key(trim_trailing_newline(answer.as_bytes())) {
+                Some(ConfirmKey::Confirm) => return true,
+                Some(ConfirmKey::Cancel) => return false,
+                None => {}
+            }
         }
     }
 

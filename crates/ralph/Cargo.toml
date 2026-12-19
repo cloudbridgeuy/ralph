@@ -40,9 +40,12 @@ toml = { workspace = true }
 ureq = { workspace = true, features = ["rustls"] }
 tiny_http = { workspace = true }
 reedline = { workspace = true }
+ratatui = { workspace = true }
+ratatui-textarea = { workspace = true }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 regex = { workspace = true }
+vt100 = { workspace = true }

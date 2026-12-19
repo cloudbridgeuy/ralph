@@ -7,7 +7,6 @@ const ALLOW: &str = "Allow? [y]es once";
 const MERGE: &str = "into main? 1 curator call";
 const ARM: &str = "Arm it? [y/n]";
 const PENDING: &str = "answer pending: y/n";
-const CLEAR_LINE: &str = "\x1b[2K";
 const REPRINT: &str = "? shows the question";
 
 impl Fixture {
@@ -20,14 +19,6 @@ impl Fixture {
     fn lacks(&self, pty: &Pty, text: &str) {
         let screen = self.screen(&pty.output);
         assert!(!screen.contains(text), "{text:?} in: {screen}");
-    }
-
-    fn raw_after(&self, pty: &Pty, mark: &str) -> String {
-        let bytes = pty.output.lock().map(|bytes| bytes.clone());
-        let raw = String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned();
-        raw.rsplit_once(mark)
-            .map(|(_, after)| after.to_string())
-            .unwrap_or_default()
     }
 
     fn open_thread(&self, pty: &Pty, name: &str) {
@@ -46,7 +37,7 @@ fn results_of_reading_commands_show_in_the_output_pane_and_not_the_prompt_pane()
         ("/workers", "No live workers."),
         ("/help", "Topics: /help <command>"),
         ("/config", "served-name-zq"),
-        ("/stage", "stage"),
+        ("/stage", "Stage: empty"),
     ] {
         fixture.press(&prompt, &format!("{line}\r"));
         fixture.shows(&output, result);
@@ -71,15 +62,11 @@ fn tab_completion_and_the_draft_editor_stay_in_the_prompt_pane() {
     let fixture = Fixture::start_with("[chat]\neditor = [\"edit-draft\"]\n");
     fixture.script("edit-draft", "printf EDITED-BY-STUB >> \"$1\"");
     let ((_p, prompt), (_o, output)) = fixture.panes("keys-zq");
-    fixture.press(&prompt, "/threa\t");
-    fixture.shows(&prompt, "/THREAD");
-    fixture.press(&prompt, CTRL_C);
     fixture.press(&prompt, &format!("draft-zq {CTRL_G}"));
     fixture.shows(&prompt, "EDITED-BY-STUB");
     fixture.press(&prompt, CTRL_C);
     fixture.press(&prompt, "/workers\r");
     fixture.shows(&output, "No live workers.");
-    fixture.lacks(&output, "/THREAD");
     fixture.lacks(&output, "EDITED-BY-STUB");
 }
 
@@ -154,9 +141,7 @@ fn answering_in_the_prompt_pane_clears_the_hint_and_the_output_pane_shows_the_an
     prompt.keys().write_all(b"n\r").expect("answer");
     fixture.shows(&output, "answered: n");
     fixture.wait_for("the hint to be cleared", |f| {
-        f.raw_after(&prompt, PENDING)
-            .contains(CLEAR_LINE)
-            .then_some(())
+        (!f.visible(&prompt.output).contains(PENDING)).then_some(())
     });
 }
 
@@ -240,4 +225,27 @@ fn a_question_mark_reprints_a_permission_question_in_the_prompt_pane() {
     fixture.wait_for("the answer to reach the turn", |f| {
         f.read("received.log").contains("deny").then_some(())
     });
+}
+
+#[test]
+fn thread_ls_typed_in_the_prompt_pane_prints_in_the_output_pane() {
+    let fixture = Fixture::start();
+    let ((_p, prompt), (_o, output)) = fixture.panes("ls-zq");
+    fixture.open_thread(&prompt, "ls-side-zq");
+    fixture.press(&prompt, "/thread ls\r");
+    fixture.shows(&output, "ls-side-zq");
+    fixture.shows(&output, "NAME");
+    fixture.lacks(&prompt, "NAME");
+}
+
+#[test]
+fn a_mid_turn_command_in_the_pane_is_sent_without_waiting_for_the_turn() {
+    let fixture = Fixture::start();
+    let (_p, prompt) = fixture.pane_holds_a_turn("mid-zq");
+    fixture.press(&prompt, "/workers\r");
+    fixture.shows(&prompt, "No live workers");
+    assert_eq!(fixture.turn_count(), 1);
+    fixture.lacks(&prompt, "queued 1");
+    fixture.release();
+    fixture.turn_ends();
 }

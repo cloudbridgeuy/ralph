@@ -125,7 +125,7 @@ fn handle_line(
     match settled {
         Some(Reattach::Restored) => {}
         Some(Reattach::FellBackToMain) => {
-            println!("{NOT_SENT}");
+            remote.printer.line(&NOT_SENT);
             remote.typing.give_back(line);
             return Ok(Flow::Continue);
         }
@@ -143,7 +143,7 @@ fn handle_line(
         });
     }
     if let Some(usage) = malformed(&route) {
-        println!("{usage}");
+        remote.printer.line(&usage);
         return Ok(Flow::Continue);
     }
     let consent = match gate(&route, |name| merge_named(remote, name)) {
@@ -151,7 +151,7 @@ fn handle_line(
         Gate::Ask(question) if consents(remote, ask, &question) => Consent::Yes,
         Gate::Ask(_) if signal::is_terminated() => return Ok(Flow::Exit),
         Gate::Ask(_) => {
-            println!("cancelled, nothing sent");
+            remote.printer.line(&"cancelled, nothing sent");
             return Ok(Flow::Continue);
         }
     };
@@ -161,7 +161,7 @@ fn handle_line(
             return Ok(remote.say_or_exit(lands(&route), reply));
         }
         Runs::Refused => {
-            println!("{}", not_served(line));
+            remote.printer.line(&not_served(line));
             return Ok(Flow::Continue);
         }
         Runs::OwnFrame | Runs::Turn | Runs::Client => {}
@@ -174,9 +174,9 @@ fn handle_line(
     }
     if let Route::Answer(parsed) = route {
         return match parsed {
-            Ok(args) => Ok(print_or_exit(remote.answer(args)?)),
+            Ok(args) => Ok(print_or_exit(remote, remote.answer(args)?)),
             Err(usage) => {
-                println!("{usage}");
+                remote.printer.line(&usage);
                 Ok(Flow::Continue)
             }
         };
@@ -190,7 +190,7 @@ fn handle_line(
         return Ok(remote.say_or_exit(lands(&route), stage::run(remote, command)?));
     }
     if let Route::CloseThread { parsed, .. } = route {
-        return Ok(print_or_exit(remote.close(parsed)?));
+        return Ok(print_or_exit(remote, remote.close(parsed)?));
     }
     if let Route::Shell(line) = &route {
         return Ok(remote.run_shell(line));
@@ -204,13 +204,13 @@ fn handle_line(
                 cmd,
                 ThreadCmd::Switch { .. } | ThreadCmd::SwitchCreate { .. } | ThreadCmd::Main
             );
-            match print_or_exit(remote.thread(cmd)?) {
+            match print_or_exit(remote, remote.thread(cmd)?) {
                 Flow::Continue if switches => watch(remote, None),
                 flow => Ok(flow),
             }
         }
         Some(Err(message)) => {
-            println!("{message}");
+            remote.printer.line(&message);
             Ok(Flow::Continue)
         }
         None => Ok(Flow::Continue),

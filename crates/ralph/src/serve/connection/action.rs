@@ -11,8 +11,8 @@ use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::serve_hold_seat::{HoldId, ResumeNumber};
 use ralph_core::serve_remote::RemotePath;
 use ralph_server::chat::serve_proto::{
-    AttachmentMsg, ClientMsg, EventSeq, FollowMark, HistoryOp, MuteOp, PingToken, ServeId, Shows,
-    StageForm, ThreadRequest, WatchMode, WireScreen,
+    AttachmentMsg, ClientMsg, EventSeq, FollowMark, HistoryOp, MuteOp, PingToken, SendTarget,
+    ServeId, Shows, StageForm, ThreadRequest, WatchMode, WireScreen,
 };
 use std::num::NonZeroUsize;
 
@@ -27,7 +27,7 @@ pub(in crate::serve) enum InboxMode {
 pub(in crate::serve) enum Action {
     Hello(u32),
     Send {
-        thread: Option<ThreadRef>,
+        target: SendTarget,
         text: String,
     },
     Inbox {
@@ -163,7 +163,7 @@ pub(super) fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Actio
         Err(message) => Action::Refuse(message),
         Ok(ClientMsg::Hello { proto }) => Action::Hello(proto),
         Ok(_) if !greeted => Action::Refuse("unexpected message before hello".to_string()),
-        Ok(ClientMsg::Send { thread, text }) => Action::Send { thread, text },
+        Ok(ClientMsg::Send { target, text }) => Action::Send { target, text },
         Ok(ClientMsg::Cancel { thread }) => Action::Cancel(thread),
         Ok(ClientMsg::Status { thread }) => Action::Status(thread),
         Ok(ClientMsg::Bar { thread }) => Action::Bar(thread),

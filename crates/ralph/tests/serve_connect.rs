@@ -38,6 +38,7 @@ while IFS= read -r line; do
       printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}';;
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$D/turns.log"
+      printf '%s\n' "$$" >> "$D/turn.pids"
       case "$line" in *HALFWAY*) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"HALFREPLY-ZK9Q\n```\ncode\n```"}]}}';; esac
       case "$line" in *THINKTURN*) printf '%s\n' '{"type":"assistant","message":{"id":"thinking-m","content":[{"type":"thinking","thinking":"","signature":"synthetic"}]}}' '{"type":"assistant","message":{"id":"thinking-m","content":[{"type":"thinking","thinking":"PRIVATE-THOUGHT-J7Q"}]}}';; esac
       case "$line" in *HOLDTURN*) while [ ! -e "$D/release" ]; do sleep 0.05; done;; esac
@@ -138,20 +139,6 @@ impl Pty {
     fn keys(&self) -> File {
         File::from(self.master.try_clone().expect("master"))
     }
-}
-
-fn strip_escapes(text: &str) -> String {
-    let mut plain = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '\x1b' {
-            plain.push(c);
-        } else if chars.next_if_eq(&'[').is_some() {
-            while chars.next_if(|c| !c.is_ascii_alphabetic()).is_some() {}
-            chars.next();
-        }
-    }
-    plain
 }
 
 struct Reaped(Child);
@@ -266,6 +253,16 @@ impl Fixture {
 
     fn read(&self, name: &str) -> String {
         read(self.root(), name)
+    }
+
+    fn turn_process(&self, text: &str) -> String {
+        let turns = self.read("turns.log");
+        let pids = self.read("turn.pids");
+        let found = turns
+            .lines()
+            .zip(pids.lines())
+            .find(|(line, _)| line.contains(text));
+        found.map(|(_, pid)| pid.to_string()).unwrap_or_default()
     }
 
     fn start() -> Self {
@@ -428,7 +425,12 @@ impl Fixture {
 
     fn screen_from(&self, output: &Output, from: usize) -> String {
         let bytes = output.lock().map(|bytes| bytes.clone()).unwrap_or_default();
-        strip_escapes(&String::from_utf8_lossy(&bytes[from.min(bytes.len())..]))
+        vt::screen_text(&bytes[from.min(bytes.len())..])
+    }
+
+    fn visible(&self, output: &Output) -> String {
+        let bytes = output.lock().map(|bytes| bytes.clone()).unwrap_or_default();
+        vt::visible_text(&bytes)
     }
 
     fn leftovers(&self) -> Vec<String> {
@@ -700,7 +702,7 @@ fn a_command_that_needs_the_busy_slot_does_not_run_during_a_turn() {
     let fixture = Fixture::start();
     let add = typed(None, "/stage add owed call the bank");
     let (refused, memory) = std::thread::scope(|scope| {
-        let turn = json!({"type": "send", "thread": null, "text": "HOLDTURN"});
+        let turn = json!({"type": "send", "target": "attached", "text": "HOLDTURN"});
         let turn = scope.spawn(|| fixture.frame(turn));
         fixture.wait_for("the turn to start", |f| {
             f.read("turns.log").contains("HOLDTURN").then_some(())
@@ -887,7 +889,7 @@ fn reading_the_inbox_of_a_busy_session_is_refused() {
     let fixture = Fixture::with_two_reports();
     let busy = json!({"type": "error", "message": "main is busy"});
     std::thread::scope(|scope| {
-        let turn = json!({"type": "send", "thread": null, "text": "HOLDTURN"});
+        let turn = json!({"type": "send", "target": "attached", "text": "HOLDTURN"});
         let turn = scope.spawn(|| fixture.frame(turn));
         fixture.wait_for("the turn to start", |f| {
             f.read("turns.log").contains("HOLDTURN").then_some(())
@@ -939,7 +941,8 @@ fn an_inbox_request_for_an_unknown_thread_leaves_mains_reports() {
         body["thread"] = json!("gone");
         fixture.frame(body)
     };
-    let refused = to_gone(json!({"type": "send", "text": "hi"}));
+    let refused =
+        fixture.frame(json!({"type": "send", "target": {"thread": "gone"}, "text": "hi"}));
     assert_eq!(to_gone(inbox("/inbox")), refused);
     assert_eq!(fixture.queue(), [true, true]);
     assert_eq!(fixture.turns().len(), 0);
@@ -992,3 +995,5 @@ mod thinking;
 mod thread_ls;
 #[path = "serve_connect/typing.rs"]
 mod typing;
+#[path = "serve_connect/vt.rs"]
+mod vt;

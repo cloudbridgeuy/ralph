@@ -34,7 +34,7 @@ One JSON frame per line: `{"v":17,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BY
 | Client body | Reply |
 |---|---|
 | `{"type":"hello","proto":17}` (must be first) | `{"type":"hello","proto":17,"meta":{store,store_key,config_path}}` |
-| `{"type":"send","thread":null\|"name","text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
+| `{"type":"send","target":"attached"\|"main"\|{"thread":"name"},"text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"inbox","thread":null\|"name","line":"<as typed>"}` | `notice` and `turn` frames, then `turn_done`; or `screen` (empty text: nothing to do) when no turn runs; or `error` |
 | `{"type":"hold","thread":null\|"name","line":"<as typed>"}` | one `notice` and `{"type":"holding","hold_id":<id>}` when the wait starts, then as `inbox`; `screen` when the hold ends with no turn |
 | `{"type":"hold_resume","thread":null\|"name","hold_id":<id>,"number":<n>}` | `holding`, then as `hold`; or `{"type":"hold_gone","report":"kept"\|"read"}`: that hold is over; `read` when its report turn started. `error` when a `hold_resume` with a higher `number` has the hold. `number` counts the resumes of one hold, from 1. Send it with the envelope id of the first `hold` |
@@ -72,7 +72,7 @@ One JSON frame per line: `{"v":17,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BY
 
 A `send`, `inbox` or `hold` turn can also give one frame before its end: `prefill`, `hold` or `unanswered`, see [Turns](../context/ralph-serve.md#turns).
 
-`send`, `inbox`, `hold`, `command`, `store`, `cancel`, `watch`, `status` and `bar` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only.
+`send`, `inbox`, `hold`, `command`, `store`, `cancel`, `watch`, `status` and `bar` with `"thread":null` go to the connection's attached session. It is main until `switch` or `main`. The attached key belongs to the connection only. A `send` with `"target":"main"` runs on main whichever session is attached.
 
 Every reply carries the request `id`. A failure replies `{"type":"error","message":"..."}`.
 

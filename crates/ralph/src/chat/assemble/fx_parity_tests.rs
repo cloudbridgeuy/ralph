@@ -8,7 +8,7 @@ use ralph_core::chat_thread::{Accepts, ThreadRef};
 use ralph_core::chat_thread_cmd::{parse_thread_args, ThreadLine, ThreadOp};
 use ralph_core::turn_event::TurnEvent;
 use ralph_server::chat::serve_proto::{
-    decode_frame, encode_frame, ClientMsg, Envelope, ServerMsg, ThreadCmd, VERSION,
+    decode_frame, encode_frame, ClientMsg, Envelope, SendTarget, ServerMsg, ThreadCmd, VERSION,
 };
 use ralph_server::chat::turn::TurnOutcome;
 use serde_json::Value;
@@ -206,9 +206,9 @@ fn fx_custom_thread_model_reopens() {
         rpc(&mut s1, &mut r1, 2, ClientMsg::Thread(open)),
         ServerMsg::Done { .. }
     ));
-    let side = Some(ThreadRef::parse("side").unwrap());
+    let side = SendTarget::Thread(ThreadRef::parse("side").unwrap());
     let turn1 = ClientMsg::Send {
-        thread: side.clone(),
+        target: side.clone(),
         text: "one".into(),
     };
     assert!(matches!(
@@ -220,7 +220,7 @@ fn fx_custom_thread_model_reopens() {
     let serve2 = ServeProc::spawn(root, &test, "serve-2");
     let (mut s2, mut r2) = serve2.connect();
     let turn2 = ClientMsg::Send {
-        thread: side,
+        target: side,
         text: "two".into(),
     };
     assert!(matches!(

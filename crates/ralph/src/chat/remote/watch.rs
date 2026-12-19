@@ -70,7 +70,7 @@ pub(super) fn watch(
             return Ok(Flow::Continue);
         }
         if reattach == Reattach::FellBackToMain {
-            println!("{REPLY_LOST}");
+            remote.printer.line(&REPLY_LOST);
             return Ok(Flow::Continue);
         }
     }
@@ -109,7 +109,7 @@ fn watch_until_end(
         .transpose()?;
     let mut person = Person {
         cancel: &cancel,
-        say: &mut |line| println!("{line}"),
+        say: &mut |line| remote.printer.line(&line),
         prompt: &mut |content| {
             remote.typing.stopped.set(true);
             remote.sink.emit(TurnEvent::Idle);
@@ -164,7 +164,7 @@ impl RemoteSession {
         if lock(&self.stream).seen.hold.is_none() {
             return Ok(Resumed::Gone(HoldReport::Kept));
         }
-        println!("{error}");
+        self.printer.line(&error);
         Ok(Resumed::Held(Watched::Played))
     }
 

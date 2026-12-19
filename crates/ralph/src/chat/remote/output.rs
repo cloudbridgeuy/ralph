@@ -227,7 +227,7 @@ pub(in crate::chat) fn run(
                     break;
                 }
                 remote.write(&mark.map_or(ClientMsg::Follow, ClientMsg::Rejoin))?;
-                println!("reconnected");
+                remote.printer.line(&"reconnected");
                 continue;
             }
             Err(error) => return Err(error),
@@ -240,7 +240,7 @@ pub(in crate::chat) fn run(
         match shown(ui.as_ref(), msg) {
             Shown::Line(line) => {
                 followed = Followed::Switched;
-                println!("{line}");
+                remote.printer.line(&line);
             }
             Shown::Arrived(place, facts) => {
                 followed = Followed::Switched;
@@ -251,15 +251,15 @@ pub(in crate::chat) fn run(
                     facts: facts.as_ref(),
                 };
                 let width = Columns(u16::try_from(screen_columns()).unwrap_or(u16::MAX));
-                println!(
+                remote.printer.line(&format_args!(
                     "\n{}",
                     painted(&arrival_notice(&arrival, width), ui.as_ref())
-                );
+                ));
                 came = Came::From(place);
             }
             Shown::Sent(text) => {
                 remote.shown.resize.begin();
-                print!("{}", sent_line(&mut sent, &text));
+                remote.printer.text(&sent_line(&mut sent, &text));
             }
             Shown::Render(event) => remote.sink.emit(remote_event(event, remote.stdout_is_tty)),
             Shown::TurnEnd => remote.sink.emit(TurnEvent::Idle),
@@ -268,10 +268,10 @@ pub(in crate::chat) fn run(
             Shown::Refused(message) if followed == Followed::First => {
                 return Err(message.into());
             }
-            Shown::Refused(message) => println!("{message}"),
+            Shown::Refused(message) => remote.printer.line(&message),
             Shown::FollowEnd(message) => {
                 if !message.is_empty() {
-                    println!("{message}");
+                    remote.printer.line(&message);
                 }
                 break;
             }
@@ -402,7 +402,7 @@ mod tests {
             seen(alert),
             Shown::Notice(Push {
                 line: "auth: send-it stopped".into(),
-                needs_user: None,
+                ..Push::default()
             })
         );
     }

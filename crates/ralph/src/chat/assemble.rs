@@ -861,7 +861,7 @@ try:
         send(sock, 1, {'type':'hello', 'proto':int(version)})
         assert json.loads(reader.readline())['body']['type'] == 'hello'
         for ident, prompt in enumerate(['first', 'second', 'CANCEL-GRACEFUL', 'CANCEL-HUNG', 'after', 'EXIT', 'recovered'], 2):
-            send(sock, ident, {'type':'send', 'thread':None, 'text':prompt})
+            send(sock, ident, {'type':'send', 'target':'attached', 'text':prompt})
             replies, started = [], None
             while True:
                 reply = json.loads(reader.readline())

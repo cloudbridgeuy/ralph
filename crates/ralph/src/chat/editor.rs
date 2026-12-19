@@ -3,7 +3,7 @@ use crate::chat::suggestion::SuggestionHighlighter;
 use crate::chat::thread::fork_of;
 use crate::clipboard::PASTE_IMAGE;
 use ralph_core::chat_direct::direct_completions;
-use ralph_core::chat_draft::{draft_below_separator, editor_prefill};
+use ralph_core::chat_draft::{draft_below_separator, editor_prefill, Draft};
 use ralph_core::chat_edit_mode::{esc_clears_draft, EditMode as EditModeConfig};
 use ralph_core::chat_hold::{hold_completions, HoldCompletion};
 use ralph_core::chat_memory::Role;
@@ -443,11 +443,17 @@ pub(super) fn edit_temp_file(argv: &[String], suffix: &str, content: &str) -> io
     std::fs::read_to_string(&path)
 }
 
-fn edit_temp_into(editor: &mut Reedline, argv: &[String], prefill: &str) -> io::Result<()> {
+pub(super) fn edited_draft(argv: &[String], prefill: &str) -> io::Result<Option<Draft>> {
     let edited = edit_temp_file(argv, ".md", prefill)?;
-    let draft = draft_below_separator(&edited);
-    if !draft.is_empty() {
-        editor.run_edit_commands(&[EditCommand::Clear, EditCommand::InsertString(draft)]);
+    Ok(Draft::parse(&draft_below_separator(&edited)))
+}
+
+fn edit_temp_into(editor: &mut Reedline, argv: &[String], prefill: &str) -> io::Result<()> {
+    if let Some(draft) = edited_draft(argv, prefill)? {
+        editor.run_edit_commands(&[
+            EditCommand::Clear,
+            EditCommand::InsertString(draft.as_str().to_string()),
+        ]);
     }
     Ok(())
 }
@@ -480,4 +486,29 @@ pub(super) fn open_in_editor(argv: &[String], path: &Path) -> io::Result<()> {
         return Err(io::Error::other(format!("editor exited with {status}")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn appending(line: &str) -> Vec<String> {
+        ["sh", "-c", &format!("echo '{line}' >> \"$1\""), "sh"]
+            .map(String::from)
+            .to_vec()
+    }
+
+    #[test]
+    fn edited_draft_returns_what_the_editor_left_below_the_separator() {
+        let prefill = editor_prefill("reply", "mine\n");
+        let edited = edited_draft(&appending("added"), &prefill).unwrap();
+        assert_eq!(edited, Draft::parse("mine\nadded"));
+    }
+
+    #[test]
+    fn edited_draft_is_none_when_nothing_is_below_the_separator() {
+        let prefill = editor_prefill("reply", "");
+        let edited = edited_draft(&["true".to_string()], &prefill).unwrap();
+        assert_eq!(edited, None);
+    }
 }

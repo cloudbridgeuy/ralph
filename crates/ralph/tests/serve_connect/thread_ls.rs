@@ -103,7 +103,7 @@ fn cli_and_connect_thread_ls_show_busy_attached_open_and_star() {
     assert!(on_t1.contains("beta") && on_t1.contains("open"), "{on_t1}");
 
     // Start a held turn on t1 so t1 becomes busy while beta stays open.
-    let turn_id = t1_client.send(json!({"type": "send", "thread": null, "text": "HOLDTURN"}));
+    let turn_id = t1_client.send(json!({"type": "send", "target": "attached", "text": "HOLDTURN"}));
     fixture.turns_hold("HOLDTURN");
 
     let from_main = main_client.thread_ls(None);

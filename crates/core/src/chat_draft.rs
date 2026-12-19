@@ -1,5 +1,19 @@
 pub const SEPARATOR: &str = "──── write below ────";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Draft(String);
+
+impl Draft {
+    pub fn parse(text: &str) -> Option<Draft> {
+        let text = text.trim_end();
+        (!text.is_empty()).then(|| Draft(text.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 pub fn editor_prefill(reply: &str, draft: &str) -> String {
     format!("{reply}\n{SEPARATOR}\n{draft}")
 }
@@ -36,6 +50,18 @@ pub fn editor_argv(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blank_text_is_not_a_draft() {
+        assert_eq!(Draft::parse(""), None);
+        assert_eq!(Draft::parse("  \n\t "), None);
+    }
+
+    #[test]
+    fn a_draft_drops_trailing_whitespace_only() {
+        let draft = Draft::parse("  a\nb \n\n").unwrap();
+        assert_eq!(draft.as_str(), "  a\nb");
+    }
 
     #[test]
     fn takes_text_below_separator() {

@@ -149,3 +149,31 @@ fn an_output_flag_without_a_follow_id_is_refused_by_the_command_line() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("--follow"));
 }
+
+#[test]
+fn an_inbox_report_prints_in_full_in_the_output_pane_not_the_prompt_pane() {
+    let fixture = Fixture::start();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "mail-zq"]);
+    let (_output, output) = fixture.output_pane("mail-zq");
+    let text = "MAIL-ZQ merged the branch and all checks passed";
+    fixture.report(&fixture.store(), "w1", text);
+    fixture.shows(&output, text);
+    sleep(SETTLE);
+    assert!(!fixture.screen(&prompt.output).contains("MAIL-ZQ"));
+}
+
+#[test]
+fn a_report_from_an_inbox_turn_goes_to_the_output_pane_not_the_prompt_pane() {
+    let fixture = Fixture::start();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "turn-zq"]);
+    let (_output, output) = fixture.output_pane("turn-zq");
+    fixture.report(&fixture.store(), "w1", "TURN-ZQ merged and checks passed");
+    fixture.shows(&output, "(1 unread)");
+    fixture.press(&prompt, "/inbox\r");
+    fixture.shows(&output, "│ ● worker w1 · done │");
+    fixture.shows(&output, REPLY);
+    sleep(SETTLE);
+    let screen = fixture.screen(&prompt.output);
+    assert!(!screen.contains("TURN-ZQ"), "{screen}");
+    assert!(!screen.contains("worker w1"), "{screen}");
+}

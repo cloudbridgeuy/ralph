@@ -89,19 +89,19 @@ pub(super) fn takes(remote: &RemoteSession, line: &str) -> bool {
     };
     match key {
         None | Some(KeyLine::Text) => return false,
-        Some(KeyLine::Notice(notice)) => println!("{notice}"),
+        Some(KeyLine::Notice(notice)) => remote.printer.line(&notice),
         Some(KeyLine::Send { args, missing }) => {
             if args.option == ALLOW_ALWAYS
                 && missing != Classes::default()
                 && !confirm_always(missing)
             {
-                println!("Cancelled.");
+                remote.printer.line(&"Cancelled.");
                 return true;
             }
             match remote.answer(args) {
-                Ok(Some(message)) => println!("{message}"),
+                Ok(Some(message)) => remote.printer.line(&message),
                 Ok(None) => {}
-                Err(error) => println!("{error}"),
+                Err(error) => remote.printer.line(&error),
             }
         }
     }
