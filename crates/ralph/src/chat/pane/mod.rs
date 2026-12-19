@@ -8,5 +8,8 @@ mod editor;
 mod history;
 #[cfg(test)]
 mod keys;
+mod link;
 #[cfg(test)]
 mod paste;
+mod status;
+mod term;

@@ -1,14 +1,13 @@
 use crate::chat::queue::{Queue, Queued};
 use ralph_core::chat_pane::{Activity, Resume};
+use ralph_core::chat_runs::{lands, runs, Lands, Runs};
 use ralph_core::chat_status::Route;
-use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::program_status::MarkdownLinks;
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget};
 
 pub(super) trait CommandOut {
-    fn command(&mut self, msg: ClientMsg);
-    fn switch(&mut self, request: SwitchRequest);
+    fn command(&mut self, msg: ClientMsg, landing: Lands);
 }
 
 pub(super) struct Typed<'a> {
@@ -60,31 +59,17 @@ impl<O: CommandOut> CommandSink<O> {
         activity: Activity,
         queue: Queue,
     ) -> Queue {
-        if route.runs_mid_turn() || !turn_runs(activity) {
-            self.out.command(ClientMsg::Command {
+        if (route.runs_mid_turn() && runs(route) == Runs::Command) || !turn_runs(activity) {
+            let msg = ClientMsg::Command {
                 thread: thread_of(typed.target),
                 line: typed.line.to_string(),
                 width: self.width,
                 links: self.links,
-            });
+            };
+            self.out.command(msg, lands(route));
             queue
         } else {
             held(queue, typed)
-        }
-    }
-
-    pub(super) fn switch(
-        &mut self,
-        request: SwitchRequest,
-        typed: &Typed,
-        activity: Activity,
-        queue: Queue,
-    ) -> Queue {
-        if turn_runs(activity) {
-            held(queue, typed)
-        } else {
-            self.out.switch(request);
-            queue
         }
     }
 }
@@ -98,16 +83,11 @@ mod tests {
     #[derive(Default)]
     struct Recorded {
         commands: Vec<ClientMsg>,
-        switches: Vec<SwitchRequest>,
     }
 
     impl CommandOut for &mut Recorded {
-        fn command(&mut self, msg: ClientMsg) {
+        fn command(&mut self, msg: ClientMsg, _: Lands) {
             self.commands.push(msg);
-        }
-
-        fn switch(&mut self, request: SwitchRequest) {
-            self.switches.push(request);
         }
     }
 
@@ -170,30 +150,6 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_switch_during_a_turn_is_queued_with_its_target() {
-        let mut out = Recorded::default();
-        let target = side();
-        let typed = Typed {
-            line: "/thread main",
-            target: &target,
-        };
-        let queue = CommandSink::new(&mut out, 80, MarkdownLinks::default()).switch(
-            SwitchRequest::Main,
-            &typed,
-            Activity::TurnRunning,
-            Queue::default(),
-        );
-        assert!(out.switches.is_empty());
-        assert_eq!(
-            queue.entries,
-            [Queued {
-                target: side(),
-                line: "/thread main".into()
-            }]
-        );
-    }
-
-    #[test]
     fn everything_goes_out_at_once_when_idle() {
         let mut out = Recorded::default();
         let target = SendTarget::Main;
@@ -201,16 +157,13 @@ mod tests {
             line: "/stage add owed x",
             target: &target,
         };
-        let mut sink = CommandSink::new(&mut out, 80, MarkdownLinks::default());
-        let queue = sink.command(
+        let queue = CommandSink::new(&mut out, 80, MarkdownLinks::default()).command(
             &route("/stage add owed x"),
             &typed,
             Activity::Idle,
             Queue::default(),
         );
-        let queue = sink.switch(SwitchRequest::Main, &typed, Activity::Idle, queue);
         assert_eq!(queue, Queue::default());
         assert_eq!(out.commands.len(), 1);
-        assert_eq!(out.switches, [SwitchRequest::Main]);
     }
 }
