@@ -1,15 +1,17 @@
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ralph_core::chat_pane::PaneKey;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeyRoute {
     Pane(PaneKey),
+    OpenEditor,
     Textarea,
 }
 
 pub(super) fn route(key: KeyEvent, draft_is_empty: bool) -> KeyRoute {
     match key.code {
         KeyCode::Esc if draft_is_empty => KeyRoute::Pane(PaneKey::DismissToast),
+        KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::OpenEditor,
         _ => KeyRoute::Textarea,
     }
 }
@@ -17,7 +19,6 @@ pub(super) fn route(key: KeyEvent, draft_is_empty: bool) -> KeyRoute {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::KeyModifiers;
 
     fn press(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -29,6 +30,12 @@ mod tests {
             route(press(KeyCode::Esc), true),
             KeyRoute::Pane(PaneKey::DismissToast)
         );
+    }
+
+    #[test]
+    fn ctrl_g_opens_the_editor_whatever_the_draft_holds() {
+        let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+        assert_eq!(route(key, false), KeyRoute::OpenEditor);
     }
 
     #[test]
