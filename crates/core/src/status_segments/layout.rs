@@ -210,6 +210,13 @@ pub fn lines(status: &Status, context: &Context, width: usize, separator: Separa
     let (prefix, suffix): (Vec<Segment>, Vec<Segment>) = segments(status, context)
         .into_iter()
         .partition(|segment| segment.side == Side::Left);
+    let suffix: Vec<Segment> = suffix
+        .into_iter()
+        .map(|segment| Segment {
+            side: Side::Left,
+            ..segment
+        })
+        .collect();
     Lines {
         prefix: fitted(&prefix, width, separator),
         suffix: fitted(&suffix, width, separator),
@@ -620,5 +627,18 @@ mod tests {
         let both = lines(&with_process(), &named_context(), 40, Separator::Block);
         assert!(text(&both.suffix).contains("$4.12"));
         assert!(text(&both.prefix).contains("ralph-chat"));
+    }
+
+    #[test]
+    fn the_suffix_starts_at_the_left_edge_with_no_gap() {
+        for separator in SEPARATORS {
+            for width in [80, 120] {
+                let both = lines(&with_process(), &named_context(), width, separator);
+                let suffix = text(&both.suffix);
+                let gap = suffix.len() - suffix.trim_start().len();
+                assert!(gap <= 1, "{separator:?} {width}: {suffix:?}");
+                assert_eq!(suffix.width(), width, "{separator:?} {width}");
+            }
+        }
     }
 }

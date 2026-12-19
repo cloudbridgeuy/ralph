@@ -698,7 +698,7 @@ fn print_or_exit(remote: &RemoteSession, reply: Option<String>) -> Flow {
     }
 }
 
-fn arrive(remote: &RemoteSession, recap: bool) -> Result<Flow, Box<dyn Error>> {
+fn arrive(remote: &RemoteSession, pane_mode: bool, recap: bool) -> Result<Flow, Box<dyn Error>> {
     let summary = remote.status_line().map(|line| match line {
         Some(_) if remote.pair.is_some() => Flow::Continue,
         line => print_or_exit(remote, line),
@@ -711,6 +711,9 @@ fn arrive(remote: &RemoteSession, recap: bool) -> Result<Flow, Box<dyn Error>> {
         warn_if_err(editor::recap(remote), "Skipped the recap");
     }
     remote.report(&remote.first_catch_up(signal::is_terminated));
+    if pane_mode {
+        return Ok(Flow::Continue);
+    }
     watch::watch(remote, None)
 }
 
@@ -752,7 +755,7 @@ pub(super) fn run(
     }
     let desk = remote.desk(gate, setup.prefixes);
     remote.typing.desk = Some(desk.clone());
-    if let Some(departure) = arrive(&remote, setup.recap && !pane_mode)?.departure() {
+    if let Some(departure) = arrive(&remote, pane_mode, setup.recap && !pane_mode)?.departure() {
         remote.end_session();
         return Ok(departure);
     }
@@ -798,6 +801,7 @@ fn run_in_pane(
         alerts: remote.alert.clone(),
     };
     let thread = remote.attached.borrow().clone();
+    let (stream, target) = (Arc::clone(&remote.stream), remote.target.clone());
     let setup = Setup {
         side: Box::new(desk),
         status,
@@ -807,8 +811,14 @@ fn run_in_pane(
         links: crate::render::stdout_links(true),
         history: remote.pane_history(),
         thread,
+        completer: Box::new(move |thread| {
+            editor::remote_completer(Arc::clone(&stream), target.clone(), thread)
+        }),
     };
     remote.typing.link = Some(open(setup, to, inbound)?);
+    if let Some(departure) = watch::watch(remote, None)?.departure() {
+        return Ok(departure);
+    }
     remote.converse_in_pane()
 }
 

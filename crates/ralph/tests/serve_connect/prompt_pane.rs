@@ -398,3 +398,6 @@ fn a_web_reply_in_a_prompt_pane_stays_above_the_prompt() {
 fn a_cell_result_in_a_prompt_pane_stays_above_the_prompt() {
     Fixture::start().prompt_stays_clear_after("cell-zq", "!echo cellout-zq", "cellout-zq");
 }
+
+#[path = "pane_usable.rs"]
+mod pane_usable;

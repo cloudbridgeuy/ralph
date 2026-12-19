@@ -1,4 +1,5 @@
 use super::commands::{CommandOut, CommandSink, Typed};
+use super::complete::complete;
 use super::draw::{draft_area, draw};
 use super::editor;
 use super::history;
@@ -250,6 +251,11 @@ impl Shell {
             }
             KeyRoute::HistoryDown => {
                 history::down(&mut self.recall, &mut self.input);
+            }
+            KeyRoute::Complete => {
+                let completer = (self.setup.completer)(self.setup.thread.clone());
+                let event = complete(&mut self.input, &completer);
+                self.apply(event.into_iter().collect());
             }
             KeyRoute::Textarea => self.typed(key),
         }

@@ -1,4 +1,5 @@
 mod commands;
+mod complete;
 mod draw;
 mod editor;
 mod history;

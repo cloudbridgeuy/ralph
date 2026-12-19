@@ -34,6 +34,10 @@ fn notice(text: &str) -> Event {
     Event::Notice(text.to_string())
 }
 
+fn changed(text: &str) -> Event {
+    Event::Changed(ToastLine::first_line(text).unwrap())
+}
+
 fn unread(count: usize) -> Status {
     Status {
         unread: count,
@@ -191,16 +195,6 @@ fn inbox_mode_shows_only_as_a_pill_with_no_toast_or_log_row() {
 }
 
 #[test]
-fn a_toast_line_keeps_only_the_first_line_of_a_notice() {
-    let (pane, _) = feed(pane(), [notice("GUZ-1 done\nmerged\nnext")]);
-    assert_eq!(toast_texts(&pane), ["GUZ-1 done"]);
-    assert_eq!(
-        pane.log.iter().collect::<Vec<_>>(),
-        [&LogEntry::Notice("GUZ-1 done\nmerged\nnext".into())]
-    );
-}
-
-#[test]
 fn a_redial_clears_the_gave_up_toast() {
     let (pane, _) = feed(pane(), [Event::WireLost, Event::GaveUp("refused".into())]);
     let (pane, _) = step(pane, Event::Tick, at(60));
@@ -212,7 +206,7 @@ fn a_redial_clears_the_gave_up_toast() {
 
 #[test]
 fn a_toast_expires_after_ten_seconds() {
-    let (pane, _) = feed(pane(), [notice("done")]);
+    let (pane, _) = feed(pane(), [changed("done")]);
     let (pane, effects) = step(pane, Event::Tick, at(9));
     assert_eq!((toast_texts(&pane), effects), (vec!["done"], vec![]));
     let (pane, effects) = step(pane, Event::Tick, at(10));
@@ -222,15 +216,14 @@ fn a_toast_expires_after_ten_seconds() {
 
 #[test]
 fn at_most_three_toasts_show_at_once() {
-    let events = ["a", "b", "c", "d"].map(notice);
+    let events = ["a", "b", "c", "d"].map(changed);
     let (pane, _) = feed(pane(), events);
     assert_eq!(toast_texts(&pane), ["b", "c", "d"]);
-    assert_eq!(pane.log.iter().count(), 4);
 }
 
 #[test]
 fn escape_on_an_empty_draft_dismisses_the_newest_toast() {
-    let (pane, _) = feed(pane(), [notice("a"), notice("b")]);
+    let (pane, _) = feed(pane(), [changed("a"), changed("b")]);
     let (pane, effects) = step(pane, Event::Key(PaneKey::DismissToast), at(0));
     assert_eq!(
         (toast_texts(&pane), effects),
@@ -246,7 +239,7 @@ fn a_toast_is_recut_to_the_new_width_after_a_resize() {
     let (pane, _) = feed(
         pane(),
         [
-            notice("GUZ-2169 worker reported done"),
+            changed("GUZ-2169 worker reported done"),
             Event::Resized(Size {
                 columns: 8,
                 rows: 24,
@@ -260,17 +253,13 @@ fn a_toast_is_recut_to_the_new_width_after_a_resize() {
 #[test]
 fn a_hold_command_result_shows_as_a_one_line_toast_not_a_printed_line() {
     let line = ToastLine::first_line("hold: on").unwrap();
-    let (pane, effects) = feed(pane(), [Event::Changed(line.clone())]);
+    let (pane, effects) = feed(pane(), [Event::Changed(line)]);
     assert_eq!(effects, [Effect::Draw]);
     assert_eq!(toast_texts(&pane), ["hold: on"]);
-    assert_eq!(
-        pane.log.iter().collect::<Vec<_>>(),
-        [&LogEntry::Toast(line)]
-    );
 }
 
 #[test]
-fn the_pane_log_holds_only_toasts_and_notices() {
+fn the_pane_log_holds_only_notices() {
     let (pane, _) = feed(
         pane(),
         [
@@ -283,10 +272,7 @@ fn the_pane_log_holds_only_toasts_and_notices() {
     );
     assert_eq!(
         pane.log.iter().collect::<Vec<_>>(),
-        [
-            &LogEntry::Notice("a\nb".into()),
-            &LogEntry::Toast(ToastLine::first_line("c").unwrap())
-        ]
+        [&LogEntry::Notice("a\nb".into())]
     );
 }
 
@@ -489,4 +475,24 @@ fn walk(pane: &Pane, left: usize, events: &[Event]) {
 #[test]
 fn every_event_order_keeps_the_toasts_bounded_and_the_effects_in_step() {
     walk(&pane(), 5, &every_event());
+}
+
+#[test]
+fn a_notice_shows_once_in_full_in_the_log_and_not_as_a_toast() {
+    let table = "┌──────┐\n│ main │\n└──────┘";
+    let (pane, effects) = feed(pane(), [notice(table)]);
+    assert_eq!(effects, [Effect::Draw]);
+    assert!(pane.toasts.as_slice().is_empty());
+    assert_eq!(
+        pane.log.iter().collect::<Vec<_>>(),
+        [&LogEntry::Notice(table.into())]
+    );
+}
+
+#[test]
+fn a_changed_line_shows_once_as_a_toast_and_not_in_the_log() {
+    let line = ToastLine::first_line("hold: on").unwrap();
+    let (pane, _) = feed(pane(), [Event::Changed(line)]);
+    assert_eq!(toast_texts(&pane), ["hold: on"]);
+    assert_eq!(pane.log.iter().count(), 0);
 }

@@ -80,12 +80,16 @@ pub(super) fn remote_completer(
         threads: Box::new(move || {
             let rows = match RemoteSession::side(&target, &ClientMsg::Threads) {
                 Ok(ServerMsg::Threads { rows }) => rows,
-                _ => Vec::new(),
+                Ok(ServerMsg::Error { message }) => {
+                    return Err(format!("Could not list threads: {message}"))
+                }
+                Ok(_) => return Err("Could not list threads: unexpected reply".into()),
+                Err(error) => return Err(format!("Could not list threads: {error}")),
             };
             let current = thread
                 .as_ref()
                 .and_then(|typed| resolve(typed, &rows, Accepts::OPEN).ok());
-            (current, rows)
+            Ok((current, rows))
         }),
     }
 }
@@ -435,5 +439,22 @@ impl<'a> PromptEditor<'a> {
     #[cfg(test)]
     pub(super) fn buffer_mut(&mut self) -> &mut Reedline {
         &mut self.line
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::at;
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn a_failed_thread_lookup_is_an_error_not_an_empty_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let (client, _server) = UnixStream::pair().unwrap();
+        let wire = Arc::new(Mutex::new(Wire::new(client)));
+        let completer = remote_completer(wire, at(&dir.path().join("gone.sock")), None);
+        let error = completer.suggest("/thread switch ", 15).unwrap_err();
+        assert!(error.starts_with("Could not list threads"), "{error}");
     }
 }

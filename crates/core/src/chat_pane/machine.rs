@@ -82,11 +82,8 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
             pane.status = Some(*status);
             vec![Effect::Draw]
         }
-        Event::Notice(text) => post(&mut pane, text, Attention::Passing, now),
-        Event::Changed(line) => {
-            pane.log.push(LogEntry::Toast(line.clone()));
-            show(&mut pane, line, Attention::Passing, now)
-        }
+        Event::Notice(text) => post(&mut pane, text),
+        Event::Changed(line) => show(&mut pane, line, Attention::Passing, now),
         Event::Key(PaneKey::DismissToast) => draw_if(pane.toasts.dismiss_newest()),
         Event::Tick => draw_if(pane.toasts.expire(now)),
         Event::TurnStarted => {
@@ -145,12 +142,10 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
         }
         Event::GaveUp(reason) if matches!(pane.link, Link::Redialing { .. }) => {
             pane.link = pane.link.gave_up();
-            post(
-                &mut pane,
-                format!("gave up reconnecting: {reason}"),
-                Attention::Sticky,
-                now,
-            )
+            match ToastLine::first_line(&format!("gave up reconnecting: {reason}")) {
+                Some(line) => show(&mut pane, line, Attention::Sticky, now),
+                None => Vec::new(),
+            }
         }
         Event::GaveUp(_) => Vec::new(),
         Event::Command(route) => vec![Effect::Command(route)],
@@ -170,12 +165,12 @@ fn draw_if(changed: bool) -> Vec<Effect> {
     }
 }
 
-fn post(pane: &mut Pane, text: String, attention: Attention, now: Instant) -> Vec<Effect> {
-    let Some(line) = ToastLine::first_line(&text) else {
+fn post(pane: &mut Pane, text: String) -> Vec<Effect> {
+    if text.trim().is_empty() {
         return Vec::new();
-    };
+    }
     pane.log.push(LogEntry::Notice(text));
-    show(pane, line, attention, now)
+    vec![Effect::Draw]
 }
 
 fn show(pane: &mut Pane, line: ToastLine, attention: Attention, now: Instant) -> Vec<Effect> {

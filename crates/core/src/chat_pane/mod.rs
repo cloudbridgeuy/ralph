@@ -1,7 +1,9 @@
 mod activity;
 mod machine;
 mod recall;
+mod tab;
 mod toasts;
+mod wrap;
 
 #[cfg(test)]
 mod tests;
@@ -11,4 +13,6 @@ mod toast_tests;
 pub use activity::*;
 pub use machine::*;
 pub use recall::*;
+pub use tab::*;
 pub use toasts::*;
+pub use wrap::*;

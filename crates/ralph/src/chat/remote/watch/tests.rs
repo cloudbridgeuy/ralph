@@ -230,7 +230,7 @@ fn watches(sent: Vec<ClientMsg>) -> Vec<ClientMsg> {
 fn a_new_client_asks_to_watch_main() {
     let (session, server) = pair_session(LIMIT);
     let server = thread::spawn(|| serve(server, vec![vec![nothing()]]));
-    arrive(&session, false).unwrap();
+    arrive(&session, false, false).unwrap();
     drop(session);
     let last = server.join().unwrap().pop().map(|(_, msg)| msg);
     assert_eq!(last, Some(watch(None)));
