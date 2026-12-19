@@ -6,7 +6,7 @@ use crate::chat::prompt::screen_columns;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::worker::Report;
-use ralph_server::chat::serve_proto::{ClientMsg, WireScreen};
+use ralph_server::chat::serve_proto::{ClientMsg, Shows, WireScreen};
 use std::error::Error;
 
 impl RemoteSession {
@@ -32,8 +32,12 @@ impl RemoteSession {
 
 pub(super) fn show(remote: &RemoteSession, report: &Report) {
     paint(remote, Role::Agent, None, |display| {
-        remote
-            .printer
-            .line(&render_report(report, display, screen_columns()));
+        let rendered = render_report(report, display, screen_columns());
+        match remote.pair {
+            Some(_) => {
+                remote.relayed(&rendered, Shows::Result);
+            }
+            None => remote.printer.line(&rendered),
+        }
     });
 }

@@ -161,3 +161,19 @@ fn an_inbox_report_prints_in_full_in_the_output_pane_not_the_prompt_pane() {
     sleep(SETTLE);
     assert!(!fixture.screen(&prompt.output).contains("MAIL-ZQ"));
 }
+
+#[test]
+fn a_report_from_an_inbox_turn_goes_to_the_output_pane_not_the_prompt_pane() {
+    let fixture = Fixture::start();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "turn-zq"]);
+    let (_output, output) = fixture.output_pane("turn-zq");
+    fixture.report(&fixture.store(), "w1", "TURN-ZQ merged and checks passed");
+    fixture.shows(&output, "(1 unread)");
+    fixture.press(&prompt, "/inbox\r");
+    fixture.shows(&output, "│ ● worker w1 · done │");
+    fixture.shows(&output, REPLY);
+    sleep(SETTLE);
+    let screen = fixture.screen(&prompt.output);
+    assert!(!screen.contains("TURN-ZQ"), "{screen}");
+    assert!(!screen.contains("worker w1"), "{screen}");
+}
