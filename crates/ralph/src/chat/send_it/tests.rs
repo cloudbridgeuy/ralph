@@ -342,7 +342,7 @@ fn ended() -> Ended<'static> {
         asked: false,
         typed: false,
         queued: &[],
-        cost_usd: 0.1,
+        cost_usd: Some(0.1),
         step_result: None,
         drained: &[],
         unread: &[],

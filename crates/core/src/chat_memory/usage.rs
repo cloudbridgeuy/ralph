@@ -213,6 +213,10 @@ impl LedgerRow {
         }
     }
 
+    pub fn cost_usd(&self) -> Option<f64> {
+        self.cost_usd
+    }
+
     pub fn with_view(self, view: ViewStats) -> LedgerRow {
         LedgerRow {
             view: Some(view),
