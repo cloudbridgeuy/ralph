@@ -1,6 +1,6 @@
 use super::ask::Wire;
 use super::clients::write_frame;
-use super::connection::{movable_slot, occupy, HOLD_MOVED};
+use super::connection::{failed_turn, movable_slot, occupy, HOLD_MOVED};
 use super::inbox::read_selection;
 use super::liveness::{Contact, HoldProbe};
 use super::open::OpenSession;
@@ -175,9 +175,12 @@ pub(super) fn resume(
     };
     let reply = match take(&open.seat, id, number, || thread::sleep(HOLD_POLL)) {
         Claim::Taken(job, sitter) => {
-            return occupy(host, key.clone(), |_| {
-                keep(host, &open, job, (id, sitter), wire)
-            })
+            return occupy(
+                host,
+                key.clone(),
+                |_| keep(host, &open, job, (id, sitter), wire),
+                || unless_moved(&open.seat, sitter),
+            )
         }
         Claim::Moved => ServerMsg::Error {
             message: HOLD_MOVED.to_string(),
@@ -213,6 +216,13 @@ fn keep(
     let stop = || cancel.is_cancelled() || host.draining();
     let attend = |job: &HoldJob| attend(host, open, job, seated, wire);
     keep_seat(&open.seat, seated.1, job, attend, stop)
+}
+
+pub(super) fn unless_moved<J>(
+    seat: &Mutex<HoldSeat<J>>,
+    sitter: Sitter,
+) -> Option<Result<ServerMsg, String>> {
+    locked(seat).leave(sitter).then(failed_turn).flatten()
 }
 
 struct SeatLease<'a, J> {
