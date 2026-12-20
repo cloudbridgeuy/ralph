@@ -1,28 +1,38 @@
 use crate::ledger;
-use agent_client_protocol::schema::v1::{PromptResponse, Usage};
+use crate::watches::locked;
+use agent_client_protocol::schema::v1::{PromptResponse, SessionUpdate, Usage};
 use ralph_core::chat_memory::{worker_usage_record, CallSite};
-use ralph_core::worker::{agy_turn_usage, AgyUsage, ModelUsage};
+use ralph_core::worker::{agy_meta_turn_usage, agy_turn_usage, AgyUsage, ModelUsage};
 use std::io;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 pub(crate) struct Target<'a> {
     pub worker: &'a str,
     pub session: &'a str,
-    pub model: &'a str,
+    pub model: Option<&'a str>,
     pub store: Option<&'a Path>,
     pub turn_id: Option<u64>,
 }
 
+#[cfg(test)]
 pub(crate) fn record(
     path: &Path,
     target: &Target<'_>,
     response: &PromptResponse,
 ) -> io::Result<()> {
+    let Some(raw) = &response.usage else {
+        return Ok(());
+    };
+    record_raw(path, target, &raw_usage(raw))
+}
+
+pub(crate) fn record_raw(path: &Path, target: &Target<'_>, raw: &AgyUsage) -> io::Result<()> {
     let kind = CallSite::Worker {
         worker_id: target.worker.to_string(),
         turn_id: target.turn_id,
     };
-    record_as(path, target, response, kind)
+    record_raw_as(path, target, raw, kind)
 }
 
 pub(crate) fn record_verify(
@@ -30,10 +40,21 @@ pub(crate) fn record_verify(
     target: &Target<'_>,
     response: &PromptResponse,
 ) -> io::Result<()> {
+    let Some(raw) = &response.usage else {
+        return Ok(());
+    };
     let kind = CallSite::Verify {
         worker_id: target.worker.to_string(),
     };
-    record_as(path, target, response, kind)
+    record_raw_as(path, target, &raw_usage(raw), kind)
+}
+
+pub(crate) fn observe_usage_update(slot: &Arc<Mutex<Option<AgyUsage>>>, update: &SessionUpdate) {
+    if let SessionUpdate::UsageUpdate(usage_update) = update {
+        if let Some(usage) = usage_update.meta.as_ref().and_then(agy_meta_turn_usage) {
+            *locked(slot) = Some(usage);
+        }
+    }
 }
 
 pub(crate) fn raw_usage(raw: &Usage) -> AgyUsage {
@@ -47,28 +68,25 @@ pub(crate) fn raw_usage(raw: &Usage) -> AgyUsage {
     }
 }
 
-fn record_as(
+fn record_raw_as(
     path: &Path,
     target: &Target<'_>,
-    response: &PromptResponse,
+    raw: &AgyUsage,
     kind: CallSite,
 ) -> io::Result<()> {
-    let Some(raw) = &response.usage else {
-        return Ok(());
-    };
-    let Some(reconciled) = agy_turn_usage(&raw_usage(raw)) else {
+    let Some(reconciled) = agy_turn_usage(raw) else {
         return Ok(());
     };
     if reconciled.inconsistent {
         crate::warn::warn(format!(
             "agy reported inconsistent token usage for worker {} (totalTokens={}); recording raw counters",
-            target.worker, raw.total_tokens
+            target.worker, raw.total
         ));
     }
     let usage = reconciled.usage;
     let store = target.store.map(Path::canonicalize).transpose()?;
     let usage = ModelUsage {
-        model: target.model.to_string(),
+        model: target.model.unwrap_or_default().to_string(),
         usage,
         long_prompt: false,
     };
@@ -108,7 +126,7 @@ mod tests {
         let target = Target {
             worker: "a",
             session: "s",
-            model: "claude-opus-5-5",
+            model: Some("claude-opus-5-5"),
             store: Some(dir.path()),
             turn_id: Some(7),
         };
@@ -146,7 +164,7 @@ mod tests {
         let target = Target {
             worker: "a",
             session: "s",
-            model: "m",
+            model: Some("m"),
             store: None,
             turn_id: None,
         };
@@ -179,7 +197,7 @@ mod tests {
         let target = Target {
             worker: "a",
             session: "s",
-            model: "m",
+            model: Some("m"),
             store: None,
             turn_id: None,
         };
@@ -206,7 +224,7 @@ mod tests {
             let target = Target {
                 worker: "a",
                 session,
-                model: "m",
+                model: Some("m"),
                 store: None,
                 turn_id: None,
             };
@@ -239,7 +257,7 @@ mod tests {
         let target = Target {
             worker: "a",
             session: "s",
-            model: "m",
+            model: Some("m"),
             store: Some(&alias),
             turn_id: None,
         };

@@ -3,7 +3,7 @@ use super::*;
 use crate::worker_mcp::remove_if_present;
 use futures::select_biased;
 use ralph_core::worker::WorkerId;
-use ralph_core::worker::{turn_end_activity, ActivityState};
+use ralph_core::worker::{turn_end_activity, ActivityState, AgyUsage};
 
 pub(super) struct Turns {
     pub(super) agent: AcpAgent,
@@ -12,6 +12,8 @@ pub(super) struct Turns {
     pub(super) worker_id: String,
     pub(super) model: Option<String>,
     pub(super) store: Option<PathBuf>,
+    pub(super) usage_path: PathBuf,
+    pub(super) turn_usage: Arc<Mutex<Option<AgyUsage>>>,
     pub(super) markers: WorkerMarkers,
     pub(super) results: PathBuf,
     pub(super) inbox: Inbox,
@@ -185,6 +187,9 @@ pub(super) async fn run_turns(
         let Some(AcpCall::Prompt(prompt)) = encode(WorkerCommand::Prompt(text.clone())) else {
             return;
         };
+        if turns.agent == AGY_AGENT {
+            locked(&turns.turn_usage).take();
+        }
         let mut sent = Box::pin(
             connection
                 .send_request(PromptRequest::new(
@@ -249,18 +254,26 @@ pub(super) async fn run_turns(
             .as_ref()
             .filter(|_| !turns.closing.load(Ordering::SeqCst))
             .and_then(WorkerChanges::snapshot_turn_or_warn);
-        if let (Some(model), Ok(response)) = (turns.model.as_deref(), &result) {
-            if turns.agent == AGY_AGENT {
+        let streamed_usage = (turns.agent == AGY_AGENT)
+            .then(|| locked(&turns.turn_usage).take())
+            .flatten();
+        if turns.agent == AGY_AGENT {
+            let response_usage = result
+                .as_ref()
+                .ok()
+                .and_then(|response| response.usage.as_ref())
+                .map(agy_usage::raw_usage);
+            if let Some(raw) = response_usage.or(streamed_usage) {
                 let session = turns.session.to_string();
                 let target = agy_usage::Target {
                     worker: &turns.worker_id,
                     session: &session,
-                    model,
+                    model: turns.model.as_deref(),
                     store: turns.store.as_deref(),
                     turn_id,
                 };
                 crate::warn::warn_if_err(
-                    agy_usage::record(&crate::chat::memory::usage_path(), &target, response),
+                    agy_usage::record_raw(&turns.usage_path, &target, &raw),
                     "Failed to record agy worker usage",
                 );
             }
@@ -405,6 +418,8 @@ mod tests {
 
 #[cfg(test)]
 mod usage_response_tests {
+    use super::*;
+
     #[test]
     fn agy_prompt_response_preserves_turn_usage() -> Result<(), Box<dyn std::error::Error>> {
         let response: agent_client_protocol::schema::v1::PromptResponse = serde_json::from_value(
@@ -413,6 +428,329 @@ mod usage_response_tests {
         let value = serde_json::to_value(response)?;
         assert_eq!(value["usage"]["cachedReadTokens"], 30);
         assert_eq!(value["usage"]["thoughtTokens"], 5);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn run_scripted_agy_turns(
+        model: Option<&str>,
+        prompts: &[&str],
+        script: impl FnOnce(std::os::unix::net::UnixStream) + Send + 'static,
+    ) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
+        use crate::permission_queue::PermissionQueue;
+        use agent_client_protocol::{ByteStreams, Client};
+        use std::os::unix::net::UnixStream;
+
+        let dir = tempfile::tempdir()?;
+        let usage_path = dir.path().join("usage.jsonl");
+        let files = HandoffFiles::agy(dir.path(), "A");
+        let pid = std::process::id();
+        write_owner_record(&files.owner, pid, AGY_AGENT.name)?;
+        let markers = WorkerMarkers::new(dir.path(), "A");
+        let events = Events::default();
+        let inbox = Inbox::new(dir.path().join("inbox"));
+        let permissions = Permissions::new(
+            &markers,
+            PermissionMode::Ask,
+            true,
+            false,
+            PermissionQueue::new(
+                "host".into(),
+                "A".into(),
+                Inbox::new(dir.path().join("inbox")),
+                Arc::clone(&events),
+            ),
+        );
+        let heartbeat = Arc::clone(&permissions.heartbeat);
+        let turn_usage = Arc::new(Mutex::new(None));
+        let on_turn_usage = Arc::clone(&turn_usage);
+        let turns = Turns {
+            agent: AGY_AGENT,
+            permissions,
+            session: SessionId::new("s1"),
+            worker_id: "A".into(),
+            model: model.map(str::to_string),
+            store: Some(dir.path().to_path_buf()),
+            usage_path: usage_path.clone(),
+            turn_usage,
+            markers,
+            results: files.interrupt_result,
+            inbox,
+            closing: Arc::new(AtomicBool::new(false)),
+            changes: None,
+            heartbeat,
+            events,
+            generation: Arc::new(AtomicU64::new(0)),
+            group: pid,
+            cancellation: Arc::default(),
+        };
+        let (tx, rx) = queue::unbounded();
+        for text in prompts {
+            tx.unbounded_send(Inbound::Prompt((*text).into())).unwrap();
+        }
+        drop(tx);
+        let (_stop_tx, stop_rx) = oneshot::channel();
+
+        let (client_sock, server_sock) = UnixStream::pair()?;
+        let client_read = client_sock.try_clone()?;
+        let hangup = client_sock.try_clone()?;
+        let server = std::thread::spawn(move || script(server_sock));
+        let streams = ByteStreams::new(
+            blocking::Unblock::new(client_sock),
+            blocking::Unblock::new(client_read),
+        );
+        let outcome = block_on(
+            Client
+                .builder()
+                .on_receive_notification(
+                    async move |notification: SessionNotification, _cx| {
+                        agy_usage::observe_usage_update(&on_turn_usage, &notification.update);
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .connect_with(streams, |conn: ConnectionTo<Agent>| async move {
+                    run_turns(&conn, &turns, rx, stop_rx).await;
+                    Ok(())
+                }),
+        );
+        hangup.shutdown(std::net::Shutdown::Both).ok();
+        server.join().expect("stub server panicked");
+        outcome?;
+        if !usage_path.exists() {
+            return Ok(Vec::new());
+        }
+        let rows = fs::read_to_string(usage_path)?
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_worker_unknown_model_still_writes_usage_row() -> Result<(), Box<dyn std::error::Error>> {
+        use std::io::{BufRead, BufReader, Write};
+
+        let rows = run_scripted_agy_turns(None, &["do work"], |sock| {
+            let mut writer = sock.try_clone().unwrap();
+            let mut reader = BufReader::new(sock);
+            let mut line = String::new();
+            let mut turn = 0usize;
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let req: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+                if req["method"] == "session/prompt" {
+                    turn += 1;
+                    let result = if turn == 1 {
+                        serde_json::json!({
+                            "stopReason": "end_turn",
+                            "usage": {
+                                "inputTokens": 29449,
+                                "outputTokens": 5147,
+                                "cachedReadTokens": 1404901,
+                                "cachedWriteTokens": 0,
+                                "thoughtTokens": 3084,
+                                "totalTokens": 1439497
+                            }
+                        })
+                    } else {
+                        serde_json::json!({"stopReason": "end_turn"})
+                    };
+                    let reply = serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": req["id"],
+                        "result": result,
+                    });
+                    writeln!(writer, "{reply}").unwrap();
+                    writer.flush().unwrap();
+                }
+                line.clear();
+            }
+        })?;
+        assert_eq!(rows.len(), 1, "unknown model worker turn must write a row");
+        assert!(rows[0].get("model").is_none());
+        assert_eq!(rows[0]["input_tokens"], 29449);
+        assert_eq!(rows[0]["output_tokens"], 5147);
+        assert_eq!(rows[0]["cache_read_input_tokens"], 1404901);
+        assert_eq!(rows[0]["reasoning_tokens"], 3084);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_worker_error_and_missing_response_usage_fall_back_to_turn_usage(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use std::io::{BufRead, BufReader, Write};
+
+        let rows = run_scripted_agy_turns(
+            Some("gemini-4-neon-high"),
+            &[
+                "rpc-error",
+                "cancelled-no-usage",
+                "tool-only-cancel",
+                "quota-empty",
+            ],
+            |sock| {
+                let mut writer = sock.try_clone().unwrap();
+                let mut reader = BufReader::new(sock);
+                let mut line = String::new();
+                let mut turn = 0usize;
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let req: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+                    if req["method"] == "session/prompt" {
+                        turn += 1;
+                        let id = req["id"].clone();
+                        let send = |w: &mut std::os::unix::net::UnixStream,
+                                    v: serde_json::Value| {
+                            writeln!(w, "{v}").unwrap();
+                            w.flush().unwrap();
+                        };
+                        match turn {
+                            1 => {
+                                send(
+                                    &mut writer,
+                                    serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "method": "session/update",
+                                        "params": {
+                                            "sessionId": "s1",
+                                            "update": {
+                                                "sessionUpdate": "usage_update",
+                                                "used": 376144,
+                                                "size": 1048576,
+                                                "_meta": {
+                                                    "antigravity": {
+                                                        "turnUsage": {
+                                                            "inputTokens": 114195,
+                                                            "outputTokens": 21863,
+                                                            "cachedReadTokens": 7396233,
+                                                            "cachedWriteTokens": 0,
+                                                            "thoughtTokens": 12821,
+                                                            "totalTokens": 7532291
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }),
+                                );
+                                send(
+                                    &mut writer,
+                                    serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "error": {"code": -32000, "message": "stream closed"}
+                                    }),
+                                );
+                            }
+                            2 => {
+                                send(
+                                    &mut writer,
+                                    serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "method": "session/update",
+                                        "params": {
+                                            "sessionId": "s1",
+                                            "update": {
+                                                "sessionUpdate": "usage_update",
+                                                "used": 135000,
+                                                "size": 1048576,
+                                                "_meta": {
+                                                    "antigravity": {
+                                                        "turnUsage": {
+                                                            "inputTokens": 108782,
+                                                            "outputTokens": 2985,
+                                                            "cachedReadTokens": 537551,
+                                                            "cachedWriteTokens": 0,
+                                                            "thoughtTokens": 1462,
+                                                            "totalTokens": 649318
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }),
+                                );
+                                send(
+                                    &mut writer,
+                                    serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "result": {"stopReason": "cancelled"}
+                                    }),
+                                );
+                            }
+                            3 => {
+                                send(
+                                    &mut writer,
+                                    serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "method": "session/update",
+                                        "params": {
+                                            "sessionId": "s1",
+                                            "update": {
+                                                "sessionUpdate": "usage_update",
+                                                "used": 10000,
+                                                "size": 1048576,
+                                                "_meta": {
+                                                    "antigravity": {
+                                                        "turnUsage": {
+                                                            "inputTokens": 100,
+                                                            "outputTokens": 20,
+                                                            "cachedReadTokens": 0,
+                                                            "cachedWriteTokens": 0,
+                                                            "thoughtTokens": 5,
+                                                            "totalTokens": 120
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }),
+                                );
+                                send(
+                                    &mut writer,
+                                    serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "result": {
+                                            "stopReason": "cancelled",
+                                            "usage": {
+                                                "inputTokens": 222717,
+                                                "outputTokens": 2787,
+                                                "cachedReadTokens": 1445516,
+                                                "cachedWriteTokens": 0,
+                                                "thoughtTokens": 857,
+                                                "totalTokens": 1671020
+                                            }
+                                        }
+                                    }),
+                                );
+                            }
+                            _ => {
+                                send(
+                                    &mut writer,
+                                    serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "result": {"stopReason": "end_turn"}
+                                    }),
+                                );
+                            }
+                        }
+                    }
+                    line.clear();
+                }
+            },
+        )?;
+        assert_eq!(rows.len(), 3, "expected 3 usage rows, got {rows:?}");
+        assert_eq!(rows[0]["input_tokens"], 114195);
+        assert_eq!(rows[0]["reasoning_tokens"], 12821);
+        assert_eq!(rows[0]["model"], "gemini-4-neon-high");
+        assert_eq!(rows[1]["input_tokens"], 108782);
+        assert_eq!(rows[1]["reasoning_tokens"], 1462);
+        assert_eq!(rows[2]["input_tokens"], 222717);
+        assert_eq!(rows[2]["reasoning_tokens"], 857);
         Ok(())
     }
 }

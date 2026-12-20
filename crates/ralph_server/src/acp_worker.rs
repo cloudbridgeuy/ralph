@@ -371,6 +371,8 @@ impl AcpWorker {
         let scheduled = request.scheduled;
         let updates = Arc::new(Mutex::new(None));
         let on_update = Arc::clone(&updates);
+        let turn_usage = Arc::new(Mutex::new(None));
+        let on_turn_usage = Arc::clone(&turn_usage);
         thread::spawn(move || {
             let failed = ready_tx.clone();
             let transport = transport::streams(stdin, stdout, log);
@@ -389,13 +391,19 @@ impl AcpWorker {
                         async move |notification: SessionNotification, _cx| {
                             on_notification
                                 .touch_tools(tool_signals(&notification.update, now_secs()));
-                            if agent == AGY_AGENT && locked(&on_update).is_some() {
-                                if let Ok(update) = serde_json::to_value(&notification.update) {
-                                    agy_settings::observe(
-                                        &on_update,
-                                        &notification.session_id.to_string(),
-                                        &update,
-                                    );
+                            if agent == AGY_AGENT {
+                                agy_usage::observe_usage_update(
+                                    &on_turn_usage,
+                                    &notification.update,
+                                );
+                                if locked(&on_update).is_some() {
+                                    if let Ok(update) = serde_json::to_value(&notification.update) {
+                                        agy_settings::observe(
+                                            &on_update,
+                                            &notification.session_id.to_string(),
+                                            &update,
+                                        );
+                                    }
                                 }
                             }
                             Ok(())
@@ -457,6 +465,8 @@ impl AcpWorker {
                                     worker_id,
                                     model: settings.map(|settings| settings.model),
                                     store: opening.inbox.parent().map(Path::to_path_buf),
+                                    usage_path: crate::chat::memory::usage_path(),
+                                    turn_usage,
                                     markers,
                                     results,
                                     inbox,

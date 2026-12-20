@@ -76,6 +76,25 @@ pub fn agy_turn_usage(raw: &AgyUsage) -> Option<AgyReconciled> {
     })
 }
 
+pub fn agy_meta_turn_usage(meta: &serde_json::Map<String, serde_json::Value>) -> Option<AgyUsage> {
+    let usage = meta.get("antigravity")?.get("turnUsage")?;
+    Some(AgyUsage {
+        total: usage["totalTokens"].as_u64()?,
+        input: usage["inputTokens"].as_u64()?,
+        output: usage["outputTokens"].as_u64()?,
+        read: usage["cachedReadTokens"].as_u64(),
+        write: usage["cachedWriteTokens"].as_u64(),
+        thought: usage["thoughtTokens"].as_u64(),
+    })
+}
+
+pub fn agy_update_turn_usage(update: &serde_json::Value) -> Option<AgyUsage> {
+    if update["sessionUpdate"].as_str() != Some("usage_update") {
+        return None;
+    }
+    agy_meta_turn_usage(update.get("_meta")?.as_object()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

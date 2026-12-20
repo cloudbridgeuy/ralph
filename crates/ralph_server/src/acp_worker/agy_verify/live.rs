@@ -77,7 +77,7 @@ fn record_usage(
     let target = agy_usage::Target {
         worker: ID,
         session,
-        model,
+        model: Some(model),
         store: None,
         turn_id: None,
     };
@@ -460,7 +460,7 @@ mod tests {
         let target = agy_usage::Target {
             worker: ID,
             session: "s",
-            model: "m",
+            model: Some("m"),
             store: Some(dir.path()),
             turn_id: None,
         };
