@@ -377,7 +377,10 @@ mod tests {
         let closed =
             thread_closed_report(&name("auth"), AutoMode::Merge, chrono::DateTime::UNIX_EPOCH);
         monitor.inbox.post(&closed, 0).unwrap();
-        assert!(monitor.drain(Selection::All).unwrap().is_empty());
+        assert!(monitor
+            .drain(Selection::All, ralph_core::inbox_history::Fate::Sent)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

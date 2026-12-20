@@ -35,6 +35,11 @@ mod tests {
         let shown = answer(&inbox, &json!({"id": "1"})).unwrap();
         assert!(shown.ends_with("\n\nall green"), "{shown}");
         assert_eq!(inbox.unread_count().unwrap(), 1);
-        assert_eq!(inbox.drain(Selection::All).unwrap(), [report]);
+        assert_eq!(
+            inbox
+                .drain(Selection::All, ralph_core::inbox_history::Fate::Sent)
+                .unwrap(),
+            [report]
+        );
     }
 }

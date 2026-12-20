@@ -70,7 +70,9 @@ fn report_lands_in_inbox_and_drains_once() {
     assert!(dir.path().join("reported").join("GUZ-1").exists());
 
     assert_eq!(inbox.peek().unwrap().len(), 1);
-    let reports = inbox.drain(Selection::All).unwrap();
+    let reports = inbox
+        .drain(Selection::All, ralph_core::inbox_history::Fate::Sent)
+        .unwrap();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].from.to_string(), "GUZ-1");
     assert_eq!(reports[0].text, "hello\n\ntest comparison unavailable");
@@ -105,7 +107,9 @@ fn a_second_report_in_the_same_turn_is_refused_and_posts_nothing() {
         .as_str()
         .unwrap()
         .contains("Already reported this turn"));
-    let reports = inbox.drain(Selection::All).unwrap();
+    let reports = inbox
+        .drain(Selection::All, ralph_core::inbox_history::Fate::Sent)
+        .unwrap();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].text, "first\n\ntest comparison unavailable");
 }
@@ -261,7 +265,12 @@ fn a_held_report_is_read_after_an_earlier_one_is_dropped() {
     };
 
     inbox.drop_report(Pick::At("1".parse().unwrap())).unwrap();
-    let taken = inbox.drain(Selection::One(Pick::Id(held))).unwrap();
+    let taken = inbox
+        .drain(
+            Selection::One(Pick::Id(held)),
+            ralph_core::inbox_history::Fate::Sent,
+        )
+        .unwrap();
 
     let texts: Vec<String> = taken.into_iter().map(|report| report.text).collect();
     assert_eq!(texts, ["from B"]);
@@ -281,7 +290,10 @@ fn drain_some_takes_only_that_position() {
         inbox.post(&report, seq).unwrap();
     }
     let taken = inbox
-        .drain(Selection::One(Pick::At("2".parse().unwrap())))
+        .drain(
+            Selection::One(Pick::At("2".parse().unwrap())),
+            ralph_core::inbox_history::Fate::Sent,
+        )
         .unwrap();
     assert_eq!(taken[0].text, "two");
     assert_eq!(inbox.peek().unwrap().len(), 1);
@@ -302,7 +314,13 @@ fn drained_reports_leave_the_ledger_and_the_queue_restarts_at_one() {
     };
     post("one", 1);
     post("two", 2);
-    assert_eq!(inbox.drain(Selection::All).unwrap().len(), 2);
+    assert_eq!(
+        inbox
+            .drain(Selection::All, ralph_core::inbox_history::Fate::Sent)
+            .unwrap()
+            .len(),
+        2
+    );
     post("three", 3);
 
     let queued = inbox.peek().unwrap();
@@ -476,4 +494,84 @@ fn binary_diff_still_posts() -> io::Result<()> {
         .text
         .contains("test comparison unavailable"));
     Ok(())
+}
+
+fn posted(inbox: &Inbox, worker: &str, seq: u64) -> Report {
+    let report = Report::from_worker(
+        &WorkerId::parse(worker).unwrap(),
+        format!("2026-11-10T13:00:0{seq}Z").parse().unwrap(),
+        ReportStatus::Done,
+        worker.to_string(),
+    );
+    inbox.post(&report, seq).unwrap();
+    report
+}
+
+fn left(inbox: &Inbox) -> Vec<(String, ralph_core::inbox_history::Fate)> {
+    let (_, history) = inbox.with_history().unwrap();
+    history
+        .into_iter()
+        .map(|gone| (gone.report.from.to_string(), gone.fate))
+        .collect()
+}
+
+#[test]
+fn a_sent_report_is_listed_as_sent() {
+    use ralph_core::inbox_history::Fate;
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    posted(&inbox, "A", 1);
+    posted(&inbox, "B", 2);
+    inbox.drain(Selection::All, Fate::Sent).unwrap();
+    assert_eq!(
+        left(&inbox),
+        [("A".to_string(), Fate::Sent), ("B".to_string(), Fate::Sent)]
+    );
+}
+
+#[test]
+fn a_dropped_report_is_listed_as_dropped() {
+    use ralph_core::inbox_history::Fate;
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    posted(&inbox, "A", 1);
+    posted(&inbox, "B", 2);
+    inbox.drop_report(Pick::At("1".parse().unwrap())).unwrap();
+    inbox.drop_worker(&WorkerId::parse("B").unwrap()).unwrap();
+    assert_eq!(
+        left(&inbox),
+        [
+            ("A".to_string(), Fate::Dropped),
+            ("B".to_string(), Fate::Dropped)
+        ]
+    );
+}
+
+#[test]
+fn a_thread_closed_notice_is_not_listed() {
+    use ralph_core::chat_thread::{AutoMode, ThreadId};
+    use ralph_core::chat_thread_auto::thread_closed_report;
+    use ralph_core::inbox_history::Fate;
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    let closed = thread_closed_report(
+        &ThreadId::parse("side").unwrap(),
+        AutoMode::Merge,
+        chrono::DateTime::UNIX_EPOCH,
+    );
+    inbox.post(&closed, 1).unwrap();
+    posted(&inbox, "A", 2);
+    inbox.drain(Selection::All, Fate::Sent).unwrap();
+    assert_eq!(left(&inbox), [("A".to_string(), Fate::Sent)]);
+}
+
+#[test]
+fn a_history_write_failure_does_not_block_the_send() {
+    use ralph_core::inbox_history::Fate;
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("inbox-history.jsonl")).unwrap();
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    let report = posted(&inbox, "A", 1);
+    assert_eq!(inbox.drain(Selection::All, Fate::Sent).unwrap(), [report]);
+    assert!(inbox.peek().unwrap().is_empty());
 }
