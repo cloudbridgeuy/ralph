@@ -5,11 +5,13 @@ use ralph_core::chat_status::Status;
 use ralph_core::status_queue::QueueCell;
 use ralph_core::status_segments::{bar as segments_bar, Context, Separator, Span};
 use ralph_server::chat::serve_proto::Bar;
+use termimad::crossterm::style::Color;
 
 pub(in crate::chat) struct StatusLine {
     pub(in crate::chat) colors: StatusColors,
     pub(in crate::chat) separator: Separator,
     pub(in crate::chat) alerts: Alerts,
+    pub(in crate::chat) leading: Color,
 }
 
 pub(super) struct Running {
@@ -90,6 +92,7 @@ mod tests {
                 unknown_focus: Default::default(),
                 terminal_status: None,
             }),
+            leading: Color::Magenta,
         }
     }
 

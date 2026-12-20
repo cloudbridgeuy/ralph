@@ -1,14 +1,17 @@
 use crate::status_theme::StatusColors;
+use ralph_core::chat_command::leading_command;
 use ralph_core::chat_draft::Draft;
 use ralph_core::chat_pane::{split_rows, wrap_rows, LogEntry, Pane, Wanted, MAX_TOASTS};
 use ralph_core::status_segments::Span;
-use ratatui::layout::{Constraint, Layout};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::prelude::FromCrossterm;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span as Cell};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use ratatui_textarea::{TextArea, WrapMode};
+use termimad::crossterm::style::Color as CrosstermColor;
 
 fn status_line<'a>(spans: &'a [Span], colors: &StatusColors) -> Line<'a> {
     spans
@@ -51,6 +54,7 @@ pub(super) struct Chrome<'a> {
     pub(super) status: &'a [Span],
     pub(super) footer: &'a str,
     pub(super) colors: &'a StatusColors,
+    pub(super) leading: CrosstermColor,
 }
 
 pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &TextArea) {
@@ -87,6 +91,36 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
         footer_area,
     );
     frame.render_widget(input, draft_area);
+    paint_leading(frame.buffer_mut(), draft_area, input, chrome.leading);
+}
+
+fn paint_leading(buffer: &mut Buffer, area: Rect, input: &TextArea, color: CrosstermColor) {
+    if input.scroll_offset().0 != 0 {
+        return;
+    }
+    let text = input.lines().join("\n");
+    let Some(token) = leading_command(&text) else {
+        return;
+    };
+    let row = text[..token.start].matches('\n').count();
+    let Some(y) = u16::try_from(row)
+        .ok()
+        .filter(|row| *row < area.height)
+        .map(|row| area.y + row)
+    else {
+        return;
+    };
+    let style = Style::new()
+        .fg(Color::from_crossterm(color))
+        .add_modifier(Modifier::BOLD);
+    let blank = |x: &u16| buffer[(*x, y)].symbol().trim().is_empty();
+    let cells: Vec<u16> = (area.left()..area.right())
+        .skip_while(blank)
+        .take_while(|x| !blank(x))
+        .collect();
+    for x in cells {
+        buffer[(x, y)].set_style(style);
+    }
 }
 
 #[cfg(test)]
@@ -100,6 +134,51 @@ mod tests {
     use ratatui::Terminal;
     use ratatui_textarea::CursorMove;
     use std::time::Instant;
+
+    const LEADING: CrosstermColor = CrosstermColor::Rgb {
+        r: 17,
+        g: 34,
+        b: 51,
+    };
+
+    fn leading_cells(terminal: &Terminal<TestBackend>, row: u16) -> String {
+        let buffer = terminal.backend().buffer();
+        let painted = Style::new()
+            .fg(Color::Rgb(17, 34, 51))
+            .add_modifier(Modifier::BOLD);
+        (0..buffer.area.width)
+            .map(|x| &buffer[(x, row)])
+            .filter(|cell| {
+                cell.fg == painted.fg.unwrap_or_default() && cell.modifier.contains(Modifier::BOLD)
+            })
+            .map(|cell| cell.symbol())
+            .collect()
+    }
+
+    #[test]
+    fn a_leading_command_or_worker_address_is_bold_in_the_leading_colour() {
+        for (text, row, token) in [
+            ("/help me now", 1, "/help"),
+            ("  @GUZ-1 run the tests", 1, "@GUZ-1"),
+            ("\n/thread switch x", 2, "/thread"),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
+            let rows = shown(&mut terminal, &pane(44, 30), &input(text));
+            assert_eq!(leading_cells(&terminal, row), token, "{rows:#?}");
+            for other in (1..30).filter(|other| *other != row) {
+                assert_eq!(leading_cells(&terminal, other), "", "{rows:#?}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_without_a_leading_command_keeps_the_plain_style() {
+        for text in ["/tmp/x", "hi /help", "me@example.com", "hello", ""] {
+            let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
+            shown(&mut terminal, &pane(44, 30), &input(text));
+            assert_eq!(leading_cells(&terminal, 1), "", "{text}");
+        }
+    }
 
     fn span(text: &str) -> Span {
         Span {
@@ -146,6 +225,7 @@ mod tests {
             status: &status(),
             footer,
             colors: &StatusColors::default(),
+            leading: LEADING,
         };
         terminal
             .draw(|frame| draw(frame, pane, &chrome, input))
@@ -181,6 +261,7 @@ mod tests {
                     status: &coloured,
                     footer: "",
                     colors: &StatusColors::default(),
+                    leading: LEADING,
                 };
                 draw(frame, &pane(80, 24), &chrome, &input(""))
             })

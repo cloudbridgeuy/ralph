@@ -238,6 +238,7 @@ impl Shell {
             status: &status,
             footer: &footer,
             colors: &self.setup.status.colors,
+            leading: self.setup.status.leading,
         };
         let _ = self
             .screen
