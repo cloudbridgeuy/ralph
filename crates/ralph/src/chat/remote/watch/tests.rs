@@ -343,7 +343,10 @@ fn an_error_that_ends_a_watched_turn_keeps_the_chat_open() {
 #[test]
 fn a_queued_line_whose_write_failed_is_not_sent_again() {
     let dir = tempfile::tempdir().unwrap();
-    let mut session = pair_session(LIMIT).0;
+    let (mut session, peer) = pair_session(LIMIT);
+    let wire = session.stream.lock().unwrap();
+    wire.reader.get_ref().shutdown(Shutdown::Write).unwrap();
+    drop((wire, peer));
     session.target = at(&dir.path().join("s.sock"));
     let listener = UnixListener::bind(sock_path(&session.target)).unwrap();
     let server = thread::spawn(move || {
