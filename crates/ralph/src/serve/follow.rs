@@ -151,13 +151,13 @@ pub(super) fn follow(
     client: Option<u64>,
     wire: &mut Wire,
     resume: Option<FollowMark>,
-) -> io::Result<ServerMsg> {
+) -> io::Result<Option<ServerMsg>> {
     let seat = client.and_then(|client| host.clients.seat(client));
     let (Some(client), Some(seat)) = (client, seat.filter(|seat| seat.role == PairRole::Output))
     else {
-        return Ok(ServerMsg::Error {
+        return Ok(Some(ServerMsg::Error {
             message: "follow needs a pair claim with the output role".to_string(),
-        });
+        }));
     };
     let follow = Follow {
         resume,
@@ -166,12 +166,14 @@ pub(super) fn follow(
     host.clients.start_feed(client);
     let followed = play(host, client, wire, follow, &seat.id);
     host.clients.stop_feed(client);
-    followed?;
+    if followed? == Contact::Gone {
+        return Ok(None);
+    }
     let message = match host.draining() {
         true => SHUTTING_DOWN.to_string(),
         false => String::new(),
     };
-    Ok(ServerMsg::Done { message })
+    Ok(Some(ServerMsg::Done { message }))
 }
 
 fn play(
@@ -180,7 +182,7 @@ fn play(
     wire: &mut Wire,
     mut follow: Follow,
     id: &PairId,
-) -> io::Result<()> {
+) -> io::Result<Contact> {
     let recording = |key: &SessionKey| host.sessions.get(key)?.sink.recording();
     let label = |id: &ThreadId| label_in(&thread_dir(&config_root(&host.store_dir), id), id);
     let status = |key: &SessionKey| {
@@ -193,7 +195,14 @@ fn play(
         status: &status,
     };
     let mut probe = HoldProbe::new(wire.timeout);
-    while !host.draining() && probe.check(wire) == Contact::Up {
+    loop {
+        if host.draining() {
+            return Ok(Contact::Ended);
+        }
+        let contact = probe.check(wire);
+        if contact != Contact::Up {
+            return Ok(contact);
+        }
         let leader = host.clients.leader_session(client).ok();
         let present = leader.is_some();
         follow.rejoin(present);
@@ -210,7 +219,6 @@ fn play(
         }
         thread::sleep(TICK);
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -446,6 +454,44 @@ mod tests {
                 watching("c"),
                 noted("c1")
             ]
+        );
+    }
+
+    #[test]
+    fn a_follower_gone_quiet_past_the_liveness_window_gets_no_done_frame() {
+        use super::super::clients::client_writer;
+        use ralph_core::chat_pair::PairSeat;
+        use ralph_core::serve_supervisor::Supervisor;
+        use ralph_server::chat::serve_proto::{hello_reply, VERSION};
+        use ralph_server::chat::serve_stream::ServeStream;
+        use std::io::BufReader;
+        use std::os::unix::net::UnixStream;
+
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::over(dir.path().to_path_buf(), Supervisor::start().0);
+        let (server, _quiet_peer) = UnixStream::pair().unwrap();
+        let mut reader = BufReader::new(ServeStream::from(server.try_clone().unwrap()));
+        let writer = client_writer(server);
+        let client = host
+            .clients
+            .greet(&writer, 1, &hello_reply(VERSION))
+            .unwrap();
+        let seat = PairSeat {
+            id: PairId::parse("calm-otter").unwrap(),
+            role: PairRole::Output,
+        };
+        host.clients.claim_pair(client, seat).unwrap();
+        let mut wire = Wire {
+            id: 1,
+            reader: &mut reader,
+            writer: &writer,
+            timeout: Duration::from_millis(100),
+        };
+        let reply = follow(&host, Some(client), &mut wire, None).unwrap();
+        assert!(
+            reply.is_none(),
+            "a follower judged gone must not be told the follow ended: {}",
+            serde_json::to_string(&reply).unwrap()
         );
     }
 }
