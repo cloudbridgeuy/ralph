@@ -211,6 +211,49 @@ fn a_toast_says_when_no_output_pane_follows_and_when_the_last_one_leaves() {
     assert_eq!(fixture.read("turns.log"), "");
 }
 
+fn raw(pty: &Pty) -> String {
+    let bytes = pty
+        .output
+        .lock()
+        .map(|bytes| bytes.clone())
+        .unwrap_or_default();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[test]
+fn a_multi_line_paste_lands_in_the_draft_above_the_footer_and_sends_no_turn() {
+    let fixture = Fixture::start();
+    let (mut child, pty) = fixture.prompt_pane(&["--pair", "paste-zq"]);
+    assert!(raw(&pty).contains("\x1b[?2004h"), "bracketed paste is off");
+    let lines: Vec<String> = (1..=12).map(|n| format!("paste-line-{n:02}")).collect();
+    fixture.press(&pty, &format!("\x1b[200~{}\x1b[201~", lines.join("\r")));
+    fixture.shows(&pty, "paste-line-12");
+    sleep(SETTLE);
+    let screen = fixture.screen(&pty.output);
+    let rows: Vec<&str> = screen.lines().collect();
+    let row = |text: &str| rows.iter().rposition(|row| row.contains(text));
+    let footer = row(PANE_READY).unwrap_or_default();
+    assert_eq!(
+        row("paste-line-12").map(|at| at + 1),
+        Some(footer),
+        "{screen}"
+    );
+    assert!(
+        !rows[footer..].iter().any(|row| row.contains("paste-line")),
+        "{screen}"
+    );
+    assert_eq!(fixture.read("turns.log"), "");
+    fixture.press(&pty, CTRL_C);
+    fixture.press(&pty, CTRL_D);
+    assert!(child.0.wait().expect("prompt pane").success());
+    let output = raw(&pty);
+    let on = output.rfind("\x1b[?2004h").unwrap_or_default();
+    assert!(
+        output[on..].contains("\x1b[?2004l"),
+        "bracketed paste left on"
+    );
+}
+
 #[test]
 fn tab_completes_info_in_a_prompt_pane() {
     let fixture = Fixture::start();

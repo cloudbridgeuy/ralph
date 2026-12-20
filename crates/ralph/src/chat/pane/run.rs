@@ -107,6 +107,10 @@ impl Shell {
             if event::poll(TICK).unwrap_or(false) {
                 match event::read() {
                     Ok(Input::Key(key)) if key.kind == KeyEventKind::Press => self.key(key),
+                    Ok(Input::Paste(text)) => {
+                        self.input
+                            .insert_str(text.replace("\r\n", "\n").replace('\r', "\n"));
+                    }
                     Ok(Input::Resize(columns, rows)) => {
                         self.apply(vec![Event::Resized(Size { columns, rows })]);
                     }
