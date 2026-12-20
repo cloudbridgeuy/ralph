@@ -10,6 +10,6 @@ mod run;
 mod status;
 mod term;
 
-pub(super) use link::{Inbound, Outbound, Panel, Setup, Side};
+pub(super) use link::{Inbound, Outbound, Panel, Setup, Side, SteerFailed, Steered};
 pub(super) use run::open;
 pub(super) use status::StatusLine;

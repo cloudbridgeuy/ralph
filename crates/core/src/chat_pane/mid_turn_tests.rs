@@ -1,6 +1,5 @@
 use super::*;
 use crate::chat_status::{route_input, EmptySubmit, Route};
-use crate::chat_switch::SwitchRequest;
 use crate::chat_thread::ThreadRef;
 use std::collections::BTreeSet;
 
@@ -16,11 +15,11 @@ fn side() -> ThreadRef {
 fn a_switch_typed_during_a_turn_is_steered_at_once() {
     assert_eq!(
         mid_turn(&route("/thread switch side"), None, None),
-        MidTurn::Steer(SwitchRequest::Thread(side()))
+        MidTurn::Steer(Some(side()))
     );
     assert_eq!(
         mid_turn(&route("/thread main"), Some(&side()), None),
-        MidTurn::Steer(SwitchRequest::Main)
+        MidTurn::Steer(None)
     );
 }
 

@@ -1,9 +1,21 @@
 use super::close::unanswered;
 use super::{attached_after, Loss, Refused, RemoteSession};
+use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, ThreadCmd};
 use std::error::Error;
 
 impl RemoteSession {
+    pub(super) fn hand_back(&self, thread: Option<ThreadRef>, connected: bool) {
+        if !connected {
+            *self.attached.borrow_mut() = thread;
+            return;
+        }
+        let cmd = thread.map_or(ThreadCmd::Main, |name| ThreadCmd::Switch { name });
+        if let Err(error) = self.thread(cmd) {
+            self.printer.line(&error.to_string());
+        }
+    }
+
     pub(super) fn thread(&self, cmd: ThreadCmd) -> Result<Option<String>, Box<dyn Error>> {
         let Some(reply) = self.ask(&ClientMsg::Thread(cmd.clone()))? else {
             return Ok(None);

@@ -462,3 +462,50 @@ fn a_cell_result_in_a_prompt_pane_stays_out_of_the_draft() {
 
 #[path = "pane_usable.rs"]
 mod pane_usable;
+
+impl Fixture {
+    fn steers_mid_turn(&self, pair: &str, line: &str) -> (Reaped, Pty) {
+        let (child, pane) = self.prompt_pane(&["--pair", pair]);
+        self.press(&pane, "/thread open side-zq --new\r");
+        self.shows(&pane, "thread side-zq is open");
+        self.press(&pane, "HOLDTURN\r");
+        self.turn_starts("HOLDTURN");
+        self.wait_for("the status line to show the running turn", |f| {
+            f.last_status_line(&pane)
+                .contains(TURN_RUNNING)
+                .then_some(())
+        });
+        self.press(&pane, &format!("{line}\r"));
+        (child, pane)
+    }
+
+    fn turn_pids(&self) -> Vec<String> {
+        self.read("turn.pids").lines().map(str::to_string).collect()
+    }
+}
+
+#[test]
+fn a_steered_thread_is_the_attached_thread_after_the_turn() {
+    let fixture = Fixture::start();
+    let (_child, pane) = fixture.steers_mid_turn("steer-a-zq", "/thread switch side-zq");
+    fixture.shows(&pane, "steered to side-zq");
+    fixture.release();
+    fixture.turn_ends();
+    fixture.pane_sends(&pane, "after-zq");
+    let pids = fixture.turn_pids();
+    assert_eq!(pids.len(), 2, "{pids:?}");
+    assert_ne!(pids[0], pids[1], "{}", fixture.read("calls.log"));
+}
+
+#[test]
+fn a_refused_steer_toasts_and_keeps_the_thread() {
+    let fixture = Fixture::start();
+    let (_child, pane) = fixture.steers_mid_turn("steer-r-zq", "/thread switch ghost-zq");
+    fixture.shows(&pane, "steer refused");
+    fixture.release();
+    fixture.turn_ends();
+    fixture.pane_sends(&pane, "after-zq");
+    let pids = fixture.turn_pids();
+    assert_eq!(pids.len(), 2, "{pids:?}");
+    assert_eq!(pids[0], pids[1]);
+}

@@ -8,7 +8,7 @@ use ralph_core::chat_status::Route;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::program_status::MarkdownLinks;
 use ralph_core::serve_remote::RemotePath;
-use ralph_server::chat::serve_proto::{Bar, ClientMsg};
+use ralph_server::chat::serve_proto::{Bar, ClientMsg, SteerRefused, SteerTo};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::sync::Arc;
@@ -30,8 +30,29 @@ pub(in crate::chat) enum Inbound {
         queue: Queue,
         on: Option<ThreadRef>,
     },
-    TurnEnded(SyncSender<Queue>),
+    TurnEnded(SyncSender<Handback>),
     Watching(bool),
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(in crate::chat) enum Steered {
+    #[default]
+    Untouched,
+    Tried(Option<ThreadRef>),
+}
+
+#[derive(Default)]
+pub(in crate::chat) struct Handback {
+    pub(in crate::chat) queue: Queue,
+    pub(in crate::chat) steered: Steered,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(in crate::chat) enum SteerFailed {
+    #[error("steer refused: {0}")]
+    Refused(SteerRefused),
+    #[error("steer got no answer from ralph serve")]
+    Lost,
 }
 
 pub(in crate::chat) enum Outbound {
@@ -45,6 +66,7 @@ pub(in crate::chat) trait Side: Send {
     fn send(&self, msg: ClientMsg, landing: Lands);
     fn reprint(&self, thread: Option<ThreadRef>) -> String;
     fn upload(&self, thread: Option<ThreadRef>, bytes: &[u8]) -> Result<RemotePath, String>;
+    fn steer(&self, pair: &PairId, to: SteerTo) -> Result<(), SteerFailed>;
 }
 
 pub(in crate::chat) struct Setup {

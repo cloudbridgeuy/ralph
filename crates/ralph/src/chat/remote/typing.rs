@@ -10,7 +10,7 @@ use super::{cancel_sent_after_question, Refused, RemoteSession};
 use crate::chat::editor::{build_queue_editor, edit_queue_draft_temp};
 use crate::chat::keys::{drain_input, exit_for, read_whole_input, wait_settled, Step};
 use crate::chat::mute::Alerts;
-use crate::chat::pane::{Inbound, Panel, Side};
+use crate::chat::pane::{Inbound, Panel, Side, SteerFailed, Steered};
 use crate::chat::prompt::{dim_line, retry_interrupted, screen_columns, sent_echo};
 use crate::chat::queue::{
     draft_with_queue, draft_with_typed, next_batch, on_exit, queued_marker, unsent, Action,
@@ -34,7 +34,9 @@ use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_remote::RemotePath;
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::turn_event::TurnEvent;
-use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, ServerMsg, SessionMeta, Shows};
+use ralph_server::chat::serve_proto::{
+    ClientMsg, SendTarget, ServerMsg, SessionMeta, Shows, SteerTo,
+};
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::{notice, warn, warn_if_err};
 use reedline::{EditCommand, ExternalPrinter, History, Reedline, Signal};
@@ -93,6 +95,7 @@ pub(super) struct Typing {
     pub(super) target: RefCell<SendTarget>,
     pub(super) queued: Cell<bool>,
     pub(super) stopped: Cell<bool>,
+    pub(super) steered: Cell<Steered>,
     sent: RefCell<Vec<String>>,
 }
 
@@ -360,6 +363,18 @@ impl Side for Desk {
     fn upload(&self, thread: Option<ThreadRef>, bytes: &[u8]) -> Result<RemotePath, String> {
         upload_image_bytes(&self.target, thread, bytes)
     }
+
+    fn steer(&self, pair: &PairId, to: SteerTo) -> Result<(), SteerFailed> {
+        let request = ClientMsg::Steer {
+            pair: pair.clone(),
+            to,
+        };
+        match RemoteSession::side(&self.target, &request) {
+            Ok(ServerMsg::Done { .. }) => Ok(()),
+            Ok(ServerMsg::SteerRefused { refused }) => Err(SteerFailed::Refused(refused)),
+            _ => Err(SteerFailed::Lost),
+        }
+    }
 }
 
 impl Typing {
@@ -390,9 +405,11 @@ impl Typing {
 
     fn ended(&self) -> bool {
         if let Some(link) = self.link.as_ref().filter(|_| self.running.take()) {
-            let (reply, queue) = sync_channel(1);
+            let (reply, handback) = sync_channel(1);
             let _ = link.to.send(Inbound::TurnEnded(reply));
-            self.queue.replace(queue.recv().unwrap_or_default());
+            let handback = handback.recv().unwrap_or_default();
+            self.queue.replace(handback.queue);
+            self.steered.set(handback.steered);
         }
         false
     }

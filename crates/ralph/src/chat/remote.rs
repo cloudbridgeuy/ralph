@@ -1,7 +1,7 @@
 use crate::chat::cell::ShellState;
 use crate::chat::editor::edit_temp_file;
 use crate::chat::mute::Alerts;
-use crate::chat::pane::{open, Inbound, Setup, StatusLine};
+use crate::chat::pane::{open, Inbound, Setup, StatusLine, Steered};
 use crate::chat::schedule::Keyboard;
 use crate::chat::stash::DraftStash;
 use crate::inbox_alert;
@@ -550,6 +550,9 @@ impl RemoteSession {
             matches!(ended, Ok(Some(_))) && !self.unanswered.get() && !cancel.is_cancelled();
         self.typing.stopped.set(!replied);
         self.typing.close(self.turn_end_wait(replied), || false);
+        if let Steered::Tried(thread) = self.typing.steered.take() {
+            self.hand_back(thread, ended.is_ok());
+        }
         let lost = matches!(&ended, Err(error) if error.is::<Loss>());
         let seen = lock(&self.stream).seen;
         self.lost.set(lost.then(|| deliver::Lost {

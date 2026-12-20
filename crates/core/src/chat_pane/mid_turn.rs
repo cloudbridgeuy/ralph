@@ -6,7 +6,7 @@ use crate::chat_thread::ThreadRef;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MidTurn {
-    Steer(SwitchRequest),
+    Steer(Option<ThreadRef>),
     Serve,
     Show,
     Queue,
@@ -19,9 +19,13 @@ pub fn mid_turn(
 ) -> MidTurn {
     match route {
         Route::Switch {
-            parsed: Ok(to @ (SwitchRequest::Main | SwitchRequest::Thread(_))),
+            parsed: Ok(SwitchRequest::Main),
             ..
-        } => MidTurn::Steer(to.clone()),
+        } => MidTurn::Steer(None),
+        Route::Switch {
+            parsed: Ok(SwitchRequest::Thread(name)),
+            ..
+        } => MidTurn::Steer(Some(name.clone())),
         Route::Stage(StageCommand::Show | StageCommand::Raw) => MidTurn::Show,
         _ if runs(route) != Runs::Command => MidTurn::Queue,
         _ if route.runs_mid_turn() || viewing != turn_on => MidTurn::Serve,

@@ -10,10 +10,12 @@ pub enum SteerTo {
     Thread { name: ThreadRef },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(tag = "refused", rename_all = "snake_case")]
 pub enum SteerRefused {
+    #[error("no prompt pane holds pair {pair}")]
     NoPrompt { pair: PairId },
+    #[error("{reason}")]
     NotAttached { reason: String },
 }
 
