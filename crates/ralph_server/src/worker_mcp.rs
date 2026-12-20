@@ -1,10 +1,11 @@
 use ralph_core::changes::red::{render, Review};
 use ralph_core::chat_thread_auto::is_close_report;
 use ralph_core::inbox::{
-    decode_message, drop_log_line, Arrival, ArrivalName, DecodeError, Entry, Ledger, Pick,
+    decode_message, drop_log_line, Arrival, ArrivalName, DecodeError, Entry, InboxId, Ledger, Pick,
     Selection,
 };
-use ralph_core::inbox_history::{self, Fate, Retired};
+use ralph_core::inbox_history::{self, DismissReason, Fate, Retired};
+use ralph_core::inbox_tool::{dismissal, Dismissal};
 use ralph_core::mcp::tool_result;
 use ralph_core::worker::{
     accept_report, append_status, decode_statuses, encode_statuses, handle_request,
@@ -335,7 +336,7 @@ impl Inbox {
         self.dir.with_file_name(HISTORY_LOG)
     }
 
-    fn retire(&self, entries: &[Entry], fate: Fate) {
+    fn retire(&self, entries: &[Entry], fate: &Fate) {
         let left_at = chrono::Utc::now();
         let written = entries
             .iter()
@@ -343,7 +344,7 @@ impl Inbox {
             .map(|entry| {
                 serde_json::to_string(&Retired {
                     id: entry.id,
-                    fate,
+                    fate: fate.clone(),
                     left_at,
                     report: entry.report.clone(),
                 })
@@ -379,10 +380,24 @@ impl Inbox {
     pub fn drain(&self, selection: Selection, fate: Fate) -> io::Result<Vec<Report>> {
         self.sync(|ledger| {
             let entries = ledger.take(selection);
-            self.retire(&entries, fate);
+            self.retire(&entries, &fate);
             let reports: Vec<Report> = entries.into_iter().map(|entry| entry.report).collect();
             let change = LedgerChange::from_changed(!reports.is_empty());
             (reports, change)
+        })
+    }
+
+    pub fn dismiss(&self, id: InboxId, reason: &DismissReason) -> io::Result<Dismissal> {
+        self.sync(|ledger| match dismissal(ledger.entries(), id) {
+            Dismissal::Dismissed(entry) => {
+                ledger.remove(entry.id);
+                self.retire(
+                    std::slice::from_ref(&entry),
+                    &Fate::Dismissed(reason.clone()),
+                );
+                (Dismissal::Dismissed(entry), LedgerChange::Changed)
+            }
+            refused => (refused, LedgerChange::Unchanged),
         })
     }
 
@@ -401,7 +416,7 @@ impl Inbox {
             Some(entry) => match append_line(&log, &drop_log_line(&entry, chrono::Utc::now())) {
                 Err(e) => (Err(e), LedgerChange::Unchanged),
                 Ok(()) => {
-                    self.retire(std::slice::from_ref(&entry), Fate::Dropped);
+                    self.retire(std::slice::from_ref(&entry), &Fate::Dropped);
                     ledger.remove(entry.id);
                     (Ok(Some(entry)), LedgerChange::Changed)
                 }
@@ -413,7 +428,7 @@ impl Inbox {
         let log = self.dir.with_file_name(DROP_LOG);
         self.sync(|ledger| {
             let entries = ledger.drop_worker(worker.as_str());
-            self.retire(&entries, Fate::Dropped);
+            self.retire(&entries, &Fate::Dropped);
             let now = chrono::Utc::now();
             let logged = entries
                 .iter()
