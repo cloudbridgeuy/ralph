@@ -259,7 +259,7 @@ pub enum InboxCommand {
         about = "Post a text report to a chat store's inbox as external:<SOURCE>.",
         long_about = "Reads the text of the report from FILE, or from stdin when FILE is `-`, and writes it to <STORE>/inbox. \
 The text must be UTF-8, not empty, and at most 65536 bytes; ralph never truncates. The store must be an existing chat store \
-(a folder with log.jsonl or LOCK); nothing is created. A running chat shows the report as unread; a closed chat shows it at the next start."
+(a folder with log.jsonl, LOCK or CHAT); nothing is created. A running chat shows the report as unread; a closed chat shows it at the next start."
     )]
     Post {
         #[arg(long, value_name = "DIR", help = "Existing chat store to post to")]

@@ -67,13 +67,19 @@ pub fn external_report(source: &str, at: DateTime<Utc>, bytes: &[u8]) -> Result<
     Ok(Report::external(&source, at, decode_text(bytes)?))
 }
 
-pub fn check_store(is_dir: bool, has_log: bool, has_lock: bool) -> Result<(), String> {
+pub fn check_store(
+    is_dir: bool,
+    has_log: bool,
+    has_lock: bool,
+    has_chat: bool,
+) -> Result<(), String> {
     if !is_dir {
         return Err("The store path is not an existing directory.".to_string());
     }
-    if !has_log && !has_lock {
+    if !has_log && !has_lock && !has_chat {
         return Err(
-            "The store path is not a chat store: it has no log.jsonl and no LOCK file.".to_string(),
+            "The store path is not a chat store: it has no log.jsonl, LOCK or CHAT file."
+                .to_string(),
         );
     }
     Ok(())
@@ -144,11 +150,12 @@ mod tests {
 
     #[test]
     fn store_needs_dir_and_a_marker() {
-        assert!(check_store(true, true, false).is_ok());
-        assert!(check_store(true, false, true).is_ok());
-        assert!(check_store(true, true, true).is_ok());
-        assert!(check_store(true, false, false).is_err());
-        assert!(check_store(false, true, true).is_err());
+        assert!(check_store(true, true, false, false).is_ok());
+        assert!(check_store(true, false, true, false).is_ok());
+        assert!(check_store(true, true, true, false).is_ok());
+        assert!(check_store(true, false, false, false).is_err());
+        assert!(check_store(false, true, true, true).is_err());
+        assert_eq!(check_store(true, false, false, true), Ok(()));
     }
 
     #[test]

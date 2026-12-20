@@ -57,6 +57,7 @@ pub fn post(
         store.is_dir(),
         store.join("log.jsonl").exists(),
         store.join("LOCK").exists(),
+        store.join("CHAT").is_file(),
     )?;
     let bytes = read_input(input, stdin)?;
     let report = external_report(source, at, &bytes)?;
@@ -203,6 +204,24 @@ mod tests {
             chrono::DateTime::UNIX_EPOCH,
         )
         .unwrap();
+        assert_eq!(posted(dir.path()).len(), 1);
+    }
+
+    #[test]
+    fn an_open_chat_accepts_a_post_before_its_first_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let _claim = ralph_server::chat::memory::Store::new(dir.path().to_path_buf())
+            .claim_chat()
+            .unwrap()
+            .unwrap();
+        let result = post(
+            dir.path(),
+            "ci",
+            Path::new("-"),
+            &mut &b"x"[..],
+            chrono::DateTime::UNIX_EPOCH,
+        );
+        assert_eq!(result, Ok(()));
         assert_eq!(posted(dir.path()).len(), 1);
     }
 
