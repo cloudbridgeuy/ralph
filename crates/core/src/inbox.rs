@@ -9,7 +9,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Position(NonZeroUsize);
+pub struct Position(pub(crate) NonZeroUsize);
 
 impl Position {
     fn index(self) -> usize {
@@ -48,7 +48,7 @@ pub struct Arrival {
     pub report: Report,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct InboxId(NonZeroU64);
 
