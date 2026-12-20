@@ -154,9 +154,9 @@ ralph view [--store <DIR>] <FILE>
 
 ### Description
 
-`<FILE>` is a `.md` or `.markdown` file of at most 2 MiB; a leading `~/` is the home folder. ralph removes control characters from the file text before it renders it. `--store <DIR>` adds that chat store's `config.toml` over the global file. The command reads `[chat] wrap_width`, `[chat] view_pager` and the theme settings. It starts no model and writes nothing to a store.
+`<FILE>` is a `.md` or `.markdown` file of at most 2 MiB; a leading `~/` is the home folder. ralph removes control characters from the file text before it renders it. `--store <DIR>` adds that chat store's `config.toml` over the global file. The command reads `[chat] wrap_width`, `[chat] view`, `[chat] view_pager` and the theme settings. It starts no model and writes nothing to a store.
 
-In a terminal the rendered text goes to the standard input of `[chat] view_pager`, default `less -r`. `-r` keeps images; `less -R` shows their data as text. The value is split on spaces and takes no quotes. `view_pager = "none"` prints the text and waits for `q` or Ctrl-C. `PAGER` is not read.
+In a terminal the rendered text goes to the standard input of `[chat] view_pager`, default `less -r` (or `none` when `[chat] view` is `"rex-pane"` or `"rex-float"`). `-r` keeps images; `less -R` shows their data as text. The value is split on spaces and takes no quotes. `view_pager = "none"` prints the text and waits for `q` or Ctrl-C. `PAGER` is not read.
 
 | Case | Result |
 |------|--------|

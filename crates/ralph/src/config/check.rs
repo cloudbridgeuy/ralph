@@ -45,6 +45,7 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
         .iter()
         .filter_map(|key| RetiredKey::parse(key))
         .collect();
+    let (view_target, view_warning) = resolve_view_target(chat.view.as_deref());
     let errors = unknown
         .into_iter()
         .map(|key| format!("unknown key: {key}"))
@@ -72,8 +73,8 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
         .chain(chat.empty_submit_setting().1)
         .chain(chat.editor_setting().1)
         .chain(resolve_edit_mode(chat.edit_mode.as_deref()).1)
-        .chain(resolve_view_pager(chat.view_pager.as_deref()).1)
-        .chain(resolve_view_target(chat.view.as_deref()).1)
+        .chain(resolve_view_pager(chat.view_pager.as_deref(), view_target).1)
+        .chain(view_warning)
         .chain(config.workers.shell_setting().1)
         .chain(config.agy.permissions_setting().1)
         .chain(config.opencode.permissions_setting().1)
@@ -241,6 +242,10 @@ mod tests {
         let reported = errors("[chat]\nview_pager = \" \"\n");
         assert_eq!(reported.len(), 1, "{reported:?}");
         assert!(reported[0].contains("view_pager"), "{reported:?}");
+        assert!(reported[0].contains("\"less -r\""), "{reported:?}");
+        let rex_reported = errors("[chat]\nview = \"rex-pane\"\nview_pager = \" \"\n");
+        assert_eq!(rex_reported.len(), 1, "{rex_reported:?}");
+        assert!(rex_reported[0].contains("\"none\""), "{rex_reported:?}");
     }
 
     #[test]

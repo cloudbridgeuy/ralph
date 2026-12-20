@@ -7,7 +7,9 @@ use crate::render::{cap_wrap_width, RenderContext, TerminalSurface};
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat::resolve_wrap_width;
-use ralph_core::chat_view::{quits, resolve_view_pager, show_plan, PagerCommand, Show, ViewPager};
+use ralph_core::chat_view::{
+    quits, resolve_view_pager, resolve_view_target, show_plan, PagerCommand, Show, ViewPager,
+};
 use ralph_core::program_status::Stdout;
 use ralph_server::config::{set_store_layer, AppConfig};
 use ralph_server::disk_files::resolve;
@@ -41,8 +43,9 @@ fn open(args: &ViewCommandArgs) -> Result<(String, ViewPager), String> {
     cap_wrap_width(wrap_cap);
     let theme_config = ThemeConfig::from_config_and_env();
     crate::warn::set_warning_color(theme_config.ui().warning);
-    let (pager, pager_warning) = resolve_view_pager(config.chat.view_pager.as_deref());
-    pager_warning.iter().for_each(warn);
+    let (view_target, view_warning) = resolve_view_target(config.chat.view.as_deref());
+    let (pager, pager_warning) = resolve_view_pager(config.chat.view_pager.as_deref(), view_target);
+    view_warning.into_iter().chain(pager_warning).for_each(warn);
     let surface = TerminalSurface::stdout();
     enable_images(detect(surface.has_color()));
     let viewed = view::load(&resolve(&args.file))?;

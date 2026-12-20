@@ -235,23 +235,34 @@ pub enum ViewPager {
     Command(PagerCommand),
 }
 
-fn default_pager() -> ViewPager {
-    ViewPager::Command(PagerCommand {
-        program: DEFAULT_PAGER.to_string(),
-        args: vec![DEFAULT_PAGER_ARG.to_string()],
-    })
+fn default_pager(target: ViewTarget) -> ViewPager {
+    match target {
+        ViewTarget::Inline => ViewPager::Command(PagerCommand {
+            program: DEFAULT_PAGER.to_string(),
+            args: vec![DEFAULT_PAGER_ARG.to_string()],
+        }),
+        ViewTarget::Rex(_) => ViewPager::Direct,
+    }
 }
 
-pub fn resolve_view_pager(config: Option<&str>) -> (ViewPager, Option<String>) {
+fn default_pager_label(target: ViewTarget) -> String {
+    match target {
+        ViewTarget::Inline => format!("{DEFAULT_PAGER} {DEFAULT_PAGER_ARG}"),
+        ViewTarget::Rex(_) => NO_PAGER.to_string(),
+    }
+}
+
+pub fn resolve_view_pager(config: Option<&str>, target: ViewTarget) -> (ViewPager, Option<String>) {
     let Some(configured) = config else {
-        return (default_pager(), None);
+        return (default_pager(target), None);
     };
     let mut words = configured.split_whitespace().map(str::to_string);
     match words.next() {
         None => (
-            default_pager(),
+            default_pager(target),
             Some(format!(
-                "[chat] view_pager is empty; using \"{DEFAULT_PAGER} {DEFAULT_PAGER_ARG}\""
+                "[chat] view_pager is empty; using \"{}\"",
+                default_pager_label(target)
             )),
         ),
         Some(_) if configured.trim() == NO_PAGER => (ViewPager::Direct, None),

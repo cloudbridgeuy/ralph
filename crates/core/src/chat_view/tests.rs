@@ -148,32 +148,72 @@ fn pager(program: &str, args: &[&str]) -> ViewPager {
 }
 
 #[test]
-fn view_pager_defaults_to_less_raw() {
-    assert_eq!(resolve_view_pager(None), (pager("less", &["-r"]), None));
+fn view_pager_defaults_to_less_raw_for_inline() {
+    assert_eq!(
+        resolve_view_pager(None, ViewTarget::Inline),
+        (pager("less", &["-r"]), None)
+    );
+}
+
+#[test]
+fn view_pager_defaults_to_direct_for_rex_views() {
+    for placement in [RexPlacement::Pane, RexPlacement::Float] {
+        assert_eq!(
+            resolve_view_pager(None, ViewTarget::Rex(placement)),
+            (ViewPager::Direct, None),
+            "{placement:?}"
+        );
+    }
 }
 
 #[test]
 fn view_pager_none_prints_direct() {
-    assert_eq!(
-        resolve_view_pager(Some(" none ")),
-        (ViewPager::Direct, None)
-    );
+    for target in [
+        ViewTarget::Inline,
+        ViewTarget::Rex(RexPlacement::Pane),
+        ViewTarget::Rex(RexPlacement::Float),
+    ] {
+        assert_eq!(
+            resolve_view_pager(Some(" none "), target),
+            (ViewPager::Direct, None),
+            "{target:?}"
+        );
+    }
 }
 
 #[test]
-fn view_pager_splits_the_program_from_its_arguments() {
-    assert_eq!(
-        resolve_view_pager(Some(" bat  --paging=always -p ")),
-        (pager("bat", &["--paging=always", "-p"]), None)
-    );
+fn explicit_view_pager_always_wins_and_splits_arguments() {
+    for target in [
+        ViewTarget::Inline,
+        ViewTarget::Rex(RexPlacement::Pane),
+        ViewTarget::Rex(RexPlacement::Float),
+    ] {
+        assert_eq!(
+            resolve_view_pager(Some(" bat  --paging=always -p "), target),
+            (pager("bat", &["--paging=always", "-p"]), None),
+            "{target:?}"
+        );
+        assert_eq!(
+            resolve_view_pager(Some("less -r"), target),
+            (pager("less", &["-r"]), None),
+            "{target:?}"
+        );
+    }
 }
 
 #[test]
 fn an_empty_view_pager_warns_and_uses_the_default() {
     for empty in ["", "  "] {
-        let (resolved, warning) = resolve_view_pager(Some(empty));
+        let (resolved, warning) = resolve_view_pager(Some(empty), ViewTarget::Inline);
         assert_eq!(resolved, pager("less", &["-r"]), "{empty:?}");
-        assert!(warning.is_some_and(|w| w.contains("view_pager")));
+        assert!(warning.is_some_and(|w| w.contains("view_pager") && w.contains("\"less -r\"")));
+    }
+    for placement in [RexPlacement::Pane, RexPlacement::Float] {
+        for empty in ["", "  "] {
+            let (resolved, warning) = resolve_view_pager(Some(empty), ViewTarget::Rex(placement));
+            assert_eq!(resolved, ViewPager::Direct, "{placement:?} {empty:?}");
+            assert!(warning.is_some_and(|w| w.contains("view_pager") && w.contains("\"none\"")));
+        }
     }
 }
 
