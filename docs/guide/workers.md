@@ -49,7 +49,7 @@ are whole numbers from 1. A position that is not in the queue prints
 | `/inbox`, or Enter on an empty prompt with reports unread | yes | With nothing unread, `/inbox` prints `No unread reports.` and Enter does nothing |
 | `/inbox next`, `/inbox N` | yes, when the report exists | The same, for one report |
 | `/inbox list` | no | One row per report: `#<position>  <worker>  <status>  <age>`; age is `12s`, `5m`, `3h` or `2d`; `No reports.` when empty |
-| `/inbox list --all` | no | Every unread report and the last 50 that left the queue, newest first: `id N  #<position> or -  <worker>  <status>  <unread, sent, send-it or dropped>  <age>`; `No reports.` when empty |
+| `/inbox list --all` | no | Every unread report and the last 50 that left the queue, newest first: `id N  #<position> or -  <worker>  <status>  <unread, sent, send-it, dropped or dismissed>  <age>  <dismiss reason>`; `No reports.` when empty |
 | `/inbox peek N` | no | The report in full; it stays in the queue |
 | `/inbox peek --all <id>` | no | The report with that id in full; `No report id <id> in the last 50. /inbox list --all shows them.` when it is not there |
 | `/inbox drop N` | no | `Dropped report N.`; the report is kept in `inbox-drops.jsonl` in the store |

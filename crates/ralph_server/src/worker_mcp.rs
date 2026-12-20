@@ -335,7 +335,7 @@ impl Inbox {
         self.dir.with_file_name(HISTORY_LOG)
     }
 
-    fn retire(&self, entries: &[Entry], fate: Fate) {
+    fn retire(&self, entries: &[Entry], fate: &Fate) {
         let left_at = chrono::Utc::now();
         let written = entries
             .iter()
@@ -343,7 +343,7 @@ impl Inbox {
             .map(|entry| {
                 serde_json::to_string(&Retired {
                     id: entry.id,
-                    fate,
+                    fate: fate.clone(),
                     left_at,
                     report: entry.report.clone(),
                 })
@@ -379,7 +379,7 @@ impl Inbox {
     pub fn drain(&self, selection: Selection, fate: Fate) -> io::Result<Vec<Report>> {
         self.sync(|ledger| {
             let entries = ledger.take(selection);
-            self.retire(&entries, fate);
+            self.retire(&entries, &fate);
             let reports: Vec<Report> = entries.into_iter().map(|entry| entry.report).collect();
             let change = LedgerChange::from_changed(!reports.is_empty());
             (reports, change)
@@ -401,7 +401,7 @@ impl Inbox {
             Some(entry) => match append_line(&log, &drop_log_line(&entry, chrono::Utc::now())) {
                 Err(e) => (Err(e), LedgerChange::Unchanged),
                 Ok(()) => {
-                    self.retire(std::slice::from_ref(&entry), Fate::Dropped);
+                    self.retire(std::slice::from_ref(&entry), &Fate::Dropped);
                     ledger.remove(entry.id);
                     (Ok(Some(entry)), LedgerChange::Changed)
                 }
@@ -413,7 +413,7 @@ impl Inbox {
         let log = self.dir.with_file_name(DROP_LOG);
         self.sync(|ledger| {
             let entries = ledger.drop_worker(worker.as_str());
-            self.retire(&entries, Fate::Dropped);
+            self.retire(&entries, &Fate::Dropped);
             let now = chrono::Utc::now();
             let logged = entries
                 .iter()

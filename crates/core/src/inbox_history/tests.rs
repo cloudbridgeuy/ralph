@@ -32,12 +32,16 @@ fn left(n: u64, fate: Fate, worker: &str, secs: i64) -> Retired {
     }
 }
 
-fn unread(position: usize) -> State {
+fn unread(position: usize) -> State<'static> {
     State::Unread(Position(NonZeroUsize::new(position).unwrap()))
 }
 
-fn shown(rows: &[Row]) -> Vec<(InboxId, State)> {
+fn shown<'a>(rows: &[Row<'a>]) -> Vec<(InboxId, State<'a>)> {
     rows.iter().map(|row| (row.id, row.state)).collect()
+}
+
+fn reason(text: &str) -> DismissReason {
+    text.parse().unwrap()
 }
 
 #[test]
@@ -51,11 +55,11 @@ fn recent_lists_unread_and_left_reports_newest_first() {
     assert_eq!(
         shown(&recent(&queue, &history)),
         [
-            (id(5), State::Left(Fate::SendIt)),
+            (id(5), State::Left(&Fate::SendIt)),
             (id(4), unread(2)),
-            (id(3), State::Left(Fate::Dropped)),
+            (id(3), State::Left(&Fate::Dropped)),
             (id(2), unread(1)),
-            (id(1), State::Left(Fate::Sent)),
+            (id(1), State::Left(&Fate::Sent)),
         ]
     );
 }
@@ -70,7 +74,7 @@ fn a_queued_id_is_unread_even_when_history_has_it() {
     ];
     assert_eq!(
         shown(&recent(&queue, &history)),
-        [(id(2), State::Left(Fate::Dropped)), (id(1), unread(1))]
+        [(id(2), State::Left(&Fate::Dropped)), (id(1), unread(1))]
     );
 }
 
@@ -106,4 +110,76 @@ fn a_bad_history_line_is_skipped_and_named() {
     assert_eq!(rows.len(), 2);
     let lines: Vec<Option<usize>> = skipped.iter().map(|s| s.index).collect();
     assert_eq!(lines, [Some(1)]);
+}
+
+#[test]
+fn a_dismissed_row_shows_dismissed_and_its_reason() {
+    let queue = [queued(17, "GUZ-1", 940)];
+    let history = [
+        left(5, Fate::SendIt, "ci", 0),
+        left(6, Fate::Dismissed(reason("duplicate of 5")), "ci", 10),
+    ];
+    let now = DateTime::from_timestamp(1000, 0).unwrap();
+    assert_eq!(
+        table(&recent(&queue, &history), now),
+        "id 17  #1  GUZ-1  done  unread     1m\nid 6   -   ci     done  dismissed  16m  duplicate of 5\nid 5   -   ci     done  send-it    16m"
+    );
+}
+
+#[test]
+fn a_dismissed_fate_round_trips_with_its_reason() {
+    let gone = left(
+        6,
+        Fate::Dismissed(reason("stale: superseded by 7")),
+        "a",
+        10,
+    );
+    let line = serde_json::to_string(&gone).unwrap();
+    assert!(
+        line.contains(r#""fate":{"dismissed":"stale: superseded by 7"}"#),
+        "{line}"
+    );
+    let (rows, skipped) = decode(line.as_bytes());
+    assert!(skipped.is_empty());
+    assert_eq!(rows, [gone]);
+}
+
+#[test]
+fn an_existing_history_line_still_decodes() {
+    let line = r#"{"id":3,"fate":"dropped","left_at":"2026-12-01T10:00:00Z","report":{"worker":"GUZ-1","at":"2026-12-01T09:59:00Z","status":"done","text":"all green"}}"#;
+    let (rows, skipped) = decode(line.as_bytes());
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.id, &row.fate))
+            .collect::<Vec<_>>(),
+        [(id(3), &Fate::Dropped)]
+    );
+}
+
+#[test]
+fn a_dismiss_reason_is_trimmed_one_line_and_short() {
+    assert_eq!(
+        reason("  duplicate of 354 ").to_string(),
+        "duplicate of 354"
+    );
+    assert_eq!(
+        "x".repeat(200)
+            .parse::<DismissReason>()
+            .map(|r| r.to_string().len()),
+        Ok(200)
+    );
+    for (raw, bad) in [
+        ("", BadReason::Blank),
+        ("   ", BadReason::Blank),
+        ("stale\nsuperseded", BadReason::MultiLine),
+        ("stale\rnow", BadReason::MultiLine),
+    ] {
+        assert_eq!(raw.parse::<DismissReason>(), Err(bad), "{raw:?}");
+    }
+    assert_eq!(
+        "x".repeat(201).parse::<DismissReason>(),
+        Err(BadReason::TooLong)
+    );
+    assert!(serde_json::from_str::<Fate>(r#"{"dismissed":" "}"#).is_err());
 }
