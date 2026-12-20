@@ -18,6 +18,7 @@ use ralph_core::chat_pair::{
     arrival_notice, left_line, only_prompt, Arrival, ArrivalNotice, Came, Followed, PairId,
     PairRole, PairSeat, Place, ThreadFacts,
 };
+use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chunk::parse_chunks;
 use ralph_core::code_frame::Columns;
 use ralph_core::inbox_alert::AlertConfig;
@@ -31,6 +32,7 @@ use ralph_server::config::AppConfig;
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::warn_if_err;
 use std::error::Error;
+use std::sync::mpsc::sync_channel;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -247,6 +249,8 @@ pub(in crate::chat) fn run(
     let mut mark = None;
     let mut playing = false;
     let left = left_line(&id);
+    let (above, redrawn) = sync_channel(16);
+    let mut redraw = None;
     let mut last_ping = Instant::now();
     loop {
         let read = remote.read_frame_with_tick(None, stop, || {
@@ -256,6 +260,9 @@ pub(in crate::chat) fn run(
                 let _ = send_ping(&mut wire);
             }
             drop(wire);
+            while let Ok(text) = redrawn.try_recv() {
+                remote.printer.text(&text);
+            }
             match poll_input(0) {
                 Input::Ready if detaches(&read_input()) => detach.cancel(),
                 Input::Closed => detach.cancel(),
@@ -308,18 +315,34 @@ pub(in crate::chat) fn run(
                 if let Some(line) = arrival_line(&arrival, width, ui.as_ref()) {
                     remote.printer.line(&line);
                 }
+                if redraw.is_none() || !matches!(&came, Came::From(from) if *from == place) {
+                    remote.shown.resize.begin();
+                    drop(redraw.take());
+                    let thread = match &place {
+                        Place::Main => None,
+                        Place::Thread(label) => ThreadRef::parse(label.as_str()).ok(),
+                    };
+                    redraw = Some(remote.shown.redraw(
+                        target.clone(),
+                        thread,
+                        color,
+                        above.clone(),
+                    ));
+                }
                 came = Came::From(place);
                 playing = false;
             }
             Shown::Sent(text) => {
                 playing = true;
                 remote.shown.resize.begin();
+                remote.shown.busy();
                 remote.printer.text(&sent_line(&mut sent, &text));
             }
             Shown::Render(event) => remote.sink.emit(remote_event(event, remote.stdout_is_tty)),
             Shown::TurnEnd => {
                 playing = false;
                 remote.sink.emit(TurnEvent::Idle);
+                remote.shown.idle();
             }
             Shown::Notice(push) => show(&remote.alert, push),
             Shown::Report(report) => inbox::show(&remote, &report),

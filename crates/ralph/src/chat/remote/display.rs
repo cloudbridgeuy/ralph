@@ -250,14 +250,22 @@ pub(super) fn open(
 
 impl Shown {
     pub(super) fn at_prompt<T>(&self, read: impl FnOnce() -> T) -> T {
+        self.idle();
+        let out = read();
+        self.term.replied.store(false, Ordering::SeqCst);
+        self.busy();
+        out
+    }
+
+    pub(super) fn idle(&self) {
         self.at_prompt.store(true, Ordering::SeqCst);
         if self.resize.take_pending() {
             self.resized.store(true, Ordering::SeqCst);
         }
-        let out = read();
-        self.term.replied.store(false, Ordering::SeqCst);
+    }
+
+    pub(super) fn busy(&self) {
         self.at_prompt.store(false, Ordering::SeqCst);
-        out
     }
 
     pub(super) fn redraw(
