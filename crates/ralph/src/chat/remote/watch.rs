@@ -5,6 +5,7 @@ use super::{
     inbox, lock, on_frame, remote_event, show, Dialed, Flow, Loss, Reattach, Refused,
     RemoteSession, Step,
 };
+use crate::chat::pane::Inbound;
 use crate::signal;
 use crate::turn_sink::ReplyWidth;
 use ralph_core::cancel::CancelToken;
@@ -171,7 +172,11 @@ impl RemoteSession {
     fn follow(&self, mode: WatchMode, person: &mut Person) -> Result<Watched, Box<dyn Error>> {
         let own = mode != WatchMode::Observe;
         let mut found = !own;
-        let watched = match self.play(mode, person, &mut found) {
+        let played = self.play(mode, person, &mut found);
+        if let Some(panel) = &self.typing.link {
+            let _ = panel.to.send(Inbound::Watching(false));
+        }
+        let watched = match played {
             Err(error) if error.is::<Loss>() => Watched::Dropped,
             played => played?,
         };
@@ -221,6 +226,9 @@ impl RemoteSession {
             };
             match msg {
                 ServerMsg::Watching { sent, .. } => {
+                    if let Some(panel) = &self.typing.link {
+                        let _ = panel.to.send(Inbound::Watching(true));
+                    }
                     if own {
                         *found = true;
                         (person.say)("reconnected");

@@ -24,6 +24,7 @@ pub(in crate::chat) enum Inbound {
     Ask { kind: QuestionKind, hinted: bool },
     Turn { cancel: CancelToken, queue: Queue },
     TurnEnded(SyncSender<Queue>),
+    Watching(bool),
 }
 
 pub(in crate::chat) enum Outbound {
