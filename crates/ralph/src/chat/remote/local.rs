@@ -442,7 +442,7 @@ fn run_view(
                 }
             }
             let diagrams = client_diagrams_dir();
-            paint(remote, Role::Agent, Some(diagrams.as_path()), |display| {
+            paint(remote, Role::Reply, Some(diagrams.as_path()), |display| {
                 remote.show(&view::render(display, &text));
             });
         }
@@ -473,5 +473,99 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
             Ok(Flow::Continue)
         }
         _ => Ok(Flow::Continue),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::handle;
+    use super::super::printer::Printer;
+    use super::super::tests::pair_session;
+    use super::*;
+    use ralph_core::serve_remote::{BlobChunk, RemotePath};
+    use ralph_server::chat::serve_proto::encode_frame;
+    use ralph_server::config::theme::RoleTheme;
+    use ralph_server::config::AgentTheme;
+    use std::collections::BTreeMap;
+    use std::fmt;
+    use std::io::Write;
+    use std::net::Shutdown;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    struct Recorder(Arc<Mutex<String>>);
+
+    impl Printer for Recorder {
+        fn line(&self, text: &dyn fmt::Display) {
+            if let Ok(mut out) = self.0.lock() {
+                out.push_str(&text.to_string());
+                out.push('\n');
+            }
+        }
+
+        fn text(&self, text: &dyn fmt::Display) {
+            if let Ok(mut out) = self.0.lock() {
+                out.push_str(&text.to_string());
+            }
+        }
+    }
+
+    #[test]
+    fn remote_view_uses_assistant_theme_for_link_and_bold() {
+        let (mut session, mut server) = pair_session(Duration::from_secs(2));
+        session.stdout_is_tty = true;
+        session.config.theme.agent = Some(AgentTheme::Role(RoleTheme {
+            code: None,
+            colors: BTreeMap::from([
+                ("link".to_string(), "#123456".to_string()),
+                ("bold".to_string(), "#654321".to_string()),
+            ]),
+        }));
+        let captured = Arc::new(Mutex::new(String::new()));
+        session.printer = Arc::new(Recorder(Arc::clone(&captured)));
+
+        let markdown = "[label](https://example.com)\n\n**bold**\n";
+        server
+            .write_all(
+                encode_frame(1, &ServerMsg::BlobChunk(BlobChunk::Utf8(markdown.into()))).as_bytes(),
+            )
+            .unwrap();
+        server
+            .write_all(
+                encode_frame(
+                    1,
+                    &ServerMsg::ViewDone {
+                        shown: RemotePath::parse("/remote/README.md").unwrap(),
+                        base_dir: RemotePath::parse("/remote").unwrap(),
+                    },
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        server.shutdown(Shutdown::Write).unwrap();
+
+        let flow = handle(&session, "/view --inline README.md");
+        assert!(flow.is_ok(), "view failed: {flow:?}");
+
+        let output = captured.lock().unwrap().clone();
+        let diagrams = client_diagrams_dir();
+        let mut expected_reply = String::new();
+        paint(&session, Role::Reply, Some(diagrams.as_path()), |display| {
+            expected_reply = view::render(display, markdown);
+        });
+        let mut expected_agent = String::new();
+        paint(&session, Role::Agent, Some(diagrams.as_path()), |display| {
+            expected_agent = view::render(display, markdown);
+        });
+
+        assert_ne!(
+            expected_reply, expected_agent,
+            "test setup must distinguish assistant and agent palettes"
+        );
+        assert!(
+            !output.contains("38;2;18;52;86m") && !output.contains("38;2;101;67;33m"),
+            "remote /view used agent palette colours: {output:?}"
+        );
+        assert_eq!(output, expected_reply);
     }
 }
