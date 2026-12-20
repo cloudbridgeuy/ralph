@@ -39,7 +39,7 @@ Commands:
   mute      Mute chat alerts from outside a chat.
   worker    Check a worker agent against ralph's local spec.
   upgrade   Install the latest ralph release from GitHub.
-  usage     Report what ralph spent: daily, by kind, store, harness, model, ticket or run, and cache hits.
+  usage     Report what ralph spent: daily, by kind, store, harness, model, ticket, run or thread, and cache hits.
   view      Show a markdown file with chat rendering, in a pager.
   serve     Keep one chat store open for `ralph chat --connect`, on a Unix socket or a tailnet URL.
   help      Print this message or the help of the given subcommand(s)
@@ -314,7 +314,7 @@ Parse failures and invalid `[workers]` or `[wire.prices]` values also fail the c
 
 ```bash
 ralph usage [daily] [FILTERS] [--text | --png PATH]
-ralph usage by <kind|store|harness|model|ticket|run> [FILTERS] [--text | --png PATH]
+ralph usage by <kind|store|harness|model|ticket|run|thread> [FILTERS] [--text | --png PATH]
 ralph usage cache [FILTERS] [--text]
 ralph usage compare [--ledger FILE] [--against FILE] [FILTERS] [--text]
 ```
@@ -324,7 +324,7 @@ Prints cost reports from the usage ledger (`<config dir>/usage.jsonl`, or the fi
 | Option | Meaning |
 |--------|---------|
 | `daily` (default) | One row per local day (date and weekday), a trend line and a total |
-| `by <DIM>` | Group by kind, store, harness, model, ticket or run |
+| `by <DIM>` | Group by kind, store, harness, model, ticket, run or thread. `thread` takes the thread id from a `<store>/threads/<id>` store path, so old rows count too; other stores show as `main` |
 | `cache` | Cache hit rate per model; has no chart |
 | `compare` | Compare chat turns and process phases. Has no chart |
 | `--against FILE` | Compare a second ledger, resolved from the current directory |

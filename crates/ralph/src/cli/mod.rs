@@ -130,7 +130,7 @@ from source) unless --force. Running chats and workers keep the old build until 
     Upgrade(UpgradeArgs),
 
     #[command(
-        about = "Report what ralph spent: daily, by kind, store, harness, model, ticket or run, and cache hits.",
+        about = "Report what ralph spent: daily, by kind, store, harness, model, ticket, run or thread, and cache hits.",
         long_about = "Reads the global usage ledger (read-only) and prints a text report. Bare `ralph usage` is the daily view."
     )]
     Usage(UsageArgs),

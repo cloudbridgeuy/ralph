@@ -12,11 +12,13 @@ use super::window::instant;
 use super::{builtin_prices, computed_usd, Source, Tokens, Usd, UNKNOWN};
 use crate::chat_backend::MemoryHarness;
 use crate::chat_process::{normalize_costs, UsageLine};
+use crate::chat_thread_id::ThreadId;
 use crate::wire::price::{strip_openai_prefix, PriceTable};
 use crate::wire::view::Pricing;
 use crate::worker::{resolve_ticket, HarnessId, TicketKeys};
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Utc};
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 pub const MODEL_MISSING: &str = "(model missing)";
 pub const EST: &str = "est.";
@@ -84,6 +86,7 @@ pub enum Dim {
     Model,
     Ticket,
     Run,
+    Thread,
 }
 
 #[derive(Debug, Clone)]
@@ -352,6 +355,22 @@ pub(super) fn admits(entry: &Entry, filter: &Filter, windows: &[WorkerWindow]) -
         )
 }
 
+pub fn thread_of_store(store: &str) -> Option<ThreadId> {
+    let path = Path::new(store);
+    let parent = path.parent()?;
+    (parent.file_name()? == "threads")
+        .then(|| ThreadId::parse(path.file_name()?.to_str()?).ok())
+        .flatten()
+}
+
+fn thread_key(store: Option<&str>) -> SortKey {
+    named(
+        store
+            .map(|store| thread_of_store(store).map_or_else(|| "main".to_string(), String::from))
+            .as_deref(),
+    )
+}
+
 fn named(value: Option<&str>) -> SortKey {
     value.map_or_else(|| (1, UNKNOWN.to_string()), |value| (0, value.to_string()))
 }
@@ -387,6 +406,7 @@ fn key_of(dim: Dim, entry: &Entry, windows: &[WorkerWindow]) -> SortKey {
         ),
         Dim::Ticket => named(ticket_of(entry, windows)),
         Dim::Run => named(entry.line.run.as_deref()),
+        Dim::Thread => thread_key(entry.line.store.as_deref()),
     }
 }
 
@@ -426,7 +446,7 @@ fn unmetered_keys(
             Dim::Harness => Some(source_key(&Source::Worker(window.harness.clone()))),
             Dim::Kind => Some(role_key(Role::Worker)),
             Dim::Ticket => Some(named(window.ticket.as_deref())),
-            Dim::Store | Dim::Model | Dim::Run => None,
+            Dim::Store | Dim::Model | Dim::Run | Dim::Thread => None,
         })
         .collect()
 }
