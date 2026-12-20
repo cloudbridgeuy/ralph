@@ -147,6 +147,9 @@ pub(super) fn recover(store: &Path, id: &str) -> std::io::Result<()> {
     for duplicate in receipts {
         fs::remove_file(duplicate)?;
     }
+    if files.close.try_exists()? {
+        return fs::remove_file(report);
+    }
     let tasks = scheduled_tasks(store);
     if WorkerId::parse(id).is_ok_and(|worker| has_open_run(&tasks, &worker)) {
         return fs::remove_file(report);
