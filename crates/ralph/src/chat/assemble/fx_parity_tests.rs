@@ -107,6 +107,15 @@ struct ServeProc {
     socket: String,
 }
 
+fn listener_address(text: &str) -> Option<&str> {
+    text.split_inclusive('\n').find_map(|line| {
+        let address = line
+            .strip_suffix('\n')?
+            .strip_prefix("ralph serve: listening on ")?;
+        (!address.is_empty()).then_some(address)
+    })
+}
+
 impl ServeProc {
     fn spawn(root: &Path, test: &str, mode: &str) -> Self {
         let err = root.join(format!("serve-{mode}.stderr"));
@@ -120,7 +129,7 @@ impl ServeProc {
             let text = std::fs::read_to_string(&err).unwrap_or_default();
             assert!(Instant::now() < deadline, "serve timeout: {text}");
             assert!(child.try_wait().unwrap().is_none(), "serve exited: {text}");
-            if let Some(addr) = text.lines().find_map(|l| l.split("listening on ").nth(1)) {
+            if let Some(addr) = listener_address(&text) {
                 break addr.to_string();
             }
             std::thread::sleep(Duration::from_millis(25));
@@ -613,4 +622,19 @@ fn serve_switch_create_model_checks_chat_harness() {
         }
         serve.shutdown(&mut s, id);
     }
+}
+
+#[test]
+fn listener_address_requires_complete_line() {
+    assert_eq!(listener_address("ralph serve: listening on "), None);
+    assert_eq!(
+        listener_address("ralph serve: listening on /tmp/socket"),
+        None
+    );
+    assert_eq!(listener_address("ralph serve: listening on \n"), None);
+    assert_eq!(
+        listener_address("warning\nralph serve: listening on /tmp/socket\n"),
+        Some("/tmp/socket")
+    );
+    assert_eq!(listener_address("other listening on /tmp/socket\n"), None);
 }

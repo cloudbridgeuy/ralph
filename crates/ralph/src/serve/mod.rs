@@ -24,6 +24,8 @@ mod send_it;
 mod sink;
 mod turn_end;
 
+use std::io::Write;
+
 use crate::chat::thread::open::model_args;
 use crate::chat::thread::{claim_closed, config_root, label_in, thread_dir};
 use crate::chat::STORE_ENV;
@@ -156,7 +158,8 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let chat = config.chat;
     let resumer = Resumer::from_env(ResumeSetting::from_bool(chat.program_resume));
     resumer.publish(&ResumeTarget::Serve { store: store_dir });
-    eprintln!("ralph serve: listening on {}", path.display());
+    std::io::stderr()
+        .write_all(format!("ralph serve: listening on {}\n", path.display()).as_bytes())?;
     let mut draining_since = None;
     let mut polled = Instant::now();
     let mut heartbeat_at = Instant::now();
