@@ -108,7 +108,15 @@ impl Command {
                     "send only report N, its position in /inbox list: oldest first, from 1; next is 1; later positions move up after a send or a drop",
                 ),
                 ("/inbox list", "list the unread reports with their positions; starts no turn"),
+                (
+                    "/inbox list --all",
+                    "list every unread report and the last 50 that left the queue, newest first, with id and state; starts no turn",
+                ),
                 ("/inbox peek N", "print report N; removes nothing"),
+                (
+                    "/inbox peek --all <id>",
+                    "print the report with that id from /inbox list --all; removes nothing",
+                ),
                 ("/inbox drop N", "remove report N without sending it"),
             ],
             Command::Watch => &[

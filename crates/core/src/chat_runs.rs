@@ -31,7 +31,7 @@ pub fn malformed(route: &Route) -> Option<&'static str> {
 
 pub fn runs(route: &Route) -> Runs {
     match route {
-        Route::ListInbox
+        Route::ListInbox(_)
         | Route::PeekInbox(_)
         | Route::DropInbox(_)
         | Route::InboxUsage
@@ -97,7 +97,7 @@ pub enum Lands {
 
 pub fn lands(route: &Route) -> Lands {
     match route {
-        Route::ListInbox
+        Route::ListInbox(_)
         | Route::PeekInbox(_)
         | Route::InboxUsage
         | Route::History(_)

@@ -471,3 +471,16 @@ fn connect_rex_tty_with_no_color_keeps_osc8_without_sgr() {
     assert!(raw.contains("```rust"), "{raw:?}");
     assert!(!raw.contains("\x1b[38;"), "{raw:?}");
 }
+
+#[test]
+fn list_all_over_connect_answers_with_a_screen() {
+    let fixture = Fixture::start();
+    fixture.report(&fixture.store(), "w1", "SENT-ZK9Q");
+    fixture.frames(&[inbox("/inbox")]);
+    let listed = fixture.frame(typed(None, "/inbox list --all"));
+    let text = listed["text"].as_str().unwrap_or_default();
+    assert!(text.contains("w1") && text.contains("sent"), "{listed}");
+    let peeked = fixture.frame(typed(None, "/inbox peek --all 1"));
+    let text = peeked["text"].as_str().unwrap_or_default();
+    assert!(text.contains("SENT-ZK9Q"), "{peeked}");
+}
