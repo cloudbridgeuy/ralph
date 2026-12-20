@@ -86,6 +86,7 @@ pub mod licenses;
 pub mod mcp;
 pub mod mermaid_file;
 pub mod mermaid_fit;
+pub mod pane_style;
 pub mod program_resume;
 pub mod program_status;
 pub mod retry;

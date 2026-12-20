@@ -21,6 +21,7 @@ use ralph_core::chat_pair::{
 use ralph_core::chunk::parse_chunks;
 use ralph_core::code_frame::Columns;
 use ralph_core::inbox_alert::AlertConfig;
+use ralph_core::pane_style::{Part, Tone};
 use ralph_core::sanitize::strip_controls;
 use ralph_core::serve_access::ConnectTarget;
 use ralph_core::turn_event::TurnEvent;
@@ -86,10 +87,19 @@ fn painted(notice: &ArrivalNotice, ui: Option<&UiColors>) -> String {
     let Some(ui) = ui else {
         return notice.plain();
     };
-    let ink = |color, bold: &'static str| {
-        move |text: &str| format!("{bold}{}{text}{RESET}", fg(Some(color)))
+    let ink = |part: &Part| {
+        let text = &part.text;
+        match part.tone {
+            Tone::Plain => text.clone(),
+            Tone::Dim => format!("{}{text}{RESET}", fg(Some(ui.rule))),
+            Tone::Title => format!("{BOLD}{}{text}{RESET}", fg(Some(ui.ask_header))),
+        }
     };
-    notice.styled(ink(ui.ask_header, BOLD), ink(ui.rule, ""))
+    let header: String = notice.header.0.iter().map(ink).collect();
+    match &notice.facts {
+        Some(facts) => format!("{header}\n{facts}"),
+        None => header,
+    }
 }
 
 fn marked(mark: Option<FollowMark>, msg: &ServerMsg) -> Option<FollowMark> {
