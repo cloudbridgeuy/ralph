@@ -2,14 +2,13 @@ use crate::status_theme::StatusColors;
 use ralph_core::chat_draft::Draft;
 use ralph_core::chat_pane::{split_rows, wrap_rows, LogEntry, Pane, Wanted, MAX_TOASTS};
 use ralph_core::status_segments::Span;
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout};
 use ratatui::prelude::FromCrossterm;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span as Cell};
-use ratatui::widgets::{Paragraph, Widget};
+use ratatui::widgets::Paragraph;
 use ratatui::Frame;
-use ratatui_textarea::{CursorMove, TextArea, WrapMode};
+use ratatui_textarea::{TextArea, WrapMode};
 
 fn status_line<'a>(spans: &'a [Span], colors: &StatusColors) -> Line<'a> {
     spans
@@ -27,15 +26,6 @@ fn status_line<'a>(spans: &'a [Span], colors: &StatusColors) -> Line<'a> {
             Cell::styled(span.text.as_str(), style)
         })
         .collect()
-}
-
-fn draft_rows(input: &TextArea, columns: u16) -> usize {
-    let mut probe = input.clone();
-    probe.move_cursor(CursorMove::Bottom);
-    probe.move_cursor(CursorMove::End);
-    let mut scratch = Buffer::empty(Rect::new(0, 0, columns.max(1), 1));
-    probe.render(scratch.area, &mut scratch);
-    usize::from(probe.scroll_offset().0) + 1
 }
 
 fn log_lines(pane: &Pane, columns: u16) -> Vec<Line<'static>> {
@@ -71,22 +61,20 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
     let rows = split_rows(
         area.height,
         Wanted {
-            draft: draft_rows(input, area.width),
+            draft: 1,
             toasts: shown.len(),
             log: log.len(),
         },
     );
     let hidden = log.len() - usize::from(rows.log);
-    let [status_area, input_area, middle, toast_area, _] = Layout::vertical([
+    let [status_area, draft_area, middle, toast_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(rows.input),
+        Constraint::Min(0),
         Constraint::Length(rows.log),
         Constraint::Length(rows.toasts),
-        Constraint::Min(0),
+        Constraint::Length(1),
     ])
     .areas(area);
-    let [draft_area, footer_area] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(input_area);
     let toast_lines: Vec<Line> = shown
         .iter()
         .skip(shown.len() - usize::from(rows.toasts))
@@ -257,16 +245,50 @@ mod tests {
     }
 
     #[test]
-    fn the_key_hint_footer_sits_dim_under_the_draft() {
+    fn the_key_hint_footer_sits_dim_on_the_last_row() {
         let hints = "Enter send · Ctrl+J newline · Ctrl+G editor · Ctrl+D quit";
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let rows = shown_with(&mut terminal, &pane(80, 24), &input("typed"), hints);
-        let at = rows.iter().position(|row| row.contains("typed")).unwrap();
-        let below = rows.get(at + 1);
-        assert!(below.is_some_and(|row| row.starts_with(hints)), "{rows:#?}");
+        assert!(rows[1].starts_with("typed"), "{rows:#?}");
+        assert!(rows[23].starts_with(hints), "{rows:#?}");
+        assert!(
+            rows[2..23].iter().all(|row| row.trim().is_empty()),
+            "{rows:#?}"
+        );
         assert!(rows.iter().all(|row| !row.starts_with('─')), "{rows:#?}");
-        let cell = &terminal.backend().buffer()[(0, u16::try_from(at + 1).unwrap_or(0))];
+        let cell = &terminal.backend().buffer()[(0, 23)];
         assert!(cell.modifier.contains(Modifier::DIM));
+    }
+
+    fn fifteen_lines() -> TextArea<'static> {
+        let text: Vec<String> = (1..=15).map(|n| format!("draft-line-{n:02}")).collect();
+        let mut draft = input(&text.join("\n"));
+        draft.move_cursor(CursorMove::Bottom);
+        draft.move_cursor(CursorMove::End);
+        draft
+    }
+
+    #[test]
+    fn a_fifteen_line_draft_fills_the_rows_between_the_status_line_and_the_footer() {
+        for (columns, height) in [(44u16, 30u16), (80, 24), (80, 10)] {
+            let mut terminal = Terminal::new(TestBackend::new(columns, height)).unwrap();
+            let rows = shown(&mut terminal, &pane(columns, height), &fifteen_lines());
+            let last = usize::from(height) - 1;
+            assert!(rows[0].starts_with("STATUS"), "{rows:#?}");
+            assert!(rows[last].starts_with("FOOTER"), "{rows:#?}");
+            let first = 15usize.saturating_sub(last - 1) + 1;
+            let wanted: Vec<String> = (first..=15).map(|n| format!("draft-line-{n:02}")).collect();
+            let drawn: Vec<String> = rows[1..last]
+                .iter()
+                .map(|row| row.trim_end().to_string())
+                .filter(|row| !row.is_empty())
+                .collect();
+            assert_eq!(drawn, wanted, "{rows:#?}");
+            let end = rows.iter().position(|row| row.starts_with("draft-line-15"));
+            let end = end.unwrap_or_default();
+            let cursor = end * usize::from(columns) + "draft-line-15".len();
+            assert_eq!(cursor_cell(&terminal), Some(cursor), "{rows:#?}");
+        }
     }
 
     #[test]
@@ -291,7 +313,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
         let rows = shown(&mut terminal, &pane(44, 30), &input(""));
         assert!(rows[1].trim().is_empty(), "{rows:#?}");
-        assert!(rows[2].starts_with("FOOTER"), "{rows:#?}");
+        assert!(rows[29].starts_with("FOOTER"), "{rows:#?}");
         assert_eq!(cursor_cell(&terminal), Some(44));
     }
 
@@ -303,9 +325,11 @@ mod tests {
         let mut draft = input(text);
         draft.move_cursor(CursorMove::End);
         let rows = shown(&mut terminal, &pane(44, 30), &draft);
-        let footer = rows.iter().position(|row| row.starts_with("FOOTER"));
-        let footer = footer.unwrap_or(1);
-        let drawn = &rows[1..footer];
+        assert!(rows[29].starts_with("FOOTER"), "{rows:#?}");
+        let drawn: Vec<&String> = rows[1..]
+            .iter()
+            .take_while(|row| !row.trim().is_empty())
+            .collect();
         assert!(drawn.len() >= 2, "{rows:#?}");
         assert!(drawn[0].starts_with("ok,"), "{rows:#?}");
         assert!(drawn.iter().all(|row| !row.starts_with(' ')), "{rows:#?}");
@@ -337,46 +361,46 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_draft_sits_under_the_status_line_with_the_footer_next() {
+    fn the_empty_draft_sits_under_the_status_line_with_the_footer_on_the_last_row() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let rows = shown(&mut terminal, &pane(80, 24), &input(""));
-        assert!(rows[1].trim().is_empty(), "{rows:#?}");
-        assert!(rows[2].starts_with("FOOTER"), "{rows:#?}");
         assert!(
-            rows[3..].iter().all(|row| row.trim().is_empty()),
+            rows[1..23].iter().all(|row| row.trim().is_empty()),
             "{rows:#?}"
         );
+        assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
         assert_eq!(cursor_cell(&terminal), Some(80));
     }
 
     #[test]
-    fn notices_and_toasts_sit_under_the_footer_in_order() {
+    fn notices_and_toasts_sit_above_the_footer_in_order() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let (pane, _) = step(pane(80, 24), Event::Notice("a\nb".into()), Instant::now());
         let toast = ToastLine::first_line("queued 1").unwrap();
         let (pane, _) = step(pane, Event::Changed(toast), Instant::now());
         let rows = shown(&mut terminal, &pane, &input("typed"));
         assert!(rows[1].starts_with("typed"), "{rows:#?}");
-        assert!(rows[2].starts_with("FOOTER"), "{rows:#?}");
-        assert_eq!(
-            &rows[3..6],
-            ["a", "b", "queued 1"].map(|row| format!("{row:<80}"))
-        );
         assert!(
-            rows[6..].iter().all(|row| row.trim().is_empty()),
+            rows[2..20].iter().all(|row| row.trim().is_empty()),
             "{rows:#?}"
         );
+        assert_eq!(
+            &rows[20..23],
+            ["a", "b", "queued 1"].map(|row| format!("{row:<80}"))
+        );
+        assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
     }
 
     #[test]
-    fn a_wrapped_draft_pushes_the_footer_down() {
+    fn a_wrapped_draft_keeps_the_footer_on_the_last_row() {
         let mut terminal = Terminal::new(TestBackend::new(44, 30)).unwrap();
         let mut draft = input(&"word ".repeat(12));
         draft.move_cursor(CursorMove::End);
         let rows = shown(&mut terminal, &pane(44, 30), &draft);
         assert!(rows[1].starts_with("word"), "{rows:#?}");
         assert!(rows[2].starts_with("word"), "{rows:#?}");
-        assert!(rows[3].starts_with("FOOTER"), "{rows:#?}");
+        assert!(rows[3].trim().is_empty(), "{rows:#?}");
+        assert!(rows[29].starts_with("FOOTER"), "{rows:#?}");
     }
 
     #[test]
@@ -386,10 +410,10 @@ mod tests {
         let refusal = format!("'main' is the main chat, not a thread name.\n{usage}");
         let (pane, _) = step(pane(80, 24), Event::Notice(refusal), Instant::now());
         let rows = shown(&mut terminal, &pane, &input(""));
-        let footer = rows.iter().position(|row| row.starts_with("FOOTER"));
-        let footer = footer.unwrap_or_default();
-        let log: Vec<&String> = rows[footer + 1..]
+        assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
+        let log: Vec<&String> = rows[..23]
             .iter()
+            .rev()
             .take_while(|row| !row.trim().is_empty())
             .collect();
         assert!(!log.is_empty(), "{rows:#?}");
