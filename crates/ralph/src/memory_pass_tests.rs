@@ -187,7 +187,7 @@ fn curator_rows_agy_has_harness_agy_and_no_cost() {
         write: None,
         thought: None,
     };
-    let built = agy_curator_rows(&rows, "gemini-3-flash", &raw).unwrap();
+    let built = agy_curator_rows(&rows, "gemini-3-flash", &raw);
     let value = serde_json::to_value(&built[0]).unwrap();
     assert_eq!(value["harness"], "agy");
     assert_eq!(value["model"], "gemini-3-flash");
@@ -214,7 +214,7 @@ fn agy_curator_rows_skip_empty_usage() {
         write: None,
         thought: None,
     };
-    assert!(agy_curator_rows(&rows, "m", &raw).unwrap().is_empty());
+    assert!(agy_curator_rows(&rows, "m", &raw).is_empty());
 }
 
 #[test]

@@ -518,7 +518,7 @@ fn assistant(block: ContentBlock) -> StreamEvent {
 }
 
 fn claude_usage(raw: &AgyUsage) -> Option<Usage> {
-    let usage = agy_turn_usage(raw).ok().flatten()?;
+    let usage = agy_turn_usage(raw)?.usage;
     Some(Usage {
         input_tokens: usage.input_uncached,
         output_tokens: usage.output,

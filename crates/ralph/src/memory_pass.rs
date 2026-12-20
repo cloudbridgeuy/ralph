@@ -565,16 +565,22 @@ fn agy_curator_rows(
     rows: &CuratorRows,
     model: &str,
     raw: &ralph_core::worker::AgyUsage,
-) -> Result<Vec<ralph_core::chat_memory::LedgerRow>, &'static str> {
-    let Some(usage) = ralph_core::worker::agy_turn_usage(raw)? else {
-        return Ok(Vec::new());
+) -> Vec<ralph_core::chat_memory::LedgerRow> {
+    let Some(reconciled) = ralph_core::worker::agy_turn_usage(raw) else {
+        return Vec::new();
     };
+    if reconciled.inconsistent {
+        ralph_server::warn::warn(format!(
+            "agy reported inconsistent token usage for memory pass (totalTokens={}); recording raw counters",
+            raw.total
+        ));
+    }
     let usage = ralph_core::worker::ModelUsage {
         model: model.to_string(),
-        usage,
+        usage: reconciled.usage,
         long_prompt: false,
     };
-    Ok(vec![ralph_core::chat_memory::worker_usage_record(
+    vec![ralph_core::chat_memory::worker_usage_record(
         rows.kind.clone(),
         rows.at.clone(),
         None,
@@ -582,7 +588,7 @@ fn agy_curator_rows(
         &usage,
     )
     .with_run(rows.run.clone())
-    .with_store(Some(rows.store.clone()))])
+    .with_store(Some(rows.store.clone()))]
 }
 
 fn curator_error(error: ralph_server::OneShotError) -> ralph_core::chat_memory::CuratorError {
@@ -626,12 +632,7 @@ fn retry_agy_curator<T>(
     let mut attempt = || {
         let shot = shoot().map_err(curator_error)?;
         if let Some(raw) = &shot.usage {
-            match agy_curator_rows(&context(), &shot.model, raw) {
-                Ok(rows) => record(rows),
-                Err(error) => {
-                    ralph_server::warn::warn(format!("Failed to record chat usage: {error}"));
-                }
-            }
+            record(agy_curator_rows(&context(), &shot.model, raw));
         }
         reply(&shot).map_err(|message| ralph_core::chat_memory::CuratorError {
             message,

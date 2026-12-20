@@ -323,7 +323,7 @@ pub fn worker_usage_record(
         store: None,
         ticket: None,
         harness: Some(harness.to_string()),
-        model: Some(row.model.clone()),
+        model: (!row.model.trim().is_empty()).then(|| row.model.clone()),
         session_id,
         cost_source: None,
         reasoning_tokens: usage.reasoning,
