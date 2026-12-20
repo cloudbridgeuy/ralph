@@ -298,6 +298,26 @@ impl Fixture {
 }
 
 #[test]
+fn a_watched_turn_shows_work_then_idle() {
+    let fixture = Fixture::start();
+    let (_first, first) = fixture.prompt_pane(&["--pair", "first-zq"]);
+    fixture.press(&first, "HOLDTURN\r");
+    fixture.turn_starts("HOLDTURN");
+    let (_second, second) = fixture.prompt_pane(&["--pair", "second-zq"]);
+    let screen = fixture.wait_for("the watched turn notice", |f| {
+        let screen = f.visible(&second.output);
+        screen.contains("watching main: HOLDTURN").then_some(screen)
+    });
+    let line = screen.lines().next().unwrap_or_default();
+    assert!(line.contains("WORK"), "{line}");
+    fixture.release();
+    fixture.turn_ends();
+    fixture.wait_for("the watched turn to become idle", |f| {
+        f.last_status_line(&second).contains("IDLE").then_some(())
+    });
+}
+
+#[test]
 fn a_prompt_pane_keeps_its_status_line_and_prompt_while_a_turn_runs() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.pane_holds_a_turn("busy-zq");

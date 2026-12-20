@@ -52,6 +52,7 @@ struct Shell {
     setup: Setup,
     boxed: Boxed,
     cancel: Option<CancelToken>,
+    watching: bool,
     queue: Queue,
     esc_pending: bool,
     outputs: Option<usize>,
@@ -77,6 +78,7 @@ pub(in crate::chat) fn open(
         setup,
         boxed: Boxed::default(),
         cancel: None,
+        watching: false,
         queue: Queue::default(),
         esc_pending: false,
         outputs: None,
@@ -151,6 +153,7 @@ impl Shell {
                 self.cancel = None;
                 let _ = reply.send(std::mem::take(&mut self.queue));
             }
+            Inbound::Watching(watching) => self.watching = watching,
         }
     }
 
@@ -222,7 +225,7 @@ impl Shell {
 
     fn paint(&mut self) {
         let columns = self.pane.size.columns;
-        let running = self.turn_runs().then_some(Running {
+        let running = (self.turn_runs() || self.watching).then_some(Running {
             queued: self.queue.entries.len(),
         });
         let bar = (self.setup.facts)();
