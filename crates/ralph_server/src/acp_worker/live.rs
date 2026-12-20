@@ -233,7 +233,9 @@ enum Command {
 }
 
 pub struct AcpLive {
-    child: Child,
+    child: Option<Child>,
+    #[cfg(test)]
+    alive: Option<Arc<AtomicBool>>,
     commands: queue::UnboundedSender<Command>,
     events: mpsc::Receiver<AcpEvent>,
     model: String,
@@ -487,7 +489,9 @@ impl AcpLive {
         });
         match ready_rx.recv_timeout(READY_TIMEOUT) {
             Ok(Ok(model)) => Ok(Self {
-                child,
+                child: Some(child),
+                #[cfg(test)]
+                alive: None,
                 commands,
                 events: receiver,
                 model,
@@ -525,18 +529,100 @@ impl AcpLive {
     }
 
     pub fn is_alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        match &mut self.child {
+            Some(child) => matches!(child.try_wait(), Ok(None)),
+            #[cfg(test)]
+            None => self
+                .alive
+                .as_ref()
+                .is_some_and(|alive| alive.load(Ordering::SeqCst)),
+            #[cfg(not(test))]
+            None => false,
+        }
     }
 
     pub fn close(self) {
         self.commands.unbounded_send(Command::Close).ok();
         while self.events.recv_timeout(SHUTDOWN_GRACE).is_ok() {}
     }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn open_agy_unix(
+        stream: std::os::unix::net::UnixStream,
+        alive: Arc<AtomicBool>,
+    ) -> Result<Self, String> {
+        use agent_client_protocol::ByteStreams;
+
+        let read_stream = stream.try_clone().map_err(|e| e.to_string())?;
+        let (_, opening, policy) = LiveLaunch::Agy(AcpOpen {
+            cwd: Path::new("/tmp"),
+            add_dirs: Vec::new(),
+            servers: Vec::new(),
+            model: None,
+            effort: None,
+            launch: AgyLaunchMode::Interactive(AgyMode::Default),
+            policy: PermissionPolicy::RejectAll,
+        })
+        .prepare();
+        let (events, receiver) = mpsc::channel();
+        let (commands, command_rx) = queue::unbounded();
+        let (ready, ready_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let observer = opening.observer();
+            let update_events = events.clone();
+            let request_events = events.clone();
+            let converse_events = events.clone();
+            let streams = ByteStreams::new(
+                blocking::Unblock::new(stream),
+                blocking::Unblock::new(read_stream),
+            );
+            let outcome = block_on(
+                Client
+                    .builder()
+                    .on_receive_request(
+                        async move |request: RawPermissionRequest, responder, cx| {
+                            answer(&policy, &request, responder, &request_events, &cx);
+                            Ok(())
+                        },
+                        agent_client_protocol::on_receive_request!(),
+                    )
+                    .on_receive_notification(
+                        async move |notification: RawUpdate, _cx| {
+                            if let Some(event) = observer.route(notification) {
+                                update_events.send(event).ok();
+                            }
+                            Ok(())
+                        },
+                        agent_client_protocol::on_receive_notification!(),
+                    )
+                    .connect_with(streams, |connection: ConnectionTo<Agent>| async move {
+                        converse(&connection, &opening, ready, command_rx, &converse_events).await
+                    }),
+            );
+            if let Err(error) = outcome {
+                events
+                    .send(AcpEvent::Failed(format!("ACP connection failed: {error}")))
+                    .ok();
+            }
+        });
+        let model = ready_rx
+            .recv_timeout(READY_TIMEOUT)
+            .map_err(|_| "ACP test stub did not become ready".to_string())??;
+        Ok(Self {
+            child: None,
+            alive: Some(alive),
+            commands,
+            events: receiver,
+            model,
+        })
+    }
 }
 
 impl Drop for AcpLive {
     fn drop(&mut self) {
-        stop_child(&mut self.child);
+        if let Some(child) = &mut self.child {
+            stop_child(child);
+        }
     }
 }
 

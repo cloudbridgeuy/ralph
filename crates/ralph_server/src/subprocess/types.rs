@@ -31,6 +31,12 @@ pub enum SubprocessError {
     #[error("Failed to capture output: {0}")]
     OutputCaptureFailed(String),
 
+    #[error("Failed to capture output: {message}")]
+    Failed {
+        message: String,
+        partial_result: Box<StreamingSubprocessResult>,
+    },
+
     #[error("Subprocess timed out after {timeout_secs} seconds")]
     Timeout {
         /// Timeout duration in seconds
@@ -53,7 +59,8 @@ impl SubprocessError {
     pub fn partial_result(&self) -> Option<&StreamingSubprocessResult> {
         match self {
             SubprocessError::Timeout { partial_result, .. }
-            | SubprocessError::Interrupted { partial_result } => Some(partial_result),
+            | SubprocessError::Interrupted { partial_result }
+            | SubprocessError::Failed { partial_result, .. } => Some(partial_result),
             _ => None,
         }
     }
