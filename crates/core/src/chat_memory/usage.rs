@@ -1,10 +1,10 @@
 use crate::chat_backend::Caps;
 use crate::chat_process::{turn_cost, ResetReason, UsageLine, OWN_COST_LEDGER};
-use crate::worker_costs::list_price_usd;
 use crate::stream::{IterationCosts, IterationMetadata, ModelName, ModelTotals};
 use crate::wire::usage::{FIVE_MIN, ONE_HOUR};
 use crate::wire::view::Pricing;
 use crate::worker::{ModelUsage, Support};
+use crate::worker_costs::list_price_usd;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
