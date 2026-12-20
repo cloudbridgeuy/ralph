@@ -6,11 +6,7 @@ const CTRL_D: &str = "\x04";
 const CTRL_G: &str = "\x07";
 const ALT_ENTER: &str = "\x1b\r";
 const UP: &str = "\x1b[A";
-const NO_OUTPUT: &str = "no output pane";
-
-pub(super) struct Follower {
-    pub(super) stream: UnixStream,
-}
+pub(super) const PANE_READY: &str = "Enter send";
 
 impl Fixture {
     pub(super) fn spawn_prompt_pane(&self, args: &[&str]) -> (Reaped, Pty) {
@@ -24,7 +20,7 @@ impl Fixture {
 
     pub(super) fn prompt_pane(&self, args: &[&str]) -> (Reaped, Pty) {
         let (child, pty) = self.spawn_prompt_pane(args);
-        self.shows(&pty, "pair ");
+        self.shows(&pty, PANE_READY);
         (child, pty)
     }
 
@@ -47,42 +43,16 @@ impl Fixture {
         self.turn_ends();
     }
 
-    pub(super) fn follow(&self, pair: &str) -> Follower {
-        let stream = UnixStream::connect(&self.socket).expect("connect");
-        stream.set_read_timeout(Some(DEADLINE)).expect("timeout");
-        let mut replies = BufReader::new(stream.try_clone().expect("stream"));
-        for (id, body) in [
-            (1, json!({"type": "hello", "proto": VERSION})),
-            (2, json!({"type": "pair", "id": pair, "role": "output"})),
-        ] {
-            let frame = json!({"v": VERSION, "id": id, "body": body});
-            writeln!(&stream, "{frame}").expect("write frame");
-            loop {
-                let mut line = String::new();
-                replies.read_line(&mut line).expect("read frame");
-                let got: Value = serde_json::from_str(&line).expect("frame");
-                if got["id"] == id {
-                    assert_ne!(got["body"]["type"], "error", "{got}");
-                    break;
-                }
-            }
-        }
-        Follower { stream }
-    }
-
     pub(super) fn last_status_line(&self, pty: &Pty) -> String {
         let screen = self.visible(&pty.output);
-        let from = screen.rfind("pair ").unwrap_or_default();
-        screen[from..]
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_string()
+        screen.lines().next().unwrap_or_default().to_string()
     }
 }
 
-fn pair_id(screen: &str) -> String {
-    let from = screen.find("pair ").map_or(0, |at| at + "pair ".len());
+fn followed_id(screen: &str) -> String {
+    let from = screen
+        .find("following ")
+        .map_or(0, |at| at + "following ".len());
     screen[from..]
         .chars()
         .take_while(|c| c.is_ascii_lowercase() || *c == '-')
@@ -108,14 +78,16 @@ fn a_prompt_pane_never_prints_the_transcript() {
     ] {
         assert!(!screen.contains(transcript), "{transcript}: {screen}");
     }
-    assert!(screen.contains("pair "), "{screen}");
+    assert!(screen.contains(PANE_READY), "{screen}");
 }
 
 #[test]
 fn a_prompt_pane_without_a_pair_flag_shows_a_generated_two_word_id() {
     let fixture = Fixture::start();
-    let (_child, pty) = fixture.prompt_pane(&[]);
-    let id = pair_id(&fixture.screen(&pty.output));
+    let (_child, _pty) = fixture.prompt_pane(&[]);
+    let (_output, output) = fixture.spawn_output_alone();
+    fixture.shows(&output, "following ");
+    let id = followed_id(&fixture.screen(&output.output));
     let words: Vec<&str> = id.split('-').collect();
     assert_eq!(words.len(), 2, "{id}");
     assert!(words.iter().all(|word| word.len() >= 3), "{id}");
@@ -124,8 +96,8 @@ fn a_prompt_pane_without_a_pair_flag_shows_a_generated_two_word_id() {
 #[test]
 fn a_prompt_pane_shows_the_pair_id_it_was_given() {
     let fixture = Fixture::start();
-    let (_child, pty) = fixture.prompt_pane(&["--pair", "desk-zq"]);
-    fixture.shows(&pty, "pair desk-zq");
+    let (_child, _pty) = fixture.prompt_pane(&["--pair", "desk-zq"]);
+    let (_output, _shown) = fixture.output_pane("desk-zq");
 }
 
 #[test]
@@ -203,24 +175,6 @@ fn a_prompt_pane_frees_its_pair_id_when_it_detaches() {
 }
 
 #[test]
-fn the_status_line_says_when_no_output_pane_follows() {
-    let fixture = Fixture::start();
-    let (_child, pty) = fixture.prompt_pane(&["--pair", "lonely-zq"]);
-    fixture.shows(&pty, NO_OUTPUT);
-    let follower = fixture.follow("lonely-zq");
-    fixture.wait_for("the status line to drop the warning", |f| {
-        (!f.last_status_line(&pty).contains(NO_OUTPUT)).then_some(())
-    });
-    follower
-        .stream
-        .shutdown(std::net::Shutdown::Both)
-        .expect("leave");
-    fixture.wait_for("the status line to warn again", |f| {
-        f.last_status_line(&pty).contains(NO_OUTPUT).then_some(())
-    });
-}
-
-#[test]
 fn a_command_result_and_a_question_still_show_in_the_prompt_pane() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.prompt_pane(&[]);
@@ -242,7 +196,7 @@ impl Fixture {
         self.turn_starts("HOLDTURN");
         self.wait_for("the status line to show the running turn", |f| {
             let line = f.last_status_line(&pty);
-            (line.contains(&format!("pair {pair}")) && line.contains(TURN_RUNNING)).then_some(())
+            line.contains(TURN_RUNNING).then_some(())
         });
         (child, pty)
     }
@@ -250,8 +204,8 @@ impl Fixture {
     fn shows_after_the_status_line(&self, pty: &Pty, text: &str) {
         self.wait_for(&format!("{text:?} at the prompt"), |f| {
             let screen = f.visible(&pty.output);
-            let from = screen.rfind("pair ").unwrap_or_default();
-            screen[from..].contains(text).then_some(())
+            let below = screen.split_once('\n').map_or("", |(_, below)| below);
+            below.contains(text).then_some(())
         });
     }
 }
@@ -267,7 +221,7 @@ fn a_prompt_pane_keeps_its_status_line_and_prompt_while_a_turn_runs() {
     fixture.turn_ends();
     fixture.wait_for("the status line to drop the running turn", |f| {
         let line = f.last_status_line(&pty);
-        (line.contains("pair busy-zq") && !line.contains(TURN_RUNNING)).then_some(())
+        (line.contains("IDLE") && !line.contains(TURN_RUNNING)).then_some(())
     });
     fixture.press(&pty, "\r");
     fixture.turn_starts("typed-zq");
@@ -287,8 +241,8 @@ fn a_line_sent_in_a_prompt_pane_during_a_turn_goes_after_that_turn() {
         let screen = f.visible(&pty.output);
         let rows: Vec<&str> = screen.lines().collect();
         let queued = rows.iter().position(|row| row.contains("queued 1"));
-        let status = rows.iter().position(|row| row.contains("pair queue-zq"));
-        (status == Some(0) && queued > status && rows[0].contains(TURN_RUNNING)).then_some(())
+        let status = rows.iter().position(|row| row.contains(TURN_RUNNING));
+        (status == Some(0) && queued > status).then_some(())
     });
     assert_eq!(fixture.turn_count(), 1);
     assert!(!fixture.read("turns.log").contains("queued-zq"));
@@ -371,11 +325,19 @@ impl Fixture {
     fn prompt_stays_clear_after(&self, pair: &str, line: &str, shown: &str) {
         let (_child, pty) = self.prompt_pane(&["--pair", pair]);
         self.press(&pty, &format!("{line}\r"));
-        self.shows(&pty, shown);
+        self.wait_for(&format!("{shown:?} under the footer"), |f| {
+            let screen = f.visible(&pty.output);
+            let rows: Vec<&str> = screen.lines().collect();
+            let footer = rows.iter().position(|row| row.contains(PANE_READY))?;
+            rows[footer..]
+                .iter()
+                .any(|row| row.contains(shown))
+                .then_some(())
+        });
         sleep(SETTLE);
         let screen = self.visible(&pty.output);
         let rows: Vec<&str> = screen.lines().collect();
-        let footer = rows.iter().position(|row| row.contains("Enter send"));
+        let footer = rows.iter().position(|row| row.contains(PANE_READY));
         let footer = footer.unwrap_or_default();
         assert!(footer > 1, "{screen}");
         assert!(rows.iter().any(|row| row.contains(shown)), "{screen}");

@@ -103,7 +103,7 @@ ralph chat --connect <SOCK> --output [--follow <ID>]
 
 ### What each pane shows
 
-The **prompt pane** shows only the status line and the prompt. It never prints the transcript, the turn output or the replies. The status line starts with `pair <ID>`, and adds `no output pane` while no output pane follows it. While a turn runs, the prompt stays open and the status line shows `turn running`; a line you send then goes after the turn. Pickers and the results of commands that change state stay in the prompt pane.
+The **prompt pane** shows only the status line and the prompt. It never prints the transcript, the turn output or the replies. On a terminal the status line is the local chat bar; it does not show the pair ID. Without a terminal the status line starts with `pair <ID>`, and adds `no output pane` while no output pane follows it. While a turn runs, the prompt stays open and the status line shows `turn running`; a line you send then goes after the turn. Pickers and the results of commands that change state stay in the prompt pane.
 
 On a terminal the prompt pane is a full-screen pane in the alternate screen: the status line at the top and bottom, a draft box, and one-line toasts for notices and command results. Without a terminal it is the plain inline prompt.
 

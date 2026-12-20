@@ -784,9 +784,9 @@ fn run_in_pane(
     desk: typing::Desk,
     (to, inbound): (Sender<Inbound>, Receiver<Inbound>),
 ) -> Result<Departure, Box<dyn Error>> {
-    let Some(pair) = setup.pair.clone() else {
+    if setup.pair.is_none() {
         return Ok(Departure::Restart);
-    };
+    }
     let (rows, rows_in) = std::sync::mpsc::sync_channel(PANE_ROWS);
     print_above_prompt(Some(rows));
     let shared = lock(&remote.stream).live.shared();
@@ -798,7 +798,6 @@ fn run_in_pane(
             (true, true) => Separator::Powerline,
             (true, false) => Separator::Block,
         },
-        pair,
         alerts: remote.alert.clone(),
     };
     let thread = remote.attached.borrow().clone();

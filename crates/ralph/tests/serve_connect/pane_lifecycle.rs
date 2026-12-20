@@ -85,7 +85,7 @@ impl Fixture {
             .expect("run")
     }
 
-    fn spawn_output_alone(&self) -> (Reaped, Pty) {
+    pub(super) fn spawn_output_alone(&self) -> (Reaped, Pty) {
         let pty = Pty::open();
         let socket = self.socket.to_string_lossy().into_owned();
         let mut child = command(self.root(), &["chat", "--connect", &socket, "--output"]);
@@ -224,24 +224,9 @@ fn a_prompt_pane_gets_its_pair_id_back_before_serve_sees_the_old_link_die() {
 }
 
 #[test]
-fn the_status_line_follows_output_panes_and_facts_while_a_turn_runs() {
+fn the_status_line_follows_facts_while_a_turn_runs() {
     let fixture = Fixture::start();
     let (_prompt, prompt) = fixture.pane_holds_a_turn("live-zq");
-    fixture.wait_for("the warning while the turn runs", |f| {
-        f.last_status_line(&prompt)
-            .contains("no output pane")
-            .then_some(())
-    });
-    let follower = fixture.follow("live-zq");
-    fixture.wait_for("the warning to go while the turn runs", |f| {
-        (!f.last_status_line(&prompt).contains("no output pane")).then_some(())
-    });
-    follower.stream.shutdown(Shutdown::Both).expect("leave");
-    fixture.wait_for("the warning to come back while the turn runs", |f| {
-        f.last_status_line(&prompt)
-            .contains("no output pane")
-            .then_some(())
-    });
     fixture.report(&fixture.store(), "w1", "MID-TURN-REPORT-ZQ");
     fixture.wait_for("the unread count while the turn runs", |f| {
         f.last_status_line(&prompt).contains("📬").then_some(())
