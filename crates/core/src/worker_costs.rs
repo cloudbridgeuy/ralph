@@ -277,6 +277,11 @@ fn computed_usd(line: &UsageLine, pricing: &Pricing, table: &PriceTable) -> Usd 
     }
 }
 
+pub fn list_price_usd(line: &UsageLine, pricing: &Pricing) -> Option<f64> {
+    let usd = computed_usd(line, pricing, &builtin_prices(pricing.provider));
+    usd.known.filter(|_| !usd.missing && !usd.no_price)
+}
+
 fn summed(lines: &[UsageLine], priced: &dyn Fn(&UsageLine) -> Usd) -> Usd {
     lines.iter().map(priced).fold(Usd::default(), Usd::plus)
 }
