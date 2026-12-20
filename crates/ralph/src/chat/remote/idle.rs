@@ -15,8 +15,20 @@ use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::warn::{notice, warn, warn_if_err};
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::os::fd::AsRawFd;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
+
+#[cfg(target_os = "macos")]
+use libc::{tcp_connection_info as TcpInfo, TCP_CONNECTION_INFO as TCP_INFO_OPTION};
+#[cfg(target_os = "linux")]
+use libc::{tcp_info as TcpInfo, TCP_INFO as TCP_INFO_OPTION};
+
+#[cfg(target_os = "macos")]
+const PEER_GONE_STATES: [u8; 2] = [0, 5];
+#[cfg(target_os = "linux")]
+const PEER_GONE_STATES: [u8; 2] = [7, 8];
 
 const IDLE_BATCH: usize = 16;
 const SERVE_CLOSED: &str = "ralph serve closed the connection. Reconnecting.";
@@ -241,7 +253,7 @@ impl Wire {
     }
 
     pub(super) fn send(&mut self, frame: &str) -> Result<(), Box<dyn Error>> {
-        if self.listening == Listening::Ended {
+        if self.listening == Listening::Ended || self.tcp_peer_closed() {
             return Err(Loss::Unsent.into());
         }
         self.reader
@@ -251,6 +263,13 @@ impl Wire {
                 io::ErrorKind::BrokenPipe | io::ErrorKind::NotConnected => Loss::Unsent.into(),
                 _ => e.into(),
             })
+    }
+
+    fn tcp_peer_closed(&self) -> bool {
+        match self.reader.get_ref() {
+            ServeStream::Tcp(stream) => tcp_peer_gone(stream),
+            ServeStream::Unix(_) => false,
+        }
     }
 
     pub(super) fn drain_idle(&mut self) -> Vec<IdleStep> {
@@ -280,6 +299,22 @@ impl Wire {
         }
         None
     }
+}
+
+fn tcp_peer_gone(stream: &TcpStream) -> bool {
+    let state = unsafe {
+        let mut info: TcpInfo = std::mem::zeroed();
+        let mut len = std::mem::size_of_val(&info) as libc::socklen_t;
+        let rc = libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            TCP_INFO_OPTION,
+            (&raw mut info).cast(),
+            &mut len,
+        );
+        (rc == 0).then_some(info.tcpi_state)
+    };
+    state.is_some_and(|state| PEER_GONE_STATES.contains(&state))
 }
 
 pub(super) fn lock(wire: &Mutex<Wire>) -> MutexGuard<'_, Wire> {
@@ -396,7 +431,7 @@ mod tests {
     use ralph_server::chat::serve_proto::{encode_frame, WireReport};
     use std::collections::VecDeque;
     use std::io::{self, BufRead, BufReader, Read};
-    use std::net::Shutdown;
+    use std::net::{Shutdown, TcpListener, TcpStream};
     use std::os::unix::net::UnixStream;
 
     fn loss_of(sent: Result<(), Box<dyn Error>>) -> Option<Loss> {
@@ -414,6 +449,42 @@ mod tests {
             [IdleStep::End(Ended::ServeClosed)]
         ));
         assert_eq!(loss_of(wire.send("late\n")), Some(Loss::Unsent));
+    }
+
+    fn closed_after(frame: &str) -> TcpStream {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        server.write_all(frame.as_bytes()).unwrap();
+        assert!(!tcp_peer_gone(&client));
+        drop(server);
+        let end = Instant::now() + std::time::Duration::from_secs(5);
+        while !tcp_peer_gone(&client) {
+            assert!(Instant::now() < end, "the peer close never arrived");
+            std::thread::yield_now();
+        }
+        client
+    }
+
+    #[test]
+    fn a_send_after_the_tcp_peer_closed_behind_an_unread_frame_is_unsent() {
+        let token = PingToken(1);
+        let mut wire = Wire::new(closed_after(&encode_frame(
+            u64::MAX,
+            &ServerMsg::Pong { token },
+        )));
+        assert_eq!(loss_of(wire.send("late\n")), Some(Loss::Unsent));
+    }
+
+    #[test]
+    fn a_send_on_an_open_tcp_wire_goes_out() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        Wire::new(client).send("now\n").unwrap();
+        let mut sent = String::new();
+        BufReader::new(server).read_line(&mut sent).unwrap();
+        assert_eq!(sent, "now\n");
     }
 
     #[test]
