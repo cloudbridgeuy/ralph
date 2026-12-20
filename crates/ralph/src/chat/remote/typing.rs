@@ -2,7 +2,7 @@ use super::bar::RemoteBar;
 use super::editor::{sent_style, upload_image_bytes};
 use super::idle::lock;
 use super::local::{apply_mute_reply, colored, help_text, mute_request};
-use super::pane::{relayed, say};
+use super::pane::{relayed, shown_on, wire_screen};
 use super::printer::Printer;
 use super::prompt::ConnectPrompt;
 use super::stage::{shown, Paint};
@@ -35,7 +35,7 @@ use ralph_core::serve_remote::RemotePath;
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::turn_event::TurnEvent;
 use ralph_server::chat::serve_proto::{
-    ClientMsg, SendTarget, ServerMsg, SessionMeta, Shows, SteerTo,
+    ClientMsg, SendTarget, ServerMsg, SessionMeta, Shows, StageForm, SteerTo,
 };
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::{notice, warn, warn_if_err};
@@ -125,32 +125,49 @@ fn no_slot(Refused(refusal): &Refused) -> bool {
     refusal.ends_with(" is busy") || refusal == SHUTTING_DOWN
 }
 
+fn aside_title(request: &ClientMsg) -> Option<String> {
+    match request {
+        ClientMsg::Command { line, .. } => Some(line.clone()),
+        ClientMsg::Stage { form, .. } => Some(
+            match form {
+                StageForm::View => "/stage",
+                StageForm::Raw => "/stage raw",
+            }
+            .to_string(),
+        ),
+        _ => None,
+    }
+}
+
 fn types_during(request: &ClientMsg) -> bool {
     matches!(request, ClientMsg::Send { .. } | ClientMsg::Inbox { .. })
 }
 
 impl Desk {
-    fn print(&self, reply: std::io::Result<ServerMsg>, landing: Lands) {
-        match reply {
-            Ok(ServerMsg::Screen(screen)) => say(
-                self.printer.as_ref(),
-                &self.target,
-                self.pair.as_ref(),
-                landing,
-                screen.for_terminal(self.tty),
-            ),
+    fn print(&self, request: &ClientMsg, landing: Lands) {
+        let title = aside_title(request);
+        match RemoteSession::side(&self.target, request) {
+            Ok(ServerMsg::Screen(screen)) => {
+                self.said(landing, screen.for_terminal(self.tty), title)
+            }
             Ok(ServerMsg::Done { message } | ServerMsg::Error { message }) => {
                 self.printer.line(&message)
             }
-            Ok(ServerMsg::Stage { reply }) => say(
-                self.printer.as_ref(),
-                &self.target,
-                self.pair.as_ref(),
-                landing,
-                &shown(reply, screen_columns(), &Paint::detect(self.tty)),
-            ),
+            Ok(ServerMsg::Stage { reply }) => {
+                let text = shown(reply, screen_columns(), &Paint::detect(self.tty));
+                self.said(landing, &text, title)
+            }
             Ok(_) => warn("ralph serve did not answer the command"),
             Err(error) => warn(format!("Failed to run the command: {error}")),
+        }
+    }
+
+    fn said(&self, landing: Lands, text: &str, title: Option<String>) {
+        let screen = wire_screen(text, title);
+        if landing == Lands::Prompt
+            || !shown_on(&self.target, self.pair.as_ref(), screen, Shows::Result)
+        {
+            self.printer.line(&text);
         }
     }
 
@@ -293,7 +310,7 @@ impl Desk {
             warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
         }
         if let Some(request) = request {
-            self.print(RemoteSession::side(&self.target, &request), landing);
+            self.print(&request, landing);
         }
         if let Some(reply) = immediate {
             self.show_reply(&reply, landing);
@@ -340,13 +357,13 @@ impl Side for Desk {
             .then(|| self.at_once(line, thread))
             .flatten();
         request.is_some_and(|request| {
-            self.print(RemoteSession::side(&self.target, &request), landing);
+            self.print(&request, landing);
             true
         })
     }
 
     fn send(&self, msg: ClientMsg, landing: Lands) {
-        self.print(RemoteSession::side(&self.target, &msg), landing);
+        self.print(&msg, landing);
     }
 
     fn reprint(&self, thread: Option<ThreadRef>) -> String {

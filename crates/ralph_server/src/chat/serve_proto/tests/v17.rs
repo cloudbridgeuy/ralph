@@ -39,6 +39,7 @@ fn a_prompt_pane_shows_a_screen_to_its_output_panes_and_learns_how_many_follow()
         screen: WireScreen {
             text: "No live workers.".into(),
             styled: "No live workers.".into(),
+            title: None,
         },
         shows: Shows::Question,
     };

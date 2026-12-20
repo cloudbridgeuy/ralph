@@ -21,7 +21,7 @@ use ralph_core::chat_pair::{
 use ralph_core::chunk::parse_chunks;
 use ralph_core::code_frame::Columns;
 use ralph_core::inbox_alert::AlertConfig;
-use ralph_core::pane_style::{Part, Tone};
+use ralph_core::pane_style::{rule_header, Line, Part, RuleHeader, Tone};
 use ralph_core::sanitize::strip_controls;
 use ralph_core::serve_access::ConnectTarget;
 use ralph_core::turn_event::TurnEvent;
@@ -39,6 +39,7 @@ const CTRL_D: u8 = 0x04;
 #[derive(Debug, PartialEq)]
 enum Shown {
     Line(String),
+    Aside { title: String, line: String },
     Arrived(Place, Option<ThreadFacts>),
     Sent(String),
     Render(TurnEvent),
@@ -58,7 +59,13 @@ fn shown(ui: Option<&UiColors>, msg: ServerMsg) -> Shown {
         msg => match on_frame(msg) {
             Step::Render(event) => Shown::Render(event),
             Step::Finished => Shown::TurnEnd,
-            Step::Screen(screen) => Shown::Line(screen.for_terminal(ui.is_some()).to_string()),
+            Step::Screen(screen) => {
+                let line = screen.for_terminal(ui.is_some()).to_string();
+                match screen.title {
+                    Some(title) => Shown::Aside { title, line },
+                    None => Shown::Line(line),
+                }
+            }
             Step::Failed(message) => Shown::Refused(message),
             Step::Push(push) => Shown::Notice(push),
             Step::Report(report) => Shown::Report(report),
@@ -83,9 +90,9 @@ fn sent_line(renderer: &mut BlockRenderer, text: &str) -> String {
     format!("you: {}\n", body.trim_end_matches('\n'))
 }
 
-fn painted(notice: &ArrivalNotice, ui: Option<&UiColors>) -> String {
+fn inked(line: &Line, ui: Option<&UiColors>) -> String {
     let Some(ui) = ui else {
-        return notice.plain();
+        return line.plain();
     };
     let ink = |part: &Part| {
         let text = &part.text;
@@ -95,11 +102,30 @@ fn painted(notice: &ArrivalNotice, ui: Option<&UiColors>) -> String {
             Tone::Title => format!("{BOLD}{}{text}{RESET}", fg(Some(ui.ask_header))),
         }
     };
-    let header: String = notice.header.0.iter().map(ink).collect();
+    line.0.iter().map(ink).collect()
+}
+
+fn painted(notice: &ArrivalNotice, ui: Option<&UiColors>) -> String {
+    if ui.is_none() {
+        return notice.plain();
+    }
+    let header = inked(&notice.header, ui);
     match &notice.facts {
         Some(facts) => format!("{header}\n{facts}"),
         None => header,
     }
+}
+
+fn aside(title: &str, line: &str, playing: bool, width: Columns, ui: Option<&UiColors>) -> String {
+    if !playing {
+        return line.to_string();
+    }
+    let header = RuleHeader {
+        title,
+        origin: None,
+        tail: None,
+    };
+    format!("{}\n{line}", inked(&rule_header(&header, width), ui))
 }
 
 fn arrival_line(arrival: &Arrival<'_>, width: Columns, ui: Option<&UiColors>) -> Option<String> {
@@ -219,6 +245,7 @@ pub(in crate::chat) fn run(
     let mut followed = Followed::First;
     let mut came = Came::First;
     let mut mark = None;
+    let mut playing = false;
     let left = left_line(&id);
     let mut last_ping = Instant::now();
     loop {
@@ -262,6 +289,13 @@ pub(in crate::chat) fn run(
                 followed = Followed::Switched;
                 remote.printer.line(&line);
             }
+            Shown::Aside { title, line } => {
+                followed = Followed::Switched;
+                let width = Columns(u16::try_from(screen_columns()).unwrap_or(u16::MAX));
+                remote
+                    .printer
+                    .line(&aside(&title, &line, playing, width, ui.as_ref()));
+            }
             Shown::Arrived(place, facts) => {
                 followed = Followed::Switched;
                 let arrival = Arrival {
@@ -275,13 +309,18 @@ pub(in crate::chat) fn run(
                     remote.printer.line(&line);
                 }
                 came = Came::From(place);
+                playing = false;
             }
             Shown::Sent(text) => {
+                playing = true;
                 remote.shown.resize.begin();
                 remote.printer.text(&sent_line(&mut sent, &text));
             }
             Shown::Render(event) => remote.sink.emit(remote_event(event, remote.stdout_is_tty)),
-            Shown::TurnEnd => remote.sink.emit(TurnEvent::Idle),
+            Shown::TurnEnd => {
+                playing = false;
+                remote.sink.emit(TurnEvent::Idle);
+            }
             Shown::Notice(push) => show(&remote.alert, push),
             Shown::Report(report) => inbox::show(&remote, &report),
             Shown::Refused(message) if followed == Followed::First => {
@@ -544,6 +583,7 @@ mod tests {
         let screen = WireScreen {
             text: "No live workers.".into(),
             styled: "\x1b[1mNo live workers.\x1b[0m".into(),
+            title: None,
         };
         assert_eq!(
             shown(None, ServerMsg::Screen(screen.clone())),
@@ -561,6 +601,7 @@ mod tests {
         let screen = WireScreen {
             text: "No live workers.".into(),
             styled: "No live workers.".into(),
+            title: None,
         };
         assert_eq!(
             seen(ServerMsg::Screen(screen.clone())),
@@ -593,5 +634,42 @@ mod tests {
     fn only_ctrl_d_among_typed_bytes_detaches() {
         assert!(detaches(b"ab\x04"));
         assert!(!detaches(b"typed text\r"));
+    }
+
+    fn staged(title: Option<&str>) -> WireScreen {
+        WireScreen {
+            text: "staged-zq".into(),
+            styled: "staged-zq".into(),
+            title: title.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_screen_between_turn_frames_prints_under_a_rule_header() {
+        let Shown::Aside { title, line } = seen(ServerMsg::Screen(staged(Some("/stage")))) else {
+            panic!("aside")
+        };
+        let header = RuleHeader {
+            title: "/stage",
+            origin: None,
+            tail: None,
+        };
+        let ruled = rule_header(&header, Columns(30)).plain();
+        assert_eq!(
+            aside(&title, &line, true, Columns(30), None),
+            format!("{ruled}\nstaged-zq")
+        );
+    }
+
+    #[test]
+    fn a_screen_while_idle_prints_as_before() {
+        let Shown::Aside { title, line } = seen(ServerMsg::Screen(staged(Some("/stage")))) else {
+            panic!("aside")
+        };
+        assert_eq!(aside(&title, &line, false, Columns(30), None), "staged-zq");
+        assert_eq!(
+            seen(ServerMsg::Screen(staged(None))),
+            Shown::Line("staged-zq".into())
+        );
     }
 }

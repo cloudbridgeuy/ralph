@@ -423,6 +423,7 @@ fn a_shown_screen_is_routed_and_keeps_the_connection() {
     let screen = WireScreen {
         text: "No live workers.".into(),
         styled: "No live workers.".into(),
+        title: None,
     };
     let action = classify(
         true,

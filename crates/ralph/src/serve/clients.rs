@@ -512,6 +512,7 @@ mod tests {
         let screen = WireScreen {
             text: "No live workers.".into(),
             styled: "No live workers.".into(),
+            title: None,
         };
         assert_eq!(clients.show(&pair, &screen, Shows::Result), 1);
         assert_eq!(clients.take_feed(ids[1]), std::slice::from_ref(&screen));
@@ -541,6 +542,7 @@ mod tests {
         let screen = |text: &str| WireScreen {
             text: text.into(),
             styled: text.into(),
+            title: None,
         };
         assert_eq!(
             clients.show(&pair, &screen("merge? [y/n]"), Shows::Question),

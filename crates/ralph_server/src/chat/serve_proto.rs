@@ -381,6 +381,8 @@ pub enum Shows {
 pub struct WireScreen {
     pub text: String,
     pub styled: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl From<Screen> for WireScreen {
@@ -388,6 +390,7 @@ impl From<Screen> for WireScreen {
         Self {
             text: screen.text,
             styled: screen.styled,
+            title: None,
         }
     }
 }
