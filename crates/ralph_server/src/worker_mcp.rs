@@ -1,8 +1,10 @@
 use ralph_core::changes::red::{render, Review};
+use ralph_core::chat_thread_auto::is_close_report;
 use ralph_core::inbox::{
     decode_message, drop_log_line, Arrival, ArrivalName, DecodeError, Entry, Ledger, Pick,
     Selection,
 };
+use ralph_core::inbox_history::{self, Fate, Retired};
 use ralph_core::mcp::tool_result;
 use ralph_core::worker::{
     accept_report, append_status, decode_statuses, encode_statuses, handle_request,
@@ -21,6 +23,7 @@ use crate::outcome_log;
 use crate::worker_changes::WorkerChanges;
 
 const DROP_LOG: &str = "inbox-drops.jsonl";
+const HISTORY_LOG: &str = "inbox-history.jsonl";
 const REJECTED_DIR: &str = "rejected";
 const POST_ATTEMPTS: u64 = 1000;
 
@@ -328,9 +331,56 @@ impl Inbox {
         Ok(self.load_ledger()?.reports().len() + self.pending()?.len())
     }
 
-    pub fn drain(&self, selection: Selection) -> io::Result<Vec<Report>> {
+    fn history_path(&self) -> PathBuf {
+        self.dir.with_file_name(HISTORY_LOG)
+    }
+
+    fn retire(&self, entries: &[Entry], fate: Fate) {
+        let left_at = chrono::Utc::now();
+        let written = entries
+            .iter()
+            .filter(|entry| !is_close_report(&entry.report))
+            .map(|entry| {
+                serde_json::to_string(&Retired {
+                    id: entry.id,
+                    fate,
+                    left_at,
+                    report: entry.report.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(io::Error::from)
+            .and_then(|lines| match lines.as_slice() {
+                [] => Ok(()),
+                lines => append_line(&self.history_path(), &lines.join("\n")),
+            });
+        if let Err(error) = written {
+            crate::warn::warn(format!("could not write the inbox history: {error}"));
+        }
+    }
+
+    fn read_history(&self) -> io::Result<Vec<Retired>> {
+        let path = self.history_path();
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let (rows, skipped) = inbox_history::decode(&bytes);
+        for entry in skipped {
+            crate::warn::warn(format!(
+                "skipping malformed inbox history {}: {entry}",
+                path.display()
+            ));
+        }
+        Ok(rows)
+    }
+
+    pub fn drain(&self, selection: Selection, fate: Fate) -> io::Result<Vec<Report>> {
         self.sync(|ledger| {
-            let reports = ledger.take(selection);
+            let entries = ledger.take(selection);
+            self.retire(&entries, fate);
+            let reports: Vec<Report> = entries.into_iter().map(|entry| entry.report).collect();
             let change = LedgerChange::from_changed(!reports.is_empty());
             (reports, change)
         })
@@ -351,6 +401,7 @@ impl Inbox {
             Some(entry) => match append_line(&log, &drop_log_line(&entry, chrono::Utc::now())) {
                 Err(e) => (Err(e), LedgerChange::Unchanged),
                 Ok(()) => {
+                    self.retire(std::slice::from_ref(&entry), Fate::Dropped);
                     ledger.remove(entry.id);
                     (Ok(Some(entry)), LedgerChange::Changed)
                 }
@@ -362,6 +413,7 @@ impl Inbox {
         let log = self.dir.with_file_name(DROP_LOG);
         self.sync(|ledger| {
             let entries = ledger.drop_worker(worker.as_str());
+            self.retire(&entries, Fate::Dropped);
             let now = chrono::Utc::now();
             let logged = entries
                 .iter()
@@ -369,6 +421,13 @@ impl Inbox {
             let change = LedgerChange::from_changed(!entries.is_empty());
             (Dropped { entries, logged }, change)
         })
+    }
+
+    pub fn with_history(&self) -> io::Result<(Ledger, Vec<Retired>)> {
+        self.sync(|ledger| {
+            let joined = self.read_history().map(|history| (ledger.clone(), history));
+            (joined, LedgerChange::Unchanged)
+        })?
     }
 
     pub fn ledger(&self) -> io::Result<Ledger> {

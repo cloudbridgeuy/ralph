@@ -413,22 +413,23 @@ impl Fixture {
     fn prompt_stays_clear_after(&self, pair: &str, line: &str, shown: &str) {
         let (_child, pty) = self.prompt_pane(&["--pair", pair]);
         self.press(&pty, &format!("{line}\r"));
-        self.wait_for(&format!("{shown:?} under the footer"), |f| {
+        let screen = self.wait_for(&format!("{shown:?} outside the draft"), |f| {
             let screen = f.visible(&pty.output);
             let rows: Vec<&str> = screen.lines().collect();
-            let footer = rows.iter().position(|row| row.contains(PANE_READY))?;
-            rows[footer..]
+            let draft = rows
                 .iter()
-                .any(|row| row.contains(shown))
-                .then_some(())
+                .position(|row| row.contains(PANE_READY))?
+                .checked_sub(1)?;
+            let outside = rows
+                .iter()
+                .enumerate()
+                .any(|(at, row)| at != draft && row.contains(shown));
+            outside.then_some(screen)
         });
-        sleep(SETTLE);
-        let screen = self.visible(&pty.output);
         let rows: Vec<&str> = screen.lines().collect();
         let footer = rows.iter().position(|row| row.contains(PANE_READY));
         let footer = footer.unwrap_or_default();
         assert!(footer > 1, "{screen}");
-        assert!(rows.iter().any(|row| row.contains(shown)), "{screen}");
         assert!(!rows[footer - 1].contains(shown), "{screen}");
     }
 }

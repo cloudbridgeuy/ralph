@@ -245,3 +245,43 @@ fn a_prefill_becomes_one_insert_command() {
 fn no_prefill_makes_no_command() {
     assert_eq!(prefill_commands(None), Vec::new());
 }
+
+fn left_after(
+    dir: &Path,
+    act: impl FnOnce(&Monitor, Option<Active>),
+) -> Vec<ralph_core::inbox_history::Fate> {
+    let (_, active) = started(dir);
+    let monitor = monitor(dir);
+    let report = Report::from_worker(
+        &ralph_core::worker::WorkerId::parse("check").unwrap(),
+        chrono::DateTime::UNIX_EPOCH,
+        ralph_core::worker::ReportStatus::Done,
+        "t".to_string(),
+    );
+    monitor.inbox.post(&report, 1).unwrap();
+    act(
+        &monitor,
+        Some(with_outcome(&active, WatchOutcome::Exited(0))),
+    );
+    let (_, history) = monitor.inbox.with_history().unwrap();
+    history.into_iter().map(|gone| gone.fate).collect()
+}
+
+#[test]
+fn a_discarded_check_report_is_not_listed_as_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let fates = left_after(dir.path(), |monitor, _| {
+        discard_reports(monitor, "check").unwrap();
+    });
+    assert_eq!(fates, [ralph_core::inbox_history::Fate::Dropped]);
+}
+
+#[test]
+fn a_held_check_report_is_listed_as_send_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (send_it, _) = started(dir.path());
+    let fates = left_after(dir.path(), |monitor, mut sending| {
+        held_item(&send_it, &mut sending, InboxId::FIRST, monitor).unwrap();
+    });
+    assert_eq!(fates, [ralph_core::inbox_history::Fate::SendIt]);
+}

@@ -10,6 +10,7 @@ use ralph_core::chat_runs::not_served;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_status::{route_input, Route};
 use ralph_core::inbox::{unread_turn, Selection, UnreadTurn};
+use ralph_core::inbox_history::Fate;
 use ralph_core::worker::Report;
 use ralph_server::chat::port::{SessionPort, TurnCall};
 use ralph_server::chat::send_it::Screen;
@@ -29,7 +30,7 @@ pub(super) fn take_reports(
     open: &OpenSession,
     selection: Selection,
 ) -> io::Result<Result<Taken, String>> {
-    let reports = open.session.core.drain(selection)?;
+    let reports = open.session.core.drain(selection, Fate::Sent)?;
     Ok(unread_turn(selection, &reports).map(|unread| Taken { reports, unread }))
 }
 

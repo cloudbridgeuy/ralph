@@ -284,8 +284,8 @@ pub(super) fn history_call(
 
 fn run_read(route: Route, ctx: &Shared, out: &mut dyn Write) -> io::Result<()> {
     match route {
-        Route::ListInbox => inbox::list(ctx.inbox, out),
-        Route::PeekInbox(id) => inbox::peek(ctx.inbox, id, ctx.display, ctx.width, out),
+        Route::ListInbox(listing) => inbox::list(ctx.inbox, listing, out),
+        Route::PeekInbox(pick) => inbox::peek(ctx.inbox, pick, ctx.display, ctx.width, out),
         Route::InboxUsage => inbox::usage(out),
         Route::History(call) => {
             let text = history_call(ctx.store, &call, CallSource::Slash)
@@ -304,7 +304,7 @@ fn run_read(route: Route, ctx: &Shared, out: &mut dyn Write) -> io::Result<()> {
 
 fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<()> {
     match route {
-        read @ (Route::ListInbox
+        read @ (Route::ListInbox(_)
         | Route::PeekInbox(_)
         | Route::InboxUsage
         | Route::History(_)

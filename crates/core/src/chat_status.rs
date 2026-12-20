@@ -31,7 +31,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-pub const INBOX_USAGE: &str = "Usage: /inbox [next | N | list | peek N | drop N]";
+pub const INBOX_USAGE: &str =
+    "Usage: /inbox [next | N | list [--all] | peek N | peek --all <id> | drop N]";
 const SEPARATOR: &str = " · ";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,13 +275,19 @@ impl WebCommand {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listing {
+    Unread,
+    Recent,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     Send(String),
     Shell(String),
     ReadInbox(Selection),
-    ListInbox,
-    PeekInbox(Position),
+    ListInbox(Listing),
+    PeekInbox(Pick),
     DropInbox(Position),
     InboxUsage,
     Watch(WatchCommand),
@@ -397,7 +404,7 @@ impl Route {
             Route::Workers(_)
             | Route::WorkerCosts(_)
             | Route::PeekInbox(_)
-            | Route::ListInbox
+            | Route::ListInbox(_)
             | Route::Help(_)
             | Route::Config
             | Route::Info
@@ -601,8 +608,14 @@ fn inbox_route(args: &str) -> Route {
     };
     match (InboxSub::parse(first), rest) {
         (Some(InboxSub::Next), []) => Route::ReadInbox(Selection::Next),
-        (Some(InboxSub::List), []) => Route::ListInbox,
-        (Some(InboxSub::Peek), [n]) => n.parse().map_or(Route::InboxUsage, Route::PeekInbox),
+        (Some(InboxSub::List), []) => Route::ListInbox(Listing::Unread),
+        (Some(InboxSub::List), ["--all"]) => Route::ListInbox(Listing::Recent),
+        (Some(InboxSub::Peek), ["--all", id]) => id
+            .parse()
+            .map_or(Route::InboxUsage, |id| Route::PeekInbox(Pick::Id(id))),
+        (Some(InboxSub::Peek), [n]) => n
+            .parse()
+            .map_or(Route::InboxUsage, |p| Route::PeekInbox(Pick::At(p))),
         (Some(InboxSub::Drop), [n]) => n.parse().map_or(Route::InboxUsage, Route::DropInbox),
         (Some(InboxSub::Next | InboxSub::List | InboxSub::Peek | InboxSub::Drop), _) => {
             Route::InboxUsage

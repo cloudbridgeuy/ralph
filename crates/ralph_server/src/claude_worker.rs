@@ -333,6 +333,13 @@ impl Shared {
     }
 }
 
+fn real_transcript_path(claude_dir: &Path, worktree: &Path, session_id: &str) -> PathBuf {
+    let real = worktree
+        .canonicalize()
+        .unwrap_or_else(|_| worktree.to_path_buf());
+    claude_transcript_path(claude_dir, &real.to_string_lossy(), session_id)
+}
+
 fn headless_usage(
     id: &str,
     store: &Path,
@@ -347,7 +354,6 @@ fn headless_usage(
         &dirs::home_dir()?,
         &request.worktree,
     );
-    let cwd = request.worktree.to_string_lossy();
     Some(HeadlessUsage {
         target: UsageTarget {
             worker: id.to_string(),
@@ -356,7 +362,7 @@ fn headless_usage(
             usage: usage_path(),
         },
         session_id: session_id.to_string(),
-        transcript: claude_transcript_path(&claude_dir, &cwd, session_id),
+        transcript: real_transcript_path(&claude_dir, &request.worktree, session_id),
         finished: Mutex::default(),
     })
 }

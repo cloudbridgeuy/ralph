@@ -37,6 +37,7 @@ ralph thread <ls|drop <NAME>|merge <NAME> [--view]|park <NAME>|revive <NAME>|pul
 - `crates/ralph_server/src/chat/keepalive.rs`: the keepalive loop (`KeepaliveWatch::run`), started by `spawn_host`.
 - `crates/core/src/chat_status.rs`: footer hints, input routing, worker state parsing, memory size.
 - `crates/core/src/status_mode.rs`: pure mode selection for the status line mode block.
+- `crates/core/src/pane_style.rs`: the shared pane look: `rule_header`, `clip`, and `Line` parts with a `Tone` that the shell paints.
 - `crates/core/src/status_segments/`: status line types (`mod.rs`), segment building and priorities (`build.rs`), and the pure width layout (`layout.rs`).
 - `crates/ralph/src/status_theme.rs`: `[theme.status]` keys, defaults and validation.
 - `crates/ralph/src/chat/statusbar.rs`: paints the laid-out segments with the `[theme.status]` colors.

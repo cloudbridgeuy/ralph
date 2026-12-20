@@ -695,3 +695,25 @@ fn claude_stub_on_the_child_path_drives_the_tool_mark() {
     stub.wait().unwrap();
     assert_eq!(seen, [Some((1, "Bash".to_string())), None]);
 }
+
+#[test]
+fn a_symlinked_worktree_reads_the_transcript_of_the_resolved_path() {
+    let dir = TempDir::new().unwrap();
+    let target = dir.path().join("target");
+    let link = dir.path().join("link");
+    fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let config_dir = dir.path().join("claude");
+    let mut config = AppConfig::default();
+    config.claude.config_dir = Some(config_dir.clone());
+    let request = SpawnRequest {
+        worktree: link,
+        ..spawn_request()
+    };
+    let usage = headless_usage("w", dir.path(), &request, &config, "sid").unwrap();
+    let resolved = fs::canonicalize(&target).unwrap();
+    assert_eq!(
+        usage.transcript,
+        claude_transcript_path(&config_dir, &resolved.to_string_lossy(), "sid")
+    );
+}

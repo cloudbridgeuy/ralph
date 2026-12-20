@@ -14,6 +14,7 @@ use ralph_core::chat_send_it::{
 use ralph_core::chat_status::Route;
 use ralph_core::chat_suggestion::driven_fill;
 use ralph_core::inbox::{InboxId, Pick, Selection};
+use ralph_core::inbox_history::Fate;
 use ralph_core::program_status::Phase;
 use ralph_core::worker::Report;
 use ralph_server::chat::monitor::{Monitor, RefreshScope};
@@ -126,7 +127,7 @@ pub(crate) fn held_item(
     let Some(outcome) = outcome else {
         return Ok(read);
     };
-    let reports = monitor.drain(Selection::One(Pick::Id(id)))?;
+    let reports = monitor.drain(Selection::One(Pick::Id(id)), Fate::SendIt)?;
     monitor.refresh(RefreshScope::Full);
     let Some(active) = sending.take() else {
         return Ok(read);
@@ -315,7 +316,7 @@ fn stop_check(monitor: &Monitor, active: &Active) {
 fn discard_reports(monitor: &Monitor, source: &str) -> io::Result<()> {
     let ledger = monitor.inbox.ledger()?;
     for id in reports_from(ledger.entries(), source) {
-        monitor.drain(Selection::One(Pick::Id(id)))?;
+        monitor.drain(Selection::One(Pick::Id(id)), Fate::Dropped)?;
     }
     Ok(())
 }
@@ -382,7 +383,7 @@ impl InboxTurn<'_> {
         sending: &mut Option<Active>,
     ) -> Result<Option<Read>, Box<dyn std::error::Error>> {
         self.port.set_phase(Phase::Turn);
-        let drained = self.monitor.drain(selection)?;
+        let drained = self.monitor.drain(selection, Fate::Sent)?;
         self.port.refresh();
         let Some(unread) = inbox::read(
             selection,

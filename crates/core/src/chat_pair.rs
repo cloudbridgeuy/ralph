@@ -1,19 +1,15 @@
-use crate::chat_status::{truncate_to_width, Status, WorkerState};
+use crate::chat_status::{Status, WorkerState};
 use crate::chat_thread_id::ThreadLabel;
 use crate::code_frame::Columns;
+use crate::pane_style::{clip, rule_header, Line, RuleHeader};
 use crate::sanitize::strip_controls;
 use crate::worker::shell_quote;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use unicode_width::UnicodeWidthStr;
 
 const MAX_ID_CHARS: usize = 32;
 const NO_OUTPUT_PANE: &str = "no output pane";
-const NOTICE_LEAD: &str = "―― ";
-const NOTICE_RULE: &str = "―";
-const NOTICE_END: &str = "――";
 const FACTS_INDENT: &str = "   ";
-const MIN_RULED: usize = 8;
 pub const INFO_ONLY_IN_PANE: &str =
     "/info runs only in the prompt pane: ralph chat --connect <socket> --prompt";
 
@@ -205,54 +201,21 @@ pub struct Arrival<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArrivalNotice {
-    pub place: String,
-    pub origin: Option<String>,
-    pub fill: usize,
-    pub tail: Option<String>,
+    pub header: Line,
     pub facts: Option<String>,
 }
 
 impl ArrivalNotice {
     pub fn plain(&self) -> String {
-        self.styled(str::to_string, str::to_string)
-    }
-
-    pub fn styled(&self, place: impl Fn(&str) -> String, rule: impl Fn(&str) -> String) -> String {
-        let mut out = place(&self.place);
-        if self.fill > 0 {
-            out = format!("{}{out}", rule(NOTICE_LEAD));
-            if let Some(origin) = &self.origin {
-                out = format!("{out} {origin}");
-            }
-            out = format!("{out} {}", rule(&NOTICE_RULE.repeat(self.fill)));
-            if let Some(tail) = &self.tail {
-                out = format!("{out} {tail} {}", rule(NOTICE_END));
-            }
-        }
+        let header = self.header.plain();
         match &self.facts {
-            Some(facts) => format!("{out}\n{facts}"),
-            None => out,
+            Some(facts) => format!("{header}\n{facts}"),
+            None => header,
         }
     }
 }
 
 pub fn arrival_notice(arrival: &Arrival<'_>, width: Columns) -> ArrivalNotice {
-    let width = usize::from(width.0);
-    let place = arrival.at.name();
-    let facts = arrival
-        .facts
-        .and_then(facts_line)
-        .map(|line| clipped(&format!("{FACTS_INDENT}{line}"), width));
-    let bare = ArrivalNotice {
-        place: clipped(place, width),
-        origin: None,
-        fill: 0,
-        tail: None,
-        facts,
-    };
-    if width < MIN_RULED {
-        return bare;
-    }
     let origin = match arrival.came {
         Came::First => None,
         Came::From(from) => Some(format!("← {}", from.name())),
@@ -261,25 +224,18 @@ pub fn arrival_notice(arrival: &Arrival<'_>, width: Columns) -> ArrivalNotice {
         Came::First => format!("following {}", arrival.pair),
         Came::From(_) => arrival.pair.to_string(),
     };
-    let tries = [(origin.clone(), Some(tail)), (origin, None), (None, None)];
-    let fitted = tries.into_iter().find_map(|(origin, tail)| {
-        let used = header_width(place, origin.as_deref(), tail.as_deref());
-        (used < width).then(|| ArrivalNotice {
-            place: place.to_string(),
-            origin,
-            fill: width - used,
-            tail,
-            ..bare.clone()
-        })
-    });
-    fitted.unwrap_or_else(|| {
-        let room = width - header_width("", None, None) - 1;
-        ArrivalNotice {
-            place: clipped(place, room),
-            fill: 1,
-            ..bare
-        }
-    })
+    let header = RuleHeader {
+        title: arrival.at.name(),
+        origin: origin.as_deref(),
+        tail: Some(&tail),
+    };
+    ArrivalNotice {
+        header: rule_header(&header, width),
+        facts: arrival
+            .facts
+            .and_then(facts_line)
+            .map(|line| clip(&format!("{FACTS_INDENT}{line}"), width)),
+    }
 }
 
 pub fn thread_facts(status: &Status, last: LastTurn) -> ThreadFacts {
@@ -292,13 +248,6 @@ pub fn thread_facts(status: &Status, last: LastTurn) -> ThreadFacts {
         },
         unread: status.unread,
     }
-}
-
-fn header_width(place: &str, origin: Option<&str>, tail: Option<&str>) -> usize {
-    let lead = NOTICE_LEAD.width() + place.width() + 1;
-    let origin = origin.map_or(0, |origin| origin.width() + 1);
-    let tail = tail.map_or(0, |tail| tail.width() + NOTICE_END.width() + 2);
-    lead + origin + tail
 }
 
 fn facts_line(facts: &ThreadFacts) -> Option<String> {
@@ -320,14 +269,6 @@ fn facts_line(facts: &ThreadFacts) -> Option<String> {
 
 fn one_line(text: &str) -> String {
     strip_controls(text).replace(['\n', '\t'], " ")
-}
-
-fn clipped(text: &str, width: usize) -> String {
-    match text.width() <= width {
-        true => text.to_string(),
-        false if width == 0 => String::new(),
-        false => format!("{}…", truncate_to_width(text, width - 1)),
-    }
 }
 
 pub fn status_segment(id: &PairId, facts: Option<&PairFacts>) -> String {
@@ -648,9 +589,6 @@ mod tests {
     #[test]
     fn an_arrival_names_the_thread_where_it_came_from_and_the_pair() {
         let shown = notice(&auth(), &Came::From(Place::Main), None, 64);
-        assert_eq!(shown.place, "auth");
-        assert_eq!(shown.origin.as_deref(), Some("← main"));
-        assert_eq!(shown.tail.as_deref(), Some("calm-otter"));
         assert_eq!(shown.facts, None);
         let expected = format!("―― auth ← main {} calm-otter ――", rules(35));
         assert_eq!(shown.plain(), expected);
@@ -662,8 +600,6 @@ mod tests {
     #[test]
     fn a_first_follow_says_following_and_has_no_origin() {
         let shown = notice(&Place::Main, &Came::First, None, 64);
-        assert_eq!(shown.origin, None);
-        assert_eq!(shown.tail.as_deref(), Some("following calm-otter"));
         let expected = format!("―― main {} following calm-otter ――", rules(32));
         assert_eq!(shown.plain(), expected);
     }
@@ -728,6 +664,29 @@ mod tests {
         let busy = waiting(LastTurn::Running, 2, 0, 0);
         let narrow = notice(&auth(), &Came::From(Place::Main), Some(&busy), 24);
         assert_eq!(narrow.facts.as_deref(), Some("   turn running · 2 wor…"));
+    }
+
+    #[test]
+    fn the_arrival_header_text_is_unchanged_on_rule_header() {
+        let busy = waiting(LastTurn::Running, 2, 0, 0);
+        let shown = |came: &Came, width| notice(&auth(), came, Some(&busy), width).plain();
+        let from = Came::From(Place::Main);
+        let facts = "   turn running · 2 workers";
+        assert_eq!(
+            shown(&from, 40),
+            format!("―― auth ← main {} calm-otter ――\n{facts}", rules(11))
+        );
+        assert_eq!(
+            shown(&Came::First, 40),
+            format!("―― auth {} following calm-otter ――\n{facts}", rules(8))
+        );
+        assert_eq!(
+            shown(&from, 29),
+            format!("―― auth ← main {}\n{facts}", rules(14))
+        );
+        assert_eq!(shown(&from, 8), "―― au… ―\n   turn…");
+        assert_eq!(shown(&from, 7), "auth\n   tur…");
+        assert_eq!(shown(&from, 0), "\n");
     }
 
     #[test]

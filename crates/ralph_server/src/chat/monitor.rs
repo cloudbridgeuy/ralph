@@ -23,6 +23,7 @@ use ralph_core::chat_status::{
 use ralph_core::chat_thread_auto::split_close_reports;
 use ralph_core::inbox::Selection;
 use ralph_core::inbox_alert::fresh_reports;
+use ralph_core::inbox_history::Fate;
 use ralph_core::program_status::{self, report_for, Phase};
 use ralph_core::schedule_resume::LostTurn;
 use ralph_core::worker::{
@@ -162,9 +163,9 @@ impl Monitor {
         )
     }
 
-    pub fn drain(&self, selection: Selection) -> io::Result<Vec<Report>> {
+    pub fn drain(&self, selection: Selection, fate: Fate) -> io::Result<Vec<Report>> {
         let reports = self.scheduled_reports.ingest(|| {
-            let (_, reports) = split_close_reports(self.inbox.drain(selection)?);
+            let (_, reports) = split_close_reports(self.inbox.drain(selection, fate)?);
             Ok::<_, io::Error>(reports)
         })?;
         locked(&self.seen).extend(latest_states(&reports));

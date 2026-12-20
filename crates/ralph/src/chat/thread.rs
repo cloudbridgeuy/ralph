@@ -874,7 +874,13 @@ mod tests {
             .post(&merged_report(&auth, "b", chrono::DateTime::UNIX_EPOCH), 1)
             .unwrap();
         assert_eq!(counts(1), (1, 2));
-        assert_eq!(inbox.drain(Selection::All).unwrap().len(), 2);
+        assert_eq!(
+            inbox
+                .drain(Selection::All, ralph_core::inbox_history::Fate::Sent)
+                .unwrap()
+                .len(),
+            2
+        );
         assert_eq!(counts(0), (0, 0));
     }
 

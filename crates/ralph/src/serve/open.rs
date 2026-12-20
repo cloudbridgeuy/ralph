@@ -54,6 +54,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub(super) struct Turning<'a>(&'a AtomicBool);
+
+impl<'a> Turning<'a> {
+    pub(super) fn start(idle: &'a AtomicBool) -> Self {
+        idle.store(false, Ordering::SeqCst);
+        Self(idle)
+    }
+}
+
+impl Drop for Turning<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 pub(super) struct OpenSession {
     maintenance: Mutex<Option<HostGuard>>,
     idle: Arc<AtomicBool>,
@@ -103,11 +118,10 @@ impl OpenSession {
         if maintenance.is_none() {
             return Err("session is closed".into());
         }
-        self.idle.store(false, Ordering::SeqCst);
+        let _turning = Turning::start(&self.idle);
         let mut ran = None;
         self.session
             .around(&mut || ran = Some(self.session.turn(call, cancel)));
-        self.idle.store(true, Ordering::SeqCst);
         ran.ok_or("snapshots did not run the turn")?
     }
 

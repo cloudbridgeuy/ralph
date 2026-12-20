@@ -39,7 +39,9 @@ fn malformed_message_file_is_skipped_and_others_delivered() {
     .unwrap();
     post("second", 2);
 
-    let delivered = inbox.drain(Selection::All).unwrap();
+    let delivered = inbox
+        .drain(Selection::All, ralph_core::inbox_history::Fate::Sent)
+        .unwrap();
     let texts: Vec<&str> = delivered.iter().map(|r| r.text.as_str()).collect();
     assert_eq!(texts, ["first", "second"]);
     assert!(!inbox_dir.join("2026-01-01T00-00-01.5Z-bad.json").exists());
