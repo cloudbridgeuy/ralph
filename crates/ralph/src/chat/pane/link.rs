@@ -21,8 +21,15 @@ pub(in crate::chat) enum Inbound {
     Draft(String),
     History(Vec<String>),
     Thread(Option<ThreadRef>),
-    Ask { kind: QuestionKind, hinted: bool },
-    Turn { cancel: CancelToken, queue: Queue },
+    Ask {
+        kind: QuestionKind,
+        hinted: bool,
+    },
+    Turn {
+        cancel: CancelToken,
+        queue: Queue,
+        on: Option<ThreadRef>,
+    },
     TurnEnded(SyncSender<Queue>),
     Watching(bool),
 }

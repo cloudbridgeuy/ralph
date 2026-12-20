@@ -8,7 +8,7 @@ use ralph_core::chat_stage::{StageCommand, STAGE_USAGE};
 use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, StageForm, StageReply};
 use std::error::Error;
 
-pub(super) fn stage_ask(command: &StageCommand) -> Option<StageForm> {
+pub(in crate::chat) fn stage_ask(command: &StageCommand) -> Option<StageForm> {
     match command {
         StageCommand::Show => Some(StageForm::View),
         StageCommand::Raw => Some(StageForm::Raw),
@@ -25,7 +25,7 @@ pub(super) struct Paint {
 }
 
 impl Paint {
-    fn detect(stdout_is_tty: bool) -> Self {
+    pub(super) fn detect(stdout_is_tty: bool) -> Self {
         let theme = ThemeConfig::from_config_and_env();
         Self {
             palette: MarkdownTheme::from_config(Some(&theme)).palette,
@@ -34,7 +34,7 @@ impl Paint {
     }
 }
 
-fn shown(reply: StageReply, width: usize, paint: &Paint) -> String {
+pub(super) fn shown(reply: StageReply, width: usize, paint: &Paint) -> String {
     match reply {
         StageReply::View { view } => stage_shown(view, width, &paint.palette, paint.color),
         StageReply::Raw { turn_text } => turn_text,

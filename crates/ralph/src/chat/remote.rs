@@ -877,7 +877,7 @@ pub(super) mod permission;
 mod printer;
 mod prompt;
 mod redial;
-mod stage;
+pub(super) mod stage;
 #[cfg(test)]
 mod tests;
 mod typing;

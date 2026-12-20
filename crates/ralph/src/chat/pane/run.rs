@@ -18,6 +18,7 @@ use ralph_core::chat_pair::{attached_outputs, info_text, output_toast, PairInfo,
 use ralph_core::chat_pane::{step, Activity, Effect, Event, Pane, Recall, Resume, Size, ToastLine};
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Route, Status};
+use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget};
 use ratatui_textarea::TextArea;
 use std::collections::{BTreeSet, VecDeque};
@@ -52,6 +53,7 @@ struct Shell {
     setup: Setup,
     boxed: Boxed,
     cancel: Option<CancelToken>,
+    turn_on: Option<ThreadRef>,
     watching: bool,
     queue: Queue,
     esc_pending: bool,
@@ -78,6 +80,7 @@ pub(in crate::chat) fn open(
         setup,
         boxed: Boxed::default(),
         cancel: None,
+        turn_on: None,
         watching: false,
         queue: Queue::default(),
         esc_pending: false,
@@ -143,8 +146,9 @@ impl Shell {
                     self.pane.hint = None;
                 }
             }
-            Inbound::Turn { cancel, queue } => {
+            Inbound::Turn { cancel, queue, on } => {
                 self.cancel = Some(cancel);
+                self.turn_on = on;
                 self.queue = queue;
                 self.apply(vec![Event::TurnStarted]);
             }
@@ -401,7 +405,7 @@ impl Shell {
         let queue = std::mem::take(&mut self.queue);
         let wired = Wired(self.setup.side.as_ref());
         let mut sink = CommandSink::new(wired, self.pane.size.columns, self.setup.links);
-        self.queue = sink.command(&route, &typed, self.pane.activity, queue);
+        self.queue = sink.command(&route, &typed, self.turn_on.as_ref(), queue);
         let marker = queued_marker(waiting, &self.queue);
         let toast = marker.and_then(|text| ToastLine::first_line(&text));
         self.apply(toast.map(Event::Changed).into_iter().collect());

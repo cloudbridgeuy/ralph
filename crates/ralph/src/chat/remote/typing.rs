@@ -5,6 +5,7 @@ use super::local::{apply_mute_reply, colored, help_text, mute_request};
 use super::pane::{relayed, say};
 use super::printer::Printer;
 use super::prompt::ConnectPrompt;
+use super::stage::{shown, Paint};
 use super::{cancel_sent_after_question, Refused, RemoteSession};
 use crate::chat::editor::{build_queue_editor, edit_queue_draft_temp};
 use crate::chat::keys::{drain_input, exit_for, read_whole_input, wait_settled, Step};
@@ -138,6 +139,13 @@ impl Desk {
             Ok(ServerMsg::Done { message } | ServerMsg::Error { message }) => {
                 self.printer.line(&message)
             }
+            Ok(ServerMsg::Stage { reply }) => say(
+                self.printer.as_ref(),
+                &self.target,
+                self.pair.as_ref(),
+                landing,
+                &shown(reply, screen_columns(), &Paint::detect(self.tty)),
+            ),
             Ok(_) => warn("ralph serve did not answer the command"),
             Err(error) => warn(format!("Failed to run the command: {error}")),
         }
@@ -361,6 +369,7 @@ impl Typing {
             let _ = link.to.send(Inbound::Turn {
                 cancel: watch.cancel,
                 queue,
+                on: watch.thread,
             });
             self.running.set(true);
             return;
