@@ -81,7 +81,8 @@ impl Entry {
                 | Command::View
                 | Command::Rerender
                 | Command::Web
-                | Command::Mute => Group::Look,
+                | Command::Mute
+                | Command::Info => Group::Look,
             },
         }
     }
@@ -119,6 +120,7 @@ impl Entry {
             Command::View => brief("render a markdown file", "/view plan.md"),
             Command::Rerender => brief("print a reply again", "/rerender 2"),
             Command::Mute => brief("silence inbox alerts", "/mute 30m"),
+            Command::Info => brief("the prompt pane pair and output pane", "/info"),
         }
     }
 }

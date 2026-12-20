@@ -2,6 +2,7 @@ use crate::chat_status::{truncate_to_width, Status, WorkerState};
 use crate::chat_thread_id::ThreadLabel;
 use crate::code_frame::Columns;
 use crate::sanitize::strip_controls;
+use crate::worker::shell_quote;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use unicode_width::UnicodeWidthStr;
@@ -13,6 +14,8 @@ const NOTICE_RULE: &str = "―";
 const NOTICE_END: &str = "――";
 const FACTS_INDENT: &str = "   ";
 const MIN_RULED: usize = 8;
+pub const INFO_ONLY_IN_PANE: &str =
+    "/info runs only in the prompt pane: ralph chat --connect <socket> --prompt";
 
 const MOODS: [&str; 32] = [
     "amber", "bold", "brisk", "calm", "clever", "cosy", "crisp", "eager", "fair", "gentle", "glad",
@@ -335,6 +338,31 @@ pub fn status_segment(id: &PairId, facts: Option<&PairFacts>) -> String {
     }
 }
 
+pub struct PairInfo<'a> {
+    pub id: &'a PairId,
+    pub target: &'a str,
+    pub facts: Option<&'a PairFacts>,
+    pub thread: Option<&'a str>,
+}
+
+pub fn info_text(info: &PairInfo<'_>) -> String {
+    let id = info.id;
+    let following = info.facts.filter(|facts| facts.id == *id);
+    let attached = match following.map(|facts| facts.outputs) {
+        None => "unknown".to_string(),
+        Some(0) => "no".to_string(),
+        Some(count) => format!("yes ({count})"),
+    };
+    format!(
+        "pair: {id}\n\
+         output pane: ralph chat --connect {} --output --follow {id}\n\
+         output pane attached: {attached}\n\
+         thread: {}",
+        shell_quote(info.target),
+        info.thread.unwrap_or("main")
+    )
+}
+
 pub fn left_line(id: &PairId) -> String {
     format!("prompt `{id}` left")
 }
@@ -493,6 +521,41 @@ mod tests {
             outputs: 0,
         };
         assert_eq!(status_segment(&own, Some(&stale)), "pair calm-otter");
+    }
+
+    #[test]
+    fn info_names_the_pair_the_output_pane_command_whether_one_follows_and_the_thread() {
+        let own = id("calm-otter");
+        let facts = |outputs| PairFacts {
+            id: own.clone(),
+            outputs,
+        };
+        let info = |facts: Option<&PairFacts>, thread: Option<&str>| {
+            info_text(&PairInfo {
+                id: &own,
+                target: "/tmp/my serve.sock",
+                facts,
+                thread,
+            })
+        };
+        assert_eq!(
+            info(Some(&facts(0)), None),
+            "pair: calm-otter\n\
+             output pane: ralph chat --connect '/tmp/my serve.sock' --output --follow calm-otter\n\
+             output pane attached: no\n\
+             thread: main"
+        );
+        let two = info(Some(&facts(2)), Some("auth"));
+        assert!(two.contains("output pane attached: yes (2)\n"), "{two}");
+        assert!(two.ends_with("thread: auth"), "{two}");
+        let stale = PairFacts {
+            id: id("shy-wren"),
+            outputs: 3,
+        };
+        for unknown in [None, Some(&stale)] {
+            let shown = info(unknown, None);
+            assert!(shown.contains("output pane attached: unknown\n"), "{shown}");
+        }
     }
 
     #[test]

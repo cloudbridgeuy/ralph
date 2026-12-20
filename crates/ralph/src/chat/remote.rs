@@ -784,9 +784,9 @@ fn run_in_pane(
     desk: typing::Desk,
     (to, inbound): (Sender<Inbound>, Receiver<Inbound>),
 ) -> Result<Departure, Box<dyn Error>> {
-    if setup.pair.is_none() {
+    let Some(pair) = setup.pair.clone() else {
         return Ok(Departure::Restart);
-    }
+    };
     let (rows, rows_in) = std::sync::mpsc::sync_channel(PANE_ROWS);
     print_above_prompt(Some(rows));
     let shared = lock(&remote.stream).live.shared();
@@ -805,6 +805,8 @@ fn run_in_pane(
     let setup = Setup {
         side: Box::new(desk),
         status,
+        pair,
+        target: remote.target.to_string(),
         facts: Box::new(move || lock_shared(&shared)),
         rows: rows_in,
         editor: remote.editor.clone(),

@@ -113,7 +113,8 @@ fn lists_hold_every_variant() {
             Recall,
             Search,
             Rules,
-            Mute
+            Mute,
+            Info
         }
     );
     assert_lists_every!(
@@ -681,7 +682,8 @@ fn keywords(command: Command) -> Vec<&'static str> {
         | Command::Answer
         | Command::Zoom
         | Command::Recall
-        | Command::Mute => Vec::new(),
+        | Command::Mute
+        | Command::Info => Vec::new(),
     }
 }
 
@@ -777,9 +779,9 @@ fn the_help_tool_description_names_keys_cells_and_status() {
 }
 
 #[test]
-fn bare_help_fits_in_forty_lines_at_eighty_columns() {
+fn bare_help_fits_in_forty_one_lines_at_eighty_columns() {
     let lines = bare_help(80).lines().count();
-    assert!(lines <= 40, "{lines} lines");
+    assert!(lines <= 41, "{lines} lines");
 }
 
 #[test]

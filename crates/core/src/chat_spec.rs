@@ -164,7 +164,8 @@ fn command_offers(
         | Command::Recall
         | Command::Search
         | Command::Rules
-        | Command::Mute => Offers::default(),
+        | Command::Mute
+        | Command::Info => Offers::default(),
     }
 }
 

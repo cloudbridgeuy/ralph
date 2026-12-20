@@ -175,6 +175,34 @@ fn a_prompt_pane_frees_its_pair_id_when_it_detaches() {
 }
 
 #[test]
+fn info_in_a_prompt_pane_names_the_pair_and_whether_an_output_pane_follows() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "info-zq"]);
+    fixture.press(&pty, "/info\r");
+    fixture.shows(&pty, "output pane attached: no");
+    let screen = fixture.screen(&pty.output);
+    for line in ["pair: info-zq", "--output --follow info-zq", "thread: main"] {
+        assert!(screen.contains(line), "{line}: {screen}");
+    }
+    let (_output, _shown) = fixture.output_pane("info-zq");
+    fixture.wait_for("info to see the output pane", |f| {
+        f.press(&pty, "/info\r");
+        f.screen(&pty.output)
+            .contains("output pane attached: yes (1)")
+            .then_some(())
+    });
+    assert_eq!(fixture.read("turns.log"), "");
+}
+
+#[test]
+fn tab_completes_info_in_a_prompt_pane() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "tab-info-zq"]);
+    fixture.press(&pty, "/inf\t\r");
+    fixture.shows(&pty, "pair: tab-info-zq");
+}
+
+#[test]
 fn a_command_result_and_a_question_still_show_in_the_prompt_pane() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.prompt_pane(&[]);
