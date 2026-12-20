@@ -218,6 +218,7 @@ impl ArrivalNotice {
 pub fn arrival_notice(arrival: &Arrival<'_>, width: Columns) -> ArrivalNotice {
     let origin = match arrival.came {
         Came::First => None,
+        Came::From(from) if from == arrival.at => None,
         Came::From(from) => Some(format!("← {}", from.name())),
     };
     let tail = match arrival.came {
@@ -602,6 +603,16 @@ mod tests {
         let shown = notice(&Place::Main, &Came::First, None, 64);
         let expected = format!("―― main {} following calm-otter ――", rules(32));
         assert_eq!(shown.plain(), expected);
+    }
+
+    #[test]
+    fn an_arrival_notice_never_shows_a_thread_arriving_from_itself() {
+        let thread_self = notice(&auth(), &Came::From(auth()), None, 64).plain();
+        assert!(!thread_self.contains("← auth"), "{thread_self}");
+        assert_eq!(thread_self.width(), 64);
+        let main_self = notice(&Place::Main, &Came::From(Place::Main), None, 64).plain();
+        assert!(!main_self.contains("← main"), "{main_self}");
+        assert_eq!(main_self.width(), 64);
     }
 
     #[test]
