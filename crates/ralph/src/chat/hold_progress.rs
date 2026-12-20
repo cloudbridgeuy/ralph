@@ -3,13 +3,14 @@ use crate::chat::prompt::HoldSize;
 use crate::frame::display_width;
 use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_hold_progress::{
-    hold_state, lines, rebase_progress, redraw, HoldProgress, HoldState, Layout,
+    hold_state, lines, rebase_progress, redraw, HeldStatus, HoldProgress, HoldState, Layout,
 };
 use ralph_core::chat_status::{parsed_workers, RunningWorker};
 use ralph_core::stream::ModelName;
 use ralph_core::worker::{
-    activity_path, branch_name, decode_spawn_record, parse_display_model, spawn_record_path,
-    worktree_for_branch, ActivityMark, HandoffFiles, HarnessId, OpencodeRecord, SessionRecord,
+    activity_path, branch_name, decode_spawn_record, decode_status, parse_display_model,
+    spawn_record_path, status_path, worktree_for_branch, ActivityMark, HandoffFiles, HarnessId,
+    OpencodeRecord, SessionRecord,
 };
 use ralph_server::config::AppConfig;
 use ralph_server::snapshot::{base_with, ORIGIN_HEAD_ARGS};
@@ -81,6 +82,7 @@ impl HoldPanel {
                 width: size.width,
                 slots: size.dimensions.slots(),
                 color: self.color,
+                now: chrono::Utc::now(),
             },
         )
     }
@@ -212,6 +214,10 @@ fn progress_of(
             .map(|mark| mark.state),
         rebase: checkout.and_then(|(tree, _)| rebase_of(tree)),
         commits: checkout.and_then(|(tree, base)| commits_since(tree, base)),
+        status: std::fs::read_to_string(status_path(store_dir, worker.id.as_str()))
+            .ok()
+            .and_then(|text| decode_status(&text))
+            .map(HeldStatus::from),
     }
 }
 
@@ -280,6 +286,7 @@ mod tests {
             activity: None,
             rebase: None,
             commits: None,
+            status: None,
         };
         let size = |height| HoldSize {
             width: 80,
@@ -358,6 +365,7 @@ mod tests {
             activity: None,
             rebase: None,
             commits: Some(2),
+            status: None,
         }];
         let size = |columns, height| HoldSize {
             width: columns,
