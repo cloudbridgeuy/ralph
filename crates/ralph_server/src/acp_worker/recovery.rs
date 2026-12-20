@@ -318,9 +318,36 @@ mod tests {
             scheduled: false,
         };
         write_file(&files.session, &record.render())?;
+        let pending = journal::directory(dir.path(), "A");
+        let receipt = journal::record(&pending)?;
+        write_file(&files.prompt.join("1"), "pending")?;
+        write_file(&files.interrupt.join("1"), "interrupt")?;
         write_file(&files.close, "")?;
         CursorHost::agy(dir.path().into()).poll();
         assert!(!files.session.exists() && !files.close.exists());
+        assert!(!pending.join(receipt).exists());
+        assert!(!dir.path().join("inbox").exists());
+        assert!(!files.prompt.exists());
+        assert_eq!(
+            fs::read_to_string(files.interrupt_result.join("1"))?,
+            "gone"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn agy_close_drops_an_owned_pending_turn() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let files = HandoffFiles::agy(dir.path(), "A");
+        claim_owner(&files.owner)?;
+        let pending = journal::directory(dir.path(), "A");
+        let receipt = journal::record(&pending)?;
+        write_file(&files.close, "")?;
+        CursorHost::agy(dir.path().into()).forget("A", true);
+        assert!(!files.owner.exists());
+        assert!(!files.close.exists());
+        assert!(!pending.join(receipt).exists());
+        assert!(!dir.path().join("inbox").exists());
         Ok(())
     }
 
@@ -412,20 +439,13 @@ mod tests {
             scheduled: false,
         };
         write_file(&files.session, &record.render())?;
-        let report = ralph_core::worker::prompt_failure_report(
-            "agy",
-            &ralph_core::worker::WorkerId::parse("A").unwrap(),
-            "2026-01-01T00:00:00Z".parse().unwrap(),
-            "unfinished",
-        );
-        write_file(
-            &dir.path()
-                .join("agy-pending/A/20260101000000-000000-A.json"),
-            &serde_json::to_string(&report)?,
-        )?;
+        let pending = journal::directory(dir.path(), "A");
+        let receipt = journal::record(&pending)?;
+        let report = fs::read(pending.join(&receipt))?;
         HeadlessHost::resume(CursorHost::agy(dir.path().into()).as_ref());
         assert!(dir.path().join("inbox").is_dir());
         assert_eq!(fs::read_dir(dir.path().join("inbox"))?.count(), 1);
+        assert_eq!(fs::read(dir.path().join("inbox").join(receipt))?, report);
         Ok(())
     }
 
