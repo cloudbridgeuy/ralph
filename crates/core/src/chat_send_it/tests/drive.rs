@@ -815,3 +815,29 @@ fn a_check_step_awaits_its_check_watch_as_a_sender() {
         Awaiting::Report(Sender::parse("watch:send-it-3").unwrap())
     );
 }
+
+#[test]
+fn a_resumed_run_keeps_its_run_id() {
+    let fresh = start(&approved(plan()), &[], &[]).unwrap();
+    let resumed = start(&stopped_on(1), &[], &[]).unwrap();
+    assert_eq!(fresh.driving.run_id, resumed.driving.run_id);
+    assert_eq!(
+        fresh.driving.run_id.as_str(),
+        format!("{}@2026-01-01T00:00:00Z", plan_hash(&plan()))
+    );
+}
+
+#[test]
+fn a_new_approval_of_the_same_plan_gets_a_new_run_id() {
+    let later = Signing {
+        at: "2026-01-02T00:00:00Z",
+        ..signing()
+    };
+    let again = RunFile {
+        approved: Some(Approval::sign(&later, &plan()).unwrap()),
+        ..approved(plan())
+    };
+    let first = start(&approved(plan()), &[], &[]).unwrap();
+    let second = start(&again, &[], &[]).unwrap();
+    assert_ne!(first.driving.run_id, second.driving.run_id);
+}

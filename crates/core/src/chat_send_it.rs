@@ -477,6 +477,20 @@ pub fn plan_hash(plan: &RunPlan) -> String {
     full_hash(plan).chars().take(HASH_BYTES * 2).collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SendItRunId(String);
+
+impl SendItRunId {
+    pub fn of(plan_hash: &str, approval: &Approval) -> SendItRunId {
+        SendItRunId(format!("{plan_hash}@{}", approval.at))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl RunFile {
     pub fn is_approved(&self, trust: Trust) -> bool {
         approval::verify(self.approved.as_ref(), &self.plan, trust).is_ok()
