@@ -2,6 +2,7 @@ use super::*;
 use crate::chat::thread::open::prepare_open;
 use crate::serve::answer::Answer;
 use crate::serve::hold::unless_moved;
+use crate::serve::open::Turning;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_thread_cmd::OpenOpts;
 use ralph_core::serve_hold_seat::{
@@ -9,6 +10,7 @@ use ralph_core::serve_hold_seat::{
 };
 use ralph_server::chat::serve_proto::{hello_reply, ThreadCmd, VERSION};
 use ralph_server::watches::locked;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 #[test]
@@ -698,4 +700,14 @@ fn a_panic_in_a_hold_that_did_not_move_frees_the_slot() {
     let reply = caught(hold).map(|(reply, _)| reply);
     assert_eq!(reply.and_then(error_text).as_deref(), Some(TURN_PANICKED));
     assert!(next_send_runs(&host));
+}
+
+#[test]
+fn a_panic_in_a_turn_leaves_the_session_idle() {
+    let idle = AtomicBool::new(true);
+    caught(|| {
+        let _turning = Turning::start(&idle);
+        panic!("a turn panicked")
+    });
+    assert!(idle.load(Ordering::SeqCst));
 }
