@@ -47,12 +47,15 @@ use ralph_server::warn::warn;
 use std::cell::RefCell;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub(super) const HOLD_MOVED: &str = "the hold moved to another connection";
+pub(super) const TURN_PANICKED: &str =
+    "the turn failed with an internal error; the session is free";
 const STOPPED_MID_TURN: &str = "ralph serve stopped during this turn. Not sent again.";
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -661,7 +664,7 @@ pub(super) fn movable_slot(
     run: impl FnOnce(&SessionKey) -> Option<Result<ServerMsg, String>>,
 ) -> (ServerMsg, Vec<Effect>) {
     match claim(&host.supervisor, &config_root(&host.store_dir), key) {
-        Ok(key) => occupy(host, key, run),
+        Ok(key) => occupy(host, key, run, failed_turn),
         Err(message) => (ServerMsg::Error { message }, Vec::new()),
     }
 }
@@ -670,10 +673,15 @@ pub(super) fn occupy(
     host: &Host,
     key: SessionKey,
     run: impl FnOnce(&SessionKey) -> Option<Result<ServerMsg, String>>,
+    panicked: impl FnOnce() -> Option<Result<ServerMsg, String>>,
 ) -> (ServerMsg, Vec<Effect>) {
     let sink = session_sink(host, &key);
-    let outcome = run(&key);
+    let outcome = catch_unwind(AssertUnwindSafe(|| run(&key))).unwrap_or_else(|_| panicked());
     release(host, key, sink.as_deref(), outcome)
+}
+
+pub(super) fn failed_turn() -> Option<Result<ServerMsg, String>> {
+    Some(Err(TURN_PANICKED.to_string()))
 }
 
 pub(super) fn release(

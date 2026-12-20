@@ -1,9 +1,17 @@
 use super::*;
 use crate::chat::thread::open::prepare_open;
 use crate::serve::answer::Answer;
+use crate::serve::hold::unless_moved;
+use crate::serve::open::Turning;
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_thread_cmd::OpenOpts;
+use ralph_core::serve_hold_seat::{
+    Claim, HoldId, HoldSeat, ResumeNumber, Sitter, HOLD_REBIND_GRACE,
+};
 use ralph_server::chat::serve_proto::{hello_reply, ThreadCmd, VERSION};
+use ralph_server::watches::locked;
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 #[test]
 fn answer_maps_hello_and_refusals() {
@@ -589,4 +597,117 @@ fn switch_existing_and_unknown_keep_their_behavior_after_flagged_creation() {
     assert!(switch_line(&main, "switch missing").is_err());
     assert!(switch_line(&main, "switch fresh --model sonnet").is_ok());
     assert!(switch_line(&main, "switch missing").is_err());
+}
+
+fn panicking_host() -> (tempfile::TempDir, Host) {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::over(dir.path().to_path_buf(), Supervisor::start().0);
+    (dir, host)
+}
+
+fn next_send_runs(host: &Host) -> bool {
+    locked(&host.supervisor)
+        .step(Input::Send(SessionKey::Main))
+        .contains(&Effect::Run(SessionKey::Main))
+}
+
+fn error_text(reply: ServerMsg) -> Option<String> {
+    match reply {
+        ServerMsg::Error { message } => Some(message),
+        _ => None,
+    }
+}
+
+fn caught<T>(run: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(run)).ok()
+}
+
+#[test]
+fn a_panic_in_a_turn_frees_the_session() {
+    let (_dir, host) = panicking_host();
+    caught(|| slot(&host, &SessionKey::Main, |_| panic!("a turn panicked")));
+    assert!(next_send_runs(&host));
+}
+
+#[test]
+fn a_panic_in_a_turn_tells_the_client_the_turn_failed() {
+    let (_dir, host) = panicking_host();
+    let reply = caught(|| slot(&host, &SessionKey::Main, |_| panic!("a turn panicked")).0);
+    assert_eq!(reply.and_then(error_text).as_deref(), Some(TURN_PANICKED));
+}
+
+#[test]
+fn a_panic_in_a_turn_while_draining_closes_the_session() {
+    let (_dir, host) = panicking_host();
+    assert!(next_send_runs(&host));
+    let cancel = locked(&host.supervisor).step(Input::Stop);
+    assert_eq!(cancel, vec![Effect::Cancel(SessionKey::Main)]);
+    let turn = || {
+        occupy(
+            &host,
+            SessionKey::Main,
+            |_| panic!("a turn panicked"),
+            failed_turn,
+        )
+    };
+    assert_eq!(
+        caught(turn).map(|(_, after)| after),
+        Some(vec![Effect::Close(SessionKey::Main)])
+    );
+}
+
+fn held_seat() -> (Mutex<HoldSeat<()>>, HoldId, Sitter) {
+    let seat = Mutex::new(HoldSeat::default());
+    let id = HoldId(std::num::NonZeroU64::MIN);
+    let sitter = locked(&seat).sit(id);
+    (seat, id, sitter)
+}
+
+#[test]
+fn a_panic_after_the_hold_moved_keeps_the_slot() {
+    let (_dir, host) = panicking_host();
+    assert!(next_send_runs(&host));
+    let (seat, id, old) = held_seat();
+    let moved_then_panicked = |_: &SessionKey| {
+        locked(&seat).park(old, (), Instant::now() + HOLD_REBIND_GRACE);
+        let claim = locked(&seat).claim(id, ResumeNumber(1));
+        assert!(matches!(claim, Some(Claim::Taken(..))));
+        panic!("the old hold thread panicked")
+    };
+    let hold = || {
+        occupy(&host, SessionKey::Main, moved_then_panicked, || {
+            unless_moved(&seat, old)
+        })
+    };
+    let reply = caught(hold).map(|(reply, _)| reply);
+    assert_eq!(reply.and_then(error_text).as_deref(), Some(HOLD_MOVED));
+    assert!(!next_send_runs(&host));
+}
+
+#[test]
+fn a_panic_in_a_hold_that_did_not_move_frees_the_slot() {
+    let (_dir, host) = panicking_host();
+    assert!(next_send_runs(&host));
+    let (seat, _, sitter) = held_seat();
+    let hold = || {
+        occupy(
+            &host,
+            SessionKey::Main,
+            |_| panic!("the hold thread panicked"),
+            || unless_moved(&seat, sitter),
+        )
+    };
+    let reply = caught(hold).map(|(reply, _)| reply);
+    assert_eq!(reply.and_then(error_text).as_deref(), Some(TURN_PANICKED));
+    assert!(next_send_runs(&host));
+}
+
+#[test]
+fn a_panic_in_a_turn_leaves_the_session_idle() {
+    let idle = AtomicBool::new(true);
+    caught(|| {
+        let _turning = Turning::start(&idle);
+        panic!("a turn panicked")
+    });
+    assert!(idle.load(Ordering::SeqCst));
 }
