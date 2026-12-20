@@ -1,5 +1,5 @@
 use crate::cli::{InboxArgs, InboxCommand};
-use ralph_core::inbox_post::{check_store, external_report, MAX_TEXT_BYTES};
+use ralph_core::inbox_post::{check_store, external_report, StoreMarker, MAX_TEXT_BYTES};
 use ralph_core::worker::INBOX_DIR;
 use ralph_server::worker_mcp::Inbox;
 use std::error::Error;
@@ -46,6 +46,17 @@ fn read_input(input: &Path, stdin: &mut impl Read) -> Result<Vec<u8>, String> {
     read_bounded(&mut file).map_err(|e| format!("Could not read {}: {e}", input.display()))
 }
 
+fn found_markers(store: &Path) -> Vec<StoreMarker> {
+    [
+        (StoreMarker::Log, store.join("log.jsonl").exists()),
+        (StoreMarker::Lock, store.join("LOCK").exists()),
+        (StoreMarker::Chat, store.join("CHAT").is_file()),
+    ]
+    .into_iter()
+    .filter_map(|(marker, found)| found.then_some(marker))
+    .collect()
+}
+
 pub fn post(
     store: &Path,
     source: &str,
@@ -53,12 +64,7 @@ pub fn post(
     stdin: &mut impl Read,
     at: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), String> {
-    check_store(
-        store.is_dir(),
-        store.join("log.jsonl").exists(),
-        store.join("LOCK").exists(),
-        store.join("CHAT").is_file(),
-    )?;
+    check_store(store.is_dir(), &found_markers(store))?;
     let bytes = read_input(input, stdin)?;
     let report = external_report(source, at, &bytes)?;
     Inbox::new(store.join(INBOX_DIR))
