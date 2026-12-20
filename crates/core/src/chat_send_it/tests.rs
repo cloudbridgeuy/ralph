@@ -23,6 +23,7 @@ mod signing;
 mod steer;
 mod step_move;
 mod template;
+mod unpriced;
 mod verify;
 mod verify_check;
 mod verify_drive;
@@ -305,7 +306,11 @@ fn worker_report(worker: &str, status: &str) -> Report {
 }
 
 fn spent(turns: u32, spent_usd: f64) -> Run {
-    Run { turns, spent_usd }
+    Run {
+        turns,
+        spent_usd,
+        unpriced: false,
+    }
 }
 
 const STEP_1: &str = "[send-it 1/4] collect evidence · exit: worker E1 reports done";
@@ -517,7 +522,7 @@ fn ended(file: &RunFile) -> Ended<'_> {
         asked: false,
         typed: false,
         queued: &[],
-        cost_usd: 0.5,
+        cost_usd: Some(0.5),
         step_result: None,
         drained: &[],
         unread: &[],

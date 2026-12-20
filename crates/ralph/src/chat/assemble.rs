@@ -275,6 +275,7 @@ fn assemble_with_wiring(
         last_turn_end: Arc::default(),
         identity: Arc::default(),
         last_cost_usd: Mutex::new(None),
+        prices: settings.loaded.config.wire.prices.clone(),
         timing: Mutex::default(),
         seen_len: Mutex::new(None),
         status: {
