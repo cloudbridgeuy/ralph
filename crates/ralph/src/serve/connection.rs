@@ -233,7 +233,10 @@ fn converse(
                     writer,
                     timeout: host.liveness.timeout,
                 };
-                follow(host, *client, &mut wire, resume)?
+                let Some(reply) = follow(host, *client, &mut wire, resume)? else {
+                    return Ok(());
+                };
+                reply
             }
             Action::Show(pair, screen, shows) => ServerMsg::Shown {
                 outputs: host.clients.show(&pair, &screen, shows),
