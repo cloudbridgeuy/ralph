@@ -1,4 +1,4 @@
-use super::{random_bytes, Arc, Command, Duration, Mutex};
+use super::{random_bytes, real_transcript_path, Arc, Command, Duration, Mutex};
 use crate::acp_log::CappedLog;
 use crate::codex_worker::pipes::{logged_stdin, pipe_lines};
 use crate::codex_worker::Stdin;
@@ -8,9 +8,7 @@ use crate::transport::stdio::{spawn_piped, stop_child};
 use crate::watches::locked;
 use crate::worker_usage::{record_verify_session_or_warn, UsageSession, UsageTarget};
 use crate::worker_verify::{step, version_probe, Budget, Checks};
-use ralph_core::claude_leftovers::{
-    claude_transcript_path, configured_dir, spawned_claude_dir, CLAUDE_CONFIG_DIR_ENV,
-};
+use ralph_core::claude_leftovers::{configured_dir, spawned_claude_dir, CLAUDE_CONFIG_DIR_ENV};
 use ralph_core::stream::user_line;
 use ralph_core::worker::ChildSession;
 use ralph_core::worker::{
@@ -312,8 +310,7 @@ fn record_usage(scope: &SpawnScope, ledger: &Path, session: &str) {
         .ok()
         .and_then(|config| config.claude.config_dir.as_deref());
     let claude_dir = spawned_claude_dir(config_dir, inherited.as_deref(), &home, scope.dir);
-    let cwd = scope.dir.canonicalize().unwrap_or(scope.dir.to_path_buf());
-    let transcript = claude_transcript_path(&claude_dir, &cwd.to_string_lossy(), session);
+    let transcript = real_transcript_path(&claude_dir, scope.dir, session);
     let target = UsageTarget {
         worker: VERIFY_ID.to_string(),
         seen: scope.dir.join("usage-seen"),
