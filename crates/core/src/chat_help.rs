@@ -33,10 +33,11 @@ pub enum Command {
     Search,
     Rules,
     Mute,
+    Info,
 }
 
 impl Command {
-    pub const ALL: [Command; 22] = [
+    pub const ALL: [Command; 23] = [
         Command::Help,
         Command::Web,
         Command::Inbox,
@@ -59,6 +60,7 @@ impl Command {
         Command::Search,
         Command::Rules,
         Command::Mute,
+        Command::Info,
     ];
 
     pub fn name(self) -> &'static str {
@@ -85,6 +87,7 @@ impl Command {
             Command::Search => "/search",
             Command::Rules => "/rules",
             Command::Mute => "/mute",
+            Command::Info => "/info",
         }
     }
 
@@ -349,6 +352,10 @@ impl Command {
                 ("/mute status", "print the mute and whether sound and notification are on"),
                 ("/unmute", "end the mute; starts no turn"),
             ],
+            Command::Info => &[(
+                "/info",
+                "in the prompt pane of ralph chat --connect --prompt: print the pair id, the command that opens an output pane on it, whether an output pane is attached and the thread; other chats say it runs only there; starts no turn",
+            )],
         }
     }
 }

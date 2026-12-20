@@ -1,7 +1,7 @@
 use crate::chat::editor::ChatCompleter;
 use crate::chat::queue::Queue;
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat_pair::QuestionKind;
+use ralph_core::chat_pair::{PairId, QuestionKind};
 use ralph_core::chat_pane::Event;
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::Route;
@@ -42,6 +42,8 @@ pub(in crate::chat) trait Side: Send {
 pub(in crate::chat) struct Setup {
     pub(in crate::chat) side: Box<dyn Side>,
     pub(in crate::chat) status: StatusLine,
+    pub(in crate::chat) pair: PairId,
+    pub(in crate::chat) target: String,
     pub(in crate::chat) facts: Box<dyn Fn() -> Option<Bar> + Send>,
     pub(in crate::chat) rows: Receiver<String>,
     pub(in crate::chat) editor: Vec<String>,

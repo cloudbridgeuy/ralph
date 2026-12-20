@@ -14,10 +14,10 @@ use crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, Ke
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_draft::{editor_prefill, Draft};
 use ralph_core::chat_edit_mode::{esc_twice, PromptMode};
-use ralph_core::chat_pair::QuestionKind;
+use ralph_core::chat_pair::{attached_outputs, info_text, output_toast, PairInfo, QuestionKind};
 use ralph_core::chat_pane::{step, Activity, Effect, Event, Pane, Recall, Resume, Size, ToastLine};
 use ralph_core::chat_runs::Lands;
-use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Status};
+use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Route, Status};
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget};
 use ratatui_textarea::TextArea;
 use std::collections::{BTreeSet, VecDeque};
@@ -27,6 +27,10 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self};
 use std::time::{Duration, Instant};
+
+fn asks_info(line: &str) -> bool {
+    route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new()) == Route::Info
+}
 
 const TICK: Duration = Duration::from_millis(30);
 const FALLBACK_SIZE: (u16, u16) = (80, 24);
@@ -50,6 +54,7 @@ struct Shell {
     cancel: Option<CancelToken>,
     queue: Queue,
     esc_pending: bool,
+    outputs: Option<usize>,
     out: Sender<Outbound>,
     stop: Arc<AtomicBool>,
 }
@@ -74,6 +79,7 @@ pub(in crate::chat) fn open(
         cancel: None,
         queue: Queue::default(),
         esc_pending: false,
+        outputs: None,
         out,
         stop: Arc::clone(&stop),
     };
@@ -97,9 +103,14 @@ impl Shell {
                 }
             }
             self.notices();
+            self.watch_outputs();
             if event::poll(TICK).unwrap_or(false) {
                 match event::read() {
                     Ok(Input::Key(key)) if key.kind == KeyEventKind::Press => self.key(key),
+                    Ok(Input::Paste(text)) => {
+                        self.input
+                            .insert_str(text.replace("\r\n", "\n").replace('\r', "\n"));
+                    }
                     Ok(Input::Resize(columns, rows)) => {
                         self.apply(vec![Event::Resized(Size { columns, rows })]);
                     }
@@ -151,6 +162,17 @@ impl Shell {
             .map(Event::Notice)
             .collect();
         self.apply(events);
+    }
+
+    fn watch_outputs(&mut self) {
+        let bar = (self.setup.facts)();
+        let now = attached_outputs(
+            &self.setup.pair,
+            bar.as_ref().and_then(|bar| bar.pair.as_ref()),
+        );
+        let toast = output_toast(self.outputs, now).and_then(|text| ToastLine::first_line(&text));
+        self.outputs = now.or(self.outputs);
+        self.apply(toast.map(Event::Changed).into_iter().collect());
     }
 
     fn apply(&mut self, events: Vec<Event>) {
@@ -338,11 +360,23 @@ impl Shell {
         }
         match self.pane.activity {
             Activity::Asking { .. } => self.answer(Some(line)),
+            _ if asks_info(&line) => self.apply(vec![Event::Notice(self.info())]),
             Activity::TurnRunning => self.mid_turn(&line),
             Activity::Idle | Activity::Holding => {
                 let _ = self.out.send(Outbound::Line(line));
             }
         }
+    }
+
+    fn info(&self) -> String {
+        let bar = (self.setup.facts)();
+        let thread = self.setup.thread.as_ref().map(ToString::to_string);
+        info_text(&PairInfo {
+            id: &self.setup.pair,
+            target: &self.setup.target,
+            facts: bar.as_ref().and_then(|bar| bar.pair.as_ref()),
+            thread: thread.as_deref(),
+        })
     }
 
     fn mid_turn(&mut self, line: &str) {

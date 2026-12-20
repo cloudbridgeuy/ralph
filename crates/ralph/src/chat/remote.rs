@@ -798,7 +798,6 @@ fn run_in_pane(
             (true, true) => Separator::Powerline,
             (true, false) => Separator::Block,
         },
-        pair,
         alerts: remote.alert.clone(),
     };
     let thread = remote.attached.borrow().clone();
@@ -806,6 +805,8 @@ fn run_in_pane(
     let setup = Setup {
         side: Box::new(desk),
         status,
+        pair,
+        target: remote.target.to_string(),
         facts: Box::new(move || lock_shared(&shared)),
         rows: rows_in,
         editor: remote.editor.clone(),

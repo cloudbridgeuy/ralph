@@ -37,6 +37,7 @@ Look and settings
   /view      render a markdown file, e.g. /view plan.md
   /rerender  print a reply again, e.g. /rerender 2
   /mute      silence inbox alerts, e.g. /mute 30m
+  /info      the prompt pane pair and output pane, e.g. /info
 
 /web: local login link; /web --tailscale: add Tailscale. /web --lan: list IPs
 only; /web --lan <IP>: add LAN. LAN HTTP is plaintext: exposes token, cookie and
@@ -92,6 +93,7 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 | `/view` | render a markdown file | `/view plan.md` |
 | `/rerender` | print a reply again | `/rerender 2` |
 | `/mute` | silence inbox alerts | `/mute 30m` |
+| `/info` | the prompt pane pair and output pane | `/info` |
 
 ## Forms
 
@@ -229,6 +231,10 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 - `/mute [sound] [<duration> | until HH:MM]`: silence inbox alerts: sound and notification, or with sound only the sound; no end, a duration like 30m or 2h, or until a local time; never turns on an alert that config or a flag turned off; one mute.json in the root store serves main, its threads, --connect chats and `ralph mute`, and a running chat sees a change on its next poll; starts no turn
 - `/mute status`: print the mute and whether sound and notification are on
 - `/unmute`: end the mute; starts no turn
+
+### `/info`
+
+- `/info`: in the prompt pane of ralph chat --connect --prompt: print the pair id, the command that opens an output pane on it, whether an output pane is attached and the thread; other chats say it runs only there; starts no turn
 
 ## Help topics
 

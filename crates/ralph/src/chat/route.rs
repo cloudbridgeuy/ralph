@@ -19,6 +19,7 @@ use crate::render::{RenderContext, Viewport};
 use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_help::local_help;
 use ralph_core::chat_memory::{history_tool_of, CallSource, MemoryCall};
+use ralph_core::chat_pair::INFO_ONLY_IN_PANE;
 use ralph_core::chat_stage::view::{view_lines, StageView};
 use ralph_core::chat_stage::{stage_text, StageCommand, STAGE_EMPTY_LINE, STAGE_USAGE};
 use ralph_core::chat_status::Route;
@@ -360,6 +361,7 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         Route::Config => config::print(ctx.config, out)?,
         Route::Web(_) => writeln!(out, "{}", ralph_core::chat_help::WEB_HELP)?,
         Route::Mute(command) => writeln!(out, "{}", ctx.mute.run(command))?,
+        Route::Info => writeln!(out, "{INFO_ONLY_IN_PANE}")?,
         Route::View(args) => view::run(&args, ctx.reply_display, ctx.view_host),
         Route::Rerender(n) => rerender::run(&n, ctx.store, ctx.reply_display, ctx.resize),
         Route::Switch {

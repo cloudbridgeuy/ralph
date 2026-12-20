@@ -3,12 +3,15 @@ use crate::chat_thread_id::ThreadLabel;
 use crate::code_frame::Columns;
 use crate::pane_style::{clip, rule_header, Line, RuleHeader};
 use crate::sanitize::strip_controls;
+use crate::worker::shell_quote;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
 const MAX_ID_CHARS: usize = 32;
 const NO_OUTPUT_PANE: &str = "no output pane";
 const FACTS_INDENT: &str = "   ";
+pub const INFO_ONLY_IN_PANE: &str =
+    "/info runs only in the prompt pane: ralph chat --connect <socket> --prompt";
 
 const MOODS: [&str; 32] = [
     "amber", "bold", "brisk", "calm", "clever", "cosy", "crisp", "eager", "fair", "gentle", "glad",
@@ -269,11 +272,49 @@ fn one_line(text: &str) -> String {
 }
 
 pub fn status_segment(id: &PairId, facts: Option<&PairFacts>) -> String {
-    let alone = facts.is_some_and(|facts| facts.id == *id && facts.outputs == 0);
-    match alone {
+    match attached_outputs(id, facts) == Some(0) {
         true => format!("pair {id} · {NO_OUTPUT_PANE}"),
         false => format!("pair {id}"),
     }
+}
+
+pub fn attached_outputs(id: &PairId, facts: Option<&PairFacts>) -> Option<usize> {
+    facts
+        .filter(|facts| facts.id == *id)
+        .map(|facts| facts.outputs)
+}
+
+pub fn output_toast(was: Option<usize>, now: Option<usize>) -> Option<String> {
+    let news = match (was, now) {
+        (None, Some(0)) => NO_OUTPUT_PANE,
+        (Some(1..), Some(0)) => "output pane left",
+        _ => return None,
+    };
+    Some(format!("{news} · /info for the command"))
+}
+
+pub struct PairInfo<'a> {
+    pub id: &'a PairId,
+    pub target: &'a str,
+    pub facts: Option<&'a PairFacts>,
+    pub thread: Option<&'a str>,
+}
+
+pub fn info_text(info: &PairInfo<'_>) -> String {
+    let id = info.id;
+    let attached = match attached_outputs(id, info.facts) {
+        None => "unknown".to_string(),
+        Some(0) => "no".to_string(),
+        Some(count) => format!("yes ({count})"),
+    };
+    format!(
+        "pair: {id}\n\
+         output pane: ralph chat --connect {} --output --follow {id}\n\
+         output pane attached: {attached}\n\
+         thread: {}",
+        shell_quote(info.target),
+        info.thread.unwrap_or("main")
+    )
 }
 
 pub fn left_line(id: &PairId) -> String {
@@ -434,6 +475,63 @@ mod tests {
             outputs: 0,
         };
         assert_eq!(status_segment(&own, Some(&stale)), "pair calm-otter");
+    }
+
+    #[test]
+    fn a_toast_says_when_the_pane_starts_alone_or_its_last_output_pane_leaves() {
+        assert_eq!(
+            output_toast(None, Some(0)).as_deref(),
+            Some("no output pane · /info for the command")
+        );
+        assert_eq!(
+            output_toast(Some(2), Some(0)).as_deref(),
+            Some("output pane left · /info for the command")
+        );
+        for (was, now) in [
+            (None, None),
+            (None, Some(1)),
+            (Some(0), Some(0)),
+            (Some(0), Some(1)),
+            (Some(2), Some(1)),
+            (Some(1), None),
+        ] {
+            assert_eq!(output_toast(was, now), None, "{was:?} -> {now:?}");
+        }
+    }
+
+    #[test]
+    fn info_names_the_pair_the_output_pane_command_whether_one_follows_and_the_thread() {
+        let own = id("calm-otter");
+        let facts = |outputs| PairFacts {
+            id: own.clone(),
+            outputs,
+        };
+        let info = |facts: Option<&PairFacts>, thread: Option<&str>| {
+            info_text(&PairInfo {
+                id: &own,
+                target: "/tmp/my serve.sock",
+                facts,
+                thread,
+            })
+        };
+        assert_eq!(
+            info(Some(&facts(0)), None),
+            "pair: calm-otter\n\
+             output pane: ralph chat --connect '/tmp/my serve.sock' --output --follow calm-otter\n\
+             output pane attached: no\n\
+             thread: main"
+        );
+        let two = info(Some(&facts(2)), Some("auth"));
+        assert!(two.contains("output pane attached: yes (2)\n"), "{two}");
+        assert!(two.ends_with("thread: auth"), "{two}");
+        let stale = PairFacts {
+            id: id("shy-wren"),
+            outputs: 3,
+        };
+        for unknown in [None, Some(&stale)] {
+            let shown = info(unknown, None);
+            assert!(shown.contains("output pane attached: unknown\n"), "{shown}");
+        }
     }
 
     #[test]

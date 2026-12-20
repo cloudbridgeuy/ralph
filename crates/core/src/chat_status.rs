@@ -322,6 +322,7 @@ pub enum Route {
     Rerender(Result<usize, String>),
     Help(Option<Topic>),
     Config,
+    Info,
     Web(WebCommand),
     Mute(MuteCommand),
     Ignore,
@@ -406,6 +407,7 @@ impl Route {
             | Route::ListInbox(_)
             | Route::Help(_)
             | Route::Config
+            | Route::Info
             | Route::Mute(_)
             | Route::Stage(StageCommand::Show | StageCommand::Raw | StageCommand::Usage)
             | Route::Answer(_)
@@ -509,6 +511,7 @@ pub fn route_input(
                 Command::Zoom => history_route(HistoryTool::Zoom, args, None),
                 Command::Recall => history_route(HistoryTool::Recall, args, None),
                 Command::Mute => Route::Mute(parse_mute_args(args)),
+                Command::Info => Route::Info,
             };
         }
     }

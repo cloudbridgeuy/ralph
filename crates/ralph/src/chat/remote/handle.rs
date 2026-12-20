@@ -12,7 +12,7 @@ use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
-use ralph_core::chat_pair::QuestionKind;
+use ralph_core::chat_pair::{QuestionKind, INFO_ONLY_IN_PANE};
 use ralph_core::chat_runs::{lands, malformed, not_served, runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, WebCommand};
 use ralph_core::chat_thread::{resolve, Accepts, AutoMode, ThreadRef};
@@ -110,6 +110,10 @@ fn handle_line(
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
     if let Route::Mute(command) = route {
         return local::run_mute(remote, command);
+    }
+    if route == Route::Info {
+        remote.printer.line(&INFO_ONLY_IN_PANE);
+        return Ok(Flow::Continue);
     }
     if let Route::Web(command) = route {
         if !matches!(command, WebCommand::Show(_)) {

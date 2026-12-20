@@ -1,5 +1,18 @@
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+use crossterm::execute;
 use ratatui::{DefaultTerminal, Frame};
 use std::io;
+
+fn init() -> io::Result<DefaultTerminal> {
+    let terminal = ratatui::try_init()?;
+    execute!(io::stdout(), EnableBracketedPaste)?;
+    Ok(terminal)
+}
+
+fn restore() {
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
+    ratatui::restore();
+}
 
 pub(super) struct Screen {
     terminal: Option<DefaultTerminal>,
@@ -8,7 +21,7 @@ pub(super) struct Screen {
 impl Screen {
     pub(super) fn enter() -> io::Result<Self> {
         Ok(Self {
-            terminal: Some(ratatui::try_init()?),
+            terminal: Some(init()?),
         })
     }
 
@@ -21,9 +34,9 @@ impl Screen {
 
     pub(super) fn suspend<T>(&mut self, run: impl FnOnce() -> T) -> io::Result<T> {
         self.terminal = None;
-        ratatui::restore();
+        restore();
         let out = run();
-        self.terminal = Some(ratatui::try_init()?);
+        self.terminal = Some(init()?);
         Ok(out)
     }
 }
@@ -31,7 +44,7 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         if self.terminal.take().is_some() {
-            ratatui::restore();
+            restore();
         }
     }
 }
