@@ -102,6 +102,16 @@ fn painted(notice: &ArrivalNotice, ui: Option<&UiColors>) -> String {
     }
 }
 
+fn arrival_line(arrival: &Arrival<'_>, width: Columns, ui: Option<&UiColors>) -> Option<String> {
+    if matches!(arrival.came, Came::From(from) if from == arrival.at) {
+        return None;
+    }
+    Some(format!(
+        "\n{}",
+        painted(&arrival_notice(arrival, width), ui)
+    ))
+}
+
 fn marked(mark: Option<FollowMark>, msg: &ServerMsg) -> Option<FollowMark> {
     match msg {
         ServerMsg::Watching { turn, .. } => turn.map(|turn| FollowMark {
@@ -261,10 +271,9 @@ pub(in crate::chat) fn run(
                     facts: facts.as_ref(),
                 };
                 let width = Columns(u16::try_from(screen_columns()).unwrap_or(u16::MAX));
-                remote.printer.line(&format_args!(
-                    "\n{}",
-                    painted(&arrival_notice(&arrival, width), ui.as_ref())
-                ));
+                if let Some(line) = arrival_line(&arrival, width, ui.as_ref()) {
+                    remote.printer.line(&line);
+                }
                 came = Came::From(place);
             }
             Shown::Sent(text) => {
@@ -481,6 +490,53 @@ mod tests {
         let place = format!("{BOLD}{}auth{RESET}", fg(Some(ui.ask_header)));
         assert!(colour.contains(&place), "{colour:?}");
         assert!(colour.contains(&fg(Some(ui.rule))), "{colour:?}");
+    }
+
+    #[test]
+    fn a_same_thread_arrival_prints_nothing() {
+        let pair = PairId::parse("calm-otter").unwrap();
+        let auth_place = Place::Thread(auth());
+        let facts = ThreadFacts {
+            last: LastTurn::Running,
+            workers: WorkerCount {
+                running: 1,
+                blocked: 0,
+            },
+            unread: 2,
+        };
+        let same_thread = Arrival {
+            pair: &pair,
+            at: &auth_place,
+            came: &Came::From(auth_place.clone()),
+            facts: Some(&facts),
+        };
+        assert_eq!(arrival_line(&same_thread, Columns(64), None), None);
+        let same_main = Arrival {
+            pair: &pair,
+            at: &Place::Main,
+            came: &Came::From(Place::Main),
+            facts: None,
+        };
+        assert_eq!(arrival_line(&same_main, Columns(64), None), None);
+        let first = Arrival {
+            pair: &pair,
+            at: &auth_place,
+            came: &Came::First,
+            facts: None,
+        };
+        let first_line = arrival_line(&first, Columns(64), None).unwrap();
+        assert!(
+            first_line.contains("following calm-otter"),
+            "{first_line:?}"
+        );
+        let switched = Arrival {
+            pair: &pair,
+            at: &auth_place,
+            came: &Came::From(Place::Main),
+            facts: None,
+        };
+        let switched_line = arrival_line(&switched, Columns(64), None).unwrap();
+        assert!(switched_line.contains("auth ← main"), "{switched_line:?}");
     }
 
     #[test]
