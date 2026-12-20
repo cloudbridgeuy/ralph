@@ -2,8 +2,9 @@ use crate::frame::worker_header;
 use crate::markdown::MarkdownTheme;
 use crate::render::{render_markdown, RenderContext};
 use crate::ui_theme::UiColors;
-use ralph_core::chat_status::INBOX_USAGE;
+use ralph_core::chat_status::{Listing, INBOX_USAGE};
 use ralph_core::inbox::{self, Pick, Position, Selection, UnreadTurn};
+use ralph_core::inbox_history::{self, RECENT_LEFT};
 use ralph_core::worker::Report;
 use ralph_server::chat::scheduled_reports::ScheduledReports;
 use ralph_server::worker_mcp::Inbox;
@@ -39,21 +40,44 @@ pub fn read(
     }
 }
 
-pub fn list(inbox: &Inbox, out: &mut dyn Write) -> io::Result<()> {
-    let ledger = inbox.ledger()?;
-    writeln!(out, "{}", inbox::list(ledger.entries(), chrono::Utc::now()))
+pub fn list(inbox: &Inbox, listing: Listing, out: &mut dyn Write) -> io::Result<()> {
+    let text = match listing {
+        Listing::Unread => inbox::list(inbox.ledger()?.entries(), chrono::Utc::now()),
+        Listing::Recent => {
+            let (ledger, left) = inbox.with_history()?;
+            let rows = inbox_history::recent(ledger.entries(), &left);
+            inbox_history::table(&rows, chrono::Utc::now())
+        }
+    };
+    writeln!(out, "{text}")
 }
 
 pub fn peek(
     inbox: &Inbox,
-    position: Position,
+    pick: Pick,
     display: &Display,
     width: usize,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    match inbox.ledger()?.find(Pick::At(position)) {
-        Some(e) => writeln!(out, "{}", render_report(&e.report, display, width)),
-        None => writeln!(out, "No report {position}. /inbox list shows the queue."),
+    let found = match pick {
+        Pick::At(_) => inbox.ledger()?.find(pick).map(|e| e.report.clone()),
+        Pick::Id(id) => {
+            let (ledger, left) = inbox.with_history()?;
+            inbox_history::recent(ledger.entries(), &left)
+                .into_iter()
+                .find(|row| row.id == id)
+                .map(|row| row.report.clone())
+        }
+    };
+    match (found, pick) {
+        (Some(report), _) => writeln!(out, "{}", render_report(&report, display, width)),
+        (None, Pick::At(position)) => {
+            writeln!(out, "No report {position}. /inbox list shows the queue.")
+        }
+        (None, Pick::Id(id)) => writeln!(
+            out,
+            "No report id {id} in the last {RECENT_LEFT}. /inbox list --all shows them."
+        ),
     }
 }
 
@@ -183,5 +207,38 @@ mod tests {
         let mut out = Vec::new();
         usage(&mut out).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), format!("{INBOX_USAGE}\n"));
+    }
+
+    fn after_a_send(shown: impl FnOnce(&Inbox, &mut Vec<u8>) -> io::Result<()>) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = Inbox::new(dir.path().join("inbox"));
+        inbox.post(&report("w1"), 1).unwrap();
+        inbox
+            .drain(Selection::All, ralph_core::inbox_history::Fate::Sent)
+            .unwrap();
+        let mut out = Vec::new();
+        shown(&inbox, &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn list_all_shows_a_sent_report() {
+        let text = after_a_send(|inbox, out| list(inbox, Listing::Recent, out));
+        assert!(text.contains("id 1") && text.contains("sent"), "{text}");
+    }
+
+    #[test]
+    fn peek_all_prints_a_sent_report_or_says_it_is_not_there() {
+        let text = after_a_send(|inbox, out| {
+            with_display(|display| {
+                peek(inbox, Pick::Id("1".parse().unwrap()), display, 80, out)?;
+                peek(inbox, Pick::Id("9".parse().unwrap()), display, 80, out)
+            })
+        });
+        assert!(text.contains("w1 finished"), "{text}");
+        assert!(
+            text.contains("No report id 9 in the last 50. /inbox list --all shows them."),
+            "{text}"
+        );
     }
 }

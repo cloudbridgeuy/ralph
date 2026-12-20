@@ -431,11 +431,11 @@ fn route_input_decides_from_line_and_unread() {
     );
     assert_eq!(
         route_input("/inbox list", 0, &EmptySubmit::Inbox, &BTreeSet::new()),
-        Route::ListInbox
+        Route::ListInbox(Listing::Unread)
     );
     assert_eq!(
         route_input("/inbox peek 3", 0, &EmptySubmit::Inbox, &BTreeSet::new()),
-        Route::PeekInbox("3".parse().unwrap())
+        Route::PeekInbox(Pick::At("3".parse().unwrap()))
     );
     assert_eq!(
         route_input("/inbox drop 3", 0, &EmptySubmit::Inbox, &BTreeSet::new()),
@@ -802,4 +802,20 @@ fn the_prompt_footer_shows_a_notice_then_a_close_then_the_key_hints() {
         prompt_footer(None, &unread, 80, mode),
         footer(2, 80, mode).trim_end()
     );
+}
+
+#[test]
+fn list_all_and_peek_all_route_to_commands() {
+    let route = |line| route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new());
+    assert_eq!(
+        route("/inbox list --all"),
+        Route::ListInbox(Listing::Recent)
+    );
+    assert_eq!(
+        route("/inbox peek --all 7"),
+        Route::PeekInbox(Pick::Id("7".parse().unwrap()))
+    );
+    assert_eq!(route("/inbox peek --all x"), Route::InboxUsage);
+    assert_eq!(route("/inbox peek --all"), Route::InboxUsage);
+    assert_eq!(route("/inbox list --every"), Route::InboxUsage);
 }

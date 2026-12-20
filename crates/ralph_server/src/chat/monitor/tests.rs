@@ -372,7 +372,9 @@ fn concurrent_refresh_after_drain_does_not_clobber_unread_back_to_stale() {
     });
 
     peeked_rx.recv().unwrap();
-    let drained = monitor.drain(Selection::All).unwrap();
+    let drained = monitor
+        .drain(Selection::All, ralph_core::inbox_history::Fate::Sent)
+        .unwrap();
     assert_eq!(drained.len(), 1);
 
     let fg = Arc::clone(&monitor);

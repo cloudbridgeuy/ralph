@@ -9,7 +9,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Position(NonZeroUsize);
+pub struct Position(pub(crate) NonZeroUsize);
 
 impl Position {
     fn index(self) -> usize {
@@ -48,7 +48,7 @@ pub struct Arrival {
     pub report: Report,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct InboxId(NonZeroU64);
 
@@ -323,16 +323,15 @@ impl Ledger {
         closes.into_iter().map(|e| e.report).collect()
     }
 
-    pub fn take(&mut self, selection: Selection) -> Vec<Report> {
+    pub fn take(&mut self, selection: Selection) -> Vec<Entry> {
         let found = match selection {
-            Selection::All => return self.entries.drain(..).map(|e| e.report).collect(),
+            Selection::All => return std::mem::take(&mut self.entries),
             Selection::Next => self.entries.first(),
             Selection::One(pick) => self.find(pick),
         };
         found
             .map(|e| e.id)
             .and_then(|id| self.remove(id))
-            .map(|e| e.report)
             .into_iter()
             .collect()
     }
@@ -626,7 +625,7 @@ mod tests {
         assert_eq!(ledger.find(Pick::Id(by_number.id)), Some(&by_number));
         assert_eq!(
             ledger.take(Selection::One(Pick::Id(by_number.id))),
-            [by_number.report]
+            std::slice::from_ref(&by_number)
         );
         assert!(ledger.find(Pick::Id(by_number.id)).is_none());
         assert_eq!(sources(&ledger), ["c"]);
@@ -639,7 +638,7 @@ mod tests {
         let texts: Vec<_> = ledger
             .take(Selection::All)
             .into_iter()
-            .map(|r| r.text)
+            .map(|e| e.report.text)
             .collect();
         assert_eq!(texts, ["a", "b"]);
         assert!(ledger.entries().is_empty());
@@ -654,7 +653,7 @@ mod tests {
         let texts: Vec<_> = ledger
             .take(Selection::One(Pick::At(pos(2))))
             .into_iter()
-            .map(|r| r.text)
+            .map(|e| e.report.text)
             .collect();
         assert_eq!(texts, ["b"]);
         assert_eq!(sources(&ledger), ["a", "c"]);
@@ -677,7 +676,7 @@ mod tests {
         let texts: Vec<_> = ledger
             .take(Selection::Next)
             .into_iter()
-            .map(|r| r.text)
+            .map(|e| e.report.text)
             .collect();
         assert_eq!(texts, ["a"]);
         assert_eq!(sources(&ledger), ["b"]);
@@ -812,7 +811,12 @@ mod tests {
 
         let mut only = Ledger::default();
         only.ingest(vec![arrived("c", closed)]);
-        let (_, rest) = split_close_reports(only.take(Selection::All));
+        let (_, rest) = split_close_reports(
+            only.take(Selection::All)
+                .into_iter()
+                .map(|e| e.report)
+                .collect(),
+        );
         assert!(unread_turn(Selection::All, &rest).is_err());
     }
 
