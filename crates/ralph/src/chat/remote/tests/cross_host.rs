@@ -584,7 +584,7 @@ fn cross_host_send_it_edit_round_trips_plan_content() {
     session.editor = vec![
         "/bin/sh".to_string(),
         "-c".to_string(),
-        "test -f \"$1\" && printf 'edited = true\\n' >> \"$1\"".to_string(),
+        "sleep 0.3 && test -f \"$1\" && printf 'edited = true\\n' >> \"$1\"".to_string(),
         "sh".to_string(),
     ];
     server
@@ -601,19 +601,23 @@ fn cross_host_send_it_edit_round_trips_plan_content() {
             .as_bytes(),
         )
         .unwrap();
-    server
-        .write_all(encode_frame(1, &ServerMsg::TurnDone).as_bytes())
-        .unwrap();
-    server.shutdown(Shutdown::Write).unwrap();
+    let serve = std::thread::spawn(move || {
+        let mut frames = Vec::new();
+        for line in BufReader::new(server.try_clone().unwrap()).lines() {
+            let msg = decode_frame::<ClientMsg>(&line.unwrap()).unwrap().body;
+            let replied = matches!(msg, ClientMsg::Reply { .. });
+            frames.push(msg);
+            if replied {
+                break;
+            }
+        }
+        let _ = server.write_all(encode_frame(1, &ServerMsg::TurnDone).as_bytes());
+        frames
+    });
     let cancel = ralph_core::cancel::CancelToken::default();
     let _ = session.exchange_frames(1, &ClientMsg::Status { thread: None }, &cancel);
     drop(session);
-    let mut sent = String::new();
-    server.read_to_string(&mut sent).unwrap();
-    let frames: Vec<ClientMsg> = sent
-        .lines()
-        .map(|line| decode_frame::<ClientMsg>(line).unwrap().body)
-        .collect();
+    let frames = serve.join().unwrap();
     assert!(
         frames.iter().any(|msg| matches!(
             msg,
