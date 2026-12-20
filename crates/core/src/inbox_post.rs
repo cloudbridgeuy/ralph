@@ -67,13 +67,21 @@ pub fn external_report(source: &str, at: DateTime<Utc>, bytes: &[u8]) -> Result<
     Ok(Report::external(&source, at, decode_text(bytes)?))
 }
 
-pub fn check_store(is_dir: bool, has_log: bool, has_lock: bool) -> Result<(), String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreMarker {
+    Log,
+    Lock,
+    Chat,
+}
+
+pub fn check_store(is_dir: bool, markers: &[StoreMarker]) -> Result<(), String> {
     if !is_dir {
         return Err("The store path is not an existing directory.".to_string());
     }
-    if !has_log && !has_lock {
+    if markers.is_empty() {
         return Err(
-            "The store path is not a chat store: it has no log.jsonl and no LOCK file.".to_string(),
+            "The store path is not a chat store: it has no log.jsonl, LOCK or CHAT file."
+                .to_string(),
         );
     }
     Ok(())
@@ -144,11 +152,13 @@ mod tests {
 
     #[test]
     fn store_needs_dir_and_a_marker() {
-        assert!(check_store(true, true, false).is_ok());
-        assert!(check_store(true, false, true).is_ok());
-        assert!(check_store(true, true, true).is_ok());
-        assert!(check_store(true, false, false).is_err());
-        assert!(check_store(false, true, true).is_err());
+        use StoreMarker::{Chat, Lock, Log};
+        for marker in [Log, Lock, Chat] {
+            assert_eq!(check_store(true, &[marker]), Ok(()), "{marker:?}");
+        }
+        assert_eq!(check_store(true, &[Log, Lock, Chat]), Ok(()));
+        assert!(check_store(true, &[]).is_err());
+        assert!(check_store(false, &[Log, Lock, Chat]).is_err());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use crate::cli::{InboxArgs, InboxCommand};
-use ralph_core::inbox_post::{check_store, external_report, MAX_TEXT_BYTES};
+use ralph_core::inbox_post::{check_store, external_report, StoreMarker, MAX_TEXT_BYTES};
 use ralph_core::worker::INBOX_DIR;
 use ralph_server::worker_mcp::Inbox;
 use std::error::Error;
@@ -46,6 +46,17 @@ fn read_input(input: &Path, stdin: &mut impl Read) -> Result<Vec<u8>, String> {
     read_bounded(&mut file).map_err(|e| format!("Could not read {}: {e}", input.display()))
 }
 
+fn found_markers(store: &Path) -> Vec<StoreMarker> {
+    [
+        (StoreMarker::Log, store.join("log.jsonl").exists()),
+        (StoreMarker::Lock, store.join("LOCK").exists()),
+        (StoreMarker::Chat, store.join("CHAT").is_file()),
+    ]
+    .into_iter()
+    .filter_map(|(marker, found)| found.then_some(marker))
+    .collect()
+}
+
 pub fn post(
     store: &Path,
     source: &str,
@@ -53,11 +64,7 @@ pub fn post(
     stdin: &mut impl Read,
     at: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), String> {
-    check_store(
-        store.is_dir(),
-        store.join("log.jsonl").exists(),
-        store.join("LOCK").exists(),
-    )?;
+    check_store(store.is_dir(), &found_markers(store))?;
     let bytes = read_input(input, stdin)?;
     let report = external_report(source, at, &bytes)?;
     Inbox::new(store.join(INBOX_DIR))
@@ -203,6 +210,24 @@ mod tests {
             chrono::DateTime::UNIX_EPOCH,
         )
         .unwrap();
+        assert_eq!(posted(dir.path()).len(), 1);
+    }
+
+    #[test]
+    fn an_open_chat_accepts_a_post_before_its_first_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let _claim = ralph_server::chat::memory::Store::new(dir.path().to_path_buf())
+            .claim_chat()
+            .unwrap()
+            .unwrap();
+        let result = post(
+            dir.path(),
+            "ci",
+            Path::new("-"),
+            &mut &b"x"[..],
+            chrono::DateTime::UNIX_EPOCH,
+        );
+        assert_eq!(result, Ok(()));
         assert_eq!(posted(dir.path()).len(), 1);
     }
 

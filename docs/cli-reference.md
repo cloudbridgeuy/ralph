@@ -406,7 +406,7 @@ Delivers a text report to a chat inbox, so a script or CI job can reach the pers
 
 | Argument | Effect |
 |----------|--------|
-| `--store <DIR>` | Required. The chat store, relative to the current directory. It must exist and hold `log.jsonl` or `LOCK`; ralph never creates a store |
+| `--store <DIR>` | Required. The chat store, relative to the current directory. It must exist and hold `log.jsonl`, `LOCK` or `CHAT`; ralph never creates a store |
 | `--from <SOURCE>` | Required. 1 to 32 lowercase letters, digits or dashes, not starting with a dash. ralph adds `external:`; a value with `:` is refused |
 | `<FILE\|->` | The report text: a file path, or `-` for stdin |
 
