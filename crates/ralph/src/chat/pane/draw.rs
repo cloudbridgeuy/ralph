@@ -61,7 +61,6 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
     let rows = split_rows(
         area.height,
         Wanted {
-            draft: 1,
             toasts: shown.len(),
             log: log.len(),
         },
