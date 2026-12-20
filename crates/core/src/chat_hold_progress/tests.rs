@@ -10,7 +10,12 @@ fn full() -> HoldProgress {
         activity: Some(ActivityState::Running),
         rebase: Some((9, 15)),
         commits: Some(3),
+        status: None,
     }
+}
+
+fn now() -> DateTime<Utc> {
+    "2026-12-20T12:00:00Z".parse().unwrap()
 }
 
 const FULL_LINE: &str = "GUZ-1162 · held 14m · busy · rebase 9/15 · 3 commits";
@@ -170,7 +175,8 @@ fn five_fit_without_summary() {
             Layout {
                 width: 80,
                 slots: 5,
-                color: false
+                color: false,
+                now: now(),
             }
         )
         .len(),
@@ -197,7 +203,8 @@ fn lines_cap_at_three_then_count_the_rest() {
             Layout {
                 width: 80,
                 slots: 4,
-                color: false
+                color: false,
+                now: now(),
             }
         ),
         [
@@ -214,7 +221,8 @@ fn lines_cap_at_three_then_count_the_rest() {
             Layout {
                 width: 80,
                 slots: 4,
-                color: false
+                color: false,
+                now: now(),
             }
         )
         .len(),
@@ -226,7 +234,8 @@ fn lines_cap_at_three_then_count_the_rest() {
         Layout {
             width: 80,
             slots: 4,
-            color: false
+            color: false,
+            now: now(),
         }
     )
     .is_empty());
@@ -237,7 +246,8 @@ fn lines_cap_at_three_then_count_the_rest() {
             Layout {
                 width: 80,
                 slots: 4,
-                color: true
+                color: true,
+                now: now(),
             }
         )
         .last()
@@ -253,6 +263,7 @@ fn layout_handles_small_and_unknown_heights() {
         width,
         slots,
         color: false,
+        now: now(),
     };
     assert_eq!(lines(&many, 0, layout(80, 4)).last().unwrap(), "+2 more");
     assert_eq!(lines(&many, 0, layout(80, 1)), ["+5 more"]);
@@ -331,4 +342,79 @@ fn hold_state_holds_the_live_workers_the_filter_names() {
             HoldState::Clear
         );
     }
+}
+
+fn reporting(id: &str, text: &str) -> HoldProgress {
+    HoldProgress {
+        id: WorkerId::parse(id).unwrap(),
+        model: None,
+        activity: None,
+        rebase: None,
+        commits: None,
+        status: Some(HeldStatus {
+            at: "2026-12-20T11:54:00Z".to_string(),
+            text: text.to_string(),
+        }),
+        ..full()
+    }
+}
+
+fn silent(id: &str) -> HoldProgress {
+    HoldProgress {
+        status: None,
+        ..reporting(id, "")
+    }
+}
+
+fn rows(workers: &[HoldProgress], width: usize, slots: usize, color: bool) -> Vec<String> {
+    lines(
+        workers,
+        42,
+        Layout {
+            width,
+            slots,
+            color,
+            now: now(),
+        },
+    )
+}
+
+#[test]
+fn a_status_sentence_adds_a_second_line_with_its_age() {
+    let workers = [reporting("A", "Fixing the store check"), silent("B")];
+    assert_eq!(
+        rows(&workers, 80, 9, false),
+        [
+            "A · held 42s · codex",
+            "  Fixing the store check · 6m ago",
+            "B · held 42s · codex",
+        ]
+    );
+}
+
+#[test]
+fn the_status_line_is_dim_and_stripped_of_controls() {
+    let workers = [reporting("A", "one\x1b\r\ntwo")];
+    assert_eq!(
+        rows(&workers, 80, 9, true)[1],
+        format!("{DIM}  one two · 6m ago{RESET}")
+    );
+}
+
+#[test]
+fn a_long_status_is_cut_before_the_age() {
+    let workers = [reporting("A", "Fixing the store check")];
+    assert_eq!(rows(&workers, 20, 9, false)[1], "  Fixing t… · 6m ago");
+    assert_eq!(rows(&workers, 8, 9, false)[1], "  Fixin…");
+}
+
+#[test]
+fn slots_count_terminal_rows_and_keep_a_worker_whole() {
+    let workers = [reporting("A", "a"), reporting("B", "b"), silent("C")];
+    assert_eq!(rows(&workers, 80, 5, false).len(), 5);
+    assert_eq!(
+        rows(&workers, 80, 4, false),
+        ["A · held 42s · codex", "  a · 6m ago", "+2 more"]
+    );
+    assert_eq!(rows(&workers, 80, 2, false), ["+3 more"]);
 }

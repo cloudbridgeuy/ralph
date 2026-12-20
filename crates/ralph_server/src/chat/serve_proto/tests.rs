@@ -18,6 +18,7 @@ fn hold_snapshot_round_trips() {
             activity: Some(ralph_core::worker::ActivityState::Running),
             rebase: Some((1, 2)),
             commits: Some(3),
+            status: None,
         }],
     };
     let raw = encode_frame(9, &frame);

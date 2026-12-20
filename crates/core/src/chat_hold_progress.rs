@@ -1,14 +1,18 @@
 use crate::ansi::{DIM, RESET};
 use crate::chat_hold::HoldFilter;
 use crate::chat_status::RunningWorker;
+use crate::inbox::age;
+use crate::sanitize::strip_controls;
 use crate::schedule_worker::source_matches_worker;
 use crate::stream::ModelName;
-use crate::worker::{ActivityState, HarnessId, WorkerId};
+use crate::worker::{ActivityState, HarnessId, StatusLine, WorkerId};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const SEPARATOR: &str = " · ";
 const ELLIPSIS: &str = "…";
+const STATUS_INDENT: &str = "  ";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HoldProgress {
@@ -19,6 +23,23 @@ pub struct HoldProgress {
     pub activity: Option<ActivityState>,
     pub rebase: Option<(u32, u32)>,
     pub commits: Option<u32>,
+    #[serde(default)]
+    pub status: Option<HeldStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldStatus {
+    pub at: String,
+    pub text: String,
+}
+
+impl From<StatusLine> for HeldStatus {
+    fn from(status: StatusLine) -> Self {
+        Self {
+            at: status.at,
+            text: status.text,
+        }
+    }
 }
 
 fn elapsed_label(secs: u64) -> String {
@@ -105,6 +126,31 @@ pub fn line(progress: &HoldProgress, elapsed_secs: u64, width: usize, color: boo
     styled(plain_line(progress, elapsed_secs, width), color)
 }
 
+fn status_line(status: &HeldStatus, now: DateTime<Utc>, width: usize) -> Option<String> {
+    let text = strip_controls(&status.text).replace(['\n', '\t', '\r'], " ");
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let suffix = format!("{SEPARATOR}{} ago", age(&status.at, now));
+    width
+        .checked_sub(STATUS_INDENT.width() + suffix.width())
+        .and_then(|room| ellipsize(text, room))
+        .map(|text| format!("{STATUS_INDENT}{text}{suffix}"))
+        .or_else(|| ellipsize(&format!("{STATUS_INDENT}{text}{suffix}"), width))
+}
+
+fn block(progress: &HoldProgress, elapsed_secs: u64, layout: Layout) -> Vec<String> {
+    let status = progress
+        .status
+        .as_ref()
+        .and_then(|status| status_line(status, layout.now, layout.width))
+        .map(|text| styled(text, layout.color));
+    std::iter::once(line(progress, elapsed_secs, layout.width, layout.color))
+        .chain(status)
+        .collect()
+}
+
 pub fn rebase_progress(msgnum: &str, end: &str) -> Option<(u32, u32)> {
     let done = msgnum.trim().parse().ok()?;
     let total = end.trim().parse().ok().filter(|total| *total > 0)?;
@@ -146,6 +192,7 @@ pub struct Layout {
     pub width: usize,
     pub slots: usize,
     pub color: bool,
+    pub now: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,16 +212,25 @@ pub fn lines(progress: &[HoldProgress], elapsed_secs: u64, layout: Layout) -> Ve
     if layout.width == 0 || layout.slots == 0 {
         return Vec::new();
     }
-    let count = if progress.len() <= layout.slots {
-        progress.len()
-    } else {
-        layout.slots.saturating_sub(1)
-    };
-    let mut shown: Vec<String> = progress
+    let blocks: Vec<Vec<String>> = progress
         .iter()
-        .take(count)
-        .map(|item| line(item, elapsed_secs, layout.width, layout.color))
+        .map(|item| block(item, elapsed_secs, layout))
         .collect();
+    let rows: usize = blocks.iter().map(Vec::len).sum();
+    let budget = if rows <= layout.slots {
+        layout.slots
+    } else {
+        layout.slots - 1
+    };
+    let mut shown = Vec::new();
+    let mut count = 0;
+    for block in blocks {
+        if shown.len() + block.len() > budget {
+            break;
+        }
+        shown.extend(block);
+        count += 1;
+    }
     let hidden = progress.len() - count;
     if hidden > 0 {
         shown.push(styled(

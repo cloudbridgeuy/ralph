@@ -359,6 +359,7 @@ fn snapshots_and_pushes_do_not_change_the_hold_request() {
         activity: None,
         rebase: None,
         commits: None,
+        status: None,
     };
     let typed = typed_on(
         (session, server),

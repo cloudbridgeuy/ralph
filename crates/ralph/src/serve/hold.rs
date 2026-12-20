@@ -383,6 +383,7 @@ mod tests {
             activity: None,
             rebase: None,
             commits: None,
+            status: None,
         };
         send_snapshot(&wire, vec![worker.clone()], &mut last).unwrap();
         send_snapshot(&wire, vec![worker.clone()], &mut last).unwrap();
