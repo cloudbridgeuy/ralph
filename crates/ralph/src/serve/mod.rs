@@ -22,6 +22,7 @@ pub(crate) mod remote_ops;
 mod reopen;
 mod send_it;
 mod sink;
+mod steer;
 mod turn_end;
 
 use std::io::Write;

@@ -177,3 +177,22 @@ fn a_report_from_an_inbox_turn_goes_to_the_output_pane_not_the_prompt_pane() {
     assert!(!screen.contains("TURN-ZQ"), "{screen}");
     assert!(!screen.contains("worker w1"), "{screen}");
 }
+
+#[test]
+fn a_steer_during_a_turn_leaves_the_turn_running() {
+    let fixture = Fixture::start();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "steer-zq"]);
+    let (_output, output) = fixture.output_pane("steer-zq");
+    fixture.press(&prompt, "/thread open side-zq --new\r");
+    fixture.shows(&prompt, "thread side-zq is open");
+    fixture.press(&prompt, "HOLDTURN\r");
+    fixture.turn_starts("HOLDTURN");
+    let steer =
+        json!({"type": "steer", "pair": "steer-zq", "to": {"to": "thread", "name": "side-zq"}});
+    let reply = fixture.frame(steer);
+    assert_eq!(reply["type"], "done", "{reply}");
+    assert!(fixture.is_working(), "{}", fixture.read("turns.log"));
+    assert_eq!(fixture.turn_count(), 1);
+    fixture.release();
+    fixture.shows(&output, "―― side-zq ← main ―");
+}

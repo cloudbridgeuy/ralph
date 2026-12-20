@@ -11,12 +11,10 @@ use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-#[test]
-fn version_mismatch_names_both_versions_and_stops_dial() {
+fn refused_by_a_serve_speaking(older: u32) -> String {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("serve.sock");
     let listener = UnixListener::bind(&socket).unwrap();
-    let older = VERSION.saturating_sub(1);
     let serve = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut line = String::new();
@@ -39,7 +37,21 @@ fn version_mismatch_names_both_versions_and_stops_dial() {
     let Err(error) = result else {
         panic!("expected version mismatch error, got Ok");
     };
-    let message = error.to_string();
+    error.to_string()
+}
+
+#[test]
+fn a_v21_client_on_a_v20_serve_is_refused_with_a_clear_message() {
+    assert_eq!(
+        refused_by_a_serve_speaking(20),
+        "Protocol version mismatch: ralph serve speaks v20, this ralph chat speaks v21. Update or restart ralph so both hosts run the same version."
+    );
+}
+
+#[test]
+fn version_mismatch_names_both_versions_and_stops_dial() {
+    let older = VERSION.saturating_sub(1);
+    let message = refused_by_a_serve_speaking(older);
     assert!(
         message.contains(&format!("v{older}")) && message.contains(&format!("v{VERSION}")),
         "expected both versions named clearly, got: {message}"

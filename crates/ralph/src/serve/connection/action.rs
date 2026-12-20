@@ -12,7 +12,7 @@ use ralph_core::serve_hold_seat::{HoldId, ResumeNumber};
 use ralph_core::serve_remote::RemotePath;
 use ralph_server::chat::serve_proto::{
     AttachmentMsg, ClientMsg, EventSeq, FollowMark, HistoryOp, MuteOp, PingToken, SendTarget,
-    ServeId, Shows, StageForm, ThreadRequest, WatchMode, WireScreen,
+    ServeId, Shows, StageForm, SteerTo, ThreadRequest, WatchMode, WireScreen,
 };
 use std::num::NonZeroUsize;
 
@@ -79,6 +79,7 @@ pub(in crate::serve) enum Action {
     },
     Answer(Answer),
     Attach(SwitchRequest),
+    Steer(PairId, SteerTo),
     Watch {
         thread: Option<ThreadRef>,
         mode: WatchMode,
@@ -143,6 +144,7 @@ pub(super) fn closes_on_error(action: &Action) -> bool {
             | Action::Settle { .. }
             | Action::Answer(_)
             | Action::Attach(_)
+            | Action::Steer(..)
             | Action::Watch { .. }
             | Action::Mute(_)
             | Action::Recap(_)
@@ -181,6 +183,7 @@ pub(super) fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Actio
         Ok(ClientMsg::Standing) => Action::Standing,
         Ok(ClientMsg::ThreadLive) => Action::ThreadLive,
         Ok(ClientMsg::Stage { thread, form }) => Action::Stage { thread, form },
+        Ok(ClientMsg::Steer { pair, to }) => Action::Steer(pair, to),
         Ok(ClientMsg::SendIt {
             thread,
             command,

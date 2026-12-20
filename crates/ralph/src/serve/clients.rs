@@ -5,7 +5,9 @@ use ralph_core::chat_pair::{
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::serve_event_log::{EventLog, EventSeq, ReplaySlice};
-use ralph_server::chat::serve_proto::{encode_frame, PushEvent, ServerMsg, Shows, WireScreen};
+use ralph_server::chat::serve_proto::{
+    encode_frame, PushEvent, ServerMsg, Shows, SteerRefused, WireScreen,
+};
 use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::warn::warn_if_err;
 use std::collections::{BTreeMap, BTreeSet};
@@ -358,6 +360,18 @@ impl Clients {
         if let Some(peer) = self.attached().iter_mut().find(|peer| peer.id == client) {
             peer.session = session;
         }
+    }
+
+    pub(super) fn steer(&self, pair: &PairId, session: SessionKey) -> Result<(), SteerRefused> {
+        let mut attached = self.attached();
+        let prompt = attached.iter_mut().find(|peer| {
+            peer.seat
+                .as_ref()
+                .is_some_and(|seat| seat.id == *pair && seat.role == PairRole::Prompt)
+        });
+        let peer = prompt.ok_or_else(|| SteerRefused::NoPrompt { pair: pair.clone() })?;
+        peer.session = session;
+        Ok(())
     }
 
     pub(super) fn clear_session(&self, session: &SessionKey) {
@@ -818,5 +832,47 @@ mod tests {
         );
         clients.clear_session(&SessionKey::Thread(t1));
         assert_eq!(clients.attached_threads(), BTreeSet::from([t2]));
+    }
+
+    fn steer_pair() -> (Clients, PairId, u64, u64) {
+        let clients = Clients::default();
+        let sink: Writer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let hello = hello_reply(VERSION);
+        let pair = PairId::parse("calm-otter").unwrap();
+        let prompt = clients.greet(&sink, 1, &hello).unwrap();
+        let output = clients.greet(&sink, 1, &hello).unwrap();
+        let seat = |role| PairSeat {
+            id: pair.clone(),
+            role,
+        };
+        clients.claim_pair(output, seat(PairRole::Output)).unwrap();
+        (clients, pair, prompt, output)
+    }
+
+    fn side() -> SessionKey {
+        SessionKey::Thread(ThreadId::parse("side").unwrap())
+    }
+
+    #[test]
+    fn a_steer_moves_the_prompt_seat_and_the_leader_session() {
+        let (clients, pair, prompt, output) = steer_pair();
+        let seat = PairSeat {
+            id: pair.clone(),
+            role: PairRole::Prompt,
+        };
+        clients.claim_pair(prompt, seat).unwrap();
+        assert_eq!(clients.leader_session(output), Ok(SessionKey::Main));
+        assert_eq!(clients.steer(&pair, side()), Ok(()));
+        assert_eq!(clients.leader_session(output), Ok(side()));
+    }
+
+    #[test]
+    fn a_steer_for_a_pair_without_a_prompt_is_refused() {
+        let (clients, pair, _, output) = steer_pair();
+        assert_eq!(
+            clients.steer(&pair, side()),
+            Err(SteerRefused::NoPrompt { pair: pair.clone() })
+        );
+        assert!(clients.leader_session(output).is_err());
     }
 }
