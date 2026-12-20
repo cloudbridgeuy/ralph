@@ -1,10 +1,11 @@
 use ralph_core::changes::red::{render, Review};
 use ralph_core::chat_thread_auto::is_close_report;
 use ralph_core::inbox::{
-    decode_message, drop_log_line, Arrival, ArrivalName, DecodeError, Entry, Ledger, Pick,
+    decode_message, drop_log_line, Arrival, ArrivalName, DecodeError, Entry, InboxId, Ledger, Pick,
     Selection,
 };
-use ralph_core::inbox_history::{self, Fate, Retired};
+use ralph_core::inbox_history::{self, DismissReason, Fate, Retired};
+use ralph_core::inbox_tool::{dismissal, Dismissal};
 use ralph_core::mcp::tool_result;
 use ralph_core::worker::{
     accept_report, append_status, decode_statuses, encode_statuses, handle_request,
@@ -383,6 +384,20 @@ impl Inbox {
             let reports: Vec<Report> = entries.into_iter().map(|entry| entry.report).collect();
             let change = LedgerChange::from_changed(!reports.is_empty());
             (reports, change)
+        })
+    }
+
+    pub fn dismiss(&self, id: InboxId, reason: &DismissReason) -> io::Result<Dismissal> {
+        self.sync(|ledger| match dismissal(ledger.entries(), id) {
+            Dismissal::Dismissed(entry) => {
+                ledger.remove(entry.id);
+                self.retire(
+                    std::slice::from_ref(&entry),
+                    &Fate::Dismissed(reason.clone()),
+                );
+                (Dismissal::Dismissed(entry), LedgerChange::Changed)
+            }
+            refused => (refused, LedgerChange::Unchanged),
         })
     }
 
