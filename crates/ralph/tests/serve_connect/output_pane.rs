@@ -196,3 +196,23 @@ fn a_steer_during_a_turn_leaves_the_turn_running() {
     fixture.release();
     fixture.shows(&output, "―― side-zq ← main ―");
 }
+
+#[test]
+fn a_steer_moves_the_output_pane_mid_turn_and_back_plays_the_rest() {
+    let fixture = Fixture::start();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "park-zq"]);
+    let (_output, output) = fixture.output_pane("park-zq");
+    fixture.press(&prompt, "/thread open aside-zq --new\r");
+    fixture.shows(&prompt, "thread aside-zq is open");
+    fixture.press(&prompt, "HOLDTURN\r");
+    fixture.turn_starts("HOLDTURN");
+    let steer = |to| fixture.frame(json!({"type": "steer", "pair": "park-zq", "to": to}));
+    let aside = steer(json!({"to": "thread", "name": "aside-zq"}));
+    assert_eq!(aside["type"], "done", "{aside}");
+    fixture.shows(&output, "―― aside-zq ← main ―");
+    let main = steer(json!({"to": "main"}));
+    assert_eq!(main["type"], "done", "{main}");
+    fixture.shows(&output, "―― main ← aside-zq ―");
+    fixture.release();
+    fixture.shows(&output, REPLY);
+}
