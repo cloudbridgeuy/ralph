@@ -195,6 +195,23 @@ fn info_in_a_prompt_pane_names_the_pair_and_whether_an_output_pane_follows() {
 }
 
 #[test]
+fn a_toast_says_when_no_output_pane_follows_and_when_the_last_one_leaves() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "toast-zq"]);
+    fixture.shows(&pty, "no output pane · /info for the command");
+    let (mut output, _shown) = fixture.output_pane("toast-zq");
+    fixture.wait_for("the pane to see the output pane", |f| {
+        f.press(&pty, "/info\r");
+        f.screen(&pty.output)
+            .contains("output pane attached: yes (1)")
+            .then_some(())
+    });
+    output.0.kill().expect("kill output pane");
+    fixture.shows(&pty, "output pane left · /info for the command");
+    assert_eq!(fixture.read("turns.log"), "");
+}
+
+#[test]
 fn tab_completes_info_in_a_prompt_pane() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.prompt_pane(&["--pair", "tab-info-zq"]);

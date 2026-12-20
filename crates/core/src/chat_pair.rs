@@ -331,11 +331,25 @@ fn clipped(text: &str, width: usize) -> String {
 }
 
 pub fn status_segment(id: &PairId, facts: Option<&PairFacts>) -> String {
-    let alone = facts.is_some_and(|facts| facts.id == *id && facts.outputs == 0);
-    match alone {
+    match attached_outputs(id, facts) == Some(0) {
         true => format!("pair {id} · {NO_OUTPUT_PANE}"),
         false => format!("pair {id}"),
     }
+}
+
+pub fn attached_outputs(id: &PairId, facts: Option<&PairFacts>) -> Option<usize> {
+    facts
+        .filter(|facts| facts.id == *id)
+        .map(|facts| facts.outputs)
+}
+
+pub fn output_toast(was: Option<usize>, now: Option<usize>) -> Option<String> {
+    let news = match (was, now) {
+        (None, Some(0)) => NO_OUTPUT_PANE,
+        (Some(1..), Some(0)) => "output pane left",
+        _ => return None,
+    };
+    Some(format!("{news} · /info for the command"))
 }
 
 pub struct PairInfo<'a> {
@@ -347,8 +361,7 @@ pub struct PairInfo<'a> {
 
 pub fn info_text(info: &PairInfo<'_>) -> String {
     let id = info.id;
-    let following = info.facts.filter(|facts| facts.id == *id);
-    let attached = match following.map(|facts| facts.outputs) {
+    let attached = match attached_outputs(id, info.facts) {
         None => "unknown".to_string(),
         Some(0) => "no".to_string(),
         Some(count) => format!("yes ({count})"),
@@ -521,6 +534,28 @@ mod tests {
             outputs: 0,
         };
         assert_eq!(status_segment(&own, Some(&stale)), "pair calm-otter");
+    }
+
+    #[test]
+    fn a_toast_says_when_the_pane_starts_alone_or_its_last_output_pane_leaves() {
+        assert_eq!(
+            output_toast(None, Some(0)).as_deref(),
+            Some("no output pane · /info for the command")
+        );
+        assert_eq!(
+            output_toast(Some(2), Some(0)).as_deref(),
+            Some("output pane left · /info for the command")
+        );
+        for (was, now) in [
+            (None, None),
+            (None, Some(1)),
+            (Some(0), Some(0)),
+            (Some(0), Some(1)),
+            (Some(2), Some(1)),
+            (Some(1), None),
+        ] {
+            assert_eq!(output_toast(was, now), None, "{was:?} -> {now:?}");
+        }
     }
 
     #[test]

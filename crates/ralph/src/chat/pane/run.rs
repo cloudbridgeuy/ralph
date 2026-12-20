@@ -14,7 +14,7 @@ use crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, Ke
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_draft::{editor_prefill, Draft};
 use ralph_core::chat_edit_mode::{esc_twice, PromptMode};
-use ralph_core::chat_pair::{info_text, PairInfo, QuestionKind};
+use ralph_core::chat_pair::{attached_outputs, info_text, output_toast, PairInfo, QuestionKind};
 use ralph_core::chat_pane::{step, Activity, Effect, Event, Pane, Recall, Resume, Size, ToastLine};
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Route, Status};
@@ -54,6 +54,7 @@ struct Shell {
     cancel: Option<CancelToken>,
     queue: Queue,
     esc_pending: bool,
+    outputs: Option<usize>,
     out: Sender<Outbound>,
     stop: Arc<AtomicBool>,
 }
@@ -78,6 +79,7 @@ pub(in crate::chat) fn open(
         cancel: None,
         queue: Queue::default(),
         esc_pending: false,
+        outputs: None,
         out,
         stop: Arc::clone(&stop),
     };
@@ -101,6 +103,7 @@ impl Shell {
                 }
             }
             self.notices();
+            self.watch_outputs();
             if event::poll(TICK).unwrap_or(false) {
                 match event::read() {
                     Ok(Input::Key(key)) if key.kind == KeyEventKind::Press => self.key(key),
@@ -155,6 +158,17 @@ impl Shell {
             .map(Event::Notice)
             .collect();
         self.apply(events);
+    }
+
+    fn watch_outputs(&mut self) {
+        let bar = (self.setup.facts)();
+        let now = attached_outputs(
+            &self.setup.pair,
+            bar.as_ref().and_then(|bar| bar.pair.as_ref()),
+        );
+        let toast = output_toast(self.outputs, now).and_then(|text| ToastLine::first_line(&text));
+        self.outputs = now.or(self.outputs);
+        self.apply(toast.map(Event::Changed).into_iter().collect());
     }
 
     fn apply(&mut self, events: Vec<Event>) {
