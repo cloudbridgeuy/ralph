@@ -799,6 +799,7 @@ fn run_in_pane(
             (true, false) => Separator::Block,
         },
         alerts: remote.alert.clone(),
+        leading: remote.config.theme.ui.resolve().0.ask_header,
     };
     let thread = remote.attached.borrow().clone();
     let (stream, target) = (Arc::clone(&remote.stream), remote.target.clone());

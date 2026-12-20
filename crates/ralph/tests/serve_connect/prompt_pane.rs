@@ -229,15 +229,14 @@ fn a_multi_line_paste_lands_in_the_draft_above_the_footer_and_sends_no_turn() {
     fixture.press(&pty, &format!("\x1b[200~{}\x1b[201~", lines.join("\r")));
     fixture.shows(&pty, "paste-line-12");
     sleep(SETTLE);
-    let screen = fixture.screen(&pty.output);
+    let screen = fixture.visible(&pty.output);
     let rows: Vec<&str> = screen.lines().collect();
     let row = |text: &str| rows.iter().rposition(|row| row.contains(text));
     let footer = row(PANE_READY).unwrap_or_default();
-    assert_eq!(
-        row("paste-line-12").map(|at| at + 1),
-        Some(footer),
-        "{screen}"
-    );
+    assert_eq!(row("paste-line-01"), Some(1), "{screen}");
+    assert_eq!(row("paste-line-12"), Some(12), "{screen}");
+    assert_eq!(footer, rows.len() - 1, "{screen}");
+    assert_eq!(rows.len(), 40, "{screen}");
     assert!(
         !rows[footer..].iter().any(|row| row.contains("paste-line")),
         "{screen}"
@@ -416,21 +415,18 @@ impl Fixture {
         let screen = self.wait_for(&format!("{shown:?} outside the draft"), |f| {
             let screen = f.visible(&pty.output);
             let rows: Vec<&str> = screen.lines().collect();
-            let draft = rows
-                .iter()
-                .position(|row| row.contains(PANE_READY))?
-                .checked_sub(1)?;
             let outside = rows
                 .iter()
                 .enumerate()
-                .any(|(at, row)| at != draft && row.contains(shown));
+                .any(|(at, row)| at != 1 && row.contains(shown));
             outside.then_some(screen)
         });
         let rows: Vec<&str> = screen.lines().collect();
-        let footer = rows.iter().position(|row| row.contains(PANE_READY));
-        let footer = footer.unwrap_or_default();
-        assert!(footer > 1, "{screen}");
-        assert!(!rows[footer - 1].contains(shown), "{screen}");
+        assert!(
+            rows.get(39).is_some_and(|row| row.contains(PANE_READY)),
+            "{screen}"
+        );
+        assert!(!rows[1].contains(shown), "{screen}");
     }
 }
 
