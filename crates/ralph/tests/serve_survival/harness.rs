@@ -144,6 +144,14 @@ impl Pty {
     }
 }
 
+impl Drop for Pty {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("--- client screen\n{:?}", self.text());
+        }
+    }
+}
+
 struct Reaped(Child);
 
 impl Reaped {
