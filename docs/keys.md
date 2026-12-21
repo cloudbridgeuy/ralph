@@ -10,7 +10,7 @@ Generated from the `/help` table by `cargo xtask docs`. Edit the table, not this
 | --- | --- |
 | Enter | send the message |
 | Alt-Enter, Ctrl-J | insert a newline |
-| Ctrl-G | edit the draft in [chat] editor, $VISUAL, $EDITOR or vi |
+| Ctrl-G | edit the draft in [chat] editor, $VISUAL or $EDITOR |
 | Ctrl-V | paste a clipboard image as [Image #N: path] |
 | Ctrl-Q | stash the draft and clear the prompt; the draft comes back after the next submit |
 | Esc Esc | clear the whole draft (emacs mode) |
@@ -45,7 +45,7 @@ Generated from the `/help` table by `cargo xtask docs`. Edit the table, not this
 | Ctrl-Q | back out: add the draft and hold the queue for the next prompt |
 | Ctrl-D | on an empty draft close the editor and add nothing; else delete the character under the cursor |
 | Ctrl-C | on a non-empty draft clear it, the turn keeps running; on an empty draft cancel the turn and hold the queue |
-| Ctrl-G | edit the queue draft in [chat] editor, $VISUAL, $EDITOR or vi; the turn keeps running |
+| Ctrl-G | edit the queue draft in [chat] editor, $VISUAL or $EDITOR; the turn keeps running |
 | Ctrl-V | off here: no image paste |
 
 ## Keys during /hold

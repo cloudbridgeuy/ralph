@@ -131,8 +131,7 @@ impl ChatSection {
             Some(EditorSetting::Invalid(_)) => (
                 None,
                 Some(
-                    "[chat] editor must be a list of strings; using $VISUAL, $EDITOR or vi"
-                        .to_string(),
+                    "[chat] editor must be a list of strings; using $VISUAL or $EDITOR".to_string(),
                 ),
             ),
             None => (None, None),

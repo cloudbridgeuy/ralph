@@ -3,7 +3,7 @@ use crate::chat::suggestion::SuggestionHighlighter;
 use crate::chat::thread::fork_of;
 use crate::clipboard::PASTE_IMAGE;
 use ralph_core::chat_direct::direct_completions;
-use ralph_core::chat_draft::{draft_below_separator, editor_prefill, Draft};
+use ralph_core::chat_draft::{draft_below_separator, editor_prefill, Draft, NO_EDITOR};
 use ralph_core::chat_edit_mode::{esc_clears_draft, esc_twice, EditMode as EditModeConfig};
 use ralph_core::chat_hold::{hold_completions, HoldCompletion};
 use ralph_core::chat_memory::Role;
@@ -495,7 +495,7 @@ fn edit_text(
 pub(super) fn open_in_editor(argv: &[String], path: &Path) -> io::Result<()> {
     let (program, args) = argv
         .split_first()
-        .ok_or_else(|| io::Error::other("editor command is empty"))?;
+        .ok_or_else(|| io::Error::other(NO_EDITOR))?;
     let mut command = Command::new(program);
     command.args(args).arg(path);
     ralph_server::subprocess::default_sigttou_in(&mut command);
@@ -514,6 +514,15 @@ mod tests {
         ["sh", "-c", &format!("echo '{line}' >> \"$1\""), "sh"]
             .map(String::from)
             .to_vec()
+    }
+
+    #[test]
+    fn with_no_editor_the_error_names_the_config_key_and_the_variable() {
+        let error = open_in_editor(&[], Path::new("draft.md"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("[chat] editor in config.toml"), "{error}");
+        assert!(error.contains("$EDITOR"), "{error}");
     }
 
     #[test]

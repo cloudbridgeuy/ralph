@@ -414,7 +414,7 @@ fn chat_with_editor(argv: Option<&str>) -> ralph_server::config::ChatSection {
 }
 
 #[test]
-fn the_editor_is_config_then_visual_then_editor_then_vi() {
+fn the_editor_is_config_then_visual_then_editor() {
     let configured = chat_with_editor(Some("[\"nvim\", \"-f\"]"));
     let plain = chat_with_editor(None);
     let argv = |chat, visual, editor| editor_command(chat, visual, editor).0;
@@ -424,5 +424,5 @@ fn the_editor_is_config_then_visual_then_editor_then_vi() {
     );
     assert_eq!(argv(&plain, Some("code"), Some("nano")), ["code"]);
     assert_eq!(argv(&plain, Some(""), Some("nano")), ["nano"]);
-    assert_eq!(argv(&plain, None, None), ["vi"]);
+    assert!(argv(&plain, None, None).is_empty());
 }
