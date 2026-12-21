@@ -402,10 +402,18 @@ struct RemoteSession {
 }
 
 fn show(alerts: &Alerts, push: Push) {
+    ring(alerts, &push);
+    print_push(alerts, push);
+}
+
+fn print_push(alerts: &Alerts, push: Push) {
     if push.origin != Origin::Inbox || alerts.prints_inbox() {
         notice(push.line);
     }
-    let need = push.needs_user;
+}
+
+fn ring(alerts: &Alerts, push: &Push) {
+    let need = push.needs_user.as_ref();
     if let Some(alert) = need.and_then(|need| need.alert(&alerts.current())) {
         inbox_alert::deliver(&alert);
     }
