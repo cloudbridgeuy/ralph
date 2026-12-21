@@ -22,7 +22,7 @@ use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chunk::parse_chunks;
 use ralph_core::code_frame::Columns;
 use ralph_core::inbox_alert::AlertConfig;
-use ralph_core::pane_style::{rule_header, Line, Part, RuleHeader, Tone};
+use ralph_core::pane_style::{rule_header, Line, Part, Pill, RuleHeader, Tone};
 use ralph_core::sanitize::strip_controls;
 use ralph_core::serve_access::ConnectTarget;
 use ralph_core::turn_event::TurnEvent;
@@ -102,6 +102,12 @@ fn inked(line: &Line, ui: Option<&UiColors>) -> String {
             Tone::Plain => text.clone(),
             Tone::Dim => format!("{}{text}{RESET}", fg(Some(ui.rule))),
             Tone::Title => format!("{BOLD}{}{text}{RESET}", fg(Some(ui.ask_header))),
+            Tone::Done => format!("{}{text}{RESET}", fg(Some(ui.ask_ok))),
+            Tone::Attention => format!("{}{text}{RESET}", fg(Some(ui.warning))),
+            Tone::Blocked => format!("{}{text}{RESET}", fg(Some(ui.ask_error))),
+            Tone::Active => format!("{}{text}{RESET}", fg(Some(ui.spinner))),
+            Tone::Pill(Pill::Ask) => format!("{BOLD}{}{text}{RESET}", fg(Some(ui.warning))),
+            Tone::Pill(Pill::Mode(_)) => format!("{BOLD}{text}{RESET}"),
         }
     };
     line.0.iter().map(ink).collect()
