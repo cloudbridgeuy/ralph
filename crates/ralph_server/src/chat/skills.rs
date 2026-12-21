@@ -24,6 +24,7 @@ pub struct RuntimeFiles {
 }
 
 pub struct McpConfig {
+    pub missing_servers: Vec<String>,
     pub args: Vec<String>,
     pub files: RuntimeFiles,
 }
@@ -35,15 +36,11 @@ pub fn write_mcp_config(
     exe: &Path,
     imported: &ImportedServers,
 ) -> io::Result<McpConfig> {
-    for name in &imported.missing {
-        warn(format!(
-            "chat: MCP server \"{name}\" not found in ~/.claude.json; continuing without it"
-        ));
-    }
     let config = mcp_config(exe, store_dir, socket, &imported.servers);
     let bytes = config.to_string().into_bytes();
     let path = write_private(mcp_config_path(files_dir), &bytes)?;
     Ok(McpConfig {
+        missing_servers: imported.missing.clone(),
         args: build_mcp_args(&path, &config),
         files: RuntimeFiles {
             files_dir: files_dir.to_path_buf(),

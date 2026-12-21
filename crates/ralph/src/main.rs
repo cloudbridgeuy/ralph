@@ -52,6 +52,7 @@ pub(crate) use memory_pass::{run_curator, Curator};
 use ralph_core::worker::HarnessId;
 use ralph_server::version_drift::DriftRun;
 use ralph_server::warn::warn_if_err;
+use std::io::Write;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -94,7 +95,7 @@ fn main() -> ExitCode {
         Commands::Upgrade(args) => upgrade::run(args),
         Commands::Usage(args) => usage_cmd::run(args),
         Commands::View(args) => return view_cmd::run(args),
-        Commands::Serve(args) => serve::run(args),
+        Commands::Serve(args) => args.run(),
         Commands::ChatMcp(args) => execute_chat_mcp(args),
         Commands::ChatNap(args) => execute_chat_nap(args),
         Commands::ChatTag(args) => execute_chat_tag(args),
@@ -106,7 +107,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("Error: {}", e);
+            let _ = writeln!(std::io::stderr().lock(), "Error: {e}");
             ExitCode::FAILURE
         }
     }

@@ -4,7 +4,7 @@ use super::held::chat_frame;
 use super::hold::HoldJob;
 use super::send_it::RunControl;
 use super::sink::{inbox_sink, session_events, SocketSink};
-use super::{drive, step, Host};
+use super::{drive, step, Host, ServeLog};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless;
 use crate::chat::session::{load_custom_prompt, PromptOutput};
@@ -26,6 +26,7 @@ use ralph_core::chat_thread_cmd::{check_open_model, OpenOpts, ThreadOp};
 use ralph_core::program_status::Phase;
 use ralph_core::schedule::proposed;
 use ralph_core::serve_hold_seat::HoldSeat;
+use ralph_core::serve_log::{Scope, ServeEvent};
 use ralph_core::serve_supervisor::{CloseMark, Effect, Input};
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
@@ -45,7 +46,6 @@ use ralph_server::chat::stage::reply;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::effective_grants;
 use ralph_server::subprocess::{AskPush, OutputGate};
-use ralph_server::warn::warn;
 use ralph_server::watches::{locked, CloseGuard};
 use ralph_server::workers::headless::HeadlessShutdown;
 use std::error::Error;
@@ -343,24 +343,35 @@ fn start_hosts<H, M>(
     (headless(), maintenance(*key == SessionKey::Main))
 }
 
+pub(super) struct SessionOutputs {
+    pub(super) clients: Arc<Clients>,
+    pub(super) log: ServeLog,
+}
+
 pub(super) fn open_session(
     key: &SessionKey,
     store_dir: &Path,
     model_args: Vec<String>,
     clients: Arc<Clients>,
+    log: ServeLog,
 ) -> Result<OpenSession, Box<dyn Error>> {
-    open_session_with_headless(key, store_dir, model_args, clients, || {
-        watch_headless(store_dir.to_path_buf())
-    })
+    open_session_with_headless(
+        key,
+        store_dir,
+        model_args,
+        SessionOutputs { clients, log },
+        || watch_headless(store_dir.to_path_buf()),
+    )
 }
 
 pub(super) fn open_session_with_headless(
     key: &SessionKey,
     store_dir: &Path,
     model_args: Vec<String>,
-    clients: Arc<Clients>,
+    outputs: SessionOutputs,
     make_headless: impl FnOnce() -> HeadlessShutdown,
 ) -> Result<OpenSession, Box<dyn Error>> {
+    let SessionOutputs { clients, log } = outputs;
     let settings = load_settings(store_dir, None, None)?;
     let files = settings
         .loaded
@@ -369,7 +380,10 @@ pub(super) fn open_session_with_headless(
         .prompt_files(dirs::home_dir().as_deref());
     let (custom_prompt, warnings) = load_custom_prompt(&files, PromptOutput::Serve);
     let (empty, warning) = settings.loaded.config.chat.empty_submit_setting();
-    warnings.iter().chain(&warning).for_each(warn);
+    warnings
+        .iter()
+        .chain(&warning)
+        .for_each(|message| log.emit(Scope::Session(key.clone()), ServeEvent::Config(message)));
     let sink = Arc::new(SocketSink::default());
     let emit = session_events(
         key.clone(),
@@ -410,7 +424,7 @@ pub(super) fn open_session_with_headless(
         .iter()
         .chain(&settings.tuning.reset_warnings)
         .chain(&start_warnings)
-        .for_each(warn);
+        .for_each(|message| log.emit(Scope::Session(key.clone()), ServeEvent::Config(message)));
     let idle = Arc::new(AtomicBool::new(true));
     let (headless, maintenance) = start_hosts(key, make_headless, |daily_drift| {
         session.refresh();
@@ -829,7 +843,10 @@ mod tests {
                 &SessionKey::Main,
                 dir.path(),
                 Vec::new(),
-                Arc::default(),
+                SessionOutputs {
+                    clients: Arc::default(),
+                    log: ServeLog::new(crate::cli::LogDetail::Events),
+                },
                 || HeadlessShutdown::with_hosts(dir.path().to_path_buf(), vec![host.clone()]),
             )
             .unwrap(),

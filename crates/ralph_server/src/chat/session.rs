@@ -94,6 +94,7 @@ pub struct WiringConfig<'a> {
 }
 
 pub struct Wiring {
+    pub missing_mcp_servers: Vec<String>,
     pub socket: ChatSocket,
     pub guard: SocketGuard,
     pub mcp_args: Vec<String>,
@@ -137,6 +138,7 @@ impl Wiring {
             socket,
             guard,
             mcp_args: mcp.args,
+            missing_mcp_servers: mcp.missing_servers,
             runtime_files: mcp.files,
             system_prompt_file,
             skill_dirs,
