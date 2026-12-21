@@ -22,7 +22,6 @@ const SAFE_KEYS: &[&str] = &[
     "changes.diff_args",
     "changes.enabled",
     "changes.pager",
-    "chat.auto_continue",
     "chat.auto_hold",
     "chat.cell_output_bytes",
     "chat.cell_output_limit",

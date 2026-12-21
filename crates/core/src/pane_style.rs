@@ -1,5 +1,6 @@
 use crate::chat_status::truncate_to_width;
 use crate::code_frame::Columns;
+use crate::status_mode::Mode;
 use unicode_width::UnicodeWidthStr;
 
 const LEAD: &str = "―― ";
@@ -8,10 +9,30 @@ const END: &str = "――";
 const MIN_RULED: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pill {
+    Mode(Mode),
+    Ask,
+}
+
+impl Pill {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mode(mode) => mode.label(),
+            Self::Ask => "ASK",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Plain,
     Dim,
     Title,
+    Done,
+    Attention,
+    Blocked,
+    Active,
+    Pill(Pill),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,5 +180,31 @@ mod tests {
         assert_eq!(clip("auth", Columns(1)), "…");
         assert_eq!(clip("auth", Columns(0)), "");
         assert_eq!(clip("漢字漢", Columns(4)), "漢…");
+    }
+
+    #[test]
+    fn a_pill_without_colour_is_its_word() {
+        use crate::status_mode::Mode;
+
+        let cases = [
+            (Pill::Mode(Mode::Hold), "HOLD"),
+            (Pill::Mode(Mode::Nap), "NAP"),
+            (Pill::Mode(Mode::Inbox), "INBOX"),
+            (Pill::Mode(Mode::Work), "WORK"),
+            (Pill::Mode(Mode::Idle), "IDLE"),
+            (Pill::Ask, "ASK"),
+        ];
+        for (pill, word) in cases {
+            assert_eq!(pill.label(), word);
+            let line = Line(vec![part(Tone::Pill(pill), pill.label())]);
+            assert_eq!(line.plain(), word);
+        }
+        let tones = Line(vec![
+            part(Tone::Done, "✓"),
+            part(Tone::Attention, "?"),
+            part(Tone::Blocked, "✗"),
+            part(Tone::Active, "●"),
+        ]);
+        assert_eq!(tones.plain(), "✓?✗●");
     }
 }

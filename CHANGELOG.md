@@ -7,6 +7,7 @@
 - The `/fork <name>` chat command is removed, with no alias. Use `/thread open <name>`; typing `/fork` now sends the text as a normal message. (GUZ-1619)
 - No worker runs in tmux: the tmux Claude worker is removed, and the default `claude` harness is now the headless Claude worker. The `claude-headless` and `tmux` names are no longer accepted, and the old `cursor: true/false` worker records no longer load. Store dirs `claude-headless*` are now `claude*`. (GUZ-1538, GUZ-1849)
 - The `[claude] shell` setting is removed. `ralph config check` reports it as `unknown key: claude.shell`. Delete the key from your config. (GUZ-1843)
+- Chat no longer sends an automatic continue message after a worker API error. Existing config files still load. `ralph config check` flags `chat.auto_continue` as an unknown key. Remove the key from your config. (GUZ-2030)
 - `close_worker` no longer takes `force`, which closed a tmux session tagged with another chat's store or with no tag. (GUZ-1846)
 - Inbox alerts no longer ask tmux whether you are looking at the chat. In tmux, a new report now alerts also while you do; `[chat] inbox_alert_unknown_focus = "silent"` mutes every inbox alert. (GUZ-1844)
 

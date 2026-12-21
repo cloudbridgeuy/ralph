@@ -172,3 +172,6 @@ fn cli_and_connect_thread_ls_show_busy_attached_open_and_star() {
     drop(other_on_t1);
     drop(t1_client);
 }
+
+#[path = "thread_watch.rs"]
+mod thread_watch;

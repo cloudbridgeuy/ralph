@@ -486,6 +486,60 @@ fn test_cli_thread_pull_takes_a_name() {
 }
 
 #[test]
+fn cli_parses_thread_watch_with_store_or_connect_but_not_both() {
+    let Some(Commands::Thread(thread)) = Cli::try_parse_from(["ralph", "thread", "watch"])
+        .unwrap()
+        .command
+    else {
+        panic!("expected thread");
+    };
+    assert!(matches!(
+        thread.command,
+        ThreadCommand::Watch { connect: None }
+    ));
+    assert_eq!(thread.store, None);
+
+    let Some(Commands::Thread(thread)) =
+        Cli::try_parse_from(["ralph", "thread", "watch", "--store", "/s"])
+            .unwrap()
+            .command
+    else {
+        panic!("expected thread");
+    };
+    assert!(matches!(
+        thread.command,
+        ThreadCommand::Watch { connect: None }
+    ));
+    assert_eq!(thread.store, Some(std::path::PathBuf::from("/s")));
+
+    let Some(Commands::Thread(thread)) =
+        Cli::try_parse_from(["ralph", "thread", "watch", "--connect", "/tmp/serve.sock"])
+            .unwrap()
+            .command
+    else {
+        panic!("expected thread");
+    };
+    let ThreadCommand::Watch {
+        connect: Some(target),
+    } = thread.command
+    else {
+        panic!("expected watch with connect");
+    };
+    assert_eq!(target.to_string(), "/tmp/serve.sock");
+
+    assert!(Cli::try_parse_from([
+        "ralph",
+        "thread",
+        "watch",
+        "--store",
+        "/s",
+        "--connect",
+        "/tmp/serve.sock",
+    ])
+    .is_err());
+}
+
+#[test]
 fn test_cli_inbox_post_takes_store_from_and_input() {
     let Some(Commands::Inbox(inbox)) = Cli::try_parse_from([
         "ralph",

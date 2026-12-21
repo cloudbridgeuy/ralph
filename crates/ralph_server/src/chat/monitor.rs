@@ -103,7 +103,6 @@ pub struct Monitor {
     pub recent_history_tokens: usize,
     pub worker_check_secs: Option<u64>,
     pub worker_quiet_secs: u64,
-    pub auto_continue: bool,
     pub hold_progress: bool,
     pub workers: Workers,
     pub check: Mutex<CheckState>,
@@ -113,7 +112,6 @@ pub struct Monitor {
     pub resuming: Mutex<Vec<LostTurn>>,
     pub scheduled_reports: Arc<ScheduledReports>,
     pub warned: Mutex<HashSet<String>>,
-    pub unrecorded: Mutex<HashSet<String>>,
     pub live: Arc<AtomicBool>,
     pub last_ping: Stamp,
     pub run: String,
@@ -415,11 +413,6 @@ impl Monitor {
         }
         for alert in alerts {
             self.post_alert(alert);
-        }
-        if self.auto_continue {
-            let live: Vec<RunningWorker> =
-                running.into_iter().filter(RunningWorker::is_live).collect();
-            self.stall_tick(&live);
         }
     }
 
