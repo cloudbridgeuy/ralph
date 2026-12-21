@@ -222,7 +222,7 @@ impl TerminalLoop<'_> {
                 }
             }
             let record = CommandRecord::for_route(&route, &typed_line);
-            let ending = match route {
+            let ending = match route.allowing(self.keys.skills) {
                 Route::Web(command) => {
                     use std::io::IsTerminal;
                     let _ = self.web.command(
@@ -235,6 +235,13 @@ impl TerminalLoop<'_> {
                     continue;
                 }
                 Route::Ignore => continue,
+                Route::Mistyped(typo) => {
+                    println!("{}", typo.notice());
+                    match self.refuse_line(&typo.draft(), LoopExit::LineRefused)? {
+                        Flow::Next => continue,
+                        Flow::Stop => break,
+                    }
+                }
                 Route::Shell(line) => match self.shell(&line)? {
                     Flow::Next => continue,
                     Flow::Stop => break,

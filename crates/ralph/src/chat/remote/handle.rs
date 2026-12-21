@@ -111,6 +111,12 @@ fn handle_line(
     if let Route::Mute(command) = route {
         return local::run_mute(remote, command);
     }
+    if let Route::Mistyped(typo) = route {
+        remote.printer.line(&typo.notice());
+        remote.prefill.replace(Some(typo.draft()));
+        remote.typing.stopped.set(true);
+        return Ok(Flow::Continue);
+    }
     if route == Route::Info {
         remote.printer.line(&INFO_ONLY_IN_PANE);
         return Ok(Flow::Continue);

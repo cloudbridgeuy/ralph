@@ -59,6 +59,7 @@ pub(super) struct Keys<'a> {
     pub(super) empty_submit: &'a EmptySubmit,
     pub(super) store: &'a Path,
     pub(super) editor: &'a [String],
+    pub(super) skills: &'a [String],
 }
 
 #[derive(Default)]
@@ -351,6 +352,7 @@ impl Keys<'_> {
             self.empty_submit,
             &hold_targets(&status),
         )
+        .allowing(self.skills)
     }
 
     fn edit(&self, mut queue: Queue, seed: &str, watch: &TurnWatch) -> (Queue, bool) {

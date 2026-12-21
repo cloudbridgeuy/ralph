@@ -469,9 +469,17 @@ fn a_message_that_holds_no_cell_and_no_hold_is_still_sent() {
         "wow!",
         "```sh\nls\n```",
         "/holding a b",
-        "/workersx a b",
+        "/workersheet a b",
     ];
     assert_eq!(lines_that_send(&lines), lines);
+}
+
+#[test]
+fn a_refused_line_sends_nothing_and_returns_the_fix() {
+    assert_eq!(
+        conversed(Vec::new(), "/threads ls"),
+        (Some("/thread ls".to_string()), Vec::new())
+    );
 }
 
 #[test]

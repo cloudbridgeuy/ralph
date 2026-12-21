@@ -689,7 +689,7 @@ fn rules_runs_mid_turn() {
 #[test]
 fn rules_is_not_matched_inside_another_word() {
     let route = route_input("/rulesx", 0, &EmptySubmit::Inbox, &BTreeSet::new());
-    assert_eq!(route, Route::Send("/rulesx".into()));
+    assert!(matches!(route, Route::Mistyped(typo) if typo.draft() == "/rules"));
 }
 
 #[test]
@@ -708,7 +708,7 @@ fn route_input_parses_send_it_commands() {
     ] {
         assert_eq!(route(line), Route::SendIt(command), "{line}");
     }
-    assert_eq!(route("/send-itx"), Route::Send("/send-itx".into()));
+    assert!(matches!(route("/send-itx"), Route::Mistyped(typo) if typo.draft() == "/send-it"));
 }
 
 #[test]

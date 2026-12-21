@@ -82,6 +82,7 @@ pub fn runs(route: &Route) -> Runs {
         | Route::View(_)
         | Route::Rerender(_)
         | Route::Help(_)
+        | Route::Mistyped(_)
         | Route::Ignore
         | Route::Mute(_)
         | Route::Info
