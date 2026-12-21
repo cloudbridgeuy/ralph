@@ -49,6 +49,12 @@ impl Drop for WireHandle {
     }
 }
 
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+pub(super) fn spawn(target: ConnectTarget, liveness: LivenessConfig) -> WireHandle {
+    spawn_with_poll(target, liveness, POLL_INTERVAL)
+}
+
 pub(super) fn spawn_with_poll(
     target: ConnectTarget,
     liveness: LivenessConfig,
