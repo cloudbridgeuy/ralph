@@ -19,7 +19,7 @@ use ralph_core::program_status::{
 use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_remote::{reassemble_bytes, RemotePath};
 use ralph_core::stream::blocks::{ImageFile, OutputBlock};
-use ralph_core::turn_event::{TurnEvent, TurnSink};
+use ralph_core::turn_event::{TurnEvent, TurnSink, Wait};
 use ralph_server::chat::serve_proto::{encode_frame, Bar, ClientMsg, ServerMsg};
 use ralph_server::config::ChatSection;
 use ralph_server::subprocess::OutputGate;
@@ -90,7 +90,12 @@ impl Term {
         self.replied.store(false, Ordering::SeqCst);
     }
 
-    fn working(&self) {
+    fn answered(&self) {
+        self.replied.store(true, Ordering::SeqCst);
+    }
+
+    fn begin(&self) {
+        self.unanswered();
         let report = Report {
             state: State::Working,
             msg: None,
@@ -110,13 +115,12 @@ struct Tracker(Arc<Resize>, Arc<Term>);
 impl ReplyWidth for Tracker {
     fn begin(&self) {
         self.0.begin();
-        self.1.replied.store(false, Ordering::SeqCst);
-        self.1.working();
+        self.1.begin();
     }
 
     fn rendered(&self, cols: usize) {
         self.0.rendered(cols);
-        self.1.replied.store(true, Ordering::SeqCst);
+        self.1.answered();
     }
 }
 
@@ -201,18 +205,31 @@ pub(super) fn fetch_remote_image(target: &ConnectTarget, path: &str) -> ImageFil
     }
 }
 
-struct Unshown;
+struct Unshown(Arc<Term>);
 
 impl TurnSink for Unshown {
-    fn emit(&self, _: TurnEvent) {}
+    fn emit(&self, event: TurnEvent) {
+        match event {
+            TurnEvent::Busy(Wait::Response) => self.0.begin(),
+            TurnEvent::Blocks(blocks)
+                if blocks
+                    .iter()
+                    .any(|block| matches!(block, OutputBlock::Text(_))) =>
+            {
+                self.0.answered();
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(super) fn open_prompt_pane(chat: &ChatSection) -> (Box<dyn TurnSink>, Shown) {
+    let term = Arc::new(Term::from_chat(chat));
     let shown = Shown {
-        term: Arc::new(Term::from_chat(chat)),
+        term: Arc::clone(&term),
         ..Shown::default()
     };
-    (Box::new(Unshown), shown)
+    (Box::new(Unshown(term)), shown)
 }
 
 pub(super) fn open(
@@ -252,7 +269,7 @@ impl Shown {
     pub(super) fn at_prompt<T>(&self, read: impl FnOnce() -> T) -> T {
         self.idle();
         let out = read();
-        self.term.replied.store(false, Ordering::SeqCst);
+        self.term.unanswered();
         self.busy();
         out
     }

@@ -130,6 +130,7 @@ impl RemoteSession {
                 }
             };
             self.typing.note_sent(line.clone());
+            self.shown.term.unanswered();
             if let Some(how) = hold::converse(self, line)? {
                 return Ok(how);
             }
