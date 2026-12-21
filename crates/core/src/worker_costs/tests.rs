@@ -852,6 +852,59 @@ fn gemini_worker_rows_show_a_list_price_estimate() {
 }
 
 #[test]
+fn gemini_flash_prices_by_recorded_utc_date() {
+    let model = "gemini-3.8-flash-low";
+    let mut flash = gemini_worker("agy", model);
+    flash["cache_read_input_tokens"] = json!(2_000_000);
+    flash["output_tokens"] = json!(3_000_000);
+    let at = |date| {
+        let mut row = flash.clone();
+        row["at"] = json!(date);
+        row
+    };
+    let before = at("2026-12-31T23:59:59.999999999Z");
+    let after = at("2027-01-01T00:00:00Z");
+    for (row, expected) in [
+        (before.clone(), 12.15),
+        (after.clone(), 24.30),
+        (at("2026-12-31T20:00:00-04:00"), 24.30),
+        (flash.clone(), 12.15),
+        (at("invalid-date"), 12.15),
+    ] {
+        let line = serde_json::from_value::<UsageLine>(row).unwrap();
+        let usd = with_pricing(&BTreeMap::new(), |pricing| list_price_usd(&line, pricing));
+        assert!(
+            usd.is_some_and(|cost| (cost - expected).abs() < 1e-9),
+            "at {:?}: expected {expected}, got {usd:?}",
+            line.at
+        );
+    }
+
+    let usage = jsonl(&[before, after]);
+    assert!(close(find(&rows_of(&usage), "agy", model).usd, 36.45));
+    let overrides = BTreeMap::from([(
+        model.to_string(),
+        PriceOverride {
+            input: 2.0,
+            cache_read: Some(0.25),
+            output: Some(4.0),
+            ..Default::default()
+        },
+    )]);
+    let rows = with_pricing(&overrides, |pricing| cost_rows(&usage, None, pricing));
+    assert!(close(find(&rows, "agy", model).usd, 29.0));
+
+    let gemini_four = "gemini-4-neon-high";
+    let mut row = gemini_worker("agy", gemini_four);
+    row["at"] = json!("2027-01-12T00:00:00Z");
+    let rows = rows_of(&jsonl(&[row.clone()]));
+    assert!(close(find(&rows, "agy", gemini_four).usd, 18.15));
+    row["cache_creation_input_tokens"] = json!(1);
+    let rows = rows_of(&jsonl(&[row]));
+    assert_eq!(find(&rows, "agy", gemini_four).usd.text(), "no price");
+}
+
+#[test]
 fn an_unlisted_gemini_model_shows_no_price() {
     for model in ["gemini-4-neon-unknown", "gemini-9-high", "gemini-4"] {
         let rows = rows_of(&jsonl(&[gemini_worker("agy", model)]));

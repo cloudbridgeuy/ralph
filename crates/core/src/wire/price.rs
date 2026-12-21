@@ -1,6 +1,8 @@
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use super::provider::google_price;
 use super::usage::{BillingRates, CacheTier, Usage, FIVE_MIN, ONE_HOUR, THIRTY_MIN, TWELVE_HOURS};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,6 +30,12 @@ pub struct PriceEntry {
 pub struct PriceTable {
     pub as_of: &'static str,
     pub entries: Vec<PriceEntry>,
+}
+
+#[derive(Default)]
+pub struct UsagePriceContext {
+    pub prompt: Option<u64>,
+    pub day: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -232,7 +240,16 @@ pub fn resolve_price(
     model: &str,
     prompt: u64,
 ) -> Option<ModelPrice> {
-    resolve_price_for_usage(table, overrides, rates, model, Some(prompt))
+    resolve_price_for_usage(
+        table,
+        overrides,
+        rates,
+        model,
+        UsagePriceContext {
+            prompt: Some(prompt),
+            day: None,
+        },
+    )
 }
 
 pub fn resolve_price_for_usage(
@@ -240,7 +257,7 @@ pub fn resolve_price_for_usage(
     overrides: &BTreeMap<String, PriceOverride>,
     rates: &BillingRates,
     model: &str,
-    prompt: Option<u64>,
+    UsagePriceContext { prompt, day }: UsagePriceContext,
 ) -> Option<ModelPrice> {
     let normalized = normalize_model(model);
     let base = price_base(model);
@@ -252,7 +269,13 @@ pub fn resolve_price_for_usage(
         Some((_, over)) if is_gemini(model) => over.gemini_price(),
         Some((_, over)) => Some(over.to_price(rates)),
         None if prompt.is_none() && table.has_tiers(model) => None,
-        None => table.lookup(model, prompt.unwrap_or(0)).cloned(),
+        None => {
+            let listed = table.lookup(model, prompt.unwrap_or(0))?;
+            Some(
+                day.and_then(|day| google_price::flash_price_on(base, day))
+                    .unwrap_or_else(|| listed.clone()),
+            )
+        }
     }
 }
 
@@ -635,17 +658,24 @@ mod tests {
         assert!(!long_prompt(&t, "gemini-4-neon-high", 100));
         assert!(long_prompt(&t, "gemini-4-neon-high", 101));
         let no_overrides = BTreeMap::new();
-        assert!(
-            resolve_price_for_usage(&t, &no_overrides, &rates(), "gemini-4-neon-high", None)
-                .is_none()
-        );
+        assert!(resolve_price_for_usage(
+            &t,
+            &no_overrides,
+            &rates(),
+            "gemini-4-neon-high",
+            UsagePriceContext::default(),
+        )
+        .is_none());
         for (prompt, expected) in [(0, 1.0), (u64::MAX, 5.0)] {
             let p = resolve_price_for_usage(
                 &t,
                 &no_overrides,
                 &rates(),
                 "gemini-4-neon-high",
-                Some(prompt),
+                UsagePriceContext {
+                    prompt: Some(prompt),
+                    day: None,
+                },
             )
             .unwrap();
             assert_eq!(p.input, expected);

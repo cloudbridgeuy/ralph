@@ -371,7 +371,12 @@ affected path. Compare refuses `--png` before reading inputs and writes no file.
 
 Gemini rows use built-in list prices (standard paid tier, from https://ai.google.dev/gemini-api/docs/pricing, checked
 2026-12-15) for `gemini-4-carbon`, `gemini-4-argon`, `gemini-4-neon`, `gemini-4-hydrogen` and
-`gemini-3.8-flash`. Agy worker rows are priced too. An explicit `[wire.prices."gemini-4-neon"]`
+`gemini-3.8-flash`. The Flash rate change was checked on 2026-12-21. Flash costs $0.75 input,
+$0.075 cached input, and $3.75 output per million tokens before 2027-01-01 UTC. From that date
+the rates are $1.50, $0.15, and $7.50. Ralph uses the row's recorded UTC day and uses the earlier
+rates when the date is missing or invalid.
+Google charges for Gemini 4 cache writes from 2027-01-12, and ralph's Gemini costs can read low from then because harnesses may omit write counts.
+Agy worker rows are priced too. An explicit `[wire.prices."gemini-4-neon"]`
 override wins over the built-in rate. Set finite nonnegative `input`, `cache_read` and `output` in
 USD per million tokens. Only explicit `cache_write_5m`, `cache_write_1h`, `cache_write_30m` and
 `cache_write_12h` rates apply. No provider multipliers are assumed. The `-low`, `-medium` and

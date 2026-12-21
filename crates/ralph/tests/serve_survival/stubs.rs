@@ -312,6 +312,10 @@ fn stream_sse(stream: &mut TcpStream, state: &OpencodeState, pid: u32, my_gen: u
 }
 
 fn handle_http(mut stream: TcpStream, state: Arc<OpencodeState>, pid: u32, my_gen: u64) {
+    if let Err(err) = stream.set_nonblocking(false) {
+        eprintln!("opencode stub: could not make the stream blocking: {err}");
+        return;
+    }
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let Some((method, raw_path, body)) = read_http_request(&stream) else {
@@ -366,5 +370,94 @@ fn handle_http(mut stream: TcpStream, state: Arc<OpencodeState>, pid: u32, my_ge
             write_json(&mut stream, "200 OK", r#"{"ok":true}"#);
         }
         _ => write_json(&mut stream, "404 Not Found", "{}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use ureq::unversioned::{
+        resolver::DefaultResolver,
+        transport::{ConnectionDetails, Connector, TcpConnector, Transport},
+    };
+
+    #[derive(Debug)]
+    struct DelayPrompt {
+        connected: Sender<()>,
+        handling: Mutex<Receiver<()>>,
+    }
+
+    impl<T: Transport> Connector<T> for DelayPrompt {
+        type Out = T;
+
+        fn connect(
+            &self,
+            _: &ConnectionDetails,
+            connection: Option<T>,
+        ) -> Result<Option<T>, ureq::Error> {
+            self.connected.send(()).expect("notify TCP connection");
+            let handling = self.handling.lock().expect("lock handler notification");
+            handling
+                .recv_timeout(Duration::from_secs(2))
+                .expect("stub accepted the connection");
+            let _ = handling.recv_timeout(Duration::from_millis(100));
+            Ok(connection)
+        }
+    }
+
+    #[test]
+    fn opencode_stub_replies_to_a_delayed_prompt() {
+        let root = tempfile::tempdir().expect("stub root");
+        let state = Arc::new(OpencodeState {
+            root: root.path().to_owned(),
+            stop: Arc::default(),
+            generation: Arc::default(),
+            sessions: Arc::default(),
+        });
+        let listener = bind_with_retry(0, &state.stop).expect("bind stub");
+        let address = listener.local_addr().expect("stub address");
+        let (connected_tx, connected_rx) = mpsc::channel();
+        let (handling_tx, handling_rx) = mpsc::channel();
+        let client = thread::spawn(move || {
+            let config = ureq::Agent::config_builder()
+                .proxy(None)
+                .timeout_global(Some(Duration::from_secs(2)))
+                .build();
+            let agent = ureq::Agent::with_parts(
+                config,
+                TcpConnector::default().chain(DelayPrompt {
+                    connected: connected_tx,
+                    handling: Mutex::new(handling_rx),
+                }),
+                DefaultResolver::default(),
+            );
+            agent
+                .post(format!("http://{address}/api/session/test/prompt"))
+                .send_empty()
+                .map(|reply| reply.status().as_u16())
+                .map_err(|error| error.to_string())
+        });
+        connected_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("client connected");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => panic!("accept prompt connection: {err}"),
+            }
+        };
+        stream.set_nonblocking(true).expect("nonblocking stream");
+        handling_tx.send(()).expect("notify accepted connection");
+        handle_http(stream, state, std::process::id(), 0);
+        drop(handling_tx);
+        assert_eq!(client.join().expect("prompt client"), Ok(200));
     }
 }
