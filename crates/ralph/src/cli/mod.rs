@@ -842,6 +842,9 @@ pub struct WorkerMcpArgs {
 
     #[arg(long)]
     pub once_per_turn: bool,
+
+    #[arg(long)]
+    pub wakes_after_turn: bool,
 }
 
 #[derive(clap::Args, Debug)]

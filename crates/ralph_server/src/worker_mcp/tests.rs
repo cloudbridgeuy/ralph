@@ -1,7 +1,7 @@
 use super::*;
 use ralph_core::chat_hold::{hold_check, HoldCheck, HoldFilter};
 use ralph_core::chat_status::Status;
-use ralph_core::worker::NoticeSender;
+use ralph_core::worker::{turn_outcome, working_path, NoticeSender, TurnOutcome};
 use std::collections::BTreeSet;
 
 fn touch(path: &Path) {
@@ -387,6 +387,96 @@ fn a_report_after_a_missed_turn_end_clears_waiting() -> io::Result<()> {
     assert_eq!(queued_texts(&inbox).len(), 1);
     assert!(!waiting.exists(), "the delivered report left waiting/A");
     Ok(())
+}
+
+fn working_call(id: u32, text: &str) -> String {
+    report_call(id, text).replace(r#""done""#, r#""working""#)
+}
+
+fn waking_inbox(store: &Path) -> Inbox {
+    Inbox::new(store.join("inbox")).waking(WakeUp::AfterTurnEnd)
+}
+
+fn status_texts(store: &Path) -> Vec<String> {
+    decode_statuses(&fs::read_to_string(status_path(store, "GUZ-1")).unwrap_or_default())
+        .into_iter()
+        .map(|status| status.text)
+        .collect()
+}
+
+#[test]
+fn working_posts_nothing_to_the_inbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path();
+    let stale = [
+        sent_path(store, "GUZ-1"),
+        unreported_path(store, "GUZ-1"),
+        waiting_path(store, "GUZ-1"),
+    ];
+    stale.iter().for_each(|path| touch(path));
+    let out = replies(&waking_inbox(store), &[working_call(1, "tests run")]);
+    assert_eq!(out[0]["result"]["isError"], false, "{}", out[0]);
+    assert!(!store.join("inbox").exists());
+    assert!(!store.join("inbox.json").exists());
+    assert!(working_path(store, "GUZ-1").exists());
+    assert!(stale.iter().all(|path| !path.exists()));
+    assert_eq!(status_texts(store), ["tests run"]);
+}
+
+#[test]
+fn done_after_working_in_one_turn_is_delivered() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = waking_inbox(dir.path());
+    let out = replies(
+        &inbox,
+        &[working_call(1, "tests run"), report_call(2, "ok")],
+    );
+    assert_eq!(out[0]["result"]["isError"], false, "{}", out[0]);
+    assert_eq!(out[1]["result"]["isError"], false, "{}", out[1]);
+    assert_eq!(queued_texts(&inbox).len(), 1);
+    assert!(!working_path(dir.path(), "GUZ-1").exists());
+}
+
+#[test]
+fn a_long_working_text_is_cut_not_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "é".repeat(500);
+    let out = replies(&waking_inbox(dir.path()), &[working_call(1, &text)]);
+    assert_eq!(out[0]["result"]["isError"], false, "{}", out[0]);
+    assert_eq!(status_texts(dir.path()), ["é".repeat(120)]);
+}
+
+#[test]
+fn an_agy_turn_that_reported_working_gets_no_reminder() {
+    let dir = tempfile::tempdir().unwrap();
+    replies(&waking_inbox(dir.path()), &[working_call(1, "tests run")]);
+    let reported = reported_path(dir.path(), "GUZ-1").exists();
+    assert_eq!(
+        turn_outcome(Ok("end_turn"), reported, false, false, false),
+        TurnOutcome::Reported
+    );
+}
+
+#[test]
+fn a_scheduled_run_stays_open_after_working() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = waking_inbox(dir.path());
+    replies(&inbox, &[working_call(1, "tests run")]);
+    let ends = crate::chat::scheduled_reports::ScheduledReports::default();
+    ends.ingest(|| inbox.peek()).unwrap();
+    assert!(ends.snapshot().is_empty());
+}
+
+#[test]
+fn working_is_refused_after_close_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = waking_inbox(dir.path()).requiring_owner(Some(dir.path().join("claude/GUZ-1")));
+    let out = replies(&inbox, &[working_call(1, "tests run")]);
+    assert_eq!(
+        out[0]["result"]["content"][0]["text"],
+        "Could not deliver: worker closed."
+    );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 #[test]

@@ -259,7 +259,12 @@ fn execute_worker_mcp(args: WorkerMcpArgs) -> Result<(), Box<dyn std::error::Err
         .and_then(ralph_server::worker_changes::WorkerChanges::open);
     let inbox = ralph_server::worker_mcp::Inbox::new(args.inbox)
         .requiring_owner(args.owner)
-        .once_per_turn(args.once_per_turn);
+        .once_per_turn(args.once_per_turn)
+        .waking(if args.wakes_after_turn {
+            ralph_core::worker::WakeUp::AfterTurnEnd
+        } else {
+            ralph_core::worker::WakeUp::Never
+        });
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     ralph_server::worker_mcp::run_stdio_server(

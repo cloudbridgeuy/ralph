@@ -10,8 +10,8 @@ use ralph_core::mcp::tool_result;
 use ralph_core::worker::{
     accept_report, append_status, decode_statuses, encode_statuses, handle_request,
     inbox_file_name, refuses_repeat_report, report_event, reported_path, sent_path, status_path,
-    unreported_path, waiting_path, Outcome, Report, ReportFacts, ReportStatus, StatusLine,
-    WorkerId, REPEAT_REPORT_REFUSAL,
+    unreported_path, waiting_path, working_path, working_status, Outcome, Report, ReportFacts,
+    ReportStatus, StatusLine, WakeUp, WorkerId, REPEAT_REPORT_REFUSAL,
 };
 use serde_json::Value;
 use std::fs;
@@ -27,6 +27,8 @@ const DROP_LOG: &str = "inbox-drops.jsonl";
 const HISTORY_LOG: &str = "inbox-history.jsonl";
 const REJECTED_DIR: &str = "rejected";
 const POST_ATTEMPTS: u64 = 1000;
+const WORKING_REPLY: &str =
+    "Noted. You may end this turn. When the work lands, report done, blocked or question.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LoadMode {
@@ -70,6 +72,7 @@ pub struct Inbox {
     dir: PathBuf,
     owner: Option<PathBuf>,
     once_per_turn: bool,
+    wake_up: WakeUp,
     lock: Mutex<()>,
 }
 
@@ -79,6 +82,7 @@ impl Inbox {
             dir,
             owner: None,
             once_per_turn: false,
+            wake_up: WakeUp::Never,
             lock: Mutex::new(()),
         }
     }
@@ -90,6 +94,11 @@ impl Inbox {
 
     pub fn once_per_turn(mut self, once: bool) -> Self {
         self.once_per_turn = once;
+        self
+    }
+
+    pub fn waking(mut self, wake_up: WakeUp) -> Self {
+        self.wake_up = wake_up;
         self
     }
 
@@ -155,7 +164,24 @@ impl Inbox {
         Ok(())
     }
 
+    fn mark_working(&self, worker: &str, text: &str) -> io::Result<()> {
+        let store = self.dir.parent().unwrap_or(Path::new("."));
+        let marker = working_path(store, worker);
+        if let Some(dir) = marker.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(marker, "")?;
+        self.end_unreported(worker)?;
+        self.set_status(worker, &working_status(text))
+    }
+
     fn mark_reported(&self, worker: &str) -> io::Result<()> {
+        self.end_unreported(worker)?;
+        let store = self.dir.parent().unwrap_or(Path::new("."));
+        remove_if_present(&working_path(store, worker))
+    }
+
+    fn end_unreported(&self, worker: &str) -> io::Result<()> {
         let store = self.dir.parent().unwrap_or(Path::new("."));
         let marker = reported_path(store, worker);
         if let Some(dir) = marker.parent() {
@@ -492,7 +518,7 @@ pub fn run_stdio_server(
                 continue;
             }
         };
-        let response = match handle_request(&request) {
+        let response = match handle_request(&request, inbox.wake_up) {
             Outcome::Silent => continue,
             Outcome::Respond(v) => v,
             Outcome::Status { id, text, signal } => {
@@ -526,6 +552,16 @@ pub fn run_stdio_server(
                             }
                         },
                         Err(e) => tool_result(id, &format!("Could not set status: {e}"), true),
+                    }
+                }
+            }
+            Outcome::Working { id, text } => {
+                if !inbox.accepts_report() {
+                    tool_result(id, "Could not deliver: worker closed.", true)
+                } else {
+                    match inbox.mark_working(worker, &text) {
+                        Ok(()) => tool_result(id, WORKING_REPLY, false),
+                        Err(e) => tool_result(id, &format!("Could not record working: {e}"), true),
                     }
                 }
             }

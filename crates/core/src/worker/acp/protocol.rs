@@ -1,4 +1,6 @@
-use crate::worker::SERVER_NAME;
+use crate::worker::{
+    HarnessId, WakeUp, CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, SERVER_NAME, WAKES_AFTER_TURN_FLAG,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
@@ -103,6 +105,19 @@ pub fn session_error(agent: &AcpAgent, code: i32, message: &str) -> String {
     }
 }
 
+fn owner_wake_up(owner: &Path) -> WakeUp {
+    let dir = owner.parent().and_then(Path::file_name);
+    [
+        (CLAUDE_OWNER_DIR, HarnessId::Claude),
+        (super::AGY_OWNER_DIR, HarnessId::Agy),
+        (CODEX_OWNER_DIR, HarnessId::Codex),
+        (super::CURSOR_OWNER_DIR, HarnessId::Cursor),
+    ]
+    .into_iter()
+    .find(|(name, _)| dir.is_some_and(|dir| dir == *name))
+    .map_or(WakeUp::Never, |(_, harness)| harness.wake_up())
+}
+
 pub fn acp_mcp_server(
     exe: &Path,
     id: &str,
@@ -122,6 +137,9 @@ pub fn acp_mcp_server(
     if let Some(worktree) = worktree {
         args.push("--worktree".to_string());
         args.push(worktree.to_string_lossy().into_owned());
+    }
+    if owner_wake_up(owner) == WakeUp::AfterTurnEnd {
+        args.push(WAKES_AFTER_TURN_FLAG.to_string());
     }
     json!({
         "name": SERVER_NAME,
@@ -325,6 +343,32 @@ mod tests {
     }
 
     #[test]
+    fn only_claude_and_agy_servers_get_the_wake_up_flag() {
+        let owners = [
+            ("claude", true),
+            ("agy", true),
+            ("codex", false),
+            ("cursor", false),
+            ("opencode-owner", false),
+        ];
+        for (dir, wakes) in owners {
+            let owner = Path::new("/s").join(dir).join("A");
+            let server = acp_mcp_server(
+                Path::new("/bin/ralph"),
+                "A",
+                Path::new("/s/inbox"),
+                &owner,
+                None,
+            );
+            let flagged = server["args"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("--wakes-after-turn"));
+            assert_eq!(flagged, wakes, "{dir}");
+        }
+    }
+
+    #[test]
     fn claude_mcp_config_keys_the_command_and_args_by_server_name() {
         let server = acp_mcp_server(
             Path::new("/bin/ralph"),
@@ -338,7 +382,8 @@ mod tests {
             json!({"mcpServers": {SERVER_NAME: {
                 "command": "/bin/ralph",
                 "args": [
-                    "worker-mcp", "--id", "A", "--inbox", "/s/inbox", "--owner", "/s/claude/A"
+                    "worker-mcp", "--id", "A", "--inbox", "/s/inbox", "--owner", "/s/claude/A",
+                    "--wakes-after-turn"
                 ]
             }}})
         );
