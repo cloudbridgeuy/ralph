@@ -179,7 +179,7 @@ pub fn advance(plan: &RunPlan, progress: Progress, event: Event) -> (Progress, N
             let limits = granted_limits(plan);
             let next = if run.turns >= limits.max_turns {
                 Next::Stop(StopReason::TurnCap)
-            } else if run.spent_usd >= limits.max_usd {
+            } else if run.unpriced || run.spent_usd >= limits.max_usd {
                 Next::Stop(StopReason::CostCap)
             } else {
                 match criterion {
@@ -281,7 +281,7 @@ pub struct Ended<'a> {
     pub asked: bool,
     pub typed: bool,
     pub queued: &'a [String],
-    pub cost_usd: f64,
+    pub cost_usd: Option<f64>,
     pub step_result: Option<&'a StepResult>,
     pub drained: &'a [Report],
     pub unread: &'a [Report],
@@ -603,7 +603,8 @@ fn fold(plan: &RunPlan, progress: Progress, events: &[Event]) -> (Progress, Next
 pub fn tick(driving: &Driving, ended: &Ended) -> Ticked {
     let counted = Run {
         turns: driving.run.turns + 1,
-        spent_usd: driving.run.spent_usd + ended.cost_usd,
+        spent_usd: driving.run.spent_usd + ended.cost_usd.unwrap_or_default(),
+        unpriced: driving.run.unpriced || ended.cost_usd.is_none(),
     };
     let finish = |run: Run, progress: Progress, next: Next, met: Option<String>| Ticked {
         driving: Driving {

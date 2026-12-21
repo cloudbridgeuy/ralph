@@ -201,6 +201,18 @@ fn a_cap_stop_block_names_the_cap_and_resumes_with_fresh_caps() {
 }
 
 #[test]
+fn an_unpriced_stop_block_names_the_unknown_spend_not_the_cap() {
+    let mut driving = finished(6, 4.0, None, &[]);
+    driving.run.unpriced = true;
+    let block = stop_block(&StopReason::CostCap, Some(&kept_at(3)), &driving, 80);
+    assert!(
+        header_of(&block).contains("a turn had no list price, so spend is unknown after $4.00"),
+        "{block}"
+    );
+    assert!(!block.contains("cost cap reached"), "{block}");
+}
+
+#[test]
 fn a_stop_block_lists_its_own_item_before_the_model_items() {
     let block = stopped_block(&StopReason::Unmet { step: 2 }, 2, 3, 0.5, &["push main"]);
     assert_eq!(

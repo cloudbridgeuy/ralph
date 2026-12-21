@@ -106,7 +106,7 @@ impl Shown {
 pub(super) struct Turned {
     pub replied: bool,
     pub asked: bool,
-    pub cost_usd: f64,
+    pub cost_usd: Option<f64>,
     pub unread: Vec<Report>,
     pub drained: Vec<Report>,
 }
@@ -183,7 +183,7 @@ impl Live<'_, '_> {
         let turned = Turned {
             replied: matches!(outcome, Ok(TurnOutcome::Replied)),
             asked,
-            cost_usd: session.take_cost().unwrap_or_default(),
+            cost_usd: session.take_cost(),
             unread: session.unread(),
             drained,
         };
@@ -430,7 +430,7 @@ mod tests {
         Turned {
             replied: true,
             asked: false,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             unread: Vec::new(),
             drained: Vec::new(),
         }
@@ -525,7 +525,7 @@ mod tests {
         let turned = |asked| Turned {
             replied: true,
             asked,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             unread: Vec::new(),
             drained: Vec::new(),
         };
