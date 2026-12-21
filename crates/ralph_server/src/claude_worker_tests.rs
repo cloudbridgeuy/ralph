@@ -662,6 +662,37 @@ fn a_failed_self_started_turn_after_done_only_shows_failed() {
 }
 
 #[test]
+fn an_init_with_no_prompt_in_flight_shows_the_worker_running() {
+    let init = r#"{"type":"system","subtype":"init","session_id":"s1","mcp_servers":[{"name":"ralph-worker","status":"connected"}]}"#;
+    let run = live_run();
+    finish_prompted_turn(&run);
+    let mut seen = vec![activity(&run)];
+    std::thread::scope(|scope| {
+        let (lines, rx) = mpsc::sync_channel(0);
+        scope.spawn(|| run.shared.read(rx, None));
+        for line in [init, SELF_STARTED_RESULT] {
+            lines.send(line.to_string()).unwrap();
+            lines.send("-".to_string()).unwrap();
+            seen.push(activity(&run));
+        }
+    });
+    assert_eq!(
+        seen,
+        [
+            Some(ActivityState::Idle),
+            Some(ActivityState::Running),
+            Some(ActivityState::Idle)
+        ]
+    );
+    let events = locked(&run.shared.events);
+    let starts = events
+        .iter()
+        .filter(|event| matches!(event, WorkerEvent::TurnStarted));
+    assert_eq!(starts.count(), 1);
+    assert!(run.reports().is_empty());
+}
+
+#[test]
 fn a_prompt_with_no_owner_leaves_a_lost_marker() {
     let dir = TempDir::new().unwrap();
     let host = ClaudeHost::new(dir.path().to_path_buf());

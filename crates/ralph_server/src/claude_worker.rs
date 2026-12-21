@@ -149,6 +149,13 @@ impl Shared {
         self.drive(|turns| claude_turn_signal(turns, signal, &now));
     }
 
+    fn show_self_started_turn(&self) {
+        let turns = locked(&self.turns);
+        if turns.is_idle() {
+            self.heartbeat.set_state(ActivityState::Running);
+        }
+    }
+
     fn send(&self, line: &str) -> Result<(), String> {
         let mut stdin = locked(&self.stdin);
         let stdin = stdin.as_mut().ok_or("claude stdin is closed")?;
@@ -282,6 +289,7 @@ impl Shared {
             self.heartbeat.touch_tools(tools);
             match decode_line(&line) {
                 ClaudeLine::Init(status) => {
+                    self.show_self_started_turn();
                     let status = status
                         .and_then(|found| resumed_session(self.expected_session.as_deref(), found));
                     if let Some(ready) = ready.take() {
