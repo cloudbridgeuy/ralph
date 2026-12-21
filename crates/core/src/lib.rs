@@ -65,6 +65,7 @@ mod chat_thread_root;
 pub mod chat_thread_table;
 pub mod chat_tools;
 pub mod chat_typed;
+pub mod chat_typo;
 pub mod chat_view;
 pub mod chunk;
 pub mod claude_leftovers;
