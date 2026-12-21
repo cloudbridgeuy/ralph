@@ -11,8 +11,8 @@ use ralph_core::wire::view::Pricing;
 use ralph_core::worker::{
     activity_path, blocked_path, branch_name, decode_spawn_record, decode_status, decode_statuses,
     pending_requests, sent_path, spawn_record_path, status_path, unreported_path, waiting_path,
-    workers_log_path, worktree_for_branch, ActivityMark, HarnessId, Report, SpawnPlacement,
-    SpawnRecord, StatusLine, Ticket, TicketKeys,
+    workers_log_path, working_path, worktree_for_branch, ActivityMark, HarnessId, Report,
+    SpawnPlacement, SpawnRecord, StatusLine, Ticket, TicketKeys,
 };
 use ralph_core::worker_costs::args::CostsArgs;
 use ralph_core::worker_costs::views::{costs_by_view, Inputs};
@@ -266,6 +266,7 @@ fn markers(store: &Path, id: &str) -> Vec<&'static str> {
         ("waiting", waiting_path(store, id).exists()),
         ("unreported", unreported_path(store, id).exists()),
         ("sent", sent_path(store, id).exists()),
+        ("working", working_path(store, id).exists()),
         ("gone", ended),
     ]
     .into_iter()
@@ -276,6 +277,7 @@ fn markers(store: &Path, id: &str) -> Vec<&'static str> {
 
 fn heartbeat(store: &Path, id: &str) -> Option<ActivityMark> {
     ActivityMark::parse(&std::fs::read_to_string(activity_path(store, id)).ok()?)
+        .map(|mark| mark.with_working(working_path(store, id).exists()))
 }
 
 fn facts(monitor: &Monitor) -> Facts {
@@ -701,6 +703,23 @@ mod tests {
         assert_eq!(markers(dir.path(), "A"), Vec::<&str>::new());
         write(Scope::Worker);
         assert_eq!(markers(dir.path(), "A"), ["gone"]);
+    }
+
+    #[test]
+    fn a_working_marker_is_listed_and_shows_a_background_heartbeat() {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in [
+            (activity_path(dir.path(), "A"), "7 idle"),
+            (ralph_core::worker::working_path(dir.path(), "A"), ""),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        assert_eq!(markers(dir.path(), "A"), ["working"]);
+        assert_eq!(
+            heartbeat(dir.path(), "A").map(|mark| mark.state.label()),
+            Some("background")
+        );
     }
 
     #[test]
