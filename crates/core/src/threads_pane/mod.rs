@@ -1,6 +1,9 @@
 mod machine;
 mod needs;
+mod rows;
 
+#[cfg(test)]
+mod rows_tests;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +17,7 @@ use crate::workers_view::RowState;
 use chrono::NaiveTime;
 
 pub use machine::{status_with_report, step};
+pub use rows::{view, BoardView};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BoardPlace {
