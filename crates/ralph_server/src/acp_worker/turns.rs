@@ -418,6 +418,8 @@ mod tests {
 
 #[cfg(test)]
 mod usage_response_tests {
+    #[cfg(unix)]
+    use super::super::stub_socket;
     use super::*;
 
     #[test]
@@ -439,7 +441,6 @@ mod usage_response_tests {
     ) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
         use crate::permission_queue::PermissionQueue;
         use agent_client_protocol::{ByteStreams, Client};
-        use std::os::unix::net::UnixStream;
 
         let dir = tempfile::tempdir()?;
         let usage_path = dir.path().join("usage.jsonl");
@@ -491,7 +492,7 @@ mod usage_response_tests {
         drop(tx);
         let (_stop_tx, stop_rx) = oneshot::channel();
 
-        let (client_sock, server_sock) = UnixStream::pair()?;
+        let (client_sock, server_sock) = stub_socket::pair()?;
         let client_read = client_sock.try_clone()?;
         let hangup = client_sock.try_clone()?;
         let server = std::thread::spawn(move || script(server_sock));
@@ -530,14 +531,14 @@ mod usage_response_tests {
     #[cfg(unix)]
     #[test]
     fn agy_worker_unknown_model_still_writes_usage_row() -> Result<(), Box<dyn std::error::Error>> {
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::{BufReader, Write};
 
         let rows = run_scripted_agy_turns(None, &["do work"], |sock| {
             let mut writer = sock.try_clone().unwrap();
             let mut reader = BufReader::new(sock);
             let mut line = String::new();
             let mut turn = 0usize;
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            while stub_socket::next_line(&mut reader, &mut line) {
                 let req: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
                 if req["method"] == "session/prompt" {
                     turn += 1;
@@ -564,7 +565,6 @@ mod usage_response_tests {
                     writeln!(writer, "{reply}").unwrap();
                     writer.flush().unwrap();
                 }
-                line.clear();
             }
         })?;
         assert_eq!(rows.len(), 1, "unknown model worker turn must write a row");
@@ -580,7 +580,7 @@ mod usage_response_tests {
     #[test]
     fn agy_worker_error_and_missing_response_usage_fall_back_to_turn_usage(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::{BufReader, Write};
 
         let rows = run_scripted_agy_turns(
             Some("gemini-4-neon-high"),
@@ -595,7 +595,7 @@ mod usage_response_tests {
                 let mut reader = BufReader::new(sock);
                 let mut line = String::new();
                 let mut turn = 0usize;
-                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                while stub_socket::next_line(&mut reader, &mut line) {
                     let req: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
                     if req["method"] == "session/prompt" {
                         turn += 1;
@@ -739,7 +739,6 @@ mod usage_response_tests {
                             }
                         }
                     }
-                    line.clear();
                 }
             },
         )?;

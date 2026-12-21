@@ -284,6 +284,7 @@ pub(super) fn selection(
 
 #[cfg(test)]
 mod tests {
+    use super::super::stub_socket;
     use super::*;
 
     #[test]
@@ -368,7 +369,7 @@ mod tests {
     fn apply_mode_runs_after_model_setup_without_racing_observe() {
         use agent_client_protocol::{ByteStreams, Client, JsonRpcNotification};
         use ralph_core::worker::{AgyMode, AGY_AGENT};
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::{BufReader, Write};
         use std::os::unix::net::UnixStream;
 
         #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, JsonRpcNotification)]
@@ -376,7 +377,7 @@ mod tests {
         #[notification(method = "session/update")]
         struct RawNote(serde_json::Value);
 
-        let (client_sock, server_sock) = UnixStream::pair().unwrap();
+        let (client_sock, server_sock) = stub_socket::pair().unwrap();
         let client_read = client_sock.try_clone().unwrap();
         let hangup = client_sock.try_clone().unwrap();
         let mut server_write = server_sock.try_clone().unwrap();
@@ -386,7 +387,7 @@ mod tests {
         let server = std::thread::spawn(move || {
             let mut reader = BufReader::new(server_sock);
             let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            while stub_socket::next_line(&mut reader, &mut line) {
                 let req: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
                 let id = req["id"].clone();
                 let method = req["method"].as_str().unwrap_or_default().to_string();
@@ -473,7 +474,6 @@ mod tests {
                         serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}}),
                     ),
                 }
-                line.clear();
             }
         });
 
@@ -532,8 +532,7 @@ mod tests {
     fn agy_yolo_open_skips_session_set_mode_over_acp_stub() {
         use agent_client_protocol::{ByteStreams, Client};
         use ralph_core::worker::{AgyLaunchMode, AGY_AGENT};
-        use std::io::{BufRead, BufReader, Write};
-        use std::os::unix::net::UnixStream;
+        use std::io::{BufReader, Write};
 
         let launch = AgyLaunchMode::Yolo;
         let cmd = command_with_dirs(
@@ -551,7 +550,7 @@ mod tests {
             ]
         );
 
-        let (client_sock, server_sock) = UnixStream::pair().unwrap();
+        let (client_sock, server_sock) = stub_socket::pair().unwrap();
         let client_read = client_sock.try_clone().unwrap();
         let hangup = client_sock.try_clone().unwrap();
         let mut server_write = server_sock.try_clone().unwrap();
@@ -561,7 +560,7 @@ mod tests {
         let server = std::thread::spawn(move || {
             let mut reader = BufReader::new(server_sock);
             let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            while stub_socket::next_line(&mut reader, &mut line) {
                 let req: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
                 let id = req["id"].clone();
                 let method = req["method"].as_str().unwrap_or_default().to_string();
@@ -585,7 +584,6 @@ mod tests {
                 )
                 .unwrap();
                 server_write.flush().unwrap();
-                line.clear();
             }
         });
 

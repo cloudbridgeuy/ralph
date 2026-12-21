@@ -370,12 +370,13 @@ impl ChatSession for AcpChatSession {
 #[cfg(all(test, unix))]
 mod usage_tests {
     use super::*;
+    use crate::acp_worker::stub_socket;
     use crate::subprocess::recorded;
     use ralph_core::chat_backend::AGY;
     use ralph_core::chat_memory::{usage_record, CallSite, Trigger};
     use ralph_core::turn_event::{TurnEvent, TurnSink};
     use serde_json::{json, Value};
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufReader, Write};
     use std::os::unix::net::UnixStream;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -411,7 +412,7 @@ mod usage_tests {
 
     fn handshake(reader: &mut BufReader<UnixStream>, writer: &mut UnixStream) {
         let mut line = String::new();
-        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+        while stub_socket::next_line(reader, &mut line) {
             let Ok(req) = serde_json::from_str::<Value>(line.trim()) else {
                 break;
             };
@@ -448,7 +449,6 @@ mod usage_tests {
                 }
                 _ => send(writer, json!({"jsonrpc": "2.0", "id": id, "result": {}})),
             }
-            line.clear();
         }
     }
 
@@ -484,7 +484,7 @@ mod usage_tests {
 
     #[test]
     fn agy_chat_normal_and_tool_only_turns_keep_model_and_reasoning() {
-        let (client_sock, server_sock) = UnixStream::pair().unwrap();
+        let (client_sock, server_sock) = stub_socket::pair().unwrap();
         let hangup = client_sock.try_clone().unwrap();
         let alive = Arc::new(AtomicBool::new(true));
         let server = std::thread::spawn(move || {
@@ -493,7 +493,7 @@ mod usage_tests {
             handshake(&mut reader, &mut writer);
             let mut line = String::new();
             let mut turn = 0usize;
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            while stub_socket::next_line(&mut reader, &mut line) {
                 let req: Value = serde_json::from_str(line.trim()).unwrap();
                 if req["method"] == "session/prompt" {
                     turn += 1;
@@ -537,7 +537,6 @@ mod usage_tests {
                     );
                     break;
                 }
-                line.clear();
             }
         });
         let live = AcpLive::open_agy_unix(client_sock, alive).unwrap();
@@ -561,12 +560,12 @@ mod usage_tests {
 
         session.discard();
         hangup.shutdown(std::net::Shutdown::Both).ok();
-        server.join().ok();
+        server.join().unwrap();
     }
 
     #[test]
     fn agy_chat_cancel_kill_and_missing_response_usage_keep_streamed_turn_usage() {
-        let (client_sock, server_sock) = UnixStream::pair().unwrap();
+        let (client_sock, server_sock) = stub_socket::pair().unwrap();
         let hangup = client_sock.try_clone().unwrap();
         let alive = Arc::new(AtomicBool::new(true));
         let server = std::thread::spawn(move || {
@@ -575,7 +574,7 @@ mod usage_tests {
             handshake(&mut reader, &mut writer);
             let mut line = String::new();
             let mut turn = 0usize;
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            while stub_socket::next_line(&mut reader, &mut line) {
                 let req: Value = serde_json::from_str(line.trim()).unwrap();
                 if req["method"] == "session/prompt" {
                     turn += 1;
@@ -608,7 +607,6 @@ mod usage_tests {
                                 "totalTokens": 7532291
                             })),
                         );
-                        // Ignore session/cancel so AcpChatSession hits CancelStep::Kill after CANCEL_GRACE.
                     }
                 } else if req["method"] == "session/close" {
                     send(
@@ -617,7 +615,6 @@ mod usage_tests {
                     );
                     break;
                 }
-                line.clear();
             }
         });
         let live = AcpLive::open_agy_unix(client_sock, alive).unwrap();
@@ -647,13 +644,13 @@ mod usage_tests {
 
         session.discard();
         hangup.shutdown(std::net::Shutdown::Both).ok();
-        server.join().ok();
+        server.join().unwrap();
     }
 
     #[test]
     fn agy_chat_mid_turn_rpc_error_and_exit_keep_streamed_turn_usage() {
         for mode in ["rpc_error", "exit_mid_turn"] {
-            let (client_sock, server_sock) = UnixStream::pair().unwrap();
+            let (client_sock, server_sock) = stub_socket::pair().unwrap();
             let alive = Arc::new(AtomicBool::new(true));
             let server_alive = Arc::clone(&alive);
             let server = std::thread::spawn(move || {
@@ -661,7 +658,7 @@ mod usage_tests {
                 let mut reader = BufReader::new(server_sock);
                 handshake(&mut reader, &mut writer);
                 let mut line = String::new();
-                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                while stub_socket::next_line(&mut reader, &mut line) {
                     let req: Value = serde_json::from_str(line.trim()).unwrap();
                     if req["method"] == "session/prompt" {
                         send(
@@ -690,7 +687,6 @@ mod usage_tests {
                         }
                         break;
                     }
-                    line.clear();
                 }
             });
             let live = AcpLive::open_agy_unix(client_sock, alive).unwrap();
@@ -704,7 +700,7 @@ mod usage_tests {
             assert_eq!(row["output_tokens"], 987);
             assert_eq!(row["reasoning_tokens"], 796);
             session.discard();
-            server.join().ok();
+            server.join().unwrap();
         }
     }
 }
