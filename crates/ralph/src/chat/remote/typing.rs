@@ -191,6 +191,10 @@ impl Desk {
         }
     }
 
+    fn skills(&self) -> &[String] {
+        self.meta.as_ref().map_or(&[], |meta| &meta.skills)
+    }
+
     fn local_reply(&self, route: &Route) -> Option<String> {
         match route {
             Route::Help(topic) => Some(help_text(topic.as_ref(), self.meta.as_ref())),
@@ -280,7 +284,8 @@ impl Desk {
         };
         let (immediate, request, landing) = match &exit {
             EditorExit::Submitted(line) if !watch.done.load(Ordering::SeqCst) => {
-                let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+                let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new())
+                    .allowing(self.skills());
                 let landing = lands(&route);
                 let immediate = self.local_reply(&route);
                 queue = with_fix(queue, &route);
@@ -351,6 +356,7 @@ impl Desk {
 
 impl Side for Desk {
     fn settle(&self, route: &Route, line: &str, thread: Option<ThreadRef>) -> bool {
+        let route = &route.clone().allowing(self.skills());
         let landing = lands(route);
         if let Some(reply) = self.local_reply(route) {
             self.show_reply(&reply, landing);
@@ -756,5 +762,24 @@ mod tests {
         let reply = desk.local_reply(&route).unwrap_or_default();
         assert!(reply.starts_with("Unknown command /threads. Did you mean /thread?\n"));
         assert!(reply.ends_with('\n'));
+    }
+
+    #[test]
+    fn a_skill_close_to_a_command_waits_for_the_turn() {
+        let (session, _server) = super::super::tests::pair_session(Duration::from_secs(5));
+        let store = std::path::Path::new("/hostA/store");
+        lock(&session.stream).meta = Some(SessionMeta {
+            store: RemotePath::from_path(store).unwrap(),
+            store_key: ralph_core::chat_socket::StoreKey::of(store),
+            config_path: RemotePath::from_path(store).unwrap(),
+            skills: vec!["threads".to_string()],
+        });
+        let desk = session.desk(Arc::new(OutputGate::new()), false);
+        let settled = |line| {
+            let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+            desk.settle(&route, line, None)
+        };
+        assert!(!settled("/threads ls"));
+        assert!(settled("/workersx"));
     }
 }

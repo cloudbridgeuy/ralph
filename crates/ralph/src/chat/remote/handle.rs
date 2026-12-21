@@ -1,4 +1,5 @@
 use super::close::{close_consent, unanswered};
+use super::idle::lock;
 use super::watch::watch;
 use super::{
     local, print_or_exit, send_it_request, stage, thread_request, Flow, Reattach, RemoteSession,
@@ -107,7 +108,9 @@ fn handle_line(
     line: &str,
     ask: &mut dyn Ask,
 ) -> Result<Flow, Box<dyn Error>> {
-    let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+    let meta = lock(&remote.stream).meta.clone();
+    let skills = meta.map(|meta| meta.skills).unwrap_or_default();
+    let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new()).allowing(&skills);
     if let Route::Mute(command) = route {
         return local::run_mute(remote, command);
     }

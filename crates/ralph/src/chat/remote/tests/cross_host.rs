@@ -3,7 +3,7 @@ use super::{at, pair_session};
 use ralph_core::chat_socket::StoreKey;
 use ralph_core::serve_remote::RemotePath;
 use ralph_server::chat::serve_proto::{
-    decode_frame, encode_frame, ClientMsg, SessionMeta, VERSION,
+    decode_frame, encode_frame, ClientMsg, ServerMsg, SessionMeta, VERSION,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
@@ -106,6 +106,7 @@ fn remote_help_works_when_store_path_is_absent_on_client() {
         store: RemotePath::parse("/no-such-remote-host/store").unwrap(),
         store_key: StoreKey::of(Path::new("/no-such-remote-host/store")),
         config_path: RemotePath::parse("/no-such-remote-host/config.toml").unwrap(),
+        skills: Vec::new(),
     };
     super::super::idle::lock(&session.stream).meta = Some(meta);
     server.shutdown(Shutdown::Write).unwrap();
@@ -838,4 +839,25 @@ fn cross_host_web_prints_clear_same_host_message() {
         result.is_ok() && text.contains("host running ralph serve"),
         "expected clear same-host /web refusal, got result={result:?}, out={text:?}"
     );
+}
+
+#[test]
+fn a_connected_client_sends_a_skill_close_to_a_command() {
+    let (session, mut server) = pair_session(Duration::from_secs(5));
+    super::super::idle::lock(&session.stream).meta = Some(SessionMeta {
+        store: RemotePath::parse("/hostA/store").unwrap(),
+        store_key: StoreKey::of(Path::new("/hostA/store")),
+        config_path: RemotePath::parse("/hostA/config.toml").unwrap(),
+        skills: vec!["threads".to_string()],
+    });
+    let done = encode_frame(1, &ServerMsg::TurnDone);
+    server.write_all(done.as_bytes()).unwrap();
+    server.shutdown(Shutdown::Write).unwrap();
+    assert!(handle(&session, "/threads ls").is_ok());
+    assert_eq!(session.prefill.take(), None);
+    drop(session);
+    let mut frames = String::new();
+    server.read_to_string(&mut frames).unwrap();
+    let sent = decode_frame::<ClientMsg>(frames.lines().next().unwrap()).unwrap();
+    assert!(matches!(sent.body, ClientMsg::Send { text, .. } if text == "/threads ls"));
 }
