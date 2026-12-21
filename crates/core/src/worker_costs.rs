@@ -8,6 +8,7 @@ use crate::chat_memory::MAIN_HARNESS;
 use crate::chat_process::UsageLine;
 use crate::wire::price::{
     is_gemini, long_prompt, prompt_tokens, resolve_price_for_usage, usd, PriceTable,
+    UsagePriceContext,
 };
 use crate::wire::provider::{google_price, provider, Provider, ProviderId};
 use crate::wire::usage::{CacheWrite, Usage, FIVE_MIN, ONE_HOUR};
@@ -228,7 +229,8 @@ fn computed_usd(line: &UsageLine, pricing: &Pricing, table: &PriceTable) -> Usd 
     let untiered = untiered_writes(line);
     let priced = line.model.as_deref().and_then(|model| {
         let mut usage = tiered_usage(line);
-        let prompt = if is_gemini(model) {
+        let gemini = is_gemini(model);
+        let prompt = if gemini {
             usage
                 .cache_writes
                 .iter()
@@ -240,10 +242,10 @@ fn computed_usd(line: &UsageLine, pricing: &Pricing, table: &PriceTable) -> Usd 
         } else {
             prompt_tokens(&usage).saturating_add(untiered)
         };
-        if is_gemini(model) && untiered > 0 {
+        if gemini && untiered > 0 {
             return None;
         }
-        let reliable_prompt = if is_gemini(model) {
+        let reliable_prompt = if gemini {
             line.long_prompt.map(|long| tier_prompt(Some(long), prompt))
         } else {
             Some(tier_prompt(line.long_prompt, prompt))
@@ -253,7 +255,14 @@ fn computed_usd(line: &UsageLine, pricing: &Pricing, table: &PriceTable) -> Usd 
             pricing.overrides,
             &pricing.provider.rates(model),
             model,
-            reliable_prompt,
+            UsagePriceContext {
+                prompt: reliable_prompt,
+                day: if gemini {
+                    window::instant(&line.at).map(|at| at.date_naive())
+                } else {
+                    None
+                },
+            },
         )?;
         let assumed = if line.harness.as_deref() == Some(MAIN_HARNESS) {
             ONE_HOUR
