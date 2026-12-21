@@ -27,7 +27,7 @@ impl Links {
     }
 }
 
-fn link(from: &UnixStream, to: &UnixStream, seen: Output) {
+pub(super) fn link(from: &UnixStream, to: &UnixStream, seen: Output) {
     let (mut from, mut to) = (from.try_clone().expect("from"), to.try_clone().expect("to"));
     std::thread::spawn(move || {
         let mut chunk = [0u8; 4096];
@@ -41,7 +41,7 @@ fn link(from: &UnixStream, to: &UnixStream, seen: Output) {
     });
 }
 
-fn relay(listener: UnixListener, serve: PathBuf) -> Links {
+pub(super) fn relay(listener: UnixListener, serve: PathBuf) -> Links {
     let links = Links::default();
     let open = links.clone();
     std::thread::spawn(move || {
