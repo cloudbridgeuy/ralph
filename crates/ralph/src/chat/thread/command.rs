@@ -15,8 +15,12 @@ use ralph_core::chat_thread_auto::settle_done;
 use ralph_core::chat_thread_cmd::{parked_message, revived_message, view_posted_message};
 
 pub fn run(args: ThreadArgs) -> Result<(), Box<dyn std::error::Error>> {
+    if let ThreadCommand::Watch { connect } = args.command {
+        return crate::chat::threads_pane::run(args.store, connect);
+    }
     let main = crate::chat::store_dir(args.store)?;
     match args.command {
+        ThreadCommand::Watch { .. } => {}
         ThreadCommand::Ls { merged } => {
             let served = serve_live_for(&main);
             let probe = ListProbe {
