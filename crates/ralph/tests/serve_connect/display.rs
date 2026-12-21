@@ -1,5 +1,6 @@
 use super::editing::SETTLE;
 use super::hold::sigint;
+use super::prompt_pane::PANE_READY;
 use super::*;
 
 const NAMED: &str = "[chat]\nname = \"BARNAME\"\n";
@@ -296,6 +297,81 @@ fn the_terminal_status_and_title_follow_the_session_until_exit() {
         fixture.raw_shows(&pty, "\x1b]7501;state=clear");
         fixture.raw_shows(&pty, "\x1b[23;0t");
     }
+}
+
+impl Fixture {
+    fn rex_pane(&self, args: &[&str], ready: &str) -> (Reaped, Pty) {
+        let pty = Pty::open();
+        let socket = self.socket.to_string_lossy().into_owned();
+        let mut child = command(self.root(), &["chat", "--connect", &socket]);
+        child
+            .args(args)
+            .env("TERM", XTERM)
+            .env("REX_BLOCK", "block:test");
+        pty.attach(&mut child);
+        let child = Reaped(child.spawn().expect("spawn pane"));
+        self.shows(&pty, ready);
+        (child, pty)
+    }
+
+    fn rex_split(&self) -> [(Reaped, Pty); 2] {
+        [
+            self.rex_pane(&["--prompt", "--pair", "rex-zq"], PANE_READY),
+            self.rex_pane(&["--output", "--follow", "rex-zq"], "following rex-zq"),
+        ]
+    }
+
+    fn rex_states(&self, pty: &Pty) -> Vec<String> {
+        let output = pty.output.lock().expect("output");
+        String::from_utf8_lossy(&output)
+            .split("\x1b]7501;state=")
+            .skip(1)
+            .filter_map(|report| report.split([':', '\x07']).next())
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn rex_reaches(&self, pty: &Pty, expected: &[&str]) {
+        let end = Instant::now() + DEADLINE;
+        while self.rex_states(pty) != expected && Instant::now() < end {
+            sleep(POLL);
+        }
+        assert_eq!(self.rex_states(pty), expected);
+    }
+}
+
+#[test]
+fn a_split_prompt_pane_reports_working_then_done() {
+    let fixture = Fixture::start();
+    let [(_prompt, prompt), (_output, output)] = fixture.rex_split();
+    fixture.rex_reaches(&prompt, &["idle"]);
+    fixture.press(&prompt, "hello-zq\r");
+    fixture.shows(&output, REPLY);
+    fixture.rex_reaches(&prompt, &["idle", "working", "done"]);
+}
+
+#[test]
+fn a_report_during_a_split_turn_shows_working_then_blocked() {
+    let fixture = Fixture::start();
+    let [(_prompt, prompt), (_output, output)] = fixture.rex_split();
+    fixture.rex_reaches(&prompt, &["idle"]);
+    fixture.press(&prompt, "HOLDTURN\r");
+    fixture.turn_starts("HOLDTURN");
+    fixture.report(&fixture.store(), "w1", "in-turn-zq");
+    fixture.shows(&output, "in-turn-zq");
+    fixture.release();
+    fixture.shows(&output, REPLY);
+    fixture.rex_reaches(&prompt, &["idle", "working", "blocked"]);
+}
+
+#[test]
+fn an_output_pane_never_reports_to_rex() {
+    let fixture = Fixture::start();
+    let [(_prompt, prompt), (_output, output)] = fixture.rex_split();
+    fixture.press(&prompt, "hello-zq\r");
+    fixture.shows(&output, REPLY);
+    fixture.turn_ends();
+    assert_eq!(fixture.rex_states(&output), Vec::<String>::new());
 }
 
 fn status_after_cancel(line: &str, started: &str) -> String {

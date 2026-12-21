@@ -117,6 +117,7 @@ pub mod status_segments;
 pub mod stream;
 pub mod table_fit;
 pub mod term_title;
+pub mod threads_pane;
 pub mod tool_path;
 pub mod turn_event;
 pub mod turn_log;

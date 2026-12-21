@@ -91,7 +91,7 @@ The command runs in the foreground until Ctrl-C."
     Web(WebArgs),
 
     #[command(
-        about = "Manage chat threads: ls, drop, merge, park, revive, pull.",
+        about = "Manage chat threads: ls, watch, drop, merge, park, revive, pull.",
         long_about = "A thread is a named side chat forked from the main chat: `ralph chat --thread <NAME>` \
 creates or opens it under <store>/threads/<NAME>; add `--model <MODEL>` to run its chat on a different model. These subcommands work without starting a chat."
     )]
@@ -345,6 +345,19 @@ pub enum ThreadCommand {
     Pull {
         #[arg(value_parser = ThreadRef::parse, help = "Thread name or id")]
         name: ThreadRef,
+    },
+    #[command(
+        about = "Watch live threads, workers and items waiting on you in a read-only full-screen pane."
+    )]
+    Watch {
+        #[arg(
+            long,
+            value_name = "SOCK|URL",
+            value_parser = ConnectTarget::parse,
+            conflicts_with = "store",
+            help = "Attach to a running `ralph serve` on the Unix socket SOCK or a ralph:// URL"
+        )]
+        connect: Option<ConnectTarget>,
     },
 }
 

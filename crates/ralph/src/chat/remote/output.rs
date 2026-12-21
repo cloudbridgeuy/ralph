@@ -22,13 +22,13 @@ use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chunk::parse_chunks;
 use ralph_core::code_frame::Columns;
 use ralph_core::inbox_alert::AlertConfig;
-use ralph_core::pane_style::{rule_header, Line, Part, RuleHeader, Tone};
+use ralph_core::pane_style::{rule_header, Line, Part, Pill, RuleHeader, Tone};
 use ralph_core::sanitize::strip_controls;
 use ralph_core::serve_access::ConnectTarget;
 use ralph_core::turn_event::TurnEvent;
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::serve_proto::{ClientMsg, FollowMark, ServerMsg};
-use ralph_server::config::AppConfig;
+use ralph_server::config::{AppConfig, ChatSection};
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::warn_if_err;
 use std::error::Error;
@@ -102,6 +102,12 @@ fn inked(line: &Line, ui: Option<&UiColors>) -> String {
             Tone::Plain => text.clone(),
             Tone::Dim => format!("{}{text}{RESET}", fg(Some(ui.rule))),
             Tone::Title => format!("{BOLD}{}{text}{RESET}", fg(Some(ui.ask_header))),
+            Tone::Done => format!("{}{text}{RESET}", fg(Some(ui.ask_ok))),
+            Tone::Attention => format!("{}{text}{RESET}", fg(Some(ui.warning))),
+            Tone::Blocked => format!("{}{text}{RESET}", fg(Some(ui.ask_error))),
+            Tone::Active => format!("{}{text}{RESET}", fg(Some(ui.spinner))),
+            Tone::Pill(Pill::Ask) => format!("{BOLD}{}{text}{RESET}", fg(Some(ui.warning))),
+            Tone::Pill(Pill::Mode(_)) => format!("{BOLD}{text}{RESET}"),
         }
     };
     line.0.iter().map(ink).collect()
@@ -212,7 +218,11 @@ pub(in crate::chat) fn run(
 ) -> Result<(), Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     let gate = Arc::new(OutputGate::new());
-    let (sink, panes) = display::open(&gate, config.chat.thinking, &config.chat, target.clone())?;
+    let unmarked = ChatSection {
+        terminal_status: false,
+        ..config.chat.clone()
+    };
+    let (sink, panes) = display::open(&gate, config.chat.thinking, &unmarked, target.clone())?;
     let Dialed::Up(wire) = dial(target, |stop| greet(target, stop))? else {
         return Ok(());
     };
@@ -386,6 +396,7 @@ pub(in crate::chat) fn run(
 
 #[cfg(test)]
 mod tests {
+    use super::super::frame::Need;
     use super::*;
     use crate::ansi::{fg, BOLD, RESET};
     use crate::frame::strip_ansi;
@@ -503,6 +514,7 @@ mod tests {
             seen(alert),
             Shown::Notice(Push {
                 line: "auth: send-it stopped".into(),
+                needs_user: Some(Need::Stopped("auth: send-it stopped".into())),
                 ..Push::default()
             })
         );
