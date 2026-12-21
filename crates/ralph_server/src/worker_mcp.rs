@@ -10,8 +10,8 @@ use ralph_core::mcp::tool_result;
 use ralph_core::worker::{
     accept_report, append_status, decode_statuses, encode_statuses, handle_request,
     inbox_file_name, refuses_repeat_report, report_event, reported_path, sent_path, status_path,
-    unreported_path, Outcome, Report, ReportFacts, ReportStatus, StatusLine, WorkerId,
-    REPEAT_REPORT_REFUSAL,
+    unreported_path, waiting_path, Outcome, Report, ReportFacts, ReportStatus, StatusLine,
+    WorkerId, REPEAT_REPORT_REFUSAL,
 };
 use serde_json::Value;
 use std::fs;
@@ -163,7 +163,8 @@ impl Inbox {
         }
         fs::write(marker, "")?;
         remove_if_present(&sent_path(store, worker))?;
-        remove_if_present(&unreported_path(store, worker))
+        remove_if_present(&unreported_path(store, worker))?;
+        remove_if_present(&waiting_path(store, worker))
     }
 
     fn pending(&self) -> io::Result<Vec<(PathBuf, ArrivalName)>> {

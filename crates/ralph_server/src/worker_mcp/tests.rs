@@ -377,6 +377,19 @@ fn a_report_removes_the_unreported_marker() {
 }
 
 #[test]
+fn a_report_after_a_missed_turn_end_clears_waiting() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let inbox = Inbox::new(dir.path().join("inbox"));
+    let waiting = waiting_path(dir.path(), "A");
+    touch(&waiting);
+    let input = report_call(1, "landed");
+    run_stdio_server("A", &inbox, None, input.as_bytes(), &mut Vec::new())?;
+    assert_eq!(queued_texts(&inbox).len(), 1);
+    assert!(!waiting.exists(), "the delivered report left waiting/A");
+    Ok(())
+}
+
+#[test]
 fn a_report_removes_the_sent_marker() {
     let dir = tempfile::tempdir().unwrap();
     let inbox = Inbox::new(dir.path().join("inbox"));
