@@ -1,4 +1,5 @@
 pub const SEPARATOR: &str = "──── write below ────";
+pub const NO_EDITOR: &str = "no editor: set [chat] editor in config.toml, or $VISUAL/$EDITOR";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Draft(String);
@@ -36,13 +37,12 @@ pub fn editor_argv(
         Some(argv) if !argv.is_empty() => (argv.to_vec(), None),
         _ => {
             let warning =
-                config.map(|_| "[chat] editor is empty; using $VISUAL, $EDITOR or vi".to_string());
+                config.map(|_| "[chat] editor is empty; using $VISUAL or $EDITOR".to_string());
             let program = [visual, editor]
                 .into_iter()
                 .flatten()
-                .find(|value| !value.is_empty())
-                .unwrap_or("vi");
-            (vec![program.to_string()], warning)
+                .find(|value| !value.is_empty());
+            (program.map(str::to_string).into_iter().collect(), warning)
         }
     }
 }
@@ -133,7 +133,8 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_vi() {
-        assert_eq!(editor_argv(None, None, None), (argv(&["vi"]), None));
+    fn no_editor_is_resolved_when_nothing_is_set() {
+        assert_eq!(editor_argv(None, None, None), (argv(&[]), None));
+        assert_eq!(editor_argv(None, Some(""), Some("")), (argv(&[]), None));
     }
 }

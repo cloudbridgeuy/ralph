@@ -399,7 +399,7 @@ pub const PROMPT_KEYS: &[KeyHelp] = &[
     },
     KeyHelp {
         keys: "Ctrl-G",
-        effect: "edit the draft in [chat] editor, $VISUAL, $EDITOR or vi",
+        effect: "edit the draft in [chat] editor, $VISUAL or $EDITOR",
     },
     KeyHelp {
         keys: "Ctrl-V",
@@ -488,7 +488,7 @@ pub const QUEUE_KEYS: &[KeyHelp] = &[
     },
     KeyHelp {
         keys: "Ctrl-G",
-        effect: "edit the queue draft in [chat] editor, $VISUAL, $EDITOR or vi; the turn keeps running",
+        effect: "edit the queue draft in [chat] editor, $VISUAL or $EDITOR; the turn keeps running",
     },
     KeyHelp {
         keys: "Ctrl-V",
