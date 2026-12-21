@@ -147,6 +147,10 @@ impl Turns {
         (std::mem::take(&mut self.interrupts), self.queue.drain())
     }
 
+    pub fn is_idle(&self) -> bool {
+        self.running.is_none() && !self.gone
+    }
+
     pub fn interrupt_sent(&self) -> bool {
         self.interrupt_sent
     }

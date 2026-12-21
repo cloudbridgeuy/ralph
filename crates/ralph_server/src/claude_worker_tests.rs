@@ -578,6 +578,89 @@ fn a_turn_end_leaves_close_free_to_record_later_messages() {
     assert_eq!(rows(&usage).len(), 2);
 }
 
+const SELF_STARTED_RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s1","stop_reason":"end_turn","terminal_reason":"completed","origin":{"kind":"task-notification","producer":"session-task"},"result":"Done","result_index":1}"#;
+const SELF_STARTED_FAILURE: &str = r#"{"type":"result","subtype":"success","is_error":true,"session_id":"s1","origin":{"kind":"task-notification","producer":"session-task"},"result":"API Error: 500","result_index":1}"#;
+
+fn live_run() -> Run {
+    let mut run = run(PermissionMode::Ask, &[]);
+    run.shared.turns = Mutex::default();
+    run.shared.finished = AtomicBool::default();
+    run
+}
+
+fn signal_line(run: &Run, line: &str) {
+    let ClaudeLine::Signal(signal) = decode_line(line) else {
+        panic!("not a signal: {line}");
+    };
+    run.shared.signal(signal);
+}
+
+fn finish_prompted_turn(run: &Run) {
+    run.shared.accept("task".into());
+    run.shared.signal(ThreadSignal::Reported);
+    signal_line(
+        run,
+        r#"{"type":"result","subtype":"success","is_error":false}"#,
+    );
+}
+
+fn activity(run: &Run) -> Option<ActivityState> {
+    let text = fs::read_to_string(run.dir.path().join("activity")).ok()?;
+    ralph_core::worker::ActivityMark::parse(&text).map(|mark| mark.state)
+}
+
+#[test]
+fn a_turn_claude_started_itself_is_recorded_when_it_ends() {
+    let mut run = live_run();
+    let usage = with_usage(&mut run);
+    finish_prompted_turn(&run);
+    assert_eq!(rows(&usage).len(), 1);
+    let written = run.written();
+    let second = TRANSCRIPT_LINE.replace("msg_011CggUooV9a78WEoGFHAqhN", "msg_2");
+    fs::write(
+        run.dir.path().join("s1.jsonl"),
+        format!("{TRANSCRIPT_LINE}\n{second}"),
+    )
+    .unwrap();
+    signal_line(&run, SELF_STARTED_RESULT);
+    assert_eq!(rows(&usage).len(), 2);
+    assert_eq!(run.written(), written);
+    assert!(run.reports().is_empty());
+    assert!(!run.shared.markers.unreported.exists());
+    assert!(!run.shared.markers.waiting.exists());
+    let owner = run.dir.path().join("owner");
+    fs::write(&owner, "").unwrap();
+    release_owner(&run.shared, &owner);
+    assert_eq!(rows(&usage).len(), 2);
+}
+
+#[test]
+fn a_failed_self_started_turn_after_working_posts_one_failure_report() {
+    let run = live_run();
+    finish_prompted_turn(&run);
+    write_file(&run.shared.markers.working, "").unwrap();
+    signal_line(&run, SELF_STARTED_FAILURE);
+    let reports = run.reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].status.as_str(), "blocked");
+    assert!(
+        reports[0].text.contains("API Error: 500"),
+        "{}",
+        reports[0].text
+    );
+    assert_eq!(activity(&run), Some(ActivityState::Failed));
+}
+
+#[test]
+fn a_failed_self_started_turn_after_done_only_shows_failed() {
+    let run = live_run();
+    finish_prompted_turn(&run);
+    write_file(&run.shared.markers.reported, "").unwrap();
+    signal_line(&run, SELF_STARTED_FAILURE);
+    assert_eq!(activity(&run), Some(ActivityState::Failed));
+    assert!(run.reports().is_empty());
+}
+
 #[test]
 fn a_prompt_with_no_owner_leaves_a_lost_marker() {
     let dir = TempDir::new().unwrap();
