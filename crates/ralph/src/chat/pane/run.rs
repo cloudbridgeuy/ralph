@@ -35,6 +35,13 @@ fn asks_info(line: &str) -> bool {
     route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new()) == Route::Info
 }
 
+fn fixed_input(route: &Route) -> Option<TextArea<'static>> {
+    let Route::Mistyped(typo) = route else {
+        return None;
+    };
+    Draft::parse(&typo.draft()).map(|draft| draft_area(&draft))
+}
+
 const TICK: Duration = Duration::from_millis(30);
 const FALLBACK_SIZE: (u16, u16) = (80, 24);
 
@@ -403,6 +410,9 @@ impl Shell {
             .side
             .settle(&route, line, self.setup.thread.clone())
         {
+            if let Some(input) = fixed_input(&route) {
+                self.input = input;
+            }
             return;
         }
         if let MidTurn::Steer(to) = mid_turn(&route, None, None) {
@@ -448,5 +458,21 @@ impl Shell {
             side.upload(thread, bytes)
         });
         self.apply(event.into_iter().collect());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fixed_input, route_input, EmptySubmit};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn the_pane_puts_the_fix_in_its_input() {
+        let input = |line| {
+            let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+            fixed_input(&route).map(|area| area.lines().to_vec())
+        };
+        assert_eq!(input("/threads ls"), Some(vec!["/thread ls".to_string()]));
+        assert_eq!(input("/thread ls"), None);
     }
 }

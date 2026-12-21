@@ -3,7 +3,8 @@ use crate::chat::editor::{
 };
 use crate::chat::prompt::{dim_line, retry_interrupted, QueuePrompt};
 use crate::chat::queue::{
-    at_once, on_exit, queued_marker, switch_verdict, take_notes, Action, EditorExit, MidTurn, Queue,
+    at_once, on_exit, queued_marker, switch_verdict, take_notes, with_fix, Action, EditorExit,
+    MidTurn, Queue,
 };
 use crate::chat::remote::permission::paint_card;
 use crate::chat::route::{run_local, LocalRoute};
@@ -274,6 +275,15 @@ impl Keys<'_> {
     fn listen(&self, watch: &TurnWatch) -> Queue {
         let mut queue = Queue::default();
         while !watch.done.load(Ordering::SeqCst) {
+            let fix = std::mem::take(&mut queue.typed);
+            if !fix.is_empty() {
+                let (next, closed) = self.edit(queue, &fix, watch);
+                queue = next;
+                if closed {
+                    break;
+                }
+                continue;
+            }
             match poll_input(POLL_MS) {
                 Input::Idle => continue,
                 Input::Closed => break,
@@ -399,6 +409,7 @@ impl Keys<'_> {
                 MidTurn::Run(route) => {
                     warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
                     let record = mid_turn_record(&route, &text);
+                    queue = with_fix(queue, &route);
                     let ran = run_local(*route, self.local, &mut std::io::stdout(), || {
                         self.monitor.refresh(RefreshScope::Full);
                     });
