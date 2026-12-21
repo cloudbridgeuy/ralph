@@ -21,6 +21,23 @@ fn test_cli_version_flags_render_the_current_version() {
 }
 
 #[test]
+fn worker_mcp_reads_the_wake_up_flag_from_the_claude_server_entry() {
+    let server = ralph_core::worker::acp_mcp_server(
+        std::path::Path::new("ralph"),
+        "A",
+        std::path::Path::new("/s/inbox"),
+        std::path::Path::new("/s/claude/A"),
+        None,
+    );
+    let args = server["args"].as_array().unwrap().iter();
+    let args = std::iter::once("ralph").chain(args.map(|arg| arg.as_str().unwrap()));
+    let Some(Commands::WorkerMcp(args)) = Cli::try_parse_from(args).unwrap().command else {
+        panic!("expected worker-mcp");
+    };
+    assert!(args.wakes_after_turn);
+}
+
+#[test]
 fn test_cli_chat_tag_takes_store_run_and_timeout() {
     let Some(Commands::ChatTag(tag)) = Cli::try_parse_from([
         "ralph",

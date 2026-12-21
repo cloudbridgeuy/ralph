@@ -29,8 +29,9 @@ use ralph_core::schedule_resume::LostTurn;
 use ralph_core::worker::{
     activity_path, blocked_path, gone_acknowledged, gone_path, group_alerts, liveness,
     marker_state, posted_step, rearm, reduce, restore_notice, sent_path, tool_path, waiting_path,
-    AlertPost, ChildState, ExitMark, ExitView, HarnessId, MarkWrite, Notice, NoticeSender,
-    ObservedAlert, Report, ReportKind, SessionId, ToolMark, WorkerId, READY_DIR,
+    working_alert, working_path, ActivityMark, AlertPost, ChildState, ExitMark, ExitView,
+    HarnessId, MarkWrite, Notice, NoticeSender, ObservedAlert, Report, ReportKind, SessionId,
+    ToolMark, WorkerId, READY_DIR,
 };
 use ralph_core::worker_check::{
     last_reports, plan, reported_since_nudge, CheckAction, WorkerObservation, NUDGE_TEXT,
@@ -173,11 +174,15 @@ impl Monitor {
         Ok(reports)
     }
 
+    fn supersedes_report(&self, id: &str) -> bool {
+        sent_path(&self.store_dir, id).exists() || working_path(&self.store_dir, id).exists()
+    }
+
     fn observe(&self, state: &CheckState, worker: &RunningWorker) -> WorkerObservation {
         let id = worker.id.as_str();
         let blocked = blocked_path(&self.store_dir, id).exists();
         let waiting = waiting_path(&self.store_dir, id).exists();
-        let reported = !sent_path(&self.store_dir, id).exists()
+        let reported = !self.supersedes_report(id)
             && reported_since_nudge(state.reports.get(id), state.nudges.get(id));
         WorkerObservation {
             id: worker.id.clone(),
@@ -254,7 +259,10 @@ impl Monitor {
             gone,
         } = sighting;
         let id = worker.as_str();
-        let activity = std::fs::read_to_string(activity_path(&self.store_dir, id)).ok();
+        let activity = std::fs::read_to_string(activity_path(&self.store_dir, id))
+            .ok()
+            .and_then(|text| ActivityMark::parse(&text))
+            .map(|mark| mark.with_working(working_path(&self.store_dir, id).exists()));
         let blocked = blocked_path(&self.store_dir, id).exists();
         let unmarked_for = if gone.is_none() && child == ChildState::Exited {
             let exit = state
@@ -274,7 +282,7 @@ impl Monitor {
             ExitView::Marked(mark) => Some(mark),
             ExitView::Unmarked => Some(ExitMark::unmarked()),
         };
-        let (phase, events) = marker_state(activity.as_deref(), mark.as_ref(), blocked);
+        let (phase, events) = marker_state(activity, mark.as_ref(), blocked);
         let mut current = rearm(
             state.heartbeats.remove(id).unwrap_or_default(),
             mark.as_ref().map(|mark| &mark.scope),
@@ -291,14 +299,15 @@ impl Monitor {
             .as_deref()
             .and_then(ToolMark::parse)
             .map(Box::new);
-        let (next, alert) = liveness(&current, now_secs(), self.worker_quiet_secs);
+        let now = now_secs();
+        let (next, alert) = liveness(&current, now, self.worker_quiet_secs);
         if gone_acknowledged(&next) {
             std::fs::remove_file(gone_path(&self.store_dir, id)).ok();
         }
         state.heartbeats.insert(id.to_string(), next);
         alert.map(|alert| ObservedAlert {
             worker,
-            alert,
+            alert: working_alert(alert, activity, now),
             mark,
         })
     }
@@ -487,7 +496,7 @@ impl Monitor {
         let sent: HashSet<String> = listed
             .iter()
             .filter_map(Listed::worker)
-            .filter(|worker| sent_path(&self.store_dir, worker.id.as_str()).exists())
+            .filter(|worker| self.supersedes_report(worker.id.as_str()))
             .map(|worker| worker.id.to_string())
             .collect();
         let blocked: HashSet<String> = listed

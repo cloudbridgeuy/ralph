@@ -58,7 +58,7 @@ pub fn allowed_tools(copied: &[String]) -> String {
 }
 
 fn own_tool_names() -> String {
-    let definitions = super::tools::tool_definitions();
+    let definitions = super::tools::tool_definitions(super::WakeUp::Never);
     let names = definitions.as_array().into_iter().flatten();
     names
         .filter_map(|tool| tool["name"].as_str())

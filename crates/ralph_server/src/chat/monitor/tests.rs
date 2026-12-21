@@ -1,13 +1,18 @@
 use super::{Monitor, RefreshScope};
+use crate::chat::check::CheckState;
 use crate::chat::schedule_worker::tests::monitor;
+use crate::cursor_owner::write_owner_record;
 use crate::subprocess::probe_agent;
 use crate::workers::headless::Heartbeat;
 use crate::workers::observe_exit;
+use ralph_core::chat_status::WorkerActivity;
 use ralph_core::chat_status::{parsed_workers, Listed, RunningWorker};
 use ralph_core::worker::{
-    activity_path, agent_pid_path, blocked_path, gone_path, ready_path, tool_path, ChildState,
-    ExitMark, HarnessId, Notice, Scope, WorkerId, CODEX_OWNER_DIR, INBOX_DIR, UNMARKED_EXIT_GRACE,
+    activity_path, agent_pid_path, blocked_path, gone_path, ready_path, tool_path, working_path,
+    ChildState, ExitMark, HandoffFiles, HarnessId, Notice, ReportKind, Scope, WorkerId,
+    CODEX_OWNER_DIR, INBOX_DIR, UNMARKED_EXIT_GRACE,
 };
+use ralph_core::workers_view::RowState;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -329,6 +334,57 @@ fn a_quiet_claude_worker_posts_the_quiet_alert() {
     let texts = posted(&monitor);
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].starts_with("quiet "), "{texts:?}");
+}
+
+#[test]
+fn a_silent_working_worker_posts_one_alert() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&activity_path(dir.path(), "A"), "1 idle");
+    write(&working_path(dir.path(), "A"), "");
+    let monitor = monitor(dir.path());
+    monitor.check_workers(vec![claude_worker()], Instant::now());
+    monitor.check_workers(vec![claude_worker()], Instant::now());
+    let texts = posted(&monitor);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(
+        texts[0].starts_with("said it is working; no activity for "),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn a_working_marker_hides_an_older_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let monitor = monitor(dir.path());
+    let state = CheckState {
+        reports: [("A".to_string(), "2026-01-01T00:00:00Z".to_string())].into(),
+        ..CheckState::default()
+    };
+    let reported = || {
+        monitor
+            .observe(&state, &claude_worker())
+            .reported_since_nudge
+    };
+    assert!(reported());
+    write(&working_path(dir.path(), "A"), "");
+    assert!(!reported());
+}
+
+#[test]
+fn the_status_line_shows_a_working_worker_as_running_not_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = HandoffFiles::claude(dir.path(), "A").owner;
+    write_owner_record(&owner, std::process::id(), "claude").unwrap();
+    let monitor = monitor(dir.path());
+    let done = ReportKind::parse("done").unwrap();
+    crate::watches::locked(&monitor.seen).insert(WorkerId::parse("A").unwrap(), done);
+    let state = || {
+        monitor.refresh(RefreshScope::Fast);
+        monitor.status().workers[0].state
+    };
+    assert_eq!(state(), RowState::Live(WorkerActivity::Reported(done)));
+    write(&working_path(dir.path(), "A"), "");
+    assert_eq!(state(), RowState::Live(WorkerActivity::Running));
 }
 
 #[test]

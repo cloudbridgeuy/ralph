@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const TOOL_DIR: &str = "tool";
+const WORKING_DIR: &str = "working";
 
 pub fn ready_path(store: &Path, id: &str) -> PathBuf {
     store.join(READY_DIR).join(id)
@@ -41,6 +42,10 @@ pub fn gone_path(store: &Path, id: &str) -> PathBuf {
 
 pub fn tool_path(store: &Path, id: &str) -> PathBuf {
     store.join(TOOL_DIR).join(id)
+}
+
+pub fn working_path(store: &Path, id: &str) -> PathBuf {
+    store.join(WORKING_DIR).join(id)
 }
 
 const SERVER_GONE_PREFIX: &str = "scope server ";
@@ -171,6 +176,16 @@ impl ActivityMark {
     pub fn busy(&self) -> bool {
         self.state.busy()
     }
+
+    pub fn with_working(self, working: bool) -> Self {
+        match self.state {
+            ActivityState::Idle if working => Self {
+                state: ActivityState::Background,
+                ..self
+            },
+            _ => self,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +199,7 @@ pub struct WorkerMarkers {
     pub activity: PathBuf,
     pub gone: PathBuf,
     pub tool: PathBuf,
+    pub working: PathBuf,
 }
 
 impl WorkerMarkers {
@@ -198,11 +214,12 @@ impl WorkerMarkers {
             activity: activity_path(store, id),
             gone: gone_path(store, id),
             tool: tool_path(store, id),
+            working: working_path(store, id),
         }
     }
 }
 
-pub fn marker_paths(store: &Path, id: &str) -> [PathBuf; 9] {
+pub fn marker_paths(store: &Path, id: &str) -> [PathBuf; 10] {
     let WorkerMarkers {
         ready,
         reported,
@@ -213,9 +230,10 @@ pub fn marker_paths(store: &Path, id: &str) -> [PathBuf; 9] {
         activity,
         gone,
         tool,
+        working,
     } = WorkerMarkers::new(store, id);
     [
-        ready, reported, blocked, waiting, unreported, sent, activity, gone, tool,
+        ready, reported, blocked, waiting, unreported, sent, activity, gone, tool, working,
     ]
 }
 
@@ -247,7 +265,7 @@ mod tests {
     #[test]
     fn marker_paths_cover_every_marker_dir_for_the_worker() {
         assert_eq!(
-            marker_paths(Path::new("/s"), "A"),
+            marker_paths(Path::new("/s"), "A").as_slice(),
             [
                 PathBuf::from("/s/ready/A"),
                 PathBuf::from("/s/reported/A"),
@@ -258,8 +276,38 @@ mod tests {
                 PathBuf::from("/s/activity/A"),
                 PathBuf::from("/s/gone/A"),
                 PathBuf::from("/s/tool/A"),
+                PathBuf::from("/s/working/A"),
             ]
         );
+    }
+
+    #[test]
+    fn closing_a_worker_removes_its_working_marker() {
+        let store = Path::new("/s");
+        assert!(crate::worker::close_clear_paths(store, "A").contains(&working_path(store, "A")));
+    }
+
+    #[test]
+    fn idle_with_a_working_marker_is_background() {
+        let idle = ActivityMark {
+            at: 7,
+            state: ActivityState::Idle,
+        };
+        let background = ActivityMark {
+            at: 7,
+            state: ActivityState::Background,
+        };
+        assert_eq!(idle.with_working(true), background);
+        assert_eq!(idle.with_working(false), idle);
+    }
+
+    #[test]
+    fn running_and_failed_marks_ignore_the_working_marker() {
+        for state in [ActivityState::Running, ActivityState::Failed] {
+            let mark = ActivityMark { at: 7, state };
+            assert_eq!(mark.with_working(true), mark);
+            assert_eq!(mark.with_working(false), mark);
+        }
     }
 
     fn mark(scope: Scope, reason: &str) -> ExitMark {
