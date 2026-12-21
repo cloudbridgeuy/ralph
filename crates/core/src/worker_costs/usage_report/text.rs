@@ -58,6 +58,7 @@ fn dim_name(dim: Dim) -> &'static str {
         Dim::Ticket => "ticket",
         Dim::Run => "run",
         Dim::Thread => "thread",
+        Dim::SendIt => "send-it",
     }
 }
 

@@ -12,6 +12,7 @@ use super::window::instant;
 use super::{builtin_prices, computed_usd, Source, Tokens, Usd, UNKNOWN};
 use crate::chat_backend::MemoryHarness;
 use crate::chat_process::{normalize_costs, UsageLine};
+use crate::chat_send_it::SendItRunId;
 use crate::chat_thread_id::ThreadId;
 use crate::wire::price::{strip_openai_prefix, PriceTable};
 use crate::wire::view::Pricing;
@@ -87,6 +88,7 @@ pub enum Dim {
     Ticket,
     Run,
     Thread,
+    SendIt,
 }
 
 #[derive(Debug, Clone)]
@@ -407,6 +409,7 @@ fn key_of(dim: Dim, entry: &Entry, windows: &[WorkerWindow]) -> SortKey {
         Dim::Ticket => named(ticket_of(entry, windows)),
         Dim::Run => named(entry.line.run.as_deref()),
         Dim::Thread => thread_key(entry.line.store.as_deref()),
+        Dim::SendIt => named(entry.line.send_it_run.as_ref().map(SendItRunId::as_str)),
     }
 }
 
@@ -446,7 +449,7 @@ fn unmetered_keys(
             Dim::Harness => Some(source_key(&Source::Worker(window.harness.clone()))),
             Dim::Kind => Some(role_key(Role::Worker)),
             Dim::Ticket => Some(named(window.ticket.as_deref())),
-            Dim::Store | Dim::Model | Dim::Run | Dim::Thread => None,
+            Dim::Store | Dim::Model | Dim::Run | Dim::Thread | Dim::SendIt => None,
         })
         .collect()
 }
