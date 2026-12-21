@@ -2,6 +2,7 @@ use crate::chat_process::SessionKey;
 use crate::chat_thread::{AutoMode, ThreadId, ThreadRef};
 use crate::chat_thread_cmd::ThreadOp;
 use crate::serve_close::{CloseId, Closes, Consent, Offer, SessionRefusal};
+use crate::serve_drain::DrainActivity;
 
 use std::collections::BTreeSet;
 
@@ -71,6 +72,7 @@ pub struct Supervisor {
     phase: Phase,
     open: Vec<SessionKey>,
     busy: Vec<SessionKey>,
+    closing: Vec<SessionKey>,
     closes: Closes,
 }
 
@@ -81,6 +83,7 @@ impl Supervisor {
                 phase: Phase::Running,
                 open: vec![SessionKey::Main],
                 busy: Vec::new(),
+                closing: Vec::new(),
                 closes: Closes::default(),
             },
             vec![Effect::Open(SessionKey::Main)],
@@ -89,6 +92,26 @@ impl Supervisor {
 
     pub fn settling(&self) -> bool {
         self.closes.in_flight()
+    }
+
+    pub fn drain_activity(&self) -> DrainActivity {
+        if self.settling() {
+            DrainActivity::Settling
+        } else if !self.closing.is_empty() {
+            DrainActivity::Teardown
+        } else if !self.busy.is_empty() {
+            DrainActivity::WaitingCancel
+        } else {
+            DrainActivity::Idle
+        }
+    }
+
+    fn emit_close(&mut self, key: SessionKey) -> Option<Effect> {
+        if self.closing.contains(&key) {
+            return None;
+        }
+        self.closing.push(key.clone());
+        Some(Effect::Close(key))
     }
 
     pub fn busy_threads(&self) -> BTreeSet<ThreadId> {
@@ -109,11 +132,14 @@ impl Supervisor {
             self.phase = Phase::Done;
             return vec![Effect::Exit];
         }
-        self.open
+        let keys: Vec<SessionKey> = self
+            .open
             .iter()
-            .filter(|key| !self.busy.contains(key))
+            .filter(|key| !self.busy.contains(key) && !self.closing.contains(key))
             .cloned()
-            .map(Effect::Close)
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| self.emit_close(key))
             .collect()
     }
 
@@ -125,6 +151,9 @@ impl Supervisor {
             {
                 refused(SessionKey::Thread(name), SessionRefusal::Closing)
             }
+            (Phase::Running, Input::Send(key)) if self.closing.contains(&key) => {
+                refused(key, SessionRefusal::Closing)
+            }
             (Phase::Running, Input::Send(key)) if self.busy.contains(&key) => {
                 refused(key, SessionRefusal::Busy)
             }
@@ -134,6 +163,9 @@ impl Supervisor {
             }
             (Phase::Running, Input::Send(key)) => refused(key, SessionRefusal::NotOpen),
             (_, Input::Send(_)) => vec![Effect::Refuse(SHUTTING_DOWN.to_string())],
+            (Phase::Running, Input::Cancel(key)) if self.closing.contains(&key) => {
+                refused(key, SessionRefusal::Closing)
+            }
             (Phase::Running, Input::Cancel(key)) if self.busy.contains(&key) => {
                 vec![Effect::Cancel(key)]
             }
@@ -149,6 +181,9 @@ impl Supervisor {
             {
                 refused(SessionKey::Thread(name), SessionRefusal::Closing)
             }
+            (Phase::Running, Input::Open(key)) if self.closing.contains(&key) => {
+                refused(key, SessionRefusal::Closing)
+            }
             (Phase::Running, Input::Open(key)) if self.open.contains(&key) => {
                 refused(key, SessionRefusal::AlreadyOpen)
             }
@@ -157,6 +192,9 @@ impl Supervisor {
                 vec![Effect::Open(key)]
             }
             (_, Input::Open(_)) => vec![Effect::Refuse(SHUTTING_DOWN.to_string())],
+            (Phase::Running, Input::Attach(key, _)) if self.closing.contains(&key) => {
+                refused(key, SessionRefusal::Closing)
+            }
             (Phase::Running, Input::Attach(key, _))
                 if key == SessionKey::Main || self.open.contains(&key) =>
             {
@@ -185,10 +223,13 @@ impl Supervisor {
                     .unwrap_or_default()
             }
             (Phase::Running, Input::Thread(op)) => match claimed_by(&op) {
+                Some(key) if self.closing.contains(&key) => refused(key, SessionRefusal::Closing),
                 Some(key) if self.busy.contains(&key) => refused(key, SessionRefusal::Busy),
-                Some(key) if self.open.contains(&key) => {
-                    vec![Effect::Close(key), Effect::RunThread(op)]
-                }
+                Some(key) if self.open.contains(&key) => self
+                    .emit_close(key)
+                    .into_iter()
+                    .chain(std::iter::once(Effect::RunThread(op)))
+                    .collect(),
                 _ => vec![Effect::RunThread(op)],
             },
             (_, Input::Thread(_)) => {
@@ -203,12 +244,16 @@ impl Supervisor {
             }
             (Phase::Running, Input::Stop) => {
                 self.phase = Phase::Draining;
-                self.open
+                let keys: Vec<(SessionKey, bool)> = self
+                    .open
                     .iter()
-                    .cloned()
-                    .filter_map(|key| match (self.busy.contains(&key), self.settling()) {
+                    .map(|key| (key.clone(), self.busy.contains(key)))
+                    .collect();
+                let settling = self.settling();
+                keys.into_iter()
+                    .filter_map(|(key, busy)| match (busy, settling) {
                         (true, _) => Some(Effect::Cancel(key)),
-                        (false, false) => Some(Effect::Close(key)),
+                        (false, false) => self.emit_close(key),
                         (false, true) => None,
                     })
                     .collect()
@@ -217,12 +262,15 @@ impl Supervisor {
             (phase, Input::TurnDone(key)) => {
                 self.busy.retain(|busy| *busy != key);
                 match phase == Phase::Draining && self.open.contains(&key) && !self.settling() {
-                    true => vec![Effect::Close(key)],
+                    true => self.emit_close(key).into_iter().collect(),
                     false => Vec::new(),
                 }
             }
             (Phase::Running, Input::CloseThread(name)) => {
                 let key = SessionKey::Thread(name.clone());
+                if self.closing.contains(&key) {
+                    return refused(key, SessionRefusal::Closing);
+                }
                 if !self.open.contains(&key) {
                     return refused(key, SessionRefusal::NotOpen);
                 }
@@ -244,6 +292,7 @@ impl Supervisor {
             (_, Input::CloseMarked { name, auto }) => {
                 let key = SessionKey::Thread(name.clone());
                 self.open.retain(|open| *open != key);
+                self.closing.retain(|closing| *closing != key);
                 let mut effects = match self.closes.offer(name, auto) {
                     Some(offer) => vec![Effect::Offer(offer)],
                     None => Vec::new(),
@@ -264,6 +313,7 @@ impl Supervisor {
                 let before = self.open.len();
                 self.open.retain(|open| *open != key);
                 self.busy.retain(|busy| *busy != key);
+                self.closing.retain(|closing| *closing != key);
                 if phase == Phase::Draining
                     && before != self.open.len()
                     && self.open.is_empty()
