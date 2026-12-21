@@ -157,6 +157,7 @@ pub(super) fn finished(response: Value) -> AcpEvent {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::acp_worker::stub_socket;
     use agent_client_protocol::{ByteStreams, Client};
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
@@ -238,7 +239,7 @@ mod tests {
                 Ok(())
             },
         ));
-        client_shutdown.shutdown(std::net::Shutdown::Write).unwrap();
+        stub_socket::hang_up(client_shutdown);
         let frames = server.join().unwrap();
         assert!(result.is_ok());
         assert_eq!(frames.len(), 2, "oversized frame reached peer");

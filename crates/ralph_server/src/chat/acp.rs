@@ -559,7 +559,7 @@ mod usage_tests {
         assert!(row3.is_none(), "empty quota response must write no row");
 
         session.discard();
-        hangup.shutdown(std::net::Shutdown::Both).ok();
+        stub_socket::hang_up(hangup);
         server.join().unwrap();
     }
 
@@ -643,7 +643,7 @@ mod usage_tests {
         assert_eq!(killed_row["reasoning_tokens"], 12821);
 
         session.discard();
-        hangup.shutdown(std::net::Shutdown::Both).ok();
+        stub_socket::hang_up(hangup);
         server.join().unwrap();
     }
 

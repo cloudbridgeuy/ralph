@@ -514,7 +514,7 @@ mod tests {
                     Ok(())
                 }),
         );
-        hangup.shutdown(std::net::Shutdown::Both).unwrap();
+        stub_socket::hang_up(hangup);
         assert!(result.is_ok(), "{result:?}");
         server.join().unwrap();
         let methods: Vec<_> = locked(&calls).clone();
@@ -617,7 +617,7 @@ mod tests {
                 Ok(())
             },
         ));
-        hangup.shutdown(std::net::Shutdown::Both).unwrap();
+        stub_socket::hang_up(hangup);
         assert!(result.is_ok(), "{result:?}");
         server.join().unwrap();
         assert_eq!(*locked(&calls), ["session/new", "session/close"]);

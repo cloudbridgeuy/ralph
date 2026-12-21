@@ -515,7 +515,7 @@ mod usage_response_tests {
                     Ok(())
                 }),
         );
-        hangup.shutdown(std::net::Shutdown::Both).ok();
+        stub_socket::hang_up(hangup);
         server.join().expect("stub server panicked");
         outcome?;
         if !usage_path.exists() {

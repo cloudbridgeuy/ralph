@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, ErrorKind};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -20,6 +21,12 @@ pub(crate) fn next_line(reader: &mut BufReader<UnixStream>, line: &mut String) -
             )
         }
         Err(_) => false,
+    }
+}
+
+pub(crate) fn hang_up(client: UnixStream) {
+    if let Err(error) = client.shutdown(Shutdown::Both) {
+        assert_eq!(error.kind(), ErrorKind::NotConnected, "{error}");
     }
 }
 
