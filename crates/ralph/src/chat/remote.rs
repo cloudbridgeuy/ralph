@@ -22,9 +22,9 @@ use ralph_core::chat_edit_mode::{esc_clears_draft, resolve_edit_mode};
 use ralph_core::chat_pair::PairId;
 use ralph_core::chat_status::{Route, Status};
 use ralph_core::chat_switch::SwitchRequest;
-use ralph_core::chat_thread::{ThreadLabel, ThreadRef};
+use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chat_thread_cmd::ThreadOp;
-use ralph_core::inbox_alert::{inbox_alert, AlertConfig};
+use ralph_core::inbox_alert::AlertConfig;
 use ralph_core::program_resume::Departure;
 use ralph_core::program_status::{Phase, State};
 use ralph_core::serve_access::ConnectTarget;
@@ -405,11 +405,8 @@ fn show(alerts: &Alerts, push: Push) {
     if push.origin != Origin::Inbox || alerts.prints_inbox() {
         notice(push.line);
     }
-    let alert = alerts.current();
-    let Some(report) = push.needs_user.filter(|_| alert.enabled()) else {
-        return;
-    };
-    if let Some(alert) = inbox_alert(&[&report], State::Idle, &alert, &ThreadLabel::of) {
+    let need = push.needs_user;
+    if let Some(alert) = need.and_then(|need| need.alert(&alerts.current())) {
         inbox_alert::deliver(&alert);
     }
 }

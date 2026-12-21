@@ -1,6 +1,9 @@
 use chrono::DateTime;
 use ralph_core::chat_answer::CHAT_TARGET;
+use ralph_core::chat_send_it::blocked_alert;
 use ralph_core::chat_thread::{ThreadId, ThreadLabel};
+use ralph_core::inbox_alert::{inbox_alert, Alert, AlertConfig};
+use ralph_core::program_status::State;
 use ralph_core::sanitize::strip_controls;
 use ralph_core::stream::blocks::{truncate_string, OutputBlock};
 use ralph_core::turn_event::TurnEvent;
@@ -31,10 +34,25 @@ pub(super) enum Origin {
     Inbox,
 }
 
+#[derive(Debug, PartialEq)]
+pub(super) enum Need {
+    Report(Report),
+    Stopped(String),
+}
+
+impl Need {
+    pub(super) fn alert(&self, config: &AlertConfig) -> Option<Alert> {
+        match self {
+            Self::Report(report) => inbox_alert(&[report], State::Idle, config, &ThreadLabel::of),
+            Self::Stopped(notice) => blocked_alert(notice, config),
+        }
+    }
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Push {
     pub(super) line: String,
-    pub(super) needs_user: Option<Report>,
+    pub(super) needs_user: Option<Need>,
     pub(super) origin: Origin,
 }
 
@@ -95,7 +113,9 @@ pub(super) fn local_report(wire: &WireReport) -> Option<Report> {
 }
 
 pub(super) fn needing_user(wire: &WireReport) -> Option<Report> {
-    local_report(wire).filter(|report| report.status.attention() == Attention::NeedsUser)
+    local_report(wire).filter(|report| {
+        report.status == ReportKind::Check || report.status.attention() == Attention::NeedsUser
+    })
 }
 
 pub(super) fn format_blocked(
@@ -126,20 +146,24 @@ pub(super) fn format_inbox(thread: &Option<ThreadId>, report: &WireReport, unrea
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
     Push {
         line: truncate_string(&strip_controls(&line), 240),
-        needs_user: needing_user(report),
+        needs_user: needing_user(report).map(Need::Report),
         origin: Origin::Inbox,
     }
 }
 
 pub(super) fn read_push(msg: &ServerMsg) -> Option<Push> {
     use ralph_server::chat::serve_proto::PushEvent;
-    let alert = |thread: Option<&str>, notice: &str| Push {
-        line: strip_controls(&match thread {
+    let alert = |thread: Option<&str>, notice: &str| {
+        let line = strip_controls(&match thread {
             Some(thread) => format!("{thread}: {notice}"),
             None => notice.to_string(),
         })
-        .to_string(),
-        ..Push::default()
+        .to_string();
+        Push {
+            needs_user: Some(Need::Stopped(line.clone())),
+            line,
+            ..Push::default()
+        }
     };
     match msg {
         ServerMsg::Push { event, .. } => Some(match event {

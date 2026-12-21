@@ -390,6 +390,7 @@ pub(in crate::chat) fn run(
 
 #[cfg(test)]
 mod tests {
+    use super::super::frame::Need;
     use super::*;
     use crate::ansi::{fg, BOLD, RESET};
     use crate::frame::strip_ansi;
@@ -507,6 +508,7 @@ mod tests {
             seen(alert),
             Shown::Notice(Push {
                 line: "auth: send-it stopped".into(),
+                needs_user: Some(Need::Stopped("auth: send-it stopped".into())),
                 ..Push::default()
             })
         );
