@@ -280,6 +280,17 @@ fn stop_view(
                 format!("{resume} with fresh caps"),
             )
         },
+        StopReason::CostCap if run.unpriced => StopView {
+            tail: turns.clone(),
+            idle: "nothing; spend is unknown",
+            ..view(
+                format!("a turn had no list price, so spend is unknown after {spent}"),
+                "…",
+                unfinished(),
+                vec![],
+                resume,
+            )
+        },
         StopReason::CostCap => StopView {
             tail: turns.clone(),
             idle: "nothing; the cause is the cap",

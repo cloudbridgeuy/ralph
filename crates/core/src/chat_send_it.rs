@@ -718,6 +718,7 @@ pub struct Limits {
 pub struct Run {
     pub turns: u32,
     pub spent_usd: f64,
+    pub unpriced: bool,
 }
 
 pub fn usage(defaults: &Limits) -> String {
@@ -792,6 +793,10 @@ impl StopReason {
         let why = match self {
             StopReason::Off => return OFF_NOTICE.to_string(),
             StopReason::TurnCap => format!("turn cap reached after {} turns", run.turns),
+            StopReason::CostCap if run.unpriced => format!(
+                "a turn had no list price, so spend is unknown after ${:.2}",
+                run.spent_usd
+            ),
             StopReason::CostCap => format!("cost cap reached at ${:.2}", run.spent_usd),
             StopReason::Unmet { step } => format!("step {step} missed its exit criterion"),
             StopReason::WorkerFlagged { worker, .. } => format!("worker {worker} needs you"),
