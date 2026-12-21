@@ -227,16 +227,26 @@ fn chat_name_and_terminal_title_are_not_reported_unknown() {
 }
 
 #[test]
-fn chat_auto_continue_defaults_on_and_can_be_disabled() {
-    assert!(AppConfig::new().chat.auto_continue);
-    let temp_dir = TempDir::new().unwrap();
-    let path = temp_dir.path().join("config.toml");
-    fs::write(&path, "[chat]\nauto_continue = false\n").unwrap();
-    let config = AppConfig::load_layers(&path, None).unwrap();
-    assert!(!config.chat.auto_continue);
-    fs::write(&path, "[chat]\nedit_mode = \"vi\"\n").unwrap();
-    let config = AppConfig::load_layers(&path, None).unwrap();
-    assert!(config.chat.auto_continue);
+fn retired_auto_continue_is_ignored_on_load_and_reported_by_check() {
+    let dir = TempDir::new().unwrap();
+    let global = dir.path().join("global.toml");
+    let store = dir.path().join("store.toml");
+    let global_text = "[chat]\nauto_continue = true\nname = 'review'\n";
+    let store_text = "[chat]\nauto_continue = false\nworker_check_secs = 12\n";
+    fs::write(&global, global_text).unwrap();
+    fs::write(&store, store_text).unwrap();
+    let config = AppConfig::load_layers(&global, Some(&store)).unwrap();
+    assert_eq!(config.chat.name.as_deref(), Some("review"));
+    assert_eq!(config.chat.worker_check_secs, Some(12));
+    let chat: toml::Table = toml::Value::try_from(&config.chat)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert!(!chat.contains_key("auto_continue"));
+    for text in [global_text, store_text] {
+        let (_, unknown) = AppConfig::parse_reporting_unknown(text, "config.toml").unwrap();
+        assert_eq!(unknown, ["chat.auto_continue"]);
+    }
 }
 
 #[test]

@@ -78,14 +78,6 @@ const ONE_HOME: &[(&str, &str)] = &[
         "docs/guide/waiting.md",
     ),
     (
-        "is still idle with no report after one auto-continue.",
-        "docs/guide/waiting.md",
-    ),
-    (
-        "Your last turn ended on an API error.",
-        "docs/guide/waiting.md",
-    ),
-    (
         "the previous run's branch worker/sched-<id> is still open",
         "docs/guide/waiting.md",
     ),

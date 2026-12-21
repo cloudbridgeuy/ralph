@@ -130,5 +130,4 @@ pub mod wire;
 pub mod worker;
 pub mod worker_check;
 pub mod worker_costs;
-pub mod worker_stall;
 pub mod workers_view;
