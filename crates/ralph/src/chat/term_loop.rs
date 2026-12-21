@@ -29,7 +29,7 @@ use ralph_core::chat_close::LoopExit;
 use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_local::CommandRecord;
 use ralph_core::chat_memory::Trigger;
-use ralph_core::chat_send_it::{Ended, SendItCommand, Trust};
+use ralph_core::chat_send_it::{Ended, SendItCommand, SendItRunId, Trust};
 use ralph_core::chat_status::Route;
 use ralph_core::chat_suggestion::{
     auto_hold_notice, turn_end, Next, Prefill, Suggestion, SuggestionRecord, TurnEnd,
@@ -108,12 +108,21 @@ pub(super) fn try_turn(
     call: &TurnCall,
     during: impl FnOnce(&mut dyn FnMut(&CancelToken)) -> Queue,
 ) -> (Result<TurnOutcome, Box<dyn Error>>, Queue) {
+    try_turn_in(port, call, None, during)
+}
+
+pub(super) fn try_turn_in(
+    port: &dyn SessionPort,
+    call: &TurnCall,
+    run: Option<&SendItRunId>,
+    during: impl FnOnce(&mut dyn FnMut(&CancelToken)) -> Queue,
+) -> (Result<TurnOutcome, Box<dyn Error>>, Queue) {
     let mut during = Some(during);
     let mut ran = None;
     let mut queue = Queue::default();
     port.around(&mut || {
         if let Some(during) = during.take() {
-            queue = during(&mut |cancel| ran = Some(port.turn(call, cancel)));
+            queue = during(&mut |cancel| ran = Some(port.turn_in_run(call, run, cancel)));
         }
     });
     (
@@ -334,7 +343,10 @@ impl TerminalLoop<'_> {
             logged: &logged,
             sent,
         };
-        let (outcome, queue) = try_turn(self.session, &call, |run| self.keys.during(run).1);
+        let send_it_run = self.sending.as_ref().map(|active| &active.driving.run_id);
+        let (outcome, queue) = try_turn_in(self.session, &call, send_it_run, |run| {
+            self.keys.during(run).1
+        });
         Ok((self.or_save_unsent(outcome, &queue)?, queue))
     }
 

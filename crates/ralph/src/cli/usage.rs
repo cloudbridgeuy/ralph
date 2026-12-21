@@ -79,7 +79,9 @@ pub struct UsageFilters {
 pub enum UsageCommand {
     #[command(about = "Spend per local day with a trend line.")]
     Daily,
-    #[command(about = "Spend grouped by kind, store, harness, model, ticket or run.")]
+    #[command(
+        about = "Spend grouped by kind, store, harness, model, ticket, run, thread or send-it run."
+    )]
     By {
         #[arg(value_enum)]
         dim: UsageBy,
@@ -101,6 +103,8 @@ pub enum UsageBy {
     Model,
     Ticket,
     Run,
+    Thread,
+    SendIt,
 }
 
 fn bound(text: &str) -> Result<DateTime<Utc>, String> {
@@ -117,6 +121,8 @@ impl From<UsageBy> for Dim {
             UsageBy::Model => Dim::Model,
             UsageBy::Ticket => Dim::Ticket,
             UsageBy::Run => Dim::Run,
+            UsageBy::Thread => Dim::Thread,
+            UsageBy::SendIt => Dim::SendIt,
         }
     }
 }

@@ -57,6 +57,7 @@ pub struct UsageLine {
     pub long_prompt: Option<bool>,
     pub per_thread_usage: Option<bool>,
     pub ledger_v: Option<u8>,
+    pub send_it_run: Option<crate::chat_send_it::SendItRunId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

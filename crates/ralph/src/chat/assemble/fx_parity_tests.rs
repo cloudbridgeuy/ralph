@@ -332,7 +332,10 @@ fn fx_skill_visibility_exclusions_slash_expansion_and_overflow() {
         assembled.session.turn.exe = None;
         let cancel = CancelToken::default();
         let turn = &assembled.session.turn;
-        let run = |m: &str| turn.run(Trigger::User, &[m.into()], m, &cancel).unwrap();
+        let run = |m: &str| {
+            turn.run(Trigger::User.into(), &[m.into()], m, &cancel)
+                .unwrap()
+        };
         if case == "overflow" {
             assert_eq!(run("hi"), TurnOutcome::Unanswered);
             assert!(!root.join("argv").exists());

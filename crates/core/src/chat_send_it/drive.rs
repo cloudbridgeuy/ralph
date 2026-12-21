@@ -267,6 +267,7 @@ impl Awaiting {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Driving {
     pub hash: String,
+    pub run_id: SendItRunId,
     pub progress: Progress,
     pub run: Run,
     pub awaiting: Awaiting,
@@ -410,6 +411,7 @@ pub fn start_run(file: &RunFile, seen: &Seen, trust: Trust) -> Option<Ticked> {
         return None;
     }
     let hash = plan_hash(&file.plan);
+    let run_id = SendItRunId::of(&hash, file.approved.as_ref()?);
     let start = Progress {
         step: resume_step(file).map_or(0, |step| step - 1),
         verify: file.plan.limits.verify,
@@ -424,6 +426,7 @@ pub fn start_run(file: &RunFile, seen: &Seen, trust: Trust) -> Option<Ticked> {
         .then(|| met_line(&file.plan, start.step, None));
     let driving = Driving {
         hash,
+        run_id,
         awaiting: awaiting(&next, progress),
         progress,
         run: Run::default(),
@@ -609,6 +612,7 @@ pub fn tick(driving: &Driving, ended: &Ended) -> Ticked {
     let finish = |run: Run, progress: Progress, next: Next, met: Option<String>| Ticked {
         driving: Driving {
             hash: driving.hash.clone(),
+            run_id: driving.run_id.clone(),
             progress,
             run,
             awaiting: awaiting(&next, progress),
@@ -679,6 +683,7 @@ pub fn settle_check(
     let finish = |progress: Progress, next: Next, met: Option<String>| Ticked {
         driving: Driving {
             hash: driving.hash.clone(),
+            run_id: driving.run_id.clone(),
             progress,
             run: driving.run.clone(),
             awaiting: awaiting(&next, progress),

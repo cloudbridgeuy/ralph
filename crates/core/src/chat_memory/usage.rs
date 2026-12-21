@@ -1,5 +1,6 @@
 use crate::chat_backend::Caps;
 use crate::chat_process::{turn_cost, ResetReason, UsageLine, OWN_COST_LEDGER};
+use crate::chat_send_it::SendItRunId;
 use crate::stream::{IterationCosts, IterationMetadata, ModelName, ModelTotals};
 use crate::wire::usage::{FIVE_MIN, ONE_HOUR};
 use crate::wire::view::Pricing;
@@ -174,6 +175,8 @@ pub struct LedgerRow {
     per_thread_usage: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ledger_v: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    send_it_run: Option<SendItRunId>,
     #[serde(flatten)]
     view: Option<ViewStats>,
 }
@@ -204,6 +207,13 @@ impl LedgerRow {
 
     pub fn with_ticket(self, ticket: Option<String>) -> LedgerRow {
         LedgerRow { ticket, ..self }
+    }
+
+    pub fn with_send_it_run(self, send_it_run: Option<SendItRunId>) -> LedgerRow {
+        LedgerRow {
+            send_it_run,
+            ..self
+        }
     }
 
     pub fn with_per_thread_usage(self) -> LedgerRow {
@@ -305,6 +315,7 @@ pub fn usage_record(
         long_prompt: None,
         per_thread_usage: None,
         ledger_v: None,
+        send_it_run: None,
         view: None,
     })
 }
@@ -351,6 +362,7 @@ pub fn worker_usage_record(
         long_prompt: Some(row.long_prompt),
         per_thread_usage: None,
         ledger_v: None,
+        send_it_run: None,
         view: None,
     }
 }

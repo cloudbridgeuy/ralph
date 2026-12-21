@@ -873,3 +873,43 @@ fn neon_override_prices_turns_and_workers_once() {
         assert_eq!(computed_usd(&line, &pricing, &table).known, Some(5.0));
     }
 }
+
+#[test]
+fn a_thread_store_path_names_its_thread() {
+    let thread = thread_of_store("/home/me/.ralph/chat/threads/t8").map(String::from);
+    assert_eq!(thread.as_deref(), Some("t8"));
+}
+
+#[test]
+fn the_main_store_path_has_no_thread() {
+    assert_eq!(thread_of_store("/home/me/.ralph/chat"), None);
+}
+
+#[test]
+fn a_store_under_a_folder_not_named_threads_has_no_thread() {
+    assert_eq!(thread_of_store("/home/me/stores/t8"), None);
+}
+
+#[test]
+fn usage_by_thread_groups_old_rows_by_their_store() {
+    let at = "2026-11-05T10:00:00Z";
+    let rows = [
+        with(row("turn", at), "store", json!("/s/chat")),
+        with(row("turn", at), "store", json!("/s/chat/threads/t8")),
+        with(worker("w1", at), "store", json!("/s/chat/threads/t8")),
+        row("nap", at),
+    ];
+    let report = grouped(Dim::Thread, &rows, &[], &Filter::default());
+    assert_eq!(keys(&report).join(","), "main,t8,unknown");
+    assert_eq!(report.groups[1].metered, 2);
+}
+
+#[test]
+fn usage_by_send_it_sums_each_run_apart() {
+    let at = "2026-11-05T10:00:00Z";
+    let sent = |run: &str| with(row("turn", at), "send_it_run", json!(run));
+    let rows = [sent("a1@t1"), sent("a1@t1"), sent("a1@t2"), row("turn", at)];
+    let report = grouped(Dim::SendIt, &rows, &[], &Filter::default());
+    assert_eq!(keys(&report).join(","), "a1@t1,a1@t2,unknown");
+    assert_eq!(report.groups[0].metered, 2);
+}

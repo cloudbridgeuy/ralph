@@ -506,6 +506,7 @@ fn new_stop_notices_name_the_step() {
 fn driving(step: usize, awaiting: Awaiting, run: Run) -> Driving {
     Driving {
         hash: plan_hash(&plan()),
+        run_id: SendItRunId::of(&plan_hash(&plan()), &signed(&plan())),
         progress: at(step),
         run,
         awaiting,

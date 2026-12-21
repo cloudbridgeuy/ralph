@@ -3,7 +3,7 @@ use crate::chat::inbox::{self, Display};
 use crate::chat::keys::Keys;
 use crate::chat::prompt::{screen_columns, Submitted};
 use crate::chat::queue::Queue;
-use crate::chat::term_loop::try_turn;
+use crate::chat::term_loop::try_turn_in;
 use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_send_it::{
@@ -402,7 +402,9 @@ impl InboxTurn<'_> {
             logged: &unread.logged,
             sent: &message,
         };
-        let (outcome, queue) = try_turn(self.port, &call, |run| self.keys.during(run).1);
+        let send_it_run = sending.as_ref().map(|active| &active.driving.run_id);
+        let (outcome, queue) =
+            try_turn_in(self.port, &call, send_it_run, |run| self.keys.during(run).1);
         Ok(Some(Read {
             outcome,
             queue,

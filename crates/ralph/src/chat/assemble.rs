@@ -610,7 +610,7 @@ mod fx_replays {
         assembled.session.turn.exe = None;
         let turn = &assembled.session.turn;
         let run = |message: &str| {
-            turn.run(Trigger::User, &[message.into()], message, &cancel)
+            turn.run(Trigger::User.into(), &[message.into()], message, &cancel)
                 .unwrap()
         };
         let outcome = run("first");

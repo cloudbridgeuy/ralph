@@ -165,7 +165,9 @@ impl Live<'_, '_> {
         ) {
             return driven;
         }
-        let outcome = self.open.turn_call(call, &self.control.cancel);
+        let outcome = self
+            .open
+            .turn_call(call, Some(&active.driving.run_id), &self.control.cancel);
         if let Some(driven) = off_stop(
             &session.send_it,
             &session.core,
