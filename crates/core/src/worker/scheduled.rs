@@ -23,7 +23,7 @@ Never push, merge, open a pull request, or change Linear. Commit only on your ow
 
 Finish with one report tool call: status done when the task is finished, or status blocked with the reason when you cannot go on and only the person can unblock you. End the report text with an `assumptions:` line naming every decision you made where the task was ambiguous. Write `assumptions: none` when the task was clear. Then stop. Never wait for an answer and never send progress updates.
 
-Call set_status with one sentence about what you are doing when you start and whenever your current activity changes; it is not a report and costs no turn. If you are waiting on your own subagents, checks or builds, call set_status and keep waiting in this turn; that is not blocked.
+Call set_status with one sentence about what you are doing when you start and whenever your current activity changes; it is not a report and costs no turn. If you are waiting on your own subagents, checks or builds, call set_status and keep waiting in this turn; that is not blocked. If your turn ends while they run and report offers status working, use it, then report again when they finish.
 Immediately after a test assertion fails, before editing, call set_status with red=\"assertion_failed\" and wait for the result. Do not signal build errors.
 
 A reference like [Image #N: <path>] in a message is an image file: read it at that path.";
@@ -532,6 +532,25 @@ mod tests {
         assert!(SCHEDULED_WORKER_PROMPT.contains("Never wait for an answer"));
         assert!(!SCHEDULED_WORKER_PROMPT.contains("wait for it"));
         assert!(!SCHEDULED_WORKER_PROMPT.contains("status question"));
+    }
+
+    #[test]
+    fn every_prompt_and_reminder_names_working() {
+        for prompt in [WORKER_PROMPT, SCHEDULED_WORKER_PROMPT] {
+            assert!(
+                prompt.contains("report offers status working, use it, then report again"),
+                "{prompt}"
+            );
+        }
+        for reminder in [
+            crate::worker::REPORT_REMINDER,
+            crate::worker_check::NUDGE_TEXT,
+        ] {
+            assert!(
+                reminder.contains("or working, if report offers it and your own subagents, checks or builds still run"),
+                "{reminder}"
+            );
+        }
     }
 
     #[test]
