@@ -1,9 +1,20 @@
 use super::editing::SETTLE;
+use super::typing::{link, relay};
 use super::*;
+use std::os::unix::net::UnixListener;
 
 const NEXT: &str = "push origin main";
 const EARLY: &str = "early-zq";
 const STOPPED: &str = "send-it STOPPED";
+
+impl Pty {
+    fn is_canonical(&self) -> bool {
+        let mut modes = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::tcgetattr(self.slave.as_raw_fd(), &mut modes) };
+        assert_eq!(rc, 0, "tcgetattr failed");
+        modes.c_lflag & libc::ICANON != 0
+    }
+}
 
 impl Fixture {
     fn hold_from(&self, keys: &str) -> (Reaped, Pty) {
@@ -116,5 +127,31 @@ fn a_hold_with_a_line_typed_in_it_still_ends_on_a_signal() {
             sleep(POLL);
         }
         assert_eq!(fixture.turn_count(), 1);
+    }
+}
+
+#[test]
+fn ctrl_d_typed_before_the_first_prompt_still_quits() {
+    let mut fixture = Fixture::start();
+    let slow = fixture.root().join("slow.sock");
+    let listener = UnixListener::bind(&slow).expect("slow serve");
+    let serve = std::mem::replace(&mut fixture.socket, slow);
+    let pty = Pty::open();
+    let socket = fixture.socket.to_string_lossy().into_owned();
+    let mut client = command(fixture.root(), &["chat", "--connect", &socket]);
+    pty.attach(&mut client);
+    let mut client = Reaped(client.spawn().expect("client"));
+    let (dialed, _) = listener.accept().expect("the client dials");
+    assert!(!pty.is_canonical(), "the tty can rewrite an early Ctrl-D");
+    pty.keys().write_all(b"\x04").expect("ctrl-d");
+    let upstream = UnixStream::connect(&serve).expect("serve");
+    link(&dialed, &upstream, Output::default());
+    link(&upstream, &dialed, Output::default());
+    let _links = relay(listener, serve.clone());
+    fixture.socket = serve;
+    let end = Instant::now() + DEADLINE;
+    while client.0.try_wait().expect("wait").is_none() {
+        assert!(Instant::now() < end, "Ctrl-D was lost");
+        sleep(POLL);
     }
 }

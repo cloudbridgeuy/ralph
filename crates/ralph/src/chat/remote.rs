@@ -4,6 +4,7 @@ use crate::chat::mute::Alerts;
 use crate::chat::pane::{open, Inbound, Setup, StatusLine, Steered};
 use crate::chat::schedule::Keyboard;
 use crate::chat::stash::DraftStash;
+use crate::chat::terminal::PartialMode;
 use crate::inbox_alert;
 use crate::signal;
 use crate::theme_slots::ResolveColors;
@@ -735,6 +736,7 @@ pub(super) fn run(
 ) -> Result<Departure, Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     signal::ignore_sigttou();
+    let keys = io::stdin().is_terminal().then(PartialMode::enter).flatten();
     let gate = Arc::new(OutputGate::new());
     let (sink, shown) = match setup.pair {
         Some(_) => display::open_prompt_pane(&config.chat),
@@ -771,6 +773,7 @@ pub(super) fn run(
     let break_flag = Arc::new(AtomicBool::new(false));
     let _term_break = signal::arm_terminate(&break_flag);
     if pane_mode {
+        drop(keys);
         let departure = run_in_pane(&mut remote, &setup, desk, (to, inbound));
         print_above_prompt(None);
         remote.leave_pane();
@@ -779,6 +782,7 @@ pub(super) fn run(
         return Ok(departure);
     }
     let mut prompt = PromptEditor::new(&remote, &setup, &break_flag);
+    drop(keys);
     let departure = converse_until_exit(&remote, &mut prompt);
     prompt.save_unsent();
     let departure = departure?;
