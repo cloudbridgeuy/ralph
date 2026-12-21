@@ -51,6 +51,20 @@ pub enum Outcome {
     },
 }
 
+enum SchemaLoading {
+    Upfront,
+    ClientDefault,
+}
+
+impl SchemaLoading {
+    fn for_name(name: &str) -> Self {
+        match name {
+            "reply" | "inbox" | "workers" | "stage_add" | "stage_done" => Self::Upfront,
+            _ => Self::ClientDefault,
+        }
+    }
+}
+
 pub fn tool_definitions(caps: &ChatCapabilities) -> Value {
     let mut tools = memory_tool_definitions();
     if let Some(list) = tools.as_array_mut() {
@@ -68,6 +82,12 @@ pub fn tool_definitions(caps: &ChatCapabilities) -> Value {
                 .as_str()
                 .is_some_and(|name| caps.tool_enabled(name))
         });
+        for tool in list {
+            if let Some(SchemaLoading::Upfront) = tool["name"].as_str().map(SchemaLoading::for_name)
+            {
+                tool["_meta"]["anthropic/alwaysLoad"] = json!(true);
+            }
+        }
     }
     tools
 }
@@ -273,6 +293,51 @@ mod tests {
             | Outcome::ConfigHelp { .. } => {
                 panic!("not a memory call")
             }
+        }
+    }
+
+    #[test]
+    fn tools_list_marks_exactly_five_enabled_tools_for_upfront_loading() {
+        let tools = tool_definitions(&ChatCapabilities::default());
+        let tools = tools.as_array().unwrap();
+        let mut marked: Vec<&str> = tools
+            .iter()
+            .filter(|tool| tool["_meta"]["anthropic/alwaysLoad"] == true)
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        marked.sort_unstable();
+        assert_eq!(
+            marked,
+            ["inbox", "reply", "stage_add", "stage_done", "workers"]
+        );
+        for tool in tools {
+            if !marked.contains(&tool["name"].as_str().unwrap()) {
+                assert!(tool["_meta"].get("anthropic/alwaysLoad").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn disabled_worker_and_stage_tools_stay_absent_from_preload() {
+        let caps = ChatCapabilities {
+            workers: false,
+            stage: false,
+            ..ChatCapabilities::default()
+        };
+        let tools = tool_definitions(&caps);
+        for name in ["reply", "inbox", "workers", "stage_add", "stage_done"] {
+            assert!(!tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == name));
+            let Outcome::Respond(response) = handle_request(
+                &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":name,"arguments":{}}}),
+                &caps,
+            ) else {
+                panic!("{name} must be refused");
+            };
+            assert_eq!(response["result"]["isError"], true, "{name}");
         }
     }
 
