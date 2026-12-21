@@ -101,15 +101,11 @@ brief. Nothing runs until you approve it.
 - `/schedule` lists the tasks. `/schedule cancel <id>` removes one and stops all further
   runs; a running worker keeps its worktree and branch.
 
-## Auto-continue after an API error
+## When a worker hits an API error
 
-With `[chat] auto_continue` on (the default), a worker whose turn ended on an API error and
-left no report gets one message:
-`Your last turn ended on an API error. Continue: start with git status, then follow the same rules as the last go-ahead.`
-
-If it stops again with no report, the inbox gets one check item: `Worker <id>
-is still idle with no report after one auto-continue.` Your next go-ahead or its next report
-resets the count.
+An API error that stops a worker's turn can leave a `blocked` report in the inbox.
+Read the report for the error. To resume a worker that is still live,
+[send it a message with `@id`](workers.md#talk-to-a-worker-with-id).
 
 ## See also
 
