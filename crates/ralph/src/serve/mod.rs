@@ -43,6 +43,7 @@ use ralph_core::chat_thread::ThreadId;
 use ralph_core::chat_thread_model::ThreadHarness;
 use ralph_core::program_resume::{Departure, ResumeSetting, ResumeTarget};
 use ralph_core::serve::{serve_refusal, serve_store_gate};
+use ralph_core::serve_drain::{DrainClock, DrainConfig, DrainExit, ForceReason};
 use ralph_core::serve_event_log::{LivenessConfig, ServeId};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::claim::ChatClaim;
@@ -60,10 +61,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-const DRAIN_BOUND: Duration = Duration::from_secs(5);
 const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 const BLOCKED_POLL: Duration = Duration::from_secs(1);
 const POISONED: &str = "ralph serve: internal state unavailable";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DrainStep {
+    Continue,
+    Exited,
+    TimedOut(ForceReason),
+}
 
 struct Host {
     supervisor: Mutex<Supervisor>,
@@ -161,6 +168,8 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     std::io::stderr()
         .write_all(format!("ralph serve: listening on {}\n", path.display()).as_bytes())?;
     let mut draining_since = None;
+    let mut drain_tick: Option<Instant> = None;
+    let mut drain_clock = DrainClock::new(DrainConfig::default());
     let mut polled = Instant::now();
     let mut heartbeat_at = Instant::now();
     loop {
@@ -182,33 +191,25 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             host.clients.heartbeat();
         }
         if host.draining() {
-            let since = draining_since.get_or_insert_with(Instant::now);
-            let effects = step(&host.supervisor, &config_root(&host.store_dir), Input::Stop)?;
-            for effect in effects {
-                if matches!(effect, Effect::Close(_)) {
-                    let host = Arc::clone(&host);
-                    std::thread::Builder::new()
-                        .name("serve-close".into())
-                        .spawn(move || {
-                            if let Err(error) = drive(&host, vec![effect]) {
-                                warn(format!("ralph serve: close failed: {error}"));
-                            }
-                        })?;
-                } else {
-                    drive(&host, vec![effect])?;
+            draining_since.get_or_insert_with(Instant::now);
+            let now = Instant::now();
+            let dt = drain_tick
+                .replace(now)
+                .map_or(Duration::ZERO, |prev| now.saturating_duration_since(prev));
+            match drain_step(&host, &mut drain_clock, dt)? {
+                DrainStep::Continue => {}
+                DrainStep::Exited => break,
+                DrainStep::TimedOut(ForceReason::CancelTimedOut) => {
+                    warn("ralph serve: a busy turn did not stop in time; exiting".to_string());
+                    break;
                 }
-            }
-            if host.exited.load(Ordering::SeqCst) {
-                break;
-            }
-            let settling = host
-                .supervisor
-                .lock()
-                .map(|supervisor| supervisor.settling())
-                .map_err(|_| POISONED.to_string())?;
-            if drain_expired(since.elapsed(), settling) {
-                warn("ralph serve: a session did not close in time; exiting".to_string());
-                break;
+                DrainStep::TimedOut(ForceReason::TeardownTimedOut) => {
+                    warn(
+                        "ralph serve: headless worker teardown did not finish in time; exiting"
+                            .to_string(),
+                    );
+                    break;
+                }
             }
         }
         match socket.accept() {
@@ -272,8 +273,47 @@ pub(crate) fn socket_path_for(
     Ok(path)
 }
 
-fn drain_expired(elapsed: Duration, settling: bool) -> bool {
-    !settling && elapsed > DRAIN_BOUND
+fn drain_step(
+    host: &Arc<Host>,
+    clock: &mut DrainClock,
+    dt: Duration,
+) -> Result<DrainStep, Box<dyn std::error::Error>> {
+    let effects = step(&host.supervisor, &config_root(&host.store_dir), Input::Stop)?;
+    for effect in effects {
+        if let Effect::Close(key) = effect {
+            let close_host = Arc::clone(host);
+            let spawned = std::thread::Builder::new()
+                .name("serve-close".into())
+                .spawn({
+                    let key = key.clone();
+                    move || {
+                        if let Err(error) = drive(&close_host, vec![Effect::Close(key)]) {
+                            warn(format!("ralph serve: close failed: {error}"));
+                        }
+                    }
+                });
+            if let Err(error) = spawned {
+                warn(format!(
+                    "ralph serve: cannot start close thread ({error}); closing inline"
+                ));
+                drive(host, vec![Effect::Close(key)])?;
+            }
+        } else {
+            drive(host, vec![effect])?;
+        }
+    }
+    if host.exited.load(Ordering::SeqCst) {
+        return Ok(DrainStep::Exited);
+    }
+    let activity = host
+        .supervisor
+        .lock()
+        .map(|supervisor| supervisor.drain_activity())
+        .map_err(|_| POISONED.to_string())?;
+    Ok(match clock.advance(dt, activity) {
+        DrainExit::Continue => DrainStep::Continue,
+        DrainExit::Force(reason) => DrainStep::TimedOut(reason),
+    })
 }
 
 fn step(supervisor: &Mutex<Supervisor>, main: &Path, input: Input) -> Result<Vec<Effect>, String> {
@@ -421,13 +461,134 @@ fn spawn_connection(accepted: Accepted, host: &Arc<Host>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use open::open_session_with_headless;
+    use ralph_core::serve_drain::{CANCEL_BOUND, TEARDOWN_BOUND};
+    use ralph_server::workers::headless::{HeadlessHost, HeadlessShutdown};
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc;
+
+    struct GatedHost {
+        entered: mpsc::SyncSender<()>,
+        release: Mutex<Option<mpsc::Receiver<()>>>,
+        shutdowns: AtomicUsize,
+    }
+
+    impl HeadlessHost for GatedHost {
+        fn resume(&self) {}
+        fn poll(&self) -> bool {
+            false
+        }
+        fn shutdown(&self) {
+            self.shutdowns.fetch_add(1, Ordering::SeqCst);
+            let _ = self.entered.send(());
+            if let Some(rx) = self.release.lock().unwrap().take() {
+                let _ = rx.recv_timeout(Duration::from_secs(5));
+            }
+        }
+    }
+
+    struct GatedServe {
+        _dir: tempfile::TempDir,
+        host: Arc<Host>,
+        fake: Arc<GatedHost>,
+        entered_rx: mpsc::Receiver<()>,
+        release_tx: mpsc::SyncSender<()>,
+    }
+
+    fn gated_host() -> GatedServe {
+        let dir = tempfile::tempdir().unwrap();
+        let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let fake = Arc::new(GatedHost {
+            entered: entered_tx,
+            release: Mutex::new(Some(release_rx)),
+            shutdowns: AtomicUsize::new(0),
+        });
+        let (supervisor, _) = Supervisor::start();
+        let host = Arc::new(Host::over(dir.path().to_path_buf(), supervisor));
+        let claim = Store::new(dir.path().to_path_buf())
+            .claim_chat()
+            .unwrap()
+            .unwrap();
+        *host.claim.lock().unwrap() = Some(claim);
+        let open = open_session_with_headless(
+            &SessionKey::Main,
+            dir.path(),
+            Vec::new(),
+            Arc::clone(&host.clients),
+            || HeadlessShutdown::with_hosts(dir.path().to_path_buf(), vec![fake.clone()]),
+        )
+        .unwrap();
+        host.sessions.insert(SessionKey::Main, open);
+        GatedServe {
+            _dir: dir,
+            host,
+            fake,
+            entered_rx,
+            release_tx,
+        }
+    }
 
     #[test]
-    fn the_drain_bound_does_not_run_out_while_settling() {
-        let late = DRAIN_BOUND * 200;
-        assert!(!drain_expired(late, true));
-        assert!(drain_expired(late, false));
-        assert!(!drain_expired(DRAIN_BOUND, false));
+    fn slow_headless_teardown_is_not_clipped_by_cancel_bound() {
+        let gated = gated_host();
+        let mut clock = DrainClock::default();
+        assert_eq!(
+            drain_step(&gated.host, &mut clock, Duration::ZERO).unwrap(),
+            DrainStep::Continue
+        );
+        gated
+            .entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        // Exceeding CANCEL_BOUND during active teardown must not force exit or release CHAT.
+        assert_eq!(
+            drain_step(
+                &gated.host,
+                &mut clock,
+                CANCEL_BOUND + Duration::from_secs(1)
+            )
+            .unwrap(),
+            DrainStep::Continue
+        );
+        assert!(gated.host.claim.lock().unwrap().is_some());
+        assert!(!gated.host.exited.load(Ordering::SeqCst));
+        gated.release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let step = loop {
+            let step = drain_step(&gated.host, &mut clock, Duration::ZERO).unwrap();
+            if step == DrainStep::Exited || Instant::now() >= deadline {
+                break step;
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(step, DrainStep::Exited);
+        assert!(gated.host.claim.lock().unwrap().is_none());
+        assert_eq!(gated.fake.shutdowns.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn teardown_bound_forces_exit_when_host_is_wedged() {
+        let gated = gated_host();
+        let mut clock = DrainClock::default();
+        assert_eq!(
+            drain_step(&gated.host, &mut clock, Duration::ZERO).unwrap(),
+            DrainStep::Continue
+        );
+        gated
+            .entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(
+            drain_step(
+                &gated.host,
+                &mut clock,
+                TEARDOWN_BOUND + Duration::from_millis(1)
+            )
+            .unwrap(),
+            DrainStep::TimedOut(ForceReason::TeardownTimedOut)
+        );
+        let _ = gated.release_tx.send(());
     }
 
     #[test]

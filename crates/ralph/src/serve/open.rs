@@ -86,10 +86,10 @@ pub(super) struct OpenSession {
     emit: Emit,
     watch_timeout: Duration,
     label: BarLabel,
-    _claim: Option<ChatClaim>,
+    claim: Mutex<Option<ChatClaim>>,
     _guard: SocketGuard,
     _close: CloseGuard,
-    _headless: HeadlessShutdown,
+    headless: HeadlessShutdown,
 }
 
 pub(super) fn typed_call(line: &String) -> TurnCall<'_> {
@@ -146,8 +146,11 @@ impl OpenSession {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub(super) fn holding(mut self, claim: ChatClaim) -> Self {
-        self._claim = Some(claim);
+    pub(super) fn holding(self, claim: ChatClaim) -> Self {
+        *self
+            .claim
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(claim);
         self
     }
 
@@ -263,6 +266,13 @@ impl OpenSession {
         self.idle.store(false, Ordering::SeqCst);
         drop(maintenance.take());
         self.session.end_session();
+        self.headless.shutdown();
+        drop(
+            self.claim
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take(),
+        );
     }
 }
 
@@ -338,6 +348,18 @@ pub(super) fn open_session(
     model_args: Vec<String>,
     clients: Arc<Clients>,
 ) -> Result<OpenSession, Box<dyn Error>> {
+    open_session_with_headless(key, store_dir, model_args, clients, || {
+        watch_headless(store_dir.to_path_buf())
+    })
+}
+
+pub(super) fn open_session_with_headless(
+    key: &SessionKey,
+    store_dir: &Path,
+    model_args: Vec<String>,
+    clients: Arc<Clients>,
+    make_headless: impl FnOnce() -> HeadlessShutdown,
+) -> Result<OpenSession, Box<dyn Error>> {
     let settings = load_settings(store_dir, None, None)?;
     let files = settings
         .loaded
@@ -389,22 +411,18 @@ pub(super) fn open_session(
         .chain(&start_warnings)
         .for_each(warn);
     let idle = Arc::new(AtomicBool::new(true));
-    let (headless, maintenance) = start_hosts(
-        key,
-        || watch_headless(store_dir.to_path_buf()),
-        |daily_drift| {
-            session.refresh();
-            spawn_session_host(
-                &session,
-                settings.tuning.keepalive_hours,
-                Arc::clone(&idle),
-                daily_drift,
-                inbox_sink(key.clone(), move |event| {
-                    clients.push_event(event);
-                }),
-            )
-        },
-    );
+    let (headless, maintenance) = start_hosts(key, make_headless, |daily_drift| {
+        session.refresh();
+        spawn_session_host(
+            &session,
+            settings.tuning.keepalive_hours,
+            Arc::clone(&idle),
+            daily_drift,
+            inbox_sink(key.clone(), move |event| {
+                clients.push_event(event);
+            }),
+        )
+    });
     let label = BarLabel {
         name: name::session_name(
             None,
@@ -435,10 +453,10 @@ pub(super) fn open_session(
         seat: Mutex::default(),
         emit,
         watch_timeout: settings.tuning.watch_timeout,
-        _claim: None,
+        claim: Mutex::new(None),
         _guard: guard,
         _close: close,
-        _headless: headless,
+        headless,
     })
 }
 
@@ -787,5 +805,39 @@ mod tests {
         assert_eq!(send_it_gate(&SendItCommand::Off, true), Ok(()));
         assert!(send_it_gate(&SendItCommand::Off, false).is_err());
         assert!(send_it_gate(&SendItCommand::Go, true).is_err());
+    }
+
+    struct CountingHost(std::sync::atomic::AtomicUsize);
+
+    impl ralph_server::workers::headless::HeadlessHost for CountingHost {
+        fn resume(&self) {}
+        fn poll(&self) -> bool {
+            false
+        }
+        fn shutdown(&self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn end_completes_headless_shutdown_while_arc_clone_is_still_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Arc::new(CountingHost(std::sync::atomic::AtomicUsize::new(0)));
+        let open = Arc::new(
+            open_session_with_headless(
+                &SessionKey::Main,
+                dir.path(),
+                Vec::new(),
+                Arc::default(),
+                || HeadlessShutdown::with_hosts(dir.path().to_path_buf(), vec![host.clone()]),
+            )
+            .unwrap(),
+        );
+        let held = Arc::clone(&open);
+        open.end();
+        drop(open);
+        assert_eq!(host.0.load(Ordering::SeqCst), 1);
+        drop(held);
+        assert_eq!(host.0.load(Ordering::SeqCst), 1);
     }
 }
