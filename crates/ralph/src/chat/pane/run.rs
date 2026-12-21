@@ -4,7 +4,7 @@ use super::draw::{draft_area, draw, lines_area, Chrome};
 use super::editor;
 use super::history;
 use super::keys::{route, KeyRoute};
-use super::link::{Inbound, Outbound, Panel, Setup, Side};
+use super::link::{Handback, Inbound, Outbound, Panel, Setup, Side, Steered};
 use super::paste::paste;
 use super::status::{Boxed, Running};
 use super::term::Screen;
@@ -15,10 +15,13 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::chat_draft::{editor_prefill, Draft};
 use ralph_core::chat_edit_mode::{esc_twice, PromptMode};
 use ralph_core::chat_pair::{attached_outputs, info_text, output_toast, PairInfo, QuestionKind};
-use ralph_core::chat_pane::{step, Activity, Effect, Event, Pane, Recall, Resume, Size, ToastLine};
+use ralph_core::chat_pane::{
+    mid_turn, step, Activity, Effect, Event, MidTurn, Pane, Recall, Resume, Size, ToastLine,
+};
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Route, Status};
-use ralph_server::chat::serve_proto::{ClientMsg, SendTarget};
+use ralph_core::chat_thread::ThreadRef;
+use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, SteerTo};
 use ratatui_textarea::TextArea;
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Write};
@@ -52,6 +55,8 @@ struct Shell {
     setup: Setup,
     boxed: Boxed,
     cancel: Option<CancelToken>,
+    turn_on: Option<ThreadRef>,
+    steered: bool,
     watching: bool,
     queue: Queue,
     esc_pending: bool,
@@ -78,6 +83,8 @@ pub(in crate::chat) fn open(
         setup,
         boxed: Boxed::default(),
         cancel: None,
+        turn_on: None,
+        steered: false,
         watching: false,
         queue: Queue::default(),
         esc_pending: false,
@@ -143,15 +150,21 @@ impl Shell {
                     self.pane.hint = None;
                 }
             }
-            Inbound::Turn { cancel, queue } => {
+            Inbound::Turn { cancel, queue, on } => {
                 self.cancel = Some(cancel);
+                self.turn_on = on;
                 self.queue = queue;
                 self.apply(vec![Event::TurnStarted]);
             }
             Inbound::TurnEnded(reply) => {
                 self.apply(vec![Event::TurnEnded]);
                 self.cancel = None;
-                let _ = reply.send(std::mem::take(&mut self.queue));
+                let steered = match std::mem::take(&mut self.steered) {
+                    true => Steered::Tried(self.setup.thread.clone()),
+                    false => Steered::Untouched,
+                };
+                let queue = std::mem::take(&mut self.queue);
+                let _ = reply.send(Handback { queue, steered });
             }
             Inbound::Watching(watching) => self.watching = watching,
         }
@@ -392,6 +405,9 @@ impl Shell {
         {
             return;
         }
+        if let MidTurn::Steer(to) = mid_turn(&route, None, None) {
+            return self.steer(to);
+        }
         let target = self.target();
         let typed = Typed {
             line,
@@ -401,9 +417,27 @@ impl Shell {
         let queue = std::mem::take(&mut self.queue);
         let wired = Wired(self.setup.side.as_ref());
         let mut sink = CommandSink::new(wired, self.pane.size.columns, self.setup.links);
-        self.queue = sink.command(&route, &typed, self.pane.activity, queue);
+        self.queue = sink.command(&route, &typed, self.turn_on.as_ref(), queue);
         let marker = queued_marker(waiting, &self.queue);
         let toast = marker.and_then(|text| ToastLine::first_line(&text));
+        self.apply(toast.map(Event::Changed).into_iter().collect());
+    }
+
+    fn steer(&mut self, to: Option<ThreadRef>) {
+        let request = to
+            .clone()
+            .map_or(SteerTo::Main, |name| SteerTo::Thread { name });
+        let said = self.setup.side.steer(&self.setup.pair, request);
+        self.steered = true;
+        let text = match said {
+            Ok(()) => {
+                let named = to.as_ref().map_or("main".to_string(), ToString::to_string);
+                self.setup.thread = to;
+                format!("steered to {named}")
+            }
+            Err(failed) => failed.to_string(),
+        };
+        let toast = ToastLine::first_line(&text);
         self.apply(toast.map(Event::Changed).into_iter().collect());
     }
 

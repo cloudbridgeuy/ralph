@@ -92,6 +92,7 @@ fn screen(out: &[u8]) -> ServerMsg {
     ServerMsg::Screen(WireScreen {
         text: strip_ansi(&styled),
         styled,
+        title: None,
     })
 }
 

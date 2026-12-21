@@ -878,6 +878,7 @@ fn command_uses_client_links_and_defaults_visible() -> Result<(), Box<dyn std::e
     let screen = ralph_server::chat::serve_proto::WireScreen {
         styled: "\x1b]8;;https://a\x1b\\link\x1b]8;;\x1b\\".to_string(),
         text: "link".to_string(),
+        title: None,
     };
     for tty in [true, false] {
         let (mut session, mut server) = pair_session(Duration::from_secs(5));

@@ -363,6 +363,7 @@ fn converse(
                     Err(message) => ServerMsg::Error { message },
                 }
             }
+            Action::Steer(pair, to) => super::steer::reply(host, &pair, to),
         };
         let written = if matches!(reply, ServerMsg::Hello { .. }) && client.is_none() {
             greet_reply(host, writer, id, &reply).map(|joined| *client = Some(joined))
@@ -840,7 +841,7 @@ fn resolve_thread(store: &Path, typed: &ThreadRef) -> Result<ThreadId, String> {
     find(&config_root(store), typed, Accepts::OPEN).map_err(|e| e.to_string())
 }
 
-fn resolve_attach(
+pub(super) fn resolve_attach(
     store: &Path,
     harness: ralph_core::chat_thread_model::ThreadHarness,
     req: SwitchRequest,

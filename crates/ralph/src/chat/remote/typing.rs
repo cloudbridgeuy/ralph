@@ -2,14 +2,15 @@ use super::bar::RemoteBar;
 use super::editor::{sent_style, upload_image_bytes};
 use super::idle::lock;
 use super::local::{apply_mute_reply, colored, help_text, mute_request};
-use super::pane::{relayed, say};
+use super::pane::{relayed, shown_on, wire_screen};
 use super::printer::Printer;
 use super::prompt::ConnectPrompt;
+use super::stage::{shown, Paint};
 use super::{cancel_sent_after_question, Refused, RemoteSession};
 use crate::chat::editor::{build_queue_editor, edit_queue_draft_temp};
 use crate::chat::keys::{drain_input, exit_for, read_whole_input, wait_settled, Step};
 use crate::chat::mute::Alerts;
-use crate::chat::pane::{Inbound, Panel, Side};
+use crate::chat::pane::{Inbound, Panel, Side, SteerFailed, Steered};
 use crate::chat::prompt::{dim_line, retry_interrupted, screen_columns, sent_echo};
 use crate::chat::queue::{
     draft_with_queue, draft_with_typed, next_batch, on_exit, queued_marker, unsent, Action,
@@ -33,7 +34,9 @@ use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_remote::RemotePath;
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_core::turn_event::TurnEvent;
-use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, ServerMsg, SessionMeta, Shows};
+use ralph_server::chat::serve_proto::{
+    ClientMsg, SendTarget, ServerMsg, SessionMeta, Shows, StageForm, SteerTo,
+};
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::{notice, warn, warn_if_err};
 use reedline::{EditCommand, ExternalPrinter, History, Reedline, Signal};
@@ -92,6 +95,7 @@ pub(super) struct Typing {
     pub(super) target: RefCell<SendTarget>,
     pub(super) queued: Cell<bool>,
     pub(super) stopped: Cell<bool>,
+    pub(super) steered: Cell<Steered>,
     sent: RefCell<Vec<String>>,
 }
 
@@ -121,25 +125,49 @@ fn no_slot(Refused(refusal): &Refused) -> bool {
     refusal.ends_with(" is busy") || refusal == SHUTTING_DOWN
 }
 
+fn aside_title(request: &ClientMsg) -> Option<String> {
+    match request {
+        ClientMsg::Command { line, .. } => Some(line.clone()),
+        ClientMsg::Stage { form, .. } => Some(
+            match form {
+                StageForm::View => "/stage",
+                StageForm::Raw => "/stage raw",
+            }
+            .to_string(),
+        ),
+        _ => None,
+    }
+}
+
 fn types_during(request: &ClientMsg) -> bool {
     matches!(request, ClientMsg::Send { .. } | ClientMsg::Inbox { .. })
 }
 
 impl Desk {
-    fn print(&self, reply: std::io::Result<ServerMsg>, landing: Lands) {
-        match reply {
-            Ok(ServerMsg::Screen(screen)) => say(
-                self.printer.as_ref(),
-                &self.target,
-                self.pair.as_ref(),
-                landing,
-                screen.for_terminal(self.tty),
-            ),
+    fn print(&self, request: &ClientMsg, landing: Lands) {
+        let title = aside_title(request);
+        match RemoteSession::side(&self.target, request) {
+            Ok(ServerMsg::Screen(screen)) => {
+                self.said(landing, screen.for_terminal(self.tty), title)
+            }
             Ok(ServerMsg::Done { message } | ServerMsg::Error { message }) => {
                 self.printer.line(&message)
             }
+            Ok(ServerMsg::Stage { reply }) => {
+                let text = shown(reply, screen_columns(), &Paint::detect(self.tty));
+                self.said(landing, &text, title)
+            }
             Ok(_) => warn("ralph serve did not answer the command"),
             Err(error) => warn(format!("Failed to run the command: {error}")),
+        }
+    }
+
+    fn said(&self, landing: Lands, text: &str, title: Option<String>) {
+        let screen = wire_screen(text, title);
+        if landing == Lands::Prompt
+            || !shown_on(&self.target, self.pair.as_ref(), screen, Shows::Result)
+        {
+            self.printer.line(&text);
         }
     }
 
@@ -282,7 +310,7 @@ impl Desk {
             warn_if_err(editor.leave_suspended_prompt(), DRAFT_ROWS_FAILED);
         }
         if let Some(request) = request {
-            self.print(RemoteSession::side(&self.target, &request), landing);
+            self.print(&request, landing);
         }
         if let Some(reply) = immediate {
             self.show_reply(&reply, landing);
@@ -329,13 +357,13 @@ impl Side for Desk {
             .then(|| self.at_once(line, thread))
             .flatten();
         request.is_some_and(|request| {
-            self.print(RemoteSession::side(&self.target, &request), landing);
+            self.print(&request, landing);
             true
         })
     }
 
     fn send(&self, msg: ClientMsg, landing: Lands) {
-        self.print(RemoteSession::side(&self.target, &msg), landing);
+        self.print(&msg, landing);
     }
 
     fn reprint(&self, thread: Option<ThreadRef>) -> String {
@@ -352,6 +380,18 @@ impl Side for Desk {
     fn upload(&self, thread: Option<ThreadRef>, bytes: &[u8]) -> Result<RemotePath, String> {
         upload_image_bytes(&self.target, thread, bytes)
     }
+
+    fn steer(&self, pair: &PairId, to: SteerTo) -> Result<(), SteerFailed> {
+        let request = ClientMsg::Steer {
+            pair: pair.clone(),
+            to,
+        };
+        match RemoteSession::side(&self.target, &request) {
+            Ok(ServerMsg::Done { .. }) => Ok(()),
+            Ok(ServerMsg::SteerRefused { refused }) => Err(SteerFailed::Refused(refused)),
+            _ => Err(SteerFailed::Lost),
+        }
+    }
 }
 
 impl Typing {
@@ -361,6 +401,7 @@ impl Typing {
             let _ = link.to.send(Inbound::Turn {
                 cancel: watch.cancel,
                 queue,
+                on: watch.thread,
             });
             self.running.set(true);
             return;
@@ -381,9 +422,11 @@ impl Typing {
 
     fn ended(&self) -> bool {
         if let Some(link) = self.link.as_ref().filter(|_| self.running.take()) {
-            let (reply, queue) = sync_channel(1);
+            let (reply, handback) = sync_channel(1);
             let _ = link.to.send(Inbound::TurnEnded(reply));
-            self.queue.replace(queue.recv().unwrap_or_default());
+            let handback = handback.recv().unwrap_or_default();
+            self.queue.replace(handback.queue);
+            self.steered.set(handback.steered);
         }
         false
     }

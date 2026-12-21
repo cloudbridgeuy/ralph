@@ -36,12 +36,14 @@ use std::path::PathBuf;
 mod bar;
 mod remote;
 mod stage;
+mod steer;
 
 pub use bar::{Bar, BarLabel};
 pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
+pub use steer::{SteerRefused, SteerTo};
 
-pub const VERSION: u32 = 20;
+pub const VERSION: u32 = 21;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -216,6 +218,10 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         form: StageForm,
     },
+    Steer {
+        pair: PairId,
+        to: SteerTo,
+    },
     Command {
         thread: Option<ThreadRef>,
         line: String,
@@ -375,6 +381,8 @@ pub enum Shows {
 pub struct WireScreen {
     pub text: String,
     pub styled: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl From<Screen> for WireScreen {
@@ -382,6 +390,7 @@ impl From<Screen> for WireScreen {
         Self {
             text: screen.text,
             styled: screen.styled,
+            title: None,
         }
     }
 }
@@ -442,6 +451,9 @@ pub enum ServerMsg {
     },
     Error {
         message: String,
+    },
+    SteerRefused {
+        refused: SteerRefused,
     },
     Hello {
         proto: u32,

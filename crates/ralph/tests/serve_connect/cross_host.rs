@@ -155,3 +155,23 @@ fn proxy_cross_host_session_never_sends_store_frame() {
         "cross-host session must never send ClientMsg::Store; sent: {kinds:?}"
     );
 }
+
+#[test]
+fn a_v20_client_is_refused_by_a_v21_serve_and_the_connection_closes() {
+    let fixture = Fixture::start();
+    let stream = UnixStream::connect(&fixture.socket).expect("connect");
+    stream.set_read_timeout(Some(DEADLINE)).expect("timeout");
+    let hello = json!({"v": 20, "id": 1, "body": {"type": "hello", "proto": 20}});
+    writeln!(&stream, "{hello}").expect("write hello");
+    let mut replies = BufReader::new(&stream);
+    let mut line = String::new();
+    replies.read_line(&mut line).expect("refusal");
+    let refusal: Value = serde_json::from_str(&line).expect("frame");
+    assert_eq!(refusal["body"]["type"], "error", "{refusal}");
+    assert_eq!(
+        refusal["body"]["message"],
+        format!("Protocol version mismatch: client speaks v20, ralph serve speaks v{VERSION}. Update or restart ralph so both hosts run the same version.")
+    );
+    line.clear();
+    assert_eq!(replies.read_line(&mut line).expect("close"), 0, "{line}");
+}

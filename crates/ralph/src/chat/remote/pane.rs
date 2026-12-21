@@ -16,13 +16,26 @@ pub(super) fn relayed(
     printed: &str,
     shows: Shows,
 ) -> bool {
-    let Some(pair) = pair else {
-        return false;
-    };
+    shown_on(target, pair, wire_screen(printed, None), shows)
+}
+
+pub(super) fn wire_screen(printed: &str, title: Option<String>) -> WireScreen {
     let styled = printed.strip_suffix('\n').unwrap_or(printed);
-    let screen = WireScreen {
+    WireScreen {
         text: strip_ansi(styled),
         styled: styled.to_string(),
+        title,
+    }
+}
+
+pub(super) fn shown_on(
+    target: &ConnectTarget,
+    pair: Option<&PairId>,
+    screen: WireScreen,
+    shows: Shows,
+) -> bool {
+    let Some(pair) = pair else {
+        return false;
     };
     let show = ClientMsg::Show {
         pair: pair.clone(),

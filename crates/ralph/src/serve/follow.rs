@@ -11,6 +11,7 @@ use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
 use ralph_core::serve_supervisor::SHUTTING_DOWN;
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::serve_proto::{FollowMark, ServerMsg};
+use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
 use std::thread;
@@ -43,12 +44,19 @@ fn last_turn(turn: Option<&Arc<Recording>>) -> LastTurn {
 }
 
 #[derive(Default)]
+struct Parked {
+    seen: Option<Arc<Recording>>,
+    playing: Option<(Arc<Recording>, usize)>,
+}
+
+#[derive(Default)]
 struct Follow {
     session: Option<SessionKey>,
     seen: Option<Arc<Recording>>,
     playing: Option<(Arc<Recording>, usize)>,
     present: Option<bool>,
     resume: Option<FollowMark>,
+    parked: HashMap<SessionKey, Parked>,
 }
 
 impl Follow {
@@ -72,21 +80,9 @@ impl Follow {
     fn step(&mut self, leader: Option<SessionKey>, sources: &Sources<'_>) -> Vec<ServerMsg> {
         let recording = sources.recording;
         let mut frames = Vec::new();
-        if self.playing.is_none() {
-            if let Some(next) = leader.filter(|next| self.session.as_ref() != Some(next)) {
-                if !self.resumed(&next, recording) {
-                    let turn = recording(&next);
-                    let last = last_turn(turn.as_ref());
-                    frames.push(ServerMsg::Following {
-                        thread: match &next {
-                            SessionKey::Main => None,
-                            SessionKey::Thread(id) => Some((sources.label)(id)),
-                        },
-                        facts: Some(thread_facts(&(sources.status)(&next), last)),
-                    });
-                    self.seen = turn.filter(|turn| turn.page(usize::MAX).end.is_some());
-                    self.session = Some(next);
-                }
+        if let Some(next) = leader.filter(|next| self.session.as_ref() != Some(next)) {
+            if !self.resumed(&next, recording) {
+                frames.extend(self.switch(next, sources));
             }
         }
         if self.playing.is_none() {
@@ -117,6 +113,40 @@ impl Follow {
                 self.playing = None;
             }
         }
+        frames
+    }
+
+    fn switch(&mut self, next: SessionKey, sources: &Sources<'_>) -> Vec<ServerMsg> {
+        if let Some(left) = self.session.take() {
+            let parked = Parked {
+                seen: self.seen.take(),
+                playing: self.playing.take(),
+            };
+            self.parked.insert(left, parked);
+        }
+        let turn = (sources.recording)(&next);
+        let mut frames = vec![ServerMsg::Following {
+            thread: match &next {
+                SessionKey::Main => None,
+                SessionKey::Thread(id) => Some((sources.label)(id)),
+            },
+            facts: Some(thread_facts(
+                &(sources.status)(&next),
+                last_turn(turn.as_ref()),
+            )),
+        }];
+        match self.parked.remove(&next) {
+            Some(parked) => {
+                self.seen = parked.seen;
+                self.playing = parked.playing;
+                if let Some((turn, _)) = &self.playing {
+                    let sent = turn.sent().to_string();
+                    frames.push(ServerMsg::Watching { sent, turn: None });
+                }
+            }
+            None => self.seen = turn.filter(|turn| turn.page(usize::MAX).end.is_some()),
+        }
+        self.session = Some(next);
         frames
     }
 
@@ -386,16 +416,194 @@ mod tests {
             (thread("t1"), turn("on t1")),
         ];
         assert_eq!(stepped(&mut follow, None, &turns), [watching("on t1")]);
-        assert!(stepped(&mut follow, Some(SessionKey::Main), &turns).is_empty());
-        turns[1].1.finish(ServerMsg::TurnDone);
+    }
+
+    #[test]
+    fn a_follower_leaves_a_playing_turn_when_the_prompt_pane_switches() {
+        let mut follow = Follow::default();
+        let held = turn("hold");
+        held.push(notice("a1"), true);
+        let turns = [(SessionKey::Main, Arc::clone(&held))];
+        assert_eq!(
+            stepped(&mut follow, Some(SessionKey::Main), &turns),
+            [following(None), watching("hold"), noted("a1")]
+        );
+        assert_eq!(
+            stepped(&mut follow, Some(thread("t1")), &turns),
+            [following(Some("t1"))]
+        );
+        held.push(notice("a2"), true);
+        assert!(stepped(&mut follow, Some(thread("t1")), &turns).is_empty());
+    }
+
+    #[test]
+    fn back_on_main_a_follower_plays_the_rest_of_the_turn_it_left() {
+        let mut follow = Follow::default();
+        let held = turn("hold");
+        held.push(notice("a1"), true);
+        let turns = [(SessionKey::Main, Arc::clone(&held))];
+        stepped(&mut follow, Some(SessionKey::Main), &turns);
+        stepped(&mut follow, Some(thread("t1")), &turns);
+        held.push(notice("a2"), true);
+        assert_eq!(
+            stepped(&mut follow, Some(SessionKey::Main), &turns),
+            [following(None), watching("hold"), noted("a2")]
+        );
+        held.finish(ServerMsg::TurnDone);
         assert_eq!(
             stepped(&mut follow, Some(SessionKey::Main), &turns),
             [json!({"type": "turn_done"})]
         );
+    }
+
+    fn main_sink_step(
+        follow: &mut Follow,
+        sink: &super::super::sink::SocketSink,
+        leader: SessionKey,
+    ) -> Vec<Value> {
+        let recording = |key: &SessionKey| (*key == SessionKey::Main).then(|| sink.recording())?;
+        let sources = Sources {
+            recording: &recording,
+            label: &|id| ThreadLabel::of(id),
+            status: &|_| Status::default(),
+        };
+        follow
+            .step(Some(leader), &sources)
+            .iter()
+            .map(without_facts)
+            .collect()
+    }
+
+    #[test]
+    fn back_on_main_a_follower_plays_turns_that_ended_while_away_in_order() {
+        let sink = super::super::sink::SocketSink::default();
+        let mut follow = Follow::default();
+        let mut step = |leader| main_sink_step(&mut follow, &sink, leader);
+        assert_eq!(step(SessionKey::Main), [following(None)]);
+        sink.start(1, "a");
+        sink.record(notice("a1"));
+        sink.recording().unwrap().finish(ServerMsg::TurnDone);
+        let done = json!({"type": "turn_done"});
+        assert_eq!(
+            step(SessionKey::Main),
+            [watching("a"), noted("a1"), done.clone()]
+        );
+        assert_eq!(step(thread("t1")), [following(Some("t1"))]);
+        for (id, sent) in [(2, "b"), (3, "c")] {
+            sink.start(id, sent);
+            sink.record(notice(&format!("{sent}1")));
+            sink.recording().unwrap().finish(ServerMsg::TurnDone);
+        }
+        let played: Vec<Value> = (0..4).flat_map(|_| step(SessionKey::Main)).collect();
+        assert_eq!(
+            played,
+            [
+                following(None),
+                watching("b"),
+                noted("b1"),
+                done.clone(),
+                watching("c"),
+                noted("c1"),
+                done
+            ]
+        );
+    }
+
+    #[test]
+    fn a_follower_new_to_a_session_still_skips_an_ended_turn() {
+        let ended = turn("old");
+        ended.push(notice("a"), true);
+        ended.finish(ServerMsg::TurnDone);
+        let turns = [(SessionKey::Main, ended)];
+        let mut follow = Follow::default();
+        stepped(&mut follow, Some(thread("t1")), &turns);
         assert_eq!(
             stepped(&mut follow, Some(SessionKey::Main), &turns),
-            [following(None), watching("on main")]
+            [following(None)]
         );
+        assert!(stepped(&mut follow, Some(SessionKey::Main), &turns).is_empty());
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Move {
+        Main,
+        Side,
+        Push,
+        Finish,
+        Start,
+    }
+
+    const MOVES: [Move; 5] = [
+        Move::Main,
+        Move::Side,
+        Move::Push,
+        Move::Finish,
+        Move::Start,
+    ];
+
+    fn orders(length: u32) -> impl Iterator<Item = Vec<Move>> {
+        (0..MOVES.len().pow(length)).map(move |mut code| {
+            (0..length)
+                .map(|_| {
+                    let pick = MOVES[code % MOVES.len()];
+                    code /= MOVES.len();
+                    pick
+                })
+                .collect()
+        })
+    }
+
+    fn noticed(frames: &[Value]) -> impl Iterator<Item = String> + '_ {
+        frames
+            .iter()
+            .filter(|frame| frame["type"] == "notice")
+            .filter_map(|frame| frame["text"].as_str().map(str::to_string))
+    }
+
+    fn replayed(moves: &[Move]) -> (Vec<String>, Vec<String>) {
+        let sink = super::super::sink::SocketSink::default();
+        sink.start(0, "t0");
+        sink.recording().unwrap().finish(ServerMsg::TurnDone);
+        let mut follow = Follow::default();
+        let mut leader = SessionKey::Main;
+        let mut frames = main_sink_step(&mut follow, &sink, leader.clone());
+        let (mut pushed, mut turns, mut running) = (Vec::new(), 0, false);
+        for step in moves {
+            match step {
+                Move::Main => leader = SessionKey::Main,
+                Move::Side => leader = thread("t1"),
+                Move::Push if running => {
+                    let text = format!("n{}", pushed.len());
+                    sink.record(notice(&text));
+                    pushed.push(text);
+                }
+                Move::Finish if running => {
+                    sink.recording().unwrap().finish(ServerMsg::TurnDone);
+                    running = false;
+                }
+                Move::Start if !running => {
+                    turns += 1;
+                    sink.start(turns, &format!("t{turns}"));
+                    running = true;
+                }
+                Move::Push | Move::Finish | Move::Start => {}
+            }
+            frames.extend(main_sink_step(&mut follow, &sink, leader.clone()));
+        }
+        for _ in 0..=moves.len() {
+            frames.extend(main_sink_step(&mut follow, &sink, SessionKey::Main));
+        }
+        (noticed(&frames).collect(), pushed)
+    }
+
+    #[test]
+    fn every_order_of_switches_and_frames_plays_each_frame_once() {
+        for length in 0..=7 {
+            for moves in orders(length) {
+                let (played, pushed) = replayed(&moves);
+                assert_eq!(played, pushed, "{moves:?}");
+            }
+        }
     }
 
     #[test]

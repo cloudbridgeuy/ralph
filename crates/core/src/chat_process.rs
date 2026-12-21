@@ -112,7 +112,7 @@ pub struct ProcessCell {
     pub cost: Option<SessionCost>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SessionKey {
     Main,
     Thread(ThreadId),
