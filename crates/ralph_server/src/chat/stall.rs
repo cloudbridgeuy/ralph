@@ -3,7 +3,7 @@ use crate::cursor_owner::{now_secs, write_file};
 use crate::warn::warn_if_err;
 use crate::watches::locked;
 use ralph_core::chat_status::RunningWorker;
-use ralph_core::worker::{activity_path, sent_path, ActivityMark, Report};
+use ralph_core::worker::{activity_path, sent_path, working_path, ActivityMark, Report};
 use ralph_core::worker::{NoticeSender, WorkerId};
 use ralph_core::worker_stall::{
     after_send, alert_text, auto_continue_log_path, auto_continued_path, gate_send, log_line,
@@ -19,6 +19,7 @@ fn read_mark(store: &Path, id: &str) -> Option<ActivityMark> {
     std::fs::read_to_string(activity_path(store, id))
         .ok()
         .and_then(|text| ActivityMark::parse(&text))
+        .map(|mark| mark.with_working(working_path(store, id).exists()))
 }
 
 fn read_record(store: &Path, id: &str) -> Option<AutoContinue> {
@@ -242,6 +243,18 @@ mod tests {
         assert_eq!(found.sent_at, Some(50));
         assert_eq!(found.record, Some(record));
         assert_eq!(stall_action(&found), StallAction::Alert);
+    }
+
+    #[test]
+    fn an_idle_worker_with_a_working_marker_is_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        write_file(&activity_path(dir.path(), "A"), "100 idle").unwrap();
+        write_file(&ralph_core::worker::working_path(dir.path(), "A"), "").unwrap();
+        let found = facts(&input(dir.path(), None));
+        assert_eq!(
+            found.activity.map(|mark| mark.state),
+            Some(ActivityState::Background)
+        );
     }
 
     #[test]

@@ -102,6 +102,7 @@ pub mod semver;
 pub mod serve;
 pub mod serve_access;
 pub mod serve_close;
+pub mod serve_drain;
 pub mod serve_event_log;
 pub mod serve_hold_seat;
 pub mod serve_remote;

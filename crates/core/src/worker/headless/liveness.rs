@@ -1,5 +1,7 @@
 use super::{HeadlessState, Liveness, Phase, Scope, ToolMark, WorkerEvent};
-use crate::worker::{ActivityMark, ChildState, ExitMark, Notice, NoticeSender, WorkerId};
+use crate::worker::{
+    ActivityMark, ActivityState, ChildState, ExitMark, Notice, NoticeSender, WorkerId,
+};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -197,6 +199,25 @@ fn quiet_alert(tool: Option<&ToolMark>, now: u64, quiet_for: u64) -> Alert {
     }
 }
 
+pub fn working_alert(alert: Alert, mark: Option<ActivityMark>, now: u64) -> Alert {
+    match (&alert.kind, mark) {
+        (
+            AlertKind::Quiet | AlertKind::ToolRunning,
+            Some(ActivityMark {
+                at,
+                state: ActivityState::Background,
+            }),
+        ) => Alert {
+            kind: AlertKind::Quiet,
+            text: format!(
+                "said it is working; no activity for {} s",
+                now.saturating_sub(at)
+            ),
+        },
+        _ => alert,
+    }
+}
+
 pub fn restore_notice(state: HeadlessState, notice: Notice) -> HeadlessState {
     match (&state.liveness, notice) {
         (Liveness::Dead { .. }, Notice::Posted) => HeadlessState {
@@ -233,11 +254,10 @@ pub fn rearm(state: HeadlessState, mark: Option<&Scope>) -> HeadlessState {
 }
 
 pub fn marker_state(
-    activity: Option<&str>,
+    mark: Option<ActivityMark>,
     exit: Option<&ExitMark>,
     blocked: bool,
 ) -> (Phase, Vec<WorkerEvent>) {
-    let mark = activity.and_then(ActivityMark::parse);
     let phase = match mark {
         _ if blocked => Phase::Blocked,
         Some(mark) if mark.busy() => Phase::Running,
@@ -258,7 +278,7 @@ pub fn marker_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::{reduce, BlockedContent};
+    use crate::worker::{reduce, ActivityState, BlockedContent};
 
     fn state(phase: Phase, last_activity: u64) -> HeadlessState {
         HeadlessState {
@@ -457,7 +477,7 @@ mod tests {
         let text = "scope server pid 7\ngone";
         let tick = |previous: HeadlessState, gone: Option<&str>| {
             let mark = gone.map(ExitMark::parse);
-            let (phase, events) = marker_state(Some("7 idle"), mark.as_ref(), false);
+            let (phase, events) = marker_state(ActivityMark::parse("7 idle"), mark.as_ref(), false);
             let mut current = HeadlessState {
                 phase,
                 ..rearm(previous, mark.as_ref().map(|mark| &mark.scope))
@@ -552,11 +572,11 @@ mod tests {
     fn markers_map_to_phase_and_events() {
         assert_eq!(marker_state(None, None, false), (Phase::Starting, vec![]));
         assert_eq!(
-            marker_state(Some("7 running"), None, true).0,
+            marker_state(ActivityMark::parse("7 running"), None, true).0,
             Phase::Blocked
         );
         let boom = ExitMark::parse("boom\n");
-        let (phase, events) = marker_state(Some("7 idle"), Some(&boom), false);
+        let (phase, events) = marker_state(ActivityMark::parse("7 idle"), Some(&boom), false);
         let ended = ExitMark::parse("scope server pid 7\ngone");
         let server = marker_state(None, Some(&ended), false).1;
         assert_eq!(
@@ -601,6 +621,75 @@ mod tests {
         assert_eq!(liveness(&after, 2000, 300).1, None);
     }
 
+    #[derive(Debug, Clone, Copy)]
+    enum Happens {
+        TurnStarts,
+        TurnEnds,
+        SaysWorking,
+        Reports,
+        Silence,
+    }
+
+    fn orders(length: usize) -> Vec<Vec<Happens>> {
+        use Happens::{Reports, SaysWorking, Silence, TurnEnds, TurnStarts};
+        (0..length).fold(vec![Vec::new()], |shorter, _| {
+            shorter
+                .iter()
+                .flat_map(|order| {
+                    [TurnStarts, TurnEnds, SaysWorking, Reports, Silence]
+                        .map(|event| [order.as_slice(), &[event]].concat())
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_silent_working_worker_alerts_once_in_every_event_order() {
+        for order in orders(5) {
+            let (mut now, mut at, mut running, mut working) = (1, 1, false, false);
+            let mut current = HeadlessState::default();
+            let mut silences = BTreeMap::new();
+            let mut alerts = Vec::new();
+            for event in &order {
+                match event {
+                    Happens::TurnStarts | Happens::TurnEnds => {
+                        now += 1;
+                        at = now;
+                        running = matches!(event, Happens::TurnStarts);
+                    }
+                    Happens::SaysWorking => working = true,
+                    Happens::Reports => working = false,
+                    Happens::Silence => now += 300,
+                }
+                let state = if running {
+                    ActivityState::Running
+                } else {
+                    ActivityState::Idle
+                };
+                let mark = ActivityMark { at, state }.with_working(working);
+                let (phase, events) = marker_state(Some(mark), None, false);
+                current = HeadlessState { phase, ..current };
+                for event in events {
+                    current = feed(&current, event);
+                }
+                let (next, alert) = liveness(&current, now, 300);
+                current = next;
+                alerts.extend(alert.map(|alert| working_alert(alert, Some(mark), now).text));
+                if (running || working) && now - at >= 300 {
+                    silences.entry(at).or_insert_with(|| {
+                        if running {
+                            format!("quiet {} s; may be stuck on a prompt", now - at)
+                        } else {
+                            format!("said it is working; no activity for {} s", now - at)
+                        }
+                    });
+                }
+            }
+            let expected: Vec<String> = silences.into_values().collect();
+            assert_eq!(alerts, expected, "{order:?}");
+        }
+    }
+
     #[test]
     fn blocked_turn_is_never_quiet() {
         let running = feed(&HeadlessState::default(), WorkerEvent::TurnStarted);
@@ -617,7 +706,7 @@ mod tests {
         assert_eq!(blocked.phase, Phase::Blocked);
         let (after, alert) = liveness(&blocked, 10_000, 300);
         assert_eq!((after.liveness, alert), (Liveness::Live, None));
-        let (phase, events) = marker_state(Some("10 running"), None, true);
+        let (phase, events) = marker_state(ActivityMark::parse("10 running"), None, true);
         assert_eq!(phase, Phase::Blocked);
         let from_marker = events
             .iter()

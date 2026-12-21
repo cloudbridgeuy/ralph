@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 pub const NUDGE_TEXT: &str =
-    "You stopped without calling report. Call the report tool now: done, blocked or question.";
+    "You stopped without calling report. Call the report tool now: done, blocked, question, or working, if report offers it and your own subagents, checks or builds still run.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerObservation {

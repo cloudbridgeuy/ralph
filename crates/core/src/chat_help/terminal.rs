@@ -14,6 +14,7 @@ The chat reports its state to the terminal with OSC 7501 (Program Status Protoco
 
 - A worker report that arrives during a turn or a cell does not change `working`. A very short cell may never show `working`.
 - Reports go only to Rex: `[chat] terminal_status` is on, stdout is a terminal and `REX_BLOCK` is set. `NO_COLOR` does not affect them.
+- In a split `--connect` chat only the prompt pane reports, for the turn and for the reports of its thread. The output pane never reports, so an output pane alone shows no state.
 - A tmux server that you start from Rex keeps `REX_BLOCK`. A client that you attach to it later from another terminal still gets the reports, and loses the ralph alert at the prompt.
 - Inside tmux, set `allow-passthrough on`.
 - On exit the chat clears the state. A hard kill (SIGKILL) cannot clear it.

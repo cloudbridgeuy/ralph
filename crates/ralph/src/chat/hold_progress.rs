@@ -9,8 +9,8 @@ use ralph_core::chat_status::{parsed_workers, RunningWorker};
 use ralph_core::stream::ModelName;
 use ralph_core::worker::{
     activity_path, branch_name, decode_spawn_record, decode_status, parse_display_model,
-    spawn_record_path, status_path, worktree_for_branch, ActivityMark, HandoffFiles, HarnessId,
-    OpencodeRecord, SessionRecord,
+    spawn_record_path, status_path, working_path, worktree_for_branch, ActivityMark, HandoffFiles,
+    HarnessId, OpencodeRecord, SessionRecord,
 };
 use ralph_server::config::AppConfig;
 use ralph_server::snapshot::{base_with, ORIGIN_HEAD_ARGS};
@@ -211,6 +211,7 @@ fn progress_of(
         activity: std::fs::read_to_string(activity_path(store_dir, worker.id.as_str()))
             .ok()
             .and_then(|text| ActivityMark::parse(&text))
+            .map(|mark| mark.with_working(working_path(store_dir, worker.id.as_str()).exists()))
             .map(|mark| mark.state),
         rebase: checkout.and_then(|(tree, _)| rebase_of(tree)),
         commits: checkout.and_then(|(tree, base)| commits_since(tree, base)),
@@ -309,6 +310,24 @@ mod tests {
         panel.clear(size(5), &mut output);
         assert!(!panel.has_facts());
         assert!(panel.shown.is_empty());
+    }
+
+    #[test]
+    fn a_held_idle_worker_with_a_working_marker_is_background() {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in [
+            (activity_path(dir.path(), "A"), "7 idle"),
+            (ralph_core::worker::working_path(dir.path(), "A"), ""),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let id = ralph_core::worker::WorkerId::parse("A").unwrap();
+        let worker = RunningWorker::headless(id, HarnessId::Claude);
+        assert_eq!(
+            progress_of(dir.path(), &worker, None).activity,
+            Some(ralph_core::worker::ActivityState::Background)
+        );
     }
 
     #[test]

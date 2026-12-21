@@ -3,9 +3,9 @@ use crate::subprocess::probe_agent;
 use ralph_core::chat_memory::parse_log;
 use ralph_core::worker::{
     activity_path, agent_pid_path, blocked_path, decode_spawn_record, gone_path,
-    observed_agent_record, spawn_record_path, unreported_path, waiting_path, ActivityMark,
-    ActivityState, AgentPidRecord, AgentProcess, ChildState, ExitMark, HarnessId, Ownership,
-    WorkerId, AGY_OWNER_DIR, CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR,
+    observed_agent_record, spawn_record_path, unreported_path, waiting_path, working_path,
+    ActivityMark, ActivityState, AgentPidRecord, AgentProcess, ChildState, ExitMark, HarnessId,
+    Ownership, WorkerId, AGY_OWNER_DIR, CLAUDE_OWNER_DIR, CODEX_OWNER_DIR, CURSOR_OWNER_DIR,
     OPENCODE_OWNER_DIR,
 };
 use ralph_core::workers_view::{group_reports, ReportLine, WorkerFacts, WorkerThread};
@@ -63,7 +63,9 @@ impl ScopeReader<'_> {
     }
 
     fn activity_of(&self, id: &str) -> Option<ActivityState> {
-        ActivityMark::parse(&self.read(&activity_path(self.store, id))?).map(|mark| mark.state)
+        let working = self.is_file(&working_path(self.store, id));
+        ActivityMark::parse(&self.read(&activity_path(self.store, id))?)
+            .map(|mark| mark.with_working(working).state)
     }
 
     fn is_exited(&self, harness: HarnessId, dir: &str, id: &str) -> bool {
@@ -309,6 +311,17 @@ mod tests {
         let plain = find(&facts, "plain");
         assert!(plain.blocked.is_none() && !plain.waiting && !plain.unreported && !plain.gone);
         assert!(plain.activity.is_none());
+    }
+
+    #[test]
+    fn an_idle_worker_with_a_working_marker_is_background() {
+        let store = tempfile::tempdir().unwrap();
+        let root = store.path();
+        owner(root, CLAUDE_OWNER_DIR, "w");
+        touch(&activity_path(root, "w"), "7 idle");
+        touch(&ralph_core::worker::working_path(root, "w"), "");
+        let facts = worker_facts(root).unwrap();
+        assert_eq!(find(&facts, "w").activity, Some(ActivityState::Background));
     }
 
     #[test]

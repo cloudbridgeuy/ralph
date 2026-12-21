@@ -782,7 +782,8 @@ impl OpencodeHost {
                 link = None;
             }
             let has_sessions = !self.sessions().is_empty();
-            match supervisor_step(has_sessions, self.server().is_some()) {
+            let has_server = self.server().is_some();
+            match supervisor_step(has_sessions, has_server) {
                 SupervisorStep::Idle => {
                     link = None;
                     thread::sleep(HOST_POLL);

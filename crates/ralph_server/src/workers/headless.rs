@@ -15,7 +15,7 @@ use ralph_core::worker::{
 };
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 
 /// A chat's host, not an individual worker. One host may own many workers.
 pub trait HeadlessHost: Send + Sync {
@@ -256,35 +256,49 @@ pub(crate) fn drain_queued(
 
 pub struct HeadlessShutdown {
     hosts: Vec<Arc<dyn HeadlessHost>>,
+    stopped: Once,
     _session: SessionOwner,
 }
 
 impl HeadlessShutdown {
     pub fn new(store_dir: PathBuf) -> Self {
+        let hosts: Vec<Arc<dyn HeadlessHost>> = vec![
+            CursorHost::new(store_dir.clone()),
+            CursorHost::agy(store_dir.clone()),
+            OpencodeHost::new(store_dir.clone()),
+            CodexHost::new(store_dir.clone()),
+            ClaudeHost::new(store_dir.clone()),
+        ];
+        Self::with_hosts(store_dir, hosts)
+    }
+
+    pub fn with_hosts(store_dir: PathBuf, hosts: Vec<Arc<dyn HeadlessHost>>) -> Self {
         let session = SessionOwner::open(&store_dir);
         Self {
+            hosts,
+            stopped: Once::new(),
             _session: session,
-            hosts: vec![
-                CursorHost::new(store_dir.clone()),
-                CursorHost::agy(store_dir.clone()),
-                OpencodeHost::new(store_dir.clone()),
-                CodexHost::new(store_dir.clone()),
-                ClaudeHost::new(store_dir),
-            ],
         }
     }
 
     pub fn hosts(&self) -> &[Arc<dyn HeadlessHost>] {
         &self.hosts
     }
+
+    pub fn shutdown(&self) {
+        self.stopped.call_once(|| {
+            std::thread::scope(|scope| {
+                for host in &self.hosts {
+                    scope.spawn(|| host.shutdown());
+                }
+            });
+        });
+    }
 }
 
 impl Drop for HeadlessShutdown {
     fn drop(&mut self) {
-        // Match the previous guards' reverse construction/drop order.
-        for host in self.hosts.iter().rev() {
-            host.shutdown();
-        }
+        self.shutdown();
     }
 }
 
@@ -344,10 +358,7 @@ mod tests {
         let cursor = Arc::new(FakeHost::default());
         let opencode = Arc::new(FakeHost::default());
         let unopened = tempfile::tempdir().unwrap().path().join("gone");
-        let guard = HeadlessShutdown {
-            hosts: vec![cursor.clone(), opencode.clone()],
-            _session: SessionOwner::open(&unopened),
-        };
+        let guard = HeadlessShutdown::with_hosts(unopened, vec![cursor.clone(), opencode.clone()]);
         for host in guard.hosts() {
             host.resume();
             assert!(host.poll());
@@ -363,6 +374,122 @@ mod tests {
             assert_eq!(host.shutdowns.load(Ordering::SeqCst), 1);
             assert!(!host.poll());
         }
+    }
+
+    struct GatedHost {
+        entered: std::sync::mpsc::SyncSender<()>,
+        release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        shutdowns: AtomicUsize,
+    }
+
+    impl HeadlessHost for GatedHost {
+        fn resume(&self) {}
+        fn poll(&self) -> bool {
+            self.shutdowns.load(Ordering::SeqCst) == 0
+        }
+        fn shutdown(&self) {
+            self.shutdowns.fetch_add(1, Ordering::SeqCst);
+            let _ = self.entered.send(());
+            if let Some(rx) = self.release.lock().unwrap().take() {
+                let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_shutdown_runs_hosts_once_and_drop_is_a_noop() {
+        let first = Arc::new(FakeHost::default());
+        let second = Arc::new(FakeHost::default());
+        let unopened = tempfile::tempdir().unwrap().path().join("gone");
+        let guard = HeadlessShutdown::with_hosts(unopened, vec![first.clone(), second.clone()]);
+        guard.shutdown();
+        for host in [&first, &second] {
+            assert_eq!(host.shutdowns.load(Ordering::SeqCst), 1);
+        }
+        guard.shutdown();
+        drop(guard);
+        for host in [first, second] {
+            assert_eq!(host.shutdowns.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    fn concurrent_shutdown_callers_wait_for_hosts_to_finish() {
+        let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+        let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+        let host = Arc::new(GatedHost {
+            entered: entered_tx,
+            release: Mutex::new(Some(release_rx)),
+            shutdowns: AtomicUsize::new(0),
+        });
+        let unopened = tempfile::tempdir().unwrap().path().join("gone");
+        let guard = Arc::new(HeadlessShutdown::with_hosts(unopened, vec![host.clone()]));
+        let (done_b_tx, done_b_rx) = std::sync::mpsc::sync_channel(1);
+        let g1 = Arc::clone(&guard);
+        let t1 = std::thread::spawn(move || g1.shutdown());
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        let g2 = Arc::clone(&guard);
+        let t2 = std::thread::spawn(move || {
+            g2.shutdown();
+            let _ = done_b_tx.send(());
+        });
+        // Caller B must remain blocked until host shutdown completes.
+        assert!(done_b_rx
+            .recv_timeout(std::time::Duration::from_millis(50))
+            .is_err());
+        release_tx.send(()).unwrap();
+        t1.join().unwrap();
+        t2.join().unwrap();
+        done_b_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(host.shutdowns.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn parallel_shutdown_runs_hosts_simultaneously() {
+        let (a_in_tx, a_in_rx) = std::sync::mpsc::sync_channel(1);
+        let (b_in_tx, b_in_rx) = std::sync::mpsc::sync_channel(1);
+        let a_saw_b = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let b_saw_a = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        struct RendezvousHost {
+            signal: std::sync::mpsc::SyncSender<()>,
+            wait: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+            matched: Arc<std::sync::atomic::AtomicBool>,
+        }
+        impl HeadlessHost for RendezvousHost {
+            fn resume(&self) {}
+            fn poll(&self) -> bool {
+                false
+            }
+            fn shutdown(&self) {
+                let _ = self.signal.send(());
+                if let Some(rx) = self.wait.lock().unwrap().take() {
+                    if rx.recv_timeout(std::time::Duration::from_secs(2)).is_ok() {
+                        self.matched.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+        }
+
+        let host_a = Arc::new(RendezvousHost {
+            signal: a_in_tx,
+            wait: Mutex::new(Some(b_in_rx)),
+            matched: Arc::clone(&a_saw_b),
+        });
+        let host_b = Arc::new(RendezvousHost {
+            signal: b_in_tx,
+            wait: Mutex::new(Some(a_in_rx)),
+            matched: Arc::clone(&b_saw_a),
+        });
+        let unopened = tempfile::tempdir().unwrap().path().join("gone");
+        let guard = HeadlessShutdown::with_hosts(unopened, vec![host_a, host_b]);
+        guard.shutdown();
+        assert!(a_saw_b.load(Ordering::SeqCst));
+        assert!(b_saw_a.load(Ordering::SeqCst));
     }
 
     #[test]

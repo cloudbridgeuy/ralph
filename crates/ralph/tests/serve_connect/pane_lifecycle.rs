@@ -289,3 +289,90 @@ fn an_output_pane_still_follows_when_its_prompt_pane_rejoins_after_the_liveness_
     fixture.shows(&output, REPLY);
     assert!(running(&mut child.borrow_mut()));
 }
+
+#[cfg(target_os = "macos")]
+impl Fixture {
+    fn start_with_stub_sound() -> Self {
+        let fixture = Self::start();
+        for name in ["afplay", "osascript"] {
+            let log = fixture.root().join("alerts.log");
+            let body = format!("printf '{name}\\n' >> '{}'", log.display());
+            fixture.script(name, &body);
+        }
+        fixture
+    }
+
+    fn posts_question(&self, text: &str) {
+        let report: Report = serde_json::from_value(json!({
+            "worker": "w1", "at": "2026-01-01T00:00:00Z", "status": "question", "text": text
+        }))
+        .expect("report");
+        Inbox::new(self.store().join(INBOX_DIR))
+            .post(&report, 1)
+            .expect("post report");
+    }
+
+    fn sounds(&self) -> usize {
+        self.read("alerts.log").matches("afplay").count()
+    }
+
+    fn sounds_reach(&self, times: usize) {
+        self.wait_for(&format!("{times} sounds"), |f| {
+            (f.sounds() >= times).then_some(())
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_question_report_alerts_while_the_pane_asks() {
+    let fixture = Fixture::start_with_stub_sound();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "open-zq"]);
+    let (_output, output) = fixture.output_pane("open-zq");
+    fixture.press(&prompt, "ASKTURN\r");
+    fixture.shows(&prompt, "answer pending: y/n/a");
+    fixture.posts_question("while-open-zq");
+    fixture.shows(&output, "while-open-zq");
+    let end = Instant::now() + DEADLINE;
+    while fixture.sounds() == 0 && Instant::now() < end {
+        sleep(POLL);
+    }
+    assert_eq!(fixture.sounds(), 1);
+    prompt.keys().write_all(b"n").expect("answer");
+    fixture.shows(&output, "answered: n");
+    fixture.turn_ends();
+    fixture.pane_sends(&prompt, "after-ask-zq");
+    assert_eq!(fixture.sounds(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_split_question_rings_once() {
+    let fixture = Fixture::start_with_stub_sound();
+    let (_prompt, _pty) = fixture.prompt_pane(&["--pair", "once-zq"]);
+    let (_output, output) = fixture.output_pane("once-zq");
+    fixture.posts_question("first-zq");
+    fixture.shows(&output, "first-zq");
+    fixture.sounds_reach(1);
+    fixture.posts_question("second-zq");
+    fixture.shows(&output, "second-zq");
+    fixture.sounds_reach(2);
+    assert_eq!(fixture.sounds(), 2);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_report_missed_by_a_cut_prompt_pane_rings_once_after_reconnect() {
+    let mut fixture = Fixture::start_with_stub_sound();
+    let ((_prompt, prompt), relay) =
+        fixture.by_relay("ring.sock", |f| f.prompt_pane(&["--pair", "ring-zq"]));
+    let (_output, output) = fixture.output_pane("ring-zq");
+    relay.cut();
+    fixture.posts_question("missed-zq");
+    fixture.shows(&output, "missed-zq");
+    fixture.shows(&prompt, "reconnected");
+    fixture.sounds_reach(1);
+    fixture.pane_sends(&prompt, "after-ring-zq");
+    fixture.shows(&output, "you: after-ring-zq");
+    assert_eq!(fixture.sounds(), 1);
+}
