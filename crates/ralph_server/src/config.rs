@@ -441,8 +441,6 @@ pub struct ChatSection {
     #[serde(default = "default_true")]
     pub auto_hold: bool,
     #[serde(default = "default_true")]
-    pub auto_continue: bool,
-    #[serde(default = "default_true")]
     pub hold_progress: bool,
     #[serde(default = "default_true")]
     pub resume_summary: bool,
@@ -532,7 +530,6 @@ impl Default for ChatSection {
             program_resume: true,
             name: None,
             auto_hold: true,
-            auto_continue: true,
             hold_progress: true,
             resume_summary: true,
             send_it_max_turns: default_send_it_max_turns(),

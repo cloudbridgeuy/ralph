@@ -1,16 +1,16 @@
 use super::{Monitor, RefreshScope};
 use crate::chat::check::CheckState;
 use crate::chat::schedule_worker::tests::monitor;
-use crate::cursor_owner::write_owner_record;
+use crate::cursor_owner::{now_secs, write_owner_record};
 use crate::subprocess::probe_agent;
 use crate::workers::headless::Heartbeat;
 use crate::workers::observe_exit;
 use ralph_core::chat_status::WorkerActivity;
 use ralph_core::chat_status::{parsed_workers, Listed, RunningWorker};
 use ralph_core::worker::{
-    activity_path, agent_pid_path, blocked_path, gone_path, ready_path, tool_path, working_path,
-    ChildState, ExitMark, HandoffFiles, HarnessId, Notice, ReportKind, Scope, WorkerId,
-    CODEX_OWNER_DIR, INBOX_DIR, UNMARKED_EXIT_GRACE,
+    activity_path, agent_pid_path, blocked_path, gone_path, ready_path, sent_path, tool_path,
+    working_path, ChildState, ExitMark, HandoffFiles, HarnessId, Notice, Report, ReportKind, Scope,
+    WorkerId, CODEX_OWNER_DIR, INBOX_DIR, UNMARKED_EXIT_GRACE,
 };
 use ralph_core::workers_view::RowState;
 use std::collections::BTreeSet;
@@ -43,6 +43,50 @@ fn tick(monitor: &Monitor, child: ChildState, now: Instant) {
 fn posted(monitor: &Monitor) -> Vec<String> {
     let reports = monitor.inbox.peek().unwrap();
     reports.into_iter().map(|report| report.text).collect()
+}
+
+#[test]
+fn failed_worker_check_does_not_queue_a_continue() {
+    for report_before_check in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path();
+        let files = HandoffFiles::codex(store, "A");
+        write_owner_record(&files.owner, std::process::id(), "codex").unwrap();
+        fs::create_dir_all(&files.prompt).unwrap();
+        let monitor = checking_monitor(store);
+        let sent = sent_path(store, "A");
+        write(&sent, "");
+        fs::File::options()
+            .write(true)
+            .open(sent)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1))
+            .unwrap();
+        write(
+            &activity_path(store, "A"),
+            &format!("{} failed", now_secs()),
+        );
+        let report = Report::ralph_blocked(
+            &worker(ChildState::Alive).id,
+            chrono::Utc::now(),
+            "API error".to_string(),
+        );
+        if report_before_check {
+            monitor.inbox.post(&report, 0).unwrap();
+        }
+        monitor.check();
+        assert_eq!(fs::read_dir(&files.prompt).unwrap().count(), 0);
+        assert!(!store.join("auto-continued/A").exists());
+
+        if !report_before_check {
+            monitor.inbox.post(&report, 0).unwrap();
+        }
+        monitor.refresh(RefreshScope::Fast);
+        monitor.check();
+        assert_eq!(monitor.status().unread, 1);
+        assert_eq!(posted(&monitor), ["API error"]);
+        assert_eq!(fs::read_dir(&files.prompt).unwrap().count(), 0);
+    }
 }
 
 #[test]
