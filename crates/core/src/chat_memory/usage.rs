@@ -1,9 +1,11 @@
 use crate::chat_backend::Caps;
-use crate::chat_process::{turn_cost, ResetReason, OWN_COST_LEDGER};
+use crate::chat_process::{turn_cost, ResetReason, UsageLine, OWN_COST_LEDGER};
 use crate::chat_send_it::SendItRunId;
 use crate::stream::{IterationCosts, IterationMetadata, ModelName, ModelTotals};
 use crate::wire::usage::{FIVE_MIN, ONE_HOUR};
+use crate::wire::view::Pricing;
 use crate::worker::{ModelUsage, Support};
+use crate::worker_costs::list_price_usd;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -106,6 +108,7 @@ pub fn view_stats(lines: &[String]) -> ViewStats {
 #[serde(rename_all = "lowercase")]
 pub enum CostSource {
     Harness,
+    ListPrice,
 }
 
 pub(crate) const MAIN_HARNESS: &str = "claude";
@@ -220,6 +223,10 @@ impl LedgerRow {
         }
     }
 
+    pub fn cost_usd(&self) -> Option<f64> {
+        self.cost_usd
+    }
+
     pub fn with_view(self, view: ViewStats) -> LedgerRow {
         LedgerRow {
             view: Some(view),
@@ -231,6 +238,18 @@ impl LedgerRow {
         LedgerRow {
             cost_usd: self.cost_usd.and_then(|total| turn_cost(total, before)),
             ledger_v: Some(OWN_COST_LEDGER),
+            ..self
+        }
+    }
+
+    pub fn with_list_price(self, pricing: &Pricing) -> LedgerRow {
+        let priced = serde_json::to_value(&self)
+            .and_then(serde_json::from_value::<UsageLine>)
+            .ok()
+            .and_then(|line| list_price_usd(&line, pricing));
+        LedgerRow {
+            cost_usd: priced,
+            cost_source: priced.map(|_| CostSource::ListPrice),
             ..self
         }
     }

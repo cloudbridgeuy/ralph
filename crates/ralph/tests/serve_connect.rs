@@ -45,9 +45,10 @@ while IFS= read -r line; do
       case "$line" in *ASKTURN*) printf '%s\n' '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true}}}'; continue;; esac
       case "$line" in *SUBAGENT*) printf '%s\n' '{"type":"assistant","message":{"id":"sa1","content":[{"type":"tool_use","id":"ag1","name":"Agent","input":{"subagent_type":"evidence-collector","model":"haiku","description":"Check logs"}}]}}' '{"type":"assistant","parent_tool_use_id":"ag1","message":{"id":"sa2","content":[{"type":"text","text":"NESTED-SECRET-ZK9Q"},{"type":"tool_use","id":"rd1","name":"Read","input":{"file_path":"a.rs"}}]}}' '{"type":"user","parent_tool_use_id":"ag1","message":{"content":[{"type":"tool_result","tool_use_id":"rd1","content":"ok"}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"ag1","content":"Checked 1 file"}]}}';; esac
       next=; case "$line" in *SUGGEST*) next='\nNext: /hold schedule:w1';; *NEXTSTEP*) next='\nNext step: push origin main';; *PICTURE*) next='\n\n![shot]('"$D"'/pic.png)\n\n![gone]('"$D"'/gone.png)';; esac
-      cost=0; case "$line" in *COSTLY*) cost='0.25,"usage":{"input_tokens":1,"output_tokens":1}';; esac
+      cost=0; usage=; case "$line" in *"[send-it "*) usage=',"usage":{"input_tokens":1,"output_tokens":1}';; *COSTLY*) cost=0.25; usage=',"usage":{"input_tokens":62500,"output_tokens":0}';; esac
+      case "$usage" in ?*) printf '%s\n' '{"type":"system","subtype":"init","session_id":"stub-session","model":"claude-opus-5-5"}';; esac
       printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"STUBREPLY-ZK9Q'"$next"'"}]}}'
-      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":'"$cost"'}';;
+      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":'"$cost$usage"'}';;
   esac
 done
 "#;

@@ -662,7 +662,7 @@ impl TerminalLoop<'_> {
                 asked,
                 typed: queue.held || !queue.typed.is_empty(),
                 queued: &queued,
-                cost_usd: session.take_cost().unwrap_or_default(),
+                cost_usd: session.take_cost(),
                 step_result: None,
                 drained: &drained,
                 unread: &unread,

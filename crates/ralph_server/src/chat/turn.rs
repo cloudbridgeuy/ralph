@@ -30,7 +30,7 @@ use ralph_core::chat_memory::{
     trigger_entries, turn_row, usage_record, view_line_ids, view_stats, CallSite, Role, Trigger,
     TurnTiming, ViewSplit,
 };
-use ralph_core::chat_process::{turn_cost, ResetReason};
+use ralph_core::chat_process::ResetReason;
 use ralph_core::chat_send_it::SendItRunId;
 use ralph_core::chat_skills::{expand_slash_command, ChatSkill};
 use ralph_core::chat_stage::{next_mark, stage_due, stage_text, StageMark};
@@ -40,7 +40,11 @@ use ralph_core::chat_thread::Scope;
 use ralph_core::stream::blocks::{extract_response_text, OutputBlock};
 use ralph_core::stream::IterationMetadata;
 use ralph_core::turn_event::{TurnEvent, TurnSink, Wait};
+use ralph_core::wire::price::PriceOverride;
+use ralph_core::wire::provider::{provider, ProviderId};
+use ralph_core::wire::view::Pricing;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self};
 use std::num::NonZeroI32;
@@ -279,6 +283,7 @@ pub struct Turn {
     pub last_turn_end: Stamp,
     pub identity: Arc<Mutex<IterationMetadata>>,
     pub last_cost_usd: Mutex<Option<f64>>,
+    pub prices: BTreeMap<String, PriceOverride>,
     pub timing: Mutex<TurnTiming>,
     pub seen_len: Mutex<Option<usize>>,
     pub status: Box<dyn Fn() -> Status + Send + Sync>,
@@ -542,10 +547,6 @@ impl Turn {
                 .concat(),
             );
         }
-        *locked(&self.last_cost_usd) = recorded(&result).and_then(|turn| {
-            let total = turn.stream_result.costs.cost_usd?;
-            Some(turn_cost(total, turn.cost_before).map_or(0.0, |cost| cost.max(0.0)))
-        });
         match end {
             TurnEnd::Exit => return Ok(TurnOutcome::Exit),
             TurnEnd::Cancelled => {
@@ -670,8 +671,13 @@ impl Turn {
                 .concat(),
             ));
         }
+        let provider = provider(ProviderId::Anthropic);
         let record = record
             .with_turn_cost(turn.logged_before)
+            .with_list_price(&Pricing {
+                provider: provider.as_ref(),
+                overrides: &self.prices,
+            })
             .with_process_turn(process_turns)
             .with_request_at(turn.request_at.map(|at| at.to_rfc3339()))
             .with_reset(launch.as_ref().and_then(|spawned| spawned.reset))
@@ -682,6 +688,7 @@ impl Turn {
             ledger::record(&usage_path(), &record),
             "Failed to record chat usage",
         );
+        *locked(&self.last_cost_usd) = record.cost_usd();
         let subagents = subagent_records(&at, &turn.stream_result.costs, &identity, &caps)
             .into_iter()
             .map(|row| {
