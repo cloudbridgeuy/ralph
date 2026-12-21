@@ -68,6 +68,8 @@ mod print_hooks;
 mod queued;
 pub(crate) mod recovery;
 mod resume;
+#[cfg(all(test, unix))]
+pub(crate) mod stub_socket;
 #[cfg(test)]
 mod tool_stub_tests;
 pub(crate) mod transport;
