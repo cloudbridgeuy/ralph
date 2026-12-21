@@ -9,6 +9,7 @@ use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_pair::QuestionKind;
 use ralph_core::serve_hold_seat::HoldReport;
 use reedline::Reedline;
+use std::collections::VecDeque;
 use std::error::Error;
 use std::time::{Duration, Instant};
 
@@ -98,13 +99,13 @@ impl RemoteSession {
         asked: (&ClientMsg, &CancelToken),
         sent: &mut bool,
     ) -> Result<(), Box<dyn Error>> {
-        let keepalive = AskKeepalive::start(Arc::clone(&self.stream));
+        let keepalive = AskKeepalive::start(Arc::clone(&self.stream), self.alert.clone());
         let answer = self.asking(asked, sent, || {
             self.ask_with(&mut Keyboard { editor: &[] }, QuestionKind::YesNo, prompt)
         });
         for msg in keepalive.finish() {
             if let Some(push) = read_push(&msg) {
-                show(&self.alert, push);
+                print_push(&self.alert, push);
             }
         }
         match answer.and_then(|line| question_reply(line, signal::is_terminated())) {
@@ -128,11 +129,17 @@ impl RemoteSession {
         let mut holding = resumes || matches!(request, ClientMsg::Hold { .. });
         let mut last_ping = Instant::now();
         let mut sent = false;
+        let mut kept = VecDeque::new();
         loop {
-            let Some(msg) = self.read_frame_with_tick(
-                Some((cancel, &mut sent)),
-                signal::is_terminated,
-                || {
+            let replayed = kept.pop_front();
+            if let Some(msg @ ServerMsg::Push { .. }) = &replayed {
+                if let Some(push) = read_push(msg) {
+                    print_push(&self.alert, push);
+                }
+                continue;
+            }
+            let read = || {
+                self.read_frame_with_tick(Some((cancel, &mut sent)), signal::is_terminated, || {
                     if holding {
                         let mut wire = lock(&self.stream);
                         if wire.liveness.ping_due(last_ping.elapsed()) {
@@ -145,9 +152,9 @@ impl RemoteSession {
                     } else {
                         progress.paint();
                     }
-                },
-            )?
-            else {
+                })
+            };
+            let Some(msg) = replayed.map_or_else(read, |msg| Ok(Some(msg)))? else {
                 if holding {
                     self.end_hold(HOLD_END_WAIT);
                 }
@@ -189,8 +196,11 @@ impl RemoteSession {
                 }
                 Step::ChatAsk(content) => {
                     progress.finish();
+                    let keepalive =
+                        AskKeepalive::start(Arc::clone(&self.stream), self.alert.clone());
                     let ask = || self.answer_chat_ask(&content);
                     self.asking((request, cancel), &mut sent, ask);
+                    kept.extend(keepalive.finish());
                 }
                 Step::Question(prompt) => {
                     progress.finish();
@@ -202,7 +212,8 @@ impl RemoteSession {
                         .extension()
                         .and_then(|ext| ext.to_str())
                         .map_or_else(|| ".toml".to_string(), |ext| format!(".{ext}"));
-                    let keepalive = AskKeepalive::start(Arc::clone(&self.stream));
+                    let keepalive =
+                        AskKeepalive::start(Arc::clone(&self.stream), self.alert.clone());
                     let ask = || match edit_temp_file(&self.editor, &suffix, &content) {
                         Ok(edited) if edited == content => EditOutcome::Unchanged,
                         Ok(edited) => EditOutcome::Saved { content: edited },
@@ -213,7 +224,7 @@ impl RemoteSession {
                     let edited = self.asking((request, cancel), &mut sent, ask);
                     for msg in keepalive.finish() {
                         if let Some(push) = read_push(&msg) {
-                            show(&self.alert, push);
+                            print_push(&self.alert, push);
                         }
                     }
                     if let Some(edited) = edited.filter(|_| !signal::is_terminated()) {

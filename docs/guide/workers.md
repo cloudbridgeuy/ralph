@@ -77,6 +77,13 @@ the report is a `blocked` question, Rex shows the alert and ralph stays silent; 
 turn, a cell or `/hold`, ralph still alerts. The keys and the flags that turn an alert off
 are on [Configuration](../configuration.md#chat---persistent-chat).
 
+In a split chat (`ralph chat --connect` with `--prompt` and `--output`) only the prompt
+pane plays the sound, sends the notification and reports the state to Rex. An output pane
+with no prompt pane is silent: it prints the notice and nothing else.
+
+Over `--connect`, split or not, a `blocked`, `question` or `check` report alerts, and so
+does a `/send-it` that stops. A `done` report prints its line without an alert.
+
 `/mute` or `ralph mute` silences alerts for a while without a restart. The mute lives in
 the root store's `mute.json`, so the main chat, its threads, `--connect` chats and
 `ralph mute` share it, and a running chat sees a change on its next poll. A mute only

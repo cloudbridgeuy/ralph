@@ -28,7 +28,7 @@ use ralph_core::serve_access::ConnectTarget;
 use ralph_core::turn_event::TurnEvent;
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::serve_proto::{ClientMsg, FollowMark, ServerMsg};
-use ralph_server::config::AppConfig;
+use ralph_server::config::{AppConfig, ChatSection};
 use ralph_server::subprocess::OutputGate;
 use ralph_server::warn::warn_if_err;
 use std::error::Error;
@@ -212,7 +212,11 @@ pub(in crate::chat) fn run(
 ) -> Result<(), Box<dyn Error>> {
     warn_if_err(signal::init(), "Failed to initialize signal handler");
     let gate = Arc::new(OutputGate::new());
-    let (sink, panes) = display::open(&gate, config.chat.thinking, &config.chat, target.clone())?;
+    let unmarked = ChatSection {
+        terminal_status: false,
+        ..config.chat.clone()
+    };
+    let (sink, panes) = display::open(&gate, config.chat.thinking, &unmarked, target.clone())?;
     let Dialed::Up(wire) = dial(target, |stop| greet(target, stop))? else {
         return Ok(());
     };
@@ -386,6 +390,7 @@ pub(in crate::chat) fn run(
 
 #[cfg(test)]
 mod tests {
+    use super::super::frame::Need;
     use super::*;
     use crate::ansi::{fg, BOLD, RESET};
     use crate::frame::strip_ansi;
@@ -503,6 +508,7 @@ mod tests {
             seen(alert),
             Shown::Notice(Push {
                 line: "auth: send-it stopped".into(),
+                needs_user: Some(Need::Stopped("auth: send-it stopped".into())),
                 ..Push::default()
             })
         );

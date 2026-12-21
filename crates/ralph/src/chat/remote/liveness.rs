@@ -1,7 +1,9 @@
 use super::catch_up::Missed;
 use super::deliver::Reconnected;
 use super::idle::{lock, Wire};
-use super::{across_attempts, dial, greet, wait_step, Dialed, Loss, RemoteSession, WaitStep};
+use super::{across_attempts, dial, greet, read_push, ring, wait_step};
+use super::{Dialed, Loss, RemoteSession, WaitStep};
+use crate::chat::mute::Alerts;
 use ralph_core::cancel::CancelToken;
 use ralph_core::serve_event_log::{EventSeq, PingToken, ReplayOutcome, ServeId};
 use ralph_server::chat::serve_proto::{encode_frame, ClientMsg, ServerMsg};
@@ -176,10 +178,10 @@ pub(super) struct AskKeepalive {
 }
 
 impl AskKeepalive {
-    pub(super) fn start(stream: Arc<Mutex<Wire>>) -> Self {
+    pub(super) fn start(stream: Arc<Mutex<Wire>>, alerts: Alerts) -> Self {
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let signal = Arc::clone(&stop);
-        let handle = thread::spawn(move || keepalive_loop(stream, signal));
+        let handle = thread::spawn(move || keepalive_loop(stream, alerts, signal));
         Self {
             stop,
             handle: Some(handle),
@@ -210,7 +212,11 @@ impl Drop for AskKeepalive {
     }
 }
 
-fn keepalive_loop(stream: Arc<Mutex<Wire>>, stop: Arc<(Mutex<bool>, Condvar)>) -> Vec<ServerMsg> {
+fn keepalive_loop(
+    stream: Arc<Mutex<Wire>>,
+    alerts: Alerts,
+    stop: Arc<(Mutex<bool>, Condvar)>,
+) -> Vec<ServerMsg> {
     let mut buffered = Vec::new();
     let mut last_ping = Instant::now();
     let mut token = PingToken(1);
@@ -250,7 +256,12 @@ fn keepalive_loop(stream: Arc<Mutex<Wire>>, stop: Arc<(Mutex<bool>, Condvar)>) -
         let mut dead = false;
         loop {
             match wire.next() {
-                Ok(Some(msg)) => buffered.push(msg),
+                Ok(Some(msg)) => {
+                    if let Some(push) = read_push(&msg) {
+                        ring(&alerts, &push);
+                    }
+                    buffered.push(msg);
+                }
                 Ok(None) => break,
                 Err(_) => {
                     dead = true;
@@ -425,7 +436,7 @@ mod tests {
                 break;
             }
         }
-        let guard = AskKeepalive::start(Arc::clone(&stream));
+        let guard = AskKeepalive::start(Arc::clone(&stream), Alerts::off());
         thread::sleep(Duration::from_millis(320));
         assert!(guard.finish().is_empty());
         lock(&stream)
