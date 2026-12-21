@@ -4,12 +4,12 @@ use crate::chat::thread::{label_in, thread_dir};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
+use ralph_core::serve_log::{Scope, ServeEvent};
 use ralph_core::worker::{BlockedContent, WorkerId, BLOCKED_DIR};
 use ralph_server::chat::serve_proto::{
     encode_frame, worker_blocked_pushes, Covered, PushEvent, ServerMsg, Standing, StandingAsk,
     StandingBlock, WorkerBlockedMap,
 };
-use ralph_server::warn::{warn, warn_if_err};
 use std::path::PathBuf;
 use std::sync::PoisonError;
 use std::time::Instant;
@@ -150,12 +150,13 @@ pub(super) fn standing_reply(host: &Host, writer: &Writer) -> ServerMsg {
     pushes.into_iter().for_each(|push| {
         host.clients.push_event(push);
     });
+    drop(seen);
     for text in unlisted {
-        warn(format!("ralph serve: {text}"));
-        warn_if_err(
-            write_frame(writer, 0, &ServerMsg::Notice { text }),
-            "ralph serve: notice not sent",
-        );
+        host.log.emit(Scope::Serve, ServeEvent::Warned(&text));
+        if write_frame(writer, 0, &ServerMsg::Notice { text }).is_err() {
+            host.log
+                .emit(Scope::Serve, ServeEvent::Warned("notice not sent"));
+        }
     }
     fitted(standing)
 }

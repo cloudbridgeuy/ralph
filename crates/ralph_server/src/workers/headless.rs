@@ -254,6 +254,8 @@ pub(crate) fn drain_queued(
     }
 }
 
+pub type ResumeNotice = Arc<dyn Fn(&str) + Send + Sync>;
+
 pub struct HeadlessShutdown {
     hosts: Vec<Arc<dyn HeadlessHost>>,
     stopped: Once,
@@ -262,12 +264,16 @@ pub struct HeadlessShutdown {
 
 impl HeadlessShutdown {
     pub fn new(store_dir: PathBuf) -> Self {
+        Self::with_notice(store_dir, Arc::new(|message| crate::warn::notice(message)))
+    }
+
+    pub fn with_notice(store_dir: PathBuf, notice: ResumeNotice) -> Self {
         let hosts: Vec<Arc<dyn HeadlessHost>> = vec![
             CursorHost::new(store_dir.clone()),
             CursorHost::agy(store_dir.clone()),
             OpencodeHost::new(store_dir.clone()),
-            CodexHost::new(store_dir.clone()),
-            ClaudeHost::new(store_dir.clone()),
+            CodexHost::with_notice(store_dir.clone(), notice.clone()),
+            ClaudeHost::with_notice(store_dir.clone(), notice),
         ];
         Self::with_hosts(store_dir, hosts)
     }

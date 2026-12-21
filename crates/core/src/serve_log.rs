@@ -1,7 +1,10 @@
 use crate::chat_process::SessionKey;
 use crate::code_frame::Columns;
 use crate::pane_style::{clip, rule_header, Line, Part, RuleHeader, Tone};
+use crate::serve_access::AuthRefusal;
 use chrono::NaiveTime;
+use std::io::ErrorKind;
+use std::net::SocketAddr;
 use unicode_width::UnicodeWidthStr;
 
 pub struct ClientNo(pub u64);
@@ -17,15 +20,36 @@ pub enum Severity {
     Failed,
     Frame,
 }
+pub enum Failure {
+    AcceptUnix(ErrorKind),
+    AcceptTcp(ErrorKind),
+    StartConnection(ErrorKind),
+    Connection,
+    Close,
+}
 pub enum ServeEvent<'a> {
     Listening(&'a str),
     Config(&'a str),
     AlsoListening(&'a str),
     UrlHint,
+    Opened,
+    NotOpened,
+    CloseOffered,
+    Closed,
+    Draining(usize),
+    Stopped,
+    Admitted(SocketAddr),
+    Refused(SocketAddr, AuthRefusal),
+    Failed(Failure),
+    Warned(&'a str),
+    Notice(&'a str),
 }
 pub fn severity(event: &ServeEvent<'_>) -> Severity {
     match event {
-        ServeEvent::Config(_) => Severity::Warning,
+        ServeEvent::Config(_) | ServeEvent::Warned(_) | ServeEvent::Refused(..) => {
+            Severity::Warning
+        }
+        ServeEvent::NotOpened | ServeEvent::Failed(_) => Severity::Failed,
         _ => Severity::Info,
     }
 }
@@ -63,13 +87,64 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
         Severity::Failed => ("×", Tone::Failed),
         Severity::Frame => ("·", Tone::Dim),
     };
+    let owned;
     let (verb, detail) = match event {
         ServeEvent::Config(s) => ("config", *s),
         ServeEvent::Listening(s) => ("listening on", *s),
         ServeEvent::AlsoListening(s) => ("also on", *s),
         ServeEvent::UrlHint => ("run again", "with --print-url for the URL with its token"),
+        ServeEvent::Opened => ("opened", ""),
+        ServeEvent::NotOpened => ("open failed", ""),
+        ServeEvent::CloseOffered => ("close offered", ""),
+        ServeEvent::Closed => ("closed", ""),
+        ServeEvent::Draining(n) => {
+            owned = format!("{n} session{}", if *n == 1 { "" } else { "s" });
+            ("draining", owned.as_str())
+        }
+        ServeEvent::Stopped => ("stopped", ""),
+        ServeEvent::Admitted(addr) => {
+            owned = addr.to_string();
+            ("admitted", owned.as_str())
+        }
+        ServeEvent::Refused(addr, reason) => {
+            let reason = match reason {
+                AuthRefusal::Malformed => "malformed authentication",
+                AuthRefusal::WrongToken => "wrong token",
+            };
+            owned = format!("{addr}: {reason}");
+            ("refused", owned.as_str())
+        }
+        ServeEvent::Failed(failure) => {
+            owned = match failure {
+                Failure::AcceptUnix(kind) => {
+                    format!("accept unix: {}", std::io::Error::from(*kind))
+                }
+                Failure::AcceptTcp(kind) => format!("accept tcp: {}", std::io::Error::from(*kind)),
+                Failure::StartConnection(kind) => {
+                    format!("start connection: {}", std::io::Error::from(*kind))
+                }
+                Failure::Connection => "connection".into(),
+                Failure::Close => "close".into(),
+            };
+            ("failed", owned.as_str())
+        }
+        ServeEvent::Warned(s) => ("warning", *s),
+        ServeEvent::Notice(s) => ("notice", *s),
     };
-    let lead = format!("{time} {mark} {} {verb} ", clean(&scope));
+    let separator = if detail.is_empty()
+        && matches!(
+            event,
+            ServeEvent::Opened
+                | ServeEvent::NotOpened
+                | ServeEvent::CloseOffered
+                | ServeEvent::Closed
+                | ServeEvent::Stopped
+        ) {
+        ""
+    } else {
+        " "
+    };
+    let lead = format!("{time} {mark} {} {verb}{separator}", clean(&scope));
     if lead.width() > usize::from(width.0) {
         return Line(vec![Part {
             text: clip(&lead, width),
@@ -115,6 +190,28 @@ mod tests {
         .plain();
         assert!(wide.ends_with('…'));
         assert!(wide.width() <= 40);
+    }
+    #[test]
+    fn lifecycle_details_are_classified() {
+        let addr = "127.0.0.1:1234".parse().unwrap();
+        let render = |event| log_line(NaiveTime::MIN, &Scope::Serve, &event, Columns(100)).plain();
+        assert!(render(ServeEvent::Admitted(addr)).ends_with("admitted 127.0.0.1:1234"));
+        assert!(render(ServeEvent::Refused(addr, AuthRefusal::WrongToken))
+            .ends_with("refused 127.0.0.1:1234: wrong token"));
+        assert!(render(ServeEvent::Failed(Failure::AcceptTcp(
+            ErrorKind::PermissionDenied
+        )))
+        .contains("failed accept tcp:"));
+        assert!(render(ServeEvent::Draining(1)).ends_with("draining 1 session"));
+        assert!(render(ServeEvent::Closed).ends_with("closed"));
+        assert!(matches!(
+            severity(&ServeEvent::Failed(Failure::Close)),
+            Severity::Failed
+        ));
+        assert!(matches!(
+            severity(&ServeEvent::Refused(addr, AuthRefusal::Malformed)),
+            Severity::Warning
+        ));
     }
     #[test]
     fn serve_log_header_uses_protocol_and_pid() {

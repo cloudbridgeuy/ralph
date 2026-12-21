@@ -27,7 +27,7 @@ mod sink;
 mod steer;
 mod turn_end;
 
-use ralph_core::serve_log::{Scope, ServeEvent};
+use ralph_core::serve_log::{Failure, Scope, ServeEvent};
 
 use crate::chat::thread::open::model_args;
 use crate::chat::thread::{claim_closed, config_root, label_in, thread_dir};
@@ -54,7 +54,6 @@ use ralph_server::chat::memory::Store;
 use ralph_server::chat::serve_proto::WorkerBlockedMap;
 use ralph_server::chat::serve_socket::ServeSocket;
 use ralph_server::config::AppConfig;
-use ralph_server::warn::warn;
 use ralph_server::wire::store::default_runtime_root;
 use ralph_server::workers::canonical_store;
 use reopen::{reopen_threads, SessionDoor};
@@ -169,7 +168,7 @@ pub(crate) fn run(args: ServeArgs, log: ServeLog) -> Result<(), Box<dyn std::err
     drive(&host, effects)?;
     reopen_threads(&host, signal::is_terminated, &SessionDoor)
         .iter()
-        .for_each(warn);
+        .for_each(|message| host.log.emit(Scope::Serve, ServeEvent::Warned(message)));
     let root = default_runtime_root()?;
     let path = serve_socket_path(&root, &StoreKey::of(&store_dir));
     let socket = ServeSocket::bind(&root, &path)?;
@@ -207,7 +206,13 @@ pub(crate) fn run(args: ServeArgs, log: ServeLog) -> Result<(), Box<dyn std::err
             host.clients.heartbeat();
         }
         if host.draining() {
-            draining_since.get_or_insert_with(Instant::now);
+            if draining_since.is_none() {
+                host.log.emit(
+                    Scope::Serve,
+                    ServeEvent::Draining(host.sessions.stores().len()),
+                );
+                draining_since = Some(Instant::now());
+            }
             let now = Instant::now();
             let dt = drain_tick
                 .replace(now)
@@ -216,13 +221,18 @@ pub(crate) fn run(args: ServeArgs, log: ServeLog) -> Result<(), Box<dyn std::err
                 DrainStep::Continue => {}
                 DrainStep::Exited => break,
                 DrainStep::TimedOut(ForceReason::CancelTimedOut) => {
-                    warn("ralph serve: a busy turn did not stop in time; exiting".to_string());
+                    host.log.emit(
+                        Scope::Serve,
+                        ServeEvent::Warned("a busy turn did not stop in time; exiting"),
+                    );
                     break;
                 }
                 DrainStep::TimedOut(ForceReason::TeardownTimedOut) => {
-                    warn(
-                        "ralph serve: headless worker teardown did not finish in time; exiting"
-                            .to_string(),
+                    host.log.emit(
+                        Scope::Serve,
+                        ServeEvent::Warned(
+                            "headless worker teardown did not finish in time; exiting",
+                        ),
                     );
                     break;
                 }
@@ -233,20 +243,29 @@ pub(crate) fn run(args: ServeArgs, log: ServeLog) -> Result<(), Box<dyn std::err
                 spawn_connection(Accepted::Local(stream.into(), peer), &host)
             }
             Ok(None) => std::thread::sleep(ACCEPT_RETRY),
-            Err(e) => {
-                warn(format!("ralph serve: accept failed: {e}"));
+            Err(error) => {
+                host.log.emit(
+                    Scope::Serve,
+                    ServeEvent::Failed(Failure::AcceptUnix(error.kind())),
+                );
                 std::thread::sleep(ACCEPT_RETRY);
             }
         }
         while let Some(accepted) = gate.as_ref().and_then(|gate| {
             gate.accept()
-                .map_err(|e| warn(format!("ralph serve: tcp accept failed: {e}")))
+                .map_err(|error| {
+                    host.log.emit(
+                        Scope::Serve,
+                        ServeEvent::Failed(Failure::AcceptTcp(error.kind())),
+                    )
+                })
                 .ok()
                 .flatten()
         }) {
             spawn_connection(accepted, &host);
         }
     }
+    host.log.emit(Scope::Serve, ServeEvent::Stopped);
     resumer.leave(if armed.is_some() && !hangup.load(Ordering::SeqCst) {
         Departure::UserQuit
     } else {
@@ -303,15 +322,18 @@ fn drain_step(
                 .spawn({
                     let key = key.clone();
                     move || {
-                        if let Err(error) = drive(&close_host, vec![Effect::Close(key)]) {
-                            warn(format!("ralph serve: close failed: {error}"));
+                        if drive(&close_host, vec![Effect::Close(key)]).is_err() {
+                            close_host
+                                .log
+                                .emit(Scope::Serve, ServeEvent::Failed(Failure::Close));
                         }
                     }
                 });
-            if let Err(error) = spawned {
-                warn(format!(
-                    "ralph serve: cannot start close thread ({error}); closing inline"
-                ));
+            if spawned.is_err() {
+                host.log.emit(
+                    Scope::Serve,
+                    ServeEvent::Warned("cannot start close thread; closing inline"),
+                );
                 drive(host, vec![Effect::Close(key)])?;
             }
         } else {
@@ -361,30 +383,32 @@ fn drive(host: &Host, effects: Vec<Effect>) -> Result<(), Box<dyn std::error::Er
     while let Some(effect) = queue.pop_front() {
         match effect {
             Effect::Open(SessionKey::Main) => {
-                let store = Store::new(host.store_dir.clone());
-                let held = store
-                    .claim_chat()?
-                    .map_err(|holder| serve_refusal(store.dir(), holder))?;
-                host.identity.set_generation(held.generation());
-                *host
-                    .claim
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(held);
-                let key = SessionKey::Main;
-                let session = open_session(
-                    &key,
-                    store.dir(),
-                    Vec::new(),
-                    Arc::clone(&host.clients),
-                    host.log,
-                )?;
-                host.sessions.insert(key, session);
+                let result = open_main(host);
+                host.log.emit(
+                    Scope::Session(SessionKey::Main),
+                    if result.is_ok() {
+                        ServeEvent::Opened
+                    } else {
+                        ServeEvent::NotOpened
+                    },
+                );
+                result?;
             }
-            Effect::Open(SessionKey::Thread(name)) => open_thread_session(host, &name)?,
+            Effect::Open(SessionKey::Thread(name)) => {
+                if let Err(error) = open_thread_session(host, &name) {
+                    host.log.emit(
+                        Scope::Session(SessionKey::Thread(name)),
+                        ServeEvent::NotOpened,
+                    );
+                    return Err(error);
+                }
+            }
             Effect::Close(key) => {
                 host.clients.clear_session(&key);
                 if let Some(open) = host.sessions.remove(&key) {
                     open.end();
+                    host.log
+                        .emit(Scope::Session(key.clone()), ServeEvent::Closed);
                 }
                 if key == SessionKey::Main {
                     host.claim
@@ -410,6 +434,28 @@ fn drive(host: &Host, effects: Vec<Effect>) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
+fn open_main(host: &Host) -> Result<(), Box<dyn std::error::Error>> {
+    let store = Store::new(host.store_dir.clone());
+    let held = store
+        .claim_chat()?
+        .map_err(|holder| serve_refusal(store.dir(), holder))?;
+    host.identity.set_generation(held.generation());
+    *host
+        .claim
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(held);
+    let key = SessionKey::Main;
+    let session = open_session(
+        &key,
+        store.dir(),
+        Vec::new(),
+        Arc::clone(&host.clients),
+        host.log,
+    )?;
+    host.sessions.insert(key, session);
+    Ok(())
+}
+
 fn open_thread_session(host: &Host, name: &ThreadId) -> Result<(), Box<dyn std::error::Error>> {
     let dir = thread_dir(&config_root(&host.store_dir), name);
     let model_args = model_args(&host.store_dir, Some(name), None)?;
@@ -427,7 +473,8 @@ fn open_claimed(
     let key = SessionKey::Thread(name.clone());
     let session =
         open_session(&key, &dir, model_args, Arc::clone(&host.clients), host.log)?.holding(claim);
-    host.sessions.insert(key, session);
+    host.sessions.insert(key.clone(), session);
+    host.log.emit(Scope::Session(key), ServeEvent::Opened);
     Ok(())
 }
 
@@ -466,22 +513,25 @@ fn tokens(args: &ServeArgs, listen: Option<&Listen>) -> Result<(), Box<dyn std::
 
 fn spawn_connection(accepted: Accepted, host: &Arc<Host>) {
     let host = Arc::clone(host);
+    let log = host.log;
     let spawned = std::thread::Builder::new()
         .name("serve-connection".to_string())
         .spawn(move || {
-            let ended = match gate::admit(accepted) {
+            let ended = match gate::admit(accepted, host.log) {
                 Ok(Ok(admitted)) => connection::handle(admitted, &host),
                 Ok(Err(_)) => Ok(()),
-                Err(e) => Err(e),
+                Err(error) => Err(error),
             };
-            if let Err(e) = ended {
-                warn(format!("ralph serve: connection ended: {e}"));
+            if ended.is_err() {
+                host.log
+                    .emit(Scope::Serve, ServeEvent::Failed(Failure::Connection));
             }
         });
-    if let Err(e) = spawned {
-        warn(format!(
-            "ralph serve: cannot start a connection thread: {e}"
-        ));
+    if let Err(error) = spawned {
+        log.emit(
+            Scope::Serve,
+            ServeEvent::Failed(Failure::StartConnection(error.kind())),
+        );
     }
 }
 

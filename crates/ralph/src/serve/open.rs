@@ -6,7 +6,7 @@ use super::send_it::RunControl;
 use super::sink::{inbox_sink, session_events, SocketSink};
 use super::{drive, step, Host, ServeLog};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
-use crate::chat::client_monitor::watch_headless;
+use crate::chat::client_monitor::watch_headless_with_notice;
 use crate::chat::session::{load_custom_prompt, PromptOutput};
 use crate::chat::statusbar::model_alias;
 use crate::chat::thread::open::prepare_open;
@@ -70,6 +70,8 @@ impl Drop for Turning<'_> {
 }
 
 pub(super) struct OpenSession {
+    log: ServeLog,
+    key: SessionKey,
     maintenance: Mutex<Option<HostGuard>>,
     idle: Arc<AtomicBool>,
     pub(super) session: Session,
@@ -101,6 +103,13 @@ pub(super) fn typed_call(line: &String) -> TurnCall<'_> {
 }
 
 impl OpenSession {
+    pub(super) fn warn(&self, message: &str) {
+        self.log.emit(
+            Scope::Session(self.key.clone()),
+            ServeEvent::Warned(message),
+        );
+    }
+
     pub(super) fn turn(&self, text: &str) -> Result<TurnOutcome, Box<dyn Error>> {
         let line = text.to_owned();
         self.turn_call(&typed_call(&line), None, &renew(&self.cancel))
@@ -360,7 +369,15 @@ pub(super) fn open_session(
         store_dir,
         model_args,
         SessionOutputs { clients, log },
-        || watch_headless(store_dir.to_path_buf()),
+        || {
+            let key = key.clone();
+            watch_headless_with_notice(
+                store_dir.to_path_buf(),
+                Arc::new(move |message| {
+                    log.emit(Scope::Session(key.clone()), ServeEvent::Notice(message));
+                }),
+            )
+        },
     )
 }
 
@@ -452,6 +469,8 @@ pub(super) fn open_session_with_headless(
         resolved: None,
     };
     Ok(OpenSession {
+        log,
+        key: key.clone(),
         label,
         maintenance: Mutex::new(Some(maintenance)),
         idle,

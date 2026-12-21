@@ -31,6 +31,7 @@ use ralph_core::chat_thread::{config_root, Accepts, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::chat_thread_table::ThreadLive;
 use ralph_core::serve_close::Consent;
+use ralph_core::serve_log::{Failure, Scope, ServeEvent};
 use ralph_core::serve_remote::{version_mismatch_server, FrameError};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
@@ -43,7 +44,6 @@ use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::chat::workers_remote::RemoteStatus;
-use ralph_server::warn::warn;
 use std::cell::RefCell;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read};
@@ -372,8 +372,9 @@ fn converse(
                 .and_then(|()| write_frame(writer, id, &reply))
         };
         reply_then(written, || {
-            if let Err(e) = drive(host, after) {
-                warn(format!("ralph serve: close after a turn failed: {e}"));
+            if drive(host, after).is_err() {
+                host.log
+                    .emit(Scope::Serve, ServeEvent::Failed(Failure::Close));
             }
         })?;
         if closes && matches!(reply, ServerMsg::Error { .. }) {

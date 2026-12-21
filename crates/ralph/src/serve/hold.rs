@@ -23,7 +23,6 @@ use ralph_server::chat::monitor::RefreshScope;
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
-use ralph_server::warn::warn;
 use ralph_server::watches::locked;
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -52,8 +51,8 @@ pub(super) fn wait_held(
 }
 
 pub(super) fn wait_for(open: &OpenSession, filter: &HoldFilter, stop: impl Fn() -> bool) -> Held {
-    wait_for_with(open, filter, stop, || ()).unwrap_or_else(|error| {
-        warn(format!("/hold cannot read the inbox ledger: {error}"));
+    wait_for_with(open, filter, stop, || ()).unwrap_or_else(|_| {
+        open.warn("/hold cannot read the inbox ledger");
         Held::Left
     })
 }
