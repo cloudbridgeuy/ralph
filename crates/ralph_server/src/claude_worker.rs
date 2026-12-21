@@ -31,19 +31,20 @@ use ralph_core::claude_leftovers::{
 use ralph_core::schedule_resume::has_open_run;
 use ralph_core::stream::user_line;
 use ralph_core::worker::{
-    acp_mcp_server, activity_path, auto_answer, bind_started_turn, claude_mcp_config, cleanup,
-    decode_claude_version, decode_line, deny_line, gone_path, headless_claude_args, import_servers,
-    interrupt_lines, interrupted_end, join_start_warnings, mcptools_decision, permission_response,
-    prompt_failure_report, ready_path, reduce, request_stale, resumed_session, shutdown_steps,
-    start_step, start_steps, stuck_permission_report, turn_end_activity, turn_lost_at_resume,
-    unattended_claude_answer, usage_seen_path, uuid_v4, worker_config_path, Action, ActivityState,
-    ChildProbe, ChildWatch, Classes, ClaudeArgs, ClaudeLine, ClaudePermission, ClaudeSession,
-    ExitEvidence, HandoffFiles, HarnessId, HeadlessState, InitSignal, Leftover, McptoolsDecision,
-    Pending, PermissionAnswer, PermissionMode, QueuedFacts, QueuedWorker, ReadyStep, SessionRecord,
-    ShutdownStep, SpawnRequest, StartFailure, StartFault, StartStep, StartupFacts, ThreadSignal,
-    Turns, WorkerEvent, WorkerId, WorkerMarkers, ALLOW_ALWAYS, ATTACHMENTS_DIR, CLAUDE_ANSWER_DIR,
-    CLAUDE_CLOSE_DIR, CLAUDE_COMMAND, CLAUDE_GATE, CLAUDE_INTERRUPT_DIR, CLAUDE_OWNER_DIR,
-    CLAUDE_PROMPT_DIR, CLAUDE_SESSION_DIR, CLAUDE_SPAWN_DIR,
+    acp_mcp_server, activity_path, auto_answer, bind_started_turn, claude_mcp_config,
+    claude_turn_signal, cleanup, decode_claude_version, decode_line, deny_line, gone_path,
+    headless_claude_args, import_servers, interrupt_lines, join_start_warnings, mcptools_decision,
+    permission_response, prompt_failure_report, ready_path, reduce, request_stale, resumed_session,
+    shutdown_steps, start_step, start_steps, stuck_permission_report, turn_end_activity,
+    turn_lost_at_resume, unattended_claude_answer, usage_seen_path, uuid_v4, worker_config_path,
+    Action, ActivityState, ChildProbe, ChildWatch, Classes, ClaudeArgs, ClaudeLine,
+    ClaudePermission, ClaudeSession, ExitEvidence, HandoffFiles, HarnessId, HeadlessState,
+    InitSignal, Leftover, McptoolsDecision, Pending, PermissionAnswer, PermissionMode, QueuedFacts,
+    QueuedWorker, ReadyStep, SessionRecord, ShutdownStep, SpawnRequest, StartFailure, StartFault,
+    StartStep, StartupFacts, ThreadSignal, Turns, WorkerEvent, WorkerId, WorkerMarkers, WorkerNow,
+    ALLOW_ALWAYS, ATTACHMENTS_DIR, CLAUDE_ANSWER_DIR, CLAUDE_CLOSE_DIR, CLAUDE_COMMAND,
+    CLAUDE_GATE, CLAUDE_INTERRUPT_DIR, CLAUDE_OWNER_DIR, CLAUDE_PROMPT_DIR, CLAUDE_SESSION_DIR,
+    CLAUDE_SPAWN_DIR,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -141,16 +142,18 @@ impl Shared {
     }
 
     fn signal(&self, signal: ThreadSignal) {
-        let closing = self.closing.load(Ordering::SeqCst);
-        self.drive(|turns| {
-            let signal = match signal {
-                ThreadSignal::TurnEnded(end) => {
-                    ThreadSignal::TurnEnded(interrupted_end(end, turns.interrupt_sent()))
-                }
-                other => other,
-            };
-            turns.signal(signal, closing)
-        });
+        let now = WorkerNow {
+            closing: self.closing.load(Ordering::SeqCst),
+            last_report_working: self.markers.working.exists(),
+        };
+        self.drive(|turns| claude_turn_signal(turns, signal, &now));
+    }
+
+    fn show_self_started_turn(&self) {
+        let turns = locked(&self.turns);
+        if turns.is_idle() {
+            self.heartbeat.set_state(ActivityState::Running);
+        }
     }
 
     fn send(&self, line: &str) -> Result<(), String> {
@@ -286,6 +289,7 @@ impl Shared {
             self.heartbeat.touch_tools(tools);
             match decode_line(&line) {
                 ClaudeLine::Init(status) => {
+                    self.show_self_started_turn();
                     let status = status
                         .and_then(|found| resumed_session(self.expected_session.as_deref(), found));
                     if let Some(ready) = ready.take() {
