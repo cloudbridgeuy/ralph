@@ -1,8 +1,9 @@
-use super::{run_turn, save_now, try_turn};
+use super::{run_turn, save_now, try_turn, try_turn_in};
 use crate::chat::editor::history;
 use crate::chat::queue::{unsent, Queue, Queued};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_memory::Trigger;
+use ralph_core::chat_send_it::SendItRunId;
 use ralph_core::chat_status::Status;
 use ralph_core::program_status::Phase;
 use ralph_core::worker::Report;
@@ -42,6 +43,18 @@ impl SessionPort for FakePort {
             call.trigger, call.logged, call.sent
         ));
         self.outcome.ok_or_else(|| "store is read-only".into())
+    }
+
+    fn turn_in_run(
+        &self,
+        call: &TurnCall,
+        run: Option<&SendItRunId>,
+        cancel: &CancelToken,
+    ) -> Result<TurnOutcome, Box<dyn Error>> {
+        if run.is_some() {
+            self.note(&format!("run {:?}", run.map(SendItRunId::as_str)));
+        }
+        self.turn(call, cancel)
     }
 
     fn set_phase(&self, _phase: Phase) {}
@@ -125,4 +138,19 @@ fn a_failed_turn_keeps_its_error_and_the_queue_for_history() {
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
     assert!(!save_now(&mut unwritable, &["lost".to_owned()]));
+}
+
+#[test]
+fn a_turn_during_a_run_reaches_the_port_with_the_run_id() {
+    let port = FakePort::new(TurnOutcome::Exit);
+    let run: SendItRunId = serde_json::from_str(r#""ab12@t""#).unwrap();
+    let (outcome, _) = try_turn_in(&port, &call("hi"), Some(&run), |turn| {
+        turn(&CancelToken::default());
+        Queue::default()
+    });
+    assert!(outcome.is_ok());
+    assert!(port
+        .log
+        .borrow()
+        .contains(&r#"run Some("ab12@t")"#.to_string()));
 }

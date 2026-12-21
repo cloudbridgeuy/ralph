@@ -18,7 +18,7 @@ use ralph_core::chat_capabilities::ChatCapabilities;
 use ralph_core::chat_local::CommandRecord;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::SessionKey;
-use ralph_core::chat_send_it::SendItCommand;
+use ralph_core::chat_send_it::{SendItCommand, SendItRunId};
 use ralph_core::chat_status::{EmptySubmit, Route};
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::{config_root, ThreadId, ThreadLabel};
@@ -103,12 +103,13 @@ pub(super) fn typed_call(line: &String) -> TurnCall<'_> {
 impl OpenSession {
     pub(super) fn turn(&self, text: &str) -> Result<TurnOutcome, Box<dyn Error>> {
         let line = text.to_owned();
-        self.turn_call(&typed_call(&line), &renew(&self.cancel))
+        self.turn_call(&typed_call(&line), None, &renew(&self.cancel))
     }
 
     pub(super) fn turn_call(
         &self,
         call: &TurnCall,
+        run: Option<&SendItRunId>,
         cancel: &CancelToken,
     ) -> Result<TurnOutcome, Box<dyn Error>> {
         let maintenance = self
@@ -121,7 +122,7 @@ impl OpenSession {
         let _turning = Turning::start(&self.idle);
         let mut ran = None;
         self.session
-            .around(&mut || ran = Some(self.session.turn(call, cancel)));
+            .around(&mut || ran = Some(self.session.turn_in_run(call, run, cancel)));
         ran.ok_or("snapshots did not run the turn")?
     }
 

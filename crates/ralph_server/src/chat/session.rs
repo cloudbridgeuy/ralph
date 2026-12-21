@@ -13,7 +13,7 @@ use crate::chat::skills::{
 };
 use crate::chat::snapshots::TurnSnapshots;
 use crate::chat::socket::serve::{ChatSocket, Shared, SocketGuard, SocketHandle};
-use crate::chat::turn::{Turn, TurnOutcome};
+use crate::chat::turn::{Turn, TurnOrigin, TurnOutcome};
 use crate::config::{AppConfig, ChatSection};
 use crate::opencode_worker::sweep_stale_server_records;
 use crate::schedule_store::ScheduleStore;
@@ -30,7 +30,9 @@ use ralph_core::chat_backend::Caps;
 use ralph_core::chat_keepalive::resolve_keepalive_hours;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_process::UsageTail;
-use ralph_core::chat_send_it::{propose_prompt, usage, Limits, Seen, SendItCommand, Ticked};
+use ralph_core::chat_send_it::{
+    propose_prompt, usage, Limits, Seen, SendItCommand, SendItRunId, Ticked,
+};
 use ralph_core::chat_skills::{build_plugin_args, resolve_skills, ChatSkill, SkillSources};
 use ralph_core::chat_socket::system_prompt_path;
 use ralph_core::chat_status::{latest_states, parsed_workers, RunningWorker, Status};
@@ -387,7 +389,20 @@ impl SessionPort for Session {
     }
 
     fn turn(&self, call: &TurnCall, cancel: &CancelToken) -> Result<TurnOutcome, Box<dyn Error>> {
-        self.turn.run(call.trigger, call.logged, call.sent, cancel)
+        self.turn_in_run(call, None, cancel)
+    }
+
+    fn turn_in_run(
+        &self,
+        call: &TurnCall,
+        run: Option<&SendItRunId>,
+        cancel: &CancelToken,
+    ) -> Result<TurnOutcome, Box<dyn Error>> {
+        let origin = TurnOrigin {
+            trigger: call.trigger,
+            send_it_run: run,
+        };
+        self.turn.run(origin, call.logged, call.sent, cancel)
     }
 
     fn set_phase(&self, phase: Phase) {

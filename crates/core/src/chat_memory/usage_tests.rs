@@ -797,3 +797,52 @@ fn only_cache_writes_without_a_tier_are_unspecified() {
         [tiered, vec![(CacheTier::Unspecified, 3)]].concat()
     );
 }
+
+fn send_it_run() -> crate::chat_send_it::SendItRunId {
+    serde_json::from_str(r#""ab12cd34ef56@2026-01-01T00:00:00Z""#).unwrap()
+}
+
+#[test]
+fn a_send_it_turn_row_carries_the_run_id() {
+    let trigger = Trigger::SendIt;
+    let row = usage_record(
+        CallSite::Turn { trigger },
+        "t".into(),
+        &costs(None),
+        &IterationMetadata::new(),
+        &CLAUDE,
+    )
+    .unwrap()
+    .with_send_it_run(Some(send_it_run()));
+    assert_eq!(
+        line(row)["send_it_run"],
+        "ab12cd34ef56@2026-01-01T00:00:00Z"
+    );
+}
+
+#[test]
+fn a_user_turn_row_has_no_send_it_run() {
+    let trigger = Trigger::User;
+    let row = usage_record(
+        CallSite::Turn { trigger },
+        "t".into(),
+        &costs(None),
+        &IterationMetadata::new(),
+        &CLAUDE,
+    )
+    .unwrap();
+    assert!(line(row).get("send_it_run").is_none());
+}
+
+#[test]
+fn a_row_without_send_it_run_still_parses() {
+    let old = r#"{"at":"t","kind":"turn","trigger":"send_it","input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2,"run":"r"}"#;
+    let new = old.replace(
+        r#""run":"r""#,
+        r#""run":"r","send_it_run":"ab12cd34ef56@2026-01-01T00:00:00Z""#,
+    );
+    let old: crate::chat_process::UsageLine = serde_json::from_str(old).unwrap();
+    let new: crate::chat_process::UsageLine = serde_json::from_str(&new).unwrap();
+    assert_eq!(old.send_it_run, None);
+    assert_eq!(new.send_it_run, Some(send_it_run()));
+}

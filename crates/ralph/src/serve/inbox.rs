@@ -90,5 +90,5 @@ pub(super) fn read_selection(
     open.sink.start(wire.id, &unread.message);
     started();
     show_reports(open, &reports);
-    finish(open, open.turn_call(&call, cancel), wire)
+    finish(open, open.turn_call(&call, None, cancel), wire)
 }

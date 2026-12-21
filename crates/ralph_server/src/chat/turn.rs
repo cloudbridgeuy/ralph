@@ -31,6 +31,7 @@ use ralph_core::chat_memory::{
     TurnTiming, ViewSplit,
 };
 use ralph_core::chat_process::{turn_cost, ResetReason};
+use ralph_core::chat_send_it::SendItRunId;
 use ralph_core::chat_skills::{expand_slash_command, ChatSkill};
 use ralph_core::chat_stage::{next_mark, stage_due, stage_text, StageMark};
 use ralph_core::chat_status::Status;
@@ -217,8 +218,24 @@ struct TurnInput<'a> {
     cancel: &'a CancelToken,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct TurnOrigin<'a> {
+    pub trigger: Trigger,
+    pub send_it_run: Option<&'a SendItRunId>,
+}
+
+impl From<Trigger> for TurnOrigin<'_> {
+    fn from(trigger: Trigger) -> Self {
+        TurnOrigin {
+            trigger,
+            send_it_run: None,
+        }
+    }
+}
+
 struct TurnRequest<'a> {
     trigger: Trigger,
+    send_it_run: Option<&'a SendItRunId>,
     logged: &'a [String],
     message: &'a str,
     cancel: &'a CancelToken,
@@ -347,7 +364,7 @@ impl Turn {
 
     pub fn run(
         &self,
-        trigger: Trigger,
+        origin: TurnOrigin,
         logged: &[String],
         message: &str,
         cancel: &CancelToken,
@@ -358,7 +375,8 @@ impl Turn {
         locked(&self.last_cost_usd).take();
         let mut view = Vec::new();
         let request = TurnRequest {
-            trigger,
+            trigger: origin.trigger,
+            send_it_run: origin.send_it_run,
             logged,
             message,
             cancel,
@@ -410,6 +428,7 @@ impl Turn {
     ) -> Result<TurnOutcome, Box<dyn std::error::Error>> {
         let TurnRequest {
             trigger,
+            send_it_run,
             logged,
             message,
             cancel,
@@ -487,7 +506,7 @@ impl Turn {
                     ran,
                 })
             },
-            |tried| self.record_try(trigger, tried),
+            |tried| self.record_try(trigger, send_it_run, tried),
             |delay| {
                 let waited_from = Instant::now();
                 let keep_waiting = wait_unless(|| stopped(cancel, self.terminated), delay);
@@ -602,7 +621,7 @@ impl Turn {
         ensure_runtime_files(&self.runtime_files, &self.skills, Some(&self.socket))
     }
 
-    fn record_try(&self, trigger: Trigger, tried: &Tried) {
+    fn record_try(&self, trigger: Trigger, send_it_run: Option<&SendItRunId>, tried: &Tried) {
         let Tried {
             result,
             launch,
@@ -657,7 +676,8 @@ impl Turn {
             .with_request_at(turn.request_at.map(|at| at.to_rfc3339()))
             .with_reset(launch.as_ref().and_then(|spawned| spawned.reset))
             .with_run(Some(self.run.to_string()))
-            .with_store(Some(usage_store(&self.store_dir)));
+            .with_store(Some(usage_store(&self.store_dir)))
+            .with_send_it_run(send_it_run.cloned());
         self.warn_if_err(
             ledger::record(&usage_path(), &record),
             "Failed to record chat usage",
@@ -667,6 +687,7 @@ impl Turn {
             .map(|row| {
                 row.with_run(Some(self.run.to_string()))
                     .with_store(Some(usage_store(&self.store_dir)))
+                    .with_send_it_run(send_it_run.cloned())
             });
         self.warn_if_err(
             ledger::record_all(&usage_path(), subagents),
