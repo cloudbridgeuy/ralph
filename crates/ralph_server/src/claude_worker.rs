@@ -942,6 +942,9 @@ impl HeadlessHost for ClaudeHost {
             }
         }
         let starting: Vec<(String, u32)> = locked(&self.starting).drain().collect();
+        if starting.is_empty() {
+            return;
+        }
         let groups: Vec<u32> = starting.iter().map(|(_, group)| *group).collect();
         stop_groups(&groups, SHUTDOWN_GRACE, || true);
         for (id, _) in &starting {
