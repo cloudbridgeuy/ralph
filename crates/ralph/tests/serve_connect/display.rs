@@ -233,6 +233,31 @@ fn a_resize_of_an_idle_output_pane_redraws_the_last_reply() {
     });
 }
 
+#[test]
+fn a_resize_after_a_steer_redraws_the_reply_of_the_idle_thread() {
+    let fixture = Fixture::start();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "bend-zq"]);
+    let (_output, output) = fixture.output_pane("bend-zq");
+    fixture.press(&prompt, "/thread open side-zq --new\r");
+    fixture.shows(&prompt, "thread side-zq is open");
+    fixture.press(&prompt, "HOLDTURN\r");
+    fixture.shows(&output, "you: HOLDTURN");
+    fixture.press(&prompt, "/thread switch side-zq\r");
+    fixture.shows(&output, "―― side-zq ← main ―");
+    let send = json!({"type": "send", "target": {"thread": "side-zq"}, "text": "beside-zq"});
+    let done = fixture.frame(send);
+    assert_eq!(done["type"], "turn_done", "{done}");
+    fixture.shows(&output, REPLY);
+    let from = output.output.lock().expect("output").len();
+    output.resize(70);
+    fixture.wait_for("the redraw of the reply on the idle thread", |f| {
+        let screen = f.screen_from(&output.output, from);
+        let redrawn = screen.split_once("re-rendered at 70 cols")?.1;
+        redrawn.contains(REPLY).then_some(())
+    });
+    assert!(!fixture.root().join("release").exists());
+}
+
 impl Fixture {
     fn raw_shows(&self, pty: &Pty, bytes: &str) {
         self.wait_for(&format!("{bytes:?} on the terminal"), |_| {

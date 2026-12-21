@@ -11,7 +11,7 @@ use crate::highlight::ThemeConfig;
 use crate::render::TerminalSurface;
 use crate::signal;
 use crate::stream_processor::{BlockRenderer, OutputBlock};
-use crate::turn_sink::ReplyWidth;
+use crate::turn_sink::{spin, ReplyWidth};
 use crate::ui_theme::UiColors;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_pair::{
@@ -248,6 +248,8 @@ pub(in crate::chat) fn run(
     let mut came = Came::First;
     let mut mark = None;
     let mut playing = false;
+    let mut spinning = None;
+    let mut parked: Vec<(Place, TurnEvent)> = Vec::new();
     let left = left_line(&id);
     let (above, redrawn) = sync_channel(16);
     let mut redraw = None;
@@ -305,6 +307,10 @@ pub(in crate::chat) fn run(
             }
             Shown::Arrived(place, facts) => {
                 followed = Followed::Switched;
+                remote.sink.emit(TurnEvent::Idle);
+                if let (Came::From(left), Some(event)) = (&came, spinning.take()) {
+                    parked.push((left.clone(), event));
+                }
                 let arrival = Arrival {
                     pair: &id,
                     at: &place,
@@ -331,16 +337,30 @@ pub(in crate::chat) fn run(
                 }
                 came = Came::From(place);
                 playing = false;
+                remote.shown.idle();
             }
             Shown::Sent(text) => {
                 playing = true;
                 remote.shown.resize.begin();
                 remote.shown.busy();
                 remote.printer.text(&sent_line(&mut sent, &text));
+                spinning = parked
+                    .iter()
+                    .position(|(place, _)| matches!(&came, Came::From(here) if here == place))
+                    .map(|at| parked.swap_remove(at).1);
+                if let Some(event) = &spinning {
+                    remote.sink.emit(event.clone());
+                }
             }
-            Shown::Render(event) => remote.sink.emit(remote_event(event, remote.stdout_is_tty)),
+            Shown::Render(event) => {
+                if spin(&event).is_some() {
+                    spinning = Some(event.clone());
+                }
+                remote.sink.emit(remote_event(event, remote.stdout_is_tty));
+            }
             Shown::TurnEnd => {
                 playing = false;
+                spinning = None;
                 remote.sink.emit(TurnEvent::Idle);
                 remote.shown.idle();
             }

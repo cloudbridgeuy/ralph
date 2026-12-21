@@ -216,3 +216,48 @@ fn a_steer_moves_the_output_pane_mid_turn_and_back_plays_the_rest() {
     fixture.release();
     fixture.shows(&output, REPLY);
 }
+
+const WAITING: &str = "Waiting for response...";
+
+#[test]
+fn a_steer_to_an_idle_thread_stops_the_spinner_and_the_way_back_starts_it_again() {
+    let fixture = Fixture::start();
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "spin-zq"]);
+    let (_output, output) = fixture.output_pane("spin-zq");
+    fixture.press(&prompt, "/thread open side-zq --new\r");
+    fixture.shows(&prompt, "thread side-zq is open");
+    let spins_under = |header: &str| {
+        fixture.wait_for(&format!("the spinner under {header:?}"), |f| {
+            let screen = f.visible(&output.output);
+            let (_, below) = screen.rsplit_once(header)?;
+            below.contains(WAITING).then_some(())
+        });
+    };
+    fixture.press(&prompt, "HOLDTURN\r");
+    fixture.turn_starts("HOLDTURN");
+    spins_under("you: HOLDTURN");
+
+    fixture.press(&prompt, "/thread switch side-zq\r");
+    fixture.shows(&output, "―― side-zq ← main ―");
+    let aside = fixture.visible(&output.output);
+    assert!(!aside.contains(WAITING), "{aside}");
+
+    fixture.press(&prompt, "/thread main\r");
+    fixture.shows(&output, "―― main ← side-zq ―");
+    spins_under("―― main ← side-zq ―");
+    let back = fixture.visible(&output.output);
+    let (before, after) = back
+        .split_once("―― main ← side-zq ―")
+        .expect("back on main");
+    assert!(!before.contains(WAITING), "{back}");
+    assert!(after.contains("you: HOLDTURN"), "{back}");
+
+    fixture.release();
+    fixture.shows(&output, REPLY);
+    fixture.turn_ends();
+    fixture.pane_sends(&prompt, "after-spin-zq");
+    fixture.shows(&output, "you: after-spin-zq");
+    let screen = fixture.screen(&output.output);
+    let (held, _) = screen.split_once("you: after-spin-zq").expect("next turn");
+    assert_eq!(held.matches(REPLY).count(), 1, "{screen}");
+}
