@@ -1,5 +1,6 @@
 use super::{Activity, Attention, Link, LogEntry, PaneLog, Surface, Toast, ToastLine, Toasts};
 use crate::chat_draft::Draft;
+use crate::chat_hold_progress::HoldProgress;
 use crate::chat_pair::{pending_hint, QuestionKind};
 use crate::chat_status::{Route, Status};
 use crate::chat_switch::SwitchRequest;
@@ -17,8 +18,15 @@ pub enum PaneKey {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct HeldWorkers {
+    pub since: Instant,
+    pub workers: Vec<HoldProgress>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Pane {
     pub activity: Activity,
+    pub held_workers: Option<HeldWorkers>,
     pub surface: Surface,
     pub link: Link,
     pub status: Option<Status>,
@@ -32,6 +40,7 @@ impl Pane {
     pub fn new(size: Size) -> Self {
         Self {
             activity: Activity::Idle,
+            held_workers: None,
             surface: Surface::Drawn,
             link: Link::Live,
             status: None,
@@ -53,6 +62,7 @@ pub enum Event {
     Asked(QuestionKind),
     Answered,
     HoldStarted,
+    HeldWorkers(Vec<HoldProgress>),
     HoldEnded,
     Resized(Size),
     Key(PaneKey),
@@ -87,6 +97,7 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
         Event::Key(PaneKey::DismissToast) => draw_if(pane.toasts.dismiss_newest()),
         Event::Tick => draw_if(pane.toasts.expire(now)),
         Event::TurnStarted => {
+            end_hold(&mut pane);
             pane.activity = pane.activity.turn_started();
             vec![Effect::Draw]
         }
@@ -95,6 +106,7 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
             vec![Effect::Draw]
         }
         Event::Asked(kind) => {
+            end_hold(&mut pane);
             pane.activity = pane.activity.asked(kind);
             if matches!(pane.activity, Activity::Asking { .. }) {
                 pane.hint = Some(pending_hint(kind).to_string());
@@ -109,11 +121,29 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
             vec![Effect::Draw]
         }
         Event::HoldStarted => {
-            pane.activity = pane.activity.hold_started();
+            if pane.activity == Activity::Idle {
+                pane.held_workers = Some(HeldWorkers {
+                    since: now,
+                    workers: Vec::new(),
+                });
+                pane.activity = pane.activity.hold_started();
+            }
             vec![Effect::Draw]
         }
+        Event::HeldWorkers(workers) => {
+            if let Some(held) = pane
+                .held_workers
+                .as_mut()
+                .filter(|_| pane.activity == Activity::Holding)
+            {
+                held.workers = workers;
+                vec![Effect::Draw]
+            } else {
+                Vec::new()
+            }
+        }
         Event::HoldEnded => {
-            pane.activity = pane.activity.hold_ended();
+            end_hold(&mut pane);
             vec![Effect::Draw]
         }
         Event::Resized(size) => {
@@ -132,6 +162,7 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
         }
         Event::OpenEditor | Event::EditorClosed(_) => Vec::new(),
         Event::WireLost => {
+            end_hold(&mut pane);
             pane.link = pane.link.wire_lost();
             vec![Effect::Draw]
         }
@@ -155,6 +186,11 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
         effects.retain(|effect| !matches!(effect, Effect::Draw));
     }
     (pane, effects)
+}
+
+fn end_hold(pane: &mut Pane) {
+    pane.held_workers = None;
+    pane.activity = pane.activity.hold_ended();
 }
 
 fn draw_if(changed: bool) -> Vec<Effect> {

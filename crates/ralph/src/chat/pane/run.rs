@@ -150,7 +150,10 @@ impl Shell {
                 self.recall = Recall::new(lines.clone());
                 self.history = lines;
             }
-            Inbound::Thread(thread) => self.setup.thread = thread,
+            Inbound::Thread(thread) => {
+                self.apply(vec![Event::HoldEnded]);
+                self.setup.thread = thread;
+            }
             Inbound::Ask { kind, hinted } => {
                 self.apply(vec![Event::Asked(kind)]);
                 if !hinted {
@@ -323,7 +326,7 @@ impl Shell {
         match key.code {
             KeyCode::Char('c') if ctrl => self.interrupt(),
             KeyCode::Char('d') if ctrl && self.draft_is_empty() => {
-                if self.pane.activity == Activity::Idle {
+                if matches!(self.pane.activity, Activity::Idle | Activity::Holding) {
                     let _ = self.out.send(Outbound::Quit);
                 }
             }
@@ -442,6 +445,7 @@ impl Shell {
         let text = match said {
             Ok(()) => {
                 let named = to.as_ref().map_or("main".to_string(), ToString::to_string);
+                self.apply(vec![Event::HoldEnded]);
                 self.setup.thread = to;
                 format!("steered to {named}")
             }

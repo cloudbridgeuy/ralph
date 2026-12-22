@@ -7,6 +7,7 @@ use crate::chat::queue::Queued;
 use crate::chat::send_it::prefill_commands;
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_pair::QuestionKind;
+use ralph_core::chat_pane::Event;
 use ralph_core::serve_hold_seat::HoldReport;
 use reedline::Reedline;
 use std::collections::VecDeque;
@@ -122,10 +123,7 @@ impl RemoteSession {
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
         lock(&self.stream).send(&encode_frame(id, request))?;
         let resumes = matches!(request, ClientMsg::HoldResume { .. });
-        let mut progress = Progress::new(
-            resumes || matches!(request, ClientMsg::Hold { progress: true, .. }),
-            self.stdout_is_tty && self.typing.link.is_none(),
-        );
+        let mut progress = Progress::new(self, request);
         let mut holding = resumes || matches!(request, ClientMsg::Hold { .. });
         let mut last_ping = Instant::now();
         let mut sent = false;
@@ -155,11 +153,15 @@ impl RemoteSession {
                 })
             };
             let Some(msg) = replayed.map_or_else(read, |msg| Ok(Some(msg)))? else {
+                progress.finish_pane();
                 if holding {
                     self.end_hold(HOLD_END_WAIT);
                 }
                 return Ok(None);
             };
+            if cancel.is_cancelled() || matches!(msg, ServerMsg::Report { .. }) {
+                progress.finish_pane();
+            }
             if let ServerMsg::HoldProgress { workers } = msg {
                 progress.update(workers);
                 continue;
@@ -239,29 +241,50 @@ impl RemoteSession {
     }
 }
 
-struct Progress {
-    panel: Option<HoldPanel>,
+enum Target<'a> {
+    Inline(HoldPanel),
+    Pane(&'a Sender<Inbound>),
 }
 
-impl Progress {
-    fn new(enabled: bool, tty: bool) -> Self {
-        Self {
-            panel: enabled.then(|| HoldPanel::remote(local::colored(tty))),
+struct Progress<'a>(Option<Target<'a>>);
+
+impl<'a> Progress<'a> {
+    fn new(remote: &'a RemoteSession, request: &ClientMsg) -> Self {
+        if !matches!(
+            request,
+            ClientMsg::Hold { progress: true, .. } | ClientMsg::HoldResume { .. }
+        ) {
+            return Self(None);
+        }
+        match &remote.typing.link {
+            Some(link) => Self::pane(&link.to),
+            None => Self(Some(Target::Inline(HoldPanel::remote(local::colored(
+                remote.stdout_is_tty,
+            ))))),
         }
     }
 
+    fn pane(to: &'a Sender<Inbound>) -> Self {
+        let _ = to.send(Inbound::Event(Event::HoldStarted));
+        Self(Some(Target::Pane(to)))
+    }
+
     fn update(&mut self, workers: Vec<HoldProgress>) {
+        if let Some(Target::Pane(to)) = &self.0 {
+            let _ = to.send(Inbound::Event(Event::HeldWorkers(workers)));
+            return;
+        }
         if workers.is_empty() {
             self.clear();
         }
-        if let Some(panel) = &mut self.panel {
+        if let Some(Target::Inline(panel)) = &mut self.0 {
             panel.set_facts(workers);
         }
         self.paint();
     }
 
     fn paint(&mut self) {
-        if let Some(panel) = &mut self.panel {
+        if let Some(Target::Inline(panel)) = &mut self.0 {
             let size = hold_size();
             if panel.has_facts() && panel.stale(size) {
                 panel.paint("", size, &mut io::stdout());
@@ -270,20 +293,28 @@ impl Progress {
     }
 
     fn clear(&mut self) {
-        if let Some(panel) = &mut self.panel {
+        if let Some(Target::Inline(panel)) = &mut self.0 {
             panel.clear(hold_size(), &mut io::stdout());
+        }
+    }
+
+    fn finish_pane(&mut self) {
+        if matches!(self.0, Some(Target::Pane(_))) {
+            self.finish();
         }
     }
 
     fn finish(&mut self) {
         self.clear();
-        self.panel = None;
+        if let Some(Target::Pane(to)) = self.0.take() {
+            let _ = to.send(Inbound::Event(Event::HoldEnded));
+        }
     }
 }
 
-impl Drop for Progress {
+impl Drop for Progress<'_> {
     fn drop(&mut self) {
-        self.clear();
+        self.finish();
     }
 }
 
@@ -293,6 +324,50 @@ mod tests {
     use super::*;
     use ralph_server::chat::serve_proto::decode_frame;
     use std::io::Read;
+
+    #[test]
+    fn pane_progress_sends_empty_replacements_and_ends_once() {
+        let (to, from) = std::sync::mpsc::channel();
+        let mut progress = Progress::pane(&to);
+        progress.update(Vec::new());
+        progress.finish();
+        progress.update(Vec::new());
+        drop(progress);
+        drop(to);
+        assert!(matches!(
+            from.recv().unwrap(),
+            Inbound::Event(Event::HoldStarted)
+        ));
+        assert!(
+            matches!(from.recv().unwrap(), Inbound::Event(Event::HeldWorkers(workers)) if workers.is_empty())
+        );
+        assert!(matches!(
+            from.recv().unwrap(),
+            Inbound::Event(Event::HoldEnded)
+        ));
+        assert!(from.try_recv().is_err());
+    }
+
+    #[test]
+    fn pane_progress_ends_on_drop_and_tolerates_receiver_loss() {
+        let (to, from) = std::sync::mpsc::channel();
+        drop(Progress::pane(&to));
+        drop(to);
+        assert!(matches!(
+            from.recv().unwrap(),
+            Inbound::Event(Event::HoldStarted)
+        ));
+        assert!(matches!(
+            from.recv().unwrap(),
+            Inbound::Event(Event::HoldEnded)
+        ));
+        drop(from);
+        let (to, from) = std::sync::mpsc::channel();
+        drop(from);
+        let mut progress = Progress::pane(&to);
+        progress.update(Vec::new());
+        progress.finish();
+    }
 
     fn end_after(replies: &[ServerMsg], wait: Duration) -> (Vec<ClientMsg>, Duration) {
         let (session, mut server) = pair_session(Duration::from_millis(10));
