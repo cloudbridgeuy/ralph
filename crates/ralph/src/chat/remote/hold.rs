@@ -243,7 +243,7 @@ impl RemoteSession {
 
 enum Target<'a> {
     Inline(HoldPanel),
-    Pane(&'a Sender<Inbound>),
+    Pane(&'a Sender<Inbound>, &'a Mutex<Wire>),
 }
 
 struct Progress<'a>(Option<Target<'a>>);
@@ -257,20 +257,21 @@ impl<'a> Progress<'a> {
             return Self(None);
         }
         match &remote.typing.link {
-            Some(link) => Self::pane(&link.to),
+            Some(link) => Self::pane(&link.to, &remote.stream),
             None => Self(Some(Target::Inline(HoldPanel::remote(local::colored(
                 remote.stdout_is_tty,
             ))))),
         }
     }
 
-    fn pane(to: &'a Sender<Inbound>) -> Self {
+    fn pane(to: &'a Sender<Inbound>, wire: &'a Mutex<Wire>) -> Self {
+        lock(wire).hold_input = HoldInput::PaneExchange;
         let _ = to.send(Inbound::Event(Event::HoldStarted));
-        Self(Some(Target::Pane(to)))
+        Self(Some(Target::Pane(to, wire)))
     }
 
     fn update(&mut self, workers: Vec<HoldProgress>) {
-        if let Some(Target::Pane(to)) = &self.0 {
+        if let Some(Target::Pane(to, _)) = &self.0 {
             let _ = to.send(Inbound::Event(Event::HeldWorkers(workers)));
             return;
         }
@@ -299,14 +300,15 @@ impl<'a> Progress<'a> {
     }
 
     fn finish_pane(&mut self) {
-        if matches!(self.0, Some(Target::Pane(_))) {
+        if matches!(self.0, Some(Target::Pane(_, _))) {
             self.finish();
         }
     }
 
     fn finish(&mut self) {
         self.clear();
-        if let Some(Target::Pane(to)) = self.0.take() {
+        if let Some(Target::Pane(to, wire)) = self.0.take() {
+            lock(wire).hold_input = HoldInput::PaneIdle;
             let _ = to.send(Inbound::Event(Event::HoldEnded));
         }
     }
@@ -327,10 +329,19 @@ mod tests {
 
     #[test]
     fn pane_progress_sends_empty_replacements_and_ends_once() {
+        let (session, _server) = pair_session(Duration::from_millis(10));
         let (to, from) = std::sync::mpsc::channel();
-        let mut progress = Progress::pane(&to);
+        let mut progress = Progress::pane(&to, &session.stream);
+        assert!(matches!(
+            lock(&session.stream).hold_input,
+            HoldInput::PaneExchange
+        ));
         progress.update(Vec::new());
         progress.finish();
+        assert!(matches!(
+            lock(&session.stream).hold_input,
+            HoldInput::PaneIdle
+        ));
         progress.update(Vec::new());
         drop(progress);
         drop(to);
@@ -350,8 +361,13 @@ mod tests {
 
     #[test]
     fn pane_progress_ends_on_drop_and_tolerates_receiver_loss() {
+        let (session, _server) = pair_session(Duration::from_millis(10));
         let (to, from) = std::sync::mpsc::channel();
-        drop(Progress::pane(&to));
+        drop(Progress::pane(&to, &session.stream));
+        assert!(matches!(
+            lock(&session.stream).hold_input,
+            HoldInput::PaneIdle
+        ));
         drop(to);
         assert!(matches!(
             from.recv().unwrap(),
@@ -364,7 +380,7 @@ mod tests {
         drop(from);
         let (to, from) = std::sync::mpsc::channel();
         drop(from);
-        let mut progress = Progress::pane(&to);
+        let mut progress = Progress::pane(&to, &session.stream);
         progress.update(Vec::new());
         progress.finish();
     }
