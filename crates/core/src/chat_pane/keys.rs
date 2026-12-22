@@ -2,6 +2,26 @@ use super::Activity;
 use crate::chat_pair::QuestionKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchKey {
+    Open,
+    Older,
+    Newer,
+    Type(char),
+    Backspace,
+    Accept,
+    Cancel,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SearchAction {
+    Pass,
+    Consumed,
+    Accept(String),
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneInput {
     Submit,
     Interrupt,

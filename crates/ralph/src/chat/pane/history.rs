@@ -8,6 +8,10 @@ fn apply(swap: Swap, input: &mut Input) -> bool {
             input.replace_history(draft.as_str());
             true
         }
+        Swap::Restore(text) => {
+            input.replace_history(&text);
+            true
+        }
         Swap::Clear => {
             input.replace_history("");
             true
@@ -21,7 +25,16 @@ pub(super) fn up(recall: &mut Recall, input: &mut Input) -> bool {
         input.move_line(true);
         return false;
     }
-    apply(recall.up(input.text(), row), input)
+    let cursor = input.view().cursor();
+    let (last_row, last_col) = (cursor.0, cursor.1);
+    let at_end = last_row + 1 == input.view().lines().len()
+        && input.view().lines()[last_row].chars().count() == last_col;
+    let swap = if at_end && !input.text().is_empty() {
+        recall.up_at_end(input.text(), row)
+    } else {
+        recall.up(input.text(), row)
+    };
+    apply(swap, input)
 }
 
 pub(super) fn down(recall: &mut Recall, input: &mut Input) -> bool {

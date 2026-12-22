@@ -1,9 +1,9 @@
 use super::commands::{CommandOut, CommandSink, Typed};
 use super::complete::complete;
-use super::draw::{draw, Chrome};
+use super::draw::{draw, search_area, Chrome};
 use super::editor;
 use super::input::Input;
-use super::keys::KeyRoute;
+use super::keys::{dispatch, paste_text, KeyRoute};
 use super::link::{Handback, Inbound, Outbound, Panel, Setup, Side, Steered};
 use super::paste::paste;
 use super::status::{Boxed, Running};
@@ -58,7 +58,7 @@ struct Shell {
     pane: Pane,
     input: Input,
     recall: Recall,
-    history: Vec<String>,
+    awaiting_thread: bool,
     screen: Screen,
     setup: Setup,
     boxed: Boxed,
@@ -85,7 +85,7 @@ pub(in crate::chat) fn open(
         pane: Pane::new(Size { columns, rows }),
         input: Input::new(setup.mode),
         recall: Recall::new(setup.history.clone()),
-        history: setup.history.clone(),
+        awaiting_thread: false,
         screen,
         setup,
         boxed: Boxed::default(),
@@ -123,8 +123,7 @@ impl Shell {
                 match event::read() {
                     Ok(TerminalEvent::Key(key)) if key.kind == KeyEventKind::Press => self.key(key),
                     Ok(TerminalEvent::Paste(text)) => {
-                        self.input
-                            .insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
+                        paste_text(&mut self.input, &mut self.recall, &text);
                     }
                     Ok(TerminalEvent::Resize(columns, rows)) => {
                         self.apply(vec![Event::Resized(Size { columns, rows })]);
@@ -141,23 +140,31 @@ impl Shell {
         match msg {
             Inbound::Event(event) => self.apply(vec![event]),
             Inbound::Draft(text) => {
-                if let Some(draft) = Draft::parse(&text).filter(|_| self.draft_is_empty()) {
+                if let Some(draft) = Draft::parse(&text)
+                    .filter(|_| self.draft_is_empty() && self.recall.preview().is_none())
+                {
                     self.input.reset(draft.as_str());
+                    self.recall.end_walk();
                 }
             }
             Inbound::History(lines) => {
-                self.recall = Recall::new(lines.clone());
-                self.history = lines;
+                if !self.awaiting_thread {
+                    self.recall.load(lines);
+                }
             }
             Inbound::Thread(thread) => {
+                if self.awaiting_thread && self.setup.thread != thread {
+                    return;
+                }
+                self.awaiting_thread = false;
                 self.apply(vec![Event::HoldEnded]);
                 if self.setup.thread != thread {
-                    let text = self.input.text().to_string();
-                    self.input.reset(&text);
+                    self.reset_for_thread();
                 }
                 self.setup.thread = thread;
             }
             Inbound::Ask { kind, hinted } => {
+                self.recall.search(ralph_core::chat_pane::SearchKey::Cancel);
                 self.apply(vec![Event::Asked(kind)]);
                 if !hinted {
                     self.pane.hint = None;
@@ -224,6 +231,7 @@ impl Shell {
         match effect {
             Effect::SetDraft(draft) => {
                 self.input.reset(draft.as_str());
+                self.recall.end_walk();
                 Vec::new()
             }
             Effect::Suspend => self.edit(),
@@ -269,9 +277,14 @@ impl Shell {
             colors: &self.setup.status.colors,
             leading: self.setup.status.leading,
         };
+        let search = self
+            .recall
+            .preview()
+            .map(|(query, hit)| search_area(query, hit));
+        let view = search.as_ref().unwrap_or_else(|| self.input.view());
         let _ = self
             .screen
-            .draw(|frame| draw(frame, &self.pane, &chrome, self.input.view()));
+            .draw(|frame| draw(frame, &self.pane, &chrome, view));
     }
 
     fn turn_runs(&self) -> bool {
@@ -283,6 +296,16 @@ impl Shell {
                     ..
                 }
         )
+    }
+
+    fn reset_for_thread(&mut self) {
+        let text = self
+            .recall
+            .held()
+            .unwrap_or_else(|| self.input.text())
+            .to_string();
+        self.recall.switch_thread();
+        self.input.reset(&text);
     }
 
     fn draft_is_empty(&self) -> bool {
@@ -306,7 +329,12 @@ impl Shell {
                 return;
             }
         }
-        match self.input.key(key, &mut self.recall) {
+        let route = if matches!(self.pane.activity, Activity::Asking { .. }) {
+            self.input.key(key, &mut self.recall)
+        } else {
+            dispatch(&mut self.input, &mut self.recall, key)
+        };
+        match route {
             KeyRoute::None => {}
             KeyRoute::Submit => self.action(PaneInput::Submit),
             KeyRoute::Interrupt => self.action(PaneInput::Interrupt),
@@ -317,6 +345,7 @@ impl Shell {
             KeyRoute::Complete => {
                 let completer = (self.setup.completer)(self.setup.thread.clone());
                 let event = complete(&mut self.input, &completer);
+                self.recall.edited(self.input.text());
                 self.apply(event.into_iter().collect());
             }
         }
@@ -324,7 +353,10 @@ impl Shell {
 
     fn action(&mut self, key: PaneInput) {
         match pane_action(key, self.pane.activity, self.draft_is_empty()) {
-            PaneAction::Clear => self.input.reset(""),
+            PaneAction::Clear => {
+                self.input.reset("");
+                self.recall.end_walk();
+            }
             PaneAction::Decline => self.answer(None),
             PaneAction::Cancel => {
                 let queue = std::mem::take(&mut self.queue);
@@ -355,9 +387,9 @@ impl Shell {
             return;
         }
         self.input.reset("");
+        self.recall.end_walk();
         if action != PaneAction::AnswerDraft {
-            self.history.push(line.clone());
-            self.recall = Recall::new(self.history.clone());
+            self.recall.record(&line);
         }
         match action {
             PaneAction::AnswerDraft => self.answer(Some(line)),
@@ -422,8 +454,8 @@ impl Shell {
                 let named = to.as_ref().map_or("main".to_string(), ToString::to_string);
                 self.apply(vec![Event::HoldEnded]);
                 if self.setup.thread != to {
-                    let text = self.input.text().to_string();
-                    self.input.reset(&text);
+                    self.reset_for_thread();
+                    self.awaiting_thread = true;
                 }
                 self.setup.thread = to;
                 format!("steered to {named}")
@@ -440,6 +472,7 @@ impl Shell {
         let event = paste(&mut self.input, read_image_bytes, |bytes| {
             side.upload(thread, bytes)
         });
+        self.recall.edited(self.input.text());
         self.apply(event.into_iter().collect());
     }
 }
