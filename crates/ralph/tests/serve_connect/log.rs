@@ -602,3 +602,37 @@ fn connection_failure_invalid_token_reports_no_os_code() {
     assert!(!row.contains(&token_file.display().to_string()));
     assert!(!row.contains("a serve token is 64 lowercase hex characters"));
 }
+
+#[test]
+fn fresh_worker_events_are_logged_once_across_standing_and_replay() {
+    let mut f = Fixture::start();
+    let (_client, pty) = f.attach();
+    let (mut wire, hello) = LogWire::connect(&f);
+    f.report(&f.store(), "w1", "PRIVATE-REPORT-ZQ");
+    f.shows(&pty, "1 unread");
+    f.block("w2", "PRIVATE-REQUEST-ZQ");
+    f.shows(&pty, "Permission (w2 · Bash): ls");
+    for id in 2..5 {
+        wire.send(id, json!({"type": "standing"}));
+        wire.until("standing");
+    }
+    wire.send(
+        5,
+        json!({"type": "replay", "serve_id": hello["serve_id"], "after": 0}),
+    );
+    wire.until("replay_end");
+    fs::remove_file(f.store().join("blocked/w2")).unwrap();
+    f.shows(&pty, "w2 permission settled");
+    for id in 6..9 {
+        wire.send(id, json!({"type": "standing"}));
+        wire.until("standing");
+    }
+    drop(wire);
+    f.serve.stop();
+    let text = f.read("serve.err");
+    for row in ["reported w1 done 1 unread", "blocked w2 Bash", "settled w2"] {
+        assert_eq!(text.matches(row).count(), 1, "{row}: {text}");
+    }
+    assert!(!text.contains("PRIVATE-REPORT-ZQ"));
+    assert!(!text.contains("PRIVATE-REQUEST-ZQ"));
+}

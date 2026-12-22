@@ -1,5 +1,5 @@
 use super::clients::{write_frame, Writer};
-use super::Host;
+use super::{Host, ServeLog};
 use crate::chat::thread::{label_in, thread_dir};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
@@ -13,6 +13,35 @@ use ralph_server::chat::serve_proto::{
 use std::path::PathBuf;
 use std::sync::PoisonError;
 use std::time::Instant;
+
+pub(super) fn facts(pushes: &[PushEvent]) -> Vec<(SessionKey, WorkerId, Option<String>)> {
+    pushes
+        .iter()
+        .filter_map(|push| match push {
+            PushEvent::Blocked {
+                thread,
+                worker,
+                content,
+                ..
+            } => Some((
+                thread.clone().map_or(SessionKey::Main, SessionKey::Thread),
+                worker.clone(),
+                content.as_ref().map(|content| content.tool.clone()),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(super) fn emit(log: ServeLog, facts: Vec<(SessionKey, WorkerId, Option<String>)>) {
+    for (key, worker, tool) in facts {
+        let event = match &tool {
+            Some(tool) => ServeEvent::Blocked(&worker, tool),
+            None => ServeEvent::Settled(&worker),
+        };
+        log.emit(Scope::Session(key), event);
+    }
+}
 
 fn thread_of(key: &SessionKey) -> Option<ThreadId> {
     match key {
@@ -147,10 +176,12 @@ pub(super) fn standing_reply(host: &Host, writer: &Writer) -> ServerMsg {
                 .unwrap_or_default()
         },
     );
+    let observed = facts(&pushes);
     pushes.into_iter().for_each(|push| {
         host.clients.push_event(push);
     });
     drop(seen);
+    emit(host.log, observed);
     for text in unlisted {
         host.log.emit(Scope::Serve, ServeEvent::Warned(&text));
         if write_frame(writer, 0, &ServerMsg::Notice { text }).is_err() {

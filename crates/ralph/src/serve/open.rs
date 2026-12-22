@@ -3,7 +3,7 @@ use super::connection::permit_open;
 use super::held::chat_frame;
 use super::hold::HoldJob;
 use super::send_it::RunControl;
-use super::sink::{inbox_sink, session_events, SocketSink};
+use super::sink::{logged_inbox_sink, session_events, SocketSink};
 use super::{drive, step, Host, ServeLog};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
 use crate::chat::client_monitor::watch_headless_with_notice;
@@ -26,7 +26,7 @@ use ralph_core::chat_thread_cmd::{check_open_model, OpenOpts, ThreadOp};
 use ralph_core::program_status::Phase;
 use ralph_core::schedule::proposed;
 use ralph_core::serve_hold_seat::HoldSeat;
-use ralph_core::serve_log::{Scope, ServeEvent};
+use ralph_core::serve_log::{changes, observe, Sample, Scope, ServeEvent};
 use ralph_core::serve_supervisor::{CloseMark, Effect, Input};
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
@@ -72,6 +72,7 @@ impl Drop for Turning<'_> {
 pub(super) struct OpenSession {
     log: ServeLog,
     key: SessionKey,
+    sample: Mutex<Option<Sample>>,
     maintenance: Mutex<Option<HostGuard>>,
     idle: Arc<AtomicBool>,
     pub(super) session: Session,
@@ -103,6 +104,25 @@ pub(super) fn typed_call(line: &String) -> TurnCall<'_> {
 }
 
 impl OpenSession {
+    fn sample(&self, now: Duration) {
+        let status = self.session.status();
+        let mut sample = self
+            .sample
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Ok(next) = observe(sample.as_ref(), now, &status) else {
+            return;
+        };
+        let previous = sample.replace(next.clone());
+        drop(sample);
+        if let Some(previous) = previous {
+            let events = changes(&previous, &next, now);
+            for event in events {
+                self.log.emit(Scope::Session(self.key.clone()), event);
+            }
+        }
+    }
+
     pub(super) fn warn(&self, message: &str) {
         self.log.emit(
             Scope::Session(self.key.clone()),
@@ -464,7 +484,7 @@ pub(super) fn open_session_with_headless(
             settings.tuning.keepalive_hours,
             Arc::clone(&idle),
             daily_drift,
-            inbox_sink(key.clone(), move |event| {
+            logged_inbox_sink(key.clone(), log, move |event| {
                 inbox_clients.push_event(event);
             }),
         )
@@ -485,6 +505,7 @@ pub(super) fn open_session_with_headless(
     Ok(OpenSession {
         log,
         key: key.clone(),
+        sample: Mutex::new(None),
         label,
         maintenance: Mutex::new(Some(maintenance)),
         idle,
@@ -512,6 +533,17 @@ pub(super) fn open_session_with_headless(
 pub(super) struct Sessions(Mutex<Vec<(SessionKey, Arc<OpenSession>)>>);
 
 impl Sessions {
+    pub(super) fn sample(&self, now: Duration) {
+        let sessions: Vec<_> = self
+            .lock()
+            .iter()
+            .map(|(_, session)| Arc::clone(session))
+            .collect();
+        for session in sessions {
+            session.sample(now);
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(SessionKey, Arc<OpenSession>)>> {
         self.0
             .lock()
@@ -865,6 +897,37 @@ mod tests {
         fn shutdown(&self) {
             self.0.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    #[test]
+    fn tick_samples_without_prompt_panes_and_reopen_starts_fresh() {
+        let first_dir = tempfile::tempdir().unwrap();
+        let second_dir = tempfile::tempdir().unwrap();
+        let sessions = Sessions::default();
+        let make_open = |path: &Path| {
+            open_session_with_headless(
+                &SessionKey::Main,
+                path,
+                Vec::new(),
+                SessionOutputs {
+                    clients: Arc::default(),
+                    log: ServeLog::new(crate::cli::LogDetail::Events),
+                },
+                || HeadlessShutdown::with_hosts(path.to_path_buf(), vec![]),
+            )
+            .unwrap()
+        };
+        sessions.insert(SessionKey::Main, make_open(first_dir.path()));
+        let first = sessions.get(&SessionKey::Main).unwrap();
+        assert!(first.sample.lock().unwrap().is_none());
+        sessions.sample(Duration::ZERO);
+        assert!(first.sample.lock().unwrap().is_some());
+        sessions.remove(&SessionKey::Main).unwrap();
+        sessions.insert(SessionKey::Main, make_open(second_dir.path()));
+        let reopened = sessions.get(&SessionKey::Main).unwrap();
+        assert!(reopened.sample.lock().unwrap().is_none());
+        sessions.sample(Duration::from_secs(1));
+        assert!(reopened.sample.lock().unwrap().is_some());
     }
 
     #[test]

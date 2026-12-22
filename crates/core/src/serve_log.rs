@@ -1,10 +1,12 @@
 use crate::chat_pair::PairRole;
 use crate::chat_process::SessionKey;
+use crate::chat_status::Status;
 use crate::code_frame::Columns;
 use crate::pane_style::{clip, rule_header, Line, Part, RuleHeader, Tone};
 use crate::serve_access::AuthRefusal;
-use crate::worker::Choice;
+use crate::worker::{Choice, ReportKind, WorkerId, WorkerIdError};
 use chrono::NaiveTime;
+use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -76,6 +78,13 @@ pub enum TurnEnd {
     Exit,
 }
 pub enum ServeEvent<'a> {
+    Reported(&'a WorkerId, ReportKind, usize),
+    Blocked(&'a WorkerId, &'a str),
+    Settled(&'a WorkerId),
+    WorkerSeen(&'a WorkerId),
+    WorkerGone(&'a WorkerId),
+    NapStarted,
+    NapEnded(Duration),
     Request(&'static str),
     FrameError(FrameFailure),
     Client(ClientEvent),
@@ -98,13 +107,58 @@ pub enum ServeEvent<'a> {
     Warned(&'a str),
     Notice(&'a str),
 }
+#[derive(Clone)]
+pub struct Sample {
+    pub workers: BTreeSet<WorkerId>,
+    pub nap_since: Option<Duration>,
+}
+
+pub fn observe(
+    before: Option<&Sample>,
+    now: Duration,
+    status: &Status,
+) -> Result<Sample, WorkerIdError> {
+    let workers = status
+        .workers
+        .iter()
+        .filter(|worker| !worker.is_gone())
+        .map(|worker| WorkerId::parse(&worker.id))
+        .collect::<Result<_, _>>()?;
+    let nap_since = status
+        .napping
+        .then(|| before.and_then(|sample| sample.nap_since).unwrap_or(now));
+    Ok(Sample { workers, nap_since })
+}
+
+pub fn changes<'a>(before: &'a Sample, after: &'a Sample, now: Duration) -> Vec<ServeEvent<'a>> {
+    let mut events = Vec::new();
+    events.extend(
+        before
+            .workers
+            .difference(&after.workers)
+            .map(ServeEvent::WorkerGone),
+    );
+    events.extend(
+        after
+            .workers
+            .difference(&before.workers)
+            .map(ServeEvent::WorkerSeen),
+    );
+    match (before.nap_since, after.nap_since) {
+        (None, Some(_)) => events.push(ServeEvent::NapStarted),
+        (Some(start), None) => events.push(ServeEvent::NapEnded(now.saturating_sub(start))),
+        _ => {}
+    }
+    events
+}
 pub fn severity(event: &ServeEvent<'_>) -> Severity {
     match event {
         ServeEvent::Config(_) | ServeEvent::Warned(_) | ServeEvent::Refused(..) => {
             Severity::Warning
         }
         ServeEvent::Request(_) => Severity::Frame,
-        ServeEvent::TurnRejected
+        ServeEvent::Blocked(..)
+        | ServeEvent::TurnRejected
         | ServeEvent::FrameError(_)
         | ServeEvent::Client(ClientEvent::Refused | ClientEvent::Cut) => Severity::Warning,
         ServeEvent::NotOpened
@@ -149,6 +203,32 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
     };
     let owned;
     let (verb, detail) = match event {
+        ServeEvent::Reported(id, kind, unread) => {
+            owned = format!("{id} {} {unread} unread", kind.as_str());
+            ("reported", owned.as_str())
+        }
+        ServeEvent::Blocked(id, detail) => {
+            owned = format!("{id} {detail}");
+            ("blocked", owned.as_str())
+        }
+        ServeEvent::Settled(id) => {
+            owned = id.to_string();
+            ("settled", owned.as_str())
+        }
+        ServeEvent::WorkerSeen(id) => {
+            owned = id.to_string();
+            ("worker seen", owned.as_str())
+        }
+        ServeEvent::WorkerGone(id) => {
+            owned = id.to_string();
+            ("worker gone", owned.as_str())
+        }
+        ServeEvent::NapStarted => ("nap started", ""),
+        ServeEvent::NapEnded(duration) => {
+            owned = format!("{:.3}s", duration.as_secs_f64());
+            ("nap ended", owned.as_str())
+        }
+
         ServeEvent::Request(s) => ("request", *s),
         ServeEvent::FrameError(failure) => (
             "request failed",
@@ -364,5 +444,145 @@ mod path_tests {
             Columns(u16::MAX),
         );
         assert!(row.plain().ends_with(path));
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+    use crate::chat_status::{Status, WorkerActivity, WorkerState};
+    use crate::worker::{ReportKind, WorkerId};
+    use crate::workers_view::RowState;
+    use std::collections::BTreeSet;
+
+    fn status(ids: &[&str], napping: bool) -> Status {
+        Status {
+            workers: ids
+                .iter()
+                .map(|id| WorkerState {
+                    id: (*id).into(),
+                    state: RowState::Live(WorkerActivity::Running),
+                })
+                .collect(),
+            napping,
+            ..Status::default()
+        }
+    }
+
+    fn ids(names: &[&str]) -> BTreeSet<WorkerId> {
+        names
+            .iter()
+            .map(|name| WorkerId::parse(name).expect("valid worker ID"))
+            .collect()
+    }
+
+    fn rows(events: &[ServeEvent<'_>]) -> Vec<String> {
+        events
+            .iter()
+            .map(|event| log_line(NaiveTime::MIN, &Scope::Serve, event, Columns(100)).plain())
+            .collect()
+    }
+
+    #[test]
+    fn worker_sets_diff_by_typed_identity() {
+        let first = observe(None, Duration::from_secs(1), &status(&["a", "b"], false))
+            .expect("valid test sample");
+        assert_eq!(first.workers, ids(&["a", "b"]));
+        let mut retained = status(&["a", "b"], false);
+        retained.workers.push(WorkerState {
+            id: "gone".into(),
+            state: RowState::Gone,
+        });
+        let live = observe(None, Duration::from_secs(1), &retained).expect("valid test sample");
+        assert_eq!(live.workers, ids(&["a", "b"]));
+        let reorder = observe(
+            Some(&first),
+            Duration::from_secs(2),
+            &status(&["b", "a"], false),
+        )
+        .expect("valid test sample");
+        assert!(changes(&first, &reorder, Duration::from_secs(2)).is_empty());
+        let added = observe(
+            Some(&reorder),
+            Duration::from_secs(3),
+            &status(&["a", "b", "c"], false),
+        )
+        .expect("valid test sample");
+        assert_eq!(
+            rows(&changes(&reorder, &added, Duration::from_secs(3))),
+            ["00:00:00 ● serve worker seen c"]
+        );
+        let replaced = observe(
+            Some(&added),
+            Duration::from_secs(4),
+            &status(&["a", "c", "d"], false),
+        )
+        .expect("valid test sample");
+        let result = rows(&changes(&added, &replaced, Duration::from_secs(4)));
+        assert_eq!(result.len(), 2);
+        assert!(result.contains(&"00:00:00 ● serve worker gone b".to_string()));
+        assert!(result.contains(&"00:00:00 ● serve worker seen d".to_string()));
+        let removed = observe(
+            Some(&replaced),
+            Duration::from_secs(5),
+            &status(&["a", "c"], false),
+        )
+        .expect("valid test sample");
+        assert_eq!(
+            rows(&changes(&replaced, &removed, Duration::from_secs(5))),
+            ["00:00:00 ● serve worker gone d"]
+        );
+        assert!(observe(
+            Some(&removed),
+            Duration::from_secs(6),
+            &status(&["bad id"], true)
+        )
+        .is_err());
+        assert_eq!(removed.workers, ids(&["a", "c"]));
+        assert_eq!(removed.nap_since, None);
+    }
+
+    #[test]
+    fn nap_baseline_and_edges_preserve_start_time() {
+        let first = observe(None, Duration::from_secs(10), &status(&["a"], true))
+            .expect("valid test sample");
+        assert_eq!(first.nap_since, Some(Duration::from_secs(10)));
+        let still = observe(Some(&first), Duration::from_secs(12), &status(&["a"], true))
+            .expect("valid test sample");
+        assert!(changes(&first, &still, Duration::from_secs(12)).is_empty());
+        let ended = observe(
+            Some(&still),
+            Duration::from_secs(15),
+            &status(&["a"], false),
+        )
+        .expect("valid test sample");
+        assert_eq!(
+            rows(&changes(&still, &ended, Duration::from_secs(15))),
+            ["00:00:00 ● serve nap ended 5.000s"]
+        );
+        let started = observe(Some(&ended), Duration::from_secs(20), &status(&["a"], true))
+            .expect("valid test sample");
+        assert_eq!(started.nap_since, Some(Duration::from_secs(20)));
+        assert_eq!(
+            rows(&changes(&ended, &started, Duration::from_secs(20))),
+            ["00:00:00 ● serve nap started"]
+        );
+    }
+
+    #[test]
+    fn activity_events_render_details() {
+        let id = WorkerId::parse("worker-a").expect("valid test sample");
+        assert_eq!(
+            rows(&[
+                ServeEvent::Reported(&id, ReportKind::Warning, 2),
+                ServeEvent::Blocked(&id, "permission"),
+                ServeEvent::Settled(&id)
+            ]),
+            [
+                "00:00:00 ● serve reported worker-a warning 2 unread",
+                "00:00:00 ! serve blocked worker-a permission",
+                "00:00:00 ● serve settled worker-a"
+            ]
+        );
     }
 }

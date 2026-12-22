@@ -185,20 +185,23 @@ pub(crate) fn run(args: ServeArgs, log: ServeLog) -> Result<(), Box<dyn std::err
     let mut draining_since = None;
     let mut drain_tick: Option<Instant> = None;
     let mut drain_clock = DrainClock::new(DrainConfig::default());
-    let mut polled = Instant::now();
+    let started = Instant::now();
+    let mut polled = started;
     let mut heartbeat_at = Instant::now();
     loop {
         if polled.elapsed() >= BLOCKED_POLL {
             polled = Instant::now();
             let mut seen = host.blocked.lock().unwrap_or_else(PoisonError::into_inner);
-            poll_blocked(&mut seen, draining_since, &host.sessions.stores(), &|id| {
+            let pushes = poll_blocked(&mut seen, draining_since, &host.sessions.stores(), &|id| {
                 label_in(&thread_dir(&config_root(&host.store_dir), id), id)
-            })
-            .into_iter()
-            .for_each(|push| {
+            });
+            let observed = blocked::facts(&pushes);
+            pushes.into_iter().for_each(|push| {
                 host.clients.push_event(push);
             });
             drop(seen);
+            blocked::emit(host.log, observed);
+            host.sessions.sample(started.elapsed());
             connection::push_bars(&host);
         }
         if host.liveness.heartbeat_due(heartbeat_at.elapsed()) {
