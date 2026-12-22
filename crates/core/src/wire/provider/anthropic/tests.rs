@@ -445,6 +445,41 @@ fn cache_read_rates() {
     }
 }
 
+fn override_cache_read_cost(bare: &str, input: f64) -> Option<f64> {
+    let model = format!("{bare}[1m]");
+    let overrides = std::collections::BTreeMap::from([(
+        bare.to_string(),
+        crate::wire::price::PriceOverride {
+            input,
+            ..Default::default()
+        },
+    )]);
+    let price = crate::wire::price::resolve_price(
+        &Anthropic.prices(),
+        &overrides,
+        &Anthropic.rates(&model),
+        &model,
+        1_000_000,
+    )?;
+    crate::wire::price::usd(
+        &map_usage(&json!({"cache_read_input_tokens": 1_000_000})),
+        &price,
+    )
+}
+
+#[test]
+fn opus_5_6_override_prices_cache_reads_at_five_percent() {
+    assert_eq!(override_cache_read_cost("claude-opus-5-6", 4.0), Some(0.2));
+}
+
+#[test]
+fn sonnet_5_6_override_prices_cache_reads_at_five_percent() {
+    assert_eq!(
+        override_cache_read_cost("claude-sonnet-5-6", 2.0),
+        Some(0.1)
+    );
+}
+
 #[test]
 fn registry_returns_anthropic() {
     assert_eq!(provider(ProviderId::Anthropic).id(), ProviderId::Anthropic);
@@ -504,6 +539,8 @@ fn price_factor_covers_speed_and_geo() {
         Some(2.0)
     );
     assert_eq!(factor(json!({"speed": "fast"}), "claude-haiku-5-5"), None);
+    assert_eq!(factor(json!({"speed": "fast"}), "claude-opus-5-6"), None);
+    assert_eq!(factor(json!({"speed": "fast"}), "claude-sonnet-5-6"), None);
     assert_eq!(
         factor(json!({"inference_geo": "not_available"}), "claude-opus-4-5"),
         Some(1.0)
@@ -568,7 +605,7 @@ fn fable_5_2_price_table_entry() {
             output: 40.0,
         })
     );
-    assert_eq!(table.as_of, "2026-11-23");
+    assert_eq!(table.as_of, "2026-12-21");
 }
 
 #[test]

@@ -34,6 +34,79 @@ pub(super) fn sigint(child: &Reaped) {
     signal(child, "-INT");
 }
 
+fn live_worker(fixture: &Fixture) {
+    let owner = ralph_core::worker::HandoffFiles::opencode(&fixture.store(), "W1").owner;
+    std::fs::create_dir_all(owner.parent().expect("owner parent")).expect("owner directory");
+    std::fs::write(owner, "").expect("owner");
+    assert!(ralph_server::workers::running_workers(&fixture.store())
+        .iter()
+        .any(
+            |worker| worker.id() == "W1" && worker.worker().is_some_and(|worker| worker.is_live())
+        ));
+}
+
+fn start_prompt_hold(fixture: &Fixture) -> (Reaped, Pty, usize) {
+    live_worker(fixture);
+    let (child, pty) = fixture.prompt_pane(&[]);
+    let from = pty.output.lock().expect("output").len();
+    fixture.press(&pty, "/hold W1\r");
+    (child, pty, from)
+}
+
+fn await_prompt_hold(fixture: &Fixture, pty: &Pty, from: usize) {
+    fixture.wait_for("held worker progress", |f| {
+        let raw = pty.output.lock().expect("output").clone();
+        let text = String::from_utf8_lossy(&raw[from..]);
+        (text.contains("\r\x1b[JW1 · held ") || f.visible(&pty.output).contains("W1 · held "))
+            .then_some(())
+    });
+}
+
+#[test]
+fn prompt_hold_never_writes_inline_panel_bytes() {
+    let fixture = Fixture::start();
+    let (_child, pty, from) = start_prompt_hold(&fixture);
+    await_prompt_hold(&fixture, &pty, from);
+    let raw = pty.output.lock().expect("output").clone();
+    let text = String::from_utf8_lossy(&raw[from..]);
+    assert!(!text.contains("\r\x1b[JW1 · held "), "{text:?}");
+}
+
+#[test]
+fn prompt_hold_places_workers_above_hints_and_clears_them() {
+    let fixture = Fixture::start();
+    let (_child, pty, from) = start_prompt_hold(&fixture);
+    await_prompt_hold(&fixture, &pty, from);
+    let screen = fixture.visible(&pty.output);
+    let lines: Vec<_> = screen.lines().collect();
+    assert!(
+        lines
+            .windows(2)
+            .any(|rows| rows[0].contains("W1 · held ") && rows[1].contains("Enter send")),
+        "{screen:?}"
+    );
+    fixture.report(&fixture.store(), "W1", "FIRST-REPORT");
+    fixture.wait_for("held worker to clear", |f| {
+        (!f.visible(&pty.output).contains("W1 · held ")).then_some(())
+    });
+}
+
+#[test]
+fn connected_hold_keeps_inline_panel_bytes() {
+    let fixture = Fixture::start();
+    live_worker(&fixture);
+    let (_child, pty) =
+        fixture.attach_with(Pty::open(), &[], &[("TERM", "dumb"), ("NO_COLOR", "1")]);
+    let from = pty.output.lock().expect("output").len();
+    fixture.press(&pty, "/hold W1\r");
+    fixture.wait_for("inline held worker", |_| {
+        let raw = pty.output.lock().expect("output");
+        String::from_utf8_lossy(&raw[from..])
+            .contains("\r\x1b[JW1 · held ")
+            .then_some(())
+    });
+}
+
 #[test]
 fn a_hold_reads_only_its_report_even_if_it_was_already_unread() {
     let fixture = Fixture::with_two_reports();
