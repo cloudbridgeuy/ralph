@@ -407,6 +407,7 @@ pub fn run(
     } = assembled;
     let switch_argv = SwitchArgv {
         store: thread::config_root(&store_dir),
+        earlier: args.earlier.clone(),
         recent_history_tokens: args.recent_history_tokens,
         wrap_width: args.wrap_width,
         skills: args.skills.clone(),
@@ -609,6 +610,7 @@ pub fn run(
         tickets: &config.tickets,
         store: &store_dir,
         thread: resolved_thread.as_ref(),
+        earlier: args.earlier.as_ref(),
         monitor: &monitor,
         remote: &remote,
         config: &config_snapshot,

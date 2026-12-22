@@ -63,6 +63,7 @@ pub fn runs(route: &Route) -> Runs {
             Err(_) => Runs::Client,
         },
         Route::Switch { parsed: Ok(_), .. }
+        | Route::Surf { .. }
         | Route::CloseThread { parsed: Ok(_), .. }
         | Route::Answer(Ok(_)) => Runs::OwnFrame,
         Route::SendIt(command) => match command {

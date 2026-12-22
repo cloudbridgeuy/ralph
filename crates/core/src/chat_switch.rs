@@ -1,4 +1,5 @@
 use crate::chat_status::Listed;
+use crate::chat_surf::{Place, Trail};
 use crate::chat_thread::{open_check, ThreadId, ThreadMeta, ThreadRef};
 use crate::chat_thread_cmd::OpenOpts;
 use std::ffi::OsString;
@@ -20,6 +21,7 @@ pub enum SwitchTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwitchArgv {
     pub store: PathBuf,
+    pub earlier: Option<Place>,
     pub recent_history_tokens: Option<usize>,
     pub wrap_width: Option<usize>,
     pub skills: Vec<PathBuf>,
@@ -28,6 +30,28 @@ pub struct SwitchArgv {
     pub no_inbox_sound: bool,
     pub no_inbox_notification: bool,
     pub skip_summary: bool,
+}
+
+impl SwitchArgv {
+    pub fn leaving(&self, from: Option<&ThreadId>, to: &SwitchTarget) -> SwitchArgv {
+        let next = match to {
+            SwitchTarget::Main => Place::Main,
+            SwitchTarget::Thread(id) => Place::Thread(ThreadRef::of(id)),
+        };
+        let trail = Trail::new(from.map(ThreadRef::of), self.earlier.clone()).moved(next);
+        SwitchArgv {
+            earlier: trail.earlier().cloned(),
+            ..self.clone()
+        }
+    }
+
+    pub fn closing(&self, from: Option<&ThreadId>) -> SwitchArgv {
+        let trail = Trail::new(from.map(ThreadRef::of), self.earlier.clone()).dropped_to_main();
+        SwitchArgv {
+            earlier: trail.earlier().cloned(),
+            ..self.clone()
+        }
+    }
 }
 
 pub fn switch_decision(
@@ -71,6 +95,9 @@ pub fn switch_argv(opts: &SwitchArgv, target: &SwitchTarget) -> Vec<OsString> {
     if let SwitchTarget::Thread(name) = target {
         argv.extend(["--thread".into(), name.to_string().into()]);
     }
+    if let Some(earlier) = &opts.earlier {
+        argv.extend(["--earlier".into(), earlier.to_string().into()]);
+    }
     if let Some(tokens) = opts.recent_history_tokens {
         argv.extend(["--recent-history-tokens".into(), tokens.to_string().into()]);
     }
@@ -104,6 +131,7 @@ pub fn switch_argv(opts: &SwitchArgv, target: &SwitchTarget) -> Vec<OsString> {
 mod tests {
     use super::*;
     use crate::chat_status::RunningWorker;
+    use crate::chat_surf::Place;
     use crate::chat_thread::{Merged, Parked, ThreadId, ThreadMeta};
     use crate::worker::{ChildState, HarnessId, WorkerId};
     use std::ffi::OsString;
@@ -130,6 +158,7 @@ mod tests {
     fn argv_opts() -> SwitchArgv {
         SwitchArgv {
             store: PathBuf::from("/main/store"),
+            earlier: None,
             recent_history_tokens: None,
             wrap_width: None,
             skills: Vec::new(),
@@ -303,5 +332,79 @@ mod tests {
                 "--skip-summary",
             ]
         );
+    }
+
+    #[test]
+    fn a_switch_carries_the_place_it_leaves() {
+        let from_main = argv_opts().leaving(None, &SwitchTarget::Thread(name("a")));
+        assert_eq!(from_main.earlier, Some(Place::Main));
+        assert_eq!(
+            strings(switch_argv(&from_main, &SwitchTarget::Thread(name("a")))),
+            [
+                "chat",
+                "--store",
+                "/main/store",
+                "--thread",
+                "a",
+                "--earlier",
+                "main",
+            ]
+        );
+        let from_a = from_main.leaving(Some(&name("a")), &SwitchTarget::Thread(name("b")));
+        assert_eq!(
+            from_a.earlier,
+            Some(Place::Thread(ThreadRef::of(&name("a"))))
+        );
+        assert_eq!(
+            strings(switch_argv(&from_a, &SwitchTarget::Thread(name("b")))),
+            [
+                "chat",
+                "--store",
+                "/main/store",
+                "--thread",
+                "b",
+                "--earlier",
+                "a",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_close_carries_no_closed_thread() {
+        let at_b = SwitchArgv {
+            earlier: Some(Place::Thread(ThreadRef::of(&name("a")))),
+            ..argv_opts()
+        };
+        let closed_b = at_b.closing(Some(&name("b")));
+        assert_eq!(
+            closed_b.earlier,
+            Some(Place::Thread(ThreadRef::of(&name("a"))))
+        );
+        assert_eq!(
+            strings(switch_argv(&closed_b, &SwitchTarget::Main)),
+            ["chat", "--store", "/main/store", "--earlier", "a"]
+        );
+
+        let at_a = SwitchArgv {
+            earlier: Some(Place::Main),
+            ..argv_opts()
+        };
+        let closed_a = at_a.closing(Some(&name("a")));
+        assert_eq!(closed_a.earlier, None);
+        assert_eq!(
+            strings(switch_argv(&closed_a, &SwitchTarget::Main)),
+            ["chat", "--store", "/main/store"]
+        );
+    }
+
+    #[test]
+    fn no_earlier_place_adds_no_argument() {
+        let opts = SwitchArgv {
+            earlier: None,
+            ..argv_opts()
+        };
+        let argv = strings(switch_argv(&opts, &SwitchTarget::Thread(name("a"))));
+        assert!(!argv.iter().any(|arg| arg == "--earlier"));
+        assert_eq!(argv, ["chat", "--store", "/main/store", "--thread", "a"]);
     }
 }

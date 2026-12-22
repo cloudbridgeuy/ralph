@@ -330,7 +330,8 @@ fn thread_offers(args: &[&str], partial: &str, facts: &CompletionFacts) -> Offer
             | ThreadSub::Main
             | ThreadSub::Park
             | ThreadSub::Pull
-            | ThreadSub::Revive,
+            | ThreadSub::Revive
+            | ThreadSub::Surf,
         )
         | None => Offers::default(),
     }

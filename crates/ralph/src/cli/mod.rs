@@ -6,6 +6,7 @@
 use clap::{Parser, Subcommand};
 use ralph_core::chat_memory::{FxEffort, FxModel};
 use ralph_core::chat_pair::PairId;
+use ralph_core::chat_surf::Place;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::inbox_post::validate_source;
 use ralph_core::serve_access::ConnectTarget;
@@ -652,6 +653,10 @@ returns. It never reads chat input: Ctrl-C or Ctrl-D only detaches it."
         help = "Create a new thread even if an open thread already has that name"
     )]
     pub new_thread: bool,
+
+    /// Thread this chat was on before; ralph sets it when it switches threads.
+    #[arg(long, hide = true, value_parser = Place::parse)]
+    pub earlier: Option<Place>,
 
     #[arg(
         long,

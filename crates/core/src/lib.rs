@@ -51,6 +51,7 @@ pub mod chat_stage;
 pub mod chat_stash;
 pub mod chat_status;
 pub mod chat_suggestion;
+pub mod chat_surf;
 pub mod chat_switch;
 pub mod chat_thinking;
 pub mod chat_thread;

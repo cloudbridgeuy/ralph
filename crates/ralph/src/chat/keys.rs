@@ -363,6 +363,7 @@ impl Keys<'_> {
             &hold_targets(&status),
         )
         .allowing(self.skills)
+        .retraced(self.local.earlier)
     }
 
     fn edit(&self, mut queue: Queue, seed: &str, watch: &TurnWatch) -> (Queue, bool) {

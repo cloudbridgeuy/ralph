@@ -23,6 +23,7 @@ use ralph_core::chat_pair::INFO_ONLY_IN_PANE;
 use ralph_core::chat_stage::view::{view_lines, StageView};
 use ralph_core::chat_stage::{stage_text, StageCommand, STAGE_EMPTY_LINE, STAGE_USAGE};
 use ralph_core::chat_status::Route;
+use ralph_core::chat_surf::Place;
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::chat_view::ViewHost;
@@ -58,6 +59,7 @@ pub struct LocalRoute<'a> {
     pub tickets: &'a TicketKeys,
     pub store: &'a Path,
     pub thread: Option<&'a ThreadId>,
+    pub earlier: Option<&'a Place>,
     pub monitor: &'a Monitor,
     pub remote: &'a RemoteStatus,
     pub config: &'a ConfigSnapshot,
@@ -373,6 +375,7 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         } => writeln!(out, "{usage}")?,
         Route::Send(_)
         | Route::Switch { .. }
+        | Route::Surf { .. }
         | Route::ThreadOp { .. }
         | Route::CloseThread { .. }
         | Route::Shell(_)
@@ -520,6 +523,7 @@ mod tests {
             tickets: &config.tickets,
             store: dir,
             thread: None,
+            earlier: None,
             monitor: &monitor,
             remote: &remote,
             config: &snapshot,

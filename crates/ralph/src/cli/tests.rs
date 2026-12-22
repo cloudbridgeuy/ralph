@@ -903,3 +903,45 @@ fn test_cli_mute_parses_words_store_and_sound() {
     assert_eq!(until.store, Some(std::path::PathBuf::from("/s")));
     assert!(Cli::try_parse_from(["ralph", "mute", "--bogus"]).is_err());
 }
+
+#[test]
+fn the_earlier_argument_is_read_back() {
+    use ralph_core::chat_surf::Place;
+    use ralph_core::chat_switch::{switch_argv, SwitchArgv, SwitchTarget};
+    use ralph_core::chat_thread::{ThreadId, ThreadRef};
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    let base = SwitchArgv {
+        store: PathBuf::from("/s"),
+        earlier: None,
+        recent_history_tokens: None,
+        wrap_width: None,
+        skills: Vec::new(),
+        permission_mode: None,
+        worktree_dir: None,
+        no_inbox_sound: false,
+        no_inbox_notification: false,
+        skip_summary: false,
+    };
+    for place in [Place::Main, Place::Thread(ThreadRef::parse("t1").unwrap())] {
+        let opts = SwitchArgv {
+            earlier: Some(place.clone()),
+            ..base.clone()
+        };
+        let argv = std::iter::once(OsString::from("ralph")).chain(switch_argv(
+            &opts,
+            &SwitchTarget::Thread(ThreadId::parse("t2").unwrap()),
+        ));
+        let Some(Commands::Chat(chat)) = Cli::try_parse_from(argv).unwrap().command else {
+            panic!("expected chat");
+        };
+        assert_eq!(chat.earlier, Some(place));
+    }
+    let argv =
+        std::iter::once(OsString::from("ralph")).chain(switch_argv(&base, &SwitchTarget::Main));
+    let Some(Commands::Chat(chat)) = Cli::try_parse_from(argv).unwrap().command else {
+        panic!("expected chat");
+    };
+    assert_eq!(chat.earlier, None);
+}
