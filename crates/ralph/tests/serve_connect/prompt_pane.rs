@@ -6,6 +6,8 @@ const CTRL_D: &str = "\x04";
 const CTRL_G: &str = "\x07";
 const ALT_ENTER: &str = "\x1b\r";
 const UP: &str = "\x1b[A";
+const DOWN: &str = "\x1b[B";
+const LEFT: &str = "\x1b[D";
 pub(super) const PANE_READY: &str = "Enter send";
 
 impl Fixture {
@@ -121,6 +123,65 @@ fn a_prompt_pane_sends_turns_commands_and_drafts() {
     fixture.turn_ends();
     fixture.press(&pty, "/thread open side-zq --new\r");
     fixture.shows(&pty, "thread side-zq is open");
+}
+
+#[test]
+fn up_moves_before_recall() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.pane_sends(&pty, "older-up-zq");
+    fixture.press(&pty, &format!("aaaa{ALT_ENTER}bbbb{UP}up-marker-zq\r"));
+    fixture.turn_starts("up-marker-zq");
+    let turns = fixture.read("turns.log");
+    assert!(turns.contains("aaaaup-marker-zq\\nbbbb"), "{turns}");
+}
+
+#[test]
+fn down_moves_before_restore() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.pane_sends(&pty, "older-down-zq");
+    fixture.press(
+        &pty,
+        &format!(
+            "aaaa{ALT_ENTER}bbbb{}{DOWN}down-marker-zq\r",
+            LEFT.repeat(5)
+        ),
+    );
+    fixture.turn_starts("down-marker-zq");
+    let turns = fixture.read("turns.log");
+    assert!(turns.contains("aaaa\\nbbbbdown-marker-zq"), "{turns}");
+}
+
+#[test]
+fn history_restores_a_blank_draft() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.pane_sends(&pty, "blank-history-zq");
+    fixture.press(&pty, &format!("{UP}{DOWN}blank-restored-zq"));
+    fixture.shows_after_the_status_line(&pty, "blank-restored-zq");
+    let screen = fixture.visible(&pty.output);
+    assert_eq!(
+        screen.lines().nth(1).map(str::trim_end),
+        Some("blank-restored-zq"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn history_edges_keep_and_restore_the_draft() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.press(&pty, &format!("{UP}{DOWN}blank-guard-zq\r"));
+    fixture.turn_starts("blank-guard-zq");
+    fixture.turn_ends();
+    fixture.pane_sends(&pty, "newest-guard-zq");
+    fixture.press(&pty, &format!("held-zq{UP}{UP}{UP}"));
+    fixture.shows_after_the_status_line(&pty, "blank-guard-zq");
+    fixture.press(&pty, DOWN);
+    fixture.shows_after_the_status_line(&pty, "newest-guard-zq");
+    fixture.press(&pty, &format!("{DOWN}{DOWN}\r"));
+    fixture.turn_starts("held-zq");
 }
 
 #[test]

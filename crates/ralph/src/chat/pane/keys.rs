@@ -22,8 +22,8 @@ pub(super) fn route(key: KeyEvent, draft_is_empty: bool, esc_twice: bool) -> Key
         KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::PasteImage,
         KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::Newline,
         KeyCode::Tab => KeyRoute::Complete,
-        KeyCode::Up => KeyRoute::HistoryUp,
-        KeyCode::Down => KeyRoute::HistoryDown,
+        KeyCode::Up if key.modifiers.is_empty() => KeyRoute::HistoryUp,
+        KeyCode::Down if key.modifiers.is_empty() => KeyRoute::HistoryDown,
         _ => KeyRoute::Textarea,
     }
 }
