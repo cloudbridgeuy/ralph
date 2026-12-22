@@ -237,13 +237,14 @@ ralph wire sessions [--dir PATH] [--json]
 Keep one chat store and its open threads alive in a long-lived foreground process for `ralph chat --connect`, on a private Unix socket and, with `--tailscale` or `--listen`, on a `ralph://` URL behind a bearer token. Runs in the foreground until Ctrl-C, SIGTERM or SIGHUP. Details: [ralph serve](guide/ralph-serve.md).
 
 ```bash
-ralph serve --store <DIR> [--print-socket]
+ralph serve --store <DIR> [--log quiet|events|frames] [--print-socket]
 ralph serve --store <DIR> [--tailscale | --listen <ADDR:PORT>] [--print-url | --rotate-token]
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--store <DIR>` | Required. Chat store directory to serve (relative to cwd; created if missing). `RALPH_CHAT_STORE` must be unset or empty |
+| `--log <LEVEL>` | Stderr detail. `events` (default) shows session, client, turn, worker and nap activity. `quiet` shows warnings, failures and blocked permissions. `frames` adds the name of each incoming request. |
 | `--print-socket` | Print `<home>/.ralph/run/serve-<key12>/serve.sock` to stdout and exit without starting `serve`, creating directories, or claiming locks |
 | `--tailscale` | Also listen on this machine's Tailscale address, port 7419, behind a token. Conflicts with `--listen` |
 | `--listen <ADDR:PORT>` | Also listen on this tailnet (100.64.0.0/10) or loopback address behind a token. Other addresses are refused |

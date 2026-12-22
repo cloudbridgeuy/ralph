@@ -1,9 +1,11 @@
+use super::ServeLog;
 use crate::cli::ServeArgs;
 use crate::web_tailscale::discover;
 use ralph_core::serve_access::{
     judge, AuthRefusal, ConnectTarget, DnsName, ListenAddr, RemoteHost, ServeToken, AUTH_LINE_MAX,
     TOKEN_BYTES,
 };
+use ralph_core::serve_log::{Scope, ServeEvent};
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
 use ralph_server::chat::serve_stream::ServeStream;
 use ralph_server::chat::session::PeerUid;
@@ -115,7 +117,10 @@ impl TcpGate {
     }
 }
 
-pub(super) fn admit(accepted: Accepted) -> io::Result<Result<Admitted, AuthRefusal>> {
+pub(super) fn admit(
+    accepted: Accepted,
+    log: ServeLog,
+) -> io::Result<Result<Admitted, AuthRefusal>> {
     let (mut stream, addr, token_file) = match accepted {
         Accepted::Local(stream, peer) => return Ok(Ok(Admitted { stream, peer })),
         Accepted::Remote(shake) => (shake.stream, shake.addr, shake.token_file),
@@ -125,12 +130,12 @@ pub(super) fn admit(accepted: Accepted) -> io::Result<Result<Admitted, AuthRefus
     stream.set_read_timeout(None)?;
     match judge(&expected, &line) {
         Ok(()) => {
-            eprintln!("ralph serve: admitted {addr}");
+            log.emit(Scope::Serve, ServeEvent::Admitted(addr));
             let peer = PeerUid(current_uid());
             Ok(Ok(Admitted { stream, peer }))
         }
         Err(refusal) => {
-            eprintln!("ralph serve: refused {addr}: {refusal:?}");
+            log.emit(Scope::Serve, ServeEvent::Refused(addr, refusal));
             let message = REFUSED.to_string();
             stream.write_all(encode_frame(0, &ServerMsg::Error { message }).as_bytes())?;
             Ok(Err(refusal))
@@ -233,7 +238,7 @@ mod tests {
         let wrong = ServeToken::from_bytes([7; TOKEN_BYTES]);
         let (accepted, client) = handshake(&file, &auth_line(&wrong));
         assert!(matches!(
-            admit(accepted).unwrap(),
+            admit(accepted, ServeLog::new(crate::cli::LogDetail::Events)).unwrap(),
             Err(AuthRefusal::WrongToken)
         ));
         let mut reply = String::new();
@@ -241,12 +246,14 @@ mod tests {
         let message = REFUSED.to_string();
         assert_eq!(reply, encode_frame(0, &ServerMsg::Error { message }));
         let (accepted, _client) = handshake(&file, &auth_line(&token));
-        let admitted = admit(accepted).unwrap().unwrap();
+        let admitted = admit(accepted, ServeLog::new(crate::cli::LogDetail::Events))
+            .unwrap()
+            .unwrap();
         assert_eq!(admitted.peer, PeerUid(current_uid()));
         assert_eq!(rotate(&file).unwrap(), load_or_create(&file).unwrap());
         let (accepted, _client) = handshake(&file, &auth_line(&token));
         assert!(matches!(
-            admit(accepted).unwrap(),
+            admit(accepted, ServeLog::new(crate::cli::LogDetail::Events)).unwrap(),
             Err(AuthRefusal::WrongToken)
         ));
     }

@@ -730,7 +730,11 @@ fn a_message_sent_before_a_client_closes_is_still_handled_after_hello() {
         .unwrap();
     drop(peer);
 
-    let reader = BufReader::new(ServeStream::from(server));
+    let reader = TracedReader {
+        reader: BufReader::new(ServeStream::from(server)),
+        log: host.log,
+        number: 0,
+    };
     let writer: Writer = Arc::new(Mutex::new(Vec::<u8>::new()));
     let mut client = None;
     let outcome = converse(reader, &writer, &host, &mut client, PeerUid(0));

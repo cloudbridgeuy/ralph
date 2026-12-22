@@ -719,10 +719,19 @@ pub(crate) struct ClaudeHost {
     workers: Mutex<HashMap<WorkerId, ClaudeWorker>>,
     starting: Mutex<HashMap<String, u32>>,
     closed: AtomicBool,
+    notice: crate::workers::headless::ResumeNotice,
 }
 
 impl ClaudeHost {
+    #[cfg(test)]
     pub(crate) fn new(store_dir: PathBuf) -> Arc<Self> {
+        Self::with_notice(store_dir, Arc::new(|message| crate::warn::notice(message)))
+    }
+
+    pub(crate) fn with_notice(
+        store_dir: PathBuf,
+        notice: crate::workers::headless::ResumeNotice,
+    ) -> Arc<Self> {
         for id in request_ids(&store_dir, CLAUDE_OWNER_DIR) {
             sweep_owner(&HandoffFiles::claude(&store_dir, &id));
         }
@@ -731,6 +740,7 @@ impl ClaudeHost {
             workers: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
+            notice,
         })
     }
 

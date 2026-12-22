@@ -77,7 +77,17 @@ pub(super) fn client_events(alerts: Alerts, term: Arc<TermStatus>) -> Emit {
 }
 
 pub(crate) fn watch_headless(store_dir: PathBuf) -> HeadlessShutdown {
-    let headless = HeadlessShutdown::new(store_dir);
+    start_headless(HeadlessShutdown::new(store_dir))
+}
+
+pub(crate) fn watch_headless_with_notice(
+    store_dir: PathBuf,
+    notice: ralph_server::workers::headless::ResumeNotice,
+) -> HeadlessShutdown {
+    start_headless(HeadlessShutdown::with_notice(store_dir, notice))
+}
+
+fn start_headless(headless: HeadlessShutdown) -> HeadlessShutdown {
     for host in headless.hosts() {
         let resumed = Arc::clone(host);
         std::thread::spawn(move || resumed.resume());

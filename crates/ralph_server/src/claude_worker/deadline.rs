@@ -77,7 +77,7 @@ impl ClaudeHost {
         };
         resumed
             .launch(|record, request| self.launch(id, &request, Some(&record)))
-            .and_then(|worker| resumed.adopt(worker, &self.closed))
+            .and_then(|worker| resumed.adopt(worker, &self.closed, &*self.notice))
             .inspect_err(|error| resumed.report(error))
     }
 }

@@ -46,8 +46,9 @@ pub(super) fn greet_reply(
     writer: &Writer,
     id: u64,
     reply: &ServerMsg,
+    number: u64,
 ) -> io::Result<u64> {
-    host.clients.greet_hello(writer, id, |head_seq| {
+    host.clients.greet_number(writer, id, number, |head_seq| {
         let mut msg = reply.clone();
         if let ServerMsg::Hello { head_seq: seq, .. } = &mut msg {
             *seq = head_seq;
@@ -90,6 +91,7 @@ pub(super) struct HoldProbe {
     pending: Vec<u8>,
     last_rx: Instant,
     timeout: Duration,
+    observed: Option<(super::ServeLog, u64)>,
 }
 
 impl HoldProbe {
@@ -98,16 +100,18 @@ impl HoldProbe {
             pending: Vec::new(),
             last_rx: Instant::now(),
             timeout,
+            observed: None,
         }
     }
 
     pub(super) fn check(&mut self, wire: &mut Wire<'_>) -> Contact {
-        if wire.reader.get_ref().set_nonblocking(true).is_err() {
+        if wire.reader.stream().set_nonblocking(true).is_err() {
             return Contact::Gone;
         }
+        self.observed = wire.reader.trace();
         let contact = self.drain(wire);
         warn_if_err(
-            wire.reader.get_ref().set_nonblocking(false),
+            wire.reader.stream().set_nonblocking(false),
             "Failed to restore hold socket blocking mode",
         );
         match contact {
@@ -131,11 +135,13 @@ impl HoldProbe {
                     self.last_rx = Instant::now();
                     let line = std::mem::take(&mut self.pending);
                     let text = String::from_utf8_lossy(&line);
+                    let decoded = decode_frame::<ClientMsg>(text.trim_end());
+                    super::log::observe_frame(self.observed, &decoded);
                     let Ok(Envelope {
                         id,
                         body: ClientMsg::Ping { token },
                         ..
-                    }) = decode_frame::<ClientMsg>(text.trim_end())
+                    }) = decoded
                     else {
                         return Contact::Ended;
                     };

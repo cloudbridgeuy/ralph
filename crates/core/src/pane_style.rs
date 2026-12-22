@@ -33,6 +33,8 @@ pub enum Tone {
     Blocked,
     Active,
     Pill(Pill),
+    Warning,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

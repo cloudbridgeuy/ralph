@@ -2,7 +2,6 @@
     clippy::expect_used,
     reason = "helpers outside #[test] fns fail the test by panicking"
 )]
-
 use ralph_core::worker::{Report, INBOX_DIR};
 use ralph_server::chat::serve_proto::VERSION;
 use ralph_server::worker_mcp::Inbox;
@@ -18,11 +17,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-
 const REPLY: &str = "STUBREPLY-ZK9Q";
 const DEADLINE: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(25);
-
 const STUB: &str = r#"#!/bin/sh
 D="$(dirname "$0")/.."
 printf '%s\n' "$*" >> "$D/calls.log"
@@ -52,7 +49,6 @@ while IFS= read -r line; do
   esac
 done
 "#;
-
 type Output = Arc<Mutex<Vec<u8>>>;
 
 struct Pty {
@@ -998,3 +994,6 @@ mod thread_ls;
 mod typing;
 #[path = "serve_connect/vt.rs"]
 mod vt;
+
+#[path = "serve_connect/log.rs"]
+mod log;

@@ -3,10 +3,10 @@ use super::connection::permit_open;
 use super::held::chat_frame;
 use super::hold::HoldJob;
 use super::send_it::RunControl;
-use super::sink::{inbox_sink, session_events, SocketSink};
-use super::{drive, step, Host};
+use super::sink::{logged_inbox_sink, session_events, SocketSink};
+use super::{drive, step, Host, ServeLog};
 use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled, TurnOutput};
-use crate::chat::client_monitor::watch_headless;
+use crate::chat::client_monitor::watch_headless_with_notice;
 use crate::chat::session::{load_custom_prompt, PromptOutput};
 use crate::chat::statusbar::model_alias;
 use crate::chat::thread::open::prepare_open;
@@ -26,6 +26,7 @@ use ralph_core::chat_thread_cmd::{check_open_model, OpenOpts, ThreadOp};
 use ralph_core::program_status::Phase;
 use ralph_core::schedule::proposed;
 use ralph_core::serve_hold_seat::HoldSeat;
+use ralph_core::serve_log::{changes, observe, Sample, Scope, ServeEvent};
 use ralph_core::serve_supervisor::{CloseMark, Effect, Input};
 use ralph_core::worker::Grants;
 use ralph_server::chat::ask::Ask;
@@ -45,7 +46,6 @@ use ralph_server::chat::stage::reply;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::config::effective_grants;
 use ralph_server::subprocess::{AskPush, OutputGate};
-use ralph_server::warn::warn;
 use ralph_server::watches::{locked, CloseGuard};
 use ralph_server::workers::headless::HeadlessShutdown;
 use std::error::Error;
@@ -70,6 +70,9 @@ impl Drop for Turning<'_> {
 }
 
 pub(super) struct OpenSession {
+    log: ServeLog,
+    key: SessionKey,
+    sample: Mutex<Option<Sample>>,
     maintenance: Mutex<Option<HostGuard>>,
     idle: Arc<AtomicBool>,
     pub(super) session: Session,
@@ -101,9 +104,39 @@ pub(super) fn typed_call(line: &String) -> TurnCall<'_> {
 }
 
 impl OpenSession {
-    pub(super) fn turn(&self, text: &str) -> Result<TurnOutcome, Box<dyn Error>> {
+    fn sample(&self, now: Duration) {
+        let status = self.session.status();
+        let mut sample = self
+            .sample
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Ok(next) = observe(sample.as_ref(), now, &status) else {
+            return;
+        };
+        let previous = sample.replace(next.clone());
+        drop(sample);
+        if let Some(previous) = previous {
+            let events = changes(&previous, &next, now);
+            for event in events {
+                self.log.emit(Scope::Session(self.key.clone()), event);
+            }
+        }
+    }
+
+    pub(super) fn warn(&self, message: &str) {
+        self.log.emit(
+            Scope::Session(self.key.clone()),
+            ServeEvent::Warned(message),
+        );
+    }
+
+    pub(super) fn turn(
+        &self,
+        text: &str,
+        trace: (Option<u64>, super::log::PromptKind),
+    ) -> Result<TurnOutcome, Box<dyn Error>> {
         let line = text.to_owned();
-        self.turn_call(&typed_call(&line), None, &renew(&self.cancel))
+        self.turn_call(&typed_call(&line), None, &renew(&self.cancel), trace)
     }
 
     pub(super) fn turn_call(
@@ -111,6 +144,7 @@ impl OpenSession {
         call: &TurnCall,
         run: Option<&SendItRunId>,
         cancel: &CancelToken,
+        trace: (Option<u64>, super::log::PromptKind),
     ) -> Result<TurnOutcome, Box<dyn Error>> {
         let maintenance = self
             .maintenance
@@ -121,8 +155,16 @@ impl OpenSession {
         }
         let _turning = Turning::start(&self.idle);
         let mut ran = None;
-        self.session
-            .around(&mut || ran = Some(self.session.turn_in_run(call, run, cancel)));
+        self.session.around(&mut || {
+            let (client, kind) = trace;
+            let guard =
+                client.map(|client| self.log.turn(client, self.key.clone(), call.sent, kind));
+            let result = self.session.turn_completion(call, run, cancel);
+            if let (Some(guard), Ok(completion)) = (guard, &result) {
+                guard.finish(*completion);
+            }
+            ran = Some(result.map(TurnOutcome::from));
+        });
         ran.ok_or("snapshots did not run the turn")?
     }
 
@@ -343,24 +385,43 @@ fn start_hosts<H, M>(
     (headless(), maintenance(*key == SessionKey::Main))
 }
 
+pub(super) struct SessionOutputs {
+    pub(super) clients: Arc<Clients>,
+    pub(super) log: ServeLog,
+}
+
 pub(super) fn open_session(
     key: &SessionKey,
     store_dir: &Path,
     model_args: Vec<String>,
     clients: Arc<Clients>,
+    log: ServeLog,
 ) -> Result<OpenSession, Box<dyn Error>> {
-    open_session_with_headless(key, store_dir, model_args, clients, || {
-        watch_headless(store_dir.to_path_buf())
-    })
+    open_session_with_headless(
+        key,
+        store_dir,
+        model_args,
+        SessionOutputs { clients, log },
+        || {
+            let key = key.clone();
+            watch_headless_with_notice(
+                store_dir.to_path_buf(),
+                Arc::new(move |message| {
+                    log.emit(Scope::Session(key.clone()), ServeEvent::Notice(message));
+                }),
+            )
+        },
+    )
 }
 
 pub(super) fn open_session_with_headless(
     key: &SessionKey,
     store_dir: &Path,
     model_args: Vec<String>,
-    clients: Arc<Clients>,
+    outputs: SessionOutputs,
     make_headless: impl FnOnce() -> HeadlessShutdown,
 ) -> Result<OpenSession, Box<dyn Error>> {
+    let SessionOutputs { clients, log } = outputs;
     let settings = load_settings(store_dir, None, None)?;
     let files = settings
         .loaded
@@ -369,7 +430,10 @@ pub(super) fn open_session_with_headless(
         .prompt_files(dirs::home_dir().as_deref());
     let (custom_prompt, warnings) = load_custom_prompt(&files, PromptOutput::Serve);
     let (empty, warning) = settings.loaded.config.chat.empty_submit_setting();
-    warnings.iter().chain(&warning).for_each(warn);
+    warnings
+        .iter()
+        .chain(&warning)
+        .for_each(|message| log.emit(Scope::Session(key.clone()), ServeEvent::Config(message)));
     let sink = Arc::new(SocketSink::default());
     let emit = session_events(
         key.clone(),
@@ -410,8 +474,9 @@ pub(super) fn open_session_with_headless(
         .iter()
         .chain(&settings.tuning.reset_warnings)
         .chain(&start_warnings)
-        .for_each(warn);
+        .for_each(|message| log.emit(Scope::Session(key.clone()), ServeEvent::Config(message)));
     let idle = Arc::new(AtomicBool::new(true));
+    let inbox_clients = Arc::clone(&clients);
     let (headless, maintenance) = start_hosts(key, make_headless, |daily_drift| {
         session.refresh();
         spawn_session_host(
@@ -419,8 +484,8 @@ pub(super) fn open_session_with_headless(
             settings.tuning.keepalive_hours,
             Arc::clone(&idle),
             daily_drift,
-            inbox_sink(key.clone(), move |event| {
-                clients.push_event(event);
+            logged_inbox_sink(key.clone(), log, move |event| {
+                inbox_clients.push_event(event);
             }),
         )
     });
@@ -438,6 +503,9 @@ pub(super) fn open_session_with_headless(
         resolved: None,
     };
     Ok(OpenSession {
+        log,
+        key: key.clone(),
+        sample: Mutex::new(None),
         label,
         maintenance: Mutex::new(Some(maintenance)),
         idle,
@@ -465,6 +533,17 @@ pub(super) fn open_session_with_headless(
 pub(super) struct Sessions(Mutex<Vec<(SessionKey, Arc<OpenSession>)>>);
 
 impl Sessions {
+    pub(super) fn sample(&self, now: Duration) {
+        let sessions: Vec<_> = self
+            .lock()
+            .iter()
+            .map(|(_, session)| Arc::clone(session))
+            .collect();
+        for session in sessions {
+            session.sample(now);
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(SessionKey, Arc<OpenSession>)>> {
         self.0
             .lock()
@@ -821,6 +900,37 @@ mod tests {
     }
 
     #[test]
+    fn tick_samples_without_prompt_panes_and_reopen_starts_fresh() {
+        let first_dir = tempfile::tempdir().unwrap();
+        let second_dir = tempfile::tempdir().unwrap();
+        let sessions = Sessions::default();
+        let make_open = |path: &Path| {
+            open_session_with_headless(
+                &SessionKey::Main,
+                path,
+                Vec::new(),
+                SessionOutputs {
+                    clients: Arc::default(),
+                    log: ServeLog::new(crate::cli::LogDetail::Events),
+                },
+                || HeadlessShutdown::with_hosts(path.to_path_buf(), vec![]),
+            )
+            .unwrap()
+        };
+        sessions.insert(SessionKey::Main, make_open(first_dir.path()));
+        let first = sessions.get(&SessionKey::Main).unwrap();
+        assert!(first.sample.lock().unwrap().is_none());
+        sessions.sample(Duration::ZERO);
+        assert!(first.sample.lock().unwrap().is_some());
+        sessions.remove(&SessionKey::Main).unwrap();
+        sessions.insert(SessionKey::Main, make_open(second_dir.path()));
+        let reopened = sessions.get(&SessionKey::Main).unwrap();
+        assert!(reopened.sample.lock().unwrap().is_none());
+        sessions.sample(Duration::from_secs(1));
+        assert!(reopened.sample.lock().unwrap().is_some());
+    }
+
+    #[test]
     fn end_completes_headless_shutdown_while_arc_clone_is_still_held() {
         let dir = tempfile::tempdir().unwrap();
         let host = Arc::new(CountingHost(std::sync::atomic::AtomicUsize::new(0)));
@@ -829,7 +939,10 @@ mod tests {
                 &SessionKey::Main,
                 dir.path(),
                 Vec::new(),
-                Arc::default(),
+                SessionOutputs {
+                    clients: Arc::default(),
+                    log: ServeLog::new(crate::cli::LogDetail::Events),
+                },
                 || HeadlessShutdown::with_hosts(dir.path().to_path_buf(), vec![host.clone()]),
             )
             .unwrap(),

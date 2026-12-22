@@ -63,7 +63,9 @@ pub(super) fn read_inbox(
             open.sink.unbind();
             reply
         }
-        Route::Send(phrase) if line.trim().is_empty() => run_turn(host, key, &phrase, wire),
+        Route::Send(phrase) if line.trim().is_empty() => {
+            run_turn(host, key, &phrase, wire, super::log::PromptKind::Other)
+        }
         Route::Ignore => Ok(ServerMsg::Screen(Screen::text("").into())),
         _ => Err(not_served(line)),
     }
@@ -90,5 +92,17 @@ pub(super) fn read_selection(
     open.sink.start(wire.id, &unread.message);
     started();
     show_reports(open, &reports);
-    finish(open, open.turn_call(&call, None, cancel), wire)
+    finish(
+        open,
+        open.turn_call(
+            &call,
+            None,
+            cancel,
+            (
+                wire.reader.trace().map(|(_, number)| number),
+                super::log::PromptKind::Other,
+            ),
+        ),
+        wire,
+    )
 }

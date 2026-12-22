@@ -8,7 +8,7 @@ use crate::cursor_owner::{
 use crate::permission_queue::{host_process_token, PermissionQueue};
 use crate::process_tree::{snapshot_tree, sweep_tree};
 use crate::transport::stdio::{spawn_piped, stop_child, stop_groups};
-use crate::warn::{notice, warn, warn_if_err};
+use crate::warn::{warn, warn_if_err};
 use crate::watches::locked;
 use crate::worker_changes::WorkerChanges;
 use crate::worker_events::{apply_effect, push_event, Events};
@@ -786,21 +786,10 @@ pub struct CodexHost {
     workers: Mutex<HashMap<WorkerId, CodexWorker>>,
     starting: Mutex<HashMap<String, u32>>,
     closed: AtomicBool,
+    notice: crate::workers::headless::ResumeNotice,
 }
 
 impl CodexHost {
-    pub fn new(store_dir: PathBuf) -> Arc<Self> {
-        for id in request_ids(&store_dir, CODEX_OWNER_DIR) {
-            sweep_owner(&HandoffFiles::codex(&store_dir, &id));
-        }
-        Arc::new(Self {
-            store_dir,
-            workers: Mutex::new(HashMap::new()),
-            starting: Mutex::new(HashMap::new()),
-            closed: AtomicBool::new(false),
-        })
-    }
-
     fn files(&self, id: &str) -> HandoffFiles {
         HandoffFiles::codex(&self.store_dir, id)
     }

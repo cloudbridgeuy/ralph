@@ -16,7 +16,9 @@ mod inbox;
 pub(crate) mod liveness;
 #[cfg(not(test))]
 mod liveness;
+mod log;
 mod open;
+pub(crate) use log::ServeLog;
 mod recording;
 pub(crate) mod remote_ops;
 mod reopen;
@@ -25,7 +27,7 @@ mod sink;
 mod steer;
 mod turn_end;
 
-use std::io::Write;
+use ralph_core::serve_log::{Failure, Scope, ServeEvent};
 
 use crate::chat::thread::open::model_args;
 use crate::chat::thread::{claim_closed, config_root, label_in, thread_dir};
@@ -52,7 +54,6 @@ use ralph_server::chat::memory::Store;
 use ralph_server::chat::serve_proto::WorkerBlockedMap;
 use ralph_server::chat::serve_socket::ServeSocket;
 use ralph_server::config::AppConfig;
-use ralph_server::warn::warn;
 use ralph_server::wire::store::default_runtime_root;
 use ralph_server::workers::canonical_store;
 use reopen::{reopen_threads, SessionDoor};
@@ -85,6 +86,7 @@ struct Host {
     exited: AtomicBool,
     blocked: Mutex<WorkerBlockedMap>,
     harness: ThreadHarness,
+    log: ServeLog,
 }
 
 impl Host {
@@ -105,11 +107,22 @@ impl Host {
 
     #[cfg(test)]
     fn over(store_dir: PathBuf, supervisor: Supervisor) -> Self {
-        Self::with_identity(store_dir, supervisor, BootIdentity::fallback())
+        Self::with_identity(
+            store_dir,
+            supervisor,
+            BootIdentity::fallback(),
+            ServeLog::new(crate::cli::LogDetail::Events),
+        )
     }
 
-    fn with_identity(store_dir: PathBuf, supervisor: Supervisor, identity: BootIdentity) -> Self {
+    fn with_identity(
+        store_dir: PathBuf,
+        supervisor: Supervisor,
+        identity: BootIdentity,
+        log: ServeLog,
+    ) -> Self {
         Self {
+            log,
             supervisor: Mutex::new(supervisor),
             sessions: Sessions::default(),
             clients: Arc::default(),
@@ -125,7 +138,7 @@ impl Host {
     }
 }
 
-pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn run(args: ServeArgs, log: ServeLog) -> Result<(), Box<dyn std::error::Error>> {
     if args.print_socket {
         let requested = std::env::current_dir()?.join(&args.store);
         let root = default_runtime_root()?;
@@ -148,43 +161,47 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let (supervisor, effects) = Supervisor::start();
     let identity = BootIdentity::fresh().map_err(|e| format!("boot nonce failed: {e}"))?;
     let config = AppConfig::load()?;
-    let mut host = Host::with_identity(store_dir.clone(), supervisor, identity);
+    let mut host = Host::with_identity(store_dir.clone(), supervisor, identity, log);
     host.liveness = config.serve.liveness();
     host.harness = ThreadHarness::from_name(config.chat.harness.as_str());
     let host = Arc::new(host);
     drive(&host, effects)?;
     reopen_threads(&host, signal::is_terminated, &SessionDoor)
         .iter()
-        .for_each(warn);
+        .for_each(|message| host.log.emit(Scope::Serve, ServeEvent::Warned(message)));
     let root = default_runtime_root()?;
     let path = serve_socket_path(&root, &StoreKey::of(&store_dir));
     let socket = ServeSocket::bind(&root, &path)?;
+    host.log.startup();
     let token_file = serve_token_path(&root, &StoreKey::of(&store_dir));
     let gate = listen
-        .map(|listen| open_gate(&listen, &token_file))
+        .map(|listen| open_gate(&listen, &token_file, host.log))
         .transpose()?;
     let chat = config.chat;
     let resumer = Resumer::from_env(ResumeSetting::from_bool(chat.program_resume));
     resumer.publish(&ResumeTarget::Serve { store: store_dir });
-    std::io::stderr()
-        .write_all(format!("ralph serve: listening on {}\n", path.display()).as_bytes())?;
+    host.log
+        .emit(Scope::Serve, ServeEvent::Listening(&path.to_string_lossy()));
     let mut draining_since = None;
     let mut drain_tick: Option<Instant> = None;
     let mut drain_clock = DrainClock::new(DrainConfig::default());
-    let mut polled = Instant::now();
+    let started = Instant::now();
+    let mut polled = started;
     let mut heartbeat_at = Instant::now();
     loop {
         if polled.elapsed() >= BLOCKED_POLL {
             polled = Instant::now();
             let mut seen = host.blocked.lock().unwrap_or_else(PoisonError::into_inner);
-            poll_blocked(&mut seen, draining_since, &host.sessions.stores(), &|id| {
+            let pushes = poll_blocked(&mut seen, draining_since, &host.sessions.stores(), &|id| {
                 label_in(&thread_dir(&config_root(&host.store_dir), id), id)
-            })
-            .into_iter()
-            .for_each(|push| {
+            });
+            let observed = blocked::facts(&pushes);
+            pushes.into_iter().for_each(|push| {
                 host.clients.push_event(push);
             });
             drop(seen);
+            blocked::emit(host.log, observed);
+            host.sessions.sample(started.elapsed());
             connection::push_bars(&host);
         }
         if host.liveness.heartbeat_due(heartbeat_at.elapsed()) {
@@ -192,7 +209,13 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             host.clients.heartbeat();
         }
         if host.draining() {
-            draining_since.get_or_insert_with(Instant::now);
+            if draining_since.is_none() {
+                host.log.emit(
+                    Scope::Serve,
+                    ServeEvent::Draining(host.sessions.stores().len()),
+                );
+                draining_since = Some(Instant::now());
+            }
             let now = Instant::now();
             let dt = drain_tick
                 .replace(now)
@@ -201,13 +224,18 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
                 DrainStep::Continue => {}
                 DrainStep::Exited => break,
                 DrainStep::TimedOut(ForceReason::CancelTimedOut) => {
-                    warn("ralph serve: a busy turn did not stop in time; exiting".to_string());
+                    host.log.emit(
+                        Scope::Serve,
+                        ServeEvent::Warned("a busy turn did not stop in time; exiting"),
+                    );
                     break;
                 }
                 DrainStep::TimedOut(ForceReason::TeardownTimedOut) => {
-                    warn(
-                        "ralph serve: headless worker teardown did not finish in time; exiting"
-                            .to_string(),
+                    host.log.emit(
+                        Scope::Serve,
+                        ServeEvent::Warned(
+                            "headless worker teardown did not finish in time; exiting",
+                        ),
                     );
                     break;
                 }
@@ -218,20 +246,29 @@ pub fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
                 spawn_connection(Accepted::Local(stream.into(), peer), &host)
             }
             Ok(None) => std::thread::sleep(ACCEPT_RETRY),
-            Err(e) => {
-                warn(format!("ralph serve: accept failed: {e}"));
+            Err(error) => {
+                host.log.emit(
+                    Scope::Serve,
+                    ServeEvent::Failed(Failure::AcceptUnix(error.kind())),
+                );
                 std::thread::sleep(ACCEPT_RETRY);
             }
         }
         while let Some(accepted) = gate.as_ref().and_then(|gate| {
             gate.accept()
-                .map_err(|e| warn(format!("ralph serve: tcp accept failed: {e}")))
+                .map_err(|error| {
+                    host.log.emit(
+                        Scope::Serve,
+                        ServeEvent::Failed(Failure::AcceptTcp(error.kind())),
+                    )
+                })
                 .ok()
                 .flatten()
         }) {
             spawn_connection(accepted, &host);
         }
     }
+    host.log.emit(Scope::Serve, ServeEvent::Stopped);
     resumer.leave(if armed.is_some() && !hangup.load(Ordering::SeqCst) {
         Departure::UserQuit
     } else {
@@ -288,15 +325,18 @@ fn drain_step(
                 .spawn({
                     let key = key.clone();
                     move || {
-                        if let Err(error) = drive(&close_host, vec![Effect::Close(key)]) {
-                            warn(format!("ralph serve: close failed: {error}"));
+                        if drive(&close_host, vec![Effect::Close(key)]).is_err() {
+                            close_host
+                                .log
+                                .emit(Scope::Serve, ServeEvent::Failed(Failure::Close));
                         }
                     }
                 });
-            if let Err(error) = spawned {
-                warn(format!(
-                    "ralph serve: cannot start close thread ({error}); closing inline"
-                ));
+            if spawned.is_err() {
+                host.log.emit(
+                    Scope::Serve,
+                    ServeEvent::Warned("cannot start close thread; closing inline"),
+                );
                 drive(host, vec![Effect::Close(key)])?;
             }
         } else {
@@ -346,25 +386,32 @@ fn drive(host: &Host, effects: Vec<Effect>) -> Result<(), Box<dyn std::error::Er
     while let Some(effect) = queue.pop_front() {
         match effect {
             Effect::Open(SessionKey::Main) => {
-                let store = Store::new(host.store_dir.clone());
-                let held = store
-                    .claim_chat()?
-                    .map_err(|holder| serve_refusal(store.dir(), holder))?;
-                host.identity.set_generation(held.generation());
-                *host
-                    .claim
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(held);
-                let key = SessionKey::Main;
-                let session =
-                    open_session(&key, store.dir(), Vec::new(), Arc::clone(&host.clients))?;
-                host.sessions.insert(key, session);
+                let result = open_main(host);
+                host.log.emit(
+                    Scope::Session(SessionKey::Main),
+                    if result.is_ok() {
+                        ServeEvent::Opened
+                    } else {
+                        ServeEvent::NotOpened
+                    },
+                );
+                result?;
             }
-            Effect::Open(SessionKey::Thread(name)) => open_thread_session(host, &name)?,
+            Effect::Open(SessionKey::Thread(name)) => {
+                if let Err(error) = open_thread_session(host, &name) {
+                    host.log.emit(
+                        Scope::Session(SessionKey::Thread(name)),
+                        ServeEvent::NotOpened,
+                    );
+                    return Err(error);
+                }
+            }
             Effect::Close(key) => {
                 host.clients.clear_session(&key);
                 if let Some(open) = host.sessions.remove(&key) {
                     open.end();
+                    host.log
+                        .emit(Scope::Session(key.clone()), ServeEvent::Closed);
                 }
                 if key == SessionKey::Main {
                     host.claim
@@ -390,6 +437,28 @@ fn drive(host: &Host, effects: Vec<Effect>) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
+fn open_main(host: &Host) -> Result<(), Box<dyn std::error::Error>> {
+    let store = Store::new(host.store_dir.clone());
+    let held = store
+        .claim_chat()?
+        .map_err(|holder| serve_refusal(store.dir(), holder))?;
+    host.identity.set_generation(held.generation());
+    *host
+        .claim
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(held);
+    let key = SessionKey::Main;
+    let session = open_session(
+        &key,
+        store.dir(),
+        Vec::new(),
+        Arc::clone(&host.clients),
+        host.log,
+    )?;
+    host.sessions.insert(key, session);
+    Ok(())
+}
+
 fn open_thread_session(host: &Host, name: &ThreadId) -> Result<(), Box<dyn std::error::Error>> {
     let dir = thread_dir(&config_root(&host.store_dir), name);
     let model_args = model_args(&host.store_dir, Some(name), None)?;
@@ -405,17 +474,24 @@ fn open_claimed(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let dir = thread_dir(&config_root(&host.store_dir), name);
     let key = SessionKey::Thread(name.clone());
-    let session = open_session(&key, &dir, model_args, Arc::clone(&host.clients))?.holding(claim);
-    host.sessions.insert(key, session);
+    let session =
+        open_session(&key, &dir, model_args, Arc::clone(&host.clients), host.log)?.holding(claim);
+    host.sessions.insert(key.clone(), session);
+    host.log.emit(Scope::Session(key), ServeEvent::Opened);
     Ok(())
 }
 
-fn open_gate(listen: &Listen, token_file: &Path) -> Result<TcpGate, Box<dyn std::error::Error>> {
+fn open_gate(
+    listen: &Listen,
+    token_file: &Path,
+    log: ServeLog,
+) -> Result<TcpGate, Box<dyn std::error::Error>> {
     let (gate, token) = TcpGate::bind(listen, token_file)?;
     for target in gate::targets(listen, gate.local_addr()?, &token) {
-        eprintln!("ralph serve: also on {target}");
+        log.emit(Scope::Serve, ServeEvent::AlsoListening(&target.to_string()));
     }
-    eprintln!("ralph serve: run again with --print-url for the URL with its token");
+
+    log.emit(Scope::Serve, ServeEvent::UrlHint);
     Ok(gate)
 }
 
@@ -440,29 +516,37 @@ fn tokens(args: &ServeArgs, listen: Option<&Listen>) -> Result<(), Box<dyn std::
 
 fn spawn_connection(accepted: Accepted, host: &Arc<Host>) {
     let host = Arc::clone(host);
+    let log = host.log;
     let spawned = std::thread::Builder::new()
         .name("serve-connection".to_string())
         .spawn(move || {
-            let ended = match gate::admit(accepted) {
+            let ended = match gate::admit(accepted, host.log) {
                 Ok(Ok(admitted)) => connection::handle(admitted, &host),
                 Ok(Err(_)) => Ok(()),
-                Err(e) => Err(e),
+                Err(error) => Err(error),
             };
-            if let Err(e) = ended {
-                warn(format!("ralph serve: connection ended: {e}"));
+            if let Err(error) = ended {
+                host.log.emit(
+                    Scope::Serve,
+                    ServeEvent::Failed(Failure::Connection {
+                        kind: error.kind(),
+                        os_code: error.raw_os_error(),
+                    }),
+                );
             }
         });
-    if let Err(e) = spawned {
-        warn(format!(
-            "ralph serve: cannot start a connection thread: {e}"
-        ));
+    if let Err(error) = spawned {
+        log.emit(
+            Scope::Serve,
+            ServeEvent::Failed(Failure::StartConnection(error.kind())),
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use open::open_session_with_headless;
+    use open::{open_session_with_headless, SessionOutputs};
     use ralph_core::serve_drain::{CANCEL_BOUND, TEARDOWN_BOUND};
     use ralph_server::workers::headless::{HeadlessHost, HeadlessShutdown};
     use std::sync::atomic::AtomicUsize;
@@ -516,7 +600,10 @@ mod tests {
             &SessionKey::Main,
             dir.path(),
             Vec::new(),
-            Arc::clone(&host.clients),
+            SessionOutputs {
+                clients: Arc::clone(&host.clients),
+                log: host.log,
+            },
             || HeadlessShutdown::with_hosts(dir.path().to_path_buf(), vec![fake.clone()]),
         )
         .unwrap();
