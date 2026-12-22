@@ -66,7 +66,7 @@ fn text_after_the_id_replaces_the_progress_request() {
 fn nudge_routes_locally() {
     assert_eq!(route("/nudge"), Route::Nudge(NudgeCommand::Bare));
     assert_eq!(route("/nudge GUZ-1 hi"), Route::Nudge(send("GUZ-1", "hi")));
-    assert_eq!(route("/nudgex"), Route::Send("/nudgex".to_string()));
+    assert!(matches!(route("/nudgex"), Route::Mistyped(typo) if typo.draft() == "/nudge"));
 }
 
 #[test]

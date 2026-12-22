@@ -119,6 +119,13 @@ pub(super) fn on_exit(mut queue: Queue, exit: EditorExit, target: SendTarget) ->
     }
 }
 
+pub(super) fn with_fix(mut queue: Queue, route: &Route) -> Queue {
+    if let Route::Mistyped(typo) = route {
+        queue.typed = typo.draft();
+    }
+    queue
+}
+
 pub(super) fn queued_marker(waiting: usize, queue: &Queue) -> Option<String> {
     let count = queue.entries.len();
     (count > waiting).then(|| format!("queued {count}"))
@@ -715,6 +722,17 @@ mod tests {
                 "{outcome:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_line_refused_mid_turn_becomes_the_next_draft() {
+        let refused = with_fix(queue(&["a"]), &routed("/threads ls"));
+        assert_eq!(refused.typed, "/thread ls");
+        assert_eq!(refused.entries, entries(&["a"]));
+        assert_eq!(
+            with_fix(queue(&["a"]), &routed("/thread ls")),
+            queue(&["a"])
+        );
     }
 }
 

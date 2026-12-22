@@ -7,3 +7,14 @@ PNGf = "PNGf"
 [default.extend-words]
 nd = "nd"
 ratatui = "ratatui"
+
+[type.chat_typo]
+extend-glob = ["chat_typo.rs"]
+
+[type.chat_typo.extend-words]
+anwser = "anwser"
+awnser = "awnser"
+hlep = "hlep"
+recal = "recal"
+thred = "thred"
+wokrers = "wokrers"

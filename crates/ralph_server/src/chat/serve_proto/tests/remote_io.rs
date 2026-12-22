@@ -21,6 +21,7 @@ fn remote_path_has_no_local_path_conversion() {
         store: valid.clone(),
         store_key: StoreKey::of(std::path::Path::new("/hostA/store")),
         config_path: RemotePath::parse("/hostA/.config/ralph/config.toml").unwrap(),
+        skills: vec!["release".to_string()],
     };
     let line = encode_frame(
         1,
@@ -92,4 +93,15 @@ fn blob_chunks_round_trip_over_frame_cap() {
         assert!(line.len() <= MAX_FRAME_BYTES, "len={}", line.len());
     }
     assert_eq!(reassemble_bytes(&bin_chunks).unwrap(), big_bytes);
+}
+
+#[test]
+fn session_meta_without_skills_still_parses() {
+    let old = serde_json::json!({
+        "store": "/hostA/store",
+        "store_key": StoreKey::of(std::path::Path::new("/hostA/store")),
+        "config_path": "/hostA/config.toml",
+    });
+    let meta: SessionMeta = serde_json::from_value(old).unwrap();
+    assert_eq!(meta.skills, Vec::<String>::new());
 }
