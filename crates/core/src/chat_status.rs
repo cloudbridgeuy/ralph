@@ -306,6 +306,9 @@ pub enum Route {
         parsed: Result<SwitchRequest, String>,
         line: String,
     },
+    Surf {
+        line: String,
+    },
     ThreadOp {
         op: Result<ThreadOp, String>,
         line: String,
@@ -442,6 +445,7 @@ impl Route {
             | Route::SendIt(_)
             | Route::Stage(_)
             | Route::Switch { parsed: Ok(_), .. }
+            | Route::Surf { .. }
             | Route::CloseThread { parsed: Ok(_), .. }
             | Route::View(_)
             | Route::Rerender(_)
@@ -494,6 +498,9 @@ pub fn route_input(
                 Command::Thread => match parse_thread_args(args) {
                     ThreadLine::Switch(parsed) => Route::Switch {
                         parsed,
+                        line: line.to_string(),
+                    },
+                    ThreadLine::Surf => Route::Surf {
                         line: line.to_string(),
                     },
                     ThreadLine::Op(op) => Route::ThreadOp {

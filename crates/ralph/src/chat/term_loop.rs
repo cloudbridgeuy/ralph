@@ -34,6 +34,7 @@ use ralph_core::chat_status::Route;
 use ralph_core::chat_suggestion::{
     auto_hold_notice, turn_end, Next, Prefill, Suggestion, SuggestionRecord, TurnEnd,
 };
+use ralph_core::chat_surf::surf_request;
 use ralph_core::chat_switch::{SwitchArgv, SwitchRequest};
 use ralph_core::chat_thread::{AutoMode, ThreadId};
 use ralph_core::chat_thread_auto::{close_footer, close_names, fresh_closes};
@@ -277,6 +278,13 @@ impl TerminalLoop<'_> {
                     Flow::Next => continue,
                     Flow::Stop => break,
                 },
+                Route::Surf { line } => {
+                    let parsed = surf_request(self.switch_argv.earlier.as_ref());
+                    match self.switch(parsed, &line)? {
+                        Flow::Next => continue,
+                        Flow::Stop => break,
+                    }
+                }
                 Route::ThreadOp { op, line } => match self.thread_op(op, &line, &record)? {
                     Flow::Next => continue,
                     Flow::Stop => break,
@@ -498,7 +506,7 @@ impl TerminalLoop<'_> {
         print_exit_notice(unsent, true);
         warn_if_err(self.editor.sync_history(), "Failed to save chat history");
         self.leaving = Some(if self.web.active() {
-            ChatExit::ClosedToMain(self.switch_argv.clone())
+            ChatExit::ClosedToMain(self.switch_argv.closing(self.thread))
         } else {
             chat_exit(LoopExit::ThreadClose)
         });
@@ -632,7 +640,8 @@ impl TerminalLoop<'_> {
         warn_if_err(self.editor.sync_history(), "Failed to save chat history");
         self.idle.store(false, Ordering::SeqCst);
         self.session.end_session();
-        self.leaving = Some(ChatExit::Switch(target, self.switch_argv.clone()));
+        let next_argv = self.switch_argv.leaving(self.thread, &target);
+        self.leaving = Some(ChatExit::Switch(target, next_argv));
         Ok(Flow::Stop)
     }
 

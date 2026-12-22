@@ -734,6 +734,18 @@ mod tests {
             queue(&["a"])
         );
     }
+
+    #[test]
+    fn a_local_surf_during_a_turn_is_checked_like_a_switch() {
+        use ralph_core::chat_surf::Place;
+
+        let surf = routed("/thread surf");
+        assert!(matches!(
+            at_once(surf.clone().retraced(Some(&Place::Main))),
+            MidTurn::Check(_)
+        ));
+        assert!(matches!(at_once(surf.retraced(None)), MidTurn::Run(_)));
+    }
 }
 
 #[cfg(test)]

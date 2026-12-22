@@ -279,3 +279,32 @@ fn a_bad_close_line_shows_usage_mid_turn() {
     );
     assert!(routed.runs_mid_turn());
 }
+
+#[test]
+fn surf_routes_to_its_own_route() {
+    let routed = route("/thread surf");
+    assert_eq!(
+        routed,
+        Route::Surf {
+            line: "/thread surf".to_string()
+        }
+    );
+    assert!(!routed.runs_mid_turn());
+    assert!(is_cell_command("/thread surf"));
+}
+
+#[test]
+fn surf_with_an_argument_gets_a_usage_refusal() {
+    let routed = route("/thread surf x");
+    assert_eq!(
+        routed,
+        Route::Switch {
+            parsed: Err(
+                "usage: /thread surf goes back to the thread before this one; it takes no arguments."
+                    .to_string()
+            ),
+            line: "/thread surf x".to_string(),
+        }
+    );
+    assert!(routed.runs_mid_turn());
+}

@@ -340,6 +340,7 @@ mod tests {
     fn switch(store: &str) -> SwitchArgv {
         SwitchArgv {
             store: PathBuf::from(store),
+            earlier: None,
             recent_history_tokens: None,
             wrap_width: None,
             skills: Vec::new(),

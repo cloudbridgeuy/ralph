@@ -66,6 +66,7 @@ fn main() -> ExitCode {
         name: None,
         thread: None,
         new_thread: false,
+        earlier: None,
         connect: None,
         prompt: false,
         pair: None,
