@@ -1,3 +1,4 @@
+use crate::chat_status::Route;
 use crate::chat_switch::SwitchRequest;
 use crate::chat_thread::ThreadRef;
 use crate::chat_thread_id::MAIN;
@@ -81,9 +82,22 @@ pub fn surf_request(earlier: Option<&Place>) -> Result<SwitchRequest, String> {
     }
 }
 
+impl Route {
+    pub fn retraced(self, earlier: Option<&Place>) -> Self {
+        match self {
+            Self::Surf { line } => Self::Switch {
+                parsed: surf_request(earlier),
+                line,
+            },
+            other => other,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat_status::Route;
     use crate::chat_switch::SwitchRequest;
     use crate::chat_thread::ThreadRef;
 
@@ -225,5 +239,46 @@ mod tests {
         walk(&Trail::default(), 6, &a, &b);
         assert_eq!(Trail::new(None, Some(Place::Main)).earlier(), None);
         assert_eq!(Trail::new(Some(thread("a")), Some(a)).earlier(), None);
+    }
+
+    #[test]
+    fn surf_becomes_a_switch_to_the_earlier_place() {
+        let surf = Route::Surf {
+            line: "/thread surf".to_string(),
+        };
+        assert_eq!(
+            surf.clone().retraced(Some(&Place::Main)),
+            Route::Switch {
+                parsed: Ok(SwitchRequest::Main),
+                line: "/thread surf".to_string(),
+            }
+        );
+        let side = place("side");
+        assert_eq!(
+            surf.clone().retraced(Some(&side)),
+            Route::Switch {
+                parsed: Ok(SwitchRequest::Thread(thread("side"))),
+                line: "/thread surf".to_string(),
+            }
+        );
+        assert_eq!(
+            surf.retraced(None),
+            Route::Switch {
+                parsed: Err("no earlier thread; /thread switch <name> goes to one.".to_string()),
+                line: "/thread surf".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn other_routes_are_not_retraced() {
+        let send = Route::Send("hello".to_string());
+        assert_eq!(send.clone().retraced(Some(&Place::Main)), send);
+        assert_eq!(send.clone().retraced(None), send);
+        let switch = Route::Switch {
+            parsed: Ok(SwitchRequest::Thread(thread("a"))),
+            line: "/thread switch a".to_string(),
+        };
+        assert_eq!(switch.clone().retraced(Some(&place("b"))), switch);
     }
 }

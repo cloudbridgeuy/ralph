@@ -286,6 +286,10 @@ impl Command {
                     "switch this chat to main in the same terminal; takes no other arguments; refused in main and under the same limits as /thread switch",
                 ),
                 (
+                    "/thread surf",
+                    "go back to the thread this chat was on before, main included; run it again to return; same limits as /thread switch; with no earlier thread it says so and stays",
+                ),
+                (
                     "/thread close [--merge|--drop]",
                     "close this thread's chat and quit ralph, so main asks to merge or drop it; --merge or --drop (one at most) replaces the stored choice; with no flag the stored choice is kept, else merge; a thread's chat only (in main use /thread merge <name> or /thread drop <name>); over --connect the client stays open, goes back to main and asks itself; no model call; while a turn runs it waits in the queue",
                 ),

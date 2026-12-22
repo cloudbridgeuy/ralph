@@ -13,6 +13,8 @@ const LS_USAGE: &str =
 const CLOSE_USAGE: &str = "usage: /thread close [--merge | --drop] closes this thread's chat and asks main to merge or drop it; with no flag the stored choice is kept, else merge; run it in a thread's chat.";
 pub const CLOSE_IN_MAIN: &str = "/thread close runs in a thread's chat. usage: /thread close [--merge | --drop]. In main, use /thread merge <name> or /thread drop <name>.";
 const MAIN_USAGE: &str = "usage: /thread main takes no arguments and switches this chat to main.";
+const SURF_USAGE: &str =
+    "usage: /thread surf goes back to the thread before this one; it takes no arguments.";
 const SWITCH_USAGE: &str =
     "usage: /thread switch <name> [--auto-merge | --auto-drop] [--model <model>] switches this chat to thread <name>; flags apply only to creation; /thread main returns to main.";
 const PARK_USAGE: &str =
@@ -37,6 +39,7 @@ pub enum ThreadSub {
     Park,
     Pull,
     Revive,
+    Surf,
     Switch,
 }
 
@@ -51,6 +54,7 @@ impl Keyword for ThreadSub {
         ThreadSub::Park,
         ThreadSub::Pull,
         ThreadSub::Revive,
+        ThreadSub::Surf,
         ThreadSub::Switch,
     ];
 
@@ -65,6 +69,7 @@ impl Keyword for ThreadSub {
             ThreadSub::Park => "park",
             ThreadSub::Pull => "pull",
             ThreadSub::Revive => "revive",
+            ThreadSub::Surf => "surf",
             ThreadSub::Switch => "switch",
         }
     }
@@ -255,6 +260,7 @@ impl<T> ThreadOp<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadLine {
     Switch(Result<SwitchRequest, String>),
+    Surf,
     Op(Result<ThreadOp, String>),
     Close(Result<Option<AutoMode>, String>),
 }
@@ -276,6 +282,8 @@ pub fn parse_thread_args(args: &str) -> ThreadLine {
         ThreadSub::Ls => ThreadLine::Op(parse_ls(rest)),
         ThreadSub::Main if rest.is_empty() => ThreadLine::Switch(Ok(SwitchRequest::Main)),
         ThreadSub::Main => ThreadLine::Switch(Err(MAIN_USAGE.to_string())),
+        ThreadSub::Surf if rest.is_empty() => ThreadLine::Surf,
+        ThreadSub::Surf => ThreadLine::Switch(Err(SURF_USAGE.to_string())),
         ThreadSub::Switch => ThreadLine::Switch(parse_switch(rest)),
         ThreadSub::Open => ThreadLine::Op(parse_open(rest)),
         ThreadSub::Pull => ThreadLine::Op(one_name("pull", rest, PULL_USAGE).map(ThreadOp::Pull)),
@@ -309,7 +317,7 @@ pub fn op_refusal<T>(in_thread: bool, op: &ThreadOp<T>) -> Option<String> {
 
 fn thread_usage() -> String {
     format!(
-        "usage: /thread <close [--merge | --drop] | ls [{MERGED_FLAG}] | open <name> | switch <name> | main | pull <name> | park <name> | revive <name> | drop <name> | merge <name> [{VIEW_FLAG}]>"
+        "usage: /thread <close [--merge | --drop] | ls [{MERGED_FLAG}] | open <name> | switch <name> | main | surf | pull <name> | park <name> | revive <name> | drop <name> | merge <name> [{VIEW_FLAG}]>"
     )
 }
 
