@@ -15,7 +15,7 @@ use editor::PromptEditor;
 pub(super) use editor::PromptSetup;
 use frame::{on_frame, read_caught_up, read_push, remote_event, Origin, Push, Step};
 use handle::handle;
-use idle::{lock, next_frame, Seen, Wire};
+use idle::{lock, next_frame, HoldInput, Seen, Wire};
 use printer::{Printer, Stdout};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_answer::AnswerArgs;
@@ -832,6 +832,7 @@ fn run_in_pane(
         }),
     };
     remote.typing.link = Some(open(setup, to, inbound)?);
+    lock(&remote.stream).hold_input = HoldInput::PaneIdle;
     if let Some(departure) = watch::watch(remote, None)?.departure() {
         return Ok(departure);
     }
