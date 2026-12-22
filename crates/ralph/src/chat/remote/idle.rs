@@ -33,7 +33,14 @@ const PEER_GONE_STATES: [u8; 2] = [7, 8];
 const IDLE_BATCH: usize = 16;
 const SERVE_CLOSED: &str = "ralph serve closed the connection. Reconnecting.";
 
+pub(super) enum HoldInput {
+    Inline,
+    PaneIdle,
+    PaneExchange,
+}
+
 pub(super) struct Wire {
+    pub(super) hold_input: HoldInput,
     pub(super) reader: BufReader<ServeStream>,
     pub(super) partial: Vec<u8>,
     listening: Listening,
@@ -66,6 +73,7 @@ enum Listening {
 impl Wire {
     pub(super) fn new(stream: impl Into<ServeStream>) -> Self {
         Self {
+            hold_input: HoldInput::Inline,
             reader: BufReader::new(stream.into()),
             partial: Vec::new(),
             listening: Listening::Open,
@@ -184,7 +192,12 @@ impl Wire {
         let meta = next.meta.or_else(|| self.meta.take());
         let liveness = self.liveness;
         let serve_id = next.serve_id.or(self.serve_id);
+        let hold_input = match self.hold_input {
+            HoldInput::Inline => HoldInput::Inline,
+            HoldInput::PaneIdle | HoldInput::PaneExchange => HoldInput::PaneIdle,
+        };
         *self = Wire {
+            hold_input,
             shown,
             live,
             meta,
@@ -236,6 +249,9 @@ impl Wire {
         let Some((id, msg)) = self.next_envelope_filtered()? else {
             return Ok(None);
         };
+        if !self.accepts_hold_frame(id, &msg) {
+            return Ok(None);
+        }
         if id == self.seen.request && msg.counts() {
             self.seen.frames.0 += 1;
         }
@@ -250,6 +266,18 @@ impl Wire {
         }
         self.hear(&msg);
         Ok(Some(msg))
+    }
+
+    fn accepts_hold_frame(&self, id: u64, msg: &ServerMsg) -> bool {
+        if matches!(self.hold_input, HoldInput::Inline) {
+            return true;
+        }
+        let current = matches!(self.hold_input, HoldInput::PaneExchange) && id == self.seen.request;
+        match msg {
+            ServerMsg::Holding { .. } | ServerMsg::HoldGone { .. } => current,
+            ServerMsg::HoldProgress { .. } => current && self.seen.hold.is_some(),
+            _ => true,
+        }
     }
 
     pub(super) fn send(&mut self, frame: &str) -> Result<(), Box<dyn Error>> {
@@ -433,6 +461,158 @@ mod tests {
     use std::io::{self, BufRead, BufReader, Read};
     use std::net::{Shutdown, TcpListener, TcpStream};
     use std::os::unix::net::UnixStream;
+
+    fn holding(id: u64) -> ServerMsg {
+        ServerMsg::Holding {
+            hold_id: HoldId(std::num::NonZeroU64::new(id).unwrap()),
+        }
+    }
+
+    fn progress() -> ServerMsg {
+        ServerMsg::HoldProgress {
+            workers: Vec::new(),
+        }
+    }
+
+    fn feed(
+        wire: &mut Wire,
+        server: &mut UnixStream,
+        id: u64,
+        msg: ServerMsg,
+    ) -> Option<ServerMsg> {
+        server.write_all(encode_frame(id, &msg).as_bytes()).unwrap();
+        wire.next().unwrap()
+    }
+
+    fn request(wire: &mut Wire, id: u64) {
+        wire.seen = Seen {
+            request: id,
+            ..Seen::default()
+        };
+        wire.hold_input = HoldInput::PaneExchange;
+    }
+
+    #[test]
+    fn old_hold_frames_cannot_replace_a_new_hold() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let mut wire = Wire::new(client);
+        request(&mut wire, 1);
+        assert!(matches!(
+            feed(&mut wire, &mut server, 1, holding(1)),
+            Some(ServerMsg::Holding { .. })
+        ));
+        request(&mut wire, 2);
+        assert!(matches!(
+            feed(&mut wire, &mut server, 2, holding(2)),
+            Some(ServerMsg::Holding { .. })
+        ));
+        let current_hold = wire.seen.hold;
+        assert!(current_hold.is_some());
+        let old_ack = feed(&mut wire, &mut server, 1, holding(1));
+        let seen_after_old_ack = wire.seen.hold;
+        let old_facts = feed(&mut wire, &mut server, 1, progress());
+        let old_gone = feed(
+            &mut wire,
+            &mut server,
+            1,
+            ServerMsg::HoldGone {
+                report: ralph_core::serve_hold_seat::HoldReport::Kept,
+            },
+        );
+        assert_eq!(
+            (
+                old_ack.is_some(),
+                seen_after_old_ack,
+                old_facts.is_some(),
+                old_gone.is_some()
+            ),
+            (false, current_hold, false, false),
+            "old acknowledgement, hold, facts, gone"
+        );
+        assert!(matches!(
+            feed(&mut wire, &mut server, 2, progress()),
+            Some(ServerMsg::HoldProgress { .. })
+        ));
+    }
+
+    #[test]
+    fn pane_hold_requires_acknowledgement_and_resume_requires_a_new_one() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let mut wire = Wire::new(client);
+        request(&mut wire, 3);
+        assert!(feed(&mut wire, &mut server, 3, progress()).is_none());
+        assert!(matches!(
+            feed(&mut wire, &mut server, 3, holding(3)),
+            Some(ServerMsg::Holding { .. })
+        ));
+        assert!(matches!(
+            feed(&mut wire, &mut server, 3, progress()),
+            Some(ServerMsg::HoldProgress { .. })
+        ));
+        let (client, mut server) = UnixStream::pair().unwrap();
+        wire.replace(Wire::new(client));
+        assert!(matches!(wire.hold_input, HoldInput::PaneIdle));
+        request(&mut wire, 3);
+        assert!(feed(&mut wire, &mut server, 3, progress()).is_none());
+        assert!(matches!(
+            feed(&mut wire, &mut server, 3, holding(3)),
+            Some(ServerMsg::Holding { .. })
+        ));
+        assert!(matches!(
+            feed(&mut wire, &mut server, 3, progress()),
+            Some(ServerMsg::HoldProgress { .. })
+        ));
+        request(&mut wire, 4);
+        assert!(matches!(
+            feed(
+                &mut wire,
+                &mut server,
+                4,
+                ServerMsg::HoldGone {
+                    report: ralph_core::serve_hold_seat::HoldReport::Read
+                }
+            ),
+            Some(ServerMsg::HoldGone { .. })
+        ));
+    }
+
+    #[test]
+    fn pane_idle_and_replacement_ignore_late_hold_frames() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let mut wire = Wire::new(client);
+        request(&mut wire, 5);
+        assert!(matches!(
+            feed(&mut wire, &mut server, 5, holding(5)),
+            Some(ServerMsg::Holding { .. })
+        ));
+        wire.hold_input = HoldInput::PaneIdle;
+        assert!(feed(&mut wire, &mut server, 5, progress()).is_none());
+        let (client, mut next) = UnixStream::pair().unwrap();
+        wire.replace(Wire::new(client));
+        assert!(matches!(wire.hold_input, HoldInput::PaneIdle));
+        assert!(feed(&mut wire, &mut next, 5, holding(5)).is_none());
+        assert!(feed(&mut wire, &mut next, 5, progress()).is_none());
+    }
+
+    #[test]
+    fn pane_pushes_and_inline_hold_frames_remain_unchanged() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let mut wire = Wire::new(client);
+        wire.hold_input = HoldInput::PaneIdle;
+        assert!(matches!(
+            feed(&mut wire, &mut server, 0, blocked(1, "w1", None)),
+            Some(ServerMsg::Push { .. })
+        ));
+        wire.hold_input = HoldInput::Inline;
+        assert!(matches!(
+            feed(&mut wire, &mut server, 8, progress()),
+            Some(ServerMsg::HoldProgress { .. })
+        ));
+        assert!(matches!(
+            feed(&mut wire, &mut server, 8, holding(8)),
+            Some(ServerMsg::Holding { .. })
+        ));
+    }
 
     fn loss_of(sent: Result<(), Box<dyn Error>>) -> Option<Loss> {
         sent.err()
