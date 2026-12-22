@@ -496,3 +496,62 @@ fn a_changed_line_shows_once_as_a_toast_and_not_in_the_log() {
     assert_eq!(toast_texts(&pane), ["hold: on"]);
     assert_eq!(pane.log.iter().count(), 0);
 }
+
+fn held_worker() -> crate::chat_hold_progress::HoldProgress {
+    crate::chat_hold_progress::HoldProgress {
+        id: crate::worker::WorkerId::parse("W1").unwrap(),
+        harness: crate::worker::HarnessId::Codex,
+        model: None,
+        activity: None,
+        rebase: None,
+        commits: None,
+        status: None,
+    }
+}
+
+fn walk_hold(pane: &Pane, left: usize) {
+    if left == 0 {
+        return;
+    }
+    let events = [
+        Event::HoldStarted,
+        Event::HeldWorkers(vec![held_worker()]),
+        Event::HeldWorkers(vec![]),
+        Event::HoldEnded,
+        Event::Asked(QuestionKind::YesNo),
+        Event::TurnStarted,
+        Event::WireLost,
+        Event::Answered,
+        Event::TurnEnded,
+    ];
+    for event in events {
+        let (next, _) = step(pane.clone(), event.clone(), at(1));
+        assert_eq!(
+            next.held_workers.is_some(),
+            next.activity == Activity::Holding,
+            "{event:?}"
+        );
+        match event {
+            Event::HoldStarted if pane.activity == Activity::Idle => {
+                assert_eq!(next.held_workers.as_ref().unwrap().since, at(1));
+                assert!(next.held_workers.as_ref().unwrap().workers.is_empty());
+            }
+            Event::HeldWorkers(ref workers) if pane.activity == Activity::Holding => {
+                let held = next.held_workers.as_ref().unwrap();
+                assert_eq!(&held.workers, workers);
+                assert_eq!(held.since, pane.held_workers.as_ref().unwrap().since);
+            }
+            Event::HeldWorkers(_) => assert_eq!(next.held_workers, pane.held_workers),
+            Event::HoldEnded | Event::Asked(_) | Event::TurnStarted | Event::WireLost => {
+                assert!(next.held_workers.is_none());
+            }
+            _ => {}
+        }
+        walk_hold(&next, left - 1);
+    }
+}
+
+#[test]
+fn held_worker_event_sequences_through_five_steps() {
+    walk_hold(&pane(), 5);
+}

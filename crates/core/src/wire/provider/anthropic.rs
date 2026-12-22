@@ -163,14 +163,18 @@ fn cache_read_multiplier(model: &str) -> f64 {
     let is = |name: &str| matches_prefix(model, name);
     if is("claude-fable-5-2") || is("claude-fable-5-1") || is("claude-mythos-5-1") {
         0.025
-    } else if is("claude-opus-5-5") || is("claude-sonnet-5-5") {
+    } else if is("claude-opus-5-6")
+        || is("claude-opus-5-5")
+        || is("claude-sonnet-5-6")
+        || is("claude-sonnet-5-5")
+    {
         0.05
     } else {
         0.1
     }
 }
 
-const PRICE_AS_OF: &str = "2026-11-23";
+const PRICE_AS_OF: &str = "2026-12-21";
 const FAST_MODELS: [&str; 4] = [
     "claude-fable-5-2",
     "claude-opus-5-5",
@@ -211,12 +215,14 @@ fn price_rows() -> Vec<Row> {
         row("claude-fable-5-2", [8.0, 10.0, 16.0, 0.2, 40.0]),
         row("claude-fable-5-1", [10.0, 12.5, 20.0, 0.25, 50.0]),
         row("claude-fable-5", [10.0, 12.5, 20.0, 1.0, 50.0]),
+        row("claude-opus-5-6", [4.0, 5.0, 8.0, 0.2, 20.0]),
         row("claude-opus-5-5", [4.0, 5.0, 8.0, 0.2, 20.0]),
         row("claude-opus-5", [5.0, 6.25, 10.0, 0.5, 25.0]),
         row("claude-opus-4-8", [5.0, 6.25, 10.0, 0.5, 25.0]),
         row("claude-opus-4-7", [5.0, 6.25, 10.0, 0.5, 25.0]),
         row("claude-opus-4-6", [5.0, 6.25, 10.0, 0.5, 25.0]),
         row("claude-opus-4-5", [5.0, 6.25, 10.0, 0.5, 25.0]),
+        row("claude-sonnet-5-6", [2.0, 2.5, 4.0, 0.1, 10.0]),
         row("claude-sonnet-5-5", [2.0, 2.5, 4.0, 0.1, 10.0]),
         row("claude-sonnet-5", [2.0, 2.5, 4.0, 0.2, 10.0]),
         row("claude-sonnet-4-6", [3.0, 3.75, 6.0, 0.3, 15.0]),
