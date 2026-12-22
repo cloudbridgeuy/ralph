@@ -1,28 +1,29 @@
 use super::commands::{CommandOut, CommandSink, Typed};
 use super::complete::complete;
-use super::draw::{draft_area, draw, lines_area, Chrome};
+use super::draw::{draw, Chrome};
 use super::editor;
-use super::history;
-use super::keys::{route, KeyRoute};
+use super::input::Input;
+use super::keys::KeyRoute;
 use super::link::{Handback, Inbound, Outbound, Panel, Setup, Side, Steered};
 use super::paste::paste;
 use super::status::{Boxed, Running};
 use super::term::Screen;
 use crate::chat::queue::{on_exit, queued_marker, Action, EditorExit, Queue};
 use crate::clipboard::read_image_bytes;
-use crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, Event as TerminalEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_draft::{editor_prefill, Draft};
-use ralph_core::chat_edit_mode::{esc_twice, PromptMode};
-use ralph_core::chat_pair::{attached_outputs, info_text, output_toast, PairInfo, QuestionKind};
+use ralph_core::chat_pair::{attached_outputs, info_text, output_toast, PairInfo};
 use ralph_core::chat_pane::{
-    mid_turn, step, Activity, Effect, Event, MidTurn, Pane, Recall, Resume, Size, ToastLine,
+    mid_turn, pane_action, step, Activity, Effect, Event, MidTurn, Pane, PaneAction, PaneInput,
+    PaneKey, Recall, Resume, Size, ToastLine,
 };
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Route, Status};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, SteerTo};
-use ratatui_textarea::TextArea;
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,11 +36,11 @@ fn asks_info(line: &str) -> bool {
     route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new()) == Route::Info
 }
 
-fn fixed_input(route: &Route) -> Option<TextArea<'static>> {
+fn fixed_input(route: &Route) -> Option<Draft> {
     let Route::Mistyped(typo) = route else {
         return None;
     };
-    Draft::parse(&typo.draft()).map(|draft| draft_area(&draft))
+    Draft::parse(&typo.draft())
 }
 
 const TICK: Duration = Duration::from_millis(30);
@@ -55,7 +56,7 @@ impl CommandOut for Wired<'_> {
 
 struct Shell {
     pane: Pane,
-    input: TextArea<'static>,
+    input: Input,
     recall: Recall,
     history: Vec<String>,
     screen: Screen,
@@ -66,7 +67,6 @@ struct Shell {
     steered: bool,
     watching: bool,
     queue: Queue,
-    esc_pending: bool,
     outputs: Option<usize>,
     out: Sender<Outbound>,
     stop: Arc<AtomicBool>,
@@ -83,7 +83,7 @@ pub(in crate::chat) fn open(
     let stop = Arc::new(AtomicBool::new(false));
     let shell = Shell {
         pane: Pane::new(Size { columns, rows }),
-        input: lines_area(Vec::new()),
+        input: Input::new(setup.mode),
         recall: Recall::new(setup.history.clone()),
         history: setup.history.clone(),
         screen,
@@ -94,7 +94,6 @@ pub(in crate::chat) fn open(
         steered: false,
         watching: false,
         queue: Queue::default(),
-        esc_pending: false,
         outputs: None,
         out,
         stop: Arc::clone(&stop),
@@ -122,12 +121,12 @@ impl Shell {
             self.watch_outputs();
             if event::poll(TICK).unwrap_or(false) {
                 match event::read() {
-                    Ok(Input::Key(key)) if key.kind == KeyEventKind::Press => self.key(key),
-                    Ok(Input::Paste(text)) => {
+                    Ok(TerminalEvent::Key(key)) if key.kind == KeyEventKind::Press => self.key(key),
+                    Ok(TerminalEvent::Paste(text)) => {
                         self.input
-                            .insert_str(text.replace("\r\n", "\n").replace('\r', "\n"));
+                            .insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
                     }
-                    Ok(Input::Resize(columns, rows)) => {
+                    Ok(TerminalEvent::Resize(columns, rows)) => {
                         self.apply(vec![Event::Resized(Size { columns, rows })]);
                     }
                     _ => {}
@@ -143,7 +142,7 @@ impl Shell {
             Inbound::Event(event) => self.apply(vec![event]),
             Inbound::Draft(text) => {
                 if let Some(draft) = Draft::parse(&text).filter(|_| self.draft_is_empty()) {
-                    self.input = draft_area(&draft);
+                    self.input.reset(draft.as_str());
                 }
             }
             Inbound::History(lines) => {
@@ -152,6 +151,10 @@ impl Shell {
             }
             Inbound::Thread(thread) => {
                 self.apply(vec![Event::HoldEnded]);
+                if self.setup.thread != thread {
+                    let text = self.input.text().to_string();
+                    self.input.reset(&text);
+                }
                 self.setup.thread = thread;
             }
             Inbound::Ask { kind, hinted } => {
@@ -220,7 +223,7 @@ impl Shell {
     fn effect(&mut self, effect: Effect) -> Vec<Event> {
         match effect {
             Effect::SetDraft(draft) => {
-                self.input = draft_area(&draft);
+                self.input.reset(draft.as_str());
                 Vec::new()
             }
             Effect::Suspend => self.edit(),
@@ -234,7 +237,7 @@ impl Shell {
 
     fn edit(&mut self) -> Vec<Event> {
         let reply = self.setup.side.reprint(self.setup.thread.clone());
-        let prefill = editor_prefill(&reply, &self.input.lines().join("\n"));
+        let prefill = editor_prefill(&reply, self.input.text());
         let argv = self.setup.editor.clone();
         self.screen
             .suspend(|| editor::run(&argv, &prefill))
@@ -257,7 +260,7 @@ impl Shell {
             self.pane.hint.as_deref(),
             &facts,
             usize::from(columns),
-            PromptMode::Emacs,
+            self.input.mode(),
         );
         let status = self.setup.status.line(bar.as_ref(), running, columns);
         let chrome = Chrome {
@@ -268,7 +271,7 @@ impl Shell {
         };
         let _ = self
             .screen
-            .draw(|frame| draw(frame, &self.pane, &chrome, &self.input));
+            .draw(|frame| draw(frame, &self.pane, &chrome, self.input.view()));
     }
 
     fn turn_runs(&self) -> bool {
@@ -283,7 +286,7 @@ impl Shell {
     }
 
     fn draft_is_empty(&self) -> bool {
-        self.input.lines().iter().all(String::is_empty)
+        self.input.text().chars().all(|ch| ch == '\n')
     }
 
     fn target(&self) -> SendTarget {
@@ -294,71 +297,36 @@ impl Shell {
     }
 
     fn key(&mut self, key: KeyEvent) {
-        let esc = self.setup.esc_clears && key.code == KeyCode::Esc;
-        let (pending, twice) = esc_twice(self.esc_pending, esc);
-        self.esc_pending = pending;
-        match route(key, self.draft_is_empty(), twice) {
-            KeyRoute::Pane(pane_key) => self.apply(vec![Event::Key(pane_key)]),
+        if let KeyCode::Char(ch) = key.code {
+            if !key.modifiers.contains(KeyModifiers::CONTROL)
+                && pane_action(PaneInput::Text, self.pane.activity, self.draft_is_empty())
+                    == PaneAction::Answer
+            {
+                self.answer(Some(ch.to_string()));
+                return;
+            }
+        }
+        match self.input.key(key, &mut self.recall) {
+            KeyRoute::None => {}
+            KeyRoute::Submit => self.action(PaneInput::Submit),
+            KeyRoute::Interrupt => self.action(PaneInput::Interrupt),
+            KeyRoute::Eof => self.action(PaneInput::Eof),
+            KeyRoute::DismissToast => self.apply(vec![Event::Key(PaneKey::DismissToast)]),
             KeyRoute::OpenEditor => self.apply(vec![Event::OpenEditor]),
             KeyRoute::PasteImage => self.paste_image(),
-            KeyRoute::HistoryUp => {
-                history::up(&mut self.recall, &mut self.input);
-            }
-            KeyRoute::HistoryDown => {
-                history::down(&mut self.recall, &mut self.input);
-            }
             KeyRoute::Complete => {
                 let completer = (self.setup.completer)(self.setup.thread.clone());
                 let event = complete(&mut self.input, &completer);
                 self.apply(event.into_iter().collect());
             }
-            KeyRoute::ClearDraft => self.input = lines_area(Vec::new()),
-            KeyRoute::Newline => self.input.insert_newline(),
-            KeyRoute::Textarea => self.typed(key),
         }
     }
 
-    fn typed(&mut self, key: KeyEvent) {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let breaks = key
-            .modifiers
-            .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT);
-        match key.code {
-            KeyCode::Char('c') if ctrl => self.interrupt(),
-            KeyCode::Char('d') if ctrl && self.draft_is_empty() => {
-                if matches!(self.pane.activity, Activity::Idle | Activity::Holding) {
-                    let _ = self.out.send(Outbound::Quit);
-                }
-            }
-            KeyCode::Enter if !breaks => self.submit(),
-            KeyCode::Char(key_char) if !ctrl && self.one_key() => {
-                self.answer(Some(key_char.to_string()));
-            }
-            _ => {
-                self.input.input(key);
-            }
-        }
-    }
-
-    fn one_key(&self) -> bool {
-        self.draft_is_empty()
-            && matches!(
-                self.pane.activity,
-                Activity::Asking {
-                    kind: QuestionKind::YesNoAlways,
-                    ..
-                }
-            )
-    }
-
-    fn interrupt(&mut self) {
-        if !self.draft_is_empty() {
-            self.input = lines_area(Vec::new());
-            return;
-        }
-        match self.pane.activity {
-            Activity::Asking { .. } => self.answer(None),
-            Activity::TurnRunning => {
+    fn action(&mut self, key: PaneInput) {
+        match pane_action(key, self.pane.activity, self.draft_is_empty()) {
+            PaneAction::Clear => self.input.reset(""),
+            PaneAction::Decline => self.answer(None),
+            PaneAction::Cancel => {
                 let queue = std::mem::take(&mut self.queue);
                 let (queue, action) = on_exit(queue, EditorExit::Cancelled, self.target());
                 self.queue = queue;
@@ -366,7 +334,13 @@ impl Shell {
                     cancel.cancel();
                 }
             }
-            Activity::Idle | Activity::Holding => {}
+            PaneAction::Detach => {
+                let _ = self.out.send(Outbound::Quit);
+            }
+            action @ (PaneAction::AnswerDraft | PaneAction::MidTurn | PaneAction::Send) => {
+                self.submit(action);
+            }
+            PaneAction::Ignore | PaneAction::Edit | PaneAction::Answer => {}
         }
     }
 
@@ -375,23 +349,24 @@ impl Shell {
         self.apply(vec![Event::Answered]);
     }
 
-    fn submit(&mut self) {
-        let line = self.input.lines().join("\n");
+    fn submit(&mut self, action: PaneAction) {
+        let line = self.input.text().to_string();
         if line.trim().is_empty() {
             return;
         }
-        self.input = lines_area(Vec::new());
-        if !matches!(self.pane.activity, Activity::Asking { .. }) {
+        self.input.reset("");
+        if action != PaneAction::AnswerDraft {
             self.history.push(line.clone());
             self.recall = Recall::new(self.history.clone());
         }
-        match self.pane.activity {
-            Activity::Asking { .. } => self.answer(Some(line)),
+        match action {
+            PaneAction::AnswerDraft => self.answer(Some(line)),
             _ if asks_info(&line) => self.apply(vec![Event::Notice(self.info())]),
-            Activity::TurnRunning => self.mid_turn(&line),
-            Activity::Idle | Activity::Holding => {
+            PaneAction::MidTurn => self.mid_turn(&line),
+            PaneAction::Send => {
                 let _ = self.out.send(Outbound::Line(line));
             }
+            _ => {}
         }
     }
 
@@ -414,7 +389,7 @@ impl Shell {
             .settle(&route, line, self.setup.thread.clone())
         {
             if let Some(input) = fixed_input(&route) {
-                self.input = input;
+                self.input.reset(input.as_str());
             }
             return;
         }
@@ -446,6 +421,10 @@ impl Shell {
             Ok(()) => {
                 let named = to.as_ref().map_or("main".to_string(), ToString::to_string);
                 self.apply(vec![Event::HoldEnded]);
+                if self.setup.thread != to {
+                    let text = self.input.text().to_string();
+                    self.input.reset(&text);
+                }
                 self.setup.thread = to;
                 format!("steered to {named}")
             }
@@ -474,9 +453,17 @@ mod tests {
     fn the_pane_puts_the_fix_in_its_input() {
         let input = |line| {
             let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
-            fixed_input(&route).map(|area| area.lines().to_vec())
+            fixed_input(&route).map(|draft| draft.as_str().to_string())
         };
-        assert_eq!(input("/threads ls"), Some(vec!["/thread ls".to_string()]));
+        assert_eq!(input("/threads ls"), Some("/thread ls".to_string()));
         assert_eq!(input("/thread ls"), None);
+    }
+
+    #[test]
+    fn resetting_input_replaces_the_draft() {
+        let mut input =
+            super::super::input::Input::new(ralph_core::chat_edit_mode::EditMode::Emacs);
+        input.reset("/thread ls");
+        assert_eq!(input.text(), "/thread ls");
     }
 }

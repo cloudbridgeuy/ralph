@@ -19,3 +19,13 @@ pub(crate) use graphemes::{ensure_grapheme_boundary_next, ensure_grapheme_bounda
 pub use line_buffer::LineBuffer;
 pub(crate) use resolve::{operator_span, resolve_motion};
 pub(crate) use rest_policy::{commit, recohere, RestPolicy};
+
+impl Editor {
+    #[allow(
+        missing_docs,
+        reason = "bridge exposes command applicability for the pane"
+    )]
+    pub fn apply_command(&mut self, command: &crate::EditCommand) -> bool {
+        self.run_edit_command(command) == EditCommandStatus::Applied
+    }
+}

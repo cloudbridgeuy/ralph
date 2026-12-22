@@ -3,6 +3,7 @@ mod complete;
 mod draw;
 mod editor;
 mod history;
+mod input;
 mod keys;
 mod link;
 mod paste;

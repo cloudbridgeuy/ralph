@@ -1,5 +1,25 @@
 use crate::chat_draft::Draft;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vertical {
+    Move(usize),
+    Recall,
+}
+
+impl Vertical {
+    pub fn up(row: usize) -> Self {
+        row.checked_sub(1).map_or(Self::Recall, Self::Move)
+    }
+
+    pub fn down(row: usize, last_row: usize) -> Option<Self> {
+        match row.cmp(&last_row) {
+            std::cmp::Ordering::Less => Some(Self::Move(row + 1)),
+            std::cmp::Ordering::Equal => Some(Self::Recall),
+            std::cmp::Ordering::Greater => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Swap {
     Keep,
@@ -28,7 +48,7 @@ impl Recall {
             None => self.entries.len().checked_sub(1),
             Some(at) => at.checked_sub(1),
         };
-        let Some(next) = next.filter(|_| cursor_row == 0) else {
+        let Some(next) = next.filter(|_| Vertical::up(cursor_row) == Vertical::Recall) else {
             return Swap::Keep;
         };
         if self.at.is_none() {
@@ -39,7 +59,10 @@ impl Recall {
     }
 
     pub fn down(&mut self, cursor_row: usize, last_row: usize) -> Swap {
-        let Some(at) = self.at.filter(|_| cursor_row == last_row) else {
+        let Some(at) = self
+            .at
+            .filter(|_| Vertical::down(cursor_row, last_row) == Some(Vertical::Recall))
+        else {
             return Swap::Keep;
         };
         if let Some(entry) = self.entries.get(at + 1) {
