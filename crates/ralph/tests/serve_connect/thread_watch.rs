@@ -51,7 +51,7 @@ fn thread_watch_pty_shows_threads_needs_and_survives_serve_restart() {
     // Start serve on the same prepared store; watch auto-connects.
     let mut fixture = Fixture::start_prepared(dir, &[]);
     let live_screen = wait_visible("serve live", fixture.root(), &pty.output, |screen| {
-        screen.contains("serve live") && screen.contains("main")
+        screen.contains("serve live") && screen.contains("main") && screen.contains("IDLE")
     });
     assert!(live_screen.contains("IDLE"), "{live_screen}");
 
