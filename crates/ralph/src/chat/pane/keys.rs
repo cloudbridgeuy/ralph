@@ -1,123 +1,171 @@
+#[cfg(test)]
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ralph_core::chat_pane::PaneKey;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeyRoute {
-    Pane(PaneKey),
+    None,
+    Submit,
+    Interrupt,
+    Eof,
     OpenEditor,
     PasteImage,
-    HistoryUp,
-    HistoryDown,
     Complete,
-    ClearDraft,
-    Newline,
-    Textarea,
-}
-
-pub(super) fn route(key: KeyEvent, draft_is_empty: bool, esc_twice: bool) -> KeyRoute {
-    match key.code {
-        KeyCode::Esc if esc_twice && !draft_is_empty => KeyRoute::ClearDraft,
-        KeyCode::Esc if draft_is_empty => KeyRoute::Pane(PaneKey::DismissToast),
-        KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::OpenEditor,
-        KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::PasteImage,
-        KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyRoute::Newline,
-        KeyCode::Tab => KeyRoute::Complete,
-        KeyCode::Up if key.modifiers.is_empty() => KeyRoute::HistoryUp,
-        KeyCode::Down if key.modifiers.is_empty() => KeyRoute::HistoryDown,
-        _ => KeyRoute::Textarea,
-    }
+    DismissToast,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::pane::draw::lines_area;
-    use ratatui_textarea::{CursorMove, TextArea};
+    use crate::chat::pane::input::Input;
+    use ralph_core::chat_edit_mode::{EditMode, PromptMode};
+    use ralph_core::chat_pane::Recall;
 
-    fn press(code: KeyCode) -> KeyEvent {
-        KeyEvent::new(code, KeyModifiers::NONE)
+    fn key(
+        input: &mut Input,
+        recall: &mut Recall,
+        code: KeyCode,
+        modifiers: KeyModifiers,
+    ) -> KeyRoute {
+        input.key(KeyEvent::new(code, modifiers), recall)
     }
 
-    #[test]
-    fn escape_on_an_empty_draft_maps_to_dismiss_toast() {
-        assert_eq!(
-            route(press(KeyCode::Esc), true, false),
-            KeyRoute::Pane(PaneKey::DismissToast)
-        );
-    }
-
-    #[test]
-    fn ctrl_g_opens_the_editor_whatever_the_draft_holds() {
-        let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
-        assert_eq!(route(key, false, false), KeyRoute::OpenEditor);
-    }
-
-    #[test]
-    fn ctrl_v_asks_for_an_image_paste() {
-        let key = KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL);
-        assert_eq!(route(key, true, false), KeyRoute::PasteImage);
-    }
-
-    #[test]
-    fn up_and_down_ask_for_history() {
-        assert_eq!(route(press(KeyCode::Up), false, false), KeyRoute::HistoryUp);
-        assert_eq!(
-            route(press(KeyCode::Down), false, false),
-            KeyRoute::HistoryDown
-        );
-    }
-
-    #[test]
-    fn tab_asks_for_completion_not_spaces() {
-        assert_eq!(route(press(KeyCode::Tab), false, false), KeyRoute::Complete);
-        assert_eq!(route(press(KeyCode::Tab), true, false), KeyRoute::Complete);
-    }
-
-    #[test]
-    fn escape_on_a_draft_with_text_goes_to_the_textarea() {
-        assert_eq!(route(press(KeyCode::Esc), false, false), KeyRoute::Textarea);
-    }
-
-    #[test]
-    fn a_second_escape_clears_a_draft_with_text_and_dismisses_on_an_empty_one() {
-        assert_eq!(
-            route(press(KeyCode::Esc), false, true),
-            KeyRoute::ClearDraft
-        );
-        assert_eq!(
-            route(press(KeyCode::Esc), true, true),
-            KeyRoute::Pane(PaneKey::DismissToast)
-        );
-    }
-
-    fn typed(area: &mut TextArea<'static>, key: KeyEvent) {
-        match route(key, area.is_empty(), false) {
-            KeyRoute::Newline => area.insert_newline(),
-            KeyRoute::Textarea => {
-                area.input(key);
-            }
-            other => panic!("{other:?} is not an edit"),
+    fn chars(input: &mut Input, recall: &mut Recall, text: &str) {
+        for ch in text.chars() {
+            key(
+                input,
+                recall,
+                KeyCode::Char(ch),
+                if ch.is_ascii_uppercase() {
+                    KeyModifiers::SHIFT
+                } else {
+                    KeyModifiers::NONE
+                },
+            );
         }
     }
 
-    #[test]
-    fn ctrl_j_inserts_a_newline_on_a_draft_and_on_an_empty_one() {
-        let ctrl_j = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL);
-        let mut area = lines_area(vec!["ab".into()]);
-        area.move_cursor(CursorMove::End);
-        typed(&mut area, ctrl_j);
-        typed(&mut area, press(KeyCode::Char('c')));
-        assert_eq!(area.lines(), ["ab", "c"]);
-        let mut empty = lines_area(Vec::new());
-        typed(&mut empty, ctrl_j);
-        assert_eq!(empty.lines(), ["", ""]);
+    fn press(input: &mut Input, recall: &mut Recall, code: KeyCode) -> KeyRoute {
+        key(input, recall, code, KeyModifiers::NONE)
+    }
+
+    fn ctrl(input: &mut Input, recall: &mut Recall, ch: char) -> KeyRoute {
+        key(input, recall, KeyCode::Char(ch), KeyModifiers::CONTROL)
+    }
+
+    fn normal(text: &str) -> (Input, Recall) {
+        let mut input = Input::new(EditMode::Vi);
+        let mut recall = Recall::new(vec![]);
+        chars(&mut input, &mut recall, text);
+        press(&mut input, &mut recall, KeyCode::Esc);
+        (input, recall)
     }
 
     #[test]
-    fn a_letter_goes_to_the_textarea_even_on_an_empty_draft() {
+    fn routes_host_keys_and_edits_newlines() {
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec![]);
         assert_eq!(
-            route(press(KeyCode::Char('a')), true, false),
-            KeyRoute::Textarea
+            press(&mut input, &mut recall, KeyCode::Esc),
+            KeyRoute::DismissToast
         );
+        assert_eq!(ctrl(&mut input, &mut recall, 'g'), KeyRoute::OpenEditor);
+        assert_eq!(ctrl(&mut input, &mut recall, 'v'), KeyRoute::PasteImage);
+        assert_eq!(
+            press(&mut input, &mut recall, KeyCode::Tab),
+            KeyRoute::Complete
+        );
+        chars(&mut input, &mut recall, "ab");
+        ctrl(&mut input, &mut recall, 'j');
+        chars(&mut input, &mut recall, "c");
+        assert_eq!(input.text(), "ab\nc");
+        assert_eq!(ctrl(&mut input, &mut recall, 'c'), KeyRoute::Interrupt);
+    }
+
+    #[test]
+    fn emacs_escape_and_cut_reset() {
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec![]);
+        chars(&mut input, &mut recall, "abc");
+        press(&mut input, &mut recall, KeyCode::Left);
+        ctrl(&mut input, &mut recall, 'u');
+        assert_eq!(input.text(), "c");
+        press(&mut input, &mut recall, KeyCode::Esc);
+        input.insert("x");
+        press(&mut input, &mut recall, KeyCode::Esc);
+        assert!(!input.text().is_empty());
+        press(&mut input, &mut recall, KeyCode::Esc);
+        assert_eq!(input.text(), "");
+        assert_eq!(ctrl(&mut input, &mut recall, 'd'), KeyRoute::Eof);
+    }
+
+    #[test]
+    fn vi_operators_objects_and_registers() {
+        let (mut input, mut recall) = normal("one two three four five six seven");
+        chars(&mut input, &mut recall, "02d3w");
+        assert_eq!(input.text(), "seven");
+        input.reset("abc");
+        press(&mut input, &mut recall, KeyCode::Esc);
+        chars(&mut input, &mut recall, "yyP");
+        assert_eq!(input.text(), "abc\nabc");
+        input.reset("say \"hello\" now");
+        press(&mut input, &mut recall, KeyCode::Esc);
+        chars(&mut input, &mut recall, "0f\"ci\"new");
+        assert_eq!(input.text(), "say \"new\" now");
+    }
+
+    #[test]
+    fn vi_find_replace_invalid_visual_and_undo() {
+        let (mut input, mut recall) = normal("axxbx");
+        chars(&mut input, &mut recall, "0fx;rv");
+        assert_eq!(input.text(), "axvbx");
+        chars(&mut input, &mut recall, "u");
+        assert_eq!(input.text(), "axxbx");
+        chars(&mut input, &mut recall, "0vzx");
+        assert_eq!(input.mode(), PromptMode::ViNormal);
+        assert_eq!(input.text(), "xxbx");
+    }
+
+    #[test]
+    fn vi_unicode_and_vertical_clamp() {
+        let (mut input, mut recall) = normal("éclair");
+        input.reset("éclair\nx\nhello");
+        press(&mut input, &mut recall, KeyCode::Esc);
+        chars(&mut input, &mut recall, "gg$jj0r界");
+        assert_eq!(input.text(), "éclair\nx\n界ello");
+        assert_eq!(input.mode(), PromptMode::ViNormal);
+    }
+
+    #[test]
+    fn arrows_move_before_history_and_restore_draft() {
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec!["old".into()]);
+        chars(&mut input, &mut recall, "a");
+        ctrl(&mut input, &mut recall, 'j');
+        chars(&mut input, &mut recall, "b");
+        press(&mut input, &mut recall, KeyCode::Up);
+        chars(&mut input, &mut recall, "x");
+        assert_eq!(input.text(), "ax\nb");
+        press(&mut input, &mut recall, KeyCode::Up);
+        assert_eq!(input.text(), "old");
+        press(&mut input, &mut recall, KeyCode::Down);
+        assert_eq!(input.text(), "ax\nb");
+    }
+
+    #[test]
+    fn projection_selection_and_replacement_reset() {
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec![]);
+        input.reset("éx\n");
+        assert_eq!(input.view().lines(), ["éx", ""]);
+        assert_eq!(input.view().cursor(), (1, 0));
+        input.reset("éx");
+        assert_eq!(input.view().cursor(), (0, 2));
+        key(&mut input, &mut recall, KeyCode::Left, KeyModifiers::SHIFT);
+        chars(&mut input, &mut recall, "!");
+        assert_eq!(input.text(), "é!");
+        input.reset("replacement");
+        input.insert(" distinct");
+        ctrl(&mut input, &mut recall, 'z');
+        assert_eq!(input.text(), "replacement");
     }
 }

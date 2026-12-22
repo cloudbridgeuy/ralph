@@ -8,6 +8,9 @@ const ALT_ENTER: &str = "\x1b\r";
 const UP: &str = "\x1b[A";
 const DOWN: &str = "\x1b[B";
 const LEFT: &str = "\x1b[D";
+const ESC: &str = "\x1b";
+const CTRL_U: &str = "\x15";
+const CTRL_Z: &str = "\x1a";
 pub(super) const PANE_READY: &str = "Enter send";
 
 impl Fixture {
@@ -123,6 +126,99 @@ fn a_prompt_pane_sends_turns_commands_and_drafts() {
     fixture.turn_ends();
     fixture.press(&pty, "/thread open side-zq --new\r");
     fixture.shows(&pty, "thread side-zq is open");
+}
+
+#[test]
+fn vi_shows_insert_and_normal_modes() {
+    let fixture = Fixture::start_with("[chat]\nedit_mode = \"vi\"\n");
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    let screen = fixture.visible(&pty.output);
+    assert!(screen.contains("INSERT"), "{screen}");
+    fixture.press(&pty, ESC);
+    sleep(SETTLE);
+    let screen = fixture.visible(&pty.output);
+    assert!(screen.contains("NORMAL"), "{screen}");
+}
+
+#[test]
+fn vi_motion_edits_and_submits() {
+    let fixture = Fixture::start_with("[chat]\nedit_mode = \"vi\"\n");
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.press(&pty, "XQUACK-zq");
+    fixture.shows_after_the_status_line(&pty, "XQUACK-zq");
+    fixture.press(&pty, ESC);
+    fixture.press(&pty, "0x");
+    sleep(SETTLE);
+    let screen = fixture.visible(&pty.output);
+    assert!(
+        screen.contains("QUACK-zq") && !screen.contains("XQUACK-zq"),
+        "{screen}"
+    );
+    fixture.press(&pty, "\r");
+    fixture.turn_starts("QUACK-zq");
+    let turns = fixture.read("turns.log");
+    assert!(!turns.contains("XQUACK-zq"), "{turns}");
+}
+
+#[test]
+fn vi_double_escape_preserves_draft_and_visual_is_off() {
+    let fixture = Fixture::start_with("[chat]\nedit_mode = \"vi\"\n");
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.press(&pty, "draft-zq");
+    fixture.shows_after_the_status_line(&pty, "draft-zq");
+    fixture.press(&pty, ESC);
+    fixture.press(&pty, ESC);
+    fixture.press(&pty, "v");
+    sleep(SETTLE);
+    let screen = fixture.visible(&pty.output);
+    assert!(
+        screen.contains("draft-zq") && screen.contains("NORMAL"),
+        "{screen}"
+    );
+    assert!(!screen.contains("VISUAL"), "{screen}");
+}
+
+#[test]
+fn vi_ctrl_u_clears_in_insert_and_normal() {
+    let fixture = Fixture::start_with("[chat]\nedit_mode = \"vi\"\n");
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.press(&pty, &format!("insert-old-zq{CTRL_U}insert-new-zq"));
+    fixture.shows_after_the_status_line(&pty, "insert-new-zq");
+    let screen = fixture.visible(&pty.output);
+    assert!(!screen.contains("insert-old-zq"), "{screen}");
+    fixture.press(&pty, ESC);
+    fixture.press(&pty, CTRL_U);
+    fixture.press(&pty, "inormal-new-zq");
+    fixture.shows_after_the_status_line(&pty, "normal-new-zq");
+    let screen = fixture.visible(&pty.output);
+    assert!(!screen.contains("insert-new-zq"), "{screen}");
+}
+
+#[test]
+fn emacs_ctrl_z_undoes_an_edit() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.press(&pty, "undo-zq");
+    fixture.shows_after_the_status_line(&pty, "undo-zq");
+    fixture.press(&pty, "\x7f");
+    fixture.press(&pty, CTRL_Z);
+    sleep(SETTLE);
+    let screen = fixture.visible(&pty.output);
+    assert!(screen.contains("undo-zq"), "{screen}");
+}
+
+#[test]
+fn emacs_ctrl_u_cuts_prefix_and_preserves_suffix() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.press(&pty, &format!("prefix-suffix-zq{}{CTRL_U}", LEFT.repeat(9)));
+    sleep(SETTLE);
+    let screen = fixture.visible(&pty.output);
+    assert_eq!(
+        screen.lines().nth(1).map(str::trim_end),
+        Some("suffix-zq"),
+        "{screen}"
+    );
 }
 
 #[test]

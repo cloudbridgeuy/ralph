@@ -1,5 +1,6 @@
 use crate::status_theme::StatusColors;
 use ralph_core::chat_command::leading_command;
+#[cfg(test)]
 use ralph_core::chat_draft::Draft;
 use ralph_core::chat_hold_progress::{lines, Layout as HoldLayout};
 use ralph_core::chat_pane::{split_rows, wrap_rows, LogEntry, Pane, Wanted, MAX_TOASTS};
@@ -40,6 +41,7 @@ fn log_lines(pane: &Pane, columns: u16) -> Vec<Line<'static>> {
         .collect()
 }
 
+#[cfg(test)]
 pub(super) fn draft_area(draft: &Draft) -> TextArea<'static> {
     lines_area(draft.as_str().lines().map(String::from).collect())
 }

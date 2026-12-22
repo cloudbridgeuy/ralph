@@ -1,57 +1,50 @@
-use super::draw::lines_area;
+use super::input::Input;
 use ralph_core::chat_pane::{Recall, Swap, Vertical};
-use ratatui_textarea::{CursorMove, TextArea};
 
-fn apply(swap: Swap, input: &mut TextArea<'static>) -> bool {
-    let text = match swap {
-        Swap::Keep => return false,
-        Swap::Put(draft) => draft.as_str().to_string(),
-        Swap::Clear => String::new(),
-    };
-    *input = lines_area(text.lines().map(String::from).collect());
-    input.move_cursor(CursorMove::Bottom);
-    input.move_cursor(CursorMove::End);
-    true
+fn apply(swap: Swap, input: &mut Input) -> bool {
+    match swap {
+        Swap::Keep => false,
+        Swap::Put(draft) => {
+            input.replace_history(draft.as_str());
+            true
+        }
+        Swap::Clear => {
+            input.replace_history("");
+            true
+        }
+    }
 }
 
-pub(super) fn up(recall: &mut Recall, input: &mut TextArea<'static>) -> bool {
-    let cursor = input.cursor();
-    let (row, col) = (cursor.0, cursor.1);
-    if let Vertical::Move(target) = Vertical::up(row) {
-        move_to(input, target, col);
+pub(super) fn up(recall: &mut Recall, input: &mut Input) -> bool {
+    let row = input.view().cursor().0;
+    if let Vertical::Move(_) = Vertical::up(row) {
+        input.move_line(true);
         return false;
     }
-    let swap = recall.up(&input.lines().join("\n"), row);
-    apply(swap, input)
+    apply(recall.up(input.text(), row), input)
 }
 
-pub(super) fn down(recall: &mut Recall, input: &mut TextArea<'static>) -> bool {
-    let cursor = input.cursor();
-    let (row, col) = (cursor.0, cursor.1);
-    let last_row = input.lines().len().saturating_sub(1);
-    if let Some(Vertical::Move(target)) = Vertical::down(row, last_row) {
-        move_to(input, target, col);
+pub(super) fn down(recall: &mut Recall, input: &mut Input) -> bool {
+    let row = input.view().cursor().0;
+    let last = input.view().lines().len().saturating_sub(1);
+    if let Some(Vertical::Move(_)) = Vertical::down(row, last) {
+        input.move_line(false);
         return false;
     }
-    let swap = recall.down(row, last_row);
-    apply(swap, input)
-}
-
-fn move_to(input: &mut TextArea<'static>, row: usize, col: usize) {
-    if let Ok(row) = u16::try_from(row) {
-        input.move_cursor(CursorMove::Jump(
-            row,
-            u16::try_from(col).unwrap_or(u16::MAX),
-        ));
-    }
+    apply(recall.down(row, last), input)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn input(text: &str) -> TextArea<'static> {
-        TextArea::from(text.lines().map(String::from).collect::<Vec<_>>())
+    use crate::chat::pane::input::Input;
+    use ralph_core::chat_edit_mode::EditMode;
+
+    fn input(text: &str) -> Input {
+        let mut input = Input::new(EditMode::Emacs);
+        input.reset(text);
+        input
     }
 
     #[test]
@@ -59,17 +52,16 @@ mod tests {
         let mut recall = Recall::new(vec!["first".into(), "second".into()]);
         let mut area = input("typed");
         assert!(up(&mut recall, &mut area));
-        assert_eq!(area.lines(), ["second"]);
+        assert_eq!(area.text(), "second");
         assert!(down(&mut recall, &mut area));
-        assert_eq!(area.lines(), ["typed"]);
+        assert_eq!(area.text(), "typed");
     }
 
     #[test]
     fn up_in_a_later_row_is_left_to_the_textarea() {
         let mut recall = Recall::new(vec!["first".into()]);
         let mut area = input("a\nb");
-        area.move_cursor(CursorMove::Bottom);
         assert!(!up(&mut recall, &mut area));
-        assert_eq!(area.lines(), ["a", "b"]);
+        assert_eq!(area.text(), "a\nb");
     }
 }
