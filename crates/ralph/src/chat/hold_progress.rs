@@ -278,6 +278,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inline_hold_bytes_stay_exact() {
+        let dir = tempfile::tempdir().unwrap();
+        let size = HoldSize {
+            width: 4,
+            dimensions: ralph_core::chat_hold_progress::Dimensions {
+                columns: 4,
+                height: std::num::NonZeroU16::new(4),
+            },
+        };
+        let fact = HoldProgress {
+            id: ralph_core::worker::WorkerId::parse("W1").unwrap(),
+            harness: HarnessId::Codex,
+            model: None,
+            activity: None,
+            rebase: None,
+            commits: None,
+            status: None,
+        };
+        for color in [false, true] {
+            for local in [false, true] {
+                let mut panel = if local {
+                    HoldPanel::new(false, &HoldFilter::Any, color, dir.path())
+                } else {
+                    HoldPanel::remote(color)
+                };
+                let bar = if local { "bar" } else { "" };
+                let line = if color { "\x1b[2mW1\x1b[0m" } else { "W1" };
+                let mut output = Vec::new();
+                panel.set_facts(vec![fact.clone()]);
+                panel.paint(bar, size, &mut output);
+                panel.clear(size, &mut output);
+                panel.paint(bar, size, &mut output);
+                panel.clear(size, &mut output);
+                assert_eq!(
+                    String::from_utf8(output).unwrap(),
+                    format!("\r\x1b[J{line}\n{bar}\x1b[1A\r\x1b[J{bar}\r\x1b[J{line}\n{bar}\x1b[1A\r\x1b[J{bar}")
+                );
+            }
+        }
+    }
+
+    #[test]
     fn remote_snapshots_resize_clear_and_repaint_after_push() {
         let mut panel = HoldPanel::remote(false);
         let fact = HoldProgress {

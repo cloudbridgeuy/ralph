@@ -1,6 +1,7 @@
 use crate::status_theme::StatusColors;
 use ralph_core::chat_command::leading_command;
 use ralph_core::chat_draft::Draft;
+use ralph_core::chat_hold_progress::{lines, Layout as HoldLayout};
 use ralph_core::chat_pane::{split_rows, wrap_rows, LogEntry, Pane, Wanted, MAX_TOASTS};
 use ralph_core::status_segments::Span;
 use ratatui::buffer::Buffer;
@@ -62,19 +63,32 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
     let toasts = &pane.toasts.as_slice();
     let shown = &toasts[toasts.len().saturating_sub(MAX_TOASTS)..];
     let log = log_lines(pane, area.width);
+    let held = pane.held_workers.as_ref().map_or_else(Vec::new, |held| {
+        lines(
+            &held.workers,
+            held.since.elapsed().as_secs(),
+            HoldLayout {
+                width: usize::from(area.width),
+                slots: usize::from(area.height.saturating_sub(3).min(4)),
+                color: false,
+                now: chrono::Utc::now(),
+            },
+        )
+    });
     let rows = split_rows(
-        area.height,
+        area.height.saturating_sub(held.len() as u16),
         Wanted {
             toasts: shown.len(),
             log: log.len(),
         },
     );
     let hidden = log.len() - usize::from(rows.log);
-    let [status_area, draft_area, middle, toast_area, footer_area] = Layout::vertical([
+    let [status_area, draft_area, middle, toast_area, held_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
         Constraint::Length(rows.log),
         Constraint::Length(rows.toasts),
+        Constraint::Length(held.len() as u16),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -86,6 +100,11 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
     frame.render_widget(status_line(chrome.status, chrome.colors), status_area);
     frame.render_widget(Paragraph::new(log[hidden..].to_vec()), middle);
     frame.render_widget(Paragraph::new(toast_lines), toast_area);
+    frame.render_widget(
+        Paragraph::new(held.into_iter().map(Line::from).collect::<Vec<_>>())
+            .style(Style::new().add_modifier(Modifier::DIM)),
+        held_area,
+    );
     frame.render_widget(
         Line::styled(chrome.footer, Style::new().add_modifier(Modifier::DIM)),
         footer_area,
@@ -502,5 +521,93 @@ mod tests {
         for word in usage.split_whitespace() {
             assert!(drawn.contains(&word), "{word}: {rows:#?}");
         }
+    }
+
+    fn workers(count: usize) -> Vec<ralph_core::chat_hold_progress::HoldProgress> {
+        (1..=count)
+            .map(|n| ralph_core::chat_hold_progress::HoldProgress {
+                id: ralph_core::worker::WorkerId::parse(&format!("W{n}")).unwrap(),
+                harness: ralph_core::worker::HarnessId::Codex,
+                model: None,
+                activity: None,
+                rebase: None,
+                commits: None,
+                status: None,
+            })
+            .collect()
+    }
+
+    fn holding(columns: u16, height: u16, count: usize) -> Pane {
+        let (pane, _) = step(pane(columns, height), Event::HoldStarted, Instant::now());
+        step(pane, Event::HeldWorkers(workers(count)), Instant::now()).0
+    }
+
+    #[test]
+    fn held_workers_fit_above_footer_and_preserve_draft() {
+        for (width, height) in [(80, 24), (44, 30)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let draft = input("first line\nsecond line");
+            let rows = shown(&mut terminal, &holding(width, height, 4), &draft);
+            assert!(rows[1].starts_with("first line"), "{rows:#?}");
+            assert!(rows[2].starts_with("second line"), "{rows:#?}");
+            for n in 1..=4 {
+                assert!(
+                    rows[usize::from(height) - 6 + n].starts_with(&format!("W{n} · held")),
+                    "{rows:#?}"
+                );
+            }
+            assert!(rows[usize::from(height) - 1].starts_with("FOOTER"));
+        }
+    }
+
+    #[test]
+    fn held_workers_overflow_and_short_height_preserve_input() {
+        for (height, expected) in [(8, "+2 more"), (4, "+5 more"), (3, "")] {
+            let mut terminal = Terminal::new(TestBackend::new(80, height)).unwrap();
+            let rows = shown(&mut terminal, &holding(80, height, 5), &input("draft"));
+            assert!(rows[1].starts_with("draft"), "{rows:#?}");
+            assert!(rows[usize::from(height) - 1].starts_with("FOOTER"));
+            if !expected.is_empty() {
+                assert!(
+                    rows[usize::from(height) - 2].starts_with(expected),
+                    "{rows:#?}"
+                );
+            } else {
+                assert_eq!(count(&rows, "held"), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn held_rows_clear_on_resize_end_and_question_without_losing_draft() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let draft = input("draft\nmore");
+        let pane = holding(80, 24, 4);
+        let before = shown(&mut terminal, &pane, &draft);
+        assert_eq!(count(&before, "held"), 4);
+        terminal.backend_mut().resize(44, 8);
+        let (pane, _) = step(
+            pane,
+            Event::Resized(Size {
+                columns: 44,
+                rows: 8,
+            }),
+            Instant::now(),
+        );
+        let shrunk = shown(&mut terminal, &pane, &draft);
+        assert!(shrunk[1].starts_with("draft"), "{shrunk:#?}");
+        assert!(shrunk[2].starts_with("more"), "{shrunk:#?}");
+        let (asked, _) = step(
+            pane.clone(),
+            Event::Asked(ralph_core::chat_pair::QuestionKind::YesNo),
+            Instant::now(),
+        );
+        let question = shown(&mut terminal, &asked, &draft);
+        assert_eq!(count(&question, "held"), 0);
+        assert!(question[1].starts_with("draft"));
+        let (ended, _) = step(pane, Event::HoldEnded, Instant::now());
+        let cleared = shown(&mut terminal, &ended, &draft);
+        assert_eq!(count(&cleared, "held"), 0);
+        assert!(cleared[2].starts_with("more"));
     }
 }
