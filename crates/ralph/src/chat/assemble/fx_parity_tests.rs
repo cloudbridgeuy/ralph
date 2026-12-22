@@ -109,9 +109,14 @@ struct ServeProc {
 
 fn listener_address(text: &str) -> Option<&str> {
     text.split_inclusive('\n').find_map(|line| {
+        let line = line.strip_suffix('\n')?;
         let address = line
-            .strip_suffix('\n')?
-            .strip_prefix("ralph serve: listening on ")?;
+            .strip_prefix("ralph serve: listening on ")
+            .or_else(|| {
+                let (at, address) = line.split_once(" ● serve listening on ")?;
+                chrono::NaiveTime::parse_from_str(at, "%H:%M:%S").ok()?;
+                Some(address)
+            })?;
         (!address.is_empty()).then_some(address)
     })
 }
@@ -178,14 +183,16 @@ fn fx_custom_thread_model_reopens() {
             };
             assert_eq!(sel.model.as_str(), "gpt-5");
         } else {
-            crate::serve::run(crate::cli::ServeArgs {
+            crate::cli::ServeArgs {
+                log: Default::default(),
                 store,
                 print_socket: false,
                 tailscale: false,
                 listen: None,
                 print_url: false,
                 rotate_token: false,
-            })
+            }
+            .run()
             .unwrap();
         }
         return;
@@ -396,14 +403,16 @@ fn serve_open_model_is_checked_against_chat_harness() {
     let test = std::thread::current().name().unwrap().to_string();
     if std::env::var("RALPH_FX_PARITY_CHILD").is_ok() {
         let store = std::env::current_dir().unwrap().join("store");
-        crate::serve::run(crate::cli::ServeArgs {
+        crate::cli::ServeArgs {
+            log: Default::default(),
             store,
             print_socket: false,
             tailscale: false,
             listen: None,
             print_url: false,
             rotate_token: false,
-        })
+        }
+        .run()
         .unwrap();
         return;
     }
@@ -568,14 +577,16 @@ fn serve_switch_create_model_checks_chat_harness() {
     let test = std::thread::current().name().unwrap().to_string();
     if std::env::var("RALPH_FX_PARITY_CHILD").is_ok() {
         let store = std::env::current_dir().unwrap().join("store");
-        crate::serve::run(crate::cli::ServeArgs {
+        crate::cli::ServeArgs {
+            log: Default::default(),
             store,
             print_socket: false,
             tailscale: false,
             listen: None,
             print_url: false,
             rotate_token: false,
-        })
+        }
+        .run()
         .unwrap();
         return;
     }
@@ -640,4 +651,60 @@ fn listener_address_requires_complete_line() {
         Some("/tmp/socket")
     );
     assert_eq!(listener_address("other listening on /tmp/socket\n"), None);
+}
+
+#[test]
+fn listener_address_accepts_a_complete_event_row() {
+    assert_eq!(
+        listener_address("12:34:56 ● serve listening on /tmp/socket\n"),
+        Some("/tmp/socket")
+    );
+    assert_eq!(
+        listener_address("12:34:56 ● serve listening on /tmp/socket"),
+        None
+    );
+}
+
+#[test]
+fn local_missing_mcp_is_in_startup_warnings() {
+    let test = std::thread::current().name().unwrap().to_string();
+    if std::env::var_os("RALPH_LOCAL_MCP_WARNING_CHILD").is_none() {
+        let dir = temp_fx_dir(
+            "rf-mcp-",
+            "[workers]\nshell = 'none'\n[chat]\nmcp_servers = ['missing-log-test']\n",
+        );
+        run_child(dir.path(), &test, "RALPH_LOCAL_MCP_WARNING_CHILD", "yes");
+        return;
+    }
+    let store = std::env::current_dir().unwrap().join("store");
+    let settings = load_settings(&store, None, Some(0)).unwrap();
+    let assembled = assemble(AssembleOptions {
+        store_dir: &store,
+        store_root: store.clone(),
+        settings: &settings,
+        fork: None,
+        model_args: vec![],
+        skills: &[],
+        worktree_dir: None,
+        custom_prompt: CustomPrompt::default(),
+        output: TurnOutput {
+            gate: Arc::new(OutputGate::new()),
+            sink: Arc::new(RecordingSink::default()),
+            reply_display: ReplyDisplay::default(),
+            show_tools: false,
+        },
+        events: Arc::new(|_| {}),
+    })
+    .unwrap();
+    let expected =
+        "chat: MCP server \"missing-log-test\" not found in ~/.claude.json; continuing without it";
+    assert_eq!(
+        assembled
+            .start_warnings
+            .iter()
+            .filter(|warning| warning.as_str() == expected)
+            .count(),
+        1,
+        "local startup must receive the existing exact warning text"
+    );
 }

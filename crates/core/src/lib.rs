@@ -106,6 +106,7 @@ pub mod serve_close;
 pub mod serve_drain;
 pub mod serve_event_log;
 pub mod serve_hold_seat;
+pub mod serve_log;
 pub mod serve_remote;
 pub mod serve_reopen;
 pub mod serve_supervisor;

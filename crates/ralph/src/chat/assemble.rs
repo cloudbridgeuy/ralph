@@ -1,3 +1,4 @@
+pub(crate) use super::remote::output::inked;
 use crate::chat::thread;
 use crate::config::{load_for_chat, ChatLoad};
 use crate::signal;
@@ -37,7 +38,6 @@ use ralph_server::workers::{running_workers, Workers};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
-
 pub(crate) struct Settings {
     pub exe: PathBuf,
     pub cwd: PathBuf,
@@ -47,7 +47,6 @@ pub(crate) struct Settings {
     pub permission_mode: ChatPermissionMode,
     pub tuning: Tuning,
 }
-
 impl Settings {
     fn claude_permission_mode(&self) -> ClaudeMode {
         match self.permission_mode {
@@ -55,7 +54,6 @@ impl Settings {
             ChatPermissionMode::Agy(_) | ChatPermissionMode::Fx(_) => CHAT_DEFAULT_PERMISSION_MODE,
         }
     }
-
     fn agy_launch_mode(&self) -> AgyLaunchMode {
         match self.permission_mode {
             ChatPermissionMode::Agy(mode) => mode,
@@ -65,7 +63,6 @@ impl Settings {
         }
     }
 }
-
 pub(crate) fn load_settings(
     store_dir: &Path,
     permission_mode: Option<&str>,
@@ -93,14 +90,12 @@ pub(crate) fn load_settings(
         tuning,
     })
 }
-
 pub(crate) struct TurnOutput {
     pub gate: Arc<OutputGate>,
     pub sink: Arc<dyn TurnSink>,
     pub reply_display: ReplyDisplay,
     pub show_tools: bool,
 }
-
 pub(crate) struct AssembleOptions<'a> {
     pub store_dir: &'a Path,
     pub store_root: PathBuf,
@@ -113,7 +108,6 @@ pub(crate) struct AssembleOptions<'a> {
     pub output: TurnOutput,
     pub events: Emit,
 }
-
 pub(crate) struct Assembled {
     pub session: Session,
     pub guard: SocketGuard,
@@ -122,7 +116,6 @@ pub(crate) struct Assembled {
     pub model_args: Vec<String>,
     pub close: CloseGuard,
 }
-
 pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn std::error::Error>> {
     let (store_dir, settings) = (options.store_dir, options.settings);
     std::fs::create_dir_all(store_dir.join(ATTACHMENTS_DIR))?;
@@ -136,7 +129,6 @@ pub(crate) fn assemble(options: AssembleOptions) -> Result<Assembled, Box<dyn st
     })?;
     assemble_with_wiring(options, wiring)
 }
-
 fn assemble_with_wiring(
     options: AssembleOptions,
     mut wiring: Wiring,
@@ -247,6 +239,11 @@ fn assemble_with_wiring(
             chat_config.harness,
         )))
         .chain(memory_pass_notes(config))
+        .chain(wiring.missing_mcp_servers.into_iter().map(|name| {
+            format!(
+                "chat: MCP server \"{name}\" not found in ~/.claude.json; continuing without it"
+            )
+        }))
         .collect();
     let send_it = SendIt::new(store_dir, send_it_limits, options.events)?;
     let close = monitor.watches.close_guard();
@@ -304,7 +301,6 @@ fn assemble_with_wiring(
         close,
     })
 }
-
 fn acp_claude_md(config: &ralph_server::config::AppConfig, cwd: &Path) -> String {
     let home = dirs::home_dir();
     let user_dir = home
@@ -569,6 +565,7 @@ mod fx_replays {
             socket,
             guard,
             mcp_args: mcp.args,
+            missing_mcp_servers: mcp.missing_servers,
             runtime_files: mcp.files,
             system_prompt_file: root.join("unused"),
             skill_dirs: vec![],
@@ -733,14 +730,16 @@ mod fx_replays {
         if std::env::var("RALPH_FX_REPLAY_CHILD").as_deref() == Ok(test) {
             let store = std::env::current_dir().unwrap().join("store");
             if mode == "serve" {
-                crate::serve::run(crate::cli::ServeArgs {
+                crate::cli::ServeArgs {
+                    log: Default::default(),
                     store,
                     print_socket: false,
                     tailscale: false,
                     listen: None,
                     print_url: false,
                     rotate_token: false,
-                })
+                }
+                .run()
                 .unwrap();
             } else {
                 let Some(crate::cli::Commands::Chat(args)) = crate::cli::Cli::try_parse_from([

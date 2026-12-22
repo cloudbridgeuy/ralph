@@ -1,5 +1,5 @@
 use super::answer::answer_permission;
-use super::ask::{ask_proposed, ask_rebound, asking, asks_after, Wire};
+use super::ask::{ask_proposed, ask_rebound, asking, asks_after, send, TracedReader, Wire};
 use super::blocked::standing_reply;
 use super::clients::{client_writer, write_frame, Writer};
 use super::close::{close_thread, settle_thread, Settlement};
@@ -31,6 +31,7 @@ use ralph_core::chat_thread::{config_root, Accepts, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::ThreadOp;
 use ralph_core::chat_thread_table::ThreadLive;
 use ralph_core::serve_close::Consent;
+use ralph_core::serve_log::{ClientEvent, ClientNo, Failure, Scope, ServeEvent};
 use ralph_core::serve_remote::{version_mismatch_server, FrameError};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
@@ -43,7 +44,6 @@ use ralph_server::chat::session::PeerUid;
 use ralph_server::chat::thread::find;
 use ralph_server::chat::turn::TurnOutcome;
 use ralph_server::chat::workers_remote::RemoteStatus;
-use ralph_server::warn::warn;
 use std::cell::RefCell;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read};
@@ -78,21 +78,36 @@ pub(super) fn handle(Admitted { stream, peer }: Admitted, host: &Host) -> std::i
     ignore_closed_socket(stream.set_write_timeout(Some(WRITE_TIMEOUT)))?;
     let reader = BufReader::new(stream.try_clone()?);
     let writer = client_writer(stream);
+    let number = host.clients.allocate();
     let mut client = None;
+    let reader = TracedReader {
+        reader,
+        log: host.log,
+        number,
+    };
     let result = converse(reader, &writer, host, &mut client, peer);
     if let Some(client) = client {
         host.clients.detach(client);
+        host.log.emit(
+            Scope::Client(ClientNo(number)),
+            ServeEvent::Client(if result.is_ok() {
+                ClientEvent::Left
+            } else {
+                ClientEvent::Cut
+            }),
+        );
     }
     result
 }
 
 fn converse(
-    mut reader: BufReader<ServeStream>,
+    mut reader: TracedReader,
     writer: &Writer,
     host: &Host,
     client: &mut Option<u64>,
     peer: PeerUid,
 ) -> std::io::Result<()> {
+    let number = reader.number;
     let mut greeted = false;
     let mut shown = Shown::default();
     let remote = RemoteStatus::default();
@@ -100,6 +115,8 @@ fn converse(
     let mut upload: Option<UploadState> = None;
     while let Some(line) = read_frame(&mut reader)? {
         let frame = decode_frame::<ClientMsg>(line.trim_end());
+        super::log::observe_frame(Some((host.log, number)), &frame);
+        let decoded = frame.is_ok();
         let id = frame.as_ref().map_or(0, |envelope| envelope.id);
         let action = classify(
             greeted,
@@ -113,6 +130,10 @@ fn converse(
                 }),
         );
         let closes = closes_on_error(&action);
+        let pairing = match &action {
+            Action::Pair(seat) | Action::Claim(seat, _) => Some(seat.role),
+            _ => None,
+        };
         let mut after = Vec::new();
         let reach = held_reach(&action, |target| {
             resolve_target(&host.store_dir, target, &attached).ok()
@@ -152,7 +173,11 @@ fn converse(
                         after = effects;
                         reply
                     }
-                    Err(message) => ServerMsg::Error { message },
+                    Err(message) => {
+                        host.log
+                            .emit(Scope::Client(ClientNo(number)), ServeEvent::TurnRejected);
+                        ServerMsg::Error { message }
+                    }
                 }
             }
             Action::Inbox { thread, line, mode } => {
@@ -299,7 +324,7 @@ fn converse(
                 Err(message) => ServerMsg::Error { message },
             },
             Action::Answer(answer) => on_session(host, answer.thread.as_ref(), &attached, |k| {
-                answer_permission(host, k, &answer)
+                answer_permission(host, k, &answer, Some((host.log, number)))
             }),
             Action::Watch { thread, mode } => {
                 match resolve_session(&host.store_dir, thread.as_ref(), &attached) {
@@ -359,6 +384,10 @@ fn converse(
                     .and_then(|key| attach(host, &key, &req).map(|()| key))
                 {
                     Ok(key) => {
+                        host.log.emit(
+                            Scope::Client(ClientNo(number)),
+                            ServeEvent::Client(ClientEvent::AttachedTo(key.clone())),
+                        );
                         attached = key;
                         if let Some(cid) = *client {
                             host.clients.set_session(cid, attached.clone());
@@ -372,15 +401,38 @@ fn converse(
             }
             Action::Steer(pair, to) => super::steer::reply(host, &pair, to),
         };
+        if matches!(reply, ServerMsg::Error { .. }) {
+            if !greeted && decoded {
+                host.log.emit(
+                    Scope::Client(ClientNo(number)),
+                    ServeEvent::Client(ClientEvent::Refused),
+                );
+            }
+        } else if let Some(role) = pairing {
+            host.log.emit(
+                Scope::Client(ClientNo(number)),
+                ServeEvent::Client(ClientEvent::PairedAs(role)),
+            );
+        }
         let written = if matches!(reply, ServerMsg::Hello { .. }) && client.is_none() {
-            greet_reply(host, writer, id, &reply).map(|joined| *client = Some(joined))
+            greet_reply(host, writer, id, &reply, number).map(|joined| {
+                *client = Some(joined);
+                host.log.emit(
+                    Scope::Client(ClientNo(number)),
+                    ServeEvent::Client(ClientEvent::Connected(match reader.reader.get_ref() {
+                        ServeStream::Unix(_) => ralph_core::serve_log::Transport::Unix,
+                        ServeStream::Tcp(_) => ralph_core::serve_log::Transport::Tcp,
+                    })),
+                );
+            })
         } else {
             reshow(&host.sessions, writer, reach, &reply)
                 .and_then(|()| write_frame(writer, id, &reply))
         };
         reply_then(written, || {
-            if let Err(e) = drive(host, after) {
-                warn(format!("ralph serve: close after a turn failed: {e}"));
+            if drive(host, after).is_err() {
+                host.log
+                    .emit(Scope::Serve, ServeEvent::Failed(Failure::Close));
             }
         })?;
         if closes && matches!(reply, ServerMsg::Error { .. }) {
@@ -388,7 +440,7 @@ fn converse(
         }
         let was = std::mem::replace(&mut greeted, true);
         if let Some(timeout) = timeout_change(was, greeted) {
-            ignore_closed_socket(reader.get_ref().set_read_timeout(timeout))?;
+            ignore_closed_socket(reader.reader.get_ref().set_read_timeout(timeout))?;
         }
     }
     Ok(())
@@ -547,7 +599,13 @@ fn run_send_it(
         None => Ok(shown.reply(key, reply)),
         Some(proposal) => {
             open.sink.start(wire.id, &proposal.sent);
-            let outcome = open.turn(&proposal.sent);
+            let outcome = open.turn(
+                &proposal.sent,
+                (
+                    wire.reader.trace().map(|(_, number)| number),
+                    super::log::PromptKind::Other,
+                ),
+            );
             if asks_after(&outcome) {
                 ask_proposed(&open, wire);
             }
@@ -742,15 +800,12 @@ fn watch_turn(
     })
 }
 
-fn send(host: &Host, key: &SessionKey, text: &str, wire: &mut Wire) -> (ServerMsg, Vec<Effect>) {
-    slot(host, key, |key| run_turn(host, key, text, wire))
-}
-
 pub(super) fn run_turn(
     host: &Host,
     key: &SessionKey,
     text: &str,
     wire: &mut Wire,
+    kind: super::log::PromptKind,
 ) -> Result<ServerMsg, String> {
     let open = host
         .sessions
@@ -758,7 +813,11 @@ pub(super) fn run_turn(
         .ok_or_else(|| format!("{key} is not open"))?;
     open.sink.start(wire.id, text);
     open.sink.bind(wire.id, Arc::clone(wire.writer));
-    let reply = finish(&open, open.turn(text), wire);
+    let reply = finish(
+        &open,
+        open.turn(text, (wire.reader.trace().map(|(_, number)| number), kind)),
+        wire,
+    );
     open.sink.unbind();
     reply
 }
