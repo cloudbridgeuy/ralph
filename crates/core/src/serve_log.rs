@@ -1,10 +1,13 @@
+use crate::chat_pair::PairRole;
 use crate::chat_process::SessionKey;
 use crate::code_frame::Columns;
 use crate::pane_style::{clip, rule_header, Line, Part, RuleHeader, Tone};
 use crate::serve_access::AuthRefusal;
+use crate::worker::Choice;
 use chrono::NaiveTime;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
+use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 pub struct ClientNo(pub u64);
@@ -24,10 +27,61 @@ pub enum Failure {
     AcceptUnix(ErrorKind),
     AcceptTcp(ErrorKind),
     StartConnection(ErrorKind),
-    Connection,
+    Connection {
+        kind: ErrorKind,
+        os_code: Option<i32>,
+    },
     Close,
 }
+pub enum ClientEvent {
+    Left,
+    Cut,
+    Refused,
+    HoldStarted,
+    HoldParked,
+    HoldResumed,
+    HoldEnded,
+    Connected(Transport),
+    AttachedTo(SessionKey),
+    PairedAs(PairRole),
+    Question(QuestionKind),
+    Answer(QuestionKind),
+    PermissionAnswered(Option<Choice>),
+}
+pub enum FrameFailure {
+    TooLarge,
+    Malformed,
+    VersionMismatch,
+    BadBody,
+}
+pub enum Transport {
+    Unix,
+    Tcp,
+}
+#[derive(Clone, Copy)]
+pub enum QuestionKind {
+    Line,
+    Edit,
+}
+pub enum PromptDetail<'a> {
+    Preview(&'a str),
+    Characters(usize),
+}
+pub enum TurnEnd {
+    Replied,
+    Denied,
+    NoReply,
+    Cancelled,
+    Failed,
+    Exit,
+}
 pub enum ServeEvent<'a> {
+    Request(&'static str),
+    FrameError(FrameFailure),
+    Client(ClientEvent),
+    TurnRejected,
+    TurnStarted(&'a SessionKey, PromptDetail<'a>),
+    TurnEnded(&'a SessionKey, TurnEnd, Duration),
     Listening(&'a str),
     Config(&'a str),
     AlsoListening(&'a str),
@@ -49,7 +103,13 @@ pub fn severity(event: &ServeEvent<'_>) -> Severity {
         ServeEvent::Config(_) | ServeEvent::Warned(_) | ServeEvent::Refused(..) => {
             Severity::Warning
         }
-        ServeEvent::NotOpened | ServeEvent::Failed(_) => Severity::Failed,
+        ServeEvent::Request(_) => Severity::Frame,
+        ServeEvent::TurnRejected
+        | ServeEvent::FrameError(_)
+        | ServeEvent::Client(ClientEvent::Refused | ClientEvent::Cut) => Severity::Warning,
+        ServeEvent::NotOpened
+        | ServeEvent::Failed(_)
+        | ServeEvent::TurnEnded(_, TurnEnd::Failed, _) => Severity::Failed,
         _ => Severity::Info,
     }
 }
@@ -89,6 +149,78 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
     };
     let owned;
     let (verb, detail) = match event {
+        ServeEvent::Request(s) => ("request", *s),
+        ServeEvent::FrameError(failure) => (
+            "request failed",
+            match failure {
+                FrameFailure::TooLarge => "too large",
+                FrameFailure::Malformed => "malformed",
+                FrameFailure::VersionMismatch => "version mismatch",
+                FrameFailure::BadBody => "bad body",
+            },
+        ),
+        ServeEvent::TurnRejected => ("turn rejected", ""),
+        ServeEvent::TurnStarted(session, prompt) => {
+            owned = match prompt {
+                PromptDetail::Preview(text) => format!("{session} {text}"),
+                PromptDetail::Characters(count) => format!("{session} {count} characters"),
+            };
+            ("turn started", owned.as_str())
+        }
+        ServeEvent::TurnEnded(session, end, duration) => {
+            let outcome = match end {
+                TurnEnd::Replied => "replied",
+                TurnEnd::Denied => "denied",
+                TurnEnd::NoReply => "no reply",
+                TurnEnd::Cancelled => "cancelled",
+                TurnEnd::Failed => "failed",
+                TurnEnd::Exit => "exit",
+            };
+            owned = format!("{outcome} {:.3}s {session}", duration.as_secs_f64());
+            ("turn ended", owned.as_str())
+        }
+        ServeEvent::Client(event) => (
+            match event {
+                ClientEvent::Left => "left",
+                ClientEvent::Cut => "cut",
+                ClientEvent::Refused => "refused",
+                ClientEvent::HoldStarted => "hold started",
+                ClientEvent::HoldParked => "hold parked",
+                ClientEvent::HoldResumed => "hold resumed",
+                ClientEvent::HoldEnded => "hold ended",
+                ClientEvent::Connected(_) => "joined",
+                ClientEvent::AttachedTo(_) => "attached",
+                ClientEvent::PairedAs(_) => "paired",
+                ClientEvent::Question(_) => "asked",
+                ClientEvent::Answer(_) => "answered",
+                ClientEvent::PermissionAnswered(_) => "permission answered",
+            },
+            {
+                owned = match event {
+                    ClientEvent::Connected(transport) => match transport {
+                        Transport::Unix => "unix",
+                        Transport::Tcp => "tcp",
+                    }
+                    .into(),
+                    ClientEvent::AttachedTo(session) => session.to_string(),
+                    ClientEvent::PairedAs(role) => match role {
+                        PairRole::Prompt => "prompt",
+                        PairRole::Output => "output",
+                    }
+                    .into(),
+                    ClientEvent::Question(kind) | ClientEvent::Answer(kind) => match kind {
+                        QuestionKind::Line => "line",
+                        QuestionKind::Edit => "edit",
+                    }
+                    .into(),
+                    ClientEvent::PermissionAnswered(choice) => {
+                        choice.map_or("permission", Choice::option_id).into()
+                    }
+                    _ => String::new(),
+                };
+                owned.as_str()
+            },
+        ),
         ServeEvent::Config(s) => ("config", *s),
         ServeEvent::Listening(s) => ("listening on", *s),
         ServeEvent::AlsoListening(s) => ("also on", *s),
@@ -123,7 +255,10 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
                 Failure::StartConnection(kind) => {
                     format!("start connection: {}", std::io::Error::from(*kind))
                 }
-                Failure::Connection => "connection".into(),
+                Failure::Connection { kind, os_code } => match os_code {
+                    Some(code) => format!("connection: {kind:?} (os code {code})"),
+                    None => format!("connection: {kind:?} (no OS code)"),
+                },
                 Failure::Close => "close".into(),
             };
             ("failed", owned.as_str())
@@ -131,19 +266,7 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
         ServeEvent::Warned(s) => ("warning", *s),
         ServeEvent::Notice(s) => ("notice", *s),
     };
-    let separator = if detail.is_empty()
-        && matches!(
-            event,
-            ServeEvent::Opened
-                | ServeEvent::NotOpened
-                | ServeEvent::CloseOffered
-                | ServeEvent::Closed
-                | ServeEvent::Stopped
-        ) {
-        ""
-    } else {
-        " "
-    };
+    let separator = if detail.is_empty() { "" } else { " " };
     let lead = format!("{time} {mark} {} {verb}{separator}", clean(&scope));
     if lead.width() > usize::from(width.0) {
         return Line(vec![Part {
@@ -158,7 +281,11 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
         Part { text: lead, tone },
         Part {
             text: clip(&clean(detail), Columns(room)),
-            tone: Tone::Plain,
+            tone: if matches!(severity(event), Severity::Frame) {
+                Tone::Dim
+            } else {
+                Tone::Plain
+            },
         },
     ])
 }

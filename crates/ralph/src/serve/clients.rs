@@ -168,10 +168,26 @@ impl Clients {
         self.greet_hello(writer, id, |_| hello.clone())
     }
 
+    pub(super) fn allocate(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    #[cfg(test)]
     pub(super) fn greet_hello(
         &self,
         writer: &Writer,
         id: u64,
+        make_hello: impl FnOnce(EventSeq) -> ServerMsg,
+    ) -> std::io::Result<u64> {
+        let client = self.allocate();
+        self.greet_number(writer, id, client, make_hello)
+    }
+
+    pub(super) fn greet_number(
+        &self,
+        writer: &Writer,
+        id: u64,
+        client: u64,
         make_hello: impl FnOnce(EventSeq) -> ServerMsg,
     ) -> std::io::Result<u64> {
         let mut stream = writer
@@ -179,7 +195,6 @@ impl Clients {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let head_seq = self.head_seq();
         let hello = make_hello(head_seq);
-        let client = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         self.attached().push(Client {
             id: client,
             writer: Arc::clone(writer),

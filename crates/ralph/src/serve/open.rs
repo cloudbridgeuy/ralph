@@ -110,9 +110,13 @@ impl OpenSession {
         );
     }
 
-    pub(super) fn turn(&self, text: &str) -> Result<TurnOutcome, Box<dyn Error>> {
+    pub(super) fn turn(
+        &self,
+        text: &str,
+        trace: (Option<u64>, super::log::PromptKind),
+    ) -> Result<TurnOutcome, Box<dyn Error>> {
         let line = text.to_owned();
-        self.turn_call(&typed_call(&line), None, &renew(&self.cancel))
+        self.turn_call(&typed_call(&line), None, &renew(&self.cancel), trace)
     }
 
     pub(super) fn turn_call(
@@ -120,6 +124,7 @@ impl OpenSession {
         call: &TurnCall,
         run: Option<&SendItRunId>,
         cancel: &CancelToken,
+        trace: (Option<u64>, super::log::PromptKind),
     ) -> Result<TurnOutcome, Box<dyn Error>> {
         let maintenance = self
             .maintenance
@@ -130,8 +135,16 @@ impl OpenSession {
         }
         let _turning = Turning::start(&self.idle);
         let mut ran = None;
-        self.session
-            .around(&mut || ran = Some(self.session.turn_in_run(call, run, cancel)));
+        self.session.around(&mut || {
+            let (client, kind) = trace;
+            let guard =
+                client.map(|client| self.log.turn(client, self.key.clone(), call.sent, kind));
+            let result = self.session.turn_completion(call, run, cancel);
+            if let (Some(guard), Ok(completion)) = (guard, &result) {
+                guard.finish(*completion);
+            }
+            ran = Some(result.map(TurnOutcome::from));
+        });
         ran.ok_or("snapshots did not run the turn")?
     }
 
@@ -443,6 +456,7 @@ pub(super) fn open_session_with_headless(
         .chain(&start_warnings)
         .for_each(|message| log.emit(Scope::Session(key.clone()), ServeEvent::Config(message)));
     let idle = Arc::new(AtomicBool::new(true));
+    let inbox_clients = Arc::clone(&clients);
     let (headless, maintenance) = start_hosts(key, make_headless, |daily_drift| {
         session.refresh();
         spawn_session_host(
@@ -451,7 +465,7 @@ pub(super) fn open_session_with_headless(
             Arc::clone(&idle),
             daily_drift,
             inbox_sink(key.clone(), move |event| {
-                clients.push_event(event);
+                inbox_clients.push_event(event);
             }),
         )
     });

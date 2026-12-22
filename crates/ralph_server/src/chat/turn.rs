@@ -100,23 +100,47 @@ pub enum TurnOutcome {
     Exit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnCompletion {
+    Replied,
+    Denied,
+    NoReply,
+    Cancelled,
+    Failed,
+    Exit,
+}
+
+impl From<TurnCompletion> for TurnOutcome {
+    fn from(completion: TurnCompletion) -> Self {
+        match completion {
+            TurnCompletion::Replied => TurnOutcome::Replied,
+            TurnCompletion::Denied => TurnOutcome::Denied,
+            TurnCompletion::NoReply | TurnCompletion::Cancelled | TurnCompletion::Failed => {
+                TurnOutcome::Unanswered
+            }
+            TurnCompletion::Exit => TurnOutcome::Exit,
+        }
+    }
+}
+
 fn logged_before_reply(trigger: Trigger) -> bool {
     trigger == Trigger::Worker
 }
 
-fn turn_ok(outcome: &Result<TurnOutcome, Box<dyn std::error::Error>>) -> bool {
-    matches!(outcome, Ok(TurnOutcome::Replied | TurnOutcome::Denied))
+fn turn_ok<T: Copy + Into<TurnOutcome>>(outcome: &Result<T, Box<dyn std::error::Error>>) -> bool {
+    matches!(
+        outcome.as_ref().ok().copied().map(Into::into),
+        Some(TurnOutcome::Replied | TurnOutcome::Denied)
+    )
 }
 
-fn left_behind(
-    outcome: &Result<TurnOutcome, Box<dyn std::error::Error>>,
+fn left_behind<T: Copy + Into<TurnOutcome>>(
+    outcome: &Result<T, Box<dyn std::error::Error>>,
     cut: CutTurn,
 ) -> Leftover {
-    match outcome {
-        Ok(TurnOutcome::Exit) => Leftover::Known(cut),
-        Ok(TurnOutcome::Replied | TurnOutcome::Denied | TurnOutcome::Unanswered) | Err(_) => {
-            Leftover::None
-        }
+    match outcome.as_ref().ok().copied().map(Into::into) {
+        Some(TurnOutcome::Exit) => Leftover::Known(cut),
+        _ => Leftover::None,
     }
 }
 
@@ -181,13 +205,6 @@ impl Reply {
         match self {
             Self::Text(text) => reply_entries(text),
             Self::Denied(denials) => vec![(Role::User, notice_record(&denials.note()))],
-        }
-    }
-
-    fn outcome(&self) -> TurnOutcome {
-        match self {
-            Self::Text(_) => TurnOutcome::Replied,
-            Self::Denied(_) => TurnOutcome::Denied,
         }
     }
 }
@@ -374,6 +391,17 @@ impl Turn {
         message: &str,
         cancel: &CancelToken,
     ) -> Result<TurnOutcome, Box<dyn std::error::Error>> {
+        self.completion(origin, logged, message, cancel)
+            .map(TurnOutcome::from)
+    }
+
+    pub fn completion(
+        &self,
+        origin: TurnOrigin,
+        logged: &[String],
+        message: &str,
+        cancel: &CancelToken,
+    ) -> Result<TurnCompletion, Box<dyn std::error::Error>> {
         let started = Instant::now();
         let mark = history_log::begin_turn(&self.store_dir, &self.run);
         *locked(&self.timing) = TurnTiming::default();
@@ -410,7 +438,7 @@ impl Turn {
         &self,
         request: &TurnRequest,
         view: &mut Vec<String>,
-    ) -> Result<TurnOutcome, Box<dyn std::error::Error>> {
+    ) -> Result<TurnCompletion, Box<dyn std::error::Error>> {
         let cut = CutTurn {
             trigger: request.trigger,
             lines: request.logged.to_vec(),
@@ -430,7 +458,7 @@ impl Turn {
         &self,
         request: &TurnRequest,
         view: &mut Vec<String>,
-    ) -> Result<TurnOutcome, Box<dyn std::error::Error>> {
+    ) -> Result<TurnCompletion, Box<dyn std::error::Error>> {
         let TurnRequest {
             trigger,
             send_it_run,
@@ -485,7 +513,7 @@ impl Turn {
         if early == TurnEnd::Cancelled {
             *locked(&self.session) = session;
             self.warn("Turn cancelled.");
-            return Ok(TurnOutcome::Unanswered);
+            return Ok(TurnCompletion::Cancelled);
         }
         let tried = retry_recording(
             "chat turn",
@@ -548,22 +576,22 @@ impl Turn {
             );
         }
         match end {
-            TurnEnd::Exit => return Ok(TurnOutcome::Exit),
+            TurnEnd::Exit => return Ok(TurnCompletion::Exit),
             TurnEnd::Cancelled => {
                 if let Ok(partial) = &result {
                     self.print_rule_after(&partial.stream_result.output_blocks);
                 }
                 self.warn("Turn cancelled.");
-                return Ok(TurnOutcome::Unanswered);
+                return Ok(TurnCompletion::Cancelled);
             }
             TurnEnd::Completed => {}
         }
         let result = match result {
             Ok(result) => result,
-            Err(SubprocessError::Interrupted { .. }) => return Ok(TurnOutcome::Exit),
+            Err(SubprocessError::Interrupted { .. }) => return Ok(TurnCompletion::Exit),
             Err(e) => {
                 self.warn(format!("chat turn failed: {e}"));
-                return Ok(TurnOutcome::Unanswered);
+                return Ok(TurnCompletion::Failed);
             }
         };
         self.print_rule();
@@ -608,12 +636,18 @@ impl Turn {
                         *locked(&self.reset) = Some(reason);
                     }
                 }
-                Ok(reply.outcome())
+                Ok(match reply {
+                    Reply::Text(_) => TurnCompletion::Replied,
+                    Reply::Denied(_) => TurnCompletion::Denied,
+                })
             }
             Err(none) => {
                 self.drop_session(none.reset_reason());
                 self.warn(none.message());
-                Ok(TurnOutcome::Unanswered)
+                Ok(match none {
+                    NoReply::ContextFull | NoReply::ErrorExit { .. } => TurnCompletion::Failed,
+                    NoReply::NoText { .. } => TurnCompletion::NoReply,
+                })
             }
         }
     }

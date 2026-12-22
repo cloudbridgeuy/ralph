@@ -522,9 +522,14 @@ fn spawn_connection(accepted: Accepted, host: &Arc<Host>) {
                 Ok(Err(_)) => Ok(()),
                 Err(error) => Err(error),
             };
-            if ended.is_err() {
-                host.log
-                    .emit(Scope::Serve, ServeEvent::Failed(Failure::Connection));
+            if let Err(error) = ended {
+                host.log.emit(
+                    Scope::Serve,
+                    ServeEvent::Failed(Failure::Connection {
+                        kind: error.kind(),
+                        os_code: error.raw_os_error(),
+                    }),
+                );
             }
         });
     if let Err(error) = spawned {

@@ -266,3 +266,339 @@ fn tcp_admission_and_refusal_are_scoped_without_raw_duplicates() {
     assert_eq!(rows.matches(&refused_addr.to_string()).count(), 1, "{rows}");
     assert!(!text.contains(token.trim()));
 }
+
+#[test]
+fn request_names_are_visible_only_in_frames_and_payload_stays_private() {
+    for mode in ["events", "frames"] {
+        let dir = tempfile::tempdir().unwrap();
+        Fixture::prepare(dir.path(), "");
+        let f = Fixture::start_prepared(dir, &["--log", mode]);
+        let prompt = "privacy-界-🙂";
+        f.frame(json!({"type": "send", "target": "attached", "text": prompt}));
+        let text = f.read("serve.err");
+        let requests: Vec<_> = text
+            .lines()
+            .filter(|line| line.contains(" request "))
+            .collect();
+        if mode == "frames" {
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|line| line.ends_with(" request hello"))
+                    .count(),
+                1
+            );
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|line| line.ends_with(" request send"))
+                    .count(),
+                1
+            );
+        } else {
+            assert!(requests.is_empty());
+        }
+        assert!(!text.contains(prompt));
+        assert!(!text.contains("\"text\":"));
+        assert!(text.contains(&format!("{} characters", prompt.chars().count())));
+        assert!(!text.contains('\u{1b}'));
+    }
+}
+
+#[test]
+fn cancelled_turn_logs_its_ending_without_private_content() {
+    let mut f = Fixture::start();
+    let prompt = "HALFWAY HOLDTURN PRIVATE-PROMPT-K7";
+    std::thread::scope(|scope| {
+        let turn =
+            scope.spawn(|| f.frame(json!({"type": "send", "target": "attached", "text": prompt})));
+        f.wait_for("turn start", |f| {
+            f.read("turns.log").contains(prompt).then_some(())
+        });
+        f.frame(json!({"type": "cancel", "thread": null}));
+        assert_eq!(turn.join().unwrap(), json!({"type": "unanswered"}));
+    });
+    f.serve.stop();
+    let text = f.read("serve.err");
+    assert!(!text.contains(prompt));
+    assert!(!text.contains("HALFREPLY-ZK9Q"));
+    let endings: Vec<_> = text
+        .lines()
+        .filter(|line| line.contains("turn ended"))
+        .collect();
+    assert_eq!(endings.len(), 1);
+    assert!(endings[0].contains("turn ended cancelled"));
+    assert!(endings[0]
+        .split("turn ended cancelled")
+        .nth(1)
+        .unwrap()
+        .chars()
+        .any(|c| c.is_ascii_digit()));
+}
+
+#[test]
+fn failed_turn_has_private_ending() {
+    check_private_ending(true, "failed");
+}
+
+#[test]
+fn empty_turn_has_private_ending() {
+    check_private_ending(false, "no reply");
+}
+
+fn check_private_ending(is_error: bool, ending: &str) {
+    let dir = tempfile::tempdir().expect("create temporary directory");
+    Fixture::prepare(dir.path(), "");
+    let stub = format!(
+        r##"#!/bin/sh
+case " $* " in *" --version "*) printf '%s\n' '2.1.0 (Claude Code)'; exit 0;; esac
+while IFS= read -r line; do
+  case "$line" in *'"type":"user"'*)
+    printf '%s\n' 'PRIVATE-BACKEND-ERROR-K7' >&2
+    printf '%s\n' '{{"type":"result","subtype":"success","is_error":{is_error},"total_cost_usd":0}}';;
+  esac
+done
+"##
+    );
+    fs::write(dir.path().join("bin/claude"), stub).expect("write Claude stub");
+    let mut f = Fixture::start_prepared(dir, &[]);
+    let prompt = "PRIVATE-PROMPT-K7";
+    f.frame(json!({"type": "send", "target": "attached", "text": prompt}));
+    f.serve.stop();
+    let text = f.read("serve.err");
+    assert!(!text.contains(prompt));
+    assert!(!text.contains("PRIVATE-BACKEND-ERROR-K7"));
+    assert!(!text.contains("chat turn failed"));
+    let rows: Vec<_> = text
+        .lines()
+        .filter(|line| line.contains("turn ended"))
+        .collect();
+    assert_eq!(rows.len(), 1);
+    let expected = format!("turn ended {ending}");
+    let duration = rows[0].split_once(&expected).expect("turn ending").1;
+    assert!(duration.chars().any(|c| c.is_ascii_digit()));
+}
+
+struct LogWire {
+    stream: UnixStream,
+    reader: BufReader<UnixStream>,
+}
+
+impl LogWire {
+    fn connect(f: &Fixture) -> (Self, Value) {
+        let stream = UnixStream::connect(&f.socket).expect("connect to serve socket");
+        stream
+            .set_read_timeout(Some(DEADLINE))
+            .expect("set read timeout");
+        let reader = BufReader::new(stream.try_clone().expect("clone socket stream"));
+        let mut wire = Self { stream, reader };
+        wire.send(1, json!({"type": "hello", "proto": VERSION}));
+        let hello = wire.until("hello");
+        (wire, hello)
+    }
+
+    fn send(&mut self, id: u64, body: Value) {
+        writeln!(
+            self.stream,
+            "{}",
+            json!({"v": VERSION, "id": id, "body": body})
+        )
+        .expect("write log frame");
+    }
+
+    fn until(&mut self, kind: &str) -> Value {
+        loop {
+            let mut line = String::new();
+            assert_ne!(self.reader.read_line(&mut line).expect("read log frame"), 0);
+            let frame: Value = serde_json::from_str(&line).expect("parse log frame");
+            if frame["body"]["type"] == kind {
+                return frame["body"].clone();
+            }
+        }
+    }
+}
+
+#[test]
+fn frames_log_nested_requests_and_replay_without_payload_or_duplicate_turns() {
+    for mode in ["events", "frames"] {
+        let dir = tempfile::tempdir().unwrap();
+        Fixture::prepare(dir.path(), "");
+        let mut f = Fixture::start_prepared(dir, &["--log", mode]);
+        let (mut first, _) = LogWire::connect(&f);
+        first.send(
+            40,
+            json!({"type": "send", "target": "attached", "text": "HOLDTURN private-prompt-zq"}),
+        );
+        f.wait_for("turn started", |f| {
+            f.read("turns.log").contains("HOLDTURN").then_some(())
+        });
+        let refused =
+            f.frame(json!({"type": "send", "target": "attached", "text": "busy-private-zq"}));
+        assert_eq!(refused["type"], "error");
+        drop(first);
+        f.propose("p1");
+        let (mut back, hello) = LogWire::connect(&f);
+        back.send(
+            42,
+            json!({"type": "replay", "serve_id": hello["serve_id"], "after": 0}),
+        );
+        back.until("replay_end");
+        back.send(41, json!({"type": "watch", "thread": null, "mode": {"rebind": {"request": 40, "from": 0}}}));
+        back.until("watching");
+        fs::write(f.root().join("release"), "").unwrap();
+        back.until("ask");
+        back.send(41, json!({"type": "reply", "answer": {"line": "n"}}));
+        back.until("turn_done");
+        drop(back);
+        f.serve.stop();
+        let text = f.read("serve.err");
+        let requests: Vec<_> = text
+            .lines()
+            .filter(|line| line.contains(" request "))
+            .collect();
+        for name in ["hello", "send", "replay", "watch", "reply"] {
+            let count = requests
+                .iter()
+                .filter(|line| line.ends_with(&format!(" request {name}")))
+                .count();
+            assert_eq!(
+                count,
+                if mode == "frames" {
+                    if name == "hello" {
+                        3
+                    } else if name == "send" {
+                        2
+                    } else {
+                        1
+                    }
+                } else {
+                    0
+                }
+            );
+        }
+        assert_eq!(text.matches("turn rejected").count(), 1);
+        assert_eq!(text.matches("turn started").count(), 1);
+        assert_eq!(text.matches("turn ended").count(), 1);
+        for secret in [
+            "private-prompt-zq",
+            "busy-private-zq",
+            "\"answer\"",
+            "\"text\"",
+        ] {
+            assert!(!text.contains(secret));
+        }
+    }
+}
+
+#[test]
+fn terminal_logs_clipped_unicode_prompt_with_or_without_color() {
+    for no_color in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        Fixture::prepare(dir.path(), "");
+        let root = dir.path();
+        let store = root.join("store");
+        let output = command(
+            root,
+            &[
+                "serve",
+                "--store",
+                store.to_str().unwrap(),
+                "--print-socket",
+            ],
+        )
+        .output()
+        .unwrap();
+        assert!(output.status.success());
+        let socket = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+        let pty = Pty::open();
+        let mut serve = command(root, &["serve", "--store", store.to_str().unwrap()]);
+        serve.stdout(File::create(root.join("serve.out")).unwrap());
+        serve.stderr(pty.slave());
+        if no_color {
+            serve.env("NO_COLOR", "1");
+        }
+        let child = Reaped(serve.spawn().unwrap());
+        wait_until("serve to listen", root, || socket.exists().then_some(()));
+        let mut f = Fixture {
+            dir,
+            serve: child,
+            socket,
+            connect: None,
+        };
+        let prompt = format!("visible-界-🙂-{}-PRIVATE-TAIL-ZK9Q", "a".repeat(500));
+        f.frame(json!({"type": "send", "target": "attached", "text": prompt}));
+        f.serve.stop();
+        let end = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < end {
+            if String::from_utf8_lossy(&pty.output.lock().unwrap()).contains("serve stopped") {
+                break;
+            }
+            sleep(POLL);
+        }
+        let bytes = pty.output.lock().unwrap().clone();
+        let text = String::from_utf8_lossy(&bytes);
+        let row = text.lines().find(|line| line.contains("visible-界-🙂-"));
+        assert!(row.is_some());
+        assert!(row.unwrap().contains('…'));
+        assert!(!text.contains("PRIVATE-TAIL-ZK9Q"));
+        if no_color {
+            assert!(!text.contains('\u{1b}'));
+        }
+        assert!(!f.read("serve.out").contains("visible-界-🙂-"));
+    }
+}
+
+fn connection_failure_row(alter_token: impl FnOnce(&Path)) -> (String, PathBuf) {
+    use std::net::{SocketAddr, TcpStream};
+
+    let dir = tempfile::tempdir().expect("create temporary directory");
+    Fixture::prepare(dir.path(), "");
+    let f = Fixture::start_prepared(dir, &["--listen", "127.0.0.1:0"]);
+    let addr: SocketAddr = f.wait_for("tcp discovery", |f| {
+        f.read("serve.err")
+            .lines()
+            .find_map(|line| line.split_once("also on ralph://"))
+            .and_then(|(_, rest)| rest.split_once("/?token=…"))
+            .and_then(|(addr, _)| addr.parse().ok())
+    });
+    let token_file = f.socket_dir().with_extension("token");
+    alter_token(&token_file);
+    let mut stream = TcpStream::connect(addr).expect("connect to TCP listener");
+    stream
+        .write_all(b"invalid authentication\n")
+        .expect("write invalid authentication");
+    let text = f.wait_for("connection failure", |f| {
+        let text = f.read("serve.err");
+        text.contains("serve failed connection").then_some(text)
+    });
+    let row = text
+        .lines()
+        .find(|line| line.contains("serve failed connection"))
+        .expect("find connection failure row");
+    (row.to_owned(), token_file)
+}
+
+#[test]
+fn connection_failure_missing_token_reports_os_code() {
+    let (row, token_file) = connection_failure_row(|path| fs::remove_file(path).unwrap());
+    assert!(
+        row.ends_with(&format!(
+            "failed connection: NotFound (os code {})",
+            libc::ENOENT
+        )),
+        "{row}"
+    );
+    assert!(!row.contains(&token_file.display().to_string()));
+}
+
+#[test]
+fn connection_failure_invalid_token_reports_no_os_code() {
+    let (row, token_file) =
+        connection_failure_row(|path| fs::write(path, "invalid token text").unwrap());
+    assert!(
+        row.ends_with("failed connection: InvalidData (no OS code)"),
+        "{row}"
+    );
+    assert!(!row.contains(&token_file.display().to_string()));
+    assert!(!row.contains("a serve token is 64 lowercase hex characters"));
+}
