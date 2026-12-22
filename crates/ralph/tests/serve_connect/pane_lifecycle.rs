@@ -182,6 +182,189 @@ impl Fixture {
     }
 }
 
+struct EditorRelay {
+    path: PathBuf,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    ready: Arc<AtomicBool>,
+    received: Arc<AtomicBool>,
+}
+
+impl EditorRelay {
+    fn open(listener: UnixListener, path: PathBuf, serve: PathBuf) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(AtomicBool::new(false));
+        let received = Arc::new(AtomicBool::new(false));
+        let (stopped, editor_ready, update_received) =
+            (stop.clone(), ready.clone(), received.clone());
+        let thread = std::thread::spawn(move || {
+            let mut pumps = Vec::new();
+            let mut streams = Vec::new();
+            for client in listener.incoming().map_while(Result::ok) {
+                if stopped.load(Ordering::Acquire) {
+                    break;
+                }
+                let Ok(upstream) = UnixStream::connect(&serve) else {
+                    break;
+                };
+                streams.push(client.try_clone().expect("client"));
+                streams.push(upstream.try_clone().expect("upstream"));
+                let mut input = client.try_clone().expect("client");
+                let mut output = upstream.try_clone().expect("upstream");
+                pumps.push(std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut input, &mut output);
+                }));
+                let ready = editor_ready.clone();
+                let received = update_received.clone();
+                pumps.push(std::thread::spawn(move || {
+                    let mut client = client;
+                    let mut snapshot: Option<Value> = None;
+                    let mut remaining = 0;
+                    let mut injected = false;
+                    for line in BufReader::new(upstream).lines() {
+                        let Ok(line) = line else { break };
+                        let Ok(frame) = serde_json::from_str::<Value>(&line) else {
+                            break;
+                        };
+                        if frame["body"]["type"] == "hold_progress"
+                            && frame["body"]["workers"]
+                                .as_array()
+                                .is_some_and(|workers| !workers.is_empty())
+                        {
+                            snapshot = Some(frame.clone());
+                        }
+                        if writeln!(client, "{line}").is_err() {
+                            break;
+                        }
+                        if frame["body"]["type"] == "pong" {
+                            if remaining > 0 {
+                                remaining -= 1;
+                                if remaining == 0 {
+                                    received.store(true, Ordering::Release);
+                                }
+                            } else if ready.load(Ordering::Acquire) && !injected {
+                                if let Some(mut update) = snapshot.take() {
+                                    update["body"]["workers"][0]["commits"] = json!(73);
+                                    if writeln!(client, "{update}").is_err() {
+                                        break;
+                                    }
+                                    remaining = 2;
+                                    injected = true;
+                                }
+                            }
+                        }
+                    }
+                }));
+            }
+            for stream in streams {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            for pump in pumps {
+                let _ = pump.join();
+            }
+        });
+        Self {
+            path,
+            stop,
+            thread: Some(thread),
+            ready,
+            received,
+        }
+    }
+}
+
+impl Drop for EditorRelay {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = UnixStream::connect(&self.path);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct EditorRelease(Option<File>);
+
+impl EditorRelease {
+    fn release(&mut self) {
+        if let Some(mut input) = self.0.take() {
+            let _ = input.write_all(b"\n");
+        }
+    }
+}
+
+impl Drop for EditorRelease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+#[test]
+fn hold_progress_waits_for_draft_editor_exit() {
+    let mut fixture = Fixture::start_with(
+        "[serve]\nliveness_timeout_ms = 1500\n[chat]\neditor = [\"edit-hold-draft\"]\n",
+    );
+    fixture.script(
+        "edit-hold-draft",
+        r#"printf '\033[2J\033[HEDITOR-READY-ZQ\n'; IFS= read -r release; printf EDITED-ZQ >> "$1"; printf 'EDITOR-EXIT-ZQ\n'"#,
+    );
+    let owner = ralph_core::worker::HandoffFiles::opencode(&fixture.store(), "W1").owner;
+    fs::create_dir_all(owner.parent().expect("owner parent")).expect("owner directory");
+    fs::write(owner, "").expect("owner");
+    let path = fixture.root().join("e.sock");
+    let listener = UnixListener::bind(&path).expect("relay listener");
+    let serve = std::mem::replace(&mut fixture.socket, path.clone());
+    let relay = EditorRelay::open(listener, path, serve.clone());
+    let (_child, pty) = fixture.prompt_pane(&[]);
+    fixture.socket = serve;
+    let from = pty.output.lock().expect("output").len();
+    pty.keys().write_all(b"/hold W1\r").expect("hold");
+    fixture.wait_for("initial hold progress", |f| {
+        let raw = pty.output.lock().expect("output").clone();
+        let text = String::from_utf8_lossy(&raw[from..]);
+        (text.contains("\r\x1b[JW1 · held ") || f.visible(&pty.output).contains("W1 · held "))
+            .then_some(())
+    });
+    let mut release = EditorRelease(Some(pty.keys()));
+    pty.keys().write_all(b"draft-zq \x07").expect("open editor");
+    fixture.wait_for("editor ready", |_| {
+        let raw = pty.output.lock().expect("output");
+        raw.windows(b"EDITOR-READY-ZQ".len())
+            .any(|w| w == b"EDITOR-READY-ZQ")
+            .then_some(())
+    });
+    relay.ready.store(true, Ordering::Release);
+    fixture.wait_for("hold update and subsequent pongs", |_| {
+        relay.received.load(Ordering::Acquire).then_some(())
+    });
+    release.release();
+    fixture.wait_for("editor exit", |_| {
+        let raw = pty.output.lock().expect("output");
+        raw.windows(b"EDITOR-EXIT-ZQ".len())
+            .any(|w| w == b"EDITOR-EXIT-ZQ")
+            .then_some(())
+    });
+    let raw = pty.output.lock().expect("output").clone();
+    let raw = String::from_utf8_lossy(&raw);
+    let interval = raw
+        .split_once("EDITOR-READY-ZQ")
+        .expect("ready marker")
+        .1
+        .split_once("EDITOR-EXIT-ZQ")
+        .expect("exit marker")
+        .0;
+    assert!(!interval.contains("W1 · held "), "{interval:?}");
+    assert!(!interval.contains("73 commits"), "{interval:?}");
+    assert!(!interval.contains('\x1b'), "{interval:?}");
+    fixture.wait_for("restored draft and hold progress", |f| {
+        let screen = f.visible(&pty.output);
+        (screen.contains("draft-zq")
+            && screen.contains("EDITED-ZQ")
+            && screen.contains("73 commits"))
+        .then_some(())
+    });
+}
+
 fn running(child: &mut Reaped) -> bool {
     matches!(child.0.try_wait(), Ok(None))
 }

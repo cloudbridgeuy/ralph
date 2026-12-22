@@ -1,12 +1,11 @@
-use super::draw::lines_area;
+use super::input::Input;
 use crate::chat::editor::ChatCompleter;
 use ralph_core::chat_pane::{tab, Choice, Event, Tab, ToastLine};
-use ratatui_textarea::{CursorMove, TextArea};
 
-pub(super) fn complete(input: &mut TextArea<'static>, completer: &ChatCompleter) -> Option<Event> {
-    let cursor = input.cursor();
+pub(super) fn complete(input: &mut Input, completer: &ChatCompleter) -> Option<Event> {
+    let cursor = input.view().cursor();
     let (row, column) = (cursor.0, cursor.1);
-    let text = input.lines().get(row)?.clone();
+    let text = input.view().lines().get(row)?.clone();
     let pos = text
         .char_indices()
         .nth(column)
@@ -26,14 +25,7 @@ pub(super) fn complete(input: &mut TextArea<'static>, completer: &ChatCompleter)
     match tab(&text, &choices) {
         Tab::Nothing => None,
         Tab::Insert { line, at } => {
-            let column = line[..at].chars().count();
-            let mut lines = input.lines().to_vec();
-            lines[row] = line;
-            *input = lines_area(lines);
-            input.move_cursor(CursorMove::Jump(
-                u16::try_from(row).unwrap_or(u16::MAX),
-                u16::try_from(column).unwrap_or(u16::MAX),
-            ));
+            input.replace_line(row, &line, at);
             None
         }
         Tab::List(names) => ToastLine::first_line(&names.join("  ")).map(Event::Changed),

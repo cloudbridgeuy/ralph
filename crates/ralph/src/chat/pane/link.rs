@@ -1,6 +1,7 @@
 use crate::chat::editor::ChatCompleter;
 use crate::chat::queue::Queue;
 use ralph_core::cancel::CancelToken;
+use ralph_core::chat_edit_mode::EditMode;
 use ralph_core::chat_pair::{PairId, QuestionKind};
 use ralph_core::chat_pane::Event;
 use ralph_core::chat_runs::Lands;
@@ -77,7 +78,7 @@ pub(in crate::chat) struct Setup {
     pub(in crate::chat) facts: Box<dyn Fn() -> Option<Bar> + Send>,
     pub(in crate::chat) rows: Receiver<String>,
     pub(in crate::chat) editor: Vec<String>,
-    pub(in crate::chat) esc_clears: bool,
+    pub(in crate::chat) mode: EditMode,
     pub(in crate::chat) links: MarkdownLinks,
     pub(in crate::chat) history: Vec<String>,
     pub(in crate::chat) thread: Option<ThreadRef>,
