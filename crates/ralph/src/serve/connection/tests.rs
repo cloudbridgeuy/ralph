@@ -712,3 +712,50 @@ fn a_panic_in_a_turn_leaves_the_session_idle() {
     });
     assert!(idle.load(Ordering::SeqCst));
 }
+
+#[test]
+fn a_message_sent_before_a_client_closes_is_still_handled_after_hello() {
+    use ralph_server::chat::serve_proto::encode_frame;
+    use std::io::Write;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let (dir, host) = panicking_host();
+    let socket = dir.path().join("serve.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let mut peer = UnixStream::connect(&socket).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    peer.write_all(encode_frame(1, &ClientMsg::Hello { proto: VERSION }).as_bytes())
+        .unwrap();
+    peer.write_all(encode_frame(2, &ClientMsg::Shutdown).as_bytes())
+        .unwrap();
+    drop(peer);
+
+    let reader = BufReader::new(ServeStream::from(server));
+    let writer: Writer = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let mut client = None;
+    let outcome = converse(reader, &writer, &host, &mut client, PeerUid(0));
+    assert!(outcome.is_ok(), "converse failed: {outcome:?}");
+    assert!(
+        host.stop.load(Ordering::SeqCst),
+        "message sent before client closed was lost"
+    );
+}
+
+#[test]
+fn a_client_that_closes_before_handle_sets_timeouts_ends_cleanly() {
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let (dir, host) = panicking_host();
+    let socket = dir.path().join("serve.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let peer = UnixStream::connect(&socket).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    drop(peer);
+
+    let admitted = Admitted {
+        stream: ServeStream::from(server),
+        peer: PeerUid(0),
+    };
+    let outcome = handle(admitted, &host);
+    assert!(outcome.is_ok(), "handle failed: {outcome:?}");
+}
