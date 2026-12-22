@@ -1,5 +1,6 @@
-#[cfg(test)]
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use super::input::Input;
+use crossterm::event::KeyEvent;
+use ralph_core::chat_pane::Recall;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeyRoute {
@@ -13,12 +14,73 @@ pub(super) enum KeyRoute {
     DismissToast,
 }
 
+pub(super) fn dispatch(input: &mut Input, recall: &mut Recall, key: KeyEvent) -> KeyRoute {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use ralph_core::chat_edit_mode::PromptMode;
+    use ralph_core::chat_pane::{SearchAction, SearchKey};
+
+    let search_key = match (key.code, key.modifiers) {
+        (KeyCode::Char('r'), KeyModifiers::CONTROL) => SearchKey::Open,
+        (KeyCode::Up, KeyModifiers::NONE) => SearchKey::Older,
+        (KeyCode::Down, KeyModifiers::NONE) => SearchKey::Newer,
+        (KeyCode::Backspace, KeyModifiers::NONE) => SearchKey::Backspace,
+        (KeyCode::Enter, KeyModifiers::NONE) => SearchKey::Accept,
+        (KeyCode::Esc, KeyModifiers::NONE) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
+            SearchKey::Cancel
+        }
+        (KeyCode::Char(ch), modifiers)
+            if modifiers == KeyModifiers::NONE || modifiers == KeyModifiers::SHIFT =>
+        {
+            SearchKey::Type(ch)
+        }
+        _ => SearchKey::Other,
+    };
+    if matches!(search_key, SearchKey::Open)
+        && recall.preview().is_none()
+        && input.mode() == PromptMode::Emacs
+    {
+        input.key(key, recall);
+    }
+    match recall.search(search_key) {
+        SearchAction::Consumed => return KeyRoute::None,
+        SearchAction::Accept(text) => {
+            input.replace_history(&text);
+            return KeyRoute::None;
+        }
+        SearchAction::Cancel => {
+            if key.code == KeyCode::Esc && input.mode() != PromptMode::Emacs {
+                input.key(key, recall);
+            }
+            return KeyRoute::None;
+        }
+        SearchAction::Pass => {}
+    }
+    let before_mode = input.mode();
+    let route = input.key(key, recall);
+    if before_mode == PromptMode::ViNormal
+        && key.code == KeyCode::Char('?')
+        && input.mode() == PromptMode::ViInsert
+    {
+        recall.search(SearchKey::Open);
+        return KeyRoute::None;
+    }
+    recall.edited(input.text());
+    route
+}
+
+pub(super) fn paste_text(input: &mut Input, recall: &mut Recall, text: &str) {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    if !recall.paste_query(&text) {
+        input.insert(&text);
+        recall.edited(input.text());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::pane::input::Input;
+    use crossterm::event::{KeyCode, KeyModifiers};
     use ralph_core::chat_edit_mode::{EditMode, PromptMode};
-    use ralph_core::chat_pane::Recall;
 
     fn key(
         input: &mut Input,
@@ -26,7 +88,7 @@ mod tests {
         code: KeyCode,
         modifiers: KeyModifiers,
     ) -> KeyRoute {
-        input.key(KeyEvent::new(code, modifiers), recall)
+        dispatch(input, recall, KeyEvent::new(code, modifiers))
     }
 
     fn chars(input: &mut Input, recall: &mut Recall, text: &str) {
@@ -167,5 +229,139 @@ mod tests {
         input.insert(" distinct");
         ctrl(&mut input, &mut recall, 'z');
         assert_eq!(input.text(), "replacement");
+    }
+
+    #[test]
+    fn history3_search_repeats_and_accepts_without_submit() {
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec!["old needle".into(), "new needle".into()]);
+        input.insert("draft");
+        input.insert(" extra");
+        ctrl(&mut input, &mut recall, 'z');
+        ctrl(&mut input, &mut recall, 'r');
+        assert_eq!(input.text(), "draft");
+        chars(&mut input, &mut recall, "needle");
+        ctrl(&mut input, &mut recall, 'r');
+        press(&mut input, &mut recall, KeyCode::Down);
+        press(&mut input, &mut recall, KeyCode::Up);
+        assert_eq!(
+            press(&mut input, &mut recall, KeyCode::Enter),
+            KeyRoute::None
+        );
+        assert_eq!(input.text(), "old needle");
+    }
+
+    #[test]
+    fn history3_cancel_restores_draft_caret_and_escape_state() {
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec!["needle".into()]);
+        input.insert("abcd");
+        press(&mut input, &mut recall, KeyCode::Left);
+        press(&mut input, &mut recall, KeyCode::Left);
+        ctrl(&mut input, &mut recall, 'r');
+        chars(&mut input, &mut recall, "needle");
+        press(&mut input, &mut recall, KeyCode::Esc);
+        assert_eq!(input.text(), "abcd");
+        press(&mut input, &mut recall, KeyCode::Esc);
+        chars(&mut input, &mut recall, "X");
+        assert_eq!(input.text(), "abXcd");
+    }
+
+    #[test]
+    fn history3_miss_enter_is_consumed_and_backspace_recovers() {
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec!["old needle".into(), "new needle".into()]);
+        ctrl(&mut input, &mut recall, 'r');
+        chars(&mut input, &mut recall, "needlex");
+        assert_eq!(
+            press(&mut input, &mut recall, KeyCode::Enter),
+            KeyRoute::None
+        );
+        press(&mut input, &mut recall, KeyCode::Backspace);
+        assert_eq!(
+            press(&mut input, &mut recall, KeyCode::Enter),
+            KeyRoute::None
+        );
+        assert_eq!(input.text(), "new needle");
+    }
+
+    #[test]
+    fn history3_prefix_walk_skips_unrelated_and_restores_prefix() {
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec!["pre old".into(), "other".into(), "pre new".into()]);
+        chars(&mut input, &mut recall, "pre");
+        press(&mut input, &mut recall, KeyCode::Up);
+        assert_eq!(input.text(), "pre new");
+        press(&mut input, &mut recall, KeyCode::Up);
+        assert_eq!(input.text(), "pre old");
+        press(&mut input, &mut recall, KeyCode::Down);
+        assert_eq!(input.text(), "pre new");
+        press(&mut input, &mut recall, KeyCode::Down);
+        assert_eq!(input.text(), "pre");
+    }
+
+    #[test]
+    fn history3_recall_restores_trailing_newline() {
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec!["history".into()]);
+        input.insert("draft\n");
+        press(&mut input, &mut recall, KeyCode::Up);
+        press(&mut input, &mut recall, KeyCode::Up);
+        assert_eq!(input.text(), "history");
+        press(&mut input, &mut recall, KeyCode::Down);
+        assert_eq!(input.text(), "draft\n");
+    }
+
+    #[test]
+    fn history3_edit_ends_recall() {
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec!["old".into()]);
+        press(&mut input, &mut recall, KeyCode::Up);
+        chars(&mut input, &mut recall, "!");
+        press(&mut input, &mut recall, KeyCode::Down);
+        assert_eq!(input.text(), "old!");
+    }
+
+    #[test]
+    fn history3_vi_question_search_treats_query_as_literal() {
+        let mut input = Input::new(EditMode::Vi);
+        let mut recall = Recall::new(vec!["find x?".into()]);
+        press(&mut input, &mut recall, KeyCode::Esc);
+        chars(&mut input, &mut recall, "?");
+        assert_eq!(input.mode(), PromptMode::ViInsert);
+        chars(&mut input, &mut recall, "x?");
+        assert_eq!(
+            press(&mut input, &mut recall, KeyCode::Enter),
+            KeyRoute::None
+        );
+        assert_eq!(input.text(), "find x?");
+    }
+
+    #[test]
+    fn ctrl_c_closes_search_before_interrupting() {
+        use ralph_core::chat_pane::{pane_action, Activity, PaneAction, PaneInput};
+
+        for mode in [EditMode::Emacs, EditMode::Vi] {
+            for (draft, expected) in [("draft", PaneAction::Clear), ("", PaneAction::Cancel)] {
+                let mut input = Input::new(mode);
+                let mut recall = Recall::new(vec!["needle".into()]);
+                input.insert(draft);
+                ctrl(&mut input, &mut recall, 'r');
+                chars(&mut input, &mut recall, "needle");
+                assert!(recall.preview().is_some());
+                assert_eq!(ctrl(&mut input, &mut recall, 'c'), KeyRoute::None);
+                assert!(recall.preview().is_none());
+                assert_eq!(input.text(), draft);
+                assert_eq!(ctrl(&mut input, &mut recall, 'c'), KeyRoute::Interrupt);
+                assert_eq!(
+                    pane_action(
+                        PaneInput::Interrupt,
+                        Activity::TurnRunning,
+                        input.text().is_empty(),
+                    ),
+                    expected
+                );
+            }
+        }
     }
 }

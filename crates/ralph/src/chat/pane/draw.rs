@@ -53,6 +53,14 @@ pub(super) fn lines_area(lines: Vec<String>) -> TextArea<'static> {
     input
 }
 
+pub(super) fn search_area(query: &str, hit: Option<&str>) -> TextArea<'static> {
+    let mut lines = vec![format!("search: {}", query.replace(['\r', '\n'], " "))];
+    lines.extend(hit.unwrap_or("no match").split('\n').map(str::to_string));
+    let mut input = lines_area(lines);
+    input.move_cursor(ratatui_textarea::CursorMove::End);
+    input
+}
+
 pub(super) struct Chrome<'a> {
     pub(super) status: &'a [Span],
     pub(super) footer: &'a str,
