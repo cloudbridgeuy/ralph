@@ -363,6 +363,12 @@ fn vi_footer_fits_mode_and_prioritizes_notices() {
 }
 
 #[test]
+fn a_long_message_is_cut_to_the_pane_width() {
+    let message = priority_footer("界界界界", 5, PromptMode::Emacs);
+    assert_eq!(message, "界界");
+}
+
+#[test]
 fn empty_route_decides_from_mode_and_unread() {
     let phrase = || "continue".to_string();
     let send = || Route::Send(phrase());

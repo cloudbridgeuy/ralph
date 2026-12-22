@@ -1,7 +1,8 @@
 use super::*;
 use crate::chat_draft::Draft;
+use crate::chat_edit_mode::PromptMode;
 use crate::chat_pair::QuestionKind;
-use crate::chat_status::{route_input, EmptySubmit, Route, Status};
+use crate::chat_status::{prompt_footer, route_input, EmptySubmit, Route, Status};
 use crate::chat_switch::SwitchRequest;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -45,12 +46,13 @@ fn unread(count: usize) -> Status {
     }
 }
 
-fn toast_texts(pane: &Pane) -> Vec<&str> {
-    pane.toasts
-        .as_slice()
-        .iter()
-        .map(|toast| toast.line.as_str())
-        .collect()
+fn rendered(pane: &Pane) -> String {
+    prompt_footer(
+        pane.footer_notice(),
+        &Status::default(),
+        usize::from(pane.size.columns),
+        PromptMode::Emacs,
+    )
 }
 
 #[test]
@@ -162,9 +164,12 @@ fn a_nap_shows_in_the_prefix_line_not_as_a_new_line() {
     };
     let (pane, effects) = feed(pane(), [Event::Status(Box::new(napping))]);
     assert_eq!(effects, [Effect::Draw]);
-    assert_eq!(pane.status.map(|status| status.napping), Some(true));
+    assert_eq!(
+        pane.status.as_ref().map(|status| status.napping),
+        Some(true)
+    );
     assert_eq!(pane.log.iter().count(), 0);
-    assert!(pane.toasts.as_slice().is_empty());
+    assert_eq!(pane.footer_notice(), None);
 }
 
 #[test]
@@ -178,7 +183,7 @@ fn an_inbox_count_change_shows_only_in_the_suffix_line_with_no_toast_or_log_row(
     );
     assert_eq!(effects, [Effect::Draw]);
     assert_eq!(pane.status, Some(unread(3)));
-    assert!(pane.toasts.as_slice().is_empty());
+    assert_eq!(pane.footer_notice(), None);
     assert_eq!(pane.log.iter().count(), 0);
 }
 
@@ -190,52 +195,75 @@ fn inbox_mode_shows_only_as_a_pill_with_no_toast_or_log_row() {
         crate::status_mode::mode(&status),
         crate::status_mode::Mode::Inbox
     );
-    assert!(pane.toasts.as_slice().is_empty());
+    assert_eq!(pane.footer_notice(), None);
     assert_eq!(pane.log.iter().count(), 0);
 }
 
 #[test]
-fn a_redial_clears_the_gave_up_toast() {
-    let (pane, _) = feed(pane(), [Event::WireLost, Event::GaveUp("refused".into())]);
-    let (pane, _) = step(pane, Event::Tick, at(60));
-    assert_eq!(pane.toasts.as_slice().len(), 1);
-    let (pane, effects) = step(pane, Event::Redialed, at(61));
-    assert_eq!(effects, [Effect::Draw]);
-    assert!(pane.toasts.as_slice().is_empty());
-}
-
-#[test]
-fn a_toast_expires_after_ten_seconds() {
-    let (pane, _) = feed(pane(), [changed("done")]);
-    let (pane, effects) = step(pane, Event::Tick, at(9));
-    assert_eq!((toast_texts(&pane), effects), (vec!["done"], vec![]));
-    let (pane, effects) = step(pane, Event::Tick, at(10));
-    assert!(pane.toasts.as_slice().is_empty());
-    assert_eq!(effects, [Effect::Draw]);
-}
-
-#[test]
-fn at_most_three_toasts_show_at_once() {
-    let events = ["a", "b", "c", "d"].map(changed);
-    let (pane, _) = feed(pane(), events);
-    assert_eq!(toast_texts(&pane), ["b", "c", "d"]);
-}
-
-#[test]
-fn escape_on_an_empty_draft_dismisses_the_newest_toast() {
-    let (pane, _) = feed(pane(), [changed("a"), changed("b")]);
-    let (pane, effects) = step(pane, Event::Key(PaneKey::DismissToast), at(0));
-    assert_eq!(
-        (toast_texts(&pane), effects),
-        (vec!["a"], vec![Effect::Draw])
+fn a_passing_message_replaces_the_key_hints_for_ten_seconds() {
+    let (pane, _) = step(
+        pane(),
+        Event::Passing(ToastLine::first_line("done").unwrap()),
+        at(0),
     );
-    let (pane, _) = step(pane, Event::Key(PaneKey::DismissToast), at(0));
-    let (_, effects) = step(pane, Event::Key(PaneKey::DismissToast), at(0));
-    assert_eq!(effects, []);
+    assert_eq!(rendered(&pane), "done");
+    let (pane, effects) = step(pane, Event::Tick, at(9));
+    assert!(effects.is_empty());
+    assert_eq!(rendered(&pane), "done");
+    let (pane, effects) = step(pane, Event::Tick, at(10));
+    assert_eq!(effects, [Effect::Draw]);
+    assert_eq!(pane.footer_notice(), None);
+    assert!(rendered(&pane).contains("Enter send"));
 }
 
 #[test]
-fn a_toast_is_recut_to_the_new_width_after_a_resize() {
+fn the_newer_passing_message_wins() {
+    let (pane, _) = step(
+        pane(),
+        Event::Passing(ToastLine::first_line("first").unwrap()),
+        at(0),
+    );
+    let (pane, _) = step(
+        pane,
+        Event::Passing(ToastLine::first_line("second").unwrap()),
+        at(9),
+    );
+    let (pane, _) = step(pane, Event::Tick, at(10));
+    assert_eq!(rendered(&pane), "second");
+    let (pane, _) = step(pane, Event::Tick, at(18));
+    assert_eq!(rendered(&pane), "second");
+    let (pane, _) = step(pane, Event::Tick, at(19));
+    assert_eq!(pane.footer_notice(), None);
+}
+
+#[test]
+fn a_question_hint_wins_over_a_passing_message() {
+    let (pane, _) = step(pane(), Event::Asked(QuestionKind::YesNo), at(0));
+    let (pane, _) = step(
+        pane,
+        Event::Passing(ToastLine::first_line("done").unwrap()),
+        at(1),
+    );
+    assert_eq!(
+        rendered(&pane),
+        "answer pending: y/n (? shows the question)"
+    );
+    let (pane, _) = step(pane, Event::Answered, at(2));
+    assert_eq!(rendered(&pane), "done");
+}
+
+#[test]
+fn escape_on_an_empty_draft_dismisses_the_passing_message() {
+    let (pane, _) = feed(pane(), [changed("done")]);
+    let (pane, effects) = step(pane, Event::Key(PaneKey::DismissPassing), at(0));
+    assert_eq!(pane.footer_notice(), None);
+    assert_eq!(effects, [Effect::Draw]);
+    let (_, effects) = step(pane, Event::Key(PaneKey::DismissPassing), at(0));
+    assert!(effects.is_empty());
+}
+
+#[test]
+fn a_passing_message_is_recut_after_a_resize() {
     let (pane, _) = feed(
         pane(),
         [
@@ -246,16 +274,14 @@ fn a_toast_is_recut_to_the_new_width_after_a_resize() {
             }),
         ],
     );
-    let toast = &pane.toasts.as_slice()[0];
-    assert_eq!(toast.line.fit(pane.size.columns), "GUZ-2169");
+    assert_eq!(rendered(&pane), "GUZ-2169");
 }
 
 #[test]
-fn a_hold_command_result_shows_as_a_one_line_toast_not_a_printed_line() {
-    let line = ToastLine::first_line("hold: on").unwrap();
-    let (pane, effects) = feed(pane(), [Event::Changed(line)]);
+fn a_hold_command_result_shows_in_the_suffix() {
+    let (pane, effects) = feed(pane(), [changed("hold: on")]);
     assert_eq!(effects, [Effect::Draw]);
-    assert_eq!(toast_texts(&pane), ["hold: on"]);
+    assert_eq!(rendered(&pane), "hold: on");
 }
 
 #[test]
@@ -328,29 +354,6 @@ fn a_status_change_during_the_editor_draws_when_it_closes() {
     assert_eq!(pane.status, Some(unread(1)));
     let (_, effects) = step(pane, Event::EditorClosed(None), at(0));
     assert_eq!(effects, [Effect::Draw]);
-}
-
-#[test]
-fn a_lost_wire_marks_the_prefix_line_reconnecting() {
-    let (pane, effects) = feed(pane(), [Event::WireLost]);
-    assert_eq!(
-        (pane.link, effects),
-        (Link::Redialing { attempt: 1 }, vec![Effect::Draw])
-    );
-    let (pane, _) = feed(pane, [Event::WireLost]);
-    assert_eq!(pane.link, Link::Redialing { attempt: 2 });
-    let (pane, _) = feed(pane, [Event::Redialed]);
-    assert_eq!(pane.link, Link::Live);
-}
-
-#[test]
-fn giving_up_on_serve_leaves_a_sticky_toast() {
-    let (pane, effects) = feed(pane(), [Event::WireLost, Event::GaveUp("refused".into())]);
-    assert_eq!(pane.link, Link::Lost);
-    assert!(effects.contains(&Effect::Alert));
-    let toast = &pane.toasts.as_slice()[0];
-    assert_eq!(toast.attention, Attention::Sticky);
-    assert!(toast.line.as_str().contains("refused"));
 }
 
 #[test]
@@ -442,7 +445,7 @@ fn every_event() -> Vec<Event> {
         Event::OpenEditor,
         Event::EditorClosed(Some(draft("edited"))),
         Event::Command(Box::new(route("/hold"))),
-        Event::WireLost,
+        changed("message"),
     ]
 }
 
@@ -452,7 +455,11 @@ fn walk(pane: &Pane, left: usize, events: &[Event]) {
     }
     for event in events {
         let (next, effects) = step(pane.clone(), event.clone(), at(0));
-        assert!(next.toasts.as_slice().len() <= MAX_TOASTS, "{event:?}");
+        let expected = match event {
+            Event::Changed(line) => Some(line.as_str()),
+            _ => pane.footer_notice(),
+        };
+        assert_eq!(next.footer_notice(), expected, "{event:?}");
         if next.surface == Surface::EditorOpen {
             assert!(!effects.contains(&Effect::Draw), "{event:?}");
         }
@@ -473,16 +480,16 @@ fn walk(pane: &Pane, left: usize, events: &[Event]) {
 }
 
 #[test]
-fn every_event_order_keeps_the_toasts_bounded_and_the_effects_in_step() {
+fn every_event_order_keeps_the_passing_message_and_effects_in_step() {
     walk(&pane(), 5, &every_event());
 }
 
 #[test]
-fn a_notice_shows_once_in_full_in_the_log_and_not_as_a_toast() {
+fn a_notice_shows_once_in_full_in_the_log_and_not_in_the_suffix() {
     let table = "┌──────┐\n│ main │\n└──────┘";
     let (pane, effects) = feed(pane(), [notice(table)]);
     assert_eq!(effects, [Effect::Draw]);
-    assert!(pane.toasts.as_slice().is_empty());
+    assert_eq!(pane.footer_notice(), None);
     assert_eq!(
         pane.log.iter().collect::<Vec<_>>(),
         [&LogEntry::Notice(table.into())]
@@ -490,10 +497,10 @@ fn a_notice_shows_once_in_full_in_the_log_and_not_as_a_toast() {
 }
 
 #[test]
-fn a_changed_line_shows_once_as_a_toast_and_not_in_the_log() {
+fn a_changed_line_shows_in_the_suffix_and_not_in_the_log() {
     let line = ToastLine::first_line("hold: on").unwrap();
     let (pane, _) = feed(pane(), [Event::Changed(line)]);
-    assert_eq!(toast_texts(&pane), ["hold: on"]);
+    assert_eq!(pane.footer_notice(), Some("hold: on"));
     assert_eq!(pane.log.iter().count(), 0);
 }
 
@@ -520,7 +527,6 @@ fn walk_hold(pane: &Pane, left: usize) {
         Event::HoldEnded,
         Event::Asked(QuestionKind::YesNo),
         Event::TurnStarted,
-        Event::WireLost,
         Event::Answered,
         Event::TurnEnded,
     ];
@@ -542,7 +548,7 @@ fn walk_hold(pane: &Pane, left: usize) {
                 assert_eq!(held.since, pane.held_workers.as_ref().unwrap().since);
             }
             Event::HeldWorkers(_) => assert_eq!(next.held_workers, pane.held_workers),
-            Event::HoldEnded | Event::Asked(_) | Event::TurnStarted | Event::WireLost => {
+            Event::HoldEnded | Event::Asked(_) | Event::TurnStarted => {
                 assert!(next.held_workers.is_none());
             }
             _ => {}

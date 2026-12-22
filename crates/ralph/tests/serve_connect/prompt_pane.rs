@@ -445,6 +445,14 @@ impl Fixture {
         (child, pty)
     }
 
+    fn queued_screen(&self, pty: &Pty) -> String {
+        self.wait_for("the queued count in the status row", |f| {
+            let screen = f.visible(&pty.output);
+            let status = screen.lines().next().unwrap_or_default();
+            (status.contains("QUEUED 1") || status.contains("Q1")).then_some(screen)
+        })
+    }
+
     fn shows_after_the_status_line(&self, pty: &Pty, text: &str) {
         self.wait_for(&format!("{text:?} at the prompt"), |f| {
             let screen = f.visible(&pty.output);
@@ -460,7 +468,7 @@ fn a_watched_turn_shows_work_then_idle() {
     let (_first, first) = fixture.prompt_pane(&["--pair", "first-zq"]);
     fixture.press(&first, "HOLDTURN\r");
     fixture.turn_starts("HOLDTURN");
-    let (_second, second) = fixture.prompt_pane(&["--pair", "second-zq"]);
+    let (_second, second) = fixture.spawn_prompt_pane(&["--pair", "second-zq"]);
     let screen = fixture.wait_for("the watched turn notice", |f| {
         let screen = f.visible(&second.output);
         screen.contains("watching main: HOLDTURN").then_some(screen)
@@ -496,18 +504,33 @@ fn a_prompt_pane_keeps_its_status_line_and_prompt_while_a_turn_runs() {
 }
 
 #[test]
+fn a_queued_line_adds_no_row_below_the_draft() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.pane_holds_a_turn("queue-row-zq");
+    fixture.press(&pty, "queued-row-zq\r");
+    let screen = fixture.queued_screen(&pty);
+    let rows: Vec<&str> = screen.lines().collect();
+    assert!(
+        !rows[1..].iter().any(|row| row.contains("queued 1")),
+        "{screen}"
+    );
+    assert!(
+        rows[1..rows.len() - 1]
+            .iter()
+            .all(|row| row.trim().is_empty()),
+        "{screen}"
+    );
+    fixture.release();
+    fixture.turn_starts("queued-row-zq");
+    fixture.turn_ends();
+}
+
+#[test]
 fn a_line_sent_in_a_prompt_pane_during_a_turn_goes_after_that_turn() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.pane_holds_a_turn("queue-zq");
     fixture.press(&pty, "queued-zq\r");
-    fixture.shows(&pty, "queued 1");
-    fixture.wait_for("the status row to stay on top above the queued mark", |f| {
-        let screen = f.visible(&pty.output);
-        let rows: Vec<&str> = screen.lines().collect();
-        let queued = rows.iter().position(|row| row.contains("queued 1"));
-        let status = rows.iter().position(|row| row.contains(TURN_RUNNING));
-        (status == Some(0) && queued > status).then_some(())
-    });
+    fixture.queued_screen(&pty);
     assert_eq!(fixture.turn_count(), 1);
     assert!(!fixture.read("turns.log").contains("queued-zq"));
     fixture.release();
@@ -575,7 +598,7 @@ fn a_stage_command_typed_mid_turn_runs_after_the_turn_ends_not_refused() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.pane_holds_a_turn("stage-zq");
     fixture.press(&pty, "/stage add owed pay-zq\r");
-    fixture.shows(&pty, "queued 1");
+    fixture.queued_screen(&pty);
     fixture.release();
     fixture.turn_ends();
     fixture.wait_for("the stage item", |f| {
@@ -600,10 +623,10 @@ impl Fixture {
         });
         let rows: Vec<&str> = screen.lines().collect();
         assert!(
-            rows.get(39).is_some_and(|row| row.contains(PANE_READY)),
+            rows.get(39).is_some_and(|row| row.contains(shown)),
             "{screen}"
         );
-        assert!(!rows[1].contains(shown), "{screen}");
+        assert!(rows[1].trim().is_empty(), "{screen}");
     }
 }
 
@@ -614,7 +637,15 @@ fn a_web_reply_in_a_prompt_pane_stays_out_of_the_draft() {
 
 #[test]
 fn a_cell_result_in_a_prompt_pane_stays_out_of_the_draft() {
-    Fixture::start().prompt_stays_clear_after("cell-zq", "!echo cellout-zq", "cellout-zq");
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "cell-zq"]);
+    fixture.press(&pty, "!false\r");
+    fixture.shows_after_the_status_line(&pty, "exit 1");
+    let screen = fixture.visible(&pty.output);
+    assert!(
+        screen.lines().nth(1).unwrap_or_default().trim().is_empty(),
+        "{screen}"
+    );
 }
 
 #[path = "pane_usable.rs"]
@@ -655,7 +686,7 @@ fn a_steered_thread_is_the_attached_thread_after_the_turn() {
 }
 
 #[test]
-fn a_refused_steer_toasts_and_keeps_the_thread() {
+fn a_refused_steer_shows_in_the_suffix_and_keeps_the_thread() {
     let fixture = Fixture::start();
     let (_child, pane) = fixture.steers_mid_turn("steer-r-zq", "/thread switch ghost-zq");
     fixture.shows(&pane, "steer refused");

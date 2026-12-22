@@ -3,7 +3,7 @@ use ralph_core::chat_command::leading_command;
 #[cfg(test)]
 use ralph_core::chat_draft::Draft;
 use ralph_core::chat_hold_progress::{lines, Layout as HoldLayout};
-use ralph_core::chat_pane::{split_rows, wrap_rows, LogEntry, Pane, Wanted, MAX_TOASTS};
+use ralph_core::chat_pane::{log_rows, wrap_rows, LogEntry, Pane};
 use ralph_core::status_segments::Span;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -62,8 +62,6 @@ pub(super) struct Chrome<'a> {
 
 pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &TextArea) {
     let area = frame.area();
-    let toasts = &pane.toasts.as_slice();
-    let shown = &toasts[toasts.len().saturating_sub(MAX_TOASTS)..];
     let log = log_lines(pane, area.width);
     let held = pane.held_workers.as_ref().map_or_else(Vec::new, |held| {
         lines(
@@ -77,31 +75,18 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
             },
         )
     });
-    let rows = split_rows(
-        area.height.saturating_sub(held.len() as u16),
-        Wanted {
-            toasts: shown.len(),
-            log: log.len(),
-        },
-    );
-    let hidden = log.len() - usize::from(rows.log);
-    let [status_area, draft_area, middle, toast_area, held_area, footer_area] = Layout::vertical([
+    let rows = log_rows(area.height.saturating_sub(held.len() as u16), log.len());
+    let hidden = log.len() - usize::from(rows);
+    let [status_area, draft_area, middle, held_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
-        Constraint::Length(rows.log),
-        Constraint::Length(rows.toasts),
+        Constraint::Length(rows),
         Constraint::Length(held.len() as u16),
         Constraint::Length(1),
     ])
     .areas(area);
-    let toast_lines: Vec<Line> = shown
-        .iter()
-        .skip(shown.len() - usize::from(rows.toasts))
-        .map(|toast| Line::from(toast.line.fit(area.width)))
-        .collect();
     frame.render_widget(status_line(chrome.status, chrome.colors), status_area);
     frame.render_widget(Paragraph::new(log[hidden..].to_vec()), middle);
-    frame.render_widget(Paragraph::new(toast_lines), toast_area);
     frame.render_widget(
         Paragraph::new(held.into_iter().map(Line::from).collect::<Vec<_>>())
             .style(Style::new().add_modifier(Modifier::DIM)),
@@ -474,22 +459,28 @@ mod tests {
     }
 
     #[test]
-    fn notices_and_toasts_sit_above_the_footer_in_order() {
+    fn notices_sit_above_the_passing_footer() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let (pane, _) = step(pane(80, 24), Event::Notice("a\nb".into()), Instant::now());
-        let toast = ToastLine::first_line("queued 1").unwrap();
-        let (pane, _) = step(pane, Event::Changed(toast), Instant::now());
-        let rows = shown(&mut terminal, &pane, &input("typed"));
+        let (pane, _) = step(
+            pane,
+            Event::Passing(ToastLine::first_line("saved").unwrap()),
+            Instant::now(),
+        );
+        let footer = ralph_core::chat_status::prompt_footer(
+            pane.footer_notice(),
+            &Default::default(),
+            80,
+            ralph_core::chat_edit_mode::PromptMode::Emacs,
+        );
+        let rows = shown_with(&mut terminal, &pane, &input("typed"), &footer);
         assert!(rows[1].starts_with("typed"), "{rows:#?}");
         assert!(
-            rows[2..20].iter().all(|row| row.trim().is_empty()),
+            rows[2..21].iter().all(|row| row.trim().is_empty()),
             "{rows:#?}"
         );
-        assert_eq!(
-            &rows[20..23],
-            ["a", "b", "queued 1"].map(|row| format!("{row:<80}"))
-        );
-        assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
+        assert_eq!(&rows[21..23], ["a", "b"].map(|row| format!("{row:<80}")));
+        assert!(rows[23].starts_with("saved"), "{rows:#?}");
     }
 
     #[test]

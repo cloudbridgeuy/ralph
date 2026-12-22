@@ -8,7 +8,7 @@ use super::link::{Handback, Inbound, Outbound, Panel, Setup, Side, Steered};
 use super::paste::paste;
 use super::status::{Boxed, Running};
 use super::term::Screen;
-use crate::chat::queue::{on_exit, queued_marker, Action, EditorExit, Queue};
+use crate::chat::queue::{on_exit, Action, EditorExit, Queue};
 use crate::clipboard::read_image_bytes;
 use crossterm::event::{
     self, Event as TerminalEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
@@ -25,7 +25,7 @@ use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Route, St
 use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, SteerTo};
 use std::collections::{BTreeSet, VecDeque};
-use std::io::{self, Write};
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
@@ -201,7 +201,7 @@ impl Shell {
         );
         let toast = output_toast(self.outputs, now).and_then(|text| ToastLine::first_line(&text));
         self.outputs = now.or(self.outputs);
-        self.apply(toast.map(Event::Changed).into_iter().collect());
+        self.apply(toast.map(Event::Passing).into_iter().collect());
     }
 
     fn apply(&mut self, events: Vec<Event>) {
@@ -227,10 +227,6 @@ impl Shell {
                 Vec::new()
             }
             Effect::Suspend => self.edit(),
-            Effect::Alert => {
-                let _ = io::stdout().write_all(b"\x07");
-                Vec::new()
-            }
             Effect::Draw | Effect::Command(_) | Effect::Switch(_) => Vec::new(),
         }
     }
@@ -241,12 +237,7 @@ impl Shell {
         let argv = self.setup.editor.clone();
         self.screen
             .suspend(|| editor::run(&argv, &prefill))
-            .unwrap_or_else(|error| {
-                vec![
-                    Event::EditorClosed(None),
-                    Event::Notice(format!("terminal failed: {error}")),
-                ]
-            })
+            .unwrap_or_else(|error| editor::failure(format!("terminal failed: {error}")))
     }
 
     fn paint(&mut self) {
@@ -257,7 +248,7 @@ impl Shell {
         let bar = (self.setup.facts)();
         let facts = bar.clone().map(Status::from).unwrap_or_default();
         let footer = prompt_footer(
-            self.pane.hint.as_deref(),
+            self.pane.footer_notice(),
             &facts,
             usize::from(columns),
             self.input.mode(),
@@ -311,7 +302,7 @@ impl Shell {
             KeyRoute::Submit => self.action(PaneInput::Submit),
             KeyRoute::Interrupt => self.action(PaneInput::Interrupt),
             KeyRoute::Eof => self.action(PaneInput::Eof),
-            KeyRoute::DismissToast => self.apply(vec![Event::Key(PaneKey::DismissToast)]),
+            KeyRoute::DismissToast => self.apply(vec![Event::Key(PaneKey::DismissPassing)]),
             KeyRoute::OpenEditor => self.apply(vec![Event::OpenEditor]),
             KeyRoute::PasteImage => self.paste_image(),
             KeyRoute::Complete => {
@@ -401,14 +392,10 @@ impl Shell {
             line,
             target: &target,
         };
-        let waiting = self.queue.entries.len();
         let queue = std::mem::take(&mut self.queue);
         let wired = Wired(self.setup.side.as_ref());
         let mut sink = CommandSink::new(wired, self.pane.size.columns, self.setup.links);
         self.queue = sink.command(&route, &typed, self.turn_on.as_ref(), queue);
-        let marker = queued_marker(waiting, &self.queue);
-        let toast = marker.and_then(|text| ToastLine::first_line(&text));
-        self.apply(toast.map(Event::Changed).into_iter().collect());
     }
 
     fn steer(&mut self, to: Option<ThreadRef>) {
@@ -431,7 +418,7 @@ impl Shell {
             Err(failed) => failed.to_string(),
         };
         let toast = ToastLine::first_line(&text);
-        self.apply(toast.map(Event::Changed).into_iter().collect());
+        self.apply(toast.map(Event::Passing).into_iter().collect());
     }
 
     fn paste_image(&mut self) {

@@ -166,7 +166,10 @@ impl RemoteSession {
             if !hinted || !answer.as_deref().is_some_and(asks_again) {
                 return answer;
             }
-            self.printer.line(&question);
+            if let Some(panel) = self.panel() {
+                let text = strip_ansi(question).trim_end().to_string();
+                let _ = panel.to.send(Inbound::Event(Event::Notice(text)));
+            }
         }
     }
 

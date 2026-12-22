@@ -1,14 +1,17 @@
 use crate::chat::editor::edited_draft;
-use ralph_core::chat_pane::Event;
+use ralph_core::chat_pane::{Event, ToastLine};
 
 pub(super) fn run(argv: &[String], prefill: &str) -> Vec<Event> {
     match edited_draft(argv, prefill) {
         Ok(draft) => vec![Event::EditorClosed(draft)],
-        Err(error) => vec![
-            Event::EditorClosed(None),
-            Event::Notice(format!("editor failed: {error}")),
-        ],
+        Err(error) => failure(format!("editor failed: {error}")),
     }
+}
+
+pub(super) fn failure(text: String) -> Vec<Event> {
+    std::iter::once(Event::EditorClosed(None))
+        .chain(ToastLine::first_line(&text).map(Event::Passing))
+        .collect()
 }
 
 #[cfg(test)]
@@ -55,6 +58,6 @@ mod tests {
     fn a_failing_editor_keeps_the_draft_and_says_why() {
         let events = run(&["false".to_string()], "x");
         assert_eq!(events[0], Event::EditorClosed(None));
-        assert!(matches!(&events[1], Event::Notice(text) if text.contains("editor")));
+        assert!(matches!(&events[1], Event::Passing(text) if text.as_str().contains("editor")));
     }
 }

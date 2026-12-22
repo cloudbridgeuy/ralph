@@ -650,9 +650,11 @@ impl RemoteSession {
             return None;
         };
         self.typing.queue.replace(Queue { entries, ..queue });
-        let style = self.typing.desk.as_ref().map(|desk| desk.sent);
-        let echo = sent_echo("", "", "", &sent.line, style.unwrap_or_default());
-        self.printer.text(&echo);
+        if self.typing.link.is_none() {
+            let style = self.typing.desk.as_ref().map(|desk| desk.sent);
+            let echo = sent_echo("", "", "", &sent.line, style.unwrap_or_default());
+            self.printer.text(&echo);
+        }
         self.typing.sent.borrow_mut().push(sent.line.clone());
         Some(sent)
     }

@@ -14,7 +14,7 @@ pub(super) fn paste(
             input.insert(&text);
             None
         }
-        Err(error) => ToastLine::first_line(&error.to_string()).map(Event::Changed),
+        Err(error) => ToastLine::first_line(&error.to_string()).map(Event::Passing),
     }
 }
 
@@ -41,7 +41,7 @@ mod tests {
     }
 
     fn toast(text: &str) -> Option<Event> {
-        ToastLine::first_line(text).map(Event::Changed)
+        ToastLine::first_line(text).map(Event::Passing)
     }
 
     #[test]

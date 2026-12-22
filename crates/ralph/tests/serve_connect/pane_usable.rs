@@ -20,7 +20,9 @@ fn a_prompt_pane_draws_while_its_thread_is_mid_turn() {
         fixture.turn_starts("HOLDTURN");
         let (_child, pty) = fixture.spawn_prompt_pane(&["--pair", "busy-zq"]);
         let drawn = within(Duration::from_secs(8), || {
-            fixture.screen(&pty.output).contains(PANE_READY)
+            fixture
+                .screen(&pty.output)
+                .contains("watching main: HOLDTURN")
         });
         let screen = fixture.screen(&pty.output);
         fs::write(fixture.root().join("release"), "").expect("release");

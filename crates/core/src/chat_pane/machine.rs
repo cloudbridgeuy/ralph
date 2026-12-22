@@ -1,4 +1,4 @@
-use super::{Activity, Attention, Link, LogEntry, PaneLog, Surface, Toast, ToastLine, Toasts};
+use super::{Activity, LogEntry, PaneLog, Surface, ToastLine, PASSING_LIFETIME};
 use crate::chat_draft::Draft;
 use crate::chat_hold_progress::HoldProgress;
 use crate::chat_pair::{pending_hint, QuestionKind};
@@ -14,7 +14,7 @@ pub struct Size {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneKey {
-    DismissToast,
+    DismissPassing,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,9 +28,8 @@ pub struct Pane {
     pub activity: Activity,
     pub held_workers: Option<HeldWorkers>,
     pub surface: Surface,
-    pub link: Link,
     pub status: Option<Status>,
-    pub toasts: Toasts,
+    passing: Option<(ToastLine, Instant)>,
     pub log: PaneLog<LogEntry>,
     pub hint: Option<String>,
     pub size: Size,
@@ -42,13 +41,18 @@ impl Pane {
             activity: Activity::Idle,
             held_workers: None,
             surface: Surface::Drawn,
-            link: Link::Live,
             status: None,
-            toasts: Toasts::default(),
+            passing: None,
             log: PaneLog::default(),
             hint: None,
             size,
         }
+    }
+
+    pub fn footer_notice(&self) -> Option<&str> {
+        self.hint
+            .as_deref()
+            .or_else(|| self.passing.as_ref().map(|(line, _)| line.as_str()))
     }
 }
 
@@ -57,6 +61,7 @@ pub enum Event {
     Status(Box<Status>),
     Notice(String),
     Changed(ToastLine),
+    Passing(ToastLine),
     TurnStarted,
     TurnEnded,
     Asked(QuestionKind),
@@ -68,9 +73,6 @@ pub enum Event {
     Key(PaneKey),
     OpenEditor,
     EditorClosed(Option<Draft>),
-    WireLost,
-    Redialed,
-    GaveUp(String),
     Tick,
     Command(Box<Route>),
     Switch(SwitchRequest),
@@ -81,7 +83,6 @@ pub enum Effect {
     Draw,
     SetDraft(Draft),
     Suspend,
-    Alert,
     Command(Box<Route>),
     Switch(SwitchRequest),
 }
@@ -93,9 +94,16 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
             vec![Effect::Draw]
         }
         Event::Notice(text) => post(&mut pane, text),
-        Event::Changed(line) => show(&mut pane, line, Attention::Passing, now),
-        Event::Key(PaneKey::DismissToast) => draw_if(pane.toasts.dismiss_newest()),
-        Event::Tick => draw_if(pane.toasts.expire(now)),
+        Event::Changed(line) | Event::Passing(line) => {
+            pane.passing = Some((line, now));
+            vec![Effect::Draw]
+        }
+        Event::Key(PaneKey::DismissPassing) => draw_if(pane.passing.take().is_some()),
+        Event::Tick => draw_if(
+            pane.passing
+                .take_if(|(_, shown)| now.saturating_duration_since(*shown) >= PASSING_LIFETIME)
+                .is_some(),
+        ),
         Event::TurnStarted => {
             end_hold(&mut pane);
             pane.activity = pane.activity.turn_started();
@@ -161,24 +169,6 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
             effects
         }
         Event::OpenEditor | Event::EditorClosed(_) => Vec::new(),
-        Event::WireLost => {
-            end_hold(&mut pane);
-            pane.link = pane.link.wire_lost();
-            vec![Effect::Draw]
-        }
-        Event::Redialed => {
-            pane.link = pane.link.redialed();
-            pane.toasts.clear_sticky();
-            vec![Effect::Draw]
-        }
-        Event::GaveUp(reason) if matches!(pane.link, Link::Redialing { .. }) => {
-            pane.link = pane.link.gave_up();
-            match ToastLine::first_line(&format!("gave up reconnecting: {reason}")) {
-                Some(line) => show(&mut pane, line, Attention::Sticky, now),
-                None => Vec::new(),
-            }
-        }
-        Event::GaveUp(_) => Vec::new(),
         Event::Command(route) => vec![Effect::Command(route)],
         Event::Switch(request) => vec![Effect::Switch(request)],
     };
@@ -207,17 +197,4 @@ fn post(pane: &mut Pane, text: String) -> Vec<Effect> {
     }
     pane.log.push(LogEntry::Notice(text));
     vec![Effect::Draw]
-}
-
-fn show(pane: &mut Pane, line: ToastLine, attention: Attention, now: Instant) -> Vec<Effect> {
-    pane.toasts.push(Toast {
-        line,
-        attention,
-        shown_at: now,
-    });
-    let mut effects = vec![Effect::Draw];
-    if attention == Attention::Sticky {
-        effects.push(Effect::Alert);
-    }
-    effects
 }
