@@ -1,10 +1,23 @@
 use super::close::unanswered;
 use super::{attached_after, Loss, Refused, RemoteSession};
+use ralph_core::chat_surf::{Place, Trail};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, ThreadCmd};
 use std::error::Error;
 
 impl RemoteSession {
+    pub(super) fn trail(&self) -> Trail {
+        Trail::new(
+            self.attached.borrow().clone(),
+            self.earlier.borrow().clone(),
+        )
+    }
+
+    pub(super) fn set_trail(&self, trail: Trail) {
+        *self.attached.borrow_mut() = trail.thread();
+        *self.earlier.borrow_mut() = trail.earlier().cloned();
+    }
+
     pub(super) fn hand_back(&self, thread: Option<ThreadRef>, connected: bool) {
         if !connected {
             *self.attached.borrow_mut() = thread;
@@ -22,8 +35,10 @@ impl RemoteSession {
         };
         match reply {
             ServerMsg::Done { message } => {
-                let current = self.attached.take();
-                *self.attached.borrow_mut() = attached_after(current, &cmd);
+                let trail = self.trail();
+                let next = attached_after(trail.thread(), &cmd);
+                let to = next.map_or(Place::Main, Place::Thread);
+                self.set_trail(trail.moved(to));
                 self.refresh_web();
                 Ok(Some(message))
             }

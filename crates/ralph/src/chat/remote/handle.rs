@@ -144,7 +144,7 @@ fn handle_line(
         }
         None => return Ok(Flow::Exit),
     }
-    let route = route.retraced(None);
+    let route = route.retraced(remote.trail().earlier());
     if reads_inbox {
         let (thread, line) = (remote.attached.borrow().clone(), line.to_string());
         return remote.report_turn(match holds {
