@@ -63,11 +63,16 @@ impl Resumed<'_> {
         })
     }
 
-    pub(crate) fn adopt<W>(&self, worker: W, closed: &AtomicBool) -> Result<W, ResumeError> {
+    pub(crate) fn adopt<W>(
+        &self,
+        worker: W,
+        closed: &AtomicBool,
+        notice: &dyn Fn(&str),
+    ) -> Result<W, ResumeError> {
         let ready = ready_path(self.store, self.id);
         if !closed.load(Ordering::SeqCst) && write_file(&ready, "").is_ok() {
             fs::remove_file(&self.files.error).ok();
-            notice(format!("{} session {} resumed", self.agent, self.id));
+            notice(&format!("{} session {} resumed", self.agent, self.id));
             return Ok(worker);
         }
         fs::remove_file(ready).ok();
@@ -76,6 +81,27 @@ impl Resumed<'_> {
 }
 
 impl CodexHost {
+    #[cfg(test)]
+    pub fn new(store_dir: PathBuf) -> Arc<Self> {
+        Self::with_notice(store_dir, Arc::new(|message| crate::warn::notice(message)))
+    }
+
+    pub(crate) fn with_notice(
+        store_dir: PathBuf,
+        notice: crate::workers::headless::ResumeNotice,
+    ) -> Arc<Self> {
+        for id in request_ids(&store_dir, CODEX_OWNER_DIR) {
+            sweep_owner(&HandoffFiles::codex(&store_dir, &id));
+        }
+        Arc::new(Self {
+            store_dir,
+            workers: Mutex::new(HashMap::new()),
+            starting: Mutex::new(HashMap::new()),
+            closed: AtomicBool::new(false),
+            notice,
+        })
+    }
+
     pub(super) fn resume_all(&self) {
         for key in worker_ids(&self.store_dir, CODEX_SESSION_DIR) {
             if let Ok(worker) = self.resume_one(&key) {
@@ -95,7 +121,7 @@ impl CodexHost {
         };
         resumed
             .launch(|record, request| self.launch(id, &request, Launch::Resume(record)))
-            .and_then(|worker| resumed.adopt(worker, &self.closed))
+            .and_then(|worker| resumed.adopt(worker, &self.closed, &*self.notice))
             .inspect_err(|error| resumed.report(error))
     }
 }

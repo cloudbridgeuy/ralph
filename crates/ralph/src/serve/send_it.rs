@@ -165,9 +165,15 @@ impl Live<'_, '_> {
         ) {
             return driven;
         }
-        let outcome = self
-            .open
-            .turn_call(call, Some(&active.driving.run_id), &self.control.cancel);
+        let outcome = self.open.turn_call(
+            call,
+            Some(&active.driving.run_id),
+            &self.control.cancel,
+            (
+                self.wire.reader.trace().map(|(_, number)| number),
+                super::log::PromptKind::Other,
+            ),
+        );
         if let Some(driven) = off_stop(
             &session.send_it,
             &session.core,

@@ -92,7 +92,7 @@ fn sent_line(renderer: &mut BlockRenderer, text: &str) -> String {
     format!("you: {}\n", body.trim_end_matches('\n'))
 }
 
-fn inked(line: &Line, ui: Option<&UiColors>) -> String {
+pub(crate) fn inked(line: &Line, ui: Option<&UiColors>) -> String {
     let Some(ui) = ui else {
         return line.plain();
     };
@@ -101,6 +101,8 @@ fn inked(line: &Line, ui: Option<&UiColors>) -> String {
         match part.tone {
             Tone::Plain => text.clone(),
             Tone::Dim => format!("{}{text}{RESET}", fg(Some(ui.rule))),
+            Tone::Warning => format!("{}{text}{RESET}", fg(Some(ui.warning))),
+            Tone::Failed => format!("{}{text}{RESET}", fg(Some(ui.ask_error))),
             Tone::Title => format!("{BOLD}{}{text}{RESET}", fg(Some(ui.ask_header))),
             Tone::Done => format!("{}{text}{RESET}", fg(Some(ui.ask_ok))),
             Tone::Attention => format!("{}{text}{RESET}", fg(Some(ui.warning))),

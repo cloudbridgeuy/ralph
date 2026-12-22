@@ -8,6 +8,7 @@ use ralph_core::chat_status::Listed;
 use ralph_core::chat_thread::{config_root, AutoMode, ThreadId, ThreadLabel};
 use ralph_core::chat_thread_auto::{CloseEvent, PendingClose};
 use ralph_core::serve_close::{CloseId, Consent};
+use ralph_core::serve_log::{Failure, Scope, ServeEvent};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::fork::read_meta;
 use ralph_server::chat::serve_proto::ServerMsg;
@@ -25,7 +26,7 @@ pub(super) struct Settlement {
 
 pub(super) fn close_thread(host: &Host, name: &ThreadId, flag: Option<AutoMode>) -> Reply {
     let main = config_root(&host.store_dir);
-    blocking(|| {
+    let reply = blocking(|| {
         match gate(&host.supervisor, &main, name, flag, || {
             thread_workers(&main, name)
         }) {
@@ -33,7 +34,19 @@ pub(super) fn close_thread(host: &Host, name: &ThreadId, flag: Option<AutoMode>)
             Err(reply) => reply,
         }
     })
-    .unwrap_or_else(|message| failed(&host.supervisor, &main, name, message))
+    .unwrap_or_else(|message| failed(&host.supervisor, &main, name, message));
+    if matches!(reply.0, ServerMsg::CloseAsk { .. }) {
+        host.log.emit(
+            Scope::Session(SessionKey::Thread(name.clone())),
+            ServeEvent::CloseOffered,
+        );
+    } else if matches!(reply.0, ServerMsg::Error { .. }) {
+        host.log.emit(
+            Scope::Session(SessionKey::Thread(name.clone())),
+            ServeEvent::Failed(Failure::Close),
+        );
+    }
+    reply
 }
 
 pub(super) fn settle_thread(host: &Host, request: Settlement) -> Reply {

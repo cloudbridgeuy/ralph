@@ -17,13 +17,13 @@ use ralph_core::inbox::{Pick, Selection};
 use ralph_core::serve_hold_seat::{
     Claim, HoldId, HoldSeat, Parked, ResumeNumber, Sitter, HOLD_REBIND_GRACE,
 };
+use ralph_core::serve_log::{ClientEvent, ClientNo, Scope, ServeEvent};
 use ralph_core::serve_supervisor::Effect;
 use ralph_server::chat::claim::fresh_hold_id;
 use ralph_server::chat::monitor::RefreshScope;
 use ralph_server::chat::port::SessionPort;
 use ralph_server::chat::send_it::Screen;
 use ralph_server::chat::serve_proto::{encode_frame, ServerMsg};
-use ralph_server::warn::warn;
 use ralph_server::watches::locked;
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -52,8 +52,8 @@ pub(super) fn wait_held(
 }
 
 pub(super) fn wait_for(open: &OpenSession, filter: &HoldFilter, stop: impl Fn() -> bool) -> Held {
-    wait_for_with(open, filter, stop, || ()).unwrap_or_else(|error| {
-        warn(format!("/hold cannot read the inbox ledger: {error}"));
+    wait_for_with(open, filter, stop, || ()).unwrap_or_else(|_| {
+        open.warn("/hold cannot read the inbox ledger");
         Held::Left
     })
 }
@@ -155,6 +155,7 @@ fn begin(
     let text = format!("holding for {label}; Ctrl-C ends the hold");
     write_frame(wire.writer, 0, &ServerMsg::Notice { text }).map_err(|e| e.to_string())?;
     let sitter = locked(&open.seat).sit(id);
+    trace(wire.reader.trace(), ClientEvent::HoldStarted);
     let job = HoldJob {
         filter,
         progress,
@@ -175,12 +176,13 @@ pub(super) fn resume(
     };
     let reply = match take(&open.seat, id, number, || thread::sleep(HOLD_POLL)) {
         Claim::Taken(job, sitter) => {
+            trace(wire.reader.trace(), ClientEvent::HoldResumed);
             return occupy(
                 host,
                 key.clone(),
                 |_| keep(host, &open, job, (id, sitter), wire),
                 || unless_moved(&open.seat, sitter),
-            )
+            );
         }
         Claim::Moved => ServerMsg::Error {
             message: HOLD_MOVED.to_string(),
@@ -214,8 +216,15 @@ fn keep(
 ) -> Option<Result<ServerMsg, String>> {
     let cancel = job.cancel.clone();
     let stop = || cancel.is_cancelled() || host.draining();
+    let identity = wire.reader.trace();
     let attend = |job: &HoldJob| attend(host, open, job, seated, wire);
-    keep_seat(&open.seat, seated.1, job, attend, stop)
+    keep_seat_observed(&open.seat, (seated.1, identity), job, attend, stop)
+}
+
+fn trace(identity: Option<(super::ServeLog, u64)>, event: ClientEvent) {
+    if let Some((log, client)) = identity {
+        log.emit(Scope::Client(ClientNo(client)), ServeEvent::Client(event));
+    }
 }
 
 pub(super) fn unless_moved<J>(
@@ -236,6 +245,7 @@ impl<J> Drop for SeatLease<'_, J> {
     }
 }
 
+#[cfg(test)]
 fn keep_seat<J>(
     seat: &Mutex<HoldSeat<J>>,
     sitter: Sitter,
@@ -243,14 +253,38 @@ fn keep_seat<J>(
     attend: impl FnOnce(&J) -> Option<Result<ServerMsg, String>>,
     stop: impl Fn() -> bool,
 ) -> Option<Result<ServerMsg, String>> {
+    keep_seat_observed(seat, (sitter, None), job, attend, stop)
+}
+
+fn keep_seat_observed<J>(
+    seat: &Mutex<HoldSeat<J>>,
+    (sitter, identity): (Sitter, Option<(super::ServeLog, u64)>),
+    job: J,
+    attend: impl FnOnce(&J) -> Option<Result<ServerMsg, String>>,
+    stop: impl Fn() -> bool,
+) -> Option<Result<ServerMsg, String>> {
     let _lease = SeatLease { seat, sitter };
     if let Some(reply) = attend(&job) {
+        if locked(seat).leave(sitter) {
+            trace(identity, ClientEvent::HoldEnded);
+        }
         return Some(reply);
     }
-    locked(seat).park(sitter, job, Instant::now() + HOLD_REBIND_GRACE);
+    let parked = {
+        let mut seat = locked(seat);
+        let now = Instant::now();
+        seat.park(sitter, job, now + HOLD_REBIND_GRACE);
+        seat.parked(sitter, now) == Parked::Wait
+    };
+    if parked {
+        trace(identity, ClientEvent::HoldParked);
+    }
     let ended = wait_parked(seat, sitter, stop, Instant::now, || {
         thread::sleep(HOLD_POLL)
     });
+    if ended {
+        trace(identity, ClientEvent::HoldEnded);
+    }
     ended.then(|| Ok(ServerMsg::Screen(Screen::text(HOLD_ENDED).into())))
 }
 
@@ -286,7 +320,8 @@ fn attend(
     if write_frame(wire.writer, wire.id, &ServerMsg::Holding { hold_id }).is_err() {
         contact.set(Contact::Gone);
     }
-    let probe = RefCell::new(HoldProbe::new(wire.timeout));
+    let probe = HoldProbe::new(wire.timeout);
+    let probe = RefCell::new(probe);
     let wire_cell = RefCell::new(wire);
     let look = || {
         contact.set(match contact.get() {

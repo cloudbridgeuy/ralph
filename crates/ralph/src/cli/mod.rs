@@ -15,7 +15,7 @@ mod mute;
 mod serve;
 mod usage;
 pub use mute::MuteArgs;
-pub use serve::ServeArgs;
+pub use serve::{LogDetail, ServeArgs};
 pub use usage::{UsageArgs, UsageCommand};
 
 #[cfg(test)]

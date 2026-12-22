@@ -7,6 +7,7 @@ use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 #[cfg(test)]
 use ralph_core::serve_event_log::LIVENESS_TIMEOUT;
+use ralph_core::serve_log::{ClientEvent, ClientNo, QuestionKind, Scope, ServeEvent};
 use ralph_core::serve_supervisor::Effect;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::serve_proto::{
@@ -22,9 +23,52 @@ use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(200);
 
+pub(super) trait WireReader: BufRead {
+    fn stream(&self) -> &ServeStream;
+    fn trace(&self) -> Option<(super::ServeLog, u64)> {
+        None
+    }
+}
+
+impl WireReader for BufReader<ServeStream> {
+    fn stream(&self) -> &ServeStream {
+        self.get_ref()
+    }
+}
+
+pub(super) struct TracedReader {
+    pub reader: BufReader<ServeStream>,
+    pub log: super::ServeLog,
+    pub number: u64,
+}
+
+impl Read for TracedReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.reader.read(buf)
+    }
+}
+
+impl BufRead for TracedReader {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.reader.fill_buf()
+    }
+    fn consume(&mut self, amount: usize) {
+        self.reader.consume(amount);
+    }
+}
+
+impl WireReader for TracedReader {
+    fn stream(&self) -> &ServeStream {
+        self.reader.get_ref()
+    }
+    fn trace(&self) -> Option<(super::ServeLog, u64)> {
+        Some((self.log, self.number))
+    }
+}
+
 pub(super) struct Wire<'a> {
     pub id: u64,
-    pub reader: &'a mut BufReader<ServeStream>,
+    pub reader: &'a mut dyn WireReader,
     pub writer: &'a Writer,
     pub timeout: Duration,
 }
@@ -62,6 +106,7 @@ pub(super) struct WireAsk<R, W> {
     pending: Vec<u8>,
     last_rx: Instant,
     liveness_timeout: Duration,
+    observed: Option<(super::ServeLog, u64)>,
 }
 
 impl<R: BufRead, W: Write> WireAsk<R, W> {
@@ -86,6 +131,7 @@ impl<R: BufRead, W: Write> WireAsk<R, W> {
             pending: Vec::new(),
             last_rx: Instant::now(),
             liveness_timeout,
+            observed: None,
         }
     }
 
@@ -135,20 +181,40 @@ impl<R: BufRead, W: Write> WireAsk<R, W> {
 impl<R: BufRead, W: Write> WireAsk<R, W> {
     fn exchange(&mut self, asked: AskKind) -> Option<AskReply> {
         self.last_rx = Instant::now();
+        let kind = match &asked {
+            AskKind::Line { .. } => QuestionKind::Line,
+            AskKind::Edit { .. } => QuestionKind::Edit,
+        };
         if !self.send(self.id, &ServerMsg::Ask { ask: asked }) {
             self.lost = true;
             return None;
+        }
+        if let Some((log, number)) = self.observed {
+            log.emit(
+                Scope::Client(ClientNo(number)),
+                ServeEvent::Client(ClientEvent::Question(kind)),
+            );
         }
         loop {
             let Some(line) = self.line() else {
                 self.lost = true;
                 return None;
             };
-            let (id, reply) = match decode_frame::<ClientMsg>(line.trim_end()) {
+            let frame = decode_frame::<ClientMsg>(line.trim_end());
+            super::log::observe_frame(self.observed, &frame);
+            let (id, reply) = match frame {
                 Ok(Envelope {
                     body: ClientMsg::Reply { answer },
                     ..
-                }) => return Some(answer),
+                }) => {
+                    if let Some((log, number)) = self.observed {
+                        log.emit(
+                            Scope::Client(ClientNo(number)),
+                            ServeEvent::Client(ClientEvent::Answer(kind)),
+                        );
+                    }
+                    return Some(answer);
+                }
                 Ok(Envelope {
                     id,
                     body: ClientMsg::Ping { token },
@@ -237,7 +303,8 @@ pub(super) fn asking<T>(
     run: impl FnOnce(&mut dyn Ask) -> T,
 ) -> Option<T> {
     let poll = POLL.min(wire.timeout);
-    wire.reader.get_ref().set_read_timeout(Some(poll)).ok()?;
+    wire.reader.stream().set_read_timeout(Some(poll)).ok()?;
+    let observed = wire.reader.trace();
     let mut ask = WireAsk::with_timeout(
         &mut *wire.reader,
         SharedWriter(Arc::clone(wire.writer)),
@@ -245,8 +312,9 @@ pub(super) fn asking<T>(
         open.begin_ask(),
         wire.timeout,
     );
+    ask.observed = observed;
     let ran = run(&mut ask);
-    let _ = wire.reader.get_ref().set_read_timeout(None);
+    let _ = wire.reader.stream().set_read_timeout(None);
     Some(ran)
 }
 
@@ -278,6 +346,25 @@ pub(super) fn ask_rebound(
         Ok(end.clone())
     });
     (end, after)
+}
+
+pub(super) fn send(
+    host: &Host,
+    key: &SessionKey,
+    text: &str,
+    wire: &mut Wire,
+) -> (ServerMsg, Vec<Effect>) {
+    let claimed = std::cell::Cell::new(false);
+    let result = slot(host, key, |key| {
+        claimed.set(true);
+        super::connection::run_turn(host, key, text, wire, super::log::PromptKind::Typed)
+    });
+    if !claimed.get() {
+        if let Some((log, number)) = wire.reader.trace() {
+            log.emit(Scope::Client(ClientNo(number)), ServeEvent::TurnRejected);
+        }
+    }
+    result
 }
 
 #[cfg(test)]

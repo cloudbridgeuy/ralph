@@ -1,9 +1,11 @@
 use super::clients::{write_frame, Clients, Writer};
 use super::recording::Recording;
+use super::ServeLog;
 use crate::chat::thread::label_in;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
 use ralph_core::chat_thinking::{Thought, ThoughtText};
+use ralph_core::serve_log::{Scope, ServeEvent};
 use ralph_core::turn_event::{TurnEvent, TurnSink};
 use ralph_server::chat::host::HostEvent;
 use ralph_server::chat::serve_proto::{push_inbox_event, turn_frame, PushEvent, ServerMsg};
@@ -52,6 +54,27 @@ pub(super) fn inbox_sink(key: SessionKey, deliver: impl Fn(PushEvent)) -> impl F
                 deliver(push_inbox_event(&key, report, unread));
             }
         }
+    }
+}
+
+pub(super) fn logged_inbox_sink(
+    key: SessionKey,
+    log: ServeLog,
+    deliver: impl Fn(PushEvent),
+) -> impl Fn(HostEvent) {
+    let sink = inbox_sink(key.clone(), deliver);
+    move |event| {
+        if let HostEvent::Fresh { fresh, unread } = &event {
+            for report in fresh {
+                for worker in report.from.workers() {
+                    log.emit(
+                        Scope::Session(key.clone()),
+                        ServeEvent::Reported(worker, report.status, *unread),
+                    );
+                }
+            }
+        }
+        sink(event);
     }
 }
 

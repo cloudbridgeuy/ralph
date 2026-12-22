@@ -16,7 +16,7 @@ ralph chat --connect "ralph://serve-host.tailnet.ts.net:7419/?token=<64hex>"
 
 - `--store <DIR>` is required. Relative paths resolve from the working directory, and the directory is created if missing.
 - `RALPH_CHAT_STORE` must be unset or empty; `serve` refuses to start when it is set so a shell variable cannot silently pick the wrong store.
-- At startup `serve` prints `ralph serve: listening on <path>` on stderr.
+- At the default log level, look for `serve listening on <path>` in the timestamped startup rows on stderr.
 - On signal shutdown `serve` cancels active turns and waits up to 5 s for sessions to close (longer only while a thread close is settling), then removes the socket directory and releases the `CHAT` lock.
 
 The socket path is deterministic per canonical store path:
@@ -31,6 +31,26 @@ Use `--print-socket` to print the exact socket path to stdout without starting `
 
 ```bash
 ralph serve --store /path/to/project/.ralph --print-socket
+```
+
+## Reading the serve log
+
+`--log events` is the default. Each stderr row identifies the time, the client or session, and what happened. Use `--log quiet` to see warnings, failures and worker permission requests. Use `--log frames` to add incoming request names such as `hello`, `send` and `replay`. Request rows omit payloads.
+
+For example, these rows show a worker report arriving and a permission request opening and settling:
+
+```text
+14:20:40 ● main reported w1 done 1 unread
+14:20:41 ! main blocked w2 Bash
+14:20:48 ● main settled w2
+```
+
+Reconnecting a client or requesting its current permissions does not repeat earlier activity in the serve log. Serve samples workers and naps in every open session about once a second, including when no client is attached. The first sample establishes a baseline. Later rows show workers appearing or disappearing and naps starting or ending. Nap duration is measured from the first observation, so activity entirely between samples can be missed.
+
+A typed turn shows a clipped prompt preview when stderr is a terminal, including with `NO_COLOR` set. Redirect stderr to record only the prompt's character count:
+
+```bash
+ralph serve --store /path/to/project/.ralph --log events 2>serve.log
 ```
 
 ## Attaching with `ralph chat --connect`
@@ -54,7 +74,7 @@ ralph serve --store /path/to/project/.ralph --tailscale
 ralph serve --store /path/to/project/.ralph --tailscale --print-url
 ```
 
-At startup `serve` prints each URL with the token masked, `ralph serve: also on ralph://100.101.102.103:7419/?token=…`, plus the MagicDNS name when Tailscale has one. `--print-url` prints the full URLs and exits. Copy one to the client host and connect:
+At the default log level, `serve` prints each URL with the token masked, for example `serve also on ralph://100.101.102.103:7419/?token=…`, plus the MagicDNS name when Tailscale has one. `--print-url` prints the full URLs and exits. Copy one to the client host and connect:
 
 ```bash
 ralph chat --connect "ralph://serve-host.tailnet.ts.net:7419/?token=<64hex>"
@@ -62,7 +82,7 @@ ralph chat --connect "ralph://serve-host.tailnet.ts.net:7419/?token=<64hex>"
 
 - `--listen <ADDR:PORT>` picks the address and port instead. Only tailnet (100.64.0.0/10) and loopback addresses are accepted; `0.0.0.0`, `[::]` and LAN addresses are refused.
 - The token is 32 random bytes in `~/.ralph/run/serve-<key12>.token` (mode `0600`). It stays the same across restarts, so the URL keeps working. `--rotate-token` writes a new one and exits; clients already connected stay connected, and new connections need the new URL.
-- A wrong or missing token gets `ralph serve: token refused` and the client exits. `serve` logs `ralph serve: admitted <addr>` or `ralph serve: refused <addr>` on stderr.
+- A wrong or missing token gets `ralph serve: token refused` and the client exits. The stderr log shows the peer address on admission and the peer address and reason on refusal.
 - Bytes travel as plain TCP inside the Tailscale WireGuard tunnel; there is no TLS.
 - Everything in the SSH section below (reconnects, replay, heartbeats) works the same over the URL.
 

@@ -58,8 +58,12 @@ fn style_for(tone: Tone, palette: Option<&Palette>) -> Style {
             .fg(Color::from_crossterm(palette.ui.ask_header))
             .add_modifier(Modifier::BOLD),
         Tone::Done => Style::new().fg(Color::from_crossterm(palette.ui.ask_ok)),
-        Tone::Attention => Style::new().fg(Color::from_crossterm(palette.ui.warning)),
-        Tone::Blocked => Style::new().fg(Color::from_crossterm(palette.ui.ask_error)),
+        Tone::Attention | Tone::Warning => {
+            Style::new().fg(Color::from_crossterm(palette.ui.warning))
+        }
+        Tone::Blocked | Tone::Failed => {
+            Style::new().fg(Color::from_crossterm(palette.ui.ask_error))
+        }
         Tone::Active => Style::new().fg(Color::from_crossterm(palette.ui.spinner)),
         Tone::Pill(Pill::Ask) => Style::new()
             .fg(Color::from_crossterm(palette.ui.warning))

@@ -13,7 +13,7 @@ use crate::chat::skills::{
 };
 use crate::chat::snapshots::TurnSnapshots;
 use crate::chat::socket::serve::{ChatSocket, Shared, SocketGuard, SocketHandle};
-use crate::chat::turn::{Turn, TurnOrigin, TurnOutcome};
+use crate::chat::turn::{Turn, TurnCompletion, TurnOrigin, TurnOutcome};
 use crate::config::{AppConfig, ChatSection};
 use crate::opencode_worker::sweep_stale_server_records;
 use crate::schedule_store::ScheduleStore;
@@ -94,6 +94,7 @@ pub struct WiringConfig<'a> {
 }
 
 pub struct Wiring {
+    pub missing_mcp_servers: Vec<String>,
     pub socket: ChatSocket,
     pub guard: SocketGuard,
     pub mcp_args: Vec<String>,
@@ -137,6 +138,7 @@ impl Wiring {
             socket,
             guard,
             mcp_args: mcp.args,
+            missing_mcp_servers: mcp.missing_servers,
             runtime_files: mcp.files,
             system_prompt_file,
             skill_dirs,
@@ -381,6 +383,21 @@ impl Session {
     }
 }
 
+impl Session {
+    pub fn turn_completion(
+        &self,
+        call: &TurnCall,
+        run: Option<&SendItRunId>,
+        cancel: &CancelToken,
+    ) -> Result<TurnCompletion, Box<dyn Error>> {
+        let origin = TurnOrigin {
+            trigger: call.trigger,
+            send_it_run: run,
+        };
+        self.turn.completion(origin, call.logged, call.sent, cancel)
+    }
+}
+
 impl SessionPort for Session {
     fn around(&self, run: &mut dyn FnMut()) {
         self.snapshots.around(run);
@@ -396,11 +413,8 @@ impl SessionPort for Session {
         run: Option<&SendItRunId>,
         cancel: &CancelToken,
     ) -> Result<TurnOutcome, Box<dyn Error>> {
-        let origin = TurnOrigin {
-            trigger: call.trigger,
-            send_it_run: run,
-        };
-        self.turn.run(origin, call.logged, call.sent, cancel)
+        self.turn_completion(call, run, cancel)
+            .map(TurnOutcome::from)
     }
 
     fn set_phase(&self, phase: Phase) {
