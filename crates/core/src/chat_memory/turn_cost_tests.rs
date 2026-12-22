@@ -112,3 +112,9 @@ fn an_unpriced_turn_row_carries_no_cost() {
     let value = priced_row("mystery-model-1", &BTreeMap::new());
     assert!(value.get("cost_usd").is_none_or(Value::is_null));
 }
+
+#[test]
+fn opus_5_6_turn_records_list_price() {
+    let value = priced_row("claude-opus-5-6", &BTreeMap::new());
+    assert_eq!(value["cost_usd"], 6.0);
+}

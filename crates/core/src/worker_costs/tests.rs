@@ -241,6 +241,15 @@ fn worker_rows_are_priced_from_tokens() {
         find(&rows, "claude", "claude-opus-5-5").usd,
         0.000572
     ));
+    for (model, expected) in [
+        ("claude-opus-5-6", 0.000572),
+        ("claude-opus-5-6[1m]", 0.000572),
+        ("claude-sonnet-5-6", 0.000286),
+        ("claude-sonnet-5-6[1m]", 0.000286),
+    ] {
+        let rows = rows_of(&jsonl(&[worker("GUZ-1", "s1", model)]));
+        assert!(close(find(&rows, "claude", model).usd, expected), "{model}");
+    }
 }
 
 #[test]
