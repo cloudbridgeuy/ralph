@@ -172,15 +172,21 @@ pub(super) fn threads(host: &Host) -> ServerMsg {
 }
 
 pub(super) fn session_meta(host: &Host) -> Option<SessionMeta> {
-    let config_path = host
-        .sessions
-        .get(&SessionKey::Main)
-        .map(|open| open.global_config.clone())
-        .unwrap_or_else(ralph_server::config::config_path);
+    let (config_path, skills) = host.sessions.get(&SessionKey::Main).map_or_else(
+        || (ralph_server::config::config_path(), Vec::new()),
+        |open| {
+            let skills = open.session.turn.skills.iter();
+            (
+                open.global_config.clone(),
+                skills.map(|skill| skill.name.clone()).collect(),
+            )
+        },
+    );
     Some(SessionMeta {
         store: RemotePath::from_path(&host.store_dir).ok()?,
         store_key: StoreKey::of(&host.store_dir),
         config_path: RemotePath::from_path(&config_path).ok()?,
+        skills,
     })
 }
 

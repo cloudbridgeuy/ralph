@@ -362,6 +362,7 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         Route::Web(_) => writeln!(out, "{}", ralph_core::chat_help::WEB_HELP)?,
         Route::Mute(command) => writeln!(out, "{}", ctx.mute.run(command))?,
         Route::Info => writeln!(out, "{INFO_ONLY_IN_PANE}")?,
+        Route::Mistyped(typo) => writeln!(out, "{}", typo.notice())?,
         Route::View(args) => view::run(&args, ctx.reply_display, ctx.view_host),
         Route::Rerender(n) => rerender::run(&n, ctx.store, ctx.reply_display, ctx.resize),
         Route::Switch {

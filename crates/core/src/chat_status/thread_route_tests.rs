@@ -127,7 +127,6 @@ fn malformed_thread_subcommands_get_a_usage_refusal() {
 #[test]
 fn the_old_top_level_thread_commands_are_plain_messages() {
     for line in [
-        "/threads",
         "/pull auth",
         "/park auth",
         "/merge auth",
@@ -136,6 +135,11 @@ fn the_old_top_level_thread_commands_are_plain_messages() {
     ] {
         assert_eq!(route(line), Route::Send(line.to_string()), "{line}");
     }
+}
+
+#[test]
+fn the_old_threads_command_suggests_thread() {
+    assert!(matches!(route("/threads"), Route::Mistyped(typo) if typo.draft() == "/thread"));
 }
 
 #[test]

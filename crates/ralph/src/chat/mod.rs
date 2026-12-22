@@ -617,7 +617,9 @@ pub fn run(
         view_host: view_host.as_ref(),
         mute: &alerts,
     };
+    let skills: Vec<String> = turn.skills.iter().map(|skill| skill.name.clone()).collect();
     let keys = Keys {
+        skills: &skills,
         gate: &turn.gate,
         monitor: &monitor,
         bar: &prompt.bar,

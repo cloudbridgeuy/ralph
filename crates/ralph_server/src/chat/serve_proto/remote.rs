@@ -9,6 +9,8 @@ pub struct SessionMeta {
     pub store: RemotePath,
     pub store_key: StoreKey,
     pub config_path: RemotePath,
+    #[serde(default)]
+    pub skills: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

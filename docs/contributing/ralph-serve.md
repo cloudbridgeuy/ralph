@@ -33,7 +33,7 @@ One JSON frame per line: `{"v":17,"id":<n>,"body":{...}}`, at most `MAX_FRAME_BY
 
 | Client body | Reply |
 |---|---|
-| `{"type":"hello","proto":17}` (must be first) | `{"type":"hello","proto":17,"meta":{store,store_key,config_path}}` |
+| `{"type":"hello","proto":17}` (must be first) | `{"type":"hello","proto":17,"meta":{store,store_key,config_path,skills}}` |
 | `{"type":"send","target":"attached"\|"main"\|{"thread":"name"},"text":"..."}` | `turn` frames with `{"type":"turn","event":{...}}`, then `{"type":"turn_done"}` |
 | `{"type":"inbox","thread":null\|"name","line":"<as typed>"}` | `notice` and `turn` frames, then `turn_done`; or `screen` (empty text: nothing to do) when no turn runs; or `error` |
 | `{"type":"hold","thread":null\|"name","line":"<as typed>"}` | one `notice` and `{"type":"holding","hold_id":<id>}` when the wait starts, then as `inbox`; `screen` when the hold ends with no turn |
