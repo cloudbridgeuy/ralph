@@ -17,9 +17,19 @@ impl Fixture {
     }
 
     pub(super) fn shows(&self, pty: &Pty, text: &str) {
-        self.wait_for(&format!("{text:?} on the screen"), |f| {
-            f.screen(&pty.output).contains(text).then_some(())
-        });
+        let end = Instant::now() + DEADLINE;
+        loop {
+            let screen = self.screen(&pty.output);
+            if screen.contains(text) {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "timed out waiting for {text:?} on the screen\n--- screen\n{screen}\n{}",
+                dump(self.root())
+            );
+            sleep(POLL);
+        }
     }
 
     pub(super) fn script(&self, name: &str, body: &str) {

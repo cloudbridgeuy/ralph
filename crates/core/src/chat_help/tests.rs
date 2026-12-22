@@ -278,8 +278,8 @@ fn mute_routes_run_in_the_client() {
         assert_eq!(runs(&routed), Runs::Client, "{line}");
         assert!(routed.runs_mid_turn(), "{line}");
     }
-    assert_eq!(route("/muted"), Route::Send("/muted".into()));
-    assert_eq!(route("/unmuted"), Route::Send("/unmuted".into()));
+    assert!(matches!(route("/muted"), Route::Mistyped(typo) if typo.draft() == "/mute"));
+    assert!(matches!(route("/unmuted"), Route::Mistyped(typo) if typo.draft() == "/unmute"));
 }
 
 #[test]
@@ -299,9 +299,12 @@ fn help_routes_bare_or_a_known_topic_and_sends_the_rest() {
         route("/help config chat"),
         Route::Help(Some(Topic::Config(Some("chat".into()))))
     );
-    for line in ["/help x", "/help me fix the build", "/helpfoo"] {
+    for line in ["/help me fix the build", "/helpfoo"] {
         assert_eq!(route(line), Route::Send(line.into()));
     }
+    assert!(
+        matches!(route("/help x"), Route::Mistyped(typo) if typo.notice().starts_with("No help topic x. Topics: help, "))
+    );
 }
 
 #[test]

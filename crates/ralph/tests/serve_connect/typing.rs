@@ -3,8 +3,12 @@ use super::hold::sigint;
 use super::*;
 use ralph_core::schedule::Task;
 use ralph_server::schedule_store::ScheduleStore;
+use std::io::ErrorKind;
 use std::net::Shutdown;
 use std::os::unix::net::UnixListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Weak;
+use std::thread::JoinHandle;
 
 #[path = "verify.rs"]
 mod verify;
@@ -12,44 +16,127 @@ mod verify;
 const ALLOW: &str = "Allow? [y]es once";
 const CELL: &str = "!!touch ../began; until [ -e ../go ]; do sleep 0.05; done";
 const WAITING: &str = "A question is waiting. It shows when you leave this line.";
+const PIPE_POLL: Duration = Duration::from_millis(50);
 
-#[derive(Clone, Default)]
+struct Link {
+    client: Option<UnixStream>,
+    upstream: UnixStream,
+    stop: Arc<AtomicBool>,
+    pumps: Vec<JoinHandle<()>>,
+}
+
+impl Link {
+    fn close(&mut self) {
+        let Some(client) = self.client.take() else {
+            return;
+        };
+        self.stop.store(true, Ordering::Release);
+        let _ = client.shutdown(Shutdown::Both);
+        drop(client);
+        let _ = self.upstream.shutdown(Shutdown::Both);
+        for pump in self.pumps.drain(..) {
+            let _ = pump.join();
+        }
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Links {
-    open: Arc<Mutex<Vec<UnixStream>>>,
+    open: Arc<Mutex<Vec<Link>>>,
     sent: Output,
 }
 
 impl Links {
     pub(super) fn cut(&self) {
-        for link in self.open.lock().expect("links").drain(..) {
-            let _ = link.shutdown(Shutdown::Both);
+        let links: Vec<_> = self.open.lock().expect("links").drain(..).collect();
+        assert!(!links.is_empty(), "relay had no open link to cut");
+        for mut link in links {
+            link.close();
         }
     }
 }
 
-pub(super) fn link(from: &UnixStream, to: &UnixStream, seen: Output) {
-    let (mut from, mut to) = (from.try_clone().expect("from"), to.try_clone().expect("to"));
+fn pipe(
+    mut from: UnixStream,
+    mut to: UnixStream,
+    seen: Output,
+    stop: Arc<AtomicBool>,
+) -> JoinHandle<()> {
+    from.set_read_timeout(Some(PIPE_POLL)).expect("timeout");
     std::thread::spawn(move || {
         let mut chunk = [0u8; 4096];
-        while let Ok(n) = from.read(&mut chunk) {
-            if n == 0 || to.write_all(&chunk[..n]).is_err() {
-                break;
+        while !stop.load(Ordering::Acquire) {
+            match from.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if to.write_all(&chunk[..n]).is_err() {
+                        break;
+                    }
+                    seen.lock().expect("seen").extend_from_slice(&chunk[..n]);
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => break,
             }
-            seen.lock().expect("seen").extend_from_slice(&chunk[..n]);
         }
-        let _ = to.shutdown(Shutdown::Both);
-    });
+        if !stop.load(Ordering::Acquire) {
+            let _ = to.shutdown(Shutdown::Both);
+        }
+    })
+}
+
+pub(super) fn link(from: &UnixStream, to: &UnixStream, seen: Output) {
+    let _ = pipe(
+        from.try_clone().expect("from"),
+        to.try_clone().expect("to"),
+        seen,
+        Arc::new(AtomicBool::new(false)),
+    );
 }
 
 pub(super) fn relay(listener: UnixListener, serve: PathBuf) -> Links {
     let links = Links::default();
-    let open = links.clone();
+    let open: Weak<Mutex<Vec<Link>>> = Arc::downgrade(&links.open);
+    let sent = links.sent.clone();
     std::thread::spawn(move || {
         for client in listener.incoming().map_while(Result::ok) {
-            let serve = UnixStream::connect(&serve).expect("serve");
-            link(&client, &serve, open.sent.clone());
-            link(&serve, &client, Output::default());
-            open.open.lock().expect("links").push(client);
+            let Some(open) = open.upgrade() else {
+                break;
+            };
+            let upstream = UnixStream::connect(&serve).expect("serve");
+            let stop = Arc::new(AtomicBool::new(false));
+            let mut guard = open.lock().expect("links");
+            let pumps = vec![
+                pipe(
+                    client.try_clone().expect("client"),
+                    upstream.try_clone().expect("upstream"),
+                    sent.clone(),
+                    Arc::clone(&stop),
+                ),
+                pipe(
+                    upstream.try_clone().expect("upstream"),
+                    client.try_clone().expect("client"),
+                    Output::default(),
+                    Arc::clone(&stop),
+                ),
+            ];
+            guard.push(Link {
+                client: Some(client),
+                upstream,
+                stop,
+                pumps,
+            });
+            drop(guard);
+            drop(open);
         }
     });
     links
@@ -708,4 +795,76 @@ fn ctrl_c_after_a_reconnect_cancels_the_turn_the_client_sent() {
     fixture.release();
     fixture.wait_for("the prompt", |_| pty.prompts().then_some(()));
     assert!(!fixture.screen(&pty.output).contains(stopped));
+}
+
+fn links_pair() -> (tempfile::TempDir, UnixListener, PathBuf, Links) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let serve_path = dir.path().join("serve.sock");
+    let relay_path = dir.path().join("relay.sock");
+    let serve = UnixListener::bind(&serve_path).expect("serve listener");
+    let listener = UnixListener::bind(&relay_path).expect("relay listener");
+    let links = relay(listener, serve_path);
+    (dir, serve, relay_path, links)
+}
+
+fn connect_links(serve: &UnixListener, relay_path: &Path) -> (UnixStream, UnixStream) {
+    let mut client = UnixStream::connect(relay_path).expect("connect relay");
+    let (mut upstream, _) = serve.accept().expect("accept upstream");
+    client
+        .set_read_timeout(Some(DEADLINE))
+        .expect("client timeout");
+    upstream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .expect("upstream timeout");
+    upstream.write_all(b"ok").expect("write probe");
+    let mut probe = [0u8; 2];
+    client.read_exact(&mut probe).expect("read probe");
+    assert_eq!(&probe, b"ok");
+    client
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .expect("client timeout");
+    (client, upstream)
+}
+
+#[test]
+fn links_cut_fails_fast_when_no_link_is_open() {
+    let (_dir, serve, relay_path, links) = links_pair();
+    let empty_cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| links.cut()));
+    assert!(empty_cut.is_err(), "cut must panic when no link is open");
+    let (mut client, mut upstream) = connect_links(&serve, &relay_path);
+    links.cut();
+    let mut buf = [0u8; 8];
+    let client_eof = client.read(&mut buf);
+    assert!(
+        matches!(client_eof, Ok(0)),
+        "cut client must see EOF, got: {client_eof:?}"
+    );
+    let upstream_eof = upstream.read(&mut buf);
+    assert!(
+        matches!(upstream_eof, Ok(0)),
+        "cut upstream must see EOF, got: {upstream_eof:?}"
+    );
+    let second_cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| links.cut()));
+    assert!(
+        second_cut.is_err(),
+        "second cut with no open link must panic"
+    );
+}
+
+#[test]
+fn dropping_links_closes_all_relay_handles() {
+    let (_dir, serve, relay_path, links) = links_pair();
+    let (mut client, mut upstream) = connect_links(&serve, &relay_path);
+    drop(links);
+    let mut buf = [0u8; 8];
+    let client_eof = client.read(&mut buf);
+    assert!(
+        matches!(client_eof, Ok(0)),
+        "dropping links must close client with EOF, got: {client_eof:?}"
+    );
+    let upstream_eof = upstream.read(&mut buf);
+    assert!(
+        matches!(upstream_eof, Ok(0)),
+        "dropping links must close upstream with EOF, got: {upstream_eof:?}"
+    );
 }

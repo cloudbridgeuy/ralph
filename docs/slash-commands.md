@@ -100,6 +100,7 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 ### `/help`
 
 - `/help`: print this help; starts no turn
+- `//<command>`: send the line to the model with one / removed, when the name is a ralph command or close to one; other lines that start with // go as typed; without the second / ralph refuses a mistyped command or help topic: it starts no turn, names the nearest match and puts the corrected line in the prompt, or your own line when several match; a configured skill name and a name close to no command go to the model
 
 ### `/web`
 

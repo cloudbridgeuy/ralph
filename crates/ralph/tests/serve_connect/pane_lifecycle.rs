@@ -1,60 +1,148 @@
 use super::*;
 use std::cell::RefCell;
+use std::io::ErrorKind;
 use std::net::Shutdown;
 use std::os::unix::net::UnixListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Weak;
+use std::thread::JoinHandle;
 
 const CTRL_D: &str = "\x04";
 const SHORT_LIVENESS: Duration = Duration::from_millis(600);
+const PIPE_POLL: Duration = Duration::from_millis(50);
 
-#[derive(Clone, Default)]
+struct Link {
+    client: Option<UnixStream>,
+    upstream: UnixStream,
+    stop: Arc<AtomicBool>,
+    pumps: Vec<JoinHandle<()>>,
+}
+
+impl Link {
+    fn stop_client(&mut self) {
+        let Some(client) = self.client.take() else {
+            return;
+        };
+        self.stop.store(true, Ordering::Release);
+        let _ = client.shutdown(Shutdown::Both);
+        drop(client);
+        for pump in self.pumps.drain(..) {
+            let _ = pump.join();
+        }
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.stop_client();
+        let _ = self.upstream.shutdown(Shutdown::Both);
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Relay {
-    clients: Arc<Mutex<Vec<UnixStream>>>,
-    kept: Arc<Mutex<Vec<UnixStream>>>,
+    links: Arc<Mutex<Vec<Link>>>,
 }
 
 impl Relay {
     fn open(listener: UnixListener, serve: PathBuf) -> Self {
         let relay = Self::default();
-        let open = relay.clone();
+        let open: Weak<Mutex<Vec<Link>>> = Arc::downgrade(&relay.links);
         std::thread::spawn(move || {
             for client in listener.incoming().map_while(Result::ok) {
+                let Some(links) = open.upgrade() else {
+                    break;
+                };
                 let upstream = UnixStream::connect(&serve).expect("serve");
-                pipe(&client, &upstream, false);
-                pipe(&upstream, &client, true);
-                open.kept.lock().expect("kept").push(upstream);
-                open.clients.lock().expect("clients").push(client);
+                let stop = Arc::new(AtomicBool::new(false));
+                let mut guard = links.lock().expect("links");
+                let pumps = vec![
+                    pipe(
+                        client.try_clone().expect("client"),
+                        upstream.try_clone().expect("upstream"),
+                        Arc::clone(&stop),
+                        false,
+                    ),
+                    pipe(
+                        upstream.try_clone().expect("upstream"),
+                        client.try_clone().expect("client"),
+                        Arc::clone(&stop),
+                        true,
+                    ),
+                ];
+                guard.push(Link {
+                    client: Some(client),
+                    upstream,
+                    stop,
+                    pumps,
+                });
             }
         });
         relay
     }
 
     fn freeze(&self) {
-        for client in self.clients.lock().expect("clients").drain(..) {
+        let frozen: Vec<_> = {
+            let mut links = self.links.lock().expect("links");
+            links
+                .iter_mut()
+                .filter_map(|link| {
+                    let client = link.client.take()?;
+                    Some((
+                        client,
+                        Arc::clone(&link.stop),
+                        std::mem::take(&mut link.pumps),
+                    ))
+                })
+                .collect()
+        };
+        assert!(!frozen.is_empty(), "relay had no open client to freeze");
+        for (client, stop, pumps) in frozen {
+            stop.store(true, Ordering::Release);
             let _ = client.shutdown(Shutdown::Both);
+            drop(client);
+            for pump in pumps {
+                let _ = pump.join();
+            }
         }
     }
 
     pub(super) fn cut(&self) {
-        self.freeze();
-        for upstream in self.kept.lock().expect("kept").drain(..) {
-            let _ = upstream.shutdown(Shutdown::Both);
+        let links: Vec<_> = self.links.lock().expect("links").drain(..).collect();
+        assert!(!links.is_empty(), "relay had no open link to cut");
+        for mut link in links {
+            link.stop_client();
+            let _ = link.upstream.shutdown(Shutdown::Both);
         }
     }
 }
 
-fn pipe(from: &UnixStream, to: &UnixStream, closes: bool) {
-    let (mut from, mut to) = (from.try_clone().expect("from"), to.try_clone().expect("to"));
+fn pipe(
+    mut from: UnixStream,
+    mut to: UnixStream,
+    stop: Arc<AtomicBool>,
+    closes: bool,
+) -> JoinHandle<()> {
+    from.set_read_timeout(Some(PIPE_POLL)).expect("timeout");
     std::thread::spawn(move || {
         let mut chunk = [0u8; 4096];
-        while let Ok(n) = from.read(&mut chunk) {
-            if n == 0 || to.write_all(&chunk[..n]).is_err() {
-                break;
+        while !stop.load(Ordering::Acquire) {
+            match from.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) if to.write_all(&chunk[..n]).is_err() => break,
+                Ok(_) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => break,
             }
         }
-        if closes {
+        if closes && !stop.load(Ordering::Acquire) {
             let _ = to.shutdown(Shutdown::Both);
         }
-    });
+    })
 }
 
 impl Fixture {
@@ -375,4 +463,95 @@ fn a_report_missed_by_a_cut_prompt_pane_rings_once_after_reconnect() {
     fixture.pane_sends(&prompt, "after-ring-zq");
     fixture.shows(&output, "you: after-ring-zq");
     assert_eq!(fixture.sounds(), 1);
+}
+
+fn relay_pair() -> (tempfile::TempDir, UnixListener, PathBuf, Relay) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let serve_path = dir.path().join("serve.sock");
+    let relay_path = dir.path().join("relay.sock");
+    let serve = UnixListener::bind(&serve_path).expect("serve listener");
+    let listener = UnixListener::bind(&relay_path).expect("relay listener");
+    let relay = Relay::open(listener, serve_path);
+    (dir, serve, relay_path, relay)
+}
+
+fn connect_through(serve: &UnixListener, relay_path: &Path) -> (UnixStream, UnixStream) {
+    let mut client = UnixStream::connect(relay_path).expect("connect relay");
+    let (mut upstream, _) = serve.accept().expect("accept upstream");
+    client
+        .set_read_timeout(Some(DEADLINE))
+        .expect("client timeout");
+    upstream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .expect("upstream timeout");
+    upstream.write_all(b"ok").expect("write probe");
+    let mut probe = [0u8; 2];
+    client.read_exact(&mut probe).expect("read probe");
+    assert_eq!(&probe, b"ok");
+    client
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .expect("client timeout");
+    (client, upstream)
+}
+
+#[test]
+fn relay_freeze_closes_all_client_handles_while_keeping_upstream_open() {
+    let (_dir, serve, relay_path, relay) = relay_pair();
+    let (mut client, mut upstream) = connect_through(&serve, &relay_path);
+    relay.freeze();
+    let mut buf = [0u8; 8];
+    let client_eof = client.read(&mut buf);
+    assert!(
+        matches!(client_eof, Ok(0)),
+        "frozen client must see EOF, got: {client_eof:?}"
+    );
+    let err = upstream
+        .read(&mut buf)
+        .expect_err("upstream must stay open while relay lives");
+    assert!(
+        matches!(
+            err.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ),
+        "unexpected upstream error: {err}"
+    );
+    drop(relay);
+    let after_drop = upstream.read(&mut buf);
+    assert!(
+        matches!(after_drop, Ok(0)),
+        "dropping a frozen relay must release upstream with EOF, got: {after_drop:?}"
+    );
+}
+
+#[test]
+fn relay_cut_and_freeze_fail_fast_when_no_link_is_open() {
+    let (_dir, serve, relay_path, relay) = relay_pair();
+    let empty_freeze = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| relay.freeze()));
+    assert!(
+        empty_freeze.is_err(),
+        "freeze must panic when no client link is open"
+    );
+    let empty_cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| relay.cut()));
+    assert!(
+        empty_cut.is_err(),
+        "cut must panic when no client link is open"
+    );
+    let (mut client, mut upstream) = connect_through(&serve, &relay_path);
+    relay.cut();
+    let mut buf = [0u8; 8];
+    let client_eof = client.read(&mut buf);
+    assert!(
+        matches!(client_eof, Ok(0)),
+        "cut client must see EOF, got: {client_eof:?}"
+    );
+    let upstream_eof = upstream.read(&mut buf);
+    assert!(
+        matches!(upstream_eof, Ok(0)),
+        "cut upstream must see EOF, got: {upstream_eof:?}"
+    );
+    let second_cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| relay.cut()));
+    assert!(
+        second_cut.is_err(),
+        "second cut with no open link must panic"
+    );
 }

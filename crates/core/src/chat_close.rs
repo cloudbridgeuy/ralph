@@ -27,6 +27,7 @@ pub enum LoopExit {
     SwitchRefused,
     LeaveSaveFailed,
     ThreadOpRefused,
+    LineRefused,
     ThreadClose,
     TurnExit,
     History,
@@ -46,6 +47,7 @@ pub fn exit_kind(exit: LoopExit) -> ExitKind {
         | LoopExit::SwitchRefused
         | LoopExit::LeaveSaveFailed
         | LoopExit::ThreadOpRefused
+        | LoopExit::LineRefused
         | LoopExit::TurnExit
         | LoopExit::History => ExitKind::Quit,
     }

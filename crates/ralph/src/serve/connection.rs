@@ -66,9 +66,16 @@ struct Link<'a> {
     peer: PeerUid,
 }
 
+fn ignore_closed_socket(result: std::io::Result<()>) -> std::io::Result<()> {
+    result.or_else(|error| match error.kind() {
+        std::io::ErrorKind::InvalidInput => Ok(()),
+        _ => Err(error),
+    })
+}
+
 pub(super) fn handle(Admitted { stream, peer }: Admitted, host: &Host) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(READ_TIMEOUT))?;
-    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+    ignore_closed_socket(stream.set_read_timeout(Some(READ_TIMEOUT)))?;
+    ignore_closed_socket(stream.set_write_timeout(Some(WRITE_TIMEOUT)))?;
     let reader = BufReader::new(stream.try_clone()?);
     let writer = client_writer(stream);
     let mut client = None;
@@ -382,7 +389,7 @@ fn converse(
         }
         let was = std::mem::replace(&mut greeted, true);
         if let Some(timeout) = timeout_change(was, greeted) {
-            reader.get_ref().set_read_timeout(timeout)?;
+            ignore_closed_socket(reader.get_ref().set_read_timeout(timeout))?;
         }
     }
     Ok(())

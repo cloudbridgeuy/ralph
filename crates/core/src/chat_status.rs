@@ -16,6 +16,7 @@ use crate::chat_switch::SwitchRequest;
 use crate::chat_thread::AutoMode;
 use crate::chat_thread_auto::{close_footer, PendingClose};
 use crate::chat_thread_cmd::{parse_thread_args, ThreadLine, ThreadOp};
+use crate::chat_typo::{escaped, Typo};
 use crate::chat_view::{ViewRequest, ViewUsage};
 use crate::diff_command::{parse_diff_args, DiffArgs};
 use crate::inbox::{Pick, Position, Selection};
@@ -284,6 +285,7 @@ pub enum Listing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     Send(String),
+    Mistyped(Typo),
     Shell(String),
     ReadInbox(Selection),
     ListInbox(Listing),
@@ -399,6 +401,13 @@ fn rules_route(args: &str) -> Route {
 }
 
 impl Route {
+    pub fn allowing(self, skills: &[String]) -> Self {
+        match self {
+            Route::Mistyped(typo) if typo.names_skill(skills) => Route::Send(typo.into_line()),
+            route => route,
+        }
+    }
+
     pub fn runs_mid_turn(&self) -> bool {
         match self {
             Route::Workers(_)
@@ -406,6 +415,7 @@ impl Route {
             | Route::PeekInbox(_)
             | Route::ListInbox(_)
             | Route::Help(_)
+            | Route::Mistyped(_)
             | Route::Config
             | Route::Info
             | Route::Mute(_)
@@ -528,7 +538,11 @@ pub fn route_input(
         (message, _) if matches!(bang(message), Bang::Local(_)) => {
             Route::Shell(message.to_string())
         }
-        (message, _) => Route::Send(message.to_string()),
+        (message, _) => match escaped(message) {
+            Some(rest) => Route::Send(rest.to_string()),
+            None => Typo::command(message)
+                .map_or_else(|| Route::Send(message.to_string()), Route::Mistyped),
+        },
     }
 }
 
@@ -536,7 +550,7 @@ fn help_route(args: &str, line: &str) -> Route {
     match args.trim() {
         "" => Route::Help(None),
         words => Topic::parse(words).map_or_else(
-            || Route::Send(line.to_string()),
+            || Typo::topic(line).map_or_else(|| Route::Send(line.to_string()), Route::Mistyped),
             |topic| Route::Help(Some(topic)),
         ),
     }

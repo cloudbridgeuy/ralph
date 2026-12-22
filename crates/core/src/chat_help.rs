@@ -99,7 +99,13 @@ impl Command {
 
     fn usage(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Command::Help => &[("/help", "print this help; starts no turn")],
+            Command::Help => &[
+                ("/help", "print this help; starts no turn"),
+                (
+                    "//<command>",
+                    "send the line to the model with one / removed, when the name is a ralph command or close to one; other lines that start with // go as typed; without the second / ralph refuses a mistyped command or help topic: it starts no turn, names the nearest match and puts the corrected line in the prompt, or your own line when several match; a configured skill name and a name close to no command go to the model",
+                ),
+            ],
             Command::Web => &[("/web", WEB_HELP)],
             Command::Inbox => &[
                 (
