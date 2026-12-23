@@ -1,16 +1,10 @@
 use crate::chat::inbox::Display;
 use crate::chat::rex;
-use crate::mermaid_guard;
-use crate::render::image::{draw_png, ImageBounds};
-use crate::render::{render_markdown_with, RenderContext};
-use crate::ui_theme::UiColors;
+use crate::render::render_markdown;
 use ralph_core::chat_view::{
     rebase_images, view_refusal, view_split_argv, view_split_notice, FileKind, RexPlacement,
     ViewHost, ViewMode, ViewRequest, ViewSite, ViewUsage, MAX_VIEW_BYTES,
 };
-use ralph_core::chunk::{ChunkType, ParsedChunk};
-use ralph_core::kitty::ASSUMED_CELL_PX;
-use ralph_core::mermaid_fit::Room;
 use ralph_core::program_status::RexBlock;
 use ralph_core::sanitize::strip_controls;
 use ralph_server::disk_files::resolve;
@@ -75,34 +69,8 @@ pub(super) fn open(host: &ViewHost, file: &Path) -> Result<&'static str, String>
 }
 
 pub(crate) fn render(display: &Display, text: &str) -> String {
-    render_markdown_with(&display.ctx, text, display.theme, |chunk| {
-        picture(&display.ctx, chunk, &display.ui)
-    })
-}
-
-fn picture(ctx: &RenderContext<'_>, chunk: &ParsedChunk, ui: &UiColors) -> Option<String> {
-    let ChunkType::Code {
-        language: Some(language),
-    } = &chunk.chunk_type
-    else {
-        return None;
-    };
-    let images = ctx
-        .images
-        .filter(|_| ctx.terminal && language == "mermaid")?;
-    let bounds = ImageBounds::current();
-    let room = Room {
-        cell_px: bounds.metrics.map_or(ASSUMED_CELL_PX, |m| {
-            (
-                (u32::from(m.x.get()) / u32::from(m.columns.get())).max(1),
-                (u32::from(m.y.get()) / u32::from(m.rows.get())).max(1),
-            )
-        }),
-        cols: bounds.cols,
-        rows: bounds.rows,
-    };
-    let png = mermaid_guard::picture(&chunk.content, ctx.highlighter.theme(), ui, room)?;
-    draw_png(&png, images, bounds)
+    let ctx = display.ctx.with_ui(display.ui);
+    render_markdown(&ctx, text, display.theme)
 }
 
 fn kind(path: &Path) -> FileKind {
@@ -137,7 +105,8 @@ mod tests {
     use super::*;
     use crate::highlight::{Highlighter, ThemeConfig};
     use crate::markdown::MarkdownTheme;
-    use crate::render::render_markdown;
+    use crate::render::{render_markdown, RenderContext};
+    use crate::ui_theme::UiColors;
 
     #[test]
     fn code_fences_highlight_like_chat_replies() {

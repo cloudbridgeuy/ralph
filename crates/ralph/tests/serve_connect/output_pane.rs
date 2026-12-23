@@ -261,3 +261,127 @@ fn a_steer_to_an_idle_thread_stops_the_spinner_and_the_way_back_starts_it_again(
     let (held, _) = screen.split_once("you: after-spin-zq").expect("next turn");
     assert_eq!(held.matches(REPLY).count(), 1, "{screen}");
 }
+
+fn answer_kitty_probe(pty: &Pty) {
+    let (output, mut keys) = (pty.output.clone(), pty.keys());
+    std::thread::spawn(move || {
+        let end = Instant::now() + DEADLINE;
+        while Instant::now() < end {
+            let bytes = output.lock().expect("output").clone();
+            if bytes.windows(3).any(|w| w == b"\x1b[c") {
+                let _ = keys.write_all(b"\x1b_Gi=31;OK\x1b\\\x1b[?62c");
+                return;
+            }
+            sleep(POLL);
+        }
+    });
+}
+
+fn resize_pty_cols(pty: &Pty, ws_col: u16) {
+    let size = libc::winsize {
+        ws_row: 24,
+        ws_col,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let rc = unsafe { libc::ioctl(pty.master.as_raw_fd(), libc::TIOCSWINSZ, &size) };
+    assert_eq!(rc, 0, "TIOCSWINSZ failed");
+}
+
+#[test]
+fn a_split_pane_worker_report_diagram_renders_once_for_the_output_pane() {
+    // 1. Output pane supports Kitty graphics: worker report renders once as a picture,
+    //    not duplicated at the prompt pane's size/fallback.
+    let fixture = Fixture::start_with("[mermaid]\npicture_timeout_ms = 10000\n");
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "rep-pic-zq"]);
+    resize_pty_cols(&prompt, 30);
+    let output = Pty::open();
+    answer_kitty_probe(&output);
+    let socket = fixture.socket.to_string_lossy().into_owned();
+    let mut output_cmd = command(
+        fixture.root(),
+        &[
+            "chat",
+            "--connect",
+            &socket,
+            "--output",
+            "--follow",
+            "rep-pic-zq",
+        ],
+    );
+    output_cmd.env("TERM", "xterm-256color");
+    output.attach(&mut output_cmd);
+    let _output_child = Reaped(output_cmd.spawn().expect("spawn kitty output pane"));
+    fixture.shows(&output, "following rep-pic-zq ――");
+
+    fixture.report(
+        &fixture.store(),
+        "w1",
+        "REPORT-PIC-ZQ\n\n```mermaid\nflowchart LR\n  A[Alpha] --> B[Beta]\n```\n\nAFTER-PIC-ZQ",
+    );
+    fixture.shows(&output, "(1 unread)");
+    let from = output.output.lock().expect("output").len();
+    fixture.press(&prompt, "/inbox\r");
+    fixture.shows(&output, REPLY);
+    sleep(SETTLE);
+    let out_raw =
+        String::from_utf8_lossy(&output.output.lock().expect("output")[from..]).into_owned();
+    let out_screen = fixture.screen_from(&output.output, from);
+    assert_eq!(
+        out_screen.matches("│ ● worker w1 · done │").count(),
+        1,
+        "output pane must show report once: {out_screen}"
+    );
+    assert!(
+        out_raw.contains("\x1b_Ga=T"),
+        "output pane must draw mermaid picture: {out_raw:?}"
+    );
+    assert!(
+        !out_screen.contains("── mermaid "),
+        "prompt-pane text fallback leaked into Kitty output pane: {out_screen}"
+    );
+    let prompt_screen = fixture.screen(&prompt.output);
+    assert!(!prompt_screen.contains("REPORT-PIC-ZQ"), "{prompt_screen}");
+    assert!(!prompt_screen.contains("worker w1"), "{prompt_screen}");
+
+    // 2. Output pane without Kitty graphics (160 cols) paired with a narrow 30-col prompt pane:
+    //    worker report falls back to a text diagram fitted to the output pane (160 cols),
+    //    not refused/re-rendered at the 30-col prompt pane width.
+    let fixture2 = Fixture::start();
+    let (_prompt2, prompt2) = fixture2.prompt_pane(&["--pair", "rep-txt-zq"]);
+    resize_pty_cols(&prompt2, 30);
+    let (_output2, output2) = fixture2.output_pane("rep-txt-zq");
+    fixture2.report(
+        &fixture2.store(),
+        "w2",
+        "REPORT-TXT-ZQ\n\n```mermaid\nflowchart LR\n  Alpha[First Step] --> Beta[Second Step]\n```\n\nAFTER-TXT-ZQ",
+    );
+    fixture2.shows(&output2, "(1 unread)");
+    let from2 = output2.output.lock().expect("output").len();
+    fixture2.press(&prompt2, "/inbox\r");
+    fixture2.shows(&output2, REPLY);
+    sleep(SETTLE);
+    let out2_screen = fixture2.screen_from(&output2.output, from2);
+    assert_eq!(
+        out2_screen.matches("│ ● worker w2 · done │").count(),
+        1,
+        "output pane must show text-fallback report once: {out2_screen}"
+    );
+    assert!(
+        out2_screen.contains("── mermaid "),
+        "expected framed mermaid text diagram: {out2_screen}"
+    );
+    assert!(
+        out2_screen.contains("First Step") && out2_screen.contains("Second Step"),
+        "expected diagram labels: {out2_screen}"
+    );
+    assert!(
+        !out2_screen.contains("flowchart LR"),
+        "text diagram should fit 160-col output pane rather than falling back to source: {out2_screen}"
+    );
+    let prompt2_screen = fixture2.screen(&prompt2.output);
+    assert!(
+        !prompt2_screen.contains("REPORT-TXT-ZQ"),
+        "{prompt2_screen}"
+    );
+}

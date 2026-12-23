@@ -43,7 +43,7 @@ On a terminal, code fences, diff fences, `Edit` and `NotebookEdit` result diffs,
 
 - Look: a rule that carries the language (`── rust ───`) or the file path, one blank row above and below the body, and a 2 column left margin. Tabs print as 4 spaces. A fence or diff frame has at least one blank row above it when text or another frame comes first in the same reply, and none when it opens the reply; a turn rule starts a new reply. `Spacing` adds the row for printed replies, reprints and `/view`. Tool call frames get no added row.
 - Shading: the fill is the syntax theme background moved 8% toward the theme foreground, and the rule colour is 40%. The fill is painted behind every character (highlighting sets the foreground only) and `ESC[K` fills the rest of the row. With `[theme] no_background` or a theme without both colours, there is no fill: a dim rule or the file ink, the margin, and a closing rule.
-- Width: the rule spans the terminal width. `render_markdown_with` measures it again at each call, so `/view`, `/rerender` and the resize redraw use the current width. Shell layout and mermaid diagrams get the width minus the margin.
+- Width: the rule spans the terminal width. `render_markdown` measures it again at each call, so `/view`, `/rerender` and the resize redraw use the current width. Shell layout and mermaid diagrams get the width minus the margin.
 - Limits: a long line soft wraps and its next row has no margin; mouse selection includes the margin and the expanded tabs. The rule ignores `wrap_width`, and the resize redraw compares against the capped width, so with a cap a frame can wrap without a redraw.
 - Pure layout is `ralph_core::code_frame`; the shell is `crates/ralph/src/render/code_frame.rs`.
 
