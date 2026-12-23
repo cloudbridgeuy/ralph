@@ -7,6 +7,7 @@ use crate::frame::strip_ansi;
 use crate::signal;
 use ralph_core::chat_pair::{asks_again, QuestionKind};
 use ralph_core::chat_pane::Event;
+use ralph_core::chat_surf::Trail;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::program_resume::Departure;
 use ralph_server::chat::serve_proto::{ClientMsg, HistoryOp, ServerMsg};
@@ -76,18 +77,22 @@ impl RemoteSession {
         saved
     }
 
-    fn pane_ready(&self, shown: &mut Option<ThreadRef>) {
+    fn pane_ready(&self, shown: &mut Trail) {
         let Some(panel) = self.panel() else {
             return;
         };
         self.pane_save(self.typing.drain_sent());
-        let attached = self.attached.borrow().clone();
-        if *shown != attached {
-            *shown = attached.clone();
-            let _ = panel.to.send(Inbound::Thread(attached.clone()));
-            let _ = panel
-                .to
-                .send(Inbound::History(history_lines(self, attached.clone())));
+        let trail = self.trail();
+        let attached = trail.thread();
+        if *shown != trail {
+            let thread_changed = shown.thread() != attached;
+            *shown = trail.clone();
+            let _ = panel.to.send(Inbound::Thread(trail));
+            if thread_changed {
+                let _ = panel
+                    .to
+                    .send(Inbound::History(history_lines(self, attached.clone())));
+            }
         }
         lock(&self.stream).live.watch(attached, Instant::now());
         self.queued_to_draft();
@@ -110,7 +115,7 @@ impl RemoteSession {
         let Some(panel) = self.panel() else {
             return Ok(Departure::Restart);
         };
-        let mut shown = self.attached.borrow().clone();
+        let mut shown = self.trail();
         loop {
             self.pane_ready(&mut shown);
             let line = loop {
