@@ -67,11 +67,14 @@ support, a click opens the file.
 
 ## Diagrams
 
-In replies, a mermaid block draws as a text diagram. In `/view`, where the terminal shows
-images, it draws as a picture, and falls back to text when the picture fails.
+In replies, worker reports, `/rerender`, and `/view`, where the terminal shows images, a
+mermaid block draws as a picture first, and falls back to a text diagram when the
+terminal has no image support, the picture fails, or the diagram would shrink below
+`min_text_ratio`.
 
 When the text diagram does not fit the pane, ralph saves a full-size picture under the
-store and prints a dim note with a link, then the source:
+store (or client cache over `--connect`) and prints a dim note with a link, then the
+source:
 `mermaid: too big for this pane (needs 114 columns, has 46); full size:`
 
 Colors and limits are on [Configuration: `[mermaid]`](../configuration.md#mermaid---diagram-rendering).

@@ -10,11 +10,13 @@ use ralph_core::chat::resolve_wrap_width;
 use ralph_core::chat_view::{
     quits, resolve_view_pager, resolve_view_target, show_plan, PagerCommand, Show, ViewPager,
 };
+use ralph_core::mermaid_file::DIAGRAMS_DIR;
 use ralph_core::program_status::Stdout;
 use ralph_server::config::{set_store_layer, AppConfig};
 use ralph_server::disk_files::resolve;
 use ralph_server::warn::{warn, warn_if_err};
 use std::io::{self, ErrorKind, IsTerminal, Write};
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -49,20 +51,36 @@ fn open(args: &ViewCommandArgs) -> Result<(String, ViewPager), String> {
     let surface = TerminalSurface::stdout();
     enable_images(detect(surface.has_color()));
     let viewed = view::load(&resolve(&args.file))?;
-    Ok((render(&viewed.text, &theme_config, surface), pager))
+    let diagrams = args.store.as_deref().map(|store| store.join(DIAGRAMS_DIR));
+    Ok((
+        render(&viewed.text, &theme_config, surface, diagrams.as_deref()),
+        pager,
+    ))
 }
 
-fn render(text: &str, theme_config: &ThemeConfig, surface: TerminalSurface) -> String {
+fn render(
+    text: &str,
+    theme_config: &ThemeConfig,
+    surface: TerminalSurface,
+    diagrams: Option<&Path>,
+) -> String {
     let color = surface.has_color();
     let (highlighter, markdown) = reply_style(theme_config);
+    let ui = *theme_config.ui();
+    let ctx = RenderContext::new(&highlighter, color)
+        .with_links(surface.links())
+        .with_diff(*theme_config.diff())
+        .with_tools(*theme_config.tools())
+        .with_ui(ui);
+    let ctx = match diagrams {
+        Some(dir) => ctx.with_diagrams(dir, ui),
+        None => ctx,
+    };
     let display = Display {
-        ctx: RenderContext::new(&highlighter, color)
-            .with_links(surface.links())
-            .with_diff(*theme_config.diff())
-            .with_tools(*theme_config.tools()),
+        ctx,
         theme: &markdown,
         color,
-        ui: *theme_config.ui(),
+        ui,
     };
     view::render(&display, text)
 }
@@ -173,8 +191,28 @@ mod tests {
             .with_markdown_style(palette, false, PillStyle::default());
         let surface = TerminalSurface::resolve(Stdout::Tty, AnsiColor::Enabled, None);
         let text = "[label](https://example.com)\n\n```rust\nfn main() {}\n```";
-        let output = render(text, &config, surface);
+        let output = render(text, &config, surface, None);
         assert!(output.contains("38;2;18;52;86m"), "{output:?}");
         assert!(output.contains("38;2;204;153;204mfn"), "{output:?}");
+    }
+
+    #[test]
+    fn view_cmd_with_store_sets_diagrams_dir_and_prints_miss_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let diagrams = dir.path().join(ralph_core::mermaid_file::DIAGRAMS_DIR);
+        let config = ThemeConfig::default();
+        let surface = TerminalSurface::resolve(Stdout::Tty, AnsiColor::Enabled, None);
+        let md = "```mermaid\ngraph TD\n  A --> B\n```\n";
+        let with_store = render(md, &config, surface, Some(diagrams.as_path()));
+        assert!(
+            with_store.contains("mermaid: "),
+            "expected miss_note with --store: {with_store:?}"
+        );
+        assert!(with_store.contains("── mermaid "), "{with_store:?}");
+        let without_store = render(md, &config, surface, None);
+        assert!(
+            !without_store.contains("mermaid: "),
+            "without --store must omit miss_note: {without_store:?}"
+        );
     }
 }

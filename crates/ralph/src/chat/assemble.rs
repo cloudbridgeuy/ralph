@@ -732,7 +732,7 @@ mod fx_replays {
             if mode == "serve" {
                 crate::cli::ServeArgs {
                     log: Default::default(),
-                    store,
+                    store: Some(store),
                     print_socket: false,
                     tailscale: false,
                     listen: None,

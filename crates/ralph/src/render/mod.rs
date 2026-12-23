@@ -25,6 +25,8 @@ mod link;
 mod marker;
 pub mod mermaid;
 pub mod mermaid_picture;
+#[cfg(test)]
+mod mermaid_reply_tests;
 pub(crate) mod pill;
 pub(crate) mod pill_glyph;
 #[cfg(test)]
@@ -56,10 +58,7 @@ pub(crate) use surface::{AnsiColor, TerminalSurface};
 pub use wrap::{cap_wrap_width, wrap_width};
 
 // Re-export text rendering
-pub use text::{
-    render_code_block, render_diff_block, render_markdown, render_markdown_with,
-    render_text_block_with,
-};
+pub use text::{render_code_block, render_diff_block, render_markdown, render_text_block_with};
 
 // Re-export tool renderer components
 pub use tool_renderers::{

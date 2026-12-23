@@ -23,13 +23,13 @@ pub struct ServeArgs {
     #[arg(
         long,
         value_name = "DIR",
-        help = "Chat store directory to serve (required; unset RALPH_CHAT_STORE first)"
+        help = "Chat store directory to serve (default: ./.ralph; unset RALPH_CHAT_STORE first)"
     )]
-    pub store: PathBuf,
+    pub store: Option<PathBuf>,
 
     #[arg(
         long,
-        help = "Print the Unix socket path for --store and exit without starting or claiming the store"
+        help = "Print the Unix socket path for the store (default: ./.ralph) and exit without starting or claiming it"
     )]
     pub print_socket: bool,
 
@@ -67,7 +67,7 @@ mod log_tests {
     use super::*;
     use clap::Parser;
 
-    #[derive(Parser)]
+    #[derive(Parser, Debug)]
     struct Args {
         #[command(flatten)]
         serve: ServeArgs,
@@ -108,5 +108,18 @@ mod log_tests {
             LogDetail::Frames
         ));
         assert!(Args::try_parse_from(["test", "--store", ".", "--log", "invalid"]).is_err());
+    }
+
+    #[test]
+    fn serve_parses_without_store() {
+        for argv in [
+            &["test"][..],
+            &["test", "--print-socket"][..],
+            &["test", "--tailscale", "--print-url"][..],
+            &["test", "--rotate-token"][..],
+        ] {
+            let parsed = Args::try_parse_from(argv);
+            assert!(parsed.is_ok(), "{argv:?}: {parsed:?}");
+        }
     }
 }

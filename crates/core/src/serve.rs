@@ -1,13 +1,46 @@
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServeMode {
+    Start,
+    Utility,
+}
+
 pub fn serve_store_gate(env: Option<&str>) -> Result<(), String> {
     match env.filter(|value| !value.trim().is_empty()) {
         Some(value) => Err(format!(
-            "ralph serve takes its store only from --store; unset RALPH_CHAT_STORE (set to {value})"
+            "ralph serve takes its store from --store or ./.ralph, never RALPH_CHAT_STORE; unset RALPH_CHAT_STORE (set to {value})"
         )),
         None => Ok(()),
     }
 }
 
-pub fn serve_refusal(store: &std::path::Path, holder: Option<u32>) -> String {
+pub fn resolve_serve_store(
+    flag: Option<&Path>,
+    env: Option<&str>,
+    cwd: &Path,
+    home: Option<&Path>,
+    mode: ServeMode,
+) -> Result<PathBuf, String> {
+    if mode == ServeMode::Start || flag.is_none() {
+        serve_store_gate(env)?;
+    }
+    match flag {
+        Some(dir) => Ok(cwd.join(dir)),
+        None => {
+            let store = cwd.join(".ralph");
+            match home {
+                Some(home) if store == home.join(".ralph") => Err(format!(
+                    "ralph serve: the default store {} is ralph's runtime directory; pass --store <DIR>",
+                    store.display()
+                )),
+                _ => Ok(store),
+            }
+        }
+    }
+}
+
+pub fn serve_refusal(store: &Path, holder: Option<u32>) -> String {
     let by = holder
         .map(|pid| format!(" by pid {pid}"))
         .unwrap_or_default();
@@ -43,5 +76,104 @@ mod tests {
         assert!(message.contains("/s/x"), "{message}");
         assert!(message.contains("pid 42"), "{message}");
         assert!(!serve_refusal(std::path::Path::new("/s/x"), None).contains("pid"));
+    }
+
+    #[test]
+    fn omitted_store_defaults_to_dot_ralph() {
+        let cwd = std::path::Path::new("/work/repo");
+        let home = std::path::Path::new("/home/u");
+        for mode in [ServeMode::Start, ServeMode::Utility] {
+            for env in [None, Some(""), Some("  \t")] {
+                assert_eq!(
+                    resolve_serve_store(None, env, cwd, Some(home), mode),
+                    Ok(std::path::PathBuf::from("/work/repo/.ralph"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn omitted_store_in_home_is_refused_in_every_mode() {
+        let home = std::path::Path::new("/home/u");
+        for mode in [ServeMode::Start, ServeMode::Utility] {
+            let err = resolve_serve_store(None, None, home, Some(home), mode).unwrap_err();
+            assert!(err.contains("--store"), "{err}");
+            assert!(!err.contains("RALPH_CHAT_STORE"), "{err}");
+            assert_eq!(
+                resolve_serve_store(None, None, &home.join("project"), Some(home), mode),
+                Ok(home.join("project/.ralph"))
+            );
+        }
+    }
+
+    #[test]
+    fn env_var_refusal_rules_across_modes() {
+        let cwd = std::path::Path::new("/work/repo");
+        let home = std::path::Path::new("/home/u");
+        let explicit = std::path::Path::new("custom");
+        for flag in [None, Some(explicit)] {
+            let err =
+                resolve_serve_store(flag, Some("/tmp/other"), cwd, Some(home), ServeMode::Start)
+                    .unwrap_err();
+            assert!(err.contains("RALPH_CHAT_STORE"), "{err}");
+            assert!(err.contains("/tmp/other"), "{err}");
+        }
+        let util_err = resolve_serve_store(
+            None,
+            Some("/tmp/other"),
+            cwd,
+            Some(home),
+            ServeMode::Utility,
+        )
+        .unwrap_err();
+        assert!(util_err.contains("RALPH_CHAT_STORE"), "{util_err}");
+        assert_eq!(
+            resolve_serve_store(
+                Some(explicit),
+                Some("/tmp/other"),
+                cwd,
+                Some(home),
+                ServeMode::Utility
+            ),
+            Ok(std::path::PathBuf::from("/work/repo/custom"))
+        );
+    }
+
+    #[test]
+    fn explicit_store_resolves_against_cwd_in_every_mode() {
+        let cwd = std::path::Path::new("/work/repo");
+        let home = std::path::Path::new("/home/u");
+        for mode in [ServeMode::Start, ServeMode::Utility] {
+            assert_eq!(
+                resolve_serve_store(
+                    Some(std::path::Path::new("sub")),
+                    None,
+                    cwd,
+                    Some(home),
+                    mode
+                ),
+                Ok(std::path::PathBuf::from("/work/repo/sub"))
+            );
+            assert_eq!(
+                resolve_serve_store(
+                    Some(std::path::Path::new("/abs/store")),
+                    None,
+                    cwd,
+                    Some(home),
+                    mode
+                ),
+                Ok(std::path::PathBuf::from("/abs/store"))
+            );
+            assert_eq!(
+                resolve_serve_store(
+                    Some(std::path::Path::new(".ralph")),
+                    None,
+                    home,
+                    Some(home),
+                    mode
+                ),
+                Ok(std::path::PathBuf::from("/home/u/.ralph"))
+            );
+        }
     }
 }

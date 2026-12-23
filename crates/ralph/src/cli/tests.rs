@@ -68,8 +68,13 @@ fn test_cli_serve_is_visible_and_documented() {
     else {
         panic!("expected serve");
     };
-    assert_eq!(serve.store, std::path::PathBuf::from("/x"));
-    assert!(Cli::try_parse_from(["ralph", "serve"]).is_err());
+    assert_eq!(serve.store, Some(std::path::PathBuf::from("/x")));
+    let Some(Commands::Serve(default_serve)) =
+        Cli::try_parse_from(["ralph", "serve"]).unwrap().command
+    else {
+        panic!("expected serve");
+    };
+    assert_eq!(default_serve.store, None);
     let mut cmd = Cli::command();
     let serve_cmd = cmd.find_subcommand_mut("serve").unwrap();
     assert!(!serve_cmd.is_hide_set());
