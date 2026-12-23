@@ -91,6 +91,7 @@ pub enum ServeEvent<'a> {
     TurnRejected,
     TurnStarted(&'a SessionKey, PromptDetail<'a>),
     TurnEnded(&'a SessionKey, TurnEnd, Duration),
+    Store(&'a str),
     Listening(&'a str),
     Config(&'a str),
     AlsoListening(&'a str),
@@ -302,6 +303,7 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
             },
         ),
         ServeEvent::Config(s) => ("config", *s),
+        ServeEvent::Store(s) => ("store", *s),
         ServeEvent::Listening(s) => ("listening on", *s),
         ServeEvent::AlsoListening(s) => ("also on", *s),
         ServeEvent::UrlHint => ("run again", "with --print-url for the URL with its token"),
@@ -419,6 +421,23 @@ mod tests {
             severity(&ServeEvent::Refused(addr, AuthRefusal::Malformed)),
             Severity::Warning
         ));
+    }
+
+    #[test]
+    fn store_event_renders_at_info_severity() {
+        assert!(matches!(
+            severity(&ServeEvent::Store("/tmp/a/.ralph")),
+            Severity::Info
+        ));
+        let at = NaiveTime::from_hms_opt(12, 34, 56).unwrap();
+        let row = log_line(
+            at,
+            &Scope::Serve,
+            &ServeEvent::Store("/tmp/a/.ralph"),
+            Columns(80),
+        )
+        .plain();
+        assert_eq!(row, "12:34:56 ● serve store /tmp/a/.ralph");
     }
     #[test]
     fn serve_log_header_uses_protocol_and_pid() {

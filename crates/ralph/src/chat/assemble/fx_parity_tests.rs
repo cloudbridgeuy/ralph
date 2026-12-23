@@ -185,7 +185,7 @@ fn fx_custom_thread_model_reopens() {
         } else {
             crate::cli::ServeArgs {
                 log: Default::default(),
-                store,
+                store: Some(store),
                 print_socket: false,
                 tailscale: false,
                 listen: None,
@@ -405,7 +405,7 @@ fn serve_open_model_is_checked_against_chat_harness() {
         let store = std::env::current_dir().unwrap().join("store");
         crate::cli::ServeArgs {
             log: Default::default(),
-            store,
+            store: Some(store),
             print_socket: false,
             tailscale: false,
             listen: None,
@@ -579,7 +579,7 @@ fn serve_switch_create_model_checks_chat_harness() {
         let store = std::env::current_dir().unwrap().join("store");
         crate::cli::ServeArgs {
             log: Default::default(),
-            store,
+            store: Some(store),
             print_socket: false,
             tailscale: false,
             listen: None,

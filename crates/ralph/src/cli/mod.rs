@@ -147,8 +147,9 @@ from source) unless --force. Running chats and workers keep the old build until 
         about = "Keep one chat store open for `ralph chat --connect`, on a Unix socket or a tailnet URL.",
         long_about = "Keeps one chat store and its open threads running in a long-lived foreground \
 process so workers, watches, schedules and chats survive terminals closing, with several \
-`ralph chat --connect` clients attaching. Requires `--store <DIR>` (refuses when RALPH_CHAT_STORE \
-is set). Listens on `~/.ralph/run/serve-<key12>/serve.sock` (where `<key12>` is the first 12 hex \
+`ralph chat --connect` clients attaching. Serves `--store <DIR>` or `./.ralph` in the current \
+directory (refuses when RALPH_CHAT_STORE is set, or in the home directory without `--store`). \
+Listens on `~/.ralph/run/serve-<key12>/serve.sock` (where `<key12>` is the first 12 hex \
 of SHA-256 of the canonical store path; `--print-socket` prints the path and exits). `--tailscale` \
 or `--listen ADDR:PORT` also listens on a tailnet or loopback address behind a bearer token; \
 `--print-url` prints the `ralph://` URLs with the token. Runs in the foreground until Ctrl-C, SIGTERM or SIGHUP. Guide: https://cloudbridgeuy.github.io/ralph/guide/ralph-serve.html"

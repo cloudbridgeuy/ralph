@@ -237,13 +237,13 @@ ralph wire sessions [--dir PATH] [--json]
 Keep one chat store and its open threads alive in a long-lived foreground process for `ralph chat --connect`, on a private Unix socket and, with `--tailscale` or `--listen`, on a `ralph://` URL behind a bearer token. Runs in the foreground until Ctrl-C, SIGTERM or SIGHUP. Details: [ralph serve](guide/ralph-serve.md).
 
 ```bash
-ralph serve --store <DIR> [--log quiet|events|frames] [--print-socket]
-ralph serve --store <DIR> [--tailscale | --listen <ADDR:PORT>] [--print-url | --rotate-token]
+ralph serve [--store <DIR>] [--log quiet|events|frames] [--print-socket]
+ralph serve [--store <DIR>] [--tailscale | --listen <ADDR:PORT>] [--print-url | --rotate-token]
 ```
 
 | Flag | Description |
 |------|-------------|
-| `--store <DIR>` | Required. Chat store directory to serve (relative to cwd; created if missing). `RALPH_CHAT_STORE` must be unset or empty |
+| `--store <DIR>` | Chat store directory to serve (default: `./.ralph` in cwd; relative to cwd; created if missing). Refused in the home directory without `--store`, and refused when `RALPH_CHAT_STORE` is set (except `--print-socket`, `--print-url` and `--rotate-token` with an explicit `--store`) |
 | `--log <LEVEL>` | Stderr detail. `events` (default) shows session, client, turn, worker and nap activity. `quiet` shows warnings, failures and blocked permissions. `frames` adds the name of each incoming request. |
 | `--print-socket` | Print `<home>/.ralph/run/serve-<key12>/serve.sock` to stdout and exit without starting `serve`, creating directories, or claiming locks |
 | `--tailscale` | Also listen on this machine's Tailscale address, port 7419, behind a token. Conflicts with `--listen` |
