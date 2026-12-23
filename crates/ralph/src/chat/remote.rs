@@ -559,8 +559,8 @@ impl RemoteSession {
             matches!(ended, Ok(Some(_))) && !self.unanswered.get() && !cancel.is_cancelled();
         self.typing.stopped.set(!replied);
         self.typing.close(self.turn_end_wait(replied), || false);
-        if let Steered::Tried(thread) = self.typing.steered.take() {
-            self.hand_back(thread, ended.is_ok());
+        if let Steered::Tried(trail) = self.typing.steered.take() {
+            self.hand_back(trail, ended.is_ok());
         }
         let lost = matches!(&ended, Err(error) if error.is::<Loss>());
         let seen = lock(&self.stream).seen;
@@ -816,7 +816,7 @@ fn run_in_pane(
         alerts: remote.alert.clone(),
         leading: remote.config.theme.ui.resolve().0.ask_header,
     };
-    let thread = remote.attached.borrow().clone();
+    let trail = remote.trail();
     let (stream, target) = (Arc::clone(&remote.stream), remote.target.clone());
     let setup = Setup {
         side: Box::new(desk),
@@ -829,7 +829,7 @@ fn run_in_pane(
         mode: resolve_edit_mode(remote.config.chat.edit_mode.as_deref()).0,
         links: crate::render::stdout_links(true),
         history: remote.pane_history(),
-        thread,
+        trail,
         completer: Box::new(move |thread| {
             editor::remote_completer(Arc::clone(&stream), target.clone(), thread)
         }),

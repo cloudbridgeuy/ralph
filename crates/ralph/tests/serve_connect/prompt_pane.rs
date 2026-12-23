@@ -815,3 +815,33 @@ fn a_refused_steer_shows_in_the_suffix_and_keeps_the_thread() {
     assert_eq!(pids.len(), 2, "{pids:?}");
     assert_eq!(pids[0], pids[1]);
 }
+
+#[test]
+fn surf_during_a_turn_steers_back() {
+    let fixture = Fixture::start();
+    let (_child, pane) = fixture.steers_mid_turn("surf-b-zq", "/thread switch side-zq");
+    fixture.shows(&pane, "steered to side-zq");
+    fixture.press(&pane, "/thread surf\r");
+    fixture.shows(&pane, "steered to main");
+    fixture.release();
+    fixture.turn_ends();
+    fixture.wait_for("the status line to drop the running turn", |f| {
+        let line = f.last_status_line(&pane);
+        (line.contains("IDLE") && !line.contains(TURN_RUNNING)).then_some(())
+    });
+    fixture.press(&pane, "/thread surf\r");
+    fixture.shows(&pane, "attached to");
+    fixture.pane_sends(&pane, "after-zq");
+    let pids = fixture.turn_pids();
+    assert_eq!(pids.len(), 2, "{pids:?}");
+    assert_ne!(pids[0], pids[1], "{}", fixture.read("calls.log"));
+}
+
+#[test]
+fn surf_during_a_turn_with_no_earlier_thread_says_so() {
+    let fixture = Fixture::start();
+    let (_child, pane) = fixture.steers_mid_turn("surf-n-zq", "/thread surf");
+    fixture.shows(&pane, "no earlier thread");
+    fixture.release();
+    fixture.turn_ends();
+}
