@@ -146,14 +146,28 @@ pub(super) fn confirm_always(missing: Classes) -> bool {
 impl RemoteSession {
     pub(super) fn answer_chat_ask(&self, content: &BlockedContent) {
         let card = format_chat_ask(content, colored(self.stdout_is_tty), self.stdout_is_tty);
-        let question = format!("{card}\n{PROMPT}");
+        let allow_always = content
+            .options
+            .iter()
+            .any(|option| option.option_id == ralph_core::worker::ALLOW_ALWAYS);
+        let (prompt, kind) = if allow_always {
+            (PROMPT, QuestionKind::YesNoAlways)
+        } else {
+            ("Allow? [y]es once / [n]o: ", QuestionKind::YesNo)
+        };
+        let question = format!("{card}\n{prompt}");
         let hinted = self.relayed(&question, Shows::Question);
-        let chosen = match (self.typing.link.is_some(), hinted) {
-            (true, _) => self.pane_choice(&card, &question, hinted),
-            (false, true) => self.read_hinted_choice(&question),
-            (false, false) => {
-                notice(card);
-                read_chat_choice(PROMPT)
+        let chosen = loop {
+            let chosen = match (self.typing.link.is_some(), hinted) {
+                (true, _) => self.pane_choice(&card, &question, (prompt, kind), hinted),
+                (false, true) => self.read_hinted_choice(&question, kind),
+                (false, false) => {
+                    notice(&card);
+                    read_chat_choice(prompt)
+                }
+            };
+            if allow_always || !matches!(chosen, Some((Choice::AllowAlways, _))) {
+                break chosen;
             }
         };
         self.answered(chosen.map(|(choice, _)| chosen_key(choice)));
@@ -189,13 +203,19 @@ impl RemoteSession {
         }
     }
 
-    fn pane_choice(&self, card: &str, question: &str, hinted: bool) -> Option<(Choice, bool)> {
+    fn pane_choice(
+        &self,
+        card: &str,
+        question: &str,
+        (prompt, kind): (&str, QuestionKind),
+        hinted: bool,
+    ) -> Option<(Choice, bool)> {
         if !hinted {
             notice(card);
-            self.printer.line(&PROMPT);
+            self.printer.line(&prompt);
         }
         loop {
-            let answer = self.pane_ask(QuestionKind::YesNoAlways, hinted)?;
+            let answer = self.pane_ask(kind, hinted)?;
             let bytes = answer.as_bytes();
             if !hinted || !asks_again_key(bytes) {
                 return chosen_choice(bytes);
@@ -221,9 +241,9 @@ impl RemoteSession {
         }
     }
 
-    fn read_hinted_choice(&self, question: &str) -> Option<(Choice, bool)> {
+    fn read_hinted_choice(&self, question: &str, kind: QuestionKind) -> Option<(Choice, bool)> {
         let _mode = io::stdin().is_terminal().then(PartialMode::enter).flatten();
-        let hint = format!("{} ", pending_hint(QuestionKind::YesNoAlways));
+        let hint = format!("{} ", pending_hint(kind));
         loop {
             write_prompt(&hint);
             let bytes = read_key_bytes();

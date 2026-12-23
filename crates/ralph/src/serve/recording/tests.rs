@@ -188,7 +188,12 @@ fn main_ask() -> ChatAsk {
 
 fn asking_turn(sender: Writer) -> (Arc<SocketSink>, Arc<OutputGate>) {
     let sink = Arc::new(SocketSink::default());
-    let output = serve_output(Arc::clone(&sink), Grants::default(), main_ask());
+    let output = serve_output(
+        Arc::clone(&sink),
+        Grants::default(),
+        ralph_core::worker::PermissionMode::Ask,
+        main_ask(),
+    );
     sink.start(7, "go");
     sink.bind(7, sender);
     (sink, output.gate)
