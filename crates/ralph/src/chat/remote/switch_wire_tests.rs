@@ -1,6 +1,7 @@
 use super::tests::pair_session;
 use super::*;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route};
+use ralph_core::chat_surf::Trail;
 use ralph_core::chat_thread::{AutoMode, ThreadId, ThreadLabel};
 use ralph_core::program_status::Report as StatusReport;
 use ralph_core::serve_close::CloseId;
@@ -269,4 +270,45 @@ fn surf_after_close_skips_the_closed_thread() {
             switch("a"),
         ]
     );
+}
+
+#[test]
+fn a_hand_back_stores_both_places_of_the_pane() {
+    let pane_trail = Trail::new(None, Some(Place::Thread(thread_name("side"))));
+    let offline = Trail::new(
+        Some(thread_name("a")),
+        Some(Place::Thread(thread_name("b"))),
+    );
+    let sent = run_surf(
+        |_, _| ServerMsg::Done {
+            message: "attached".into(),
+        },
+        |session| {
+            session.hand_back(pane_trail.clone(), true);
+            assert_eq!(session.trail(), pane_trail);
+            session.hand_back(offline.clone(), false);
+            assert_eq!(session.trail(), offline);
+        },
+    );
+    assert_eq!(sent, [ThreadCmd::Main]);
+}
+
+#[test]
+fn a_refused_hand_back_keeps_the_session_pair() {
+    let original = Trail::new(Some(thread_name("a")), Some(Place::Main));
+    let pane_trail = Trail::new(
+        Some(thread_name("ghost")),
+        Some(Place::Thread(thread_name("a"))),
+    );
+    let sent = run_surf(
+        |_, _| ServerMsg::Error {
+            message: "no thread ghost".into(),
+        },
+        |session| {
+            session.set_trail(original.clone());
+            session.hand_back(pane_trail, true);
+            assert_eq!(session.trail(), original);
+        },
+    );
+    assert_eq!(sent, [switch("ghost")]);
 }

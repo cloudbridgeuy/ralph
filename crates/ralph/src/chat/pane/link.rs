@@ -6,6 +6,7 @@ use ralph_core::chat_pair::{PairId, QuestionKind};
 use ralph_core::chat_pane::Event;
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::Route;
+use ralph_core::chat_surf::Trail;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::program_status::MarkdownLinks;
 use ralph_core::serve_remote::RemotePath;
@@ -21,7 +22,7 @@ pub(in crate::chat) enum Inbound {
     Event(Event),
     Draft(String),
     History(Vec<String>),
-    Thread(Option<ThreadRef>),
+    Thread(Trail),
     Ask {
         kind: QuestionKind,
         hinted: bool,
@@ -39,7 +40,7 @@ pub(in crate::chat) enum Inbound {
 pub(in crate::chat) enum Steered {
     #[default]
     Untouched,
-    Tried(Option<ThreadRef>),
+    Tried(Trail),
 }
 
 #[derive(Default)]
@@ -81,7 +82,7 @@ pub(in crate::chat) struct Setup {
     pub(in crate::chat) mode: EditMode,
     pub(in crate::chat) links: MarkdownLinks,
     pub(in crate::chat) history: Vec<String>,
-    pub(in crate::chat) thread: Option<ThreadRef>,
+    pub(in crate::chat) trail: Trail,
     pub(in crate::chat) completer: Box<dyn Fn(Option<ThreadRef>) -> ChatCompleter + Send>,
 }
 

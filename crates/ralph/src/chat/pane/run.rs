@@ -22,6 +22,7 @@ use ralph_core::chat_pane::{
 };
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
+use ralph_core::chat_surf::Place;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, SteerTo};
 use std::collections::{BTreeSet, VecDeque};
@@ -165,16 +166,16 @@ impl Shell {
                     self.recall.load(lines);
                 }
             }
-            Inbound::Thread(thread) => {
-                if self.awaiting_thread && self.setup.thread != thread {
+            Inbound::Thread(trail) => {
+                if self.awaiting_thread && self.setup.trail.thread() != trail.thread() {
                     return;
                 }
                 self.awaiting_thread = false;
                 self.apply(vec![Event::HoldEnded]);
-                if self.setup.thread != thread {
+                if self.setup.trail.thread() != trail.thread() {
                     self.reset_for_thread();
                 }
-                self.setup.thread = thread;
+                self.setup.trail = trail;
             }
             Inbound::Ask { kind, hinted } => {
                 self.recall.search(ralph_core::chat_pane::SearchKey::Cancel);
@@ -195,7 +196,7 @@ impl Shell {
                 self.apply(vec![Event::TurnEnded]);
                 self.cancel = None;
                 let steered = match std::mem::take(&mut self.steered) {
-                    true => Steered::Tried(self.setup.thread.clone()),
+                    true => Steered::Tried(self.setup.trail.clone()),
                     false => Steered::Untouched,
                 };
                 let queue = std::mem::take(&mut self.queue);
@@ -255,7 +256,7 @@ impl Shell {
     }
 
     fn edit(&mut self) -> Vec<Event> {
-        let reply = self.setup.side.reprint(self.setup.thread.clone());
+        let reply = self.setup.side.reprint(self.setup.trail.thread());
         let prefill = editor_prefill(&reply, self.input.text());
         let argv = self.setup.editor.clone();
         self.screen
@@ -315,8 +316,8 @@ impl Shell {
 
     fn target(&self) -> SendTarget {
         self.setup
-            .thread
-            .clone()
+            .trail
+            .thread()
             .map_or(SendTarget::Main, SendTarget::Thread)
     }
 
@@ -347,7 +348,7 @@ impl Shell {
             KeyRoute::OpenEditor => self.apply(vec![Event::OpenEditor]),
             KeyRoute::PasteImage => self.paste_image(),
             KeyRoute::Complete => {
-                let completer = (self.setup.completer)(self.setup.thread.clone());
+                let completer = (self.setup.completer)(self.setup.trail.thread());
                 let event = complete(&mut self.input, &completer);
                 self.recall.edited(self.input.text());
                 self.apply(event.into_iter().collect());
@@ -421,7 +422,7 @@ impl Shell {
 
     fn info(&self) -> String {
         let bar = (self.setup.facts)();
-        let thread = self.setup.thread.as_ref().map(ToString::to_string);
+        let thread = self.setup.trail.thread().map(|name| name.to_string());
         info_text(&PairInfo {
             id: &self.setup.pair,
             target: &self.setup.target,
@@ -432,10 +433,23 @@ impl Shell {
 
     fn mid_turn(&mut self, line: &str) {
         let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
+        let is_surf = matches!(route, Route::Surf { .. });
+        let route = route.retraced(self.setup.trail.earlier());
+        if is_surf {
+            if let Route::Switch {
+                parsed: Err(refusal),
+                ..
+            } = &route
+            {
+                let toast = ToastLine::first_line(refusal);
+                self.apply(toast.map(Event::Passing).into_iter().collect());
+                return;
+            }
+        }
         if self
             .setup
             .side
-            .settle(&route, line, self.setup.thread.clone())
+            .settle(&route, line, self.setup.trail.thread())
         {
             if let Some(input) = fixed_input(&route) {
                 self.input.reset(input.as_str());
@@ -466,11 +480,12 @@ impl Shell {
             Ok(()) => {
                 let named = to.as_ref().map_or("main".to_string(), ToString::to_string);
                 self.apply(vec![Event::HoldEnded]);
-                if self.setup.thread != to {
+                if self.setup.trail.thread() != to {
                     self.reset_for_thread();
                     self.awaiting_thread = true;
                 }
-                self.setup.thread = to;
+                let to = to.map_or(Place::Main, Place::Thread);
+                self.setup.trail = std::mem::take(&mut self.setup.trail).moved(to);
                 format!("steered to {named}")
             }
             Err(failed) => failed.to_string(),
@@ -480,7 +495,7 @@ impl Shell {
     }
 
     fn paste_image(&mut self) {
-        let thread = self.setup.thread.clone();
+        let thread = self.setup.trail.thread();
         let side = &self.setup.side;
         let event = paste(&mut self.input, read_image_bytes, |bytes| {
             side.upload(thread, bytes)
