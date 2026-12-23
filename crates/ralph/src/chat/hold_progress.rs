@@ -304,7 +304,7 @@ mod tests {
                     HoldPanel::remote(color)
                 };
                 let bar = if local { "bar" } else { "" };
-                let line = if color { "\x1b[2mW1\x1b[0m" } else { "W1" };
+                let line = if color { "\x1b[1mW1\x1b[0m" } else { "W1" };
                 let mut output = Vec::new();
                 panel.set_facts(vec![fact.clone()]);
                 panel.paint(bar, size, &mut output);
