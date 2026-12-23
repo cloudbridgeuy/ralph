@@ -200,3 +200,40 @@ fn serve_names_the_next_step_of_a_turn() {
         assert_eq!(turn.join().expect("turn"), json!({"type": "unanswered"}));
     });
 }
+
+#[test]
+fn ctrl_c_ends_a_prompt_hold_and_allows_another() {
+    let fixture = Fixture::start();
+    live_worker(&fixture);
+    let (mut child, pty) = fixture.prompt_pane(&[]);
+    pty.keys().write_all(b"/hold W1\r").expect("hold");
+    fixture.wait_for("held worker", |f| {
+        f.visible(&pty.output).contains("W1 · held ").then_some(())
+    });
+    pty.keys().write_all(b"\x03").expect("interrupt");
+    struct ScreenOnPanic<'a>(&'a Fixture, &'a Output);
+    impl Drop for ScreenOnPanic<'_> {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                eprintln!("last visible prompt screen:\n{}", self.0.visible(self.1));
+            }
+        }
+    }
+    let screen_on_panic = ScreenOnPanic(&fixture, &pty.output);
+    fixture.wait_for("hold row to clear with no turn running", |f| {
+        let screen = f.visible(&pty.output);
+        (!screen.contains("W1 · held ")
+            && screen
+                .lines()
+                .next()
+                .is_some_and(|line| !line.contains("turn running")))
+        .then_some(())
+    });
+    drop(screen_on_panic);
+    assert!(child.0.try_wait().expect("prompt status").is_none());
+    pty.keys().write_all(b"/hold W1\r").expect("second hold");
+    fixture.wait_for("second held worker", |f| {
+        f.visible(&pty.output).contains("W1 · held ").then_some(())
+    });
+    assert!(child.0.try_wait().expect("prompt status").is_none());
+}

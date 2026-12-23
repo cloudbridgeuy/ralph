@@ -362,4 +362,47 @@ mod tests {
         );
         assert_eq!(input.text(), "bc");
     }
+
+    #[test]
+    fn suggested_draft_places_cursor_at_end() {
+        for mode in [ConfigMode::Emacs, ConfigMode::Vi] {
+            for (text, cursor) in [
+                ("push origin main", (0, 16)),
+                ("first\nsecond line", (1, 11)),
+                ("first\né中", (1, 2)),
+            ] {
+                for previous in [false, true] {
+                    let mut input = Input::new(mode);
+                    if previous {
+                        let longer = "a longer previous draft";
+                        input.insert(longer);
+                        assert_eq!(input.text(), longer);
+                        input
+                            .editor
+                            .apply_command(&EditCommand::MoveToStart { select: false });
+                        input.refresh();
+                        assert_eq!(input.view().cursor(), (0, 0));
+                    }
+                    input.reset(text);
+                    assert_eq!(
+                        input.view().cursor(),
+                        cursor,
+                        "{mode:?} {text:?} previous={previous}"
+                    );
+                    let mut recall = Recall::new(vec![]);
+                    press(
+                        &mut input,
+                        &mut recall,
+                        KeyCode::Char('X'),
+                        KeyModifiers::NONE,
+                    );
+                    assert_eq!(
+                        input.text(),
+                        format!("{text}X"),
+                        "{mode:?} {text:?} previous={previous}"
+                    );
+                }
+            }
+        }
+    }
 }

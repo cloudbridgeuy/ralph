@@ -20,6 +20,7 @@ use super::status::StatusLine;
 
 pub(in crate::chat) enum Inbound {
     Event(Event),
+    HoldStarted(CancelToken),
     Draft(String),
     History(Vec<String>),
     Thread(Trail),
