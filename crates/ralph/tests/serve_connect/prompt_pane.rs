@@ -580,6 +580,34 @@ fn a_line_sent_in_a_prompt_pane_during_a_turn_goes_after_that_turn() {
 }
 
 #[test]
+fn escape_keeps_the_permission_hint_without_an_output_pane() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.spawn_prompt_pane(&["--pair", "hint-zq"]);
+    fixture.shows(&pty, "no output pane · /info for the command");
+    fixture.press(&pty, "ASKTURN\r");
+    fixture.turn_starts("ASKTURN");
+    fixture.wait_for("the permission question in the reader", |f| {
+        reader_contains(&f.visible(&pty.output), "Allow? [y]es once").then_some(())
+    });
+    fixture.press(&pty, ESC);
+    let screen = fixture.wait_for("the reader to close", |f| {
+        let screen = f.visible(&pty.output);
+        (!reader_contains(&screen, "Allow? [y]es once")).then_some(screen)
+    });
+    assert!(
+        screen
+            .lines()
+            .last()
+            .is_some_and(|line| line.contains("answer pending: y/n/a (? shows the question)")),
+        "{screen}"
+    );
+    pty.keys().write_all(b"n").expect("answer");
+    fixture.wait_for("the answer to reach the turn", |f| {
+        f.read("received.log").contains("deny").then_some(())
+    });
+}
+
+#[test]
 fn a_question_in_a_prompt_pane_during_a_turn_shows_at_once_with_no_draft() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.prompt_pane(&["--pair", "ask-zq"]);

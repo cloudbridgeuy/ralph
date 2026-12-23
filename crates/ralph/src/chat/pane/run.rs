@@ -59,8 +59,14 @@ struct Shell {
     input: Input,
     recall: Recall,
     awaiting_thread: bool,
+    #[cfg(not(test))]
     screen: Screen,
+    #[cfg(test)]
+    screen: tests::TestResource<Screen>,
+    #[cfg(not(test))]
     setup: Setup,
+    #[cfg(test)]
+    setup: tests::TestResource<Setup>,
     boxed: Boxed,
     cancel: Option<CancelToken>,
     turn_on: Option<ThreadRef>,
@@ -81,6 +87,11 @@ pub(in crate::chat) fn open(
     let (columns, rows) = crossterm::terminal::size().unwrap_or(FALLBACK_SIZE);
     let (out, from) = channel();
     let stop = Arc::new(AtomicBool::new(false));
+    #[cfg(test)]
+    let (screen, setup) = (
+        tests::TestResource(Some(screen)),
+        tests::TestResource(Some(setup)),
+    );
     let shell = Shell {
         pane: Pane::new(Size { columns, rows }),
         input: Input::new(setup.mode),
@@ -167,11 +178,12 @@ impl Shell {
             }
             Inbound::Ask { kind, hinted } => {
                 self.recall.search(ralph_core::chat_pane::SearchKey::Cancel);
-                self.apply(vec![Event::Asked(kind)]);
-                if !hinted {
-                    self.pane.hint = None;
-                    self.pane.kept.open(None);
-                }
+                let event = if hinted {
+                    Event::Asked(kind)
+                } else {
+                    Event::AskedInReader(kind)
+                };
+                self.apply(vec![event]);
             }
             Inbound::Turn { cancel, queue, on } => {
                 self.cancel = Some(cancel);
@@ -374,7 +386,7 @@ impl Shell {
             .is_some_and(ralph_core::chat_pair::asks_again)
         {
             self.pane.kept.open(None);
-            if self.pane.hint.is_some() {
+            if self.pane.question_was_relayed() {
                 let _ = self.out.send(Outbound::Answer(answer));
             }
             return;
@@ -482,6 +494,122 @@ impl Shell {
 mod tests {
     use super::{fixed_input, route_input, EmptySubmit};
     use std::collections::BTreeSet;
+
+    pub(super) struct TestResource<T>(pub(super) Option<T>);
+
+    impl<T> std::ops::Deref for TestResource<T> {
+        type Target = T;
+
+        fn deref(&self) -> &T {
+            self.0.as_ref().expect("test resource unexpectedly used")
+        }
+    }
+
+    impl<T> std::ops::DerefMut for TestResource<T> {
+        fn deref_mut(&mut self) -> &mut T {
+            self.0.as_mut().expect("test resource unexpectedly used")
+        }
+    }
+
+    fn unhinted_question() -> (super::Shell, std::sync::mpsc::Receiver<super::Outbound>) {
+        use super::*;
+        use ralph_core::chat_edit_mode::EditMode;
+        use ralph_core::chat_pair::QuestionKind;
+
+        let (out, receiver) = channel();
+        let mut shell = Shell {
+            pane: Pane::new(Size {
+                columns: 80,
+                rows: 24,
+            }),
+            input: Input::new(EditMode::Emacs),
+            recall: Recall::new(vec![]),
+            awaiting_thread: false,
+            screen: TestResource(None),
+            setup: TestResource(None),
+            boxed: Boxed::default(),
+            cancel: None,
+            turn_on: None,
+            steered: false,
+            watching: false,
+            queue: Queue::default(),
+            outputs: None,
+            out,
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        shell.inbound(Inbound::Event(Event::Kept("permission question".into())));
+        shell.inbound(Inbound::Ask {
+            kind: QuestionKind::YesNoAlways,
+            hinted: false,
+        });
+        assert!(shell.pane.kept.is_open());
+        shell.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!shell.pane.kept.is_open());
+        (shell, receiver)
+    }
+
+    #[test]
+    fn escape_keeps_the_unhinted_permission_hint() {
+        use ralph_core::chat_pair::{pending_hint, QuestionKind};
+        let (shell, _) = unhinted_question();
+        assert_eq!(
+            shell
+                .pane
+                .footer(&super::Status::default(), shell.input.mode()),
+            pending_hint(QuestionKind::YesNoAlways)
+        );
+    }
+
+    #[test]
+    fn unhinted_permission_hint_outlasts_the_passing_message() {
+        use ralph_core::chat_pair::{pending_hint, QuestionKind};
+        use ralph_core::chat_pane::{step, Event, PASSING_LIFETIME};
+        use std::time::Instant;
+        let (mut shell, _) = unhinted_question();
+        let (pane, _) = step(
+            shell.pane.clone(),
+            Event::Tick,
+            Instant::now() + PASSING_LIFETIME,
+        );
+        shell.pane = pane;
+        assert_eq!(
+            shell
+                .pane
+                .footer(&super::Status::default(), shell.input.mode()),
+            pending_hint(QuestionKind::YesNoAlways)
+        );
+        shell.key(super::KeyEvent::new(
+            super::KeyCode::Char('n'),
+            super::KeyModifiers::NONE,
+        ));
+        assert_ne!(
+            shell
+                .pane
+                .footer(&super::Status::default(), shell.input.mode()),
+            pending_hint(QuestionKind::YesNoAlways)
+        );
+    }
+
+    #[test]
+    fn unhinted_question_mark_reopens_without_sending_an_answer() {
+        use ralph_core::chat_pair::QuestionKind;
+        use ralph_core::chat_pane::Activity;
+        use std::sync::mpsc::TryRecvError;
+        let (mut shell, receiver) = unhinted_question();
+        shell.key(super::KeyEvent::new(
+            super::KeyCode::Char('?'),
+            super::KeyModifiers::NONE,
+        ));
+        assert!(shell.pane.kept.is_open());
+        assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+        assert!(matches!(
+            shell.pane.activity,
+            Activity::Asking {
+                kind: QuestionKind::YesNoAlways,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn the_pane_puts_the_fix_in_its_input() {

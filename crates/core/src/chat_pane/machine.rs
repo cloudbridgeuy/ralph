@@ -33,6 +33,12 @@ struct Passing {
     multiline: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuestionLocation {
+    Reader,
+    Output,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pane {
     pub activity: Activity,
@@ -42,6 +48,7 @@ pub struct Pane {
     passing: Option<Passing>,
     pub kept: Kept,
     pub hint: Option<String>,
+    question_location: Option<QuestionLocation>,
     pub size: Size,
 }
 
@@ -55,8 +62,13 @@ impl Pane {
             passing: None,
             kept: Kept::default(),
             hint: None,
+            question_location: None,
             size,
         }
+    }
+
+    pub fn question_was_relayed(&self) -> bool {
+        self.question_location == Some(QuestionLocation::Output)
     }
 
     pub fn footer_notice(&self) -> Option<&str> {
@@ -100,6 +112,7 @@ pub enum Event {
     TurnStarted,
     TurnEnded,
     Asked(QuestionKind),
+    AskedInReader(QuestionKind),
     Answered,
     HoldStarted,
     HeldWorkers(Vec<HoldProgress>),
@@ -156,17 +169,24 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
             pane.activity = pane.activity.turn_ended();
             vec![Effect::Draw]
         }
-        Event::Asked(kind) => {
+        Event::Asked(kind) | Event::AskedInReader(kind) => {
             end_hold(&mut pane);
             pane.activity = pane.activity.asked(kind);
             if matches!(pane.activity, Activity::Asking { .. }) {
                 pane.hint = Some(pending_hint(kind).to_string());
+                pane.question_location = Some(if matches!(event, Event::AskedInReader(_)) {
+                    pane.kept.open(None);
+                    QuestionLocation::Reader
+                } else {
+                    QuestionLocation::Output
+                });
             }
             vec![Effect::Draw]
         }
         Event::Answered => {
             if matches!(pane.activity, Activity::Asking { .. }) {
                 pane.hint = None;
+                pane.question_location = None;
                 pane.kept.close();
             }
             pane.activity = pane.activity.answered();
