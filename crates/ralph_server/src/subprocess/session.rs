@@ -10,7 +10,8 @@ use ralph_core::stream::{
     interrupt_line, result_is_error, user_line, IterationCosts, ModelName, ModelTotals,
 };
 use ralph_core::worker::{
-    deny_line, mcptools_gate, permission_response, ClaudeLine, GateCall, Grants, ALLOW_ONCE,
+    chat_approval, permission_response, ChatApproval, ClaudeLine, Grants, PermissionMode, Refusal,
+    ALLOW_ONCE,
 };
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -41,23 +42,30 @@ pub(super) fn control_reply(
 ) -> Result<Option<String>, ()> {
     match control {
         ClaudeLine::Permission(ask) => {
-            if gate.is_some_and(|gate| gate.retire_duplicate(&ask.content.request_id)) {
-                return Ok(Some(deny_line(&ask.content.request_id)));
+            let id = &ask.content.request_id;
+            if gate.is_some_and(|gate| gate.retire_duplicate(id)) {
+                return Ok(Some(Refusal::Duplicate.response(id)));
+            }
+            if interrupted {
+                return Ok(Some(Refusal::Interrupted.response(id)));
             }
             let grants = gate.map_or_else(Grants::default, OutputGate::grants);
-            Ok(match (interrupted, mcptools_gate(grants, &ask)) {
-                (false, GateCall::Allow) => Some(permission_response(
-                    &ask.content.request_id,
-                    ALLOW_ONCE,
-                    &ask.input,
-                )),
-                (false, GateCall::Prompt(missing))
-                    if gate.is_some_and(|gate| gate.request_permission(ask.clone(), missing)) =>
-                {
-                    None
+            let mode = gate.map_or(PermissionMode::Ask, OutputGate::mode);
+            let missing = match chat_approval(mode, grants, &ask) {
+                ChatApproval::Allow => {
+                    return Ok(Some(permission_response(id, ALLOW_ONCE, &ask.input)));
                 }
-                _ => Some(deny_line(&ask.content.request_id)),
-            })
+                ChatApproval::Refuse(reason) => return Ok(Some(reason.response(id))),
+                ChatApproval::Ask(missing) => missing,
+            };
+            let Some(gate) = gate else {
+                return Ok(Some(Refusal::NoGate.response(id)));
+            };
+            let id = id.clone();
+            Ok(gate
+                .enqueue(ask, missing)
+                .err()
+                .map(|reason| reason.response(&id)))
         }
         ClaudeLine::Malformed => {
             let value: serde_json::Value = serde_json::from_str(line).map_err(|_| ())?;
@@ -69,7 +77,7 @@ pub(super) fn control_reply(
             if let Some(gate) = gate {
                 gate.retire_duplicate(id);
             }
-            Ok(Some(deny_line(id)))
+            Ok(Some(Refusal::Malformed.response(id)))
         }
         ClaudeLine::Cancel(id) => {
             if let Some(gate) = gate {
@@ -77,7 +85,7 @@ pub(super) fn control_reply(
             }
             Ok(None)
         }
-        _ => Ok(None),
+        ClaudeLine::Init(_) | ClaudeLine::Signal(_) | ClaudeLine::Other => Ok(None),
     }
 }
 
@@ -426,86 +434,323 @@ mod tests {
     use ralph_core::chat_memory::{usage_record, CallSite, Trigger};
     use ralph_core::chat_process::{normalize_costs, UsageLine};
     use ralph_core::stream::{IterationMetadata, Usage};
+    use serde_json::json;
 
-    fn reply(line: &str) -> Result<Option<String>, ()> {
-        control_reply(ralph_core::worker::decode_line(line), line, false, None)
+    const ELEVATED: &str = r#"{"type":"control_request","request_id":"e","request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true,"allowSpend":true}}}"#;
+
+    fn permission_line(id: &str, tool: &str, input: &serde_json::Value) -> String {
+        serde_json::json!({
+            "type": "control_request",
+            "request_id": id,
+            "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input}
+        })
+        .to_string()
+    }
+
+    fn reply(
+        line: &str,
+        interrupted: bool,
+        gate: Option<&OutputGate>,
+    ) -> Result<Option<String>, ()> {
+        control_reply(
+            ralph_core::worker::decode_line(line),
+            line,
+            interrupted,
+            gate,
+        )
+    }
+
+    fn response(reply: Option<String>, id: &str) -> serde_json::Value {
+        let Some(reply) = reply else {
+            panic!("no permission response for {id}");
+        };
+        let Ok(line) = serde_json::from_str::<serde_json::Value>(&reply) else {
+            panic!("invalid permission response for {id}: {reply}");
+        };
+        assert_eq!(line["response"]["request_id"], id);
+        line["response"]["response"].clone()
+    }
+
+    fn assert_refused(reply: Option<String>, id: &str, reason: &str) {
+        let decision = response(reply, id);
+        assert_eq!(decision["behavior"], "deny");
+        let Some(message) = decision["message"].as_str() else {
+            panic!("no refusal message for {id}: {decision}");
+        };
+        let message = message.to_ascii_lowercase();
+        assert!(message.contains("ralph refused"), "{message}");
+        assert!(
+            message.contains(reason),
+            "expected {reason:?} in {message:?}"
+        );
+    }
+
+    fn question_denied(mode: PermissionMode, grants: Grants) {
+        const REASON: &str = "ralph chat cannot return answers through this form. Ask the question in your reply text instead.";
+        let gate = OutputGate::pushing(grants, Arc::new(|_| true)).with_mode(mode);
+        let line = permission_line("question", "AskUserQuestion", &json!({}));
+        let decision = response(reply(&line, false, Some(&gate)).ok().flatten(), "question");
+        assert_eq!(decision["behavior"], "deny");
+        assert!(
+            decision["message"]
+                .as_str()
+                .is_some_and(|message| message.eq_ignore_ascii_case(REASON)),
+            "{decision}"
+        );
+        assert!(gate.held().is_empty());
+    }
+
+    #[test]
+    fn question_yolo_is_denied() {
+        let mode = PermissionMode::Yolo;
+        question_denied(mode, Grants::for_mode(mode));
+    }
+
+    #[test]
+    fn question_ask_is_denied() {
+        question_denied(PermissionMode::Ask, Grants::default());
+    }
+
+    #[test]
+    fn question_ask_with_saved_grants_is_denied() {
+        let saved = Grants::for_mode(PermissionMode::Yolo);
+        question_denied(PermissionMode::Ask, saved);
+    }
+
+    fn assert_exit_plan_held(gate: &OutputGate) {
+        let line = permission_line("exit", "ExitPlanMode", &json!({}));
+        assert!(matches!(reply(&line, false, Some(gate)), Ok(None)));
+        let held = gate.held();
+        let [ask] = held.as_slice() else {
+            panic!("expected one request: {held:?}");
+        };
+        assert_eq!(ask.tool, "ExitPlanMode");
+        let [allow, deny] = ask.options.as_slice() else {
+            panic!("expected two options: {:?}", ask.options);
+        };
+        assert_eq!([&allow.option_id, &deny.option_id], ["allow_once", "deny"]);
+    }
+
+    #[test]
+    fn exit_plan_mode_ask_is_held_with_or_without_saved_grants() {
+        for grants in [Grants::default(), Grants::for_mode(PermissionMode::Yolo)] {
+            assert_exit_plan_held(&OutputGate::pushing(grants, Arc::new(|_| true)));
+        }
+    }
+
+    #[test]
+    fn exit_plan_mode_yolo_is_held() {
+        let mode = PermissionMode::Yolo;
+        let gate = OutputGate::pushing(Grants::for_mode(mode), Arc::new(|_| true)).with_mode(mode);
+        assert_exit_plan_held(&gate);
+    }
+
+    #[test]
+    fn exit_plan_mode_yolo_without_client_is_refused() {
+        let mode = PermissionMode::Yolo;
+        let gate = OutputGate::pushing(Grants::for_mode(mode), Arc::new(|_| false)).with_mode(mode);
+        let line = permission_line("exit", "ExitPlanMode", &json!({}));
+        let result = reply(&line, false, Some(&gate)).unwrap();
+        assert_refused(result, "exit", "no client");
+        assert!(gate.held().is_empty());
+    }
+
+    #[test]
+    fn similar_exit_plan_tool_is_allowed_in_yolo() {
+        let gate = yolo_gate();
+        let input = json!({"value": 1});
+        let line = permission_line("similar", "ExitPlanModeExtra", &input);
+        let decision = response(reply(&line, false, Some(&gate)).unwrap(), "similar");
+        assert_eq!(decision["behavior"], "allow");
+        assert_eq!(decision["updatedInput"], input);
+    }
+
+    fn yolo_gate() -> OutputGate {
+        let mode = PermissionMode::Yolo;
+        OutputGate::with_grants(Grants::for_mode(mode)).with_mode(mode)
     }
 
     #[test]
     fn yolo_gate_allows_elevated_calls_without_a_notice() {
-        let line = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true,"allowSpend":true}}}"#;
-        let gate =
-            OutputGate::with_grants(Grants::for_mode(ralph_core::worker::PermissionMode::Yolo));
+        let gate = yolo_gate();
         gate.listen(true);
-        let reply = control_reply(
-            ralph_core::worker::decode_line(line),
-            line,
-            false,
-            Some(&gate),
-        )
-        .unwrap()
-        .unwrap();
-        let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
-        assert_eq!(reply["response"]["response"]["behavior"], "allow");
+        let decision = response(reply(ELEVATED, false, Some(&gate)).unwrap(), "e");
+        assert_eq!(decision["behavior"], "allow");
         assert!(gate.permission_reply(false).is_none());
     }
 
     #[test]
-    fn permission_replies_fail_closed() {
-        for (tool, input, behavior) in [
-            (
-                "mcp__mcptools__execute",
-                serde_json::json!({"code":"read"}),
-                "allow",
-            ),
+    fn yolo_allows_other_tools_once_with_original_input() {
+        let input = serde_json::json!({"command":"echo hello", "description":"Say hello"});
+        let line = permission_line("other", "Bash", &input);
+        let gate = yolo_gate();
+        let decision = response(reply(&line, false, Some(&gate)).unwrap(), "other");
+        assert_eq!(decision["behavior"], "allow");
+        assert_eq!(decision["updatedInput"], input);
+    }
+
+    #[test]
+    fn ask_prompts_for_other_tools_with_or_without_saved_grants() {
+        use super::super::gate::Outcome;
+        use ralph_core::worker::Choice;
+
+        let input = serde_json::json!({"command":"echo hello", "description":"Say hello"});
+        let line = permission_line("other", "Bash", &input);
+        for grants in [Grants::default(), Grants::for_mode(PermissionMode::Yolo)] {
+            let gate = OutputGate::pushing(grants, Arc::new(|_| true));
+            assert!(reply(&line, false, Some(&gate)).unwrap().is_none());
+            let held = gate.held();
+            let [ask] = held.as_slice() else {
+                panic!("expected one pending request, got {held:?}");
+            };
+            assert_eq!(ask.tool, "Bash");
+            assert!(ask.summary.contains("echo hello"));
+            assert!(ask.summary.contains("Say hello"));
+            let options = ask
+                .options
+                .iter()
+                .map(|option| option.option_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(options, ["allow_once", "deny"]);
+
+            assert!(matches!(
+                gate.answer_oldest(Choice::AllowAlways),
+                Some(Outcome::Refused(_))
+            ));
+            assert_eq!(gate.grants(), grants);
+            assert!(matches!(
+                gate.answer_permission(&ask.request_id, "allow_always"),
+                Outcome::Refused(_)
+            ));
+            assert_eq!(gate.grants(), grants);
+            assert_eq!(gate.held(), held);
+
+            assert!(matches!(
+                gate.answer_oldest(Choice::Deny),
+                Some(Outcome::Answered { .. })
+            ));
+            let decision = response(gate.permission_reply(false), "other");
+            assert_eq!(decision["behavior"], "deny");
+            assert_eq!(decision["message"], "The person denied this tool call.");
+        }
+    }
+
+    #[test]
+    fn mcptools_reads_pass_without_a_gate() {
+        for (tool, input) in [
+            ("mcp__mcptools__execute", serde_json::json!({"code":"read"})),
             (
                 "mcp__mcptools__call_tool",
                 serde_json::json!({"allowWrites":false,"allowSpend":false}),
-                "allow",
             ),
-            (
-                "mcp__mcptools__execute",
-                serde_json::json!({"allowWrites":true}),
-                "deny",
-            ),
-            (
-                "mcp__mcptools__execute",
-                serde_json::json!({"allowSpend":true}),
-                "deny",
-            ),
+        ] {
+            let line = permission_line("read", tool, &input);
+            let decision = response(reply(&line, false, None).unwrap(), "read");
+            assert_eq!(decision["behavior"], "allow");
+            assert_eq!(decision["updatedInput"], input);
+        }
+    }
+
+    #[test]
+    fn other_tools_and_elevated_mcptools_calls_are_refused_without_a_gate() {
+        let other = permission_line("other", "Bash", &serde_json::json!({}));
+        let writes = permission_line(
+            "writes",
+            "mcp__mcptools__execute",
+            &serde_json::json!({"allowWrites":true}),
+        );
+        let spend = permission_line(
+            "spend",
+            "mcp__mcptools__execute",
+            &serde_json::json!({"allowSpend":true}),
+        );
+        for (line, id) in [
+            (other.as_str(), "other"),
+            (writes.as_str(), "writes"),
+            (spend.as_str(), "spend"),
+        ] {
+            assert_refused(reply(line, false, None).unwrap(), id, "no gate");
+        }
+    }
+
+    #[test]
+    fn invalid_mcptools_flags_are_refused_even_in_yolo() {
+        let gate = yolo_gate();
+        for (tool, input) in [
             (
                 "mcp__mcptools__execute",
                 serde_json::json!({"allowSpend":null}),
-                "deny",
             ),
             (
                 "mcp__mcptools__call_tool",
                 serde_json::json!({"allowWrites":"false"}),
-                "deny",
             ),
-            ("Bash", serde_json::json!({}), "deny"),
         ] {
-            let line = serde_json::json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":tool,"input":input}}).to_string();
-            let reply: serde_json::Value =
-                serde_json::from_str(&reply(&line).unwrap().unwrap()).unwrap();
-            assert_eq!(reply["response"]["request_id"], "r1");
-            assert_eq!(reply["response"]["response"]["behavior"], behavior);
-            if behavior == "allow" {
-                assert_eq!(reply["response"]["response"]["updatedInput"], input);
+            let line = permission_line("invalid", tool, &input);
+            for gate in [None, Some(&gate)] {
+                assert_refused(reply(&line, false, gate).unwrap(), "invalid", "invalid");
             }
         }
-        let read = r#"{"type":"control_request","request_id":"r3","request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{}}}"#;
-        assert_eq!(
-            control_reply(ralph_core::worker::decode_line(read), read, true, None).unwrap(),
-            Some(deny_line("r3"))
-        );
+    }
+
+    #[test]
+    fn malformed_permission_requests_are_refused_when_identifiable() {
         let malformed = r#"{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","input":null}}"#;
-        assert_eq!(reply(malformed).unwrap(), Some(deny_line("r2")));
+        assert_refused(reply(malformed, false, None).unwrap(), "r2", "malformed");
+
         let anonymous =
             r#"{"type":"control_request","request":{"subtype":"can_use_tool","input":{}}}"#;
-        assert!(reply(anonymous).is_err());
+        assert!(reply(anonymous, false, None).is_err());
         let cancel = r#"{"type":"control_cancel_request","request_id":"r2"}"#;
-        assert!(reply(cancel).unwrap().is_none());
+        assert!(reply(cancel, false, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn duplicate_permission_request_is_refused_and_retires_the_pending_request() {
+        let gate = OutputGate::pushing(Grants::default(), Arc::new(|_| true));
+        assert!(reply(ELEVATED, false, Some(&gate)).unwrap().is_none());
+        assert_refused(
+            reply(ELEVATED, false, Some(&gate)).unwrap(),
+            "e",
+            "duplicate",
+        );
+        assert!(gate.held().is_empty());
+        assert!(gate.permission_reply(false).is_none());
+    }
+
+    #[test]
+    fn interruption_refuses_new_and_pending_permission_requests() {
+        let read = permission_line("read", "mcp__mcptools__execute", &serde_json::json!({}));
+        assert_refused(reply(&read, true, None).unwrap(), "read", "interrupt");
+
+        let gate = OutputGate::pushing(Grants::default(), Arc::new(|_| true));
+        assert!(reply(ELEVATED, false, Some(&gate)).unwrap().is_none());
+        assert_refused(gate.permission_reply(true), "e", "interrupt");
+        assert!(gate.take_denied().is_empty());
+    }
+
+    #[test]
+    fn unavailable_permission_listeners_report_why_the_request_was_refused() {
+        let not_listening = OutputGate::new();
+        assert_refused(
+            reply(ELEVATED, false, Some(&not_listening)).unwrap(),
+            "e",
+            "not listening",
+        );
+
+        let no_client = OutputGate::pushing(Grants::default(), Arc::new(|_| false));
+        assert_refused(
+            reply(ELEVATED, false, Some(&no_client)).unwrap(),
+            "e",
+            "no client",
+        );
+        assert!(no_client.held().is_empty());
+
+        let stopped = OutputGate::pushing(Grants::default(), Arc::new(|_| true));
+        assert!(reply(ELEVATED, false, Some(&stopped)).unwrap().is_none());
+        stopped.listen(false);
+        assert_refused(stopped.permission_reply(false), "e", "listener stopped");
+        assert!(stopped.take_denied().is_empty());
     }
 
     fn exchange(total: f64, with_usage: bool) -> IterationCosts {

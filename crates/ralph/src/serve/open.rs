@@ -28,7 +28,7 @@ use ralph_core::schedule::proposed;
 use ralph_core::serve_hold_seat::HoldSeat;
 use ralph_core::serve_log::{changes, observe, Sample, Scope, ServeEvent};
 use ralph_core::serve_supervisor::{CloseMark, Effect, Input};
-use ralph_core::worker::Grants;
+use ralph_core::worker::{Grants, PermissionMode};
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::claim::ChatClaim;
 use ralph_server::chat::fork::open_fork;
@@ -444,6 +444,7 @@ pub(super) fn open_session_with_headless(
     let mut output = serve_output(
         Arc::clone(&sink),
         effective_grants(&settings.loaded.config.chat, store_dir),
+        settings.loaded.config.chat.permissions_setting().0,
         chat_ask(key, store_dir),
     );
     output.reply_display =
@@ -603,11 +604,16 @@ pub(super) fn chat_ask(key: &SessionKey, dir: &Path) -> ChatAsk {
     }
 }
 
-pub(super) fn serve_output(sink: Arc<SocketSink>, grants: Grants, ask: ChatAsk) -> TurnOutput {
+pub(super) fn serve_output(
+    sink: Arc<SocketSink>,
+    grants: Grants,
+    mode: PermissionMode,
+    ask: ChatAsk,
+) -> TurnOutput {
     let wire = Arc::clone(&sink);
     let push: AskPush = Arc::new(move |content| wire.ask(&chat_frame(&ask, content.clone())));
     TurnOutput {
-        gate: Arc::new(OutputGate::pushing(grants, push)),
+        gate: Arc::new(OutputGate::pushing(grants, push).with_mode(mode)),
         sink,
         reply_display: ReplyDisplay::for_serve(&ChatCapabilities::default()),
         show_tools: true,
@@ -795,6 +801,7 @@ mod tests {
             serve_output(
                 Arc::new(SocketSink::default()),
                 Grants::default(),
+                PermissionMode::Ask,
                 chat_ask(&SessionKey::Main, Path::new(""))
             )
             .show_tools
@@ -807,6 +814,7 @@ mod tests {
         let output = serve_output(
             Arc::new(SocketSink::default()),
             Grants::default(),
+            PermissionMode::Ask,
             chat_ask(&SessionKey::Main, Path::new("")),
         );
         assert_eq!(output.reply_display.images, ReplyImages::Inline);
@@ -828,6 +836,7 @@ mod tests {
         let output = serve_output(
             sink,
             Grants::default(),
+            PermissionMode::Ask,
             chat_ask(&SessionKey::Main, Path::new("")),
         );
         let line = serde_json::json!({"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"mcp__mcptools__execute","input":{"allowWrites":true}}}).to_string();

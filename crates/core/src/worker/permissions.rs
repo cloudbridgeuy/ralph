@@ -228,6 +228,38 @@ pub fn answer_message(choice: Choice, classes: Classes, saved_to: Option<&str>) 
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    Question,
+    Duplicate,
+    Interrupted,
+    Invalid,
+    Malformed,
+    NoGate,
+    NotListening,
+    NoClient,
+    ListenerStopped,
+    Unavailable,
+}
+
+impl Refusal {
+    pub fn response(self, id: &str) -> String {
+        let message = match self {
+            Self::Question => "ralph chat cannot return answers through this form. Ask the question in your reply text instead.",
+            Self::Duplicate => "Ralph refused this tool call because it received a duplicate request ID.",
+            Self::Interrupted => "Ralph refused this tool call because the turn was interrupted.",
+            Self::Invalid => "Ralph refused this tool call because the request has invalid permission flags.",
+            Self::Malformed => "Ralph refused this tool call because the permission request is malformed.",
+            Self::NoGate => "Ralph refused this tool call because there is no gate to request approval.",
+            Self::NotListening => "Ralph refused this tool call because the permission gate is not listening for requests.",
+            Self::NoClient => "Ralph refused this tool call because no client received the approval request.",
+            Self::ListenerStopped => "Ralph refused this tool call because the permission listener stopped.",
+            Self::Unavailable => "Ralph refused this tool call because it could not create an approval token.",
+        };
+        super::claude::control_response(id, &json!({"behavior": "deny", "message": message}))
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum GateCall {
     Allow,
@@ -244,6 +276,26 @@ pub fn mcptools_gate(grants: Grants, ask: &ClaudePermission) -> GateCall {
         McptoolsDecision::Elevated(needed) => match grants.missing(needed) {
             missing if missing == Classes::default() => GateCall::Allow,
             missing => GateCall::Prompt(missing),
+        },
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChatApproval {
+    Allow,
+    Ask(Option<Classes>),
+    Refuse(Refusal),
+}
+
+pub fn chat_approval(mode: PermissionMode, grants: Grants, ask: &ClaudePermission) -> ChatApproval {
+    match ask.content.tool.as_str() {
+        "ExitPlanMode" => ChatApproval::Ask(None),
+        "AskUserQuestion" => ChatApproval::Refuse(Refusal::Question),
+        _ => match (mcptools_gate(grants, ask), mode) {
+            (GateCall::Allow, _) | (GateCall::Other, PermissionMode::Yolo) => ChatApproval::Allow,
+            (GateCall::Deny, _) => ChatApproval::Refuse(Refusal::Invalid),
+            (GateCall::Prompt(classes), _) => ChatApproval::Ask(Some(classes)),
+            (GateCall::Other, PermissionMode::Ask) => ChatApproval::Ask(None),
         },
     }
 }

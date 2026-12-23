@@ -3,7 +3,7 @@ use ralph_core::chat_denied::Denied;
 use ralph_core::worker::{
     encode_summary_detail, extract_summary_detail, gate_options, permission_card,
     permission_response, sanitize_inline, split_summary_detail, BlockedContent, CardContext,
-    Choice, Classes, ClaudePermission, Grants, PermissionCard,
+    Choice, Classes, ClaudePermission, Grants, PermissionCard, PermissionMode, Refusal,
 };
 use std::fmt;
 use std::io::{self, Write};
@@ -90,7 +90,7 @@ struct PendingPermission {
     shown: BlockedContent,
     ask: ClaudePermission,
     missing: Classes,
-    answer: Option<String>,
+    answer: Option<Result<Choice, Refusal>>,
 }
 
 #[derive(Debug)]
@@ -109,14 +109,32 @@ impl Outcome {
 }
 
 const NO_MATCH: &str = "No matching main chat permission request.";
-const INVALID_OPTION: &str = "Invalid option; use allow_once|deny|allow_always.";
+
+fn invalid_option(pending: &PendingPermission) -> Outcome {
+    let options = pending
+        .shown
+        .options
+        .iter()
+        .map(|option| option.option_id.as_str())
+        .collect::<Vec<_>>()
+        .join("|");
+    Outcome::Refused(format!("Invalid option. Use {options}."))
+}
 
 fn apply(state: &mut GateState, index: usize, choice: Choice) -> Outcome {
     let Some(pending) = state.permissions.get_mut(index) else {
         return Outcome::Refused(NO_MATCH.into());
     };
+    if !pending
+        .shown
+        .options
+        .iter()
+        .any(|option| option.option_id == choice.option_id())
+    {
+        return invalid_option(pending);
+    }
     let classes = pending.missing;
-    pending.answer = Some(choice.option_id().to_string());
+    pending.answer = Some(Ok(choice));
     if choice == Choice::Deny {
         state.denied.push(Denied {
             tool: pending.shown.tool.clone(),
@@ -132,6 +150,7 @@ fn apply(state: &mut GateState, index: usize, choice: Choice) -> Outcome {
 #[derive(Debug, Default)]
 pub struct OutputGate {
     state: Mutex<GateState>,
+    mode: PermissionMode,
 }
 
 pub(super) fn write_direct(stream: Stream, text: &str) {
@@ -171,6 +190,7 @@ impl OutputGate {
                 grants,
                 ..GateState::default()
             }),
+            mode: PermissionMode::Ask,
         }
     }
 
@@ -182,7 +202,17 @@ impl OutputGate {
                 notify: Notify::Push(push),
                 ..GateState::default()
             }),
+            mode: PermissionMode::Ask,
         }
+    }
+
+    pub fn with_mode(mut self, mode: PermissionMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    pub(super) fn mode(&self) -> PermissionMode {
+        self.mode
     }
 
     pub(crate) fn grants(&self) -> Grants {
@@ -200,19 +230,27 @@ impl OutputGate {
         state.listening = active;
         if !active {
             for pending in &mut state.permissions {
-                pending.answer = Some("deny".into());
+                pending.answer = Some(Err(Refusal::ListenerStopped));
             }
         }
     }
 
     pub fn request_permission(&self, ask: ClaudePermission, missing: Classes) -> bool {
+        self.enqueue(ask, Some(missing)).is_ok()
+    }
+
+    pub(crate) fn enqueue(
+        &self,
+        ask: ClaudePermission,
+        missing: Option<Classes>,
+    ) -> Result<(), Refusal> {
         let mut state = self.lock();
         if !state.listening {
-            return false;
+            return Err(Refusal::NotListening);
         }
         let mut bytes = [0u8; 16];
         if getrandom::fill(&mut bytes).is_err() {
-            return false;
+            return Err(Refusal::Unavailable);
         }
         let token = bytes
             .iter()
@@ -224,7 +262,10 @@ impl OutputGate {
         content.request_id = token.clone();
         content.tool = sanitize_inline(&content.tool);
         content.summary = encode_summary_detail(&headline, detail.as_deref());
-        content.options = gate_options(missing);
+        if let Some(missing) = missing {
+            content.options = gate_options(missing);
+        }
+        let missing = missing.unwrap_or_default();
         let show_fallback = !state.tty || state.permissions.iter().any(|p| p.answer.is_none());
         let card = permission_card(
             &content,
@@ -253,17 +294,18 @@ impl OutputGate {
                 } else {
                     write_direct(Stream::Stdout, &notice);
                 }
-                true
+                Ok(())
             }
             Notify::Push(push) => {
                 drop(state);
-                let sent = push(&content);
-                if !sent {
+                if push(&content) {
+                    Ok(())
+                } else {
                     self.lock()
                         .permissions
                         .retain(|p| p.shown.request_id != token);
+                    Err(Refusal::NoClient)
                 }
-                sent
             }
         }
     }
@@ -276,7 +318,7 @@ impl OutputGate {
             .position(|p| state.listening && p.shown.request_id == token && p.answer.is_none());
         match (index, Choice::from_option(option)) {
             (None, _) => Outcome::Refused(NO_MATCH.into()),
-            (Some(_), None) => Outcome::Refused(INVALID_OPTION.into()),
+            (Some(index), None) => invalid_option(&state.permissions[index]),
             (Some(index), Some(choice)) => apply(state, index, choice),
         }
     }
@@ -314,32 +356,34 @@ impl OutputGate {
         std::mem::take(&mut self.lock().denied)
     }
 
-    pub(crate) fn take_answer(&self, deny: bool) -> Option<(ClaudePermission, Choice)> {
+    fn take_result(&self, deny: bool) -> Option<(ClaudePermission, Result<Choice, Refusal>)> {
         let mut state = self.lock();
         let position = state
             .permissions
             .iter()
             .position(|p| deny || p.answer.is_some())?;
         let pending = state.permissions.remove(position);
-        let choice = if deny || !state.listening {
-            Choice::Deny
+        let answer = if deny {
+            Err(Refusal::Interrupted)
         } else {
-            pending
-                .answer
-                .as_deref()
-                .and_then(Choice::from_option)
-                .unwrap_or(Choice::Deny)
+            pending.answer.unwrap_or(Err(Refusal::ListenerStopped))
         };
-        Some((pending.ask, choice))
+        Some((pending.ask, answer))
+    }
+
+    pub(crate) fn take_answer(&self, deny: bool) -> Option<(ClaudePermission, Choice)> {
+        let (ask, answer) = self.take_result(deny)?;
+        Some((ask, answer.unwrap_or(Choice::Deny)))
     }
 
     pub(super) fn permission_reply(&self, deny: bool) -> Option<String> {
-        let (ask, choice) = self.take_answer(deny)?;
-        Some(permission_response(
-            &ask.content.request_id,
-            choice.option_id(),
-            &ask.input,
-        ))
+        let (ask, answer) = self.take_result(deny)?;
+        Some(match answer {
+            Ok(choice) => {
+                permission_response(&ask.content.request_id, choice.option_id(), &ask.input)
+            }
+            Err(reason) => reason.response(&ask.content.request_id),
+        })
     }
 
     pub(crate) fn cancel_permission(&self, id: Option<&str>) {

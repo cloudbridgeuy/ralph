@@ -85,11 +85,10 @@ fn request_id(control: &Value) -> Option<&str> {
 fn permission(control: &Value) -> Option<ClaudePermission> {
     let request = &control["request"];
     let request_id = request_id(control)?;
-    let input = request["input"].clone();
-    if !input.is_object() {
-        return None;
-    }
-    let tool = request["tool_name"].as_str().unwrap_or("tool");
+    let input = request.get("input").filter(|v| v.is_object())?;
+    let tool = request["tool_name"]
+        .as_str()
+        .filter(|t| !t.trim().is_empty())?;
     let summary = request["description"]
         .as_str()
         .or(input["command"].as_str())
@@ -111,7 +110,7 @@ fn permission(control: &Value) -> Option<ClaudePermission> {
             ],
             pending: Vec::new(),
         },
-        input,
+        input: input.clone(),
     }))
 }
 

@@ -365,7 +365,10 @@ pub fn run(
     let (gate, sink) = prompt::turn_output(
         &theme_config,
         Arc::clone(&resize),
-        ralph_server::config::effective_grants(&config.chat, &store_dir),
+        (
+            ralph_server::config::effective_grants(&config.chat, &store_dir),
+            config.chat.permissions_setting().0,
+        ),
         caps.spec_ui,
         chat_config.thinking,
     )?;
