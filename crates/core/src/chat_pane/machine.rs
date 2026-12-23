@@ -1,10 +1,12 @@
-use super::{Activity, LogEntry, PaneLog, Surface, ToastLine, PASSING_LIFETIME};
+use super::{Activity, Kept, Surface, ToastLine, PASSING_LIFETIME};
 use crate::chat_draft::Draft;
+use crate::chat_edit_mode::PromptMode;
 use crate::chat_hold_progress::HoldProgress;
 use crate::chat_pair::{pending_hint, QuestionKind};
-use crate::chat_status::{Route, Status};
+use crate::chat_status::{priority_footer, prompt_footer, truncate_to_width, Route, Status};
 use crate::chat_switch::SwitchRequest;
 use std::time::Instant;
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Size {
@@ -24,13 +26,21 @@ pub struct HeldWorkers {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+struct Passing {
+    line: ToastLine,
+    shown: Instant,
+    kept: bool,
+    multiline: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Pane {
     pub activity: Activity,
     pub held_workers: Option<HeldWorkers>,
     pub surface: Surface,
     pub status: Option<Status>,
-    passing: Option<(ToastLine, Instant)>,
-    pub log: PaneLog<LogEntry>,
+    passing: Option<Passing>,
+    pub kept: Kept,
     pub hint: Option<String>,
     pub size: Size,
 }
@@ -43,7 +53,7 @@ impl Pane {
             surface: Surface::Drawn,
             status: None,
             passing: None,
-            log: PaneLog::default(),
+            kept: Kept::default(),
             hint: None,
             size,
         }
@@ -52,7 +62,32 @@ impl Pane {
     pub fn footer_notice(&self) -> Option<&str> {
         self.hint
             .as_deref()
-            .or_else(|| self.passing.as_ref().map(|(line, _)| line.as_str()))
+            .or_else(|| self.passing.as_ref().map(|passing| passing.line.as_str()))
+    }
+
+    pub fn footer(&self, status: &Status, mode: PromptMode) -> String {
+        let width = usize::from(self.size.columns);
+        if let Some(hint) = self.hint.as_deref() {
+            return priority_footer(hint, width, mode);
+        }
+        if let Some(passing) = &self.passing {
+            let text = passing.line.as_str();
+            if passing.kept && (passing.multiline || text.width() > width) {
+                let suffix = " · Ctrl+T";
+                let preview = truncate_to_width(text, width.saturating_sub(suffix.width()));
+                return priority_footer(&format!("{preview}{suffix}"), width, mode);
+            }
+            return priority_footer(text, width, mode);
+        }
+        if !status.closes.is_empty() {
+            return prompt_footer(None, status, width, mode);
+        }
+        let unread = self.kept.unread();
+        if unread > 0 {
+            let noun = if unread == 1 { "notice" } else { "notices" };
+            return priority_footer(&format!("{unread} {noun} · Ctrl+T reads"), width, mode);
+        }
+        prompt_footer(None, status, width, mode)
     }
 }
 
@@ -60,7 +95,7 @@ impl Pane {
 pub enum Event {
     Status(Box<Status>),
     Notice(String),
-    Changed(ToastLine),
+    Kept(String),
     Passing(ToastLine),
     TurnStarted,
     TurnEnded,
@@ -93,15 +128,23 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
             pane.status = Some(*status);
             vec![Effect::Draw]
         }
-        Event::Notice(text) => post(&mut pane, text),
-        Event::Changed(line) | Event::Passing(line) => {
-            pane.passing = Some((line, now));
+        Event::Notice(text) | Event::Kept(text) => post(&mut pane, text, now),
+        Event::Passing(line) => {
+            pane.passing = Some(Passing {
+                line,
+                shown: now,
+                kept: false,
+                multiline: false,
+            });
             vec![Effect::Draw]
         }
-        Event::Key(PaneKey::DismissPassing) => draw_if(pane.passing.take().is_some()),
+        Event::Key(PaneKey::DismissPassing) => {
+            let cleared = pane.passing.take().is_some();
+            draw_if(pane.kept.mark_read() || cleared)
+        }
         Event::Tick => draw_if(
             pane.passing
-                .take_if(|(_, shown)| now.saturating_duration_since(*shown) >= PASSING_LIFETIME)
+                .take_if(|passing| now.saturating_duration_since(passing.shown) >= PASSING_LIFETIME)
                 .is_some(),
         ),
         Event::TurnStarted => {
@@ -124,6 +167,7 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
         Event::Answered => {
             if matches!(pane.activity, Activity::Asking { .. }) {
                 pane.hint = None;
+                pane.kept.close();
             }
             pane.activity = pane.activity.answered();
             vec![Effect::Draw]
@@ -164,6 +208,9 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
         }
         Event::EditorClosed(draft) if pane.surface == Surface::EditorOpen => {
             pane.surface = Surface::Drawn;
+            if draft.is_some() {
+                pane.kept.close();
+            }
             let mut effects: Vec<Effect> = draft.map(Effect::SetDraft).into_iter().collect();
             effects.push(Effect::Draw);
             effects
@@ -191,10 +238,17 @@ fn draw_if(changed: bool) -> Vec<Effect> {
     }
 }
 
-fn post(pane: &mut Pane, text: String) -> Vec<Effect> {
-    if text.trim().is_empty() {
+fn post(pane: &mut Pane, text: String, now: Instant) -> Vec<Effect> {
+    let Some(line) = ToastLine::first_line(&text) else {
         return Vec::new();
-    }
-    pane.log.push(LogEntry::Notice(text));
+    };
+    let multiline = text.contains('\n');
+    pane.kept.push(text);
+    pane.passing = Some(Passing {
+        line,
+        shown: now,
+        kept: true,
+        multiline,
+    });
     vec![Effect::Draw]
 }

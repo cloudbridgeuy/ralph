@@ -3,7 +3,7 @@ use super::complete::complete;
 use super::draw::{draw, search_area, Chrome};
 use super::editor;
 use super::input::Input;
-use super::keys::{dispatch, paste_text, KeyRoute};
+use super::keys::{dispatch, paste_text, read_key, KeyRoute};
 use super::link::{Handback, Inbound, Outbound, Panel, Setup, Side, Steered};
 use super::paste::paste;
 use super::status::{Boxed, Running};
@@ -21,7 +21,7 @@ use ralph_core::chat_pane::{
     PaneKey, Recall, Resume, Size, ToastLine,
 };
 use ralph_core::chat_runs::Lands;
-use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Route, Status};
+use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, SteerTo};
 use std::collections::{BTreeSet, VecDeque};
@@ -123,6 +123,7 @@ impl Shell {
                 match event::read() {
                     Ok(TerminalEvent::Key(key)) if key.kind == KeyEventKind::Press => self.key(key),
                     Ok(TerminalEvent::Paste(text)) => {
+                        self.pane.kept.close();
                         paste_text(&mut self.input, &mut self.recall, &text);
                     }
                     Ok(TerminalEvent::Resize(columns, rows)) => {
@@ -143,6 +144,7 @@ impl Shell {
                 if let Some(draft) = Draft::parse(&text)
                     .filter(|_| self.draft_is_empty() && self.recall.preview().is_none())
                 {
+                    self.pane.kept.close();
                     self.input.reset(draft.as_str());
                     self.recall.end_walk();
                 }
@@ -168,6 +170,7 @@ impl Shell {
                 self.apply(vec![Event::Asked(kind)]);
                 if !hinted {
                     self.pane.hint = None;
+                    self.pane.kept.open(None);
                 }
             }
             Inbound::Turn { cancel, queue, on } => {
@@ -255,12 +258,7 @@ impl Shell {
         });
         let bar = (self.setup.facts)();
         let facts = bar.clone().map(Status::from).unwrap_or_default();
-        let footer = prompt_footer(
-            self.pane.footer_notice(),
-            &facts,
-            usize::from(columns),
-            self.input.mode(),
-        );
+        let footer = self.pane.footer(&facts, self.input.mode());
         let status = self.setup.status.line(bar.as_ref(), running, columns);
         let chrome = Chrome {
             status: &status,
@@ -311,6 +309,9 @@ impl Shell {
     }
 
     fn key(&mut self, key: KeyEvent) {
+        if read_key(&mut self.pane, &mut self.recall, key) {
+            return;
+        }
         if let KeyCode::Char(ch) = key.code {
             if !key.modifiers.contains(KeyModifiers::CONTROL)
                 && pane_action(PaneInput::Text, self.pane.activity, self.draft_is_empty())
@@ -368,6 +369,16 @@ impl Shell {
     }
 
     fn answer(&mut self, answer: Option<String>) {
+        if answer
+            .as_deref()
+            .is_some_and(ralph_core::chat_pair::asks_again)
+        {
+            self.pane.kept.open(None);
+            if self.pane.hint.is_some() {
+                let _ = self.out.send(Outbound::Answer(answer));
+            }
+            return;
+        }
         let _ = self.out.send(Outbound::Answer(answer));
         self.apply(vec![Event::Answered]);
     }
@@ -384,7 +395,10 @@ impl Shell {
         }
         match action {
             PaneAction::AnswerDraft => self.answer(Some(line)),
-            _ if asks_info(&line) => self.apply(vec![Event::Notice(self.info())]),
+            _ if asks_info(&line) => {
+                let info = self.info();
+                self.pane.kept.open(Some(info));
+            }
             PaneAction::MidTurn => self.mid_turn(&line),
             PaneAction::Send => {
                 let _ = self.out.send(Outbound::Line(line));

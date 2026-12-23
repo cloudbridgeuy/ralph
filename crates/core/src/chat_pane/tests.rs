@@ -2,7 +2,7 @@ use super::*;
 use crate::chat_draft::Draft;
 use crate::chat_edit_mode::PromptMode;
 use crate::chat_pair::QuestionKind;
-use crate::chat_status::{prompt_footer, route_input, EmptySubmit, Route, Status};
+use crate::chat_status::{route_input, EmptySubmit, Route, Status};
 use crate::chat_switch::SwitchRequest;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -31,12 +31,8 @@ fn feed(pane: Pane, events: impl IntoIterator<Item = Event>) -> (Pane, Vec<Effec
     state
 }
 
-fn notice(text: &str) -> Event {
-    Event::Notice(text.to_string())
-}
-
 fn changed(text: &str) -> Event {
-    Event::Changed(ToastLine::first_line(text).unwrap())
+    Event::Passing(ToastLine::first_line(text).unwrap())
 }
 
 fn unread(count: usize) -> Status {
@@ -47,12 +43,7 @@ fn unread(count: usize) -> Status {
 }
 
 fn rendered(pane: &Pane) -> String {
-    prompt_footer(
-        pane.footer_notice(),
-        &Status::default(),
-        usize::from(pane.size.columns),
-        PromptMode::Emacs,
-    )
+    pane.footer(&Status::default(), PromptMode::Emacs)
 }
 
 #[test]
@@ -153,7 +144,7 @@ fn a_status_change_redraws_the_two_lines_and_adds_no_log_row() {
     let (pane, effects) = feed(pane(), [Event::Status(Box::new(unread(2)))]);
     assert_eq!(effects, [Effect::Draw]);
     assert_eq!(pane.status, Some(unread(2)));
-    assert_eq!(pane.log.iter().count(), 0);
+    assert_eq!(pane.kept.iter().count(), 0);
 }
 
 #[test]
@@ -168,7 +159,7 @@ fn a_nap_shows_in_the_prefix_line_not_as_a_new_line() {
         pane.status.as_ref().map(|status| status.napping),
         Some(true)
     );
-    assert_eq!(pane.log.iter().count(), 0);
+    assert_eq!(pane.kept.iter().count(), 0);
     assert_eq!(pane.footer_notice(), None);
 }
 
@@ -184,7 +175,7 @@ fn an_inbox_count_change_shows_only_in_the_suffix_line_with_no_toast_or_log_row(
     assert_eq!(effects, [Effect::Draw]);
     assert_eq!(pane.status, Some(unread(3)));
     assert_eq!(pane.footer_notice(), None);
-    assert_eq!(pane.log.iter().count(), 0);
+    assert_eq!(pane.kept.iter().count(), 0);
 }
 
 #[test]
@@ -196,7 +187,7 @@ fn inbox_mode_shows_only_as_a_pill_with_no_toast_or_log_row() {
         crate::status_mode::Mode::Inbox
     );
     assert_eq!(pane.footer_notice(), None);
-    assert_eq!(pane.log.iter().count(), 0);
+    assert_eq!(pane.kept.iter().count(), 0);
 }
 
 #[test]
@@ -279,27 +270,10 @@ fn a_passing_message_is_recut_after_a_resize() {
 
 #[test]
 fn a_hold_command_result_shows_in_the_suffix() {
-    let (pane, effects) = feed(pane(), [changed("hold: on")]);
+    let (pane, effects) = feed(pane(), [Event::Kept("hold: on".into())]);
     assert_eq!(effects, [Effect::Draw]);
     assert_eq!(rendered(&pane), "hold: on");
-}
-
-#[test]
-fn the_pane_log_holds_only_notices() {
-    let (pane, _) = feed(
-        pane(),
-        [
-            Event::Status(Box::new(unread(1))),
-            Event::TurnStarted,
-            Event::Notice("a\nb".into()),
-            Event::Changed(ToastLine::first_line("c").unwrap()),
-            Event::Tick,
-        ],
-    );
-    assert_eq!(
-        pane.log.iter().collect::<Vec<_>>(),
-        [&LogEntry::Notice("a\nb".into())]
-    );
+    assert_eq!(pane.kept.iter().collect::<Vec<_>>(), ["hold: on"]);
 }
 
 fn route(line: &str) -> Route {
@@ -439,7 +413,7 @@ fn a_turn_end_hands_on_no_command_typed_during_the_turn() {
 fn every_event() -> Vec<Event> {
     vec![
         Event::Status(Box::new(unread(0))),
-        notice("report"),
+        Event::Kept("report".into()),
         Event::TurnStarted,
         Event::TurnEnded,
         Event::OpenEditor,
@@ -456,10 +430,14 @@ fn walk(pane: &Pane, left: usize, events: &[Event]) {
     for event in events {
         let (next, effects) = step(pane.clone(), event.clone(), at(0));
         let expected = match event {
-            Event::Changed(line) => Some(line.as_str()),
+            Event::Passing(line) => Some(line.as_str()),
+            Event::Kept(text) => Some(text.as_str()),
             _ => pane.footer_notice(),
         };
         assert_eq!(next.footer_notice(), expected, "{event:?}");
+        if let Event::Kept(text) = event {
+            assert_eq!(next.kept.iter().last(), Some(text.as_str()), "{event:?}");
+        }
         if next.surface == Surface::EditorOpen {
             assert!(!effects.contains(&Effect::Draw), "{event:?}");
         }
@@ -485,23 +463,53 @@ fn every_event_order_keeps_the_passing_message_and_effects_in_step() {
 }
 
 #[test]
-fn a_notice_shows_once_in_full_in_the_log_and_not_in_the_suffix() {
-    let table = "┌──────┐\n│ main │\n└──────┘";
-    let (pane, effects) = feed(pane(), [notice(table)]);
-    assert_eq!(effects, [Effect::Draw]);
-    assert_eq!(pane.footer_notice(), None);
+fn a_kept_notice_leaves_a_count_after_its_message_expires() {
+    let (pane, _) = step(pane(), Event::Kept("worker done\nmore".into()), at(0));
+    assert_eq!(rendered(&pane), "worker done · Ctrl+T");
+    let (pane, _) = step(pane, Event::Tick, at(9));
+    assert_eq!(rendered(&pane), "worker done · Ctrl+T");
+    let (pane, _) = step(pane, Event::Tick, at(10));
+    assert_eq!(rendered(&pane), "1 notice · Ctrl+T reads");
+    assert_eq!(pane.kept.iter().collect::<Vec<_>>(), ["worker done\nmore"]);
+}
+
+#[test]
+fn a_long_kept_preview_reserves_room_for_the_reader_hint() {
+    let (pane, _) = feed(
+        pane(),
+        [
+            Event::Kept("abcdefghijklmnop\nmore".into()),
+            Event::Resized(Size {
+                columns: 16,
+                rows: 24,
+            }),
+        ],
+    );
+    assert_eq!(rendered(&pane), "abcdefg · Ctrl+T");
     assert_eq!(
-        pane.log.iter().collect::<Vec<_>>(),
-        [&LogEntry::Notice(table.into())]
+        pane.kept.iter().collect::<Vec<_>>(),
+        ["abcdefghijklmnop\nmore"]
     );
 }
 
 #[test]
-fn a_changed_line_shows_in_the_suffix_and_not_in_the_log() {
-    let line = ToastLine::first_line("hold: on").unwrap();
-    let (pane, _) = feed(pane(), [Event::Changed(line)]);
+fn escape_marks_kept_notices_read_without_losing_them() {
+    let (pane, _) = feed(
+        pane(),
+        [Event::Kept("first".into()), Event::Kept("second".into())],
+    );
+    let (pane, _) = step(pane, Event::Tick, at(10));
+    assert_eq!(rendered(&pane), "2 notices · Ctrl+T reads");
+    let (pane, _) = step(pane, Event::Key(PaneKey::DismissPassing), at(11));
+    assert!(rendered(&pane).contains("Enter send"));
+    assert_eq!(pane.kept.iter().collect::<Vec<_>>(), ["first", "second"]);
+}
+
+#[test]
+fn a_passing_line_shows_in_the_suffix_and_is_not_kept() {
+    let (pane, _) = feed(pane(), [changed("hold: on")]);
     assert_eq!(pane.footer_notice(), Some("hold: on"));
-    assert_eq!(pane.log.iter().count(), 0);
+    assert_eq!(pane.kept.iter().count(), 0);
 }
 
 fn held_worker() -> crate::chat_hold_progress::HoldProgress {

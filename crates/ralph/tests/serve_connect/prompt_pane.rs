@@ -9,6 +9,7 @@ const UP: &str = "\x1b[A";
 const DOWN: &str = "\x1b[B";
 const LEFT: &str = "\x1b[D";
 const ESC: &str = "\x1b";
+const CTRL_T: &str = "\x14";
 const CTRL_U: &str = "\x15";
 const CTRL_Z: &str = "\x1a";
 pub(super) const PANE_READY: &str = "Enter send";
@@ -331,22 +332,33 @@ fn a_prompt_pane_frees_its_pair_id_when_it_detaches() {
     fixture.pane_sends(&again, "reused-zq");
 }
 
+fn reader_contains(screen: &str, text: &str) -> bool {
+    let rows: Vec<&str> = screen.lines().collect();
+    rows.get(1..rows.len().saturating_sub(1))
+        .is_some_and(|body| body.iter().any(|row| row.contains(text)))
+}
+
 #[test]
 fn info_in_a_prompt_pane_names_the_pair_and_whether_an_output_pane_follows() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.prompt_pane(&["--pair", "info-zq"]);
     fixture.press(&pty, "/info\r");
-    fixture.shows(&pty, "output pane attached: no");
-    let screen = fixture.screen(&pty.output);
+    let screen = fixture.wait_for("info in the reader", |f| {
+        let screen = f.visible(&pty.output);
+        reader_contains(&screen, "output pane attached: no").then_some(screen)
+    });
     for line in ["pair: info-zq", "--output --follow info-zq", "thread: main"] {
         assert!(screen.contains(line), "{line}: {screen}");
     }
+    fixture.press(&pty, ESC);
+    fixture.wait_for("info to close", |f| {
+        (!f.visible(&pty.output).contains("pair: info-zq")).then_some(())
+    });
     let (_output, _shown) = fixture.output_pane("info-zq");
     fixture.wait_for("info to see the output pane", |f| {
         f.press(&pty, "/info\r");
-        f.screen(&pty.output)
-            .contains("output pane attached: yes (1)")
-            .then_some(())
+        let screen = f.visible(&pty.output);
+        reader_contains(&screen, "output pane attached: yes (1)").then_some(())
     });
     assert_eq!(fixture.read("turns.log"), "");
 }
@@ -359,9 +371,8 @@ fn a_toast_says_when_no_output_pane_follows_and_when_the_last_one_leaves() {
     let (mut output, _shown) = fixture.output_pane("toast-zq");
     fixture.wait_for("the pane to see the output pane", |f| {
         f.press(&pty, "/info\r");
-        f.screen(&pty.output)
-            .contains("output pane attached: yes (1)")
-            .then_some(())
+        let screen = f.visible(&pty.output);
+        reader_contains(&screen, "output pane attached: yes (1)").then_some(())
     });
     output.0.kill().expect("kill output pane");
     fixture.shows(&pty, "output pane left · /info for the command");
@@ -423,11 +434,37 @@ fn a_command_result_and_a_question_still_show_in_the_prompt_pane() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.prompt_pane(&[]);
     fixture.press(&pty, "/thread open ask-zq --new\r");
-    fixture.shows(&pty, "thread ask-zq is open");
+    fixture.wait_for("the result in the suffix", |f| {
+        let screen = f.visible(&pty.output);
+        screen
+            .lines()
+            .last()
+            .is_some_and(|row| row.contains("thread ask-zq is open"))
+            .then_some(())
+    });
     fixture.press(&pty, "/thread drop ask-zq\r");
-    fixture.shows(&pty, "[y/n]");
+    fixture.wait_for("the question in the reader", |f| {
+        let screen = f.visible(&pty.output);
+        reader_contains(&screen, "[y/n]").then_some(())
+    });
+    fixture.press(&pty, ESC);
+    fixture.wait_for("the reader to close", |f| {
+        (!reader_contains(&f.visible(&pty.output), "[y/n]")).then_some(())
+    });
+    fixture.press(&pty, CTRL_T);
+    fixture.wait_for("the question to reopen", |f| {
+        let screen = f.visible(&pty.output);
+        reader_contains(&screen, "[y/n]").then_some(())
+    });
     pty.keys().write_all(b"n\r").expect("answer");
-    fixture.shows(&pty, "cancelled, nothing sent");
+    fixture.wait_for("the cancellation in the suffix", |f| {
+        let screen = f.visible(&pty.output);
+        screen
+            .lines()
+            .last()
+            .is_some_and(|row| row.contains("cancelled, nothing sent"))
+            .then_some(())
+    });
 }
 
 const TURN_RUNNING: &str = "turn running";
@@ -627,6 +664,11 @@ impl Fixture {
             "{screen}"
         );
         assert!(rows[1].trim().is_empty(), "{screen}");
+        self.press(&pty, CTRL_T);
+        self.wait_for("the result in the reader", |f| {
+            let screen = f.visible(&pty.output);
+            reader_contains(&screen, shown).then_some(())
+        });
     }
 }
 
@@ -636,16 +678,64 @@ fn a_web_reply_in_a_prompt_pane_stays_out_of_the_draft() {
 }
 
 #[test]
-fn a_cell_result_in_a_prompt_pane_stays_out_of_the_draft() {
+fn a_cell_result_shows_in_the_reader_not_the_draft() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.prompt_pane(&["--pair", "cell-zq"]);
     fixture.press(&pty, "!false\r");
-    fixture.shows_after_the_status_line(&pty, "exit 1");
+    fixture.turn_starts("false");
+    fixture.turn_ends();
+    fixture.press(&pty, "reader-draft-zq");
+    fixture.shows_after_the_status_line(&pty, "reader-draft-zq");
+    fixture.press(&pty, CTRL_T);
+    sleep(SETTLE);
     let screen = fixture.visible(&pty.output);
+    assert!(!screen.contains("reader-draft-zq"), "{screen}");
+    let rows: Vec<&str> = screen.lines().collect();
     assert!(
-        screen.lines().nth(1).unwrap_or_default().trim().is_empty(),
+        rows[1..rows.len() - 1]
+            .iter()
+            .any(|row| row.contains("exit 1")),
         "{screen}"
     );
+    fixture.press(&pty, ESC);
+    let screen = fixture.wait_for("the draft to return", |f| {
+        let screen = f.visible(&pty.output);
+        screen
+            .lines()
+            .nth(1)
+            .is_some_and(|row| row.contains("reader-draft-zq"))
+            .then_some(screen)
+    });
+    let rows: Vec<&str> = screen.lines().collect();
+    assert!(
+        !rows[1..rows.len() - 1]
+            .iter()
+            .any(|row| row.contains("exit 1")),
+        "{screen}"
+    );
+}
+
+#[test]
+fn info_opens_the_reader_when_no_output_pane_follows() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "info-reader-zq"]);
+    fixture.press(&pty, "/info\r");
+    let screen = fixture.wait_for("the pair information", |f| {
+        let screen = f.visible(&pty.output);
+        screen.contains("pair: info-reader-zq").then_some(screen)
+    });
+    assert!(
+        screen
+            .lines()
+            .nth(1)
+            .is_some_and(|row| row.contains("pair: info-reader-zq")),
+        "{screen}"
+    );
+    fixture.press(&pty, ESC);
+    fixture.wait_for("info to close", |f| {
+        let screen = f.visible(&pty.output);
+        (!screen.contains("pair: info-reader-zq")).then_some(())
+    });
 }
 
 #[path = "pane_usable.rs"]

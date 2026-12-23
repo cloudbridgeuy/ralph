@@ -6,7 +6,7 @@ use crate::chat::pane::{Inbound, Outbound, Panel};
 use crate::frame::strip_ansi;
 use crate::signal;
 use ralph_core::chat_pair::{asks_again, QuestionKind};
-use ralph_core::chat_pane::{Event, ToastLine};
+use ralph_core::chat_pane::Event;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::program_resume::Departure;
 use ralph_server::chat::serve_proto::{ClientMsg, HistoryOp, ServerMsg};
@@ -22,12 +22,8 @@ impl PanePrinter {
     fn post(&self, text: &dyn Display) {
         let plain = strip_ansi(&text.to_string());
         let plain = plain.trim_end();
-        let event = match plain.contains('\n') {
-            true => Some(Event::Notice(plain.to_string())),
-            false => ToastLine::first_line(plain).map(Event::Changed),
-        };
-        if let Some(event) = event {
-            let _ = self.0.send(Inbound::Event(event));
+        if !plain.trim().is_empty() {
+            let _ = self.0.send(Inbound::Event(Event::Kept(plain.to_string())));
         }
     }
 }
@@ -166,10 +162,7 @@ impl RemoteSession {
             if !hinted || !answer.as_deref().is_some_and(asks_again) {
                 return answer;
             }
-            if let Some(panel) = self.panel() {
-                let text = strip_ansi(question).trim_end().to_string();
-                let _ = panel.to.send(Inbound::Event(Event::Notice(text)));
-            }
+            self.printer.line(&question);
         }
     }
 

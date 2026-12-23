@@ -1,3 +1,6 @@
+#[path = "reader.rs"]
+pub(super) mod reader;
+
 use super::input::Input;
 use crossterm::event::KeyEvent;
 use ralph_core::chat_pane::Recall;
@@ -12,6 +15,19 @@ pub(super) enum KeyRoute {
     PasteImage,
     Complete,
     DismissToast,
+}
+
+pub(super) fn read_key(
+    pane: &mut ralph_core::chat_pane::Pane,
+    recall: &mut Recall,
+    key: KeyEvent,
+) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    if key.code == KeyCode::Char('t') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        recall.search(ralph_core::chat_pane::SearchKey::Cancel);
+    }
+    reader::key(pane, key)
 }
 
 pub(super) fn dispatch(input: &mut Input, recall: &mut Recall, key: KeyEvent) -> KeyRoute {
@@ -363,5 +379,89 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn ctrl_t_opens_the_reader_and_escape_closes_it() {
+        use ralph_core::chat_pair::QuestionKind;
+        use ralph_core::chat_pane::{step, Event, Pane, Size};
+        use std::time::Instant;
+
+        let pane = Pane::new(Size {
+            columns: 80,
+            rows: 24,
+        });
+        let (pane, _) = step(pane, Event::Notice("kept".into()), Instant::now());
+        let (mut pane, _) = step(pane, Event::Asked(QuestionKind::YesNo), Instant::now());
+        assert!(reader::key(
+            &mut pane,
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL)
+        ));
+        assert!(pane.kept.is_open());
+        assert!(reader::key(
+            &mut pane,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
+        ));
+        assert!(!pane.kept.is_open());
+        assert_eq!(
+            pane.hint.as_deref(),
+            Some("answer pending: y/n (? shows the question)")
+        );
+    }
+
+    #[test]
+    fn a_typed_key_closes_the_reader_and_reaches_the_draft() {
+        use ralph_core::chat_pane::{step, Event, Pane, Size};
+        use std::time::Instant;
+
+        let pane = Pane::new(Size {
+            columns: 80,
+            rows: 24,
+        });
+        let (mut pane, _) = step(pane, Event::Notice("kept".into()), Instant::now());
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec![]);
+        assert!(reader::key(
+            &mut pane,
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL)
+        ));
+        let typed = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        if !reader::key(&mut pane, typed) {
+            input.key(typed, &mut recall);
+        }
+        assert!(!pane.kept.is_open());
+        assert_eq!(input.text(), "x");
+    }
+
+    #[test]
+    fn ctrl_t_closes_history_search_and_keeps_the_draft() {
+        use ralph_core::chat_pane::{Pane, Size};
+
+        let mut input = Input::new(EditMode::Emacs);
+        let mut recall = Recall::new(vec!["old needle".into()]);
+        let mut pane = Pane::new(Size {
+            columns: 80,
+            rows: 24,
+        });
+        chars(&mut input, &mut recall, "draft");
+        ctrl(&mut input, &mut recall, 'r');
+        chars(&mut input, &mut recall, "needle");
+        assert!(recall.preview().is_some());
+        assert!(read_key(
+            &mut pane,
+            &mut recall,
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+        ));
+        assert!(pane.kept.is_open());
+        assert!(recall.preview().is_none());
+        assert_eq!(input.text(), "draft");
+        assert!(read_key(
+            &mut pane,
+            &mut recall,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        ));
+        assert!(!pane.kept.is_open());
+        assert!(recall.preview().is_none());
+        assert_eq!(input.text(), "draft");
     }
 }

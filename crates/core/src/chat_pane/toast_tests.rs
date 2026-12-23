@@ -40,11 +40,11 @@ fn a_passing_line_is_recut_to_the_new_width_after_a_resize() {
 }
 
 #[test]
-fn the_pane_log_drops_its_oldest_entry_at_the_cap() {
-    let mut log = PaneLog::default();
-    for at in 0..=LOG_CAP {
-        log.push(at);
+fn the_kept_list_drops_its_oldest_text_at_the_cap() {
+    let mut kept = Kept::default();
+    for at in 0..=100 {
+        kept.push(at.to_string());
     }
-    assert_eq!(log.iter().count(), LOG_CAP);
-    assert_eq!(log.iter().next(), Some(&1));
+    assert_eq!(kept.iter().count(), 100);
+    assert_eq!(kept.iter().next(), Some("1"));
 }
