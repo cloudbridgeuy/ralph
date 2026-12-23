@@ -22,6 +22,7 @@ use ralph_core::chat_answer::AnswerArgs;
 use ralph_core::chat_edit_mode::resolve_edit_mode;
 use ralph_core::chat_pair::PairId;
 use ralph_core::chat_status::{Route, Status};
+use ralph_core::chat_surf::Place;
 use ralph_core::chat_switch::SwitchRequest;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::chat_thread_cmd::ThreadOp;
@@ -383,6 +384,7 @@ struct RemoteSession {
     lost: Cell<Option<deliver::Lost>>,
     turns: Cell<u64>,
     attached: RefCell<Option<ThreadRef>>,
+    earlier: RefCell<Option<Place>>,
     web: RefCell<crate::web::chat::Web>,
     sink: Box<dyn TurnSink>,
     stdout_is_tty: bool,
@@ -435,6 +437,7 @@ impl RemoteSession {
             lost: Cell::default(),
             turns: Cell::new(0),
             attached: RefCell::new(None),
+            earlier: RefCell::new(None),
             web: RefCell::default(),
             sink,
             stdout_is_tty: io::stdout().is_terminal(),

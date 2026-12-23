@@ -286,7 +286,7 @@ impl RemoteSession {
         if self.ask_until(&main, &stop)?.is_none() {
             return Ok(None);
         }
-        self.attached.take();
+        self.set_trail(self.trail().dropped_to_main());
         self.printer.line(&fell_back_line(name, refused));
         Ok(Some(Reattach::FellBackToMain))
     }
