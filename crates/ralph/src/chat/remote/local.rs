@@ -112,7 +112,8 @@ fn render(
         .with_links(target.links)
         .with_spec_ui(target.spec_ui)
         .with_diff(*theme.diff())
-        .with_tools(*theme.tools());
+        .with_tools(*theme.tools())
+        .with_ui(ui);
     draw(&Display {
         ctx: match target.diagrams {
             Some(dir) => ctx.with_diagrams(dir, ui),

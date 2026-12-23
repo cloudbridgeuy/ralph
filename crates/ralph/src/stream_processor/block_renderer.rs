@@ -15,6 +15,7 @@ pub struct BlockRenderer {
     pub(super) markdown: MarkdownTheme,
     pub(super) diff_colors: DiffColors,
     pub(super) tool_colors: ToolColors,
+    ui_colors: UiColors,
     pub(super) highlighting_enabled: bool,
     spec_ui: bool,
     links: ralph_core::program_status::MarkdownLinks,
@@ -41,6 +42,10 @@ impl BlockRenderer {
             .as_ref()
             .map(|config| *config.tools())
             .unwrap_or_default();
+        let ui_colors = theme_config
+            .as_ref()
+            .map(|config| *config.ui())
+            .unwrap_or_default();
         let code_highlighter = match theme_config {
             Some(config) => Highlighter::with_config(config)?,
             None => Highlighter::new(),
@@ -50,6 +55,7 @@ impl BlockRenderer {
             markdown,
             diff_colors,
             tool_colors,
+            ui_colors,
             highlighting_enabled,
             spec_ui: true,
             links: ralph_core::program_status::MarkdownLinks::Visible,
@@ -95,7 +101,8 @@ impl BlockRenderer {
             .with_links(self.links)
             .with_spec_ui(self.spec_ui)
             .with_diff(self.diff_colors)
-            .with_tools(self.tool_colors);
+            .with_tools(self.tool_colors)
+            .with_ui(self.ui_colors);
         match &self.diagrams {
             Some((dir, ui)) => ctx.with_diagrams(dir.as_path(), *ui),
             None => ctx,
@@ -182,5 +189,53 @@ mod tests {
         let out = render_text_block_with(&ctx, &chunk, None, &|_| None);
         assert!(out.contains("saved.png"), "{out}");
         assert!(dir.path().join("saved.png").exists());
+    }
+
+    #[test]
+    fn block_renderer_passes_ui_colors_and_draws_mermaid_pictures_for_live_replies() {
+        use crate::render::ImageSettings;
+        use ralph_core::kitty::Placement;
+        use termimad::crossterm::style::Color;
+
+        let dir = tempfile::tempdir().unwrap();
+        let custom_ui = UiColors {
+            spinner: Color::Rgb {
+                r: 12,
+                g: 34,
+                b: 56,
+            },
+            ..UiColors::default()
+        };
+        let renderer = BlockRenderer::new(None, true)
+            .unwrap()
+            .with_diagrams(dir.path().to_path_buf(), custom_ui);
+        let mut ctx = renderer
+            .render_context()
+            .with_viewport(Viewport::fixed(80, 30));
+        assert_eq!(ctx.ui, custom_ui);
+        ctx.images = Some(ImageSettings {
+            placement: Placement::Direct,
+        });
+        ctx.mermaid_picture = |_, _, ui, _| {
+            if ui.spinner
+                != (Color::Rgb {
+                    r: 12,
+                    g: 34,
+                    b: 56,
+                })
+            {
+                return None;
+            }
+            let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+            png.extend_from_slice(&13u32.to_be_bytes());
+            png.extend_from_slice(b"IHDR");
+            png.extend_from_slice(&80u32.to_be_bytes());
+            png.extend_from_slice(&32u32.to_be_bytes());
+            Some(png)
+        };
+        ctx.mermaid = |_, _| panic!("text fallback must not run when picture succeeds");
+        let chunk = ParsedChunk::code("flowchart LR\n  A --> B", Some("mermaid".into()));
+        let out = render_text_block_with(&ctx, &chunk, None, &|_| None);
+        assert!(out.starts_with("\x1b_G"), "{out:?}");
     }
 }

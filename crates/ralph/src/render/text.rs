@@ -13,7 +13,7 @@ use ralph_core::stream::blocks::ImageFile;
 
 use super::code_frame::{block_kind, body_width, framed, framed_diff};
 use super::hyperlink::{index_labels, plain};
-use super::image::{disk_image, render_with_markers, ImageBounds};
+use super::image::{disk_image, draw_png, mermaid_room, render_with_markers, ImageBounds};
 #[cfg(test)]
 use super::link::mark_links;
 use super::link::{plain_links, scan_links, Destination, Marked};
@@ -149,26 +149,15 @@ fn render_styled_prose(
 }
 
 pub fn render_markdown(ctx: &RenderContext<'_>, text: &str, markdown: &MarkdownTheme) -> String {
-    render_markdown_with(ctx, text, markdown, |_| None)
-}
-
-pub fn render_markdown_with(
-    ctx: &RenderContext<'_>,
-    text: &str,
-    markdown: &MarkdownTheme,
-    picture: impl Fn(&ParsedChunk) -> Option<String>,
-) -> String {
     let ctx = ctx.refreshed();
     let mut spacing = Spacing::default();
     let mut out = String::new();
     for chunk in parse_chunks(text) {
-        let rendered = picture(&chunk).unwrap_or_else(|| {
-            let rendered = render_text_block(&ctx, &chunk, Some(markdown));
-            match chunk.chunk_type {
-                ChunkType::Prose => rendered,
-                _ => rendered + "\n",
-            }
-        });
+        let rendered = render_text_block(&ctx, &chunk, Some(markdown));
+        let rendered = match chunk.chunk_type {
+            ChunkType::Prose => rendered,
+            _ => rendered + "\n",
+        };
         spacing.append(&mut out, &rendered, block_kind(&ctx, &chunk.chunk_type));
     }
     out
@@ -253,6 +242,16 @@ pub fn render_code_block(ctx: &RenderContext<'_>, content: &str, language: Optio
 
     let mut note = String::new();
     if ctx.terminal && language == Some("mermaid") {
+        if let Some(images) = ctx.images {
+            let bounds = ImageBounds::from(ctx.viewport);
+            let room = mermaid_room(bounds);
+            if let Some(drawn) =
+                (ctx.mermaid_picture)(content, ctx.highlighter.theme(), &ctx.ui, room)
+                    .and_then(|png| draw_png(&png, images, bounds))
+            {
+                return drawn;
+            }
+        }
         match (ctx.mermaid)(content, body_width(ctx)) {
             Ok(diagram) => return framed(ctx, &label, &diagram),
             Err(miss) => {

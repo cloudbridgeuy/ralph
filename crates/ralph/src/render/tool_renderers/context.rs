@@ -3,11 +3,13 @@ use crate::highlight::Highlighter;
 use crate::tool_theme::ToolColors;
 use crate::ui_theme::UiColors;
 use ralph_core::mermaid_file::Miss;
+use ralph_core::mermaid_fit::Room;
 use std::path::{Path, PathBuf};
 use syntect::highlighting::Theme;
 
 pub use crate::ansi;
 
+pub type PictureDiagram = fn(&str, &Theme, &UiColors, Room) -> Option<Vec<u8>>;
 pub type SaveDiagram = fn(&str, &Theme, &UiColors, &Path) -> Option<PathBuf>;
 
 #[derive(Clone, Copy)]
@@ -25,11 +27,13 @@ pub struct RenderContext<'a> {
     pub width: usize,
     pub viewport: Viewport,
     pub mermaid: fn(&str, usize) -> Result<String, Miss>,
+    pub mermaid_picture: PictureDiagram,
     pub diagrams: Option<Diagrams<'a>>,
     pub images: Option<crate::render::ImageSettings>,
     pub spec_ui: bool,
     pub diff: DiffColors,
     pub tools: ToolColors,
+    pub ui: UiColors,
 }
 
 const DEFAULT_WIDTH: usize = 80;
@@ -80,11 +84,13 @@ impl<'a> RenderContext<'a> {
             width: viewport.width(terminal),
             viewport,
             mermaid: crate::mermaid_guard::render,
+            mermaid_picture: crate::mermaid_guard::picture,
             diagrams: None,
             images: crate::render::image::enabled(),
             spec_ui: true,
             diff: DiffColors::default(),
             tools: ToolColors::default(),
+            ui: UiColors::default(),
         }
     }
 
@@ -113,11 +119,17 @@ impl<'a> RenderContext<'a> {
     }
 
     pub fn with_diagrams(mut self, dir: &'a Path, ui: UiColors) -> Self {
+        self.ui = ui;
         self.diagrams = Some(Diagrams {
             dir,
             ui,
             save: crate::mermaid_guard::full_size,
         });
+        self
+    }
+
+    pub fn with_ui(mut self, ui: UiColors) -> Self {
+        self.ui = ui;
         self
     }
 

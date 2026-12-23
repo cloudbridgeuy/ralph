@@ -8,11 +8,12 @@ use ralph_core::file_link::path_line;
 use ralph_core::kitty::{
     cell_grid, clamp_placeholder_grid, encode_animation, encode_apc, encode_virtual,
     graphics_probe, graphics_query, graphics_reply, parse_image_markers, placeholder_rows,
-    strip_kitty_apc, GraphicsReply, Metrics, Placement, Segment, TerminalSnapshot,
+    strip_kitty_apc, GraphicsReply, Metrics, Placement, Segment, TerminalSnapshot, ASSUMED_CELL_PX,
     GRAPHICS_QUERY_TIMEOUT,
 };
 
 use ralph_core::kitty_image::{prepare, prepare_animation};
+use ralph_core::mermaid_fit::Room;
 use ralph_core::stream::blocks::{Files, ImageFile};
 
 use super::text::render_markdown;
@@ -109,6 +110,19 @@ pub struct ImageBounds {
 impl ImageBounds {
     pub fn current() -> Self {
         Self::from(Viewport::Live)
+    }
+}
+
+pub(crate) fn mermaid_room(bounds: ImageBounds) -> Room {
+    Room {
+        cell_px: bounds.metrics.map_or(ASSUMED_CELL_PX, |m| {
+            (
+                (u32::from(m.x.get()) / u32::from(m.columns.get())).max(1),
+                (u32::from(m.y.get()) / u32::from(m.rows.get())).max(1),
+            )
+        }),
+        cols: bounds.cols,
+        rows: bounds.rows,
     }
 }
 

@@ -601,3 +601,66 @@ fn list_all_over_connect_answers_with_a_screen() {
     let text = peeked["text"].as_str().unwrap_or_default();
     assert!(text.contains("SENT-ZK9Q"), "{peeked}");
 }
+
+#[test]
+fn a_mermaid_reply_draws_a_picture_over_connect_and_in_an_output_pane() {
+    let fixture = Fixture::start_with("[mermaid]\npicture_timeout_ms = 10000\n");
+    let stub = fixture.root().join("bin/claude");
+    let original = fs::read_to_string(&stub).expect("read stub");
+    let patched = original.replace(
+        "*PICTURE*) next='\\n\\n![shot]('\"$D\"'/pic.png)\\n\\n![gone]('\"$D\"'/gone.png)';;",
+        r#"*PICTURE*) next='\n\n![shot]('"$D"'/pic.png)\n\n![gone]('"$D"'/gone.png)';; *MERMAID*) next='\n\n```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```\n\nAFTER-MMD-ZQ';;"#,
+    );
+    assert_ne!(patched, original, "stub patch did not match");
+    fs::write(&stub, patched).expect("write stub");
+
+    // 1. Single-pane ralph chat --connect
+    let pty = Pty::open();
+    answer_the_graphics_probe(&pty);
+    let (_child, pty) = fixture.attach_with(pty, &[], &[("TERM", XTERM)]);
+    let from = pty.output.lock().expect("output").len();
+    fixture.enter(&pty, "MERMAID", "AFTER-MMD-ZQ");
+    let raw = String::from_utf8_lossy(&pty.output.lock().expect("output")[from..]).into_owned();
+    let screen = fixture.screen_from(&pty.output, from);
+    assert!(raw.contains("\x1b_Ga=T"), "connect raw: {raw:?}");
+    assert!(!screen.contains("── mermaid "), "connect screen: {screen}");
+
+    // 2. Split panes: --prompt + --output
+    let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "mmd-zq"]);
+    let output_pty = Pty::open();
+    answer_the_graphics_probe(&output_pty);
+    let socket = fixture.socket.to_string_lossy().into_owned();
+    let mut output_cmd = command(
+        fixture.root(),
+        &[
+            "chat",
+            "--connect",
+            &socket,
+            "--output",
+            "--follow",
+            "mmd-zq",
+        ],
+    );
+    output_cmd.env("TERM", XTERM);
+    output_pty.attach(&mut output_cmd);
+    let _output_child = Reaped(output_cmd.spawn().expect("spawn kitty output pane"));
+    fixture.shows(&output_pty, "following mmd-zq ――");
+
+    let out_from = output_pty.output.lock().expect("output").len();
+    fixture.pane_sends(&prompt, "MERMAID");
+    fixture.shows(&output_pty, "AFTER-MMD-ZQ");
+    let out_raw = String::from_utf8_lossy(&output_pty.output.lock().expect("output")[out_from..])
+        .into_owned();
+    let out_screen = fixture.screen_from(&output_pty.output, out_from);
+    assert!(out_raw.contains("\x1b_Ga=T"), "output raw: {out_raw:?}");
+    assert!(
+        !out_screen.contains("── mermaid "),
+        "output screen: {out_screen}"
+    );
+    let prompt_raw = String::from_utf8_lossy(&prompt.output.lock().expect("output")).into_owned();
+    assert!(
+        !prompt_raw.contains("\x1b_Ga=T"),
+        "prompt raw: {prompt_raw:?}"
+    );
+    assert!(!fixture.screen(&prompt.output).contains("AFTER-MMD-ZQ"));
+}
