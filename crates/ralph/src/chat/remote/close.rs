@@ -73,7 +73,7 @@ impl RemoteSession {
                 auto,
                 id,
             } => {
-                self.attached.take();
+                self.set_trail(self.trail().dropped_to_main());
                 self.refresh_web();
                 Ok(Closed::Offer {
                     name,
@@ -102,7 +102,7 @@ impl RemoteSession {
         match reply {
             None => Ok(None),
             Some(ServerMsg::Done { message }) => {
-                self.attached.take();
+                self.set_trail(self.trail().dropped_to_main());
                 self.refresh_web();
                 Ok(Some(message))
             }
