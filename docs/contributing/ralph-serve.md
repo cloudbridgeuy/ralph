@@ -2,16 +2,16 @@
 
 Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md). User guide: [docs/guide/ralph-serve.md](../guide/ralph-serve.md).
 
-`ralph serve --store <DIR>` keeps one chat store open in a long-lived process and listens on a private Unix socket (`--print-socket` prints the path and exits). A client greets it, sends text to the main chat or to thread sessions, runs thread operations, and asks it to stop.
+`ralph serve [--store <DIR>]` keeps one chat store open in a long-lived process and listens on a private Unix socket (`--print-socket` prints the path and exits). A client greets it, sends text to the main chat or to thread sessions, runs thread operations, and asks it to stop.
 
 ## Code Locations
 
 | Component | File | Description |
 |-----------|------|-------------|
-| CLI args | `crates/ralph/src/cli/serve.rs`, `crates/ralph/src/cli/mod.rs` | `Serve(ServeArgs)`, required `--store <DIR>`, optional `--print-socket` |
+| CLI args | `crates/ralph/src/cli/serve.rs`, `crates/ralph/src/cli/mod.rs` | `Serve(ServeArgs)`, optional `--store <DIR>` (default `./.ralph`), optional `--print-socket` |
 | Shell | `crates/ralph/src/serve/` | `run()`, accept loop, `connection.rs` (`classify()`, thread ops), `open.rs` (sessions), `reopen.rs` (startup reopen), `sink.rs` (socket sink) |
 | Signals | `crates/ralph/src/signal.rs` | `init_serve()`: SIGINT, SIGTERM and SIGHUP set the stop flag |
-| Store gate, refusal | `crates/core/src/serve.rs` | `serve_store_gate()`, `serve_refusal()` |
+| Store gate, refusal | `crates/core/src/serve.rs` | `resolve_serve_store()`, `ServeMode`, `serve_store_gate()`, `serve_refusal()` |
 | Supervisor | `crates/core/src/serve_supervisor.rs` | pure state machine: `Supervisor::start()`, `step()`, `Input`, `Effect` |
 | Startup rule | `crates/core/src/serve_reopen.rs` | `startup()`: which threads open at startup |
 | Socket path | `crates/core/src/chat_socket.rs` | `serve_socket_path()` |
@@ -23,8 +23,10 @@ Agent notes: [docs/context/ralph-serve.md](../context/ralph-serve.md). User guid
 
 ## Store
 
-- The store comes only from `--store`. A relative path is joined to the current directory.
-- `serve` refuses to start when `RALPH_CHAT_STORE` is set and not empty. Unset it first.
+- The store comes from `--store <DIR>` or defaults to `./.ralph` in the current directory. A relative path is joined to the current directory.
+- Without `--store` in the home directory, `serve` refuses in every mode before creating anything and asks for `--store <DIR>`.
+- `RALPH_CHAT_STORE` never picks the store: `serve` refuses to start when it is set and not empty, and also refuses `--print-socket`, `--print-url` and `--rotate-token` when `--store` is omitted (explicit `--store` still ignores it in those three modes).
+- A normal start logs the canonical store path once via `ServeEvent::Store` at startup.
 - `serve` claims the store's `CHAT` lease (the same flock as `ralph chat`). When a chat or another serve holds it, `serve` exits with `ralph serve: store <DIR> is in use by pid <N>`. The lease `generation` is not used as a fence.
 
 ## Protocol

@@ -3,20 +3,22 @@
 Keep one chat store and its open threads running in a long-lived foreground process so workers, watches, schedules and chats survive terminals closing, with several `ralph chat --connect` clients attaching.
 
 ```bash
+ralph serve
 ralph serve --store /path/to/project/.ralph
-ralph serve --store /path/to/project/.ralph --print-socket
-ralph chat --connect "$(ralph serve --store /path/to/project/.ralph --print-socket)"
-ralph serve --store /path/to/project/.ralph --tailscale
+ralph serve --print-socket
+ralph chat --connect "$(ralph serve --print-socket)"
+ralph serve --tailscale
 ralph chat --connect "ralph://serve-host.tailnet.ts.net:7419/?token=<64hex>"
 ```
 
 ## Starting serve and finding the socket
 
-`ralph serve --store <DIR>` claims the store's `CHAT` lock (only one `ralph chat` or `ralph serve` may own a store at a time), reopens every thread that is not closed, parked or merged, and listens on a private Unix socket in the foreground until `SIGINT` (Ctrl-C), `SIGTERM` or `SIGHUP`.
+`ralph serve [--store <DIR>]` claims the store's `CHAT` lock (only one `ralph chat` or `ralph serve` may own a store at a time), reopens every thread that is not closed, parked or merged, and listens on a private Unix socket in the foreground until `SIGINT` (Ctrl-C), `SIGTERM` or `SIGHUP`.
 
-- `--store <DIR>` is required. Relative paths resolve from the working directory, and the directory is created if missing.
-- `RALPH_CHAT_STORE` must be unset or empty; `serve` refuses to start when it is set so a shell variable cannot silently pick the wrong store.
-- At the default log level, look for `serve listening on <path>` in the timestamped startup rows on stderr.
+- `--store <DIR>` is optional and defaults to `./.ralph` in the working directory. Relative paths resolve from the working directory, and the directory is created if missing.
+- Running without `--store` in your home directory is refused in every mode before creating anything; pass `--store <DIR>`.
+- `RALPH_CHAT_STORE` never picks the store. `serve` refuses to start when it is set, and also refuses `--print-socket`, `--print-url` and `--rotate-token` when `--store` is omitted; with an explicit `--store`, those three ignore `RALPH_CHAT_STORE`.
+- At the default log level, look for `serve store <path>` and `serve listening on <path>` in the timestamped startup rows on stderr.
 - On signal shutdown `serve` cancels active turns and waits up to 5 s for sessions to close (longer only while a thread close is settling), then removes the socket directory and releases the `CHAT` lock.
 
 The socket path is deterministic per canonical store path:
@@ -283,7 +285,7 @@ Login managers launch with a minimal `PATH` and do not source `.zshrc` or `.bash
 - Include directories for `ralph`, `git`, and every harness binary you use (`claude`, and for workers: `agy`, `agent` for Cursor, `codex`, `opencode`) — for example `~/.local/bin`, `/opt/homebrew/bin`, and any Node/version-manager shim bin directory.
 - Provide API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc.) or OAuth credentials expected by your harnesses. On Linux, store secrets in a `0600` file referenced by `EnvironmentFile=`. On macOS, a `gui/$(id -u)` LaunchAgent can read your unlocked login keychain, whereas an SSH-only session with a locked keychain cannot.
 - Set `RALPH_CONFIG_DIR` only if you use a non-default config directory.
-- Never set `RALPH_CHAT_STORE` in the service environment; `ralph serve` refuses to start when it is set.
+- Never set `RALPH_CHAT_STORE` in the service environment; `ralph serve` refuses to start when it is set (and refuses `--print-socket`, `--print-url` and `--rotate-token` when `--store` is omitted).
 
 ## Running alongside `ralph web`
 

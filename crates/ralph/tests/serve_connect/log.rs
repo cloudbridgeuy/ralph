@@ -636,3 +636,118 @@ fn fresh_worker_events_are_logged_once_across_standing_and_replay() {
     assert!(!text.contains("PRIVATE-REPORT-ZQ"));
     assert!(!text.contains("PRIVATE-REQUEST-ZQ"));
 }
+
+#[test]
+fn startup_log_prints_full_store_path_once() {
+    let dir = tempfile::tempdir().unwrap();
+    Fixture::prepare(dir.path(), "");
+    let canonical = fs::canonicalize(dir.path().join("store")).unwrap();
+    let f = Fixture::start_prepared(dir, &[]);
+    let text = f.wait_for("listening row", |f| {
+        let t = f.read("serve.err");
+        t.contains("listening on ").then_some(t)
+    });
+    let expected = format!("● serve store {}\n", canonical.display());
+    assert_eq!(text.matches(&expected).count(), 1, "serve.err:\n{text}");
+}
+
+#[test]
+fn default_store_works_and_refuses_home_and_env_without_creating() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    Fixture::prepare(root, "");
+    let repo = root.join("repo");
+    let home = root.join("home");
+    let default_store = repo.join(".ralph");
+    let home_store = home.join(".ralph");
+    let explicit_store = root.join("store");
+    let explicit_arg = explicit_store.to_str().unwrap();
+
+    let printed = command(root, &["serve", "--print-socket"])
+        .output()
+        .unwrap();
+    assert!(
+        printed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&printed.stderr)
+    );
+    assert!(printed.stderr.is_empty());
+    assert!(!default_store.exists());
+    let explicit_printed = command(root, &["serve", "--store", ".ralph", "--print-socket"])
+        .output()
+        .unwrap();
+    assert_eq!(printed.stdout, explicit_printed.stdout);
+    let expected_socket = PathBuf::from(String::from_utf8(printed.stdout).unwrap().trim());
+
+    for args in [
+        &["serve"][..],
+        &["serve", "--print-socket"][..],
+        &["serve", "--listen", "127.0.0.1:7419", "--print-url"][..],
+        &["serve", "--rotate-token"][..],
+    ] {
+        let out = command(root, args).current_dir(&home).output().unwrap();
+        assert!(!out.status.success(), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("--store"), "{args:?}: {err}");
+        assert!(!err.contains("RALPH_CHAT_STORE"), "{args:?}: {err}");
+        assert!(!home_store.exists(), "{args:?} created home store");
+
+        let env_out = command(root, args)
+            .env("RALPH_CHAT_STORE", "/tmp/other")
+            .output()
+            .unwrap();
+        assert!(!env_out.status.success(), "{args:?}");
+        let env_err = String::from_utf8_lossy(&env_out.stderr);
+        assert!(env_err.contains("RALPH_CHAT_STORE"), "{args:?}: {env_err}");
+        assert!(!default_store.exists(), "{args:?} created default store");
+    }
+
+    let start_with_env = command(root, &["serve", "--store", explicit_arg])
+        .env("RALPH_CHAT_STORE", "/tmp/other")
+        .output()
+        .unwrap();
+    assert!(!start_with_env.status.success());
+    assert!(String::from_utf8_lossy(&start_with_env.stderr).contains("RALPH_CHAT_STORE"));
+
+    for util in [
+        &["serve", "--store", explicit_arg, "--print-socket"][..],
+        &[
+            "serve",
+            "--store",
+            explicit_arg,
+            "--listen",
+            "127.0.0.1:7419",
+            "--print-url",
+        ][..],
+        &["serve", "--store", explicit_arg, "--rotate-token"][..],
+    ] {
+        let out = command(root, util)
+            .env("RALPH_CHAT_STORE", "/tmp/other")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{util:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stderr.is_empty(), "{util:?}");
+    }
+
+    let _serve = Reaped(
+        command(root, &["serve"])
+            .stdout(File::create(root.join("serve.out")).unwrap())
+            .stderr(File::create(root.join("serve.err")).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let socket = wait_until("serve to listen", root, || {
+        listening_path(&read(root, "serve.err"))
+    });
+    assert_eq!(socket, expected_socket);
+    assert!(default_store.is_dir());
+    let text = read(root, "serve.err");
+    let canonical = fs::canonicalize(&default_store).unwrap();
+    let expected_row = format!("● serve store {}\n", canonical.display());
+    assert_eq!(text.matches(&expected_row).count(), 1, "serve.err:\n{text}");
+    assert_eq!(read(root, "serve.out"), "");
+}

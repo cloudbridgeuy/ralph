@@ -45,7 +45,7 @@ use ralph_core::chat_socket::{check_socket_path, serve_socket_path, serve_token_
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::chat_thread_model::ThreadHarness;
 use ralph_core::program_resume::{Departure, ResumeSetting, ResumeTarget};
-use ralph_core::serve::{serve_refusal, serve_store_gate};
+use ralph_core::serve::{resolve_serve_store, serve_refusal, ServeMode};
 use ralph_core::serve_drain::{DrainClock, DrainConfig, DrainExit, ForceReason};
 use ralph_core::serve_event_log::{LivenessConfig, ServeId};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
@@ -138,9 +138,31 @@ impl Host {
     }
 }
 
+fn canonical_or_raw(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn requested_store(args: &ServeArgs) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let mode = if args.print_socket || args.print_url || args.rotate_token {
+        ServeMode::Utility
+    } else {
+        ServeMode::Start
+    };
+    let cwd = canonical_or_raw(&std::env::current_dir()?);
+    let home = dirs::home_dir().map(|home| canonical_or_raw(&home));
+    let env = std::env::var(STORE_ENV).ok();
+    Ok(resolve_serve_store(
+        args.store.as_deref(),
+        env.as_deref(),
+        &cwd,
+        home.as_deref(),
+        mode,
+    )?)
+}
+
 pub(crate) fn run(args: ServeArgs, log: ServeLog) -> Result<(), Box<dyn std::error::Error>> {
+    let requested = requested_store(&args)?;
     if args.print_socket {
-        let requested = std::env::current_dir()?.join(&args.store);
         let root = default_runtime_root()?;
         let path = socket_path_for(&root, &requested)?;
         println!("{}", path.display());
@@ -148,13 +170,11 @@ pub(crate) fn run(args: ServeArgs, log: ServeLog) -> Result<(), Box<dyn std::err
     }
     let listen = gate::requested(&args)?;
     if args.print_url || args.rotate_token {
-        return tokens(&args, listen.as_ref());
+        return tokens(&args, &requested, listen.as_ref());
     }
-    serve_store_gate(std::env::var(STORE_ENV).ok().as_deref())?;
     signal::init_serve()?;
     let hangup = Arc::new(AtomicBool::new(false));
     let armed = signal::arm_terminate(&hangup);
-    let requested = std::env::current_dir()?.join(&args.store);
     std::fs::create_dir_all(&requested)?;
     let store_dir = canonical_store(requested);
     ralph_server::config::set_store_layer(&store_dir);
@@ -173,6 +193,10 @@ pub(crate) fn run(args: ServeArgs, log: ServeLog) -> Result<(), Box<dyn std::err
     let path = serve_socket_path(&root, &StoreKey::of(&store_dir));
     let socket = ServeSocket::bind(&root, &path)?;
     host.log.startup();
+    host.log.emit(
+        Scope::Serve,
+        ServeEvent::Store(&store_dir.to_string_lossy()),
+    );
     let token_file = serve_token_path(&root, &StoreKey::of(&store_dir));
     let gate = listen
         .map(|listen| open_gate(&listen, &token_file, host.log))
@@ -495,10 +519,13 @@ fn open_gate(
     Ok(gate)
 }
 
-fn tokens(args: &ServeArgs, listen: Option<&Listen>) -> Result<(), Box<dyn std::error::Error>> {
+fn tokens(
+    args: &ServeArgs,
+    requested: &Path,
+    listen: Option<&Listen>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let root = default_runtime_root()?;
-    let requested = std::env::current_dir()?.join(&args.store);
-    let store_dir = resolve_store_without_creating(&requested)?;
+    let store_dir = resolve_store_without_creating(requested)?;
     let token_file = serve_token_path(&root, &StoreKey::of(&store_dir));
     let token = if args.rotate_token {
         gate::rotate(&token_file)?
