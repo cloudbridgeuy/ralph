@@ -1,4 +1,4 @@
-use crate::ansi::{DIM, RESET};
+use crate::ansi::{BOLD, DIM, RESET};
 use crate::chat_hold::HoldFilter;
 use crate::chat_status::RunningWorker;
 use crate::inbox::age;
@@ -100,53 +100,96 @@ fn ellipsize(text: &str, width: usize) -> Option<String> {
     (!kept.is_empty()).then(|| format!("{kept}{ELLIPSIS}"))
 }
 
-fn plain_line(progress: &HoldProgress, elapsed_secs: u64, width: usize) -> String {
+pub enum Role {
+    Name,
+    Detail,
+    Update,
+}
+
+pub struct Segment {
+    pub text: String,
+    pub role: Role,
+}
+
+pub type Row = Vec<Segment>;
+
+fn segment(text: String, role: Role) -> Segment {
+    Segment { text, role }
+}
+
+fn header(progress: &HoldProgress, elapsed_secs: u64, width: usize) -> Row {
     let mut parts = vec![progress.id.to_string()];
     parts.extend(fixed_segments(progress, elapsed_secs));
     while parts.len() > 1 {
-        let joined = parts.join(SEPARATOR);
+        let mut joined = parts.join(SEPARATOR);
         if joined.width() <= width {
-            return joined;
+            let detail = joined.split_off(parts[0].len());
+            return vec![segment(joined, Role::Name), segment(detail, Role::Detail)];
         }
         parts.pop();
     }
-    ellipsize(progress.id.as_str(), width)
-        .unwrap_or_else(|| ELLIPSIS.repeat(usize::from(width > 0)))
+    vec![segment(
+        ellipsize(progress.id.as_str(), width)
+            .unwrap_or_else(|| ELLIPSIS.repeat(usize::from(width > 0))),
+        Role::Name,
+    )]
 }
 
-fn styled(text: String, color: bool) -> String {
-    if color && !text.is_empty() {
-        format!("{DIM}{text}{RESET}")
-    } else {
-        text
-    }
+fn render(row: Row, color: bool) -> String {
+    row.into_iter()
+        .map(|part| {
+            let style = match part.role {
+                Role::Name => BOLD,
+                Role::Detail => DIM,
+                Role::Update => "",
+            };
+            if color && !part.text.is_empty() && !style.is_empty() {
+                format!("{style}{}{RESET}", part.text)
+            } else {
+                part.text
+            }
+        })
+        .collect()
 }
 
 pub fn line(progress: &HoldProgress, elapsed_secs: u64, width: usize, color: bool) -> String {
-    styled(plain_line(progress, elapsed_secs, width), color)
+    render(header(progress, elapsed_secs, width), color)
 }
 
-fn status_line(status: &HeldStatus, now: DateTime<Utc>, width: usize) -> Option<String> {
+fn status_line(status: &HeldStatus, now: DateTime<Utc>, width: usize) -> Option<Row> {
     let text = strip_controls(&status.text).replace(['\n', '\t', '\r'], " ");
     let text = text.trim();
     if text.is_empty() {
         return None;
     }
     let suffix = format!("{SEPARATOR}{} ago", age(&status.at, now));
-    width
+    if let Some(text) = width
         .checked_sub(STATUS_INDENT.width() + suffix.width())
         .and_then(|room| ellipsize(text, room))
-        .map(|text| format!("{STATUS_INDENT}{text}{suffix}"))
-        .or_else(|| ellipsize(&format!("{STATUS_INDENT}{text}{suffix}"), width))
+    {
+        return Some(vec![
+            segment(format!("{STATUS_INDENT}{text}"), Role::Update),
+            segment(suffix, Role::Detail),
+        ]);
+    }
+    let update = format!("{STATUS_INDENT}{text}");
+    let clipped = ellipsize(&format!("{update}{suffix}"), width)?;
+    if let Some(detail) = clipped.strip_prefix(&update) {
+        Some(vec![
+            segment(update, Role::Update),
+            segment(detail.to_string(), Role::Detail),
+        ])
+    } else {
+        Some(vec![segment(clipped, Role::Update)])
+    }
 }
 
-fn block(progress: &HoldProgress, elapsed_secs: u64, layout: Layout) -> Vec<String> {
+fn block(progress: &HoldProgress, elapsed_secs: u64, layout: Layout) -> Vec<Row> {
     let status = progress
         .status
         .as_ref()
-        .and_then(|status| status_line(status, layout.now, layout.width))
-        .map(|text| styled(text, layout.color));
-    std::iter::once(line(progress, elapsed_secs, layout.width, layout.color))
+        .and_then(|status| status_line(status, layout.now, layout.width));
+    std::iter::once(header(progress, elapsed_secs, layout.width))
         .chain(status)
         .collect()
 }
@@ -208,11 +251,11 @@ impl Dimensions {
     }
 }
 
-pub fn lines(progress: &[HoldProgress], elapsed_secs: u64, layout: Layout) -> Vec<String> {
+pub fn rows(progress: &[HoldProgress], elapsed_secs: u64, layout: Layout) -> Vec<Row> {
     if layout.width == 0 || layout.slots == 0 {
         return Vec::new();
     }
-    let blocks: Vec<Vec<String>> = progress
+    let blocks: Vec<Vec<Row>> = progress
         .iter()
         .map(|item| block(item, elapsed_secs, layout))
         .collect();
@@ -233,12 +276,19 @@ pub fn lines(progress: &[HoldProgress], elapsed_secs: u64, layout: Layout) -> Ve
     }
     let hidden = progress.len() - count;
     if hidden > 0 {
-        shown.push(styled(
+        shown.push(vec![segment(
             truncate_to_width(&format!("+{hidden} more"), layout.width),
-            layout.color,
-        ));
+            Role::Detail,
+        )]);
     }
     shown
+}
+
+pub fn lines(progress: &[HoldProgress], elapsed_secs: u64, layout: Layout) -> Vec<String> {
+    rows(progress, elapsed_secs, layout)
+        .into_iter()
+        .map(|row| render(row, layout.color))
+        .collect()
 }
 
 pub fn redraw(

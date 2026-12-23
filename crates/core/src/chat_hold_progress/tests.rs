@@ -1,5 +1,5 @@
 use super::*;
-use crate::ansi::{DIM, RESET};
+use crate::ansi::{BOLD, DIM, RESET};
 use crate::worker::{ChildState, HarnessId, WorkerId};
 
 fn full() -> HoldProgress {
@@ -149,11 +149,11 @@ fn width_counts_display_columns() {
 }
 
 #[test]
-fn color_off_is_plain_and_color_on_is_dim() {
+fn color_off_is_plain_and_color_on_styles_name_and_facts() {
     assert!(!line(&full(), 845, 120, false).contains('\x1b'));
     assert_eq!(
         line(&full(), 845, 120, true),
-        format!("{DIM}{FULL_LINE} · codex · openai/gpt-6{RESET}")
+        format!("{BOLD}GUZ-1162{RESET}{DIM} · held 14m · busy · rebase 9/15 · 3 commits · codex · openai/gpt-6{RESET}")
     );
 }
 
@@ -393,11 +393,11 @@ fn a_status_sentence_adds_a_second_line_with_its_age() {
 }
 
 #[test]
-fn the_status_line_is_dim_and_stripped_of_controls() {
+fn the_status_line_is_normal_and_stripped_of_controls() {
     let workers = [reporting("A", "one\x1b\r\ntwo")];
     assert_eq!(
         rows(&workers, 80, 9, true)[1],
-        format!("{DIM}  one two · 6m ago{RESET}")
+        format!("  one two{DIM} · 6m ago{RESET}")
     );
 }
 
@@ -417,4 +417,95 @@ fn slots_count_terminal_rows_and_keep_a_worker_whole() {
         ["A · held 42s · codex", "  a · 6m ago", "+2 more"]
     );
     assert_eq!(rows(&workers, 80, 2, false), ["+3 more"]);
+}
+
+#[test]
+fn styled_worker_rows() {
+    let workers = [reporting("A", "ok"), silent("B"), silent("C")];
+    assert_eq!(
+        rows(&workers, 80, 3, true),
+        [
+            format!("{BOLD}A{RESET}{DIM} · held 42s · codex{RESET}"),
+            format!("  ok{DIM} · 6m ago{RESET}"),
+            format!("{DIM}+2 more{RESET}"),
+        ]
+    );
+}
+
+#[test]
+fn plain_worker_rows() {
+    let workers = [reporting("A", "ok"), silent("B")];
+    assert_eq!(
+        rows(&workers, 80, 3, false),
+        [
+            "A · held 42s · codex",
+            "  ok · 6m ago",
+            "B · held 42s · codex"
+        ]
+    );
+    assert_eq!(rows(&workers, 80, 2, false), ["+2 more"]);
+}
+
+#[test]
+fn narrow_facts_keep_their_style() {
+    assert_eq!(
+        line(&full(), 845, 25, true),
+        format!("{BOLD}GUZ-1162{RESET}{DIM} · held 14m{RESET}")
+    );
+}
+
+#[test]
+fn truncated_name_is_bold() {
+    assert_eq!(line(&full(), 845, 5, true), format!("{BOLD}GUZ-…{RESET}"));
+}
+
+#[test]
+fn truncated_update_keeps_the_age_dim() {
+    assert_eq!(
+        rows(&[reporting("A", "Fixing the store check")], 20, 9, true)[1],
+        format!("  Fixing t…{DIM} · 6m ago{RESET}")
+    );
+}
+
+#[test]
+fn clipped_age_is_dim() {
+    assert_eq!(
+        rows(&[reporting("A", "ok")], 9, 9, true)[1],
+        format!("  ok{DIM} · 6…{RESET}")
+    );
+}
+
+#[test]
+fn plain_rows_match_at_every_width() {
+    let worker = [reporting("A", "ok")];
+    let status = "  ok · 6m ago";
+    for width in 0..=100 {
+        let plain = rows(&worker, width, 9, false);
+        let styled: Vec<_> = rows(&worker, width, 9, true)
+            .into_iter()
+            .map(|row| row.replace(BOLD, "").replace(DIM, "").replace(RESET, ""))
+            .collect();
+        assert_eq!(styled, plain, "width {width}");
+        if width == 0 {
+            assert!(plain.is_empty());
+            continue;
+        }
+        if width == 1 {
+            assert_eq!(plain, ["A"]);
+            continue;
+        }
+        let header = if width >= 20 {
+            "A · held 42s · codex"
+        } else if width >= 12 {
+            "A · held 42s"
+        } else {
+            "A"
+        };
+        let update = if width >= 13 {
+            status.to_string()
+        } else {
+            format!("{}…", status.chars().take(width - 1).collect::<String>())
+        };
+        assert_eq!(plain, [header.to_string(), update], "width {width}");
+    }
 }

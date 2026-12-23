@@ -2,7 +2,7 @@ use crate::status_theme::StatusColors;
 use ralph_core::chat_command::leading_command;
 #[cfg(test)]
 use ralph_core::chat_draft::Draft;
-use ralph_core::chat_hold_progress::{lines, Layout as HoldLayout};
+use ralph_core::chat_hold_progress::{rows as progress_rows, Layout as HoldLayout, Role, Row};
 use ralph_core::chat_pane::Pane;
 use ralph_core::status_segments::Span;
 use ratatui::buffer::Buffer;
@@ -72,8 +72,7 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
     .areas(area);
     frame.render_widget(status_line(chrome.status, chrome.colors), status_area);
     frame.render_widget(
-        Paragraph::new(held.into_iter().map(Line::from).collect::<Vec<_>>())
-            .style(Style::new().add_modifier(Modifier::DIM)),
+        Paragraph::new(held.into_iter().map(held_line).collect::<Vec<_>>()),
         held_area,
     );
     frame.render_widget(
@@ -95,9 +94,19 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
     }
 }
 
-pub(super) fn held_rows(pane: &Pane) -> Vec<String> {
+fn held_line(row: Row) -> Line<'static> {
+    row.into_iter()
+        .map(|part| match part.role {
+            Role::Name => Cell::styled(part.text, Style::new().add_modifier(Modifier::BOLD)),
+            Role::Detail => Cell::styled(part.text, Style::new().add_modifier(Modifier::DIM)),
+            Role::Update => Cell::raw(part.text),
+        })
+        .collect()
+}
+
+pub(super) fn held_rows(pane: &Pane) -> Vec<Row> {
     pane.held_workers.as_ref().map_or_else(Vec::new, |held| {
-        lines(
+        progress_rows(
             &held.workers,
             held.since.elapsed().as_secs(),
             HoldLayout {
@@ -567,6 +576,42 @@ mod tests {
     fn holding(columns: u16, height: u16, count: usize) -> Pane {
         let (pane, _) = step(pane(columns, height), Event::HoldStarted, Instant::now());
         step(pane, Event::HeldWorkers(workers(count)), Instant::now()).0
+    }
+
+    #[test]
+    fn held_rows_style_names_facts_updates_ages_and_summary() {
+        let mut workers = workers(3);
+        workers[0].status = Some(ralph_core::chat_hold_progress::HeldStatus {
+            at: "9999-01-01T00:00:00Z".into(),
+            text: "Fixing tests".into(),
+        });
+        let (pane, _) = step(
+            holding(80, 6, 3),
+            Event::HeldWorkers(workers),
+            Instant::now(),
+        );
+        let mut terminal = Terminal::new(TestBackend::new(80, 6)).unwrap();
+        let rows = shown(&mut terminal, &pane, &input(""));
+        assert!(rows[2].starts_with("W1 · held "), "{rows:#?}");
+        assert!(rows[2].trim_end().ends_with(" · codex"), "{rows:#?}");
+        assert!(rows[3].starts_with("  Fixing tests · 0s ago"), "{rows:#?}");
+        assert!(rows[4].starts_with("+2 more"), "{rows:#?}");
+        let header_len = rows[2].trim_end().chars().count() as u16;
+        let buffer = terminal.backend().buffer();
+        for (row, start, end, modifier) in [
+            (2, 0, 2, Modifier::BOLD),
+            (2, 2, header_len, Modifier::DIM),
+            (3, 0, 14, Modifier::empty()),
+            (3, 14, 23, Modifier::DIM),
+            (4, 0, 7, Modifier::DIM),
+        ] {
+            for x in start..end {
+                let cell = &buffer[(x, row)];
+                assert_eq!(cell.modifier, modifier, "cell ({x}, {row})");
+                assert_eq!(cell.fg, Color::Reset, "cell ({x}, {row})");
+                assert_eq!(cell.bg, Color::Reset, "cell ({x}, {row})");
+            }
+        }
     }
 
     #[test]
