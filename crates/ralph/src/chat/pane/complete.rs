@@ -20,7 +20,7 @@ pub(super) fn complete(input: &mut Input, completer: &ChatCompleter) -> Option<E
                 space: suggestion.append_whitespace,
             })
             .collect(),
-        Err(error) => return ToastLine::first_line(&error).map(Event::Changed),
+        Err(error) => return ToastLine::first_line(&error).map(Event::Passing),
     };
     match tab(&text, &choices) {
         Tab::Nothing => None,
@@ -28,6 +28,6 @@ pub(super) fn complete(input: &mut Input, completer: &ChatCompleter) -> Option<E
             input.replace_line(row, &line, at);
             None
         }
-        Tab::List(names) => ToastLine::first_line(&names.join("  ")).map(Event::Changed),
+        Tab::List(names) => ToastLine::first_line(&names.join("  ")).map(Event::Passing),
     }
 }

@@ -126,7 +126,7 @@ fn with_no_output_pane_the_prompt_pane_shows_the_question_and_the_result_in_full
     fixture.open_thread(&prompt, "solo-zq");
     fixture.press(&prompt, "/thread merge solo-zq\r");
     fixture.shows(&prompt, MERGE);
-    fixture.lacks(&prompt, "answer pending");
+    fixture.shows(&prompt, PENDING);
     prompt.keys().write_all(b"n\r").expect("answer");
     fixture.shows(&prompt, "cancelled, nothing sent");
 }

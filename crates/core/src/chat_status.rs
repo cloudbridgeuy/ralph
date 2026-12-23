@@ -830,7 +830,7 @@ pub fn priority_footer(text: &str, width: usize, mode: PromptMode) -> String {
     if !label.is_empty() && combined.width() <= width {
         combined
     } else {
-        text.to_string()
+        truncate_to_width(text, width)
     }
 }
 

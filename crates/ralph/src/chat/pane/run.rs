@@ -3,12 +3,12 @@ use super::complete::complete;
 use super::draw::{draw, search_area, Chrome};
 use super::editor;
 use super::input::Input;
-use super::keys::{dispatch, paste_text, KeyRoute};
+use super::keys::{dispatch, paste_text, read_key, KeyRoute};
 use super::link::{Handback, Inbound, Outbound, Panel, Setup, Side, Steered};
 use super::paste::paste;
 use super::status::{Boxed, Running};
 use super::term::Screen;
-use crate::chat::queue::{on_exit, queued_marker, Action, EditorExit, Queue};
+use crate::chat::queue::{on_exit, Action, EditorExit, Queue};
 use crate::clipboard::read_image_bytes;
 use crossterm::event::{
     self, Event as TerminalEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
@@ -21,11 +21,11 @@ use ralph_core::chat_pane::{
     PaneKey, Recall, Resume, Size, ToastLine,
 };
 use ralph_core::chat_runs::Lands;
-use ralph_core::chat_status::{prompt_footer, route_input, EmptySubmit, Route, Status};
+use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
 use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, SteerTo};
 use std::collections::{BTreeSet, VecDeque};
-use std::io::{self, Write};
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
@@ -59,8 +59,14 @@ struct Shell {
     input: Input,
     recall: Recall,
     awaiting_thread: bool,
+    #[cfg(not(test))]
     screen: Screen,
+    #[cfg(test)]
+    screen: tests::TestResource<Screen>,
+    #[cfg(not(test))]
     setup: Setup,
+    #[cfg(test)]
+    setup: tests::TestResource<Setup>,
     boxed: Boxed,
     cancel: Option<CancelToken>,
     turn_on: Option<ThreadRef>,
@@ -81,6 +87,11 @@ pub(in crate::chat) fn open(
     let (columns, rows) = crossterm::terminal::size().unwrap_or(FALLBACK_SIZE);
     let (out, from) = channel();
     let stop = Arc::new(AtomicBool::new(false));
+    #[cfg(test)]
+    let (screen, setup) = (
+        tests::TestResource(Some(screen)),
+        tests::TestResource(Some(setup)),
+    );
     let shell = Shell {
         pane: Pane::new(Size { columns, rows }),
         input: Input::new(setup.mode),
@@ -123,6 +134,7 @@ impl Shell {
                 match event::read() {
                     Ok(TerminalEvent::Key(key)) if key.kind == KeyEventKind::Press => self.key(key),
                     Ok(TerminalEvent::Paste(text)) => {
+                        self.pane.kept.close();
                         paste_text(&mut self.input, &mut self.recall, &text);
                     }
                     Ok(TerminalEvent::Resize(columns, rows)) => {
@@ -143,6 +155,7 @@ impl Shell {
                 if let Some(draft) = Draft::parse(&text)
                     .filter(|_| self.draft_is_empty() && self.recall.preview().is_none())
                 {
+                    self.pane.kept.close();
                     self.input.reset(draft.as_str());
                     self.recall.end_walk();
                 }
@@ -165,10 +178,12 @@ impl Shell {
             }
             Inbound::Ask { kind, hinted } => {
                 self.recall.search(ralph_core::chat_pane::SearchKey::Cancel);
-                self.apply(vec![Event::Asked(kind)]);
-                if !hinted {
-                    self.pane.hint = None;
-                }
+                let event = if hinted {
+                    Event::Asked(kind)
+                } else {
+                    Event::AskedInReader(kind)
+                };
+                self.apply(vec![event]);
             }
             Inbound::Turn { cancel, queue, on } => {
                 self.cancel = Some(cancel);
@@ -208,7 +223,7 @@ impl Shell {
         );
         let toast = output_toast(self.outputs, now).and_then(|text| ToastLine::first_line(&text));
         self.outputs = now.or(self.outputs);
-        self.apply(toast.map(Event::Changed).into_iter().collect());
+        self.apply(toast.map(Event::Passing).into_iter().collect());
     }
 
     fn apply(&mut self, events: Vec<Event>) {
@@ -235,10 +250,6 @@ impl Shell {
                 Vec::new()
             }
             Effect::Suspend => self.edit(),
-            Effect::Alert => {
-                let _ = io::stdout().write_all(b"\x07");
-                Vec::new()
-            }
             Effect::Draw | Effect::Command(_) | Effect::Switch(_) => Vec::new(),
         }
     }
@@ -249,12 +260,7 @@ impl Shell {
         let argv = self.setup.editor.clone();
         self.screen
             .suspend(|| editor::run(&argv, &prefill))
-            .unwrap_or_else(|error| {
-                vec![
-                    Event::EditorClosed(None),
-                    Event::Notice(format!("terminal failed: {error}")),
-                ]
-            })
+            .unwrap_or_else(|error| editor::failure(format!("terminal failed: {error}")))
     }
 
     fn paint(&mut self) {
@@ -264,12 +270,7 @@ impl Shell {
         });
         let bar = (self.setup.facts)();
         let facts = bar.clone().map(Status::from).unwrap_or_default();
-        let footer = prompt_footer(
-            self.pane.hint.as_deref(),
-            &facts,
-            usize::from(columns),
-            self.input.mode(),
-        );
+        let footer = self.pane.footer(&facts, self.input.mode());
         let status = self.setup.status.line(bar.as_ref(), running, columns);
         let chrome = Chrome {
             status: &status,
@@ -320,6 +321,9 @@ impl Shell {
     }
 
     fn key(&mut self, key: KeyEvent) {
+        if read_key(&mut self.pane, &mut self.recall, key) {
+            return;
+        }
         if let KeyCode::Char(ch) = key.code {
             if !key.modifiers.contains(KeyModifiers::CONTROL)
                 && pane_action(PaneInput::Text, self.pane.activity, self.draft_is_empty())
@@ -339,7 +343,7 @@ impl Shell {
             KeyRoute::Submit => self.action(PaneInput::Submit),
             KeyRoute::Interrupt => self.action(PaneInput::Interrupt),
             KeyRoute::Eof => self.action(PaneInput::Eof),
-            KeyRoute::DismissToast => self.apply(vec![Event::Key(PaneKey::DismissToast)]),
+            KeyRoute::DismissToast => self.apply(vec![Event::Key(PaneKey::DismissPassing)]),
             KeyRoute::OpenEditor => self.apply(vec![Event::OpenEditor]),
             KeyRoute::PasteImage => self.paste_image(),
             KeyRoute::Complete => {
@@ -377,6 +381,16 @@ impl Shell {
     }
 
     fn answer(&mut self, answer: Option<String>) {
+        if answer
+            .as_deref()
+            .is_some_and(ralph_core::chat_pair::asks_again)
+        {
+            self.pane.kept.open(None);
+            if self.pane.question_was_relayed() {
+                let _ = self.out.send(Outbound::Answer(answer));
+            }
+            return;
+        }
         let _ = self.out.send(Outbound::Answer(answer));
         self.apply(vec![Event::Answered]);
     }
@@ -393,7 +407,10 @@ impl Shell {
         }
         match action {
             PaneAction::AnswerDraft => self.answer(Some(line)),
-            _ if asks_info(&line) => self.apply(vec![Event::Notice(self.info())]),
+            _ if asks_info(&line) => {
+                let info = self.info();
+                self.pane.kept.open(Some(info));
+            }
             PaneAction::MidTurn => self.mid_turn(&line),
             PaneAction::Send => {
                 let _ = self.out.send(Outbound::Line(line));
@@ -433,14 +450,10 @@ impl Shell {
             line,
             target: &target,
         };
-        let waiting = self.queue.entries.len();
         let queue = std::mem::take(&mut self.queue);
         let wired = Wired(self.setup.side.as_ref());
         let mut sink = CommandSink::new(wired, self.pane.size.columns, self.setup.links);
         self.queue = sink.command(&route, &typed, self.turn_on.as_ref(), queue);
-        let marker = queued_marker(waiting, &self.queue);
-        let toast = marker.and_then(|text| ToastLine::first_line(&text));
-        self.apply(toast.map(Event::Changed).into_iter().collect());
     }
 
     fn steer(&mut self, to: Option<ThreadRef>) {
@@ -463,7 +476,7 @@ impl Shell {
             Err(failed) => failed.to_string(),
         };
         let toast = ToastLine::first_line(&text);
-        self.apply(toast.map(Event::Changed).into_iter().collect());
+        self.apply(toast.map(Event::Passing).into_iter().collect());
     }
 
     fn paste_image(&mut self) {
@@ -481,6 +494,122 @@ impl Shell {
 mod tests {
     use super::{fixed_input, route_input, EmptySubmit};
     use std::collections::BTreeSet;
+
+    pub(super) struct TestResource<T>(pub(super) Option<T>);
+
+    impl<T> std::ops::Deref for TestResource<T> {
+        type Target = T;
+
+        fn deref(&self) -> &T {
+            self.0.as_ref().expect("test resource unexpectedly used")
+        }
+    }
+
+    impl<T> std::ops::DerefMut for TestResource<T> {
+        fn deref_mut(&mut self) -> &mut T {
+            self.0.as_mut().expect("test resource unexpectedly used")
+        }
+    }
+
+    fn unhinted_question() -> (super::Shell, std::sync::mpsc::Receiver<super::Outbound>) {
+        use super::*;
+        use ralph_core::chat_edit_mode::EditMode;
+        use ralph_core::chat_pair::QuestionKind;
+
+        let (out, receiver) = channel();
+        let mut shell = Shell {
+            pane: Pane::new(Size {
+                columns: 80,
+                rows: 24,
+            }),
+            input: Input::new(EditMode::Emacs),
+            recall: Recall::new(vec![]),
+            awaiting_thread: false,
+            screen: TestResource(None),
+            setup: TestResource(None),
+            boxed: Boxed::default(),
+            cancel: None,
+            turn_on: None,
+            steered: false,
+            watching: false,
+            queue: Queue::default(),
+            outputs: None,
+            out,
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        shell.inbound(Inbound::Event(Event::Kept("permission question".into())));
+        shell.inbound(Inbound::Ask {
+            kind: QuestionKind::YesNoAlways,
+            hinted: false,
+        });
+        assert!(shell.pane.kept.is_open());
+        shell.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!shell.pane.kept.is_open());
+        (shell, receiver)
+    }
+
+    #[test]
+    fn escape_keeps_the_unhinted_permission_hint() {
+        use ralph_core::chat_pair::{pending_hint, QuestionKind};
+        let (shell, _) = unhinted_question();
+        assert_eq!(
+            shell
+                .pane
+                .footer(&super::Status::default(), shell.input.mode()),
+            pending_hint(QuestionKind::YesNoAlways)
+        );
+    }
+
+    #[test]
+    fn unhinted_permission_hint_outlasts_the_passing_message() {
+        use ralph_core::chat_pair::{pending_hint, QuestionKind};
+        use ralph_core::chat_pane::{step, Event, PASSING_LIFETIME};
+        use std::time::Instant;
+        let (mut shell, _) = unhinted_question();
+        let (pane, _) = step(
+            shell.pane.clone(),
+            Event::Tick,
+            Instant::now() + PASSING_LIFETIME,
+        );
+        shell.pane = pane;
+        assert_eq!(
+            shell
+                .pane
+                .footer(&super::Status::default(), shell.input.mode()),
+            pending_hint(QuestionKind::YesNoAlways)
+        );
+        shell.key(super::KeyEvent::new(
+            super::KeyCode::Char('n'),
+            super::KeyModifiers::NONE,
+        ));
+        assert_ne!(
+            shell
+                .pane
+                .footer(&super::Status::default(), shell.input.mode()),
+            pending_hint(QuestionKind::YesNoAlways)
+        );
+    }
+
+    #[test]
+    fn unhinted_question_mark_reopens_without_sending_an_answer() {
+        use ralph_core::chat_pair::QuestionKind;
+        use ralph_core::chat_pane::Activity;
+        use std::sync::mpsc::TryRecvError;
+        let (mut shell, receiver) = unhinted_question();
+        shell.key(super::KeyEvent::new(
+            super::KeyCode::Char('?'),
+            super::KeyModifiers::NONE,
+        ));
+        assert!(shell.pane.kept.is_open());
+        assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+        assert!(matches!(
+            shell.pane.activity,
+            Activity::Asking {
+                kind: QuestionKind::YesNoAlways,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn the_pane_puts_the_fix_in_its_input() {

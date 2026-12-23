@@ -9,6 +9,7 @@ const UP: &str = "\x1b[A";
 const DOWN: &str = "\x1b[B";
 const LEFT: &str = "\x1b[D";
 const ESC: &str = "\x1b";
+const CTRL_T: &str = "\x14";
 const CTRL_U: &str = "\x15";
 const CTRL_Z: &str = "\x1a";
 pub(super) const PANE_READY: &str = "Enter send";
@@ -331,22 +332,33 @@ fn a_prompt_pane_frees_its_pair_id_when_it_detaches() {
     fixture.pane_sends(&again, "reused-zq");
 }
 
+fn reader_contains(screen: &str, text: &str) -> bool {
+    let rows: Vec<&str> = screen.lines().collect();
+    rows.get(1..rows.len().saturating_sub(1))
+        .is_some_and(|body| body.iter().any(|row| row.contains(text)))
+}
+
 #[test]
 fn info_in_a_prompt_pane_names_the_pair_and_whether_an_output_pane_follows() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.prompt_pane(&["--pair", "info-zq"]);
     fixture.press(&pty, "/info\r");
-    fixture.shows(&pty, "output pane attached: no");
-    let screen = fixture.screen(&pty.output);
+    let screen = fixture.wait_for("info in the reader", |f| {
+        let screen = f.visible(&pty.output);
+        reader_contains(&screen, "output pane attached: no").then_some(screen)
+    });
     for line in ["pair: info-zq", "--output --follow info-zq", "thread: main"] {
         assert!(screen.contains(line), "{line}: {screen}");
     }
+    fixture.press(&pty, ESC);
+    fixture.wait_for("info to close", |f| {
+        (!f.visible(&pty.output).contains("pair: info-zq")).then_some(())
+    });
     let (_output, _shown) = fixture.output_pane("info-zq");
     fixture.wait_for("info to see the output pane", |f| {
         f.press(&pty, "/info\r");
-        f.screen(&pty.output)
-            .contains("output pane attached: yes (1)")
-            .then_some(())
+        let screen = f.visible(&pty.output);
+        reader_contains(&screen, "output pane attached: yes (1)").then_some(())
     });
     assert_eq!(fixture.read("turns.log"), "");
 }
@@ -359,9 +371,8 @@ fn a_toast_says_when_no_output_pane_follows_and_when_the_last_one_leaves() {
     let (mut output, _shown) = fixture.output_pane("toast-zq");
     fixture.wait_for("the pane to see the output pane", |f| {
         f.press(&pty, "/info\r");
-        f.screen(&pty.output)
-            .contains("output pane attached: yes (1)")
-            .then_some(())
+        let screen = f.visible(&pty.output);
+        reader_contains(&screen, "output pane attached: yes (1)").then_some(())
     });
     output.0.kill().expect("kill output pane");
     fixture.shows(&pty, "output pane left · /info for the command");
@@ -423,11 +434,37 @@ fn a_command_result_and_a_question_still_show_in_the_prompt_pane() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.prompt_pane(&[]);
     fixture.press(&pty, "/thread open ask-zq --new\r");
-    fixture.shows(&pty, "thread ask-zq is open");
+    fixture.wait_for("the result in the suffix", |f| {
+        let screen = f.visible(&pty.output);
+        screen
+            .lines()
+            .last()
+            .is_some_and(|row| row.contains("thread ask-zq is open"))
+            .then_some(())
+    });
     fixture.press(&pty, "/thread drop ask-zq\r");
-    fixture.shows(&pty, "[y/n]");
+    fixture.wait_for("the question in the reader", |f| {
+        let screen = f.visible(&pty.output);
+        reader_contains(&screen, "[y/n]").then_some(())
+    });
+    fixture.press(&pty, ESC);
+    fixture.wait_for("the reader to close", |f| {
+        (!reader_contains(&f.visible(&pty.output), "[y/n]")).then_some(())
+    });
+    fixture.press(&pty, CTRL_T);
+    fixture.wait_for("the question to reopen", |f| {
+        let screen = f.visible(&pty.output);
+        reader_contains(&screen, "[y/n]").then_some(())
+    });
     pty.keys().write_all(b"n\r").expect("answer");
-    fixture.shows(&pty, "cancelled, nothing sent");
+    fixture.wait_for("the cancellation in the suffix", |f| {
+        let screen = f.visible(&pty.output);
+        screen
+            .lines()
+            .last()
+            .is_some_and(|row| row.contains("cancelled, nothing sent"))
+            .then_some(())
+    });
 }
 
 const TURN_RUNNING: &str = "turn running";
@@ -445,6 +482,14 @@ impl Fixture {
         (child, pty)
     }
 
+    fn queued_screen(&self, pty: &Pty) -> String {
+        self.wait_for("the queued count in the status row", |f| {
+            let screen = f.visible(&pty.output);
+            let status = screen.lines().next().unwrap_or_default();
+            (status.contains("QUEUED 1") || status.contains("Q1")).then_some(screen)
+        })
+    }
+
     fn shows_after_the_status_line(&self, pty: &Pty, text: &str) {
         self.wait_for(&format!("{text:?} at the prompt"), |f| {
             let screen = f.visible(&pty.output);
@@ -460,7 +505,7 @@ fn a_watched_turn_shows_work_then_idle() {
     let (_first, first) = fixture.prompt_pane(&["--pair", "first-zq"]);
     fixture.press(&first, "HOLDTURN\r");
     fixture.turn_starts("HOLDTURN");
-    let (_second, second) = fixture.prompt_pane(&["--pair", "second-zq"]);
+    let (_second, second) = fixture.spawn_prompt_pane(&["--pair", "second-zq"]);
     let screen = fixture.wait_for("the watched turn notice", |f| {
         let screen = f.visible(&second.output);
         screen.contains("watching main: HOLDTURN").then_some(screen)
@@ -496,18 +541,33 @@ fn a_prompt_pane_keeps_its_status_line_and_prompt_while_a_turn_runs() {
 }
 
 #[test]
+fn a_queued_line_adds_no_row_below_the_draft() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.pane_holds_a_turn("queue-row-zq");
+    fixture.press(&pty, "queued-row-zq\r");
+    let screen = fixture.queued_screen(&pty);
+    let rows: Vec<&str> = screen.lines().collect();
+    assert!(
+        !rows[1..].iter().any(|row| row.contains("queued 1")),
+        "{screen}"
+    );
+    assert!(
+        rows[1..rows.len() - 1]
+            .iter()
+            .all(|row| row.trim().is_empty()),
+        "{screen}"
+    );
+    fixture.release();
+    fixture.turn_starts("queued-row-zq");
+    fixture.turn_ends();
+}
+
+#[test]
 fn a_line_sent_in_a_prompt_pane_during_a_turn_goes_after_that_turn() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.pane_holds_a_turn("queue-zq");
     fixture.press(&pty, "queued-zq\r");
-    fixture.shows(&pty, "queued 1");
-    fixture.wait_for("the status row to stay on top above the queued mark", |f| {
-        let screen = f.visible(&pty.output);
-        let rows: Vec<&str> = screen.lines().collect();
-        let queued = rows.iter().position(|row| row.contains("queued 1"));
-        let status = rows.iter().position(|row| row.contains(TURN_RUNNING));
-        (status == Some(0) && queued > status).then_some(())
-    });
+    fixture.queued_screen(&pty);
     assert_eq!(fixture.turn_count(), 1);
     assert!(!fixture.read("turns.log").contains("queued-zq"));
     fixture.release();
@@ -517,6 +577,34 @@ fn a_line_sent_in_a_prompt_pane_during_a_turn_goes_after_that_turn() {
     assert_eq!(turns.matches("queued-zq").count(), 1, "{turns}");
     assert_eq!(fixture.turn_count(), 2, "{turns}");
     assert!(!fixture.screen(&pty.output).contains(REPLY));
+}
+
+#[test]
+fn escape_keeps_the_permission_hint_without_an_output_pane() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.spawn_prompt_pane(&["--pair", "hint-zq"]);
+    fixture.shows(&pty, "no output pane · /info for the command");
+    fixture.press(&pty, "ASKTURN\r");
+    fixture.turn_starts("ASKTURN");
+    fixture.wait_for("the permission question in the reader", |f| {
+        reader_contains(&f.visible(&pty.output), "Allow? [y]es once").then_some(())
+    });
+    fixture.press(&pty, ESC);
+    let screen = fixture.wait_for("the reader to close", |f| {
+        let screen = f.visible(&pty.output);
+        (!reader_contains(&screen, "Allow? [y]es once")).then_some(screen)
+    });
+    assert!(
+        screen
+            .lines()
+            .last()
+            .is_some_and(|line| line.contains("answer pending: y/n/a (? shows the question)")),
+        "{screen}"
+    );
+    pty.keys().write_all(b"n").expect("answer");
+    fixture.wait_for("the answer to reach the turn", |f| {
+        f.read("received.log").contains("deny").then_some(())
+    });
 }
 
 #[test]
@@ -575,7 +663,7 @@ fn a_stage_command_typed_mid_turn_runs_after_the_turn_ends_not_refused() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.pane_holds_a_turn("stage-zq");
     fixture.press(&pty, "/stage add owed pay-zq\r");
-    fixture.shows(&pty, "queued 1");
+    fixture.queued_screen(&pty);
     fixture.release();
     fixture.turn_ends();
     fixture.wait_for("the stage item", |f| {
@@ -600,10 +688,15 @@ impl Fixture {
         });
         let rows: Vec<&str> = screen.lines().collect();
         assert!(
-            rows.get(39).is_some_and(|row| row.contains(PANE_READY)),
+            rows.get(39).is_some_and(|row| row.contains(shown)),
             "{screen}"
         );
-        assert!(!rows[1].contains(shown), "{screen}");
+        assert!(rows[1].trim().is_empty(), "{screen}");
+        self.press(&pty, CTRL_T);
+        self.wait_for("the result in the reader", |f| {
+            let screen = f.visible(&pty.output);
+            reader_contains(&screen, shown).then_some(())
+        });
     }
 }
 
@@ -613,8 +706,64 @@ fn a_web_reply_in_a_prompt_pane_stays_out_of_the_draft() {
 }
 
 #[test]
-fn a_cell_result_in_a_prompt_pane_stays_out_of_the_draft() {
-    Fixture::start().prompt_stays_clear_after("cell-zq", "!echo cellout-zq", "cellout-zq");
+fn a_cell_result_shows_in_the_reader_not_the_draft() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "cell-zq"]);
+    fixture.press(&pty, "!false\r");
+    fixture.turn_starts("false");
+    fixture.turn_ends();
+    fixture.press(&pty, "reader-draft-zq");
+    fixture.shows_after_the_status_line(&pty, "reader-draft-zq");
+    fixture.press(&pty, CTRL_T);
+    sleep(SETTLE);
+    let screen = fixture.visible(&pty.output);
+    assert!(!screen.contains("reader-draft-zq"), "{screen}");
+    let rows: Vec<&str> = screen.lines().collect();
+    assert!(
+        rows[1..rows.len() - 1]
+            .iter()
+            .any(|row| row.contains("exit 1")),
+        "{screen}"
+    );
+    fixture.press(&pty, ESC);
+    let screen = fixture.wait_for("the draft to return", |f| {
+        let screen = f.visible(&pty.output);
+        screen
+            .lines()
+            .nth(1)
+            .is_some_and(|row| row.contains("reader-draft-zq"))
+            .then_some(screen)
+    });
+    let rows: Vec<&str> = screen.lines().collect();
+    assert!(
+        !rows[1..rows.len() - 1]
+            .iter()
+            .any(|row| row.contains("exit 1")),
+        "{screen}"
+    );
+}
+
+#[test]
+fn info_opens_the_reader_when_no_output_pane_follows() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "info-reader-zq"]);
+    fixture.press(&pty, "/info\r");
+    let screen = fixture.wait_for("the pair information", |f| {
+        let screen = f.visible(&pty.output);
+        screen.contains("pair: info-reader-zq").then_some(screen)
+    });
+    assert!(
+        screen
+            .lines()
+            .nth(1)
+            .is_some_and(|row| row.contains("pair: info-reader-zq")),
+        "{screen}"
+    );
+    fixture.press(&pty, ESC);
+    fixture.wait_for("info to close", |f| {
+        let screen = f.visible(&pty.output);
+        (!screen.contains("pair: info-reader-zq")).then_some(())
+    });
 }
 
 #[path = "pane_usable.rs"]
@@ -655,7 +804,7 @@ fn a_steered_thread_is_the_attached_thread_after_the_turn() {
 }
 
 #[test]
-fn a_refused_steer_toasts_and_keeps_the_thread() {
+fn a_refused_steer_shows_in_the_suffix_and_keeps_the_thread() {
     let fixture = Fixture::start();
     let (_child, pane) = fixture.steers_mid_turn("steer-r-zq", "/thread switch ghost-zq");
     fixture.shows(&pane, "steer refused");

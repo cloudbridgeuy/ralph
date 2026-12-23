@@ -3,7 +3,7 @@ use ralph_core::chat_command::leading_command;
 #[cfg(test)]
 use ralph_core::chat_draft::Draft;
 use ralph_core::chat_hold_progress::{lines, Layout as HoldLayout};
-use ralph_core::chat_pane::{split_rows, wrap_rows, LogEntry, Pane, Wanted, MAX_TOASTS};
+use ralph_core::chat_pane::Pane;
 use ralph_core::status_segments::Span;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -30,14 +30,6 @@ fn status_line<'a>(spans: &'a [Span], colors: &StatusColors) -> Line<'a> {
                 .add_modifier(weight);
             Cell::styled(span.text.as_str(), style)
         })
-        .collect()
-}
-
-fn log_lines(pane: &Pane, columns: u16) -> Vec<Line<'static>> {
-    pane.log
-        .iter()
-        .flat_map(|LogEntry::Notice(text)| wrap_rows(text, columns))
-        .map(Line::from)
         .collect()
 }
 
@@ -70,46 +62,15 @@ pub(super) struct Chrome<'a> {
 
 pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &TextArea) {
     let area = frame.area();
-    let toasts = &pane.toasts.as_slice();
-    let shown = &toasts[toasts.len().saturating_sub(MAX_TOASTS)..];
-    let log = log_lines(pane, area.width);
-    let held = pane.held_workers.as_ref().map_or_else(Vec::new, |held| {
-        lines(
-            &held.workers,
-            held.since.elapsed().as_secs(),
-            HoldLayout {
-                width: usize::from(area.width),
-                slots: usize::from(area.height.saturating_sub(3).min(4)),
-                color: false,
-                now: chrono::Utc::now(),
-            },
-        )
-    });
-    let rows = split_rows(
-        area.height.saturating_sub(held.len() as u16),
-        Wanted {
-            toasts: shown.len(),
-            log: log.len(),
-        },
-    );
-    let hidden = log.len() - usize::from(rows.log);
-    let [status_area, draft_area, middle, toast_area, held_area, footer_area] = Layout::vertical([
+    let held = held_rows(pane);
+    let [status_area, draft_area, held_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
-        Constraint::Length(rows.log),
-        Constraint::Length(rows.toasts),
         Constraint::Length(held.len() as u16),
         Constraint::Length(1),
     ])
     .areas(area);
-    let toast_lines: Vec<Line> = shown
-        .iter()
-        .skip(shown.len() - usize::from(rows.toasts))
-        .map(|toast| Line::from(toast.line.fit(area.width)))
-        .collect();
     frame.render_widget(status_line(chrome.status, chrome.colors), status_area);
-    frame.render_widget(Paragraph::new(log[hidden..].to_vec()), middle);
-    frame.render_widget(Paragraph::new(toast_lines), toast_area);
     frame.render_widget(
         Paragraph::new(held.into_iter().map(Line::from).collect::<Vec<_>>())
             .style(Style::new().add_modifier(Modifier::DIM)),
@@ -119,8 +80,34 @@ pub(super) fn draw(frame: &mut Frame, pane: &Pane, chrome: &Chrome, input: &Text
         Line::styled(chrome.footer, Style::new().add_modifier(Modifier::DIM)),
         footer_area,
     );
-    frame.render_widget(input, draft_area);
-    paint_leading(frame.buffer_mut(), draft_area, input, chrome.leading);
+    if pane.kept.is_open() {
+        frame.render_widget(
+            Paragraph::new(
+                pane.kept
+                    .rows(draft_area.width, draft_area.height)
+                    .join("\n"),
+            ),
+            draft_area,
+        );
+    } else {
+        frame.render_widget(input, draft_area);
+        paint_leading(frame.buffer_mut(), draft_area, input, chrome.leading);
+    }
+}
+
+pub(super) fn held_rows(pane: &Pane) -> Vec<String> {
+    pane.held_workers.as_ref().map_or_else(Vec::new, |held| {
+        lines(
+            &held.workers,
+            held.since.elapsed().as_secs(),
+            HoldLayout {
+                width: usize::from(pane.size.columns),
+                slots: usize::from(pane.size.rows.saturating_sub(3).min(4)),
+                color: false,
+                now: chrono::Utc::now(),
+            },
+        )
+    })
 }
 
 fn paint_leading(buffer: &mut Buffer, area: Rect, input: &TextArea, color: CrosstermColor) {
@@ -319,10 +306,27 @@ mod tests {
             Event::Notice("worker done\nmore".into()),
             Instant::now(),
         );
-        let rows = shown(&mut terminal, &pane, &input(""));
+        let footer = pane.footer(
+            &Default::default(),
+            ralph_core::chat_edit_mode::PromptMode::Emacs,
+        );
+        let rows = shown_with(&mut terminal, &pane, &input(""), &footer);
         assert_eq!(count(&rows, "STATUS"), 1);
         assert_eq!(count(&rows, "worker done"), 1);
-        assert_eq!(count(&rows, "more"), 1);
+        assert_eq!(count(&rows, "more"), 0);
+    }
+
+    #[test]
+    fn a_notice_takes_no_row_between_the_draft_and_the_suffix_line() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let (pane, _) = step(pane(80, 24), Event::Notice("notice".into()), Instant::now());
+        let rows = shown_with(&mut terminal, &pane, &input("typed"), "FOOTER");
+        assert!(rows[1].starts_with("typed"), "{rows:#?}");
+        assert!(
+            rows[2..23].iter().all(|row| row.trim().is_empty()),
+            "{rows:#?}"
+        );
+        assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
     }
 
     #[test]
@@ -333,7 +337,11 @@ mod tests {
         let before = shown(&mut terminal, &pane(80, 24), &draft);
         let at = cursor_cell(&terminal);
         let (noticed, _) = step(pane(80, 24), Event::Notice("saved".into()), Instant::now());
-        let after = shown(&mut terminal, &noticed, &draft);
+        let footer = noticed.footer(
+            &Default::default(),
+            ralph_core::chat_edit_mode::PromptMode::Emacs,
+        );
+        let after = shown_with(&mut terminal, &noticed, &draft, &footer);
         assert!(at.is_some());
         assert_eq!(cursor_cell(&terminal), at);
         assert_eq!(count(&before, "hello world"), 1);
@@ -482,22 +490,31 @@ mod tests {
     }
 
     #[test]
-    fn notices_and_toasts_sit_above_the_footer_in_order() {
+    fn the_reader_preserves_the_passing_footer() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let (pane, _) = step(pane(80, 24), Event::Notice("a\nb".into()), Instant::now());
-        let toast = ToastLine::first_line("queued 1").unwrap();
-        let (pane, _) = step(pane, Event::Changed(toast), Instant::now());
-        let rows = shown(&mut terminal, &pane, &input("typed"));
+        let (mut pane, _) = step(
+            pane,
+            Event::Passing(ToastLine::first_line("saved").unwrap()),
+            Instant::now(),
+        );
+        let footer = pane.footer(
+            &Default::default(),
+            ralph_core::chat_edit_mode::PromptMode::Emacs,
+        );
+        let rows = shown_with(&mut terminal, &pane, &input("typed"), &footer);
         assert!(rows[1].starts_with("typed"), "{rows:#?}");
         assert!(
-            rows[2..20].iter().all(|row| row.trim().is_empty()),
+            rows[2..23].iter().all(|row| row.trim().is_empty()),
             "{rows:#?}"
         );
-        assert_eq!(
-            &rows[20..23],
-            ["a", "b", "queued 1"].map(|row| format!("{row:<80}"))
-        );
-        assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
+        assert!(rows[23].starts_with("saved"), "{rows:#?}");
+        pane.kept.open(None);
+        let rows = shown_with(&mut terminal, &pane, &input("typed"), &footer);
+        assert!(rows[1].starts_with("a"), "{rows:#?}");
+        assert!(rows[2].starts_with("b"), "{rows:#?}");
+        assert!(rows[23].starts_with("saved"), "{rows:#?}");
+        assert_eq!(cursor_cell(&terminal), None);
     }
 
     #[test]
@@ -513,16 +530,16 @@ mod tests {
     }
 
     #[test]
-    fn a_long_notice_line_wraps_to_the_pane_width_and_the_log_counts_its_rows() {
+    fn a_long_notice_wraps_in_the_reader() {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let usage = "usage: /thread switch <name> [--auto-merge | --auto-drop] [--model <model>] switches this chat to thread <name>; flags apply only to creation; /thread main returns to main.";
         let refusal = format!("'main' is the main chat, not a thread name.\n{usage}");
-        let (pane, _) = step(pane(80, 24), Event::Notice(refusal), Instant::now());
+        let (mut pane, _) = step(pane(80, 24), Event::Notice(refusal), Instant::now());
+        pane.kept.open(None);
         let rows = shown(&mut terminal, &pane, &input(""));
         assert!(rows[23].starts_with("FOOTER"), "{rows:#?}");
-        let log: Vec<&String> = rows[..23]
+        let log: Vec<&String> = rows[1..23]
             .iter()
-            .rev()
             .take_while(|row| !row.trim().is_empty())
             .collect();
         assert!(!log.is_empty(), "{rows:#?}");

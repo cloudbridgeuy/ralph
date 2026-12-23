@@ -77,14 +77,15 @@ fn prompt_hold_places_workers_above_hints_and_clears_them() {
     let fixture = Fixture::start();
     let (_child, pty, from) = start_prompt_hold(&fixture);
     await_prompt_hold(&fixture, &pty, from);
-    let screen = fixture.visible(&pty.output);
-    let lines: Vec<_> = screen.lines().collect();
-    assert!(
+    fixture.press(&pty, "\x1b");
+    fixture.wait_for("held worker above key hints", |f| {
+        let screen = f.visible(&pty.output);
+        let lines: Vec<_> = screen.lines().collect();
         lines
             .windows(2)
-            .any(|rows| rows[0].contains("W1 · held ") && rows[1].contains("Enter send")),
-        "{screen:?}"
-    );
+            .any(|rows| rows[0].contains("W1 · held ") && rows[1].contains("Enter send"))
+            .then_some(())
+    });
     fixture.report(&fixture.store(), "W1", "FIRST-REPORT");
     fixture.wait_for("held worker to clear", |f| {
         (!f.visible(&pty.output).contains("W1 · held ")).then_some(())
