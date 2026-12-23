@@ -64,8 +64,8 @@ pub fn pane_action(key: PaneInput, activity: Activity, empty: bool) -> PaneActio
         PaneInput::Interrupt if !empty => PaneAction::Clear,
         PaneInput::Interrupt => match activity {
             Activity::Asking { .. } => PaneAction::Decline,
-            Activity::TurnRunning => PaneAction::Cancel,
-            Activity::Idle | Activity::Holding => PaneAction::Ignore,
+            Activity::TurnRunning | Activity::Holding => PaneAction::Cancel,
+            Activity::Idle => PaneAction::Ignore,
         },
         PaneInput::Eof if empty && matches!(activity, Activity::Idle | Activity::Holding) => {
             PaneAction::Detach
@@ -109,5 +109,39 @@ mod tests {
             pane_action(PaneInput::Eof, Activity::Holding, true),
             PaneAction::Detach
         );
+    }
+
+    #[test]
+    fn interrupt_cancels_an_empty_hold() {
+        assert_eq!(
+            pane_action(PaneInput::Interrupt, Activity::Holding, true),
+            PaneAction::Cancel
+        );
+    }
+
+    #[test]
+    fn interrupt_preserves_draft_clearing_and_other_empty_actions() {
+        let asking = Activity::Asking {
+            kind: QuestionKind::YesNoAlways,
+            resume: Resume::Idle,
+        };
+        for (activity, expected) in [
+            (Activity::Idle, PaneAction::Ignore),
+            (asking, PaneAction::Decline),
+            (Activity::TurnRunning, PaneAction::Cancel),
+        ] {
+            assert_eq!(pane_action(PaneInput::Interrupt, activity, true), expected);
+        }
+        for activity in [
+            Activity::Holding,
+            Activity::Idle,
+            asking,
+            Activity::TurnRunning,
+        ] {
+            assert_eq!(
+                pane_action(PaneInput::Interrupt, activity, false),
+                PaneAction::Clear
+            );
+        }
     }
 }

@@ -151,6 +151,12 @@ impl Shell {
     fn inbound(&mut self, msg: Inbound) {
         match msg {
             Inbound::Event(event) => self.apply(vec![event]),
+            Inbound::HoldStarted(cancel) => {
+                if matches!(self.pane.activity, Activity::Idle) {
+                    self.cancel = Some(cancel);
+                    self.apply(vec![Event::HoldStarted]);
+                }
+            }
             Inbound::Draft(text) => {
                 if let Some(draft) = Draft::parse(&text)
                     .filter(|_| self.draft_is_empty() && self.recall.preview().is_none())
@@ -229,6 +235,10 @@ impl Shell {
     fn apply(&mut self, events: Vec<Event>) {
         let mut todo: VecDeque<Event> = events.into();
         while let Some(event) = todo.pop_front() {
+            if matches!(event, Event::HoldEnded) && matches!(self.pane.activity, Activity::Holding)
+            {
+                self.cancel = None;
+            }
             let blank = Pane::new(self.pane.size);
             let (pane, effects) = step(
                 std::mem::replace(&mut self.pane, blank),
@@ -546,6 +556,35 @@ mod tests {
         shell.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(!shell.pane.kept.is_open());
         (shell, receiver)
+    }
+
+    #[test]
+    fn hold_token_respects_activity_and_late_end_preserves_turn() {
+        use super::*;
+        let (mut shell, _) = unhinted_question();
+        let ignored = CancelToken::default();
+        shell.inbound(Inbound::HoldStarted(ignored.clone()));
+        assert!(shell.cancel.is_none());
+        shell.inbound(Inbound::Event(Event::Answered));
+        assert!(matches!(shell.pane.activity, Activity::Idle));
+        let hold = CancelToken::default();
+        shell.inbound(Inbound::HoldStarted(hold.clone()));
+        assert!(matches!(shell.pane.activity, Activity::Holding));
+        shell.cancel.as_ref().expect("hold token").cancel();
+        assert!(hold.is_cancelled());
+        assert!(!ignored.is_cancelled());
+        shell.inbound(Inbound::Event(Event::HoldEnded));
+        assert!(shell.cancel.is_none());
+        let turn = CancelToken::default();
+        shell.inbound(Inbound::Turn {
+            cancel: turn.clone(),
+            queue: Queue::default(),
+            on: None,
+        });
+        shell.inbound(Inbound::Event(Event::HoldEnded));
+        shell.cancel.as_ref().expect("turn token").cancel();
+        assert!(turn.is_cancelled());
+        assert!(!ignored.is_cancelled());
     }
 
     #[test]

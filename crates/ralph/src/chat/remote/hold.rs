@@ -123,7 +123,7 @@ impl RemoteSession {
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
         lock(&self.stream).send(&encode_frame(id, request))?;
         let resumes = matches!(request, ClientMsg::HoldResume { .. });
-        let mut progress = Progress::new(self, request);
+        let mut progress = Progress::new(self, request, cancel);
         let mut holding = resumes || matches!(request, ClientMsg::Hold { .. });
         let mut last_ping = Instant::now();
         let mut sent = false;
@@ -249,7 +249,7 @@ enum Target<'a> {
 struct Progress<'a>(Option<Target<'a>>);
 
 impl<'a> Progress<'a> {
-    fn new(remote: &'a RemoteSession, request: &ClientMsg) -> Self {
+    fn new(remote: &'a RemoteSession, request: &ClientMsg, cancel: &CancelToken) -> Self {
         if !matches!(
             request,
             ClientMsg::Hold { progress: true, .. } | ClientMsg::HoldResume { .. }
@@ -257,16 +257,16 @@ impl<'a> Progress<'a> {
             return Self(None);
         }
         match &remote.typing.link {
-            Some(link) => Self::pane(&link.to, &remote.stream),
+            Some(link) => Self::pane(&link.to, &remote.stream, cancel),
             None => Self(Some(Target::Inline(HoldPanel::remote(local::colored(
                 remote.stdout_is_tty,
             ))))),
         }
     }
 
-    fn pane(to: &'a Sender<Inbound>, wire: &'a Mutex<Wire>) -> Self {
+    fn pane(to: &'a Sender<Inbound>, wire: &'a Mutex<Wire>, cancel: &CancelToken) -> Self {
         lock(wire).hold_input = HoldInput::PaneExchange;
-        let _ = to.send(Inbound::Event(Event::HoldStarted));
+        let _ = to.send(Inbound::HoldStarted(cancel.clone()));
         Self(Some(Target::Pane(to, wire)))
     }
 
@@ -331,7 +331,8 @@ mod tests {
     fn pane_progress_sends_empty_replacements_and_ends_once() {
         let (session, _server) = pair_session(Duration::from_millis(10));
         let (to, from) = std::sync::mpsc::channel();
-        let mut progress = Progress::pane(&to, &session.stream);
+        let cancel = CancelToken::default();
+        let mut progress = Progress::pane(&to, &session.stream, &cancel);
         assert!(matches!(
             lock(&session.stream).hold_input,
             HoldInput::PaneExchange
@@ -345,10 +346,11 @@ mod tests {
         progress.update(Vec::new());
         drop(progress);
         drop(to);
-        assert!(matches!(
-            from.recv().unwrap(),
-            Inbound::Event(Event::HoldStarted)
-        ));
+        let Inbound::HoldStarted(received) = from.recv().unwrap() else {
+            panic!("expected hold start");
+        };
+        received.cancel();
+        assert!(cancel.is_cancelled());
         assert!(
             matches!(from.recv().unwrap(), Inbound::Event(Event::HeldWorkers(workers)) if workers.is_empty())
         );
@@ -363,16 +365,18 @@ mod tests {
     fn pane_progress_ends_on_drop_and_tolerates_receiver_loss() {
         let (session, _server) = pair_session(Duration::from_millis(10));
         let (to, from) = std::sync::mpsc::channel();
-        drop(Progress::pane(&to, &session.stream));
+        let cancel = CancelToken::default();
+        drop(Progress::pane(&to, &session.stream, &cancel));
         assert!(matches!(
             lock(&session.stream).hold_input,
             HoldInput::PaneIdle
         ));
         drop(to);
-        assert!(matches!(
-            from.recv().unwrap(),
-            Inbound::Event(Event::HoldStarted)
-        ));
+        let Inbound::HoldStarted(received) = from.recv().unwrap() else {
+            panic!("expected hold start");
+        };
+        received.cancel();
+        assert!(cancel.is_cancelled());
         assert!(matches!(
             from.recv().unwrap(),
             Inbound::Event(Event::HoldEnded)
@@ -380,7 +384,7 @@ mod tests {
         drop(from);
         let (to, from) = std::sync::mpsc::channel();
         drop(from);
-        let mut progress = Progress::pane(&to, &session.stream);
+        let mut progress = Progress::pane(&to, &session.stream, &cancel);
         progress.update(Vec::new());
         progress.finish();
     }
