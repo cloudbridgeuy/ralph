@@ -10,15 +10,18 @@ use ralph_core::chat_memory::Role;
 use ralph_core::chat_nudge::nudge_completions;
 use ralph_core::chat_path::{path_completion, path_word, PathRoot, MAX_READ};
 use ralph_core::chat_spec::{
-    spec_completions, thread_completion_names, CompletionFacts, SpecCompletion,
+    completing_inbox_drop, spec_completions, thread_completion_names, CompletionFacts,
+    SpecCompletion,
 };
 use ralph_core::chat_status::Status;
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::chat_thread_id::ThreadRow;
 use ralph_core::chat_view::{view_path_completion, view_path_query, DirEntry};
+use ralph_core::inbox::{inbox_positions, Position};
 use ralph_server::chat::memory::Store;
 use ralph_server::chat::suggestion::SuggestionCell;
 use ralph_server::disk_files::resolve;
+use ralph_server::worker_mcp::Inbox;
 use reedline::{
     default_emacs_keybindings, default_vi_insert_keybindings, default_vi_normal_keybindings,
     default_vi_visual_keybindings, Color, ColumnarMenu, Completer, CompletionResult, EditCommand,
@@ -31,6 +34,7 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 pub(super) const OPEN_EDITOR: &str = "open-editor";
 pub(super) const BACK_OUT: &str = "back-out-queue";
@@ -48,12 +52,23 @@ pub(super) type ThreadSource =
 pub(super) struct ChatCompleter {
     pub(super) status: Box<dyn Fn() -> Status + Send>,
     pub(super) threads: ThreadSource,
+    pub(super) inbox: Box<dyn Fn() -> Result<Vec<Position>, String> + Send>,
 }
 
 impl ChatCompleter {
-    pub(super) fn local(status: Box<dyn Fn() -> Status + Send>, store: Option<PathBuf>) -> Self {
+    pub(super) fn local(
+        status: Box<dyn Fn() -> Status + Send>,
+        store: Option<PathBuf>,
+        inbox: Arc<Inbox>,
+    ) -> Self {
         Self {
             status,
+            inbox: Box::new(move || {
+                inbox
+                    .ledger()
+                    .map(|ledger| inbox_positions(ledger.entries().len()))
+                    .map_err(|error| format!("Could not list inbox: {error}"))
+            }),
             threads: Box::new(move || {
                 let (main, current) = match store.as_deref().and_then(fork_of) {
                     Some((main, name)) => (Some(main), Some(name)),
@@ -124,12 +139,25 @@ impl ChatCompleter {
         if !before.starts_with('/') {
             return Ok(None);
         }
-        let (current, rows) = (self.threads)()?;
+        let positions = if completing_inbox_drop(before) {
+            (self.inbox)()?
+        } else {
+            Vec::new()
+        };
+        let (current, rows) = if ralph_core::chat_help::Command::Thread
+            .args(before)
+            .is_some()
+        {
+            (self.threads)()?
+        } else {
+            (None, Vec::new())
+        };
         let threads = thread_completion_names(&rows, current.as_ref());
         let facts = CompletionFacts {
             current: current.as_ref(),
             threads: &threads,
             workers: &status.workers,
+            inbox_positions: &positions,
         };
         Ok(spec_completions(line, pos, &facts))
     }
@@ -537,5 +565,38 @@ mod tests {
         let prefill = editor_prefill("reply", "");
         let edited = edited_draft(&["true".to_string()], &prefill).unwrap();
         assert_eq!(edited, None);
+    }
+
+    #[test]
+    fn inbox_drop_completion_reads_live_local_inbox() {
+        use ralph_core::inbox::Pick;
+        use ralph_core::worker::{Report, INBOX_DIR};
+        use ralph_server::worker_mcp::Inbox;
+
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = std::sync::Arc::new(Inbox::new(dir.path().join(INBOX_DIR)));
+        for worker in ["w1", "w2"] {
+            let report: Report = serde_json::from_value(serde_json::json!({
+                "worker": worker, "at": "2026-01-01T00:00:00Z", "status": "done", "text": "done"
+            }))
+            .unwrap();
+            inbox.post(&report, 1).unwrap();
+        }
+        let completer = ChatCompleter::local(
+            Box::new(Status::default),
+            Some(dir.path().to_path_buf()),
+            std::sync::Arc::clone(&inbox),
+        );
+        let values = || {
+            completer
+                .suggest("/inbox drop ", 12)
+                .unwrap()
+                .into_iter()
+                .map(|v| v.value)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(values(), ["--all", "1", "2"]);
+        inbox.drop_report(Pick::At("1".parse().unwrap())).unwrap();
+        assert_eq!(values(), ["--all", "1"]);
     }
 }

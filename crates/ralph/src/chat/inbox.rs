@@ -6,6 +6,8 @@ use ralph_core::chat_status::{Listing, INBOX_USAGE};
 use ralph_core::inbox::{self, Pick, Position, Selection, UnreadTurn};
 use ralph_core::inbox_history::{self, RECENT_LEFT};
 use ralph_core::worker::Report;
+use ralph_server::chat::ask::{yes_no, Ask};
+use ralph_server::chat::monitor::Monitor;
 use ralph_server::chat::scheduled_reports::ScheduledReports;
 use ralph_server::worker_mcp::Inbox;
 use std::io::{self, Write};
@@ -90,6 +92,27 @@ pub fn drop_report(
         Some(_) => format!("Dropped report {position}."),
         None => format!("No report {position}. /inbox list shows the queue."),
     })
+}
+
+pub(crate) fn drop_all(monitor: &Monitor, ask: &mut dyn Ask) -> io::Result<String> {
+    let plan = match inbox::DropAll::plan(monitor.inbox.ledger()?.entries()) {
+        Ok(plan) => plan,
+        Err(message) => return Ok(message),
+    };
+    if yes_no(ask, || plan.question()) != Some(true) {
+        return Ok("cancelled, nothing dropped".to_string());
+    }
+    let mut dropped = 0;
+    for &id in plan.ids() {
+        if monitor
+            .scheduled_reports
+            .drop_report(&monitor.inbox, Pick::Id(id))?
+            .is_some()
+        {
+            dropped += 1;
+        }
+    }
+    Ok(plan.result(dropped))
 }
 
 pub fn usage(out: &mut dyn Write) -> io::Result<()> {

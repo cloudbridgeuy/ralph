@@ -115,6 +115,7 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 - `/inbox peek N`: print report N; removes nothing
 - `/inbox peek --all <id>`: print the report with that id from /inbox list --all; removes nothing
 - `/inbox drop N`: remove report N without sending it
+- `/inbox drop --all`: confirm removal of all unread reports, including questions and blocked workers, without sending them. Keeps reports awaiting a thread merge or drop decision
 
 ### `/watch`
 

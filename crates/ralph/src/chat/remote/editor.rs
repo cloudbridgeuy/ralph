@@ -28,6 +28,7 @@ use ralph_core::chat_help::Command;
 use ralph_core::chat_recap::render_recap;
 use ralph_core::chat_status::Status;
 use ralph_core::chat_thread::{resolve, Accepts, ThreadRef};
+use ralph_core::inbox::listed_positions;
 use ralph_core::serve_access::ConnectTarget;
 use ralph_core::serve_remote::{chunk_bytes, BlobChunk, RemotePath, Sha256Hex};
 use ralph_server::chat::serve_proto::{
@@ -69,7 +70,26 @@ pub(super) fn remote_completer(
     target: ConnectTarget,
     thread: Option<ThreadRef>,
 ) -> ChatCompleter {
+    let inbox_target = target.clone();
+    let inbox_thread = thread.clone();
     ChatCompleter {
+        inbox: Box::new(move || {
+            let request = ClientMsg::Command {
+                thread: inbox_thread.clone(),
+                line: "/inbox list".into(),
+                width: 80,
+                links: Default::default(),
+            };
+            let positions = match RemoteSession::side(&inbox_target, &request) {
+                Ok(ServerMsg::Screen(screen)) => listed_positions(&screen.text),
+                Ok(ServerMsg::Error { message }) => {
+                    return Err(format!("Could not list inbox: {message}"))
+                }
+                Ok(_) => None,
+                Err(error) => return Err(format!("Could not list inbox: {error}")),
+            };
+            positions.ok_or_else(|| "Could not list inbox: unexpected reply".into())
+        }),
         status: Box::new(move || {
             lock(&wire)
                 .bar()
@@ -456,5 +476,16 @@ mod tests {
         let completer = remote_completer(wire, at(&dir.path().join("gone.sock")), None);
         let error = completer.suggest("/thread switch ", 15).unwrap_err();
         assert!(error.starts_with("Could not list threads"), "{error}");
+    }
+
+    #[test]
+    fn inbox_drop_completion_reports_lookup_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let (client, _server) = UnixStream::pair().unwrap();
+        let wire = Arc::new(Mutex::new(Wire::new(client)));
+        let completer = remote_completer(wire, at(&dir.path().join("gone.sock")), None);
+        let line = "/inbox drop ";
+        let error = completer.suggest(line, line.len()).unwrap_err();
+        assert!(error.starts_with("Could not list inbox"), "{error}");
     }
 }

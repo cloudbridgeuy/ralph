@@ -141,7 +141,11 @@ fn handle_line(
         }
     }
     let holds = Command::Hold.args(line.trim()).is_some();
-    let reads_inbox = holds || matches!(route, Route::ReadInbox(_) | Route::Ignore);
+    let reads_inbox = holds
+        || matches!(
+            route,
+            Route::ReadInbox(_) | Route::DropAllInbox | Route::Ignore
+        );
     let settled = remote.settle_redial().map_err(|error| match reads_inbox {
         true => unanswered(error),
         false => error,
