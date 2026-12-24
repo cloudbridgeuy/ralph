@@ -600,16 +600,17 @@ fn a_question_report_alerts_while_the_pane_asks() {
     let fixture = Fixture::start_with_stub_sound();
     let (_prompt, prompt) = fixture.prompt_pane(&["--pair", "open-zq"]);
     let (_output, output) = fixture.output_pane("open-zq");
-    fixture.press(&prompt, "ASKTURN\r");
-    fixture.shows(&prompt, "answer pending: y/n/a");
+    prompt.keys().write_all(b"ASKTURN\r").expect("turn");
+    fixture.wait_for("permission ready", |f| {
+        f.visible(&prompt.output)
+            .contains("y/n/a + Enter · ?")
+            .then_some(())
+    });
     fixture.posts_question("while-open-zq");
     fixture.shows(&output, "while-open-zq");
-    let end = Instant::now() + DEADLINE;
-    while fixture.sounds() == 0 && Instant::now() < end {
-        sleep(POLL);
-    }
+    fixture.sounds_reach(1);
     assert_eq!(fixture.sounds(), 1);
-    prompt.keys().write_all(b"n").expect("answer");
+    prompt.keys().write_all(b"n\r").expect("answer");
     fixture.shows(&output, "answered: n");
     fixture.turn_ends();
     fixture.pane_sends(&prompt, "after-ask-zq");

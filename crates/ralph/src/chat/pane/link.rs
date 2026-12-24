@@ -41,7 +41,6 @@ impl QuestionText {
         )
     }
 
-    #[cfg(test)]
     pub(in crate::chat) fn as_str(&self) -> &str {
         &self.0
     }

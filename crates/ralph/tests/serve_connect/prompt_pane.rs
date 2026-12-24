@@ -436,7 +436,9 @@ fn tab_completes_info_in_a_prompt_pane() {
 fn a_command_result_and_a_question_still_show_in_the_prompt_pane() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.prompt_pane(&[]);
-    fixture.press(&pty, "/thread open ask-zq --new\r");
+    pty.keys()
+        .write_all(b"/thread open ask-zq --new\r")
+        .expect("open");
     fixture.wait_for("the result in the suffix", |f| {
         let screen = f.visible(&pty.output);
         screen
@@ -445,19 +447,21 @@ fn a_command_result_and_a_question_still_show_in_the_prompt_pane() {
             .is_some_and(|row| row.contains("thread ask-zq is open"))
             .then_some(())
     });
-    fixture.press(&pty, "/thread drop ask-zq\r");
+    pty.keys()
+        .write_all(b"/thread drop ask-zq\r")
+        .expect("drop");
     fixture.wait_for("the question in the reader", |f| {
         let screen = f.visible(&pty.output);
         reader_contains(&screen, "[y/n]").then_some(())
     });
-    fixture.press(&pty, ESC);
+    pty.keys().write_all(ESC.as_bytes()).expect("close");
     fixture.wait_for("the reader to close", |f| {
         (!reader_contains(&f.visible(&pty.output), "[y/n]")).then_some(())
     });
-    fixture.press(&pty, CTRL_T);
+    pty.keys().write_all(CTRL_T.as_bytes()).expect("notices");
     fixture.wait_for("the question to reopen", |f| {
         let screen = f.visible(&pty.output);
-        reader_contains(&screen, "[y/n]").then_some(())
+        (reader_contains(&screen, "[y/n]") && screen.contains("y/n + Enter · ?")).then_some(())
     });
     pty.keys().write_all(b"n\r").expect("answer");
     fixture.wait_for("the cancellation in the suffix", |f| {
@@ -587,12 +591,14 @@ fn escape_keeps_the_permission_hint_without_an_output_pane() {
     let fixture = Fixture::start();
     let (_child, pty) = fixture.spawn_prompt_pane(&["--pair", "hint-zq"]);
     fixture.shows(&pty, "no output pane · /info for the command");
-    fixture.press(&pty, "ASKTURN\r");
+    pty.keys().write_all(b"ASKTURN\r").expect("turn");
     fixture.turn_starts("ASKTURN");
     fixture.wait_for("the permission question in the reader", |f| {
-        reader_contains(&f.visible(&pty.output), "Allow? [y]es once").then_some(())
+        let screen = f.visible(&pty.output);
+        (reader_contains(&screen, "Allow? [y]es once") && screen.contains("y/n/a + Enter · ?"))
+            .then_some(())
     });
-    fixture.press(&pty, ESC);
+    pty.keys().write_all(ESC.as_bytes()).expect("close");
     let screen = fixture.wait_for("the reader to close", |f| {
         let screen = f.visible(&pty.output);
         (!reader_contains(&screen, "Allow? [y]es once")).then_some(screen)
@@ -601,12 +607,70 @@ fn escape_keeps_the_permission_hint_without_an_output_pane() {
         screen
             .lines()
             .last()
-            .is_some_and(|line| line.contains("answer pending: y/n/a (? shows the question)")),
+            .is_some_and(|line| line.contains("y/n/a + Enter · ?")),
         "{screen}"
     );
-    pty.keys().write_all(b"n").expect("answer");
+    pty.keys().write_all(b"?").expect("reopen");
+    fixture.wait_for("permission ready", |f| {
+        let screen = f.visible(&pty.output);
+        (reader_contains(&screen, "Allow? [y]es once") && screen.contains("y/n/a + Enter · ?"))
+            .then_some(())
+    });
+    pty.keys().write_all(b"n\r").expect("answer");
     fixture.wait_for("the answer to reach the turn", |f| {
         f.read("received.log").contains("deny").then_some(())
+    });
+}
+
+#[test]
+fn mid_word_then_review_preserves_text() {
+    let fixture = Fixture::start();
+    let (_child, pty) = fixture.prompt_pane(&["--pair", "mid-word-zq"]);
+    pty.keys().write_all(b"HOLDTURN ASKTURN\r").expect("turn");
+    fixture.turn_starts("HOLDTURN ASKTURN");
+    pty.keys().write_all(b"ma").expect("draft");
+    fixture.wait_for("the first part of the draft", |f| {
+        f.visible(&pty.output)
+            .lines()
+            .nth(1)
+            .is_some_and(|row| row.contains("ma"))
+            .then_some(())
+    });
+    fixture.release();
+    let question = fixture.wait_for("the permission question", |f| {
+        let screen = f.visible(&pty.output);
+        screen.contains("Allow? [y]es once").then_some(screen)
+    });
+    assert!(question.contains("[a]lways"), "{question}");
+    assert!(!question.contains('!'), "{question}");
+    pty.keys().write_all(b"ybe\r!").expect("finish draft");
+    let screen = fixture.wait_for("the marker or a response", |f| {
+        let screen = f.visible(&pty.output);
+        (screen.contains('!') || !f.read("received.log").is_empty()).then_some(screen)
+    });
+    assert!(screen.contains("maybe!"), "{screen}");
+    assert_eq!(fixture.read("received.log"), "");
+    pty.keys().write_all(b"\x7f").expect("remove marker");
+    fixture.wait_for("the draft and review hint", |f| {
+        let screen = f.visible(&pty.output);
+        (screen.contains("maybe") && screen.contains("F2 review · ?")).then_some(())
+    });
+    pty.keys().write_all(b"\x1bOQ").expect("review");
+    fixture.wait_for("review ready", |f| {
+        f.visible(&pty.output)
+            .contains("review: y/n/a + Enter")
+            .then_some(())
+    });
+    pty.keys().write_all(b"y\r").expect("allow");
+    fixture.wait_for("the permission response", |f| {
+        f.read("received.log").contains("\"allow\"").then_some(())
+    });
+    fixture.turn_ends();
+    let received = fixture.read("received.log");
+    assert_eq!(received.lines().count(), 1, "{received}");
+    assert_eq!(received.matches("\"allow\"").count(), 1, "{received}");
+    fixture.wait_for("the preserved draft", |f| {
+        f.visible(&pty.output).contains("maybe").then_some(())
     });
 }
 
