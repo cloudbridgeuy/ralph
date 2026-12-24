@@ -91,6 +91,41 @@ fn named_colour_declaration(line: &str) -> bool {
         .any(|(prop, value)| is_colour_property(prop) && value_has_named_colour(value))
 }
 
+fn css_property(style_name: &str) -> String {
+    style_name
+        .chars()
+        .flat_map(|c| {
+            let dash = c.is_ascii_uppercase().then_some('-');
+            dash.into_iter().chain([c.to_ascii_lowercase()])
+        })
+        .collect()
+}
+
+fn named_style_assignment(line: &str) -> bool {
+    line.match_indices(".style.").any(|(at, found)| {
+        let rest = &line[at + found.len()..];
+        let name: String = rest
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        rest[name.len()..]
+            .trim_start()
+            .strip_prefix('=')
+            .filter(|value| !value.starts_with('='))
+            .is_some_and(|value| {
+                is_colour_property(&css_property(&name))
+                    && value
+                        .split(';')
+                        .next()
+                        .unwrap_or_default()
+                        .split(['"', '\'', '`'])
+                        .skip(1)
+                        .step_by(2)
+                        .any(value_has_named_colour)
+            })
+    })
+}
+
 fn paint_attribute_values(line: &str) -> Vec<&str> {
     PAINT_ATTRIBUTES
         .iter()
@@ -271,7 +306,11 @@ fn text_reasons(path: &str, raw: &str, selector: bool) -> Vec<String> {
     if colour_function(line) {
         reasons.push("colour function; use a var(--r-*) token".to_string());
     }
-    if paint && (named_colour_declaration(line) || named_paint_attribute(line)) {
+    if paint
+        && (named_colour_declaration(line)
+            || named_paint_attribute(line)
+            || named_style_assignment(line))
+    {
         reasons.push("named colour; use a var(--r-*) token".to_string());
     }
     if foreign_variable(line) {
@@ -505,6 +544,28 @@ mod tests {
     fn text_bytes_are_scanned() {
         let found = scan_bytes(CSS, b"a { color: #fff; }\n").unwrap();
         assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn flags_a_named_colour_assigned_to_a_style_property() {
+        let js = "crates/ralph_api/assets/app.js";
+        let text = "el.style.color = \"red\";\nel.style.backgroundColor='blue';\nel.style.borderColor = on ? `green` : `var(--r-bg)`;\n";
+        assert_eq!(lines(js, text), vec![1, 2, 3]);
+        let inline = "<script>el.style.color = \"red\";</script>\n";
+        assert_eq!(lines(HTML, inline), vec![1]);
+    }
+
+    #[test]
+    fn allows_style_uses_that_set_no_named_colour() {
+        let js = "crates/ralph_api/assets/app.js";
+        for text in [
+            "el.style.color = \"var(--r-fg)\";",
+            "el.style.color === \"red\";",
+            "el.style.display = \"none\"; const red = 1;",
+            "el.style.color = tone.red;",
+        ] {
+            assert!(lines(js, text).is_empty(), "{text}");
+        }
     }
 
     #[test]
