@@ -45,6 +45,9 @@ pub enum CallSite {
     Verify {
         worker_id: String,
     },
+    Tour {
+        worker_id: crate::worker::WorkerId,
+    },
     Ping,
     Merge,
     Subagent,
@@ -59,6 +62,7 @@ enum LedgerRole {
     Merge,
     Worker,
     Verify,
+    Tour,
     Subagent,
 }
 
@@ -71,6 +75,7 @@ impl CallSite {
             CallSite::Merge => LedgerRole::Merge,
             CallSite::Worker { .. } => LedgerRole::Worker,
             CallSite::Verify { .. } => LedgerRole::Verify,
+            CallSite::Tour { .. } => LedgerRole::Tour,
             CallSite::Subagent => LedgerRole::Subagent,
         }
     }
@@ -182,6 +187,11 @@ pub struct LedgerRow {
 }
 
 impl LedgerRow {
+    pub fn with_model(mut self, model: &str) -> LedgerRow {
+        self.model.get_or_insert_with(|| model.to_string());
+        self
+    }
+
     pub fn with_process_turn(self, process_turn: u64) -> LedgerRow {
         LedgerRow {
             process_turn: Some(process_turn),
@@ -449,6 +459,61 @@ pub fn encode_usage(record: &LedgerRow) -> Result<String, String> {
     let mut line = serde_json::to_string(record).map_err(|e| e.to_string())?;
     line.push('\n');
     Ok(line)
+}
+
+impl LedgerRow {
+    pub fn tour_cost_line(
+        harness: &str,
+        requested: &str,
+        reported: &str,
+        rows: &[LedgerRow],
+        native_cost: Option<f64>,
+    ) -> String {
+        let model = if requested == reported {
+            requested.to_string()
+        } else {
+            format!("{requested} (ran {reported})")
+        };
+        let tokens = if rows.is_empty() {
+            "tokens unknown".into()
+        } else {
+            let input = rows.iter().fold(0_u64, |sum, row| {
+                sum.saturating_add(row.input_tokens)
+                    .saturating_add(row.cache_read_input_tokens)
+                    .saturating_add(row.cache_creation_input_tokens)
+            });
+            let output = rows
+                .iter()
+                .fold(0_u64, |sum, row| sum.saturating_add(row.output_tokens));
+            format!("{input} in · {output} out")
+        };
+        let known = rows
+            .iter()
+            .filter_map(|row| row.cost_usd)
+            .collect::<Vec<_>>();
+        let price = if let Some(cost) = native_cost {
+            format!("${cost:.4}")
+        } else if known.is_empty() {
+            "no price".into()
+        } else {
+            let sum = known.iter().sum::<f64>();
+            let label = if rows
+                .iter()
+                .any(|row| row.cost_source == Some(CostSource::ListPrice))
+            {
+                " list price"
+            } else {
+                ""
+            };
+            let missing = if known.len() < rows.len() {
+                " + no price"
+            } else {
+                ""
+            };
+            format!("${sum:.4}{label}{missing}")
+        };
+        format!("{harness} · {model} · {tokens} · {price}")
+    }
 }
 
 #[cfg(test)]

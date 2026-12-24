@@ -78,22 +78,54 @@ pub struct OneShotRequest<'a> {
 }
 
 pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
+    run_inner(request, None)
+}
+
+pub fn run_cancellable(
+    request: &OneShotRequest,
+    cancel: &ralph_core::cancel::CancelToken,
+) -> Result<AcpOneShot, OneShotError> {
+    run_inner(request, Some(cancel))
+}
+
+fn run_inner(
+    request: &OneShotRequest,
+    cancel: Option<&ralph_core::cancel::CancelToken>,
+) -> Result<AcpOneShot, OneShotError> {
     let deadline = Instant::now() + request.timeout;
-    let live = AcpLive::open(LiveLaunch::Agy(AcpOpen {
-        cwd: request.cwd,
-        add_dirs: Vec::new(),
-        servers: Vec::new(),
-        model: request.model,
-        effort: request.effort,
-        launch: AgyLaunchMode::Interactive(AgyMode::Default),
-        policy: PermissionPolicy::RejectAll,
-    }))
+    let mut live = AcpLive::open_cancellable(
+        LiveLaunch::Agy(AcpOpen {
+            cwd: request.cwd,
+            add_dirs: Vec::new(),
+            servers: Vec::new(),
+            model: request.model,
+            effort: request.effort,
+            launch: AgyLaunchMode::Interactive(AgyMode::Default),
+            policy: PermissionPolicy::RejectAll,
+        }),
+        cancel,
+    )
     .map_err(OneShotError::Failed)?;
     live.prompt(request.prompt).map_err(OneShotError::Failed)?;
     let mut collected = Collected::default();
+    let mut cancelled_at = None;
     let result = loop {
+        if cancel.is_some_and(ralph_core::cancel::CancelToken::is_cancelled)
+            && cancelled_at.is_none()
+        {
+            live.cancel();
+            cancelled_at = Some(Instant::now());
+        }
+        if cancelled_at.is_some_and(|at: Instant| at.elapsed() >= SHUTDOWN_GRACE) {
+            break Err(OneShotError::Failed("Tour cancelled".into()));
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        match live.next(remaining) {
+        let wait = if cancel.is_some() {
+            remaining.min(Duration::from_millis(100))
+        } else {
+            remaining
+        };
+        match live.next(wait) {
             Some(AcpEvent::Update(update)) => fold(&mut collected, &update),
             Some(AcpEvent::Ask(..)) => {}
             Some(AcpEvent::Done { stop_reason, usage }) => {
@@ -107,10 +139,15 @@ pub fn run(request: &OneShotRequest) -> Result<AcpOneShot, OneShotError> {
                 });
             }
             Some(AcpEvent::Failed(message)) => break Err(OneShotError::Failed(message)),
+            None if cancel.is_some() && Instant::now() < deadline && live.is_alive() => continue,
             None => break Err(silence_error(Instant::now() >= deadline, request.timeout)),
         }
     };
-    live.close();
+    if cancelled_at.is_some() {
+        drop(live);
+    } else {
+        live.close();
+    }
     result
 }
 

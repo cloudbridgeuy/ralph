@@ -212,6 +212,7 @@ pub(super) fn draft_with_typed(draft: Option<String>, typed: &str) -> Option<Str
 fn is_cell(entry: &str) -> bool {
     let line = entry.trim();
     matches!(bang(line), Bang::Send(_) | Bang::Local(_))
+        || ralph_core::chat_help::Command::Tour.args(line).is_some()
         || is_cell_command(line)
         || ralph_core::chat_help::Command::Web.args(line).is_some()
         || ralph_core::chat_help::Command::Open.args(line).is_some()
@@ -542,6 +543,14 @@ mod tests {
             left = rest;
         }
         out
+    }
+
+    #[test]
+    fn queued_tour_stays_separate() {
+        assert_eq!(
+            batches(&["first", "/tour worker w1", "last"]),
+            texts(&["first", "/tour worker w1", "last"])
+        );
     }
 
     #[test]

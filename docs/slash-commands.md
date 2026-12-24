@@ -16,6 +16,7 @@ Run and check work
   /watch     run a command, report when it ends, e.g. /watch start make -- fix
   /schedule  list or cancel scheduled tasks, e.g. /schedule cancel 3
   /diff      what a chat turn or a worker changed, e.g. /diff last 3
+  /tour      write a worker code tour, e.g. /tour worker w1
   /workers   list workers, one in detail, or costs, e.g. /workers costs
   /open      open a worker checkout in your editor, e.g. /open w1
   /send-it   plan a run, then let it go unattended, e.g. /send-it go
@@ -63,6 +64,7 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 | `/watch` | run a command, report when it ends | `/watch start make -- fix` |
 | `/schedule` | list or cancel scheduled tasks | `/schedule cancel 3` |
 | `/diff` | what a chat turn or a worker changed | `/diff last 3` |
+| `/tour` | write a worker code tour | `/tour worker w1` |
 | `/workers` | list workers, one in detail, or costs | `/workers costs` |
 | `/open` | open a worker checkout in your editor | `/open w1` |
 | `/send-it` | plan a run, then let it go unattended | `/send-it go` |
@@ -140,6 +142,10 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 - `/diff worker <id> last N | ago N`: the same windows over the worker's turns
 - `/diff now`: the working tree against the index
 - `/diff ... <git diff args>`: words that are not now, last N, ago N or worker <id> go to git diff: /diff turn 3 passes turn 3 to git
+
+### `/tour`
+
+- `/tour worker <id>`: write and play a checked code tour of the worker snapshots in Neovim 0.12 or newer inside Rex; one configured writer call may cost money, with writer, model and known usage shown in chat; missing or unsafe plan continues with a notice; tests are unknown without verified logs; queues separately until idle; direct local bases only, unavailable over --connect; use /diff worker <id> if unavailable
 
 ### `/workers`
 

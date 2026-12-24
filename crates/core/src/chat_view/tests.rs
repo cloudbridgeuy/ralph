@@ -432,6 +432,34 @@ fn view_float_opens_a_focused_centred_layer_running_ralph_view() {
 }
 
 #[test]
+fn focused_float_preserves_argv_and_cwd() {
+    let location =
+        parse_rex_location(r#"{"session_id":"session:1","window_id":"window:2"}"#).unwrap();
+    let command = vec!["/bin/my tool".to_string(), "a '$HOME; b".to_string()];
+    let argv = focused_float_argv(&location, "tour label", &command, "/work dir/$here");
+    assert_eq!(argv.len(), 4);
+    assert_eq!(argv[..3], ["api", "call", "session.new_layer"]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&argv[3]).unwrap(),
+        serde_json::json!({
+            "session_id": "session:1",
+            "window_id": "window:2",
+            "bounds": [0.05, 0.05, 0.9, 0.9],
+            "focus": true,
+            "layout": {"block": {
+                "flavor": "com.superlogical.terminal.shell",
+                "label": "tour label",
+                "options": {
+                    "command": ["/bin/my tool", "a '$HOME; b"],
+                    "cwd": "/work dir/$here",
+                    "interactive": true
+                }
+            }}
+        })
+    );
+}
+
+#[test]
 fn whoami_without_a_window_is_an_error() {
     for output in [r#"{"session_id":"session:1"}"#, "not json"] {
         let error = parse_rex_location(output).unwrap_err();

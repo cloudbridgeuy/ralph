@@ -19,6 +19,20 @@ pub fn parse_rex_location(whoami: &str) -> Result<RexLocation, String> {
 }
 
 pub fn view_float_argv(site: &ViewSite, location: &RexLocation, file: &Path) -> Vec<String> {
+    focused_float_argv(
+        location,
+        &view_label(file),
+        &view_command(site, file),
+        &site.cwd,
+    )
+}
+
+pub fn focused_float_argv(
+    location: &RexLocation,
+    label: &str,
+    argv: &[String],
+    cwd: &str,
+) -> Vec<String> {
     let request = json!({
         "session_id": location.session_id,
         "window_id": location.window_id,
@@ -27,10 +41,10 @@ pub fn view_float_argv(site: &ViewSite, location: &RexLocation, file: &Path) -> 
         "layout": {
             "block": {
                 "flavor": TERMINAL_FLAVOR,
-                "label": view_label(file),
+                "label": label,
                 "options": {
-                    "command": view_command(site, file),
-                    "cwd": site.cwd,
+                    "command": argv,
+                    "cwd": cwd,
                     "interactive": true,
                 },
             },

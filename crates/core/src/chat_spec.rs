@@ -167,6 +167,18 @@ fn command_offers(
         Command::SendIt => first_word::<SendItSub>(args),
         Command::Stage => stage_offers(args),
         Command::Diff => diff_offers(args, facts),
+        Command::Tour => match args {
+            [] => Offers::keywords(["worker"]),
+            ["worker"] => Offers::names(
+                facts
+                    .workers
+                    .iter()
+                    .filter(|worker| matches!(worker.state, crate::workers_view::RowState::Live(_)))
+                    .filter(|worker| crate::worker::WorkerId::parse(&worker.id).is_ok())
+                    .map(|worker| worker.id.clone()),
+            ),
+            _ => Offers::default(),
+        },
         Command::Workers => workers_offers(args, facts),
         Command::Answer | Command::Open if args.is_empty() => {
             Offers::names(actionable_ids(facts.workers))

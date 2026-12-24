@@ -7,7 +7,9 @@ use std::path::Path;
 
 mod rex_float;
 
-pub use rex_float::{parse_rex_location, view_float_argv, RexLocation, REX_WHOAMI_ARGV};
+pub use rex_float::{
+    focused_float_argv, parse_rex_location, view_float_argv, RexLocation, REX_WHOAMI_ARGV,
+};
 
 const VIEW: &str = "/view";
 const INLINE_FLAG: &str = "--inline";

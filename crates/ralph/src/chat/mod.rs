@@ -40,6 +40,7 @@ pub(crate) mod terminal;
 pub(crate) mod thread;
 pub(crate) mod thread_cmd;
 pub(crate) mod threads_pane;
+pub(crate) mod tour;
 pub(crate) mod view;
 mod workers;
 
