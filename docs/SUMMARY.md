@@ -1,11 +1,13 @@
 # Summary
 
-[Introduction](introduction.md)
+# Start here
 
+- [Introduction](introduction.md)
 - [Feature tour](tour.md)
 
 # Guides
 
+- [Memory](guide/memory.md)
 - [Threads](guide/threads.md)
 - [send-it](guide/send-it.md)
 - [Headless workers](guide/headless-workers.md)
