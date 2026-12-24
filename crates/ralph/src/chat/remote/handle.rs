@@ -5,6 +5,7 @@ use super::{
     local, print_or_exit, send_it_request, stage, thread_request, Flow, Reattach, RemoteSession,
     NOT_SENT,
 };
+use crate::chat::pane::Inbound;
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
 use crate::chat::schedule::Keyboard;
@@ -17,7 +18,7 @@ use ralph_core::chat_pair::{QuestionKind, INFO_ONLY_IN_PANE};
 use ralph_core::chat_runs::{lands, malformed, not_served, runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, WebCommand};
 use ralph_core::chat_thread::{resolve, Accepts, AutoMode, ThreadRef};
-use ralph_core::chat_thread_auto::settle_ask;
+use ralph_core::chat_thread_auto::{settle_ask, settle_busy};
 use ralph_core::chat_thread_cmd::{drop_question, ThreadOp};
 use ralph_core::serve_close::Consent;
 use ralph_server::chat::ask::Ask;
@@ -59,15 +60,25 @@ fn send(remote: &RemoteSession, typed: &str) -> Result<Flow, Box<dyn Error>> {
 #[derive(Debug, PartialEq, Eq)]
 enum Gate {
     Open,
-    Ask(String),
+    Ask {
+        question: String,
+        merge_label: Option<String>,
+    },
 }
 
 fn gate(route: &Route, merge_named: impl FnOnce(&ThreadRef) -> String) -> Gate {
     match route {
         Route::ThreadOp { op: Ok(op), .. } => match op {
-            ThreadOp::Drop(name) => Gate::Ask(drop_question(&name.to_label())),
+            ThreadOp::Drop(name) => Gate::Ask {
+                question: drop_question(&name.to_label()),
+                merge_label: None,
+            },
             ThreadOp::Merge { name, view: false } => {
-                Gate::Ask(settle_ask(&merge_named(name), AutoMode::Merge))
+                let name = merge_named(name);
+                Gate::Ask {
+                    question: settle_ask(&name, AutoMode::Merge),
+                    merge_label: Some(name),
+                }
             }
             _ => Gate::Open,
         },
@@ -160,11 +171,14 @@ fn handle_line(
         remote.printer.line(&usage);
         return Ok(Flow::Continue);
     }
-    let consent = match gate(&route, |name| merge_named(remote, name)) {
-        Gate::Open => Consent::No,
-        Gate::Ask(question) if consents(remote, ask, &question) => Consent::Yes,
-        Gate::Ask(_) if signal::is_terminated() => return Ok(Flow::Exit),
-        Gate::Ask(_) => {
+    let (consent, merge_label) = match gate(&route, |name| merge_named(remote, name)) {
+        Gate::Open => (Consent::No, None),
+        Gate::Ask {
+            question,
+            merge_label,
+        } if consents(remote, ask, &question) => (Consent::Yes, merge_label),
+        Gate::Ask { .. } if signal::is_terminated() => return Ok(Flow::Exit),
+        Gate::Ask { .. } => {
             remote.printer.line(&"cancelled, nothing sent");
             return Ok(Flow::Continue);
         }
@@ -218,7 +232,20 @@ fn handle_line(
                 cmd,
                 ThreadCmd::Switch { .. } | ThreadCmd::SwitchCreate { .. } | ThreadCmd::Main
             );
-            match print_or_exit(remote, remote.thread(cmd)?) {
+            let busy = merge_label.map(|name| settle_busy(&name, AutoMode::Merge));
+            let merging_panel = busy.as_ref().and(remote.typing.link.as_ref());
+            if let Some(text) = busy {
+                if let Some(panel) = merging_panel {
+                    let _ = panel.to.send(Inbound::Merging(Some(text)));
+                } else {
+                    remote.printer.line(&text);
+                }
+            }
+            let reply = remote.thread(cmd);
+            if let Some(panel) = merging_panel {
+                let _ = panel.to.send(Inbound::Merging(None));
+            }
+            match print_or_exit(remote, reply?) {
                 Flow::Continue if switches => watch(remote, None),
                 flow => Ok(flow),
             }

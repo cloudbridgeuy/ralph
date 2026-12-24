@@ -2,8 +2,11 @@ use crate::chat::mute::Alerts;
 use crate::frame::strip_ansi;
 use crate::status_theme::StatusColors;
 use ralph_core::chat_status::Status;
+use ralph_core::status_mode::merging;
 use ralph_core::status_queue::QueueCell;
-use ralph_core::status_segments::{bar as segments_bar, Context, Separator, Span};
+use ralph_core::status_segments::{
+    bar as segments_bar, compose, layout, segments, Context, Separator, Span,
+};
 use ralph_server::chat::serve_proto::Bar;
 use termimad::crossterm::style::Color;
 
@@ -14,8 +17,9 @@ pub(in crate::chat) struct StatusLine {
     pub(in crate::chat) leading: Color,
 }
 
-pub(super) struct Running {
-    pub(super) queued: usize,
+pub(super) enum Running {
+    Turn { queued: usize },
+    Merging { seconds: u64 },
 }
 
 impl StatusLine {
@@ -25,22 +29,33 @@ impl StatusLine {
         running: Option<Running>,
         columns: u16,
     ) -> Vec<Span> {
-        let Some(bar) = bar else {
+        if bar.is_none() && !matches!(running, Some(Running::Merging { .. })) {
             return Vec::new();
-        };
+        }
+        let columns = usize::from(columns);
         let context = Context {
             mute: self.alerts.marker(),
-            ..Context::from(bar.label.clone())
+            ..bar
+                .map(|bar| Context::from(bar.label.clone()))
+                .unwrap_or_default()
         };
-        let mut status = Status::from(bar.clone());
-        if let Some(Running { queued }) = running {
-            status.queue = Some(QueueCell {
-                running: true,
-                count: queued,
-                held: false,
-            });
+        let mut status = bar.cloned().map(Status::from).unwrap_or_default();
+        match running {
+            Some(Running::Turn { queued }) => {
+                status.queue = Some(QueueCell {
+                    running: true,
+                    count: queued,
+                    held: false,
+                });
+            }
+            Some(Running::Merging { seconds }) => {
+                let all = merging(segments(&status, &context), seconds);
+                let placed = layout(&all, columns, self.separator);
+                return compose(&all, &placed, columns, self.separator);
+            }
+            None => {}
         }
-        segments_bar(&status, &context, usize::from(columns), self.separator)
+        segments_bar(&status, &context, columns, self.separator)
     }
 }
 

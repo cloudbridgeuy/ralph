@@ -35,6 +35,7 @@ pub(in crate::chat) enum Inbound {
     },
     TurnEnded(SyncSender<Handback>),
     Watching(bool),
+    Merging(Option<String>),
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
