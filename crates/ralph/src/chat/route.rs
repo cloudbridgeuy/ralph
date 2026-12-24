@@ -313,6 +313,11 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         | Route::HistoryRefused { .. }
         | Route::Workers(_)
         | Route::Direct(_)) => run_read(read, &ctx.shared(), out)?,
+        Route::Tour(Some(worker)) => {
+            let cwd = std::env::current_dir()?;
+            crate::chat::tour::run(ctx.store, &cwd, &worker, out)?;
+        }
+        Route::Tour(None) => writeln!(out, "Usage: /tour worker <id>")?,
         Route::Diff(DiffArgs::Target(target)) => diff::run(
             &DiffContext {
                 changes: ctx.changes,

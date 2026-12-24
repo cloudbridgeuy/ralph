@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 
 fn sample_evidence() -> Evidence {
     Evidence {
-        before: "3831ba5b".into(),
-        after: "8418b831".into(),
+        before: concat!("3831ba5b", "abf8063294f3baea1489beadae5a6328").into(),
+        after: "8418b831c0b2cb9fa0b1e2a1045ef05eb90755cf".into(),
         files: vec![
             SourceFile {
                 path: "crates/ralph/src/chat/pane/run.rs".into(),
@@ -203,6 +203,20 @@ end
         );
         play_sample(brief, sample_story(), &actions).unwrap();
     }
+}
+
+#[test]
+fn source_line_displays_eight_revision_characters() {
+    play_sample(
+        BriefNotice::Used,
+        sample_story(),
+        r#"
+see('After 8418b831 ·')
+key('\t')
+see('Before 3831ba5b ·')
+"#,
+    )
+    .unwrap();
 }
 
 #[test]

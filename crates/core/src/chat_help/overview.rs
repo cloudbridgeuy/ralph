@@ -70,7 +70,8 @@ impl Entry {
                 | Command::Schedule
                 | Command::SendIt
                 | Command::Stage
-                | Command::Diff => Group::Work,
+                | Command::Diff
+                | Command::Tour => Group::Work,
                 Command::Thread => Group::Threads,
                 Command::Read
                 | Command::Zoom
@@ -109,6 +110,7 @@ impl Entry {
             Command::Schedule => brief("list or cancel scheduled tasks", "/schedule cancel 3"),
             Command::SendIt => brief("plan a run, then let it go unattended", "/send-it go"),
             Command::Stage => brief("what needs you and what runs", "/stage add owed tests"),
+            Command::Tour => brief("write a worker code tour", "/tour worker w1"),
             Command::Diff => brief("what a chat turn or a worker changed", "/diff last 3"),
             Command::Thread => brief("open, switch, merge or drop threads", "/thread open spike"),
             Command::Read => brief("print chat memory messages", "/read 16-40"),

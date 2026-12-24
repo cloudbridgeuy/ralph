@@ -269,7 +269,90 @@ fn parse_fx_selection(
     })
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TourSection {
+    pub harness: Option<toml::Value>,
+    pub model: Option<toml::Value>,
+    pub provider: Option<toml::Value>,
+    pub effort: Option<toml::Value>,
+}
+
+pub struct TourSelection {
+    pub harness: MemoryHarness,
+    pub model: Option<String>,
+    pub fx: FxSelection,
+}
+
+fn tour_value<'a>(name: &str, raw: &'a Option<toml::Value>) -> Result<Option<&'a str>, String> {
+    raw.as_ref()
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| format!("tour.{name} must be a string"))
+        })
+        .transpose()
+}
+
 impl AppConfig {
+    pub fn tour_selection(&self) -> Result<TourSelection, String> {
+        let name = tour_value("harness", &self.tour.harness)?.unwrap_or(self.chat.harness.as_str());
+        let harness = match memory_slot(name) {
+            MemorySlot::Ready(harness) => harness,
+            MemorySlot::NoSlot => return Err(format!("{name} cannot write tours yet")),
+            MemorySlot::Unknown => {
+                return Err(format!(
+                    "unknown tour.harness {name:?}; use {}",
+                    MemoryHarness::NAMES
+                ))
+            }
+        };
+        let model = tour_value("model", &self.tour.model)?;
+        let provider = tour_value("provider", &self.tour.provider)?;
+        let effort = tour_value("effort", &self.tour.effort)?;
+        if harness != MemoryHarness::Fx && (provider.is_some() || effort.is_some()) {
+            return Err("tour.provider and tour.effort require tour.harness = fx".into());
+        }
+        let inherited = match harness {
+            MemoryHarness::Claude => self
+                .chat
+                .claude
+                .model
+                .as_deref()
+                .or(self.claude.model.as_deref()),
+            MemoryHarness::Agy => self.chat.agy.model.as_deref().or(self.agy.model.as_deref()),
+            MemoryHarness::Codex => self.codex.model.as_deref(),
+            MemoryHarness::Cursor => self.cursor.model.as_deref(),
+            MemoryHarness::Fx => Some(self.chat.fx.model.as_str()),
+        };
+        let model = model.or(inherited);
+        if let Some(error) = model.and_then(|model| model_error("tour.model", model)) {
+            return Err(error);
+        }
+        let fx = if harness == MemoryHarness::Fx {
+            FxSelection {
+                provider: Some(
+                    FxProvider::parse(provider.unwrap_or(self.chat.fx.provider.as_str()))
+                        .map_err(|e| format!("tour.provider {e}"))?,
+                ),
+                model: model
+                    .map(FxModel::parse)
+                    .transpose()
+                    .map_err(|e| format!("tour.model {e}"))?,
+                effort: Some(
+                    FxEffort::parse(effort.unwrap_or(self.chat.fx.effort.as_str()))
+                        .map_err(|e| format!("tour.effort {e}"))?,
+                ),
+            }
+        } else {
+            FxSelection::default()
+        };
+        Ok(TourSelection {
+            harness,
+            model: model.map(str::to_string),
+            fx,
+        })
+    }
+
     pub fn nap_harness(&self) -> &str {
         self.nap
             .harness

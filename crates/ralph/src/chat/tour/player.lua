@@ -156,7 +156,7 @@ local function render()
   if index == 1 and briefs[evidence.brief] then
     for _, line in ipairs(wrap(briefs[evidence.brief], vim.o.columns)) do table.insert(bar, line) end
   end
-  local location = (side == 'after' and 'After ' .. evidence.after or 'Before ' .. evidence.before)
+  local location = (side == 'after' and 'After ' or 'Before ') .. evidence[side]:sub(1, 8)
     .. ' · ' .. card.path .. ':' .. span.first .. '-' .. (span.first + #span.lines - 1)
   for _, line in ipairs(wrap(location, vim.o.columns)) do table.insert(bar, line) end
   for _, line in ipairs(wrap('Space next  b back  Tab side  PgUp/Dn scroll  r replay  Esc explore  q quit', vim.o.columns)) do table.insert(bar, line) end
@@ -166,6 +166,9 @@ local function render()
   local content = {}
   local function add(text, group)
     for _, line in ipairs(wrap(text, width)) do table.insert(content, { { line, group or 'TourText' } }) end
+  end
+  if index == 1 then
+    for _, item in ipairs(bundle.notices or {}) do add(item) end
   end
   add(card.passage)
   if index == #cards then

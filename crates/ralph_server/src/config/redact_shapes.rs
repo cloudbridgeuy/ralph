@@ -53,7 +53,7 @@ pub fn key_class(key: &str) -> Class {
         "opencode.model" => Class::ModelSlash,
         "claude.model" | "chat.claude.model" => Class::ModelAlias,
         "nap.model" | "agy.model" | "chat.agy.model" | "codex.model" | "cursor.model"
-        | "schedule.model" | "tag.model" => Class::ModelId,
+        | "schedule.model" | "tag.model" | "tour.model" => Class::ModelId,
         "chat.worker_base" => Class::GitRef,
         "chat.reset_turns" | "chat.reset_tokens" | "chat.worker_quiet_secs" => Class::Number,
         _ if key == "mermaid.style.config" || key.starts_with("mermaid.style.config.") => {

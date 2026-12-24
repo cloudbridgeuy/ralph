@@ -52,7 +52,7 @@ pub use capabilities::ChatCapabilitiesSection;
 pub use changes::ChangesSection;
 pub use chat_harness::{
     claude_model_args, ignored_extras, memory_pass_notes, resolve_chat_effort, resolve_chat_model,
-    ChatAgySection, ChatClaudeSection, ChatHarness, ChatModel, FxChat,
+    ChatAgySection, ChatClaudeSection, ChatHarness, ChatModel, FxChat, TourSection, TourSelection,
 };
 pub use chat_settings::PromptFiles;
 pub use claude::ClaudeSection;
@@ -205,6 +205,9 @@ pub struct AppConfig {
 
     #[serde(default)]
     pub tag: TagSection,
+
+    #[serde(default)]
+    pub tour: TourSection,
 
     #[serde(default)]
     pub schedule: ScheduleSection,

@@ -90,7 +90,7 @@ pub fn runs(route: &Route) -> Runs {
         | Route::Info
         | Route::Web(_)
         | Route::Open(_) => Runs::Client,
-        Route::Nudge(_) => Runs::Refused,
+        Route::Nudge(_) | Route::Tour(_) => Runs::Refused,
     }
 }
 
@@ -111,6 +111,7 @@ pub fn lands(route: &Route) -> Lands {
         | Route::WorkerCosts(_)
         | Route::Config
         | Route::Diff(_)
+        | Route::Tour(_)
         | Route::View(_)
         | Route::Rerender(_)
         | Route::Help(_)
