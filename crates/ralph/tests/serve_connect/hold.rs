@@ -48,6 +48,7 @@ fn live_worker(fixture: &Fixture) {
 fn start_prompt_hold(fixture: &Fixture) -> (Reaped, Pty, usize) {
     live_worker(fixture);
     let (child, pty) = fixture.prompt_pane(&[]);
+    fixture.shows(&pty, prompt_pane::PANE_READY);
     let from = pty.output.lock().expect("output").len();
     fixture.press(&pty, "/hold W1\r");
     (child, pty, from)
