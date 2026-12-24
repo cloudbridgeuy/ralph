@@ -1,7 +1,8 @@
 # Summary
 
-[Introduction](introduction.md)
+# Start here
 
+- [Introduction](introduction.md)
 - [Feature tour](tour.md)
 
 # Guides

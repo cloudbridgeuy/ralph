@@ -1,7 +1,8 @@
 # Feature tour
 
-One short stop for each thing ralph does. Each stop gives the purpose, the command to try,
-and the page to read next.
+Start a chat, find an earlier decision, then check on a worker. Run `ralph` commands in your shell and slash commands inside the chat.
+
+<div class="tour">
 
 ## Persistent chat
 
@@ -203,3 +204,5 @@ ralph themes
 ```
 
 See also: [Configuration](configuration.md).
+
+</div>

@@ -48,10 +48,13 @@ cargo install --locked --path crates/ralph --root ~/.local --force  # Install to
 cargo install --locked --path crates/ralph --root /usr/local --force  # Custom prefix (binary in /usr/local/bin)
 ```
 
+<!-- ANCHOR: source-build -->
 A source install is a dev build, so upgrading it needs `ralph upgrade --force`.
+<!-- ANCHOR_END: source-build -->
 
 ### Upgrade
 
+<!-- ANCHOR: upgrade -->
 `ralph upgrade` replaces the running binary with the latest published release:
 
 1. Gets `https://api.github.com/repos/cloudbridgeuy/ralph/releases` without a token. Drafts, prereleases and tags that are not `vX.Y.Z` are ignored. The highest version is the latest.
@@ -65,14 +68,18 @@ A source install is a dev build, so upgrading it needs `ralph upgrade --force`.
 `--check` stops after step 3, prints the result and the notes, and downloads nothing. Without network, the command fails with `cannot reach GitHub` and changes nothing. Running chats and workers keep the old binary until they restart.
 
 The first release with `ralph upgrade` must be installed by hand; v0.2.0 does not have the command.
+<!-- ANCHOR_END: upgrade -->
 
+<!-- ANCHOR: requirements -->
 ### Requirements
 
 - Rust 1.95.0 or later
 - [Claude Code](https://github.com/anthropics/claude-code) (`claude` on `PATH`)
 - git, for worker worktrees
 - Per worker harness: the Cursor `agent` CLI for `cursor` workers, `opencode` for `opencode` workers
+<!-- ANCHOR_END: requirements -->
 
+<!-- ANCHOR: quick-start -->
 ## Quick Start
 
 1. **Chat**:
@@ -86,6 +93,7 @@ ralph
 ```bash
 ralph themes
 ```
+<!-- ANCHOR_END: quick-start -->
 
 <!-- ANCHOR_END: start -->
 
