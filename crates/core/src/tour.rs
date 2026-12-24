@@ -12,7 +12,7 @@ pub struct Evidence {
     pub before: String,
     pub after: String,
     pub files: Vec<SourceFile>,
-    pub log_ids: Vec<u32>,
+    pub logs: Vec<TestLog>,
     pub brief: BriefNotice,
 }
 
@@ -22,6 +22,20 @@ pub struct SourceFile {
     pub path: String,
     pub before: Option<String>,
     pub after: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestLog {
+    pub id: u32,
+    pub name: String,
+    pub outcome: TestOutcome,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum TestOutcome {
+    Passed,
+    Failed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,10 +194,15 @@ fn validate(story: &Story, evidence: &Evidence) -> Result<(), Rejection> {
     {
         return Err(reject("invalid story"));
     }
+    let mut log_ids = HashSet::new();
+    for log in &evidence.logs {
+        if log.id == 0 || !log_ids.insert(log.id) || !bounded(&log.name, 600) {
+            return Err(reject("invalid test evidence"));
+        }
+    }
     match &story.conclusion.tests {
         Tests::Unknown(Unknown::Unknown) => {}
-        Tests::Observed(ids)
-            if !ids.is_empty() && ids.iter().all(|id| evidence.log_ids.contains(id)) => {}
+        Tests::Observed(ids) if !ids.is_empty() && ids.iter().all(|id| log_ids.contains(id)) => {}
         _ => return Err(reject("invalid test evidence")),
     }
     let mut titles = HashSet::new();

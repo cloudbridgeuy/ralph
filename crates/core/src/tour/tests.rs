@@ -10,7 +10,18 @@ fn evidence() -> Evidence {
             before: Some("  old\n".into()),
             after: Some("  new\n".into()),
         }],
-        log_ids: vec![1, 2],
+        logs: vec![
+            TestLog {
+                id: 1,
+                name: "focused test".into(),
+                outcome: TestOutcome::Passed,
+            },
+            TestLog {
+                id: 2,
+                name: "workspace test".into(),
+                outcome: TestOutcome::Failed,
+            },
+        ],
         brief: BriefNotice::Missing,
     }
 }
@@ -92,5 +103,37 @@ fn unknown_tests_never_show_green() {
     assert_eq!(value["story"]["conclusion"]["tests"], "unknown");
     let mut tampered = value;
     tampered["story"]["setup"]["after"]["lines"][0] = json!("forged\n");
+    assert!(CheckedBundle::decode(&tampered.to_string()).is_err());
+}
+
+#[test]
+fn checked_test_logs_preserve_names_and_outcomes_and_reject_invalid_evidence() {
+    let raw = story().to_string();
+    let checked = check(&raw, &evidence()).unwrap();
+    let decoded = CheckedBundle::decode(&checked.encode()).unwrap();
+    let value: Value = serde_json::from_str(&decoded.encode()).unwrap();
+    assert_eq!(
+        value["evidence"]["logs"],
+        json!([
+            {"id": 1, "name": "focused test", "outcome": "Passed"},
+            {"id": 2, "name": "workspace test", "outcome": "Failed"}
+        ])
+    );
+    let mut missing = story();
+    missing["conclusion"]["tests"] = json!([3]);
+    assert!(check(&missing.to_string(), &evidence()).is_err());
+    for name in ["", "   ", "bad\nname", "bad\u{1b}name"] {
+        let mut invalid = evidence();
+        invalid.logs[0].name = name.into();
+        assert!(check(&raw, &invalid).is_err(), "{name:?}");
+    }
+    let mut duplicate = evidence();
+    duplicate.logs[1].id = duplicate.logs[0].id;
+    assert!(check(&raw, &duplicate).is_err());
+    let mut zero = evidence();
+    zero.logs[0].id = 0;
+    assert!(check(&raw, &zero).is_err());
+    let mut tampered = value;
+    tampered["evidence"]["logs"][1]["id"] = json!(1);
     assert!(CheckedBundle::decode(&tampered.to_string()).is_err());
 }
