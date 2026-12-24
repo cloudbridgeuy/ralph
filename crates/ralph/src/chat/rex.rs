@@ -25,3 +25,11 @@ pub(super) fn float_view(site: &ViewSite, file: &Path) -> Result<(), String> {
     let location = parse_rex_location(&run("whoami", &REX_WHOAMI_ARGV)?)?;
     run("session.new_layer", &view_float_argv(site, &location, file)).map(drop)
 }
+
+pub(super) fn location() -> Result<ralph_core::chat_view::RexLocation, String> {
+    parse_rex_location(&run("whoami", &REX_WHOAMI_ARGV)?)
+}
+
+pub(super) fn open(argv: &[String]) -> Result<(), String> {
+    run("session.new_layer", argv).map(drop)
+}

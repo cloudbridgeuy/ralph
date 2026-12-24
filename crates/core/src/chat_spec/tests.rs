@@ -480,3 +480,52 @@ fn open_stops_after_one_worker() {
         assert_eq!(complete(line, None), None, "{line}");
     }
 }
+
+#[test]
+fn tour_command_completes_from_prefix() {
+    assert_eq!(complete("/to", None), words(&["/tour"]));
+}
+
+#[test]
+fn tour_completes_worker_subcommand() {
+    assert_eq!(complete("/tour ", None), words(&["worker"]));
+}
+
+#[test]
+fn tour_completes_only_worker_ids() {
+    let live = RowState::Live(WorkerActivity::Running);
+    let workers = [
+        worker("w1", live),
+        worker("w2", RowState::Live(WorkerActivity::Idle)),
+        worker("w3", RowState::Gone),
+        worker("bad_id", live),
+    ];
+    let facts = CompletionFacts {
+        workers: &workers,
+        ..CompletionFacts::default()
+    };
+    assert_eq!(
+        texts(spec_completions("/tour worker w", 14, &facts)),
+        ["w1", "w2"]
+    );
+}
+
+#[test]
+fn tour_completion_stops_after_worker_and_never_offers_flags() {
+    let workers = [worker("w1", RowState::Live(WorkerActivity::Idle))];
+    let facts = CompletionFacts {
+        workers: &workers,
+        ..CompletionFacts::default()
+    };
+    let line = "/tour worker w";
+    assert_eq!(
+        spec_completions(line, line.len(), &facts).map(|found| found.values),
+        Some(vec![SpecValue {
+            text: "w1".to_string(),
+            append_space: false,
+        }])
+    );
+    for line in ["/tour worker w1 ", "/tour --", "/tour worker --"] {
+        assert_eq!(complete(line, None), None, "{line}");
+    }
+}

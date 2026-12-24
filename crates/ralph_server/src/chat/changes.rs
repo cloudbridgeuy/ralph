@@ -70,6 +70,17 @@ pub fn resolve_diff(
     cwd: &Path,
     scope: ScopeQuery,
 ) -> Result<(Snapshotter, SnapshotRange, Option<&'static str>), String> {
+    let (snapshotter, range) = diff_inputs(store, cwd, scope)?;
+    let base = to_base(&snapshotter, &range);
+    let (range, note) = snapshotter.adjust_range(&range, base);
+    Ok((snapshotter, range, note))
+}
+
+pub fn diff_inputs(
+    store: &Path,
+    cwd: &Path,
+    scope: ScopeQuery,
+) -> Result<(Snapshotter, SnapshotRange), String> {
     let request = ChangeRequest {
         scope,
         format: ChangeFormat::Stat,
@@ -77,14 +88,49 @@ pub fn resolve_diff(
         max_bytes: None,
     };
     let (snapshotter, _, range) = resolve(store, cwd, &request)?;
-    let base = to_base(&snapshotter, &range);
-    let (range, note) = snapshotter.adjust_range(&range, base);
-    Ok((snapshotter, range, note))
+    Ok((snapshotter, range))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_inputs_span_spawn_to_latest_before_adjustment() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let store = dir.path().join("store");
+        std::fs::create_dir(&repo).unwrap();
+        assert!(std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let snapshotter = Snapshotter::open(&store, &repo, CHAT_OWNER).unwrap();
+        let refs = [
+            "refs/ralph/workers/A/turn-0",
+            "refs/ralph/workers/A/turn-1",
+            "refs/ralph/workers/A/turn-2",
+        ];
+        for (turn, reference) in refs.iter().enumerate() {
+            std::fs::write(repo.join("change.txt"), turn.to_string()).unwrap();
+            snapshotter.snapshot(reference).unwrap();
+        }
+        let (actual, range) = diff_inputs(
+            &store,
+            &repo,
+            ScopeQuery::Worker {
+                worker: "A".into(),
+                window: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(actual.side(), snapshotter.side());
+        assert_eq!(range.from, refs[0]);
+        assert_eq!(range.to.as_deref(), Some(refs[2]));
+    }
+
     #[test]
     fn shared_changes_never_read_old_worker_refs() {
         let dir = tempfile::tempdir().unwrap();

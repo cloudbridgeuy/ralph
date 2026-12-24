@@ -441,6 +441,16 @@ async fn converse(
 
 impl AcpLive {
     pub fn open(launch: LiveLaunch<'_>) -> Result<Self, String> {
+        Self::open_cancellable(launch, None)
+    }
+
+    pub fn open_cancellable(
+        launch: LiveLaunch<'_>,
+        cancel: Option<&ralph_core::cancel::CancelToken>,
+    ) -> Result<Self, String> {
+        if cancel.is_some_and(ralph_core::cancel::CancelToken::is_cancelled) {
+            return Err("Tour cancelled".into());
+        }
         let (command, opening, policy) = launch.prepare();
         let (mut child, stdin, stdout, stderr) = spawn_in_shell(command)
             .map_err(|error| format!("could not start ACP process: {error}"))?;
@@ -487,7 +497,24 @@ impl AcpLive {
                     .ok();
             }
         });
-        match ready_rx.recv_timeout(READY_TIMEOUT) {
+        let deadline = Instant::now() + READY_TIMEOUT;
+        let ready = loop {
+            if cancel.is_some_and(ralph_core::cancel::CancelToken::is_cancelled) {
+                stop_child(&mut child);
+                return Err("Tour cancelled".into());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let wait = if cancel.is_some() {
+                remaining.min(Duration::from_millis(100))
+            } else {
+                remaining
+            };
+            match ready_rx.recv_timeout(wait) {
+                Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
+                result => break result,
+            }
+        };
+        match ready {
             Ok(Ok(model)) => Ok(Self {
                 child: Some(child),
                 #[cfg(test)]

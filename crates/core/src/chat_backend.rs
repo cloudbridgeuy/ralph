@@ -42,6 +42,12 @@ pub enum MemorySlot {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextPolicy {
+    pub inlines_instructions: bool,
+    pub all_tools_disabled: bool,
+}
+
 pub fn harness_model(harness: MemoryHarness, model: &str) -> Option<&str> {
     let claude_name = crate::chat_thread_model::is_claude_model(model);
     (harness == MemoryHarness::Claude || !claude_name).then_some(model)
@@ -102,6 +108,13 @@ impl MemoryHarness {
             )
     }
 
+    pub fn text_policy(self) -> TextPolicy {
+        TextPolicy {
+            inlines_instructions: self.inlines_instructions(),
+            all_tools_disabled: false,
+        }
+    }
+
     pub fn inlines_instructions(self) -> bool {
         matches!(self, Self::Codex | Self::Agy | Self::Cursor)
     }
@@ -141,6 +154,20 @@ pub fn cache_ttl_secs(caps: &Caps) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slot_policy_ignores_model() {
+        for harness in [
+            MemoryHarness::Claude,
+            MemoryHarness::Codex,
+            MemoryHarness::Agy,
+            MemoryHarness::Cursor,
+            MemoryHarness::Fx,
+        ] {
+            let policy: TextPolicy = harness.text_policy();
+            assert!(!policy.all_tools_disabled, "{harness:?}");
+        }
+    }
 
     #[test]
     fn fx_chat_reports_native_prompt_counts_and_partial_tools() {

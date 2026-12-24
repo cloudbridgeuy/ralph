@@ -1,5 +1,7 @@
 use crate::chunk::ParsedChunk;
-use crate::stream::blocks::{OutputBlock, StreamProcessorResult};
+use crate::stream::blocks::{
+    OutputBlock, StreamProcessorResult, ToolInvocationBlock, ToolInvocationVariant,
+};
 use crate::stream::{OutputTokensDetails, Usage};
 use serde_json::Value;
 
@@ -34,6 +36,22 @@ impl ExecStream {
             }
             Some("item.completed") if event["item"]["type"] == "agent_message" => {
                 self.text = event["item"]["text"].as_str().map(str::to_owned);
+            }
+            Some("item.started" | "item.updated" | "item.completed") => {
+                if let Some(kind) = event["item"]["type"]
+                    .as_str()
+                    .filter(|kind| !matches!(*kind, "agent_message" | "reasoning"))
+                {
+                    self.result.output_blocks.push(OutputBlock::ToolInvocation(
+                        ToolInvocationBlock {
+                            tool_name: kind.to_string(),
+                            variant: ToolInvocationVariant::Default {
+                                key_argument: None,
+                                is_path: false,
+                            },
+                        },
+                    ));
+                }
             }
             Some("turn.completed") => {
                 self.completed = true;

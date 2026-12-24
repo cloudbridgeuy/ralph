@@ -163,7 +163,7 @@ pub fn build_memory_command(
     home: Option<&Path>,
     config_dir: Option<&Path>,
 ) -> Invocation {
-    memory_command(model, None, &Isolation::for_memory(config_dir), home)
+    memory_command(Some(model), None, &Isolation::for_memory(config_dir), home)
 }
 
 pub fn build_nap_command(
@@ -172,7 +172,12 @@ pub fn build_nap_command(
     config_dir: Option<&Path>,
 ) -> Invocation {
     let system = ralph_core::chat_memory::nap_system();
-    memory_command(model, Some(&system), &Isolation::for_nap(config_dir), home)
+    memory_command(
+        Some(model),
+        Some(&system),
+        &Isolation::for_nap(config_dir),
+        home,
+    )
 }
 
 pub fn build_tag_command(
@@ -182,16 +187,23 @@ pub fn build_tag_command(
     config_dir: Option<&Path>,
 ) -> Invocation {
     let isolation = Isolation::for_memory(config_dir);
-    memory_command(model, Some(system_prompt), &isolation, home)
+    memory_command(Some(model), Some(system_prompt), &isolation, home)
+}
+
+pub fn build_tour_command(model: Option<&str>, system: &str, home: Option<&Path>) -> Invocation {
+    memory_command(model, Some(system), &Isolation::for_nap(None), home)
 }
 
 fn memory_command(
-    model: &str,
+    model: Option<&str>,
     system_prompt: Option<&str>,
     isolation: &Isolation,
     home: Option<&Path>,
 ) -> Invocation {
-    let mut args: Vec<OsString> = ["--verbose", "--model", model].map(OsString::from).into();
+    let mut args: Vec<OsString> = vec!["--verbose".into()];
+    if let Some(model) = model {
+        args.extend(["--model", model].map(OsString::from));
+    }
     if let Some(system_prompt) = system_prompt {
         args.extend(["--system-prompt", system_prompt].map(OsString::from));
     }

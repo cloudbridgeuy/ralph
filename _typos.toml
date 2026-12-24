@@ -18,3 +18,7 @@ hlep = "hlep"
 recal = "recal"
 thred = "thred"
 wokrers = "wokrers"
+
+[type.tour_test]
+extend-glob = ["tour.rs"]
+extend-ignore-re = ["\\b3831ba5b\\b", "vim\\.cmd\\('enew'\\)"]
