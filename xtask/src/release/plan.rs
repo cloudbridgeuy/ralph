@@ -33,18 +33,12 @@ fn version_value(line: &str) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
-fn is_workspace_package_header(line: &str) -> Option<bool> {
-    let trimmed = line.trim();
-    trimmed
-        .starts_with('[')
-        .then(|| trimmed == "[workspace.package]")
-}
-
 fn workspace_version_line(text: &str) -> Option<usize> {
     let mut in_section = false;
     for (index, line) in text.lines().enumerate() {
-        if let Some(is_target) = is_workspace_package_header(line) {
-            in_section = is_target;
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_section = trimmed == "[workspace.package]";
         } else if in_section && version_value(line).is_some() {
             return Some(index);
         }
