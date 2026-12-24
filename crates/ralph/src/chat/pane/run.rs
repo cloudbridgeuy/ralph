@@ -4,7 +4,9 @@ use super::draw::{draw, search_area, Chrome};
 use super::editor;
 use super::input::Input;
 use super::keys::{dispatch, paste_text, read_key, KeyRoute};
-use super::link::{Handback, Inbound, Outbound, Panel, Setup, Side, Steered};
+use super::link::{
+    Handback, Inbound, Outbound, Panel, QuestionId, QuestionText, Setup, Side, Steered,
+};
 use super::paste::paste;
 use super::status::{Boxed, Running};
 use super::term::Screen;
@@ -76,6 +78,7 @@ struct Shell {
     merging: Option<(String, Instant)>,
     queue: Queue,
     outputs: Option<usize>,
+    question: Option<(QuestionId, QuestionText)>,
     out: Sender<Outbound>,
     stop: Arc<AtomicBool>,
 }
@@ -109,6 +112,7 @@ pub(in crate::chat) fn open(
         merging: None,
         queue: Queue::default(),
         outputs: None,
+        question: None,
         out,
         stop: Arc::clone(&stop),
     };
@@ -118,6 +122,8 @@ pub(in crate::chat) fn open(
         from,
         stop,
         shell,
+        next_question: std::cell::Cell::new(0),
+        quit: std::cell::Cell::new(false),
     })
 }
 
@@ -185,7 +191,13 @@ impl Shell {
                 }
                 self.setup.trail = trail;
             }
-            Inbound::Ask { kind, hinted } => {
+            Inbound::Ask {
+                id,
+                text,
+                kind,
+                hinted,
+            } => {
+                self.question = Some((id, text));
                 self.recall.search(ralph_core::chat_pane::SearchKey::Cancel);
                 let event = if hinted {
                     Event::Asked(kind)
@@ -193,6 +205,16 @@ impl Shell {
                     Event::AskedInReader(kind)
                 };
                 self.apply(vec![event]);
+            }
+            Inbound::Withdraw(id) => {
+                if self
+                    .question
+                    .as_ref()
+                    .is_some_and(|(current, _)| *current == id)
+                {
+                    self.question = None;
+                    self.apply(vec![Event::Answered]);
+                }
             }
             Inbound::Turn { cancel, queue, on } => {
                 self.cancel = Some(cancel);
@@ -405,17 +427,22 @@ impl Shell {
     }
 
     fn answer(&mut self, answer: Option<String>) {
+        let Some((id, _)) = self.question.as_ref() else {
+            return;
+        };
+        let id = *id;
         if answer
             .as_deref()
             .is_some_and(ralph_core::chat_pair::asks_again)
         {
             self.pane.kept.open(None);
             if self.pane.question_was_relayed() {
-                let _ = self.out.send(Outbound::Answer(answer));
+                let _ = self.out.send(Outbound::Answer { id, answer });
             }
             return;
         }
-        let _ = self.out.send(Outbound::Answer(answer));
+        let _ = self.out.send(Outbound::Answer { id, answer });
+        self.question = None;
         self.apply(vec![Event::Answered]);
     }
 
@@ -573,11 +600,14 @@ mod tests {
             merging: None,
             queue: Queue::default(),
             outputs: None,
+            question: None,
             out,
             stop: Arc::new(AtomicBool::new(false)),
         };
         shell.inbound(Inbound::Event(Event::Kept("permission question".into())));
         shell.inbound(Inbound::Ask {
+            id: super::super::link::QuestionId(1),
+            text: super::super::link::QuestionText::new("permission question"),
             kind: QuestionKind::YesNoAlways,
             hinted: false,
         });

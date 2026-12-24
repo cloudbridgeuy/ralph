@@ -11,12 +11,41 @@ use ralph_core::chat_thread::ThreadRef;
 use ralph_core::program_status::MarkdownLinks;
 use ralph_core::serve_remote::RemotePath;
 use ralph_server::chat::serve_proto::{Bar, ClientMsg, SteerRefused, SteerTo};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use super::status::StatusLine;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::chat) struct QuestionId(pub(in crate::chat) u64);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::chat) struct QuestionText(String);
+
+impl QuestionText {
+    pub(in crate::chat) fn new(text: &str) -> Self {
+        Self(
+            crate::frame::strip_ansi(text)
+                .chars()
+                .map(|ch| {
+                    if ch.is_control() && ch != '\n' {
+                        '\u{fffd}'
+                    } else {
+                        ch
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(in crate::chat) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 pub(in crate::chat) enum Inbound {
     Event(Event),
@@ -25,9 +54,12 @@ pub(in crate::chat) enum Inbound {
     History(Vec<String>),
     Thread(Trail),
     Ask {
+        id: QuestionId,
+        text: QuestionText,
         kind: QuestionKind,
         hinted: bool,
     },
+    Withdraw(QuestionId),
     Turn {
         cancel: CancelToken,
         queue: Queue,
@@ -59,9 +91,13 @@ pub(in crate::chat) enum SteerFailed {
     Lost,
 }
 
+#[derive(Debug)]
 pub(in crate::chat) enum Outbound {
     Line(String),
-    Answer(Option<String>),
+    Answer {
+        id: QuestionId,
+        answer: Option<String>,
+    },
     Quit,
 }
 
@@ -91,6 +127,8 @@ pub(in crate::chat) struct Setup {
 pub(in crate::chat) struct Panel {
     pub(in crate::chat) to: Sender<Inbound>,
     pub(in crate::chat) from: Receiver<Outbound>,
+    pub(in crate::chat) next_question: Cell<u64>,
+    pub(in crate::chat) quit: Cell<bool>,
     pub(super) stop: Arc<AtomicBool>,
     pub(super) shell: Option<JoinHandle<()>>,
 }
@@ -100,6 +138,20 @@ impl Drop for Panel {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(shell) = self.shell.take() {
             let _ = shell.join();
+        }
+    }
+}
+
+#[cfg(test)]
+impl Panel {
+    pub(in crate::chat) fn for_test(to: Sender<Inbound>, from: Receiver<Outbound>) -> Self {
+        Self {
+            to,
+            from,
+            stop: Arc::new(AtomicBool::new(false)),
+            shell: None,
+            next_question: std::cell::Cell::new(0),
+            quit: std::cell::Cell::new(false),
         }
     }
 }
