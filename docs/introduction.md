@@ -1,8 +1,8 @@
 <div class="cover">
 
-# One chat. *Many workers.* {#ralph}
+# The chat that *remembers.* {#ralph}
 
-**ralph** keeps one Claude chat open in your terminal. It summarizes the chat as you go. Search past messages or send work to background agents in separate Git worktrees.
+**ralph** keeps one conversation going for months. It saves each completed exchange word for word. Older exchanges are summarized into a tree, so a fresh Claude process picks up where the last one stopped and can open the original words when it needs them. [Threads](guide/threads.md) branch from that history. [Workers](guide/workers.md) report back to the same chat.
 
 <div class="actions">
 
@@ -20,9 +20,7 @@
 
 {{#include ../README.md:requirements}}
 
-```bash
-{{#include ../README.md:45:47}}
-```
+{{#include ../README.md:install}}
 
 Add `~/.local/bin` to your `PATH`. For a system-wide install, replace `--root ~/.local` with `--root /usr/local`.
 
@@ -60,6 +58,7 @@ Try the [feature tour](tour.md) or type `/help` inside the chat.
 
 ### Guides
 
+- [Memory](guide/memory.md) Find an old decision and read the original messages behind a summary.
 - [Workers](guide/workers.md) Talk to background workers, read their reports, and answer what they ask.
 - [Waiting](guide/waiting.md) Queue messages during a turn, hold for a report, watch a command, and run tasks later.
 - [Viewing](guide/viewing.md) Show a markdown file, print a reply again, and see images and diagrams in the chat.

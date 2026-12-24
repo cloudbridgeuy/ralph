@@ -4,7 +4,9 @@ Install: `cargo install --locked --path crates/ralph --root ~/.local --force`
 
 ## What ralph Is
 
-ralph wraps `claude -p` with rich terminal rendering. Commands: [user guide](docs/SUMMARY.md) and [CLI reference](docs/cli-reference.md).
+[Memory](docs/guide/memory.md) is the central idea of ralph. The terminal chat keeps the original messages and builds a tree of summaries so a fresh Claude process can continue the conversation and look up details.
+
+[User guide](docs/SUMMARY.md) · [CLI reference](docs/cli-reference.md)
 
 ## Rules
 

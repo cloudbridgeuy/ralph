@@ -7,6 +7,7 @@
 
 # Guides
 
+- [Memory](guide/memory.md)
 - [Threads](guide/threads.md)
 - [send-it](guide/send-it.md)
 - [Headless workers](guide/headless-workers.md)

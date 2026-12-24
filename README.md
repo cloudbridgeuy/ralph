@@ -10,7 +10,7 @@
 │   ██║  ██║██║  ██║███████╗██║     ██║  ██║                  │
 │   ╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝╚═╝     ╚═╝  ╚═╝                  │
 │                                                             │
-│   Claude chat with memory, workers, and rich rendering      │
+│   The chat that remembers.                                  │
 │                                                             │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -21,7 +21,7 @@
 ---
 
 <!-- ANCHOR: intro -->
-**ralph** wraps `claude -p` with rich terminal rendering. Bare `ralph` opens one persistent chat whose memory is a compressed tree of summaries. From that chat, Claude can start background workers in their own git worktrees and watch long-running commands.
+**ralph** is a terminal chat that remembers. It saves your conversations on disk and builds a tree of summaries so Claude can pick up where it left off and look up the original messages. Open a [thread](docs/guide/threads.md) to explore a side question or send work to [background workers](docs/guide/workers.md) that report back to the chat. See [Memory](docs/guide/memory.md) for how it works.
 <!-- ANCHOR_END: intro -->
 
 ## Table of Contents
@@ -41,12 +41,15 @@ See the [feature tour](docs/tour.md): one short stop for each thing ralph does.
 <!-- ANCHOR: start -->
 ## Installation
 
+<!-- ANCHOR: install -->
 ```bash
 git clone https://github.com/cloudbridgeuy/ralph.git
 cd ralph
-cargo install --locked --path crates/ralph --root ~/.local --force  # Install to ~/.local/bin
-cargo install --locked --path crates/ralph --root /usr/local --force  # Custom prefix (binary in /usr/local/bin)
+cargo install --locked --path crates/ralph --root ~/.local --force
 ```
+<!-- ANCHOR_END: install -->
+
+For a system-wide install, replace `--root ~/.local` with `--root /usr/local` to put the binary in `/usr/local/bin`.
 
 <!-- ANCHOR: source-build -->
 A source install is a dev build, so upgrading it needs `ralph upgrade --force`.
