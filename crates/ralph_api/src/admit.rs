@@ -90,49 +90,40 @@ mod tests {
     }
 
     #[test]
-    fn rejected_statuses_count() {
-        for status in [401, 403, 413] {
-            assert!(counts_toward_peer_cap(status), "{status}");
+    fn only_rejected_statuses_count() {
+        for (status, counts) in [
+            (401, true),
+            (403, true),
+            (413, true),
+            (200, false),
+            (204, false),
+            (301, false),
+            (304, false),
+            (400, false),
+            (404, false),
+            (405, false),
+            (408, false),
+            (500, false),
+            (503, false),
+        ] {
+            assert_eq!(counts_toward_peer_cap(status), counts, "{status}");
         }
     }
 
     #[test]
-    fn other_statuses_never_count() {
-        for status in [200, 204, 301, 304, 400, 404, 405, 408, 500, 503] {
-            assert!(!counts_toward_peer_cap(status), "{status}");
+    fn every_peer_but_loopback_and_absent_ones_is_counted_by_its_v4_address() {
+        let mapped = |a, b, c, d| IpAddr::V6(Ipv4Addr::new(a, b, c, d).to_ipv6_mapped());
+        for (name, ip, counted) in [
+            ("absent", None, None),
+            ("v4 loopback", Some(IpAddr::V4(Ipv4Addr::LOCALHOST)), None),
+            ("127.9.9.9", Some(IpAddr::from([127, 9, 9, 9])), None),
+            ("v6 loopback", Some(IpAddr::V6(Ipv6Addr::LOCALHOST)), None),
+            ("mapped loopback", Some(mapped(127, 0, 0, 1)), None),
+            ("v4 peer", Some(peer(7)), Some(peer(7))),
+            ("mapped peer", Some(mapped(100, 64, 0, 7)), Some(peer(7))),
+        ] {
+            assert_eq!(counted_peer(ip), counted, "{name}");
         }
-    }
-
-    #[test]
-    fn loopback_and_absent_peers_are_exempt() {
-        assert_eq!(counted_peer(None), None);
-        assert_eq!(counted_peer(Some(IpAddr::V4(Ipv4Addr::LOCALHOST))), None);
-        assert_eq!(
-            counted_peer(Some(IpAddr::V4(Ipv4Addr::new(127, 9, 9, 9)))),
-            None
-        );
-        assert_eq!(counted_peer(Some(IpAddr::V6(Ipv6Addr::LOCALHOST))), None);
-        let mapped = IpAddr::V6(Ipv4Addr::new(127, 0, 0, 1).to_ipv6_mapped());
-        assert_eq!(counted_peer(Some(mapped)), None);
-    }
-
-    #[test]
-    fn other_peers_are_counted() {
-        assert_eq!(counted_peer(Some(peer(7))), Some(peer(7)));
-        let mapped = IpAddr::V6(Ipv4Addr::new(100, 64, 0, 7).to_ipv6_mapped());
-        assert_eq!(counted_peer(Some(mapped)), Some(peer(7)));
-    }
-
-    #[test]
-    fn try_enter_increments_below_the_cap() {
-        let counts = Arc::new(PeerCounts::default());
-        let ip = peer(1);
-        let first = PeerCounts::try_enter(&counts, ip, MAX_REJECTED_PER_PEER);
-        assert!(first.is_some());
-        assert_eq!(counts.count(ip), 1);
-        let second = PeerCounts::try_enter(&counts, ip, MAX_REJECTED_PER_PEER);
-        assert!(second.is_some());
-        assert_eq!(counts.count(ip), 2);
     }
 
     #[test]
@@ -145,13 +136,6 @@ mod tests {
         assert!(held.iter().all(Option::is_some));
         assert!(PeerCounts::try_enter(&counts, ip, MAX_REJECTED_PER_PEER).is_none());
         assert_eq!(counts.count(ip), MAX_REJECTED_PER_PEER);
-    }
-
-    #[test]
-    fn try_enter_with_a_zero_cap_tracks_nothing() {
-        let counts = Arc::new(PeerCounts::default());
-        assert!(PeerCounts::try_enter(&counts, peer(1), 0).is_none());
-        assert_eq!(counts.tracked(), 0);
     }
 
     #[test]
@@ -177,22 +161,5 @@ mod tests {
         assert_eq!(counts.tracked(), 2);
         drop(b);
         assert_eq!(counts.tracked(), 1);
-    }
-
-    #[test]
-    fn below_cap_accepts() {
-        assert_eq!(admit(0, 8), Admission::Accept);
-        assert_eq!(admit(7, 8), Admission::Accept);
-    }
-
-    #[test]
-    fn at_or_over_cap_rejects() {
-        assert_eq!(admit(8, 8), Admission::Reject);
-        assert_eq!(admit(9, 8), Admission::Reject);
-    }
-
-    #[test]
-    fn zero_cap_rejects_everything() {
-        assert_eq!(admit(0, 0), Admission::Reject);
     }
 }

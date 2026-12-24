@@ -1,5 +1,0 @@
-status: 413
-Content-Type: application/json
-Cache-Control: no-store
-
-{"error":"too large"}

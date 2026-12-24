@@ -144,35 +144,33 @@ mod tests {
     }
 
     #[test]
-    fn ip_prefers_first_v4_over_v6() {
-        let ip = parse_ip_output("fd7a:115c::1\n100.64.0.5\n100.64.0.6\n").unwrap();
-        assert_eq!(ip, Ipv4Addr::new(100, 64, 0, 5));
+    fn ip_takes_the_first_usable_v4_line() {
+        for (stdout, last) in [
+            ("fd7a:115c::1\n100.64.0.5\n100.64.0.6\n", 5),
+            ("hello\n\n999.1.1.1\n  100.64.0.9  \n", 9),
+            ("127.0.0.1\n100.64.0.2\n", 2),
+        ] {
+            let ip = parse_ip_output(stdout).unwrap();
+            assert_eq!(ip, Ipv4Addr::new(100, 64, 0, last), "{stdout:?}");
+        }
     }
 
     #[test]
-    fn ip_v4_then_v6() {
-        let ip = parse_ip_output("100.101.102.103\nfd7a:115c:a1e0::1\n").unwrap();
-        assert_eq!(ip, Ipv4Addr::new(100, 101, 102, 103));
-    }
-
-    #[test]
-    fn ip_v6_only_is_no_address() {
-        assert!(matches!(
-            parse_ip_output("fd7a:115c:a1e0::1\n"),
-            Err(TailnetError::NoAddress(_))
-        ));
-    }
-
-    #[test]
-    fn ip_empty_is_no_address() {
-        assert!(matches!(
-            parse_ip_output(""),
-            Err(TailnetError::NoAddress(_))
-        ));
-        assert!(matches!(
-            parse_ip_output("\n  \n"),
-            Err(TailnetError::NoAddress(_))
-        ));
+    fn ip_without_a_usable_v4_is_no_address() {
+        for stdout in [
+            "fd7a:115c:a1e0::1\n",
+            "",
+            "\n  \n",
+            "127.0.0.1",
+            "0.0.0.0",
+            "224.0.0.1",
+            "255.255.255.255",
+        ] {
+            assert!(
+                matches!(parse_ip_output(stdout), Err(TailnetError::NoAddress(_))),
+                "{stdout:?}"
+            );
+        }
     }
 
     #[test]
@@ -184,29 +182,17 @@ mod tests {
     }
 
     #[test]
-    fn ip_garbage_lines_are_ignored() {
-        let ip = parse_ip_output("hello\n\n999.1.1.1\n  100.64.0.9  \n").unwrap();
-        assert_eq!(ip, Ipv4Addr::new(100, 64, 0, 9));
-    }
-
-    #[test]
-    fn ip_rejects_unusable_addresses() {
-        for bad in ["127.0.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255"] {
-            assert!(
-                matches!(parse_ip_output(bad), Err(TailnetError::NoAddress(_))),
-                "{bad}"
-            );
-        }
-    }
-
-    #[test]
-    fn ip_outside_the_tailnet_range_is_refused() {
+    fn ip_outside_the_tailnet_range_is_refused_naming_it_and_the_range() {
         for text in ["100.63.255.255", "100.128.0.0", "10.0.0.1", "192.168.1.5"] {
             let ip: Ipv4Addr = text.parse().unwrap();
-            match parse_ip_output(text) {
-                Err(TailnetError::OutsideTailnetRange(found)) => assert_eq!(found, ip),
+            let error = parse_ip_output(text).unwrap_err();
+            let message = error.to_string();
+            match error {
+                TailnetError::OutsideTailnetRange(found) => assert_eq!(found, ip),
                 other => panic!("{text}: {other:?}"),
             }
+            assert!(message.contains(text), "{message}");
+            assert!(message.contains("100.64.0.0/10"), "{message}");
         }
     }
 
@@ -218,36 +204,6 @@ mod tests {
                 text.parse::<Ipv4Addr>().unwrap()
             );
         }
-    }
-
-    #[test]
-    fn outside_range_error_names_the_range() {
-        let message = parse_ip_output("192.168.1.5").unwrap_err().to_string();
-        assert!(message.contains("192.168.1.5"), "{message}");
-        assert!(message.contains("100.64.0.0/10"), "{message}");
-    }
-
-    #[test]
-    fn ip_skips_rejected_and_takes_next_v4() {
-        let ip = parse_ip_output("127.0.0.1\n100.64.0.2\n").unwrap();
-        assert_eq!(ip, Ipv4Addr::new(100, 64, 0, 2));
-    }
-
-    #[test]
-    fn candidates_probe_path_first() {
-        assert_eq!(
-            tailscale_candidates(),
-            [
-                "tailscale",
-                "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-            ]
-        );
-    }
-
-    #[test]
-    fn pick_uses_path_when_present() {
-        let out = pick_outcome(&[ran(true, "100.64.0.1\n", ""), ran(true, "other", "")]);
-        assert_eq!(out.unwrap(), "100.64.0.1\n");
     }
 
     #[test]
@@ -269,50 +225,46 @@ mod tests {
     }
 
     #[test]
-    fn pick_empty_is_not_found() {
-        assert!(matches!(pick_outcome(&[]), Err(TailnetError::NotFound)));
-    }
-
-    #[test]
     fn pick_path_failure_does_not_fall_through() {
-        let err = pick_outcome(&[
-            ran(false, "", "\nTailscale is stopped.\nmore\n"),
-            ran(true, "100.64.0.1\n", ""),
-        ])
-        .unwrap_err();
-        match err {
-            TailnetError::NotRunning(line) => assert_eq!(line, "Tailscale is stopped."),
-            other => panic!("{other:?}"),
+        for (stderr, expected) in [
+            ("\nTailscale is stopped.\nmore\n", "Tailscale is stopped."),
+            ("  \n", DEFAULT_NOT_RUNNING),
+        ] {
+            let err =
+                pick_outcome(&[ran(false, "", stderr), ran(true, "100.64.0.1\n", "")]).unwrap_err();
+            match err {
+                TailnetError::NotRunning(line) => assert_eq!(line, expected, "{stderr:?}"),
+                other => panic!("{stderr:?}: {other:?}"),
+            }
         }
     }
 
     #[test]
-    fn classify_failure_without_stderr_uses_default() {
-        match classify(ran(false, "", "  \n")).unwrap_err() {
-            TailnetError::NotRunning(line) => assert!(!line.is_empty()),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    #[test]
-    fn classify_missing_is_not_found() {
-        assert!(matches!(
-            classify(SpawnOutcome::Missing),
-            Err(TailnetError::NotFound)
-        ));
-    }
-
-    #[test]
-    fn status_json_rejects_unsafe_names() {
-        for dns in [
+    fn status_json_without_a_safe_dns_name_gives_no_names() {
+        let unsafe_names = [
             "evil:80",
             "bad name.ts.net",
             "bad..ts.net",
             "-bad.ts.net",
             "bad\u{1b}.ts.net",
-        ] {
-            let json = serde_json::json!({"Self": {"DNSName": dns}}).to_string();
-            assert_eq!(parse_status_json(&json), TailnetNames::default());
+            "",
+            ".x",
+            ".x.ts.net.",
+            ".",
+            "..",
+            ".X.Ts.Net.",
+        ]
+        .map(|dns| serde_json::json!({"Self": {"HostName": "phone", "DNSName": dns}}).to_string());
+        let missing = [
+            r#"{"Self":{"HostName":"phone"}}"#,
+            r#"{"Self":{}}"#,
+            "{}",
+            "not json",
+            "",
+        ]
+        .map(str::to_string);
+        for json in unsafe_names.into_iter().chain(missing) {
+            assert_eq!(parse_status_json(&json), TailnetNames::default(), "{json}");
         }
     }
 
@@ -326,44 +278,17 @@ mod tests {
 
     #[test]
     fn status_json_short_name_is_the_first_dns_label() {
-        let json = r#"{"Self":{"HostName":"Evil-Host","DNSName":"Laptop.tail1234.ts.net."}}"#;
-        let names = parse_status_json(json);
-        assert_eq!(names.short.as_deref(), Some("laptop"));
-        assert_eq!(names.fqdn.as_deref(), Some("laptop.tail1234.ts.net"));
-    }
-
-    #[test]
-    fn status_json_with_only_host_name_has_no_short_name() {
-        let names = parse_status_json(r#"{"Self":{"HostName":"phone"}}"#);
-        assert_eq!(names, TailnetNames::default());
-        let empty = parse_status_json(r#"{"Self":{"HostName":"phone","DNSName":""}}"#);
-        assert_eq!(empty, TailnetNames::default());
-    }
-
-    #[test]
-    fn status_json_single_label_dns_name_is_both_names() {
-        let names = parse_status_json(r#"{"Self":{"DNSName":"Box."}}"#);
-        assert_eq!(names.short.as_deref(), Some("box"));
-        assert_eq!(names.fqdn.as_deref(), Some("box"));
-    }
-
-    #[test]
-    fn status_json_leading_dot_dns_name_is_missing() {
-        for dns in [".x", ".x.ts.net.", ".", "..", ".X.Ts.Net."] {
-            let json = format!(r#"{{"Self":{{"DNSName":"{dns}"}}}}"#);
-            assert_eq!(parse_status_json(&json), TailnetNames::default(), "{dns}");
+        for (json, short, fqdn) in [
+            (
+                r#"{"Self":{"HostName":"Evil-Host","DNSName":"Laptop.tail1234.ts.net."}}"#,
+                "laptop",
+                "laptop.tail1234.ts.net",
+            ),
+            (r#"{"Self":{"DNSName":"Box."}}"#, "box", "box"),
+        ] {
+            let names = parse_status_json(json);
+            assert_eq!(names.short.as_deref(), Some(short), "{json}");
+            assert_eq!(names.fqdn.as_deref(), Some(fqdn), "{json}");
         }
-    }
-
-    #[test]
-    fn status_json_missing_fields_is_empty() {
-        assert_eq!(parse_status_json(r#"{"Self":{}}"#), TailnetNames::default());
-        assert_eq!(parse_status_json("{}"), TailnetNames::default());
-    }
-
-    #[test]
-    fn status_json_malformed_is_empty() {
-        assert_eq!(parse_status_json("not json"), TailnetNames::default());
-        assert_eq!(parse_status_json(""), TailnetNames::default());
     }
 }

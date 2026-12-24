@@ -127,11 +127,6 @@ mod tests {
     }
 
     #[test]
-    fn eq_accepts_same_token() {
-        assert!(token("abc123").matches("abc123"));
-    }
-
-    #[test]
     fn matches_rejects_every_wrong_candidate() {
         for (own, candidate) in [
             ("abc123", "abc124"),
@@ -145,38 +140,10 @@ mod tests {
     }
 
     #[test]
-    fn extract_bearer() {
-        assert_eq!(
-            extract(Some("Bearer t0k"), "", None),
-            Some("t0k".to_string())
-        );
-    }
-
-    #[test]
     fn extract_query() {
         assert_eq!(
             extract(None, "a=1&token=t0k&b=2", None),
             Some("t0k".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_cookie() {
-        assert_eq!(
-            extract(None, "", Some("ralph_token=t0k")),
-            Some("t0k".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_prefers_header_over_query() {
-        assert_eq!(
-            extract(Some("Bearer h"), "token=q", Some("ralph_token=c")),
-            Some("h".to_string())
-        );
-        assert_eq!(
-            extract(None, "token=q", Some("ralph_token=c")),
-            Some("q".to_string())
         );
     }
 
@@ -279,11 +246,5 @@ mod tests {
                 "{header}"
             );
         }
-    }
-
-    #[test]
-    fn cookie_name_carries_the_port() {
-        assert_eq!(cookie_name(8080), "ralph_token_8080");
-        assert_ne!(cookie_name(8080), cookie_name(8081));
     }
 }

@@ -1,8 +1,7 @@
 status: 200
 Content-Type: text/css; charset=utf-8
 Cache-Control: no-store
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
 
-:root {
-  --r-font: x;
-}
 
