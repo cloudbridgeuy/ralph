@@ -21,7 +21,7 @@ use ralph_core::chat_pane::{
     PaneKey, Recall, Resume, Size, ToastLine,
 };
 use ralph_core::chat_runs::Lands;
-use ralph_core::chat_status::{route_input, EmptySubmit, Route, Status};
+use ralph_core::chat_status::{priority_footer, route_input, EmptySubmit, Route, Status};
 use ralph_core::chat_surf::Place;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_server::chat::serve_proto::{ClientMsg, SendTarget, SteerTo};
@@ -73,6 +73,7 @@ struct Shell {
     turn_on: Option<ThreadRef>,
     steered: bool,
     watching: bool,
+    merging: Option<(String, Instant)>,
     queue: Queue,
     outputs: Option<usize>,
     out: Sender<Outbound>,
@@ -105,6 +106,7 @@ pub(in crate::chat) fn open(
         turn_on: None,
         steered: false,
         watching: false,
+        merging: None,
         queue: Queue::default(),
         outputs: None,
         out,
@@ -209,6 +211,7 @@ impl Shell {
                 let _ = reply.send(Handback { queue, steered });
             }
             Inbound::Watching(watching) => self.watching = watching,
+            Inbound::Merging(text) => self.merging = text.map(|text| (text, Instant::now())),
         }
     }
 
@@ -276,12 +279,22 @@ impl Shell {
 
     fn paint(&mut self) {
         let columns = self.pane.size.columns;
-        let running = (self.turn_runs() || self.watching).then_some(Running {
-            queued: self.queue.entries.len(),
-        });
         let bar = (self.setup.facts)();
-        let facts = bar.clone().map(Status::from).unwrap_or_default();
-        let footer = self.pane.footer(&facts, self.input.mode());
+        let (running, footer) = match &self.merging {
+            Some((text, started)) => (
+                Some(Running::Merging {
+                    seconds: started.elapsed().as_secs(),
+                }),
+                priority_footer(text, usize::from(columns), self.input.mode()),
+            ),
+            None => {
+                let running = (self.turn_runs() || self.watching).then_some(Running::Turn {
+                    queued: self.queue.entries.len(),
+                });
+                let facts = bar.clone().map(Status::from).unwrap_or_default();
+                (running, self.pane.footer(&facts, self.input.mode()))
+            }
+        };
         let status = self.setup.status.line(bar.as_ref(), running, columns);
         let chrome = Chrome {
             status: &status,
@@ -557,6 +570,7 @@ mod tests {
             turn_on: None,
             steered: false,
             watching: false,
+            merging: None,
             queue: Queue::default(),
             outputs: None,
             out,

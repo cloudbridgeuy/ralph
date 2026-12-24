@@ -1,6 +1,9 @@
 use super::editing::SETTLE;
 use super::*;
 
+#[path = "prompt_pane/merge.rs"]
+mod merge;
+
 const CTRL_C: &str = "\x03";
 const CTRL_D: &str = "\x04";
 const CTRL_G: &str = "\x07";
