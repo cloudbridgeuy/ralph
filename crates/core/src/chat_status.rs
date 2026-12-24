@@ -7,6 +7,7 @@ use crate::chat_hold::HoldFilter;
 use crate::chat_memory::{history_tool, HistoryTool, Label, MemoryCall};
 use crate::chat_mute::{parse_mute_args, parse_unmute_args, MuteCommand, UNMUTE};
 use crate::chat_nudge::{parse_nudge_args, NudgeCommand};
+use crate::chat_open::{parse_open, OpenSyntax};
 use crate::chat_process::ProcessCell;
 use crate::chat_rerender::parse_rerender_args;
 use crate::chat_send_it::{parse_send_it_args, SendItCommand};
@@ -318,6 +319,7 @@ pub enum Route {
         parsed: Result<Option<AutoMode>, String>,
         line: String,
     },
+    Open(Result<WorkerId, OpenSyntax>),
     Answer(Result<AnswerArgs, String>),
     History(MemoryCall),
     HistoryRefused {
@@ -435,7 +437,8 @@ impl Route {
             | Route::ThreadOp { op: Err(_), .. }
             | Route::CloseThread { parsed: Err(_), .. } => true,
             Route::ThreadOp { op: Ok(op), .. } => !matches!(op, ThreadOp::Merge { .. }),
-            Route::Web(_)
+            Route::Open(_)
+            | Route::Web(_)
             | Route::Send(_)
             | Route::Shell(_)
             | Route::ReadInbox(_)
@@ -514,6 +517,7 @@ pub fn route_input(
                         line: line.to_string(),
                     },
                 },
+                Command::Open => Route::Open(parse_open(args)),
                 Command::Answer => Route::Answer(parse_answer_args(args)),
                 Command::Config => Route::Config,
                 Command::View => Route::View(ViewRequest::parse(args)),

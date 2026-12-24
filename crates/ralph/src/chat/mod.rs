@@ -648,6 +648,7 @@ pub fn run(
     let lp = TerminalLoop {
         session: &session,
         prompt: &prompt,
+        chat_config,
         store: &store,
         run: &run,
         suggestions: &suggestions,

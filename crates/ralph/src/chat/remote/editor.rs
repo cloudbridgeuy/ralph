@@ -488,4 +488,45 @@ mod tests {
         let error = completer.suggest(line, line.len()).unwrap_err();
         assert!(error.starts_with("Could not list inbox"), "{error}");
     }
+
+    #[test]
+    fn connected_open_completes_without_listing_threads() {
+        use crate::chat::editor::completion_test_status;
+        use ralph_core::program_status::Phase;
+        use ralph_server::chat::serve_proto::{status_frame, BAR_ID};
+        let dir = tempfile::tempdir().unwrap();
+        let (client, _server) = UnixStream::pair().unwrap();
+        let wire = Arc::new(Mutex::new(Wire::new(client)));
+        let completer =
+            remote_completer(Arc::clone(&wire), at(&dir.path().join("gone.sock")), None);
+        let update = |id: &str| {
+            let status = completion_test_status(id);
+            wire.lock()
+                .unwrap()
+                .live
+                .takes(BAR_ID, &status_frame(&status, 0, Phase::Prompt));
+        };
+        let suggest = |line: &str| completer.suggest(line, line.len()).unwrap();
+        update("ONE-1");
+        assert!(suggest("/op")
+            .iter()
+            .any(|s| s.value == "/open" && s.append_whitespace));
+        assert_eq!(
+            suggest("/open ")
+                .iter()
+                .map(|s| s.value.as_str())
+                .collect::<Vec<_>>(),
+            ["ONE-1"]
+        );
+        assert_eq!(suggest("/open ONE")[0].value, "ONE-1");
+        assert!(suggest("/open ONE-1 ").is_empty());
+        update("TWO-2");
+        assert_eq!(
+            suggest("/open ")
+                .iter()
+                .map(|s| s.value.as_str())
+                .collect::<Vec<_>>(),
+            ["TWO-2"]
+        );
+    }
 }

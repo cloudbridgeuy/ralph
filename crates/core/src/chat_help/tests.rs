@@ -99,6 +99,7 @@ fn lists_hold_every_variant() {
             Schedule,
             Diff,
             Workers,
+            Open,
             Hold,
             Nudge,
             SendIt,
@@ -683,6 +684,7 @@ fn keywords(command: Command) -> Vec<&'static str> {
         | Command::View
         | Command::Rerender
         | Command::Answer
+        | Command::Open
         | Command::Zoom
         | Command::Recall
         | Command::Mute

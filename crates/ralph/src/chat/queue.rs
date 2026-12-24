@@ -214,6 +214,7 @@ fn is_cell(entry: &str) -> bool {
     matches!(bang(line), Bang::Send(_) | Bang::Local(_))
         || is_cell_command(line)
         || ralph_core::chat_help::Command::Web.args(line).is_some()
+        || ralph_core::chat_help::Command::Open.args(line).is_some()
 }
 
 pub(super) fn next_batch(mut entries: Vec<Queued>) -> Option<(Queued, Vec<Queued>)> {
@@ -607,6 +608,15 @@ mod tests {
             decide(TurnOutcome::Replied, cancelled),
             Decision::Keep(entries(&["a"]))
         );
+    }
+
+    #[test]
+    fn open_waits_alone_between_two_queued_messages() {
+        let (first, rest) = next_batch(entries(&["before", "/open ONE-1", "after"])).unwrap();
+        assert_eq!(first, Queued::attached("before"));
+        let (open, rest) = next_batch(rest).unwrap();
+        assert_eq!(open, Queued::attached("/open ONE-1"));
+        assert_eq!(rest, entries(&["after"]));
     }
 
     #[test]
