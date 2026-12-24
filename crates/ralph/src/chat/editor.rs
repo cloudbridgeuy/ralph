@@ -539,6 +539,30 @@ pub(super) fn wait_for_editor(command: &mut Command) -> io::Result<()> {
 }
 
 #[cfg(test)]
+pub(in crate::chat) fn completion_test_status(id: &str) -> Status {
+    use ralph_core::chat_status::{WorkerActivity, WorkerState};
+    use ralph_core::workers_view::RowState;
+    Status {
+        workers: vec![WorkerState {
+            id: id.into(),
+            state: RowState::Live(WorkerActivity::Idle),
+        }],
+        ..Status::default()
+    }
+}
+
+#[cfg(test)]
+pub(in crate::chat) fn completion_test_completer(
+    selected: Arc<std::sync::Mutex<&'static str>>,
+) -> ChatCompleter {
+    ChatCompleter {
+        status: Box::new(move || completion_test_status(&selected.lock().unwrap())),
+        threads: Box::new(|| Err("unexpected thread lookup".into())),
+        inbox: Box::new(|| Err("unexpected inbox lookup".into())),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -602,5 +626,34 @@ mod tests {
         assert_eq!(values(), ["--all", "1", "2"]);
         inbox.drop_report(Pick::At("1".parse().unwrap())).unwrap();
         assert_eq!(values(), ["--all", "1"]);
+    }
+
+    #[test]
+    fn local_tab_uses_the_new_threads_workers_after_switching() {
+        use std::sync::Mutex;
+        let state = Arc::new(Mutex::new("ONE-1"));
+        let completer = completion_test_completer(Arc::clone(&state));
+        let suggest = |line: &str| completer.suggest(line, line.len()).unwrap();
+        let command = suggest("/op");
+        assert!(command
+            .iter()
+            .any(|s| s.value == "/open" && s.append_whitespace && s.span == Span::new(0, 3)));
+        assert_eq!(
+            suggest("/open ")
+                .iter()
+                .map(|s| s.value.as_str())
+                .collect::<Vec<_>>(),
+            ["ONE-1"]
+        );
+        assert_eq!(suggest("/open ONE")[0].value, "ONE-1");
+        assert!(suggest("/open ONE-1 ").is_empty());
+        *state.lock().unwrap() = "TWO-2";
+        assert_eq!(
+            suggest("/open ")
+                .iter()
+                .map(|s| s.value.as_str())
+                .collect::<Vec<_>>(),
+            ["TWO-2"]
+        );
     }
 }

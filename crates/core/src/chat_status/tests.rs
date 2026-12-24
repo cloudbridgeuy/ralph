@@ -825,3 +825,34 @@ fn list_all_and_peek_all_route_to_commands() {
     assert_eq!(route("/inbox peek --all"), Route::InboxUsage);
     assert_eq!(route("/inbox list --every"), Route::InboxUsage);
 }
+
+#[test]
+fn thread_open_still_opens_a_thread() {
+    use crate::chat_thread_cmd::ThreadOp;
+    let line = "/thread open auth";
+    let route = route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new());
+    assert!(
+        matches!(route, Route::ThreadOp { op: Ok(ThreadOp::Open(opts)), line: routed } if opts.name == crate::chat_thread_id::ThreadRef::parse("auth").unwrap() && routed == line)
+    );
+}
+
+#[test]
+fn open_takes_one_id_and_never_sends_bad_usage_to_the_model() {
+    use crate::chat_open::OpenSyntax;
+    use crate::chat_runs::{runs, Runs};
+    use crate::worker::{WorkerId, WorkerIdError};
+    for (line, expected) in [
+        ("/open GUZ-1", Ok(WorkerId::parse("GUZ-1").unwrap())),
+        ("/open", Err(OpenSyntax::MissingId)),
+        ("/open GUZ-1 extra", Err(OpenSyntax::ExtraWords)),
+        (
+            "/open bad_id",
+            Err(OpenSyntax::BadId(WorkerIdError::NotDashed("bad_id".into()))),
+        ),
+    ] {
+        let route = route_input(line, 0, &EmptySubmit::Inbox, &BTreeSet::new());
+        assert!(!route.runs_mid_turn(), "{line}");
+        assert_eq!(runs(&route), Runs::Client, "{line}");
+        assert_eq!(route, Route::Open(expected), "{line}");
+    }
+}
