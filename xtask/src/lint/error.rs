@@ -20,7 +20,6 @@ pub enum LintError {
     Io(#[from] std::io::Error),
 }
 
-/// Check if a required command exists in PATH
 pub fn require_command(command: &str, help: &str) -> Result<()> {
     if !command_exists(command) {
         return Err(LintError::CommandNotFound {
@@ -31,7 +30,6 @@ pub fn require_command(command: &str, help: &str) -> Result<()> {
     Ok(())
 }
 
-/// Check if a command exists in the system PATH
 fn command_exists(command: &str) -> bool {
     std::process::Command::new("which")
         .arg(command)

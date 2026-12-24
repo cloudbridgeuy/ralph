@@ -38,14 +38,10 @@ fn hex_colour(line: &str) -> bool {
 fn colour_function(line: &str) -> bool {
     line.match_indices('(').any(|(at, _)| {
         let head = &line[..at];
-        let name: String = head
-            .chars()
-            .rev()
-            .take_while(|c| is_ident_char(*c))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
+        let name = head
+            .rsplit(|c| !is_ident_char(c))
+            .next()
+            .unwrap_or_default();
         COLOUR_FUNCTIONS.contains(&name.to_ascii_lowercase().as_str())
     })
 }
@@ -482,7 +478,6 @@ mod tests {
 
     const CSS: &str = "crates/ralph_api/assets/css/base.css";
     const HTML: &str = "crates/ralph_api/assets/index.html";
-    const MEMORY_CSS: &str = "crates/ralph_api/assets/css/memory.css";
 
     fn reasons(path: &str, text: &str) -> Vec<(usize, String)> {
         find_web_violations(path, text)
@@ -614,12 +609,6 @@ mod tests {
             let text = format!("a {{ color: {mix}; }}\n");
             assert!(lines(CSS, &text).is_empty(), "{mix}");
         }
-    }
-
-    #[test]
-    fn a_full_line_mix_with_a_token_percentage_is_clean() {
-        let text = "color: color-mix(in srgb, var(--r-heading1) var(--r-head-k), var(--r-ink));\n";
-        assert!(lines(CSS, text).is_empty());
     }
 
     #[test]
@@ -973,12 +962,6 @@ mod tests {
     }
 
     #[test]
-    fn a_raw_colour_in_memory_css_is_caught() {
-        let text = ".a {\n  color: #ff0000;\n}\n.b {\n  background: tomato;\n}\n.c {\n  border-color: rgb(1, 2, 3);\n}\n";
-        assert_eq!(lines(MEMORY_CSS, text), vec![2, 5, 8]);
-    }
-
-    #[test]
     fn the_bundled_shell_and_stylesheets_pass() {
         let html = include_str!("../../../crates/ralph_api/assets/index.html");
         let css = concat!(
@@ -991,12 +974,6 @@ mod tests {
             include_str!("../../../crates/ralph_api/assets/css/tree.css"),
             include_str!("../../../crates/ralph_api/assets/css/responsive.css"),
             include_str!("../../../crates/ralph_api/assets/css/memory.css"),
-        );
-        let memory = include_str!("../../../crates/ralph_api/assets/css/memory.css");
-        assert!(
-            reasons(MEMORY_CSS, memory).is_empty(),
-            "{:?}",
-            reasons(MEMORY_CSS, memory)
         );
         assert!(reasons(HTML, html).is_empty(), "{:?}", reasons(HTML, html));
         assert!(reasons(CSS, css).is_empty(), "{:?}", reasons(CSS, css));

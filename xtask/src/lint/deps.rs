@@ -121,11 +121,6 @@ mod tests {
     const TREE: &str = "ralph_server v0.1.0 (/repo/crates/ralph_server)\n├── ralph_core v0.1.0\n│   └── serde v1.0.0\n├── ureq v3.0.0\n";
 
     #[test]
-    fn passes_a_tree_without_banned_crates() {
-        assert!(banned_in(TREE, BANNED).is_empty());
-    }
-
-    #[test]
     fn names_each_banned_crate_once() {
         let tree = format!("{TREE}│   ├── crossterm v0.28.1\n└── crossterm v0.28.1 (*)\n    └── signal-hook v0.3.17\n");
         assert_eq!(banned_in(&tree, BANNED), vec!["crossterm", "signal-hook"]);

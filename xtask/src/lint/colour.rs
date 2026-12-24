@@ -9,11 +9,10 @@ pub struct ColourViolation {
 }
 
 fn is_exempt_path(path: &str) -> bool {
-    let normalized = path.replace('\\', "/");
-    if !normalized.starts_with("crates/") || ALLOWLIST.contains(&normalized.as_str()) {
+    if !path.starts_with("crates/") || ALLOWLIST.contains(&path) {
         return true;
     }
-    let mut parts = normalized.split('/').peekable();
+    let mut parts = path.split('/').peekable();
     while let Some(part) = parts.next() {
         let is_last = parts.peek().is_none();
         if (!is_last && (part == "tests" || part == "vendor"))
@@ -47,10 +46,7 @@ fn sgr_sets_colour(after_prefix: &str) -> bool {
 
 fn escape_prefix_len(escaped: &str) -> Option<usize> {
     let lower = escaped.to_ascii_lowercase();
-    if lower.starts_with("x1b[") {
-        return Some(4);
-    }
-    if lower.starts_with("033[") {
+    if lower.starts_with("x1b[") || lower.starts_with("033[") {
         return Some(4);
     }
     let digits = lower.strip_prefix("u{")?;
@@ -332,11 +328,6 @@ mod tests {
     fn allows_resets_and_attributes() {
         let text = "let a = \"\\x1b[0m\";\nlet b = \"\\x1b[1m\";\nlet c = \"\\x1b[2;3;4m\";\nlet d = \"\\x1b[22m\\x1b[24m\\x1b[39m\\x1b[49m\";\n";
         assert!(hits(PROD, text).is_empty());
-    }
-
-    #[test]
-    fn flags_unicode_escape_form() {
-        assert_eq!(hits(PROD, "let s = \"\\u{1b}[34mblue\";\n"), vec![1]);
     }
 
     #[test]

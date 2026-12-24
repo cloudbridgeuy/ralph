@@ -118,7 +118,6 @@ fn summary(all_passed: bool, tests: TestChoice) -> &'static str {
 }
 
 pub async fn run(command: LintCommand, global: crate::Global) -> Result<()> {
-    // Handle hooks management commands
     if command.install_hooks {
         return hooks::install_hooks(&global).await;
     }
@@ -135,7 +134,6 @@ pub async fn run(command: LintCommand, global: crate::Global) -> Result<()> {
         return hooks::test_hooks().await;
     }
 
-    // Run lint checks
     run_lint_checks(&command, &global).await
 }
 
@@ -157,63 +155,35 @@ async fn run_lint_checks(command: &LintCommand, global: &crate::Global) -> Resul
 
     let mut all_passed = true;
 
-    if !run_cargo_fmt(command, global).await? {
-        all_passed = false;
-    }
+    all_passed &= run_cargo_fmt(command, global).await?;
 
     let target_dir = command.target_dir.as_deref();
 
-    if !run_cargo_check(global, target_dir).await? {
-        all_passed = false;
-    }
+    all_passed &= run_cargo_check(global, target_dir).await?;
 
-    if !run_cargo_clippy(global, target_dir).await? {
-        all_passed = false;
-    }
+    all_passed &= run_cargo_clippy(global, target_dir).await?;
 
-    if tests == TestChoice::Run && !run_cargo_test(global, target_dir).await? {
-        all_passed = false;
-    }
+    all_passed &= tests == TestChoice::Skip || run_cargo_test(global, target_dir).await?;
 
-    if !run_cargo_rail_unify(global).await? {
-        all_passed = false;
-    }
+    all_passed &= run_cargo_rail_unify(global).await?;
 
-    if !run_file_length_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= run_file_length_check(global).await?;
 
-    if !colour::run_raw_colour_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= colour::run_raw_colour_check(global).await?;
 
-    if !web_colour::run_web_colour_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= web_colour::run_web_colour_check(global).await?;
 
-    if !install::run_install_lock_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= install::run_install_lock_check(global).await?;
 
-    if !deps::run_server_deps_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= deps::run_server_deps_check(global).await?;
 
-    if !deps::run_workspace_deps_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= deps::run_workspace_deps_check(global).await?;
 
-    if !purity::run_core_is_pure_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= purity::run_core_is_pure_check(global).await?;
 
-    if !docs::run_doc_checks(global).await? {
-        all_passed = false;
-    }
+    all_passed &= docs::run_doc_checks(global).await?;
 
-    if !typos::run_typos_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= typos::run_typos_check(global).await?;
 
     aprintln!();
     if all_passed {
@@ -238,7 +208,6 @@ async fn run_cargo_fmt(command: &LintCommand, global: &crate::Global) -> Result<
         aprintln!("{} {}", p_b("🔧"), p_b("Running cargo fmt..."));
     }
 
-    // First check if formatting is needed
     let check_output = tokio::process::Command::new("cargo")
         .args(["fmt", "--check"])
         .output()
@@ -251,7 +220,6 @@ async fn run_cargo_fmt(command: &LintCommand, global: &crate::Global) -> Result<
         return Ok(true);
     }
 
-    // If --fix is enabled or we're in staged_only mode, auto-fix
     if command.fix || command.staged_only {
         if global.is_verbose() {
             aprintln!(
@@ -456,7 +424,6 @@ async fn run_cargo_rail_unify(global: &crate::Global) -> Result<bool> {
             "{}",
             p_r("Run 'cargo rail unify' to auto-fix dependency issues")
         );
-        // Show the actual output if verbose
         if global.is_verbose() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -541,17 +508,12 @@ async fn restage(repository: Git<'_>, files: &[String], global: &crate::Global) 
     Ok(())
 }
 
-/// Maximum allowed lines per Rust file
 const MAX_FILE_LINES: usize = 1000;
 
-/// File path with its line count (for violations)
 type FileLineCount = (String, usize);
 
-/// File path with the I/O error that occurred
 type FileError = (String, std::io::Error);
 
-/// Pure function: Find files that exceed the maximum line count.
-/// Separates business logic from I/O per Functional Core pattern.
 fn find_file_length_violations(
     file_paths: &[&str],
     max_lines: usize,
@@ -581,7 +543,6 @@ async fn run_file_length_check(global: &crate::Global) -> Result<bool> {
         aprintln!("{} {}", p_b("🔧"), p_b("Checking file lengths..."));
     }
 
-    // Find all .rs files in the workspace
     let output = tokio::process::Command::new("git")
         .args(["ls-files", "*.rs", "**/*.rs", ":(exclude)vendor/**"])
         .output()
@@ -597,7 +558,6 @@ async fn run_file_length_check(global: &crate::Global) -> Result<bool> {
 
     let (violations, errors) = find_file_length_violations(&file_paths, MAX_FILE_LINES);
 
-    // Log skipped files in verbose mode
     if global.is_verbose() {
         for (path, err) in &errors {
             aprintln!("{} Skipping {}: {}", p_y("⚠️"), path, err);
