@@ -10,7 +10,7 @@ use super::link::{
 use super::paste::paste;
 use super::status::{Boxed, Running};
 use super::term::Screen;
-use crate::chat::queue::{on_exit, Action, EditorExit, Queue};
+use crate::chat::queue::{on_exit, Action, EditorExit, Queue, Queued};
 use crate::clipboard::read_image_bytes;
 use crossterm::event::{
     self, Event as TerminalEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
@@ -58,6 +58,12 @@ impl CommandOut for Wired<'_> {
     }
 }
 
+#[derive(Default)]
+struct Returns {
+    waiting: VecDeque<Queued>,
+    editing: Option<SendTarget>,
+}
+
 struct Shell {
     pane: Pane,
     input: Input,
@@ -78,6 +84,8 @@ struct Shell {
     watching: bool,
     merging: Option<(String, Instant)>,
     queue: Queue,
+    returns: Returns,
+    return_gate: Arc<std::sync::Mutex<()>>,
     outputs: Option<usize>,
     question: Option<(QuestionId, QuestionText)>,
     out: Sender<Outbound>,
@@ -93,6 +101,7 @@ pub(in crate::chat) fn open(
     let (columns, rows) = crossterm::terminal::size().unwrap_or(FALLBACK_SIZE);
     let (out, from) = channel();
     let stop = Arc::new(AtomicBool::new(false));
+    let return_gate = Arc::default();
     #[cfg(test)]
     let (screen, setup) = (
         tests::TestResource(Some(screen)),
@@ -112,12 +121,14 @@ pub(in crate::chat) fn open(
         watching: false,
         merging: None,
         queue: Queue::default(),
+        returns: Returns::default(),
+        return_gate: Arc::clone(&return_gate),
         outputs: None,
         question: None,
         out,
         stop: Arc::clone(&stop),
     };
-    let shell = Some(thread::spawn(move || shell.run(&inbound)));
+    let shell = Some(thread::spawn(move || shell.run(inbound)));
     Ok(Panel {
         to,
         from,
@@ -125,11 +136,30 @@ pub(in crate::chat) fn open(
         shell,
         next_question: std::cell::Cell::new(0),
         quit: std::cell::Cell::new(false),
+        failed: Default::default(),
+        return_gate,
     })
 }
 
 impl Shell {
-    fn run(mut self, inbound: &Receiver<Inbound>) {
+    fn run(mut self, inbound: Receiver<Inbound>) -> VecDeque<Queued> {
+        self.run_loop(&inbound);
+        self.park_return();
+        let _guard = self
+            .return_gate
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.returns
+            .waiting
+            .extend(inbound.try_iter().filter_map(|msg| match msg {
+                Inbound::Return(item) => Some(item),
+                _ => None,
+            }));
+        drop(inbound);
+        self.returns.waiting
+    }
+
+    fn run_loop(&mut self, inbound: &Receiver<Inbound>) {
         while !self.stop.load(Ordering::SeqCst) {
             loop {
                 match inbound.try_recv() {
@@ -137,6 +167,9 @@ impl Shell {
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return,
                 }
+            }
+            if !self.returns.waiting.is_empty() {
+                self.restore_return(self.target());
             }
             self.notices();
             self.watch_outputs();
@@ -180,6 +213,16 @@ impl Shell {
     }
 
     fn terminal_event(&mut self, event: TerminalEvent) {
+        let previous = if self.returns.editing.is_some()
+            && matches!(&event, TerminalEvent::Key(_) | TerminalEvent::Paste(_))
+        {
+            self.recall
+                .held()
+                .map(str::to_string)
+                .or_else(|| self.recall.preview().map(|_| self.input.text().to_string()))
+        } else {
+            None
+        };
         match event {
             TerminalEvent::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
             TerminalEvent::Paste(text) => self.pasted(&text),
@@ -188,10 +231,25 @@ impl Shell {
             }
             _ => {}
         }
+        if self.returns.editing.is_some()
+            && self.recall.held().is_none()
+            && self.recall.preview().is_none()
+        {
+            if let Some(line) = previous.filter(|line| line != self.input.text()) {
+                if let Some(target) = self.returns.editing.take() {
+                    if !line.is_empty() {
+                        self.returns.waiting.push_front(Queued { target, line });
+                    }
+                }
+            } else if self.input.text().is_empty() {
+                self.returns.editing = None;
+            }
+        }
     }
 
     fn inbound(&mut self, msg: Inbound) {
         match msg {
+            Inbound::Return(item) => self.returns.waiting.push_back(item),
             Inbound::Event(event) => self.apply(vec![event]),
             Inbound::HoldStarted(cancel) => {
                 if matches!(self.pane.activity, Activity::Idle) {
@@ -384,6 +442,12 @@ impl Shell {
                 _ => "Question".into(),
             };
         }
+        if self.merging.is_none()
+            && matches!(self.pane.activity, Activity::Idle)
+            && self.returns.editing.is_some()
+        {
+            footer = "unsent · Enter sends".into();
+        }
         let status = self.setup.status.line(bar.as_ref(), running, columns);
         let chrome = Chrome {
             status: &status,
@@ -430,6 +494,7 @@ impl Shell {
     }
 
     fn reset_for_thread(&mut self) {
+        self.park_return();
         let text = self
             .recall
             .held()
@@ -437,6 +502,47 @@ impl Shell {
             .to_string();
         self.recall.switch_thread();
         self.input.reset(&text);
+    }
+
+    fn restore_return(&mut self, target: SendTarget) {
+        if !self.input.text().is_empty()
+            || !matches!(self.pane.activity, Activity::Idle)
+            || self.awaiting_thread
+            || self.pane.kept.is_open()
+            || self.recall.preview().is_some()
+            || self.recall.held().is_some()
+            || self.returns.editing.is_some()
+        {
+            return;
+        }
+        if let Some(index) = self
+            .returns
+            .waiting
+            .iter()
+            .position(|item| item.target == target)
+        {
+            let Some(item) = self.returns.waiting.remove(index) else {
+                return;
+            };
+            self.input.reset(&item.line);
+            self.returns.editing = Some(item.target);
+            self.pane.reply = ReplyPhase::SettlingDraw;
+        }
+    }
+
+    fn park_return(&mut self) {
+        if let Some(target) = self.returns.editing.take() {
+            let line = self
+                .recall
+                .held()
+                .unwrap_or_else(|| self.input.text())
+                .to_string();
+            if !line.is_empty() {
+                self.returns.waiting.push_front(Queued { target, line });
+            }
+            self.input.reset("");
+            self.recall.end_walk();
+        }
     }
 
     fn draft_is_empty(&self) -> bool {
@@ -611,6 +717,7 @@ impl Shell {
         }
         match pane_action(key, self.pane.activity, self.draft_is_empty()) {
             PaneAction::Clear => {
+                self.returns.editing = None;
                 self.input.reset("");
                 self.recall.end_walk();
                 self.pane.kept.close();
@@ -646,23 +753,55 @@ impl Shell {
     }
 
     fn submit(&mut self, action: PaneAction) {
-        let line = self.input.text().to_string();
-        if line.trim().is_empty() {
+        if self.input.text().trim().is_empty() {
             return;
         }
+        if let (Some(target), Some(line)) = (self.returns.editing.as_ref(), self.recall.held()) {
+            self.returns.waiting.push_front(Queued {
+                target: target.clone(),
+                line: line.to_string(),
+            });
+            self.returns.editing = None;
+            self.recall.end_walk();
+        }
+        let info = asks_info(self.input.text());
+        if action == PaneAction::Send && !info {
+            let target = self
+                .returns
+                .editing
+                .clone()
+                .unwrap_or_else(|| self.target());
+            self.send_line(target);
+            return;
+        }
+        let line = self.input.text().to_string();
         self.input.reset("");
-        self.recall.end_walk();
         self.recall.record(&line);
-        match action {
-            _ if asks_info(&line) => {
-                let info = self.info();
-                self.pane.kept.open(Some(info));
+        self.returns.editing = None;
+        if info {
+            let info = self.info();
+            self.pane.kept.open(Some(info));
+        } else if action == PaneAction::MidTurn {
+            self.mid_turn(&line);
+        }
+    }
+
+    fn send_line(&mut self, target: SendTarget) {
+        let item = Queued {
+            target,
+            line: self.input.text().to_string(),
+        };
+        match self.out.send(Outbound::Line(item)) {
+            Ok(()) => {
+                self.recall.record(self.input.text());
+                self.input.reset("");
+                self.returns.editing = None;
             }
-            PaneAction::MidTurn => self.mid_turn(&line),
-            PaneAction::Send => {
-                let _ = self.out.send(Outbound::Line(line));
+            Err(error) => {
+                if let Outbound::Line(item) = error.0 {
+                    self.returns.editing = Some(item.target);
+                }
             }
-            _ => {}
         }
     }
 

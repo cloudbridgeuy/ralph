@@ -1,5 +1,5 @@
 use crate::chat::editor::ChatCompleter;
-use crate::chat::queue::Queue;
+use crate::chat::queue::{Queue, Queued};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_edit_mode::EditMode;
 use ralph_core::chat_pair::{PairId, QuestionKind};
@@ -11,7 +11,8 @@ use ralph_core::chat_thread::ThreadRef;
 use ralph_core::program_status::MarkdownLinks;
 use ralph_core::serve_remote::RemotePath;
 use ralph_server::chat::serve_proto::{Bar, ClientMsg, SteerRefused, SteerTo};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::sync::Arc;
@@ -50,6 +51,7 @@ pub(in crate::chat) enum Inbound {
     Event(Event),
     HoldStarted(CancelToken),
     Draft(String),
+    Return(Queued),
     History(Vec<String>),
     Thread(Trail),
     Ask {
@@ -92,7 +94,7 @@ pub(in crate::chat) enum SteerFailed {
 
 #[derive(Debug)]
 pub(in crate::chat) enum Outbound {
-    Line(String),
+    Line(Queued),
     Answer {
         id: QuestionId,
         answer: Option<String>,
@@ -129,7 +131,43 @@ pub(in crate::chat) struct Panel {
     pub(in crate::chat) next_question: Cell<u64>,
     pub(in crate::chat) quit: Cell<bool>,
     pub(super) stop: Arc<AtomicBool>,
-    pub(super) shell: Option<JoinHandle<()>>,
+    pub(super) shell: Option<JoinHandle<VecDeque<Queued>>>,
+    pub(super) failed: RefCell<VecDeque<Queued>>,
+    pub(super) return_gate: Arc<std::sync::Mutex<()>>,
+}
+
+impl Panel {
+    pub(in crate::chat) fn return_line(&self, line: Queued) -> bool {
+        let _guard = self
+            .return_gate
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        match self.to.send(Inbound::Return(line)) {
+            Ok(()) => true,
+            Err(std::sync::mpsc::SendError(Inbound::Return(line))) => {
+                self.failed.borrow_mut().push_back(line);
+                self.quit.set(true);
+                false
+            }
+            Err(_) => unreachable!(),
+        }
+    }
+
+    pub(in crate::chat) fn finish(&mut self) -> VecDeque<Queued> {
+        self.stop.store(true, Ordering::SeqCst);
+        let mut lines = VecDeque::new();
+        if let Some(shell) = self.shell.take() {
+            if let Ok(waiting) = shell.join() {
+                lines = waiting;
+            }
+        }
+        lines.append(self.failed.get_mut());
+        lines.extend(self.from.try_iter().filter_map(|message| match message {
+            Outbound::Line(line) => Some(line),
+            _ => None,
+        }));
+        lines
+    }
 }
 
 impl Drop for Panel {
@@ -149,6 +187,8 @@ impl Panel {
             from,
             stop: Arc::new(AtomicBool::new(false)),
             shell: None,
+            failed: Default::default(),
+            return_gate: Default::default(),
             next_question: std::cell::Cell::new(0),
             quit: std::cell::Cell::new(false),
         }

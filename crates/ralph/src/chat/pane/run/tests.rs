@@ -40,6 +40,8 @@ fn unhinted_question() -> (super::Shell, std::sync::mpsc::Receiver<super::Outbou
         watching: false,
         merging: None,
         queue: Queue::default(),
+        returns: Returns::default(),
+        return_gate: Default::default(),
         outputs: None,
         question: None,
         out,
@@ -323,4 +325,151 @@ fn resetting_input_replaces_the_draft() {
     let mut input = super::super::input::Input::new(ralph_core::chat_edit_mode::EditMode::Emacs);
     input.reset("/thread ls");
     assert_eq!(input.text(), "/thread ls");
+}
+
+#[test]
+fn returns_wait_for_empty_origin() {
+    use super::*;
+    use ralph_core::chat_pane::SearchKey;
+    let (mut shell, receiver) = unhinted_question();
+    shell.input.reset("draft");
+    shell.inbound(Inbound::Return(Queued {
+        target: SendTarget::Main,
+        line: "returned".into(),
+    }));
+    shell.restore_return(SendTarget::Main);
+    assert_eq!(shell.input.text(), "draft");
+    shell.input.reset("");
+    shell.restore_return(SendTarget::Main);
+    assert_eq!(shell.input.text(), "");
+    shell.answer(None);
+    assert!(matches!(receiver.try_recv(), Ok(Outbound::Answer { .. })));
+    shell.pane.kept.open(None);
+    shell.restore_return(SendTarget::Main);
+    assert_eq!(shell.input.text(), "");
+    shell.pane.kept.close();
+    shell.recall = Recall::new(vec!["history".into()]);
+    shell.recall.search(SearchKey::Open);
+    shell.restore_return(SendTarget::Main);
+    assert_eq!(shell.input.text(), "");
+    shell.recall.search(SearchKey::Cancel);
+    shell.recall.up("held", 0);
+    shell.restore_return(SendTarget::Main);
+    assert_eq!(shell.input.text(), "");
+    shell.recall.end_walk();
+    shell.restore_return(SendTarget::Thread(ThreadRef::parse("side").unwrap()));
+    assert_eq!(shell.input.text(), "");
+    shell.restore_return(SendTarget::Main);
+    assert_eq!(shell.input.text(), "returned");
+    shell.action(PaneInput::Submit);
+    assert!(receiver.try_recv().is_err());
+    shell.input.reset("edited");
+    shell.painted(false);
+    shell.drained();
+    drop(receiver);
+    shell.send_line(SendTarget::Main);
+    assert_eq!(shell.input.text(), "edited");
+    assert!(shell.returns.editing.is_some());
+    let (out, receiver) = channel();
+    shell.out = out;
+    shell.send_line(SendTarget::Main);
+    assert!(matches!(receiver.try_recv(), Ok(Outbound::Line(item)) if item.line == "edited"));
+    assert!(shell.returns.waiting.is_empty());
+    assert!(shell.returns.editing.is_none());
+}
+
+#[test]
+fn every_return_exit_order_conserves_lines() {
+    use super::*;
+    for order in 0..5040 {
+        let (mut shell, receiver) = unhinted_question();
+        shell.answer(None);
+        assert!(matches!(receiver.try_recv(), Ok(Outbound::Answer { .. })));
+        let targets = [
+            SendTarget::Main,
+            SendTarget::Thread(ThreadRef::parse("side").unwrap()),
+        ];
+        let mut current = 0;
+        let mut arrivals = [0, 0];
+        let mut outcomes = [0, 0];
+        let mut events = vec![0, 1, 2, 3, 4, 5, 6];
+        let mut n = order;
+        for remaining in (1..=7).rev() {
+            let event = events.remove(n % remaining);
+            n /= remaining;
+            match event {
+                0 | 1 => {
+                    shell.inbound(Inbound::Return(Queued {
+                        target: targets[event].clone(),
+                        line: "same".into(),
+                    }));
+                    arrivals[event] += 1;
+                }
+                2 => {
+                    if let Some(target) = shell.returns.editing.as_ref() {
+                        outcomes[usize::from(*target == targets[1])] += 1;
+                    }
+                    shell.action(PaneInput::Interrupt);
+                }
+                3 => {
+                    shell.park_return();
+                    current = 1 - current;
+                }
+                4 => shell.restore_return(targets[current].clone()),
+                5 => {
+                    shell.painted(false);
+                    shell.drained();
+                    if shell.returns.editing.is_some() {
+                        shell.send_line(targets[current].clone());
+                        if let Ok(Outbound::Line(item)) = receiver.try_recv() {
+                            assert_eq!(item.line, "same");
+                            outcomes[usize::from(item.target == targets[1])] += 1;
+                        }
+                    }
+                }
+                _ => {
+                    shell.park_return();
+                    break;
+                }
+            }
+        }
+        shell.park_return();
+        for item in &shell.returns.waiting {
+            assert_eq!(item.line, "same");
+            outcomes[usize::from(item.target == targets[1])] += 1;
+        }
+        assert_eq!(arrivals, outcomes, "order {order}");
+    }
+}
+
+#[test]
+fn stop_collects_active_unread_and_outbound_lines_once() {
+    use super::*;
+    let (mut shell, receiver) = unhinted_question();
+    shell.answer(None);
+    assert!(matches!(receiver.try_recv(), Ok(Outbound::Answer { .. })));
+    shell.inbound(Inbound::Return(Queued {
+        target: SendTarget::Main,
+        line: "A".into(),
+    }));
+    shell.restore_return(SendTarget::Main);
+    let (to, inbound) = channel();
+    to.send(Inbound::Return(Queued {
+        target: SendTarget::Main,
+        line: "B".into(),
+    }))
+    .unwrap();
+    shell
+        .out
+        .send(Outbound::Line(Queued {
+            target: SendTarget::Main,
+            line: "C".into(),
+        }))
+        .unwrap();
+    let mut panel = super::super::link::Panel::for_test(to, receiver);
+    shell.stop.store(true, Ordering::SeqCst);
+    panel.shell = Some(std::thread::spawn(move || shell.run(inbound)));
+    let lines: Vec<_> = panel.finish().into_iter().map(|item| item.line).collect();
+    assert_eq!(lines, ["A", "B", "C"]);
+    assert!(panel.finish().is_empty());
 }
