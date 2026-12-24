@@ -33,6 +33,7 @@
 //! ```
 
 use std::io::IsTerminal;
+use std::sync::OnceLock;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{Color, Theme, ThemeSet};
 use syntect::parsing::{SyntaxReference, SyntaxSet};
@@ -292,17 +293,20 @@ impl ThemeConfig {
     }
 }
 
-/// A code highlighter using syntect.
-///
-/// This struct lazily loads syntax definitions and themes on first use,
-/// caching them for subsequent highlighting operations. It supports
-/// configurable themes including built-in themes and custom .tmTheme files.
+fn syntaxes() -> &'static SyntaxSet {
+    static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
+    SYNTAXES.get_or_init(two_face::syntax::extra_newlines)
+}
+
+fn themes() -> &'static ThemeSet {
+    static THEMES: OnceLock<ThemeSet> = OnceLock::new();
+    THEMES.get_or_init(ThemeSet::load_defaults)
+}
+
 #[derive(Debug, Clone)]
 pub struct Highlighter {
-    syntax_set: SyntaxSet,
-    /// The resolved theme to use for highlighting.
+    syntax_set: &'static SyntaxSet,
     theme: Theme,
-    /// Whether to include background colors in output.
     use_background: bool,
 }
 
@@ -318,19 +322,14 @@ impl Highlighter {
     }
 
     pub fn new() -> Self {
-        let theme_set = ThemeSet::load_defaults();
-        let theme = theme_set.themes[DEFAULT_THEME].clone();
         Self {
-            syntax_set: two_face::syntax::extra_newlines(),
-            theme,
+            syntax_set: syntaxes(),
+            theme: themes().themes[DEFAULT_THEME].clone(),
             use_background: true,
         }
     }
 
     pub fn with_config(config: ThemeConfig) -> Result<Self, ThemeError> {
-        let theme_set = ThemeSet::load_defaults();
-        let syntax_set = two_face::syntax::extra_newlines();
-
         let theme = match config.theme() {
             Some(theme_name) if config.is_theme_file() => {
                 ThemeSet::get_theme(theme_name).map_err(|e| ThemeError::LoadThemeFile {
@@ -338,17 +337,17 @@ impl Highlighter {
                     source: e,
                 })?
             }
-            Some(theme_name) => theme_set.themes.get(theme_name).cloned().ok_or_else(|| {
+            Some(theme_name) => themes().themes.get(theme_name).cloned().ok_or_else(|| {
                 ThemeError::ThemeNotFound {
                     name: theme_name.to_string(),
-                    available: Self::format_available_themes(&theme_set),
+                    available: Self::available_themes().join(", "),
                 }
             })?,
-            None => theme_set.themes[DEFAULT_THEME].clone(),
+            None => themes().themes[DEFAULT_THEME].clone(),
         };
 
         Ok(Self {
-            syntax_set,
+            syntax_set: syntaxes(),
             theme,
             use_background: !config.no_background(),
         })
@@ -380,21 +379,7 @@ impl Highlighter {
     /// assert!(themes.contains(&"base16-ocean.dark".to_string()));
     /// ```
     pub fn available_themes() -> Vec<String> {
-        let theme_set = ThemeSet::load_defaults();
-        let mut themes: Vec<_> = theme_set.themes.keys().cloned().collect();
-        themes.sort();
-        themes
-    }
-
-    /// Format available themes as a comma-separated string for error messages.
-    fn format_available_themes(theme_set: &ThemeSet) -> String {
-        let mut themes: Vec<_> = theme_set.themes.keys().collect();
-        themes.sort();
-        themes
-            .iter()
-            .map(|s| s.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
+        themes().themes.keys().cloned().collect()
     }
 
     pub fn surface(&self) -> Surface {
@@ -434,7 +419,7 @@ impl Highlighter {
         let mut output = String::new();
 
         for line in LinesWithEndings::from(code) {
-            match highlighter.highlight_line(line, &self.syntax_set) {
+            match highlighter.highlight_line(line, self.syntax_set) {
                 Ok(ranges) => {
                     let escaped = as_24_bit_terminal_escaped(&ranges[..], use_background);
                     output.push_str(&escaped);
