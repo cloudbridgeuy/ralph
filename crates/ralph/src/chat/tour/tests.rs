@@ -442,3 +442,189 @@ fn changed_worker_identity_is_rejected_after_spend() {
     std::fs::write(record, r#"{"ticket":"GUZ-2","tracker":"linear","at":2}"#).unwrap();
     assert!(pinned.recheck_after_spend().is_err());
 }
+
+const FILE_AT_SPAWN: &str = "one\ntwo\nthree\nfour\nfive\nsix from an earlier commit\n";
+const FILE_ON_NEW_BASE: &str =
+    "from upstream\none\ntwo\nthree\nfour\nfive\nsix from an earlier commit\n";
+const FILE_AT_END: &str =
+    "from upstream\none\ntwo by worker\nthree\nfour\nfive\nsix from an earlier commit\n";
+
+fn commit(repo: &Path, message: &str) {
+    git(repo, &["add", "-A"]);
+    git(
+        repo,
+        &[
+            "-c",
+            "user.name=Tour Test",
+            "-c",
+            "user.email=tour@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        ],
+    );
+}
+
+fn worker_snapshot(dir: &Path, name: &str) {
+    ralph_server::snapshot::Snapshotter::open(
+        &dir.join("store"),
+        &dir.join("repo"),
+        ralph_core::snapshot::CHAT_OWNER,
+    )
+    .unwrap()
+    .snapshot(name)
+    .unwrap();
+}
+
+fn spawned_on_branch() -> (tempfile::TempDir, WorkerId) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let record = ralph_core::worker::spawn_record_path(&dir.path().join("store"), "A");
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, r#"{"ticket":"GUZ-1","tracker":"linear","at":1}"#).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("file.txt"), "one\ntwo\nthree\nfour\nfive\nsix\n").unwrap();
+    commit(&repo, "base");
+    git(&repo, &["checkout", "-q", "-b", "worker"]);
+    std::fs::write(repo.join("file.txt"), FILE_AT_SPAWN).unwrap();
+    commit(&repo, "earlier worker commit");
+    worker_snapshot(dir.path(), "refs/ralph/workers/A/turn-0");
+    (dir, WorkerId::parse("A").unwrap())
+}
+
+fn finish_on_new_base(dir: &Path, upstream: &str, end: &str) {
+    let repo = dir.join("repo");
+    git(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(repo.join("file.txt"), upstream).unwrap();
+    std::fs::write(repo.join("upstream.txt"), "upstream only\n").unwrap();
+    commit(&repo, "upstream");
+    git(&repo, &["checkout", "-q", "worker"]);
+    git(&repo, &["reset", "-q", "--hard", "main"]);
+    std::fs::write(repo.join("file.txt"), end).unwrap();
+    commit(&repo, "worker on new base");
+    worker_snapshot(dir, "refs/ralph/workers/A/turn-1");
+}
+
+fn moved_base() -> (tempfile::TempDir, WorkerId) {
+    let (dir, worker) = spawned_on_branch();
+    finish_on_new_base(
+        dir.path(),
+        "from upstream\none\ntwo\nthree\nfour\nfive\nsix\n",
+        FILE_AT_END,
+    );
+    (dir, worker)
+}
+
+fn file_tree(root: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(
+                std::fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+        } else {
+            let bytes = std::fs::read(&path).unwrap();
+            found.insert(path, bytes);
+        }
+    }
+    found
+}
+
+fn story_quoting_line(first: usize) -> String {
+    let card = |title: &str| {
+        serde_json::json!({
+            "title": title, "passage": "The worker renamed the second entry.",
+            "path": "file.txt", "hunk": 1,
+            "before": {"first": first, "lines": ["two\n"]},
+            "after": {"first": 3, "lines": ["two by worker\n"]}
+        })
+    };
+    serde_json::json!({
+        "setup": card("Setup"),
+        "middle": [card("First"), card("Second"), card("Third")],
+        "conclusion": {
+            "card": card("End"), "now": "Renamed.", "tests": "unknown",
+            "gap": "None known.", "risk": "Low."
+        }
+    })
+    .to_string()
+}
+
+#[test]
+fn moved_base_excludes_upstream() {
+    let (dir, worker) = moved_base();
+    let untouched = file_tree(dir.path());
+    let result = source::capture(&dir.path().join("store"), &dir.path().join("repo"), &worker);
+    assert!(result.is_ok(), "{:?}", result.err());
+    let evidence = result.unwrap().evidence;
+    let paths: Vec<_> = evidence
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+    assert_eq!(paths, ["file.txt"]);
+    assert_eq!(evidence.files[0].before.as_deref(), Some(FILE_ON_NEW_BASE));
+    assert_eq!(evidence.files[0].after.as_deref(), Some(FILE_AT_END));
+    assert!(tour::check(&story_quoting_line(3), &evidence).is_ok());
+    assert!(tour::check(&story_quoting_line(2), &evidence).is_err());
+    assert_eq!(file_tree(dir.path()), untouched);
+}
+
+#[test]
+fn close_during_rebase_cannot_publish() {
+    let (dir, worker) = moved_base();
+    let store = dir.path().join("store");
+    let repo = dir.path().join("repo");
+    let adjusted = source::prepare(&store, &repo, &worker).and_then(source::Prepared::publish);
+    assert!(adjusted.is_ok(), "{:?}", adjusted.err());
+    assert_eq!(
+        adjusted.unwrap().evidence.files[0].before.as_deref(),
+        Some(FILE_ON_NEW_BASE)
+    );
+    let prepared = source::prepare(&store, &repo, &worker).unwrap();
+    ralph_server::snapshot::Snapshotter::open(&store, &repo, ralph_core::snapshot::CHAT_OWNER)
+        .unwrap()
+        .delete_refs(&[
+            "refs/ralph/workers/A/turn-0".to_owned(),
+            "refs/ralph/workers/A/turn-1".to_owned(),
+        ])
+        .unwrap();
+    assert!(prepared.publish().is_err());
+}
+
+#[test]
+fn conflicting_moved_base_still_refuses() {
+    let (dir, worker) = spawned_on_branch();
+    finish_on_new_base(
+        dir.path(),
+        "one\ntwo\nthree\nfour\nfive\nsix from upstream\n",
+        "one\ntwo\nthree\nfour\nfive\nsix from both\n",
+    );
+    let error = source::capture(&dir.path().join("store"), &dir.path().join("repo"), &worker)
+        .err()
+        .unwrap();
+    assert!(
+        error.contains("could not separate upstream changes"),
+        "{error}"
+    );
+    assert!(error.contains("/diff worker"), "{error}");
+}
+
+#[test]
+fn unknown_base_still_refuses() {
+    let (dir, worker) = spawned_on_branch();
+    let repo = dir.path().join("repo");
+    git(&repo, &["checkout", "-q", "--orphan", "unrelated"]);
+    std::fs::write(repo.join("file.txt"), "unrelated history\n").unwrap();
+    commit(&repo, "unrelated");
+    worker_snapshot(dir.path(), "refs/ralph/workers/A/turn-1");
+    let error = source::capture(&dir.path().join("store"), &dir.path().join("repo"), &worker)
+        .err()
+        .unwrap();
+    assert!(error.contains("unknown bases"), "{error}");
+    assert!(error.contains("/diff worker"), "{error}");
+}
