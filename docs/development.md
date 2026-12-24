@@ -105,6 +105,8 @@ cargo xtask lint --target-dir /tmp/ralph-target
 
 `--target-dir` applies to the cargo commands that lint starts. The xtask binary itself still builds in the default target directory.
 
+Use `cargo xtask lint --skip-tests` only immediately after `cargo test --workspace --no-fail-fast` passed on the same tree.
+
 The lint command runs these checks in order:
 
 1. `cargo fmt` - Code formatting

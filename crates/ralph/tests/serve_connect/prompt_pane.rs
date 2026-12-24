@@ -16,6 +16,7 @@ const CTRL_T: &str = "\x14";
 const CTRL_U: &str = "\x15";
 const CTRL_Z: &str = "\x1a";
 pub(super) const PANE_READY: &str = "Enter send";
+const NO_OUTPUT_PANE: &str = "no output pane";
 
 impl Fixture {
     pub(super) fn spawn_prompt_pane(&self, args: &[&str]) -> (Reaped, Pty) {
@@ -29,7 +30,10 @@ impl Fixture {
 
     pub(super) fn prompt_pane(&self, args: &[&str]) -> (Reaped, Pty) {
         let (child, pty) = self.spawn_prompt_pane(args);
-        self.shows(&pty, PANE_READY);
+        self.wait_for("the prompt pane", |f| {
+            let screen = f.screen(&pty.output);
+            (screen.contains(PANE_READY) || screen.contains(NO_OUTPUT_PANE)).then_some(())
+        });
         (child, pty)
     }
 
@@ -77,6 +81,7 @@ fn a_prompt_pane_never_prints_the_transcript() {
     fixture.pane_sends(&pty, "SUBAGENT second-zq");
     fixture.pane_sends(&pty, "THINKTURN third-zq");
     fixture.press(&pty, "");
+    fixture.shows(&pty, PANE_READY);
     let screen = fixture.screen(&pty.output);
     for transcript in [
         REPLY,
@@ -395,6 +400,7 @@ fn raw(pty: &Pty) -> String {
 fn a_multi_line_paste_lands_in_the_draft_above_the_footer_and_sends_no_turn() {
     let fixture = Fixture::start();
     let (mut child, pty) = fixture.prompt_pane(&["--pair", "paste-zq"]);
+    fixture.shows(&pty, PANE_READY);
     assert!(raw(&pty).contains("\x1b[?2004h"), "bracketed paste is off");
     let lines: Vec<String> = (1..=12).map(|n| format!("paste-line-{n:02}")).collect();
     fixture.press(&pty, &format!("\x1b[200~{}\x1b[201~", lines.join("\r")));

@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use clap::builder::TypedValueParser;
 use error::Result;
 use std::ffi::OsString;
 use std::io::BufRead;
@@ -88,6 +89,29 @@ pub struct LintCommand {
         help = "Build directory for cargo check, clippy and test"
     )]
     pub target_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "skip-tests",
+        action = clap::ArgAction::SetTrue,
+        value_parser = clap::builder::BoolValueParser::new().map(|skip| if skip { TestChoice::Skip } else { TestChoice::Run }),
+        help = "Skip tests only immediately after cargo test --workspace --no-fail-fast passed on the same tree"
+    )]
+    tests: TestChoice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TestChoice {
+    Run,
+    Skip,
+}
+
+fn summary(all_passed: bool, tests: TestChoice) -> &'static str {
+    match (all_passed, tests) {
+        (true, TestChoice::Run) => "All checks passed!",
+        (true, TestChoice::Skip) => "Checks passed. Tests skipped",
+        (false, TestChoice::Run) => "Some checks failed",
+        (false, TestChoice::Skip) => "Some checks failed. Tests skipped",
+    }
 }
 
 pub async fn run(command: LintCommand, global: crate::Global) -> Result<()> {
@@ -114,6 +138,8 @@ pub async fn run(command: LintCommand, global: crate::Global) -> Result<()> {
 
 async fn run_lint_checks(command: &LintCommand, global: &crate::Global) -> Result<()> {
     use error::require_command;
+
+    let tests = command.tests;
 
     require_command("cargo", "Required for Rust development: https://rustup.rs/")?;
     require_command(
@@ -142,7 +168,7 @@ async fn run_lint_checks(command: &LintCommand, global: &crate::Global) -> Resul
         all_passed = false;
     }
 
-    if !run_cargo_test(global, target_dir).await? {
+    if tests == TestChoice::Run && !run_cargo_test(global, target_dir).await? {
         all_passed = false;
     }
 
@@ -188,10 +214,10 @@ async fn run_lint_checks(command: &LintCommand, global: &crate::Global) -> Resul
 
     aprintln!();
     if all_passed {
-        aprintln!("{} {}", p_g("✅"), p_g("All checks passed!"));
+        aprintln!("{} {}", p_g("✅"), p_g(summary(true, tests)));
         Ok(())
     } else {
-        aprintln!("{} {}", p_r("❌"), p_r("Some checks failed"));
+        aprintln!("{} {}", p_r("❌"), p_r(summary(false, tests)));
         aprintln!();
         if !global.is_silent() {
             aprintln!("{}", p_b("Quick fixes:"));
@@ -542,7 +568,34 @@ async fn run_file_length_check(global: &crate::Global) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
     use std::ffi::OsStr;
+
+    #[test]
+    fn accepts_skip_tests() {
+        assert!(LintCommand::try_parse_from(["lint", "--skip-tests"]).is_ok());
+    }
+
+    #[test]
+    fn test_choice_defaults_to_run_and_skips_when_requested() {
+        assert_eq!(LintCommand::parse_from(["lint"]).tests, TestChoice::Run);
+        assert_eq!(
+            LintCommand::parse_from(["lint", "--skip-tests"]).tests,
+            TestChoice::Skip
+        );
+    }
+
+    #[test]
+    fn summary_reports_skipped_tests() {
+        assert_eq!(
+            summary(true, TestChoice::Skip),
+            "Checks passed. Tests skipped"
+        );
+        assert_eq!(
+            summary(false, TestChoice::Skip),
+            "Some checks failed. Tests skipped"
+        );
+    }
 
     fn args_of(cmd: &tokio::process::Command) -> Vec<String> {
         cmd.as_std()
