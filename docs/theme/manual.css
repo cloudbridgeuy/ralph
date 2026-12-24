@@ -141,9 +141,9 @@ main :target .header { text-decoration: underline; text-decoration-color: var(--
 }
 .chapter { margin: 0; font-size: 1.45rem }
 .chapter li.chapter-item { margin: 0 }
-.chapter li a { padding: 6px 12px; flex: 1; border-radius: 5px; line-height: 1.45 }
-.chapter li a:hover { background: var(--bg) }
-.chapter li a.active { background: var(--wash); font-weight: 650; box-shadow: inset 3px 0 var(--links) }
+.chapter li a { padding: 6px 12px; flex: 1; line-height: 1.45 }
+.chapter li a:hover { color: var(--links) }
+.chapter li a.active { color: var(--links); font-weight: 650 }
 .chapter li.part-title, .section-name, .contents summary, .mobile-nav-chapters::before {
     font: 650 1.2rem/1.55 var(--mono-font);
     letter-spacing: .105em;
@@ -353,13 +353,13 @@ main summary { color: var(--links); font-weight: 500; cursor: pointer }
     color: var(--muted);
     font-size: 1.38rem;
     line-height: 1.4;
-    padding: 6px 10px;
+    padding: 6px 10px 6px 12px;
     overflow-wrap: anywhere;
-    border-left: 2px solid var(--line);
     flex: 1;
 }
 .contents a:focus-visible { outline-offset: -3px }
-.content .contents a:hover, .content .contents .current-header { color: var(--links); background: var(--wash); border-color: var(--links); text-decoration: none }
+.content .contents a:hover { color: var(--links); text-decoration: none }
+.content .contents .current-header { color: var(--links); font-weight: 650; letter-spacing: -.02em }
 .contents code.hljs { color: inherit; background: transparent; padding: 0; font-size: .96em }
 #mdbook-content nav.nav-wrapper { display: flex !important; justify-content: space-between; gap: 14px }
 .nav-wrapper div { display: none }
