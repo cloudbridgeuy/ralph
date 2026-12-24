@@ -84,6 +84,8 @@ fn main() -> ExitCode {
         skip_summary: false,
     }))) {
         Commands::Themes => execute_themes(),
+        Commands::Open(args) => chat::open::run(args),
+        Commands::CompleteOpen(args) => chat::open::complete(args),
         Commands::Licenses => licenses::run(),
         Commands::Chat(args) => execute_chat(*args),
         Commands::Wire(args) => wire::run(args),

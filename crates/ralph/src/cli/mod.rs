@@ -10,6 +10,7 @@ use ralph_core::chat_surf::Place;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::inbox_post::validate_source;
 use ralph_core::serve_access::ConnectTarget;
+use ralph_core::worker::WorkerId;
 use std::path::PathBuf;
 
 mod mute;
@@ -55,6 +56,52 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
+#[derive(clap::Args, Debug)]
+pub struct OpenArgs {
+    #[arg(value_parser = WorkerId::parse, help = "Live worker ID")]
+    pub id: WorkerId,
+    #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath, help = "Chat store directory (default: ./.ralph)")]
+    pub store: Option<PathBuf>,
+    #[arg(long, value_parser = ThreadRef::parse, help = "Thread name or ID (default: main chat)")]
+    pub thread: Option<ThreadRef>,
+}
+
+#[cfg(test)]
+#[test]
+fn open_arguments_have_help() {
+    use clap::CommandFactory;
+    let command = Cli::command();
+    let open = command.find_subcommand("open").unwrap();
+    let args: Vec<_> = open
+        .get_arguments()
+        .filter(|arg| !arg.is_hide_set())
+        .collect();
+    assert!(!args.is_empty());
+    for arg in args {
+        let help = arg.get_help().or_else(|| arg.get_long_help());
+        assert!(
+            help.is_some_and(|text| !text.to_string().trim().is_empty()),
+            "{}",
+            arg.get_id()
+        );
+    }
+}
+
+#[derive(clap::ValueEnum, Clone, Debug)]
+pub enum OpenCompletion {
+    Threads,
+    Workers,
+}
+
+#[derive(clap::Args, Debug)]
+pub struct OpenCompletionArgs {
+    pub kind: OpenCompletion,
+    #[arg(long, value_hint = clap::ValueHint::DirPath)]
+    pub store: Option<PathBuf>,
+    #[arg(long, value_parser = ThreadRef::parse)]
+    pub thread: Option<ThreadRef>,
+}
+
 /// Available subcommands.
 #[derive(Subcommand, Debug)]
 pub enum Commands {
@@ -63,6 +110,12 @@ pub enum Commands {
     /// Shows all built-in themes that can be used with the --theme flag.
     /// Custom .tmTheme files can also be loaded by specifying a file path.
     Themes,
+
+    #[command(about = "Open a live worker checkout in your editor.")]
+    Open(OpenArgs),
+
+    #[command(name = "__complete-open", hide = true)]
+    CompleteOpen(OpenCompletionArgs),
 
     /// Print the licence notices of the bundled syntax grammars.
     Licenses,

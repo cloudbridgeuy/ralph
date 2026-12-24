@@ -6,11 +6,24 @@ pub enum ServeMode {
     Utility,
 }
 
-pub fn serve_store_gate(env: Option<&str>) -> Result<(), String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreChoiceError {
+    Environment(String),
+    Runtime(PathBuf),
+}
+impl std::fmt::Display for StoreChoiceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Environment(value) => write!(f, "Store comes from --store or ./.ralph, never RALPH_CHAT_STORE. Unset RALPH_CHAT_STORE (set to {value})"),
+            Self::Runtime(store) => write!(f, "The default store {} is ralph's runtime directory. Pass --store <DIR>", store.display()),
+        }
+    }
+}
+impl std::error::Error for StoreChoiceError {}
+
+pub fn serve_store_gate(env: Option<&str>) -> Result<(), StoreChoiceError> {
     match env.filter(|value| !value.trim().is_empty()) {
-        Some(value) => Err(format!(
-            "ralph serve takes its store from --store or ./.ralph, never RALPH_CHAT_STORE; unset RALPH_CHAT_STORE (set to {value})"
-        )),
+        Some(value) => Err(StoreChoiceError::Environment(value.to_owned())),
         None => Ok(()),
     }
 }
@@ -21,7 +34,7 @@ pub fn resolve_serve_store(
     cwd: &Path,
     home: Option<&Path>,
     mode: ServeMode,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, StoreChoiceError> {
     if mode == ServeMode::Start || flag.is_none() {
         serve_store_gate(env)?;
     }
@@ -30,10 +43,7 @@ pub fn resolve_serve_store(
         None => {
             let store = cwd.join(".ralph");
             match home {
-                Some(home) if store == home.join(".ralph") => Err(format!(
-                    "ralph serve: the default store {} is ralph's runtime directory; pass --store <DIR>",
-                    store.display()
-                )),
+                Some(home) if store == home.join(".ralph") => Err(StoreChoiceError::Runtime(store)),
                 _ => Ok(store),
             }
         }
@@ -55,6 +65,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn store_resolution_errors_do_not_name_the_wrong_command() {
+        let cwd = Path::new("/home/u");
+        let env = serve_store_gate(Some("other")).unwrap_err().to_string();
+        let runtime = resolve_serve_store(None, None, cwd, Some(cwd), ServeMode::Utility)
+            .unwrap_err()
+            .to_string();
+        assert!(!env.contains("ralph serve") && !runtime.contains("ralph serve"));
+    }
+
+    #[test]
     fn an_unset_or_blank_env_passes() {
         assert!(serve_store_gate(None).is_ok());
         assert!(serve_store_gate(Some("")).is_ok());
@@ -63,7 +83,9 @@ mod tests {
 
     #[test]
     fn a_set_env_is_refused_and_named() {
-        let error = serve_store_gate(Some("/tmp/other")).unwrap_err();
+        let error = serve_store_gate(Some("/tmp/other"))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("--store"), "{error}");
         assert!(error.contains("RALPH_CHAT_STORE"), "{error}");
         assert!(error.contains("/tmp/other"), "{error}");
@@ -96,7 +118,9 @@ mod tests {
     fn omitted_store_in_home_is_refused_in_every_mode() {
         let home = std::path::Path::new("/home/u");
         for mode in [ServeMode::Start, ServeMode::Utility] {
-            let err = resolve_serve_store(None, None, home, Some(home), mode).unwrap_err();
+            let err = resolve_serve_store(None, None, home, Some(home), mode)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("--store"), "{err}");
             assert!(!err.contains("RALPH_CHAT_STORE"), "{err}");
             assert_eq!(
@@ -114,7 +138,8 @@ mod tests {
         for flag in [None, Some(explicit)] {
             let err =
                 resolve_serve_store(flag, Some("/tmp/other"), cwd, Some(home), ServeMode::Start)
-                    .unwrap_err();
+                    .unwrap_err()
+                    .to_string();
             assert!(err.contains("RALPH_CHAT_STORE"), "{err}");
             assert!(err.contains("/tmp/other"), "{err}");
         }
@@ -125,7 +150,8 @@ mod tests {
             Some(home),
             ServeMode::Utility,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(util_err.contains("RALPH_CHAT_STORE"), "{util_err}");
         assert_eq!(
             resolve_serve_store(

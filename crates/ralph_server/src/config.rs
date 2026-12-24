@@ -453,6 +453,8 @@ pub struct ChatSection {
     #[serde(default)]
     pub editor: Option<EditorSetting>,
     #[serde(default)]
+    pub open_editor: Option<EditorSetting>,
+    #[serde(default)]
     pub edit_mode: Option<String>,
     #[serde(default)]
     pub empty_submit: Option<String>,
@@ -468,6 +470,7 @@ pub struct ChatSection {
 #[serde(untagged)]
 pub enum EditorSetting {
     Argv(Vec<String>),
+    Program(String),
     Invalid(toml::Value),
 }
 
@@ -536,6 +539,7 @@ impl Default for ChatSection {
             send_it_max_usd: default_send_it_max_usd(),
             send_it_verify: None,
             editor: None,
+            open_editor: None,
             edit_mode: None,
             empty_submit: None,
             empty_prompt: None,

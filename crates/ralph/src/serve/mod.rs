@@ -148,11 +148,18 @@ fn requested_store(args: &ServeArgs) -> Result<PathBuf, Box<dyn std::error::Erro
     } else {
         ServeMode::Start
     };
+    resolve_requested_store(args.store.as_deref(), mode)
+}
+
+pub(crate) fn resolve_requested_store(
+    flag: Option<&Path>,
+    mode: ServeMode,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let cwd = canonical_or_raw(&std::env::current_dir()?);
     let home = dirs::home_dir().map(|home| canonical_or_raw(&home));
     let env = std::env::var(STORE_ENV).ok();
     Ok(resolve_serve_store(
-        args.store.as_deref(),
+        flag,
         env.as_deref(),
         &cwd,
         home.as_deref(),

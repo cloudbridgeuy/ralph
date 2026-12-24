@@ -29,6 +29,7 @@ Usage: ralph [COMMAND]
 
 Commands:
   themes    List available syntax highlighting themes
+  open      Open a live worker checkout in your editor.
   licenses  Print the licence notices of the bundled syntax grammars
   chat      Chat with a persistent, compressed memory
   wire      Record the wire traffic of an LLM harness through a local proxy.
@@ -58,6 +59,7 @@ Options:
 | Command | Description |
 |---------|-------------|
 | `themes` | List available syntax highlighting themes |
+| `open` | Open a live worker checkout in your editor ([details](#ralph-open)) |
 | `licenses` | Print the licence notices of the bundled syntax grammars ([details](#ralph-licenses)) |
 | `view` | Show a markdown file with chat rendering, in a pager ([details](#ralph-view)) |
 | `chat` | Chat with a persistent, compressed memory; default when no command is given |
@@ -98,6 +100,58 @@ Options:
 Recipes for Rex and tmux: [ralph serve guide: split panes](guide/ralph-serve.md#split-panes).
 
 ---
+
+## ralph open
+
+`ralph open <ID> [--store <DIR>] [--thread <NAME>]` opens a live worker's recorded checkout. The store defaults to `./.ralph`, and the worker must be live in the selected store and thread. Without `--thread`, the command uses the main chat. Set `[chat] open_editor` in global or store config to a single executable such as `"nvim"` or an argument list such as `["code", "--wait"]`. Strings are not split into commands. Ralph appends literal `.`. It falls back to `[chat] editor`, then `$VISUAL`, then `$EDITOR`. Invalid or blank values warn and fall back. `ralph config check` reports invalid values. In Rex it opens a new tab. Elsewhere it waits for the editor to exit.
+
+For opt-in completion in interactive Zsh, source the following after `compinit`:
+
+```zsh
+_ralph_open_completion() {
+  local state output store
+  local -i args_result
+  local -A opt_args
+  local -a values scope
+  if (( CURRENT == 2 )); then
+    values=("${(@f)$(ralph --help | awk '/^Commands:/{p=1;next} /^Options:/{p=0} p && /^  [[:alnum:]-]+ /{print $1}')}")
+    compadd -a values
+    return
+  fi
+  if [[ ${words[2]} != open ]]; then
+    _default
+    return
+  fi
+  words=("${words[@]:1}")
+  (( CURRENT-- ))
+  _arguments -0 -s \
+    '--store=[chat store]:directory:_files -/' \
+    '--thread=[open thread]:thread:->threads' \
+    '1:live worker:->workers'
+  args_result=$?
+  case $state in
+    threads|workers) ;;
+    *) return $args_result ;;
+  esac
+  if [[ -n ${opt_args[--store]} ]]; then
+    store=${opt_args[--store]}
+    if [[ $store == '~/'* ]]; then
+      store="$HOME/${(Q)store[3,-1]}"
+    else
+      store=${(Q)store}
+    fi
+    scope+=(--store "$store")
+  fi
+  if [[ $state == workers && -n ${opt_args[--thread]} ]]; then
+    scope+=(--thread "${(Q)opt_args[--thread]}")
+  fi
+  output=$(ralph __complete-open "$state" "${scope[@]}" 2>/dev/null) || return 1
+  [[ -n $output ]] || return 1
+  values=("${(@f)output}")
+  compadd -a values
+}
+compdef _ralph_open_completion ralph
+```
 
 ## ralph themes
 

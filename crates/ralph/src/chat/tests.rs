@@ -426,3 +426,76 @@ fn the_editor_is_config_then_visual_then_editor() {
     assert_eq!(argv(&plain, Some(""), Some("nano")), ["nano"]);
     assert!(argv(&plain, None, None).is_empty());
 }
+
+#[test]
+fn open_editor_override_accepts_string_and_argv_without_changing_draft() {
+    for (setting, expected) in [
+        ("\"nvim\"", vec!["nvim"]),
+        ("[\"code\", \"--wait\"]", vec!["code", "--wait"]),
+    ] {
+        let chat: ralph_server::config::ChatSection =
+            toml::from_str(&format!("editor = [\"draft\"]\nopen_editor = {setting}")).unwrap();
+        let (argv, warnings) =
+            super::config::open_editor_command(&chat, Some("visual"), Some("editor"));
+        assert_eq!(argv, expected);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(editor_command(&chat, None, None).0, ["draft"]);
+    }
+}
+
+#[test]
+fn open_editor_unset_falls_through_draft_visual_editor_and_empty() {
+    let configured = chat_with_editor(Some("[\"draft\", \"-f\"]"));
+    let plain = chat_with_editor(None);
+    let resolve = |chat, visual, editor| super::config::open_editor_command(chat, visual, editor).0;
+    assert_eq!(
+        resolve(&configured, Some("visual"), Some("editor")),
+        ["draft", "-f"]
+    );
+    assert_eq!(resolve(&plain, Some("visual"), Some("editor")), ["visual"]);
+    assert_eq!(resolve(&plain, Some(""), Some("editor")), ["editor"]);
+    assert!(resolve(&plain, None, None).is_empty());
+}
+
+#[test]
+fn open_editor_invalid_values_warn_and_fall_back() {
+    for value in [
+        "true",
+        "[\"nvim\", 1]",
+        "\"  \"",
+        "[\" \", \"arg\"]",
+        "[]",
+        "\"bad\\u0000name\"",
+    ] {
+        let text = format!("editor = [\"draft\"]\nopen_editor = {value}");
+        let chat: ralph_server::config::ChatSection = toml::from_str(&text).unwrap();
+        let (argv, warnings) =
+            super::config::open_editor_command(&chat, Some("visual"), Some("editor"));
+        assert_eq!(argv, ["draft"], "{value}");
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("open_editor")),
+            "{value}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn open_editor_load_layers_uses_global_then_store() {
+    let root = tempfile::tempdir().unwrap();
+    let global = root.path().join("global.toml");
+    let store = root.path().join("store.toml");
+    std::fs::write(&global, "[chat]\nopen_editor = \"global\"\n").unwrap();
+    std::fs::write(&store, "[chat]\nopen_editor = [\"store\", \"--wait\"]\n").unwrap();
+    let global_config = ralph_server::config::AppConfig::load_layers(&global, None).unwrap();
+    let merged = ralph_server::config::AppConfig::load_layers(&global, Some(&store)).unwrap();
+    assert_eq!(
+        super::config::open_editor_command(&global_config.chat, None, None).0,
+        ["global"]
+    );
+    assert_eq!(
+        super::config::open_editor_command(&merged.chat, None, None).0,
+        ["store", "--wait"]
+    );
+}
