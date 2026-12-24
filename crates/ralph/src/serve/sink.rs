@@ -137,7 +137,10 @@ impl SocketSink {
         if self.recording().is_some_and(|recording| recording.runs(id)) {
             self.record(msg);
         } else {
-            warn_if_err(write_frame(&writer, 0, &msg), "Failed to send a notice");
+            let sent = write_frame(&writer, 0, &msg);
+            if !sent.as_ref().is_err_and(super::clients::reported) {
+                warn_if_err(sent, "Failed to send a notice");
+            }
         }
     }
 

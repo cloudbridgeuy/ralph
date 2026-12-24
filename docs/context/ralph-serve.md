@@ -4,6 +4,14 @@ Spec: [docs/contributing/ralph-serve.md](../contributing/ralph-serve.md).
 
 A connected `/web` runs in the client on the host where the store lives. It requests the attached path with `Store`, validates its root and keeps the view across same-root switches and reconnects; from a remote host where the store directory is absent, `/web` prints a refusal explaining that `/web` must run on the host running `ralph serve`. The token never enters socket frames.
 
+## Serve log
+
+`crates/core/src/serve_log.rs` assigns marks, tones and display columns. The shell in `crates/ralph/src/serve/log.rs` supplies the clock, terminal width and theme. The sender appears after the thread only when multiple prompt seats exist at turn start. Both turn rows use that snapshot. Typed previews require terminal stderr. Other prompts and redirected output use character counts. Durations round to whole seconds before splitting into minutes and seconds.
+
+`Presence` defers the arrival until a successful pair or an action. Pair discovery and same-boot replay may precede the claim. A replay or a repeat of one of the last 256 distinct successful pane tokens marks a reconnect. The token history lasts for one serve process. At EOF an idle local greeting appears only in frames mode. TCP admission and refusal are logged at the gate.
+
+`LoggedOutlet` records the first failed frame write under the writer lock, including broadcasts, and logs the current pane before detach. A marked error lets the connection and notice paths skip a duplicate warning or failure. Later writes still fail with BrokenPipe. A read-side reset gets one warning if no write failed. A clean EOF after a cut adds no departure. Unrelated errors still reach the serve failure logger.
+
 ## Listeners
 
 ### Unix socket

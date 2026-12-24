@@ -26,7 +26,7 @@ use ralph_core::chat_thread_cmd::{check_open_model, OpenOpts, ThreadOp};
 use ralph_core::program_status::Phase;
 use ralph_core::schedule::proposed;
 use ralph_core::serve_hold_seat::HoldSeat;
-use ralph_core::serve_log::{changes, observe, Sample, Scope, ServeEvent};
+use ralph_core::serve_log::{changes, observe, turn_scope, ClientNo, Sample, Scope, ServeEvent};
 use ralph_core::serve_supervisor::{CloseMark, Effect, Input};
 use ralph_core::worker::{Grants, PermissionMode};
 use ralph_server::chat::ask::Ask;
@@ -70,6 +70,7 @@ impl Drop for Turning<'_> {
 }
 
 pub(super) struct OpenSession {
+    clients: Arc<Clients>,
     log: ServeLog,
     key: SessionKey,
     sample: Mutex<Option<Sample>>,
@@ -157,8 +158,10 @@ impl OpenSession {
         let mut ran = None;
         self.session.around(&mut || {
             let (client, kind) = trace;
-            let guard =
-                client.map(|client| self.log.turn(client, self.key.clone(), call.sent, kind));
+            let guard = client.map(|client| {
+                let scope = turn_scope(&self.key, ClientNo(client), self.clients.prompts().len());
+                self.log.turn(scope, self.key.clone(), call.sent, kind)
+            });
             let result = self.session.turn_completion(call, run, cancel);
             if let (Some(guard), Ok(completion)) = (guard, &result) {
                 guard.finish(*completion);
@@ -504,6 +507,7 @@ pub(super) fn open_session_with_headless(
         resolved: None,
     };
     Ok(OpenSession {
+        clients,
         log,
         key: key.clone(),
         sample: Mutex::new(None),

@@ -68,7 +68,7 @@ fn failed_stderr_still_serves_requests_and_quiet_has_no_header() {
             assert_eq!(at, time.format("%H:%M:%S").to_string());
             assert_eq!(
                 body,
-                "! main config chat: MCP server \"mcptools\" not found in ~/.claude.json; continuing without it\n"
+                " !  main      config chat: MCP server \"mcptools\" not found in ~/.claude.json; continuing without it\n"
             );
         }
     }
@@ -138,7 +138,7 @@ fn missing_mcp_warning_is_one_scoped_config_row_without_raw_lines() {
         .collect();
     assert_eq!(matching.len(), 1, "{text}");
     let (at, detail) = matching[0]
-        .split_once(" ! main config ")
+        .split_once("  !  main      config ")
         .expect("scoped Config row");
     chrono::NaiveTime::parse_from_str(at, "%H:%M:%S").expect("local timestamp");
     assert_eq!(detail, expected);
@@ -172,7 +172,7 @@ fn a_boxed_notice_under_serve_is_a_log_line() {
         .collect();
     assert_eq!(matching.len(), 1, "{text}");
     let (at, detail) = matching[0]
-        .split_once(" ● main ")
+        .split_once("  ●  main      ")
         .unwrap_or_else(|| panic!("unscoped info row: {}", matching[0]));
     let time = chrono::NaiveTime::parse_from_str(at, "%H:%M:%S").expect("local timestamp");
     assert_eq!(at, time.format("%H:%M:%S").to_string());
@@ -189,7 +189,7 @@ fn disabled_nap_is_one_scoped_config_row() {
     let matching: Vec<_> = text.lines().filter(|line| line.contains(note)).collect();
     assert_eq!(matching.len(), 1, "{text}");
     let (at, detail) = matching[0]
-        .split_once(" ! main config ")
+        .split_once("  !  main      config ")
         .expect("scoped Config row");
     chrono::NaiveTime::parse_from_str(at, "%H:%M:%S").expect("local timestamp");
     assert_eq!(detail, note);
@@ -203,10 +203,10 @@ fn startup_and_graceful_shutdown_log_lifecycle_once_in_order() {
     f.serve.stop();
     let text = f.read("serve.err");
     let expected = [
-        "● main opened",
-        "● serve draining 1 session",
-        "● main closed",
-        "● serve stopped",
+        "●  main      opened",
+        "●  serve     draining 1 session",
+        "●  main      closed",
+        "●  serve     stopped",
     ];
     let mut previous = 0;
     for body in expected {
@@ -240,7 +240,7 @@ fn tcp_admission_and_refusal_are_scoped_without_raw_duplicates() {
     admitted.write_all(auth.as_bytes()).unwrap();
     f.wait_for("tcp admission", |f| {
         f.read("serve.err")
-            .contains(&format!("● serve admitted {admitted_addr}"))
+            .contains(&format!("●  serve     admitted {admitted_addr}"))
             .then_some(())
     });
     let mut refused = TcpStream::connect(addr).unwrap();
@@ -254,8 +254,8 @@ fn tcp_admission_and_refusal_are_scoped_without_raw_duplicates() {
     f.serve.stop();
     let text = f.read("serve.err");
     let rows = &text[boundary..];
-    let admitted_row = format!("● serve admitted {admitted_addr}");
-    let refused_row = format!("! serve refused {refused_addr}: malformed authentication");
+    let admitted_row = format!("●  serve     admitted {admitted_addr}");
+    let refused_row = format!("!  serve     refused {refused_addr}: malformed authentication");
     assert_eq!(rows.matches(&admitted_row).count(), 1, "{rows}");
     assert_eq!(rows.matches(&refused_row).count(), 1, "{rows}");
     assert_eq!(
@@ -324,12 +324,12 @@ fn cancelled_turn_logs_its_ending_without_private_content() {
     assert!(!text.contains("HALFREPLY-ZK9Q"));
     let endings: Vec<_> = text
         .lines()
-        .filter(|line| line.contains("turn ended"))
+        .filter(|line| line.contains("main      cancelled ·"))
         .collect();
     assert_eq!(endings.len(), 1);
-    assert!(endings[0].contains("turn ended cancelled"));
+    assert!(endings[0].contains("main      cancelled ·"));
     assert!(endings[0]
-        .split("turn ended cancelled")
+        .split("main      cancelled ·")
         .nth(1)
         .unwrap()
         .chars()
@@ -371,10 +371,10 @@ done
     assert!(!text.contains("chat turn failed"));
     let rows: Vec<_> = text
         .lines()
-        .filter(|line| line.contains("turn ended"))
+        .filter(|line| line.contains(&format!("main      {ending} ·")))
         .collect();
     assert_eq!(rows.len(), 1);
-    let expected = format!("turn ended {ending}");
+    let expected = format!("main      {ending} ·");
     let duration = rows[0].split_once(&expected).expect("turn ending").1;
     assert!(duration.chars().any(|c| c.is_ascii_digit()));
 }
@@ -477,8 +477,8 @@ fn frames_log_nested_requests_and_replay_without_payload_or_duplicate_turns() {
             );
         }
         assert_eq!(text.matches("turn rejected").count(), 1);
-        assert_eq!(text.matches("turn started").count(), 1);
-        assert_eq!(text.matches("turn ended").count(), 1);
+        assert_eq!(text.matches("▶  main      ").count(), 1);
+        assert_eq!(text.matches("✓  main      replied ·").count(), 1);
         for secret in [
             "private-prompt-zq",
             "busy-private-zq",
@@ -530,7 +530,7 @@ fn terminal_logs_clipped_unicode_prompt_with_or_without_color() {
         f.serve.stop();
         let end = Instant::now() + Duration::from_secs(2);
         while Instant::now() < end {
-            if String::from_utf8_lossy(&pty.output.lock().unwrap()).contains("serve stopped") {
+            if String::from_utf8_lossy(&pty.output.lock().unwrap()).contains("serve     stopped") {
                 break;
             }
             sleep(POLL);
@@ -569,11 +569,11 @@ fn connection_failure_row(alter_token: impl FnOnce(&Path)) -> (String, PathBuf) 
         .expect("write invalid authentication");
     let text = f.wait_for("connection failure", |f| {
         let text = f.read("serve.err");
-        text.contains("serve failed connection").then_some(text)
+        text.contains("serve     failed connection").then_some(text)
     });
     let row = text
         .lines()
-        .find(|line| line.contains("serve failed connection"))
+        .find(|line| line.contains("serve     failed connection"))
         .expect("find connection failure row");
     (row.to_owned(), token_file)
 }
@@ -647,7 +647,7 @@ fn startup_log_prints_full_store_path_once() {
         let t = f.read("serve.err");
         t.contains("listening on ").then_some(t)
     });
-    let expected = format!("● serve store {}\n", canonical.display());
+    let expected = format!("●  serve     store {}\n", canonical.display());
     assert_eq!(text.matches(&expected).count(), 1, "serve.err:\n{text}");
 }
 
@@ -747,7 +747,121 @@ fn default_store_works_and_refuses_home_and_env_without_creating() {
     assert!(default_store.is_dir());
     let text = read(root, "serve.err");
     let canonical = fs::canonicalize(&default_store).unwrap();
-    let expected_row = format!("● serve store {}\n", canonical.display());
+    let expected_row = format!("●  serve     store {}\n", canonical.display());
     assert_eq!(text.matches(&expected_row).count(), 1, "serve.err:\n{text}");
     assert_eq!(read(root, "serve.out"), "");
+}
+
+mod scan {
+    use super::*;
+    use std::net::Shutdown;
+
+    fn claim(wire: &mut LogWire, role: &str, pane: u64) {
+        wire.send(
+            2,
+            json!({"type":"claim","seat":{"id":"calm-otter","role":role},"pane":pane}),
+        );
+        wire.until("done");
+    }
+
+    fn finish(mut wire: LogWire) {
+        wire.stream
+            .shutdown(Shutdown::Write)
+            .expect("close client write side");
+        wire.reader
+            .read_to_end(&mut Vec::new())
+            .expect("read until serve closes");
+    }
+
+    #[test]
+    fn review_2263_duplicate_prompt_seat_is_refused() {
+        let f = Fixture::start();
+        let (mut first, _) = LogWire::connect(&f);
+        claim(&mut first, "prompt", 42);
+        let (mut second, _) = LogWire::connect(&f);
+        second.send(
+            2,
+            json!({"type":"claim","seat":{"id":"calm-otter","role":"prompt"},"pane":43}),
+        );
+        second.until("error");
+        let text = f.read("serve.err");
+        assert!(
+            text.contains("!  client 2  refused · pair already in use"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn joined_once() {
+        let f = Fixture::start();
+        for (role, pane) in [("prompt", 42), ("output", 43)] {
+            let (mut wire, _) = LogWire::connect(&f);
+            claim(&mut wire, role, pane);
+            finish(wire);
+        }
+        let text = f.read("serve.err");
+        assert_eq!(text.matches("joined").count(), 2, "{text}");
+        assert_eq!(text.matches("joined · prompt").count(), 1, "{text}");
+        assert_eq!(text.matches("joined · output").count(), 1, "{text}");
+        assert!(!text.contains("paired"));
+    }
+
+    #[test]
+    fn brief_local() {
+        for mode in ["events", "frames"] {
+            let dir = tempfile::tempdir().unwrap();
+            Fixture::prepare(dir.path(), "");
+            let f = Fixture::start_prepared(dir, &["--log", mode]);
+            finish(LogWire::connect(&f).0);
+            let text = f.read("serve.err");
+            assert_eq!(text.contains("joined"), mode == "frames", "{text}");
+            assert_eq!(text.contains("left"), mode == "frames", "{text}");
+            let (mut active, _) = LogWire::connect(&f);
+            active.send(2, json!({"type":"status","thread":null}));
+            active.until("status");
+            finish(active);
+            assert_eq!(
+                f.read("serve.err").matches("joined").count(),
+                if mode == "frames" { 2 } else { 1 }
+            );
+        }
+    }
+
+    #[test]
+    fn returning_pane() {
+        let f = Fixture::start();
+        for _ in 0..2 {
+            let (mut wire, _) = LogWire::connect(&f);
+            claim(&mut wire, "prompt", 42);
+            finish(wire);
+        }
+        let text = f.read("serve.err");
+        assert_eq!(text.matches("reconnected · prompt").count(), 1, "{text}");
+        assert_eq!(text.matches("joined").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn cut_once() {
+        let f = Fixture::start();
+        let (mut wire, _) = LogWire::connect(&f);
+        claim(&mut wire, "output", 43);
+        wire.send(
+            3,
+            json!({"type":"send","target":"attached","text":"HOLDTURN"}),
+        );
+        f.turns_hold("HOLDTURN");
+        drop(wire);
+        f.release();
+        f.wait_for("disconnect", |f| {
+            let t = f.read("serve.err");
+            (t.contains("cut") || t.contains("failed connection")).then_some(())
+        });
+        let text = f.read("serve.err");
+        assert_eq!(text.matches("cut").count(), 1, "{text}");
+        assert!(
+            text.contains("!  client 1  cut · output calm-otter · client gone"),
+            "{text}"
+        );
+        assert!(!text.contains("failed connection"), "{text}");
+    }
 }
