@@ -18,7 +18,7 @@ fn ctrl_c_stops_writer_and_child_and_warns_of_charge() {
         let worker = ralph_core::worker::WorkerId::parse("test-worker").unwrap();
         let writer = Writer::from_config(&config, &worker).unwrap();
         let (reply, _) = writer.write("test prompt");
-        std::fs::write("result", reply.unwrap_err()).unwrap();
+        std::fs::write("result", reply.unwrap_err().to_string()).unwrap();
         return;
     }
 

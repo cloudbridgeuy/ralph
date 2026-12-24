@@ -11,6 +11,34 @@ use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
 use std::path::Path;
 
+#[derive(Debug)]
+pub(crate) enum TourError {
+    Cancelled,
+    Failed(String),
+}
+
+impl From<String> for TourError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl std::fmt::Display for TourError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("Tour cancelled. A charge may apply."),
+            Self::Failed(message) => write!(f, "Tour failed: {message}"),
+        }
+    }
+}
+
+fn closing_line(error: &TourError, worker: &WorkerId) -> String {
+    match error {
+        TourError::Failed(message) if message.contains("/diff worker") => error.to_string(),
+        _ => format!("{error} Use /diff worker {worker}."),
+    }
+}
+
 fn check_version(version: &str) -> Result<(), String> {
     let mut parts = version.split('.');
     let major = parts.next().and_then(|value| value.parse::<u64>().ok());
@@ -41,17 +69,17 @@ fn run_with<R: Into<Written>>(
     evidence: &Evidence,
     ticket: Option<&str>,
     probe: impl FnOnce() -> Result<String, String>,
-    write: impl FnOnce(&str) -> Result<R, String>,
+    write: impl FnOnce(&str) -> Result<R, TourError>,
     play: impl FnOnce(&CheckedBundle) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<(), TourError> {
     check_version(&probe()?)?;
     let ticket = ticket
         .filter(|ticket| !ticket.trim().is_empty())
-        .ok_or("Worker has no ticket")?;
+        .ok_or_else(|| "Worker has no ticket".to_owned())?;
     let written = write(ticket)?.into();
     let checked = tour::check(&written.raw, written.evidence.as_ref().unwrap_or(evidence))
         .map_err(|error| error.to_string())?;
-    play(&checked)
+    Ok(play(&checked)?)
 }
 
 pub(super) fn run(
@@ -61,12 +89,7 @@ pub(super) fn run(
     out: &mut dyn Write,
 ) -> io::Result<()> {
     if let Err(error) = run_local(store, cwd, worker, out) {
-        let hint = if error.contains("/diff worker") {
-            String::new()
-        } else {
-            format!(" Use /diff worker {worker}.")
-        };
-        writeln!(out, "Tour failed: {error}{hint}")?;
+        writeln!(out, "{}", closing_line(&error, worker))?;
     }
     out.flush()
 }
@@ -76,7 +99,7 @@ fn run_local(
     cwd: &Path,
     worker: &WorkerId,
     out: &mut dyn Write,
-) -> Result<(), String> {
+) -> Result<(), TourError> {
     let mut pinned = source::capture(store, cwd, worker)?;
     pinned.write_skips(out)?;
     let ticket = pinned.ticket()?;
@@ -124,10 +147,12 @@ fn run_local(
                 .play(checked, &pinned.viewer_notices(moved))
         },
     )
-    .map_err(|error| match launched.get() {
-        Some(harness) if !error.contains("A charge may apply") => format!(
-            "Tour from {harness} failed during validation or playback: {error}. A charge may apply"
-        ),
-        _ => error,
+    .map_err(|error| match (error, launched.get()) {
+        (TourError::Failed(message), Some(harness)) if !message.contains("A charge may apply") => {
+            TourError::Failed(format!(
+                "Tour from {harness} failed during validation or playback: {message}. A charge may apply"
+            ))
+        }
+        (error, _) => error,
     })
 }

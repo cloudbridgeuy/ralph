@@ -167,7 +167,7 @@ fn old_or_unreadable_nvim_stays_in_chat() {
             },
             |_| Ok(()),
         );
-        let message = result.unwrap_err();
+        let message = result.unwrap_err().to_string();
         assert!(message.contains(if nvim.is_ok() {
             "0.11.0"
         } else {
@@ -627,4 +627,46 @@ fn unknown_base_still_refuses() {
         .unwrap();
     assert!(error.contains("unknown bases"), "{error}");
     assert!(error.contains("/diff worker"), "{error}");
+}
+
+#[test]
+fn cancelled_tour_never_says_failed() {
+    let (dir, worker) = snapshots();
+    let evidence = pinned(dir.path(), &worker);
+    let error = run_with(
+        &evidence.evidence,
+        Some("GUZ-1"),
+        || Ok("0.12.5".to_owned()),
+        |_| Err::<String, _>(TourError::Cancelled),
+        |_| Ok(()),
+    )
+    .unwrap_err();
+    assert_eq!(
+        closing_line(&error, &worker),
+        "Tour cancelled. A charge may apply. Use /diff worker A."
+    );
+}
+
+#[test]
+fn failed_tour_says_failed_with_one_diff_hint() {
+    let worker = WorkerId::parse("A").unwrap();
+    for (message, line) in [
+        (
+            "Worker has no ticket.",
+            "Tour failed: Worker has no ticket. Use /diff worker A.",
+        ),
+        (
+            "Too large. Use /diff worker A.",
+            "Tour failed: Too large. Use /diff worker A.",
+        ),
+        (
+            "writer cancelled its reply.",
+            "Tour failed: writer cancelled its reply. Use /diff worker A.",
+        ),
+    ] {
+        assert_eq!(
+            closing_line(&TourError::Failed(message.to_owned()), &worker),
+            line
+        );
+    }
 }
