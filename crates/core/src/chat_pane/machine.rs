@@ -1,4 +1,6 @@
-use super::{Activity, Kept, Surface, ToastLine, PASSING_LIFETIME};
+use super::{
+    reply_step, Activity, Kept, ReplyEvent, ReplyPhase, Surface, ToastLine, PASSING_LIFETIME,
+};
 use crate::chat_draft::Draft;
 use crate::chat_edit_mode::PromptMode;
 use crate::chat_hold_progress::HoldProgress;
@@ -42,6 +44,7 @@ enum QuestionLocation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pane {
     pub activity: Activity,
+    pub reply: ReplyPhase,
     pub held_workers: Option<HeldWorkers>,
     pub surface: Surface,
     pub status: Option<Status>,
@@ -56,6 +59,7 @@ impl Pane {
     pub fn new(size: Size) -> Self {
         Self {
             activity: Activity::Idle,
+            reply: ReplyPhase::Inactive,
             held_workers: None,
             surface: Surface::Drawn,
             status: None,
@@ -173,6 +177,7 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
             end_hold(&mut pane);
             pane.activity = pane.activity.asked(kind);
             if matches!(pane.activity, Activity::Asking { .. }) {
+                pane.reply = reply_step(pane.reply, kind, false, ReplyEvent::Ask).0;
                 pane.hint = Some(pending_hint(kind).to_string());
                 pane.question_location = Some(if matches!(event, Event::AskedInReader(_)) {
                     pane.kept.open(None);
@@ -184,7 +189,8 @@ pub fn step(mut pane: Pane, event: Event, now: Instant) -> (Pane, Vec<Effect>) {
             vec![Effect::Draw]
         }
         Event::Answered => {
-            if matches!(pane.activity, Activity::Asking { .. }) {
+            if let Activity::Asking { kind, .. } = pane.activity {
+                pane.reply = reply_step(pane.reply, kind, false, ReplyEvent::Answered).0;
                 pane.hint = None;
                 pane.question_location = None;
                 pane.kept.close();

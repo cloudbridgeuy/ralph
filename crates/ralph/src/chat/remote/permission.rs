@@ -9,8 +9,9 @@ use ralph_core::chat_answer::AnswerTarget;
 use ralph_core::chat_pair::{asks_again, pending_hint, QuestionKind};
 use ralph_core::serve_access::ConnectTarget;
 use ralph_core::worker::{
-    always_confirm_prompt, confirm_always_key, missing_from_options, permission_card,
-    single_key_choice, BlockedContent, CardContext, Choice, Classes, ConfirmKey, PermissionCard,
+    always_confirm_prompt, classes_label, confirm_always_key, missing_from_options,
+    permission_card, single_key_choice, BlockedContent, CardContext, Choice, Classes, ConfirmKey,
+    PermissionCard,
 };
 use ralph_server::chat::serve_proto::{
     decode_frame, encode_frame, ClientMsg, ServerMsg, Shows, VERSION,
@@ -159,7 +160,7 @@ impl RemoteSession {
         let hinted = self.relayed(&question, Shows::Question);
         let chosen = loop {
             let chosen = match (self.typing.link.is_some(), hinted) {
-                (true, _) => self.pane_choice(&card, &question, (prompt, kind), hinted),
+                (true, _) => self.pane_choice(&question, kind, hinted),
                 (false, true) => self.read_hinted_choice(&question, kind),
                 (false, false) => {
                     notice(&card);
@@ -205,41 +206,23 @@ impl RemoteSession {
 
     fn pane_choice(
         &self,
-        card: &str,
         question: &str,
-        (prompt, kind): (&str, QuestionKind),
+        kind: QuestionKind,
         hinted: bool,
     ) -> Option<(Choice, bool)> {
-        if !hinted {
-            notice(card);
-            self.printer.line(&prompt);
-        }
-        loop {
-            let answer = self.pane_ask(kind, question, hinted)?;
-            let bytes = answer.as_bytes();
-            if !hinted || !asks_again_key(bytes) {
-                return chosen_choice(bytes);
-            }
-            self.printer.line(&question);
-        }
+        let answer = self.pane_answer(kind, question, hinted)?;
+        chosen_choice(answer.as_bytes())
     }
 
     fn confirm_always_here(&self, missing: Classes) -> bool {
         if self.typing.link.is_none() {
             return confirm_always(missing);
         }
-        let question = always_confirm_prompt(missing);
-        self.printer.line(&question);
-        loop {
-            let Some(answer) = self.pane_ask(QuestionKind::YesNo, &question, false) else {
-                return false;
-            };
-            match confirm_always_key(trim_trailing_newline(answer.as_bytes())) {
-                Some(ConfirmKey::Confirm) => return true,
-                Some(ConfirmKey::Cancel) => return false,
-                None => {}
-            }
-        }
+        let label = classes_label(missing);
+        let question = format!("Always allow {label}? [y] confirm · [n] cancel");
+        self.pane_answer(QuestionKind::YesNo, &question, false)
+            .as_deref()
+            == Some("y")
     }
 
     fn read_hinted_choice(&self, question: &str, kind: QuestionKind) -> Option<(Choice, bool)> {

@@ -1,4 +1,3 @@
-use super::editing::SETTLE;
 use super::*;
 
 const CTRL_C: &str = "\x03";
@@ -6,8 +5,8 @@ const CTRL_G: &str = "\x07";
 const ALLOW: &str = "Allow? [y]es once";
 const MERGE: &str = "into main? 1 curator call";
 const ARM: &str = "Arm it? [y/n]";
-const PENDING: &str = "answer pending: y/n";
-const REPRINT: &str = "? shows the question";
+const PENDING: &str = "y/n + Enter · ?";
+const PERMISSION_READY: &str = "y/n/a + Enter · ?";
 
 impl Fixture {
     fn panes(&self, pair: &str) -> ((Reaped, Pty), (Reaped, Pty)) {
@@ -74,13 +73,14 @@ fn tab_completion_and_the_draft_editor_stay_in_the_prompt_pane() {
 fn a_permission_question_shows_in_full_in_the_output_pane_and_as_a_hint_in_the_prompt_pane() {
     let fixture = Fixture::start();
     let ((_p, prompt), (_o, output)) = fixture.panes("perm-zq");
-    fixture.press(&prompt, "ASKTURN\r");
+    prompt.keys().write_all(b"ASKTURN\r").expect("turn");
     fixture.turn_starts("ASKTURN");
     fixture.shows(&output, ALLOW);
-    fixture.shows(&prompt, "answer pending: y/n/a");
-    fixture.lacks(&prompt, ALLOW);
-    sleep(SETTLE);
-    prompt.keys().write_all(b"n").expect("answer");
+    fixture.wait_for("permission ready", |f| {
+        let screen = f.visible(&prompt.output);
+        (screen.contains(ALLOW) && screen.contains(PERMISSION_READY)).then_some(())
+    });
+    prompt.keys().write_all(b"n\r").expect("answer");
     fixture.wait_for("the answer to reach the turn", |f| {
         f.read("received.log").contains("deny").then_some(())
     });
@@ -92,10 +92,15 @@ fn a_merge_question_shows_in_full_in_the_output_pane_and_as_a_hint_in_the_prompt
     let fixture = Fixture::start();
     let ((_p, prompt), (_o, output)) = fixture.panes("merge-zq");
     fixture.open_thread(&prompt, "side-zq");
-    fixture.press(&prompt, "/thread merge side-zq\r");
+    prompt
+        .keys()
+        .write_all(b"/thread merge side-zq\r")
+        .expect("merge");
     fixture.shows(&output, MERGE);
-    fixture.shows(&prompt, PENDING);
-    fixture.lacks(&prompt, MERGE);
+    fixture.wait_for("merge ready", |f| {
+        let screen = f.visible(&prompt.output);
+        (screen.contains(MERGE) && screen.contains(PENDING)).then_some(())
+    });
     prompt.keys().write_all(b"n\r").expect("answer");
     fixture.shows(&prompt, "cancelled, nothing sent");
 }
@@ -106,13 +111,17 @@ fn a_send_it_question_shows_in_full_in_the_output_pane_and_as_a_hint_in_the_prom
     fixture.plan("plain-step-zq");
     fixture.propose("p1");
     let ((_p, prompt), (_o, output)) = fixture.panes("run-zq");
-    fixture.press(&prompt, "/send-it status\r");
+    prompt
+        .keys()
+        .write_all(b"/send-it status\r")
+        .expect("status");
     fixture.shows(&output, "to approve");
-    fixture.press(&prompt, "/send-it go\r");
+    prompt.keys().write_all(b"/send-it go\r").expect("send");
     fixture.shows(&output, ARM);
-    fixture.shows(&prompt, PENDING);
-    fixture.lacks(&prompt, ARM);
-    sleep(SETTLE);
+    fixture.wait_for("question ready", |f| {
+        let screen = f.visible(&prompt.output);
+        (screen.contains(ARM) && screen.contains(PENDING)).then_some(())
+    });
     prompt.keys().write_all(b"n\r").expect("answer");
     fixture.shows(&output, "answered: n");
 }
@@ -121,12 +130,17 @@ fn a_send_it_question_shows_in_full_in_the_output_pane_and_as_a_hint_in_the_prom
 fn with_no_output_pane_the_prompt_pane_shows_the_question_and_the_result_in_full() {
     let fixture = Fixture::start();
     let (_p, prompt) = fixture.prompt_pane(&["--pair", "alone-zq"]);
-    fixture.press(&prompt, "/workers\r");
+    prompt.keys().write_all(b"/workers\r").expect("workers");
     fixture.shows(&prompt, "No live workers.");
     fixture.open_thread(&prompt, "solo-zq");
-    fixture.press(&prompt, "/thread merge solo-zq\r");
+    prompt
+        .keys()
+        .write_all(b"/thread merge solo-zq\r")
+        .expect("merge");
     fixture.shows(&prompt, MERGE);
-    fixture.shows(&prompt, PENDING);
+    fixture.wait_for("ready", |f| {
+        f.visible(&prompt.output).contains(PENDING).then_some(())
+    });
     prompt.keys().write_all(b"n\r").expect("answer");
     fixture.shows(&prompt, "cancelled, nothing sent");
 }
@@ -136,8 +150,13 @@ fn answering_in_the_prompt_pane_clears_the_hint_and_the_output_pane_shows_the_an
     let fixture = Fixture::start();
     let ((_p, prompt), (_o, output)) = fixture.panes("echo-zq");
     fixture.open_thread(&prompt, "echo-side-zq");
-    fixture.press(&prompt, "/thread merge echo-side-zq\r");
-    fixture.shows(&prompt, PENDING);
+    prompt
+        .keys()
+        .write_all(b"/thread merge echo-side-zq\r")
+        .expect("merge");
+    fixture.wait_for("ready", |f| {
+        f.visible(&prompt.output).contains(PENDING).then_some(())
+    });
     prompt.keys().write_all(b"n\r").expect("answer");
     fixture.shows(&output, "answered: n");
     fixture.wait_for("the hint to be cleared", |f| {
@@ -148,9 +167,14 @@ fn answering_in_the_prompt_pane_clears_the_hint_and_the_output_pane_shows_the_an
 impl Fixture {
     fn merge_asked(&self, prompt: &Pty, output: &Pty, thread: &str) {
         self.open_thread(prompt, thread);
-        self.press(prompt, &format!("/thread merge {thread}\r"));
+        prompt
+            .keys()
+            .write_all(format!("/thread merge {thread}\r").as_bytes())
+            .expect("merge");
         self.shows(output, MERGE);
-        self.shows(prompt, PENDING);
+        self.wait_for("ready", |f| {
+            f.visible(&prompt.output).contains(PENDING).then_some(())
+        });
     }
 }
 
@@ -190,7 +214,7 @@ fn an_output_pane_that_joins_after_the_answer_does_not_show_the_question() {
     fixture.shows(&output, "answered: n");
     fixture.shows(&prompt, "cancelled, nothing sent");
     let (_l, late) = fixture.output_pane("after-zq");
-    fixture.press(&prompt, "/workers\r");
+    prompt.keys().write_all(b"/workers\r").expect("workers");
     fixture.shows(&late, "No live workers.");
     fixture.lacks(&late, MERGE);
 }
@@ -200,10 +224,15 @@ fn a_question_mark_reprints_the_question_in_the_prompt_pane() {
     let fixture = Fixture::start();
     let ((_p, prompt), (_o, output)) = fixture.panes("again-zq");
     fixture.merge_asked(&prompt, &output, "again-side-zq");
-    fixture.shows(&prompt, REPRINT);
-    fixture.lacks(&prompt, MERGE);
-    prompt.keys().write_all(b"?\r").expect("reprint");
-    fixture.shows(&prompt, MERGE);
+    prompt.keys().write_all(b"\x1b").expect("close");
+    fixture.wait_for("question closed", |f| {
+        (!f.visible(&prompt.output).contains(MERGE)).then_some(())
+    });
+    prompt.keys().write_all(b"?").expect("reprint");
+    fixture.wait_for("question reopened", |f| {
+        let screen = f.visible(&prompt.output);
+        (screen.contains(MERGE) && screen.contains(PENDING)).then_some(())
+    });
     prompt.keys().write_all(b"n\r").expect("answer");
     fixture.shows(&prompt, "cancelled, nothing sent");
 }
@@ -212,16 +241,24 @@ fn a_question_mark_reprints_the_question_in_the_prompt_pane() {
 fn a_question_mark_reprints_a_permission_question_in_the_prompt_pane() {
     let fixture = Fixture::start();
     let ((_p, prompt), (_o, output)) = fixture.panes("perm-again-zq");
-    fixture.press(&prompt, "ASKTURN\r");
+    prompt.keys().write_all(b"ASKTURN\r").expect("turn");
     fixture.turn_starts("ASKTURN");
     fixture.shows(&output, ALLOW);
-    fixture.shows(&prompt, REPRINT);
-    fixture.lacks(&prompt, ALLOW);
-    sleep(SETTLE);
+    fixture.wait_for("permission ready", |f| {
+        f.visible(&prompt.output)
+            .contains(PERMISSION_READY)
+            .then_some(())
+    });
+    prompt.keys().write_all(b"\x1b").expect("close");
+    fixture.wait_for("question closed", |f| {
+        (!f.visible(&prompt.output).contains(ALLOW)).then_some(())
+    });
     prompt.keys().write_all(b"?").expect("reprint");
-    fixture.shows(&prompt, ALLOW);
-    sleep(SETTLE);
-    prompt.keys().write_all(b"n").expect("answer");
+    fixture.wait_for("question reopened", |f| {
+        let screen = f.visible(&prompt.output);
+        (screen.contains(ALLOW) && screen.contains(PERMISSION_READY)).then_some(())
+    });
+    prompt.keys().write_all(b"n\r").expect("answer");
     fixture.wait_for("the answer to reach the turn", |f| {
         f.read("received.log").contains("deny").then_some(())
     });

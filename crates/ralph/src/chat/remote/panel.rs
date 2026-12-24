@@ -5,8 +5,8 @@ use super::RemoteSession;
 use crate::chat::pane::{Inbound, Outbound, Panel, QuestionId, QuestionText};
 use crate::frame::strip_ansi;
 use crate::signal;
-use ralph_core::chat_pair::{asks_again, QuestionKind};
-use ralph_core::chat_pane::Event;
+use ralph_core::chat_pair::QuestionKind;
+use ralph_core::chat_pane::{reply_choice, Event};
 use ralph_core::chat_surf::Trail;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::program_resume::Departure;
@@ -174,7 +174,12 @@ impl RemoteSession {
                     if lock(&self.stream).ended() || signal::is_terminated() {
                         break;
                     }
-                    return answer;
+                    if answer
+                        .as_deref()
+                        .is_none_or(|value| reply_choice(kind, value).is_some())
+                    {
+                        return answer;
+                    }
                 }
                 Ok(Outbound::Quit) => {
                     panel.quit.set(true);
@@ -198,13 +203,7 @@ impl RemoteSession {
         if !hinted {
             self.printer.line(&question);
         }
-        loop {
-            let answer = self.pane_ask(kind, question, hinted);
-            if !hinted || !answer.as_deref().is_some_and(asks_again) {
-                return answer;
-            }
-            self.printer.line(&question);
-        }
+        self.pane_ask(kind, question, hinted)
     }
 
     pub(super) fn leave_pane(&mut self) {
@@ -245,6 +244,30 @@ mod tests {
             id: QuestionId(id),
             answer: Some(text.into()),
         }
+    }
+
+    #[test]
+    fn pane_rejects_unoffered_and_nonliteral_replies() {
+        for kind in [QuestionKind::YesNo, QuestionKind::YesNoAlways] {
+            for invalid in ["Y", "y\r", "?", "yes"] {
+                let (remote, outbound, _inbound, _wire) = session();
+                outbound.send(answer(1, invalid)).unwrap();
+                outbound.send(answer(1, "n")).unwrap();
+                assert_eq!(
+                    remote.pane_ask(kind, "question", false).as_deref(),
+                    Some("n")
+                );
+            }
+        }
+        let (remote, outbound, _inbound, _wire) = session();
+        outbound.send(answer(1, "a")).unwrap();
+        outbound.send(answer(1, "n")).unwrap();
+        assert_eq!(
+            remote
+                .pane_ask(QuestionKind::YesNo, "question", false)
+                .as_deref(),
+            Some("n")
+        );
     }
 
     #[test]

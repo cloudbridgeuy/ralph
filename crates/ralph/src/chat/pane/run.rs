@@ -19,8 +19,9 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::chat_draft::{editor_prefill, Draft};
 use ralph_core::chat_pair::{attached_outputs, info_text, output_toast, PairInfo};
 use ralph_core::chat_pane::{
-    mid_turn, pane_action, step, Activity, Effect, Event, MidTurn, Pane, PaneAction, PaneInput,
-    PaneKey, Recall, Resume, Size, ToastLine,
+    mid_turn, pane_action, reply_choice_key, reply_step, step, Activity, Effect, Event, MidTurn,
+    Pane, PaneAction, PaneInput, PaneKey, Recall, ReplyEffect, ReplyEvent, ReplyFocus, ReplyPhase,
+    Resume, Size, ToastLine,
 };
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::{priority_footer, route_input, EmptySubmit, Route, Status};
@@ -139,21 +140,53 @@ impl Shell {
             }
             self.notices();
             self.watch_outputs();
-            if event::poll(TICK).unwrap_or(false) {
-                match event::read() {
-                    Ok(TerminalEvent::Key(key)) if key.kind == KeyEventKind::Press => self.key(key),
-                    Ok(TerminalEvent::Paste(text)) => {
-                        self.pane.kept.close();
-                        paste_text(&mut self.input, &mut self.recall, &text);
-                    }
-                    Ok(TerminalEvent::Resize(columns, rows)) => {
-                        self.apply(vec![Event::Resized(Size { columns, rows })]);
-                    }
-                    _ => {}
-                }
-            }
             self.apply(vec![Event::Tick]);
-            self.paint();
+            if self.paint().is_err() {
+                self.reply(ReplyEvent::Disarm);
+                return;
+            }
+            if matches!(
+                self.pane.reply,
+                ReplyPhase::Draining(_) | ReplyPhase::SettlingDrain
+            ) {
+                for _ in 0..64 {
+                    match self.poll_event(Duration::ZERO) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            self.drained();
+                            break;
+                        }
+                        Err(_) => {
+                            self.reply(ReplyEvent::Disarm);
+                            return;
+                        }
+                    }
+                }
+                continue;
+            }
+            if self.poll_event(TICK).is_err() {
+                self.reply(ReplyEvent::Disarm);
+                return;
+            }
+        }
+    }
+
+    fn poll_event(&mut self, timeout: Duration) -> io::Result<bool> {
+        if !event::poll(timeout)? {
+            return Ok(false);
+        }
+        self.terminal_event(event::read()?);
+        Ok(true)
+    }
+
+    fn terminal_event(&mut self, event: TerminalEvent) {
+        match event {
+            TerminalEvent::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
+            TerminalEvent::Paste(text) => self.pasted(&text),
+            TerminalEvent::Resize(columns, rows) => {
+                self.apply(vec![Event::Resized(Size { columns, rows })])
+            }
+            _ => {}
         }
     }
 
@@ -205,6 +238,7 @@ impl Shell {
                     Event::AskedInReader(kind)
                 };
                 self.apply(vec![event]);
+                self.show_question();
             }
             Inbound::Withdraw(id) => {
                 if self
@@ -261,6 +295,9 @@ impl Shell {
     fn apply(&mut self, events: Vec<Event>) {
         let mut todo: VecDeque<Event> = events.into();
         while let Some(event) = todo.pop_front() {
+            if matches!(event, Event::Resized(_)) {
+                self.reply(ReplyEvent::Disarm);
+            }
             if matches!(event, Event::HoldEnded) && matches!(self.pane.activity, Activity::Holding)
             {
                 self.cancel = None;
@@ -285,7 +322,10 @@ impl Shell {
                 self.recall.end_walk();
                 Vec::new()
             }
-            Effect::Suspend => self.edit(),
+            Effect::Suspend => {
+                self.reply(ReplyEvent::Disarm);
+                self.edit()
+            }
             Effect::Draw | Effect::Command(_) | Effect::Switch(_) => Vec::new(),
         }
     }
@@ -299,10 +339,13 @@ impl Shell {
             .unwrap_or_else(|error| editor::failure(format!("terminal failed: {error}")))
     }
 
-    fn paint(&mut self) {
+    fn paint(&mut self) -> io::Result<()> {
+        if matches!(self.pane.reply, ReplyPhase::Drawing(_)) {
+            self.show_question();
+        }
         let columns = self.pane.size.columns;
         let bar = (self.setup.facts)();
-        let (running, footer) = match &self.merging {
+        let (running, mut footer) = match &self.merging {
             Some((text, started)) => (
                 Some(Running::Merging {
                     seconds: started.elapsed().as_secs(),
@@ -317,6 +360,30 @@ impl Shell {
                 (running, self.pane.footer(&facts, self.input.mode()))
             }
         };
+        if let Activity::Asking { kind, .. } = self.pane.activity {
+            let choices = if kind == ralph_core::chat_pair::QuestionKind::YesNoAlways {
+                "y/n/a"
+            } else {
+                "y/n"
+            };
+            footer = match self.pane.reply {
+                ReplyPhase::Ready(ReplyFocus::Prompt) if self.draft_is_empty() => {
+                    format!("{choices} + Enter · ?")
+                }
+                ReplyPhase::Ready(ReplyFocus::Prompt) => "F2 review · ?".into(),
+                ReplyPhase::Ready(ReplyFocus::Review) => format!("review: {choices} + Enter"),
+                ReplyPhase::Selected(focus, choice) => format!(
+                    "{}{} + Enter",
+                    if focus == ReplyFocus::Review {
+                        "review: "
+                    } else {
+                        ""
+                    },
+                    reply_choice_key(choice)
+                ),
+                _ => "Question".into(),
+            };
+        }
         let status = self.setup.status.line(bar.as_ref(), running, columns);
         let chrome = Chrome {
             status: &status,
@@ -329,9 +396,26 @@ impl Shell {
             .preview()
             .map(|(query, hit)| search_area(query, hit));
         let view = search.as_ref().unwrap_or_else(|| self.input.view());
-        let _ = self
-            .screen
-            .draw(|frame| draw(frame, &self.pane, &chrome, view));
+        let mut visible = false;
+        self.screen.draw(|frame| {
+            let area = frame.area();
+            let height = area
+                .height
+                .saturating_sub(2 + super::draw::held_rows(&self.pane).len() as u16);
+            visible = area.width > 0
+                && height > 0
+                && self.pane.kept.is_open()
+                && self.question.is_some()
+                && self
+                    .pane
+                    .kept
+                    .rows(area.width, height)
+                    .last()
+                    .is_some_and(|row| !row.trim().is_empty());
+            draw(frame, &self.pane, &chrome, view)
+        })?;
+        self.painted(visible);
+        Ok(())
     }
 
     fn turn_runs(&self) -> bool {
@@ -366,18 +450,133 @@ impl Shell {
             .map_or(SendTarget::Main, SendTarget::Thread)
     }
 
+    fn reply(&mut self, event: ReplyEvent) -> ReplyEffect {
+        let kind = match self.pane.activity {
+            Activity::Asking { kind, .. } => kind,
+            _ => ralph_core::chat_pair::QuestionKind::YesNo,
+        };
+        let (phase, effect) = reply_step(self.pane.reply, kind, self.draft_is_empty(), event);
+        self.pane.reply = phase;
+        match effect {
+            ReplyEffect::Flush(ch) | ReplyEffect::FlushThenEdit(ch) => {
+                self.input.insert(&ch.to_string())
+            }
+            ReplyEffect::Redraw => self.show_question(),
+            ReplyEffect::Answer(choice) => self.answer(Some(reply_choice_key(choice).to_string())),
+            _ => {}
+        }
+        effect
+    }
+
+    fn show_question(&mut self) {
+        if let Some((_, text)) = &self.question {
+            let extra = self
+                .pane
+                .kept
+                .iter()
+                .next_back()
+                .is_none_or(|last| last.trim_end() != text.as_str().trim_end())
+                .then(|| text.as_str().to_string());
+            self.pane.kept.open(extra);
+        }
+    }
+
+    fn painted(&mut self, visible: bool) {
+        if visible || matches!(self.pane.reply, ReplyPhase::SettlingDraw) {
+            self.reply(ReplyEvent::Drawn);
+        }
+    }
+
+    fn drained(&mut self) {
+        self.reply(ReplyEvent::Drained);
+    }
+
+    fn pasted(&mut self, text: &str) {
+        if !matches!(self.pane.activity, Activity::Asking { .. })
+            || matches!(
+                self.reply(ReplyEvent::Paste),
+                ReplyEffect::Edit | ReplyEffect::FlushThenEdit(_)
+            )
+        {
+            self.pane.kept.close();
+            paste_text(&mut self.input, &mut self.recall, text);
+        }
+    }
+
     fn key(&mut self, key: KeyEvent) {
-        if read_key(&mut self.pane, &mut self.recall, key) {
+        if key.kind == KeyEventKind::Release {
             return;
         }
-        if let KeyCode::Char(ch) = key.code {
-            if !key.modifiers.contains(KeyModifiers::CONTROL)
-                && pane_action(PaneInput::Text, self.pane.activity, self.draft_is_empty())
-                    == PaneAction::Answer
-            {
-                self.answer(Some(ch.to_string()));
+        if key.kind == KeyEventKind::Repeat
+            && !matches!(self.pane.activity, Activity::Asking { .. })
+        {
+            return;
+        }
+        if matches!(self.pane.activity, Activity::Asking { .. }) {
+            if key.kind != KeyEventKind::Press {
+                self.reply(ReplyEvent::Other);
                 return;
             }
+            if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                self.reply(ReplyEvent::Cancel);
+                self.action(PaneInput::Interrupt);
+                return;
+            }
+            if key.code == KeyCode::Char('?')
+                && (key.modifiers == KeyModifiers::NONE || key.modifiers == KeyModifiers::SHIFT)
+            {
+                self.reply(ReplyEvent::Cancel);
+                self.show_question();
+                return;
+            }
+            if key.code == KeyCode::Esc
+                || (key.code == KeyCode::Char('t') && key.modifiers.contains(KeyModifiers::CONTROL))
+            {
+                self.reply(ReplyEvent::Cancel);
+                read_key(&mut self.pane, &mut self.recall, key);
+                return;
+            }
+            let event = match (key.code, key.modifiers) {
+                (KeyCode::F(2), KeyModifiers::NONE) => ReplyEvent::Review,
+                (KeyCode::Enter, KeyModifiers::NONE) => ReplyEvent::Enter,
+                (KeyCode::Char(ch), KeyModifiers::NONE) => ReplyEvent::Text(ch),
+                (KeyCode::Char(_), KeyModifiers::SHIFT)
+                    if matches!(
+                        self.pane.reply,
+                        ReplyPhase::Ready(ReplyFocus::Review)
+                            | ReplyPhase::Selected(ReplyFocus::Review, _)
+                    ) =>
+                {
+                    ReplyEvent::Other
+                }
+                (KeyCode::Char(_), KeyModifiers::SHIFT) => ReplyEvent::Paste,
+                _ => ReplyEvent::Other,
+            };
+            let prompt = matches!(
+                self.pane.reply,
+                ReplyPhase::Drawing(ReplyFocus::Prompt)
+                    | ReplyPhase::Draining(ReplyFocus::Prompt)
+                    | ReplyPhase::Ready(ReplyFocus::Prompt)
+                    | ReplyPhase::Selected(ReplyFocus::Prompt, _)
+            );
+            let effect = self.reply(event);
+            if !matches!(effect, ReplyEffect::Edit | ReplyEffect::FlushThenEdit(_)) {
+                if matches!(
+                    key.code,
+                    KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
+                ) && self.pane.kept.is_open()
+                {
+                    read_key(&mut self.pane, &mut self.recall, key);
+                    return;
+                }
+                if !prompt || event != ReplyEvent::Other {
+                    return;
+                }
+            }
+            self.pane.kept.close();
+        }
+        if read_key(&mut self.pane, &mut self.recall, key) {
+            return;
         }
         let route = if matches!(self.pane.activity, Activity::Asking { .. }) {
             self.input.key(key, &mut self.recall)
@@ -402,10 +601,19 @@ impl Shell {
     }
 
     fn action(&mut self, key: PaneInput) {
+        if key == PaneInput::Submit
+            && matches!(
+                self.pane.reply,
+                ReplyPhase::SettlingDraw | ReplyPhase::SettlingDrain
+            )
+        {
+            return;
+        }
         match pane_action(key, self.pane.activity, self.draft_is_empty()) {
             PaneAction::Clear => {
                 self.input.reset("");
                 self.recall.end_walk();
+                self.pane.kept.close();
             }
             PaneAction::Decline => self.answer(None),
             PaneAction::Cancel => {
@@ -419,10 +627,10 @@ impl Shell {
             PaneAction::Detach => {
                 let _ = self.out.send(Outbound::Quit);
             }
-            action @ (PaneAction::AnswerDraft | PaneAction::MidTurn | PaneAction::Send) => {
+            action @ (PaneAction::MidTurn | PaneAction::Send) => {
                 self.submit(action);
             }
-            PaneAction::Ignore | PaneAction::Edit | PaneAction::Answer => {}
+            PaneAction::Ignore => {}
         }
     }
 
@@ -431,18 +639,9 @@ impl Shell {
             return;
         };
         let id = *id;
-        if answer
-            .as_deref()
-            .is_some_and(ralph_core::chat_pair::asks_again)
-        {
-            self.pane.kept.open(None);
-            if self.pane.question_was_relayed() {
-                let _ = self.out.send(Outbound::Answer { id, answer });
-            }
-            return;
-        }
         let _ = self.out.send(Outbound::Answer { id, answer });
         self.question = None;
+        self.pane.kept.close();
         self.apply(vec![Event::Answered]);
     }
 
@@ -453,11 +652,8 @@ impl Shell {
         }
         self.input.reset("");
         self.recall.end_walk();
-        if action != PaneAction::AnswerDraft {
-            self.recall.record(&line);
-        }
+        self.recall.record(&line);
         match action {
-            PaneAction::AnswerDraft => self.answer(Some(line)),
             _ if asks_info(&line) => {
                 let info = self.info();
                 self.pane.kept.open(Some(info));
@@ -556,174 +752,4 @@ impl Shell {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{fixed_input, route_input, EmptySubmit};
-    use std::collections::BTreeSet;
-
-    pub(super) struct TestResource<T>(pub(super) Option<T>);
-
-    impl<T> std::ops::Deref for TestResource<T> {
-        type Target = T;
-
-        fn deref(&self) -> &T {
-            self.0.as_ref().expect("test resource unexpectedly used")
-        }
-    }
-
-    impl<T> std::ops::DerefMut for TestResource<T> {
-        fn deref_mut(&mut self) -> &mut T {
-            self.0.as_mut().expect("test resource unexpectedly used")
-        }
-    }
-
-    fn unhinted_question() -> (super::Shell, std::sync::mpsc::Receiver<super::Outbound>) {
-        use super::*;
-        use ralph_core::chat_edit_mode::EditMode;
-        use ralph_core::chat_pair::QuestionKind;
-
-        let (out, receiver) = channel();
-        let mut shell = Shell {
-            pane: Pane::new(Size {
-                columns: 80,
-                rows: 24,
-            }),
-            input: Input::new(EditMode::Emacs),
-            recall: Recall::new(vec![]),
-            awaiting_thread: false,
-            screen: TestResource(None),
-            setup: TestResource(None),
-            boxed: Boxed::default(),
-            cancel: None,
-            turn_on: None,
-            steered: false,
-            watching: false,
-            merging: None,
-            queue: Queue::default(),
-            outputs: None,
-            question: None,
-            out,
-            stop: Arc::new(AtomicBool::new(false)),
-        };
-        shell.inbound(Inbound::Event(Event::Kept("permission question".into())));
-        shell.inbound(Inbound::Ask {
-            id: super::super::link::QuestionId(1),
-            text: super::super::link::QuestionText::new("permission question"),
-            kind: QuestionKind::YesNoAlways,
-            hinted: false,
-        });
-        assert!(shell.pane.kept.is_open());
-        shell.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        assert!(!shell.pane.kept.is_open());
-        (shell, receiver)
-    }
-
-    #[test]
-    fn hold_token_respects_activity_and_late_end_preserves_turn() {
-        use super::*;
-        let (mut shell, _) = unhinted_question();
-        let ignored = CancelToken::default();
-        shell.inbound(Inbound::HoldStarted(ignored.clone()));
-        assert!(shell.cancel.is_none());
-        shell.inbound(Inbound::Event(Event::Answered));
-        assert!(matches!(shell.pane.activity, Activity::Idle));
-        let hold = CancelToken::default();
-        shell.inbound(Inbound::HoldStarted(hold.clone()));
-        assert!(matches!(shell.pane.activity, Activity::Holding));
-        shell.cancel.as_ref().expect("hold token").cancel();
-        assert!(hold.is_cancelled());
-        assert!(!ignored.is_cancelled());
-        shell.inbound(Inbound::Event(Event::HoldEnded));
-        assert!(shell.cancel.is_none());
-        let turn = CancelToken::default();
-        shell.inbound(Inbound::Turn {
-            cancel: turn.clone(),
-            queue: Queue::default(),
-            on: None,
-        });
-        shell.inbound(Inbound::Event(Event::HoldEnded));
-        shell.cancel.as_ref().expect("turn token").cancel();
-        assert!(turn.is_cancelled());
-        assert!(!ignored.is_cancelled());
-    }
-
-    #[test]
-    fn escape_keeps_the_unhinted_permission_hint() {
-        use ralph_core::chat_pair::{pending_hint, QuestionKind};
-        let (shell, _) = unhinted_question();
-        assert_eq!(
-            shell
-                .pane
-                .footer(&super::Status::default(), shell.input.mode()),
-            pending_hint(QuestionKind::YesNoAlways)
-        );
-    }
-
-    #[test]
-    fn unhinted_permission_hint_outlasts_the_passing_message() {
-        use ralph_core::chat_pair::{pending_hint, QuestionKind};
-        use ralph_core::chat_pane::{step, Event, PASSING_LIFETIME};
-        use std::time::Instant;
-        let (mut shell, _) = unhinted_question();
-        let (pane, _) = step(
-            shell.pane.clone(),
-            Event::Tick,
-            Instant::now() + PASSING_LIFETIME,
-        );
-        shell.pane = pane;
-        assert_eq!(
-            shell
-                .pane
-                .footer(&super::Status::default(), shell.input.mode()),
-            pending_hint(QuestionKind::YesNoAlways)
-        );
-        shell.key(super::KeyEvent::new(
-            super::KeyCode::Char('n'),
-            super::KeyModifiers::NONE,
-        ));
-        assert_ne!(
-            shell
-                .pane
-                .footer(&super::Status::default(), shell.input.mode()),
-            pending_hint(QuestionKind::YesNoAlways)
-        );
-    }
-
-    #[test]
-    fn unhinted_question_mark_reopens_without_sending_an_answer() {
-        use ralph_core::chat_pair::QuestionKind;
-        use ralph_core::chat_pane::Activity;
-        use std::sync::mpsc::TryRecvError;
-        let (mut shell, receiver) = unhinted_question();
-        shell.key(super::KeyEvent::new(
-            super::KeyCode::Char('?'),
-            super::KeyModifiers::NONE,
-        ));
-        assert!(shell.pane.kept.is_open());
-        assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
-        assert!(matches!(
-            shell.pane.activity,
-            Activity::Asking {
-                kind: QuestionKind::YesNoAlways,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn the_pane_puts_the_fix_in_its_input() {
-        let input = |line| {
-            let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new());
-            fixed_input(&route).map(|draft| draft.as_str().to_string())
-        };
-        assert_eq!(input("/threads ls"), Some("/thread ls".to_string()));
-        assert_eq!(input("/thread ls"), None);
-    }
-
-    #[test]
-    fn resetting_input_replaces_the_draft() {
-        let mut input =
-            super::super::input::Input::new(ralph_core::chat_edit_mode::EditMode::Emacs);
-        input.reset("/thread ls");
-        assert_eq!(input.text(), "/thread ls");
-    }
-}
+mod tests;
