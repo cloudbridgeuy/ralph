@@ -62,6 +62,7 @@ pub struct CompletionFacts<'a> {
     pub current: Option<&'a ThreadId>,
     pub threads: &'a [String],
     pub workers: &'a [WorkerState],
+    pub inbox_positions: &'a [crate::inbox::Position],
 }
 
 #[derive(Default)]
@@ -84,6 +85,16 @@ impl Offers {
             ..Offers::default()
         }
     }
+}
+
+pub fn completing_inbox_drop(before: &str) -> bool {
+    before
+        .rsplit_once(char::is_whitespace)
+        .is_some_and(|(prefix, _)| {
+            prefix
+                .split_whitespace()
+                .eq([Command::Inbox.name(), InboxSub::Drop.word()])
+        })
 }
 
 pub fn spec_completions(
@@ -141,7 +152,16 @@ fn command_offers(
             _ => vec![],
         }),
         Command::Thread => thread_offers(args, partial, facts),
-        Command::Inbox => first_word::<InboxSub>(args),
+        Command::Inbox => match args {
+            ["drop"] => {
+                let mut offers = Offers::keywords(["--all"]);
+                offers
+                    .names
+                    .extend(facts.inbox_positions.iter().map(ToString::to_string));
+                offers
+            }
+            _ => first_word::<InboxSub>(args),
+        },
         Command::Watch => watch_offers(args),
         Command::Schedule => first_word::<ScheduleSub>(args),
         Command::SendIt => first_word::<SendItSub>(args),

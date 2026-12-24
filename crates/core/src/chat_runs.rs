@@ -62,7 +62,8 @@ pub fn runs(route: &Route) -> Runs {
             ) => Runs::OwnFrame,
             Err(_) => Runs::Client,
         },
-        Route::Switch { parsed: Ok(_), .. }
+        Route::DropAllInbox
+        | Route::Switch { parsed: Ok(_), .. }
         | Route::Surf { .. }
         | Route::CloseThread { parsed: Ok(_), .. }
         | Route::Answer(Ok(_)) => Runs::OwnFrame,

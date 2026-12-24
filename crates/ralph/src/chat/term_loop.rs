@@ -248,6 +248,14 @@ impl TerminalLoop<'_> {
                     Flow::Stop => break,
                 },
                 Route::Send(message) => self.send(message)?,
+                Route::DropAllInbox => {
+                    let mut keyboard = Keyboard {
+                        editor: &self.prompt.editor,
+                    };
+                    println!("{}", crate::chat::drop_all(monitor, &mut keyboard)?);
+                    session.refresh();
+                    continue;
+                }
                 Route::ReadInbox(selection) => {
                     let display = (self.inbox_display)(self.color);
                     let Some(read) = self.inbox_turn.read(

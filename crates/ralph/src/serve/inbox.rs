@@ -57,6 +57,15 @@ pub(super) fn read_inbox(
     open.session.refresh();
     let unread = open.session.status().unread;
     match route_input(line, unread, &open.empty, &BTreeSet::new()) {
+        Route::DropAllInbox => {
+            let result = super::ask::asking(&open, wire, |ask| {
+                crate::chat::drop_all(&open.session.core, ask)
+            })
+            .ok_or_else(|| "could not ask for confirmation".to_string())?
+            .map_err(|error| error.to_string())?;
+            open.session.refresh();
+            Ok(ServerMsg::Screen(Screen::text(result).into()))
+        }
         Route::ReadInbox(selection) => {
             open.sink.bind(wire.id, Arc::clone(wire.writer));
             let reply = read_selection(&open, selection, &open.begin_ask(), wire, || ());

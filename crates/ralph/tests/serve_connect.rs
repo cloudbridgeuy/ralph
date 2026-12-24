@@ -962,6 +962,8 @@ mod closed_at_start;
 mod cross_host;
 #[path = "serve_connect/display.rs"]
 mod display;
+#[path = "serve_connect/drop_all.rs"]
+mod drop_all;
 #[path = "serve_connect/early.rs"]
 mod early;
 #[path = "serve_connect/editing.rs"]
@@ -970,6 +972,8 @@ mod editing;
 mod hold;
 #[path = "serve_connect/kept_questions.rs"]
 mod kept_questions;
+#[path = "serve_connect/log.rs"]
+mod log;
 #[path = "serve_connect/one_key.rs"]
 mod one_key;
 #[path = "serve_connect/output_pane.rs"]
@@ -994,6 +998,3 @@ mod thread_ls;
 mod typing;
 #[path = "serve_connect/vt.rs"]
 mod vt;
-
-#[path = "serve_connect/log.rs"]
-mod log;

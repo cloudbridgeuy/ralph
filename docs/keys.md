@@ -70,6 +70,7 @@ Tab on a line that starts with `/` completes command words.
 | `/thread open ... --model` | `sonnet`, `opus`, `haiku` |
 | `/thread merge <name>` | `--view` |
 | `/inbox`, `/watch`, `/schedule`, `/stage`, `/send-it` | their subcommands |
+| `/inbox drop` | unread report position numbers from `/inbox list` and `--all` |
 | `/watch start` | `--persistent` |
 | `/stage add` | `decision`, `owed`, `followup` |
 | `/diff` | `now`, `worker`, `last`, `ago` |
@@ -86,7 +87,7 @@ Tab on a line that starts with `/` completes command words.
 - Command names, subcommands, flags and fixed values get a trailing space, unless whitespace already follows the cursor. Worker ids and thread names get none.
 - With no match, path completion applies. With nothing to complete, the menu reads `NO RECORDS FOUND`.
 - Not completed: watch, schedule and stage item ids, send-it template names, names after `revive`, cursor values, `claude-*` model ids and the `--rebase` alias of `--view`.
-- Only the main editor completes; the queue editor and `ralph chat --connect` do not.
+- Tab completion works in local chat, in `ralph chat --connect` and in the `--prompt` pane. The queue editor has no completion.
 
 ## Path completion
 

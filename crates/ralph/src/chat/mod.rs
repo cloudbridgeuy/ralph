@@ -46,7 +46,7 @@ use crate::chat::assemble::{assemble, load_settings, AssembleOptions, Assembled,
 use crate::chat::client_monitor::{client_events, client_sink, watch_headless, watch_input};
 use crate::chat::config::editor_command;
 use crate::chat::editor::{build_editor, edit_mode as local_edit_mode, history, ChatCompleter};
-pub(crate) use crate::chat::inbox::Display;
+pub(crate) use crate::chat::inbox::{drop_all, Display};
 use crate::chat::keys::Keys;
 use crate::chat::mute::Alerts;
 use crate::chat::prompt::ChatPrompt;
@@ -495,6 +495,7 @@ pub fn run(
             move || monitor.status()
         }),
         Some(store_dir.clone()),
+        Arc::clone(&monitor.inbox),
     );
     let mut editor = build_editor(
         history(&store_dir)?,
