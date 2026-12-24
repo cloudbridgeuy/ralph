@@ -1,5 +1,35 @@
 use super::*;
 
+fn memory_command(
+    harness: &str,
+    model: &str,
+    instructions: &str,
+    claude: impl FnOnce() -> subprocess::Invocation,
+) -> Result<TextCommand, Box<dyn std::error::Error>> {
+    prepare_text_pass(
+        harness,
+        model,
+        instructions,
+        &ralph_core::chat_memory::FxSelection::default(),
+        claude,
+    )
+}
+
+fn retry_curator(
+    context: impl Fn() -> CuratorRows,
+    mut invoke: impl FnMut() -> backoff::SubprocessOutcome,
+    record: impl FnMut(Vec<ralph_core::chat_memory::LedgerRow>),
+    wait: impl FnMut(std::time::Duration) -> bool,
+) -> backoff::SubprocessOutcome {
+    let command = memory_command("claude", "", "", claude_invocation).unwrap();
+    retry_text_curator(
+        || run_text_once_with(&command, &context, &mut invoke),
+        record,
+        wait,
+    )
+    .outcome
+}
+
 const CURATOR_RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.002,"duration_ms":900,"session_id":"s1","usage":{"input_tokens":3,"output_tokens":41},"modelUsage":{"claude-sonnet-5-5":{"inputTokens":2,"outputTokens":9,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.001,"thinkingTokens":0}}}"#;
 
 fn curator_outcome(
@@ -170,6 +200,36 @@ fn malformed_codex_tag_payload_aborts_before_entry_failures() {
 }
 
 #[test]
+fn tag_still_validates_arrays() {
+    for (text, accepted) in [
+        (
+            r#"[{"n":1,"rule":true,"decision":false,"approval":false}]"#,
+            true,
+        ),
+        ("[]", true),
+        ("{}", false),
+        ("null", false),
+        ("[broken", false),
+    ] {
+        let run = MemoryRun {
+            code: 0,
+            text: Some(codex_final_text(text)),
+            failure: None,
+        };
+        let reply = memory_tag_reply(&run, true, false);
+        assert_eq!(reply.is_ok(), accepted, "{text}");
+        if text.starts_with("[{") {
+            assert_eq!(
+                ralph_core::chat_memory::parse_reply(&reply.unwrap().text, &[1])
+                    .tagged
+                    .len(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
 fn curator_rows_agy_has_harness_agy_and_no_cost() {
     let rows = CuratorRows {
         kind: ralph_core::chat_memory::CallSite::Nap,
@@ -238,6 +298,110 @@ fn claude_invocation() -> subprocess::Invocation {
 }
 
 #[test]
+fn five_slots_place_rules_once() {
+    let rules = "unique instruction marker";
+    for harness in ["claude", "codex", "agy", "cursor", "fx"] {
+        let command = prepare_text_pass(
+            harness,
+            "model",
+            rules,
+            &ralph_core::chat_memory::FxSelection::default(),
+            || invoke::build_tag_command("model", rules, None, None),
+        )
+        .unwrap();
+        let prompt = command.prompt("input text");
+        let args = match &command.launch {
+            TextLaunch::OneShot(invocation) => invocation
+                .args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            TextLaunch::Session(_) => Vec::new(),
+        };
+        assert_eq!(
+            prompt.matches(rules).count()
+                + args
+                    .iter()
+                    .map(|arg| arg.matches(rules).count())
+                    .sum::<usize>(),
+            1,
+            "{harness}"
+        );
+        match harness {
+            "claude" | "fx" => {
+                let flag = if harness == "claude" {
+                    "--system-prompt"
+                } else {
+                    "--system"
+                };
+                assert!(
+                    args.windows(2).any(|pair| pair == [flag, rules]),
+                    "{harness}: {args:?}"
+                );
+                assert_eq!(prompt, "input text");
+            }
+            _ => assert_eq!(prompt, format!("{rules}\n\ninput text"), "{harness}"),
+        }
+    }
+}
+
+#[test]
+fn text_pass_returns_raw_text_and_partial_usage() {
+    let command = prepare_text_pass(
+        "claude",
+        "model",
+        "rules",
+        &ralph_core::chat_memory::FxSelection::default(),
+        claude_invocation,
+    )
+    .unwrap();
+    let context = || test_rows(MemoryHarness::Claude);
+    let mut attempts = 0;
+    let reply = run_text_once_with(&command, context, || {
+        attempts += 1;
+        let mut processor = stream_processor::StreamProcessor::new();
+        processor.process_line(
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":" raw reply "}]}}"#,
+        );
+        processor.process_line(CURATOR_RESULT);
+        Ok(subprocess::StreamingSubprocessResult {
+            exit_code: 0,
+            stderr: String::new(),
+            stream_result: processor.finish(),
+            request_at: None,
+            cost_before: None,
+            logged_before: None,
+        })
+    })
+    .unwrap();
+    assert_eq!(attempts, 1);
+    assert_eq!(reply.text.as_deref(), Some(" raw reply "));
+    assert_eq!(reply.model, "model");
+    assert_eq!(reply.rows.len(), 2);
+
+    let mut processor = stream_processor::StreamProcessor::new();
+    processor.process_line(
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":" raw reply "}]}}"#,
+    );
+    processor.process_line(CURATOR_RESULT);
+    let done = subprocess::StreamingSubprocessResult {
+        exit_code: -1,
+        stderr: String::new(),
+        stream_result: processor.finish(),
+        request_at: None,
+        cost_before: None,
+        logged_before: None,
+    };
+    let mut done = Some(done);
+    let failure = run_text_once_with(&command, context, || {
+        Err(timed_out(Box::new(done.take().unwrap())))
+    })
+    .unwrap_err();
+    assert_eq!(failure.partial.text.as_deref(), Some(" raw reply "));
+    assert_eq!(failure.partial.rows.len(), 2);
+}
+
+#[test]
 fn each_memory_harness_gets_its_launch_kind() {
     for (harness, program) in [
         ("claude", Some("claude")),
@@ -246,8 +410,8 @@ fn each_memory_harness_gets_its_launch_kind() {
     ] {
         let command = memory_command(harness, "m", "rules", claude_invocation).unwrap();
         let launched = match &command.launch {
-            MemoryLaunch::OneShot(invocation) => Some(invocation.program),
-            MemoryLaunch::Session(_) => None,
+            TextLaunch::OneShot(invocation) => Some(invocation.program),
+            TextLaunch::Session(_) => None,
         };
         assert_eq!(launched, program, "{harness}");
         assert_eq!(command.prompt("p") == "p", harness == "claude", "{harness}");
@@ -271,7 +435,7 @@ fn an_unknown_memory_harness_is_refused() {
 #[test]
 fn an_inherited_claude_model_launches_codex_without_a_model_flag() {
     let command = memory_command("codex", "haiku", "rules", claude_invocation).unwrap();
-    let MemoryLaunch::OneShot(invocation) = &command.launch else {
+    let TextLaunch::OneShot(invocation) = &command.launch else {
         panic!("codex is a one-shot launch")
     };
     assert!(
@@ -284,7 +448,7 @@ fn an_inherited_claude_model_launches_codex_without_a_model_flag() {
 #[test]
 fn a_cursor_pass_builds_a_print_one_shot_on_the_default_model() {
     let command = memory_command("cursor", "haiku", "rules", claude_invocation).unwrap();
-    let MemoryLaunch::OneShot(invocation) = &command.launch else {
+    let TextLaunch::OneShot(invocation) = &command.launch else {
         panic!("cursor is a one-shot launch")
     };
     assert_eq!(invocation.program, "agent");
@@ -335,7 +499,7 @@ fn a_cursor_pass_that_hangs_reports_a_timeout() {
         timeout: 1,
     };
     let mut command = memory_command("cursor", "haiku", "", claude_invocation).unwrap();
-    command.launch = MemoryLaunch::OneShot(subprocess::Invocation {
+    command.launch = TextLaunch::OneShot(subprocess::Invocation {
         program: "sleep",
         args: vec!["30".into()],
         env: Vec::new(),
@@ -358,7 +522,7 @@ fn tagged_model(harness: &str, model: &str, lines: &[&str]) -> String {
         timeout: 30,
     };
     let mut command = memory_command(harness, model, "", claude_invocation).unwrap();
-    command.launch = MemoryLaunch::OneShot(subprocess::Invocation {
+    command.launch = TextLaunch::OneShot(subprocess::Invocation {
         program: "printf",
         args: std::iter::once("%s\\n")
             .chain(lines.iter().copied())
@@ -455,6 +619,32 @@ fn retried_curator_rows(failed_line: Option<&str>) -> usize {
 }
 
 #[test]
+fn curator_still_retries() {
+    let mut attempts = 0;
+    let mut waits = 0;
+    let result = retry_curator(
+        || test_rows(MemoryHarness::Claude),
+        || {
+            attempts += 1;
+            if attempts == 1 {
+                curator_try(1, None)
+            } else {
+                curator_try(0, Some(CURATOR_RESULT))
+            }
+        },
+        |_| {},
+        |_| {
+            waits += 1;
+            true
+        },
+    )
+    .unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(attempts, 2);
+    assert_eq!(waits, 1);
+}
+
+#[test]
 fn a_curator_try_that_failed_in_an_outage_keeps_its_row() {
     let failed = r#"{"type":"result","usage":{"input_tokens":5,"output_tokens":1}}"#;
     assert_eq!(retried_curator_rows(Some(failed)), 2);
@@ -506,7 +696,7 @@ const FX_TAGS_NO_MODEL: &str = r#"{"final_output":"[{\"n\":0,\"rule\":true,\"dec
 #[test]
 fn fx_nap_merge_and_tag_passes_record_usage_and_handle_timeout() {
     let command = memory_command("fx", "gemini-4-hydrogen", "rules", claude_invocation).unwrap();
-    let MemoryLaunch::OneShot(invocation) = &command.launch else {
+    let TextLaunch::OneShot(invocation) = &command.launch else {
         panic!("fx is a one-shot launch")
     };
     assert_eq!(invocation.program, "fx");
@@ -515,7 +705,7 @@ fn fx_nap_merge_and_tag_passes_record_usage_and_handle_timeout() {
     assert_eq!(command.prompt("batch"), "batch");
 
     let merge = memory_command("fx", "haiku", "", claude_invocation).unwrap();
-    let MemoryLaunch::OneShot(merge_inv) = &merge.launch else {
+    let TextLaunch::OneShot(merge_inv) = &merge.launch else {
         panic!("fx merge is a one-shot launch")
     };
     let merge_args: Vec<_> = merge_inv
@@ -535,7 +725,7 @@ fn fx_nap_merge_and_tag_passes_record_usage_and_handle_timeout() {
         timeout: 1,
     };
     let mut ok_cmd = memory_command("fx", "gemini-4-hydrogen", "rules", claude_invocation).unwrap();
-    ok_cmd.launch = MemoryLaunch::OneShot(subprocess::Invocation {
+    ok_cmd.launch = TextLaunch::OneShot(subprocess::Invocation {
         program: "printf",
         args: vec![
             "%s\\n".into(),
@@ -550,7 +740,7 @@ fn fx_nap_merge_and_tag_passes_record_usage_and_handle_timeout() {
     );
 
     let mut hang_cmd = memory_command("fx", "haiku", "", claude_invocation).unwrap();
-    hang_cmd.launch = MemoryLaunch::OneShot(subprocess::Invocation {
+    hang_cmd.launch = TextLaunch::OneShot(subprocess::Invocation {
         program: "sleep",
         args: vec!["30".into()],
         env: Vec::new(),
