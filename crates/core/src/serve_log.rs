@@ -1,4 +1,4 @@
-use crate::chat_pair::PairRole;
+use crate::chat_pair::{PairRole, PairSeat};
 use crate::chat_process::SessionKey;
 use crate::chat_status::Status;
 use crate::code_frame::Columns;
@@ -6,13 +6,15 @@ use crate::pane_style::{clip, rule_header, Line, Part, RuleHeader, Tone};
 use crate::serve_access::AuthRefusal;
 use crate::worker::{Choice, ReportKind, WorkerId, WorkerIdError};
 use chrono::NaiveTime;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
+#[derive(Clone, Copy)]
 pub struct ClientNo(pub u64);
+#[derive(Clone)]
 pub enum Scope {
     Serve,
     Session(SessionKey),
@@ -35,17 +37,62 @@ pub enum Failure {
     },
     Close,
 }
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub enum CutReason {
+    Gone,
+    Stalled,
+    Other(ErrorKind),
+}
+
+impl CutReason {
+    pub fn peer(kind: ErrorKind) -> Option<Self> {
+        match kind {
+            ErrorKind::BrokenPipe
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::NotConnected
+            | ErrorKind::UnexpectedEof => Some(Self::Gone),
+            _ => None,
+        }
+    }
+
+    fn write(kind: ErrorKind) -> Self {
+        match kind {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => Self::Stalled,
+            _ => Self::peer(kind).unwrap_or(Self::Other(kind)),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct FirstCut(Option<ErrorKind>);
+
+impl FirstCut {
+    pub fn record(&mut self, kind: ErrorKind, seat: Option<PairSeat>) -> Option<ClientEvent> {
+        if self.0.is_some() {
+            return None;
+        }
+        let first = *self.0.insert(kind);
+        Some(ClientEvent::Cut(seat, CutReason::write(first)))
+    }
+
+    pub fn reason(&self) -> Option<ErrorKind> {
+        self.0
+    }
+}
+
 pub enum ClientEvent {
     Left,
-    Cut,
+    Cut(Option<PairSeat>, CutReason),
     Refused,
+    PairInUse,
     HoldStarted,
     HoldParked,
     HoldResumed,
     HoldEnded,
-    Connected(Transport),
+    Connected(Arrival, Endpoint),
     AttachedTo(SessionKey),
-    PairedAs(PairRole),
     Question(QuestionKind),
     Answer(QuestionKind),
     PermissionAnswered(Option<Choice>),
@@ -56,6 +103,107 @@ pub enum FrameFailure {
     VersionMismatch,
     BadBody,
 }
+#[derive(Clone, Copy)]
+pub enum Arrival {
+    Joined,
+    Reconnected,
+}
+
+pub enum Endpoint {
+    Local,
+    Remote,
+    Pane(PairRole),
+}
+
+pub enum Detail {
+    Events,
+    Frames,
+}
+
+#[derive(Default)]
+pub struct PaneHistory(VecDeque<u64>);
+
+impl PaneHistory {
+    pub fn claim(&mut self, pane: u64) -> Arrival {
+        let arrival = if let Some(index) = self.0.iter().position(|old| *old == pane) {
+            self.0.remove(index);
+            Arrival::Reconnected
+        } else {
+            Arrival::Joined
+        };
+        self.0.push_front(pane);
+        self.0.truncate(256);
+        arrival
+    }
+}
+
+pub enum Activity {
+    Discover,
+    Replay,
+    Paired(PairRole, Arrival),
+    Act,
+}
+
+pub struct Presence {
+    arrival: Arrival,
+    pending: Option<Transport>,
+    discovered: bool,
+}
+
+impl Presence {
+    pub fn new(transport: Transport) -> Self {
+        Self {
+            arrival: Arrival::Joined,
+            pending: Some(transport),
+            discovered: false,
+        }
+    }
+
+    pub fn observe(&mut self, activity: Activity) -> Option<ClientEvent> {
+        match activity {
+            Activity::Discover => {
+                self.discovered = true;
+                None
+            }
+            Activity::Replay => {
+                self.arrival = Arrival::Reconnected;
+                None
+            }
+            Activity::Paired(role, arrival) => {
+                if matches!(arrival, Arrival::Reconnected) {
+                    self.arrival = arrival;
+                }
+                self.join(Some(role))
+            }
+            Activity::Act => self.join(None),
+        }
+    }
+
+    fn join(&mut self, role: Option<PairRole>) -> Option<ClientEvent> {
+        let endpoint = match (self.pending.take()?, role) {
+            (_, Some(role)) => Endpoint::Pane(role),
+            (Transport::Unix, None) => Endpoint::Local,
+            (Transport::Tcp, None) => Endpoint::Remote,
+        };
+        Some(ClientEvent::Connected(self.arrival, endpoint))
+    }
+
+    pub fn finish(mut self, detail: Detail) -> Vec<ClientEvent> {
+        if !self.discovered
+            && matches!(
+                (&self.pending, self.arrival, detail),
+                (Some(Transport::Unix), Arrival::Joined, Detail::Events)
+            )
+        {
+            return Vec::new();
+        }
+        self.join(None)
+            .into_iter()
+            .chain([ClientEvent::Left])
+            .collect()
+    }
+}
+
 pub enum Transport {
     Unix,
     Tcp,
@@ -161,7 +309,9 @@ pub fn severity(event: &ServeEvent<'_>) -> Severity {
         ServeEvent::Blocked(..)
         | ServeEvent::TurnRejected
         | ServeEvent::FrameError(_)
-        | ServeEvent::Client(ClientEvent::Refused | ClientEvent::Cut) => Severity::Warning,
+        | ServeEvent::Client(
+            ClientEvent::Refused | ClientEvent::PairInUse | ClientEvent::Cut(..),
+        ) => Severity::Warning,
         ServeEvent::NotOpened
         | ServeEvent::Failed(_)
         | ServeEvent::TurnEnded(_, TurnEnd::Failed, _) => Severity::Failed,
@@ -189,19 +339,50 @@ pub fn startup(protocol: u32, pid: u32, width: Columns) -> Line {
         width,
     )
 }
-pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Columns) -> Line {
-    let time = at.format(if width.0 >= 67 { "%H:%M:%S" } else { "%H:%M" });
-    let scope = match scope {
-        Scope::Serve => "serve".into(),
-        Scope::Session(key) => key.to_string(),
-        Scope::Client(ClientNo(n)) => format!("client {n}"),
-    };
-    let (mark, tone) = match severity(event) {
-        Severity::Info => ("●", Tone::Title),
+pub fn turn_scope(key: &SessionKey, sender: ClientNo, prompts: usize) -> Scope {
+    if prompts > 1 {
+        Scope::Client(sender)
+    } else {
+        Scope::Session(key.clone())
+    }
+}
+
+fn elapsed(duration: Duration) -> String {
+    let seconds = duration
+        .as_secs()
+        .saturating_add(u64::from(duration.subsec_millis() >= 500));
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else {
+        format!("{}m {:02}s", seconds / 60, seconds % 60)
+    }
+}
+
+fn thread_name(key: &SessionKey) -> String {
+    match key {
+        SessionKey::Main => "main".into(),
+        SessionKey::Thread(id) => id.to_string(),
+    }
+}
+
+fn style(scope: &Scope, event: &ServeEvent<'_>) -> (&'static str, Tone) {
+    match severity(event) {
         Severity::Warning => ("!", Tone::Warning),
         Severity::Failed => ("×", Tone::Failed),
         Severity::Frame => ("·", Tone::Dim),
-    };
+        Severity::Info => match event {
+            ServeEvent::TurnStarted(..) => ("▶", Tone::Active),
+            ServeEvent::TurnEnded(_, TurnEnd::Replied, _) => ("✓", Tone::Done),
+            ServeEvent::TurnEnded(..) => ("■", Tone::Plain),
+            ServeEvent::NapStarted | ServeEvent::NapEnded(_) => ("☾", Tone::Dim),
+            ServeEvent::Admitted(_) => ("●", Tone::Dim),
+            _ if matches!(scope, Scope::Client(_)) => ("●", Tone::Dim),
+            _ => ("●", Tone::Plain),
+        },
+    }
+}
+
+fn message(event: &ServeEvent<'_>) -> String {
     let owned;
     let (verb, detail) = match event {
         ServeEvent::Reported(id, kind, unread) => {
@@ -226,7 +407,7 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
         }
         ServeEvent::NapStarted => ("nap started", ""),
         ServeEvent::NapEnded(duration) => {
-            owned = format!("{:.3}s", duration.as_secs_f64());
+            owned = format!("· {}", elapsed(*duration));
             ("nap ended", owned.as_str())
         }
 
@@ -241,14 +422,13 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
             },
         ),
         ServeEvent::TurnRejected => ("turn rejected", ""),
-        ServeEvent::TurnStarted(session, prompt) => {
-            owned = match prompt {
-                PromptDetail::Preview(text) => format!("{session} {text}"),
-                PromptDetail::Characters(count) => format!("{session} {count} characters"),
-            };
-            ("turn started", owned.as_str())
+        ServeEvent::TurnStarted(_, prompt) => {
+            return match prompt {
+                PromptDetail::Preview(text) => clean(text),
+                PromptDetail::Characters(count) => format!("{count} characters"),
+            }
         }
-        ServeEvent::TurnEnded(session, end, duration) => {
+        ServeEvent::TurnEnded(_, end, duration) => {
             let outcome = match end {
                 TurnEnd::Replied => "replied",
                 TurnEnd::Denied => "denied",
@@ -257,38 +437,56 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
                 TurnEnd::Failed => "failed",
                 TurnEnd::Exit => "exit",
             };
-            owned = format!("{outcome} {:.3}s {session}", duration.as_secs_f64());
-            ("turn ended", owned.as_str())
+            owned = format!("· {}", elapsed(*duration));
+            (outcome, owned.as_str())
         }
         ServeEvent::Client(event) => (
             match event {
                 ClientEvent::Left => "left",
-                ClientEvent::Cut => "cut",
-                ClientEvent::Refused => "refused",
+                ClientEvent::Cut(..) => "cut",
+                ClientEvent::Refused | ClientEvent::PairInUse => "refused",
                 ClientEvent::HoldStarted => "hold started",
                 ClientEvent::HoldParked => "hold parked",
                 ClientEvent::HoldResumed => "hold resumed",
                 ClientEvent::HoldEnded => "hold ended",
-                ClientEvent::Connected(_) => "joined",
+                ClientEvent::Connected(Arrival::Joined, _) => "joined",
+                ClientEvent::Connected(Arrival::Reconnected, _) => "reconnected",
                 ClientEvent::AttachedTo(_) => "attached",
-                ClientEvent::PairedAs(_) => "paired",
                 ClientEvent::Question(_) => "asked",
                 ClientEvent::Answer(_) => "answered",
                 ClientEvent::PermissionAnswered(_) => "permission answered",
             },
             {
                 owned = match event {
-                    ClientEvent::Connected(transport) => match transport {
-                        Transport::Unix => "unix",
-                        Transport::Tcp => "tcp",
+                    ClientEvent::PairInUse => "· pair already in use".into(),
+                    ClientEvent::Cut(seat, reason) => {
+                        let pane = seat
+                            .as_ref()
+                            .map(|seat| {
+                                let role = match seat.role {
+                                    PairRole::Prompt => "prompt",
+                                    PairRole::Output => "output",
+                                };
+                                format!("{role} {} · ", seat.id)
+                            })
+                            .unwrap_or_default();
+                        let reason = match reason {
+                            CutReason::Gone => "client gone".into(),
+                            CutReason::Stalled => {
+                                format!("took nothing for {} seconds", WRITE_TIMEOUT.as_secs())
+                            }
+                            CutReason::Other(kind) => format!("write failed ({kind:?})"),
+                        };
+                        format!("· {pane}{reason}")
+                    }
+                    ClientEvent::Connected(_, endpoint) => match endpoint {
+                        Endpoint::Local => "",
+                        Endpoint::Remote => "· tcp",
+                        Endpoint::Pane(PairRole::Prompt) => "· prompt",
+                        Endpoint::Pane(PairRole::Output) => "· output",
                     }
                     .into(),
                     ClientEvent::AttachedTo(session) => session.to_string(),
-                    ClientEvent::PairedAs(role) => match role {
-                        PairRole::Prompt => "prompt",
-                        PairRole::Output => "output",
-                    }
-                    .into(),
                     ClientEvent::Question(kind) | ClientEvent::Answer(kind) => match kind {
                         QuestionKind::Line => "line",
                         QuestionKind::Edit => "edit",
@@ -348,28 +546,64 @@ pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Col
         ServeEvent::Warned(s) => ("warning", *s),
         ServeEvent::Notice(s) => ("notice", *s),
     };
-    let separator = if detail.is_empty() { "" } else { " " };
-    let lead = format!("{time} {mark} {} {verb}{separator}", clean(&scope));
-    if lead.width() > usize::from(width.0) {
-        return Line(vec![Part {
-            text: clip(&lead, width),
-            tone,
-        }]);
+    if detail.is_empty() {
+        verb.to_owned()
+    } else {
+        format!("{verb} {}", clean(detail))
     }
-    let room = width
-        .0
-        .saturating_sub(u16::try_from(lead.width()).unwrap_or(u16::MAX));
-    Line(vec![
-        Part { text: lead, tone },
-        Part {
-            text: clip(&clean(detail), Columns(room)),
-            tone: if matches!(severity(event), Severity::Frame) {
-                Tone::Dim
-            } else {
-                Tone::Plain
-            },
-        },
-    ])
+}
+
+pub fn log_line(at: NaiveTime, scope: &Scope, event: &ServeEvent<'_>, width: Columns) -> Line {
+    let wide = width.0 >= 67;
+    let time = at.format(if wide { "%H:%M:%S" } else { "%H:%M" });
+    let (mark, tone) = style(scope, event);
+    let turn = match event {
+        ServeEvent::TurnStarted(key, _) | ServeEvent::TurnEnded(key, ..) => Some(*key),
+        _ => None,
+    };
+    let (name, name_tone) = match (turn, scope) {
+        (Some(key), _) | (_, Scope::Session(key)) => {
+            let name = clean(&thread_name(key));
+            let name = if wide { name } else { clip(&name, Columns(9)) };
+            (
+                name,
+                if tone == Tone::Dim {
+                    Tone::Dim
+                } else {
+                    Tone::Title
+                },
+            )
+        }
+        (_, Scope::Serve) => ("serve".into(), Tone::Dim),
+        (_, Scope::Client(ClientNo(n))) if *n < 100 => (format!("client {n}"), Tone::Dim),
+        (_, Scope::Client(ClientNo(n))) => (format!("#{n}"), Tone::Dim),
+    };
+    let gap = " ".repeat(10usize.saturating_sub(name.width()).max(1));
+    let mut body = message(event);
+    if let (Some(_), Scope::Client(ClientNo(n))) = (turn, scope) {
+        body = format!("client {n} · {body}");
+    }
+    let body_tone = if tone == Tone::Active {
+        Tone::Plain
+    } else {
+        tone
+    };
+    let mut parts = Vec::new();
+    let mut room = width.0;
+    for (tone, text) in [
+        (Tone::Dim, format!("{time}  ")),
+        (tone, format!("{mark}  ")),
+        (name_tone, format!("{name}{gap}")),
+        (body_tone, body),
+    ] {
+        if room == 0 {
+            break;
+        }
+        let text = clip(&text, Columns(room));
+        room = room.saturating_sub(u16::try_from(text.width()).unwrap_or(u16::MAX));
+        parts.push(Part { text, tone });
+    }
+    Line(parts)
 }
 
 #[cfg(test)]
@@ -386,10 +620,10 @@ mod tests {
         }
         assert!(log_line(at, &Scope::Serve, &event, Columns(67))
             .plain()
-            .starts_with("12:34:56 ● serve listening on "));
+            .starts_with("12:34:56  ●  serve     listening on "));
         assert!(log_line(at, &Scope::Serve, &event, Columns(40))
             .plain()
-            .starts_with("12:34 ● serve listening on "));
+            .starts_with("12:34  ●  serve     listening on "));
         let wide = log_line(
             at,
             &Scope::Serve,
@@ -437,7 +671,7 @@ mod tests {
             Columns(80),
         )
         .plain();
-        assert_eq!(row, "12:34:56 ● serve store /tmp/a/.ralph");
+        assert_eq!(row, "12:34:56  ●  serve     store /tmp/a/.ralph");
     }
     #[test]
     fn serve_log_header_uses_protocol_and_pid() {
@@ -529,7 +763,7 @@ mod activity_tests {
         .expect("valid test sample");
         assert_eq!(
             rows(&changes(&reorder, &added, Duration::from_secs(3))),
-            ["00:00:00 ● serve worker seen c"]
+            ["00:00:00  ●  serve     worker seen c"]
         );
         let replaced = observe(
             Some(&added),
@@ -539,8 +773,8 @@ mod activity_tests {
         .expect("valid test sample");
         let result = rows(&changes(&added, &replaced, Duration::from_secs(4)));
         assert_eq!(result.len(), 2);
-        assert!(result.contains(&"00:00:00 ● serve worker gone b".to_string()));
-        assert!(result.contains(&"00:00:00 ● serve worker seen d".to_string()));
+        assert!(result.contains(&"00:00:00  ●  serve     worker gone b".to_string()));
+        assert!(result.contains(&"00:00:00  ●  serve     worker seen d".to_string()));
         let removed = observe(
             Some(&replaced),
             Duration::from_secs(5),
@@ -549,7 +783,7 @@ mod activity_tests {
         .expect("valid test sample");
         assert_eq!(
             rows(&changes(&replaced, &removed, Duration::from_secs(5))),
-            ["00:00:00 ● serve worker gone d"]
+            ["00:00:00  ●  serve     worker gone d"]
         );
         assert!(observe(
             Some(&removed),
@@ -577,14 +811,14 @@ mod activity_tests {
         .expect("valid test sample");
         assert_eq!(
             rows(&changes(&still, &ended, Duration::from_secs(15))),
-            ["00:00:00 ● serve nap ended 5.000s"]
+            ["00:00:00  ☾  serve     nap ended · 5s"]
         );
         let started = observe(Some(&ended), Duration::from_secs(20), &status(&["a"], true))
             .expect("valid test sample");
         assert_eq!(started.nap_since, Some(Duration::from_secs(20)));
         assert_eq!(
             rows(&changes(&ended, &started, Duration::from_secs(20))),
-            ["00:00:00 ● serve nap started"]
+            ["00:00:00  ☾  serve     nap started"]
         );
     }
 
@@ -598,10 +832,13 @@ mod activity_tests {
                 ServeEvent::Settled(&id)
             ]),
             [
-                "00:00:00 ● serve reported worker-a warning 2 unread",
-                "00:00:00 ! serve blocked worker-a permission",
-                "00:00:00 ● serve settled worker-a"
+                "00:00:00  ●  serve     reported worker-a warning 2 unread",
+                "00:00:00  !  serve     blocked worker-a permission",
+                "00:00:00  ●  serve     settled worker-a"
             ]
         );
     }
 }
+
+#[cfg(test)]
+mod scan;

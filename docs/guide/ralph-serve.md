@@ -18,7 +18,7 @@ ralph chat --connect "ralph://serve-host.tailnet.ts.net:7419/?token=<64hex>"
 - `--store <DIR>` is optional and defaults to `./.ralph` in the working directory. Relative paths resolve from the working directory, and the directory is created if missing.
 - Running without `--store` in your home directory is refused in every mode before creating anything; pass `--store <DIR>`.
 - `RALPH_CHAT_STORE` never picks the store. `serve` refuses to start when it is set, and also refuses `--print-socket`, `--print-url` and `--rotate-token` when `--store` is omitted; with an explicit `--store`, those three ignore `RALPH_CHAT_STORE`.
-- At the default log level, look for `serve store <path>` and `serve listening on <path>` in the timestamped startup rows on stderr.
+- At the default log level, look for `serve     store <path>` and `serve     listening on <path>` in the timestamped startup rows on stderr.
 - On signal shutdown `serve` cancels active turns and waits up to 5 s for sessions to close (longer only while a thread close is settling), then removes the socket directory and releases the `CHAT` lock.
 
 The socket path is deterministic per canonical store path:
@@ -39,13 +39,23 @@ ralph serve --store /path/to/project/.ralph --print-socket
 
 `--log events` is the default. Each stderr row identifies the time, the client or session, and what happened. Use `--log quiet` to see warnings, failures and worker permission requests. Use `--log frames` to add incoming request names such as `hello`, `send` and `replay`. Request rows omit payloads.
 
-For example, these rows show a worker report arriving and a permission request opening and settling:
+A local client gets one arrival row when it pairs or acts. For example, `●  client 2  joined · prompt` identifies the prompt pane. A returning pane shows `reconnected`. A local client that only says hello and leaves appears only with `--log frames`. Remote connections and refusals remain visible in the default log.
+
+A dropped client gets one yellow warning, for example `!  client 1  cut · output calm-otter · client gone`. If a write hits the two-second deadline, the row says `took nothing for 2 seconds`. Further writes to that connection add no rows.
+
+Look for `▶` when a turn starts and `✓` when it gets a reply. The `■` mark means the turn was cancelled, denied or otherwise ended without a reply or a failure. The thread comes first. If several prompts are connected when the turn starts, both rows also identify the sender. Durations round to the nearest second.
 
 ```text
-14:20:40 ● main reported w1 done 1 unread
-14:20:41 ! main blocked w2 Bash
-14:20:48 ● main settled w2
+14:19:10  ▶  main      Check the build
+14:20:14  ✓  main      replied · 1m 04s
+14:20:15  ☾  main      nap started
+14:20:38  ☾  main      nap ended · 23s
+14:20:40  ●  main      reported w1 done 1 unread
+14:20:41  !  main      blocked w2 Bash
+14:20:48  ●  main      settled w2
 ```
+
+Only warnings (`!`, yellow) and failures (`×`, red) are bold. Times, routine client activity and naps are dim. Thread names use the title colour, the start mark uses the active colour and replies are green. The marks remain visible with `NO_COLOR`.
 
 Reconnecting a client or requesting its current permissions does not repeat earlier activity in the serve log. Serve samples workers and naps in every open session about once a second, including when no client is attached. The first sample establishes a baseline. Later rows show workers appearing or disappearing and naps starting or ending. Nap duration is measured from the first observation, so activity entirely between samples can be missed.
 
@@ -76,7 +86,7 @@ ralph serve --store /path/to/project/.ralph --tailscale
 ralph serve --store /path/to/project/.ralph --tailscale --print-url
 ```
 
-At the default log level, `serve` prints each URL with the token masked, for example `serve also on ralph://100.101.102.103:7419/?token=…`, plus the MagicDNS name when Tailscale has one. `--print-url` prints the full URLs and exits. Copy one to the client host and connect:
+At the default log level, `serve` prints each URL with the token masked, for example `serve     also on ralph://100.101.102.103:7419/?token=…`, plus the MagicDNS name when Tailscale has one. `--print-url` prints the full URLs and exits. Copy one to the client host and connect:
 
 ```bash
 ralph chat --connect "ralph://serve-host.tailnet.ts.net:7419/?token=<64hex>"

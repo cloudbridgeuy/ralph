@@ -1,10 +1,11 @@
-use super::connection::WRITE_TIMEOUT;
+use super::ServeLog;
 use ralph_core::chat_pair::{
     facts, leader, no_prompt_pane, refusal, PairFacts, PairId, PairRole, PairSeat,
 };
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_thread::ThreadId;
 use ralph_core::serve_event_log::{EventLog, EventSeq, ReplaySlice};
+use ralph_core::serve_log::{Arrival, FirstCut, PaneHistory, WRITE_TIMEOUT};
 use ralph_server::chat::serve_proto::{
     encode_frame, PushEvent, ServerMsg, Shows, SteerRefused, WireScreen,
 };
@@ -17,10 +18,83 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub(super) const NOT_ATTACHED: &str = "this connection is not attached";
+
 pub(super) type Writer = Arc<Mutex<dyn Write + Send>>;
 
+#[cfg(test)]
 pub(super) fn client_writer(stream: impl Into<ServeStream>) -> Writer {
     Arc::new(Mutex::new(Outlet::Open(stream.into())))
+}
+
+pub(super) struct LoggedOutlet {
+    outlet: Outlet<ServeStream>,
+    clients: std::sync::Weak<Clients>,
+    log: ServeLog,
+    number: u64,
+    cut: Option<FirstCut>,
+}
+
+impl LoggedOutlet {
+    pub(super) fn new(
+        stream: ServeStream,
+        clients: &Arc<Clients>,
+        log: ServeLog,
+        number: u64,
+    ) -> Self {
+        Self {
+            outlet: Outlet::Open(stream),
+            clients: Arc::downgrade(clients),
+            log,
+            number,
+            cut: Some(FirstCut::default()),
+        }
+    }
+
+    pub(super) fn finish(&mut self) -> Option<io::ErrorKind> {
+        self.cut.take()?.reason()
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct ReportedCut(io::Error);
+
+pub(super) fn reported(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<ReportedCut>())
+}
+
+impl Write for LoggedOutlet {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.write_all(buf).map(|()| buf.len())
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        let Some(cut) = self.cut.as_mut() else {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                ReportedCut(io::ErrorKind::BrokenPipe.into()),
+            ));
+        };
+        self.outlet.write_all(buf).map_err(|error| {
+            if cut.reason().is_none() {
+                let seat = self
+                    .clients
+                    .upgrade()
+                    .and_then(|clients| clients.log_seat(self.number));
+                if let Some(event) = cut.record(error.kind(), seat) {
+                    self.log.client(self.number, event);
+                }
+            }
+            io::Error::new(error.kind(), ReportedCut(error))
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.outlet.flush()
+    }
 }
 
 trait SendSide {
@@ -117,6 +191,7 @@ struct Client {
     writer: Writer,
     session: SessionKey,
     seat: Option<PairSeat>,
+    displaced: Option<PairSeat>,
     pane: Option<u64>,
     feed: Feed,
 }
@@ -135,6 +210,7 @@ pub(super) struct Clients {
     log: Mutex<EventLog<PushEvent>>,
     push_order: Mutex<()>,
     next: AtomicU64,
+    panes: Mutex<PaneHistory>,
 }
 
 impl Clients {
@@ -200,6 +276,7 @@ impl Clients {
             writer: Arc::clone(writer),
             session: SessionKey::Main,
             seat: None,
+            displaced: None,
             pane: None,
             feed: Feed::Off,
         });
@@ -239,10 +316,17 @@ impl Clients {
         let peer = attached
             .iter_mut()
             .find(|peer| peer.id == client)
-            .ok_or("this connection is not attached")?;
+            .ok_or(NOT_ATTACHED)?;
         let message = format!("pair {} claimed", seat.id);
         peer.seat = Some(seat);
         Ok(message)
+    }
+
+    pub(super) fn pane_arrival(&self, pane: u64) -> Arrival {
+        self.panes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .claim(pane)
     }
 
     pub(super) fn claim_pane(
@@ -254,8 +338,8 @@ impl Clients {
         for peer in self.attached().iter_mut() {
             if peer.id == client {
                 peer.pane = Some(pane);
-            } else if peer.pane == Some(pane) {
-                peer.seat = None;
+            } else if peer.pane == Some(pane) && peer.seat.is_some() {
+                peer.displaced = peer.seat.take();
             }
         }
         self.claim_pair(client, seat)
@@ -312,6 +396,12 @@ impl Clients {
             }
         }
         outputs
+    }
+
+    pub(super) fn log_seat(&self, client: u64) -> Option<PairSeat> {
+        let attached = self.attached();
+        let peer = attached.iter().find(|peer| peer.id == client)?;
+        peer.seat.as_ref().or(peer.displaced.as_ref()).cloned()
     }
 
     pub(super) fn seat(&self, client: u64) -> Option<PairSeat> {

@@ -1,7 +1,7 @@
 use super::answer::answer_permission;
 use super::ask::{ask_proposed, ask_rebound, asking, asks_after, send, TracedReader, Wire};
 use super::blocked::standing_reply;
-use super::clients::{client_writer, write_frame, Writer};
+use super::clients::{reported, write_frame, LoggedOutlet, Writer, NOT_ATTACHED};
 use super::close::{close_thread, settle_thread, Settlement};
 use super::command::{command, Caller};
 use super::diff::run_diff;
@@ -21,7 +21,7 @@ use super::turn_end::finish;
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::ServeLive;
 use action::{classify, closes_on_error, Action, InboxMode};
-use ralph_core::chat_pair::PairFacts;
+use ralph_core::chat_pair::{PairFacts, PairRole};
 use ralph_core::chat_process::SessionKey;
 use ralph_core::chat_send_it::SendItCommand;
 use ralph_core::chat_socket::MAX_FRAME_BYTES;
@@ -30,7 +30,10 @@ use ralph_core::chat_thread::{config_root, Accepts, ThreadId, ThreadRef};
 use ralph_core::chat_thread_cmd::ThreadOp;
 #[cfg(test)]
 use ralph_core::serve_close::Consent;
-use ralph_core::serve_log::{ClientEvent, ClientNo, Failure, Scope, ServeEvent};
+use ralph_core::serve_log::{
+    Activity, Arrival, ClientEvent, ClientNo, CutReason, Failure, Presence, Scope, ServeEvent,
+    Transport, WRITE_TIMEOUT,
+};
 use ralph_core::serve_remote::{version_mismatch_server, FrameError};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::send_it::Screen;
@@ -57,7 +60,6 @@ pub(super) const TURN_PANICKED: &str =
     "the turn failed with an internal error; the session is free";
 const STOPPED_MID_TURN: &str = "ralph serve stopped during this turn. Not sent again.";
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
-pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Link<'a> {
     wire: Wire<'a>,
@@ -76,8 +78,14 @@ pub(super) fn handle(Admitted { stream, peer }: Admitted, host: &Host) -> std::i
     ignore_closed_socket(stream.set_read_timeout(Some(READ_TIMEOUT)))?;
     ignore_closed_socket(stream.set_write_timeout(Some(WRITE_TIMEOUT)))?;
     let reader = BufReader::new(stream.try_clone()?);
-    let writer = client_writer(stream);
     let number = host.clients.allocate();
+    let outlet = Arc::new(Mutex::new(LoggedOutlet::new(
+        stream,
+        &host.clients,
+        host.log,
+        number,
+    )));
+    let writer: Writer = outlet.clone();
     let mut client = None;
     let reader = TracedReader {
         reader,
@@ -85,25 +93,34 @@ pub(super) fn handle(Admitted { stream, peer }: Admitted, host: &Host) -> std::i
         number,
     };
     let result = converse(reader, &writer, host, &mut client, peer);
-    if let Some(client) = client {
-        host.clients.detach(client);
-        host.log.emit(
-            Scope::Client(ClientNo(number)),
-            ServeEvent::Client(if result.is_ok() {
-                ClientEvent::Left
-            } else {
-                ClientEvent::Cut
-            }),
-        );
+    let cut = outlet.lock().unwrap_or_else(|e| e.into_inner()).finish();
+    let seat = host.clients.log_seat(number);
+    if client.is_some() {
+        host.clients.detach(number);
     }
-    result
+    if let Err(error) = result {
+        if reported(&error) {
+            return Ok(());
+        }
+        let Some(reason) = CutReason::peer(error.kind()) else {
+            return Err(error);
+        };
+        if cut.is_none() {
+            host.log.client(number, ClientEvent::Cut(seat, reason));
+        }
+    } else if let (Some(presence), None) = (client, cut) {
+        for event in presence.finish(host.log.detail()) {
+            host.log.client(number, event);
+        }
+    }
+    Ok(())
 }
 
 fn converse(
     mut reader: TracedReader,
     writer: &Writer,
     host: &Host,
-    client: &mut Option<u64>,
+    client: &mut Option<Presence>,
     peer: PeerUid,
 ) -> std::io::Result<()> {
     let number = reader.number;
@@ -129,10 +146,29 @@ fn converse(
                 }),
         );
         let closes = closes_on_error(&action);
+        let connected = client.as_ref().map(|_| number);
         let pairing = match &action {
-            Action::Pair(seat) | Action::Claim(seat, _) => Some(seat.role),
+            Action::Pair(seat) => Some((seat.role, None)),
+            Action::Claim(seat, pane) => Some((seat.role, Some(*pane))),
             _ => None,
         };
+        if let Some(presence) = client.as_mut() {
+            let activity = match &action {
+                Action::Hello(_)
+                | Action::Pair(_)
+                | Action::Claim(..)
+                | Action::Ignore
+                | Action::Refuse(_) => None,
+                Action::Pairs => Some(Activity::Discover),
+                Action::Replay { serve_id, .. } if *serve_id == host.serve_id() => {
+                    Some(Activity::Replay)
+                }
+                _ => Some(Activity::Act),
+            };
+            if let Some(event) = activity.and_then(|activity| presence.observe(activity)) {
+                host.log.client(number, event);
+            }
+        }
         let mut after = Vec::new();
         let reach = held_reach(&action, |target| {
             resolve_target(&host.store_dir, target, &attached).ok()
@@ -244,11 +280,11 @@ fn converse(
             Action::Cancel(t) => on_session(host, t.as_ref(), &attached, |k| cancel(host, k)),
             Action::Status(t) | Action::Bar(t) => with_pair(
                 on_session(host, t.as_ref(), &attached, |k| status(host, k)),
-                client.and_then(|cid| host.clients.pair_facts(cid)),
+                connected.and_then(|cid| host.clients.pair_facts(cid)),
             ),
-            Action::Pair(seat) => claimed(*client, |cid| host.clients.claim_pair(cid, seat)),
+            Action::Pair(seat) => claimed(connected, |cid| host.clients.claim_pair(cid, seat)),
             Action::Claim(seat, pane) => {
-                claimed(*client, |cid| host.clients.claim_pane(cid, seat, pane))
+                claimed(connected, |cid| host.clients.claim_pane(cid, seat, pane))
             }
             Action::Pairs => ServerMsg::Pairs {
                 prompts: host.clients.prompts(),
@@ -264,7 +300,7 @@ fn converse(
                     writer,
                     timeout: host.liveness.timeout,
                 };
-                let Some(reply) = follow(host, *client, &mut wire, resume)? else {
+                let Some(reply) = follow(host, connected, &mut wire, resume)? else {
                     return Ok(());
                 };
                 reply
@@ -388,7 +424,7 @@ fn converse(
                             ServeEvent::Client(ClientEvent::AttachedTo(key.clone())),
                         );
                         attached = key;
-                        if let Some(cid) = *client {
+                        if let Some(cid) = connected {
                             host.clients.set_session(cid, attached.clone());
                         }
                         ServerMsg::Done {
@@ -400,29 +436,31 @@ fn converse(
             }
             Action::Steer(pair, to) => super::steer::reply(host, &pair, to),
         };
-        if matches!(reply, ServerMsg::Error { .. }) {
-            if !greeted && decoded {
-                host.log.emit(
-                    Scope::Client(ClientNo(number)),
-                    ServeEvent::Client(ClientEvent::Refused),
-                );
+        if let ServerMsg::Error { message } = &reply {
+            if decoded && (!greeted || pairing.is_some()) {
+                let event = if greeted
+                    && connected.is_some()
+                    && matches!(pairing, Some((PairRole::Prompt, _)))
+                    && message != NOT_ATTACHED
+                {
+                    ClientEvent::PairInUse
+                } else {
+                    ClientEvent::Refused
+                };
+                host.log.client(number, event);
             }
-        } else if let Some(role) = pairing {
-            host.log.emit(
-                Scope::Client(ClientNo(number)),
-                ServeEvent::Client(ClientEvent::PairedAs(role)),
-            );
+        } else if let (Some((role, pane)), Some(presence)) = (pairing, client.as_mut()) {
+            let arrival = pane.map_or(Arrival::Joined, |pane| host.clients.pane_arrival(pane));
+            if let Some(event) = presence.observe(Activity::Paired(role, arrival)) {
+                host.log.client(number, event);
+            }
         }
         let written = if matches!(reply, ServerMsg::Hello { .. }) && client.is_none() {
-            greet_reply(host, writer, id, &reply, number).map(|joined| {
-                *client = Some(joined);
-                host.log.emit(
-                    Scope::Client(ClientNo(number)),
-                    ServeEvent::Client(ClientEvent::Connected(match reader.reader.get_ref() {
-                        ServeStream::Unix(_) => ralph_core::serve_log::Transport::Unix,
-                        ServeStream::Tcp(_) => ralph_core::serve_log::Transport::Tcp,
-                    })),
-                );
+            greet_reply(host, writer, id, &reply, number).map(|_| {
+                *client = Some(Presence::new(match reader.reader.get_ref() {
+                    ServeStream::Unix(_) => Transport::Unix,
+                    ServeStream::Tcp(_) => Transport::Tcp,
+                }));
             })
         } else {
             reshow(&host.sessions, writer, reach, &reply)
